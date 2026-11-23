@@ -125,6 +125,12 @@ tags = []                 # runner tags for the job (instance runners only)
 timeout_secs = 600
 # image = "ghcr.io/forgust-dev/forgust-assay:<this version>"   # the default follows each upgrade
 
+[bot]
+# the Forgust bot (ADR-0026): projects turn it on, and `forgust-bot` carries out
+# the commands written in comments (/label ~bug, /assign @alice, /merge); it runs
+# in the server, no runner needed. A project's rules: .forgust/bot.toml
+enabled = true
+
 [ai_review]
 # AI review of merge requests: a "Request AI review" button runs a job on these
 # runners, with the reviewer image (crates/forgust-reviewer, released with Forgust), that

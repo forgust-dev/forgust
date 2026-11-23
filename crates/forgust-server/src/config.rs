@@ -31,6 +31,7 @@ pub struct Config {
     pub ai_review: AiReviewConfig,
     pub smart_view: SmartViewConfig,
     pub audit: AuditConfig,
+    pub bot: BotConfig,
     pub oidc: BTreeMap<String, OidcProvider>,
 }
 
@@ -81,6 +82,21 @@ impl Default for SecurityScanningConfig {
             trivy_java_db_source: "ghcr.io/aquasecurity/trivy-java-db:1".into(),
             trivy_checks_source: "ghcr.io/aquasecurity/trivy-checks:1".into(),
         }
+    }
+}
+
+/// The Forgust bot (ADR-0026, `[bot]`): projects turn it on and it carries
+/// out the commands people write in comments. It runs in the server: no
+/// runner, no image.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(default)]
+pub struct BotConfig {
+    pub enabled: bool,
+}
+
+impl Default for BotConfig {
+    fn default() -> Self {
+        BotConfig { enabled: true }
     }
 }
 

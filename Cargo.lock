@@ -2518,6 +2518,7 @@ dependencies = [
  "tokio",
  "tokio-stream",
  "tokio-util",
+ "toml 1.2.2+spec-1.1.0",
  "totp-rs",
  "tower",
  "tower-http 0.7.1",

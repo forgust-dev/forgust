@@ -169,6 +169,10 @@ FORGUST_HTTP_BIND=127.0.0.1           # plain http only for a proxy on this host
   open issues and merge requests by age, activity per week, release cadence, time from
   merge to release; contributors (new and returning, how many wrote half the commits)
   and reviewers; per project, opt-in, the same numbers in the Prometheus metrics
+- A built-in bot for commands in comments, written as GitLab's quick actions:
+  `/label ~bug`, `/assign @alice`, `/milestone`, `/cc`, `/hold`, `/retest`,
+  `/rebase`, `/merge`. A `.forgust/bot.toml` in the repository says who else may
+  run each one (the author, code owners, a role)
 
 ### ⚙️ CI/CD
 - Pipelines with stages and `needs` graphs, live logs, artifacts, JUnit test reports,
