@@ -3018,6 +3018,10 @@ kbd {
   align-items: center;
   gap: 8px;
 }
+/* a long branch name breaks inside the card rather than running out of it */
+.repo-about code {
+  overflow-wrap: anywhere;
+}
 .repo-about li a {
   color: var(--text-muted);
 }
@@ -3029,10 +3033,6 @@ kbd {
   flex-wrap: wrap;
   align-items: center;
   gap: 8px;
-}
-/* the files, or a file's last commit, close under it: 8 px, as between its buttons, where the
-   page's stack puts 16 */
-.stack > .repo-toolbar + .file-table {
   /* its words go by its own width, which the window, the sidebar and the About column all set */
   container-type: inline-size;
 }
@@ -3059,6 +3059,10 @@ kbd {
 .repo-toolbar > .block-chip {
   flex: 4 1 64px;
   max-width: max-content;
+}
+/* the files, or a file's last commit, close under it: 8 px, as between its buttons, where the
+   page's stack puts 16 */
+.stack > .repo-toolbar + .file-table {
   margin-top: -8px;
 }
 .ref-counts {
