@@ -51,6 +51,8 @@ export function Select({
   placeholder,
   id,
   style,
+  className,
+  title,
   disabled,
 }: {
   value: string;
@@ -60,13 +62,17 @@ export function Select({
   placeholder?: string;
   id?: string;
   style?: CSSProperties;
+  /** added to the box's own class */
+  className?: string;
+  /** the box's tooltip */
+  title?: string;
   disabled?: boolean;
 }) {
   const layer = usePositioner();
   return (
     // `items` gives the box the chosen option's label; "" is a value like any other
     <BSelect.Root value={value} onValueChange={(v) => onChange(v ?? "")} items={options.map((o) => ({ value: o.value, label: o.label }))} disabled={disabled}>
-      <BSelect.Trigger className="select" aria-label={label} id={id} style={style}>
+      <BSelect.Trigger className={className ? `select ${className}` : "select"} aria-label={label} id={id} style={style} title={title}>
         <BSelect.Value className="select-value" placeholder={placeholder} />
         <BSelect.Icon className="select-icon">
           <ChevronDown size={14} />
