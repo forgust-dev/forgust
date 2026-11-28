@@ -40,6 +40,11 @@ paths:
 - The added row comes in highlighted, then fades (`useJustAdded`)
 - What is added inside a form being filled (a pipeline's variable, a release link) stays in that form
 
+# Fields and tab titles
+- A field that holds what a machine reads (username, path, branch or tag, address, code, search) takes `{...AS_TYPED}`: a phone neither capitalizes nor corrects it
+- A field's own keys (Enter to pick or go, arrows) first check `composing(e)` (`shell/platform.ts`): while an input method composes (Japanese, Chinese, Korean…), its keys are its own
+- Every page names its browser tab: `ListHead` does it with its title; a page without one calls `usePageTitle` (`shell/title.tsx`) with what it shows ("Fix the login · Issue #12"); its project or group and the site follow on their own
+
 # Code views
 - A ref's root is the Files page; link to it with `filesLink`
 - Folders, files and blame keep the file tree beside them (`CodeLayout`, `pages/project/FileTree.tsx`); its keys work only while it has focus
