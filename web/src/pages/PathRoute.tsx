@@ -1,11 +1,15 @@
-import { lazy, useEffect } from "react";
+import { useEffect } from "react";
 import { Navigate, useLocation, useNavigate } from "react-router-dom";
-import { useQuery } from "@tanstack/react-query";
-import { fetchers, keys } from "../prefetch";
+import { useQuery, type QueryClient } from "@tanstack/react-query";
+import { fetchers, keys, prefetch } from "../prefetch";
 import { NotFound, Spinner } from "../components/ui";
-const GroupPage = lazy(() => import("./Group").then((m) => ({ default: m.GroupPage })));
-const ProjectPage = lazy(() => import("./project/Project").then((m) => ({ default: m.ProjectPage })));
-const UserProfilePage = lazy(() => import("./UserProfile").then((m) => ({ default: m.UserProfilePage })));
+import { chunk } from "../lazy";
+const group = chunk(() => import("./Group"));
+const project = chunk(() => import("./project/Project"));
+const userProfile = chunk(() => import("./UserProfile"));
+const GroupPage = group.page((m) => m.GroupPage);
+const ProjectPage = project.page((m) => m.ProjectPage);
+const UserProfilePage = userProfile.page((m) => m.UserProfilePage);
 import { useSession } from "../session";
 import { KeepNav } from "../shell/nav";
 import { useForgetProject } from "../shell/recent";
@@ -32,6 +36,38 @@ export function decodePath(p: string): string {
   }
 }
 
+/** An address as its namespace's or project's path and what follows `/-/`. */
+function splitPath(pathname: string): [base: string, rest: string] {
+  const raw = decodePath(pathname).replace(/^\/+|\/+$/g, "");
+  const [base, rest = ""] = raw.split(/\/-\/(.*)/s);
+  return [base, rest];
+}
+
+/**
+ * A full load of such an address: what is there is asked while the session is (not once
+ * the page renders), then the project or the group itself, and the code of its page and
+ * of the section opened. The page then renders whole, without waiting on each in turn.
+ */
+export async function pathCode(qc: QueryClient, pathname: string): Promise<void> {
+  const [base, rest] = splitPath(pathname);
+  if (!base) return;
+  // tried once: the page asks again, with its own retries, if this fails
+  const ask = (path: string) => qc.fetchQuery({ queryKey: keys.pathResolve(path), queryFn: () => fetchers.pathResolve(path), retry: false });
+  let found = await ask(base);
+  // an old path: the page goes on to the new one, whose code is what is needed
+  if (found.redirected) found = await ask(found.full_path);
+  const { id, full_path: path } = found;
+  if (found.kind === "project") {
+    prefetch(qc, { kind: "project", id, path });
+    await project.preload().then((m) => m.sectionCode(rest));
+  } else if (found.kind === "user" && !rest) {
+    await userProfile.preload();
+  } else {
+    prefetch(qc, { kind: "group", id, path });
+    await group.preload();
+  }
+}
+
 /**
  * GitLab-shaped URLs: `/<full/path>` and `/<full/path>/-/<rest>`. The path is
  * resolved through the API (which also reports old paths that moved).
@@ -40,8 +76,7 @@ export function PathRoute() {
   const loc = useLocation();
   const nav = useNavigate();
   const { user } = useSession();
-  const raw = decodePath(loc.pathname).replace(/^\/+|\/+$/g, "");
-  const [base, rest = ""] = raw.split(/\/-\/(.*)/s);
+  const [base, rest] = splitPath(loc.pathname);
   const q = useQuery({
     queryKey: keys.pathResolve(base),
     queryFn: () => fetchers.pathResolve(base),

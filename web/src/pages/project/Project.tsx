@@ -1,4 +1,4 @@
-import { Suspense, lazy, useState } from "react";
+import { Suspense, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import type { ReactNode } from "react";
 import { Link } from "react-router-dom";
@@ -19,37 +19,91 @@ import { useToast } from "../../shell/toast";
 import { Members } from "../../components/Members";
 import { RecentBranchBanner } from "./MrStack";
 import { settingsPage } from "./settingsPages";
+import { chunk } from "../../lazy";
 
 // each section loads with its first visit (the repository's home needs none of these)
-const mrs = () => import("./MergeRequests");
-const issues = () => import("./Issues");
-const pipelines = () => import("./ci/Pipelines");
-const releases = () => import("./Releases");
-const MergeRequestList = lazy(() => mrs().then((m) => ({ default: m.MergeRequestList })));
-const MergeRequestPage = lazy(() => mrs().then((m) => ({ default: m.MergeRequestPage })));
-const NewMergeRequest = lazy(() => mrs().then((m) => ({ default: m.NewMergeRequest })));
-const IssueList = lazy(() => issues().then((m) => ({ default: m.IssueList })));
-const IssuePage = lazy(() => issues().then((m) => ({ default: m.IssuePage })));
-const LabelsPage = lazy(() => issues().then((m) => ({ default: m.LabelsPage })));
-const NewIssue = lazy(() => issues().then((m) => ({ default: m.NewIssue })));
-const PipelineList = lazy(() => pipelines().then((m) => ({ default: m.PipelineList })));
-const PipelinePage = lazy(() => pipelines().then((m) => ({ default: m.PipelinePage })));
-const RunPipeline = lazy(() => pipelines().then((m) => ({ default: m.RunPipeline })));
-const ReleaseForm = lazy(() => releases().then((m) => ({ default: m.ReleaseForm })));
-const ReleasePage = lazy(() => releases().then((m) => ({ default: m.ReleasePage })));
-const Releases = lazy(() => releases().then((m) => ({ default: m.Releases })));
-const JobPage = lazy(() => import("./ci/Job").then((m) => ({ default: m.JobPage })));
-const ArtifactBrowser = lazy(() => import("./ci/Artifacts").then((m) => ({ default: m.ArtifactBrowser })));
-const Schedules = lazy(() => import("./ci/Schedules").then((m) => ({ default: m.Schedules })));
-const Environments = lazy(() => import("./ci/Environments").then((m) => ({ default: m.Environments })));
-const EnvironmentPage = lazy(() => import("./ci/Environments").then((m) => ({ default: m.EnvironmentPage })));
-const ProjectSettings = lazy(() => import("./Settings").then((m) => ({ default: m.ProjectSettings })));
-const ProjectAuditLog = lazy(() => import("./Audit").then((m) => ({ default: m.ProjectAuditLog })));
-const SecurityPage = lazy(() => import("./Security").then((m) => ({ default: m.SecurityPage })));
-const Registry = lazy(() => import("./Registry").then((m) => ({ default: m.Registry })));
-const EditFile = lazy(() => import("./Edit").then((m) => ({ default: m.EditFile })));
-const SmartView = lazy(() => import("./SmartView").then((m) => ({ default: m.SmartView })));
-const Ide = lazy(() => import("./ide/Ide").then((m) => ({ default: m.Ide })));
+const mrs = chunk(() => import("./MergeRequests"));
+const issues = chunk(() => import("./Issues"));
+const pipelines = chunk(() => import("./ci/Pipelines"));
+const releases = chunk(() => import("./Releases"));
+const MergeRequestList = mrs.page((m) => m.MergeRequestList);
+const MergeRequestPage = mrs.page((m) => m.MergeRequestPage);
+const NewMergeRequest = mrs.page((m) => m.NewMergeRequest);
+const IssueList = issues.page((m) => m.IssueList);
+const IssuePage = issues.page((m) => m.IssuePage);
+const LabelsPage = issues.page((m) => m.LabelsPage);
+const NewIssue = issues.page((m) => m.NewIssue);
+const PipelineList = pipelines.page((m) => m.PipelineList);
+const PipelinePage = pipelines.page((m) => m.PipelinePage);
+const RunPipeline = pipelines.page((m) => m.RunPipeline);
+const ReleaseForm = releases.page((m) => m.ReleaseForm);
+const ReleasePage = releases.page((m) => m.ReleasePage);
+const Releases = releases.page((m) => m.Releases);
+const job = chunk(() => import("./ci/Job"));
+const JobPage = job.page((m) => m.JobPage);
+const artifacts = chunk(() => import("./ci/Artifacts"));
+const ArtifactBrowser = artifacts.page((m) => m.ArtifactBrowser);
+const schedules = chunk(() => import("./ci/Schedules"));
+const Schedules = schedules.page((m) => m.Schedules);
+const environments = chunk(() => import("./ci/Environments"));
+const Environments = environments.page((m) => m.Environments);
+const EnvironmentPage = environments.page((m) => m.EnvironmentPage);
+const settings = chunk(() => import("./Settings"));
+const ProjectSettings = settings.page((m) => m.ProjectSettings);
+const audit = chunk(() => import("./Audit"));
+const ProjectAuditLog = audit.page((m) => m.ProjectAuditLog);
+const security = chunk(() => import("./Security"));
+const SecurityPage = security.page((m) => m.SecurityPage);
+const registry = chunk(() => import("./Registry"));
+const Registry = registry.page((m) => m.Registry);
+const edit = chunk(() => import("./Edit"));
+const EditFile = edit.page((m) => m.EditFile);
+const smartView = chunk(() => import("./SmartView"));
+const SmartView = smartView.page((m) => m.SmartView);
+const ide = chunk(() => import("./ide/Ide"));
+const Ide = ide.page((m) => m.Ide);
+
+/**
+ * The code of the section an address opens, asked for before the page renders (a full
+ * load, PathRoute's `pathCode`): the section then comes with the project, without a
+ * loader of its own.
+ */
+export function sectionCode(rest: string): Promise<unknown> | undefined {
+  const [section, ...more] = rest.split("/");
+  switch (section) {
+    case "merge_requests":
+      return mrs.preload();
+    case "issues":
+    case "labels":
+      return issues.preload();
+    case "pipelines":
+      return pipelines.preload();
+    case "releases":
+      return releases.preload();
+    case "jobs":
+      return more[1] === "artifacts" ? artifacts.preload() : job.preload();
+    case "pipeline_schedules":
+      return schedules.preload();
+    case "environments":
+      return environments.preload();
+    case "settings":
+      return settings.preload().then((m) => m.settingsCode(more[0] ?? ""));
+    case "audit":
+      return audit.preload();
+    case "security":
+      return security.preload();
+    case "container_registry":
+      return registry.preload();
+    case "edit":
+    case "new":
+    case "delete":
+      return edit.preload();
+    case "smart_view":
+      return smartView.preload();
+    case "ide":
+      return ide.preload();
+  }
+}
 
 export type Ctx = { p: S["ProjectDetail"]; base: string; web: string; setRef?: (r: string) => void };
 

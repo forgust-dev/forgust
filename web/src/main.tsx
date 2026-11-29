@@ -3,13 +3,15 @@ import "@fontsource-variable/bricolage-grotesque";
 import "@fontsource/jetbrains-mono/400.css";
 import "@fontsource/jetbrains-mono/500.css";
 import "@fontsource/jetbrains-mono/600.css";
-import { StrictMode, Suspense, lazy, type ReactElement } from "react";
+import { StrictMode, Suspense, useEffect, useState, type ReactElement } from "react";
 import { createRoot } from "react-dom/client";
-import { BrowserRouter, Navigate, Route, Routes, useLocation } from "react-router-dom";
+import { BrowserRouter, Navigate, Route, createRoutesFromElements, matchRoutes, useLocation, useRoutes } from "react-router-dom";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { chunk } from "./lazy";
+import { PathRoute, pathCode } from "./pages/PathRoute";
 import { ApiError, setOnMineChanged } from "./api/client";
 import { refreshMine } from "./prefetch";
-import { SessionProvider, useSession } from "./session";
+import { SessionProvider, useSession, wasSignedIn } from "./session";
 import { PageErrorBoundary, Spinner } from "./components/ui";
 import { ForgotPassword, Login, ResetPassword, Setup, VerifyEmail } from "./pages/Auth";
 import { Dashboard, ExploreRoute } from "./pages/Dashboard";
@@ -25,13 +27,17 @@ import { ToastProvider } from "./shell/toast";
 import { DialogProvider } from "./shell/dialog";
 import { UnsavedGuard } from "./components/settings";
 // code split per route: each page loads only what it needs
-const PathRoute = lazy(() => import("./pages/PathRoute").then((m) => ({ default: m.PathRoute })));
-const Profile = lazy(() => import("./pages/Profile").then((m) => ({ default: m.Profile })));
-const OAuthAuthorize = lazy(() => import("./pages/OAuthAuthorize").then((m) => ({ default: m.OAuthAuthorize })));
-const ImportPage = lazy(() => import("./pages/Import").then((m) => ({ default: m.ImportPage })));
-const ImportDetailPage = lazy(() => import("./pages/Import").then((m) => ({ default: m.ImportDetailPage })));
-const Admin = lazy(() => import("./pages/Admin").then((m) => ({ default: m.Admin })));
-const UiKit = lazy(() => import("./pages/UiKit").then((m) => ({ default: m.UiKit })));
+const profile = chunk(() => import("./pages/Profile"));
+const oauth = chunk(() => import("./pages/OAuthAuthorize"));
+const imports = chunk(() => import("./pages/Import"));
+const admin = chunk(() => import("./pages/Admin"));
+const uiKit = chunk(() => import("./pages/UiKit"));
+const Profile = profile.page((m) => m.Profile);
+const OAuthAuthorize = oauth.page((m) => m.OAuthAuthorize);
+const ImportPage = imports.page((m) => m.ImportPage);
+const ImportDetailPage = imports.page((m) => m.ImportDetailPage);
+const Admin = admin.page((m) => m.Admin);
+const UiKit = uiKit.page((m) => m.UiKit);
 import "./styles.css";
 
 const queryClient = new QueryClient({
@@ -54,47 +60,68 @@ function RequireUser({ children }: { children: ReactElement }) {
   return children;
 }
 
+/** What a route's page needs before it renders on a full load: its code, and for a path what is there. */
+type RouteCode = (qc: QueryClient, pathname: string) => Promise<unknown>;
+/** A page of the signed-in: someone signed out is sent to sign in, and does not wait for its code. */
+const mine = (c: { preload: () => Promise<unknown> }): RouteCode => async () => {
+  if (wasSignedIn()) await c.preload();
+};
+
+const routes = createRoutesFromElements(
+  <>
+    <Route path="/login" element={<Login />} />
+    <Route path="/setup" element={<Setup />} />
+    <Route path="/forgot-password" element={<ForgotPassword />} />
+    <Route path="/reset-password" element={<ResetPassword />} />
+    <Route path="/verify-email" element={<VerifyEmail />} />
+    <Route path="/" element={<RequireUser><Work /></RequireUser>} />
+    <Route path="/dashboard/projects" element={<RequireUser><Dashboard /></RequireUser>} />
+    <Route path="/dashboard/groups" element={<RequireUser><Dashboard tab="groups" /></RequireUser>} />
+    <Route path="/explore" element={<ExploreRoute />} />
+    <Route path="/search" element={<SearchPage />} />
+    <Route path="/unsubscribe" element={<UnsubscribePage />} />
+    <Route path="/new/group" element={<RequireUser><NewGroup /></RequireUser>} />
+    <Route path="/new/project" element={<RequireUser><NewProject /></RequireUser>} />
+    <Route path="/import" handle={mine(imports)} element={<RequireUser><ImportPage /></RequireUser>} />
+    <Route path="/import/:id" handle={mine(imports)} element={<RequireUser><ImportDetailPage /></RequireUser>} />
+    <Route path="/profile/*" handle={mine(profile)} element={<RequireUser><Profile /></RequireUser>} />
+    <Route path="/admin/*" handle={mine(admin)} element={<RequireUser><Admin /></RequireUser>} />
+    <Route path="/oauth/authorize" handle={mine(oauth)} element={<RequireUser><OAuthAuthorize /></RequireUser>} />
+    <Route path="/-/ui" handle={mine(uiKit)} element={<RequireUser><UiKit /></RequireUser>} />
+    <Route path="/*" handle={pathCode} element={<PathRoute />} />
+  </>,
+);
+
+// A full load: the code of the page the address opens is asked for now, while the session
+// is, and the page renders once it is here. Left to load as the page renders, each lazy
+// page on the way (the path's, the project's, its section's) showed a Suspense fallback,
+// and React holds what replaces a fallback for 300 ms: 600 to 900 ms before a page asked
+// for its data. A failure here is the page's to report, when it asks again.
+const routeCode = Promise.resolve((matchRoutes(routes, location.pathname)?.at(-1)?.route.handle as RouteCode | undefined)?.(queryClient, location.pathname)).catch(() => {});
+
 function App() {
   const { loading } = useSession();
   const loc = useLocation();
+  const pages = useRoutes(routes);
+  const [coded, setCoded] = useState(false);
+  useEffect(() => {
+    void routeCode.then(() => setCoded(true));
+  }, []);
   // the frame, where the page will be, while we learn who is signed in
   if (loading) return <ShellFrame />;
+  // a page's code still loading: the sidebar keeps its menu meanwhile
+  const waiting = (
+    <>
+      <KeepNav />
+      <Spinner page />
+    </>
+  );
   return (
     <Shell>
       <PaletteHost />
       <PageErrorBoundary resetKey={loc.pathname}>
-      {/* a page's code still loading: the sidebar keeps its menu meanwhile */}
-      <Suspense
-        fallback={
-          <>
-            <KeepNav />
-            <Spinner page />
-          </>
-        }
-      >
-      <Routes>
-        <Route path="/login" element={<Login />} />
-        <Route path="/setup" element={<Setup />} />
-        <Route path="/forgot-password" element={<ForgotPassword />} />
-        <Route path="/reset-password" element={<ResetPassword />} />
-        <Route path="/verify-email" element={<VerifyEmail />} />
-        <Route path="/" element={<RequireUser><Work /></RequireUser>} />
-        <Route path="/dashboard/projects" element={<RequireUser><Dashboard /></RequireUser>} />
-        <Route path="/dashboard/groups" element={<RequireUser><Dashboard tab="groups" /></RequireUser>} />
-        <Route path="/explore" element={<ExploreRoute />} />
-        <Route path="/search" element={<SearchPage />} />
-        <Route path="/unsubscribe" element={<UnsubscribePage />} />
-        <Route path="/new/group" element={<RequireUser><NewGroup /></RequireUser>} />
-        <Route path="/new/project" element={<RequireUser><NewProject /></RequireUser>} />
-        <Route path="/import" element={<RequireUser><ImportPage /></RequireUser>} />
-        <Route path="/import/:id" element={<RequireUser><ImportDetailPage /></RequireUser>} />
-        <Route path="/profile/*" element={<RequireUser><Profile /></RequireUser>} />
-        <Route path="/admin/*" element={<RequireUser><Admin /></RequireUser>} />
-        <Route path="/oauth/authorize" element={<RequireUser><OAuthAuthorize /></RequireUser>} />
-        <Route path="/-/ui" element={<RequireUser><UiKit /></RequireUser>} />
-        <Route path="/*" element={<PathRoute />} />
-      </Routes>
-      </Suspense>
+        {/* not a Suspense fallback on a full load: React would hold the page that replaces it */}
+        {coded ? <Suspense fallback={waiting}>{pages}</Suspense> : waiting}
       </PageErrorBoundary>
     </Shell>
   );

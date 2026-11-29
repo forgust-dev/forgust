@@ -1,4 +1,4 @@
-import { lazy, Suspense, useEffect, useState, type FormEvent } from "react";
+import { Suspense, useEffect, useState, type FormEvent } from "react";
 import { useLocation, useNavigate } from "react-router-dom";
 import { FilePlus2, Map as MapIcon, Pencil, Trash2 } from "lucide-react";
 import { qs, refLink, type S } from "../../api/client";
@@ -8,10 +8,11 @@ import { applyAssayEdit, assayMessage, type AssayEdit } from "./assayToml";
 import { useResolved } from "./Code";
 import { CommitTarget, useCommit } from "./commitTarget";
 import type { Ctx } from "./Project";
+import { chunk } from "../../lazy";
 
 // fetched while the file loads (see `Editor`); deleting a file never needs it
-const loadEditor = () => import("../../components/CodeEditor");
-const CodeEditor = lazy(() => loadEditor().then((m) => ({ default: m.CodeEditor })));
+const editor = chunk(() => import("../../components/CodeEditor"));
+const CodeEditor = editor.page((m) => m.CodeEditor);
 
 type Mode = "edit" | "new" | "delete";
 
@@ -40,7 +41,7 @@ function Editor({ ctx, res, mode }: { ctx: Ctx; res: S["RefResolved"]; mode: Mod
   const [vim] = usePref("editor.vim", false);
 
   useEffect(() => {
-    if (mode !== "delete") void loadEditor();
+    if (mode !== "delete") void editor.preload();
   }, [mode]);
   // the file as it is now (raw, so it is byte for byte what gets edited)
   useEffect(() => {

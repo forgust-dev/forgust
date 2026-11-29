@@ -1,4 +1,4 @@
-import { lazy, useEffect, useState, type ChangeEvent, type ComponentType, type FormEvent } from "react";
+import { useEffect, useState, type ChangeEvent, type ComponentType, type FormEvent } from "react";
 import { useLocation, useNavigate } from "react-router-dom";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api, timeAgo, type S, bytes } from "../../api/client";
@@ -19,7 +19,12 @@ import { useTopOnSwitch } from "../../shell/scroll";
 import { EmptyRow, ListSection, SaveRow, SettingSwitch, useSaved, whoCan } from "../../components/settings";
 import { FormActions, useJustAdded } from "../../components/FormDialog";
 import { saveCiSettings, useCiSettings } from "./ciSettings";
-const CiSettings = lazy(() => import("./ci/Settings").then((m) => ({ default: m.CiSettings })));
+import { chunk } from "../../lazy";
+const ci = chunk(() => import("./ci/Settings"));
+const CiSettings = ci.page((m) => m.CiSettings);
+
+/** The code of a settings page that has its own, asked for before it renders (Project's `sectionCode`). */
+export const settingsCode = (page: string): Promise<unknown> | undefined => (page === "ci_cd" ? ci.preload() : undefined);
 
 /** Who may push or merge to a protected branch, or create a protected tag. */
 const PROTECT_LEVELS = [

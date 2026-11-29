@@ -1,4 +1,4 @@
-import { lazy, memo, Suspense, useCallback, useEffect, useMemo, useReducer, useRef, useState } from "react";
+import { memo, Suspense, useCallback, useEffect, useMemo, useReducer, useRef, useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import { keepPreviousData, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Eye, FileDiff, FilePlus2, FolderTree, GitBranch, Search, TriangleAlert, X } from "lucide-react";
@@ -19,10 +19,14 @@ import type { Landed } from "../commitTarget";
 import { Changes } from "./Changes";
 import { FileTree, StatusMark, type TreeOps } from "./FileTree";
 import { loadDrafts, saveDrafts, type Desk, type Saved } from "./store";
+import { chunk } from "../../../lazy";
 
 // fetched as the page loads, alongside the first file rather than after it
-const editorChunk = import("../../../components/CodeEditor");
-const CodeEditor = lazy(() => editorChunk.then((m) => ({ default: m.CodeEditor })));
+const editor = chunk(() => import("../../../components/CodeEditor"));
+const CodeEditor = editor.page((m) => m.CodeEditor);
+editor.preload().catch(() => {
+  // the editor asks again, and reports, as it renders
+});
 
 /** Past this, a file is not opened as text. */
 const MAX_TEXT = 2 * 1024 * 1024;
