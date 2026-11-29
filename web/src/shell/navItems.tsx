@@ -104,10 +104,10 @@ export function projectItems(p: S["ProjectDetail"], ref: string, mrCount?: numbe
         { to: refLink(web, "commits", ref), label: "Commits", match: sec("commits?"), words: "history" },
         { to: `${web}/-/branches`, label: "Branches", match: sec("branches") },
         { to: `${web}/-/tags`, label: "Tags", match: sec("tags") },
-        { to: `${web}/-/compare`, label: "Compare", match: sec("compare") },
       ],
-      // opened from Clone and from a file's header
-      unlisted: ide,
+      // opened from what they serve: Compare from a branch, a release or the commits; the web
+      // IDE from Clone and from a file's header
+      unlisted: [{ to: `${web}/-/compare`, label: "Compare", match: sec("compare"), words: "diff" }, ...ide],
     },
     { to: `${web}/-/issues`, label: "Issues", icon: <CircleDot size={16} />, count: issueCount, match: sec("issues") },
     { to: `${web}/-/merge_requests`, label: "Merge requests", icon: <GitMerge size={16} />, count: mrCount, match: sec("merge_requests"), words: "mr pr pull" },
