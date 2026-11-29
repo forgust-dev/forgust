@@ -73,7 +73,7 @@ export function projectItems(p: S["ProjectDetail"], ref: string, mrCount?: numbe
   const esc = p.full_path.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
   const sec = (s: string) => new RegExp(`^/${esc}/-/(${s})(/|$)`);
   const files = new RegExp(`^/${esc}(/-/(tree|blob|blame|raw)(/|$)|/?$)`);
-  const code = new RegExp(`${files.source}|${sec("commits?|branches|tags|compare|smart_view|ide").source}`);
+  const code = new RegExp(`${files.source}|${sec("commits?|branches|tags|compare|ide").source}`);
   // the web IDE commits: for those who can change the repository (not a pull mirror)
   const ide = p.can_write_repository ? [{ to: refLink(web, "ide", ref), label: "Web IDE", match: sec("ide"), words: "editor edit files" }] : [];
   const schedules = p.can_push ? [{ to: `${web}/-/pipeline_schedules`, label: "Schedules", match: sec("pipeline_schedules") }] : [];
@@ -100,7 +100,6 @@ export function projectItems(p: S["ProjectDetail"], ref: string, mrCount?: numbe
       match: code,
       children: [
         { to: filesLink(web, ref, p.default_branch), label: "Files", match: files, words: "repository tree" },
-        { to: `${web}/-/smart_view`, label: "Smart View", match: sec("smart_view"), words: "map blocks architecture dependencies people owners experts" },
         { to: refLink(web, "commits", ref), label: "Commits", match: sec("commits?"), words: "history" },
         { to: `${web}/-/branches`, label: "Branches", match: sec("branches") },
         { to: `${web}/-/tags`, label: "Tags", match: sec("tags") },
@@ -108,6 +107,14 @@ export function projectItems(p: S["ProjectDetail"], ref: string, mrCount?: numbe
       // opened from what they serve: Compare from a branch, a release or the commits; the web
       // IDE from Clone and from a file's header
       unlisted: [{ to: `${web}/-/compare`, label: "Compare", match: sec("compare"), words: "diff" }, ...ide],
+    },
+    // a map of the project, not a way to read its files: an entry of its own
+    {
+      to: `${web}/-/smart_view`,
+      label: "Smart View",
+      icon: <Boxes size={16} />,
+      match: sec("smart_view"),
+      words: "map blocks architecture dependencies people owners experts",
     },
     { to: `${web}/-/issues`, label: "Issues", icon: <CircleDot size={16} />, count: issueCount, match: sec("issues") },
     { to: `${web}/-/merge_requests`, label: "Merge requests", icon: <GitMerge size={16} />, count: mrCount, match: sec("merge_requests"), words: "mr pr pull" },
