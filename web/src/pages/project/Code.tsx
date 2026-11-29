@@ -126,7 +126,7 @@ function CloneMenu({ ctx, gitRef }: { ctx: Ctx; gitRef: string }) {
           ))}
         </div>
         <div className="clone-row">
-          <span className="muted small">Download {gitRef}</span>
+          <span className="muted small">Download {refName(gitRef)}</span>
           <a className="btn small" href={`/api/v1${ctx.base}/archive${qs({ ref: gitRef, format: "zip" })}`}>
             <Download size={13} /> zip
           </a>
