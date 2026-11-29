@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
-"""Fill the instance of ../compose.yml with demo data to try every feature.
+"""Fill the instance of compose.demo.yml with demo data to try every feature.
 
-    docker compose up -d --build && python3 deploy/seed.py
+    docker compose -f deploy/compose.demo.yml up -d --build && python3 deploy/seed.py
 
 Creates the first administrator, registers the compose runner, then users in every
 role, groups, projects with history (LFS, tags, releases; a monorepo for the Smart
@@ -14,7 +14,7 @@ Needs python3, git and git-lfs on the host. Run it once, on an empty instance.
 import json, os, random, shutil, struct, subprocess, sys, time, urllib.error, urllib.request, zlib
 from pathlib import Path
 
-HOST = os.environ.get("FORGUST_HOST") or sys.exit("set FORGUST_HOST to the address compose.yml was started with")
+HOST = os.environ.get("FORGUST_HOST") or sys.exit("set FORGUST_HOST to the address compose.demo.yml was started with")
 BASE = f"http://{HOST}:8080"
 PASSWORD = os.environ.get("SEED_PASSWORD", "forgust-demo-pass")
 ROOT = Path(__file__).resolve().parent.parent
@@ -80,7 +80,7 @@ def sh(*cmd, cwd=None, env=None, check=True, input=None):
 
 
 def compose(*args, check=True):
-    return sh("docker", "compose", "-f", str(ROOT / "compose.yml"), *args, check=check)
+    return sh("docker", "compose", "-f", str(ROOT / "deploy" / "compose.demo.yml"), *args, check=check)
 
 
 def wait_until(what, fn, timeout=600, every=3):
@@ -119,7 +119,7 @@ def bootstrap():
     wait_until("the server", lambda: urllib.request.urlopen(BASE + "/health", timeout=5).status == 200, timeout=300)
     try:
         Api.login("root", PASSWORD)
-        sys.exit("root already exists: this instance is seeded (docker compose down -v to start over)")
+        sys.exit("root already exists: this instance is seeded (docker compose -f deploy/compose.demo.yml down -v to start over)")
     except ApiError:
         pass
     log("creating the administrator root")

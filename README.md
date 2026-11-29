@@ -69,58 +69,41 @@ workflow on your own servers.
 ## Quick start
 
 ```bash
-git clone https://github.com/forgust-dev/forgust && cd forgust
+# Download the compose.yml
+curl -O https://raw.githubusercontent.com/forgust-dev/forgust/main/compose.yml
 
-# Your machine's address, not localhost: CI jobs run in containers and must reach it
-export FORGUST_HOST=192.0.2.10
+# Start Forgust and Postgres
+docker compose up -d
 
-# Start Forgust with Postgres, S3 storage, a mail catcher and a runner
-docker compose up -d --build
-
-# Fill it with users, projects, merge requests and pipelines (prints the accounts)
-python3 deploy/seed.py
+# Print the one-time link that creates the first administrator
+docker compose logs forgust | grep setup
 ```
 
-The app is available at **http://$FORGUST_HOST:8080**, and the emails it sends at
-**http://$FORGUST_HOST:8027**.
+The app is available at **http://localhost:8080**.
 
 ### Production
 
-Run the published image (amd64 and arm64) next to Postgres, or build your own with
-`docker build -t forgust .`:
+The same `compose.yml` runs the published image (amd64 and arm64). Every setting has
+a default, changed in a `.env` file next to it:
 
-```yaml
-services:
-  forgust:
-    image: ghcr.io/forgust-dev/forgust:0.8
-    restart: unless-stopped
-    read_only: true
-    tmpfs: [/tmp]
-    cap_drop: [ALL]
-    security_opt: ["no-new-privileges:true"]
-    ports: ["8080:8080", "2222:2222"]
-    environment:
-      FORGUST_DATABASE__URL: postgres://forgust:change-me@db:5432/forgust
-      FORGUST_SERVER__EXTERNAL_URL: https://git.example.com
-      FORGUST_SERVER__SSH_EXTERNAL: git.example.com:2222
-    volumes: [forgust-data:/var/lib/forgust]
-    depends_on:
-      db: { condition: service_healthy }
-  db:
-    image: postgres:17
-    restart: unless-stopped
-    environment: { POSTGRES_USER: forgust, POSTGRES_PASSWORD: change-me, POSTGRES_DB: forgust }
-    healthcheck: { test: ["CMD-SHELL", "pg_isready -U forgust"], interval: 5s }
-    volumes: [db-data:/var/lib/postgresql/data]
-volumes: { forgust-data: {}, db-data: {} }
+```bash
+FORGUST_URL=https://git.example.com   # what browsers type, behind your https reverse proxy
+FORGUST_SSH=git.example.com:2222      # what git clients type for SSH
+POSTGRES_PASSWORD=ChangeMe2Something  # before the first start: letters and digits only
+FORGUST_SMTP_URL=smtps://user:pass@smtp.example.com:465
+FORGUST_EMAIL_FROM="Forgust <git@example.com>"
+FORGUST_HTTP_PORT=8080                # host ports
+FORGUST_SSH_PORT=2222
 ```
 
 - **Verify the image:** releases are signed and carry an SBOM, see
   [SECURITY.md](SECURITY.md#verifying-a-release).
-- **First administrator:** the log prints a one-time link on first start
-  (`docker compose logs forgust | grep setup`).
 - **Configuration:** every key in [`forgust.example.toml`](forgust.example.toml) can
-  be set as `FORGUST_<SECTION>__<KEY>`; OIDC providers go in `[oidc.<name>]`.
+  be set as `FORGUST_<SECTION>__<KEY>` in the server's `environment:`; OIDC providers
+  go in `[oidc.<name>]`.
+- **CI:** jobs run on stock GitLab runners, registered with a token from
+  Admin > Runners (`gitlab-runner register --url https://git.example.com --token <token>`).
+  Job containers clone from `FORGUST_URL`, so it must not be `localhost`.
 - **Security keys and passkeys** are bound to the host of `server.external_url`, which
   must be served over https (or be `localhost`); they are off otherwise. On a move to
   another host they stop working: people sign in with their password and a recovery

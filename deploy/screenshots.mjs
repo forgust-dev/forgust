@@ -1,5 +1,5 @@
 // The README's screenshots, light and dark, from the seeded demo instance:
-//   FORGUST_HOST=192.0.2.10 docker compose up -d --build
+//   FORGUST_HOST=192.0.2.10 docker compose -f deploy/compose.demo.yml up -d --build
 //   FORGUST_HOST=192.0.2.10 python3 deploy/seed.py
 //   FORGUST_HOST=192.0.2.10 node deploy/screenshots.mjs [name]
 // Writes .github/images/<name>-light.webp and <name>-dark.webp (all of them, or
@@ -16,7 +16,7 @@ const root = join(dirname(fileURLToPath(import.meta.url)), "..");
 const { chromium } = createRequire(join(root, "web/package.json"))("@playwright/test");
 
 const host = process.env.FORGUST_HOST;
-if (!host) throw new Error("set FORGUST_HOST to the address compose.yml was started with");
+if (!host) throw new Error("set FORGUST_HOST to the address compose.demo.yml was started with");
 const base = `http://${host}:8080`;
 const password = process.env.SEED_PASSWORD ?? "forgust-demo-pass";
 const out = join(root, ".github/images");

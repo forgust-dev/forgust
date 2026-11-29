@@ -228,7 +228,7 @@ La page **Smart View** d'un projet, sous Code (`/-/smart_view`), montre la derni
 ### L'essayer
 
 - **Sur la démo** (`deploy/seed.py`) : le monorepo `acme/platform/marketplace` a un peu de tout. Il a des paquets Rust, npm, Python et Go, des images, des services compose et un schéma. Il est déployé par un chart Helm, Kustomize, des rôles Ansible, des modules Terraform et un projet Pulumi. Chaque partie a ses jobs, dont un qui échoue exprès (`worker-test`) pour montrer le sablier. Le seed y active la Smart View ; ailleurs, un Maintainer l'active dans Settings > General.
-- **Avec `compose.yml`** : l'image `forgust-assay:local` est construite avec la pile (service `assay`), et le serveur la donne à ses jobs (`FORGUST_SMART_VIEW__IMAGE`).
+- **Avec `deploy/compose.demo.yml`** : l'image `forgust-assay:local` est construite avec la pile (service `assay`), et le serveur la donne à ses jobs (`FORGUST_SMART_VIEW__IMAGE`).
 - **Hors forge** : `cargo run -p forgust-assay -- view <repo> --open`.
 
 ### Pas encore fait

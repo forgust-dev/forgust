@@ -75,7 +75,8 @@ updates:
           - "*"
 
   - package-ecosystem: "docker-compose"
-    directory: "/"
+    # compose.yml (the released image) and deploy/compose.demo.yml
+    directories: ["/", "/deploy"]
     schedule:
       interval: "weekly"
     # a new Postgres major cannot open the old data directory: moved by hand,
