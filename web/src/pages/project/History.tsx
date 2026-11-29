@@ -49,16 +49,19 @@ export function CommitRow({ ctx, c, status, signature }: { ctx: Ctx; c: S["Commi
           </span>
         </div>
       </div>
-      <SignatureBadge v={signature} />
-      {status && (
-        <Link to={`${ctx.web}/-/pipelines/${status.pipeline_iid}`} aria-label={`Pipeline ${status.status}`} title={`Pipeline ${status.status}`}>
-          <StatusIcon status={status.status} size={18} />
+      {/* beside the text; under it in a narrow list (`.commit-list`) */}
+      <div className="commit-row-end">
+        <SignatureBadge v={signature} />
+        {status && (
+          <Link to={`${ctx.web}/-/pipelines/${status.pipeline_iid}`} aria-label={`Pipeline ${status.status}`} title={`Pipeline ${status.status}`}>
+            <StatusIcon status={status.status} size={18} />
+          </Link>
+        )}
+        <ShaCopy sha={c.id} to={to} />
+        <Link to={`${ctx.web}/-/tree/${c.id}`} className="icon-btn" title="Browse the files at this commit" aria-label="Browse the files at this commit">
+          <FolderCode size={16} />
         </Link>
-      )}
-      <ShaCopy sha={c.id} to={to} />
-      <Link to={`${ctx.web}/-/tree/${c.id}`} className="icon-btn" title="Browse the files at this commit" aria-label="Browse the files at this commit">
-        <FolderCode size={16} />
-      </Link>
+      </div>
     </div>
   );
 }
@@ -85,7 +88,7 @@ export function CommitList({ ctx, list }: { ctx: Ctx; list: S["CommitInfo"][] })
           <h2 className="commit-day-head">
             <GitCommitHorizontal size={15} /> Commits on {g.day}
           </h2>
-          <div className="list rows">
+          <div className="list rows commit-list">
             {g.commits.map((c) => (
               <CommitRow key={c.id} ctx={ctx} c={c} status={statuses.get(c.id)} signature={signatures[c.id]} />
             ))}

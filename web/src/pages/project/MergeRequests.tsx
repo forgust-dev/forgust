@@ -1448,7 +1448,7 @@ function MrCommits({ ctx, iid }: { ctx: Ctx; iid: number }) {
   return (
     <Q q={q}>
       {(list) => (
-        <div className="list">
+        <div className="list commit-list">
           {list.map((c) => (
             <CommitRow key={c.id} ctx={ctx} c={c} signature={signatures[c.id]} />
           ))}
