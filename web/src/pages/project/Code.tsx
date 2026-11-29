@@ -110,6 +110,12 @@ function CloneMenu({ ctx, gitRef }: { ctx: Ctx; gitRef: string }) {
         <CopyField value={url} />
         <div className="clone-row clone-editors">
           <span className="muted small">Open in</span>
+          {/* the web IDE commits: for those who can change the repository (not a pull mirror) */}
+          {ctx.p.can_write_repository && (
+            <Link className="btn small" to={refLink(ctx.web, "ide", gitRef)}>
+              <AppWindow size={13} aria-hidden /> Web IDE
+            </Link>
+          )}
           {EDITORS.map((e) => (
             <a key={e.name} className="btn small" href={e.link(url)}>
               <svg viewBox="0 0 24 24" width={13} height={13} fill="currentColor" aria-hidden="true">

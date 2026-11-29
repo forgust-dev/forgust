@@ -39,9 +39,10 @@ import { SETTINGS_PAGES, SETTINGS_SECTIONS, type SettingsSlug } from "../pages/p
 import { ADMIN_PAGES, type AdminPath } from "../pages/adminPages";
 import { PROFILE_PAGES, type ProfilePath } from "../pages/profilePages";
 
-/** A nav entry; `children` show under it while its section is active. `title`: the
- *  entry's tip, folded or not (a project's full path); `prefetch`: what it opens;
- *  `words`: other names the palette finds it by. */
+/** A nav entry; `children` show under it while its section is active. `unlisted`: pages of
+ *  its section that the sidebar leaves to the pages leading to them; the palette lists them
+ *  with its children. `title`: the entry's tip, folded or not (a project's full path);
+ *  `prefetch`: what it opens; `words`: other names the palette finds it by. */
 export type Item = {
   to: string;
   label: string;
@@ -50,6 +51,7 @@ export type Item = {
   count?: number;
   match?: RegExp;
   children?: Item[];
+  unlisted?: Item[];
   title?: string;
   prefetch?: PrefetchTarget;
   words?: string;
@@ -103,8 +105,9 @@ export function projectItems(p: S["ProjectDetail"], ref: string, mrCount?: numbe
         { to: `${web}/-/branches`, label: "Branches", match: sec("branches") },
         { to: `${web}/-/tags`, label: "Tags", match: sec("tags") },
         { to: `${web}/-/compare`, label: "Compare", match: sec("compare") },
-        ...ide,
       ],
+      // opened from Clone and from a file's header
+      unlisted: ide,
     },
     { to: `${web}/-/issues`, label: "Issues", icon: <CircleDot size={16} />, count: issueCount, match: sec("issues") },
     { to: `${web}/-/merge_requests`, label: "Merge requests", icon: <GitMerge size={16} />, count: mrCount, match: sec("merge_requests"), words: "mr pr pull" },
@@ -170,9 +173,9 @@ export function projectPages(p: S["ProjectDetail"], ref: string): { top: Item[];
   const all: Item[] = [];
   for (const it of projectItems(p, ref)) {
     top.push(it);
-    const kids = it.children?.filter((c) => c.label !== it.label) ?? [];
+    const kids = [...(it.children ?? []), ...(it.unlisted ?? [])].filter((c) => c.label !== it.label);
     // "Pipelines" stays itself next to "Pipelines › Schedules"
-    if (!kids.length || it.children!.some((c) => c.label === it.label)) all.push(it);
+    if (!kids.length || it.children?.some((c) => c.label === it.label)) all.push(it);
     for (const c of kids) all.push({ ...c, label: `${it.label} › ${c.label}`, icon: it.icon });
   }
   // each section of the settings, straight to it ("Settings › Deploy keys")

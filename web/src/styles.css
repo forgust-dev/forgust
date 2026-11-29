@@ -3243,9 +3243,14 @@ kbd {
 .clone-row > span {
   flex: 1;
 }
-/* five editors do not fit beside the label: it takes its own line */
+/* the web IDE and five editors: three by three under the label, rather than a short second
+   line */
+.clone-editors {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
 .clone-editors > span {
-  flex-basis: 100%;
+  grid-column: 1 / -1;
 }
 @media (max-width: 900px) {
   .repo-layout {
