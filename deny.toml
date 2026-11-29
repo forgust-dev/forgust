@@ -25,6 +25,7 @@ ignore = [
     { id = "RUSTSEC-2026-0543", reason = "unmaintained, not vulnerable; via sqlx and others" },
     { id = "RUSTSEC-2026-0555", reason = "unmaintained, not vulnerable; CI schedule time zones" },
     { id = "RUSTSEC-2026-0542", reason = "unmaintained, not vulnerable; via object_store" },
+    { id = "RUSTSEC-2026-0620", reason = "4.x backend is nightly-only; built on stable; via pgp" },
 ]
 
 [licenses]
