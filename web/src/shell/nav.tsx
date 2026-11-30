@@ -76,7 +76,9 @@ export function useSetNav(nav: Nav, deps: unknown[]) {
   const { setNav } = useContext(NavCtx);
   useLayoutEffect(() => {
     setNav(nav);
-    return () => setNav(GLOBAL);
+    // back to global on leaving, unless the next page set its own since: it does so before
+    // the page left (KeepNav) has cleaned up
+    return () => setNav((n) => (n === nav ? GLOBAL : n));
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, deps);
 }
@@ -118,7 +120,8 @@ export function KeepNav() {
   useEffect(() => {
     // again after the page that left reset it to global (its cleanup runs now)
     if (kept.current) setNav(kept.current);
-    return () => setNav(GLOBAL);
+    // the page that came has set its context already (useSetNav, before this cleanup): keep it
+    return () => setNav((n) => (n === kept.current ? GLOBAL : n));
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
   return null;
