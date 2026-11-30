@@ -140,7 +140,14 @@ export function projectItems(p: S["ProjectDetail"], ref: string, mrCount?: numbe
         { to: `${web}/-/environments`, label: "Environments", match: sec("environments") },
       ],
     },
-    { to: `${web}/-/analytics`, label: "Analytics", icon: <ChartColumn size={16} />, match: sec("analytics"), words: "insights health metrics statistics stats" },
+    // its pages are tabs on the page itself
+    {
+      to: `${web}/-/analytics`,
+      label: "Analytics",
+      icon: <ChartColumn size={16} />,
+      match: sec("analytics"),
+      words: "insights metrics statistics stats health ci coverage pipelines contributors",
+    },
     ...security,
     { to: `${web}/-/members`, label: "Members", icon: <Users size={16} />, match: sec("members"), words: "people team" },
     ...(p.can_admin

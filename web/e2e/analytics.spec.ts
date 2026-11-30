@@ -32,6 +32,23 @@ test("a project's analytics: response times, weekly activity, open ages, the per
     await expect(page.getByText("2 opened · 0 closed")).toBeVisible();
     await page.reload();
     await expect(page.getByRole("radio", { name: "1 year" })).toBeChecked();
+
+    // the CI tab keeps the period; the refs are a filter of their own
+    await page.locator("nav.tabs").getByRole("link", { name: "CI", exact: true }).click();
+    await at(page, `${web}/-/analytics/ci`);
+    await expect(page).toHaveURL(/\?days=365$/);
+    await expect(page.getByText("No job failed in this period.")).toBeVisible();
+    await expect(page.getByText("No pipeline of the default branch has passed yet.")).toBeVisible();
+    await page.getByLabel("Pipelines of").click();
+    await page.getByRole("option", { name: "Default branch" }).click();
+    await expect(page).toHaveURL(/ref=default/);
+
+    // no coverage yet: how a job reports one
+    await page.goto(`${web}/-/analytics/coverage`);
+    await expect(page.getByText(/No pipeline of the default branch reported a coverage/)).toBeVisible();
+    // an unknown tab is not a page
+    await page.goto(`${web}/-/analytics/nope`);
+    await expect(page.getByRole("heading", { name: "Not found" })).toBeVisible();
   } finally {
     await remove();
   }

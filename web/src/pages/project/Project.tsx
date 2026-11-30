@@ -21,6 +21,7 @@ import { Members } from "../../components/Members";
 import { RecentBranchBanner } from "./MrStack";
 import { settingsPage } from "./settingsPages";
 import { chunk } from "../../lazy";
+import type { AnalyticsTab } from "./Analytics";
 
 // each section loads with its first visit (the repository's home needs none of these)
 const mrs = chunk(() => import("./MergeRequests"));
@@ -222,7 +223,8 @@ export function ProjectPage({ id, fullPath, rest }: { id: number; fullPath: stri
                     </CodeLayout>
                   )}
                   {section === "smart_view" && <SmartView ctx={ctx} />}
-                  {section === "analytics" && (more.length === 0 ? <Analytics ctx={ctx} /> : <NotFound />)}
+                  {section === "analytics" &&
+                    (more.length <= 1 && ["", "ci", "coverage"].includes(more[0] ?? "") ? <Analytics ctx={ctx} tab={(more[0] || "health") as AnalyticsTab} /> : <NotFound />)}
                   {section === "ide" && (p.can_write_repository ? <Ide ctx={ctx} refAndPath={tail || ref} /> : <NotFound />)}
                   {(section === "edit" || section === "new" || section === "delete") && (p.can_write_repository ? <EditFile ctx={ctx} refAndPath={tail} mode={section} /> : <NotFound />)}
                   {section === "commits" && <Commits ctx={ctx} refAndPath={tail || ref} />}

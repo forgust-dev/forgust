@@ -21,7 +21,7 @@ use super::{
         awards::mr_reactions, awards::mr_react, awards::issue_reactions, awards::issue_react,
         notifications::mine, notifications::channels, notifications::set_channel, notifications::inbox, notifications::unsubscribe_info, notifications::unsubscribe, notifications::set_mine, notifications::project, notifications::set_project,
         search::search, search::code, search::code_languages, security::findings, security::finding, security::dismiss, security::reopen, security::merge_request, security::scanning, security::set_scanning, security::run_scan,
-        security::group_scanning, security::set_group_scanning, security::admin_scanning, security::set_admin_scanning, tests::pipeline_tests, tests::pipeline_test_cases, tests::mr_tests, coverage::mr_line_coverage, coverage::mr_coverage_change, analytics::project_health,
+        security::group_scanning, security::set_group_scanning, security::admin_scanning, security::set_admin_scanning, tests::pipeline_tests, tests::pipeline_test_cases, tests::mr_tests, coverage::mr_line_coverage, coverage::mr_coverage_change, analytics::project_health, analytics::project_ci, analytics::project_coverage,
         milestones::list, milestones::show, milestones::create, milestones::update, milestones::delete,
         releases::list, releases::show, releases::create, releases::update, releases::delete, releases::add_link, releases::delete_link, releases::upload,
         issues::list, issues::create, issues::show, issues::update, issues::notes, issues::create_note, issues::edit_note,

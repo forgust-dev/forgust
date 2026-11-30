@@ -5339,6 +5339,11 @@ a.status-badge:hover {
 .job-card.dim {
   opacity: 0.4;
 }
+/* the jobs that set the pipeline's duration (Critical path) */
+.job-card.critical {
+  border-color: var(--text-muted);
+  box-shadow: inset 3px 0 0 var(--text-muted);
+}
 .needs-mark {
   padding: 0 6px;
   border-radius: var(--radius-sm);
@@ -8733,6 +8738,14 @@ button.test-case-row:hover {
   line-height: 1;
   transform: translateY(-50%);
 }
+.chart-min {
+  position: absolute;
+  right: 0;
+  bottom: 2px;
+  padding-left: 6px;
+  background: var(--bg);
+  line-height: 1;
+}
 .chart-grid {
   stroke: var(--border);
   stroke-dasharray: 3 3;
@@ -8984,7 +8997,8 @@ a.chart-timeline-mark:focus-visible {
   height: 22px;
   border-radius: var(--radius-sm);
 }
-.code-search-filters .btn[aria-pressed="true"] {
+.code-search-filters .btn[aria-pressed="true"],
+.graph-legend .btn[aria-pressed="true"] {
   border-color: var(--accent);
   background: var(--accent-soft);
   color: var(--accent);
@@ -10282,6 +10296,39 @@ a.chart-timeline-mark:focus-visible {
 }
 .analytics-stats {
   grid-template-columns: repeat(auto-fit, minmax(min(100%, 160px), 1fr));
+}
+.analytics-filters {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+/* rows of a card (jobs, tags): lines between them, no box of their own */
+.analytics-table {
+  display: flex;
+  flex-direction: column;
+}
+.analytics-table .item {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 7px 0;
+  border-top: 1px solid var(--border);
+}
+.analytics-table .item:first-child {
+  padding-top: 0;
+  border-top: 0;
+}
+.analytics-table .item:last-child {
+  padding-bottom: 0;
+}
+.analytics-table .item .grow {
+  min-width: 0;
+}
+.analytics-table .badge + .badge {
+  margin-left: 4px;
+}
+.gantt-track i {
+  min-width: 3px;
 }
 .analytics-wide {
   grid-column: 1 / -1;

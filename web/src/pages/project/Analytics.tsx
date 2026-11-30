@@ -1,7 +1,8 @@
 import { useSearchParams } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
 import { api, timeAgo, type S } from "../../api/client";
-import { Card, ListHead, Q, Stat } from "../../components/ui";
+import { Card, ListHead, Q, Stat, Tabs } from "../../components/ui";
+import { CiTab, CoverageTab } from "./AnalyticsCi";
 import { Segmented } from "../../components/controls";
 import { ColumnChart, Distribution, LineChart, Timeline, day, span } from "../../components/charts";
 import type { Ctx } from "./Project";
@@ -11,9 +12,9 @@ const PERIODS = [
   { value: "90", label: "90 days" },
   { value: "365", label: "1 year" },
 ] as const;
-type Period = (typeof PERIODS)[number]["value"];
+export type Period = (typeof PERIODS)[number]["value"];
 
-const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
+export const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
 
 /** A timing's median as the number, its 90th percentile and how many it covers under it. */
 function TimingStat({ label, t, of, extra }: { label: string; t: S["Timing"]; of: string; extra?: string }) {
@@ -31,15 +32,18 @@ function ages(a: S["OpenAge"]) {
   ];
 }
 
-/** A project's analytics: how fast it answers, reviews and merges, and how often it releases. */
-export function Analytics({ ctx }: { ctx: Ctx }) {
+export type AnalyticsTab = "health" | "ci" | "coverage";
+
+const SUBS: Record<AnalyticsTab, string> = {
+  health: "How fast this project answers, reviews and merges, and how often it releases.",
+  ci: "How long pipelines take and how often they pass, which jobs fail or are slow, how long jobs wait for a runner.",
+  coverage: "How much of the code the tests run, on the default branch and at each tag.",
+};
+
+/** A project's analytics: its health, its CI, its coverage, over a period kept in the address. */
+export function Analytics({ ctx, tab }: { ctx: Ctx; tab: AnalyticsTab }) {
   const [params, setParams] = useSearchParams();
   const days: Period = PERIODS.some((p) => p.value === params.get("days")) ? (params.get("days") as Period) : "90";
-  const q = useQuery({
-    queryKey: ["analytics", ctx.p.id, "health", days],
-    queryFn: () => api.get<S["ProjectHealth"]>(`/projects/${ctx.p.id}/analytics/health?days=${days}`),
-    placeholderData: (prev) => prev,
-  });
   const setDays = (d: Period) =>
     setParams(
       (p) => {
@@ -49,11 +53,34 @@ export function Analytics({ ctx }: { ctx: Ctx }) {
       },
       { replace: true },
     );
+  const keep = days === "90" ? "" : `?days=${days}`;
   return (
     <div className="stack" style={{ gap: 20 }}>
-      <ListHead title="Analytics" sub="How fast this project answers, reviews and merges, and how often it releases.">
+      <ListHead title="Analytics" sub={SUBS[tab]}>
         <Segmented label="Period" value={days} onChange={setDays} options={[...PERIODS]} />
       </ListHead>
+      <Tabs
+        items={[
+          { to: `${ctx.web}/-/analytics${keep}`, label: "Health", end: true },
+          { to: `${ctx.web}/-/analytics/ci${keep}`, label: "CI" },
+          { to: `${ctx.web}/-/analytics/coverage${keep}`, label: "Coverage" },
+        ]}
+      />
+      {tab === "health" && <HealthTab ctx={ctx} days={days} />}
+      {tab === "ci" && <CiTab ctx={ctx} days={days} />}
+      {tab === "coverage" && <CoverageTab ctx={ctx} days={days} />}
+    </div>
+  );
+}
+
+function HealthTab({ ctx, days }: { ctx: Ctx; days: Period }) {
+  const q = useQuery({
+    queryKey: ["analytics", ctx.p.id, "health", days],
+    queryFn: () => api.get<S["ProjectHealth"]>(`/projects/${ctx.p.id}/analytics/health?days=${days}`),
+    placeholderData: (prev) => prev,
+  });
+  return (
+    <>
       <Q q={q}>
         {(h) => {
           const i = h.issues;
@@ -152,6 +179,6 @@ export function Analytics({ ctx }: { ctx: Ctx }) {
           );
         }}
       </Q>
-    </div>
+    </>
   );
 }

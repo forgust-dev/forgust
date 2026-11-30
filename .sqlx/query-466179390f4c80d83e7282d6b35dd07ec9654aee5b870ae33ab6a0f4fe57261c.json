@@ -1,0 +1,52 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT pipeline_id, name, coverage AS \"coverage!\" FROM ci_builds\n            WHERE pipeline_id = ANY($1) AND NOT retried AND coverage IS NOT NULL ORDER BY name, pipeline_id",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "pipeline_id",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "ci_builds",
+            "name": "pipeline_id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "name",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "ci_builds",
+            "name": "name"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "coverage!",
+        "type_info": "Float8",
+        "origin": {
+          "Table": {
+            "table": "ci_builds",
+            "name": "coverage"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Int8Array"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      true
+    ]
+  },
+  "hash": "466179390f4c80d83e7282d6b35dd07ec9654aee5b870ae33ab6a0f4fe57261c"
+}

@@ -1841,6 +1841,40 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/projects/{id}/analytics/ci": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** A project's CI over a period: pipeline durations (median, 95th percentile) and outcomes per week, the jobs that run most with their failures and durations, stage durations, how long jobs wait for a runner by tags, artifact bytes per week. Forgust's own pipelines and child pipelines are left out; a job counts by its latest attempt. */
+        get: operations["project_ci"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/projects/{id}/analytics/coverage": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** A project's coverage over a period: per day, the last finished pipeline of the default branch with a coverage (the average its jobs read from their logs, and the lines of its coverage reports), each job's when several report one, and the newest tags'. */
+        get: operations["project_coverage"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/projects/{id}/analytics/health": {
         parameters: {
             query?: never;
@@ -6183,6 +6217,8 @@ export interface components {
             jobs_running: number;
             /** @description The last 30 days, oldest first (days without pipelines included). */
             pipelines_per_day: components["schemas"]["PipelineDay"][];
+            /** @description How long jobs waited for a runner in the last 30 days, by the tags they asked for. */
+            queue_by_tags: components["schemas"]["QueueTime"][];
             /** Format: int64 */
             runners: number;
             /**
@@ -6192,6 +6228,25 @@ export interface components {
             runners_online: number;
             /** Format: int64 */
             runners_paused: number;
+        };
+        CiAnalytics: {
+            /** @description The jobs that failed most (allowed failures after), at most 10. */
+            failing: components["schemas"]["JobStats"][];
+            /**
+             * Format: int64
+             * @description The newest pipeline of the default branch that passed: its critical path is shown.
+             */
+            latest_default_pipeline_iid?: number | null;
+            pipelines: components["schemas"]["PipelineTotals"];
+            queue: components["schemas"]["QueueTime"][];
+            ref_kind: components["schemas"]["RefKind"];
+            /** Format: date-time */
+            since: string;
+            /** @description The jobs with the longest median duration, at most 10. */
+            slowest: components["schemas"]["JobStats"][];
+            stages: components["schemas"]["StageStats"][];
+            /** @description Every week of the period, oldest first, named by its Monday. */
+            weeks: components["schemas"]["CiWeek"][];
         };
         CiSettingsBody: {
             /** @description Cancel older pipelines of a branch when a new commit's pipeline starts. */
@@ -6208,6 +6263,25 @@ export interface components {
             /** @description Merge requests merge through a merge train (needs pipelines to succeed). */
             merge_trains_enabled?: boolean;
             only_merge_if_pipeline_succeeds: boolean;
+        };
+        CiWeek: {
+            /**
+             * Format: int64
+             * @description Artifacts (not job logs) uploaded that week, in bytes.
+             */
+            artifact_bytes: number;
+            /** Format: double */
+            duration_p50?: number | null;
+            /** Format: double */
+            duration_p95?: number | null;
+            /** Format: int64 */
+            failed: number;
+            /** Format: int64 */
+            other: number;
+            /** Format: int64 */
+            success: number;
+            /** Format: date */
+            week: string;
         };
         CleanupPolicy: {
             enabled: boolean;
@@ -6406,6 +6480,44 @@ export interface components {
              * @description The average of the pipeline's jobs that read a coverage from their log (`coverage:`).
              */
             coverage: number;
+            /** Format: int64 */
+            pipeline_iid: number;
+        };
+        CoverageDay: components["schemas"]["CoveragePoint"] & {
+            /** Format: date */
+            day: string;
+        };
+        CoverageHistory: {
+            /** @description The default branch: per day, its last finished pipeline with a coverage, oldest first. */
+            days: components["schemas"]["CoverageDay"][];
+            /** @description Per job, when more than one job of those pipelines reports a coverage. */
+            jobs: components["schemas"]["JobCoverage"][];
+            /** Format: date-time */
+            since: string;
+            /** @description The newest tags with a coverage, newest first (at most 20). */
+            tags: components["schemas"]["TagCoverage"][];
+        };
+        /**
+         * @description One pipeline's coverage: the average of what its jobs read from their
+         *     logs (`coverage:`), and the lines of its coverage reports.
+         */
+        CoveragePoint: {
+            /**
+             * Format: double
+             * @description Percent, from the job logs.
+             */
+            coverage?: number | null;
+            /** Format: int32 */
+            covered?: number | null;
+            /** Format: date-time */
+            finished_at: string;
+            /** Format: int32 */
+            lines?: number | null;
+            /**
+             * Format: double
+             * @description What to show, in percent: the line coverage of the reports, else the job logs'.
+             */
+            percent?: number | null;
             /** Format: int64 */
             pipeline_iid: number;
         };
@@ -7269,6 +7381,17 @@ export interface components {
             /** Format: date-time */
             updated_at: string;
         };
+        /** @description One job's log coverage per day, when several jobs report one. */
+        JobCoverage: {
+            days: components["schemas"]["JobCoverageDay"][];
+            name: string;
+        };
+        JobCoverageDay: {
+            /** Format: double */
+            coverage: number;
+            /** Format: date */
+            day: string;
+        };
         JobDetail: components["schemas"]["JobDto"] & {
             artifacts: components["schemas"]["Artifact"][];
             /** @description Attempts of this job, newest first (ids). */
@@ -7346,6 +7469,24 @@ export interface components {
             action: string;
             name: string;
             url?: string | null;
+        };
+        /** @description A job, by name, over the period. */
+        JobStats: {
+            /**
+             * Format: int64
+             * @description Failed where failing is allowed (`allow_failure`): the pipeline passes.
+             */
+            allowed_failures: number;
+            duration: components["schemas"]["Spread"];
+            /** Format: int64 */
+            failed: number;
+            name: string;
+            /**
+             * Format: int64
+             * @description Latest attempts that passed or failed.
+             */
+            runs: number;
+            stage: string;
         };
         JobTestCases: {
             /** Format: int64 */
@@ -8461,6 +8602,21 @@ export interface components {
             /** @description One per job that uploaded a report. */
             jobs: components["schemas"]["TestReport"][];
         };
+        PipelineTotals: {
+            /** @description Of the pipelines that passed or failed: from their start to their end. */
+            duration: components["schemas"]["Spread"];
+            /** Format: int64 */
+            failed: number;
+            /**
+             * Format: int64
+             * @description Canceled, skipped, still running or waiting.
+             */
+            other: number;
+            /** Format: int64 */
+            success: number;
+            /** Format: int64 */
+            total: number;
+        };
         PolicyRequest: {
             max_visibility?: string | null;
             project_creation_level: string;
@@ -8717,6 +8873,12 @@ export interface components {
             /** @description Refuse commits without a verified signature. */
             reject_unsigned_commits?: boolean;
         };
+        /** @description How long jobs waited for a runner (from pending to picked up), by the tags they asked for. */
+        QueueTime: {
+            /** @description The job's tags, sorted; none: any runner that takes untagged jobs. */
+            tags: string[];
+            wait: components["schemas"]["Spread"];
+        };
         /** @description A quota and what it holds. */
         QuotaUse: {
             /** @description The project, or the top-level group or personal namespace (its path). */
@@ -8771,6 +8933,12 @@ export interface components {
             /** @description One of the account's recovery codes (case, dashes and spaces do not matter). */
             code: string;
         };
+        /**
+         * @description Which pipelines: of every ref, of the default branch, of merge requests,
+         *     of tags, or of the other branches (`analytics_pipeline` in SQL).
+         * @enum {string}
+         */
+        RefKind: "all" | "default" | "merge_request" | "tag" | "other";
         RefResolved: {
             commit: string;
             path: string;
@@ -9414,6 +9582,15 @@ export interface components {
             visibility: string;
             web_url: string;
         };
+        /** @description A duration over the runs it was measured on, in seconds. */
+        Spread: {
+            /** Format: int64 */
+            count: number;
+            /** Format: double */
+            p50?: number | null;
+            /** Format: double */
+            p95?: number | null;
+        };
         SshKey: {
             /** Format: date-time */
             created_at: string;
@@ -9470,6 +9647,11 @@ export interface components {
             position: number;
             size: number;
             trunk: string;
+        };
+        /** @description A stage, by name: from its first job's start to its last job's end, per pipeline. */
+        StageStats: {
+            duration: components["schemas"]["Spread"];
+            stage: string;
         };
         StartBody: {
             /** @description Target paths changed after the dry run (row id → path). */
@@ -9566,6 +9748,9 @@ export interface components {
             total_size: number;
             /** Format: date-time */
             updated_at: string;
+        };
+        TagCoverage: components["schemas"]["CoveragePoint"] & {
+            tag: string;
         };
         TagDto: {
             annotated: boolean;
@@ -12829,6 +13014,52 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["AiReviewSettings"];
+                };
+            };
+        };
+    };
+    project_ci: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The period, in days up to now: 7 to 365 (90 by default). */
+                days: number | null;
+                /** @description The pipelines of every ref (default), of the default branch, of merge requests, of tags, or of the other branches. */
+                ref_kind: components["schemas"]["RefKind"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CiAnalytics"];
+                };
+            };
+        };
+    };
+    project_coverage: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The period, in days up to now: 7 to 365 (90 by default). */
+                days: number | null;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CoverageHistory"];
                 };
             };
         };

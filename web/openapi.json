@@ -3208,6 +3208,85 @@
         }
       }
     },
+    "/api/v1/projects/{id}/analytics/ci": {
+      "get": {
+        "tags": [
+          "projects"
+        ],
+        "summary": "A project's CI over a period: pipeline durations (median, 95th percentile) and outcomes per week, the jobs that run most with their failures and durations, stage durations, how long jobs wait for a runner by tags, artifact bytes per week. Forgust's own pipelines and child pipelines are left out; a job counts by its latest attempt.",
+        "operationId": "project_ci",
+        "parameters": [
+          {
+            "name": "days",
+            "in": "path",
+            "description": "The period, in days up to now: 7 to 365 (90 by default).",
+            "required": true,
+            "schema": {
+              "type": [
+                "integer",
+                "null"
+              ],
+              "format": "int64"
+            }
+          },
+          {
+            "name": "ref_kind",
+            "in": "path",
+            "description": "The pipelines of every ref (default), of the default branch, of merge requests, of tags, or of the other branches.",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/RefKind"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CiAnalytics"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/projects/{id}/analytics/coverage": {
+      "get": {
+        "tags": [
+          "projects"
+        ],
+        "summary": "A project's coverage over a period: per day, the last finished pipeline of the default branch with a coverage (the average its jobs read from their logs, and the lines of its coverage reports), each job's when several report one, and the newest tags'.",
+        "operationId": "project_coverage",
+        "parameters": [
+          {
+            "name": "days",
+            "in": "path",
+            "description": "The period, in days up to now: 7 to 365 (90 by default).",
+            "required": true,
+            "schema": {
+              "type": [
+                "integer",
+                "null"
+              ],
+              "format": "int64"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CoverageHistory"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/projects/{id}/analytics/health": {
       "get": {
         "tags": [
@@ -11437,7 +11516,8 @@
           "runners",
           "runners_online",
           "runners_paused",
-          "busiest_projects"
+          "busiest_projects",
+          "queue_by_tags"
         ],
         "properties": {
           "busiest_projects": {
@@ -11467,6 +11547,13 @@
             },
             "description": "The last 30 days, oldest first (days without pipelines included)."
           },
+          "queue_by_tags": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/QueueTime"
+            },
+            "description": "How long jobs waited for a runner in the last 30 days, by the tags they asked for."
+          },
           "runners": {
             "type": "integer",
             "format": "int64"
@@ -11479,6 +11566,72 @@
           "runners_paused": {
             "type": "integer",
             "format": "int64"
+          }
+        }
+      },
+      "CiAnalytics": {
+        "type": "object",
+        "required": [
+          "since",
+          "ref_kind",
+          "pipelines",
+          "weeks",
+          "failing",
+          "slowest",
+          "stages",
+          "queue"
+        ],
+        "properties": {
+          "failing": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/JobStats"
+            },
+            "description": "The jobs that failed most (allowed failures after), at most 10."
+          },
+          "latest_default_pipeline_iid": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "The newest pipeline of the default branch that passed: its critical path is shown."
+          },
+          "pipelines": {
+            "$ref": "#/components/schemas/PipelineTotals"
+          },
+          "queue": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/QueueTime"
+            }
+          },
+          "ref_kind": {
+            "$ref": "#/components/schemas/RefKind"
+          },
+          "since": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "slowest": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/JobStats"
+            },
+            "description": "The jobs with the longest median duration, at most 10."
+          },
+          "stages": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/StageStats"
+            }
+          },
+          "weeks": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/CiWeek"
+            },
+            "description": "Every week of the period, oldest first, named by its Monday."
           }
         }
       },
@@ -11524,6 +11677,53 @@
           },
           "only_merge_if_pipeline_succeeds": {
             "type": "boolean"
+          }
+        }
+      },
+      "CiWeek": {
+        "type": "object",
+        "required": [
+          "week",
+          "success",
+          "failed",
+          "other",
+          "artifact_bytes"
+        ],
+        "properties": {
+          "artifact_bytes": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Artifacts (not job logs) uploaded that week, in bytes."
+          },
+          "duration_p50": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "format": "double"
+          },
+          "duration_p95": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "format": "double"
+          },
+          "failed": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "other": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "success": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "week": {
+            "type": "string",
+            "format": "date"
           }
         }
       },
@@ -12108,6 +12308,109 @@
             "type": "number",
             "format": "double",
             "description": "The average of the pipeline's jobs that read a coverage from their log (`coverage:`)."
+          },
+          "pipeline_iid": {
+            "type": "integer",
+            "format": "int64"
+          }
+        }
+      },
+      "CoverageDay": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/CoveragePoint"
+          },
+          {
+            "type": "object",
+            "required": [
+              "day"
+            ],
+            "properties": {
+              "day": {
+                "type": "string",
+                "format": "date"
+              }
+            }
+          }
+        ]
+      },
+      "CoverageHistory": {
+        "type": "object",
+        "required": [
+          "since",
+          "days",
+          "jobs",
+          "tags"
+        ],
+        "properties": {
+          "days": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/CoverageDay"
+            },
+            "description": "The default branch: per day, its last finished pipeline with a coverage, oldest first."
+          },
+          "jobs": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/JobCoverage"
+            },
+            "description": "Per job, when more than one job of those pipelines reports a coverage."
+          },
+          "since": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "tags": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/TagCoverage"
+            },
+            "description": "The newest tags with a coverage, newest first (at most 20)."
+          }
+        }
+      },
+      "CoveragePoint": {
+        "type": "object",
+        "description": "One pipeline's coverage: the average of what its jobs read from their\nlogs (`coverage:`), and the lines of its coverage reports.",
+        "required": [
+          "pipeline_iid",
+          "finished_at"
+        ],
+        "properties": {
+          "coverage": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "format": "double",
+            "description": "Percent, from the job logs."
+          },
+          "covered": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32"
+          },
+          "finished_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "lines": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32"
+          },
+          "percent": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "format": "double",
+            "description": "What to show, in percent: the line coverage of the reports, else the job logs'."
           },
           "pipeline_iid": {
             "type": "integer",
@@ -14944,6 +15247,42 @@
           }
         }
       },
+      "JobCoverage": {
+        "type": "object",
+        "description": "One job's log coverage per day, when several jobs report one.",
+        "required": [
+          "name",
+          "days"
+        ],
+        "properties": {
+          "days": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/JobCoverageDay"
+            }
+          },
+          "name": {
+            "type": "string"
+          }
+        }
+      },
+      "JobCoverageDay": {
+        "type": "object",
+        "required": [
+          "day",
+          "coverage"
+        ],
+        "properties": {
+          "coverage": {
+            "type": "number",
+            "format": "double"
+          },
+          "day": {
+            "type": "string",
+            "format": "date"
+          }
+        }
+      },
       "JobDetail": {
         "allOf": [
           {
@@ -15216,6 +15555,43 @@
               "string",
               "null"
             ]
+          }
+        }
+      },
+      "JobStats": {
+        "type": "object",
+        "description": "A job, by name, over the period.",
+        "required": [
+          "name",
+          "stage",
+          "runs",
+          "failed",
+          "allowed_failures",
+          "duration"
+        ],
+        "properties": {
+          "allowed_failures": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Failed where failing is allowed (`allow_failure`): the pipeline passes."
+          },
+          "duration": {
+            "$ref": "#/components/schemas/Spread"
+          },
+          "failed": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "name": {
+            "type": "string"
+          },
+          "runs": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Latest attempts that passed or failed."
+          },
+          "stage": {
+            "type": "string"
           }
         }
       },
@@ -18625,6 +19001,39 @@
           }
         ]
       },
+      "PipelineTotals": {
+        "type": "object",
+        "required": [
+          "total",
+          "success",
+          "failed",
+          "other",
+          "duration"
+        ],
+        "properties": {
+          "duration": {
+            "$ref": "#/components/schemas/Spread",
+            "description": "Of the pipelines that passed or failed: from their start to their end."
+          },
+          "failed": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "other": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Canceled, skipped, still running or waiting."
+          },
+          "success": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "total": {
+            "type": "integer",
+            "format": "int64"
+          }
+        }
+      },
       "PolicyRequest": {
         "type": "object",
         "required": [
@@ -19362,6 +19771,26 @@
           }
         }
       },
+      "QueueTime": {
+        "type": "object",
+        "description": "How long jobs waited for a runner (from pending to picked up), by the tags they asked for.",
+        "required": [
+          "tags",
+          "wait"
+        ],
+        "properties": {
+          "tags": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "The job's tags, sorted; none: any runner that takes untagged jobs."
+          },
+          "wait": {
+            "$ref": "#/components/schemas/Spread"
+          }
+        }
+      },
       "QuotaUse": {
         "type": "object",
         "description": "A quota and what it holds.",
@@ -19519,6 +19948,17 @@
             "description": "One of the account's recovery codes (case, dashes and spaces do not matter)."
           }
         }
+      },
+      "RefKind": {
+        "type": "string",
+        "description": "Which pipelines: of every ref, of the default branch, of merge requests,\nof tags, or of the other branches (`analytics_pipeline` in SQL).",
+        "enum": [
+          "all",
+          "default",
+          "merge_request",
+          "tag",
+          "other"
+        ]
       },
       "RefResolved": {
         "type": "object",
@@ -21413,6 +21853,33 @@
           }
         }
       },
+      "Spread": {
+        "type": "object",
+        "description": "A duration over the runs it was measured on, in seconds.",
+        "required": [
+          "count"
+        ],
+        "properties": {
+          "count": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "p50": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "format": "double"
+          },
+          "p95": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "format": "double"
+          }
+        }
+      },
       "SshKey": {
         "type": "object",
         "required": [
@@ -21588,6 +22055,22 @@
             "minimum": 0
           },
           "trunk": {
+            "type": "string"
+          }
+        }
+      },
+      "StageStats": {
+        "type": "object",
+        "description": "A stage, by name: from its first job's start to its last job's end, per pipeline.",
+        "required": [
+          "stage",
+          "duration"
+        ],
+        "properties": {
+          "duration": {
+            "$ref": "#/components/schemas/Spread"
+          },
+          "stage": {
             "type": "string"
           }
         }
@@ -21811,6 +22294,24 @@
             "format": "date-time"
           }
         }
+      },
+      "TagCoverage": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/CoveragePoint"
+          },
+          {
+            "type": "object",
+            "required": [
+              "tag"
+            ],
+            "properties": {
+              "tag": {
+                "type": "string"
+              }
+            }
+          }
+        ]
       },
       "TagDto": {
         "type": "object",

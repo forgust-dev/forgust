@@ -866,7 +866,7 @@ pub async fn retry_job(state: &AppState, build: &Build, user_id: Option<i64>) ->
     let mut tx = state.db.begin().await?;
     let b = forgust_db::ci::build_for_update(&mut tx, build.id).await?.context("job vanished")?;
     anyhow::ensure!(is_complete(&b.status) && !b.retried, "only finished jobs can be retried");
-    forgust_db::ci::mark_retried(&mut *tx, b.id).await?;
+    forgust_db::ci::mark_retried(&mut tx, b.id).await?;
     let resource_group = forgust_db::ci::resource_group_of(&mut *tx, b.id).await?.map(|(_, g)| g);
     // a built-in Renovate job runs as its bot, a scanner as who turned it
     // on, whoever retries it (ADR-0023, ADR-0024)
