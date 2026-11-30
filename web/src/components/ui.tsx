@@ -320,13 +320,25 @@ export function NewSecret({ token, username }: { token: string; username?: strin
  *  (SectionTabs, the menu, the bar at the bottom of a phone). */
 export const FrameNames = createContext<readonly string[]>([]);
 
+/** List titles that name a tab in other words: "Pipeline schedules" is the Schedules tab. A
+ *  title from people's own words (a milestone's) never matches. */
+const TAB_TITLES: Record<string, string> = {
+  "pipeline schedules": "schedules",
+  "general settings": "general",
+  "repository settings": "repository",
+  "merge request settings": "merge requests",
+  "ci/cd settings": "ci/cd",
+  "automation settings": "automation",
+  "integration settings": "integrations",
+};
+
 /** The top of a list page: a title, an optional line under it, actions on the right. A
- *  title that says what the frame already names ("Issues", "CI/CD settings") is left to
+ *  title that names what the frame already names ("Issues", "CI/CD settings") is left to
  *  assistive tech: the page starts with its line and its actions. */
 export function ListHead({ title, sub, children }: { title: ReactNode; sub?: ReactNode; children?: ReactNode }) {
   const names = useContext(FrameNames);
   const t = typeof title === "string" ? title.toLowerCase() : null;
-  const said = t != null && names.some((n) => t === n.toLowerCase() || t.endsWith(` ${n.toLowerCase()}`));
+  const said = t != null && names.some((n) => t === n.toLowerCase() || TAB_TITLES[t] === n.toLowerCase());
   if (said && !sub && !children) return <h1 className="visually-hidden">{title}</h1>;
   return (
     <header className="list-head">

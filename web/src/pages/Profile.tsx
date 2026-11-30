@@ -24,7 +24,6 @@ export function Profile() {
   return (
     <div className="page">
       <div className="admin-head">
-        <p className="eyebrow">Your settings</p>
         <h1>{profilePage(loc.pathname)?.label ?? "Your settings"}</h1>
       </div>
       <Routes>

@@ -1767,6 +1767,21 @@ a.milestone-chip:hover {
   margin-left: 2px;
   color: var(--text-faint);
 }
+/* the admin area's and your settings' card: what you are in, not a switcher */
+.top-context.area,
+.top-context.area:hover {
+  border-color: var(--border-strong);
+  cursor: default;
+}
+.top-context .area-tile {
+  background: var(--accent-soft);
+  color: var(--accent-ink);
+}
+.top-context .avatar {
+  width: 22px;
+  height: 22px;
+  font-size: 11px;
+}
 /* a phone: the card is the tile and the name; what the page is, its own title says */
 @media (max-width: 600px) {
   .top-context {
@@ -2190,29 +2205,6 @@ kbd {
   margin-bottom: 6px;
   font-size: 13px;
 }
-.side-context {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  padding: 8px 10px;
-  color: var(--text);
-  font-weight: 600;
-  margin: 6px 0 10px;
-  border: 1px solid var(--side-active-ring);
-  border-radius: var(--radius-lg);
-  background: var(--bg);
-  font-family: var(--display);
-  font-size: 15px;
-  letter-spacing: -0.01em;
-  width: 100%;
-  /* the sidebar scrolls instead: folded, it hides its overflow, and that would let
-     it shrink while the list under it still overflows (it jumped as it folded) */
-  flex-shrink: 0;
-  transition: background-color 160ms ease, border-color 160ms ease, width 0s;
-}
-.side-context:hover {
-  text-decoration: none;
-}
 /* folded: each entry becomes a square around its icon, the labels fade */
 .sidebar.collapsed .side-link {
   width: 36px;
@@ -2222,19 +2214,6 @@ kbd {
 }
 .sidebar.collapsed .side-link.active {
   box-shadow: none;
-}
-.sidebar.collapsed .side-context {
-  width: 44px;
-  overflow: hidden;
-  border-color: transparent;
-  background: none;
-  transition: background-color 160ms ease, border-color 160ms ease, width 0s linear 240ms;
-}
-.side-context .tile {
-  transition: transform 240ms var(--ease-in-out);
-}
-.sidebar.collapsed .side-context .tile {
-  transform: translateX(-8px);
 }
 /* one line, folded too: there each entry is a 36px square, and a label that
    wraps in it makes its entry taller than the others */
@@ -2246,12 +2225,10 @@ kbd {
   text-overflow: ellipsis;
 }
 .side-label,
-.side-context-text,
 .side-version {
   transition: opacity 180ms var(--ease-out) 60ms;
 }
 .sidebar.collapsed .side-label,
-.sidebar.collapsed .side-context-text,
 .sidebar.collapsed .side-version {
   opacity: 0;
   transition-duration: 120ms;
@@ -2323,12 +2300,6 @@ kbd {
   height: 56px;
   border-radius: 12px;
   font-size: 28px;
-}
-.side-context .tile {
-  width: 30px;
-  height: 30px;
-  border-radius: 8px;
-  font-size: 15px;
 }
 .page-head {
   padding-bottom: 14px;
@@ -2636,16 +2607,6 @@ kbd {
   margin: 2px 0 0;
   font-size: 24px;
 }
-/* the admin area's and your settings' card at the top of the sidebar: what it is, then its name */
-.side-context-text {
-  display: flex;
-  flex-direction: column;
-  min-width: 0;
-  line-height: 1.2;
-}
-.side-context .side-context-text {
-  flex: 1;
-}
 /* the switcher's menu (the top bar's card): home, the groups above, recent projects, the search */
 .switcher-menu {
   min-width: 240px;
@@ -2669,33 +2630,6 @@ kbd {
 }
 .switcher-menu kbd {
   margin-left: auto;
-}
-/* the admin area's and your settings' card: what you are in, not a switcher */
-.side-context.area {
-  cursor: default;
-}
-.side-context .area-tile {
-  background: var(--accent-soft);
-  color: var(--accent-ink);
-}
-.side-context .avatar {
-  flex: none;
-  width: 30px;
-  height: 30px;
-  font-size: 14px;
-  transition: transform 240ms var(--ease-in-out);
-}
-.sidebar.collapsed .side-context .avatar {
-  transform: translateX(-8px);
-}
-/* what the card is (a project, an organization…): above its name */
-.side-context-kind {
-  margin-bottom: 1px;
-  color: var(--text-faint);
-  font-family: var(--sans);
-  font-size: 11px;
-  font-weight: 600;
-  letter-spacing: 0;
 }
 /* what to do about the checks: its own card under them */
 .readiness > .merge-box {
@@ -9073,7 +9007,6 @@ button.test-case-row:hover {
   .sidebar,
   .app::before,
   .side-link,
-  .side-context .tile,
   .scrim,
   .ready-ring .done,
   .segmented::before {

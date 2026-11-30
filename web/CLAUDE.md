@@ -102,16 +102,21 @@ is the usual size: Save in a section, a window's buttons.
 - The top bar names the project or group you are in, after the logo: its card (`TopContext`
   in `shell/Shell.tsx`), with the groups it sits in, opens the switcher: home, those groups,
   recent projects, the search. While the next page loads, the card keeps the one shown, as the
-  sidebar keeps its menu (`useShellView`). The admin area's and your settings' cards stay at
-  the top of the sidebar.
+  sidebar keeps its menu (`useShellView`). The admin area and your settings have their card
+  there too, which only names them.
 - A project's menu lists its sections and does not unfold. A section's own pages are tabs under
   the top bar (`SectionTabs`, from the entry's `children` in `shell/navItems.tsx`): Code's
   Files, Smart View, Commits…, Issues' Issues, Milestones and Labels. The page's tab is marked
-  as the menu marks its current entry, so only filters are underlined. A page that is a tab
-  gets no crumb: the breadcrumbs carry what is deeper ("Merge requests / !2").
-- A list page's title that says what the frame already names ("Issues", "CI/CD settings") is
-  not shown: `ListHead` reads `FrameNames` and leaves it to assistive tech, so the page starts
-  with its line and its actions. A button that only led to a sibling page goes: it is a tab.
+  as the menu marks its current entry, so only filters are underlined. A section without
+  pages of its own (Merge requests, Members) is its one tab: the band is on every page of a
+  project, so a word on screen always names the page, the menu folded or on a phone. A page
+  that is a tab gets no crumb: the breadcrumbs carry what is deeper ("Merge requests / !2");
+  a group's page that its menu names gets none either.
+- A list page's title that names its section or tab, word for word or by a name listed in
+  `TAB_TITLES` ("CI/CD settings"), is not shown: `ListHead` reads `FrameNames` and leaves it to
+  assistive tech, so the page starts with its line and its actions. A title from people's own
+  words never matches. Only a project's pages do this, the band naming them; elsewhere the
+  title stays. A button that only led to a sibling page goes: it is a tab.
 - A tab says one more thing under its name only when it matters (`useTabNotes`): main's
   pipeline failed, a schedule still on whose last run failed, production waits or failed,
   critical or high findings, the next milestone within two weeks or late, issues given to you,

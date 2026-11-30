@@ -238,7 +238,8 @@ function ContextSwitcher({
 /** The top bar's card (ContextSwitcher) for the project or group the page is in, kept
  *  while the next page loads, as the sidebar keeps its menu. */
 function TopContext({ onNavigate }: { onNavigate: () => void }) {
-  const { nav } = useShellView();
+  const { user } = useSession();
+  const { nav, area } = useShellView();
   if (nav.kind === "project") {
     const p = nav.project;
     return <ContextSwitcher tile={<Tile name={p.name} src={p.avatar_url} />} name={p.name} ancestors={p.ancestors} title={p.full_path} projectId={p.id} onNavigate={onNavigate} />;
@@ -247,7 +248,21 @@ function TopContext({ onNavigate }: { onNavigate: () => void }) {
     const g = nav.group;
     return <ContextSwitcher tile={<Tile name={g.name} src={g.avatar_url} group />} name={g.name} ancestors={g.ancestors} title={g.full_path} onNavigate={onNavigate} />;
   }
+  if (area === "admin") return <AreaCard tile={<span className="tile area-tile"><Shield size={13} /></span>} name="Admin area" title="The instance's administration" />;
+  if (area === "settings" && user) return <AreaCard tile={<Avatar name={user.name || user.username} src={user.avatar_url} />} name="Your settings" title={`@${user.username}`} />;
   return null;
+}
+
+/** The admin area's or your settings' card in the top bar: what you are in, not a switcher. */
+function AreaCard({ tile, name, title }: { tile: ReactNode; name: string; title: string }) {
+  return (
+    <div className="top-context area" title={title}>
+      <span className="top-context-tile" aria-hidden="true">
+        {tile}
+      </span>
+      <span className="top-context-name">{name}</span>
+    </div>
+  );
 }
 
 /** On a small screen, a project's sections also sit in a bar at the bottom: all of them up
@@ -431,8 +446,11 @@ function SectionTabs() {
   const p = nav.kind === "project" ? nav.project : null;
   const items = nav.kind === "project" ? projectItems(nav.project, nav.ref ?? nav.project.default_branch ?? "main") : [];
   const { section, tab } = sectionOf(items, pathname);
-  const tabs = section?.children ?? [];
-  const notes = useTabNotes(tabs.length > 1 ? p : null, section?.label, nav.kind === "project" ? (nav.ref ?? nav.project.default_branch ?? "main") : "main", tab?.to);
+  // a section without pages of its own (Merge requests, Members) is its one tab: the band
+  // is there on every page of a project, so something on screen always names the page
+  const tabs = section?.children?.length ? section.children : section ? [section] : [];
+  const current = tab ?? (section?.children?.length ? undefined : section);
+  const notes = useTabNotes(section ? p : null, section?.label, nav.kind === "project" ? (nav.ref ?? nav.project.default_branch ?? "main") : "main", tab?.to);
   const bar = useRef<HTMLElement>(null);
   // on a small screen they slide sideways: the page's tab comes into view, the band alone
   // moving (scrollIntoView would also scroll the page up to it)
@@ -445,11 +463,11 @@ function SectionTabs() {
     if (r.left < b.left) el.scrollLeft += r.left - b.left - 8;
     else if (r.right > b.right) el.scrollLeft += r.right - b.right + 28;
   }, [tab?.to]);
-  if (!p || !section || tabs.length < 2) return null;
+  if (!p || !section) return null;
   return (
     <nav className="section-tabs" aria-label={`${section.label}'s pages`} ref={bar}>
       {tabs.map((t) => (
-        <SectionTab key={t.to + t.label} item={t} current={t === tab} note={notes[t.label]} />
+        <SectionTab key={t.to + t.label} item={t} current={t === current} note={notes[t.label]} />
       ))}
     </nav>
   );
@@ -558,37 +576,16 @@ function Sidebar({ collapsed, setCollapsed, mobileOpen, closeMobile }: { collaps
     setShown({ ...level, since: Date.now(), enter });
   }
 
-  let header: ReactNode = null;
   let items: Item[];
   const sections = nav.kind === "project" ? projectItems(nav.project, nav.ref ?? nav.project.default_branch ?? "main", mrs.data?.opened, issues.data?.opened) : [];
-  // a project's or a group's card is in the top bar (TopContext); an area's stays here
+  // what you are in is named by the card in the top bar (TopContext)
   if (nav.kind === "project" && !mainMenu) {
     items = sections;
   } else if (nav.kind === "group") {
     items = groupItems(nav.group);
   } else if (area === "admin") {
-    header = (
-      <div className="side-context area" title="The instance's administration">
-        <span className="tile area-tile" aria-hidden="true">
-          <Shield size={16} />
-        </span>
-        <span className="side-context-text">
-          <span className="side-context-kind">Instance</span>
-          <span className="ellipsis">Admin area</span>
-        </span>
-      </div>
-    );
     items = areaItems("/admin", ADMIN_PAGES, ADMIN_ICONS);
   } else if (area === "settings" && user) {
-    header = (
-      <div className="side-context area" title={`@${user.username}`}>
-        <Avatar name={user.name || user.username} src={user.avatar_url} />
-        <span className="side-context-text">
-          <span className="side-context-kind">Account</span>
-          <span className="ellipsis">Your settings</span>
-        </span>
-      </div>
-    );
     items = areaItems("/profile", PROFILE_PAGES, PROFILE_ICONS);
   } else if (pending || hold) {
     items = [];
@@ -616,7 +613,6 @@ function Sidebar({ collapsed, setCollapsed, mobileOpen, closeMobile }: { collaps
               <span className="side-label grow">{back.label}</span>
             </Link>
           )}
-          {header}
           <nav className="side-items">
             {items.map((it) => (
               <SideLink key={it.to + it.label} item={it} collapsed={c} onNavigate={closeMobile} />
@@ -669,6 +665,9 @@ function Breadcrumbs() {
   if (nav.kind === "project" && items.length) {
     const { section, tab } = sectionOf(projectItems(nav.project, nav.ref ?? nav.project.default_branch ?? "main"), pathname);
     if (section && items.every((c) => c.label === section.label || c.label === tab?.label)) items = [];
+  } else if (nav.kind === "group" && items.length) {
+    const entry = groupItems(nav.group).find((it) => isCurrent(it, pathname));
+    if (entry && items.every((c) => c.label === entry.label)) items = [];
   }
   if (items.length === 0) return <div className="grow" />;
   return (

@@ -27,7 +27,6 @@ export function Admin() {
   return (
     <div className="page">
       <div className="admin-head">
-        <p className="eyebrow">Admin area</p>
         <h1>{adminPage(loc.pathname)?.label ?? "Administration"}</h1>
       </div>
       <Routes>
