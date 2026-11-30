@@ -2608,6 +2608,7 @@ kbd {
   display: inline-flex;
   align-items: center;
   gap: 5px;
+  max-width: 200px;
   color: var(--text-faint);
   font-size: 11.5px;
   font-weight: 500;

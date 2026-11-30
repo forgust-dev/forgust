@@ -113,8 +113,9 @@ is the usual size: Save in a section, a window's buttons.
   not shown: `ListHead` reads `FrameNames` and leaves it to assistive tech, so the page starts
   with its line and its actions. A button that only led to a sibling page goes: it is a tab.
 - A tab says one more thing under its name only when it matters (`useTabNotes`): main's
-  pipeline failed, production waits or failed, critical or high findings, the next milestone
-  within two weeks or late, issues given to you. Most tabs say nothing: a count or the latest
+  pipeline failed, a schedule still on whose last run failed, production waits or failed,
+  critical or high findings, the next milestone within two weeks or late, issues given to you,
+  files changed in the web IDE and not committed. Most tabs say nothing: a count or the latest
   item is not worth a line.
 - On a screen of 900 px or less, a project's sections sit in a bar at the bottom
   (`BottomBar`): all of them up to five, else the first four and More. ☰ opens the main menu

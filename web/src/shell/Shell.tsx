@@ -44,6 +44,7 @@ import { IS_MAC, MOD } from "./platform";
 import { ADMIN_PAGES } from "../pages/adminPages";
 import { PROFILE_PAGES } from "../pages/profilePages";
 import { InboxBell } from "../components/Inbox";
+import { loadDrafts } from "../pages/project/ide/store";
 
 
 /** An entry of the menu: a section, whose own pages are the tabs under the top bar
@@ -324,7 +325,8 @@ function sectionOf(items: Item[], pathname: string): { section?: Item; tab?: Ite
 }
 
 /** What a tab says under its name: only what matters there, a failure, something that
- *  waits, a risk, a date close by, work given to you; most tabs say nothing. */
+ *  waits, a risk, a date close by, work given to you or left in the web IDE; most tabs
+ *  say nothing. */
 type TabNote = { text: string; tone?: "danger" | "warn" };
 
 /** Days from today to a date (`YYYY-MM-DD`), in the reader's own days. */
@@ -335,12 +337,24 @@ function daysTo(d: string) {
 }
 
 /** The notes of a section's tabs, by the tab's name. Each one asks only while its
- *  section's tabs show, with the key its own page uses: one request between them. */
-function useTabNotes(p: S["ProjectDetail"] | null, section?: string): Record<string, TabNote> {
+ *  section's tabs show, with the key its own page uses: one request between them. `ref`:
+ *  the ref being read; `at`: the tab open, so the web IDE's work is read again on leaving it. */
+function useTabNotes(p: S["ProjectDetail"] | null, section: string | undefined, ref: string, at?: string): Record<string, TabNote> {
   const { user } = useSession();
   const id = p?.id ?? 0;
   const main = p?.default_branch ?? "main";
   const on = (s: string) => !!p && section === s;
+  const schedules = useQuery({
+    queryKey: ["schedules", id],
+    queryFn: () => api.get<S["ScheduleDto"][]>(`/projects/${id}/pipeline_schedules`),
+    enabled: on("Pipelines") && !!p?.can_push,
+  });
+  // what the web IDE keeps of this ref in this browser, not committed yet
+  const drafts = useQuery({
+    queryKey: ["ide-drafts", user?.id, id, ref, at],
+    queryFn: () => loadDrafts({ userId: user!.id, projectId: id, ref }),
+    enabled: on("Code") && !!user && !!p?.can_write_repository,
+  });
   const pipeline = useQuery({
     queryKey: ["pipelines", id, "latest", main],
     queryFn: () => api.get<S["PipelineSummary"][]>(`/projects/${id}/pipelines${qs({ ref: main, per_page: 1 })}`),
@@ -382,6 +396,11 @@ function useTabNotes(p: S["ProjectDetail"] | null, section?: string): Record<str
   else if (next && days <= 14) notes.Milestones = { text: `${next.title} ${days === 0 ? "today" : days === 1 ? "tomorrow" : `in ${days} days`}` };
   const n = mine.data?.issues.length ?? 0;
   if (n > 0) notes.Issues = { text: `${n} assigned to you` };
+  // a schedule still on, whose last run failed: nobody watches it run
+  const broken = (schedules.data ?? []).filter((s) => s.active && s.last_pipeline?.[1] === "failed");
+  if (broken.length) notes.Schedules = { text: broken.length > 1 ? `${broken.length} failed` : `${broken[0].description} failed`, tone: "danger" };
+  const files = drafts.data ? Object.keys(drafts.data.drafts).length : 0;
+  if (files > 0) notes["Web IDE"] = { text: `${files} ${files === 1 ? "file" : "files"} not committed`, tone: "warn" };
   return notes;
 }
 
@@ -396,7 +415,7 @@ function SectionTab({ item, current, note }: { item: Item; current: boolean; not
       {note && (
         <span className="section-tab-note">
           {note.tone && <span className={`dot ${note.tone}`} aria-hidden="true" />}
-          {note.text}
+          <span className="ellipsis">{note.text}</span>
         </span>
       )}
     </Link>
@@ -413,7 +432,7 @@ function SectionTabs() {
   const items = nav.kind === "project" ? projectItems(nav.project, nav.ref ?? nav.project.default_branch ?? "main") : [];
   const { section, tab } = sectionOf(items, pathname);
   const tabs = section?.children ?? [];
-  const notes = useTabNotes(tabs.length > 1 ? p : null, section?.label);
+  const notes = useTabNotes(tabs.length > 1 ? p : null, section?.label, nav.kind === "project" ? (nav.ref ?? nav.project.default_branch ?? "main") : "main", tab?.to);
   const bar = useRef<HTMLElement>(null);
   // on a small screen they slide sideways: the page's tab comes into view, the band alone
   // moving (scrollIntoView would also scroll the page up to it)
