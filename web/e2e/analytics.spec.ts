@@ -25,6 +25,11 @@ test("a project's analytics: response times, weekly activity, open ages, the per
     await expect(ages.getByText("Under a week")).toBeVisible();
     await expect(ages.getByText("None 1–4 weeks, 1–3 months, 3–12 months, over a year")).toBeVisible();
     await expect(page.getByText("No release yet.")).toBeVisible();
+    // the first commit, counted in the background: its author shows up
+    const people = page.locator(".card", { has: page.locator(".card-head", { hasText: /^Contributors$/ }) });
+    await expect(people.getByText("Half of the commits by")).toBeVisible({ timeout: 15_000 });
+    await expect(people.getByRole("group", { name: "Authors with the most commits" }).getByText("E2E")).toBeVisible();
+    await expect(page.getByText("No review in this period.")).toBeVisible();
 
     // the period is kept in the address
     await page.getByRole("radio", { name: "1 year" }).click();

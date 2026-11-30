@@ -1,0 +1,48 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "WITH ev AS (\n             -- as the health page's first review: of merge requests people (not bots) opened\n             SELECT n.author_id AS who, n.merge_request_id AS mr\n               FROM notes n JOIN merge_requests m ON m.id = n.merge_request_id LEFT JOIN users a ON a.id = m.author_id\n              WHERE m.project_id = ANY($1) AND n.created_at >= $2 AND NOT n.internal\n                AND (a.id IS NULL OR a.user_type = 'human')\n                AND COALESCE(n.author_id::text, '@' || n.imported_author)\n                    IS DISTINCT FROM COALESCE(m.author_id::text, '@' || m.imported_author)\n                AND (CASE WHEN n.system THEN n.body IN ('approved', 'requested changes') ELSE n.head_sha IS NOT NULL END)\n             UNION\n             SELECT m.merged_by, m.id FROM merge_requests m LEFT JOIN users a ON a.id = m.author_id\n              WHERE m.project_id = ANY($1) AND m.merged_at >= $2 AND m.merged_by IS DISTINCT FROM m.author_id\n                AND (a.id IS NULL OR a.user_type = 'human')\n           )\n           SELECT u.username AS \"username!\", u.name AS \"name!\", count(DISTINCT ev.mr) AS \"reviews!\"\n             FROM ev JOIN users u ON u.id = ev.who\n            WHERE u.user_type = 'human'\n            GROUP BY u.id ORDER BY 3 DESC, u.username",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "username!",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "users",
+            "name": "username"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "name!",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "users",
+            "name": "name"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "reviews!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Int8Array",
+        "Timestamptz"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      null
+    ]
+  },
+  "hash": "98a5e710fe7eb48b618c7d070c6c474cdbf9e0dce6068d64241ecfda0299524c"
+}

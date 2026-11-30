@@ -1858,6 +1858,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/projects/{id}/analytics/contributors": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** A project's contributors over a period: commit authors of the default branch (new, returning, the fewest who wrote half the commits), active authors per week, reviewers, and how long merged work waited for a release (all of it, and fixes). The commits are counted in the background: right after an upgrade or a first push, `counted` is false and a count is on its way. */
+        get: operations["project_contributors"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/projects/{id}/analytics/coverage": {
         parameters: {
             query?: never;
@@ -6466,6 +6483,84 @@ export interface components {
             total: number;
             username: string;
         };
+        Contributor: {
+            /** Format: int64 */
+            commits: number;
+            /**
+             * Format: date
+             * @description Their first commit on the default branch.
+             */
+            first_day: string;
+            /** @description The name in their latest commit. */
+            name: string;
+            /** @description Their account, when one has the commit email confirmed. */
+            username?: string | null;
+        };
+        ContributorWeek: {
+            /**
+             * Format: int64
+             * @description People who committed that week.
+             */
+            active: number;
+            /**
+             * Format: int64
+             * @description Of them, those whose first commit it was.
+             */
+            new: number;
+            /** Format: date */
+            week: string;
+        };
+        Contributors: {
+            /** Format: int64 */
+            authors: number;
+            /**
+             * Format: int64
+             * @description The fewest authors who wrote half of the period's commits.
+             */
+            bus_factor?: number | null;
+            /**
+             * Format: int64
+             * @description Commits of the period on the default branch (merges left out).
+             */
+            commits: number;
+            /** @description The commits of the default branch have been counted (false right after an upgrade or a first push: counting runs in the background). */
+            counted: boolean;
+            /** @description Of them, fixes: a title starting with `fix` (Conventional Commits) or a `bug` label. */
+            fix_to_release: components["schemas"]["Timing"];
+            /** @description Merge requests released in the period: from their merge to the release that has them. */
+            merge_to_release: components["schemas"]["Timing"];
+            /**
+             * Format: int64
+             * @description Authors whose first commit is in the period.
+             */
+            new_authors: number;
+            /**
+             * Format: int64
+             * @description Authors who had committed before the period too.
+             */
+            returning_authors: number;
+            /**
+             * Format: int64
+             * @description The fewest reviewers who did half of the period's reviews.
+             */
+            review_bus_factor?: number | null;
+            /** Format: int64 */
+            reviewers: number;
+            /**
+             * Format: int64
+             * @description Merge requests reviewed in the period, counted once per reviewer.
+             */
+            reviews: number;
+            /** Format: date-time */
+            since: string;
+            /** @description The authors with the most commits in the period, at most 20. */
+            top: components["schemas"]["Contributor"][];
+            /** @description The reviewers with the most reviews, at most 20. */
+            top_reviewers: components["schemas"]["ReviewerCount"][];
+            /** @description The history is longer than the count reads: only its newest commits count. */
+            truncated: boolean;
+            weeks: components["schemas"]["ContributorWeek"][];
+        };
         Counts: {
             /** Format: int64 */
             issues: number;
@@ -9194,6 +9289,15 @@ export interface components {
             review_note_id?: number | null;
             /** @description unreviewed, reviewed (commented), requested_changes or approved */
             state: string;
+        };
+        ReviewerCount: {
+            name: string;
+            /**
+             * Format: int64
+             * @description Merge requests they reviewed (approved, asked for changes, commented on a line, merged).
+             */
+            reviews: number;
+            username: string;
         };
         RuleBody: {
             /** Format: int32 */
@@ -13038,6 +13142,28 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["CiAnalytics"];
+                };
+            };
+        };
+    };
+    project_contributors: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The period, in days up to now: 7 to 365 (90 by default). */
+                days: number | null;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Contributors"];
                 };
             };
         };

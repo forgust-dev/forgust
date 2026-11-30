@@ -3252,6 +3252,41 @@
         }
       }
     },
+    "/api/v1/projects/{id}/analytics/contributors": {
+      "get": {
+        "tags": [
+          "projects"
+        ],
+        "summary": "A project's contributors over a period: commit authors of the default branch (new, returning, the fewest who wrote half the commits), active authors per week, reviewers, and how long merged work waited for a release (all of it, and fixes). The commits are counted in the background: right after an upgrade or a first push, `counted` is false and a count is on its way.",
+        "operationId": "project_contributors",
+        "parameters": [
+          {
+            "name": "days",
+            "in": "path",
+            "description": "The period, in days up to now: 7 to 365 (90 by default).",
+            "required": true,
+            "schema": {
+              "type": [
+                "integer",
+                "null"
+              ],
+              "format": "int64"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Contributors"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/projects/{id}/analytics/coverage": {
       "get": {
         "tags": [
@@ -12275,6 +12310,165 @@
           }
         }
       },
+      "Contributor": {
+        "type": "object",
+        "required": [
+          "name",
+          "commits",
+          "first_day"
+        ],
+        "properties": {
+          "commits": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "first_day": {
+            "type": "string",
+            "format": "date",
+            "description": "Their first commit on the default branch."
+          },
+          "name": {
+            "type": "string",
+            "description": "The name in their latest commit."
+          },
+          "username": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Their account, when one has the commit email confirmed."
+          }
+        }
+      },
+      "ContributorWeek": {
+        "type": "object",
+        "required": [
+          "week",
+          "active",
+          "new"
+        ],
+        "properties": {
+          "active": {
+            "type": "integer",
+            "format": "int64",
+            "description": "People who committed that week."
+          },
+          "new": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Of them, those whose first commit it was."
+          },
+          "week": {
+            "type": "string",
+            "format": "date"
+          }
+        }
+      },
+      "Contributors": {
+        "type": "object",
+        "required": [
+          "since",
+          "counted",
+          "truncated",
+          "commits",
+          "authors",
+          "new_authors",
+          "returning_authors",
+          "top",
+          "weeks",
+          "reviews",
+          "reviewers",
+          "top_reviewers",
+          "merge_to_release",
+          "fix_to_release"
+        ],
+        "properties": {
+          "authors": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "bus_factor": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "The fewest authors who wrote half of the period's commits."
+          },
+          "commits": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Commits of the period on the default branch (merges left out)."
+          },
+          "counted": {
+            "type": "boolean",
+            "description": "The commits of the default branch have been counted (false right after an upgrade or a first push: counting runs in the background)."
+          },
+          "fix_to_release": {
+            "$ref": "#/components/schemas/Timing",
+            "description": "Of them, fixes: a title starting with `fix` (Conventional Commits) or a `bug` label."
+          },
+          "merge_to_release": {
+            "$ref": "#/components/schemas/Timing",
+            "description": "Merge requests released in the period: from their merge to the release that has them."
+          },
+          "new_authors": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Authors whose first commit is in the period."
+          },
+          "returning_authors": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Authors who had committed before the period too."
+          },
+          "review_bus_factor": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "The fewest reviewers who did half of the period's reviews."
+          },
+          "reviewers": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "reviews": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Merge requests reviewed in the period, counted once per reviewer."
+          },
+          "since": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "top": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Contributor"
+            },
+            "description": "The authors with the most commits in the period, at most 20."
+          },
+          "top_reviewers": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ReviewerCount"
+            },
+            "description": "The reviewers with the most reviews, at most 20."
+          },
+          "truncated": {
+            "type": "boolean",
+            "description": "The history is longer than the count reads: only its newest commits count."
+          },
+          "weeks": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ContributorWeek"
+            }
+          }
+        }
+      },
       "Counts": {
         "type": "object",
         "required": [
@@ -20722,6 +20916,27 @@
             }
           }
         ]
+      },
+      "ReviewerCount": {
+        "type": "object",
+        "required": [
+          "username",
+          "name",
+          "reviews"
+        ],
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "reviews": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Merge requests they reviewed (approved, asked for changes, commented on a line, merged)."
+          },
+          "username": {
+            "type": "string"
+          }
+        }
       },
       "RuleBody": {
         "type": "object",

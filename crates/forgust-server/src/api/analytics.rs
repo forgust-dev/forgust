@@ -8,6 +8,7 @@ use axum::extract::{Path, Query, State};
 use chrono::{DateTime, Duration, Utc};
 use forgust_db::analytics::ProjectHealth;
 use forgust_db::analytics_ci::{CiAnalytics, CoverageHistory, RefKind};
+use forgust_db::analytics_people::Contributors;
 use serde::Deserialize;
 use utoipa::IntoParams;
 
@@ -48,6 +49,24 @@ pub async fn project_health(
     let p = project_for(&state, &v, &id, ProjectAction::ReadCode).await?;
     let since = q.since();
     Ok(Json(forgust_db::analytics::project_health(&state.db, p.id, since).await?))
+}
+
+/// A project's contributors over a period: commit authors of the default branch (new, returning, the fewest who wrote half the commits), active authors per week, reviewers, and how long merged work waited for a release (all of it, and fixes). The commits are counted in the background: right after an upgrade or a first push, `counted` is false and a count is on its way.
+#[utoipa::path(get, path = "/api/v1/projects/{id}/analytics/contributors", params(PeriodQuery), responses((status = 200, body = Contributors)), tag = "projects")]
+pub async fn project_contributors(
+    State(state): State<AppState>,
+    Viewer(v): Viewer,
+    Path(id): Path<String>,
+    Query(q): Query<PeriodQuery>,
+) -> ApiResult<Json<Contributors>> {
+    let p = project_for(&state, &v, &id, ProjectAction::ReadCode).await?;
+    // never counted, or counted on another branch: count now (the page asks again)
+    let rollup = forgust_db::analytics_people::rollup_state(&state.db, p.id).await?;
+    if rollup.is_none_or(|r| r.branch != p.default_branch.clone().unwrap_or_default()) {
+        crate::services::contributors::queue(&state, p.id).await;
+    }
+    let since = q.since();
+    Ok(Json(forgust_db::analytics_people::contributors(&state.db, &[p.id], since).await?))
 }
 
 #[derive(Deserialize, IntoParams)]

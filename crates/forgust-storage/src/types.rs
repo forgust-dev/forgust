@@ -151,6 +151,16 @@ pub struct Person {
     pub username: Option<String>,
 }
 
+/// A commit as a history walk sees it: who wrote it and when (author time,
+/// seconds since the epoch).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CommitStamp {
+    pub id: String,
+    pub author_name: String,
+    pub author_email: String,
+    pub time: i64,
+}
+
 #[derive(Debug, Clone, Serialize, serde::Deserialize, utoipa::ToSchema)]
 pub struct CommitInfo {
     pub id: String,

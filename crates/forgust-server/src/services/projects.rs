@@ -113,8 +113,9 @@ pub async fn update(
         }
         state.storage.set_default_branch(p.id, b).await?;
         forgust_db::projects::set_default_branch(&state.db, p.id, b).await?;
-        // code search covers the default branch
+        // code search and the contributors (Analytics) cover the default branch
         crate::code_search::indexer::queue(state, p.id).await;
+        crate::services::contributors::queue(state, p.id).await;
     }
     forgust_db::projects::update_details(&state.db, p.id, name, description, visibility).await?;
     audit(

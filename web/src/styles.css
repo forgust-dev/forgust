@@ -10333,6 +10333,19 @@ a.chart-timeline-mark:focus-visible {
 .analytics-wide {
   grid-column: 1 / -1;
 }
+/* name: value, two columns (analytics cards) */
+.analytics-facts {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  gap: 4px 16px;
+  margin: 0;
+}
+.analytics-facts dt {
+  color: var(--text-muted);
+}
+.analytics-facts dd {
+  margin: 0;
+}
 
 /* what is typed on a touch screen: an iPhone zooms into a field whose text is under 16 px as it
    is focused, and stays zoomed. :root's weight and this place, last, put it over each field's

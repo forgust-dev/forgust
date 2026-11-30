@@ -1,6 +1,7 @@
-import { useSearchParams } from "react-router-dom";
-import { useQuery } from "@tanstack/react-query";
-import { api, timeAgo, type S } from "../../api/client";
+import { Link, useSearchParams } from "react-router-dom";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useProjectEvents } from "../../shell/live";
+import { api, plural, timeAgo, type S } from "../../api/client";
 import { Card, ListHead, Q, Stat, Tabs } from "../../components/ui";
 import { CiTab, CoverageTab } from "./AnalyticsCi";
 import { Segmented } from "../../components/controls";
@@ -14,12 +15,109 @@ const PERIODS = [
 ] as const;
 export type Period = (typeof PERIODS)[number]["value"];
 
-export const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
 
 /** A timing's median as the number, its 90th percentile and how many it covers under it. */
 function TimingStat({ label, t, of, extra }: { label: string; t: S["Timing"]; of: string; extra?: string }) {
   const hint = t.count === 0 ? `none yet${extra ? ` · ${extra}` : ""}` : `median of ${plural(t.count, of)} · 90 % within ${span(t.p90)}${extra ? ` · ${extra}` : ""}`;
   return <Stat label={label} value={t.count === 0 ? "–" : span(t.p50)} hint={hint} />;
+}
+
+/** Who commits to the default branch: new and returning people, per week, the most active. */
+function Contributors({ ctx, c }: { ctx: Ctx; c?: S["Contributors"] }) {
+  return (
+    <div className="analytics-wide">
+      <Card title="Contributors">
+        {!c ? null : !c.counted ? (
+          <p className="small muted" style={{ margin: 0 }}>
+            Counting the commits of the default branch…
+          </p>
+        ) : c.commits === 0 ? (
+          <p className="small muted" style={{ margin: 0 }}>
+            No commit on the default branch in this period.
+          </p>
+        ) : (
+          <div className="analytics-pair">
+            <div className="stack">
+              <dl className="analytics-facts small">
+                <dt>Authors</dt>
+                <dd>
+                  <span className="mono">{c.authors}</span> · {c.new_authors} new · {c.returning_authors} returning
+                </dd>
+                <dt>Commits</dt>
+                <dd className="mono">{c.commits}</dd>
+                {c.bus_factor != null && (
+                  <>
+                    <dt title="The fewest authors who wrote half of the commits">Half of the commits by</dt>
+                    <dd>{plural(c.bus_factor, "person", "people")}</dd>
+                  </>
+                )}
+              </dl>
+              <ColumnChart
+                title="Authors per week"
+                series={[
+                  { label: "Active", tone: "neutral" },
+                  { label: "New", tone: "ok" },
+                ]}
+                points={c.weeks.map((w) => ({ label: day(w.week), values: [w.active, w.new] }))}
+              />
+              {c.truncated && (
+                <p className="small faint" style={{ margin: 0 }}>
+                  The history is long: only its newest commits are counted.
+                </p>
+              )}
+            </div>
+            <Distribution
+              title="Most commits"
+              label="Authors with the most commits"
+              rows={c.top.slice(0, 10).map((a, i) => ({
+                // one row per commit email: two can share a name
+                key: String(i),
+                label: a.username ? <Link to={`/${a.username}`}>{a.name || a.username}</Link> : a.name,
+                value: a.commits,
+              }))}
+            />
+          </div>
+        )}
+        {c?.counted && (
+          <p className="small faint" style={{ margin: "12px 0 0" }}>
+            Commits of the default branch, merges left out; one person per commit email. <Link to={`${ctx.web}/-/commits`}>Commits</Link>
+          </p>
+        )}
+      </Card>
+    </div>
+  );
+}
+
+/** Who reviews merge requests, and how many do most of it. */
+function Reviews({ c }: { c?: S["Contributors"] }) {
+  return (
+    <Card title="Reviews">
+      {!c ? null : c.reviews === 0 ? (
+        <p className="small muted" style={{ margin: 0 }}>
+          No review in this period.
+        </p>
+      ) : (
+        <div className="stack">
+          <dl className="analytics-facts small">
+            <dt>Reviewers</dt>
+            <dd>
+              <span className="mono">{c.reviewers}</span> · {plural(c.reviews, "review")}
+            </dd>
+            {c.review_bus_factor != null && (
+              <>
+                <dt title="The fewest reviewers who did half of the reviews">Half of the reviews by</dt>
+                <dd>{plural(c.review_bus_factor, "person", "people")}</dd>
+              </>
+            )}
+          </dl>
+          <Distribution
+            label="Reviewers with the most reviews"
+            rows={c.top_reviewers.slice(0, 10).map((r) => ({ key: r.username, label: <Link to={`/${r.username}`}>{r.name || r.username}</Link>, value: r.reviews }))}
+          />
+        </div>
+      )}
+    </Card>
+  );
 }
 
 function ages(a: S["OpenAge"]) {
@@ -78,6 +176,16 @@ function HealthTab({ ctx, days }: { ctx: Ctx; days: Period }) {
     queryKey: ["analytics", ctx.p.id, "health", days],
     queryFn: () => api.get<S["ProjectHealth"]>(`/projects/${ctx.p.id}/analytics/health?days=${days}`),
     placeholderData: (prev) => prev,
+  });
+  const cq = useQuery({
+    queryKey: ["analytics", ctx.p.id, "contributors", days],
+    queryFn: () => api.get<S["Contributors"]>(`/projects/${ctx.p.id}/analytics/contributors?days=${days}`),
+    placeholderData: (prev) => prev,
+  });
+  // counted in the background (the first count, a push, a release): read again
+  const qc = useQueryClient();
+  useProjectEvents(ctx.p.id, (ev) => {
+    if (ev.type === "contributors") qc.invalidateQueries({ queryKey: ["analytics", ctx.p.id, "contributors"] });
   });
   return (
     <>
@@ -150,8 +258,10 @@ function HealthTab({ ctx, days }: { ctx: Ctx; days: Period }) {
                     <Distribution title="Merge requests" label="Open merge requests by age" rows={ages(m.open_age)} />
                   </div>
                 </Card>
-                <div className="analytics-wide">
-                  <Card title="Releases">
+                <Contributors ctx={ctx} c={cq.data} />
+                <Reviews c={cq.data} />
+                <Card title="Releases">
+                  <div className="stack">
                     {r.releases.length === 0 ? (
                       <p className="small muted" style={{ margin: 0 }}>
                         {r.latest ? `None in this period: the latest is ${r.latest.tag_name}, ${timeAgo(r.latest.released_at)}.` : "No release yet."}
@@ -161,15 +271,27 @@ function HealthTab({ ctx, days }: { ctx: Ctx; days: Period }) {
                         label="Releases"
                         from={new Date(h.since)}
                         to={new Date()}
-                        marks={r.releases.map((x) => ({
-                          at: new Date(x.released_at),
-                          label: x.tag_name,
-                          href: `${ctx.web}/-/releases/${encodeURIComponent(x.tag_name)}`,
-                        }))}
+                        marks={r.releases.map((x) => ({ at: new Date(x.released_at), label: x.tag_name, href: `${ctx.web}/-/releases/${encodeURIComponent(x.tag_name)}` }))}
                       />
                     )}
-                  </Card>
-                </div>
+                    {cq.data && cq.data.merge_to_release.count > 0 && (
+                      <dl className="analytics-facts small">
+                        <dt>From merge to release</dt>
+                        <dd>
+                          <span className="mono">{span(cq.data.merge_to_release.p50)}</span> median of {plural(cq.data.merge_to_release.count, "merge request")}
+                        </dd>
+                        {cq.data.fix_to_release.count > 0 && (
+                          <>
+                            <dt>For fixes</dt>
+                            <dd>
+                              <span className="mono">{span(cq.data.fix_to_release.p50)}</span> median of {plural(cq.data.fix_to_release.count, "fix", "fixes")}
+                            </dd>
+                          </>
+                        )}
+                      </dl>
+                    )}
+                  </div>
+                </Card>
               </div>
               <p className="small faint" style={{ margin: 0 }}>
                 A response is a comment by someone other than the author, or their closing it; a review is an approval, changes asked for, a comment on a line of the diff, or a

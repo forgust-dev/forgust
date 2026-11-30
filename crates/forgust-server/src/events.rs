@@ -53,6 +53,10 @@ pub enum Event {
     SmartView {
         project_id: i64,
     },
+    /// A project's contributors were counted again (Analytics): its open pages read them again.
+    Contributors {
+        project_id: i64,
+    },
     /// A notification reached this person's inbox (only their own streams hear
     /// it); `screen`: they want it shown as it arrives.
     Notification {
@@ -84,7 +88,8 @@ impl Event {
             | Event::Job { project_id, .. }
             | Event::JobTrace { project_id, .. }
             | Event::JobsQueued { project_id }
-            | Event::SmartView { project_id } => Audience::Project(*project_id),
+            | Event::SmartView { project_id }
+            | Event::Contributors { project_id } => Audience::Project(*project_id),
         }
     }
 }
