@@ -180,6 +180,15 @@ test("line coverage from a job's Cobertura report, on the merge request's diff",
     await page.goto(`${P}/-/jobs/${job.id}`);
     await expect(page.getByText("Coverage report")).toBeVisible();
     await expect(page.getByText("1 file", { exact: true })).toBeVisible();
+
+    // the coverage badge, offered in the CI/CD settings (main has no coverage)
+    await page.goto(`${P}/-/settings/ci_cd#coverage-badge`);
+    const badge = page.getByRole("img", { name: "Coverage of main" });
+    await expect(badge).toBeVisible();
+    await expect.poll(() => badge.evaluate((i: HTMLImageElement) => i.naturalWidth)).toBeGreaterThan(0);
+    const svg = await page.request.get(`${P}/badges/main/coverage.svg`);
+    expect(svg.headers()["content-type"]).toBe("image/svg+xml");
+    expect(await svg.text()).toContain("coverage: unknown");
   } finally {
     if (mrIid) await page.request.put(`${api}/merge_requests/${mrIid}`, { headers: csrf, data: { state_event: "close" } });
     await page.request.delete(`${api}/repository/branches/${branch}`, { headers: csrf });

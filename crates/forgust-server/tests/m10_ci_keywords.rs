@@ -293,6 +293,47 @@ async fn coverage_change_on_merge_requests(pool: sqlx::PgPool) {
 }
 
 #[sqlx::test(migrator = "forgust_db::MIGRATOR")]
+async fn coverage_badge(pool: sqlx::PgPool) {
+    let ci = "test:\n  script: [make test]\n  coverage: '/TOTAL.*\\s(\\d+(?:\\.\\d+)?)%/'\nlint:\n  script: [make lint]\n";
+    let fx = fixture(pool, &[(".gitlab-ci.yml", ci), ("docs/badges/main/coverage.svg", "<svg>mine</svg>")]).await;
+    let badge = |path: &str| {
+        let owner = fx.owner.clone();
+        let path = path.to_string();
+        async move {
+            let (st, body) = owner.get_bytes(&path).await;
+            (st, String::from_utf8(body).unwrap_or_default())
+        }
+    };
+    let url = format!("/{REPO}/badges/main/coverage.svg");
+    let (st, svg) = badge(&url).await;
+    assert_eq!(st, 200);
+    assert!(svg.starts_with("<svg") && svg.contains("unknown"), "no successful pipeline yet: {svg}");
+
+    for _ in 0..2 {
+        let job = request(&fx).await.unwrap();
+        if job["job_info"]["name"] == "test" {
+            log(&fx, &job, "TOTAL    120    19    84.20%\n").await;
+        }
+        finish(&fx, &job, "success").await;
+    }
+    let (_, svg) = badge(&url).await;
+    assert!(svg.contains("84.20%") && svg.contains("#dfb317"), "{svg}");
+    // GitLab's other address, one job, and the badge's own options
+    let (_, svg) = badge(&format!("/{REPO}/-/badges/main/coverage.svg?job=test&key_text=unit&min_medium=90")).await;
+    assert!(svg.contains("84.20%") && svg.contains(">unit<") && svg.contains("#e05d44"), "{svg}");
+    let (_, svg) = badge(&format!("{url}?job=lint")).await;
+    assert!(svg.contains("unknown"), "a job without coverage: {svg}");
+    let (_, svg) = badge(&format!("/{REPO}/badges/nope/coverage.svg")).await;
+    assert!(svg.contains("unknown"), "a ref without pipelines: {svg}");
+    // a private project's badge is not for everyone
+    assert_eq!(Client::new(&fx.srv.base).get_bytes(&url).await.0, 404);
+    assert_eq!(badge("/acme/platform/nope/badges/main/coverage.svg").await.0, 404);
+    // a file of that name is still the file
+    let (st, file) = badge(&format!("/{REPO}/-/raw/main/docs/badges/main/coverage.svg")).await;
+    assert_eq!((st, file.as_str()), (200, "<svg>mine</svg>"));
+}
+
+#[sqlx::test(migrator = "forgust_db::MIGRATOR")]
 async fn child_pipelines_and_strategy_depend(pool: sqlx::PgPool) {
     let ci = "child:\n  trigger:\n    include: ci/child.yml\n    strategy: depend\n  variables:\n    FROM_PARENT: hello\n";
     let child = "unit:\n  script: [make unit]\n";

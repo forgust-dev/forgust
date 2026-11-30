@@ -1830,6 +1830,26 @@ pub async fn pipeline_coverage(
     .map(|r| PipelineCoverage { id: r.id, iid: r.iid, coverage: r.coverage }))
 }
 
+/// The coverage a badge shows: the newest successful pipeline of a ref (a
+/// branch or a tag), and the average of its latest jobs' coverage (of `job`
+/// only, when named); `None` inside when it has none.
+pub async fn badge_coverage(e: impl PgExecutor<'_>, project_id: i64, git_ref: &str, job: Option<&str>) -> Result<Option<Option<f64>>> {
+    Ok(sqlx::query!(
+        r#"SELECT (SELECT AVG(b.coverage) FROM ci_builds b
+                    WHERE b.pipeline_id = p.id AND NOT b.retried AND ($3::text IS NULL OR b.name = $3)) AS coverage
+             FROM ci_pipelines p
+            WHERE p.project_id = $1 AND p.ref = $2 AND p.status = 'success'
+              AND NOT is_system_source(p.source) AND p.source <> 'merge_request_event'
+            ORDER BY p.id DESC LIMIT 1"#,
+        project_id,
+        git_ref,
+        job
+    )
+    .fetch_optional(e)
+    .await?
+    .map(|r| r.coverage))
+}
+
 /// One file of a coverage report: its lines, ascending, and their hits.
 #[derive(Debug, Clone, PartialEq)]
 pub struct CoverageFile {

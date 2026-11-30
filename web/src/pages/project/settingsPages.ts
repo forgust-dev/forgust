@@ -45,6 +45,7 @@ export const SETTINGS_SECTIONS: { slug: SettingsSlug; id: string; label: string;
   { slug: "ci_cd", id: "variables", label: "CI/CD variables", words: "variables secrets environment" },
   { slug: "ci_cd", id: "protected-environments", label: "Protected environments", words: "deploy production" },
   { slug: "ci_cd", id: "pages", label: "Pages", words: "static site website" },
+  { slug: "ci_cd", id: "coverage-badge", label: "Coverage badge", words: "badge readme coverage svg" },
   { slug: "ci_cd", id: "job-token-access", label: "Job token access", words: "ci_job_token allowlist" },
   { slug: "automation", id: "security-scanning", label: "Security scanning", words: "sast secrets dependencies sbom trivy semgrep" },
   { slug: "automation", id: "dependency-updates", label: "Dependency updates", words: "renovate registries" },

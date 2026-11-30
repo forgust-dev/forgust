@@ -3,7 +3,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Eye, EyeOff, KeyRound, Pencil, Plus, Trash2 } from "lucide-react";
 import { Link } from "react-router-dom";
 import { api, timeAgo, type S } from "../../../api/client";
-import { Section, ErrorBox, Field, Q, ListHead } from "../../../components/ui";
+import { CopyField, Section, ErrorBox, Field, Q, ListHead } from "../../../components/ui";
 import { RunnersPanel } from "./Runners";
 import { EmptyRow, ListSection, SaveRow, SettingSwitch, useSaved } from "../../../components/settings";
 import { FormActions, FormDialog, useJustAdded } from "../../../components/FormDialog";
@@ -340,8 +340,33 @@ export function CiSettings({ ctx }: { ctx: Ctx }) {
       <Section id="pages" title="Pages" description="A static site built by CI: a job named pages (or with pages: true) publishes the public/ folder of its artifacts.">
         <PagesSite ctx={ctx} />
       </Section>
+      <CoverageBadge ctx={ctx} />
       <JobTokenAllowlist ctx={ctx} />
     </div>
+  );
+}
+
+/** The coverage badge of the default branch, its address and its Markdown, for a README. */
+function CoverageBadge({ ctx }: { ctx: Ctx }) {
+  const branch = ctx.p.default_branch ?? "main";
+  const site = `${window.location.origin}${ctx.web}`;
+  const image = `${site}/badges/${branch.split("/").map(encodeURIComponent).join("/")}/coverage.svg`;
+  return (
+    <Section
+      id="coverage-badge"
+      title="Coverage badge"
+      description="For a README: a branch's coverage in its latest successful pipeline, the average of what its jobs read from their logs with the coverage keyword. Add ?job=<name> for one job's."
+    >
+      <div className="stack">
+        <img src={image} alt={`Coverage of ${branch}`} height={20} style={{ alignSelf: "flex-start" }} />
+        <Field label="Image">
+          <CopyField value={image} />
+        </Field>
+        <Field label="Markdown">
+          <CopyField value={`[![coverage](${image})](${site}/-/pipelines)`} />
+        </Field>
+      </div>
+    </Section>
   );
 }
 
