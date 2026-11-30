@@ -315,6 +315,30 @@ pub async fn contributors(db: &sqlx::PgPool, projects: &[i64], since: DateTime<U
     })
 }
 
+/// Of these projects, those whose commits were never counted.
+pub async fn never_counted(e: impl PgExecutor<'_>, projects: &[i64]) -> Result<Vec<i64>> {
+    sqlx::query_scalar!(
+        r#"SELECT id AS "id!" FROM unnest($1::bigint[]) id
+            WHERE NOT EXISTS (SELECT 1 FROM commit_activity_state s WHERE s.project_id = id)"#,
+        projects
+    )
+    .fetch_all(e)
+    .await
+}
+
+/// Commit authors of a project's default branch since `since`; none when its commits were never counted.
+pub async fn author_count(e: impl PgExecutor<'_>, project_id: i64, since: DateTime<Utc>) -> Result<Option<i64>> {
+    let r = sqlx::query!(
+        r#"SELECT EXISTS (SELECT 1 FROM commit_activity_state WHERE project_id = $1) AS "counted!",
+                  (SELECT count(DISTINCT author_email) FROM commit_activity WHERE project_id = $1 AND day >= $2::timestamptz::date) AS "authors!""#,
+        project_id,
+        since
+    )
+    .fetch_one(e)
+    .await?;
+    Ok(r.counted.then_some(r.authors))
+}
+
 #[cfg(test)]
 mod tests {
     use super::bus_factor;

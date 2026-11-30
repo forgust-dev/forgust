@@ -562,3 +562,67 @@ async fn contributors(pool: sqlx::PgPool) {
     // the seed's two commits and Bob's old one, out of the period
     assert_eq!((c["commits"].as_i64(), c["authors"].as_i64(), c["new_authors"].as_i64()), (Some(2), Some(1), Some(1)), "{c}");
 }
+
+/// A group's analytics (FOR-32, FOR-41): its projects and those of its
+/// subgroups, only those whose code the viewer may read.
+#[sqlx::test(migrator = "forgust_db::MIGRATOR")]
+async fn group_analytics(pool: sqlx::PgPool) {
+    let srv = TestServer::start(pool).await;
+    let owner = srv.user("olivia", false).await;
+    let rita = srv.user("rita", false).await;
+    let sam = srv.user("sam", false).await;
+    let (org, sub, api) = org_project(&owner).await;
+    let web = owner.ok_post("/api/v1/projects", json!({ "name": "Web", "path": "web", "namespace_id": org })).await["id"].as_i64().unwrap();
+    let secret =
+        owner.ok_post("/api/v1/projects", json!({ "name": "Secret", "path": "secret", "namespace_id": sub })).await["id"].as_i64().unwrap();
+    for p in [api, web] {
+        owner.ok_post(&format!("/api/v1/projects/{p}/members"), json!({ "username": "rita", "access_level": "developer" })).await;
+    }
+    let db = &srv.state.db;
+    // a merge request merged in each project, after 2 h, 4 h and 6 h; a pipeline in Web
+    for (p, h) in [(api, 2), (web, 4), (secret, 6)] {
+        sqlx::query(
+            "INSERT INTO merge_requests (project_id, iid, title, source_branch, target_branch, state, created_at, merged_at)
+             VALUES ($1, 1, 'mr', 'b', 'main', 'merged', now() - make_interval(hours => $2 + 1), now() - interval '1 hour')",
+        )
+        .bind(p)
+        .bind(h)
+        .execute(db)
+        .await
+        .unwrap();
+    }
+    sqlx::query("INSERT INTO ci_pipelines (project_id, iid, ref, sha, source, status) VALUES ($1, 1, 'main', 'abc', 'push', 'success')")
+        .bind(web)
+        .execute(db)
+        .await
+        .unwrap();
+
+    let h = rita.ok_get("/api/v1/groups/acme/analytics/health").await;
+    let m = &h["merge_requests"];
+    // Api and Web only: 2 h and 4 h
+    assert_eq!(m["merged"], 2, "{m}");
+    assert!((secs(&m["time_to_merge"], "p50") - 3.0 * HOUR).abs() < 60.0, "{m}");
+    let all = owner.ok_get("/api/v1/groups/acme/analytics/health").await;
+    assert_eq!(all["merge_requests"]["merged"], 3);
+    // the subgroup alone
+    assert_eq!(owner.ok_get(&format!("/api/v1/groups/{sub}/analytics/health")).await["merge_requests"]["merged"], 2);
+
+    let ci = rita.ok_get("/api/v1/groups/acme/analytics/ci").await;
+    assert_eq!((ci["pipelines"]["total"].as_i64(), ci["latest_default_pipeline_iid"].is_null()), (Some(1), true), "{ci}");
+
+    let list = rita.ok_get("/api/v1/groups/acme/analytics/projects").await;
+    let paths: Vec<&str> = list["projects"].as_array().unwrap().iter().map(|p| p["full_path"].as_str().unwrap()).collect();
+    assert_eq!(paths, ["acme/platform/api", "acme/web"]);
+    assert_eq!((list["projects"][1]["pipelines_success"].as_i64(), list["truncated"].as_bool()), (Some(1), Some(false)));
+
+    // no commit yet: a visit counts each project not counted yet, in the background (or a job already
+    // did), then it shows counted, with nothing
+    rita.ok_get("/api/v1/groups/acme/analytics/contributors").await;
+    wait_jobs(&srv.state).await;
+    let c = rita.ok_get("/api/v1/groups/acme/analytics/contributors").await;
+    assert_eq!((c["counted"].as_bool(), c["commits"].as_i64()), (Some(true), Some(0)), "{c}");
+
+    // a private group: not there for someone outside it
+    assert_eq!(sam.get("/api/v1/groups/acme/analytics/health").await.0, 404);
+    assert_eq!(sam.get("/api/v1/groups/acme/analytics/projects").await.0, 404);
+}

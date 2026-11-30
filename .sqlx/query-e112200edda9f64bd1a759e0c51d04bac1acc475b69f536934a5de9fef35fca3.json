@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT count(*) AS \"n!\", percentile_cont(0.5) WITHIN GROUP (ORDER BY gap) AS p50\n             FROM (SELECT EXTRACT(EPOCH FROM released_at - lag(released_at) OVER (ORDER BY released_at))::float8 AS gap\n                     FROM releases WHERE project_id = $1 AND released_at >= $2 AND released_at <= now()) g",
+  "query": "SELECT count(*) AS \"n!\", percentile_cont(0.5) WITHIN GROUP (ORDER BY gap) AS p50\n             FROM (SELECT EXTRACT(EPOCH FROM released_at - lag(released_at) OVER (ORDER BY released_at))::float8 AS gap\n                     FROM releases WHERE project_id = ANY($1) AND released_at >= $2 AND released_at <= now()) g",
   "describe": {
     "columns": [
       {
@@ -18,7 +18,7 @@
     ],
     "parameters": {
       "Left": [
-        "Int8",
+        "Int8Array",
         "Timestamptz"
       ]
     },
@@ -27,5 +27,5 @@
       null
     ]
   },
-  "hash": "a501fb526508012453f322a3dae42734f85217950ea5d1366a21927dec1dbf06"
+  "hash": "e112200edda9f64bd1a759e0c51d04bac1acc475b69f536934a5de9fef35fca3"
 }

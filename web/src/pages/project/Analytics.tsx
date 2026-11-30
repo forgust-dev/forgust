@@ -3,7 +3,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useProjectEvents } from "../../shell/live";
 import { api, plural, timeAgo, type S } from "../../api/client";
 import { Card, ListHead, Q, Stat, Tabs } from "../../components/ui";
-import { CiTab, CoverageTab } from "./AnalyticsCi";
+import { CiTab, CoverageTab, ProjectsTab } from "./AnalyticsCi";
 import { Segmented } from "../../components/controls";
 import { ColumnChart, Distribution, LineChart, Timeline, day, span } from "../../components/charts";
 import type { Ctx } from "./Project";
@@ -15,7 +15,6 @@ const PERIODS = [
 ] as const;
 export type Period = (typeof PERIODS)[number]["value"];
 
-
 /** A timing's median as the number, its 90th percentile and how many it covers under it. */
 function TimingStat({ label, t, of, extra }: { label: string; t: S["Timing"]; of: string; extra?: string }) {
   const hint = t.count === 0 ? `none yet${extra ? ` · ${extra}` : ""}` : `median of ${plural(t.count, of)} · 90 % within ${span(t.p90)}${extra ? ` · ${extra}` : ""}`;
@@ -23,7 +22,7 @@ function TimingStat({ label, t, of, extra }: { label: string; t: S["Timing"]; of
 }
 
 /** Who commits to the default branch: new and returning people, per week, the most active. */
-function Contributors({ ctx, c }: { ctx: Ctx; c?: S["Contributors"] }) {
+function Contributors({ scope, c }: { scope: Scope; c?: S["Contributors"] }) {
   return (
     <div className="analytics-wide">
       <Card title="Contributors">
@@ -80,7 +79,13 @@ function Contributors({ ctx, c }: { ctx: Ctx; c?: S["Contributors"] }) {
         )}
         {c?.counted && (
           <p className="small faint" style={{ margin: "12px 0 0" }}>
-            Commits of the default branch, merges left out; one person per commit email. <Link to={`${ctx.web}/-/commits`}>Commits</Link>
+            Commits of the default branch, merges left out; one person per commit email.
+            {scope.ctx && (
+              <>
+                {" "}
+                <Link to={`${scope.web}/-/commits`}>Commits</Link>
+              </>
+            )}
           </p>
         )}
       </Card>
@@ -130,16 +135,20 @@ function ages(a: S["OpenAge"]) {
   ];
 }
 
-export type AnalyticsTab = "health" | "ci" | "coverage";
+export type AnalyticsTab = "health" | "ci" | "coverage" | "projects";
+
+/** Whose analytics: a project's (with its context) or a group's (its projects and its subgroups'). */
+export type Scope = { api: string; web: string; ctx?: Ctx };
 
 const SUBS: Record<AnalyticsTab, string> = {
   health: "How fast this project answers, reviews and merges, and how often it releases.",
   ci: "How long pipelines take and how often they pass, which jobs fail or are slow, how long jobs wait for a runner.",
   coverage: "How much of the code the tests run, on the default branch and at each tag.",
+  projects: "The group's projects side by side: merges, open work, pipelines, coverage.",
 };
 
 /** A project's analytics: its health, its CI, its coverage, over a period kept in the address. */
-export function Analytics({ ctx, tab }: { ctx: Ctx; tab: AnalyticsTab }) {
+export function Analytics({ scope, tab }: { scope: Scope; tab: AnalyticsTab }) {
   const [params, setParams] = useSearchParams();
   const days: Period = PERIODS.some((p) => p.value === params.get("days")) ? (params.get("days") as Period) : "90";
   const setDays = (d: Period) =>
@@ -154,38 +163,42 @@ export function Analytics({ ctx, tab }: { ctx: Ctx; tab: AnalyticsTab }) {
   const keep = days === "90" ? "" : `?days=${days}`;
   return (
     <div className="stack" style={{ gap: 20 }}>
-      <ListHead title="Analytics" sub={SUBS[tab]}>
+      <ListHead title="Analytics" sub={!scope.ctx && tab === "health" ? "How fast the group's projects answer, review and merge, and how often they release." : SUBS[tab]}>
         <Segmented label="Period" value={days} onChange={setDays} options={[...PERIODS]} />
       </ListHead>
       <Tabs
         items={[
-          { to: `${ctx.web}/-/analytics${keep}`, label: "Health", end: true },
-          { to: `${ctx.web}/-/analytics/ci${keep}`, label: "CI" },
-          { to: `${ctx.web}/-/analytics/coverage${keep}`, label: "Coverage" },
+          { to: `${scope.web}/-/analytics${keep}`, label: "Health", end: true },
+          { to: `${scope.web}/-/analytics/ci${keep}`, label: "CI" },
+          scope.ctx ? { to: `${scope.web}/-/analytics/coverage${keep}`, label: "Coverage" } : { to: `${scope.web}/-/analytics/projects${keep}`, label: "Projects" },
         ]}
       />
-      {tab === "health" && <HealthTab ctx={ctx} days={days} />}
-      {tab === "ci" && <CiTab ctx={ctx} days={days} />}
-      {tab === "coverage" && <CoverageTab ctx={ctx} days={days} />}
+      {tab === "health" && <HealthTab scope={scope} days={days} />}
+      {tab === "ci" && <CiTab scope={scope} days={days} />}
+      {tab === "coverage" && scope.ctx && <CoverageTab ctx={scope.ctx} days={days} />}
+      {tab === "projects" && <ProjectsTab scope={scope} days={days} />}
     </div>
   );
 }
 
-function HealthTab({ ctx, days }: { ctx: Ctx; days: Period }) {
+function HealthTab({ scope, days }: { scope: Scope; days: Period }) {
   const q = useQuery({
-    queryKey: ["analytics", ctx.p.id, "health", days],
-    queryFn: () => api.get<S["ProjectHealth"]>(`/projects/${ctx.p.id}/analytics/health?days=${days}`),
+    queryKey: ["analytics", scope.api, "health", days],
+    queryFn: () => api.get<S["ProjectHealth"]>(`${scope.api}/analytics/health?days=${days}`),
     placeholderData: (prev) => prev,
   });
   const cq = useQuery({
-    queryKey: ["analytics", ctx.p.id, "contributors", days],
-    queryFn: () => api.get<S["Contributors"]>(`/projects/${ctx.p.id}/analytics/contributors?days=${days}`),
+    queryKey: ["analytics", scope.api, "contributors", days],
+    queryFn: () => api.get<S["Contributors"]>(`${scope.api}/analytics/contributors?days=${days}`),
     placeholderData: (prev) => prev,
+    // a group's first count runs in the background, project by project: ask again for two minutes at most
+    // (a project's page hears it, below)
+    refetchInterval: (query) => (!scope.ctx && query.state.data && !query.state.data.counted && query.state.dataUpdateCount < 40 ? 3000 : false),
   });
-  // counted in the background (the first count, a push, a release): read again
+  // counted again in the background (a push, a release): read again
   const qc = useQueryClient();
-  useProjectEvents(ctx.p.id, (ev) => {
-    if (ev.type === "contributors") qc.invalidateQueries({ queryKey: ["analytics", ctx.p.id, "contributors"] });
+  useProjectEvents(scope.ctx?.p.id, (ev) => {
+    if (ev.type === "contributors") qc.invalidateQueries({ queryKey: ["analytics", scope.api, "contributors"] });
   });
   return (
     <>
@@ -207,7 +220,7 @@ function HealthTab({ ctx, days }: { ctx: Ctx; days: Period }) {
                   hint={
                     r.latest ? `${r.interval_p50 != null ? `one every ${span(r.interval_p50)} · ` : ""}latest ${r.latest.tag_name}, ${timeAgo(r.latest.released_at)}` : "none yet"
                   }
-                  to={`${ctx.web}/-/releases`}
+                  to={scope.ctx ? `${scope.web}/-/releases` : undefined}
                 />
               </div>
 
@@ -258,7 +271,7 @@ function HealthTab({ ctx, days }: { ctx: Ctx; days: Period }) {
                     <Distribution title="Merge requests" label="Open merge requests by age" rows={ages(m.open_age)} />
                   </div>
                 </Card>
-                <Contributors ctx={ctx} c={cq.data} />
+                <Contributors scope={scope} c={cq.data} />
                 <Reviews c={cq.data} />
                 <Card title="Releases">
                   <div className="stack">
@@ -271,7 +284,11 @@ function HealthTab({ ctx, days }: { ctx: Ctx; days: Period }) {
                         label="Releases"
                         from={new Date(h.since)}
                         to={new Date()}
-                        marks={r.releases.map((x) => ({ at: new Date(x.released_at), label: x.tag_name, href: `${ctx.web}/-/releases/${encodeURIComponent(x.tag_name)}` }))}
+                        marks={r.releases.map((x) => ({
+                          at: new Date(x.released_at),
+                          label: scope.ctx ? x.tag_name : `${x.project_path} ${x.tag_name}`,
+                          href: `/${x.project_path}/-/releases/${encodeURIComponent(x.tag_name)}`,
+                        }))}
                       />
                     )}
                     {cq.data && cq.data.merge_to_release.count > 0 && (

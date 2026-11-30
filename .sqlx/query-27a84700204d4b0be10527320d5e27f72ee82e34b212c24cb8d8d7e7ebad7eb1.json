@@ -1,0 +1,23 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT id AS \"id!\" FROM unnest($1::bigint[]) id\n            WHERE NOT EXISTS (SELECT 1 FROM commit_activity_state s WHERE s.project_id = id)",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Int8Array"
+      ]
+    },
+    "nullable": [
+      null
+    ]
+  },
+  "hash": "27a84700204d4b0be10527320d5e27f72ee82e34b212c24cb8d8d7e7ebad7eb1"
+}

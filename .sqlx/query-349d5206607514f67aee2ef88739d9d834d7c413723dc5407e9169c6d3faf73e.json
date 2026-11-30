@@ -1,0 +1,53 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT r.tag_name, r.released_at, ro.path AS \"project_path!\" FROM releases r\n             JOIN routes ro ON ro.source_type = 'project' AND ro.source_id = r.project_id\n            WHERE r.project_id = ANY($1) AND r.released_at <= now() AND (r.released_at >= $2 OR r.id = (\n                    SELECT id FROM releases WHERE project_id = ANY($1) AND released_at <= now()\n                     ORDER BY released_at DESC, id DESC LIMIT 1))\n            ORDER BY r.released_at DESC, r.id DESC LIMIT 100",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "tag_name",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "releases",
+            "name": "tag_name"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "released_at",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "releases",
+            "name": "released_at"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "project_path!",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "routes",
+            "name": "path"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Int8Array",
+        "Timestamptz"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      false
+    ]
+  },
+  "hash": "349d5206607514f67aee2ef88739d9d834d7c413723dc5407e9169c6d3faf73e"
+}

@@ -92,6 +92,8 @@ pub struct HealthWeek {
 pub struct ReleasePoint {
     pub tag_name: String,
     pub released_at: DateTime<Utc>,
+    /// The project it belongs to (a group's releases come from several).
+    pub project_path: String,
 }
 
 #[derive(Debug, Clone, Serialize, utoipa::ToSchema)]
@@ -122,7 +124,7 @@ fn timing(count: i64, p50: Option<f64>, p90: Option<f64>) -> Timing {
     Timing { count, p50, p90 }
 }
 
-pub async fn issue_health(e: impl PgExecutor<'_>, project_id: i64, since: DateTime<Utc>) -> Result<IssueHealth> {
+pub async fn issue_health(e: impl PgExecutor<'_>, projects: &[i64], since: DateTime<Utc>) -> Result<IssueHealth> {
     let r = sqlx::query!(
         r#"WITH i AS (
              SELECT i.state, i.created_at, i.closed_at,
@@ -138,7 +140,7 @@ pub async fn issue_health(e: impl PgExecutor<'_>, project_id: i64, since: DateTi
                FROM issues i
                LEFT JOIN users a ON a.id = i.author_id
                LEFT JOIN users c ON c.id = i.closed_by
-              WHERE i.project_id = $1 AND NOT i.confidential AND (a.id IS NULL OR a.user_type = 'human')
+              WHERE i.project_id = ANY($1) AND NOT i.confidential AND (a.id IS NULL OR a.user_type = 'human')
                 AND (i.created_at >= $2 OR i.closed_at >= $2)
            )
            SELECT count(*) FILTER (WHERE created_at >= $2) AS "opened!",
@@ -150,7 +152,7 @@ pub async fn issue_health(e: impl PgExecutor<'_>, project_id: i64, since: DateTi
                   percentile_cont(0.9) WITHIN GROUP (ORDER BY EXTRACT(EPOCH FROM answered_at - created_at)::float8)
                     FILTER (WHERE created_at >= $2) AS p90
              FROM i"#,
-        project_id,
+        projects,
         since
     )
     .fetch_one(e)
@@ -164,7 +166,7 @@ pub async fn issue_health(e: impl PgExecutor<'_>, project_id: i64, since: DateTi
     })
 }
 
-pub async fn merge_request_health(e: impl PgExecutor<'_>, project_id: i64, since: DateTime<Utc>) -> Result<MergeRequestHealth> {
+pub async fn merge_request_health(e: impl PgExecutor<'_>, projects: &[i64], since: DateTime<Utc>) -> Result<MergeRequestHealth> {
     let r = sqlx::query!(
         r#"WITH m AS (
              SELECT m.state, m.created_at, m.merged_at, m.closed_at,
@@ -190,7 +192,7 @@ pub async fn merge_request_health(e: impl PgExecutor<'_>, project_id: i64, since
                FROM merge_requests m
                LEFT JOIN users a ON a.id = m.author_id
                LEFT JOIN users g ON g.id = m.merged_by
-              WHERE m.project_id = $1 AND (a.id IS NULL OR a.user_type = 'human')
+              WHERE m.project_id = ANY($1) AND (a.id IS NULL OR a.user_type = 'human')
                 AND (m.created_at >= $2 OR m.merged_at >= $2 OR m.closed_at >= $2)
            )
            SELECT count(*) FILTER (WHERE created_at >= $2) AS "opened!",
@@ -212,7 +214,7 @@ pub async fn merge_request_health(e: impl PgExecutor<'_>, project_id: i64, since
                     FILTER (WHERE state = 'merged' AND merged_at >= $2) AS merge_p90,
                   count(*) FILTER (WHERE created_at >= $2 AND state = 'opened' AND reviewed_at IS NULL) AS "waiting!"
              FROM m"#,
-        project_id,
+        projects,
         since
     )
     .fetch_one(e)
@@ -230,17 +232,17 @@ pub async fn merge_request_health(e: impl PgExecutor<'_>, project_id: i64, since
 }
 
 /// Open issues and open merge requests by age: (issues, merge requests).
-pub async fn open_age(e: impl PgExecutor<'_>, project_id: i64) -> Result<(OpenAge, OpenAge)> {
+pub async fn open_age(e: impl PgExecutor<'_>, projects: &[i64]) -> Result<(OpenAge, OpenAge)> {
     let rows = sqlx::query!(
         r#"WITH o AS (
              SELECT 'issue' AS kind, now() - i.created_at AS age
                FROM issues i LEFT JOIN users a ON a.id = i.author_id
-              WHERE i.project_id = $1 AND i.state = 'opened' AND NOT i.confidential
+              WHERE i.project_id = ANY($1) AND i.state = 'opened' AND NOT i.confidential
                 AND (a.id IS NULL OR a.user_type = 'human')
              UNION ALL
              SELECT 'merge_request', now() - m.created_at
                FROM merge_requests m LEFT JOIN users a ON a.id = m.author_id
-              WHERE m.project_id = $1 AND m.state = 'opened' AND (a.id IS NULL OR a.user_type = 'human')
+              WHERE m.project_id = ANY($1) AND m.state = 'opened' AND (a.id IS NULL OR a.user_type = 'human')
            )
            SELECT kind AS "kind!",
                   count(*) FILTER (WHERE age < interval '7 days') AS "week!",
@@ -249,7 +251,7 @@ pub async fn open_age(e: impl PgExecutor<'_>, project_id: i64) -> Result<(OpenAg
                   count(*) FILTER (WHERE age >= interval '90 days' AND age < interval '365 days') AS "year!",
                   count(*) FILTER (WHERE age >= interval '365 days') AS "older!"
              FROM o GROUP BY kind"#,
-        project_id
+        projects
     )
     .fetch_all(e)
     .await?;
@@ -261,17 +263,17 @@ pub async fn open_age(e: impl PgExecutor<'_>, project_id: i64) -> Result<(OpenAg
     Ok((issues, mrs))
 }
 
-pub async fn weeks(e: impl PgExecutor<'_>, project_id: i64, since: DateTime<Utc>) -> Result<Vec<HealthWeek>> {
+pub async fn weeks(e: impl PgExecutor<'_>, projects: &[i64], since: DateTime<Utc>) -> Result<Vec<HealthWeek>> {
     let rows = sqlx::query!(
         r#"WITH weeks AS (
              SELECT generate_series(date_trunc('week', $2::timestamptz), date_trunc('week', now()), interval '1 week') AS w
            ), issues_of AS (
              SELECT i.created_at, i.closed_at, i.state FROM issues i LEFT JOIN users a ON a.id = i.author_id
-              WHERE i.project_id = $1 AND NOT i.confidential AND (a.id IS NULL OR a.user_type = 'human')
+              WHERE i.project_id = ANY($1) AND NOT i.confidential AND (a.id IS NULL OR a.user_type = 'human')
                 AND (i.created_at >= $2 OR i.closed_at >= $2)
            ), mrs_of AS (
              SELECT m.created_at, m.merged_at, m.state FROM merge_requests m LEFT JOIN users a ON a.id = m.author_id
-              WHERE m.project_id = $1 AND (a.id IS NULL OR a.user_type = 'human')
+              WHERE m.project_id = ANY($1) AND (a.id IS NULL OR a.user_type = 'human')
                 AND (m.created_at >= $2 OR m.merged_at >= $2)
            ), io AS (
              SELECT date_trunc('week', created_at) AS w, count(*) AS n FROM issues_of WHERE created_at >= $2 GROUP BY 1
@@ -291,7 +293,7 @@ pub async fn weeks(e: impl PgExecutor<'_>, project_id: i64, since: DateTime<Utc>
              LEFT JOIN io ON io.w = weeks.w LEFT JOIN ic ON ic.w = weeks.w
              LEFT JOIN mo ON mo.w = weeks.w LEFT JOIN mm ON mm.w = weeks.w
             ORDER BY weeks.w"#,
-        project_id,
+        projects,
         since
     )
     .fetch_all(e)
@@ -309,12 +311,12 @@ pub async fn weeks(e: impl PgExecutor<'_>, project_id: i64, since: DateTime<Utc>
         .collect())
 }
 
-pub async fn release_cadence(e: &sqlx::PgPool, project_id: i64, since: DateTime<Utc>) -> Result<ReleaseCadence> {
+pub async fn release_cadence(e: &sqlx::PgPool, projects: &[i64], since: DateTime<Utc>) -> Result<ReleaseCadence> {
     let r = sqlx::query!(
         r#"SELECT count(*) AS "n!", percentile_cont(0.5) WITHIN GROUP (ORDER BY gap) AS p50
              FROM (SELECT EXTRACT(EPOCH FROM released_at - lag(released_at) OVER (ORDER BY released_at))::float8 AS gap
-                     FROM releases WHERE project_id = $1 AND released_at >= $2 AND released_at <= now()) g"#,
-        project_id,
+                     FROM releases WHERE project_id = ANY($1) AND released_at >= $2 AND released_at <= now()) g"#,
+        projects,
         since
     )
     .fetch_one(e)
@@ -323,12 +325,13 @@ pub async fn release_cadence(e: &sqlx::PgPool, project_id: i64, since: DateTime<
     // a period with no release still says when the last one was
     let releases = sqlx::query_as!(
         ReleasePoint,
-        r#"SELECT tag_name, released_at FROM releases
-            WHERE project_id = $1 AND released_at <= now() AND (released_at >= $2 OR id = (
-                    SELECT id FROM releases WHERE project_id = $1 AND released_at <= now()
+        r#"SELECT r.tag_name, r.released_at, ro.path AS "project_path!" FROM releases r
+             JOIN routes ro ON ro.source_type = 'project' AND ro.source_id = r.project_id
+            WHERE r.project_id = ANY($1) AND r.released_at <= now() AND (r.released_at >= $2 OR r.id = (
+                    SELECT id FROM releases WHERE project_id = ANY($1) AND released_at <= now()
                      ORDER BY released_at DESC, id DESC LIMIT 1))
-            ORDER BY released_at DESC, id DESC LIMIT 100"#,
-        project_id,
+            ORDER BY r.released_at DESC, r.id DESC LIMIT 100"#,
+        projects,
         since
     )
     .fetch_all(e)
@@ -337,16 +340,97 @@ pub async fn release_cadence(e: &sqlx::PgPool, project_id: i64, since: DateTime<
     Ok(ReleaseCadence { count, interval_p50, latest, releases: releases.into_iter().filter(|r| r.released_at >= since).collect() })
 }
 
-/// Everything above, for one project and the period from `since` to now.
-pub async fn project_health(db: &sqlx::PgPool, project_id: i64, since: DateTime<Utc>) -> Result<ProjectHealth> {
-    let mut issues = issue_health(db, project_id, since).await?;
-    let mut merge_requests = merge_request_health(db, project_id, since).await?;
-    (issues.open_age, merge_requests.open_age) = open_age(db, project_id).await?;
+/// Everything above, for a set of projects (one, or a group's) and the period from `since` to now.
+pub async fn project_health(db: &sqlx::PgPool, projects: &[i64], since: DateTime<Utc>) -> Result<ProjectHealth> {
+    let mut issues = issue_health(db, projects, since).await?;
+    let mut merge_requests = merge_request_health(db, projects, since).await?;
+    (issues.open_age, merge_requests.open_age) = open_age(db, projects).await?;
     Ok(ProjectHealth {
         since,
         issues,
         merge_requests,
-        weeks: weeks(db, project_id, since).await?,
-        releases: release_cadence(db, project_id, since).await?,
+        weeks: weeks(db, projects, since).await?,
+        releases: release_cadence(db, projects, since).await?,
     })
+}
+
+/// One project of a group's analytics, side by side with the others.
+#[derive(Debug, Clone, Serialize, utoipa::ToSchema)]
+pub struct ProjectSummary {
+    pub project_id: i64,
+    pub full_path: String,
+    pub name: String,
+    pub last_activity_at: DateTime<Utc>,
+    /// Merged in the period.
+    pub merge_requests_merged: i64,
+    /// Of them, the median time from opening to merge, in seconds.
+    pub time_to_merge_p50: Option<f64>,
+    pub open_issues: i64,
+    pub open_merge_requests: i64,
+    /// Pipelines of the period that passed and that failed (Forgust's own left out).
+    pub pipelines_success: i64,
+    pub pipelines_failed: i64,
+    /// The default branch's latest coverage, in percent: from its coverage reports, else from its job logs.
+    pub coverage: Option<f64>,
+}
+
+pub async fn project_summaries(e: impl PgExecutor<'_>, projects: &[i64], since: DateTime<Utc>) -> Result<Vec<ProjectSummary>> {
+    sqlx::query_as!(
+        ProjectSummary,
+        r#"SELECT p.id AS project_id, r.path AS "full_path!", p.name, p.last_activity_at,
+                  mr.merged AS "merge_requests_merged!", mr.p50 AS time_to_merge_p50,
+                  (SELECT count(*) FROM issues i LEFT JOIN users a ON a.id = i.author_id
+                    WHERE i.project_id = p.id AND i.state = 'opened' AND NOT i.confidential
+                      AND (a.id IS NULL OR a.user_type = 'human')) AS "open_issues!",
+                  (SELECT count(*) FROM merge_requests m LEFT JOIN users a ON a.id = m.author_id
+                    WHERE m.project_id = p.id AND m.state = 'opened' AND (a.id IS NULL OR a.user_type = 'human')) AS "open_merge_requests!",
+                  pl.success AS "pipelines_success!", pl.failed AS "pipelines_failed!",
+                  cov.coverage
+             FROM projects p
+             JOIN routes r ON r.source_type = 'project' AND r.source_id = p.id
+             CROSS JOIN LATERAL (
+               SELECT count(*) AS merged,
+                      percentile_cont(0.5) WITHIN GROUP (ORDER BY EXTRACT(EPOCH FROM m.merged_at - m.created_at)::float8) AS p50
+                 FROM merge_requests m LEFT JOIN users a ON a.id = m.author_id
+                WHERE m.project_id = p.id AND m.state = 'merged' AND m.merged_at >= $2 AND (a.id IS NULL OR a.user_type = 'human')
+             ) mr
+             CROSS JOIN LATERAL (
+               SELECT count(*) FILTER (WHERE x.status = 'success') AS success, count(*) FILTER (WHERE x.status = 'failed') AS failed
+                 FROM ci_pipelines x
+                WHERE x.project_id = p.id AND x.created_at >= $2
+                  AND analytics_pipeline(x.source, x.tag, x.merge_request_id, x.ref, p.default_branch, 'all')
+             ) pl
+             LEFT JOIN LATERAL (
+               SELECT COALESCE(c.covered::float8 * 100 / NULLIF(c.lines, 0),
+                               pipeline_log_coverage(x.id)) AS coverage
+                 FROM ci_pipelines x LEFT JOIN ci_pipeline_coverage c ON c.pipeline_id = x.id
+                WHERE x.project_id = p.id AND x.status IN ('success', 'failed')
+                  AND analytics_pipeline(x.source, x.tag, x.merge_request_id, x.ref, p.default_branch, 'default')
+                  AND (c.lines IS NOT NULL OR pipeline_log_coverage(x.id) IS NOT NULL)
+                ORDER BY x.id DESC LIMIT 1
+             ) cov ON true
+            WHERE p.id = ANY($1)
+            ORDER BY r.path"#,
+        projects,
+        since
+    )
+    .fetch_all(e)
+    .await
+}
+
+/// The default branch's latest coverage, in percent: from its coverage reports, else its job logs.
+pub async fn default_branch_coverage(e: impl PgExecutor<'_>, project_id: i64) -> Result<Option<f64>> {
+    Ok(sqlx::query_scalar!(
+        r#"SELECT COALESCE(c.covered::float8 * 100 / NULLIF(c.lines, 0), pipeline_log_coverage(x.id)) AS coverage
+             FROM ci_pipelines x JOIN projects p ON p.id = x.project_id
+             LEFT JOIN ci_pipeline_coverage c ON c.pipeline_id = x.id
+            WHERE x.project_id = $1 AND x.status IN ('success', 'failed')
+              AND analytics_pipeline(x.source, x.tag, x.merge_request_id, x.ref, p.default_branch, 'default')
+              AND (c.lines IS NOT NULL OR pipeline_log_coverage(x.id) IS NOT NULL)
+            ORDER BY x.id DESC LIMIT 1"#,
+        project_id
+    )
+    .fetch_optional(e)
+    .await?
+    .flatten())
 }

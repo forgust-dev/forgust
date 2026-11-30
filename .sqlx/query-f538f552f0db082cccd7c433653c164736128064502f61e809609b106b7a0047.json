@@ -1,0 +1,31 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT EXISTS (SELECT 1 FROM commit_activity_state WHERE project_id = $1) AS \"counted!\",\n                  (SELECT count(DISTINCT author_email) FROM commit_activity WHERE project_id = $1 AND day >= $2::timestamptz::date) AS \"authors!\"",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "counted!",
+        "type_info": "Bool",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 1,
+        "name": "authors!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Int8",
+        "Timestamptz"
+      ]
+    },
+    "nullable": [
+      null,
+      null
+    ]
+  },
+  "hash": "f538f552f0db082cccd7c433653c164736128064502f61e809609b106b7a0047"
+}

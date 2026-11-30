@@ -1950,6 +1950,155 @@
         }
       }
     },
+    "/api/v1/groups/{id}/analytics/ci": {
+      "get": {
+        "tags": [
+          "groups"
+        ],
+        "summary": "A group's CI over a period, across its projects and those of its subgroups whose code the viewer may read.",
+        "operationId": "group_ci",
+        "parameters": [
+          {
+            "name": "days",
+            "in": "path",
+            "description": "The period, in days up to now: 7 to 365 (90 by default).",
+            "required": true,
+            "schema": {
+              "type": [
+                "integer",
+                "null"
+              ],
+              "format": "int64"
+            }
+          },
+          {
+            "name": "ref_kind",
+            "in": "path",
+            "description": "The pipelines of every ref (default), of the default branch, of merge requests, of tags, or of the other branches.",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/RefKind"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CiAnalytics"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/groups/{id}/analytics/contributors": {
+      "get": {
+        "tags": [
+          "groups"
+        ],
+        "summary": "A group's contributors over a period, across its projects and those of its subgroups whose code the viewer may read: one person per commit email across projects.",
+        "operationId": "group_contributors",
+        "parameters": [
+          {
+            "name": "days",
+            "in": "path",
+            "description": "The period, in days up to now: 7 to 365 (90 by default).",
+            "required": true,
+            "schema": {
+              "type": [
+                "integer",
+                "null"
+              ],
+              "format": "int64"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Contributors"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/groups/{id}/analytics/health": {
+      "get": {
+        "tags": [
+          "groups"
+        ],
+        "summary": "A group's health over a period, across its projects and those of its subgroups whose code the viewer may read (the same numbers as a project's).",
+        "operationId": "group_health",
+        "parameters": [
+          {
+            "name": "days",
+            "in": "path",
+            "description": "The period, in days up to now: 7 to 365 (90 by default).",
+            "required": true,
+            "schema": {
+              "type": [
+                "integer",
+                "null"
+              ],
+              "format": "int64"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProjectHealth"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/groups/{id}/analytics/projects": {
+      "get": {
+        "tags": [
+          "groups"
+        ],
+        "summary": "A group's projects side by side over a period: merges and time to merge, open issues and merge requests, pipelines, the default branch's coverage.",
+        "operationId": "group_project_summaries",
+        "parameters": [
+          {
+            "name": "days",
+            "in": "path",
+            "description": "The period, in days up to now: 7 to 365 (90 by default).",
+            "required": true,
+            "schema": {
+              "type": [
+                "integer",
+                "null"
+              ],
+              "format": "int64"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GroupProjects"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/groups/{id}/avatar": {
       "get": {
         "tags": [
@@ -14410,6 +14559,30 @@
           }
         }
       },
+      "GroupProjects": {
+        "type": "object",
+        "required": [
+          "projects",
+          "truncated",
+          "limit"
+        ],
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "projects": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ProjectSummary"
+            }
+          },
+          "truncated": {
+            "type": "boolean",
+            "description": "The group has more projects than its analytics count: only the `limit` most active are."
+          }
+        }
+      },
       "GroupRenovate": {
         "type": "object",
         "required": [
@@ -19748,6 +19921,75 @@
         ],
         "description": "What a project keeps, against its quotas."
       },
+      "ProjectSummary": {
+        "type": "object",
+        "description": "One project of a group's analytics, side by side with the others.",
+        "required": [
+          "project_id",
+          "full_path",
+          "name",
+          "last_activity_at",
+          "merge_requests_merged",
+          "open_issues",
+          "open_merge_requests",
+          "pipelines_success",
+          "pipelines_failed"
+        ],
+        "properties": {
+          "coverage": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "format": "double",
+            "description": "The default branch's latest coverage, in percent: from its coverage reports, else from its job logs."
+          },
+          "full_path": {
+            "type": "string"
+          },
+          "last_activity_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "merge_requests_merged": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Merged in the period."
+          },
+          "name": {
+            "type": "string"
+          },
+          "open_issues": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "open_merge_requests": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "pipelines_failed": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "pipelines_success": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Pipelines of the period that passed and that failed (Forgust's own left out)."
+          },
+          "project_id": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "time_to_merge_p50": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "format": "double",
+            "description": "Of them, the median time from opening to merge, in seconds."
+          }
+        }
+      },
       "ProjectsBody": {
         "type": "object",
         "required": [
@@ -20445,9 +20687,14 @@
         "type": "object",
         "required": [
           "tag_name",
-          "released_at"
+          "released_at",
+          "project_path"
         ],
         "properties": {
+          "project_path": {
+            "type": "string",
+            "description": "The project it belongs to (a group's releases come from several)."
+          },
           "released_at": {
             "type": "string",
             "format": "date-time"

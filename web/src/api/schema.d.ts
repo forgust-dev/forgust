@@ -1206,6 +1206,74 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/groups/{id}/analytics/ci": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** A group's CI over a period, across its projects and those of its subgroups whose code the viewer may read. */
+        get: operations["group_ci"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/groups/{id}/analytics/contributors": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** A group's contributors over a period, across its projects and those of its subgroups whose code the viewer may read: one person per commit email across projects. */
+        get: operations["group_contributors"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/groups/{id}/analytics/health": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** A group's health over a period, across its projects and those of its subgroups whose code the viewer may read (the same numbers as a project's). */
+        get: operations["group_health"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/groups/{id}/analytics/projects": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** A group's projects side by side over a period: merges and time to merge, open issues and merge requests, pipelines, the default branch's coverage. */
+        get: operations["group_project_summaries"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/groups/{id}/avatar": {
         parameters: {
             query?: never;
@@ -7129,6 +7197,12 @@ export interface components {
             visibility: string;
             web_url: string;
         };
+        GroupProjects: {
+            limit: number;
+            projects: components["schemas"]["ProjectSummary"][];
+            /** @description The group has more projects than its analytics count: only the `limit` most active are. */
+            truncated: boolean;
+        };
         GroupRenovate: {
             /** @description Dependency updates are on for the group's projects that never chose, and new ones. */
             enabled: boolean;
@@ -8886,6 +8960,41 @@ export interface components {
             /** Format: int64 */
             total_bytes: number;
         };
+        /** @description One project of a group's analytics, side by side with the others. */
+        ProjectSummary: {
+            /**
+             * Format: double
+             * @description The default branch's latest coverage, in percent: from its coverage reports, else from its job logs.
+             */
+            coverage?: number | null;
+            full_path: string;
+            /** Format: date-time */
+            last_activity_at: string;
+            /**
+             * Format: int64
+             * @description Merged in the period.
+             */
+            merge_requests_merged: number;
+            name: string;
+            /** Format: int64 */
+            open_issues: number;
+            /** Format: int64 */
+            open_merge_requests: number;
+            /** Format: int64 */
+            pipelines_failed: number;
+            /**
+             * Format: int64
+             * @description Pipelines of the period that passed and that failed (Forgust's own left out).
+             */
+            pipelines_success: number;
+            /** Format: int64 */
+            project_id: number;
+            /**
+             * Format: double
+             * @description Of them, the median time from opening to merge, in seconds.
+             */
+            time_to_merge_p50?: number | null;
+        };
         ProjectsBody: {
             /** @description A user, group or organization; empty: every project the token can read. */
             owner?: string;
@@ -9118,6 +9227,8 @@ export interface components {
             url: string;
         };
         ReleasePoint: {
+            /** @description The project it belongs to (a group's releases come from several). */
+            project_path: string;
             /** Format: date-time */
             released_at: string;
             tag_name: string;
@@ -12042,6 +12153,96 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+        };
+    };
+    group_ci: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The period, in days up to now: 7 to 365 (90 by default). */
+                days: number | null;
+                /** @description The pipelines of every ref (default), of the default branch, of merge requests, of tags, or of the other branches. */
+                ref_kind: components["schemas"]["RefKind"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CiAnalytics"];
+                };
+            };
+        };
+    };
+    group_contributors: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The period, in days up to now: 7 to 365 (90 by default). */
+                days: number | null;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Contributors"];
+                };
+            };
+        };
+    };
+    group_health: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The period, in days up to now: 7 to 365 (90 by default). */
+                days: number | null;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProjectHealth"];
+                };
+            };
+        };
+    };
+    group_project_summaries: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The period, in days up to now: 7 to 365 (90 by default). */
+                days: number | null;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["GroupProjects"];
+                };
             };
         };
     };

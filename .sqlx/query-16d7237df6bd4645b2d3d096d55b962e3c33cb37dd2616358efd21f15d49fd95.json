@@ -1,0 +1,23 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT COALESCE(c.covered::float8 * 100 / NULLIF(c.lines, 0), pipeline_log_coverage(x.id)) AS coverage\n             FROM ci_pipelines x JOIN projects p ON p.id = x.project_id\n             LEFT JOIN ci_pipeline_coverage c ON c.pipeline_id = x.id\n            WHERE x.project_id = $1 AND x.status IN ('success', 'failed')\n              AND analytics_pipeline(x.source, x.tag, x.merge_request_id, x.ref, p.default_branch, 'default')\n              AND (c.lines IS NOT NULL OR pipeline_log_coverage(x.id) IS NOT NULL)\n            ORDER BY x.id DESC LIMIT 1",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "coverage",
+        "type_info": "Float8",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Int8"
+      ]
+    },
+    "nullable": [
+      null
+    ]
+  },
+  "hash": "16d7237df6bd4645b2d3d096d55b962e3c33cb37dd2616358efd21f15d49fd95"
+}

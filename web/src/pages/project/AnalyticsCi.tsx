@@ -6,7 +6,7 @@ import { Select } from "../../components/controls";
 import { ColumnChart, Distribution, Gantt, LineChart, QueueTimes, day, percent, points, span } from "../../components/charts";
 import { criticalPath, pipelineQuery } from "./ci/Pipelines";
 import type { Ctx } from "./Project";
-import type { Period } from "./Analytics";
+import type { Period, Scope } from "./Analytics";
 
 const KINDS: { value: S["RefKind"]; label: string }[] = [
   { value: "all", label: "Every ref" },
@@ -17,7 +17,7 @@ const KINDS: { value: S["RefKind"]; label: string }[] = [
 ];
 
 /** A project's CI over the period: pipelines, jobs, stages, runner wait, artifacts. */
-export function CiTab({ ctx, days }: { ctx: Ctx; days: Period }) {
+export function CiTab({ scope, days }: { scope: Scope; days: Period }) {
   const [params, setParams] = useSearchParams();
   const kind = KINDS.find((k) => k.value === params.get("ref"))?.value ?? "all";
   const setKind = (k: S["RefKind"]) =>
@@ -30,8 +30,8 @@ export function CiTab({ ctx, days }: { ctx: Ctx; days: Period }) {
       { replace: true },
     );
   const q = useQuery({
-    queryKey: ["analytics", ctx.p.id, "ci", days, kind],
-    queryFn: () => api.get<S["CiAnalytics"]>(`/projects/${ctx.p.id}/analytics/ci?days=${days}&ref_kind=${kind}`),
+    queryKey: ["analytics", scope.api, "ci", days, kind],
+    queryFn: () => api.get<S["CiAnalytics"]>(`${scope.api}/analytics/ci?days=${days}&ref_kind=${kind}`),
     placeholderData: (prev) => prev,
   });
   return (
@@ -46,7 +46,12 @@ export function CiTab({ ctx, days }: { ctx: Ctx; days: Period }) {
           return (
             <>
               <div className="stat-grid analytics-stats">
-                <Stat label="Pipelines" value={pl.total} hint={`${pl.success} passed · ${pl.failed} failed · ${pl.other} other`} to={`${ctx.web}/-/pipelines`} />
+                <Stat
+                  label="Pipelines"
+                  value={pl.total}
+                  hint={`${pl.success} passed · ${pl.failed} failed · ${pl.other} other`}
+                  to={scope.ctx ? `${scope.web}/-/pipelines` : undefined}
+                />
                 <Stat label="Success rate" value={percent(pl.success, pl.success + pl.failed)} hint="of the pipelines that passed or failed" />
                 <Stat
                   label="Duration"
@@ -134,7 +139,7 @@ export function CiTab({ ctx, days }: { ctx: Ctx; days: Period }) {
                     format={bytes}
                   />
                 </Card>
-                <CriticalPath ctx={ctx} iid={c.latest_default_pipeline_iid} />
+                {scope.ctx && <CriticalPath ctx={scope.ctx} iid={c.latest_default_pipeline_iid} />}
               </div>
               <p className="small faint" style={{ margin: 0 }}>
                 Forgust&apos;s own pipelines (dependency updates, scanners, AI review) and child pipelines are not counted; a retried job counts by its latest attempt. Job logs are
@@ -299,6 +304,68 @@ export function CoverageTab({ ctx, days }: { ctx: Ctx; days: Period }) {
           </>
         );
       }}
+    </Q>
+  );
+}
+
+/** A group's projects side by side over the period. */
+export function ProjectsTab({ scope, days }: { scope: Scope; days: Period }) {
+  const q = useQuery({
+    queryKey: ["analytics", scope.api, "projects", days],
+    queryFn: () => api.get<S["GroupProjects"]>(`${scope.api}/analytics/projects?days=${days}`),
+    placeholderData: (prev) => prev,
+  });
+  return (
+    <Q q={q}>
+      {(g) =>
+        g.projects.length === 0 ? (
+          <Card>
+            <p className="small muted" style={{ margin: 0 }}>
+              No project of this group whose code you can read.
+            </p>
+          </Card>
+        ) : (
+          <>
+            <Card>
+              <div className="table-scroll">
+                <table className="table small">
+                  <thead>
+                    <tr>
+                      <th>Project</th>
+                      <th className="num">Merged</th>
+                      <th className="num">Time to merge</th>
+                      <th className="num">Open issues</th>
+                      <th className="num">Open MRs</th>
+                      <th className="num">Pipelines passed</th>
+                      <th className="num">Coverage</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {g.projects.map((p) => (
+                      <tr key={p.project_id}>
+                        <td>
+                          <Link to={`/${p.full_path}/-/analytics${days === "90" ? "" : `?days=${days}`}`}>{p.full_path}</Link>
+                        </td>
+                        <td className="num">{p.merge_requests_merged}</td>
+                        <td className="num">{p.time_to_merge_p50 == null ? "–" : span(p.time_to_merge_p50)}</td>
+                        <td className="num">{p.open_issues}</td>
+                        <td className="num">{p.open_merge_requests}</td>
+                        <td className="num" title={`${p.pipelines_success} passed · ${p.pipelines_failed} failed`}>
+                          {percent(p.pipelines_success, p.pipelines_success + p.pipelines_failed)}
+                        </td>
+                        <td className="num">{percent(p.coverage)}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </Card>
+            <p className="small faint" style={{ margin: 0 }}>
+              Projects of this group and its subgroups whose code you can read{g.truncated ? `: the ${g.limit} most active` : ""}. Coverage: the default branch&apos;s latest.
+            </p>
+          </>
+        )
+      }
     </Q>
   );
 }
