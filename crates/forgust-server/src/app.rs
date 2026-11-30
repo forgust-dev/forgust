@@ -187,7 +187,15 @@ async fn metrics_endpoint(State(state): State<AppState>, headers: axum::http::He
         }
     }
     match &state.metrics {
-        Some(h) => ([(axum::http::header::CONTENT_TYPE, "text/plain; version=0.0.4")], h.render()).into_response(),
+        Some(h) => {
+            let mut text = h.render();
+            // the projects that export their analytics (worked out by a scheduled job)
+            match forgust_db::project_metrics::all(&state.db).await {
+                Ok(rows) => text.push_str(&crate::services::project_metrics::render(&rows)),
+                Err(e) => tracing::warn!(error = %e, "project metrics not read"),
+            }
+            ([(axum::http::header::CONTENT_TYPE, "text/plain; version=0.0.4")], text).into_response()
+        }
         None => StatusCode::NOT_FOUND.into_response(),
     }
 }

@@ -301,10 +301,44 @@ function IntegrationSettings({ ctx }: { ctx: Ctx }) {
   const p = ctx.p;
   return (
     <div className="stack settings-page">
-      <ListHead title="Integration settings" sub="Webhooks and access tokens for scripts and other services." />
+      <ListHead title="Integration settings" sub="Webhooks and access tokens for scripts and other services, and this project's analytics in the Prometheus metrics." />
       <Webhooks base={`/projects/${p.id}`} title="Webhooks" description="Call a URL when something happens in this project." />
       <AccessTokens base={`/projects/${p.id}`} title="Access tokens" description="Tokens for scripts and integrations, acting as a bot member of this project." />
+      <Section
+        id="prometheus-metrics"
+        title="Prometheus metrics"
+        description="This project's analytics in the instance's /metrics, as gauges labelled with its path: response, review and merge times, open work, pipelines, coverage, contributors over the last 30 days."
+      >
+        <MetricsExportSetting ctx={ctx} />
+      </Section>
     </div>
+  );
+}
+
+function MetricsExportSetting({ ctx }: { ctx: Ctx }) {
+  const qc = useQueryClient();
+  const key = ["metrics-export", ctx.p.id];
+  const q = useQuery({ queryKey: key, queryFn: () => api.get<S["MetricsExport"]>(`/projects/${ctx.p.id}/analytics/metrics`) });
+  return (
+    <Q q={q}>
+      {(m) => (
+        <div className="stack">
+          <SettingSwitch
+            checked={m.enabled}
+            onSave={async (on) => {
+              await api.put(`/projects/${ctx.p.id}/analytics/metrics`, { enabled: on });
+              qc.invalidateQueries({ queryKey: key });
+            }}
+          >
+            Show this project&apos;s analytics in the instance&apos;s metrics
+          </SettingSwitch>
+          <p className="small muted" style={{ margin: 0 }}>
+            Whoever can read <code>/metrics</code> sees how active this project is, even if it is private. The numbers are worked out every 15 minutes.
+            {!m.available && " This instance does not serve /metrics: an administrator turns it on with [telemetry] metrics."}
+          </p>
+        </div>
+      )}
+    </Q>
   );
 }
 

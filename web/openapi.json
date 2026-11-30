@@ -3506,6 +3506,54 @@
         }
       }
     },
+    "/api/v1/projects/{id}/analytics/metrics": {
+      "get": {
+        "tags": [
+          "projects"
+        ],
+        "summary": "Whether the project's analytics are in the instance's Prometheus metrics (Maintainers).",
+        "operationId": "metrics_export",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MetricsExport"
+                }
+              }
+            }
+          }
+        }
+      },
+      "put": {
+        "tags": [
+          "projects"
+        ],
+        "summary": "Put the project's analytics in the instance's Prometheus metrics, or take them out (Maintainers): gauges labelled with the project's path, over the last 30 days, worked out every 15 minutes. Whoever reads `/metrics` sees them, so they are off by default.",
+        "operationId": "set_metrics_export",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/MetricsExportBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MetricsExport"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/projects/{id}/approval_rules": {
       "get": {
         "tags": [
@@ -17362,6 +17410,34 @@
             "format": "int64"
           },
           "user_can_merge": {
+            "type": "boolean"
+          }
+        }
+      },
+      "MetricsExport": {
+        "type": "object",
+        "required": [
+          "enabled",
+          "available"
+        ],
+        "properties": {
+          "available": {
+            "type": "boolean",
+            "description": "The instance serves `/metrics` (`[telemetry] metrics`)."
+          },
+          "enabled": {
+            "type": "boolean",
+            "description": "The project's analytics are in the instance's Prometheus metrics."
+          }
+        }
+      },
+      "MetricsExportBody": {
+        "type": "object",
+        "required": [
+          "enabled"
+        ],
+        "properties": {
+          "enabled": {
             "type": "boolean"
           }
         }

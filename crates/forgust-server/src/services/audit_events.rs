@@ -355,6 +355,8 @@ pub const EVENTS: &[EventType] = &[
     e("ai_review_requested", BUILTIN, P, &["merge_request", "pipeline_id"], "An AI review of a merge request was asked for."),
     e("smart_view_enabled", BUILTIN, P, &[], "The Smart View turned on for the project."),
     e("smart_view_disabled", BUILTIN, P, &[], "The Smart View turned off for the project."),
+    e("analytics_metrics_enabled", BUILTIN, P, &[], "The project's analytics turned on in the instance's Prometheus metrics."),
+    e("analytics_metrics_disabled", BUILTIN, P, &[], "The project's analytics turned off in the instance's Prometheus metrics."),
     e(
         "mcp_tool_call",
         BUILTIN,

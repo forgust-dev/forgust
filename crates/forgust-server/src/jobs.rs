@@ -701,6 +701,39 @@ impl TaskHandler for RefreshContributors {
     }
 }
 
+/// Work out the analytics that projects export to `/metrics`: of one project
+/// (just turned on), or of all of them (every 15 minutes).
+#[derive(Debug, Default, Serialize, Deserialize)]
+pub struct RefreshProjectMetrics {
+    #[serde(default)]
+    pub project_id: Option<i64>,
+}
+
+impl RefreshProjectMetrics {
+    pub fn request(self) -> JobRequest {
+        JobRequest {
+            task: Self::IDENTIFIER,
+            job_key: Some(match self.project_id {
+                Some(id) => format!("project-metrics:{id}"),
+                None => "project-metrics".into(),
+            }),
+            payload: serde_json::to_value(&self).unwrap_or_default(),
+            queue: None,
+            max_attempts: Some(3),
+        }
+    }
+}
+
+impl TaskHandler for RefreshProjectMetrics {
+    const IDENTIFIER: &'static str = "refresh_project_metrics";
+
+    async fn run(self, ctx: WorkerContext) -> impl IntoTaskHandlerResult {
+        let state = ctx.get_ext::<AppState>().ok_or("no app state")?;
+        crate::services::project_metrics::refresh(state, self.project_id).await.map_err(|e| e.to_string())?;
+        Ok::<(), String>(())
+    }
+}
+
 /// Read a finished job's security reports: one project at a time,
 /// in order, before its pipeline's resolution.
 #[derive(Debug, Serialize, Deserialize)]
@@ -964,6 +997,7 @@ pub async fn start_worker(state: AppState, concurrency: usize) -> anyhow::Result
         .define_job::<ParseTestReport>()
         .define_job::<ReadCoverageReport>()
         .define_job::<RefreshContributors>()
+        .define_job::<RefreshProjectMetrics>()
         .define_job::<DeliverWebhook>()
         .define_job::<StartBridge>()
         .define_job::<SendEmail>()
@@ -976,7 +1010,7 @@ pub async fn start_worker(state: AppState, concurrency: usize) -> anyhow::Result
         .define_job::<crate::services::repo_mirrors::MirrorUpdate>()
         .define_job::<crate::services::repo_mirrors::MirrorSweep>()
         .with_crontab(
-            "*/5 * * * * cleanup\n17 * * * * maintenance_sweep\n* * * * * ci_sweep\n43 */6 * * * update_check {report:false}\n29 */6 * * * mirror_vulnerability_dbs {report:false}\n*/5 * * * * mirror_sweep",
+            "*/5 * * * * cleanup\n17 * * * * maintenance_sweep\n* * * * * ci_sweep\n43 */6 * * * update_check {report:false}\n29 */6 * * * mirror_vulnerability_dbs {report:false}\n*/5 * * * * mirror_sweep\n*/15 * * * * refresh_project_metrics {}",
         )?
         .listen_os_shutdown_signals(false)
         // a worker that stops answering (a restart, a crash) gives its jobs back

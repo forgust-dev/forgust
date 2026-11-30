@@ -31,6 +31,7 @@ pub mod notifications;
 pub mod oauth;
 pub mod pages;
 pub mod people;
+pub mod project_metrics;
 pub mod project_mirrors;
 pub mod projects;
 pub mod protected_branches;

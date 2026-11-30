@@ -13,8 +13,8 @@ use serde::{Deserialize, Serialize};
 use utoipa::{IntoParams, ToSchema};
 
 use super::{group_for, project_for};
-use crate::auth::Viewer;
 use crate::auth::authz::{GroupAction, ProjectAction};
+use crate::auth::{SignedIn, Viewer};
 use crate::error::{ApiError, ApiResult};
 use crate::state::AppState;
 
@@ -101,6 +101,57 @@ pub async fn project_coverage(
     let p = project_for(&state, &v, &id, ProjectAction::ReadCode).await?;
     let since = q.since();
     Ok(Json(forgust_db::analytics_ci::coverage_history(&state.db, p.id, since).await?))
+}
+
+#[derive(Serialize, ToSchema)]
+pub struct MetricsExport {
+    /// The project's analytics are in the instance's Prometheus metrics.
+    pub enabled: bool,
+    /// The instance serves `/metrics` (`[telemetry] metrics`).
+    pub available: bool,
+}
+
+#[derive(Deserialize, ToSchema)]
+pub struct MetricsExportBody {
+    pub enabled: bool,
+}
+
+/// Whether the project's analytics are in the instance's Prometheus metrics (Maintainers).
+#[utoipa::path(get, path = "/api/v1/projects/{id}/analytics/metrics", responses((status = 200, body = MetricsExport)), tag = "projects")]
+pub async fn metrics_export(
+    State(state): State<AppState>,
+    SignedIn(_, v): SignedIn,
+    Path(id): Path<String>,
+) -> ApiResult<Json<MetricsExport>> {
+    let p = project_for(&state, &v, &id, ProjectAction::Admin).await?;
+    Ok(Json(MetricsExport { enabled: forgust_db::project_metrics::enabled(&state.db, p.id).await?, available: state.metrics.is_some() }))
+}
+
+/// Put the project's analytics in the instance's Prometheus metrics, or take them out (Maintainers): gauges labelled with the project's path, over the last 30 days, worked out every 15 minutes. Whoever reads `/metrics` sees them, so they are off by default.
+#[utoipa::path(put, path = "/api/v1/projects/{id}/analytics/metrics", request_body = MetricsExportBody, responses((status = 200, body = MetricsExport)), tag = "projects")]
+pub async fn set_metrics_export(
+    State(state): State<AppState>,
+    SignedIn(_, v): SignedIn,
+    Path(id): Path<String>,
+    Json(body): Json<MetricsExportBody>,
+) -> ApiResult<Json<MetricsExport>> {
+    let p = project_for(&state, &v, &id, ProjectAction::Admin).await?;
+    let mut tx = state.db.begin().await?;
+    let changed = forgust_db::project_metrics::set_enabled(&mut tx, p.id, body.enabled).await?;
+    if changed && body.enabled {
+        // its numbers now, not at the next run
+        state
+            .jobs
+            .enqueue(&mut tx, crate::jobs::RefreshProjectMetrics { project_id: Some(p.id) }.request())
+            .await
+            .map_err(ApiError::Internal)?;
+    }
+    tx.commit().await?;
+    if changed {
+        let action = if body.enabled { "analytics_metrics_enabled" } else { "analytics_metrics_disabled" };
+        crate::services::audit(&state, &v, action, Some(("project", p.id)), serde_json::json!({}), None).await;
+    }
+    Ok(Json(MetricsExport { enabled: body.enabled, available: state.metrics.is_some() }))
 }
 
 // ------------------------------------------------------------------ groups

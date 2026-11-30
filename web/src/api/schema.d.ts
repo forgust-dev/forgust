@@ -1977,6 +1977,24 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/projects/{id}/analytics/metrics": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Whether the project's analytics are in the instance's Prometheus metrics (Maintainers). */
+        get: operations["metrics_export"];
+        /** Put the project's analytics in the instance's Prometheus metrics, or take them out (Maintainers): gauges labelled with the project's path, over the last 30 days, worked out every 15 minutes. Whoever reads `/metrics` sees them, so they are off by default. */
+        put: operations["set_metrics_export"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/projects/{id}/approval_rules": {
         parameters: {
             query?: never;
@@ -8107,6 +8125,15 @@ export interface components {
             unresolved_threads: number;
             user_can_merge: boolean;
         };
+        MetricsExport: {
+            /** @description The instance serves `/metrics` (`[telemetry] metrics`). */
+            available: boolean;
+            /** @description The project's analytics are in the instance's Prometheus metrics. */
+            enabled: boolean;
+        };
+        MetricsExportBody: {
+            enabled: boolean;
+        };
         Milestone: {
             /** Format: int64 */
             closed_issues: number;
@@ -13409,6 +13436,48 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ProjectHealth"];
+                };
+            };
+        };
+    };
+    metrics_export: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MetricsExport"];
+                };
+            };
+        };
+    };
+    set_metrics_export: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["MetricsExportBody"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MetricsExport"];
                 };
             };
         };
