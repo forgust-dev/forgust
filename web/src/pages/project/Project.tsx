@@ -62,6 +62,8 @@ const EditFile = edit.page((m) => m.EditFile);
 const smartView = chunk(() => import("./SmartView"));
 const SmartView = smartView.page((m) => m.SmartView);
 const ide = chunk(() => import("./ide/Ide"));
+const analytics = chunk(() => import("./Analytics"));
+const Analytics = analytics.page((m) => m.Analytics);
 const Ide = ide.page((m) => m.Ide);
 
 /**
@@ -103,6 +105,8 @@ export function sectionCode(rest: string): Promise<unknown> | undefined {
       return smartView.preload();
     case "ide":
       return ide.preload();
+    case "analytics":
+      return analytics.preload();
   }
 }
 
@@ -133,6 +137,7 @@ const SECTIONS: Record<string, string> = {
   pipeline_schedules: "Schedules",
   environments: "Environments",
   ide: "Web IDE",
+  analytics: "Analytics",
 };
 
 /** Sections with no breadcrumb: the project's home and the file editor's actions. */
@@ -217,6 +222,7 @@ export function ProjectPage({ id, fullPath, rest }: { id: number; fullPath: stri
                     </CodeLayout>
                   )}
                   {section === "smart_view" && <SmartView ctx={ctx} />}
+                  {section === "analytics" && (more.length === 0 ? <Analytics ctx={ctx} /> : <NotFound />)}
                   {section === "ide" && (p.can_write_repository ? <Ide ctx={ctx} refAndPath={tail || ref} /> : <NotFound />)}
                   {(section === "edit" || section === "new" || section === "delete") && (p.can_write_repository ? <EditFile ctx={ctx} refAndPath={tail} mode={section} /> : <NotFound />)}
                   {section === "commits" && <Commits ctx={ctx} refAndPath={tail || ref} />}

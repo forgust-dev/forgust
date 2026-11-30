@@ -1841,6 +1841,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/projects/{id}/analytics/health": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** A project's health over a period: time to first response and to first review, time to merge, open issues and merge requests by age, activity per week, release cadence. Confidential issues, internal notes and what bots wrote are left out. */
+        get: operations["project_health"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/projects/{id}/approval_rules": {
         parameters: {
             query?: never;
@@ -6962,6 +6979,24 @@ export interface components {
             /** @description ok, warn or fail */
             status: string;
         };
+        /** @description One week (from Monday) of activity. */
+        HealthWeek: {
+            /** Format: int64 */
+            issues_closed: number;
+            /** Format: int64 */
+            issues_opened: number;
+            /**
+             * Format: double
+             * @description Median time to merge of the merge requests merged that week, in seconds.
+             */
+            merge_p50?: number | null;
+            /** Format: int64 */
+            merge_requests_merged: number;
+            /** Format: int64 */
+            merge_requests_opened: number;
+            /** Format: date */
+            week: string;
+        };
         HistoryStart: {
             /** Format: date-time */
             at: string;
@@ -7169,6 +7204,27 @@ export interface components {
         IssueDto: components["schemas"]["Issue"] & {
             assignees: components["schemas"]["UserBrief"][];
             labels: components["schemas"]["Label"][];
+        };
+        IssueHealth: {
+            /**
+             * Format: int64
+             * @description Closed in the period (and still closed).
+             */
+            closed: number;
+            /** @description Opened in the period: until someone other than the author commented or closed it. */
+            first_response: components["schemas"]["Timing"];
+            /** @description Every open issue, by age. */
+            open_age: components["schemas"]["OpenAge"];
+            /**
+             * Format: int64
+             * @description Opened in the period.
+             */
+            opened: number;
+            /**
+             * Format: int64
+             * @description Opened in the period, still open, and no one else has answered.
+             */
+            waiting: number;
         };
         IssueList: {
             /** Format: int64 */
@@ -7679,6 +7735,42 @@ export interface components {
             /** @description The source head the user reviewed (from merge_status.head_sha). */
             sha?: string | null;
         };
+        MergeRequestHealth: {
+            /**
+             * Format: int64
+             * @description Closed without merging in the period.
+             */
+            closed: number;
+            /**
+             * @description Opened in the period: until someone other than the author commented,
+             *     approved, asked for changes, closed or merged it.
+             */
+            first_response: components["schemas"]["Timing"];
+            /**
+             * @description Opened in the period: until someone other than the author approved,
+             *     asked for changes, commented on a line of the diff, or merged it.
+             */
+            first_review: components["schemas"]["Timing"];
+            /**
+             * Format: int64
+             * @description Merged in the period.
+             */
+            merged: number;
+            /** @description Every open merge request, by age. */
+            open_age: components["schemas"]["OpenAge"];
+            /**
+             * Format: int64
+             * @description Opened in the period.
+             */
+            opened: number;
+            /** @description Merged in the period: from opening to merge. */
+            time_to_merge: components["schemas"]["Timing"];
+            /**
+             * Format: int64
+             * @description Opened in the period, still open, and not reviewed yet.
+             */
+            waiting_review: number;
+        };
         MergeStatus: {
             approval_rules: components["schemas"]["RuleStatus"][];
             /** @description Human-readable reasons it cannot be merged yet. */
@@ -8112,6 +8204,34 @@ export interface components {
             target_type: string;
             title: string;
         };
+        /** @description Open items by age. */
+        OpenAge: {
+            /**
+             * Format: int64
+             * @description 7 to 30 days.
+             */
+            month: number;
+            /**
+             * Format: int64
+             * @description Over a year.
+             */
+            older: number;
+            /**
+             * Format: int64
+             * @description 30 to 90 days.
+             */
+            quarter: number;
+            /**
+             * Format: int64
+             * @description Opened in the last 7 days.
+             */
+            week: number;
+            /**
+             * Format: int64
+             * @description 90 days to a year.
+             */
+            year: number;
+        };
         /**
          * @description What an import brings besides the repository (all on by default, but the mirror and the
          *     Smart View: the import page turns the Smart View on).
@@ -8444,6 +8564,21 @@ export interface components {
             visibility: string;
             web_url: string;
         };
+        ProjectHealth: {
+            issues: components["schemas"]["IssueHealth"];
+            merge_requests: components["schemas"]["MergeRequestHealth"];
+            releases: components["schemas"]["ReleaseCadence"];
+            /**
+             * Format: date-time
+             * @description Start of the period (it ends now).
+             */
+            since: string;
+            /**
+             * @description Every week of the period, oldest first, named by its Monday: the first one counts from `since`
+             *     only, so the weeks add up to the period's totals.
+             */
+            weeks: components["schemas"]["HealthWeek"][];
+        };
         ProjectHit: {
             description: string;
             full_path: string;
@@ -8683,6 +8818,21 @@ export interface components {
             /** Format: date-time */
             updated_at: string;
         };
+        ReleaseCadence: {
+            /**
+             * Format: int64
+             * @description Released in the period.
+             */
+            count: number;
+            /**
+             * Format: double
+             * @description Median time between two releases of the period, in seconds.
+             */
+            interval_p50?: number | null;
+            latest?: components["schemas"]["ReleasePoint"] | null;
+            /** @description Releases of the period, newest first (at most 100). */
+            releases: components["schemas"]["ReleasePoint"][];
+        };
         ReleaseDto: components["schemas"]["Release"] & {
             commit?: components["schemas"]["CommitBrief"] | null;
             description_html: string;
@@ -8703,6 +8853,11 @@ export interface components {
             /** Format: int64 */
             release_id: number;
             url: string;
+        };
+        ReleasePoint: {
+            /** Format: date-time */
+            released_at: string;
+            tag_name: string;
         };
         RenovateRun: {
             /** Format: date-time */
@@ -9479,6 +9634,24 @@ export interface components {
             stage: string;
             /** Format: int32 */
             total: number;
+        };
+        /** @description How long something took, over the items it happened to. */
+        Timing: {
+            /**
+             * Format: int64
+             * @description Items it happened to.
+             */
+            count: number;
+            /**
+             * Format: double
+             * @description Median, in seconds.
+             */
+            p50?: number | null;
+            /**
+             * Format: double
+             * @description 90th percentile, in seconds.
+             */
+            p90?: number | null;
         };
         Todo: {
             /** @description assigned, review_requested or mentioned */
@@ -12656,6 +12829,28 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["AiReviewSettings"];
+                };
+            };
+        };
+    };
+    project_health: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The period, in days up to now: 7 to 365 (90 by default). */
+                days: number | null;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProjectHealth"];
                 };
             };
         };

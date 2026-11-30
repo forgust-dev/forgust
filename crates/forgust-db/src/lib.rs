@@ -3,6 +3,7 @@
 
 pub mod admin;
 pub mod ai_review;
+pub mod analytics;
 pub mod audit;
 pub mod authz;
 pub mod awards;

@@ -8675,6 +8675,176 @@ button.test-case-row:hover {
   justify-content: space-between;
   margin-top: 4px;
 }
+
+/* charts (components/charts.tsx): a series in the tone of what it counts */
+.chart {
+  margin: 0;
+  min-width: 0;
+}
+.chart-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 8px;
+  margin-bottom: 8px;
+}
+.chart-legend {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: 4px 12px;
+  color: var(--text-muted);
+}
+.chart-legend .dot {
+  display: inline-block;
+  margin-right: 2px;
+}
+.chart-tone-ok {
+  color: var(--ok);
+}
+.chart-tone-danger {
+  color: var(--danger);
+}
+.chart-tone-warn {
+  color: var(--warn);
+}
+.chart-tone-info {
+  color: var(--info);
+}
+.chart-tone-merged {
+  color: var(--merged);
+}
+.chart-tone-neutral {
+  color: var(--chart-other);
+}
+.chart-plot {
+  position: relative;
+  border-bottom: 1px solid var(--border-strong);
+}
+.chart-plot svg {
+  display: block;
+  overflow: visible;
+}
+.chart-max {
+  position: absolute;
+  top: -2px;
+  right: 0;
+  padding-left: 6px;
+  background: var(--bg);
+  line-height: 1;
+  transform: translateY(-50%);
+}
+.chart-grid {
+  stroke: var(--border);
+  stroke-dasharray: 3 3;
+}
+/* columns: a step per period, its series side by side (the admin's pipelines per day) */
+.chart-cols {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  gap: 2px;
+  border-top: 1px dashed var(--border);
+}
+.chart-step {
+  display: flex;
+  flex: 1;
+  align-items: flex-end;
+  justify-content: center;
+  gap: 1px;
+  min-width: 3px;
+  padding: 0 2px;
+  cursor: default;
+}
+.chart-col {
+  flex: 1;
+  max-width: 24px;
+  border-radius: 3px 3px 0 0;
+  background: currentColor;
+}
+.chart-step:hover .chart-col {
+  filter: brightness(1.15);
+}
+.chart-line {
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 2;
+  stroke-linejoin: round;
+  stroke-linecap: round;
+}
+.chart-point {
+  position: absolute;
+  background: currentColor;
+  box-shadow: 0 0 0 2px var(--bg);
+  transform: translate(-50%, -50%);
+  cursor: default;
+}
+/* a year of weeks: smaller points, so they do not run into each other */
+.chart-point.dense {
+  width: 5px;
+  height: 5px;
+  box-shadow: none;
+}
+.chart-empty {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+}
+.chart-axis {
+  display: flex;
+  justify-content: space-between;
+  margin-top: 4px;
+}
+.distribution {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+}
+.distribution-row {
+  display: grid;
+  grid-template-columns: minmax(80px, 30%) 1fr auto;
+  align-items: center;
+  gap: 10px;
+}
+.distribution-bar {
+  height: 8px;
+  border-radius: 4px;
+  background: var(--bg-subtle);
+}
+.distribution-bar i {
+  display: block;
+  height: 100%;
+  min-width: 2px;
+  border-radius: 4px;
+  background: var(--chart-other);
+}
+.distribution-value {
+  min-width: 2ch;
+  text-align: right;
+}
+.chart-timeline {
+  position: relative;
+  height: 24px;
+}
+.chart-timeline-line {
+  position: absolute;
+  top: 50%;
+  right: 0;
+  left: 0;
+  border-top: 1px solid var(--border-strong);
+}
+.chart-timeline-mark {
+  position: absolute;
+  top: 50%;
+  color: var(--chart-other);
+  box-shadow: 0 0 0 2px var(--bg);
+  transform: translate(-50%, -50%);
+}
+a.chart-timeline-mark:hover,
+a.chart-timeline-mark:focus-visible {
+  color: var(--accent);
+}
 .warn-text {
   color: var(--warn);
 }
@@ -10097,6 +10267,24 @@ button.test-case-row:hover {
 /* what this browser has not seen of the history yet */
 .smart-visit {
   margin-bottom: 12px;
+}
+
+/* project analytics: two cards a row, one on a narrow screen */
+.analytics-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 420px), 1fr));
+  gap: 16px;
+}
+.analytics-pair {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 220px), 1fr));
+  gap: 20px;
+}
+.analytics-stats {
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 160px), 1fr));
+}
+.analytics-wide {
+  grid-column: 1 / -1;
 }
 
 /* what is typed on a touch screen: an iPhone zooms into a field whose text is under 16 px as it

@@ -3,7 +3,7 @@ import { Link } from "react-router-dom";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { AlertTriangle, ArrowUpCircle, CheckCircle2, RefreshCw, ShieldAlert, XCircle } from "lucide-react";
 import { api, bytes, qs, timeAgo, type S } from "../api/client";
-import { Card, ErrorBox, Field, Q, SearchField, useDebounced } from "../components/ui";
+import { Card, ErrorBox, Field, Q, SearchField, Stat, useDebounced } from "../components/ui";
 import { DecideCard, type DecideRow } from "../components/decide";
 import { useConfirm } from "../shell/dialog";
 import { Fact } from "./InstanceCard";
@@ -11,20 +11,6 @@ import { Segmented } from "../components/controls";
 import { useAct, useToast } from "../shell/toast";
 
 // Admin > Overview, Storage, Jobs and Health: read-only views.
-
-function Stat({ label, value, hint, to }: { label: string; value: React.ReactNode; hint?: React.ReactNode; to?: string }) {
-  return (
-    <div className="stat">
-      <span className="stat-label">{label}</span>
-      <span className="stat-value">{to ? <Link to={to}>{value}</Link> : value}</span>
-      {hint && (
-        <span className="small muted" style={{ overflowWrap: "anywhere" }}>
-          {hint}
-        </span>
-      )}
-    </div>
-  );
-}
 
 /** Where an administrator acts on a health check that is not ok. */
 const HEALTH_LINK: Record<string, { to: string; label: string }> = {

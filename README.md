@@ -150,6 +150,8 @@ FORGUST_SSH_PORT=2222
 - Emoji reactions, watching projects, per-project notification levels
 - A live notification inbox in the app, with a switch per kind of notification for
   the app and for email
+- Analytics per project: time to first response and to first review, time to merge,
+  open issues and merge requests by age, activity per week, release cadence
 
 ### ⚙️ CI/CD
 - Pipelines with stages and `needs` graphs, live logs, artifacts, JUnit test reports,

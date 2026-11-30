@@ -2,6 +2,7 @@ import type { ReactNode } from "react";
 import {
   Bell,
   Boxes,
+  ChartColumn,
   CircleDot,
   Code2,
   Compass,
@@ -139,6 +140,7 @@ export function projectItems(p: S["ProjectDetail"], ref: string, mrCount?: numbe
         { to: `${web}/-/environments`, label: "Environments", match: sec("environments") },
       ],
     },
+    { to: `${web}/-/analytics`, label: "Analytics", icon: <ChartColumn size={16} />, match: sec("analytics"), words: "insights health metrics statistics stats" },
     ...security,
     { to: `${web}/-/members`, label: "Members", icon: <Users size={16} />, match: sec("members"), words: "people team" },
     ...(p.can_admin

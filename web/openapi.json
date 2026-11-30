@@ -3208,6 +3208,41 @@
         }
       }
     },
+    "/api/v1/projects/{id}/analytics/health": {
+      "get": {
+        "tags": [
+          "projects"
+        ],
+        "summary": "A project's health over a period: time to first response and to first review, time to merge, open issues and merge requests by age, activity per week, release cadence. Confidential issues, internal notes and what bots wrote are left out.",
+        "operationId": "project_health",
+        "parameters": [
+          {
+            "name": "days",
+            "in": "path",
+            "description": "The period, in days up to now: 7 to 365 (90 by default).",
+            "required": true,
+            "schema": {
+              "type": [
+                "integer",
+                "null"
+              ],
+              "format": "int64"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProjectHealth"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/projects/{id}/approval_rules": {
       "get": {
         "tags": [
@@ -14037,6 +14072,47 @@
           }
         }
       },
+      "HealthWeek": {
+        "type": "object",
+        "description": "One week (from Monday) of activity.",
+        "required": [
+          "week",
+          "issues_opened",
+          "issues_closed",
+          "merge_requests_opened",
+          "merge_requests_merged"
+        ],
+        "properties": {
+          "issues_closed": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "issues_opened": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "merge_p50": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "format": "double",
+            "description": "Median time to merge of the merge requests merged that week, in seconds."
+          },
+          "merge_requests_merged": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "merge_requests_opened": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "week": {
+            "type": "string",
+            "format": "date"
+          }
+        }
+      },
       "HistoryStart": {
         "type": "object",
         "required": [
@@ -14683,6 +14759,41 @@
             }
           }
         ]
+      },
+      "IssueHealth": {
+        "type": "object",
+        "required": [
+          "opened",
+          "closed",
+          "first_response",
+          "waiting",
+          "open_age"
+        ],
+        "properties": {
+          "closed": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Closed in the period (and still closed)."
+          },
+          "first_response": {
+            "$ref": "#/components/schemas/Timing",
+            "description": "Opened in the period: until someone other than the author commented or closed it."
+          },
+          "open_age": {
+            "$ref": "#/components/schemas/OpenAge",
+            "description": "Every open issue, by age."
+          },
+          "opened": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Opened in the period."
+          },
+          "waiting": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Opened in the period, still open, and no one else has answered."
+          }
+        }
       },
       "IssueList": {
         "type": "object",
@@ -16376,6 +16487,57 @@
           }
         }
       },
+      "MergeRequestHealth": {
+        "type": "object",
+        "required": [
+          "opened",
+          "merged",
+          "closed",
+          "first_response",
+          "first_review",
+          "time_to_merge",
+          "waiting_review",
+          "open_age"
+        ],
+        "properties": {
+          "closed": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Closed without merging in the period."
+          },
+          "first_response": {
+            "$ref": "#/components/schemas/Timing",
+            "description": "Opened in the period: until someone other than the author commented,\napproved, asked for changes, closed or merged it."
+          },
+          "first_review": {
+            "$ref": "#/components/schemas/Timing",
+            "description": "Opened in the period: until someone other than the author approved,\nasked for changes, commented on a line of the diff, or merged it."
+          },
+          "merged": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Merged in the period."
+          },
+          "open_age": {
+            "$ref": "#/components/schemas/OpenAge",
+            "description": "Every open merge request, by age."
+          },
+          "opened": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Opened in the period."
+          },
+          "time_to_merge": {
+            "$ref": "#/components/schemas/Timing",
+            "description": "Merged in the period: from opening to merge."
+          },
+          "waiting_review": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Opened in the period, still open, and not reviewed yet."
+          }
+        }
+      },
       "MergeStatus": {
         "type": "object",
         "required": [
@@ -17784,6 +17946,44 @@
           }
         }
       },
+      "OpenAge": {
+        "type": "object",
+        "description": "Open items by age.",
+        "required": [
+          "week",
+          "month",
+          "quarter",
+          "year",
+          "older"
+        ],
+        "properties": {
+          "month": {
+            "type": "integer",
+            "format": "int64",
+            "description": "7 to 30 days."
+          },
+          "older": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Over a year."
+          },
+          "quarter": {
+            "type": "integer",
+            "format": "int64",
+            "description": "30 to 90 days."
+          },
+          "week": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Opened in the last 7 days."
+          },
+          "year": {
+            "type": "integer",
+            "format": "int64",
+            "description": "90 days to a year."
+          }
+        }
+      },
       "Options": {
         "type": "object",
         "description": "What an import brings besides the repository (all on by default, but the mirror and the\nSmart View: the import page turns the Smart View on).",
@@ -18740,6 +18940,39 @@
           }
         }
       },
+      "ProjectHealth": {
+        "type": "object",
+        "required": [
+          "since",
+          "issues",
+          "merge_requests",
+          "weeks",
+          "releases"
+        ],
+        "properties": {
+          "issues": {
+            "$ref": "#/components/schemas/IssueHealth"
+          },
+          "merge_requests": {
+            "$ref": "#/components/schemas/MergeRequestHealth"
+          },
+          "releases": {
+            "$ref": "#/components/schemas/ReleaseCadence"
+          },
+          "since": {
+            "type": "string",
+            "format": "date-time",
+            "description": "Start of the period (it ends now)."
+          },
+          "weeks": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/HealthWeek"
+            },
+            "description": "Every week of the period, oldest first, named by its Monday: the first one counts from `since`\nonly, so the weeks add up to the period's totals."
+          }
+        }
+      },
       "ProjectHit": {
         "type": "object",
         "required": [
@@ -19445,6 +19678,46 @@
           }
         }
       },
+      "ReleaseCadence": {
+        "type": "object",
+        "required": [
+          "count",
+          "releases"
+        ],
+        "properties": {
+          "count": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Released in the period."
+          },
+          "interval_p50": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "format": "double",
+            "description": "Median time between two releases of the period, in seconds."
+          },
+          "latest": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/ReleasePoint",
+                "description": "The newest release, in the period or before."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "releases": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ReleasePoint"
+            },
+            "description": "Releases of the period, newest first (at most 100)."
+          }
+        }
+      },
       "ReleaseDto": {
         "allOf": [
           {
@@ -19530,6 +19803,22 @@
             "format": "int64"
           },
           "url": {
+            "type": "string"
+          }
+        }
+      },
+      "ReleasePoint": {
+        "type": "object",
+        "required": [
+          "tag_name",
+          "released_at"
+        ],
+        "properties": {
+          "released_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "tag_name": {
             "type": "string"
           }
         }
@@ -21694,6 +21983,36 @@
           "total": {
             "type": "integer",
             "format": "int32"
+          }
+        }
+      },
+      "Timing": {
+        "type": "object",
+        "description": "How long something took, over the items it happened to.",
+        "required": [
+          "count"
+        ],
+        "properties": {
+          "count": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Items it happened to."
+          },
+          "p50": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "format": "double",
+            "description": "Median, in seconds."
+          },
+          "p90": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "format": "double",
+            "description": "90th percentile, in seconds."
           }
         }
       },
