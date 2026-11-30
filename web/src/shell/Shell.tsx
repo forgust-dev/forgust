@@ -50,7 +50,7 @@ import { loadDrafts } from "../pages/project/ide/store";
 /** An entry of the menu. A section with pages of its own (hasSubMenu) slides the menu to
  *  them as it opens the first one (useSubMenu). `note`: what matters there now
  *  (useSideNotes), a line under its name, and on the folded rail a dot on its icon. */
-function SideLink({ item, collapsed, onNavigate, note }: { item: Item; collapsed: boolean; onNavigate: () => void; note?: SideNote }) {
+function SideLink({ item, collapsed, onNavigate, note }: { item: Item; collapsed: boolean; onNavigate: (e: React.MouseEvent) => void; note?: SideNote }) {
   const loc = useLocation();
   const active = item.match ? item.match.test(loc.pathname) : undefined;
   const pf = usePrefetch(item.prefetch ?? null);
@@ -663,7 +663,7 @@ function Sidebar({
     if (!focusIn.current) return;
     focusIn.current = false;
     const level = aside.current?.querySelector(".side-level");
-    level?.querySelector<HTMLElement>(".side-items .side-link.active, .side-items .side-link")?.focus();
+    (level?.querySelector<HTMLElement>(".side-items .side-link.active") ?? level?.querySelector<HTMLElement>(".side-items .side-link"))?.focus();
   }, [shown.key]);
 
   let items: Item[];
@@ -739,7 +739,9 @@ function Sidebar({
                 const links = run.items.map((it) => {
                   // a section with pages of its own: its first one, and its pages in the menu
                   const deeper = nav.kind === "project" && !open && hasSubMenu(it);
-                  const choose = () => {
+                  const choose = (e: React.MouseEvent) => {
+                    // opened in another tab (a modified click): this one's menu stays
+                    if (e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
                     focusIn.current = true;
                     sub.openSub(it.label);
                     // the drawer stays open on its pages
