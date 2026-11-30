@@ -3,7 +3,8 @@ import { Link } from "react-router-dom";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { AlertTriangle, ArrowUpCircle, CheckCircle2, RefreshCw, ShieldAlert, XCircle } from "lucide-react";
 import { api, bytes, qs, timeAgo, type S } from "../api/client";
-import { Card, ErrorBox, Field, Q, SearchField, Stat, useDebounced } from "../components/ui";
+import { Badge, Card, ErrorBox, Field, Q, SearchField, Stat, useDebounced } from "../components/ui";
+import { span } from "../components/charts";
 import { DecideCard, type DecideRow } from "../components/decide";
 import { useConfirm } from "../shell/dialog";
 import { Fact } from "./InstanceCard";
@@ -110,6 +111,22 @@ export function AdminOverview() {
                     <Stat label="Runners online" value={`${ci.runners_online} / ${ci.runners}`} hint={`${ci.runners_paused} paused · seen in the last hour`} to="/admin/runners" />
                   </div>
                   <PipelinesChart days={ci.pipelines_per_day} />
+                  {ci.queue_by_tags.length > 0 && (
+                    <div>
+                      <h3 className="small">Waiting for a runner, by tags</h3>
+                      <div className="list">
+                        {ci.queue_by_tags.map((x) => (
+                          <div className="item small" key={x.tags.join(",")}>
+                            <span className="grow">{x.tags.length ? x.tags.map((t) => <Badge key={t}>{t}</Badge>) : <span className="muted">untagged</span>}</span>
+                            <span className="muted">
+                              {x.wait.count} jobs · 95 % within {span(x.wait.p95)}
+                            </span>
+                            <span className="mono">{span(x.wait.p50)}</span>
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+                  )}
                   {ci.busiest_projects.length > 0 && (
                     <div>
                       <h3 className="small">Most pipelines</h3>

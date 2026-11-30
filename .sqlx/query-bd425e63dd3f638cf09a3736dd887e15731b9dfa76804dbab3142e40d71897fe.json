@@ -1,0 +1,28 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT p.iid FROM ci_pipelines p JOIN projects pr ON pr.id = p.project_id\n            WHERE p.project_id = $1 AND p.status = 'success' AND NOT p.tag AND p.merge_request_id IS NULL\n              AND p.ref = pr.default_branch AND NOT is_system_source(p.source) AND p.source <> 'parent_pipeline'\n            ORDER BY p.id DESC LIMIT 1",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "iid",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "ci_pipelines",
+            "name": "iid"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Int8"
+      ]
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "bd425e63dd3f638cf09a3736dd887e15731b9dfa76804dbab3142e40d71897fe"
+}

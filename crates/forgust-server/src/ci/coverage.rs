@@ -346,6 +346,8 @@ pub async fn store(state: &AppState, build_id: i64) -> anyhow::Result<()> {
     let report = forgust_db::ci::NewCoverageReport { build_id, pipeline_id: b.pipeline_id, unresolved, truncated, error: error.as_deref() };
     let mut tx = state.db.begin().await?;
     forgust_db::ci::set_coverage_report(&mut tx, report, &files).await?;
+    // the pipeline's totals, for the coverage history (Analytics)
+    forgust_db::analytics_ci::refresh_pipeline_coverage(&mut *tx, b.pipeline_id).await?;
     tx.commit().await?;
     crate::ci::reports::read_out(state, &b);
     Ok(())

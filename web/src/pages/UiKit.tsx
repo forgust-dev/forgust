@@ -7,7 +7,7 @@ import { StateMark, StateOf, issueLook, mrLook } from "../components/states";
 import { LabelChip } from "../components/labels";
 import { DecideCard } from "../components/decide";
 import { StatusBadge, StatusIcon } from "./project/ci/Status";
-import { ColumnChart, Distribution, LineChart, Timeline, span } from "../components/charts";
+import { ColumnChart, Distribution, Gantt, LineChart, Timeline, span } from "../components/charts";
 
 /** Each tone, what it says, and its usual icon. */
 const TONES: [Tone, string, LucideIcon][] = [
@@ -238,7 +238,7 @@ export function UiKit() {
         </div>
       </Section>
 
-      <Section title="Charts" description="Numbers over time (components/charts.tsx): columns for counts, a line for durations, a grey bar per part for a breakdown in its own order, dots on a time line for moments. A series takes the tone of what it counts (opened green, merged violet, closed grey); its legend is round 8 px dots; values show on hover. No hex colors, no chart library.">
+      <Section title="Charts" description="Numbers over time (components/charts.tsx): columns for counts, a line for durations, a grey bar per part for a breakdown in its own order, grey bars on one time axis for steps that ran (a critical path), dots on a time line for moments. A series takes the tone of what it counts (opened green, merged violet, closed grey); its legend is round 8 px dots; values show on hover. No hex colors, no chart library.">
         <ChartsDemo />
       </Section>
 
@@ -323,6 +323,15 @@ function ChartsDemo() {
             { label: "1–4 weeks", value: 9 },
             { label: "1–3 months", value: 3 },
             { label: "Over a year", value: 0 },
+          ]}
+        />
+        <Gantt
+          label="Critical path"
+          format={span}
+          rows={[
+            { key: "build", label: "build", start: 0, end: 95_000 },
+            { key: "test", label: "test", start: 100_000, end: 410_000 },
+            { key: "deploy", label: "deploy", start: 415_000, end: 470_000 },
           ]}
         />
         <Timeline label="Releases" from={new Date(now - 90 * DAY)} to={new Date(now)} marks={[70, 52, 40, 21, 9, 3].map((d, i) => ({ at: new Date(now - d * DAY), label: `v1.${i - 1 < 0 ? "0-rc" : i - 1}` }))} />

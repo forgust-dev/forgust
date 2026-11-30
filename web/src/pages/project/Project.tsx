@@ -222,7 +222,8 @@ export function ProjectPage({ id, fullPath, rest }: { id: number; fullPath: stri
                     </CodeLayout>
                   )}
                   {section === "smart_view" && <SmartView ctx={ctx} />}
-                  {section === "analytics" && (more.length === 0 ? <Analytics ctx={ctx} /> : <NotFound />)}
+                  {section === "analytics" &&
+                    (more.length === 0 ? <Analytics ctx={ctx} tab="health" /> : more.length === 1 && (more[0] === "ci" || more[0] === "coverage") ? <Analytics ctx={ctx} tab={more[0]} /> : <NotFound />)}
                   {section === "ide" && (p.can_write_repository ? <Ide ctx={ctx} refAndPath={tail || ref} /> : <NotFound />)}
                   {(section === "edit" || section === "new" || section === "delete") && (p.can_write_repository ? <EditFile ctx={ctx} refAndPath={tail} mode={section} /> : <NotFound />)}
                   {section === "commits" && <Commits ctx={ctx} refAndPath={tail || ref} />}

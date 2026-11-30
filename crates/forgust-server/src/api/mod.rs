@@ -247,6 +247,8 @@ pub fn router() -> Router<AppState> {
         .route("/projects/{id}/merge_requests/{iid}/coverage", get(coverage::mr_line_coverage))
         .route("/projects/{id}/merge_requests/{iid}/coverage_change", get(coverage::mr_coverage_change))
         .route("/projects/{id}/analytics/health", get(analytics::project_health))
+        .route("/projects/{id}/analytics/ci", get(analytics::project_ci))
+        .route("/projects/{id}/analytics/coverage", get(analytics::project_coverage))
         .route("/projects/{id}/milestones", get(milestones::list).post(milestones::create))
         .route("/projects/{id}/milestones/{milestone_id}", get(milestones::show).put(milestones::update).delete(milestones::delete))
         .route("/projects/{id}/releases", get(releases::list).post(releases::create))

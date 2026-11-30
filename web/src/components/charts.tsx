@@ -92,6 +92,7 @@ export function LineChart({
   points,
   format = String,
   height = 120,
+  fromZero = true,
 }: {
   title: ReactNode;
   sub?: ReactNode;
@@ -99,12 +100,17 @@ export function LineChart({
   points: Point[];
   format?: (v: number) => string;
   height?: number;
+  /** Start the axis at zero (durations, counts), or a little under the lowest value (a percentage that moves little). */
+  fromZero?: boolean;
 }) {
+  const values = points.flatMap((p) => p.values.filter((v): v is number => v != null));
+  const high = Math.max(0, ...values);
+  const low = fromZero || values.length === 0 ? 0 : Math.max(0, Math.min(...values) - Math.max(1, (high - Math.min(...values)) * 0.25));
   // a little room above the highest point
-  const max = top(points) * 1.1;
+  const max = low + (high - low) * 1.1;
   const n = points.length;
   const x = (i: number) => (n === 1 ? 50 : (i / (n - 1)) * 100);
-  const y = (v: number) => (max > 0 ? 100 - (v / max) * 100 : 100);
+  const y = (v: number) => (max > low ? 100 - ((v - low) / (max - low)) * 100 : 100);
   const runs = (j: number) => {
     const out: string[][] = [];
     let run: string[] = [];
@@ -123,9 +129,10 @@ export function LineChart({
     <figure className="chart" aria-label={`${typeof title === "string" ? title : "Chart"}${any ? "" : ": no data"}`}>
       <ChartHead title={title} sub={sub} series={series} />
       <div className="chart-plot" style={{ height }}>
-        {any ? <span className="chart-max small faint">{format(max / 1.1)}</span> : <span className="chart-empty small faint">Nothing in this period</span>}
+        {any ? <span className="chart-max small faint">{format(high)}</span> : <span className="chart-empty small faint">Nothing in this period</span>}
+        {any && low > 0 && <span className="chart-min small faint">{format(low)}</span>}
         <svg width="100%" height="100%" viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden>
-          <line className="chart-grid" x1="0" x2="100" y1={y(max / 1.1)} y2={y(max / 1.1)} vectorEffect="non-scaling-stroke" />
+          <line className="chart-grid" x1="0" x2="100" y1={y(high)} y2={y(high)} vectorEffect="non-scaling-stroke" />
           {series.map((s, j) =>
             runs(j).map((r, k) => <polyline key={`${j}-${k}`} className={`chart-line chart-tone-${s.tone}`} points={r.join(" ")} vectorEffect="non-scaling-stroke" />),
           )}
@@ -152,9 +159,19 @@ export function LineChart({
   );
 }
 
-/** How many fall in each part, in the parts' own order (ages, sizes): a grey bar each;
+/** How many fall in each part, in the parts' own order (ages, sizes, stages): a grey bar each;
  *  the empty parts on one line under them. */
-export function Distribution({ title, rows, label }: { title?: ReactNode; rows: { label: string; value: number }[]; label: string }) {
+export function Distribution({
+  title,
+  rows,
+  label,
+  format = String,
+}: {
+  title?: ReactNode;
+  rows: { label: ReactNode; key?: string; value: number }[];
+  label: string;
+  format?: (v: number) => string;
+}) {
   const max = Math.max(1, ...rows.map((r) => r.value));
   const empty = rows.filter((r) => r.value === 0);
   return (
@@ -162,16 +179,40 @@ export function Distribution({ title, rows, label }: { title?: ReactNode; rows: 
       {title && <strong className="small">{title}</strong>}
       {rows
         .filter((r) => r.value > 0)
-        .map((r) => (
-          <div key={r.label} className="distribution-row small">
+        .map((r, i) => (
+          <div key={r.key ?? (typeof r.label === "string" ? r.label : i)} className="distribution-row small">
             <span className="distribution-label muted">{r.label}</span>
             <span className="distribution-bar">
               <i style={{ width: `${(r.value / max) * 100}%` }} />
             </span>
-            <span className="mono distribution-value">{r.value}</span>
+            <span className="mono distribution-value">{format(r.value)}</span>
           </div>
         ))}
-      {empty.length > 0 && <span className="small faint">{empty.length === rows.length ? "None" : `None ${empty.map((r) => r.label.toLowerCase()).join(", ")}`}</span>}
+      {empty.length > 0 && (
+        <span className="small faint">
+          {empty.length === rows.length ? "None" : `None ${empty.map((r) => (typeof r.label === "string" ? r.label.toLowerCase() : r.key)).join(", ")}`}
+        </span>
+      )}
+    </div>
+  );
+}
+
+/** When each step ran, on one time axis (a pipeline's jobs): a grey bar per step, its duration after it. */
+export function Gantt({ rows, label, format }: { rows: { key: string; label: ReactNode; start: number; end: number }[]; label: string; format: (secs: number) => string }) {
+  if (rows.length === 0) return null;
+  const t0 = Math.min(...rows.map((r) => r.start));
+  const span = Math.max(1, Math.max(...rows.map((r) => r.end)) - t0);
+  return (
+    <div className="distribution gantt" aria-label={label} role="group">
+      {rows.map((r) => (
+        <div key={r.key} className="distribution-row small">
+          <span className="distribution-label muted ellipsis">{r.label}</span>
+          <span className="distribution-bar gantt-track">
+            <i style={{ marginLeft: `${((r.start - t0) / span) * 100}%`, width: `${Math.max(0.5, ((r.end - r.start) / span) * 100)}%` }} />
+          </span>
+          <span className="mono distribution-value">{format((r.end - r.start) / 1000)}</span>
+        </div>
+      ))}
     </div>
   );
 }

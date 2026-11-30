@@ -1,0 +1,91 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "WITH pl AS (\n             SELECT p.id, p.iid, p.finished_at, (p.finished_at AT TIME ZONE 'UTC')::date AS day,\n                    (SELECT avg(b.coverage) FROM ci_builds b WHERE b.pipeline_id = p.id AND NOT b.retried AND b.coverage IS NOT NULL) AS log,\n                    c.lines, c.covered\n               FROM ci_pipelines p\n               JOIN projects pr ON pr.id = p.project_id\n               LEFT JOIN ci_pipeline_coverage c ON c.pipeline_id = p.id\n              WHERE p.project_id = $1 AND p.created_at >= $2::timestamptz - interval '7 days' AND p.finished_at >= $2\n                AND p.status IN ('success', 'failed') AND NOT p.tag AND p.merge_request_id IS NULL\n                AND p.ref = pr.default_branch AND NOT is_system_source(p.source) AND p.source <> 'parent_pipeline'\n           )\n           SELECT DISTINCT ON (day) id AS \"id!\", day AS \"day!\", iid AS \"iid!\", finished_at AS \"finished_at!\", log, lines AS \"lines?\", covered AS \"covered?\"\n             FROM pl WHERE log IS NOT NULL OR lines IS NOT NULL\n            ORDER BY day, finished_at DESC",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id!",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "ci_pipelines",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "day!",
+        "type_info": "Date",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 2,
+        "name": "iid!",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "ci_pipelines",
+            "name": "iid"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "finished_at!",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "ci_pipelines",
+            "name": "finished_at"
+          }
+        }
+      },
+      {
+        "ordinal": 4,
+        "name": "log",
+        "type_info": "Float8",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 5,
+        "name": "lines?",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "ci_pipeline_coverage",
+            "name": "lines"
+          }
+        }
+      },
+      {
+        "ordinal": 6,
+        "name": "covered?",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "ci_pipeline_coverage",
+            "name": "covered"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Int8",
+        "Timestamptz"
+      ]
+    },
+    "nullable": [
+      false,
+      null,
+      false,
+      true,
+      null,
+      false,
+      false
+    ]
+  },
+  "hash": "f7deeb96f0595720171ce99e5054c1879005c8df2a8ae4fb4f19db34ea9b8a81"
+}

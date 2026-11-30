@@ -313,11 +313,31 @@ export function pickJob(jobs: S["JobDto"][]): S["JobDto"] | undefined {
 }
 
 /** Jobs `j` waits for: its `needs`, else every job of the closest earlier stage. */
-function upstreamOf(j: S["JobDto"], jobs: S["JobDto"][]): Set<string> {
+export function upstreamOf(j: S["JobDto"], jobs: S["JobDto"][]): Set<string> {
   if (j.needs) return new Set(j.needs);
   const before = jobs.filter((o) => o.stage_idx < j.stage_idx);
   const last = Math.max(-1, ...before.map((o) => o.stage_idx));
   return new Set(before.filter((o) => o.stage_idx === last).map((o) => o.name));
+}
+
+/** The jobs that set how long a finished pipeline took, first to last: from the
+ *  job that ended last, back through the job each one waited for that ended last.
+ *  Empty while a job has not run (or for a pipeline without times). */
+export function criticalPath(jobs: S["JobDto"][]): S["JobDto"][] {
+  const live = jobs.filter((j) => !j.retried);
+  const ran = live.filter((j) => j.started_at && j.finished_at);
+  if (ran.length === 0 || live.some((j) => isActive(j.status))) return [];
+  const end = (j: S["JobDto"]) => new Date(j.finished_at as string).getTime();
+  let cur = ran.reduce((a, b) => (end(b) > end(a) ? b : a));
+  const path = [cur];
+  for (;;) {
+    const up = upstreamOf(cur, live);
+    const before = ran.filter((j) => up.has(j.name) && !path.includes(j));
+    if (before.length === 0) break;
+    cur = before.reduce((a, b) => (end(b) > end(a) ? b : a));
+    path.push(cur);
+  }
+  return path.reverse();
 }
 
 /** The room between two stages, where the lines turn (styles.css: .stage-link). */
@@ -568,7 +588,7 @@ function StageDots({ p }: { p: S["PipelineDetail"] }) {
   );
 }
 
-export function JobCard({ ctx, j, canRun, rel, onHover }: { ctx: Ctx; j: S["JobDto"]; canRun: boolean; rel?: "focus" | "up" | "down" | "dim"; onHover?: (name: string | null) => void }) {
+export function JobCard({ ctx, j, canRun, rel, onHover }: { ctx: Ctx; j: S["JobDto"]; canRun: boolean; rel?: "focus" | "up" | "down" | "dim" | "critical"; onHover?: (name: string | null) => void }) {
   const qc = useQueryClient();
   const confirmRun = useConfirmRun();
   const run = useAct(() => qc.invalidateQueries({ queryKey: ["pipeline", ctx.p.id] }));
@@ -649,6 +669,7 @@ export function PipelinePage({ ctx, iid }: { ctx: Ctx; iid: number }) {
   const [showRetried, setShowRetried] = useState(false);
   const [hover, setHover] = useState<string | null>(null);
   const [graph, setGraph] = useState<HTMLDivElement | null>(null);
+  const [showCritical, setShowCritical] = useState(false);
   const q = usePipeline(ctx, iid);
   return (
     <Q q={q}>
@@ -658,7 +679,12 @@ export function PipelinePage({ ctx, iid }: { ctx: Ctx; iid: number }) {
         // dependencies of the hovered job, both ways
         const focus = hover ? live.find((j) => j.name === hover) : undefined;
         const up = focus ? upstreamOf(focus, live) : new Set<string>();
-        const rel = (j: S["JobDto"]): "focus" | "up" | "down" | "dim" | undefined => {
+        const critical = criticalPath(p.jobs);
+        // only while there is a path: a job run again empties it (and hides the button)
+        const marking = showCritical && critical.length > 1;
+        const onPath = new Set(marking ? critical.map((j) => j.id) : []);
+        const rel = (j: S["JobDto"]): "focus" | "up" | "down" | "dim" | "critical" | undefined => {
+          if (!focus && marking) return onPath.has(j.id) ? "critical" : "dim";
           if (!focus) return undefined;
           if (j.name === focus.name) return "focus";
           if (up.has(j.name)) return "up";
@@ -695,6 +721,14 @@ export function PipelinePage({ ctx, iid }: { ctx: Ctx; iid: number }) {
                 <span>
                   Hover a job to see what it waits for <span className="legend up" /> and what waits for it <span className="legend down" />
                 </span>
+                {critical.length > 1 && (
+                  <>
+                    <span className="grow" />
+                    <button type="button" className="btn small ghost" aria-pressed={showCritical} onClick={() => setShowCritical(!showCritical)}>
+                      <Timer size={13} /> Critical path
+                    </button>
+                  </>
+                )}
               </div>
             )}
             {retried.length > 0 && (

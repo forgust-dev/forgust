@@ -289,3 +289,177 @@ async fn responses_and_reviews(pool: sqlx::PgPool) {
     let sum = |k: &str| weeks.iter().map(|w| w[k].as_i64().unwrap()).sum::<i64>();
     assert_eq!((sum("merge_requests_opened"), sum("merge_requests_merged"), sum("issues_opened")), (5, 1, 2));
 }
+
+/// CI analytics and coverage history (FOR-41), from pipelines written in SQL: a
+/// default-branch pipeline that passed and one that failed, a tag's, a merge
+/// request's, and Forgust's own (left out); a retried job, an allowed failure,
+/// runners with and without tags; coverage from logs and from reports.
+#[sqlx::test(migrator = "forgust_db::MIGRATOR")]
+async fn ci_and_coverage(pool: sqlx::PgPool) {
+    let srv = TestServer::start(pool).await;
+    let owner = srv.user("olivia", false).await;
+    let proj = owner.ok_post("/api/v1/projects", json!({ "name": "Ci", "path": "ci" })).await["id"].as_i64().unwrap();
+    let base = format!("/api/v1/projects/{proj}");
+    let db = &srv.state.db;
+    sqlx::query("UPDATE projects SET default_branch = 'main' WHERE id = $1").bind(proj).execute(db).await.unwrap();
+    let runner = owner.ok_post(&format!("{base}/runners"), json!({ "description": "r", "tags": ["docker"] })).await["id"].as_i64().unwrap();
+    let mr: i64 = sqlx::query_scalar(
+        "INSERT INTO merge_requests (project_id, iid, title, author_id, source_branch, target_branch) VALUES ($1, 1, 'mr', NULL, 'topic', 'main') RETURNING id",
+    )
+    .bind(proj)
+    .fetch_one(db)
+    .await
+    .unwrap();
+    // a pipeline that ran `secs` and finished `days` ago
+    let pipeline = |iid: i64, git_ref: &'static str, tag: bool, source: &'static str, status: &'static str, secs: f64, days: i32| async move {
+        sqlx::query_scalar::<_, i64>(
+            "INSERT INTO ci_pipelines (project_id, iid, ref, tag, sha, source, status, merge_request_id, created_at, started_at, finished_at)
+             VALUES ($1, $2, $3, $4, 'abc', $5, $6, CASE WHEN $5 = 'merge_request_event' THEN $9::bigint END,
+                     now() - make_interval(days => $8) - make_interval(secs => $7 + 60),
+                     now() - make_interval(days => $8) - make_interval(secs => $7), now() - make_interval(days => $8))
+             RETURNING id",
+        )
+        .bind(proj)
+        .bind(iid)
+        .bind(git_ref)
+        .bind(tag)
+        .bind(source)
+        .bind(status)
+        .bind(secs)
+        .bind(days)
+        .bind(mr)
+        .fetch_one(db)
+        .await
+        .unwrap()
+    };
+    let p1 = pipeline(1, "main", false, "push", "success", 600.0, 0).await;
+    let p2 = pipeline(2, "main", false, "push", "failed", 300.0, 2).await;
+    let p3 = pipeline(3, "v1.0", true, "push", "success", 200.0, 1).await;
+    let p4 = pipeline(4, "topic", false, "merge_request_event", "success", 100.0, 1).await;
+    pipeline(5, "main", false, "renovate", "failed", 900.0, 0).await;
+    // a job: `wait` seconds for a runner, then `secs` running
+    struct Job {
+        pl: i64,
+        name: &'static str,
+        stage: &'static str,
+        idx: i32,
+        status: &'static str,
+        allow: bool,
+        retried: bool,
+        tags: &'static [&'static str],
+        wait: f64,
+        secs: f64,
+        coverage: Option<f64>,
+    }
+    let job = |j: Job| async move {
+        sqlx::query_scalar::<_, i64>(
+            "INSERT INTO ci_builds (pipeline_id, project_id, name, stage, stage_idx, spec, status, allow_failure, retried, tags, runner_id,
+                                    coverage, created_at, queued_at, started_at, finished_at)
+             VALUES ($1, $2, $3, $4, $5, '{}', $6, $7, $8, $9, $10, $11, now() - interval '1 hour', now() - interval '1 hour',
+                     now() - interval '1 hour' + make_interval(secs => $12), now() - interval '1 hour' + make_interval(secs => $12 + $13))
+             RETURNING id",
+        )
+        .bind(j.pl)
+        .bind(proj)
+        .bind(j.name)
+        .bind(j.stage)
+        .bind(j.idx)
+        .bind(j.status)
+        .bind(j.allow)
+        .bind(j.retried)
+        .bind(j.tags.iter().map(|t| t.to_string()).collect::<Vec<_>>())
+        .bind(runner)
+        .bind(j.coverage)
+        .bind(j.wait)
+        .bind(j.secs)
+        .fetch_one(db)
+        .await
+        .unwrap()
+    };
+    let j = |pl, name, stage, idx, status, secs| Job {
+        pl,
+        name,
+        stage,
+        idx,
+        status,
+        allow: false,
+        retried: false,
+        tags: &[],
+        wait: 30.0,
+        secs,
+        coverage: None,
+    };
+    let b1 = job(Job { coverage: Some(90.0), ..j(p1, "build", "build", 0, "success", 120.0) }).await;
+    let t1 = job(Job { coverage: Some(80.0), tags: &["docker"], wait: 60.0, ..j(p1, "test", "test", 1, "success", 300.0) }).await;
+    job(Job { retried: true, ..j(p1, "test", "test", 1, "failed", 999.0) }).await;
+    job(j(p2, "build", "build", 0, "success", 100.0)).await;
+    job(Job { coverage: Some(70.0), tags: &["docker"], wait: 60.0, ..j(p2, "test", "test", 1, "failed", 150.0) }).await;
+    job(Job { allow: true, ..j(p2, "lint", "test", 1, "failed", 10.0) }).await;
+    job(Job { coverage: Some(60.0), ..j(p3, "build", "build", 0, "success", 80.0) }).await;
+    job(j(p4, "build", "build", 0, "success", 90.0)).await;
+    // coverage reports of p1: two jobs, one file; line 2 is covered by the build job only
+    for (b, lines, hits) in [(t1, vec![1, 2, 3, 4], vec![1, 0, 2, 0]), (b1, vec![2], vec![5])] {
+        sqlx::query("INSERT INTO ci_build_coverage_reports (build_id, pipeline_id, files) VALUES ($1, $2, 1)")
+            .bind(b)
+            .bind(p1)
+            .execute(db)
+            .await
+            .unwrap();
+        sqlx::query("INSERT INTO ci_build_coverage_files (build_id, pipeline_id, path, lines, hits) VALUES ($1, $2, 'src/a.rs', $3, $4)")
+            .bind(b)
+            .bind(p1)
+            .bind(lines)
+            .bind(hits)
+            .execute(db)
+            .await
+            .unwrap();
+    }
+    forgust_db::analytics_ci::refresh_pipeline_coverage(db, p1).await.unwrap();
+
+    let all = owner.ok_get(&format!("{base}/analytics/ci")).await;
+    let pl = &all["pipelines"];
+    assert_eq!((pl["total"].as_i64(), pl["success"].as_i64(), pl["failed"].as_i64()), (Some(4), Some(3), Some(1)), "{pl}");
+    let jobs = all["jobs"].as_array().unwrap();
+    let named = |n: &str| jobs.iter().find(|x| x["name"] == n).unwrap_or_else(|| panic!("{n} in {jobs:?}")).clone();
+    // the retried attempt is not counted; the allowed failure is told apart
+    assert_eq!(
+        (named("build")["runs"].as_i64(), named("test")["runs"].as_i64(), named("test")["failed"].as_i64()),
+        (Some(4), Some(2), Some(1))
+    );
+    assert_eq!((named("lint")["failed"].as_i64(), named("lint")["allowed_failures"].as_i64()), (Some(0), Some(1)));
+    assert!((secs(&named("test")["duration"], "p50") - 225.0).abs() < 1.0, "{}", named("test"));
+    let stages: Vec<&str> = all["stages"].as_array().unwrap().iter().map(|s| s["stage"].as_str().unwrap()).collect();
+    assert_eq!(stages, ["build", "test"]);
+    let queue = all["queue"].as_array().unwrap();
+    let docker = queue.iter().find(|q| q["tags"] == json!(["docker"])).unwrap();
+    assert!((secs(&docker["wait"], "p50") - 60.0).abs() < 1.0, "{queue:?}");
+    assert!(queue.iter().any(|q| q["tags"] == json!([])), "{queue:?}");
+    assert_eq!(all["latest_default_pipeline_iid"], 1);
+
+    let default = owner.ok_get(&format!("{base}/analytics/ci?ref_kind=default")).await;
+    let pl = &default["pipelines"];
+    assert_eq!((pl["total"].as_i64(), pl["failed"].as_i64()), (Some(2), Some(1)), "{pl}");
+    assert!((secs(&pl["duration"], "p50") - 450.0).abs() < 1.0, "{pl}");
+    for (kind, n) in [("tag", 1), ("merge_request", 1), ("other", 0)] {
+        assert_eq!(owner.ok_get(&format!("{base}/analytics/ci?ref_kind={kind}")).await["pipelines"]["total"], n, "{kind}");
+    }
+    assert_eq!(owner.get(&format!("{base}/analytics/ci?ref_kind=nope")).await.0, 400);
+
+    let cov = owner.ok_get(&format!("{base}/analytics/coverage")).await;
+    let days = cov["days"].as_array().unwrap();
+    assert_eq!(days.len(), 2, "{cov}");
+    assert_eq!((days[0]["pipeline_iid"].as_i64(), days[0]["coverage"].as_f64()), (Some(2), Some(70.0)));
+    assert_eq!((days[1]["pipeline_iid"].as_i64(), days[1]["coverage"].as_f64()), (Some(1), Some(85.0)));
+    assert_eq!((days[1]["lines"].as_i64(), days[1]["covered"].as_i64()), (Some(4), Some(3)));
+    let names: Vec<&str> = cov["jobs"].as_array().unwrap().iter().map(|j| j["name"].as_str().unwrap()).collect();
+    assert_eq!(names, ["build", "test"]);
+    assert_eq!(
+        cov["tags"],
+        json!([{ "tag": "v1.0", "pipeline_iid": 3, "finished_at": cov["tags"][0]["finished_at"], "coverage": 60.0, "lines": null, "covered": null }])
+    );
+
+    // the instance's wait times, for administrators
+    let root = srv.user("root", true).await;
+    let o = root.ok_get("/api/v1/admin/overview").await;
+    assert!(o["ci"]["queue_by_tags"].as_array().unwrap().iter().any(|q| q["tags"] == json!(["docker"])), "{}", o["ci"]);
+}

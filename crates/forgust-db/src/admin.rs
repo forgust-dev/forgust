@@ -87,6 +87,8 @@ pub struct CiActivity {
     pub runners_paused: i64,
     /// Most pipelines in the last 30 days.
     pub busiest_projects: Vec<BusyProject>,
+    /// How long jobs waited for a runner in the last 30 days, by the tags they asked for.
+    pub queue_by_tags: Vec<crate::analytics_ci::QueueTime>,
 }
 
 pub async fn ci_activity(e: &sqlx::PgPool) -> Result<CiActivity> {
@@ -135,6 +137,7 @@ pub async fn ci_activity(e: &sqlx::PgPool) -> Result<CiActivity> {
             .into_iter()
             .map(|b| BusyProject { project_id: b.project_id, full_path: b.full_path, pipelines: b.pipelines })
             .collect(),
+        queue_by_tags: crate::analytics_ci::queue_times(e, None, Utc::now() - chrono::Duration::days(30), None).await?,
     })
 }
 
