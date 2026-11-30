@@ -41,7 +41,8 @@ import { PROFILE_PAGES, type ProfilePath } from "../pages/profilePages";
 
 /** A nav entry; `children` show under it while its section is active. `title`: the
  *  entry's tip, folded or not (a project's full path); `prefetch`: what it opens;
- *  `words`: other names the palette finds it by. */
+ *  `words`: other names the palette finds it by; `bar: false`: on a phone, in More
+ *  rather than in the bar at the bottom (BottomBar). */
 export type Item = {
   to: string;
   label: string;
@@ -53,6 +54,7 @@ export type Item = {
   title?: string;
   prefetch?: PrefetchTarget;
   words?: string;
+  bar?: boolean;
 };
 
 /** What each settings page holds, for the palette ("webhooks" finds Integrations). */
@@ -114,6 +116,8 @@ export function projectItems(p: S["ProjectDetail"], ref: string, mrCount?: numbe
       label: "Plan",
       icon: <MilestoneIcon size={16} />,
       match: sec("labels|milestones"),
+      // on a phone, Pipelines takes its place in the bar at the bottom
+      bar: false,
       children: [
         { to: `${web}/-/milestones`, label: "Milestones", match: sec("milestones") },
         { to: `${web}/-/labels`, label: "Labels", match: sec("labels") },

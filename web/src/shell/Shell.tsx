@@ -269,8 +269,9 @@ function TopContext({ onNavigate }: { onNavigate: () => void }) {
 }
 
 /** On a small screen, a project's sections also sit in a bar at the bottom: all of them up
- *  to this many, else one less and More for the rest. ☰ still opens the whole menu, with
- *  each section's own pages. */
+ *  to this many, else the first ones not kept for More (`bar: false`), one less, and More
+ *  for the rest in the menu's order. ☰ still opens the whole menu, with each section's
+ *  own pages. */
 const BAR_SIZE = 5;
 
 /** Whether the page is in what an entry leads to: its own pattern, else its address. */
@@ -307,8 +308,8 @@ function BottomBar({ items, label }: { items: Item[]; label: string }) {
   const { pathname } = useLocation();
   if (!items.length) return null;
   const fits = items.length <= BAR_SIZE;
-  const shown = fits ? items : items.slice(0, BAR_SIZE - 1);
-  const rest = fits ? [] : items.slice(BAR_SIZE - 1);
+  const shown = fits ? items : items.filter((it) => it.bar !== false).slice(0, BAR_SIZE - 1);
+  const rest = items.filter((it) => !shown.includes(it));
   return (
     <nav className="bottom-bar" aria-label={label}>
       {shown.map((it) => (

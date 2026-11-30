@@ -105,7 +105,8 @@ is the usual size: Save in a section, a window's buttons.
   loads, the card keeps the one shown, as the sidebar keeps its menu (`useShellView`). The admin
   area's and your settings' cards stay at the top of the sidebar.
 - On a screen of 900 px or less, a project's sections also sit in a bar at the bottom
-  (`BottomBar`): all of them up to five, else the first four and More. ☰ still opens the whole
+  (`BottomBar`): all of them up to five, else the first four and More. A section marked
+  `bar: false` (Plan) goes to More, so Pipelines takes its place. ☰ still opens the whole
   menu, with each section's own pages. What sits at the bottom of a page (its last rows, the
   toasts, a sticky scrollbar, the web IDE) keeps above the bar with `--bottom-bar-space`, set
   only while the bar is there.
