@@ -75,5 +75,11 @@ export async function freshProject(page: Page, prefix: string, files: Record<str
   url.username = ADMIN;
   url.password = token;
   git("push", "-q", url.toString(), "main");
-  return { project, web: `/${SEED.group}/${path}`, api: call, remove: () => page.request.delete(`/api/v1/projects/${project.id}`, { headers: csrf }) };
+  // the page leaves first: what it still asks of the project would fail as the project goes
+  // (a git command on a repository being removed), and count as the page's error
+  const remove = async () => {
+    await page.goto("about:blank");
+    return page.request.delete(`/api/v1/projects/${project.id}`, { headers: csrf });
+  };
+  return { project, web: `/${SEED.group}/${path}`, api: call, remove };
 }
