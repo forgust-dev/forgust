@@ -1794,6 +1794,99 @@ pub async fn coverages(e: impl PgExecutor<'_>, ids: &[i64]) -> Result<Vec<(i64, 
         .collect())
 }
 
+/// One file of a coverage report: its lines, ascending, and their hits.
+#[derive(Debug, Clone, PartialEq)]
+pub struct CoverageFile {
+    pub path: String,
+    pub lines: Vec<i32>,
+    pub hits: Vec<i32>,
+}
+
+/// Store a job's coverage report (in place of one stored before).
+pub async fn set_coverage_report(
+    conn: &mut PgConnection,
+    build_id: i64,
+    pipeline_id: i64,
+    files: &[CoverageFile],
+    unresolved: i32,
+    error: Option<&str>,
+) -> Result<()> {
+    sqlx::query!(
+        "INSERT INTO ci_build_coverage_reports (build_id, pipeline_id, files, unresolved, error)
+         VALUES ($1, $2, $3, $4, $5)
+         ON CONFLICT (build_id) DO UPDATE SET files = $3, unresolved = $4, error = $5, created_at = now()",
+        build_id,
+        pipeline_id,
+        files.len() as i32,
+        unresolved,
+        error
+    )
+    .execute(&mut *conn)
+    .await?;
+    sqlx::query!("DELETE FROM ci_build_coverage_files WHERE build_id = $1", build_id).execute(&mut *conn).await?;
+    for f in files {
+        sqlx::query!(
+            "INSERT INTO ci_build_coverage_files (build_id, pipeline_id, path, lines, hits) VALUES ($1, $2, $3, $4, $5)",
+            build_id,
+            pipeline_id,
+            f.path,
+            &f.lines,
+            &f.hits
+        )
+        .execute(&mut *conn)
+        .await?;
+    }
+    Ok(())
+}
+
+/// The newest pipeline of a commit whose jobs uploaded a coverage report.
+pub async fn pipeline_with_coverage_report(e: impl PgExecutor<'_>, project_id: i64, sha: &str) -> Result<Option<i64>> {
+    sqlx::query_scalar!(
+        "SELECT p.id FROM ci_pipelines p
+          WHERE p.project_id = $1 AND p.sha = $2 AND NOT is_system_source(p.source)
+            AND EXISTS (SELECT 1 FROM ci_build_coverage_reports r JOIN ci_builds b ON b.id = r.build_id
+                         WHERE r.pipeline_id = p.id AND NOT b.retried)
+          ORDER BY p.id DESC LIMIT 1",
+        project_id,
+        sha
+    )
+    .fetch_optional(e)
+    .await
+}
+
+/// These files' coverage in a pipeline, one row per latest job that reports
+/// on the file (the caller merges them).
+pub async fn coverage_files(e: impl PgExecutor<'_>, pipeline_id: i64, paths: &[String]) -> Result<Vec<CoverageFile>> {
+    Ok(sqlx::query!(
+        "SELECT f.path, f.lines, f.hits FROM ci_build_coverage_files f JOIN ci_builds b ON b.id = f.build_id
+          WHERE f.pipeline_id = $1 AND f.path = ANY($2) AND NOT b.retried
+          ORDER BY f.path, f.build_id",
+        pipeline_id,
+        paths
+    )
+    .fetch_all(e)
+    .await?
+    .into_iter()
+    .map(|r| CoverageFile { path: r.path, lines: r.lines, hits: r.hits })
+    .collect())
+}
+
+/// What a job's coverage report holds, for its page.
+#[derive(Debug, Clone, Serialize, utoipa::ToSchema)]
+pub struct CoverageReportInfo {
+    pub files: i32,
+    /// Files of the report that match no file of the repository.
+    pub unresolved: i32,
+    /// Set when the report could not be read.
+    pub error: Option<String>,
+}
+
+pub async fn coverage_report_info(e: impl PgExecutor<'_>, build_id: i64) -> Result<Option<CoverageReportInfo>> {
+    sqlx::query_as!(CoverageReportInfo, "SELECT files, unresolved, error FROM ci_build_coverage_reports WHERE build_id = $1", build_id)
+        .fetch_optional(e)
+        .await
+}
+
 pub async fn link_downstream(e: impl PgExecutor<'_>, build_id: i64, pipeline_id: i64) -> Result<()> {
     sqlx::query!("UPDATE ci_builds SET downstream_pipeline_id = $2 WHERE id = $1", build_id, pipeline_id).execute(e).await?;
     Ok(())

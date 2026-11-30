@@ -2669,6 +2669,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/projects/{id}/merge_requests/{iid}/coverage": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Covered and uncovered lines of a merge request's changed files, at a version's head, from its pipeline's coverage reports. */
+        get: operations["mr_line_coverage"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/projects/{id}/merge_requests/{iid}/diff": {
         parameters: {
             query?: never;
@@ -6349,6 +6366,18 @@ export interface components {
             /** Format: int64 */
             projects: number;
         };
+        /** @description What a job's coverage report holds, for its page. */
+        CoverageReportInfo: {
+            /** @description Set when the report could not be read. */
+            error?: string | null;
+            /** Format: int32 */
+            files: number;
+            /**
+             * Format: int32
+             * @description Files of the report that match no file of the repository.
+             */
+            unresolved: number;
+        };
         CreateAccessToken: {
             access_level: string;
             /** Format: date-time */
@@ -6715,6 +6744,14 @@ export interface components {
             file_path: string;
             /** @description The file's path before a `move`. */
             previous_path?: string | null;
+        };
+        FileCoverage: {
+            /** @description How many times each line ran: 0 is a line not covered. */
+            hits: number[];
+            /** @description Line numbers (new side), ascending. */
+            lines: number[];
+            /** @description The file's path in the repository. */
+            path: string;
         };
         FileList: {
             commit: string;
@@ -7153,6 +7190,7 @@ export interface components {
             /** @description Attempts of this job, newest first (ids). */
             attempts: number[];
             can_run: boolean;
+            coverage_report?: components["schemas"]["CoverageReportInfo"] | null;
             image?: string | null;
             /** Format: int64 */
             pipeline_iid: number;
@@ -7798,6 +7836,17 @@ export interface components {
             start_sha: string;
             /** Format: int32 */
             version: number;
+        };
+        MrLineCoverage: {
+            /** @description The changed files that the reports cover. */
+            files: components["schemas"]["FileCoverage"][];
+            /**
+             * Format: int64
+             * @description The pipeline of that commit whose jobs reported coverage.
+             */
+            pipeline_iid?: number | null;
+            /** @description The commit the lines are of: the version's head. */
+            sha?: string | null;
         };
         MrListItem: components["schemas"]["MergeRequest"] & {
             assignees: components["schemas"]["UserBrief"][];
@@ -13910,6 +13959,28 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["CommitInfo"][];
+                };
+            };
+        };
+    };
+    mr_line_coverage: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description A diff version (the latest by default). */
+                version: number | null;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MrLineCoverage"];
                 };
             };
         };

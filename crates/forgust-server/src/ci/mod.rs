@@ -3,6 +3,7 @@
 
 pub mod archive;
 pub mod bridge;
+pub mod coverage;
 pub mod environments;
 pub mod hooks;
 pub mod keywords;

@@ -202,6 +202,41 @@ export function UiKit() {
         </div>
       </Section>
 
+      <Section title="Line coverage" description="On a merge request's diff, from the coverage report of the version's own pipeline: a stripe on the new line number's edge, green where tests ran the line, red where none did, nothing where the report says nothing. Its tooltip says how many times.">
+        <div className="ui-kit-diff">
+          <div className="diff-line">
+            <span className="n">3</span>
+            <span className="n cov-hit" title="Covered: ran 4 times">
+              3
+            </span>
+            <span className="s"> </span>
+            <span className="t">def total(cart):</span>
+          </div>
+          <div className="diff-line add">
+            <span className="n" />
+            <span className="n cov-hit" title="Covered: ran 4 times">
+              4
+            </span>
+            <span className="s">+</span>
+            <span className="t">{"    return sum(i.price for i in cart)"}</span>
+          </div>
+          <div className="diff-line add">
+            <span className="n" />
+            <span className="n cov-miss" title="Not covered by tests">
+              5
+            </span>
+            <span className="s">+</span>
+            <span className="t">{"    raise EmptyCart()"}</span>
+          </div>
+          <div className="diff-line add">
+            <span className="n" />
+            <span className="n">6</span>
+            <span className="s">+</span>
+            <span className="t" />
+          </div>
+        </div>
+      </Section>
+
       <Section title="Containers" description="A card holds content; a list is a card of rows; the dark panel says what waits for you, one per page at most, at the top. A banner is the whole page's state, an alert a form's result.">
         <div className="ui-kit-rows">
           <Card title="Test summary" actions={<button type="button" className="btn small ghost">Show all tests</button>}>

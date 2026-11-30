@@ -636,6 +636,34 @@ impl TaskHandler for ParseTestReport {
     }
 }
 
+/// Read a finished job's coverage report (Cobertura or JaCoCo).
+#[derive(Debug, Serialize, Deserialize)]
+pub struct ReadCoverageReport {
+    pub build_id: i64,
+}
+
+impl ReadCoverageReport {
+    pub fn request(self) -> JobRequest {
+        JobRequest {
+            task: Self::IDENTIFIER,
+            job_key: Some(format!("coverage-report:{}", self.build_id)),
+            payload: serde_json::to_value(&self).unwrap_or_default(),
+            queue: None,
+            max_attempts: Some(3),
+        }
+    }
+}
+
+impl TaskHandler for ReadCoverageReport {
+    const IDENTIFIER: &'static str = "read_coverage_report";
+
+    async fn run(self, ctx: WorkerContext) -> impl IntoTaskHandlerResult {
+        let state = ctx.get_ext::<AppState>().ok_or("no app state")?;
+        crate::ci::coverage::store(state, self.build_id).await.map_err(|e| e.to_string())?;
+        Ok::<(), String>(())
+    }
+}
+
 /// Read a finished job's security reports: one project at a time,
 /// in order, before its pipeline's resolution.
 #[derive(Debug, Serialize, Deserialize)]
@@ -897,6 +925,7 @@ pub async fn start_worker(state: AppState, concurrency: usize) -> anyhow::Result
         .define_job::<Backup>()
         .define_job::<Ping>()
         .define_job::<ParseTestReport>()
+        .define_job::<ReadCoverageReport>()
         .define_job::<DeliverWebhook>()
         .define_job::<StartBridge>()
         .define_job::<SendEmail>()

@@ -303,6 +303,23 @@ mod tests {
     }
 
     #[test]
+    fn coverage_reports() {
+        let c = parse(
+            "a:\n  script: x\n  coverage: '/TOTAL.* (\\d+)%/'\n  artifacts:\n    reports:\n      coverage_report:\n        coverage_format: jacoco\n        path: target/site/jacoco/jacoco.xml\nb:\n  script: x\n  artifacts:\n    reports: {cobertura: [coverage.xml]}\n",
+        )
+        .unwrap();
+        assert_eq!(c.jobs["a"].artifacts.as_ref().unwrap().reports["coverage_report"], vec!["target/site/jacoco/jacoco.xml"]);
+        assert_eq!(c.jobs["b"].artifacts.as_ref().unwrap().reports["cobertura"], vec!["coverage.xml"]);
+        for bad in [
+            "a:\n  script: x\n  artifacts:\n    reports:\n      coverage_report: {path: c.xml}\n",
+            "a:\n  script: x\n  artifacts:\n    reports:\n      coverage_report: {coverage_format: lcov, path: c.info}\n",
+            "a:\n  script: x\n  artifacts:\n    reports:\n      coverage_report: {coverage_format: cobertura}\n",
+        ] {
+            assert!(parse(bad).is_err(), "{bad}");
+        }
+    }
+
+    #[test]
     fn hooks_run_before_the_sources() {
         let c = parse(
             "default:\n  hooks:\n    pre_get_sources_script: [echo default]\na:\n  script: x\nb:\n  hooks:\n    pre_get_sources_script:\n      - echo one\n      - [echo two]\n  script: x\nc:\n  inherit: {default: false}\n  script: x\nd:\n  trigger: {include: child.yml}\n",

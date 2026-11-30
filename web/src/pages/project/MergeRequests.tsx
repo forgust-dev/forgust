@@ -18,7 +18,7 @@ import { usePref } from "../../shell/theme";
 import { useAct, useToast } from "../../shell/toast";
 import { useConfirm } from "../../shell/dialog";
 import { useCiLive, useProjectEvents } from "../../shell/live";
-import { PagedDiff, lineKey, type LineKey, type NewComment, type Review } from "./Diff";
+import { PagedDiff, lineKey, type Coverage, type LineKey, type NewComment, type Review } from "./Diff";
 import { CommitList, CommitRow } from "./History";
 import { useSignatures } from "./Signatures";
 import type { Ctx } from "./Project";
@@ -1465,6 +1465,15 @@ function Changes({ ctx, m }: { ctx: Ctx; m: S["MrDetail"] }) {
   const [from, setFrom] = useState<number | "">("");
   const notes = useNotes(ctx, m.iid, version);
   const path = `/projects/${ctx.p.id}/merge_requests/${m.iid}`;
+  // the lines a coverage report of this version's head marks
+  const cov = useQuery({
+    queryKey: ["mr", ctx.p.id, m.iid, "coverage", version],
+    queryFn: () => api.get<S["MrLineCoverage"]>(`${path}/coverage${qs({ version })}`),
+  });
+  const coverage: Coverage | undefined = useMemo(
+    () => (cov.data?.files.length ? new Map(cov.data.files.map((f) => [f.path, new Map(f.lines.map((n, i) => [n, f.hits[i]]))])) : undefined),
+    [cov.data],
+  );
 
   const { threads, outdated, unresolved, replies } = useMemo(() => {
     const t = new Map<LineKey, ReactNode>();
@@ -1529,6 +1538,16 @@ function Changes({ ctx, m }: { ctx: Ctx; m: S["MrDetail"] }) {
           options={m.versions.map((v) => ({ value: String(v.version), label: `version ${v.version}${v.version === latest ? " (latest)" : ""}` }))}
         />
         {from !== "" && <span className="muted">Comments are shown when comparing against the base.</span>}
+        {coverage && cov.data?.pipeline_iid != null && (
+          <span className="cov-legend muted">
+            <span className="cov-key hit" aria-hidden="true" />
+            covered
+            <span className="cov-key miss" aria-hidden="true" />
+            not covered
+            <span className="faint">·</span>
+            <Link to={`${ctx.web}/-/pipelines/${cov.data.pipeline_iid}`}>pipeline #{cov.data.pipeline_iid}</Link>
+          </span>
+        )}
       </div>
       {outdated.length > 0 && (
         <details className="card card-body">
@@ -1540,7 +1559,7 @@ function Changes({ ctx, m }: { ctx: Ctx; m: S["MrDetail"] }) {
           </div>
         </details>
       )}
-      <PagedDiff url={(offset) => `${path}/diff${qs({ version, from_version: from === "" ? undefined : from, offset })}`} review={review} />
+      <PagedDiff url={(offset) => `${path}/diff${qs({ version, from_version: from === "" ? undefined : from, offset })}`} review={review} coverage={coverage} />
     </div>
   );
 }

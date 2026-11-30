@@ -582,8 +582,16 @@ pub fn artifacts(job: &str, v: &Value) -> Result<Artifacts, ConfigError> {
                 let r = val.as_map().ok_or_else(|| err(job, "`artifacts:reports` must be a hash"))?;
                 for (rk, rv) in r {
                     let paths = match rv {
+                        // the format is told apart from the file itself (its root element)
                         Value::Map(cm) if rk == "coverage_report" => {
-                            vec![opt_string(job, "coverage_report:path", cm.get("path"))?.unwrap_or_default()]
+                            let format = opt_string(job, "coverage_report:coverage_format", cm.get("coverage_format"))?;
+                            if !matches!(format.as_deref(), Some("cobertura" | "jacoco")) {
+                                return Err(err(job, "`artifacts:reports:coverage_report:coverage_format` must be cobertura or jacoco"));
+                            }
+                            let Some(path) = opt_string(job, "coverage_report:path", cm.get("path"))?.filter(|p| !p.is_empty()) else {
+                                return Err(err(job, "`artifacts:reports:coverage_report` needs a `path`"));
+                            };
+                            vec![path]
                         }
                         other => strings(job, &format!("artifacts:reports:{rk}"), other)?,
                     };

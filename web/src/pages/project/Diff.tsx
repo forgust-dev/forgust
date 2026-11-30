@@ -33,6 +33,9 @@ export type Review = {
   composer: (key: LineKey, pos: NewComment, close: () => void) => ReactNode;
 };
 
+/** Line coverage of the new side: path → line → hits (0: not covered). */
+export type Coverage = Map<string, Map<number, number>>;
+
 type L = S["DiffLine"];
 type F = S["DiffFile"];
 type Side = { line: L; key: LineKey | null };
@@ -136,6 +139,13 @@ function rows(diff: S["Diff"], split: boolean, review?: Review, composing?: Comp
   return out;
 }
 
+/** The new-side line number's mark: covered or not, when a report says. */
+function covered(coverage: Coverage | undefined, f: F, l: L): { className: string; title?: string } {
+  const hits = l.new != null && l.kind !== "del" ? coverage?.get(f.new_path)?.get(l.new) : undefined;
+  if (hits == null) return { className: "n" };
+  return hits > 0 ? { className: "n cov-hit", title: `Covered: ran ${hits} time${hits === 1 ? "" : "s"}` } : { className: "n cov-miss", title: "Not covered by tests" };
+}
+
 function Code({ l }: { l: L }) {
   return l.html != null ? <span className="code-text hs-x" dangerouslySetInnerHTML={{ __html: l.html || " " }} /> : <span className="code-text hs-x">{l.text}</span>;
 }
@@ -174,7 +184,19 @@ function FileTree({ diff, current, go }: { diff: S["Diff"]; current: number; go:
   );
 }
 
-export function DiffView({ diff, onMore, review, loadUntil }: { diff: S["Diff"]; onMore?: () => void; review?: Review; loadUntil?: (fileIndex: number) => void }) {
+export function DiffView({
+  diff,
+  onMore,
+  review,
+  loadUntil,
+  coverage,
+}: {
+  diff: S["Diff"];
+  onMore?: () => void;
+  review?: Review;
+  loadUntil?: (fileIndex: number) => void;
+  coverage?: Coverage;
+}) {
   const [composing, setComposing] = useState<Composing>(null);
   const [split, setSplit] = usePref("diff.split", false);
   const [wrapPref, setWrap] = usePref("diff.wrap", true);
@@ -550,7 +572,7 @@ export function DiffView({ diff, onMore, review, loadUntil }: { diff: S["Diff"];
                   const cls = k === "add" ? "add" : k === "del" ? "del" : "";
                   return (
                     <div className={`half ${cls}`}>
-                      <span className="n">
+                      <span {...(side === "new" ? covered(coverage, r.file, s.line) : { className: "n" })}>
                         {plus(r.file, s)}
                         {side === "old" ? (s.line.old ?? "") : (s.line.new ?? "")}
                       </span>
@@ -573,7 +595,7 @@ export function DiffView({ diff, onMore, review, loadUntil }: { diff: S["Diff"];
               return (
                 <div key={vi.key} {...common} className={`diff-line ${cls}${selClass(vi.index)}`} onMouseDown={(e) => (e.target as HTMLElement).closest(".n") && gutterDown(e, vi.index)} onMouseEnter={() => rowEnter(vi.index)}>
                   <span className="n">{l.old ?? ""}</span>
-                  <span className="n">
+                  <span {...covered(coverage, r.file, l)}>
                     {r.key && plus(r.file, { line: l, key: r.key })}
                     {l.new ?? ""}
                   </span>
@@ -610,7 +632,17 @@ function useNarrow() {
 }
 
 /** Load a diff page by page (the server caps files per page) and show them together. */
-export function PagedDiff({ url, pick = (v: any) => v as S["Diff"], review }: { url: (offset: number) => string; pick?: (v: any) => S["Diff"]; review?: Review }) {
+export function PagedDiff({
+  url,
+  pick = (v: any) => v as S["Diff"],
+  review,
+  coverage,
+}: {
+  url: (offset: number) => string;
+  pick?: (v: any) => S["Diff"];
+  review?: Review;
+  coverage?: Coverage;
+}) {
   const [diff, setDiff] = useState<S["Diff"] | null>(null);
   const [error, setError] = useState<unknown>(null);
   const [loading, setLoading] = useState(false);
@@ -657,6 +689,7 @@ export function PagedDiff({ url, pick = (v: any) => v as S["Diff"], review }: { 
       onMore={loading ? undefined : () => load(diff.files.length)}
       loadUntil={(i) => load(diff.files.length, i)}
       review={review}
+      coverage={coverage}
     />
   );
 }

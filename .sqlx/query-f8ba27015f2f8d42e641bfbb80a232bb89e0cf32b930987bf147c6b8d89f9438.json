@@ -1,0 +1,52 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT files, unresolved, error FROM ci_build_coverage_reports WHERE build_id = $1",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "files",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "ci_build_coverage_reports",
+            "name": "files"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "unresolved",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "ci_build_coverage_reports",
+            "name": "unresolved"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "error",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "ci_build_coverage_reports",
+            "name": "error"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Int8"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      true
+    ]
+  },
+  "hash": "f8ba27015f2f8d42e641bfbb80a232bb89e0cf32b930987bf147c6b8d89f9438"
+}

@@ -152,7 +152,8 @@ FORGUST_SSH_PORT=2222
   the app and for email
 
 ### ⚙️ CI/CD
-- Pipelines with stages and `needs` graphs, live logs, artifacts, JUnit test reports
+- Pipelines with stages and `needs` graphs, live logs, artifacts, JUnit test reports,
+  line coverage (Cobertura, JaCoCo) on merge request diffs
 - Runs on GitLab Runner (any executor; Docker is tested): `.gitlab-ci.yml` files work
   unchanged within a documented subset, and anything outside it fails with a clear
   error

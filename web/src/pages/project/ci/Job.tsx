@@ -429,6 +429,16 @@ export function JobPage({ ctx, jobId }: { ctx: Ctx; jobId: number }) {
                       <dd>{j.coverage.toFixed(2)}%</dd>
                     </div>
                   )}
+                  {j.coverage_report && (
+                    <div>
+                      <dt>Coverage report</dt>
+                      <dd>
+                        {j.coverage_report.files} file{j.coverage_report.files === 1 ? "" : "s"}
+                        {j.coverage_report.unresolved > 0 && `, ${j.coverage_report.unresolved} not found in the repository`}
+                        {j.coverage_report.error && <div className="small muted">{j.coverage_report.error}</div>}
+                      </dd>
+                    </div>
+                  )}
                   {j.environment && (
                     <div>
                       <dt>{j.environment.action === "stop" ? "Stops" : "Deploys to"}</dt>

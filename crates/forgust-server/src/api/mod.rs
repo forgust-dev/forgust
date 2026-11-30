@@ -6,6 +6,7 @@ pub mod auth;
 pub mod avatars;
 pub mod awards;
 pub mod ci;
+pub mod coverage;
 pub mod dto;
 pub mod environments;
 pub mod groups;
@@ -242,6 +243,7 @@ pub fn router() -> Router<AppState> {
         .route("/projects/{id}/pipelines/{iid}/test_report", get(tests::pipeline_tests))
         .route("/projects/{id}/pipelines/{iid}/test_cases", get(tests::pipeline_test_cases))
         .route("/projects/{id}/merge_requests/{iid}/test_summary", get(tests::mr_tests))
+        .route("/projects/{id}/merge_requests/{iid}/coverage", get(coverage::mr_line_coverage))
         .route("/projects/{id}/milestones", get(milestones::list).post(milestones::create))
         .route("/projects/{id}/milestones/{milestone_id}", get(milestones::show).put(milestones::update).delete(milestones::delete))
         .route("/projects/{id}/releases", get(releases::list).post(releases::create))

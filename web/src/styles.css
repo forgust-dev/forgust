@@ -888,6 +888,12 @@ a.milestone-chip:hover {
   display: grid;
   gap: 14px;
 }
+.ui-kit-diff {
+  max-width: 520px;
+  overflow: hidden;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+}
 .ui-kit-row {
   display: flex;
   flex-wrap: wrap;
@@ -1447,6 +1453,40 @@ a.milestone-chip:hover {
 .diff-line.hunk {
   background: var(--hunk-bg);
   color: var(--text-muted);
+}
+/* line coverage: a stripe on the new line number's edge, by the sign */
+.diff-line .n.cov-hit::after,
+.diff-line .n.cov-miss::after,
+.cov-key {
+  content: "";
+  background: var(--ok);
+}
+.diff-line .n.cov-hit::after,
+.diff-line .n.cov-miss::after {
+  position: absolute;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  width: 3px;
+}
+.diff-line .n.cov-miss::after,
+.cov-key.miss {
+  background: var(--danger);
+}
+.cov-legend {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin-left: auto;
+}
+.cov-key {
+  display: inline-block;
+  width: 3px;
+  height: 14px;
+  border-radius: 1px;
+}
+.cov-key.miss {
+  margin-left: 6px;
 }
 .stat-add {
   color: var(--ok);

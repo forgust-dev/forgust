@@ -4657,6 +4657,41 @@
         }
       }
     },
+    "/api/v1/projects/{id}/merge_requests/{iid}/coverage": {
+      "get": {
+        "tags": [
+          "merge_requests"
+        ],
+        "summary": "Covered and uncovered lines of a merge request's changed files, at a version's head, from its pipeline's coverage reports.",
+        "operationId": "mr_line_coverage",
+        "parameters": [
+          {
+            "name": "version",
+            "in": "path",
+            "description": "A diff version (the latest by default).",
+            "required": true,
+            "schema": {
+              "type": [
+                "integer",
+                "null"
+              ],
+              "format": "int32"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MrLineCoverage"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/projects/{id}/merge_requests/{iid}/diff": {
       "get": {
         "tags": [
@@ -12007,6 +12042,32 @@
           }
         }
       },
+      "CoverageReportInfo": {
+        "type": "object",
+        "description": "What a job's coverage report holds, for its page.",
+        "required": [
+          "files",
+          "unresolved"
+        ],
+        "properties": {
+          "error": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Set when the report could not be read."
+          },
+          "files": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "unresolved": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Files of the report that match no file of the repository."
+          }
+        }
+      },
       "CreateAccessToken": {
         "type": "object",
         "required": [
@@ -13271,6 +13332,36 @@
               "null"
             ],
             "description": "The file's path before a `move`."
+          }
+        }
+      },
+      "FileCoverage": {
+        "type": "object",
+        "required": [
+          "path",
+          "lines",
+          "hits"
+        ],
+        "properties": {
+          "hits": {
+            "type": "array",
+            "items": {
+              "type": "integer",
+              "format": "int64"
+            },
+            "description": "How many times each line ran: 0 is a line not covered."
+          },
+          "lines": {
+            "type": "array",
+            "items": {
+              "type": "integer",
+              "format": "int32"
+            },
+            "description": "Line numbers (new side), ascending."
+          },
+          "path": {
+            "type": "string",
+            "description": "The file's path in the repository."
           }
         }
       },
@@ -14731,6 +14822,17 @@
               },
               "can_run": {
                 "type": "boolean"
+              },
+              "coverage_report": {
+                "oneOf": [
+                  {
+                    "$ref": "#/components/schemas/CoverageReportInfo",
+                    "description": "What its coverage report held, once read."
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
               },
               "image": {
                 "type": [
@@ -16847,6 +16949,36 @@
           "version": {
             "type": "integer",
             "format": "int32"
+          }
+        }
+      },
+      "MrLineCoverage": {
+        "type": "object",
+        "required": [
+          "files"
+        ],
+        "properties": {
+          "files": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/FileCoverage"
+            },
+            "description": "The changed files that the reports cover."
+          },
+          "pipeline_iid": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "The pipeline of that commit whose jobs reported coverage."
+          },
+          "sha": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The commit the lines are of: the version's head."
           }
         }
       },
