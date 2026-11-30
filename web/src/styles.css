@@ -2527,11 +2527,15 @@ kbd {
    says one more thing only when it matters: a failure, something that waits, a risk, a date
    close by, work given to you */
 
+/* what the band takes above a page as tall as the window (the web IDE) */
+:root:has(.section-tabs) {
+  --section-tabs-space: 52px;
+}
 .section-tabs {
   display: flex;
   align-items: center;
   gap: 4px;
-  min-height: 52px;
+  height: var(--section-tabs-space);
   padding: 0 20px;
   overflow-x: auto;
   overflow-y: hidden;
@@ -7788,7 +7792,7 @@ a.item.import-row:hover {
   display: flex;
   flex-direction: column;
   max-width: none;
-  height: calc(100dvh - var(--topbar-h) - var(--bottom-bar-space, 0px));
+  height: calc(100dvh - var(--topbar-h) - var(--section-tabs-space, 0px) - var(--bottom-bar-space, 0px));
   padding: 0;
 }
 .page-ide > .banner {

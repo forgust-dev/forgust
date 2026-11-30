@@ -415,9 +415,16 @@ function SectionTabs() {
   const tabs = section?.children ?? [];
   const notes = useTabNotes(tabs.length > 1 ? p : null, section?.label);
   const bar = useRef<HTMLElement>(null);
-  // on a small screen they slide sideways: the page's tab comes into view
+  // on a small screen they slide sideways: the page's tab comes into view, the band alone
+  // moving (scrollIntoView would also scroll the page up to it)
   useEffect(() => {
-    bar.current?.querySelector<HTMLElement>('[aria-current="page"]')?.scrollIntoView({ block: "nearest", inline: "nearest" });
+    const el = bar.current;
+    const cur = el?.querySelector<HTMLElement>('[aria-current="page"]');
+    if (!el || !cur) return;
+    const b = el.getBoundingClientRect();
+    const r = cur.getBoundingClientRect();
+    if (r.left < b.left) el.scrollLeft += r.left - b.left - 8;
+    else if (r.right > b.right) el.scrollLeft += r.right - b.right + 28;
   }, [tab?.to]);
   if (!p || !section || tabs.length < 2) return null;
   return (
@@ -465,16 +472,18 @@ function Sidebar({ collapsed, setCollapsed, mobileOpen, closeMobile }: { collaps
   });
   // the main menu: home, projects, the admin area, recent projects, organizations
   const global = (nav.kind === "global" && !area) || mainMenu;
+  // its lists: on a project's page, once the drawer opens
+  const lists = global && (!mainMenu || mobileOpen);
   // opened on a project's or a group's address: no menu until its context comes
   const pending = nav.kind === "pending" && !area;
-  const work = useWork(!!user && global);
+  const work = useWork(!!user && lists);
   const waiting = work.data ? work.data.todos_pending : undefined;
   const c = collapsed && !mobileOpen;
   useRememberProject(user?.id, nav.kind === "project" ? nav.project : null);
   const recent = useRecentProjects(user?.id);
-  const mine = useMyProjects("", !!user && global);
+  const mine = useMyProjects("", !!user && lists);
   // your organizations: the top-level groups you belong to, not every one you may see
-  const groups = useMyGroups(!!user && global);
+  const groups = useMyGroups(!!user && lists);
   const orgs = groups.data ?? [];
   // the first menu comes in one piece: the main menu waits for its lists (the to-do
   // count, recent projects, organizations) rather than growing as each one answers,
@@ -626,7 +635,7 @@ function Breadcrumbs() {
   let items = nav.kind === "project" || nav.kind === "group" ? (nav.crumbs ?? []) : [];
   if (nav.kind === "project" && items.length) {
     const { section, tab } = sectionOf(projectItems(nav.project, nav.ref ?? nav.project.default_branch ?? "main"), pathname);
-    if (tab && items.every((c) => c.label === section?.label || c.label === tab.label)) items = [];
+    if (section && items.every((c) => c.label === section.label || c.label === tab?.label)) items = [];
   }
   if (items.length === 0) return <div className="grow" />;
   return (
