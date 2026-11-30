@@ -47,11 +47,19 @@ test("dependency updates: turn on, run now, turn off", async ({ page }) => {
 
 test("dependency updates: the administrator's settings", async ({ page }) => {
   await page.goto("/admin/dependency-updates");
-  await expect(page.getByLabel("Renovate image")).toHaveValue(/renovate\/renovate:/);
-  await page.getByLabel("Runs at once").fill("3");
-  await page.getByRole("button", { name: "Save", exact: true }).click();
-  await expect(page.getByText("Saved.")).toBeVisible();
-  await page.getByLabel("Runs at once").fill("2");
-  await page.getByRole("button", { name: "Save", exact: true }).click();
-  await expect(page.getByText("Saved.")).toBeVisible();
+  const runs = page.locator("#runs");
+  await expect(runs.getByLabel("Renovate image")).toHaveValue(/renovate\/renovate:/);
+  await runs.getByLabel("Runs at once").fill("3");
+  await runs.getByRole("button", { name: "Save", exact: true }).click();
+  await expect(runs.getByRole("status")).toHaveText("Saved");
+  // another section's change, not saved, stays as it is and is not sent
+  await page.locator("#configuration").getByLabel("More variables").fill("E2E_NOT_SAVED=1");
+  await runs.getByLabel("Runs at once").fill("2");
+  await runs.getByRole("button", { name: "Save", exact: true }).click();
+  await expect(runs.getByRole("status")).toHaveText("Saved");
+  // the page asks before it is left with a change not saved: leave
+  page.once("dialog", (d) => d.accept());
+  await page.reload();
+  await expect(page.locator("#runs").getByLabel("Runs at once")).toBeVisible();
+  await expect(page.locator("#configuration").getByLabel("More variables")).not.toHaveValue(/E2E_NOT_SAVED/);
 });

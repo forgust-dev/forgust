@@ -6309,8 +6309,9 @@ a.row-title:hover,
   padding: 20px 0;
   border-top: 1px solid var(--border);
 }
-/* a field is as wide as what it holds (a name, a path, a choice), not the whole column */
-.settings-body :is(label, div).field > :is(input:not([type="checkbox"]):not([type="radio"]), .select, .password-input) {
+/* a field is as wide as what it holds (a name, a path, a choice), not the whole column; a
+   number, less (the rule below: this one, more specific, took it too) */
+.settings-body :is(label, div).field > :is(input:not([type="checkbox"]):not([type="radio"]):not([type="number"]), .select, .password-input) {
   max-width: 440px;
 }
 .settings-body :is(label, div).field > input[type="number"] {

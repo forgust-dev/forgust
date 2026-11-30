@@ -4,8 +4,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api, timeAgo, type S, bytes } from "../../api/client";
 import { Badge, Section, ErrorBox, Field, FieldGroup, Q, VisibilitySelect, ListHead, NotFound, PasswordInput, Tile, QuotaBar, useFormRun } from "../../components/ui";
 import { AvatarUpload } from "../../components/AvatarUpload";
-import { Menu, Segmented, Select, Switch } from "../../components/controls";
-import { ChevronDown } from "lucide-react";
+import { Segmented, Select, Switch } from "../../components/controls";
 import { AccessTokens, DeployTokens } from "../../components/Tokens";
 import { ApprovalRules, Webhooks } from "../../components/Webhooks";
 import type { Ctx } from "./Project";
@@ -17,7 +16,7 @@ import { StatusBadge } from "./ci/Status";
 import { useConfirm, usePrompt } from "../../shell/dialog";
 import { SETTINGS_SECTIONS, settingsPage, type SettingsSlug } from "./settingsPages";
 import { useTopOnSwitch } from "../../shell/scroll";
-import { EmptyRow, ListSection, SaveRow, SettingSwitch, useSaved, whoCan } from "../../components/settings";
+import { EmptyRow, ListSection, SaveRow, SettingSwitch, useSaved, whoCan, SectionsJump, useHashSection } from "../../components/settings";
 import { FormActions, useJustAdded } from "../../components/FormDialog";
 import { saveCiSettings, useCiSettings } from "./ciSettings";
 import { chunk } from "../../lazy";
@@ -34,23 +33,9 @@ const PROTECT_LEVELS = [
   { value: "maintainer", label: "Maintainers" },
 ];
 
-/** A settings page's sections, to go straight to one (`#id`, which useHashSection scrolls
- *  to): at the band's end on a wide screen (ListHead), at the page's top on a phone. Only for
- *  a page of three sections or more. */
+/** A project settings page's sections (those you can see), for its "Sections" menu. */
 export function SettingsJump({ ctx, slug }: { ctx: Ctx; slug: SettingsSlug }) {
-  const navigate = useNavigate();
-  const sections = SETTINGS_SECTIONS.filter((x) => x.slug === slug && (!x.own || ctx.p.can_own));
-  if (sections.length < 3) return null;
-  return (
-    <Menu
-      trigger={
-        <button className="btn" type="button">
-          Sections <ChevronDown size={14} />
-        </button>
-      }
-      items={sections.map((x) => ({ label: x.label, onSelect: () => navigate({ hash: x.id }) }))}
-    />
-  );
+  return <SectionsJump sections={SETTINGS_SECTIONS.filter((x) => x.slug === slug && (!x.own || ctx.p.can_own))} />;
 }
 
 /** Each settings page, by its slug in `settingsPages.ts` (a page missing here does not compile). */
@@ -75,52 +60,6 @@ export function ProjectSettings({ ctx, page }: { ctx: Ctx; page: string }) {
 
 /** Sections that had an anchor here before they moved to a page of their own. */
 const MOVED: Record<string, SettingsSlug> = { "#pages": "ci_cd", "#security-scanning": "automation", "#smart-view": "automation" };
-
-/**
- * Brings the section the address names (`#id`) into view once it is there: the page may show it
- * later (a page loaded on demand, its data). It keeps it in place while the sections above it
- * load and grow, until the page settles or someone scrolls. Also when the anchor changes on the
- * page: the Ctrl+K palette leads to any section.
- */
-function useHashSection() {
-  const { hash } = useLocation();
-  useEffect(() => {
-    let id: string;
-    try {
-      id = decodeURIComponent(hash.slice(1));
-    } catch {
-      // a malformed escape (`#%`) names no section
-      return;
-    }
-    if (!id) return;
-    const main = document.querySelector("main") ?? document.body;
-    let el = document.getElementById(id);
-    const place = () => el?.scrollIntoView({ block: "start" });
-    const grows = new ResizeObserver(place);
-    const appears = new MutationObserver(() => {
-      if (el || !(el = document.getElementById(id))) return;
-      appears.disconnect();
-      place();
-      grows.observe(main);
-    });
-    if (el) {
-      place();
-      grows.observe(main);
-    } else appears.observe(main, { childList: true, subtree: true });
-    const stop = () => {
-      grows.disconnect();
-      appears.disconnect();
-    };
-    const settled = window.setTimeout(stop, 3000);
-    const away = ["wheel", "touchstart", "keydown"] as const;
-    for (const ev of away) window.addEventListener(ev, stop, { once: true, passive: true });
-    return () => {
-      stop();
-      window.clearTimeout(settled);
-      for (const ev of away) window.removeEventListener(ev, stop);
-    };
-  }, [hash]);
-}
 
 function RepositorySettings({ ctx }: { ctx: Ctx }) {
   const p = ctx.p;

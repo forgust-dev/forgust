@@ -564,61 +564,6 @@ function TestEmail() {
   );
 }
 
-/** The banner every page shows (Admin > Settings). */
-export function BannerForm() {
-  const qc = useQueryClient();
-  const toast = useToast();
-  const q = useQuery({ queryKey: ["admin-banner"], queryFn: () => api.get<S["Banner"]>("/admin/banner") });
-  return <Q q={q}>{(b) => <BannerEdit initial={b} onSaved={() => (qc.invalidateQueries({ queryKey: ["banner"] }), toast.ok("Banner saved"))} />}</Q>;
-}
-
-function BannerEdit({ initial, onSaved }: { initial: S["Banner"]; onSaved: () => void }) {
-  const [text, setText] = useState(initial.text);
-  const [tone, setTone] = useState(initial.tone);
-  const local = (d?: string | null) => (d ? new Date(new Date(d).getTime() - new Date().getTimezoneOffset() * 60000).toISOString().slice(0, 16) : "");
-  const [until, setUntil] = useState(local(initial.until));
-  const save = useMutation({
-    mutationFn: (b: S["Banner"]) => api.put("/admin/banner", b),
-    onSuccess: onSaved,
-  });
-  return (
-    <form
-      className="stack"
-      style={{ maxWidth: 640 }}
-      onSubmit={(e) => {
-        e.preventDefault();
-        save.mutate({ text, tone, until: until ? new Date(until).toISOString() : null });
-      }}
-    >
-      <ErrorBox error={save.error} />
-      <Field label="Message" hint="One line of plain text, on every page (signed out too). Empty: no banner.">
-        <input value={text} maxLength={500} onChange={(e) => setText(e.target.value)} placeholder="e.g. Maintenance on Saturday 10:00–11:00 UTC" />
-      </Field>
-      <div className="row wrap" style={{ gap: 12 }}>
-        <Field label="Tone">
-          <select value={tone} onChange={(e) => setTone(e.target.value)}>
-            <option value="info">Information</option>
-            <option value="warn">Warning</option>
-          </select>
-        </Field>
-        <Field label="Until" hint="Empty: until you remove it.">
-          <input type="datetime-local" value={until} onChange={(e) => setUntil(e.target.value)} />
-        </Field>
-      </div>
-      <div className="row" style={{ gap: 8 }}>
-        <button className="btn primary" aria-busy={save.isPending} disabled={save.isPending}>
-          Save
-        </button>
-        {initial.text && (
-          <button type="button" className="btn" onClick={() => (setText(""), save.mutate({ text: "", tone, until: null }))}>
-            Remove the banner
-          </button>
-        )}
-      </div>
-    </form>
-  );
-}
-
 const VIS: Record<number, string> = { 0: "private", 10: "internal", 20: "public" };
 
 /** Every project or group: what they keep, how busy they are; links to act on them. */

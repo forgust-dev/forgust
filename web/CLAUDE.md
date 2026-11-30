@@ -119,7 +119,7 @@ is the usual size: Save in a section, a window's buttons.
   pages do this, the band naming them, and so do the admin area's and your settings' (their
   pages have the band too, one tab each). The admin area's menu sits under headings
   (`group` in `adminPages.ts`). A long settings page (three sections or more) has a
-  "Sections" menu to go straight to one (`SettingsJump`).
+  "Sections" menu to go straight to one (`SectionsJump`).
   On a wide screen such a page's actions go to the band's end (`FrameActions`), so the page
   starts with what it shows; on a phone they stay at its top. A button that only led to a
   sibling page goes: it is a tab.
@@ -153,6 +153,12 @@ is the usual size: Save in a section, a window's buttons.
 - A rule says in words what it lets happen ("Maintainers can push and merge · no force push").
 - What cannot be undone lightly is in the page's Danger zone, at the bottom: one row per action,
   with what it does. Deleting asks to type the name.
+- The admin area's pages of settings are laid out the same (`pages/AdminSettings.tsx`). The
+  server takes each page's settings whole: a section sends only its own fields, merged into what
+  the server answered last, one save after the other (`usePartSave`), so a change not saved in
+  another section is neither sent nor lost. There a feature's settings show while it is off:
+  they are set before it is offered (AI review is turned on only once an endpoint and a model
+  are saved).
 
 ## Adding
 
