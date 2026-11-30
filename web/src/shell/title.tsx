@@ -1,9 +1,11 @@
-import { createContext, useCallback, useContext, useEffect, useId, useState, type ReactNode } from "react";
+import { createContext, useCallback, useContext, useEffect, useId, useMemo, useState, type ReactNode } from "react";
 import { useNav } from "./nav";
 
 type Own = { key: string; title: string };
 
-const TitleCtx = createContext<(key: string, title: string) => () => void>(() => () => {});
+type Register = { set: (key: string, title: string) => void; drop: (key: string) => void };
+
+const TitleCtx = createContext<Register>({ set: () => {}, drop: () => {} });
 
 /**
  * The browser's tab names the page: what it shows first (the name a page gives itself,
@@ -13,12 +15,15 @@ const TitleCtx = createContext<(key: string, title: string) => () => void>(() =>
  */
 export function TitleProvider({ children }: { children: ReactNode }) {
   const nav = useNav();
-  // the names given by the pages on screen (usePageTitle): the last one given is shown
+  // the names given by the pages on screen (usePageTitle), in the order they first gave one: the
+  // last is shown. A name that changes (its data refetched) keeps its place, so it never takes
+  // the tab back from one given later (a form opened in the page, a "Not found")
   const [owns, setOwns] = useState<Own[]>([]);
-  const register = useCallback((key: string, title: string) => {
-    setOwns((o) => [...o.filter((x) => x.key !== key), { key, title }]);
-    return () => setOwns((o) => o.filter((x) => x.key !== key));
+  const set = useCallback((key: string, title: string) => {
+    setOwns((o) => (o.some((x) => x.key === key) ? o.map((x) => (x.key === key ? { key, title } : x)) : [...o, { key, title }]));
   }, []);
+  const drop = useCallback((key: string) => setOwns((o) => o.filter((x) => x.key !== key)), []);
+  const register = useMemo(() => ({ set, drop }), [set, drop]);
   const own = owns.at(-1)?.title;
   useEffect(() => {
     if (nav.kind === "pending") return;
@@ -36,7 +41,11 @@ export function TitleProvider({ children }: { children: ReactNode }) {
  * the site follow. Nothing yet (its data still loading): the breadcrumbs stand in.
  */
 export function usePageTitle(title: string | null | undefined) {
-  const register = useContext(TitleCtx);
+  const { set, drop } = useContext(TitleCtx);
   const key = useId();
-  useEffect(() => (title ? register(key, title) : undefined), [register, key, title]);
+  useEffect(() => {
+    if (title) set(key, title);
+    else drop(key);
+  }, [set, drop, key, title]);
+  useEffect(() => () => drop(key), [drop, key]);
 }
