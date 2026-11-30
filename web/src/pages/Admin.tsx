@@ -6,7 +6,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api, ApiError, bytes, enc, qs, timeAgo, type S } from "../api/client";
 import { useProviders } from "../prefetch";
 import { useSession } from "../session";
-import { Avatar, Badge, Card, ErrorBox, Field, FilterTabs, NotFound, PasswordInput, Q, SearchField, UserLink, useDebounced, useFormRun, StateBadge } from "../components/ui";
+import { Avatar, Badge, Card, ErrorBox, Field, FilterTabs, ListHead, NotFound, PasswordInput, Q, SearchField, UserLink, useDebounced, useFormRun, StateBadge } from "../components/ui";
 import { adminPage } from "./adminPages";
 import { useTopOnSwitch } from "../shell/scroll";
 import { Combobox, Menu, Select, type MenuItem } from "../components/controls";
@@ -26,9 +26,7 @@ export function Admin() {
   // the area's pages are in the sidebar (shell/Shell.tsx): here, which one this is
   return (
     <div className="page">
-      <div className="admin-head">
-        <h1>{adminPage(loc.pathname)?.label ?? "Administration"}</h1>
-      </div>
+      <ListHead title={adminPage(loc.pathname)?.label ?? "Administration"} />
       <Routes>
         <Route index element={<AdminOverview />} />
         <Route path="users" element={<Users />} />

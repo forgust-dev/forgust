@@ -1782,6 +1782,9 @@ a.milestone-chip:hover {
   height: 22px;
   font-size: 11px;
 }
+.top-context .short {
+  display: none;
+}
 /* a phone: the card is the tile and the name; what the page is, its own title says */
 @media (max-width: 600px) {
   .top-context {
@@ -1789,8 +1792,12 @@ a.milestone-chip:hover {
   }
   .top-context-ns,
   .top-context-chevron,
+  .top-context .long,
   .topbar:has(.top-context) .breadcrumbs .crumb {
     display: none;
+  }
+  .top-context .short {
+    display: inline;
   }
 }
 .search-btn {
@@ -2609,15 +2616,6 @@ kbd {
   }
 }
 
-/* the admin area: its pages are in the sidebar; the page names where it is */
-.admin-head {
-  margin-bottom: 22px;
-}
-/* the admin area's and your settings' titles, as every list page's (24 px) */
-.admin-head h1 {
-  margin: 2px 0 0;
-  font-size: 24px;
-}
 /* the switcher's menu (the top bar's card): home, the groups above, recent projects, the search */
 .switcher-menu {
   min-width: 240px;

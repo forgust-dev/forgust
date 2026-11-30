@@ -3,7 +3,7 @@ import { Route, Routes, useLocation, useSearchParams } from "react-router-dom";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { api, enc, timeAgo, type S } from "../api/client";
 import { useSession } from "../session";
-import { Avatar, Badge, Card, CopyLabel, ErrorBox, Field, NewSecret, Q, Section, useCopy, useFormRun, StateBadge } from "../components/ui";
+import { Avatar, Badge, Card, CopyLabel, ErrorBox, Field, ListHead, NewSecret, Q, Section, useCopy, useFormRun, StateBadge } from "../components/ui";
 import { ScopePicker, useCrudList } from "../components/Tokens";
 import { EmptyRow, ListSection } from "../components/settings";
 import { FormActions, useJustAdded } from "../components/FormDialog";
@@ -23,9 +23,7 @@ export function Profile() {
   // the pages are in the sidebar while you are here (shell/Shell.tsx): here, which one this is
   return (
     <div className="page">
-      <div className="admin-head">
-        <h1>{profilePage(loc.pathname)?.label ?? "Your settings"}</h1>
-      </div>
+      <ListHead title={profilePage(loc.pathname)?.label ?? "Your settings"} />
       <Routes>
         <Route index element={<ProfileForm />} />
         <Route path="keys" element={<SshKeys />} />

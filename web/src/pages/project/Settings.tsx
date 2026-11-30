@@ -4,7 +4,8 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api, timeAgo, type S, bytes } from "../../api/client";
 import { Badge, Section, ErrorBox, Field, FieldGroup, Q, VisibilitySelect, ListHead, NotFound, PasswordInput, Tile, QuotaBar, useFormRun } from "../../components/ui";
 import { AvatarUpload } from "../../components/AvatarUpload";
-import { Segmented, Select, Switch } from "../../components/controls";
+import { Menu, Segmented, Select, Switch } from "../../components/controls";
+import { ChevronDown } from "lucide-react";
 import { AccessTokens, DeployTokens } from "../../components/Tokens";
 import { ApprovalRules, Webhooks } from "../../components/Webhooks";
 import type { Ctx } from "./Project";
@@ -14,7 +15,7 @@ import { fetchers, useGroups } from "../../prefetch";
 import { useSession } from "../../session";
 import { StatusBadge } from "./ci/Status";
 import { useConfirm, usePrompt } from "../../shell/dialog";
-import { settingsPage, type SettingsSlug } from "./settingsPages";
+import { SETTINGS_SECTIONS, settingsPage, type SettingsSlug } from "./settingsPages";
 import { useTopOnSwitch } from "../../shell/scroll";
 import { EmptyRow, ListSection, SaveRow, SettingSwitch, useSaved, whoCan } from "../../components/settings";
 import { FormActions, useJustAdded } from "../../components/FormDialog";
@@ -32,6 +33,25 @@ const PROTECT_LEVELS = [
   { value: "developer", label: "Developers + Maintainers" },
   { value: "maintainer", label: "Maintainers" },
 ];
+
+/** A settings page's sections, to go straight to one (`#id`, which useHashSection scrolls
+ *  to): at the band's end on a wide screen (ListHead), at the page's top on a phone. Only for
+ *  a page of three sections or more. */
+export function SettingsJump({ ctx, slug }: { ctx: Ctx; slug: SettingsSlug }) {
+  const navigate = useNavigate();
+  const sections = SETTINGS_SECTIONS.filter((x) => x.slug === slug && (!x.own || ctx.p.can_own));
+  if (sections.length < 3) return null;
+  return (
+    <Menu
+      trigger={
+        <button className="btn" type="button">
+          Sections <ChevronDown size={14} />
+        </button>
+      }
+      items={sections.map((x) => ({ label: x.label, onSelect: () => navigate({ hash: x.id }) }))}
+    />
+  );
+}
 
 /** Each settings page, by its slug in `settingsPages.ts` (a page missing here does not compile). */
 const PAGES: Record<SettingsSlug, ComponentType<{ ctx: Ctx }>> = {
@@ -106,7 +126,9 @@ function RepositorySettings({ ctx }: { ctx: Ctx }) {
   const p = ctx.p;
   return (
     <div className="stack settings-page">
-      <ListHead title="Repository settings" sub="Protected branches and tags, push rules, locked files, and keys and tokens to clone the repository." />
+      <ListHead title="Repository settings" sub="Protected branches and tags, push rules, locked files, and keys and tokens to clone the repository.">
+        <SettingsJump ctx={ctx} slug="repository" />
+      </ListHead>
       <ProtectedBranches ctx={ctx} />
       <ProtectedTags ctx={ctx} />
       <Section id="push-rules" title="Push rules" description="Checks every push (and every commit made in the browser) must pass.">
@@ -195,7 +217,9 @@ function MergeChecksForm({ ctx, initial }: { ctx: Ctx; initial: S["ProjectCiSett
 function AutomationSettings({ ctx }: { ctx: Ctx }) {
   return (
     <div className="stack settings-page">
-      <ListHead title="Automation settings" sub="Built-in security scanning, dependency updates and AI review." />
+      <ListHead title="Automation settings" sub="Built-in security scanning, dependency updates and AI review.">
+        <SettingsJump ctx={ctx} slug="automation" />
+      </ListHead>
       <Section
         id="security-scanning"
         title="Security scanning"
@@ -373,7 +397,9 @@ function GeneralSettings({ ctx }: { ctx: Ctx }) {
       <ListHead
         title="General settings"
         sub={archived ? "This project is archived: unarchive it to change its settings or see its storage. It can still be renamed, moved or deleted." : "Name, picture and storage of this project."}
-      />
+     >
+        <SettingsJump ctx={ctx} slug="" />
+      </ListHead>
       <ErrorBox error={error} />
       {msg && <div className="alert ok">{msg}</div>}
       {!archived && (

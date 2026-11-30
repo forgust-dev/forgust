@@ -248,19 +248,25 @@ function TopContext({ onNavigate }: { onNavigate: () => void }) {
     const g = nav.group;
     return <ContextSwitcher tile={<Tile name={g.name} src={g.avatar_url} group />} name={g.name} ancestors={g.ancestors} title={g.full_path} onNavigate={onNavigate} />;
   }
-  if (area === "admin") return <AreaCard tile={<span className="tile area-tile"><Shield size={13} /></span>} name="Admin area" title="The instance's administration" />;
-  if (area === "settings" && user) return <AreaCard tile={<Avatar name={user.name || user.username} src={user.avatar_url} />} name="Your settings" title={`@${user.username}`} />;
+  if (area === "admin") return <AreaCard tile={<span className="tile area-tile"><Shield size={13} /></span>} name="Admin area" short="Admin" title="The instance's administration" />;
+  if (area === "settings" && user) return <AreaCard tile={<Avatar name={user.name || user.username} src={user.avatar_url} />} name="Your settings" short="Settings" title={`@${user.username}`} />;
   return null;
 }
 
-/** The admin area's or your settings' card in the top bar: what you are in, not a switcher. */
-function AreaCard({ tile, name, title }: { tile: ReactNode; name: string; title: string }) {
+/** The admin area's or your settings' card in the top bar: what you are in, not a switcher;
+ *  on a phone, its name is `short`, for it to fit. */
+function AreaCard({ tile, name, short, title }: { tile: ReactNode; name: string; short: string; title: string }) {
   return (
     <div className="top-context area" title={title}>
       <span className="top-context-tile" aria-hidden="true">
         {tile}
       </span>
-      <span className="top-context-name">{name}</span>
+      <span className="top-context-name">
+        <span className="long">{name}</span>
+        <span className="short" aria-hidden="true">
+          {short}
+        </span>
+      </span>
     </div>
   );
 }
@@ -441,10 +447,13 @@ function SectionTab({ item, current, note }: { item: Item; current: boolean; not
   );
 }
 
-/** The menu entries the frame names a page by: a project's sections, or a group's pages. */
-function frameItems(nav: Nav): Item[] {
+/** The menu entries the frame names a page by: a project's sections, a group's pages, the
+ *  admin area's or your settings' pages. */
+function frameItems(nav: Nav, area: Area | null): Item[] {
   if (nav.kind === "project") return projectItems(nav.project, nav.ref ?? nav.project.default_branch ?? "main");
   if (nav.kind === "group") return groupItems(nav.group);
+  if (area === "admin") return areaItems("/admin", ADMIN_PAGES, ADMIN_ICONS);
+  if (area === "settings") return areaItems("/profile", PROFILE_PAGES, PROFILE_ICONS);
   return [];
 }
 
@@ -453,10 +462,10 @@ function frameItems(nav: Nav): Item[] {
  *  holds the page's actions on a wide screen (ListHead). It keeps the context shown while the
  *  next page loads, as the card does. */
 function SectionTabs({ onActions }: { onActions: (el: HTMLElement | null) => void }) {
-  const { nav } = useShellView();
+  const { nav, area } = useShellView();
   const { pathname } = useLocation();
   const p = nav.kind === "project" ? nav.project : null;
-  const { section, tab } = sectionOf(frameItems(nav), pathname);
+  const { section, tab } = sectionOf(frameItems(nav, area), pathname);
   // a section without pages of its own (Merge requests, Members) is its one tab: the band
   // is there on every page of a project, so something on screen always names the page
   const tabs = section?.children?.length ? section.children : section ? [section] : [];
@@ -487,9 +496,9 @@ function SectionTabs({ onActions }: { onActions: (el: HTMLElement | null) => voi
 
 /** The page's section and tab, as the frame names them, for the page's own head (ListHead). */
 function FrameNamesOf({ children }: { children: ReactNode }) {
-  const { nav } = useShellView();
+  const { nav, area } = useShellView();
   const { pathname } = useLocation();
-  const { section, tab } = sectionOf(frameItems(nav), pathname);
+  const { section, tab } = sectionOf(frameItems(nav, area), pathname);
   const names = [section?.label, tab?.label].filter((n): n is string => !!n);
   const key = names.join("\n");
   const value = useMemo(() => (key ? key.split("\n") : []), [key]);
@@ -623,9 +632,24 @@ function Sidebar({ collapsed, setCollapsed, mobileOpen, closeMobile }: { collaps
             </Link>
           )}
           <nav className="side-items">
-            {items.map((it) => (
-              <SideLink key={it.to + it.label} item={it} collapsed={c} onNavigate={closeMobile} />
-            ))}
+            {/* the entries in runs under their heading (the admin area's), as they come */}
+            {items
+              .reduce<{ label?: string; items: Item[] }[]>((runs, it) => {
+                const last = runs.at(-1);
+                if (last && last.label === it.group) last.items.push(it);
+                else runs.push({ label: it.group, items: [it] });
+                return runs;
+              }, [])
+              .map((run) => {
+                const links = run.items.map((it) => <SideLink key={it.to + it.label} item={it} collapsed={c} onNavigate={closeMobile} />);
+                return run.label ? (
+                  <SideGroup key={run.label} label={run.label}>
+                    {links}
+                  </SideGroup>
+                ) : (
+                  links
+                );
+              })}
             {recents.length > 0 && (
               <SideGroup label="Recent">
                 {recents.map((it) => (

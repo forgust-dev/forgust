@@ -5,6 +5,7 @@ import { Link } from "react-router-dom";
 import { api, timeAgo, type S } from "../../../api/client";
 import { Section, ErrorBox, Field, Q, ListHead } from "../../../components/ui";
 import { RunnersPanel } from "./Runners";
+import { SettingsJump } from "../Settings";
 import { EmptyRow, ListSection, SaveRow, SettingSwitch, useSaved } from "../../../components/settings";
 import { FormActions, FormDialog, useJustAdded } from "../../../components/FormDialog";
 import { saveCiSettings, useCiSettings } from "../ciSettings";
@@ -326,7 +327,9 @@ function JobTokenAllowlist({ ctx }: { ctx: Ctx }) {
 export function CiSettings({ ctx }: { ctx: Ctx }) {
   return (
     <div className="stack settings-page">
-      <ListHead title="CI/CD settings" sub="Pipelines, runners, variables, environments and Pages of this project." />
+      <ListHead title="CI/CD settings" sub="Pipelines, runners, variables, environments and Pages of this project.">
+        <SettingsJump ctx={ctx} slug="ci_cd" />
+      </ListHead>
       <Pipelines ctx={ctx} />
       <RunnersPanel
         list={`/projects/${ctx.p.id}/runners`}

@@ -1,21 +1,22 @@
-/** The administrator's pages, in the order the sidebar lists them under "Admin area";
- *  each one takes its title from here. `path` is under /admin ("" is the overview). */
+/** The administrator's pages, in the order the sidebar lists them under "Admin area",
+ *  under a heading each (`group`) but the first two; each one takes its title from here.
+ *  `path` is under /admin ("" is the overview). */
 export const ADMIN_PAGES = [
   { path: "", label: "Overview" },
-  { path: "users", label: "Users" },
-  { path: "projects", label: "Projects" },
-  { path: "storage", label: "Storage" },
-  { path: "runners", label: "Runners" },
-  { path: "jobs", label: "Jobs" },
   { path: "health", label: "Health" },
-  { path: "backups", label: "Backups" },
-  { path: "settings", label: "Settings" },
-  { path: "dependency-updates", label: "Dependency updates" },
-  { path: "security-scanning", label: "Security scanning" },
-  { path: "ai-review", label: "AI review" },
-  { path: "smart-view", label: "Smart View" },
-  { path: "audit", label: "Audit log" },
-] as const satisfies readonly { path: string; label: string }[];
+  { path: "users", label: "Users", group: "Accounts and projects" },
+  { path: "projects", label: "Projects", group: "Accounts and projects" },
+  { path: "storage", label: "Storage", group: "Accounts and projects" },
+  { path: "runners", label: "Runners", group: "Automation" },
+  { path: "dependency-updates", label: "Dependency updates", group: "Automation" },
+  { path: "security-scanning", label: "Security scanning", group: "Automation" },
+  { path: "ai-review", label: "AI review", group: "Automation" },
+  { path: "smart-view", label: "Smart View", group: "Automation" },
+  { path: "settings", label: "Settings", group: "Instance" },
+  { path: "jobs", label: "Jobs", group: "Instance" },
+  { path: "backups", label: "Backups", group: "Instance" },
+  { path: "audit", label: "Audit log", group: "Instance" },
+] as const satisfies readonly { path: string; label: string; group?: string }[];
 
 /** A page's `path`: each has its icon in the sidebar (Shell). */
 export type AdminPath = (typeof ADMIN_PAGES)[number]["path"];

@@ -116,7 +116,10 @@ is the usual size: Save in a section, a window's buttons.
 - A list page's title that names its section or tab, word for word or by a name listed in
   `TAB_TITLES` ("CI/CD settings"), is not shown: `ListHead` reads `FrameNames` and leaves it to
   assistive tech. A title from people's own words never matches. A project's and a group's
-  pages do this, the band naming them; the admin area's and your settings' keep their title.
+  pages do this, the band naming them, and so do the admin area's and your settings' (their
+  pages have the band too, one tab each). The admin area's menu sits under headings
+  (`group` in `adminPages.ts`). A long settings page (three sections or more) has a
+  "Sections" menu to go straight to one (`SettingsJump`).
   On a wide screen such a page's actions go to the band's end (`FrameActions`), so the page
   starts with what it shows; on a phone they stay at its top. A button that only led to a
   sibling page goes: it is a tab.

@@ -52,6 +52,8 @@ export type Item = {
   title?: string;
   prefetch?: PrefetchTarget;
   words?: string;
+  /** the heading it sits under in the menu (the admin area's) */
+  group?: string;
 };
 
 /** What each settings page holds, for the palette ("webhooks" finds Integrations). */
@@ -235,10 +237,10 @@ const AREA_WORDS: Record<string, string> = {
 };
 
 /** An area's pages as entries: `base` is its path ("/admin"), each page's under it. */
-export function areaItems<P extends string>(base: string, pages: readonly { path: P; label: string }[], icons: Record<P, ReactNode>): Item[] {
-  return pages.map(({ path, label }) => {
+export function areaItems<P extends string>(base: string, pages: readonly { path: P; label: string; group?: string }[], icons: Record<P, ReactNode>): Item[] {
+  return pages.map(({ path, label, group }) => {
     const to = path ? `${base}/${path}` : base;
-    return { to, label, icon: icons[path], match: path ? new RegExp(`^${base}/${path}(/|$)`) : new RegExp(`^${base}/?$`), words: AREA_WORDS[to] };
+    return { to, label, icon: icons[path], match: path ? new RegExp(`^${base}/${path}(/|$)`) : new RegExp(`^${base}/?$`), words: AREA_WORDS[to], group };
   });
 }
 
