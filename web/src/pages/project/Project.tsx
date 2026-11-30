@@ -3,7 +3,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import type { ReactNode } from "react";
 import { Link } from "react-router-dom";
 import { Archive, ArrowRight, BookOpen, Building2, CalendarDays, GitBranch, GitCommitHorizontal, Globe, Handshake, HardDrive, History as HistoryIcon, Lock, RefreshCw, Scale, ShieldCheck, UserCheck, Users as UsersIcon } from "lucide-react";
-import { api, bytes, qs, timeAgo, type S, encPath, filesLink, refLink } from "../../api/client";
+import { api, bytes, qs, timeAgo, type S, encPath, filesLink, refLink, refName } from "../../api/client";
 import { StatusBadge } from "./ci/Status";
 import { fetchers, keys } from "../../prefetch";
 import { awaiting, Badge, CopyField, NotFound, Q, Spinner, Tile, StateBadge } from "../../components/ui";
@@ -536,10 +536,10 @@ function RepoAbout({ ctx, gitRef }: { ctx: Ctx; gitRef?: string }) {
   return (
     <aside className="repo-about" aria-label="About this project">
       {last && (
-        <section className="side-card ci-card" aria-label={`Latest pipeline on ${ref}`}>
+        <section className="side-card ci-card" aria-label={`Latest pipeline on ${refName(ref)}`}>
           <h2>
             <span>
-              Pipeline on <code>{ref}</code>
+              Pipeline on <code>{refName(ref)}</code>
             </span>
             <StatusBadge status={last.status} />
           </h2>
@@ -590,7 +590,7 @@ function RepoAbout({ ctx, gitRef }: { ctx: Ctx; gitRef?: string }) {
           <li>
             <GitBranch size={15} />
             <span>
-              Default branch <code>{ref}</code>
+              Default branch <code>{p.default_branch ?? ref}</code>
             </span>
           </li>
           <li>

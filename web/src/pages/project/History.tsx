@@ -1,8 +1,8 @@
 import { useMemo, useState } from "react";
 import { Link } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
-import { ChevronDown, ChevronUp, FolderCode, GitCommitHorizontal } from "lucide-react";
-import { api, qs, timeAgo, type S } from "../../api/client";
+import { ArrowLeftRight, ChevronDown, ChevronUp, FolderCode, GitCommitHorizontal } from "lucide-react";
+import { api, encPath, qs, refName, timeAgo, type S } from "../../api/client";
 import { Avatar, Empty, GitPerson, ListHead, Q, ShaCopy, Pager, StateBadge } from "../../components/ui";
 import { PagedDiff } from "./Diff";
 import { PathCrumbs, RefPicker, useResolved } from "./Code";
@@ -49,16 +49,19 @@ export function CommitRow({ ctx, c, status, signature }: { ctx: Ctx; c: S["Commi
           </span>
         </div>
       </div>
-      <SignatureBadge v={signature} />
-      {status && (
-        <Link to={`${ctx.web}/-/pipelines/${status.pipeline_iid}`} aria-label={`Pipeline ${status.status}`} title={`Pipeline ${status.status}`}>
-          <StatusIcon status={status.status} size={18} />
+      {/* beside the text; under it in a narrow list (`.commit-list`) */}
+      <div className="commit-row-end">
+        <SignatureBadge v={signature} />
+        {status && (
+          <Link to={`${ctx.web}/-/pipelines/${status.pipeline_iid}`} aria-label={`Pipeline ${status.status}`} title={`Pipeline ${status.status}`}>
+            <StatusIcon status={status.status} size={18} />
+          </Link>
+        )}
+        <ShaCopy sha={c.id} to={to} />
+        <Link to={`${ctx.web}/-/tree/${c.id}`} className="icon-btn" title="Browse the files at this commit" aria-label="Browse the files at this commit">
+          <FolderCode size={16} />
         </Link>
-      )}
-      <ShaCopy sha={c.id} to={to} />
-      <Link to={`${ctx.web}/-/tree/${c.id}`} className="icon-btn" title="Browse the files at this commit" aria-label="Browse the files at this commit">
-        <FolderCode size={16} />
-      </Link>
+      </div>
     </div>
   );
 }
@@ -85,7 +88,7 @@ export function CommitList({ ctx, list }: { ctx: Ctx; list: S["CommitInfo"][] })
           <h2 className="commit-day-head">
             <GitCommitHorizontal size={15} /> Commits on {g.day}
           </h2>
-          <div className="list rows">
+          <div className="list rows commit-list">
             {g.commits.map((c) => (
               <CommitRow key={c.id} ctx={ctx} c={c} status={statuses.get(c.id)} signature={signatures[c.id]} />
             ))}
@@ -114,12 +117,30 @@ export function Commits({ ctx, refAndPath }: { ctx: Ctx; refAndPath: string }) {
           <div className="repo-toolbar">
             <RefPicker ctx={ctx} current={res.ref} path={res.path} kind="commits" />
             {res.path && <PathCrumbs ctx={ctx} gitRef={res.ref} path={res.path} />}
+            <div className="spacer" />
+            <CompareButton ctx={ctx} gitRef={res.ref} />
           </div>
           <Q q={q}>{(list) => (list.length === 0 ? <Empty>No commits.</Empty> : <CommitList ctx={ctx} list={list} />)}</Q>
           <Pager page={page} count={q.data?.length ?? 0} perPage={PER_PAGE} onPage={setPage} labels={["Newer", "Older"]} />
         </div>
       )}
     </Q>
+  );
+}
+
+/** To the Compare page: what the ref read has that the default branch has not; from the default
+ *  branch, the page to pick the other side. */
+function CompareButton({ ctx, gitRef }: { ctx: Ctx; gitRef: string }) {
+  const base = ctx.p.default_branch;
+  const other = !!base && gitRef !== base;
+  return (
+    <Link
+      className="btn"
+      to={other ? `${ctx.web}/-/compare/${encPath(`${base}...${gitRef}`)}` : `${ctx.web}/-/compare`}
+      title={other ? `Compare ${refName(gitRef)} with ${base}` : "Compare two branches, tags or commits"}
+    >
+      <ArrowLeftRight size={14} /> Compare
+    </Link>
   );
 }
 

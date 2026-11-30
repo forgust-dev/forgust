@@ -3149,6 +3149,10 @@ kbd {
   align-items: center;
   gap: 8px;
 }
+/* a long branch name breaks inside the card rather than running out of it */
+.repo-about code {
+  overflow-wrap: anywhere;
+}
 .repo-about li a {
   color: var(--text-muted);
 }
@@ -3160,6 +3164,32 @@ kbd {
   flex-wrap: wrap;
   align-items: center;
   gap: 8px;
+  /* its words go by its own width, which the window, the sidebar and the About column all set */
+  container-type: inline-size;
+}
+/* the branch picker gives way before the buttons do: counted at 112 px when the line is laid out
+   (a commit's 8 first characters fit), it then takes what its ref's name needs, 240 px at most,
+   and ends in "…" past that (the whole name in its tooltip and its list) */
+.select.ref-picker {
+  flex: 4 1 112px;
+  width: auto;
+  max-width: max-content;
+}
+.select.ref-picker .select-value {
+  max-width: 220px;
+}
+/* a folder's or a file's path takes what it needs of what the line leaves (counted at 120 px):
+   a long one goes on two lines in its place rather than pushing the buttons under it */
+.repo-toolbar > .crumbs {
+  flex: 1 1 120px;
+  min-width: 0;
+  max-width: max-content;
+}
+/* the Smart View's block likewise: counted at 64 px, it takes what its name and its people need
+   when there is room, and ends in "…" when there is not (its tooltip says all) */
+.repo-toolbar > .block-chip {
+  flex: 4 1 64px;
+  max-width: max-content;
 }
 /* the files, or a file's last commit, close under it: 8 px, as between its buttons, where the
    page's stack puts 16 */
@@ -3192,10 +3222,18 @@ kbd {
 .repo-toolbar kbd {
   margin-left: 2px;
 }
-/* under 1,360 px "Go to file" and "New file" are their icons (and tooltips): the toolbar keeps
-   one line beside the About column */
-@media (max-width: 1360px) {
-  .repo-wide-only {
+/* the toolbar keeps one line: under 820 px "Go to file" and "New file" are their icons (and
+   tooltips) and a block chip its name (who to ask is in its tooltip), under 700 px the branch
+   and tag counts their icon and number (the links keep the words as their names). By the toolbar's own width, not the window's: at 1,366 px the window
+   was past the old 1,360 px line and the toolbar, 762 px beside the About column, went on two */
+@container (width < 820px) {
+  .repo-wide-only,
+  .block-chip-who {
+    display: none;
+  }
+}
+@container (width < 700px) {
+  .repo-roomy-only {
     display: none;
   }
 }
@@ -3338,9 +3376,14 @@ kbd {
 .clone-row > span {
   flex: 1;
 }
-/* five editors do not fit beside the label: it takes its own line */
+/* the web IDE and five editors: three by three under the label, rather than a short second
+   line */
+.clone-editors {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
 .clone-editors > span {
-  flex-basis: 100%;
+  grid-column: 1 / -1;
 }
 /* the Files page: the files, and beside them the pipeline and About, then the languages */
 .repo-layout.files-root {
@@ -6096,6 +6139,33 @@ a.row-title:hover,
 .commit-row .avatar {
   align-self: flex-start;
   margin-top: 1px;
+}
+.commit-row-end {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 12px;
+}
+/* a list of commits lays its rows out by its own width, which the window, the sidebar and a
+   merge request's column set */
+.commit-list {
+  container: commits / inline-size;
+}
+/* narrow (a phone): the signature, the pipeline, the sha and its buttons, 280 px with all four,
+   go on a line of their own under who committed, on the right as when wide, and the title has
+   the row's width. The line takes the avatar's column too: all four fit from a 360 px phone */
+@container commits (width < 600px) {
+  .commit-list > .item.commit-row {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr);
+    gap: 4px 12px;
+  }
+  .commit-row-end {
+    grid-column: 1 / -1;
+    flex-wrap: wrap;
+    justify-content: flex-end;
+    row-gap: 4px;
+  }
 }
 .sha-copy {
   display: inline-flex;

@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState, type ReactElement } from "react";
 import { Link, useLocation, useNavigate } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
 import { useWindowVirtualizer } from "@tanstack/react-virtual";
-import { api, bytes, qs, refLink, timeAgo, type S, filesLink } from "../../api/client";
+import { api, bytes, qs, refLink, refName, timeAgo, type S, filesLink } from "../../api/client";
 import { Avatar, Badge, CopyField, GitPerson, Q, useCopy } from "../../components/ui";
 import { Popover, Segmented, Select } from "../../components/controls";
 import { type Ctx } from "./Project";
@@ -39,10 +39,12 @@ export function RefPicker({ ctx, current, path, kind }: { ctx: Ctx; current: str
     ...(branches.data ?? []).map((b) => ({ value: b.name, label: b.name, group: "Branches" })),
     ...(tags.data ?? []).filter((t) => !(branches.data ?? []).some((b) => b.name === t.name)).map((t) => ({ value: t.name, label: t.name, group: "Tags" })),
   ];
-  if (!options.some((o) => o.value === current)) options.unshift({ value: current, label: current, group: "Commit" });
+  if (!options.some((o) => o.value === current)) options.unshift({ value: current, label: refName(current), group: "Commit" });
   return (
     <Select
-      style={{ width: "auto", maxWidth: 260, fontFamily: "var(--mono)", fontSize: 13, fontWeight: 600 }}
+      className="ref-picker"
+      title={current}
+      style={{ fontFamily: "var(--mono)", fontSize: 13, fontWeight: 600 }}
       value={current}
       label="Branch or tag"
       onChange={(v) => nav(kind === "tree" ? filesLink(ctx.web, v, ctx.p.default_branch, path) : `${ctx.web}/-/${kind}/${v}${path ? `/${path}` : ""}`)}
@@ -64,13 +66,16 @@ function RefCounts({ ctx }: { ctx: Ctx }) {
   const tags = useTags(ctx);
   const nb = branches.data?.length ?? 0;
   const nt = tags.data?.length ?? 0;
+  // on a narrow toolbar the words go (styles.css): the links keep them as their names
+  const branchWords = `${atLeast(nb)} ${nb === 1 ? "branch" : "branches"}`;
+  const tagWords = `${atLeast(nt)} ${nt === 1 ? "tag" : "tags"}`;
   return (
     <span className="ref-counts">
-      <Link to={`${ctx.web}/-/branches`}>
-        <GitBranch size={14} /> <strong>{atLeast(nb)}</strong> {nb === 1 ? "branch" : "branches"}
+      <Link to={`${ctx.web}/-/branches`} title={branchWords} aria-label={branchWords}>
+        <GitBranch size={14} /> <strong>{atLeast(nb)}</strong> <span className="repo-roomy-only">{nb === 1 ? "branch" : "branches"}</span>
       </Link>
-      <Link to={`${ctx.web}/-/tags`}>
-        <Tag size={14} /> <strong>{atLeast(nt)}</strong> {nt === 1 ? "tag" : "tags"}
+      <Link to={`${ctx.web}/-/tags`} title={tagWords} aria-label={tagWords}>
+        <Tag size={14} /> <strong>{atLeast(nt)}</strong> <span className="repo-roomy-only">{nt === 1 ? "tag" : "tags"}</span>
       </Link>
     </span>
   );
@@ -105,6 +110,12 @@ function CloneMenu({ ctx, gitRef }: { ctx: Ctx; gitRef: string }) {
         <CopyField value={url} />
         <div className="clone-row clone-editors">
           <span className="muted small">Open in</span>
+          {/* the web IDE commits: for those who can change the repository (not a pull mirror) */}
+          {ctx.p.can_write_repository && (
+            <Link className="btn small" to={refLink(ctx.web, "ide", gitRef)}>
+              <AppWindow size={13} aria-hidden /> Web IDE
+            </Link>
+          )}
           {EDITORS.map((e) => (
             <a key={e.name} className="btn small" href={e.link(url)}>
               <svg viewBox="0 0 24 24" width={13} height={13} fill="currentColor" aria-hidden="true">
@@ -115,7 +126,7 @@ function CloneMenu({ ctx, gitRef }: { ctx: Ctx; gitRef: string }) {
           ))}
         </div>
         <div className="clone-row">
-          <span className="muted small">Download {gitRef}</span>
+          <span className="muted small">Download {refName(gitRef)}</span>
           <a className="btn small" href={`/api/v1${ctx.base}/archive${qs({ ref: gitRef, format: "zip" })}`}>
             <Download size={13} /> zip
           </a>

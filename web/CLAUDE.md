@@ -186,6 +186,10 @@ of a release, a project to import. So do comments and reactions.
 
 ## Code
 
+- The sidebar's Code lists where the code is read: Files, Commits, Branches, Tags. A page
+  opened from what it serves goes in the section's `unlisted` (`shell/navItems.tsx`): out of the
+  sidebar, still found by Ctrl+K. Compare is opened from a branch, a release or Commits; the web
+  IDE from Clone or a file's header. The Smart View has an entry of its own.
 - A ref's root is the Files page, however it is reached: the project's head, the files and
   README, and beside them what is known of that ref. Link to it with `filesLink`: the project's
   own address for the default branch, `/-/tree/<ref>` for another. Code's Files tab keeps the

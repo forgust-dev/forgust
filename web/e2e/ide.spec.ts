@@ -56,9 +56,10 @@ test("the web IDE: files in tabs, edited, created, renamed and deleted, all stil
   const files = () => ide.panel("Files");
   const editor = () => ide.editor();
 
-  // from Code's tabs, under the top bar
+  // from the files' Clone menu
   await page.goto(P);
-  await page.locator(".section-tabs").getByRole("link", { name: "Web IDE" }).click();
+  await page.getByRole("button", { name: "Clone" }).click();
+  await page.getByRole("dialog", { name: "Clone" }).getByRole("link", { name: "Web IDE" }).click();
   await expect(page).toHaveURL(/\/-\/ide\/main$/);
   await expect(bar).toContainText("No changes");
   await expect(item("README.md")).toBeVisible();
