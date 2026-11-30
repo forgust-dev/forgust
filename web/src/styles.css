@@ -2212,6 +2212,73 @@ kbd {
   margin-bottom: 6px;
   font-size: 13px;
 }
+/* a section's own pages (a sub-menu), under its name: right under Back */
+.side-items > .side-group:first-child {
+  margin-top: 0;
+}
+/* what matters on an entry now (useSideNotes): a short line under its name; on the folded
+   rail it folds away and a dot on the icon says it, in the note's tone (blue: to know) */
+.side-link.has-note {
+  position: relative;
+}
+.side-text {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  padding: 4px 0;
+  overflow: hidden;
+  transition: padding 240ms var(--ease-in-out);
+}
+.side-text > .side-label {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.side-note {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  max-height: 16px;
+  color: var(--text-faint);
+  font-size: 11.5px;
+  font-weight: 500;
+  line-height: 16px;
+  transition:
+    opacity 180ms var(--ease-out) 60ms,
+    max-height 240ms var(--ease-in-out);
+}
+.side-note .dot.danger,
+.side-dot.danger {
+  color: var(--danger);
+}
+.side-note .dot.warn,
+.side-dot.warn {
+  color: var(--warn);
+}
+.side-dot.info {
+  color: var(--info);
+}
+.side-dot {
+  position: absolute;
+  top: 6px;
+  left: 21px;
+  width: var(--dot);
+  height: var(--dot);
+  border-radius: 50%;
+  background: currentColor;
+  box-shadow: 0 0 0 2px var(--bg-side);
+  opacity: 0;
+  transition: opacity 120ms var(--ease-out);
+}
+.sidebar.collapsed .side-text {
+  padding: 0;
+}
+.sidebar.collapsed .side-note {
+  max-height: 0;
+}
+.sidebar.collapsed .side-dot {
+  opacity: 1;
+  transition: opacity 180ms var(--ease-out) 60ms;
+}
 /* folded: each entry becomes a square around its icon, the labels fade */
 .sidebar.collapsed .side-link {
   width: 36px;
@@ -2511,109 +2578,6 @@ kbd {
   clip-path: inset(50%);
   white-space: nowrap;
   border: 0;
-}
-
-/* ---- a project section's own pages, as tabs under the top bar (SectionTabs). The page's
-   one is marked as the menu marks its current entry, so only filters are underlined. A tab
-   says one more thing only when it matters: a failure, something that waits, a risk, a date
-   close by, work given to you */
-
-/* what the band takes above a page as tall as the window (the web IDE) */
-:root:has(.section-tabs) {
-  --section-tabs-space: 52px;
-}
-.section-tabs {
-  display: flex;
-  align-items: center;
-  gap: 4px;
-  height: var(--section-tabs-space);
-  padding: 0 20px;
-  overflow-x: auto;
-  overflow-y: hidden;
-  scrollbar-width: none;
-  background: var(--bg-side);
-  border-bottom: 1px solid var(--border);
-}
-.section-tabs::-webkit-scrollbar {
-  display: none;
-}
-.section-tab {
-  display: flex;
-  flex: none;
-  flex-direction: column;
-  justify-content: center;
-  min-height: var(--control-h-lg);
-  padding: 3px 12px;
-  border-radius: var(--radius);
-  color: var(--text-muted);
-  font-size: 14px;
-  font-weight: 500;
-  line-height: 1.25;
-  white-space: nowrap;
-}
-.section-tab:hover {
-  color: var(--text);
-  text-decoration: none;
-}
-@media (hover: hover) {
-  .section-tab:not(.active):hover {
-    background: var(--side-hover);
-  }
-}
-.section-tab.active {
-  background: var(--side-active-bg);
-  color: var(--text);
-  font-weight: 600;
-  box-shadow: 0 0 0 1px var(--side-active-ring), 0 1px 2px rgba(60, 40, 20, 0.06);
-}
-/* the page's actions at the band's end, on a wide screen (ListHead) */
-.section-actions {
-  display: flex;
-  flex: none;
-  align-items: center;
-  margin-left: auto;
-  padding-left: 16px;
-}
-.section-actions:empty {
-  padding: 0;
-}
-.section-tab:focus-visible {
-  outline: 2px solid var(--accent);
-  outline-offset: 1px;
-}
-/* the name takes its bold width either way: a hidden bold copy under it */
-.section-tab-label {
-  display: inline-flex;
-  flex-direction: column;
-}
-.section-tab-label::after {
-  content: attr(data-label);
-  height: 0;
-  overflow: hidden;
-  visibility: hidden;
-  font-weight: 600;
-}
-.section-tab-note {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  max-width: 200px;
-  color: var(--text-faint);
-  font-size: 11.5px;
-  font-weight: 500;
-}
-.section-tab-note .dot.danger {
-  color: var(--danger);
-}
-.section-tab-note .dot.warn {
-  color: var(--warn);
-}
-/* a phone: the tabs slide sideways, and the edge fades where more of them wait */
-@media (max-width: 900px) {
-  .section-tabs {
-    padding: 0 28px 0 8px;
-    mask-image: linear-gradient(to right, #000 calc(100% - 28px), transparent);
-  }
 }
 
 /* the switcher's menu (the top bar's card): home, the groups above, recent projects, the search */
@@ -7845,7 +7809,7 @@ a.item.import-row:hover {
   display: flex;
   flex-direction: column;
   max-width: none;
-  height: calc(100dvh - var(--topbar-h) - var(--section-tabs-space, 0px) - var(--bottom-bar-space, 0px));
+  height: calc(100dvh - var(--topbar-h) - var(--bottom-bar-space, 0px));
   padding: 0;
 }
 .page-ide > .banner {

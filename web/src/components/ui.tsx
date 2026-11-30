@@ -1,6 +1,5 @@
 import { Component, createContext, useContext, useEffect, useLayoutEffect, useRef, useState, type FormEvent, type InputHTMLAttributes, type ReactNode } from "react";
 import { Check, Copy, Eye, EyeOff, Loader2, Lock, Search, type LucideIcon } from "lucide-react";
-import { createPortal } from "react-dom";
 import { Link, NavLink } from "react-router-dom";
 import { ApiError, LEVELS, bytes } from "../api/client";
 import { Select } from "./controls";
@@ -321,28 +320,11 @@ export function NewSecret({ token, username }: { token: string; username?: strin
   );
 }
 
-/** What the frame already names for the page: a project's section and its tab
- *  (SectionTabs, the menu, the bar at the bottom of a phone). */
+/** What the menu beside the page says of it: its section, and its entry in the section's
+ *  pages (shell/Shell.tsx, useFrameNames); nothing while the menu shows no words. */
 export const FrameNames = createContext<readonly string[]>([]);
 
-/** The end of the frame's band (SectionTabs), where a page it names puts its actions on a
- *  wide screen: the page then starts with what it shows, not a row of one button. */
-export const FrameActions = createContext<HTMLElement | null>(null);
-
-/** Whether the screen is wide: the frame's band holds a page's actions (styles.css: 900 px). */
-function useWide() {
-  const query = "(min-width: 901px)";
-  const [wide, setWide] = useState(() => matchMedia(query).matches);
-  useEffect(() => {
-    const m = matchMedia(query);
-    const change = () => setWide(m.matches);
-    m.addEventListener("change", change);
-    return () => m.removeEventListener("change", change);
-  }, []);
-  return wide;
-}
-
-/** List titles that name a tab in other words: "Pipeline schedules" is the Schedules tab. A
+/** List titles that name a menu entry in other words: "Pipeline schedules" is Schedules. A
  *  title from people's own words (a milestone's) never matches. */
 const TAB_TITLES: Record<string, string> = {
   "pipeline schedules": "schedules",
@@ -359,27 +341,18 @@ const TAB_TITLES: Record<string, string> = {
  *  assistive tech: the page starts with its line and its actions. */
 export function ListHead({ title, sub, children }: { title: ReactNode; sub?: ReactNode; children?: ReactNode }) {
   const names = useContext(FrameNames);
-  const band = useContext(FrameActions);
-  const wide = useWide();
   const t = typeof title === "string" ? title.toLowerCase() : null;
   const said = t != null && names.some((n) => t === n.toLowerCase() || TAB_TITLES[t] === n.toLowerCase());
   const actions = children ? <div className="list-actions">{children}</div> : null;
-  // named by the band: its actions go to the band's end, on a wide screen
-  const moved = said && wide && band && actions ? createPortal(actions, band) : null;
-  if (said && !sub && (!actions || moved))
-    return (
-      <>
-        <h1 className="visually-hidden">{title}</h1>
-        {moved}
-      </>
-    );
+  // named by the menu: the title is left to assistive tech
+  if (said && !sub && !actions) return <h1 className="visually-hidden">{title}</h1>;
   return (
     <header className="list-head">
       <div className="grow" style={{ minWidth: 0 }}>
         <h1 className={said ? "visually-hidden" : undefined}>{title}</h1>
         {sub && <div className="list-sub">{sub}</div>}
       </div>
-      {moved ?? actions}
+      {actions}
     </header>
   );
 }

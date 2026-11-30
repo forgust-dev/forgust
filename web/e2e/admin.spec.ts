@@ -117,16 +117,14 @@ test("admin: a new release is announced until dismissed", async ({ page }) => {
   await expect(page.getByRole("switch", { name: /Check for new releases/ })).toBeVisible();
 });
 
-// The admin area's settings pages are sections, as a project's: the Sections menu goes to one,
-// and each form has its Save, grey until something changes in it.
-test("admin: a settings page's sections, one click away", async ({ page }) => {
-  await page.goto("/admin/ai-review");
+// The admin area's settings pages are sections, as a project's: each form has its Save, grey
+// until something changes in it; an address names a section (the palette leads there).
+test("admin: a settings page's sections", async ({ page }) => {
+  await page.goto("/admin/ai-review#model");
   await expect(page.locator(".settings-section")).toHaveCount(4);
-  await expect(page.locator("#reviews").getByRole("button", { name: "Save", exact: true })).toBeDisabled();
-  await page.getByRole("button", { name: "Sections" }).click();
-  await page.getByRole("menuitem", { name: "Model" }).click();
-  await expect(page).toHaveURL(/\/admin\/ai-review#model$/);
   await expect.poll(() => page.locator("#model").evaluate((e) => Math.round(e.getBoundingClientRect().top))).toBeLessThan(160);
-  await page.locator("#reviews").getByLabel("Comments per review").fill("7");
-  await expect(page.locator("#reviews").getByRole("button", { name: "Save", exact: true })).toBeEnabled();
+  const reviews = page.locator("#reviews");
+  await expect(reviews.getByRole("button", { name: "Save", exact: true })).toBeDisabled();
+  await reviews.getByLabel("Comments per review").fill("7");
+  await expect(reviews.getByRole("button", { name: "Save", exact: true })).toBeEnabled();
 });

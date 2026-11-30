@@ -2,12 +2,18 @@ import type { ReactNode } from "react";
 import {
   Bell,
   Boxes,
+  CalendarClock,
   CircleDot,
   Code2,
   Compass,
   DatabaseBackup,
   FileKey,
   FolderGit2,
+  FolderOpen,
+  GitBranch,
+  GitCommitHorizontal,
+  Globe,
+  Container,
   Gauge,
   GitMerge,
   HardDrive,
@@ -26,10 +32,14 @@ import {
   ShieldAlert,
   ShieldCheck,
   Sparkles,
+  Tag,
+  Tags,
   Ticket,
   User,
   Users,
+  Webhook,
   Workflow,
+  Milestone,
 } from "lucide-react";
 import { refLink, type S, filesLink } from "../api/client";
 import type { PrefetchTarget } from "../prefetch";
@@ -69,6 +79,19 @@ const SETTINGS_WORDS: Partial<Record<SettingsSlug, string>> = {
   integrations: "webhooks access tokens",
 };
 
+/** Each settings page's icon: a sub-menu's entries have one each, for the folded rail. */
+const SETTINGS_ICONS: Record<SettingsSlug, ReactNode> = {
+  "": <Settings size={16} />,
+  repository: <FolderGit2 size={16} />,
+  merge_requests: <GitMerge size={16} />,
+  ci_cd: <Workflow size={16} />,
+  automation: <Sparkles size={16} />,
+  integrations: <Webhook size={16} />,
+};
+
+/** Whether a section opens a sub-menu of its own pages: when it lists two or more. */
+export const hasSubMenu = (it?: Item) => (it?.children?.length ?? 0) > 1;
+
 /** A project's pages, as its sidebar lists them. */
 export function projectItems(p: S["ProjectDetail"], ref: string, mrCount?: number, issueCount?: number): Item[] {
   const web = `/${p.full_path}`;
@@ -78,11 +101,11 @@ export function projectItems(p: S["ProjectDetail"], ref: string, mrCount?: numbe
   const code = new RegExp(`${files.source}|${sec("commits?|branches|tags|compare|ide").source}`);
   // the web IDE commits: for those who can change the repository (not a pull mirror)
   const ide = p.can_write_repository ? [{ to: refLink(web, "ide", ref), label: "Web IDE", match: sec("ide"), words: "editor edit files" }] : [];
-  const schedules = p.can_push ? [{ to: `${web}/-/pipeline_schedules`, label: "Schedules", match: sec("pipeline_schedules") }] : [];
+  const schedules = p.can_push ? [{ to: `${web}/-/pipeline_schedules`, label: "Schedules", icon: <CalendarClock size={16} />, match: sec("pipeline_schedules") }] : [];
   // findings are for Developers and above
   const developer = p.can_push || p.can_admin || ["developer", "maintainer", "owner"].includes(p.access_level);
   // the audit log is for Maintainers and above, with the findings
-  const audit = p.can_admin ? [{ to: `${web}/-/audit`, label: "Audit log", match: sec("audit") }] : [];
+  const audit = p.can_admin ? [{ to: `${web}/-/audit`, label: "Audit log", icon: <ScrollText size={16} />, match: sec("audit") }] : [];
   const security = developer
     ? [
         {
@@ -90,7 +113,7 @@ export function projectItems(p: S["ProjectDetail"], ref: string, mrCount?: numbe
           label: "Security",
           icon: <ShieldAlert size={16} />,
           match: sec("security|audit"),
-          children: [{ to: `${web}/-/security`, label: "Findings", match: sec("security"), words: "vulnerabilities" }, ...audit],
+          children: [{ to: `${web}/-/security`, label: "Findings", icon: <ShieldAlert size={16} />, match: sec("security"), words: "vulnerabilities" }, ...audit],
         },
       ]
     : [];
@@ -101,10 +124,10 @@ export function projectItems(p: S["ProjectDetail"], ref: string, mrCount?: numbe
       icon: <Code2 size={16} />,
       match: code,
       children: [
-        { to: filesLink(web, ref, p.default_branch), label: "Files", match: files, words: "repository tree" },
-        { to: refLink(web, "commits", ref), label: "Commits", match: sec("commits?"), words: "history" },
-        { to: `${web}/-/branches`, label: "Branches", match: sec("branches") },
-        { to: `${web}/-/tags`, label: "Tags", match: sec("tags") },
+        { to: filesLink(web, ref, p.default_branch), label: "Files", icon: <FolderOpen size={16} />, match: files, words: "repository tree" },
+        { to: refLink(web, "commits", ref), label: "Commits", icon: <GitCommitHorizontal size={16} />, match: sec("commits?"), words: "history" },
+        { to: `${web}/-/branches`, label: "Branches", icon: <GitBranch size={16} />, match: sec("branches") },
+        { to: `${web}/-/tags`, label: "Tags", icon: <Tag size={16} />, match: sec("tags") },
       ],
       // opened from what they serve: Compare from a branch, a release or the commits; the web
       // IDE from Clone and from a file's header
@@ -126,9 +149,9 @@ export function projectItems(p: S["ProjectDetail"], ref: string, mrCount?: numbe
       count: issueCount,
       match: sec("issues|milestones|labels"),
       children: [
-        { to: `${web}/-/issues`, label: "Issues", match: sec("issues") },
-        { to: `${web}/-/milestones`, label: "Milestones", match: sec("milestones"), words: "plan" },
-        { to: `${web}/-/labels`, label: "Labels", match: sec("labels") },
+        { to: `${web}/-/issues`, label: "Issues", icon: <CircleDot size={16} />, match: sec("issues") },
+        { to: `${web}/-/milestones`, label: "Milestones", icon: <Milestone size={16} />, match: sec("milestones"), words: "plan" },
+        { to: `${web}/-/labels`, label: "Labels", icon: <Tags size={16} />, match: sec("labels") },
       ],
     },
     { to: `${web}/-/merge_requests`, label: "Merge requests", icon: <GitMerge size={16} />, count: mrCount, match: sec("merge_requests"), words: "mr pr pull" },
@@ -138,7 +161,7 @@ export function projectItems(p: S["ProjectDetail"], ref: string, mrCount?: numbe
       icon: <Workflow size={16} />,
       match: sec("pipelines|jobs|pipeline_schedules"),
       words: "ci jobs builds",
-      children: [{ to: `${web}/-/pipelines`, label: "Pipelines", match: sec("pipelines|jobs") }, ...schedules],
+      children: [{ to: `${web}/-/pipelines`, label: "Pipelines", icon: <Workflow size={16} />, match: sec("pipelines|jobs") }, ...schedules],
     },
     // what the project ships, and where: its releases, its images, its environments
     {
@@ -147,9 +170,9 @@ export function projectItems(p: S["ProjectDetail"], ref: string, mrCount?: numbe
       icon: <Rocket size={16} />,
       match: sec("releases|container_registry|environments"),
       children: [
-        { to: `${web}/-/releases`, label: "Releases", match: sec("releases") },
-        { to: `${web}/-/container_registry`, label: "Container registry", match: sec("container_registry"), words: "docker images" },
-        { to: `${web}/-/environments`, label: "Environments", match: sec("environments") },
+        { to: `${web}/-/releases`, label: "Releases", icon: <Rocket size={16} />, match: sec("releases") },
+        { to: `${web}/-/container_registry`, label: "Container registry", icon: <Container size={16} />, match: sec("container_registry"), words: "docker images" },
+        { to: `${web}/-/environments`, label: "Environments", icon: <Globe size={16} />, match: sec("environments") },
       ],
     },
     ...security,
@@ -164,7 +187,7 @@ export function projectItems(p: S["ProjectDetail"], ref: string, mrCount?: numbe
             // only the page's own path: deeper ones are not found
             children: SETTINGS_PAGES.map(({ slug, label }) => {
               const path = slug ? `settings/${slug}` : "settings";
-              return { to: `${web}/-/${path}`, label, match: new RegExp(`^/${esc}/-/${path}/?$`), words: SETTINGS_WORDS[slug] };
+              return { to: `${web}/-/${path}`, label, icon: SETTINGS_ICONS[slug], match: new RegExp(`^/${esc}/-/${path}/?$`), words: SETTINGS_WORDS[slug] };
             }),
           },
         ]

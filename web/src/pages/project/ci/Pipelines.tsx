@@ -161,7 +161,7 @@ export function PipelineList({ ctx }: { ctx: Ctx }) {
   });
   return (
     <div className="stack list-page">
-      {/* Schedules is a tab beside Pipelines (SectionTabs) */}
+      {/* Schedules is beside Pipelines in its menu (shell/navItems.tsx) */}
       <ListHead title="Pipelines">
         {ctx.p.can_push && (
           <Link className="btn primary" to={`${ctx.web}/-/pipelines/new`}>

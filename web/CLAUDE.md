@@ -104,35 +104,41 @@ is the usual size: Save in a section, a window's buttons.
   recent projects, the search. While the next page loads, the card keeps the one shown, as the
   sidebar keeps its menu (`useShellView`). The admin area and your settings have their card
   there too, which only names them.
-- A project's menu lists its sections and does not unfold. A section's own pages are tabs under
-  the top bar (`SectionTabs`, from the entry's `children` in `shell/navItems.tsx`): Code's
-  Files, Smart View, Commits…, Issues' Issues, Milestones and Labels. The page's tab is marked
-  as the menu marks its current entry, so only filters are underlined. A section without
-  pages of its own (Merge requests, Members) is its one tab: the band is on every page of a
-  project, so a word on screen always names the page, the menu folded or on a phone; a group's
-  pages have it too, one tab each, and signed out a public project has the same frame. A page
-  that is a tab gets no crumb: the breadcrumbs carry what is deeper ("Merge requests / !2");
-  a group's page that its menu names gets none either.
-- A list page's title that names its section or tab, word for word or by a name listed in
-  `TAB_TITLES` ("CI/CD settings"), is not shown: `ListHead` reads `FrameNames` and leaves it to
-  assistive tech. A title from people's own words never matches. A project's and a group's
-  pages do this, the band naming them, and so do the admin area's and your settings' (their
-  pages have the band too, one tab each). The admin area's menu sits under headings
-  (`group` in `adminPages.ts`). A long settings page (three sections or more) has a
-  "Sections" menu to go straight to one (`SectionsJump`).
-  On a wide screen such a page's actions go to the band's end (`FrameActions`), so the page
-  starts with what it shows; on a phone they stay at its top. A button that only led to a
-  sibling page goes: it is a tab.
-- A tab says one more thing under its name only when it matters (`useTabNotes`): main's
-  pipeline failed, a schedule still on whose last run failed, production waits or failed,
-  critical or high findings, the next milestone within two weeks or late, issues given to you,
-  merge requests waiting for your review (as Home counts them), files changed in the web IDE
-  and not committed. Most tabs say nothing: a count or the latest item is not worth a line.
+- A project's menu lists its sections. A section with pages of its own (two or more of its
+  `children` in `shell/navItems.tsx`: Code, Issues, Deploy, Settings; Pipelines with Schedules,
+  Security with the audit log) is a menu one level deeper: choosing it opens its first page and
+  the sidebar slides to its pages, under its name, as it slides from an organization to a
+  project. Its first row, "← <project>", brings the project's menu back and leaves the page as
+  it is. Which menu shows is kept, not read from the address (`useSubMenu`): a project's home
+  is also Code's Files page, and opening the project shows the project's menu, choosing Code
+  shows Code's. A page reached another way (a link, the palette, the browser's Back) keeps the
+  menu while it is in its section, else opens its section's, but on the project's home. Merge
+  requests, the Smart View and Members stay one entry each. A sub-menu's entries have their
+  icon, for the folded rail. Signed out, a public project has the same frame.
+- The menu names the page: the breadcrumbs carry what is deeper ("Merge requests / !2"), and a
+  list page's title that names its section or its entry, word for word or by a name listed in
+  `TAB_TITLES` ("CI/CD settings"), is not shown: `ListHead` reads `FrameNames`
+  (`useFrameNames`) and leaves it to assistive tech. Only what the menu shows names it: the
+  section's pages and the page's entry in a sub-menu, the section in the project's menu (after
+  "← <project>", "Milestones" shows its title again). Folded, or on a phone, the menu shows no
+  words: every title shows. A title from people's own words never matches. The admin area's
+  menu sits under headings (`group` in `adminPages.ts`).
+- An entry says one more thing under its name only when it matters (`useSideNotes`, by the
+  entry's address): main's pipeline failed, a schedule still on whose last run failed,
+  production waits or failed, critical or high findings, the next milestone within two weeks or
+  late, issues given to you, merge requests waiting for your review (as Home counts them),
+  files changed in the web IDE and not committed (under Files, where Clone opens it). In the
+  project's menu a section says the most pressing of its pages'. Folded, the line gives way to
+  a dot on the icon, in the note's tone (blue: something to know). Most entries say nothing: a
+  count or the latest item is not worth a line. They are asked while the menu shows, kept a
+  minute.
 - On a screen of 900 px or less, a project's sections sit in a bar at the bottom
-  (`BottomBar`): all of them up to five, else the first four and More. ☰ opens the main menu
-  there (home, projects, recent projects). What sits at the bottom of a page (its last rows,
-  the toasts, a sticky scrollbar, the web IDE) keeps above the bar with `--bottom-bar-space`,
-  set only while the bar is there.
+  (`BottomBar`): all of them up to five, else the first four and More. ☰ opens the drawer on
+  the menu the page is in: a section's pages, in a section that has them. The section's button
+  tapped again opens it there too. A section chosen in the drawer keeps it open on its pages; a
+  page chosen closes it. What sits at the bottom of a page (its last rows, the toasts, a sticky
+  scrollbar, the web IDE) keeps above the bar with `--bottom-bar-space`, set only while the bar
+  is there.
 
 ## Settings
 
@@ -192,7 +198,7 @@ of a release, a project to import. So do comments and reactions.
   IDE from Clone or a file's header. The Smart View has an entry of its own.
 - A ref's root is the Files page, however it is reached: the project's head, the files and
   README, and beside them what is known of that ref. Link to it with `filesLink`: the project's
-  own address for the default branch, `/-/tree/<ref>` for another. Code's Files tab keeps the
+  own address for the default branch, `/-/tree/<ref>` for another. Code's Files entry keeps the
   ref being read. It comes in one piece (`FilesRoot` waits for what stands above the files:
   the pipeline, the entries, the recent branches' banner); what comes later keeps its place or
   sits where it pushes nothing down (the About numbers, the languages after the files on a

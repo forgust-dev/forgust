@@ -5,7 +5,7 @@ import { api, bytes, timeAgo, type S } from "../api/client";
 import { useSession } from "../session";
 import { Card, ErrorBox, Field, ListHead, PasswordInput, Q, Section } from "../components/ui";
 import { Combobox, Select } from "../components/controls";
-import { EmptyRow, SaveRow, SectionsJump, SettingSwitch, useHashSection, useSaved } from "../components/settings";
+import { EmptyRow, SaveRow, SettingSwitch, useHashSection, useSaved } from "../components/settings";
 import { HostRules } from "../components/HostRules";
 import { adminPage } from "./adminPages";
 
@@ -16,18 +16,14 @@ import { adminPage } from "./adminPages";
 /** The admin area's pages that are settings: they bring their own head (Admin.tsx). */
 export const ADMIN_SETTINGS_PAGES: ReadonlySet<string> = new Set(["settings", "dependency-updates", "security-scanning", "ai-review", "smart-view"]);
 
-type Sections = readonly { id: string; label: string }[];
-
-/** A page of settings: its head (the band names it; the line under it says what it is), the
- *  "Sections" menu when it has three or more, and `#id` brings a section into view. */
-function SettingsPage({ sub, sections, children }: { sub: ReactNode; sections: Sections; children: ReactNode }) {
+/** A page of settings: its head (the menu names it; the line under it says what it is), and
+ *  `#id` brings a section into view (the palette leads to one). */
+function SettingsPage({ sub, children }: { sub: ReactNode; children: ReactNode }) {
   const { pathname } = useLocation();
   useHashSection();
   return (
     <div className="stack settings-page">
-      <ListHead title={adminPage(pathname)?.label ?? "Administration"} sub={sub}>
-        {sections.length >= 3 && <SectionsJump sections={sections} />}
-      </ListHead>
+      <ListHead title={adminPage(pathname)?.label ?? "Administration"} sub={sub} />
       {children}
     </div>
   );
@@ -119,18 +115,11 @@ const Note = ({ children }: { children: ReactNode }) => (
 
 // ------------------------------------------------------------------ the instance
 
-const INSTANCE_SECTIONS = [
-  { id: "sign-up", label: "Sign-up" },
-  { id: "projects", label: "Projects" },
-  { id: "mcp", label: "MCP server" },
-  { id: "releases", label: "New releases" },
-  { id: "banner", label: "Banner" },
-] as const;
 
 export function InstanceSettings() {
   const q = useQuery({ queryKey: ["admin-settings"], queryFn: () => api.get<S["InstanceSettings"]>("/admin/settings") });
   return (
-    <SettingsPage sub="Who can join, what a new project starts with, AI assistants, new releases and the banner on every page." sections={INSTANCE_SECTIONS}>
+    <SettingsPage sub="Who can join, what a new project starts with, AI assistants, new releases and the banner on every page.">
       <Q q={q}>{(s) => <InstanceSections s={s} />}</Q>
     </SettingsPage>
   );
@@ -274,13 +263,6 @@ function BannerForm({ initial }: { initial: S["Banner"] }) {
 
 // ------------------------------------------------------------------ dependency updates
 
-const RENOVATE_SECTIONS = [
-  { id: "projects", label: "Projects" },
-  { id: "runs", label: "Runs" },
-  { id: "image-pull", label: "Image pull credentials" },
-  { id: "configuration", label: "Configuration" },
-  { id: "registries", label: "Private registries" },
-] as const;
 
 export function DependencyUpdatesAdmin() {
   const q = useQuery({ queryKey: ["admin-renovate"], queryFn: () => api.get<S["AdminRenovateStatus"]>("/admin/renovate") });
@@ -291,7 +273,7 @@ export function DependencyUpdatesAdmin() {
           Renovate, run on the instance&apos;s runners for the projects that turn it on. These settings apply over the config file&apos;s <code>[renovate]</code>.
         </>
       }
-      sections={RENOVATE_SECTIONS}
+     
     >
       <Q q={q}>{(s) => <DependencyUpdatesSections s={s} />}</Q>
     </SettingsPage>
@@ -395,19 +377,13 @@ function DependencyUpdatesSections({ s }: { s: S["AdminRenovateStatus"] }) {
 
 // ------------------------------------------------------------------ security scanning
 
-const SCANNING_SECTIONS = [
-  { id: "projects", label: "Projects" },
-  { id: "scanners", label: "Scanners" },
-  { id: "vulnerability-databases", label: "Vulnerability databases" },
-  { id: "findings", label: "Critical or high findings" },
-] as const;
 
 export function SecurityScanningAdmin() {
   const q = useQuery({ queryKey: ["admin-scanning"], queryFn: () => api.get<S["AdminScanning"]>("/admin/security/scanning") });
   return (
     <SettingsPage
       sub="Built-in scanners for code, secrets, dependencies, infrastructure files and container images, run on instance runners only, without projects' CI/CD variables."
-      sections={SCANNING_SECTIONS}
+     
     >
       <Q q={q}>{(a) => <ScanningSections a={a} />}</Q>
     </SettingsPage>
@@ -559,12 +535,6 @@ function ScanningSections({ a }: { a: S["AdminScanning"] }) {
 
 // ------------------------------------------------------------------ AI review
 
-const AI_SECTIONS = [
-  { id: "projects", label: "Projects" },
-  { id: "model", label: "Model" },
-  { id: "reviews", label: "Reviews" },
-  { id: "reviewer", label: "Reviewer" },
-] as const;
 
 /** The APIs the released reviewer image talks to (its `AI_REVIEW_PROVIDER`). */
 const AI_PROVIDERS = [{ value: "openai", label: "OpenAI-compatible (OpenAI, Ollama, vLLM, llama.cpp, LiteLLM)" }];
@@ -579,7 +549,7 @@ export function AiReviewAdmin() {
           config file&apos;s <code>[ai_review]</code>.
         </>
       }
-      sections={AI_SECTIONS}
+     
     >
       <Q q={q}>{(s) => <AiReviewSections s={s} />}</Q>
     </SettingsPage>
@@ -772,10 +742,6 @@ function AiReviewSections({ s }: { s: S["AdminAiReviewStatus"] }) {
 
 // ------------------------------------------------------------------ the Smart View
 
-const SMART_VIEW_SECTIONS = [
-  { id: "projects", label: "Projects" },
-  { id: "jobs", label: "Mapping jobs" },
-] as const;
 
 export function SmartViewAdmin() {
   const q = useQuery({ queryKey: ["admin-smart-view"], queryFn: () => api.get<S["AdminSmartViewStatus"]>("/admin/smart_view") });
@@ -787,7 +753,7 @@ export function SmartViewAdmin() {
           settings apply over the config file&apos;s <code>[smart_view]</code>.
         </>
       }
-      sections={SMART_VIEW_SECTIONS}
+     
     >
       <Q q={q}>{(s) => <SmartViewSections s={s} />}</Q>
     </SettingsPage>

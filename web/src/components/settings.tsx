@@ -2,9 +2,9 @@
 // saved yet. web/CLAUDE.md, "Settings", says when to use which.
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { useLocation, useNavigate } from "react-router-dom";
-import { Check, ChevronDown, Plus } from "lucide-react";
+import { Check, Plus } from "lucide-react";
 import { useConfirm } from "../shell/dialog";
-import { Menu, Switch } from "./controls";
+import { Switch } from "./controls";
 import { ErrorBox, Section } from "./ui";
 import { FormDialog } from "./FormDialog";
 
@@ -233,32 +233,6 @@ function SavedMark() {
     <span className="saved-mark" role="status">
       <Check size={14} /> Saved
     </span>
-  );
-}
-
-/**
- * A settings page's sections, to go straight to one (`#id`, which useHashSection scrolls to). In
- * the page's ListHead it sits at the band's end on a wide screen, at the page's top on a phone.
- * Only for a page of three sections or more.
- */
-export function SectionsJump({ sections }: { sections: readonly { id: string; label: string }[] }) {
-  const navigate = useNavigate();
-  const { hash } = useLocation();
-  if (sections.length < 3) return null;
-  const go = (id: string) => {
-    // the address names it already (it was scrolled away from): no new address to follow
-    if (hash === `#${id}`) document.getElementById(id)?.scrollIntoView({ block: "start" });
-    else navigate({ hash: id });
-  };
-  return (
-    <Menu
-      trigger={
-        <button className="btn" type="button">
-          Sections <ChevronDown size={14} />
-        </button>
-      }
-      items={sections.map((x) => ({ label: x.label, onSelect: () => go(x.id) }))}
-    />
   );
 }
 

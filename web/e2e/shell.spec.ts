@@ -16,21 +16,29 @@ test("dashboard → project through the sidebar and breadcrumbs", async ({ page 
   await page.locator(".page").getByRole("link", { name: "e2e/shop" }).click();
   await at(page, P);
   await expect(page.locator(".page-head h1")).toBeVisible();
-  // the project's sections replace the main menu: in the sidebar, or in the bar at the
-  // bottom of a phone, whose ☰ keeps the main menu; Code's own pages are tabs
+  // the project's sections replace the main menu: in the sidebar, and on a phone in the bar
+  // at the bottom too; Code's own pages are Code's menu, one level deeper
+  const menu = page.locator(".sidebar");
   const sections = page.locator(isMobile(page) ? ".bottom-bar" : ".sidebar");
   await expect(sections.getByRole("link", { name: "Merge requests" })).toBeVisible();
-  await expect(sections.getByRole("link", { name: "Branches" })).toHaveCount(0);
-  if (isMobile(page)) {
-    await page.getByLabel("Open navigation").click();
-    await expect(page.locator(".sidebar").getByRole("link", { name: "Projects" })).toBeVisible();
-    await page.locator(".scrim").click({ position: { x: 370, y: 200 } });
-  }
-  await page.locator(".section-tabs").getByRole("link", { name: "Branches" }).click();
+  await expect(menu.getByRole("link", { name: "Branches" })).toHaveCount(0);
+  // on a phone the menu is the drawer: it stays open as it goes to Code's pages
+  if (isMobile(page)) await page.getByLabel("Open navigation").click();
+  await menu.getByRole("link", { name: "Code" }).click();
+  await expect(menu.locator(".side-link.back")).toContainText(/shop/i);
+  await expect(menu.getByRole("link", { name: "Merge requests" })).toHaveCount(0);
+  await menu.getByRole("link", { name: "Branches" }).click();
   await at(page, `${P}/-/branches`);
-  await expect(page.locator(".section-tabs [aria-current=page]")).toContainText("Branches");
-  // the tab names the page: no crumb says it again
+  if (isMobile(page)) await expect(menu).not.toBeInViewport();
+  await expect(menu.locator(".side-link.active")).toContainText("Branches");
+  // the menu names the page: no crumb says it again
   await expect(page.locator(".breadcrumbs .current")).toHaveCount(0);
+  // back to the project's menu: the page stays
+  if (isMobile(page)) await page.getByLabel("Open navigation").click();
+  await menu.locator(".side-link.back").click();
+  await expect(menu.getByRole("link", { name: "Merge requests" })).toBeVisible();
+  await expect(menu.locator(".side-link.active")).toContainText("Code");
+  await at(page, `${P}/-/branches`);
 });
 
 test("theme switch cycles and persists", async ({ page }) => {
@@ -181,13 +189,17 @@ test("recent branch banner offers a merge request", async ({ page }) => {
 test("moving to another project forgets the previous project's branch", async ({ page }) => {
   await page.goto(`${P}/-/blob/${"feature/checkout"}/src/checkout.rs`);
   await expect(page.locator(".code-line").first()).toBeVisible();
-  await expect(page.locator(".section-tabs").getByRole("link", { name: "Commits" })).toHaveAttribute("href", `${P}/-/commits/feature/checkout`);
+  // a file opened from its address: the menu is Code's pages, on the file's branch
+  await expect(page.locator(".sidebar").getByRole("link", { name: "Commits" })).toHaveAttribute("href", `${P}/-/commits/feature/checkout`);
   await page.keyboard.press("Control+k");
   await page.getByRole("dialog", { name: "Search" }).locator("input").fill("e2e/blog");
   await expect(page.getByRole("dialog", { name: "Search" }).getByRole("option").first()).toContainText("e2e/blog");
   await page.keyboard.press("Enter");
   await at(page, "/e2e/blog");
-  await expect(page.locator(".section-tabs").getByRole("link", { name: "Commits" })).toHaveAttribute("href", "/e2e/blog/-/commits/main");
+  // a project opened shows its menu; Code shows its pages, on the default branch
+  if (isMobile(page)) await page.getByLabel("Open navigation").click();
+  await page.locator(".sidebar").getByRole("link", { name: "Code" }).click();
+  await expect(page.locator(".sidebar").getByRole("link", { name: "Commits" })).toHaveAttribute("href", "/e2e/blog/-/commits/main");
 });
 
 test("Enter on a focused link is not taken by the tree shortcut", async ({ page }) => {

@@ -14,9 +14,9 @@ import { fetchers, useGroups } from "../../prefetch";
 import { useSession } from "../../session";
 import { StatusBadge } from "./ci/Status";
 import { useConfirm, usePrompt } from "../../shell/dialog";
-import { SETTINGS_SECTIONS, settingsPage, type SettingsSlug } from "./settingsPages";
+import { settingsPage, type SettingsSlug } from "./settingsPages";
 import { useTopOnSwitch } from "../../shell/scroll";
-import { EmptyRow, ListSection, SaveRow, SettingSwitch, useSaved, whoCan, SectionsJump, useHashSection } from "../../components/settings";
+import { EmptyRow, ListSection, SaveRow, SettingSwitch, useSaved, whoCan, useHashSection } from "../../components/settings";
 import { FormActions, useJustAdded } from "../../components/FormDialog";
 import { saveCiSettings, useCiSettings } from "./ciSettings";
 import { chunk } from "../../lazy";
@@ -32,11 +32,6 @@ const PROTECT_LEVELS = [
   { value: "developer", label: "Developers + Maintainers" },
   { value: "maintainer", label: "Maintainers" },
 ];
-
-/** A project settings page's sections (those you can see), for its "Sections" menu. */
-export function SettingsJump({ ctx, slug }: { ctx: Ctx; slug: SettingsSlug }) {
-  return <SectionsJump sections={SETTINGS_SECTIONS.filter((x) => x.slug === slug && (!x.own || ctx.p.can_own))} />;
-}
 
 /** Each settings page, by its slug in `settingsPages.ts` (a page missing here does not compile). */
 const PAGES: Record<SettingsSlug, ComponentType<{ ctx: Ctx }>> = {
@@ -65,9 +60,7 @@ function RepositorySettings({ ctx }: { ctx: Ctx }) {
   const p = ctx.p;
   return (
     <div className="stack settings-page">
-      <ListHead title="Repository settings" sub="Protected branches and tags, push rules, locked files, and keys and tokens to clone the repository.">
-        <SettingsJump ctx={ctx} slug="repository" />
-      </ListHead>
+      <ListHead title="Repository settings" sub="Protected branches and tags, push rules, locked files, and keys and tokens to clone the repository." />
       <ProtectedBranches ctx={ctx} />
       <ProtectedTags ctx={ctx} />
       <Section id="push-rules" title="Push rules" description="Checks every push (and every commit made in the browser) must pass.">
@@ -156,9 +149,7 @@ function MergeChecksForm({ ctx, initial }: { ctx: Ctx; initial: S["ProjectCiSett
 function AutomationSettings({ ctx }: { ctx: Ctx }) {
   return (
     <div className="stack settings-page">
-      <ListHead title="Automation settings" sub="Built-in security scanning, dependency updates and AI review.">
-        <SettingsJump ctx={ctx} slug="automation" />
-      </ListHead>
+      <ListHead title="Automation settings" sub="Built-in security scanning, dependency updates and AI review." />
       <Section
         id="security-scanning"
         title="Security scanning"
@@ -336,9 +327,7 @@ function GeneralSettings({ ctx }: { ctx: Ctx }) {
       <ListHead
         title="General settings"
         sub={archived ? "This project is archived: unarchive it to change its settings or see its storage. It can still be renamed, moved or deleted." : "Name, picture and storage of this project."}
-     >
-        <SettingsJump ctx={ctx} slug="" />
-      </ListHead>
+      />
       <ErrorBox error={error} />
       {msg && <div className="alert ok">{msg}</div>}
       {!archived && (

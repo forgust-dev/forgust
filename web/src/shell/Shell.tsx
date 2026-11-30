@@ -27,19 +27,19 @@ import {
   Sun,
   User,
 } from "lucide-react";
-import { api, qs, type S } from "../api/client";
+import { api, filesLink, qs, type S } from "../api/client";
 import { useSession, wasSignedIn } from "../session";
 import { useToast } from "./toast";
 import { usePref, useTheme } from "./theme";
 import { openPalette } from "./palette";
 import { useNav, useSettleNav, useSideView, type Area, type Nav } from "./nav";
 import { HoverCards } from "../components/HoverCards";
-import { Avatar, FrameActions, FrameNames, Spinner, Tile } from "../components/ui";
+import { Avatar, FrameNames, Spinner, Tile } from "../components/ui";
 import { ResendLink } from "../components/ResendLink";
 import { Logo } from "../components/Logo";
 import { fetchers, keys, useMyGroups, useMyProjects, usePrefetch, useWork, type PrefetchTarget } from "../prefetch";
 import { useRecentProjects, useRememberProject, type RecentProject } from "./recent";
-import { ADMIN_ICONS, PROFILE_ICONS, areaItems, groupItems, newItems, projectItems, type Item } from "./navItems";
+import { ADMIN_ICONS, PROFILE_ICONS, areaItems, groupItems, hasSubMenu, newItems, projectItems, type Item } from "./navItems";
 import { IS_MAC, MOD } from "./platform";
 import { ADMIN_PAGES } from "../pages/adminPages";
 import { PROFILE_PAGES } from "../pages/profilePages";
@@ -47,24 +47,37 @@ import { InboxBell } from "../components/Inbox";
 import { loadDrafts } from "../pages/project/ide/store";
 
 
-/** An entry of the menu: a section, whose own pages are the tabs under the top bar
- *  (SectionTabs), so the menu keeps one shape from page to page. */
-function SideLink({ item, collapsed, onNavigate }: { item: Item; collapsed: boolean; onNavigate: () => void }) {
+/** An entry of the menu. A section with pages of its own (hasSubMenu) slides the menu to
+ *  them as it opens the first one (useSubMenu). `note`: what matters there now
+ *  (useSideNotes), a line under its name, and on the folded rail a dot on its icon. */
+function SideLink({ item, collapsed, onNavigate, note }: { item: Item; collapsed: boolean; onNavigate: () => void; note?: SideNote }) {
   const loc = useLocation();
   const active = item.match ? item.match.test(loc.pathname) : undefined;
   const pf = usePrefetch(item.prefetch ?? null);
+  const name = item.title ?? item.label;
   return (
     <NavLink
       to={item.to}
       end={item.end}
       {...pf}
       onClick={onNavigate}
-      title={collapsed ? (item.title ?? item.label) : item.title}
-      className={({ isActive }) => `side-link ${(active ?? isActive) ? "active" : ""}`}
+      title={collapsed ? (note ? `${name}: ${note.text}` : name) : item.title}
+      className={({ isActive }) => `side-link${note ? " has-note" : ""} ${(active ?? isActive) ? "active" : ""}`}
     >
       {item.icon}
+      {note && <span className={`side-dot ${note.tone ?? "info"}`} aria-hidden="true" />}
       {/* kept while folded: the sidebar clips and fades them (styles.css) */}
-      <span className="side-label grow">{item.label}</span>
+      {note ? (
+        <span className="side-text grow">
+          <span className="side-label">{item.label}</span>
+          <span className="side-label side-note">
+            {note.tone && <span className={`dot ${note.tone}`} aria-hidden="true" />}
+            <span className="ellipsis">{note.text}</span>
+          </span>
+        </span>
+      ) : (
+        <span className="side-label grow">{item.label}</span>
+      )}
       {item.count != null && item.count > 0 && <span className="side-label count">{item.count}</span>}
     </NavLink>
   );
@@ -101,15 +114,58 @@ function recentItems(recent: RecentProject[], mine: S["MyProject"][] | undefined
 }
 
 /** What the sidebar shows: the main menu (0), or a group or a project, the deeper the
- *  more groups it sits in. Going deeper slides the menu in from the right, back up from
- *  the left, and across (a sibling) it fades in. Pending (no menu yet), it just shows. */
-function levelOf(nav: Nav, area: Area | null): { key: string; depth: number } {
-  if (nav.kind === "project") return { key: `project-${nav.project.id}`, depth: 1 + nav.project.ancestors.length };
-  if (nav.kind === "group") return { key: `group-${nav.group.id}`, depth: 1 + nav.group.ancestors.length };
-  if (area) return { key: area, depth: 1 };
-  if (nav.kind === "pending") return { key: "pending", depth: 0 };
-  return { key: "global", depth: 0 };
+ *  more groups it sits in, and one deeper a project section's own pages (`sub`). Going
+ *  deeper slides the menu in from the right, back up from the left, and across (a sibling,
+ *  another project) it fades in. Pending (no menu yet), it just shows. `scope`: what a
+ *  sub-menu belongs to; between two scopes their `base` depths are compared. */
+function levelOf(nav: Nav, area: Area | null, sub?: string): { key: string; depth: number; scope: string; base: number } {
+  const at = (key: string, depth: number) => ({ key, depth, scope: key, base: depth });
+  if (nav.kind === "project") {
+    const base = 1 + nav.project.ancestors.length;
+    const scope = `project-${nav.project.id}`;
+    return { key: sub ? `${scope}-${sub}` : scope, depth: sub ? base + 1 : base, scope, base };
+  }
+  if (nav.kind === "group") return at(`group-${nav.group.id}`, 1 + nav.group.ancestors.length);
+  if (area) return at(area, 1);
+  if (nav.kind === "pending") return at("pending", 0);
+  return at("global", 0);
 }
+
+/**
+ * Which section's own pages the sidebar shows (a sub-menu), in a project. It is kept, not
+ * read from the address: a project's home is also Code's Files page, and it shows the
+ * project's menu when the project is opened, Code's once Code is chosen. So:
+ * - choosing a section with pages of its own (`openSub`) opens its first one and its menu;
+ * - Back (`back`) shows the project's menu again, the page staying;
+ * - any other way to a page (a link, the palette, Back in the browser) keeps the menu while
+ *   the page is in its section, and else opens the section's own, but on the project's home.
+ * It changes only on a page of the project the frame shows: on the way to another one (its
+ * context still loading), it stays.
+ */
+function useSubMenu(nav: Nav) {
+  const { pathname } = useLocation();
+  const p = nav.kind === "project" ? nav.project : null;
+  const ref = nav.kind === "project" ? (nav.ref ?? nav.project.default_branch ?? "main") : "main";
+  const items = useMemo(() => (p ? projectItems(p, ref) : []), [p, ref]);
+  const web = p ? `/${p.full_path}` : "";
+  const inside = !!p && (pathname === web || pathname.startsWith(`${web}/`));
+  const route = inside ? items.find((it) => isCurrent(it, pathname)) : undefined;
+  const key = `${p?.id ?? 0}:${pathname}`;
+  const [st, setSt] = useState<{ key: string; project: number; open: string | null }>({ key: "", project: 0, open: null });
+  if (p && inside && st.key !== key) {
+    const home = pathname === web || pathname === `${web}/`;
+    const keep = st.project === p.id && st.open != null && route?.label === st.open;
+    setSt({ key, project: p.id, open: keep ? st.open : hasSubMenu(route) && !home ? route!.label : null });
+  }
+  const open = p && st.project === p.id && st.open ? (items.find((it) => it.label === st.open && hasSubMenu(it)) ?? null) : null;
+  return {
+    route,
+    open,
+    openSub: (label: string) => p && setSt({ key, project: p.id, open: label }),
+    back: () => p && setSt({ key, project: p.id, open: null }),
+  };
+}
+type SubMenu = ReturnType<typeof useSubMenu>;
 
 /** A level shown less than this is left without a slide: changes in quick succession don't slide one after the other. */
 const SETTLED_MS = 400;
@@ -272,8 +328,8 @@ function AreaCard({ tile, name, short, title }: { tile: ReactNode; name: string;
 }
 
 /** On a small screen, a project's sections also sit in a bar at the bottom: all of them up
- *  to this many, else the first ones and More for the rest. Their own pages are the tabs
- *  under the top bar, and ☰ opens the main menu (Sidebar). */
+ *  to this many, else the first ones and More for the rest. Their own pages are in the
+ *  drawer (☰), which opens on the section's; so does the section's button, tapped again. */
 const BAR_SIZE = 5;
 
 /** Whether the page is in what an entry leads to: its own pattern, else its address. */
@@ -281,12 +337,23 @@ function isCurrent(item: Item, pathname: string) {
   return item.match ? item.match.test(pathname) : !!matchPath({ path: item.to, end: !!item.end }, pathname);
 }
 
-function BarLink({ item }: { item: Item }) {
+function BarLink({ item, onPages }: { item: Item; onPages: (item: Item) => void }) {
   const { pathname } = useLocation();
   const pf = usePrefetch(item.prefetch ?? null);
   const on = isCurrent(item, pathname);
   return (
-    <Link to={item.to} {...pf} className={`bottom-bar-item${on ? " active" : ""}`} aria-current={on ? "page" : undefined}>
+    <Link
+      to={item.to}
+      {...pf}
+      className={`bottom-bar-item${on ? " active" : ""}`}
+      aria-current={on ? "page" : undefined}
+      onClick={(e) => {
+        // the section you are in, tapped again: its own pages, in the drawer
+        if (!on || !hasSubMenu(item)) return;
+        e.preventDefault();
+        onPages(item);
+      }}
+    >
       {item.icon}
       <span className="bottom-bar-label">{item.label}</span>
     </Link>
@@ -306,7 +373,7 @@ function MoreLink({ item }: { item: Item }) {
 }
 
 /** The bar at the bottom of a small screen (BAR_SIZE); hidden on a wide one (styles.css). */
-function BottomBar({ items, label }: { items: Item[]; label: string }) {
+function BottomBar({ items, label, onPages }: { items: Item[]; label: string; onPages: (item: Item) => void }) {
   const { pathname } = useLocation();
   if (!items.length) return null;
   const fits = items.length <= BAR_SIZE;
@@ -315,7 +382,7 @@ function BottomBar({ items, label }: { items: Item[]; label: string }) {
   return (
     <nav className="bottom-bar" aria-label={label}>
       {shown.map((it) => (
-        <BarLink key={it.to + it.label} item={it} />
+        <BarLink key={it.to + it.label} item={it} onPages={onPages} />
       ))}
       {rest.length > 0 && (
         <BMenu.Root modal={false}>
@@ -345,10 +412,10 @@ function sectionOf(items: Item[], pathname: string): { section?: Item; tab?: Ite
   return { section, tab: section?.children?.find((c) => isCurrent(c, pathname)) };
 }
 
-/** What a tab says under its name: only what matters there, a failure, something that
- *  waits, a risk, a date close by, work given to you or left in the web IDE; most tabs
+/** What an entry says under its name: only what matters there, a failure, something that
+ *  waits, a risk, a date close by, work given to you or left in the web IDE; most entries
  *  say nothing. */
-type TabNote = { text: string; tone?: "danger" | "warn" };
+type SideNote = { text: string; tone?: "danger" | "warn" };
 
 /** Days from today to a date (`YYYY-MM-DD`), in the reader's own days. */
 function daysTo(d: string) {
@@ -357,94 +424,102 @@ function daysTo(d: string) {
   return Math.round((new Date(y, m - 1, dd).getTime() - new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime()) / 86_400_000);
 }
 
-/** The notes of a section's tabs, by the tab's name. Each one asks only while its
- *  section's tabs show, with the key its own page uses: one request between them. `ref`:
- *  the ref being read; `at`: the tab open, so the web IDE's work is read again on leaving it. */
-function useTabNotes(p: S["ProjectDetail"] | null, section: string | undefined, ref: string, at?: string): Record<string, TabNote> {
+/** Their notes are kept a minute: the menu asks on every page of the project. */
+const NOTE_STALE_MS = 60_000;
+
+/**
+ * The notes of a project's pages, by the address of the entry that says it (`Item.to`).
+ * Asked while the menu shows (`on`: a wide screen, or the drawer open), each only where
+ * its page is in the menu, with the key its own page uses: one request between them. The
+ * web IDE's work is said under Files, where Clone opens it, and read again on leaving it.
+ */
+function useSideNotes(p: S["ProjectDetail"] | null, ref: string, sections: Item[], on: boolean): Record<string, SideNote> {
   const { user } = useSession();
+  const { pathname } = useLocation();
   const id = p?.id ?? 0;
   const main = p?.default_branch ?? "main";
-  const on = (s: string) => !!p && section === s;
+  const web = p ? `/${p.full_path}` : "";
+  const listed = (to: string) => sections.some((it) => it.to === to || it.children?.some((c) => c.to === to));
+  const ask = (to: string) => on && !!p && listed(to);
+  const filesTo = filesLink(web, ref, p?.default_branch);
   // merge requests waiting for your review here, as Home counts them
-  const work = useWork(on("Merge requests") && !!user);
+  const work = useWork(ask(`${web}/-/merge_requests`) && !!user);
   const schedules = useQuery({
     queryKey: ["schedules", id],
     queryFn: () => api.get<S["ScheduleDto"][]>(`/projects/${id}/pipeline_schedules`),
-    enabled: on("Pipelines") && !!p?.can_push,
+    enabled: ask(`${web}/-/pipeline_schedules`),
+    staleTime: NOTE_STALE_MS,
   });
   // what the web IDE keeps of this ref in this browser, not committed yet
+  const inIde = /\/-\/ide(\/|$)/.test(pathname);
   const drafts = useQuery({
-    queryKey: ["ide-drafts", user?.id, id, ref, at],
+    queryKey: ["ide-drafts", user?.id, id, ref, inIde],
     queryFn: () => loadDrafts({ userId: user!.id, projectId: id, ref }),
-    enabled: on("Code") && !!user && !!p?.can_write_repository,
+    enabled: ask(filesTo) && !!user && !!p?.can_write_repository,
   });
   const pipeline = useQuery({
     queryKey: ["pipelines", id, "latest", main],
     queryFn: () => api.get<S["PipelineSummary"][]>(`/projects/${id}/pipelines${qs({ ref: main, per_page: 1 })}`),
-    enabled: on("Pipelines"),
+    enabled: ask(`${web}/-/pipelines`) && !!p?.can_read_code,
+    staleTime: NOTE_STALE_MS,
   });
   const envs = useQuery({
     queryKey: ["environments", id, false],
     queryFn: () => api.get<S["EnvironmentRow"][]>(`/projects/${id}/environments?state=available`),
-    enabled: on("Deploy"),
+    enabled: ask(`${web}/-/environments`) && !!p?.can_read_code,
+    staleTime: NOTE_STALE_MS,
   });
   const findings = useQuery({
     queryKey: ["security", id, "detected", "triage"],
     queryFn: () => api.get<S["SecurityOverview"]>(`/projects/${id}/security/findings${qs({ state: "detected", per_page: 100 })}`),
-    enabled: on("Security"),
+    enabled: ask(`${web}/-/security`),
+    staleTime: NOTE_STALE_MS,
   });
   const milestones = useQuery({
     queryKey: ["milestones", id, "active"],
     queryFn: () => api.get<S["Milestone"][]>(`/projects/${id}/milestones${qs({ state: "active" })}`),
-    enabled: on("Issues"),
+    enabled: ask(`${web}/-/milestones`),
+    staleTime: NOTE_STALE_MS,
   });
   const mine = useQuery({
     queryKey: ["issues", id, "assigned", user?.id],
     queryFn: () => api.get<S["IssueList"]>(`/projects/${id}/issues${qs({ state: "opened", assignee_id: user!.id, per_page: 100 })}`),
-    enabled: on("Issues") && !!user,
+    enabled: ask(`${web}/-/issues`) && !!user,
+    staleTime: NOTE_STALE_MS,
   });
-  const notes: Record<string, TabNote> = {};
-  if (pipeline.data?.[0]?.status === "failed") notes.Pipelines = { text: `${main} failed`, tone: "danger" };
+  const notes: Record<string, SideNote> = {};
+  if (!p) return notes;
+  if (pipeline.data?.[0]?.status === "failed") notes[`${web}/-/pipelines`] = { text: `${main} failed`, tone: "danger" };
   const prod = (envs.data ?? []).filter((e) => e.tier === "production");
   const broke = prod.find((e) => e.last_deployment?.status === "failed");
   const waits = prod.find((e) => e.last_deployment?.status === "blocked");
-  if (broke) notes.Environments = { text: `${broke.name} failed`, tone: "danger" };
-  else if (waits) notes.Environments = { text: `${waits.name} waits`, tone: "warn" };
+  if (broke) notes[`${web}/-/environments`] = { text: `${broke.name} failed`, tone: "danger" };
+  else if (waits) notes[`${web}/-/environments`] = { text: `${waits.name} waits`, tone: "warn" };
   const c = findings.data?.counts;
-  if (c && c.critical + c.high > 0) notes.Findings = { text: [c.critical > 0 && `${c.critical} critical`, c.high > 0 && `${c.high} high`].filter(Boolean).join(" · ") };
+  if (c && c.critical + c.high > 0) notes[`${web}/-/security`] = { text: [c.critical > 0 && `${c.critical} critical`, c.high > 0 && `${c.high} high`].filter(Boolean).join(" · ") };
   // the next milestone due: once it is two weeks away, or late
   const next = (milestones.data ?? []).filter((m) => m.due_date).sort((a, b) => a.due_date!.localeCompare(b.due_date!))[0];
   const days = next ? daysTo(next.due_date!) : Infinity;
-  if (next && days < 0) notes.Milestones = { text: `${next.title} is late`, tone: "warn" };
-  else if (next && days <= 14) notes.Milestones = { text: `${next.title} ${days === 0 ? "today" : days === 1 ? "tomorrow" : `in ${days} days`}` };
+  if (next && days < 0) notes[`${web}/-/milestones`] = { text: `${next.title} is late`, tone: "warn" };
+  else if (next && days <= 14) notes[`${web}/-/milestones`] = { text: `${next.title} ${days === 0 ? "today" : days === 1 ? "tomorrow" : `in ${days} days`}` };
   const n = mine.data?.issues.length ?? 0;
-  if (n > 0) notes.Issues = { text: `${n} assigned to you` };
+  if (n > 0) notes[`${web}/-/issues`] = { text: `${n} assigned to you` };
   const review = (work.data?.review_requests ?? []).filter((m) => m.project_id === id && (!m.review_state || m.review_state === "unreviewed")).length;
-  if (review > 0) notes["Merge requests"] = { text: `${review} to review`, tone: "warn" };
+  if (review > 0) notes[`${web}/-/merge_requests`] = { text: `${review} to review`, tone: "warn" };
   // a schedule still on, whose last run failed: nobody watches it run
   const broken = (schedules.data ?? []).filter((s) => s.active && s.last_pipeline?.[1] === "failed");
-  if (broken.length) notes.Schedules = { text: broken.length > 1 ? `${broken.length} failed` : `${broken[0].description} failed`, tone: "danger" };
+  if (broken.length) notes[`${web}/-/pipeline_schedules`] = { text: broken.length > 1 ? `${broken.length} failed` : `${broken[0].description} failed`, tone: "danger" };
   const files = drafts.data ? Object.keys(drafts.data.drafts).length : 0;
-  if (files > 0) notes["Web IDE"] = { text: `${files} ${files === 1 ? "file" : "files"} not committed`, tone: "warn" };
+  if (files > 0) notes[filesTo] = { text: `${files} ${files === 1 ? "file" : "files"} not committed`, tone: "warn" };
   return notes;
 }
 
-function SectionTab({ item, current, note }: { item: Item; current: boolean; note?: TabNote }) {
-  const pf = usePrefetch(item.prefetch ?? null);
-  return (
-    <Link to={item.to} {...pf} className={`section-tab${current ? " active" : ""}`} aria-current={current ? "page" : undefined}>
-      {/* the name's bold width kept by a hidden copy: the tabs stay put as the page changes */}
-      <span className="section-tab-label" data-label={item.label}>
-        {item.label}
-      </span>
-      {note && (
-        <span className="section-tab-note">
-          {note.tone && <span className={`dot ${note.tone}`} aria-hidden="true" />}
-          <span className="ellipsis">{note.text}</span>
-        </span>
-      )}
-    </Link>
-  );
+/** A section's note in the project's menu: the most pressing of its pages' (a failure,
+ *  then what waits, then the rest), the first one listed among equals. */
+function sectionNote(section: Item, notes: Record<string, SideNote>): SideNote | undefined {
+  const all = [section.to, ...(section.children ?? []).map((c) => c.to)].map((to) => notes[to]).filter((n): n is SideNote => !!n);
+  const rank = (n: SideNote) => (n.tone === "danger" ? 0 : n.tone === "warn" ? 1 : 2);
+  return all.sort((a, b) => rank(a) - rank(b))[0];
 }
 
 /** The menu entries the frame names a page by: a project's sections, a group's pages, the
@@ -457,52 +532,20 @@ function frameItems(nav: Nav, area: Area | null): Item[] {
   return [];
 }
 
-/** A project section's own pages (or a group's page), as tabs under the top bar; the page's
- *  one is marked as the menu marks its current entry, so only filters are underlined. Its end
- *  holds the page's actions on a wide screen (ListHead). It keeps the context shown while the
- *  next page loads, as the card does. */
-function SectionTabs({ onActions }: { onActions: (el: HTMLElement | null) => void }) {
+/** The page's names the menu shows beside it, for the page's own head (ListHead), which
+ *  then leaves its title to assistive tech: the section's pages' heading and the page's entry
+ *  in a sub-menu, else the page's entry. None while the menu shows no words: folded, or on a
+ *  small screen, where it is a drawer. */
+function useFrameNames(sub: SubMenu, folded: boolean): string[] {
   const { nav, area } = useShellView();
   const { pathname } = useLocation();
-  const p = nav.kind === "project" ? nav.project : null;
-  const { section, tab } = sectionOf(frameItems(nav, area), pathname);
-  // a section without pages of its own (Merge requests, Members) is its one tab: the band
-  // is there on every page of a project, so something on screen always names the page
-  const tabs = section?.children?.length ? section.children : section ? [section] : [];
-  const current = tab ?? (section?.children?.length ? undefined : section);
-  const notes = useTabNotes(section ? p : null, section?.label, nav.kind === "project" ? (nav.ref ?? nav.project.default_branch ?? "main") : "main", tab?.to);
-  const bar = useRef<HTMLElement>(null);
-  // on a small screen they slide sideways: the page's tab comes into view, the band alone
-  // moving (scrollIntoView would also scroll the page up to it)
-  useEffect(() => {
-    const el = bar.current;
-    const cur = el?.querySelector<HTMLElement>('[aria-current="page"]');
-    if (!el || !cur) return;
-    const b = el.getBoundingClientRect();
-    const r = cur.getBoundingClientRect();
-    if (r.left < b.left) el.scrollLeft += r.left - b.left - 8;
-    else if (r.right > b.right) el.scrollLeft += r.right - b.right + 28;
-  }, [tab?.to]);
-  if (!section) return null;
-  return (
-    <nav className="section-tabs" aria-label={tabs.length > 1 ? `${section.label}'s pages` : section.label} ref={bar}>
-      {tabs.map((t) => (
-        <SectionTab key={t.to + t.label} item={t} current={t === current} note={notes[t.label]} />
-      ))}
-      <div className="section-actions" ref={onActions} />
-    </nav>
-  );
-}
-
-/** The page's section and tab, as the frame names them, for the page's own head (ListHead). */
-function FrameNamesOf({ children }: { children: ReactNode }) {
-  const { nav, area } = useShellView();
-  const { pathname } = useLocation();
-  const { section, tab } = sectionOf(frameItems(nav, area), pathname);
-  const names = [section?.label, tab?.label].filter((n): n is string => !!n);
-  const key = names.join("\n");
-  const value = useMemo(() => (key ? key.split("\n") : []), [key]);
-  return <FrameNames.Provider value={value}>{children}</FrameNames.Provider>;
+  let names: (string | undefined)[] = [];
+  if (!folded) {
+    if (nav.kind === "project") names = sub.open ? [sub.open.label, sub.open.children?.find((c) => isCurrent(c, pathname))?.label] : [sub.route?.label];
+    else names = [frameItems(nav, area).find((it) => isCurrent(it, pathname))?.label];
+  }
+  const key = names.filter(Boolean).join("\n");
+  return useMemo(() => (key ? key.split("\n") : []), [key]);
 }
 
 /** Whether the sidebar is a drawer, opened by ☰ (styles.css: 900 px and less). */
@@ -518,13 +561,28 @@ function useNarrow() {
   return narrow;
 }
 
-function Sidebar({ collapsed, setCollapsed, mobileOpen, closeMobile }: { collapsed: boolean; setCollapsed: (c: boolean) => void; mobileOpen: boolean; closeMobile: () => void }) {
+function Sidebar({
+  collapsed,
+  setCollapsed,
+  mobileOpen,
+  closeMobile,
+  openMobile,
+  sub,
+  narrow,
+}: {
+  collapsed: boolean;
+  setCollapsed: (c: boolean) => void;
+  mobileOpen: boolean;
+  closeMobile: () => void;
+  /** the drawer opens and stays open as the page changes once (a section chosen in it) */
+  openMobile: (keep?: boolean) => void;
+  sub: SubMenu;
+  narrow: boolean;
+}) {
   const { user } = useSession();
+  const { pathname } = useLocation();
   // while a page loads, the sidebar keeps what it showed (its context and area)
   const { nav, area } = useShellView();
-  // on a small screen a project's sections are in the bar at the bottom and its pages in
-  // the tabs: the drawer (☰) opens the main menu instead
-  const mainMenu = useNarrow() && nav.kind === "project";
   const mrs = useQuery({
     // under ["mrs", id]: the merge request pages' invalidations refresh it
     // the same key as the merge request list's unfiltered count: one request
@@ -540,9 +598,8 @@ function Sidebar({ collapsed, setCollapsed, mobileOpen, closeMobile }: { collaps
     staleTime: 30_000,
   });
   // the main menu: home, projects, the admin area, recent projects, organizations
-  const global = (nav.kind === "global" && !area) || mainMenu;
-  // its lists: on a project's page, once the drawer opens
-  const lists = global && (!mainMenu || mobileOpen);
+  const global = nav.kind === "global" && !area;
+  const lists = global;
   // opened on a project's or a group's address: no menu until its context comes
   const pending = nav.kind === "pending" && !area;
   const work = useWork(!!user && lists);
@@ -581,23 +638,44 @@ function Sidebar({ collapsed, setCollapsed, mobileOpen, closeMobile }: { collaps
   const parent = nav.kind === "project" ? nav.project.ancestors.at(-1) : nav.kind === "group" ? nav.group.ancestors.at(-1) : undefined;
   const up = parent && !personal ? parent : undefined;
   const back = global || pending ? null : up ? { to: `/${up.full_path}`, label: up.name, title: `Back to ${up.name}` } : { to: "/", label: "Home", title: "Back to Home" };
+  const open = nav.kind === "project" ? sub.open : null;
   // back to home: its page and the main menu's lists, so the menu slides in whole
   const backPf = usePrefetch(up ? { kind: "group", id: up.id, path: up.full_path } : back ? { kind: "home" } : null);
 
   // the level shown, and how the menu came in when it changed (derived while rendering)
-  const level = mainMenu ? { key: "global", depth: 0 } : levelOf(nav, area);
+  const level = levelOf(nav, area, open?.label);
   const [shown, setShown] = useState(() => ({ ...level, since: Date.now(), enter: "" }));
   if (shown.key !== level.key) {
     const settled = Date.now() - shown.since > SETTLED_MS;
+    // within a project, its depth; between two (another project), the depth of each
+    const same = shown.scope === level.scope;
+    const from = same ? shown.depth : shown.base;
+    const to = same ? level.depth : level.base;
     // the first menu of a page opened from its address just shows: nothing was left
-    const enter = !settled || shown.key === "pending" ? "" : level.depth > shown.depth ? "in-deeper" : level.depth < shown.depth ? "in-back" : "in-across";
+    const enter = !settled || shown.key === "pending" ? "" : to > from ? "in-deeper" : to < from ? "in-back" : "in-across";
     setShown({ ...level, since: Date.now(), enter });
   }
+  // a level the menu itself went to (a section chosen, Back) takes the focus with it: the
+  // entry that had it is gone
+  const aside = useRef<HTMLElement>(null);
+  const focusIn = useRef(false);
+  useEffect(() => {
+    if (!focusIn.current) return;
+    focusIn.current = false;
+    const level = aside.current?.querySelector(".side-level");
+    level?.querySelector<HTMLElement>(".side-items .side-link.active, .side-items .side-link")?.focus();
+  }, [shown.key]);
 
   let items: Item[];
-  const sections = nav.kind === "project" ? projectItems(nav.project, nav.ref ?? nav.project.default_branch ?? "main", mrs.data?.opened, issues.data?.opened) : [];
-  // what you are in is named by the card in the top bar (TopContext)
-  if (nav.kind === "project" && !mainMenu) {
+  const ref = nav.kind === "project" ? (nav.ref ?? nav.project.default_branch ?? "main") : "main";
+  const sections = nav.kind === "project" ? projectItems(nav.project, ref, mrs.data?.opened, issues.data?.opened) : [];
+  // asked while the menu shows: on a small screen, once the drawer opens
+  const notes = useSideNotes(nav.kind === "project" ? nav.project : null, ref, sections, !narrow || mobileOpen);
+  // what you are in is named by the card in the top bar (TopContext); a section's pages
+  // under its name
+  if (nav.kind === "project" && open) {
+    items = (sections.find((it) => it.label === open.label)?.children ?? []).map((c) => ({ ...c, group: open.label }));
+  } else if (nav.kind === "project") {
     items = sections;
   } else if (nav.kind === "group") {
     items = groupItems(nav.group);
@@ -622,14 +700,31 @@ function Sidebar({ collapsed, setCollapsed, mobileOpen, closeMobile }: { collaps
   return (
     <>
       {/* folded, its icons' tips show beside the rail rather than over the page */}
-      <aside className={`sidebar ${c ? "collapsed" : ""} ${mobileOpen ? "open" : ""}`} aria-label="Navigation" data-tip-side={c ? "right" : undefined}>
+      <aside ref={aside} className={`sidebar ${c ? "collapsed" : ""} ${mobileOpen ? "open" : ""}`} aria-label="Navigation" data-tip-side={c ? "right" : undefined}>
         {/* one level of the menu: a new one comes in sliding (levelOf) */}
         <div key={level.key} className={`side-level${shown.key === level.key && shown.enter ? ` ${shown.enter}` : ""}`}>
-          {back && (
-            <Link to={back.to} className="side-link back" {...backPf} onClick={closeMobile} title={back.title} aria-label={back.title}>
+          {nav.kind === "project" && open ? (
+            // back to the project's menu: the page stays, and so does the drawer
+            <button
+              type="button"
+              className="side-link back"
+              onClick={() => {
+                focusIn.current = true;
+                sub.back();
+              }}
+              title={`Back to ${nav.project.name}'s menu`}
+              aria-label={`Back to ${nav.project.name}'s menu`}
+            >
               <ChevronLeft size={16} />
-              <span className="side-label grow">{back.label}</span>
-            </Link>
+              <span className="side-label grow">{nav.project.name}</span>
+            </button>
+          ) : (
+            back && (
+              <Link to={back.to} className="side-link back" {...backPf} onClick={closeMobile} title={back.title} aria-label={back.title}>
+                <ChevronLeft size={16} />
+                <span className="side-label grow">{back.label}</span>
+              </Link>
+            )
           )}
           <nav className="side-items">
             {/* the entries in runs under their heading (the admin area's), as they come */}
@@ -641,7 +736,18 @@ function Sidebar({ collapsed, setCollapsed, mobileOpen, closeMobile }: { collaps
                 return runs;
               }, [])
               .map((run) => {
-                const links = run.items.map((it) => <SideLink key={it.to + it.label} item={it} collapsed={c} onNavigate={closeMobile} />);
+                const links = run.items.map((it) => {
+                  // a section with pages of its own: its first one, and its pages in the menu
+                  const deeper = nav.kind === "project" && !open && hasSubMenu(it);
+                  const choose = () => {
+                    focusIn.current = true;
+                    sub.openSub(it.label);
+                    // the drawer stays open on its pages
+                    if (mobileOpen) openMobile(it.to !== pathname);
+                  };
+                  const note = nav.kind !== "project" ? undefined : open ? notes[it.to] : sectionNote(it, notes);
+                  return <SideLink key={it.to + it.label} item={it} collapsed={c} onNavigate={deeper ? choose : closeMobile} note={note} />;
+                });
                 return run.label ? (
                   <SideGroup key={run.label} label={run.label}>
                     {links}
@@ -675,7 +781,16 @@ function Sidebar({ collapsed, setCollapsed, mobileOpen, closeMobile }: { collaps
           <SideVersion />
         </div>
       </aside>
-      {nav.kind === "project" && <BottomBar items={sections} label={nav.project.name} />}
+      {nav.kind === "project" && (
+        <BottomBar
+          items={sections}
+          label={nav.project.name}
+          onPages={(it) => {
+            sub.openSub(it.label);
+            openMobile();
+          }}
+        />
+      )}
     </>
   );
 }
@@ -690,7 +805,7 @@ function CollapseButton({ collapsed, setCollapsed }: { collapsed: boolean; setCo
 }
 
 /** Where the page is, past the project or group the top bar's card names (TopContext), and
- *  past its section and tab: a page that is one of the tabs needs no crumb. */
+ *  past its section and its entry in the section's pages: a page the menu lists needs no crumb. */
 function Breadcrumbs() {
   const nav = useNav();
   const { pathname } = useLocation();
@@ -985,11 +1100,27 @@ export function Shell({ children }: { children: ReactNode }) {
   const { user } = useSession();
   const [collapsed, setCollapsedPref] = usePref("sidebar.collapsed", false);
   const [mobileOpen, setMobileOpen] = useState(false);
-  // the end of the frame's band, where a page it names puts its actions (ListHead)
-  const [actions, setActions] = useState<HTMLElement | null>(null);
   const loc = useLocation();
   useSettleNav();
-  useEffect(() => setMobileOpen(false), [loc.pathname]);
+  // the drawer closes as the page changes, but once after a section chosen in it: it shows
+  // that section's pages
+  const keepDrawer = useRef(false);
+  useEffect(() => {
+    if (keepDrawer.current) keepDrawer.current = false;
+    else setMobileOpen(false);
+  }, [loc.pathname]);
+  const openMobile = (keep = false) => {
+    keepDrawer.current = keep;
+    setMobileOpen(true);
+  };
+  const closeMobile = () => {
+    keepDrawer.current = false;
+    setMobileOpen(false);
+  };
+  const { nav: shownNav } = useShellView();
+  const sub = useSubMenu(shownNav);
+  const narrow = useNarrow();
+  const names = useFrameNames(sub, narrow || collapsed);
   // the page slides along as the sidebar folds or unfolds (FLIP: its margin changes at
   // once, a transform eases each part of it over from where it was); the sidebar itself
   // is clipped. Each part on its own: the page is centred in what the sidebar leaves, so
@@ -1036,7 +1167,7 @@ export function Shell({ children }: { children: ReactNode }) {
       </main>
     );
   }
-  // signed out, the same frame: what is public (Explore, a public project's sections and tabs)
+  // signed out, the same frame: what is public (Explore, a public project's sections and pages)
   return (
     <div className={`app ${collapsed ? "side-collapsed" : ""}`}>
       <header className="topbar">
@@ -1071,16 +1202,13 @@ export function Shell({ children }: { children: ReactNode }) {
         )}
       </header>
       {mobileOpen && <div className="scrim" onClick={() => setMobileOpen(false)} />}
-      <Sidebar collapsed={collapsed} setCollapsed={setCollapsed} mobileOpen={mobileOpen} closeMobile={() => setMobileOpen(false)} />
+      <Sidebar collapsed={collapsed} setCollapsed={setCollapsed} mobileOpen={mobileOpen} closeMobile={closeMobile} openMobile={openMobile} sub={sub} narrow={narrow} />
       <main className="main" ref={mainRef}>
-        <SectionTabs onActions={setActions} />
         <ImpersonationBanner />
         <UpdateNotice />
         <SiteBanner />
         <EmailBanner />
-        <FrameActions.Provider value={actions}>
-          <FrameNamesOf>{children}</FrameNamesOf>
-        </FrameActions.Provider>
+        <FrameNames.Provider value={names}>{children}</FrameNames.Provider>
       </main>
       <HoverCards />
     </div>
