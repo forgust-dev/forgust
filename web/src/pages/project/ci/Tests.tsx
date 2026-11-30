@@ -255,7 +255,7 @@ function points(d: number) {
 /** A merge request's coverage (read from its jobs' logs), against the target branch's. */
 export function MrCoverage({ ctx, iid, target }: { ctx: Ctx; iid: number; target: string }) {
   const q = useQuery({
-    queryKey: ["mr", ctx.p.id, iid, "coverage-change"],
+    queryKey: ["mr-coverage-change", ctx.p.id, iid],
     queryFn: () => api.get<S["MrCoverageChange"]>(`/projects/${ctx.p.id}/merge_requests/${iid}/coverage_change`),
   });
   const c = q.data;

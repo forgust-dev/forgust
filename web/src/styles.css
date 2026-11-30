@@ -1456,21 +1456,16 @@ a.milestone-chip:hover {
 }
 /* line coverage: a stripe on the new line number's edge, by the sign */
 .diff-line .n.cov-hit::after,
-.diff-line .n.cov-miss::after,
-.cov-key {
-  content: "";
-  background: var(--ok);
-}
-.diff-line .n.cov-hit::after,
 .diff-line .n.cov-miss::after {
+  content: "";
   position: absolute;
   top: 0;
   right: 0;
   bottom: 0;
   width: 3px;
+  background: var(--ok);
 }
-.diff-line .n.cov-miss::after,
-.cov-key.miss {
+.diff-line .n.cov-miss::after {
   background: var(--danger);
 }
 .cov-legend {
@@ -1479,13 +1474,7 @@ a.milestone-chip:hover {
   gap: 6px;
   margin-left: auto;
 }
-.cov-key {
-  display: inline-block;
-  width: 3px;
-  height: 14px;
-  border-radius: 1px;
-}
-.cov-key.miss {
+.cov-legend .dot.ic-danger {
   margin-left: 6px;
 }
 .stat-add {

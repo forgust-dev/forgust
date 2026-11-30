@@ -7,6 +7,8 @@ CREATE TABLE ci_build_coverage_reports (
     files       int    NOT NULL DEFAULT 0,
     -- files of the report that match no file of the repository
     unresolved  int    NOT NULL DEFAULT 0,
+    -- past a limit (the report's or the repository's size): the rest is left out
+    truncated   boolean NOT NULL DEFAULT false,
     error       text,
     created_at  timestamptz NOT NULL DEFAULT now()
 );

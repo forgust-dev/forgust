@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useWindowVirtualizer } from "@tanstack/react-virtual";
 import { ChevronDown, ChevronRight, ChevronsDownUp, ChevronsUpDown, Columns2, FileDiff, FolderTree, Rows2, WrapText } from "lucide-react";
-import { api, ApiError, type S } from "../../api/client";
+import { api, ApiError, plural, type S } from "../../api/client";
 import { ErrorBox, Spinner } from "../../components/ui";
 import { columns, HBar, hsVar, remeasure, useCharWidth, useHScroll, useWidth } from "../../components/hscroll";
 import { usePref } from "../../shell/theme";
@@ -143,7 +143,7 @@ function rows(diff: S["Diff"], split: boolean, review?: Review, composing?: Comp
 function covered(coverage: Coverage | undefined, f: F, l: L): { className: string; title?: string } {
   const hits = l.new != null && l.kind !== "del" ? coverage?.get(f.new_path)?.get(l.new) : undefined;
   if (hits == null) return { className: "n" };
-  return hits > 0 ? { className: "n cov-hit", title: `Covered: ran ${hits} time${hits === 1 ? "" : "s"}` } : { className: "n cov-miss", title: "Not covered by tests" };
+  return hits > 0 ? { className: "n cov-hit", title: `Covered: ran ${plural(hits, "time")}` } : { className: "n cov-miss", title: "Not covered by tests" };
 }
 
 function Code({ l }: { l: L }) {

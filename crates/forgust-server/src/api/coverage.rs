@@ -28,7 +28,7 @@ pub struct FileCoverage {
     pub hits: Vec<i64>,
 }
 
-#[derive(Serialize, ToSchema)]
+#[derive(Serialize, ToSchema, Default)]
 pub struct MrLineCoverage {
     /// The commit the lines are of: the version's head.
     pub sha: Option<String>,
@@ -55,17 +55,16 @@ pub async fn mr_line_coverage(
     let p = project_for(&state, &v, &id, ProjectAction::ReadCode).await?;
     let m = forgust_db::merge_requests::find(&state.db, p.id, iid).await?.ok_or(ApiError::NotFound)?;
     let diffs = forgust_db::merge_requests::diffs(&state.db, m.id).await?;
-    let diff = match q.version {
-        Some(n) => diffs.into_iter().find(|d| d.version == n).ok_or(ApiError::NotFound)?,
-        None => match diffs.into_iter().max_by_key(|d| d.version) {
-            Some(d) => d,
-            None => return Ok(Json(MrLineCoverage { sha: None, pipeline_iid: None, files: vec![] })),
-        },
-    };
-    let mut out = MrLineCoverage { sha: Some(diff.head_sha.clone()), pipeline_iid: None, files: vec![] };
+    if diffs.is_empty() && q.version.is_none() {
+        return Ok(Json(MrLineCoverage::default()));
+    }
+    let diff = super::mr::pick(&diffs, q.version)?;
+    let mut out = MrLineCoverage { sha: Some(diff.head_sha.clone()), ..MrLineCoverage::default() };
     // the lines are the commit's: another commit's report would mark other lines
-    let Some(pipeline_id) = cidb::pipeline_with_coverage_report(&state.db, p.id, &diff.head_sha).await? else { return Ok(Json(out)) };
-    out.pipeline_iid = cidb::pipeline(&state.db, pipeline_id).await?.map(|pl| pl.iid);
+    let Some((pipeline_id, pipeline_iid)) = cidb::pipeline_with_coverage_report(&state.db, p.id, &diff.head_sha).await? else {
+        return Ok(Json(out));
+    };
+    out.pipeline_iid = Some(pipeline_iid);
     let mut paths = state.storage.changed_paths(p.id, None, &diff.base_sha, &diff.head_sha).await?;
     paths.truncate(MAX_PATHS);
     let rows = cidb::coverage_files(&state.db, pipeline_id, &paths).await?;
@@ -86,7 +85,7 @@ pub struct CoverageAt {
     pub coverage: f64,
 }
 
-#[derive(Serialize, ToSchema)]
+#[derive(Serialize, ToSchema, Default)]
 pub struct MrCoverageChange {
     /// The newest pipeline of the merge request's head with a coverage.
     pub head: Option<CoverageAt>,
@@ -104,12 +103,8 @@ pub async fn mr_coverage_change(
     let p = project_for(&state, &v, &id, ProjectAction::ReadCode).await?;
     let m = forgust_db::merge_requests::find(&state.db, p.id, iid).await?.ok_or(ApiError::NotFound)?;
     let at = |c: cidb::PipelineCoverage| CoverageAt { pipeline_iid: c.iid, coverage: c.coverage };
-    let Some(sha) = forgust_db::merge_requests::latest_diff(&state.db, m.id).await?.map(|d| d.head_sha) else {
-        return Ok(Json(MrCoverageChange { head: None, base: None }));
-    };
-    let Some(head) = cidb::pipeline_coverage(&state.db, p.id, Some(&sha), None).await? else {
-        return Ok(Json(MrCoverageChange { head: None, base: None }));
-    };
-    let base = cidb::pipeline_coverage(&state.db, p.id, None, Some(&m.target_branch)).await?.filter(|b| b.id != head.id);
+    let Some(diff) = forgust_db::merge_requests::latest_diff(&state.db, m.id).await? else { return Ok(Json(MrCoverageChange::default())) };
+    let Some(head) = cidb::head_coverage(&state.db, p.id, &diff.head_sha).await? else { return Ok(Json(MrCoverageChange::default())) };
+    let base = cidb::branch_coverage(&state.db, p.id, &m.target_branch).await?.filter(|b| b.id != head.id);
     Ok(Json(MrCoverageChange { head: Some(at(head)), base: base.map(at) }))
 }

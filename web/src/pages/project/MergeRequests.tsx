@@ -1468,7 +1468,7 @@ function Changes({ ctx, m }: { ctx: Ctx; m: S["MrDetail"] }) {
   const path = `/projects/${ctx.p.id}/merge_requests/${m.iid}`;
   // the lines a coverage report of this version's head marks
   const cov = useQuery({
-    queryKey: ["mr", ctx.p.id, m.iid, "coverage", version],
+    queryKey: ["mr-coverage", ctx.p.id, m.iid, version],
     queryFn: () => api.get<S["MrLineCoverage"]>(`${path}/coverage${qs({ version })}`),
   });
   const coverage: Coverage | undefined = useMemo(
@@ -1541,9 +1541,9 @@ function Changes({ ctx, m }: { ctx: Ctx; m: S["MrDetail"] }) {
         {from !== "" && <span className="muted">Comments are shown when comparing against the base.</span>}
         {coverage && cov.data?.pipeline_iid != null && (
           <span className="cov-legend muted">
-            <span className="cov-key hit" aria-hidden="true" />
+            <span className="dot ic-ok" aria-hidden="true" />
             covered
-            <span className="cov-key miss" aria-hidden="true" />
+            <span className="dot ic-danger" aria-hidden="true" />
             not covered
             <span className="faint">·</span>
             <Link to={`${ctx.web}/-/pipelines/${cov.data.pipeline_iid}`}>pipeline #{cov.data.pipeline_iid}</Link>

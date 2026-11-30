@@ -355,7 +355,7 @@ function CoverageBadge({ ctx }: { ctx: Ctx }) {
     <Section
       id="coverage-badge"
       title="Coverage badge"
-      description="For a README: a branch's coverage in its latest successful pipeline, the average of what its jobs read from their logs with the coverage keyword. Add ?job=<name> for one job's."
+      description="For a README: a branch's coverage in its latest successful pipeline, the average of what its jobs read from their logs with the coverage keyword (or one job's, with ?job=<name>)."
     >
       <div className="stack">
         <img src={image} alt={`Coverage of ${branch}`} height={20} style={{ alignSelf: "flex-start" }} />

@@ -6394,10 +6394,12 @@ export interface components {
         };
         /** @description What a job's coverage report holds, for its page. */
         CoverageReportInfo: {
-            /** @description Set when the report could not be read. */
+            /** @description Set when a report could not be read. */
             error?: string | null;
             /** Format: int32 */
             files: number;
+            /** @description Read only in part: the report or the repository is larger than the limits. */
+            truncated: boolean;
             /**
              * Format: int32
              * @description Files of the report that match no file of the repository.

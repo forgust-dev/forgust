@@ -490,7 +490,7 @@ pub struct VersionQuery {
     limit: Option<usize>,
 }
 
-fn pick(versions: &[MrDiff], v: Option<i32>) -> ApiResult<&MrDiff> {
+pub(crate) fn pick(versions: &[MrDiff], v: Option<i32>) -> ApiResult<&MrDiff> {
     match v {
         Some(n) => versions.iter().find(|d| d.version == n).ok_or(ApiError::NotFound),
         None => versions.first().ok_or(ApiError::NotFound),

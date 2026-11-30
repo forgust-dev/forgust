@@ -187,6 +187,24 @@ fn clip(s: &str) -> String {
     format!("{}…", &s[..end])
 }
 
+/// An attribute's value, its entities resolved (empty when it has none).
+pub(crate) fn xml_attr(e: &quick_xml::events::BytesStart, name: &str) -> String {
+    e.try_get_attribute(name)
+        .ok()
+        .flatten()
+        .and_then(|a| a.normalized_value(quick_xml::XmlVersion::Implicit1_0).ok().map(|v| v.into_owned()))
+        .unwrap_or_default()
+}
+
+/// The text an entity or character reference in text stands for (`&amp;` and
+/// `&#38;` arrive on their own).
+pub(crate) fn xml_ref(r: quick_xml::events::BytesRef) -> Option<String> {
+    match r.resolve_char_ref() {
+        Ok(Some(ch)) => Some(ch.to_string()),
+        _ => quick_xml::escape::resolve_predefined_entity(&r.into_inner()).map(str::to_string),
+    }
+}
+
 /// Test cases of one or more concatenated JUnit XML documents. A duplicate
 /// name counts once, the first one (as GitLab).
 pub fn parse_junit(data: &[u8]) -> Result<TestSummary, String> {
@@ -199,13 +217,7 @@ pub fn parse_junit(data: &[u8]) -> Result<TestSummary, String> {
     let mut text_target: Option<&'static str> = None;
     let mut seen = std::collections::HashSet::new();
     let mut out = TestSummary::default();
-    let attr = |e: &quick_xml::events::BytesStart, name: &str| -> String {
-        e.try_get_attribute(name)
-            .ok()
-            .flatten()
-            .and_then(|a| a.normalized_value(quick_xml::XmlVersion::Implicit1_0).ok().map(|v| v.into_owned()))
-            .unwrap_or_default()
-    };
+    let attr = xml_attr;
     let mut finish = |c: TestCase, out: &mut TestSummary| {
         if !seen.insert(c.key()) {
             return;
@@ -282,16 +294,11 @@ pub fn parse_junit(data: &[u8]) -> Result<TestSummary, String> {
                     c.output = clip(&format!("{}{}", c.output, t.into_inner()));
                 }
             }
-            // `&amp;` and `&#38;` arrive on their own
             Event::GeneralRef(r) => {
-                if let (Some(_), Some(c)) = (text_target, case.as_mut()) {
-                    let ch = match r.resolve_char_ref() {
-                        Ok(Some(ch)) => Some(ch.to_string()),
-                        _ => quick_xml::escape::resolve_predefined_entity(&r.into_inner()).map(str::to_string),
-                    };
-                    if let Some(ch) = ch {
-                        c.output = clip(&format!("{}{ch}", c.output));
-                    }
+                if let (Some(_), Some(c)) = (text_target, case.as_mut())
+                    && let Some(ch) = xml_ref(r)
+                {
+                    c.output = clip(&format!("{}{ch}", c.output));
                 }
             }
             Event::End(ref e) => match e.local_name().into_inner() {
@@ -343,6 +350,12 @@ mod junit_tests {
     }
 }
 
+/// A finished job's report is read and stored: its views refresh (they heard
+/// of the job's end before this background read was done).
+pub(crate) fn read_out(state: &AppState, b: &forgust_db::ci::Build) {
+    state.events.publish(crate::events::Event::job(b, &b.status));
+}
+
 /// Read and store a finished job's JUnit report (a background job, once).
 pub async fn store_test_report(state: &AppState, build_id: i64) -> anyhow::Result<()> {
     let Some(b) = forgust_db::ci::build(&state.db, build_id).await? else { return Ok(()) };
@@ -373,6 +386,7 @@ pub async fn store_test_report(state: &AppState, build_id: i64) -> anyhow::Resul
         },
     )
     .await?;
+    read_out(state, &b);
     Ok(())
 }
 

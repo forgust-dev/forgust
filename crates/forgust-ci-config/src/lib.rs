@@ -314,6 +314,7 @@ mod tests {
             "a:\n  script: x\n  artifacts:\n    reports:\n      coverage_report: {path: c.xml}\n",
             "a:\n  script: x\n  artifacts:\n    reports:\n      coverage_report: {coverage_format: lcov, path: c.info}\n",
             "a:\n  script: x\n  artifacts:\n    reports:\n      coverage_report: {coverage_format: cobertura}\n",
+            "a:\n  script: x\n  artifacts:\n    reports:\n      coverage_report: coverage.xml\n",
         ] {
             assert!(parse(bad).is_err(), "{bad}");
         }

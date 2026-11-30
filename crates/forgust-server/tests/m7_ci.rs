@@ -413,7 +413,7 @@ async fn coverage_reports_on_merge_request_diffs(pool: sqlx::PgPool) {
     assert_eq!(c["pipeline_iid"], 2, "{c}");
     assert_eq!(c["files"], json!([{ "path": "src/cart.py", "lines": [1, 2], "hits": [2, 0] }]));
     let detail = f.owner.ok_get(&format!("/api/v1/projects/{}/jobs/{}", f.project, job["id"])).await;
-    assert_eq!(detail["coverage_report"], json!({ "files": 1, "unresolved": 1, "error": null }));
+    assert_eq!(detail["coverage_report"], json!({ "files": 1, "unresolved": 1, "truncated": false, "error": null }));
     assert_eq!(f.owner.get(&format!("{base}?version=9")).await.0, 404);
 
     // a new commit: its lines are not the report's until its own pipeline reports

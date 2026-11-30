@@ -5,7 +5,7 @@
 //! package), so each name is resolved to a file of the repository at the
 //! pipeline's commit, and stored under that path.
 
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap};
 
 use forgust_db::ci::CoverageFile;
 
@@ -47,13 +47,7 @@ pub fn parse(data: &[u8]) -> Result<Parsed, String> {
     use quick_xml::events::Event;
     let mut reader = quick_xml::Reader::from_reader(data);
     let mut buf = Vec::new();
-    let attr = |e: &quick_xml::events::BytesStart, name: &str| -> String {
-        e.try_get_attribute(name)
-            .ok()
-            .flatten()
-            .and_then(|a| a.normalized_value(quick_xml::XmlVersion::Implicit1_0).ok().map(|v| v.into_owned()))
-            .unwrap_or_default()
-    };
+    let attr = crate::ci::reports::xml_attr;
     let mut out = Parsed::default();
     // a file's index in `out.files`, by name and sources
     let mut index: HashMap<(String, Vec<String>), usize> = HashMap::new();
@@ -129,8 +123,7 @@ pub fn parse(data: &[u8]) -> Result<Parsed, String> {
                             }
                             lines += 1;
                         }
-                        let hits = f.lines.entry(n).or_insert(0);
-                        *hits = hits.saturating_add(h.min(i64::MAX as u64) as i64);
+                        add_hits(&mut f.lines, [(n, h.min(i64::MAX as u64) as i64)]);
                     }
                     _ => {}
                 }
@@ -147,10 +140,7 @@ pub fn parse(data: &[u8]) -> Result<Parsed, String> {
             }
             Event::GeneralRef(r) => {
                 if let Some(s) = source_text.as_mut() {
-                    match r.resolve_char_ref() {
-                        Ok(Some(ch)) => s.push(ch),
-                        _ => s.push_str(quick_xml::escape::resolve_predefined_entity(&r.into_inner()).unwrap_or_default()),
-                    }
+                    s.push_str(&crate::ci::reports::xml_ref(r).unwrap_or_default());
                 }
             }
             Event::End(ref e) => match e.local_name().into_inner() {
@@ -178,6 +168,15 @@ pub fn parse(data: &[u8]) -> Result<Parsed, String> {
     Ok(out)
 }
 
+/// Hits of lines, added to those already counted (a line one class or job
+/// runs is covered).
+fn add_hits(into: &mut BTreeMap<i32, i64>, lines: impl IntoIterator<Item = (i32, i64)>) {
+    for (n, h) in lines {
+        let e = into.entry(n).or_insert(0);
+        *e = e.saturating_add(h);
+    }
+}
+
 /// `a/./b/../c` as `a/c`, with `/` separators; a leading `/` (or a drive) kept.
 fn normalize(p: &str) -> String {
     let p = p.replace('\\', "/");
@@ -196,78 +195,82 @@ fn normalize(p: &str) -> String {
     if absolute { format!("/{joined}") } else { joined }
 }
 
+/// A path from the root (`/…`, or a drive's: `C:/…`).
+fn is_absolute(p: &str) -> bool {
+    p.starts_with('/') || p.as_bytes().get(1) == Some(&b':')
+}
+
+/// `p` is `s` or a path ending `s` (whole segments).
+fn ends_with_path(s: &str, p: &str) -> bool {
+    s.strip_suffix(p).is_some_and(|head| head.is_empty() || head.ends_with('/'))
+}
+
 /// The repository's files at a commit, to resolve a report's names against.
 pub struct RepoFiles {
-    paths: HashSet<String>,
-    /// File name → the paths that end with it.
-    by_name: HashMap<String, Vec<String>>,
-    /// The project's path (`group/project`): the runner checks out into a
-    /// directory ending with it (`/builds/group/project`).
-    project_path: String,
+    /// Sorted, for lookups.
+    paths: Vec<String>,
+    /// File name → the paths (indexes) that end with it.
+    by_name: HashMap<String, Vec<usize>>,
+    /// `/group/project/`: the runner checks out into a directory ending with
+    /// the project's path (`/builds/group/project`).
+    marker: Option<String>,
 }
 
 impl RepoFiles {
-    pub fn new(paths: Vec<String>, project_path: &str) -> Self {
-        let mut by_name: HashMap<String, Vec<String>> = HashMap::new();
-        for p in &paths {
-            let name = p.rsplit('/').next().unwrap_or(p);
-            by_name.entry(name.to_string()).or_default().push(p.clone());
+    pub fn new(mut paths: Vec<String>, project_path: &str) -> Self {
+        paths.sort_unstable();
+        paths.dedup();
+        let mut by_name: HashMap<String, Vec<usize>> = HashMap::new();
+        for (i, p) in paths.iter().enumerate() {
+            by_name.entry(p.rsplit('/').next().unwrap_or(p).to_string()).or_default().push(i);
         }
-        RepoFiles { paths: paths.into_iter().collect(), by_name, project_path: project_path.trim_matches('/').to_string() }
+        let project_path = project_path.trim_matches('/');
+        RepoFiles { paths, by_name, marker: (!project_path.is_empty()).then(|| format!("/{project_path}/")) }
+    }
+
+    fn has(&self, p: &str) -> bool {
+        self.paths.binary_search_by(|x| x.as_str().cmp(p)).is_ok()
     }
 
     /// The repository's path of a file the report names, if one matches: the
     /// name joined to each source, then the name alone; an absolute one is
-    /// taken from the project's directory on. Failing that, the one file whose
-    /// path and the name end alike (JaCoCo's `com/acme/Foo.java` is
-    /// `src/main/java/com/acme/Foo.java`), the longest when several do.
+    /// taken from the project's directory on. Failing that, a file whose path
+    /// ends with the whole name (JaCoCo's `com/acme/Foo.java` is
+    /// `src/main/java/com/acme/Foo.java`): the longest that a source joined to
+    /// the name ends with, else the only one.
     pub fn resolve(&self, f: &ReportFile) -> Option<String> {
+        let name = normalize(&f.name);
         let mut candidates: Vec<String> = f.sources.iter().map(|s| normalize(&format!("{s}/{}", f.name))).collect();
-        candidates.push(normalize(&f.name));
+        candidates.push(name.clone());
         for c in &candidates {
-            if self.paths.contains(c.as_str()) {
+            if self.has(c) {
                 return Some(c.clone());
             }
-            if c.starts_with('/') || c.as_bytes().get(1) == Some(&b':') {
-                let marker = format!("/{}/", self.project_path);
-                if !self.project_path.is_empty()
-                    && let Some(at) = c.rfind(&marker)
-                    && let rel = &c[at + marker.len()..]
-                    && self.paths.contains(rel)
-                {
-                    return Some(rel.to_string());
-                }
+            if is_absolute(c)
+                && let Some(m) = &self.marker
+                && let Some(at) = c.rfind(m.as_str())
+                && let rel = &c[at + m.len()..]
+                && self.has(rel)
+            {
+                return Some(rel.to_string());
             }
         }
-        // the same file name, then the paths that end alike
-        let name = f.name.replace('\\', "/");
-        let name = name.rsplit('/').next().unwrap_or_default();
-        let list = self.by_name.get(name)?;
-        // a file whose whole path ends a name (the name has a directory of the
-        // runner before it): the longest, the most specific
-        let mut best: Option<&String> = None;
-        let mut tie = false;
-        for p in list {
-            let suffix = format!("/{p}");
-            if !candidates.iter().any(|c| c.ends_with(&suffix)) {
-                continue;
-            }
-            match best {
-                Some(b) if b.len() == p.len() => tie = true,
-                Some(b) if b.len() > p.len() => {}
-                _ => {
-                    best = Some(p);
-                    tie = false;
-                }
-            }
-        }
-        if best.is_some() {
-            return if tie { None } else { best.cloned() };
-        }
-        // a name that ends a file's path (it lacks a source root): only one may
-        let mut found = list.iter().filter(|p| candidates.iter().any(|c| p.ends_with(&format!("/{}", c.trim_start_matches('/')))));
-        match (found.next(), found.next()) {
-            (Some(p), None) => Some(p.clone()),
+        // a file of the same name that holds the whole name: a relative name is
+        // the file's path from a source root, its directories included; an
+        // absolute one has the runner's directories in front of the file's path
+        let list = self.by_name.get(name.rsplit('/').next().unwrap_or_default())?;
+        let absolute = is_absolute(&name);
+        let held: Vec<&str> = list
+            .iter()
+            .map(|&i| self.paths[i].as_str())
+            .filter(|p| if absolute { ends_with_path(&name, p) } else { ends_with_path(p, &name) })
+            .collect();
+        // the longest a source joined to the name ends with, else the only one
+        let mut joined: Vec<&str> = held.iter().copied().filter(|p| candidates.iter().any(|c| ends_with_path(c, p))).collect();
+        joined.sort_by_key(|p| std::cmp::Reverse(p.len()));
+        match (joined.as_slice(), held.as_slice()) {
+            ([a, b, ..], _) if a.len() == b.len() => None,
+            ([a, ..], _) | ([], [a]) => Some(a.to_string()),
             _ => None,
         }
     }
@@ -283,11 +286,7 @@ pub fn resolve_all(parsed: Parsed, repo: &RepoFiles) -> (Vec<CoverageFile>, i32)
             unresolved += 1;
             continue;
         };
-        let lines = by_path.entry(path).or_default();
-        for (n, h) in f.lines {
-            let e = lines.entry(n).or_insert(0);
-            *e = e.saturating_add(h);
-        }
+        add_hits(by_path.entry(path).or_default(), f.lines);
     }
     let files = by_path
         .into_iter()
@@ -304,11 +303,7 @@ pub fn resolve_all(parsed: Parsed, repo: &RepoFiles) -> (Vec<CoverageFile>, i32)
 pub fn merge(rows: Vec<CoverageFile>) -> BTreeMap<String, BTreeMap<i32, i64>> {
     let mut out: BTreeMap<String, BTreeMap<i32, i64>> = BTreeMap::new();
     for r in rows {
-        let m = out.entry(r.path).or_default();
-        for (n, h) in r.lines.into_iter().zip(r.hits) {
-            let e = m.entry(n).or_insert(0);
-            *e = e.saturating_add(h as i64);
-        }
+        add_hits(out.entry(r.path).or_default(), r.lines.into_iter().zip(r.hits.into_iter().map(i64::from)));
     }
     out
 }
@@ -316,34 +311,43 @@ pub fn merge(rows: Vec<CoverageFile>) -> BTreeMap<String, BTreeMap<i32, i64>> {
 /// Read and store a finished job's coverage report (a background job, once).
 pub async fn store(state: &AppState, build_id: i64) -> anyhow::Result<()> {
     let Some(b) = forgust_db::ci::build(&state.db, build_id).await? else { return Ok(()) };
-    let mut artifact = None;
-    for t in REPORT_TYPES {
-        if let Some(a) = forgust_db::ci::artifact(&state.db, build_id, t).await? {
-            artifact = Some(a);
-            break;
-        }
+    let artifacts: Vec<_> = forgust_db::ci::artifacts_of_build(&state.db, build_id)
+        .await?
+        .into_iter()
+        .filter(|a| REPORT_TYPES.contains(&a.file_type.as_str()))
+        .collect();
+    if artifacts.is_empty() {
+        return Ok(());
     }
-    let Some(a) = artifact else { return Ok(()) };
     let Some(pl) = forgust_db::ci::pipeline(&state.db, b.pipeline_id).await? else { return Ok(()) };
     let Some(project) = forgust_db::projects::find(&state.db, b.project_id).await? else { return Ok(()) };
-    let parsed = match crate::ci::reports::read(state, &a.blob_key, &a.file_format, MAX_BYTES).await {
-        Ok(data) => parse(&data),
-        Err(e) => Err(e.to_string()),
-    };
-    let (files, unresolved, error) = match parsed {
-        Ok(p) => {
-            let truncated = p.truncated;
-            let (paths, _) = state.storage.list_paths(b.project_id, &pl.sha, MAX_REPO_PATHS).await?;
-            let repo = RepoFiles::new(paths, &project.full_path);
-            let (files, unresolved) = resolve_all(p, &repo);
-            let note = truncated.then(|| format!("the report is larger than {MAX_FILES} files or {MAX_LINES} lines: the rest is left out"));
-            (files, unresolved, note)
+    // each report the job uploaded (`coverage_report`, the older `cobertura`);
+    // one that cannot be read is told, the others still count
+    let mut parsed = Parsed::default();
+    let mut error = None;
+    for a in artifacts {
+        match crate::ci::reports::read(state, &a.blob_key, &a.file_format, MAX_BYTES)
+            .await
+            .map_err(|e| e.to_string())
+            .and_then(|d| parse(&d))
+        {
+            Ok(p) => {
+                parsed.files.extend(p.files);
+                parsed.truncated |= p.truncated;
+            }
+            Err(e) => {
+                error.get_or_insert(e);
+            }
         }
-        Err(e) => (Vec::new(), 0, Some(e)),
-    };
+    }
+    let (paths, partial_tree) = state.storage.list_paths(b.project_id, &pl.sha, MAX_REPO_PATHS).await?;
+    let truncated = parsed.truncated || partial_tree;
+    let (files, unresolved) = resolve_all(parsed, &RepoFiles::new(paths, &project.full_path));
+    let report = forgust_db::ci::NewCoverageReport { build_id, pipeline_id: b.pipeline_id, unresolved, truncated, error: error.as_deref() };
     let mut tx = state.db.begin().await?;
-    forgust_db::ci::set_coverage_report(&mut tx, build_id, b.pipeline_id, &files, unresolved, error.as_deref()).await?;
+    forgust_db::ci::set_coverage_report(&mut tx, report, &files).await?;
     tx.commit().await?;
+    crate::ci::reports::read_out(state, &b);
     Ok(())
 }
 
@@ -411,8 +415,16 @@ mod tests {
     }
 
     fn repo() -> RepoFiles {
-        let paths =
-            ["src/cart/cart.py", "lib/cart/cart.py", "README.md", "src/main/java/com/acme/cart/Cart.java", "a/util.py", "b/util.py"];
+        let paths = [
+            "src/cart/cart.py",
+            "lib/cart/cart.py",
+            "README.md",
+            "src/main/java/com/acme/cart/Cart.java",
+            "Cart.java",
+            "config.py",
+            "a/util.py",
+            "b/util.py",
+        ];
         RepoFiles::new(paths.iter().map(|s| s.to_string()).collect(), "acme/api")
     }
 
@@ -437,6 +449,13 @@ mod tests {
         assert_eq!(r.resolve(&named("cart/cart.py", &[])), None);
         assert_eq!(r.resolve(&named("util.py", &[])), None);
         assert_eq!(r.resolve(&named("gone.py", &["/builds/acme/api"])), None);
+        // a shorter file of the same name is not the one named
+        assert_eq!(r.resolve(&named("build/generated/config.py", &["/builds/acme/api"])), None);
+        assert_eq!(
+            r.resolve(&named("/opt/app/build/generated/config.py", &[])).as_deref(),
+            Some("config.py"),
+            "absolute: what it ends with"
+        );
     }
 
     #[test]

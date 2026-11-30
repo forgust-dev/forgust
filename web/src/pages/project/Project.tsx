@@ -8,6 +8,7 @@ import { StatusBadge } from "./ci/Status";
 import { fetchers, keys } from "../../prefetch";
 import { Badge, CopyField, NotFound, Q, Spinner, Tile, StateBadge } from "../../components/ui";
 import { KeepNav, useSetNav } from "../../shell/nav";
+import { useCiLive } from "../../shell/live";
 import { Blame, Blob, Tree, useResolved } from "./Code";
 import { CodeLayout } from "./FileTree";
 import { Commit, Commits } from "./History";
@@ -178,6 +179,8 @@ function ReleaseRoute({ ctx, more }: { ctx: Ctx; more: string[] }) {
 
 export function ProjectPage({ id, fullPath, rest }: { id: number; fullPath: string; rest: string }) {
   const q = useQuery({ queryKey: keys.project(id), queryFn: () => fetchers.project(id) });
+  // every page of the project follows its CI: what CI feeds refreshes as jobs end
+  useCiLive(id);
   const [gitRef, setRef] = useState<string | undefined>();
   const top = rest.split("/")[0];
   // the Smart View's graph takes the room a wide screen has; the web IDE, the whole window

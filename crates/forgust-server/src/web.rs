@@ -60,10 +60,11 @@ pub async fn fallback(State(state): State<AppState>, req: Request) -> Response {
     // GitLab's coverage badge: /<project>/badges/<ref>/coverage.svg (or /-/badges/);
     // not a project's page (a file of that name under /-/blob/ is the file)
     if let Some(rest) = path.trim_start_matches('/').strip_suffix("/coverage.svg")
-        && !badge_candidates(rest).is_empty()
+        && let readings = badge_candidates(rest)
+        && !readings.is_empty()
     {
-        let rest = rest.to_string();
-        return match coverage_badge(&state, req, &rest).await {
+        let readings: Vec<(String, String)> = readings.into_iter().map(|(p, r)| (p.to_string(), percent_decode(r))).collect();
+        return match coverage_badge(&state, req, readings).await {
             Ok(r) => r,
             Err(e) => e.into_response(),
         };
@@ -109,7 +110,9 @@ struct BadgeQuery {
 /// slashes; a project's path has no `-` segment (what follows one is a page of
 /// it, such as a file under `/-/blob/`).
 fn badge_candidates(rest: &str) -> Vec<(&str, &str)> {
-    rest.match_indices("/badges/")
+    // every `/` that starts `/badges/` (a project named `badges` overlaps it)
+    rest.match_indices('/')
+        .filter(|(at, _)| rest[*at..].starts_with("/badges/"))
         .filter_map(|(at, _)| {
             let project_path = rest[..at].strip_suffix("/-").unwrap_or(&rest[..at]);
             let git_ref = &rest[at + "/badges/".len()..];
@@ -119,16 +122,17 @@ fn badge_candidates(rest: &str) -> Vec<(&str, &str)> {
         .collect()
 }
 
-/// The badge of the first reading that names a project the viewer may read.
-async fn coverage_badge(state: &AppState, req: Request, rest: &str) -> Result<Response, ApiError> {
+/// The badge of the longest reading that names a project the viewer may read
+/// (the longest project path wins, as for Pages).
+async fn coverage_badge(state: &AppState, req: Request, readings: Vec<(String, String)>) -> Result<Response, ApiError> {
     let (mut parts, _) = req.into_parts();
     let Viewer(v) = Viewer::from_request_parts(&mut parts, state).await?;
     let q: BadgeQuery = axum::extract::Query::try_from_uri(&parts.uri).map(|q| q.0).unwrap_or_default();
     let mut found = None;
-    for (project_path, git_ref) in badge_candidates(rest) {
-        match project_for(state, &v, project_path, ProjectAction::ReadCode).await {
+    for (project_path, git_ref) in readings.into_iter().rev() {
+        match project_for(state, &v, &project_path, ProjectAction::ReadCode).await {
             Ok(p) => {
-                found = Some((p, percent_decode(git_ref)));
+                found = Some((p, git_ref));
                 break;
             }
             Err(ApiError::NotFound) => continue,
@@ -136,7 +140,7 @@ async fn coverage_badge(state: &AppState, req: Request, rest: &str) -> Result<Re
         }
     }
     let (p, git_ref) = found.ok_or(ApiError::NotFound)?;
-    let coverage = forgust_db::ci::badge_coverage(&state.db, p.id, &git_ref, q.job.as_deref()).await?.flatten();
+    let coverage = forgust_db::ci::badge_coverage(&state.db, p.id, &git_ref, q.job.as_deref()).await?;
     let svg = badge_svg(&q, coverage);
     let mut r = Response::new(Body::from(svg));
     let h = r.headers_mut();
@@ -326,5 +330,7 @@ mod badge_tests {
         assert_eq!(badge_candidates("acme/api/-/blob/main/docs/badges/main"), vec![]);
         assert_eq!(badge_candidates("acme/api/-/raw/main/badges/x"), vec![]);
         assert_eq!(badge_candidates("badges/main"), vec![]);
+        // a project named badges
+        assert_eq!(badge_candidates("acme/badges/badges/main"), vec![("acme", "badges/main"), ("acme/badges", "main")]);
     }
 }

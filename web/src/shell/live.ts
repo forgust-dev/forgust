@@ -103,7 +103,10 @@ export function useCiLive(pid: number) {
       pid,
       window.setTimeout(() => {
         ciTimers.delete(pid);
-        for (const key of ["pipelines", "pipeline", "job", "commit-statuses", "mr-pipelines"]) qc.invalidateQueries({ queryKey: [key, pid] });
+        // and what a finished job's reports feed (once read, in the background,
+        // the job's event comes again)
+        for (const key of ["pipelines", "pipeline", "job", "commit-statuses", "mr-pipelines", "mr-tests", "mr-coverage", "mr-coverage-change"])
+          qc.invalidateQueries({ queryKey: [key, pid] });
       }, 250),
     );
   });

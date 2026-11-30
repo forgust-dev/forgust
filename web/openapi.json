@@ -12085,7 +12085,8 @@
         "description": "What a job's coverage report holds, for its page.",
         "required": [
           "files",
-          "unresolved"
+          "unresolved",
+          "truncated"
         ],
         "properties": {
           "error": {
@@ -12093,11 +12094,15 @@
               "string",
               "null"
             ],
-            "description": "Set when the report could not be read."
+            "description": "Set when a report could not be read."
           },
           "files": {
             "type": "integer",
             "format": "int32"
+          },
+          "truncated": {
+            "type": "boolean",
+            "description": "Read only in part: the report or the repository is larger than the limits."
           },
           "unresolved": {
             "type": "integer",
