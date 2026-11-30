@@ -1,0 +1,16 @@
+---
+paths:
+  - "crates/**/*.rs"
+---
+- Queries live in `forgust-db`, with `sqlx::query!`/`query_as!`; SQL built at run time only with `sqlx::QueryBuilder` and binds, never `format!`
+- Writes that go together share a transaction; large inserts go in batches, not a row per statement
+- A v1 handler has `#[utoipa::path]` and a doc comment (it becomes the OpenAPI description), its route in `api/mod.rs` and its path in `api/openapi.rs`; `v4/` follows GitLab's API and field names
+- What the viewer may not see is `ApiError::NotFound`, never `Forbidden`: a private project's existence must not leak
+- Authorize with `project_for(…, ProjectAction::…)` and the narrowest action: `ReadCode` for code and CI data, `Push` to change them, `Admin` for settings
+- Changes an owner or administrator would want to trace go through `services::audit`, with the event added to `services/audit_events.rs` (debug builds fail on one it doesn't list)
+- Slow work or work that can fail outside the request (reading a report, a network call, a scan) is a task in `jobs.rs` with a `job_key`, enqueued in the same transaction as what triggers it; when its result lands, publish an `Event`: the web app only refetches on events
+- Untrusted input (reports, archives, uploads, YAML) is bounded: compressed size, inflated size, counts; past a limit keep what was read and say so; a file that can't be read is recorded, not a failed job; XML through the helpers in `ci/reports.rs`
+- No `unwrap()`/`expect()` on what a request or a file can make fail (tests may)
+- Non-API URLs are matched in `web.rs`'s `fallback`; a project's own pages are under `/-/`, so a new route never claims a path with a `-` segment
+- Integration tests: `#[sqlx::test(migrator = "forgust_db::MIGRATOR")]` with `TestServer` from `tests/common`, in the existing file of the area
+- A new setting goes in `forgust.example.toml`, commented, with its default; a user-visible feature updates the README's feature list
