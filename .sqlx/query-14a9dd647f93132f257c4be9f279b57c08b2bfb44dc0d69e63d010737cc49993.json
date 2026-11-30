@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT * FROM (\n             SELECT DISTINCT ON (p.ref) p.ref AS \"tag!\", p.iid AS \"iid!\", p.finished_at AS \"finished_at!\",\n                    (SELECT avg(b.coverage) FROM ci_builds b WHERE b.pipeline_id = p.id AND NOT b.retried AND b.coverage IS NOT NULL) AS log,\n                    c.lines AS \"lines?\", c.covered AS \"covered?\"\n               FROM ci_pipelines p LEFT JOIN ci_pipeline_coverage c ON c.pipeline_id = p.id\n              WHERE p.project_id = $1 AND p.tag AND p.status = 'success' AND p.finished_at IS NOT NULL\n                AND NOT is_system_source(p.source) AND p.source <> 'parent_pipeline'\n              ORDER BY p.ref, p.id DESC\n           ) t WHERE log IS NOT NULL OR \"lines?\" IS NOT NULL\n           ORDER BY \"finished_at!\" DESC LIMIT 20",
+  "query": "SELECT * FROM (\n             SELECT DISTINCT ON (p.ref) p.ref AS \"tag!\", p.iid AS \"iid!\", p.finished_at AS \"finished_at!\",\n                    pipeline_log_coverage(p.id) AS log,\n                    c.lines AS \"lines?\", c.covered AS \"covered?\"\n               FROM ci_pipelines p LEFT JOIN ci_pipeline_coverage c ON c.pipeline_id = p.id\n              WHERE p.project_id = $1 AND p.status = 'success' AND p.finished_at IS NOT NULL\n                AND analytics_pipeline(p.source, p.tag, p.merge_request_id, p.ref, NULL, 'tag')\n              ORDER BY p.ref, p.id DESC\n           ) t WHERE log IS NOT NULL OR \"lines?\" IS NOT NULL\n           ORDER BY \"finished_at!\" DESC LIMIT 20",
   "describe": {
     "columns": [
       {
@@ -79,5 +79,5 @@
       false
     ]
   },
-  "hash": "47eae78ab3b9183a3883a545949542abc9cc36fd8997556e3e401759b671c063"
+  "hash": "14a9dd647f93132f257c4be9f279b57c08b2bfb44dc0d69e63d010737cc49993"
 }

@@ -1,14 +1,14 @@
 import { Link, useSearchParams } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
 import { api, bytes, timeAgo, type S } from "../../api/client";
-import { Badge, Card, Q, Stat } from "../../components/ui";
+import { Card, Q, Stat } from "../../components/ui";
 import { Select } from "../../components/controls";
-import { ColumnChart, Distribution, Gantt, LineChart, span } from "../../components/charts";
+import { ColumnChart, Distribution, Gantt, LineChart, QueueTimes, day, percent, points, span } from "../../components/charts";
 import { criticalPath, pipelineQuery } from "./ci/Pipelines";
 import type { Ctx } from "./Project";
 import type { Period, Scope } from "./Analytics";
 
-const KINDS = [
+const KINDS: { value: S["RefKind"]; label: string }[] = [
   { value: "all", label: "Every ref" },
   { value: "default", label: "Default branch" },
   { value: "merge_request", label: "Merge requests" },
@@ -16,15 +16,11 @@ const KINDS = [
   { value: "other", label: "Other branches" },
 ];
 
-const week = (d: string) => new Date(`${d}T00:00:00`).toLocaleDateString(undefined, { month: "short", day: "numeric" });
-const percent = (n: number, of: number) => (of > 0 ? `${Math.round((n / of) * 1000) / 10} %` : "–");
-const pct = (v?: number | null) => (v == null ? "–" : `${Math.round(v * 10) / 10} %`);
-
 /** A project's CI over the period: pipelines, jobs, stages, runner wait, artifacts. */
 export function CiTab({ scope, days }: { scope: Scope; days: Period }) {
   const [params, setParams] = useSearchParams();
-  const kind = KINDS.some((k) => k.value === params.get("ref")) ? (params.get("ref") as string) : "all";
-  const setKind = (k: string) =>
+  const kind = KINDS.find((k) => k.value === params.get("ref"))?.value ?? "all";
+  const setKind = (k: S["RefKind"]) =>
     setParams(
       (p) => {
         if (k === "all") p.delete("ref");
@@ -41,20 +37,12 @@ export function CiTab({ scope, days }: { scope: Scope; days: Period }) {
   return (
     <>
       <div className="analytics-filters">
-        <Select label="Pipelines of" value={kind} onChange={setKind} options={KINDS} style={{ width: 200 }} />
+        <Select label="Pipelines of" value={kind} onChange={(k) => setKind(k as S["RefKind"])} options={KINDS} style={{ width: 200 }} />
       </div>
       <Q q={q}>
         {(c) => {
           const pl = c.pipelines;
-          const weeks = c.weeks.map((w) => ({ ...w, label: week(w.week) }));
-          const failing = c.jobs
-            .filter((j) => j.failed + j.allowed_failures > 0)
-            .sort((a, b) => b.failed - a.failed || b.allowed_failures - a.allowed_failures)
-            .slice(0, 10);
-          const slowest = [...c.jobs]
-            .filter((j) => j.duration.p50 != null)
-            .sort((a, b) => (b.duration.p50 ?? 0) - (a.duration.p50 ?? 0))
-            .slice(0, 10);
+          const weeks = c.weeks.map((w) => ({ ...w, label: day(w.week) }));
           return (
             <>
               <div className="stat-grid analytics-stats">
@@ -101,13 +89,13 @@ export function CiTab({ scope, days }: { scope: Scope; days: Period }) {
                   />
                 </Card>
                 <Card title="Failing jobs">
-                  {failing.length === 0 ? (
+                  {c.failing.length === 0 ? (
                     <p className="small muted" style={{ margin: 0 }}>
                       No job failed in this period.
                     </p>
                   ) : (
                     <div className="analytics-table" role="table" aria-label="Failing jobs">
-                      {failing.map((j) => (
+                      {c.failing.map((j) => (
                         <div className="item small" role="row" key={j.name}>
                           <span className="grow ellipsis" role="cell">
                             <span className="mono-ish">{j.name}</span> <span className="faint">{j.stage}</span>
@@ -127,7 +115,7 @@ export function CiTab({ scope, days }: { scope: Scope; days: Period }) {
                   <Distribution
                     label="Slowest jobs, median duration"
                     format={span}
-                    rows={slowest.map((j) => ({ key: j.name, label: <span className="mono-ish">{j.name}</span>, value: j.duration.p50 ?? 0 }))}
+                    rows={c.slowest.map((j) => ({ key: j.name, label: <span className="mono-ish">{j.name}</span>, value: j.duration.p50 ?? 0 }))}
                   />
                 </Card>
                 <Card title="Stages">
@@ -139,21 +127,7 @@ export function CiTab({ scope, days }: { scope: Scope; days: Period }) {
                       No job was picked up in this period.
                     </p>
                   ) : (
-                    <div className="analytics-table" role="table" aria-label="Waiting for a runner, by tags">
-                      {c.queue.map((x) => (
-                        <div className="item small" role="row" key={x.tags.join(",")}>
-                          <span className="grow" role="cell">
-                            {x.tags.length ? x.tags.map((t) => <Badge key={t}>{t}</Badge>) : <span className="muted">untagged</span>}
-                          </span>
-                          <span className="muted" role="cell">
-                            {x.wait.count} jobs · 95 % within {span(x.wait.p95)}
-                          </span>
-                          <span className="mono" role="cell">
-                            {span(x.wait.p50)}
-                          </span>
-                        </div>
-                      ))}
-                    </div>
+                    <QueueTimes label="Waiting for a runner, by tags" rows={c.queue} />
                   )}
                 </Card>
                 <Card title="Artifacts">
@@ -222,8 +196,6 @@ function CriticalPath({ ctx, iid }: { ctx: Ctx; iid?: number | null }) {
   );
 }
 
-const lineCoverage = (p: { lines?: number | null; covered?: number | null }) => (p.lines ? ((p.covered ?? 0) / p.lines) * 100 : null);
-
 /** A project's coverage over the period: the default branch per day, each job's, each tag's. */
 export function CoverageTab({ ctx, days }: { ctx: Ctx; days: Period }) {
   const q = useQuery({
@@ -236,9 +208,9 @@ export function CoverageTab({ ctx, days }: { ctx: Ctx; days: Period }) {
       {(c) => {
         const first = c.days[0];
         const last = c.days[c.days.length - 1];
-        const value = (p?: S["CoveragePoint"]) => (p ? (lineCoverage(p) ?? p.coverage ?? null) : null);
+        const value = (p?: S["CoveragePoint"]) => p?.percent ?? null;
         const change = first && last && first !== last ? (value(last) ?? 0) - (value(first) ?? 0) : null;
-        const label = (d: string) => new Date(`${d}T00:00:00`).toLocaleDateString(undefined, { month: "short", day: "numeric" });
+        const label = day;
         const hasLines = c.days.some((d) => d.lines);
         const hasLogs = c.days.some((d) => d.coverage != null);
         if (c.days.length === 0 && c.tags.length === 0)
@@ -255,20 +227,16 @@ export function CoverageTab({ ctx, days }: { ctx: Ctx; days: Period }) {
             <div className="stat-grid analytics-stats">
               <Stat
                 label="Coverage"
-                value={pct(value(last))}
+                value={percent(value(last))}
                 hint={
                   last
-                    ? `${hasLines && lineCoverage(last) != null ? `${last.covered} of ${last.lines} lines · ` : ""}pipeline #${last.pipeline_iid}, ${timeAgo(last.finished_at)}`
+                    ? `${hasLines && last.lines ? `${last.covered} of ${last.lines} lines · ` : ""}pipeline #${last.pipeline_iid}, ${timeAgo(last.finished_at)}`
                     : "none in this period"
                 }
                 to={last ? `${ctx.web}/-/pipelines/${last.pipeline_iid}` : undefined}
               />
-              <Stat
-                label="Change"
-                value={change == null ? "–" : `${change >= 0 ? "+" : "−"}${Math.abs(Math.round(change * 10) / 10)} pts`}
-                hint={first ? `since ${label(first.day)}` : "nothing to compare"}
-              />
-              {hasLines && hasLogs && <Stat label="From job logs" value={pct(last?.coverage)} hint="average of the jobs' coverage keyword" />}
+              <Stat label="Change" value={change == null ? "–" : points(change)} hint={first ? `since ${label(first.day)}` : "nothing to compare"} />
+              {hasLines && hasLogs && <Stat label="From job logs" value={percent(last?.coverage)} hint="average of the jobs' coverage keyword" />}
             </div>
             <div className="analytics-grid">
               <Card title="Default branch">
@@ -277,9 +245,9 @@ export function CoverageTab({ ctx, days }: { ctx: Ctx; days: Period }) {
                   series={[...(hasLines ? [{ label: "Lines", tone: "ok" as const }] : []), ...(hasLogs ? [{ label: "Job logs", tone: "info" as const }] : [])]}
                   points={c.days.map((d) => ({
                     label: label(d.day),
-                    values: [...(hasLines ? [lineCoverage(d)] : []), ...(hasLogs ? [d.coverage ?? null] : [])],
+                    values: [...(hasLines ? [d.lines ? (d.percent ?? null) : null] : []), ...(hasLogs ? [d.coverage ?? null] : [])],
                   }))}
-                  format={pct}
+                  format={(v) => percent(v)}
                   fromZero={false}
                 />
               </Card>
@@ -296,10 +264,10 @@ export function CoverageTab({ ctx, days }: { ctx: Ctx; days: Period }) {
                             {j.name}
                           </span>
                           <span className="muted" role="cell">
-                            {j.days.length > 1 ? `${d >= 0 ? "+" : "−"}${Math.abs(Math.round(d * 10) / 10)} pts` : ""}
+                            {j.days.length > 1 ? points(d) : ""}
                           </span>
                           <span className="mono" role="cell">
-                            {pct(b.coverage)}
+                            {percent(b.coverage)}
                           </span>
                         </div>
                       );
@@ -321,7 +289,7 @@ export function CoverageTab({ ctx, days }: { ctx: Ctx; days: Period }) {
                           {timeAgo(t.finished_at)}
                         </span>
                         <span className="mono" role="cell">
-                          {pct(lineCoverage(t) ?? t.coverage)}
+                          {percent(t.percent)}
                         </span>
                       </div>
                     ))}
@@ -339,8 +307,6 @@ export function CoverageTab({ ctx, days }: { ctx: Ctx; days: Period }) {
     </Q>
   );
 }
-
-const pctOf = (n: number, of: number) => (of > 0 ? `${Math.round((n / of) * 100)} %` : "–");
 
 /** A group's projects side by side over the period. */
 export function ProjectsTab({ scope, days }: { scope: Scope; days: Period }) {
@@ -385,9 +351,9 @@ export function ProjectsTab({ scope, days }: { scope: Scope; days: Period }) {
                         <td className="num">{p.open_issues}</td>
                         <td className="num">{p.open_merge_requests}</td>
                         <td className="num" title={`${p.pipelines_success} passed · ${p.pipelines_failed} failed`}>
-                          {pctOf(p.pipelines_success, p.pipelines_success + p.pipelines_failed)}
+                          {percent(p.pipelines_success, p.pipelines_success + p.pipelines_failed)}
                         </td>
-                        <td className="num">{pct(p.coverage)}</td>
+                        <td className="num">{percent(p.coverage)}</td>
                       </tr>
                     ))}
                   </tbody>
@@ -395,7 +361,7 @@ export function ProjectsTab({ scope, days }: { scope: Scope; days: Period }) {
               </div>
             </Card>
             <p className="small faint" style={{ margin: 0 }}>
-              Projects of this group and its subgroups whose code you can read{g.truncated ? ": the 200 most active" : ""}. Coverage: the default branch&apos;s latest.
+              Projects of this group and its subgroups whose code you can read{g.truncated ? `: the ${g.limit} most active` : ""}. Coverage: the default branch&apos;s latest.
             </p>
           </>
         )

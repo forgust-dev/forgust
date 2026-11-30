@@ -6333,8 +6333,8 @@ export interface components {
             runners_paused: number;
         };
         CiAnalytics: {
-            /** @description The jobs that ran most, at most 100. */
-            jobs: components["schemas"]["JobStats"][];
+            /** @description The jobs that failed most (allowed failures after), at most 10. */
+            failing: components["schemas"]["JobStats"][];
             /**
              * Format: int64
              * @description The newest pipeline of the default branch that passed: its critical path is shown.
@@ -6342,9 +6342,11 @@ export interface components {
             latest_default_pipeline_iid?: number | null;
             pipelines: components["schemas"]["PipelineTotals"];
             queue: components["schemas"]["QueueTime"][];
-            ref_kind: string;
+            ref_kind: components["schemas"]["RefKind"];
             /** Format: date-time */
             since: string;
+            /** @description The jobs with the longest median duration, at most 10. */
+            slowest: components["schemas"]["JobStats"][];
             stages: components["schemas"]["StageStats"][];
             /** @description Every week of the period, oldest first, named by its Monday. */
             weeks: components["schemas"]["CiWeek"][];
@@ -6692,6 +6694,11 @@ export interface components {
             finished_at: string;
             /** Format: int32 */
             lines?: number | null;
+            /**
+             * Format: double
+             * @description What to show, in percent: the line coverage of the reports, else the job logs'.
+             */
+            percent?: number | null;
             /** Format: int64 */
             pipeline_iid: number;
         };
@@ -7209,8 +7216,9 @@ export interface components {
             web_url: string;
         };
         GroupProjects: {
+            limit: number;
             projects: components["schemas"]["ProjectSummary"][];
-            /** @description The group has more projects than its analytics count: only the most active are. */
+            /** @description The group has more projects than its analytics count: only the `limit` most active are. */
             truncated: boolean;
         };
         GroupRenovate: {
@@ -9156,6 +9164,12 @@ export interface components {
             /** @description One of the account's recovery codes (case, dashes and spaces do not matter). */
             code: string;
         };
+        /**
+         * @description Which pipelines: of every ref, of the default branch, of merge requests,
+         *     of tags, or of the other branches (`analytics_pipeline` in SQL).
+         * @enum {string}
+         */
+        RefKind: "all" | "default" | "merge_request" | "tag" | "other";
         RefResolved: {
             commit: string;
             path: string;
@@ -12176,8 +12190,8 @@ export interface operations {
             path: {
                 /** @description The period, in days up to now: 7 to 365 (90 by default). */
                 days: number | null;
-                /** @description `all` (default), `default` (the default branch), `merge_request`, `tag` or `other` (the other branches). */
-                ref_kind: string | null;
+                /** @description The pipelines of every ref (default), of the default branch, of merge requests, of tags, or of the other branches. */
+                ref_kind: components["schemas"]["RefKind"];
             };
             cookie?: never;
         };
@@ -13343,8 +13357,8 @@ export interface operations {
             path: {
                 /** @description The period, in days up to now: 7 to 365 (90 by default). */
                 days: number | null;
-                /** @description `all` (default), `default` (the default branch), `merge_request`, `tag` or `other` (the other branches). */
-                ref_kind: string | null;
+                /** @description The pipelines of every ref (default), of the default branch, of merge requests, of tags, or of the other branches. */
+                ref_kind: components["schemas"]["RefKind"];
             };
             cookie?: never;
         };

@@ -1,25 +1,19 @@
 import { Link, useSearchParams } from "react-router-dom";
-import { useQuery } from "@tanstack/react-query";
-import { api, timeAgo, type S } from "../../api/client";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useProjectEvents } from "../../shell/live";
+import { api, plural, timeAgo, type S } from "../../api/client";
 import { Card, ListHead, Q, Stat, Tabs } from "../../components/ui";
 import { CiTab, CoverageTab, ProjectsTab } from "./AnalyticsCi";
 import { Segmented } from "../../components/controls";
-import { ColumnChart, Distribution, LineChart, Timeline, span } from "../../components/charts";
+import { ColumnChart, Distribution, LineChart, Timeline, day, span } from "../../components/charts";
 import type { Ctx } from "./Project";
 
-export const PERIODS = [
+const PERIODS = [
   { value: "30", label: "30 days" },
   { value: "90", label: "90 days" },
   { value: "365", label: "1 year" },
 ] as const;
 export type Period = (typeof PERIODS)[number]["value"];
-
-export const week = (d: string) =>
-  new Date(`${d}T00:00:00`).toLocaleDateString(undefined, {
-    month: "short",
-    day: "numeric",
-  });
-export const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
 
 /** A timing's median as the number, its 90th percentile and how many it covers under it. */
 function TimingStat({ label, t, of, extra }: { label: string; t: S["Timing"]; of: string; extra?: string }) {
@@ -63,7 +57,7 @@ function Contributors({ scope, c }: { scope: Scope; c?: S["Contributors"] }) {
                   { label: "Active", tone: "neutral" },
                   { label: "New", tone: "ok" },
                 ]}
-                points={c.weeks.map((w) => ({ label: week(w.week), values: [w.active, w.new] }))}
+                points={c.weeks.map((w) => ({ label: day(w.week), values: [w.active, w.new] }))}
               />
               {c.truncated && (
                 <p className="small faint" style={{ margin: 0 }}>
@@ -197,8 +191,14 @@ function HealthTab({ scope, days }: { scope: Scope; days: Period }) {
     queryKey: ["analytics", scope.api, "contributors", days],
     queryFn: () => api.get<S["Contributors"]>(`${scope.api}/analytics/contributors?days=${days}`),
     placeholderData: (prev) => prev,
-    // the first count runs in the background: ask again until it is there (for two minutes at most)
-    refetchInterval: (query) => (query.state.data && !query.state.data.counted && query.state.dataUpdateCount < 40 ? 3000 : false),
+    // a group's first count runs in the background, project by project: ask again for two minutes at most
+    // (a project's page hears it, below)
+    refetchInterval: (query) => (!scope.ctx && query.state.data && !query.state.data.counted && query.state.dataUpdateCount < 40 ? 3000 : false),
+  });
+  // counted again in the background (a push, a release): read again
+  const qc = useQueryClient();
+  useProjectEvents(scope.ctx?.p.id, (ev) => {
+    if (ev.type === "contributors") qc.invalidateQueries({ queryKey: ["analytics", scope.api, "contributors"] });
   });
   return (
     <>
@@ -207,7 +207,7 @@ function HealthTab({ scope, days }: { scope: Scope; days: Period }) {
           const i = h.issues;
           const m = h.merge_requests;
           const r = h.releases;
-          const weeks = h.weeks.map((w) => ({ ...w, label: week(w.week) }));
+          const weeks = h.weeks.map((w) => ({ ...w, label: day(w.week) }));
           return (
             <>
               <div className="stat-grid analytics-stats">

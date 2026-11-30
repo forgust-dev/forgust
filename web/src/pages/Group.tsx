@@ -19,6 +19,7 @@ import { chunk } from "../lazy";
 // the charts load with the first visit of a group's analytics
 const analytics = chunk(() => import("./project/Analytics"));
 const Analytics = analytics.page((m) => m.Analytics);
+type AnalyticsTab = import("./project/Analytics").AnalyticsTab;
 
 export function GroupPage({ id, rest }: { id: number; fullPath: string; rest: string }) {
   const g = useQuery({ queryKey: keys.group(id), queryFn: () => fetchers.group(id) });
@@ -27,7 +28,7 @@ export function GroupPage({ id, rest }: { id: number; fullPath: string; rest: st
       {g.isLoading && <KeepNav />}
       <Q q={g}>
         {(group) => {
-          const tab = rest.split("/")[0];
+          const [tab, ...more] = rest.split("/");
           return (
             <>
               <GroupNav group={group} tab={tab} />
@@ -57,9 +58,9 @@ export function GroupPage({ id, rest }: { id: number; fullPath: string; rest: st
                 </div>
               )}
               {tab === "analytics" &&
-                (group.kind === "group" && ["", "ci", "projects"].includes(rest.split("/")[1] ?? "") && rest.split("/").length <= 2 ? (
+                (group.kind === "group" && more.length <= 1 && ["", "ci", "projects"].includes(more[0] ?? "") ? (
                   <Suspense fallback={<Spinner page />}>
-                    <Analytics scope={{ api: `/groups/${id}`, web: `/${group.full_path}` }} tab={(rest.split("/")[1] || "health") as "health" | "ci" | "projects"} />
+                    <Analytics scope={{ api: `/groups/${id}`, web: `/${group.full_path}` }} tab={(more[0] || "health") as AnalyticsTab} />
                   </Suspense>
                 ) : (
                   <NotFound />

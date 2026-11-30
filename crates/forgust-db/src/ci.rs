@@ -1063,8 +1063,18 @@ pub async fn set_build_user(e: impl PgExecutor<'_>, id: i64, user_id: i64) -> Re
     Ok(())
 }
 
-pub async fn mark_retried(e: impl PgExecutor<'_>, id: i64) -> Result<()> {
-    sqlx::query!("UPDATE ci_builds SET retried = true WHERE id = $1", id).execute(e).await?;
+/// Mark a job replaced by a newer attempt; its coverage report stops counting in its pipeline's.
+pub async fn mark_retried(conn: &mut PgConnection, id: i64) -> Result<()> {
+    let r = sqlx::query!(
+        r#"UPDATE ci_builds SET retried = true WHERE id = $1
+           RETURNING pipeline_id, EXISTS (SELECT 1 FROM ci_build_coverage_reports c WHERE c.build_id = $1) AS "reported!""#,
+        id
+    )
+    .fetch_one(&mut *conn)
+    .await?;
+    if r.reported {
+        crate::analytics_ci::refresh_pipeline_coverage(&mut *conn, r.pipeline_id).await?;
+    }
     Ok(())
 }
 
@@ -1906,6 +1916,8 @@ pub async fn set_coverage_report(conn: &mut PgConnection, r: NewCoverageReport<'
             .execute(&mut *conn)
             .await?;
     }
+    // the pipeline's totals, for the coverage history (Analytics)
+    crate::analytics_ci::refresh_pipeline_coverage(&mut *conn, pipeline_id).await?;
     Ok(())
 }
 

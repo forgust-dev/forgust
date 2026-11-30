@@ -33,27 +33,29 @@ fn sample(name: &str, labels: &[(&str, &str)], value: Option<f64>) -> Option<Sam
     value.map(|value| Sample { name: name.into(), labels: labels.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect(), value })
 }
 
-/// A project's numbers, from the same queries as its Analytics page.
+/// A project's numbers, from the queries of its Analytics page that give them.
 pub async fn samples(state: &AppState, project_id: i64) -> anyhow::Result<Vec<Sample>> {
     let since = Utc::now() - Duration::days(PERIOD_DAYS);
     let ids = [project_id];
-    let h = forgust_db::analytics::project_health(&state.db, &ids, since).await?;
+    let issues = forgust_db::analytics::issue_health(&state.db, &ids, since).await?;
+    let mrs = forgust_db::analytics::merge_request_health(&state.db, &ids, since).await?;
+    let (open_issues, open_mrs) = forgust_db::analytics::open_age(&state.db, &ids).await?;
     let ci = forgust_db::analytics_ci::pipeline_totals(&state.db, &ids, since, "all").await?;
-    let summary = forgust_db::analytics::project_summaries(&state.db, &ids, since).await?;
-    let people = forgust_db::analytics_people::contributors(&state.db, &ids, since).await?;
+    let coverage = forgust_db::analytics::default_branch_coverage(&state.db, project_id).await?;
+    let authors = forgust_db::analytics_people::author_count(&state.db, project_id, since).await?;
     let open = |a: &forgust_db::analytics::OpenAge| (a.week + a.month + a.quarter + a.year + a.older) as f64;
     Ok([
-        sample("issue_first_response_seconds", &[], h.issues.first_response.p50),
-        sample("merge_request_first_review_seconds", &[], h.merge_requests.first_review.p50),
-        sample("merge_request_time_to_merge_seconds", &[], h.merge_requests.time_to_merge.p50),
-        sample("open_issues", &[], Some(open(&h.issues.open_age))),
-        sample("open_merge_requests", &[], Some(open(&h.merge_requests.open_age))),
+        sample("issue_first_response_seconds", &[], issues.first_response.p50),
+        sample("merge_request_first_review_seconds", &[], mrs.first_review.p50),
+        sample("merge_request_time_to_merge_seconds", &[], mrs.time_to_merge.p50),
+        sample("open_issues", &[], Some(open(&open_issues))),
+        sample("open_merge_requests", &[], Some(open(&open_mrs))),
         sample("pipeline_duration_seconds", &[("quantile", "0.5")], ci.duration.p50),
         sample("pipeline_duration_seconds", &[("quantile", "0.95")], ci.duration.p95),
         sample("pipelines_30d", &[("status", "success")], Some(ci.success as f64)),
         sample("pipelines_30d", &[("status", "failed")], Some(ci.failed as f64)),
-        sample("coverage_percent", &[], summary.first().and_then(|s| s.coverage)),
-        sample("contributors_30d", &[], people.counted.then_some(people.authors as f64)),
+        sample("coverage_percent", &[], coverage),
+        sample("contributors_30d", &[], authors.map(|n| n as f64)),
     ]
     .into_iter()
     .flatten()

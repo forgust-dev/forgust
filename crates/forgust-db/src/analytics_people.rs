@@ -23,12 +23,9 @@ pub async fn rollup_state(e: impl PgExecutor<'_>, project_id: i64) -> Result<Opt
         .await
 }
 
-/// Forget a project's rollup (no default branch any more, or counted again from scratch).
-pub async fn clear_rollup(conn: &mut PgConnection, project_id: i64, keep_state: bool) -> Result<()> {
+/// Forget a project's commit counts (before counting them again from scratch).
+pub async fn clear_rollup(conn: &mut PgConnection, project_id: i64) -> Result<()> {
     sqlx::query!("DELETE FROM commit_activity WHERE project_id = $1", project_id).execute(&mut *conn).await?;
-    if !keep_state {
-        sqlx::query!("DELETE FROM commit_activity_state WHERE project_id = $1", project_id).execute(&mut *conn).await?;
-    }
     Ok(())
 }
 
@@ -210,9 +207,7 @@ pub async fn contributors(db: &sqlx::PgPool, projects: &[i64], since: DateTime<U
              SELECT author_email, (array_agg(author_name ORDER BY day DESC))[1] AS name, sum(commits)::bigint AS commits
                FROM commit_activity WHERE project_id = ANY($1) AND day >= $2::timestamptz::date GROUP BY author_email
            )
-           SELECT p.name AS "name!", p.commits AS "commits!", f.first AS "first!",
-                  (SELECT u.username FROM confirmed_emails c JOIN users u ON u.id = c.user_id
-                    WHERE c.email = p.author_email AND u.state = 'active' ORDER BY u.id LIMIT 1) AS username
+           SELECT p.author_email AS "email!", p.name AS "name!", p.commits AS "commits!", f.first AS "first!"
              FROM period p JOIN firsts f USING (author_email)
             ORDER BY p.commits DESC, p.author_email"#,
         projects,
@@ -240,14 +235,18 @@ pub async fn contributors(db: &sqlx::PgPool, projects: &[i64], since: DateTime<U
     .await?;
     let reviewers = sqlx::query!(
         r#"WITH ev AS (
+             -- as the health page's first review: of merge requests people (not bots) opened
              SELECT n.author_id AS who, n.merge_request_id AS mr
-               FROM notes n JOIN merge_requests m ON m.id = n.merge_request_id
+               FROM notes n JOIN merge_requests m ON m.id = n.merge_request_id LEFT JOIN users a ON a.id = m.author_id
               WHERE m.project_id = ANY($1) AND n.created_at >= $2 AND NOT n.internal
-                AND n.author_id IS DISTINCT FROM m.author_id
+                AND (a.id IS NULL OR a.user_type = 'human')
+                AND COALESCE(n.author_id::text, '@' || n.imported_author)
+                    IS DISTINCT FROM COALESCE(m.author_id::text, '@' || m.imported_author)
                 AND (CASE WHEN n.system THEN n.body IN ('approved', 'requested changes') ELSE n.head_sha IS NOT NULL END)
              UNION
-             SELECT m.merged_by, m.id FROM merge_requests m
+             SELECT m.merged_by, m.id FROM merge_requests m LEFT JOIN users a ON a.id = m.author_id
               WHERE m.project_id = ANY($1) AND m.merged_at >= $2 AND m.merged_by IS DISTINCT FROM m.author_id
+                AND (a.id IS NULL OR a.user_type = 'human')
            )
            SELECT u.username AS "username!", u.name AS "name!", count(DISTINCT ev.mr) AS "reviews!"
              FROM ev JOIN users u ON u.id = ev.who
@@ -280,6 +279,10 @@ pub async fn contributors(db: &sqlx::PgPool, projects: &[i64], since: DateTime<U
     )
     .fetch_one(db)
     .await?;
+    // the accounts of the top authors, linked as commit pages link them
+    let top_emails: Vec<String> = authors.iter().take(20).map(|a| a.email.clone()).collect();
+    let usernames: std::collections::HashMap<String, String> =
+        crate::people::usernames_by_email(db, &top_emails).await?.into_iter().collect();
     let since_day = since.date_naive();
     let commit_counts: Vec<i64> = authors.iter().map(|a| a.commits).collect();
     let review_counts: Vec<i64> = reviewers.iter().map(|r| r.reviews).collect();
@@ -296,7 +299,7 @@ pub async fn contributors(db: &sqlx::PgPool, projects: &[i64], since: DateTime<U
         top: authors
             .into_iter()
             .take(20)
-            .map(|a| Contributor { name: a.name, username: a.username, commits: a.commits, first_day: a.first })
+            .map(|a| Contributor { username: usernames.get(&a.email).cloned(), name: a.name, commits: a.commits, first_day: a.first })
             .collect(),
         weeks: weeks.into_iter().map(|w| ContributorWeek { week: w.week, active: w.active, new: w.new }).collect(),
         reviews: review_counts.iter().sum(),
@@ -321,6 +324,19 @@ pub async fn never_counted(e: impl PgExecutor<'_>, projects: &[i64]) -> Result<V
     )
     .fetch_all(e)
     .await
+}
+
+/// Commit authors of a project's default branch since `since`; none when its commits were never counted.
+pub async fn author_count(e: impl PgExecutor<'_>, project_id: i64, since: DateTime<Utc>) -> Result<Option<i64>> {
+    let r = sqlx::query!(
+        r#"SELECT EXISTS (SELECT 1 FROM commit_activity_state WHERE project_id = $1) AS "counted!",
+                  (SELECT count(DISTINCT author_email) FROM commit_activity WHERE project_id = $1 AND day >= $2::timestamptz::date) AS "authors!""#,
+        project_id,
+        since
+    )
+    .fetch_one(e)
+    .await?;
+    Ok(r.counted.then_some(r.authors))
 }
 
 #[cfg(test)]

@@ -419,8 +419,13 @@ async fn ci_and_coverage(pool: sqlx::PgPool) {
     let all = owner.ok_get(&format!("{base}/analytics/ci")).await;
     let pl = &all["pipelines"];
     assert_eq!((pl["total"].as_i64(), pl["success"].as_i64(), pl["failed"].as_i64()), (Some(4), Some(3), Some(1)), "{pl}");
-    let jobs = all["jobs"].as_array().unwrap();
+    // ranked on the server: the slowest (all three ran) and the failing (allowed failures after)
+    let jobs = all["slowest"].as_array().unwrap();
     let named = |n: &str| jobs.iter().find(|x| x["name"] == n).unwrap_or_else(|| panic!("{n} in {jobs:?}")).clone();
+    let failing: Vec<&str> = all["failing"].as_array().unwrap().iter().map(|j| j["name"].as_str().unwrap()).collect();
+    assert_eq!(failing, ["test", "lint"]);
+    let slowest: Vec<&str> = jobs.iter().map(|j| j["name"].as_str().unwrap()).collect();
+    assert_eq!(slowest, ["test", "build", "lint"]);
     // the retried attempt is not counted; the allowed failure is told apart
     assert_eq!(
         (named("build")["runs"].as_i64(), named("test")["runs"].as_i64(), named("test")["failed"].as_i64()),
@@ -451,11 +456,13 @@ async fn ci_and_coverage(pool: sqlx::PgPool) {
     assert_eq!((days[0]["pipeline_iid"].as_i64(), days[0]["coverage"].as_f64()), (Some(2), Some(70.0)));
     assert_eq!((days[1]["pipeline_iid"].as_i64(), days[1]["coverage"].as_f64()), (Some(1), Some(85.0)));
     assert_eq!((days[1]["lines"].as_i64(), days[1]["covered"].as_i64()), (Some(4), Some(3)));
+    // the reports' lines first: 3 of 4
+    assert_eq!(days[1]["percent"], 75.0);
     let names: Vec<&str> = cov["jobs"].as_array().unwrap().iter().map(|j| j["name"].as_str().unwrap()).collect();
     assert_eq!(names, ["build", "test"]);
     assert_eq!(
         cov["tags"],
-        json!([{ "tag": "v1.0", "pipeline_iid": 3, "finished_at": cov["tags"][0]["finished_at"], "coverage": 60.0, "lines": null, "covered": null }])
+        json!([{ "tag": "v1.0", "pipeline_iid": 3, "finished_at": cov["tags"][0]["finished_at"], "percent": 60.0, "coverage": 60.0, "lines": null, "covered": null }])
     );
 
     // the instance's wait times, for administrators

@@ -1,0 +1,46 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT ARRAY(SELECT t FROM unnest(b.tags) t ORDER BY t) AS \"tags!\",\n                  count(*) AS \"count!\",\n                  percentile_cont(0.5) WITHIN GROUP (ORDER BY EXTRACT(EPOCH FROM b.started_at - b.queued_at)::float8) AS p50,\n                  percentile_cont(0.95) WITHIN GROUP (ORDER BY EXTRACT(EPOCH FROM b.started_at - b.queued_at)::float8) AS p95\n             FROM ci_builds b\n             JOIN ci_pipelines p ON p.id = b.pipeline_id\n             JOIN projects pr ON pr.id = p.project_id\n            WHERE b.project_id = ANY($1) AND b.created_at >= $2\n              AND b.queued_at IS NOT NULL AND b.started_at IS NOT NULL AND b.runner_id IS NOT NULL\n              AND analytics_pipeline(p.source, p.tag, p.merge_request_id, p.ref, pr.default_branch, $3)\n            GROUP BY 1 ORDER BY 2 DESC LIMIT 20",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "tags!",
+        "type_info": "TextArray",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 1,
+        "name": "count!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 2,
+        "name": "p50",
+        "type_info": "Float8",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 3,
+        "name": "p95",
+        "type_info": "Float8",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Int8Array",
+        "Timestamptz",
+        "Text"
+      ]
+    },
+    "nullable": [
+      null,
+      null,
+      null,
+      null
+    ]
+  },
+  "hash": "c4db352eeda6286537857c98e9dc47ad3de3988dcefc77ed0565b3cbf7afcf30"
+}

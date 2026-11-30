@@ -137,7 +137,7 @@ pub async fn ci_activity(e: &sqlx::PgPool) -> Result<CiActivity> {
             .into_iter()
             .map(|b| BusyProject { project_id: b.project_id, full_path: b.full_path, pipelines: b.pipelines })
             .collect(),
-        queue_by_tags: crate::analytics_ci::queue_times(e, None, Utc::now() - chrono::Duration::days(30), None).await?,
+        queue_by_tags: crate::analytics_ci::instance_queue_times(e, Utc::now() - chrono::Duration::days(30)).await?,
     })
 }
 

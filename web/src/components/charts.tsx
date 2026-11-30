@@ -1,5 +1,7 @@
 import type { ReactNode } from "react";
 import { Link } from "react-router-dom";
+import type { S } from "../api/client";
+import { Badge } from "./ui";
 
 /* Small charts drawn in SVG and HTML, on the site's tokens (no chart library).
  * A series takes the tone of what it counts (opened green, merged violet,
@@ -70,7 +72,11 @@ export function ColumnChart({
         {/* as the admin's pipelines per day: a step's values in its tip (HoverCards styles the title), its columns lit on hover */}
         <div className="chart-cols" aria-hidden>
           {points.map((p, i) => (
-            <div key={i} className="chart-step" title={`${p.label}\n${series.map((s, j) => `${s.label}: ${p.values[j] == null ? "–" : format(p.values[j] as number)}`).join("\n")}`}>
+            <div
+              key={i}
+              className="chart-step"
+              title={`${p.label}\n${series.map((s, j) => `${s.label}: ${p.values[j] == null ? "–" : format(p.values[j] as number)}`).join("\n")}`}
+            >
               {series.map((s, j) => {
                 const v = p.values[j] ?? 0;
                 return <span key={j} className={`chart-col chart-tone-${s.tone}`} style={{ height: `${max > 0 ? (v / max) * 100 : 0}%` }} />;
@@ -203,7 +209,7 @@ export function Gantt({ rows, label, format }: { rows: { key: string; label: Rea
   const t0 = Math.min(...rows.map((r) => r.start));
   const span = Math.max(1, Math.max(...rows.map((r) => r.end)) - t0);
   return (
-    <div className="distribution gantt" aria-label={label} role="group">
+    <div className="distribution" aria-label={label} role="group">
       {rows.map((r) => (
         <div key={r.key} className="distribution-row small">
           <span className="distribution-label muted ellipsis">{r.label}</span>
@@ -262,4 +268,41 @@ export function span(secs?: number | null): string {
   if (d < 14) return `${n(d)} day${n(d) === "1" ? "" : "s"}`;
   const w = d / 7;
   return w < 9 ? `${Math.round(w)} weeks` : `${Math.round(d / 30)} months`;
+}
+
+/** A day (`YYYY-MM-DD`, a week's Monday) on a chart's axis: "Nov 24". */
+export function day(d: string): string {
+  return new Date(`${d}T00:00:00`).toLocaleDateString(undefined, { month: "short", day: "numeric" });
+}
+
+/** A share in percent, one decimal: "84.4 %"; of nothing: "–". */
+export function percent(n?: number | null, of = 100): string {
+  return n == null || of <= 0 ? "–" : `${Math.round((n / of) * 1000) / 10} %`;
+}
+
+/** A change in percentage points: "+1.2 pts", "−0.4 pts", "no change". */
+export function points(d: number): string {
+  const r = Math.round(d * 10) / 10;
+  return r === 0 ? "no change" : `${r > 0 ? "+" : "−"}${Math.abs(r)} pts`;
+}
+
+/** How long jobs waited for a runner, by the tags they asked for (a project's CI, the admin overview). */
+export function QueueTimes({ rows, label }: { rows: S["QueueTime"][]; label: string }) {
+  return (
+    <div className="analytics-table" role="table" aria-label={label}>
+      {rows.map((x) => (
+        <div className="item small" role="row" key={x.tags.join(",")}>
+          <span className="grow" role="cell">
+            {x.tags.length ? x.tags.map((t) => <Badge key={t}>{t}</Badge>) : <span className="muted">untagged</span>}
+          </span>
+          <span className="muted" role="cell">
+            {x.wait.count} jobs · 95 % within {span(x.wait.p95)}
+          </span>
+          <span className="mono" role="cell">
+            {span(x.wait.p50)}
+          </span>
+        </div>
+      ))}
+    </div>
+  );
 }

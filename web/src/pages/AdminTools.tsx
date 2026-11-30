@@ -3,8 +3,8 @@ import { Link } from "react-router-dom";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { AlertTriangle, ArrowUpCircle, CheckCircle2, RefreshCw, ShieldAlert, XCircle } from "lucide-react";
 import { api, bytes, qs, timeAgo, type S } from "../api/client";
-import { Badge, Card, ErrorBox, Field, Q, SearchField, Stat, useDebounced } from "../components/ui";
-import { span } from "../components/charts";
+import { Card, ErrorBox, Field, Q, SearchField, Stat, useDebounced } from "../components/ui";
+import { QueueTimes, day } from "../components/charts";
 import { DecideCard, type DecideRow } from "../components/decide";
 import { useConfirm } from "../shell/dialog";
 import { Fact } from "./InstanceCard";
@@ -114,17 +114,7 @@ export function AdminOverview() {
                   {ci.queue_by_tags.length > 0 && (
                     <div>
                       <h3 className="small">Waiting for a runner, by tags</h3>
-                      <div className="list">
-                        {ci.queue_by_tags.map((x) => (
-                          <div className="item small" key={x.tags.join(",")}>
-                            <span className="grow">{x.tags.length ? x.tags.map((t) => <Badge key={t}>{t}</Badge>) : <span className="muted">untagged</span>}</span>
-                            <span className="muted">
-                              {x.wait.count} jobs · 95 % within {span(x.wait.p95)}
-                            </span>
-                            <span className="mono">{span(x.wait.p50)}</span>
-                          </div>
-                        ))}
-                      </div>
+                      <QueueTimes label="Waiting for a runner, by tags" rows={ci.queue_by_tags} />
                     </div>
                   )}
                   {ci.busiest_projects.length > 0 && (
@@ -193,7 +183,7 @@ export function AdminOverview() {
 function PipelinesChart({ days }: { days: S["PipelineDay"][] }) {
   const max = Math.max(1, ...days.map((d) => d.success + d.failed + d.other));
   const total = days.reduce((n, d) => n + d.success + d.failed + d.other, 0);
-  const fmt = (d: string) => new Date(`${d}T00:00:00`).toLocaleDateString(undefined, { month: "short", day: "numeric" });
+  const fmt = day;
   return (
     <figure className="pipe-chart" aria-label={`Pipelines per day, ${total} in 30 days`}>
       <div className="pipe-chart-head">

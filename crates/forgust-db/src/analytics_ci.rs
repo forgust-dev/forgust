@@ -14,8 +14,29 @@ use sqlx::PgExecutor;
 use crate::Result;
 
 /// Which pipelines: of every ref, of the default branch, of merge requests,
-/// of tags, or of the other branches.
-pub const REF_KINDS: &[&str] = &["all", "default", "merge_request", "tag", "other"];
+/// of tags, or of the other branches (`analytics_pipeline` in SQL).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, serde::Deserialize, utoipa::ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum RefKind {
+    #[default]
+    All,
+    Default,
+    MergeRequest,
+    Tag,
+    Other,
+}
+
+impl RefKind {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            RefKind::All => "all",
+            RefKind::Default => "default",
+            RefKind::MergeRequest => "merge_request",
+            RefKind::Tag => "tag",
+            RefKind::Other => "other",
+        }
+    }
+}
 
 /// A duration over the runs it was measured on, in seconds.
 #[derive(Debug, Clone, Default, Serialize, utoipa::ToSchema)]
@@ -79,12 +100,14 @@ pub struct QueueTime {
 #[derive(Debug, Clone, Serialize, utoipa::ToSchema)]
 pub struct CiAnalytics {
     pub since: DateTime<Utc>,
-    pub ref_kind: String,
+    pub ref_kind: RefKind,
     pub pipelines: PipelineTotals,
     /// Every week of the period, oldest first, named by its Monday.
     pub weeks: Vec<CiWeek>,
-    /// The jobs that ran most, at most 100.
-    pub jobs: Vec<JobStats>,
+    /// The jobs that failed most (allowed failures after), at most 10.
+    pub failing: Vec<JobStats>,
+    /// The jobs with the longest median duration, at most 10.
+    pub slowest: Vec<JobStats>,
     pub stages: Vec<StageStats>,
     pub queue: Vec<QueueTime>,
     /// The newest pipeline of the default branch that passed: its critical path is shown.
@@ -101,14 +124,7 @@ pub async fn pipeline_totals(e: impl PgExecutor<'_>, projects: &[i64], since: Da
              SELECT p.status, EXTRACT(EPOCH FROM p.finished_at - p.started_at)::float8 AS secs
                FROM ci_pipelines p JOIN projects pr ON pr.id = p.project_id
               WHERE p.project_id = ANY($1) AND p.created_at >= $2
-                AND NOT is_system_source(p.source) AND p.source <> 'parent_pipeline'
-                AND CASE $3::text
-                      WHEN 'all' THEN true
-                      WHEN 'tag' THEN p.tag
-                      WHEN 'merge_request' THEN p.merge_request_id IS NOT NULL
-                      WHEN 'default' THEN NOT p.tag AND p.merge_request_id IS NULL AND p.ref = pr.default_branch
-                      ELSE NOT p.tag AND p.merge_request_id IS NULL AND p.ref IS DISTINCT FROM pr.default_branch
-                    END
+                AND analytics_pipeline(p.source, p.tag, p.merge_request_id, p.ref, pr.default_branch, $3)
            )
            SELECT count(*) AS "total!",
                   count(*) FILTER (WHERE status = 'success') AS "success!",
@@ -141,14 +157,7 @@ pub async fn ci_weeks(e: impl PgExecutor<'_>, projects: &[i64], since: DateTime<
                     EXTRACT(EPOCH FROM p.finished_at - p.started_at)::float8 AS secs
                FROM ci_pipelines p JOIN projects pr ON pr.id = p.project_id
               WHERE p.project_id = ANY($1) AND p.created_at >= $2
-                AND NOT is_system_source(p.source) AND p.source <> 'parent_pipeline'
-                AND CASE $3::text
-                      WHEN 'all' THEN true
-                      WHEN 'tag' THEN p.tag
-                      WHEN 'merge_request' THEN p.merge_request_id IS NOT NULL
-                      WHEN 'default' THEN NOT p.tag AND p.merge_request_id IS NULL AND p.ref = pr.default_branch
-                      ELSE NOT p.tag AND p.merge_request_id IS NULL AND p.ref IS DISTINCT FROM pr.default_branch
-                    END
+                AND analytics_pipeline(p.source, p.tag, p.merge_request_id, p.ref, pr.default_branch, $3)
            ), byweek AS (
              SELECT w, count(*) FILTER (WHERE status = 'success') AS success,
                     count(*) FILTER (WHERE status = 'failed') AS failed,
@@ -163,14 +172,7 @@ pub async fn ci_weeks(e: impl PgExecutor<'_>, projects: &[i64], since: DateTime<
                JOIN ci_pipelines p ON p.id = b.pipeline_id
                JOIN projects pr ON pr.id = p.project_id
               WHERE a.project_id = ANY($1) AND a.created_at >= $2 AND a.file_type <> 'trace'
-                AND NOT is_system_source(p.source) AND p.source <> 'parent_pipeline'
-                AND CASE $3::text
-                      WHEN 'all' THEN true
-                      WHEN 'tag' THEN p.tag
-                      WHEN 'merge_request' THEN p.merge_request_id IS NOT NULL
-                      WHEN 'default' THEN NOT p.tag AND p.merge_request_id IS NULL AND p.ref = pr.default_branch
-                      ELSE NOT p.tag AND p.merge_request_id IS NULL AND p.ref IS DISTINCT FROM pr.default_branch
-                    END
+                AND analytics_pipeline(p.source, p.tag, p.merge_request_id, p.ref, pr.default_branch, $3)
               GROUP BY 1
            )
            SELECT weeks.w::date AS "week!", COALESCE(b.success, 0) AS "success!", COALESCE(b.failed, 0) AS "failed!",
@@ -209,15 +211,8 @@ pub async fn job_stats(e: impl PgExecutor<'_>, projects: &[i64], since: DateTime
              JOIN ci_pipelines p ON p.id = b.pipeline_id
              JOIN projects pr ON pr.id = p.project_id
             WHERE b.project_id = ANY($1) AND b.created_at >= $2 AND NOT b.retried AND b.status IN ('success', 'failed')
-              AND NOT is_system_source(p.source) AND p.source <> 'parent_pipeline'
-              AND CASE $3::text
-                    WHEN 'all' THEN true
-                    WHEN 'tag' THEN p.tag
-                    WHEN 'merge_request' THEN p.merge_request_id IS NOT NULL
-                    WHEN 'default' THEN NOT p.tag AND p.merge_request_id IS NULL AND p.ref = pr.default_branch
-                    ELSE NOT p.tag AND p.merge_request_id IS NULL AND p.ref IS DISTINCT FROM pr.default_branch
-                  END
-            GROUP BY b.name ORDER BY count(*) DESC, b.name LIMIT 100"#,
+              AND analytics_pipeline(p.source, p.tag, p.merge_request_id, p.ref, pr.default_branch, $3)
+            GROUP BY b.name ORDER BY b.name"#,
         projects,
         since,
         kind
@@ -247,14 +242,7 @@ pub async fn stage_stats(e: impl PgExecutor<'_>, projects: &[i64], since: DateTi
                JOIN projects pr ON pr.id = p.project_id
               WHERE b.project_id = ANY($1) AND b.created_at >= $2 AND NOT b.retried
                 AND b.started_at IS NOT NULL AND b.finished_at IS NOT NULL
-                AND NOT is_system_source(p.source) AND p.source <> 'parent_pipeline'
-                AND CASE $3::text
-                      WHEN 'all' THEN true
-                      WHEN 'tag' THEN p.tag
-                      WHEN 'merge_request' THEN p.merge_request_id IS NOT NULL
-                      WHEN 'default' THEN NOT p.tag AND p.merge_request_id IS NULL AND p.ref = pr.default_branch
-                      ELSE NOT p.tag AND p.merge_request_id IS NULL AND p.ref IS DISTINCT FROM pr.default_branch
-                    END
+                AND analytics_pipeline(p.source, p.tag, p.merge_request_id, p.ref, pr.default_branch, $3)
               GROUP BY b.pipeline_id, b.stage
            )
            SELECT stage AS "stage!", count(*) AS "count!",
@@ -270,10 +258,8 @@ pub async fn stage_stats(e: impl PgExecutor<'_>, projects: &[i64], since: DateTi
     Ok(rows.into_iter().map(|r| StageStats { stage: r.stage, duration: spread(r.count, r.p50, r.p95) }).collect())
 }
 
-/// Runner wait by tags: of these projects' pipelines of a ref kind (Forgust's own
-/// and child pipelines left out), or of every job (`None`, for administrators:
-/// the runners wait for all of them).
-pub async fn queue_times(e: impl PgExecutor<'_>, projects: Option<&[i64]>, since: DateTime<Utc>, kind: Option<&str>) -> Result<Vec<QueueTime>> {
+/// Runner wait by tags, of these projects' pipelines of a ref kind.
+pub async fn queue_times(e: impl PgExecutor<'_>, projects: &[i64], since: DateTime<Utc>, kind: &str) -> Result<Vec<QueueTime>> {
     let rows = sqlx::query!(
         r#"SELECT ARRAY(SELECT t FROM unnest(b.tags) t ORDER BY t) AS "tags!",
                   count(*) AS "count!",
@@ -282,20 +268,30 @@ pub async fn queue_times(e: impl PgExecutor<'_>, projects: Option<&[i64]>, since
              FROM ci_builds b
              JOIN ci_pipelines p ON p.id = b.pipeline_id
              JOIN projects pr ON pr.id = p.project_id
-            WHERE ($1::bigint[] IS NULL OR b.project_id = ANY($1)) AND b.created_at >= $2
+            WHERE b.project_id = ANY($1) AND b.created_at >= $2
               AND b.queued_at IS NOT NULL AND b.started_at IS NOT NULL AND b.runner_id IS NOT NULL
-              AND ($3::text IS NULL OR (NOT is_system_source(p.source) AND p.source <> 'parent_pipeline'
-                AND CASE $3::text
-                        WHEN 'all' THEN true
-                        WHEN 'tag' THEN p.tag
-                        WHEN 'merge_request' THEN p.merge_request_id IS NOT NULL
-                        WHEN 'default' THEN NOT p.tag AND p.merge_request_id IS NULL AND p.ref = pr.default_branch
-                        ELSE NOT p.tag AND p.merge_request_id IS NULL AND p.ref IS DISTINCT FROM pr.default_branch
-                  END))
+              AND analytics_pipeline(p.source, p.tag, p.merge_request_id, p.ref, pr.default_branch, $3)
             GROUP BY 1 ORDER BY 2 DESC LIMIT 20"#,
-        projects as Option<&[i64]>,
+        projects,
         since,
         kind
+    )
+    .fetch_all(e)
+    .await?;
+    Ok(rows.into_iter().map(|r| QueueTime { tags: r.tags, wait: spread(r.count, r.p50, r.p95) }).collect())
+}
+
+/// Runner wait by tags, of every job of the instance (for administrators: the runners wait for all of them).
+pub async fn instance_queue_times(e: impl PgExecutor<'_>, since: DateTime<Utc>) -> Result<Vec<QueueTime>> {
+    let rows = sqlx::query!(
+        r#"SELECT ARRAY(SELECT t FROM unnest(tags) t ORDER BY t) AS "tags!",
+                  count(*) AS "count!",
+                  percentile_cont(0.5) WITHIN GROUP (ORDER BY EXTRACT(EPOCH FROM started_at - queued_at)::float8) AS p50,
+                  percentile_cont(0.95) WITHIN GROUP (ORDER BY EXTRACT(EPOCH FROM started_at - queued_at)::float8) AS p95
+             FROM ci_builds
+            WHERE created_at >= $1 AND queued_at IS NOT NULL AND started_at IS NOT NULL AND runner_id IS NOT NULL
+            GROUP BY 1 ORDER BY 2 DESC LIMIT 20"#,
+        since
     )
     .fetch_all(e)
     .await?;
@@ -306,8 +302,8 @@ pub async fn queue_times(e: impl PgExecutor<'_>, projects: Option<&[i64]>, since
 pub async fn latest_default_pipeline(e: impl PgExecutor<'_>, project_id: i64) -> Result<Option<i64>> {
     sqlx::query_scalar!(
         r#"SELECT p.iid FROM ci_pipelines p JOIN projects pr ON pr.id = p.project_id
-            WHERE p.project_id = $1 AND p.status = 'success' AND NOT p.tag AND p.merge_request_id IS NULL
-              AND p.ref = pr.default_branch AND NOT is_system_source(p.source) AND p.source <> 'parent_pipeline'
+            WHERE p.project_id = $1 AND p.status = 'success'
+              AND analytics_pipeline(p.source, p.tag, p.merge_request_id, p.ref, pr.default_branch, 'default')
             ORDER BY p.id DESC LIMIT 1"#,
         project_id
     )
@@ -315,15 +311,26 @@ pub async fn latest_default_pipeline(e: impl PgExecutor<'_>, project_id: i64) ->
     .await
 }
 
-pub async fn ci_analytics(db: &sqlx::PgPool, projects: &[i64], since: DateTime<Utc>, kind: &str) -> Result<CiAnalytics> {
+/// The 10 jobs with the highest key (those without one left out), highest first.
+fn top(jobs: &[JobStats], key: impl Fn(&JobStats) -> Option<(f64, f64)>) -> Vec<JobStats> {
+    let mut ranked: Vec<((f64, f64), &JobStats)> = jobs.iter().filter_map(|j| key(j).map(|k| (k, j))).collect();
+    ranked.sort_by(|a, b| b.0.partial_cmp(&a.0).unwrap_or(std::cmp::Ordering::Equal));
+    ranked.into_iter().take(10).map(|(_, j)| j.clone()).collect()
+}
+
+pub async fn ci_analytics(db: &sqlx::PgPool, projects: &[i64], since: DateTime<Utc>, ref_kind: RefKind) -> Result<CiAnalytics> {
+    let kind = ref_kind.as_str();
+    // every job of the period, ranked here (a rare job that always fails still shows)
+    let jobs = job_stats(db, projects, since, kind).await?;
     Ok(CiAnalytics {
         since,
-        ref_kind: kind.to_string(),
+        ref_kind,
         pipelines: pipeline_totals(db, projects, since, kind).await?,
         weeks: ci_weeks(db, projects, since, kind).await?,
-        jobs: job_stats(db, projects, since, kind).await?,
+        failing: top(&jobs, |j| (j.failed + j.allowed_failures > 0).then_some((j.failed as f64, j.allowed_failures as f64))),
+        slowest: top(&jobs, |j| j.duration.p50.map(|d| (d, 0.0))),
         stages: stage_stats(db, projects, since, kind).await?,
-        queue: queue_times(db, Some(projects), since, Some(kind)).await?,
+        queue: queue_times(db, projects, since, kind).await?,
         latest_default_pipeline_iid: match projects {
             [one] => latest_default_pipeline(db, *one).await?,
             _ => None,
@@ -364,10 +371,22 @@ pub async fn refresh_pipeline_coverage(e: impl PgExecutor<'_>, pipeline_id: i64)
 pub struct CoveragePoint {
     pub pipeline_iid: i64,
     pub finished_at: DateTime<Utc>,
+    /// What to show, in percent: the line coverage of the reports, else the job logs'.
+    pub percent: Option<f64>,
     /// Percent, from the job logs.
     pub coverage: Option<f64>,
     pub lines: Option<i32>,
     pub covered: Option<i32>,
+}
+
+impl CoveragePoint {
+    fn new(pipeline_iid: i64, finished_at: DateTime<Utc>, coverage: Option<f64>, lines: Option<i32>, covered: Option<i32>) -> Self {
+        let percent = match (lines, covered) {
+            (Some(l), Some(c)) if l > 0 => Some(c as f64 * 100.0 / l as f64),
+            _ => coverage,
+        };
+        CoveragePoint { pipeline_iid, finished_at, percent, coverage, lines, covered }
+    }
 }
 
 #[derive(Debug, Clone, Serialize, utoipa::ToSchema)]
@@ -412,14 +431,14 @@ pub async fn coverage_history(db: &sqlx::PgPool, project_id: i64, since: DateTim
     let days = sqlx::query!(
         r#"WITH pl AS (
              SELECT p.id, p.iid, p.finished_at, (p.finished_at AT TIME ZONE 'UTC')::date AS day,
-                    (SELECT avg(b.coverage) FROM ci_builds b WHERE b.pipeline_id = p.id AND NOT b.retried AND b.coverage IS NOT NULL) AS log,
+                    pipeline_log_coverage(p.id) AS log,
                     c.lines, c.covered
                FROM ci_pipelines p
                JOIN projects pr ON pr.id = p.project_id
                LEFT JOIN ci_pipeline_coverage c ON c.pipeline_id = p.id
               WHERE p.project_id = $1 AND p.created_at >= $2::timestamptz - interval '7 days' AND p.finished_at >= $2
-                AND p.status IN ('success', 'failed') AND NOT p.tag AND p.merge_request_id IS NULL
-                AND p.ref = pr.default_branch AND NOT is_system_source(p.source) AND p.source <> 'parent_pipeline'
+                AND p.status IN ('success', 'failed')
+                AND analytics_pipeline(p.source, p.tag, p.merge_request_id, p.ref, pr.default_branch, 'default')
            )
            SELECT DISTINCT ON (day) id AS "id!", day AS "day!", iid AS "iid!", finished_at AS "finished_at!", log, lines AS "lines?", covered AS "covered?"
              FROM pl WHERE log IS NOT NULL OR lines IS NOT NULL
@@ -455,11 +474,11 @@ pub async fn coverage_history(db: &sqlx::PgPool, project_id: i64, since: DateTim
     let tags = sqlx::query!(
         r#"SELECT * FROM (
              SELECT DISTINCT ON (p.ref) p.ref AS "tag!", p.iid AS "iid!", p.finished_at AS "finished_at!",
-                    (SELECT avg(b.coverage) FROM ci_builds b WHERE b.pipeline_id = p.id AND NOT b.retried AND b.coverage IS NOT NULL) AS log,
+                    pipeline_log_coverage(p.id) AS log,
                     c.lines AS "lines?", c.covered AS "covered?"
                FROM ci_pipelines p LEFT JOIN ci_pipeline_coverage c ON c.pipeline_id = p.id
-              WHERE p.project_id = $1 AND p.tag AND p.status = 'success' AND p.finished_at IS NOT NULL
-                AND NOT is_system_source(p.source) AND p.source <> 'parent_pipeline'
+              WHERE p.project_id = $1 AND p.status = 'success' AND p.finished_at IS NOT NULL
+                AND analytics_pipeline(p.source, p.tag, p.merge_request_id, p.ref, NULL, 'tag')
               ORDER BY p.ref, p.id DESC
            ) t WHERE log IS NOT NULL OR "lines?" IS NOT NULL
            ORDER BY "finished_at!" DESC LIMIT 20"#,
@@ -471,30 +490,12 @@ pub async fn coverage_history(db: &sqlx::PgPool, project_id: i64, since: DateTim
         since,
         days: days
             .into_iter()
-            .map(|d| CoverageDay {
-                day: d.day,
-                point: CoveragePoint {
-                    pipeline_iid: d.iid,
-                    finished_at: d.finished_at,
-                    coverage: d.log,
-                    lines: d.lines,
-                    covered: d.covered,
-                },
-            })
+            .map(|d| CoverageDay { day: d.day, point: CoveragePoint::new(d.iid, d.finished_at, d.log, d.lines, d.covered) })
             .collect(),
         jobs,
         tags: tags
             .into_iter()
-            .map(|t| TagCoverage {
-                tag: t.tag,
-                point: CoveragePoint {
-                    pipeline_iid: t.iid,
-                    finished_at: t.finished_at,
-                    coverage: t.log,
-                    lines: t.lines,
-                    covered: t.covered,
-                },
-            })
+            .map(|t| TagCoverage { tag: t.tag, point: CoveragePoint::new(t.iid, t.finished_at, t.log, t.lines, t.covered) })
             .collect(),
     })
 }

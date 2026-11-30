@@ -5,9 +5,9 @@
 
 use axum::Json;
 use axum::extract::{Path, Query, State};
-use chrono::{Duration, Utc};
+use chrono::{DateTime, Duration, Utc};
 use forgust_db::analytics::{ProjectHealth, ProjectSummary};
-use forgust_db::analytics_ci::{CiAnalytics, CoverageHistory, REF_KINDS};
+use forgust_db::analytics_ci::{CiAnalytics, CoverageHistory, RefKind};
 use forgust_db::analytics_people::Contributors;
 use serde::{Deserialize, Serialize};
 use utoipa::{IntoParams, ToSchema};
@@ -28,9 +28,14 @@ pub struct PeriodQuery {
 }
 
 impl PeriodQuery {
-    fn days(&self) -> i64 {
-        self.days.unwrap_or(90).clamp(7, MAX_DAYS)
+    fn since(&self) -> DateTime<Utc> {
+        since(self.days)
     }
+}
+
+/// The start of a period of `days` up to now (7 to 365, 90 by default).
+fn since(days: Option<i64>) -> DateTime<Utc> {
+    Utc::now() - Duration::days(days.unwrap_or(90).clamp(7, MAX_DAYS))
 }
 
 /// A project's health over a period: time to first response and to first review, time to merge, open issues and merge requests by age, activity per week, release cadence. Confidential issues, internal notes and what bots wrote are left out.
@@ -42,7 +47,7 @@ pub async fn project_health(
     Query(q): Query<PeriodQuery>,
 ) -> ApiResult<Json<ProjectHealth>> {
     let p = project_for(&state, &v, &id, ProjectAction::ReadCode).await?;
-    let since = Utc::now() - Duration::days(q.days());
+    let since = q.since();
     Ok(Json(forgust_db::analytics::project_health(&state.db, &[p.id], since).await?))
 }
 
@@ -60,7 +65,7 @@ pub async fn project_contributors(
     if rollup.is_none_or(|r| r.branch != p.default_branch.clone().unwrap_or_default()) {
         crate::services::contributors::queue(&state, p.id).await;
     }
-    let since = Utc::now() - Duration::days(q.days());
+    let since = q.since();
     Ok(Json(forgust_db::analytics_people::contributors(&state.db, &[p.id], since).await?))
 }
 
@@ -68,8 +73,9 @@ pub async fn project_contributors(
 pub struct CiQuery {
     /// The period, in days up to now: 7 to 365 (90 by default).
     pub days: Option<i64>,
-    /// `all` (default), `default` (the default branch), `merge_request`, `tag` or `other` (the other branches).
-    pub ref_kind: Option<String>,
+    /// The pipelines of every ref (default), of the default branch, of merge requests, of tags, or of the other branches.
+    #[serde(default)]
+    pub ref_kind: RefKind,
 }
 
 /// A project's CI over a period: pipeline durations (median, 95th percentile) and outcomes per week, the jobs that run most with their failures and durations, stage durations, how long jobs wait for a runner by tags, artifact bytes per week. Forgust's own pipelines and child pipelines are left out; a job counts by its latest attempt.
@@ -81,12 +87,7 @@ pub async fn project_ci(
     Query(q): Query<CiQuery>,
 ) -> ApiResult<Json<CiAnalytics>> {
     let p = project_for(&state, &v, &id, ProjectAction::ReadCode).await?;
-    let kind = q.ref_kind.as_deref().unwrap_or("all");
-    if !REF_KINDS.contains(&kind) {
-        return Err(ApiError::bad("ref_kind must be all, default, merge_request, tag or other"));
-    }
-    let since = Utc::now() - Duration::days(PeriodQuery { days: q.days }.days());
-    Ok(Json(forgust_db::analytics_ci::ci_analytics(&state.db, &[p.id], since, kind).await?))
+    Ok(Json(forgust_db::analytics_ci::ci_analytics(&state.db, &[p.id], since(q.days), q.ref_kind).await?))
 }
 
 /// A project's coverage over a period: per day, the last finished pipeline of the default branch with a coverage (the average its jobs read from their logs, and the lines of its coverage reports), each job's when several report one, and the newest tags'.
@@ -98,7 +99,7 @@ pub async fn project_coverage(
     Query(q): Query<PeriodQuery>,
 ) -> ApiResult<Json<CoverageHistory>> {
     let p = project_for(&state, &v, &id, ProjectAction::ReadCode).await?;
-    let since = Utc::now() - Duration::days(q.days());
+    let since = q.since();
     Ok(Json(forgust_db::analytics_ci::coverage_history(&state.db, p.id, since).await?))
 }
 
@@ -173,8 +174,12 @@ async fn group_projects(state: &AppState, v: &crate::auth::Principal, id: &str) 
     .await?;
     let mut ids = Vec::new();
     for p in &list {
-        if crate::auth::authz::can_project(state, v, ProjectAction::ReadCode, p).await? {
-            ids.push(p.id);
+        // administrators read every project's code; for the others, a subgroup that
+        // requires two-factor authentication they lack leaves its projects out, not the page
+        match if v.is_admin() { Ok(true) } else { crate::auth::authz::can_project(state, v, ProjectAction::ReadCode, p).await } {
+            Ok(true) => ids.push(p.id),
+            Ok(false) | Err(ApiError::TwoFactorRequired) => {}
+            Err(e) => return Err(e),
         }
     }
     let more = ids.len() > MAX_GROUP_PROJECTS || list.len() as i64 >= MAX_GROUP_PROJECTS as i64 * 2;
@@ -191,7 +196,7 @@ pub async fn group_health(
     Query(q): Query<PeriodQuery>,
 ) -> ApiResult<Json<ProjectHealth>> {
     let (ids, _) = group_projects(&state, &v, &id).await?;
-    let since = Utc::now() - Duration::days(q.days());
+    let since = q.since();
     Ok(Json(forgust_db::analytics::project_health(&state.db, &ids, since).await?))
 }
 
@@ -204,12 +209,7 @@ pub async fn group_ci(
     Query(q): Query<CiQuery>,
 ) -> ApiResult<Json<CiAnalytics>> {
     let (ids, _) = group_projects(&state, &v, &id).await?;
-    let kind = q.ref_kind.as_deref().unwrap_or("all");
-    if !REF_KINDS.contains(&kind) {
-        return Err(ApiError::bad("ref_kind must be all, default, merge_request, tag or other"));
-    }
-    let since = Utc::now() - Duration::days(PeriodQuery { days: q.days }.days());
-    Ok(Json(forgust_db::analytics_ci::ci_analytics(&state.db, &ids, since, kind).await?))
+    Ok(Json(forgust_db::analytics_ci::ci_analytics(&state.db, &ids, since(q.days), q.ref_kind).await?))
 }
 
 /// A group's contributors over a period, across its projects and those of its subgroups whose code the viewer may read: one person per commit email across projects.
@@ -224,15 +224,16 @@ pub async fn group_contributors(
     for p in forgust_db::analytics_people::never_counted(&state.db, &ids).await? {
         crate::services::contributors::queue(&state, p).await;
     }
-    let since = Utc::now() - Duration::days(q.days());
+    let since = q.since();
     Ok(Json(forgust_db::analytics_people::contributors(&state.db, &ids, since).await?))
 }
 
 #[derive(Serialize, ToSchema)]
 pub struct GroupProjects {
     pub projects: Vec<ProjectSummary>,
-    /// The group has more projects than its analytics count: only the most active are.
+    /// The group has more projects than its analytics count: only the `limit` most active are.
     pub truncated: bool,
+    pub limit: usize,
 }
 
 /// A group's projects side by side over a period: merges and time to merge, open issues and merge requests, pipelines, the default branch's coverage.
@@ -244,8 +245,11 @@ pub async fn group_project_summaries(
     Query(q): Query<PeriodQuery>,
 ) -> ApiResult<Json<GroupProjects>> {
     let (ids, truncated) = group_projects(&state, &v, &id).await?;
-    let since = Utc::now() - Duration::days(q.days());
-    Ok(Json(GroupProjects { projects: forgust_db::analytics::project_summaries(&state.db, &ids, since).await?, truncated }))
+    Ok(Json(GroupProjects {
+        projects: forgust_db::analytics::project_summaries(&state.db, &ids, q.since()).await?,
+        truncated,
+        limit: MAX_GROUP_PROJECTS,
+    }))
 }
 
 #[cfg(test)]
@@ -254,9 +258,13 @@ mod tests {
 
     #[test]
     fn period_defaults_and_bounds() {
-        assert_eq!(PeriodQuery { days: None }.days(), 90);
-        assert_eq!(PeriodQuery { days: Some(1) }.days(), 7);
-        assert_eq!(PeriodQuery { days: Some(30) }.days(), 30);
-        assert_eq!(PeriodQuery { days: Some(10_000) }.days(), MAX_DAYS);
+        let days = |d: Option<i64>| {
+            let start = since(d);
+            (Utc::now() - start).num_days()
+        };
+        assert_eq!(days(None), 90);
+        assert_eq!(days(Some(1)), 7);
+        assert_eq!(days(Some(30)), 30);
+        assert_eq!(days(Some(10_000)), MAX_DAYS);
     }
 }

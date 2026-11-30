@@ -21,6 +21,7 @@ import { Members } from "../../components/Members";
 import { RecentBranchBanner } from "./MrStack";
 import { settingsPage } from "./settingsPages";
 import { chunk } from "../../lazy";
+import type { AnalyticsTab } from "./Analytics";
 
 // each section loads with its first visit (the repository's home needs none of these)
 const mrs = chunk(() => import("./MergeRequests"));
@@ -223,10 +224,8 @@ export function ProjectPage({ id, fullPath, rest }: { id: number; fullPath: stri
                   )}
                   {section === "smart_view" && <SmartView ctx={ctx} />}
                   {section === "analytics" &&
-                    (more.length === 0 ? (
-                      <Analytics scope={{ api: `/projects/${ctx.p.id}`, web: ctx.web, ctx }} tab="health" />
-                    ) : more.length === 1 && (more[0] === "ci" || more[0] === "coverage") ? (
-                      <Analytics scope={{ api: `/projects/${ctx.p.id}`, web: ctx.web, ctx }} tab={more[0]} />
+                    (more.length <= 1 && ["", "ci", "coverage"].includes(more[0] ?? "") ? (
+                      <Analytics scope={{ api: `/projects/${ctx.p.id}`, web: ctx.web, ctx }} tab={(more[0] || "health") as AnalyticsTab} />
                     ) : (
                       <NotFound />
                     ))}

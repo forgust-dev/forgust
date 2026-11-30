@@ -1,0 +1,114 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT p.id AS project_id, r.path AS \"full_path!\", p.name, p.last_activity_at,\n                  mr.merged AS \"merge_requests_merged!\", mr.p50 AS time_to_merge_p50,\n                  (SELECT count(*) FROM issues i LEFT JOIN users a ON a.id = i.author_id\n                    WHERE i.project_id = p.id AND i.state = 'opened' AND NOT i.confidential\n                      AND (a.id IS NULL OR a.user_type = 'human')) AS \"open_issues!\",\n                  (SELECT count(*) FROM merge_requests m LEFT JOIN users a ON a.id = m.author_id\n                    WHERE m.project_id = p.id AND m.state = 'opened' AND (a.id IS NULL OR a.user_type = 'human')) AS \"open_merge_requests!\",\n                  pl.success AS \"pipelines_success!\", pl.failed AS \"pipelines_failed!\",\n                  cov.coverage\n             FROM projects p\n             JOIN routes r ON r.source_type = 'project' AND r.source_id = p.id\n             CROSS JOIN LATERAL (\n               SELECT count(*) AS merged,\n                      percentile_cont(0.5) WITHIN GROUP (ORDER BY EXTRACT(EPOCH FROM m.merged_at - m.created_at)::float8) AS p50\n                 FROM merge_requests m LEFT JOIN users a ON a.id = m.author_id\n                WHERE m.project_id = p.id AND m.state = 'merged' AND m.merged_at >= $2 AND (a.id IS NULL OR a.user_type = 'human')\n             ) mr\n             CROSS JOIN LATERAL (\n               SELECT count(*) FILTER (WHERE x.status = 'success') AS success, count(*) FILTER (WHERE x.status = 'failed') AS failed\n                 FROM ci_pipelines x\n                WHERE x.project_id = p.id AND x.created_at >= $2\n                  AND analytics_pipeline(x.source, x.tag, x.merge_request_id, x.ref, p.default_branch, 'all')\n             ) pl\n             LEFT JOIN LATERAL (\n               SELECT COALESCE(c.covered::float8 * 100 / NULLIF(c.lines, 0),\n                               pipeline_log_coverage(x.id)) AS coverage\n                 FROM ci_pipelines x LEFT JOIN ci_pipeline_coverage c ON c.pipeline_id = x.id\n                WHERE x.project_id = p.id AND x.status IN ('success', 'failed')\n                  AND analytics_pipeline(x.source, x.tag, x.merge_request_id, x.ref, p.default_branch, 'default')\n                  AND (c.lines IS NOT NULL OR pipeline_log_coverage(x.id) IS NOT NULL)\n                ORDER BY x.id DESC LIMIT 1\n             ) cov ON true\n            WHERE p.id = ANY($1)\n            ORDER BY r.path",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "project_id",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "projects",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "full_path!",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "routes",
+            "name": "path"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "name",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "projects",
+            "name": "name"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "last_activity_at",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "projects",
+            "name": "last_activity_at"
+          }
+        }
+      },
+      {
+        "ordinal": 4,
+        "name": "merge_requests_merged!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 5,
+        "name": "time_to_merge_p50",
+        "type_info": "Float8",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 6,
+        "name": "open_issues!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 7,
+        "name": "open_merge_requests!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 8,
+        "name": "pipelines_success!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 9,
+        "name": "pipelines_failed!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 10,
+        "name": "coverage",
+        "type_info": "Float8",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Int8Array",
+        "Timestamptz"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      false,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null
+    ]
+  },
+  "hash": "6940f83f54a51124c4854642e0d88e9cab9844c9dd6ea29e1e90170b8337d6af"
+}

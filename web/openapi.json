@@ -1974,13 +1974,10 @@
           {
             "name": "ref_kind",
             "in": "path",
-            "description": "`all` (default), `default` (the default branch), `merge_request`, `tag` or `other` (the other branches).",
+            "description": "The pipelines of every ref (default), of the default branch, of merge requests, of tags, or of the other branches.",
             "required": true,
             "schema": {
-              "type": [
-                "string",
-                "null"
-              ]
+              "$ref": "#/components/schemas/RefKind"
             }
           }
         ],
@@ -3384,13 +3381,10 @@
           {
             "name": "ref_kind",
             "in": "path",
-            "description": "`all` (default), `default` (the default branch), `merge_request`, `tag` or `other` (the other branches).",
+            "description": "The pipelines of every ref (default), of the default branch, of merge requests, of tags, or of the other branches.",
             "required": true,
             "schema": {
-              "type": [
-                "string",
-                "null"
-              ]
+              "$ref": "#/components/schemas/RefKind"
             }
           }
         ],
@@ -11814,17 +11808,18 @@
           "ref_kind",
           "pipelines",
           "weeks",
-          "jobs",
+          "failing",
+          "slowest",
           "stages",
           "queue"
         ],
         "properties": {
-          "jobs": {
+          "failing": {
             "type": "array",
             "items": {
               "$ref": "#/components/schemas/JobStats"
             },
-            "description": "The jobs that ran most, at most 100."
+            "description": "The jobs that failed most (allowed failures after), at most 10."
           },
           "latest_default_pipeline_iid": {
             "type": [
@@ -11844,11 +11839,18 @@
             }
           },
           "ref_kind": {
-            "type": "string"
+            "$ref": "#/components/schemas/RefKind"
           },
           "since": {
             "type": "string",
             "format": "date-time"
+          },
+          "slowest": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/JobStats"
+            },
+            "description": "The jobs with the longest median duration, at most 10."
           },
           "stages": {
             "type": "array",
@@ -12792,6 +12794,14 @@
               "null"
             ],
             "format": "int32"
+          },
+          "percent": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "format": "double",
+            "description": "What to show, in percent: the line coverage of the reports, else the job logs'."
           },
           "pipeline_iid": {
             "type": "integer",
@@ -14601,9 +14611,14 @@
         "type": "object",
         "required": [
           "projects",
-          "truncated"
+          "truncated",
+          "limit"
         ],
         "properties": {
+          "limit": {
+            "type": "integer",
+            "minimum": 0
+          },
           "projects": {
             "type": "array",
             "items": {
@@ -14612,7 +14627,7 @@
           },
           "truncated": {
             "type": "boolean",
-            "description": "The group has more projects than its analytics count: only the most active are."
+            "description": "The group has more projects than its analytics count: only the `limit` most active are."
           }
         }
       },
@@ -20445,6 +20460,17 @@
             "description": "One of the account's recovery codes (case, dashes and spaces do not matter)."
           }
         }
+      },
+      "RefKind": {
+        "type": "string",
+        "description": "Which pipelines: of every ref, of the default branch, of merge requests,\nof tags, or of the other branches (`analytics_pipeline` in SQL).",
+        "enum": [
+          "all",
+          "default",
+          "merge_request",
+          "tag",
+          "other"
+        ]
       },
       "RefResolved": {
         "type": "object",

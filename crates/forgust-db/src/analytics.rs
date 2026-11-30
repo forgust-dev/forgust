@@ -312,15 +312,8 @@ pub async fn weeks(e: impl PgExecutor<'_>, projects: &[i64], since: DateTime<Utc
 }
 
 pub async fn release_cadence(e: &sqlx::PgPool, projects: &[i64], since: DateTime<Utc>) -> Result<ReleaseCadence> {
-    let count = sqlx::query_scalar!(
-        r#"SELECT count(*) AS "n!" FROM releases WHERE project_id = ANY($1) AND released_at >= $2 AND released_at <= now()"#,
-        projects,
-        since
-    )
-    .fetch_one(e)
-    .await?;
-    let interval_p50 = sqlx::query_scalar!(
-        r#"SELECT percentile_cont(0.5) WITHIN GROUP (ORDER BY gap) AS p50
+    let r = sqlx::query!(
+        r#"SELECT count(*) AS "n!", percentile_cont(0.5) WITHIN GROUP (ORDER BY gap) AS p50
              FROM (SELECT EXTRACT(EPOCH FROM released_at - lag(released_at) OVER (ORDER BY released_at))::float8 AS gap
                      FROM releases WHERE project_id = ANY($1) AND released_at >= $2 AND released_at <= now()) g"#,
         projects,
@@ -328,6 +321,7 @@ pub async fn release_cadence(e: &sqlx::PgPool, projects: &[i64], since: DateTime
     )
     .fetch_one(e)
     .await?;
+    let (count, interval_p50) = (r.n, r.p50);
     // a period with no release still says when the last one was
     let releases = sqlx::query_as!(
         ReleasePoint,
@@ -403,15 +397,16 @@ pub async fn project_summaries(e: impl PgExecutor<'_>, projects: &[i64], since: 
              CROSS JOIN LATERAL (
                SELECT count(*) FILTER (WHERE x.status = 'success') AS success, count(*) FILTER (WHERE x.status = 'failed') AS failed
                  FROM ci_pipelines x
-                WHERE x.project_id = p.id AND x.created_at >= $2 AND NOT is_system_source(x.source) AND x.source <> 'parent_pipeline'
+                WHERE x.project_id = p.id AND x.created_at >= $2
+                  AND analytics_pipeline(x.source, x.tag, x.merge_request_id, x.ref, p.default_branch, 'all')
              ) pl
              LEFT JOIN LATERAL (
                SELECT COALESCE(c.covered::float8 * 100 / NULLIF(c.lines, 0),
-                               (SELECT avg(b.coverage) FROM ci_builds b WHERE b.pipeline_id = x.id AND NOT b.retried AND b.coverage IS NOT NULL)) AS coverage
+                               pipeline_log_coverage(x.id)) AS coverage
                  FROM ci_pipelines x LEFT JOIN ci_pipeline_coverage c ON c.pipeline_id = x.id
-                WHERE x.project_id = p.id AND x.ref = p.default_branch AND NOT x.tag AND x.merge_request_id IS NULL
-                  AND x.status IN ('success', 'failed') AND NOT is_system_source(x.source)
-                  AND (c.lines IS NOT NULL OR EXISTS (SELECT 1 FROM ci_builds b WHERE b.pipeline_id = x.id AND NOT b.retried AND b.coverage IS NOT NULL))
+                WHERE x.project_id = p.id AND x.status IN ('success', 'failed')
+                  AND analytics_pipeline(x.source, x.tag, x.merge_request_id, x.ref, p.default_branch, 'default')
+                  AND (c.lines IS NOT NULL OR pipeline_log_coverage(x.id) IS NOT NULL)
                 ORDER BY x.id DESC LIMIT 1
              ) cov ON true
             WHERE p.id = ANY($1)
@@ -421,4 +416,21 @@ pub async fn project_summaries(e: impl PgExecutor<'_>, projects: &[i64], since: 
     )
     .fetch_all(e)
     .await
+}
+
+/// The default branch's latest coverage, in percent: from its coverage reports, else its job logs.
+pub async fn default_branch_coverage(e: impl PgExecutor<'_>, project_id: i64) -> Result<Option<f64>> {
+    Ok(sqlx::query_scalar!(
+        r#"SELECT COALESCE(c.covered::float8 * 100 / NULLIF(c.lines, 0), pipeline_log_coverage(x.id)) AS coverage
+             FROM ci_pipelines x JOIN projects p ON p.id = x.project_id
+             LEFT JOIN ci_pipeline_coverage c ON c.pipeline_id = x.id
+            WHERE x.project_id = $1 AND x.status IN ('success', 'failed')
+              AND analytics_pipeline(x.source, x.tag, x.merge_request_id, x.ref, p.default_branch, 'default')
+              AND (c.lines IS NOT NULL OR pipeline_log_coverage(x.id) IS NOT NULL)
+            ORDER BY x.id DESC LIMIT 1"#,
+        project_id
+    )
+    .fetch_optional(e)
+    .await?
+    .flatten())
 }
