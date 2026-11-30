@@ -51,6 +51,8 @@ test("split view pairs removals with additions and is remembered", async ({ page
 test("] and n move through files and unresolved threads", async ({ page }) => {
   await page.goto(`${MR}/diffs`);
   await expect(page.locator(".diff-line").first()).toBeVisible();
+  // the threads come with the notes, which may answer after the diff: n waits for none
+  await expect(page.getByText("Should the discount be capped?")).toBeAttached();
   await page.keyboard.press("n");
   await expect(page.getByText("Should the discount be capped?")).toBeInViewport();
   const y0 = await page.evaluate(() => scrollY);

@@ -214,6 +214,22 @@ export function DiffView({ diff, onMore, review, loadUntil }: { diff: S["Diff"];
     [all, wrap, perRow],
   );
   const getItemKey = useCallback((i: number) => all[i].id, [all]);
+  // where the list starts in the page is read on each render (scrollMargin): render again
+  // when it moves while this view does not change, as when the frame's band comes in above
+  // it once the project is known; else n, ] and the file at the top are off by that much
+  const [, moved] = useState(0);
+  useEffect(() => {
+    const el = ref.current;
+    if (!el) return;
+    let top = el.offsetTop;
+    const ro = new ResizeObserver(() => {
+      if (el.offsetTop === top) return;
+      top = el.offsetTop;
+      moved((n) => n + 1);
+    });
+    ro.observe(document.body);
+    return () => ro.disconnect();
+  }, []);
   const v = useWindowVirtualizer({
     count: all.length,
     estimateSize: estimate,
