@@ -34,7 +34,7 @@ import { usePref, useTheme } from "./theme";
 import { openPalette } from "./palette";
 import { useNav, useSettleNav, useSideView, type Area, type Nav } from "./nav";
 import { HoverCards } from "../components/HoverCards";
-import { Avatar, FrameNames, Spinner, Tile } from "../components/ui";
+import { Avatar, FrameActions, FrameNames, Spinner, Tile } from "../components/ui";
 import { ResendLink } from "../components/ResendLink";
 import { Logo } from "../components/Logo";
 import { fetchers, keys, useMyGroups, useMyProjects, usePrefetch, useWork, type PrefetchTarget } from "../prefetch";
@@ -359,6 +359,8 @@ function useTabNotes(p: S["ProjectDetail"] | null, section: string | undefined, 
   const id = p?.id ?? 0;
   const main = p?.default_branch ?? "main";
   const on = (s: string) => !!p && section === s;
+  // merge requests waiting for your review here, as Home counts them
+  const work = useWork(on("Merge requests") && !!user);
   const schedules = useQuery({
     queryKey: ["schedules", id],
     queryFn: () => api.get<S["ScheduleDto"][]>(`/projects/${id}/pipeline_schedules`),
@@ -411,6 +413,8 @@ function useTabNotes(p: S["ProjectDetail"] | null, section: string | undefined, 
   else if (next && days <= 14) notes.Milestones = { text: `${next.title} ${days === 0 ? "today" : days === 1 ? "tomorrow" : `in ${days} days`}` };
   const n = mine.data?.issues.length ?? 0;
   if (n > 0) notes.Issues = { text: `${n} assigned to you` };
+  const review = (work.data?.review_requests ?? []).filter((m) => m.project_id === id && (!m.review_state || m.review_state === "unreviewed")).length;
+  if (review > 0) notes["Merge requests"] = { text: `${review} to review`, tone: "warn" };
   // a schedule still on, whose last run failed: nobody watches it run
   const broken = (schedules.data ?? []).filter((s) => s.active && s.last_pipeline?.[1] === "failed");
   if (broken.length) notes.Schedules = { text: broken.length > 1 ? `${broken.length} failed` : `${broken[0].description} failed`, tone: "danger" };
@@ -437,15 +441,22 @@ function SectionTab({ item, current, note }: { item: Item; current: boolean; not
   );
 }
 
-/** A project section's own pages, as tabs under the top bar; the page's one is marked as the
- *  menu marks its current entry, so only filters are underlined. It keeps the context shown
- *  while the next page loads, as the card does. */
-function SectionTabs() {
+/** The menu entries the frame names a page by: a project's sections, or a group's pages. */
+function frameItems(nav: Nav): Item[] {
+  if (nav.kind === "project") return projectItems(nav.project, nav.ref ?? nav.project.default_branch ?? "main");
+  if (nav.kind === "group") return groupItems(nav.group);
+  return [];
+}
+
+/** A project section's own pages (or a group's page), as tabs under the top bar; the page's
+ *  one is marked as the menu marks its current entry, so only filters are underlined. Its end
+ *  holds the page's actions on a wide screen (ListHead). It keeps the context shown while the
+ *  next page loads, as the card does. */
+function SectionTabs({ onActions }: { onActions: (el: HTMLElement | null) => void }) {
   const { nav } = useShellView();
   const { pathname } = useLocation();
   const p = nav.kind === "project" ? nav.project : null;
-  const items = nav.kind === "project" ? projectItems(nav.project, nav.ref ?? nav.project.default_branch ?? "main") : [];
-  const { section, tab } = sectionOf(items, pathname);
+  const { section, tab } = sectionOf(frameItems(nav), pathname);
   // a section without pages of its own (Merge requests, Members) is its one tab: the band
   // is there on every page of a project, so something on screen always names the page
   const tabs = section?.children?.length ? section.children : section ? [section] : [];
@@ -463,12 +474,13 @@ function SectionTabs() {
     if (r.left < b.left) el.scrollLeft += r.left - b.left - 8;
     else if (r.right > b.right) el.scrollLeft += r.right - b.right + 28;
   }, [tab?.to]);
-  if (!p || !section) return null;
+  if (!section) return null;
   return (
-    <nav className="section-tabs" aria-label={`${section.label}'s pages`} ref={bar}>
+    <nav className="section-tabs" aria-label={tabs.length > 1 ? `${section.label}'s pages` : section.label} ref={bar}>
       {tabs.map((t) => (
         <SectionTab key={t.to + t.label} item={t} current={t === current} note={notes[t.label]} />
       ))}
+      <div className="section-actions" ref={onActions} />
     </nav>
   );
 }
@@ -477,11 +489,8 @@ function SectionTabs() {
 function FrameNamesOf({ children }: { children: ReactNode }) {
   const { nav } = useShellView();
   const { pathname } = useLocation();
-  let names: string[] = [];
-  if (nav.kind === "project") {
-    const { section, tab } = sectionOf(projectItems(nav.project, nav.ref ?? nav.project.default_branch ?? "main"), pathname);
-    names = [section?.label, tab?.label].filter((n): n is string => !!n);
-  }
+  const { section, tab } = sectionOf(frameItems(nav), pathname);
+  const names = [section?.label, tab?.label].filter((n): n is string => !!n);
   const key = names.join("\n");
   const value = useMemo(() => (key ? key.split("\n") : []), [key]);
   return <FrameNames.Provider value={value}>{children}</FrameNames.Provider>;
@@ -952,6 +961,8 @@ export function Shell({ children }: { children: ReactNode }) {
   const { user } = useSession();
   const [collapsed, setCollapsedPref] = usePref("sidebar.collapsed", false);
   const [mobileOpen, setMobileOpen] = useState(false);
+  // the end of the frame's band, where a page it names puts its actions (ListHead)
+  const [actions, setActions] = useState<HTMLElement | null>(null);
   const loc = useLocation();
   useSettleNav();
   useEffect(() => setMobileOpen(false), [loc.pathname]);
@@ -1001,27 +1012,7 @@ export function Shell({ children }: { children: ReactNode }) {
       </main>
     );
   }
-  if (!user) {
-    return (
-      <>
-        <header className="topbar">
-          <Link to="/" className="brand">
-            <Logo size={24} />
-            Forgust
-          </Link>
-          <div className="grow" />
-          <ThemeButton />
-          <Link to="/login" className="btn small">
-            Sign in
-          </Link>
-        </header>
-        <main className="main-solo">
-          <SiteBanner />
-          {children}
-        </main>
-      </>
-    );
-  }
+  // signed out, the same frame: what is public (Explore, a public project's sections and tabs)
   return (
     <div className={`app ${collapsed ? "side-collapsed" : ""}`}>
       <header className="topbar">
@@ -1034,25 +1025,38 @@ export function Shell({ children }: { children: ReactNode }) {
         </Link>
         <TopContext onNavigate={() => setMobileOpen(false)} />
         <Breadcrumbs />
-        <button className="search-btn" onClick={() => openPalette()} aria-label={`Search or go to (${MOD}+K)`}>
-          <Search size={15} />
-          <span className="search-label">Search or go to…</span>
-          <kbd>{IS_MAC ? "⌘K" : "Ctrl K"}</kbd>
-        </button>
-        <NewMenu />
-        <InboxBell />
-        <ThemeButton />
-        <UserMenu />
+        {user ? (
+          <>
+            <button className="search-btn" onClick={() => openPalette()} aria-label={`Search or go to (${MOD}+K)`}>
+              <Search size={15} />
+              <span className="search-label">Search or go to…</span>
+              <kbd>{IS_MAC ? "⌘K" : "Ctrl K"}</kbd>
+            </button>
+            <NewMenu />
+            <InboxBell />
+            <ThemeButton />
+            <UserMenu />
+          </>
+        ) : (
+          <>
+            <ThemeButton />
+            <Link to="/login" className="btn small">
+              Sign in
+            </Link>
+          </>
+        )}
       </header>
       {mobileOpen && <div className="scrim" onClick={() => setMobileOpen(false)} />}
       <Sidebar collapsed={collapsed} setCollapsed={setCollapsed} mobileOpen={mobileOpen} closeMobile={() => setMobileOpen(false)} />
       <main className="main" ref={mainRef}>
-        <SectionTabs />
+        <SectionTabs onActions={setActions} />
         <ImpersonationBanner />
         <UpdateNotice />
         <SiteBanner />
         <EmailBanner />
-        <FrameNamesOf>{children}</FrameNamesOf>
+        <FrameActions.Provider value={actions}>
+          <FrameNamesOf>{children}</FrameNamesOf>
+        </FrameActions.Provider>
       </main>
       <HoverCards />
     </div>

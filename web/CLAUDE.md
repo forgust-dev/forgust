@@ -109,19 +109,22 @@ is the usual size: Save in a section, a window's buttons.
   Files, Smart View, Commits…, Issues' Issues, Milestones and Labels. The page's tab is marked
   as the menu marks its current entry, so only filters are underlined. A section without
   pages of its own (Merge requests, Members) is its one tab: the band is on every page of a
-  project, so a word on screen always names the page, the menu folded or on a phone. A page
+  project, so a word on screen always names the page, the menu folded or on a phone; a group's
+  pages have it too, one tab each, and signed out a public project has the same frame. A page
   that is a tab gets no crumb: the breadcrumbs carry what is deeper ("Merge requests / !2");
   a group's page that its menu names gets none either.
 - A list page's title that names its section or tab, word for word or by a name listed in
   `TAB_TITLES` ("CI/CD settings"), is not shown: `ListHead` reads `FrameNames` and leaves it to
-  assistive tech, so the page starts with its line and its actions. A title from people's own
-  words never matches. Only a project's pages do this, the band naming them; elsewhere the
-  title stays. A button that only led to a sibling page goes: it is a tab.
+  assistive tech. A title from people's own words never matches. A project's and a group's
+  pages do this, the band naming them; the admin area's and your settings' keep their title.
+  On a wide screen such a page's actions go to the band's end (`FrameActions`), so the page
+  starts with what it shows; on a phone they stay at its top. A button that only led to a
+  sibling page goes: it is a tab.
 - A tab says one more thing under its name only when it matters (`useTabNotes`): main's
   pipeline failed, a schedule still on whose last run failed, production waits or failed,
   critical or high findings, the next milestone within two weeks or late, issues given to you,
-  files changed in the web IDE and not committed. Most tabs say nothing: a count or the latest
-  item is not worth a line.
+  merge requests waiting for your review (as Home counts them), files changed in the web IDE
+  and not committed. Most tabs say nothing: a count or the latest item is not worth a line.
 - On a screen of 900 px or less, a project's sections sit in a bar at the bottom
   (`BottomBar`): all of them up to five, else the first four and More. ☰ opens the main menu
   there (home, projects, recent projects). What sits at the bottom of a page (its last rows,

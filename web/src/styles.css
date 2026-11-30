@@ -2559,6 +2559,17 @@ kbd {
   font-weight: 600;
   box-shadow: 0 0 0 1px var(--side-active-ring), 0 1px 2px rgba(60, 40, 20, 0.06);
 }
+/* the page's actions at the band's end, on a wide screen (ListHead) */
+.section-actions {
+  display: flex;
+  flex: none;
+  align-items: center;
+  margin-left: auto;
+  padding-left: 16px;
+}
+.section-actions:empty {
+  padding: 0;
+}
 .section-tab:focus-visible {
   outline: 2px solid var(--accent);
   outline-offset: 1px;
