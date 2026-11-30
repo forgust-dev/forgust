@@ -1,0 +1,38 @@
+import { test, expect, freshProject, isMobile, at } from "./fixtures";
+
+// A project's Analytics: its health from issues, merge requests and releases, over a period.
+test("a project's analytics: response times, weekly activity, open ages, the period in the address", async ({ page }) => {
+  const { project, web, api, remove } = await freshProject(page, "stats", {
+    "README.md": "# Stats\n",
+  });
+  try {
+    await api("post", `/projects/${project.id}/issues`, { title: "First" });
+    await api("post", `/projects/${project.id}/issues`, { title: "Second" });
+
+    await page.goto(web);
+    if (isMobile(page)) await page.goto(`${web}/-/analytics`);
+    else await page.getByRole("link", { name: "Analytics" }).click();
+    await at(page, `${web}/-/analytics`);
+    await expect(page.getByRole("heading", { name: "Analytics" })).toBeVisible();
+
+    // nobody answered yet: no timing, two waiting
+    await expect(page.getByText("First response to an issue")).toBeVisible();
+    await expect(page.getByText("none yet · 2 waiting")).toBeVisible();
+    await expect(page.getByText("2 opened · 0 closed")).toBeVisible();
+    await expect(page.getByRole("figure", { name: /Per week: Opened 2, Closed 0/ })).toBeVisible();
+    // both issues are new; the other ages are one line
+    const ages = page.getByRole("group", { name: "Open issues by age" });
+    await expect(ages.getByText("Under a week")).toBeVisible();
+    await expect(ages.getByText("None 1–4 weeks, 1–3 months, 3–12 months, over a year")).toBeVisible();
+    await expect(page.getByText("No release yet.")).toBeVisible();
+
+    // the period is kept in the address
+    await page.getByRole("radio", { name: "1 year" }).click();
+    await expect(page).toHaveURL(/\?days=365$/);
+    await expect(page.getByText("2 opened · 0 closed")).toBeVisible();
+    await page.reload();
+    await expect(page.getByRole("radio", { name: "1 year" })).toBeChecked();
+  } finally {
+    await remove();
+  }
+});

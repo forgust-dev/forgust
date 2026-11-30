@@ -329,6 +329,21 @@ export function ListHead({ title, sub, children }: { title: ReactNode; sub?: Rea
   );
 }
 
+/** A number with its name, and a line about it under (a card in a `.stat-grid`). */
+export function Stat({ label, value, hint, to }: { label: string; value: ReactNode; hint?: ReactNode; to?: string }) {
+  return (
+    <div className="stat">
+      <span className="stat-label">{label}</span>
+      <span className="stat-value">{to ? <Link to={to}>{value}</Link> : value}</span>
+      {hint && (
+        <span className="small muted" style={{ overflowWrap: "anywhere" }}>
+          {hint}
+        </span>
+      )}
+    </div>
+  );
+}
+
 /** Underlined tabs that filter a list (state, status…), with optional counts. */
 export function FilterTabs<T extends string>({ value, onChange, options, label }: { value: T; onChange: (v: T) => void; options: { value: T; label: ReactNode; count?: number }[]; label: string }) {
   return (

@@ -1,0 +1,41 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT tag_name, released_at FROM releases\n            WHERE project_id = $1 AND released_at <= now() AND (released_at >= $2 OR id = (\n                    SELECT id FROM releases WHERE project_id = $1 AND released_at <= now()\n                     ORDER BY released_at DESC, id DESC LIMIT 1))\n            ORDER BY released_at DESC, id DESC LIMIT 100",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "tag_name",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "releases",
+            "name": "tag_name"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "released_at",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "releases",
+            "name": "released_at"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Int8",
+        "Timestamptz"
+      ]
+    },
+    "nullable": [
+      false,
+      false
+    ]
+  },
+  "hash": "110738985a398270cec68d6c6b4e8021bf86ab84852c22f8f27ab30da75089f8"
+}
