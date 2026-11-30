@@ -1,7 +1,7 @@
 import { useLayoutEffect, useState, type FormEvent } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import { queryOptions, useQuery, useQueryClient } from "@tanstack/react-query";
-import { CalendarClock, Clock3, CornerDownRight, GitBranch, Play, RotateCcw, Server, ServerOff, Square, Tag, Timer, Plus, X, Shield } from "lucide-react";
+import { Clock3, CornerDownRight, GitBranch, Play, RotateCcw, Server, ServerOff, Square, Tag, Timer, Plus, X, Shield } from "lucide-react";
 import { api, qs, refLink, timeAgo, type S } from "../../../api/client";
 import { Empty, ErrorBox, Field, FieldGroup, FilterTabs, ListHead, Q, SearchField } from "../../../components/ui";
 import { Select } from "../../../components/controls";
@@ -161,10 +161,8 @@ export function PipelineList({ ctx }: { ctx: Ctx }) {
   });
   return (
     <div className="stack list-page">
+      {/* Schedules is a tab beside Pipelines (SectionTabs) */}
       <ListHead title="Pipelines">
-        <Link className="btn" to={`${ctx.web}/-/pipeline_schedules`}>
-          <CalendarClock size={15} /> Schedules
-        </Link>
         {ctx.p.can_push && (
           <Link className="btn primary" to={`${ctx.web}/-/pipelines/new`}>
             <Play size={15} /> Run pipeline

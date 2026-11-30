@@ -109,6 +109,9 @@ is the usual size: Save in a section, a window's buttons.
   Files, Smart View, Commits…, Issues' Issues, Milestones and Labels. The page's tab is marked
   as the menu marks its current entry, so only filters are underlined. A page that is a tab
   gets no crumb: the breadcrumbs carry what is deeper ("Merge requests / !2").
+- A list page's title that says what the frame already names ("Issues", "CI/CD settings") is
+  not shown: `ListHead` reads `FrameNames` and leaves it to assistive tech, so the page starts
+  with its line and its actions. A button that only led to a sibling page goes: it is a tab.
 - A tab says one more thing under its name only when it matters (`useTabNotes`): main's
   pipeline failed, production waits or failed, critical or high findings, the next milestone
   within two weeks or late, issues given to you. Most tabs say nothing: a count or the latest

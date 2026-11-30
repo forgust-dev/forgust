@@ -1,4 +1,4 @@
-import { Component, useEffect, useLayoutEffect, useRef, useState, type FormEvent, type InputHTMLAttributes, type ReactNode } from "react";
+import { Component, createContext, useContext, useEffect, useLayoutEffect, useRef, useState, type FormEvent, type InputHTMLAttributes, type ReactNode } from "react";
 import { Check, Copy, Eye, EyeOff, Loader2, Lock, Search, type LucideIcon } from "lucide-react";
 import { Link, NavLink } from "react-router-dom";
 import { ApiError, LEVELS, bytes } from "../api/client";
@@ -316,12 +316,22 @@ export function NewSecret({ token, username }: { token: string; username?: strin
   );
 }
 
-/** The top of a list page: a title, an optional line under it, actions on the right. */
+/** What the frame already names for the page: a project's section and its tab
+ *  (SectionTabs, the menu, the bar at the bottom of a phone). */
+export const FrameNames = createContext<readonly string[]>([]);
+
+/** The top of a list page: a title, an optional line under it, actions on the right. A
+ *  title that says what the frame already names ("Issues", "CI/CD settings") is left to
+ *  assistive tech: the page starts with its line and its actions. */
 export function ListHead({ title, sub, children }: { title: ReactNode; sub?: ReactNode; children?: ReactNode }) {
+  const names = useContext(FrameNames);
+  const t = typeof title === "string" ? title.toLowerCase() : null;
+  const said = t != null && names.some((n) => t === n.toLowerCase() || t.endsWith(` ${n.toLowerCase()}`));
+  if (said && !sub && !children) return <h1 className="visually-hidden">{title}</h1>;
   return (
     <header className="list-head">
       <div className="grow" style={{ minWidth: 0 }}>
-        <h1>{title}</h1>
+        <h1 className={said ? "visually-hidden" : undefined}>{title}</h1>
         {sub && <div className="list-sub">{sub}</div>}
       </div>
       {children && <div className="list-actions">{children}</div>}

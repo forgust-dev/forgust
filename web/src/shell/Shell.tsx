@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef, useState, type ReactElement, type ReactNode } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactElement, type ReactNode } from "react";
 import { Menu as BMenu } from "@base-ui/react/menu";
 import { Link, NavLink, matchPath, useLocation } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
@@ -34,7 +34,7 @@ import { usePref, useTheme } from "./theme";
 import { openPalette } from "./palette";
 import { useNav, useSettleNav, useSideView, type Area, type Nav } from "./nav";
 import { HoverCards } from "../components/HoverCards";
-import { Avatar, Spinner, Tile } from "../components/ui";
+import { Avatar, FrameNames, Spinner, Tile } from "../components/ui";
 import { ResendLink } from "../components/ResendLink";
 import { Logo } from "../components/Logo";
 import { fetchers, keys, useMyGroups, useMyProjects, usePrefetch, useWork, type PrefetchTarget } from "../prefetch";
@@ -434,6 +434,20 @@ function SectionTabs() {
       ))}
     </nav>
   );
+}
+
+/** The page's section and tab, as the frame names them, for the page's own head (ListHead). */
+function FrameNamesOf({ children }: { children: ReactNode }) {
+  const { nav } = useShellView();
+  const { pathname } = useLocation();
+  let names: string[] = [];
+  if (nav.kind === "project") {
+    const { section, tab } = sectionOf(projectItems(nav.project, nav.ref ?? nav.project.default_branch ?? "main"), pathname);
+    names = [section?.label, tab?.label].filter((n): n is string => !!n);
+  }
+  const key = names.join("\n");
+  const value = useMemo(() => (key ? key.split("\n") : []), [key]);
+  return <FrameNames.Provider value={value}>{children}</FrameNames.Provider>;
 }
 
 /** Whether the sidebar is a drawer, opened by ☰ (styles.css: 900 px and less). */
@@ -1020,7 +1034,7 @@ export function Shell({ children }: { children: ReactNode }) {
         <UpdateNotice />
         <SiteBanner />
         <EmailBanner />
-        {children}
+        <FrameNamesOf>{children}</FrameNamesOf>
       </main>
       <HoverCards />
     </div>
