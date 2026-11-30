@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState, type ReactElement, type ReactNode } from "react";
 import { Menu as BMenu } from "@base-ui/react/menu";
-import { Link, NavLink, useLocation } from "react-router-dom";
+import { Link, NavLink, matchPath, useLocation } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
 import {
   AlertTriangle,
@@ -135,11 +135,21 @@ const SETTLED_MS = 400;
 /** How long the first menu waits for its lists, to come in one piece (Sidebar). */
 const MENU_WAIT_MS = 300;
 
-/** A group's kind, as its card in the sidebar names it. */
-function groupKind(g: S["GroupDetail"]) {
-  if (g.kind === "user") return "Personal namespace";
-  if (g.is_org) return "Organization";
-  return g.ancestors.length > 0 ? "Subgroup" : "Group";
+/** What the sidebar and the top bar's card are about: the page's context, the one shown
+ *  kept while the next page loads (useSideView), and the area its address opens: the
+ *  admin area and your settings open their own menu, as a project does. */
+function useShellView() {
+  const { user } = useSession();
+  const loc = useLocation();
+  return useSideView((n) =>
+    (n.kind !== "global" && n.kind !== "pending") || !user
+      ? null
+      : user.is_admin && /^\/admin(\/|$)/.test(loc.pathname)
+        ? "admin"
+        : /^\/profile(\/|$)/.test(loc.pathname)
+          ? "settings"
+          : null,
+  );
 }
 
 /** A destination in the switcher: prefetched when it is pointed at or reached by keyboard. */
@@ -154,27 +164,23 @@ function SwitchLink({ to, icon, label, title, prefetch, onNavigate }: { to: stri
 }
 
 /**
- * The card of the project or group the sidebar is in: what it is, and a menu to go
- * elsewhere without going back first: home, your recent projects (this one left
- * out), the search. (The groups above it are in the breadcrumbs and the back link.)
+ * The card of the project or group you are in, at the top left of the top bar: its tile,
+ * the groups it sits in and its name. It opens a menu to go elsewhere without going back
+ * first: home, the groups above it, your recent projects (this one left out), the search.
  */
 function ContextSwitcher({
   tile,
-  kind,
   name,
-  sub,
+  ancestors,
   title,
   projectId,
-  collapsed,
   onNavigate,
 }: {
   tile: ReactNode;
-  kind: string;
   name: string;
-  sub?: string;
+  ancestors: S["Breadcrumb"][];
   title: string;
   projectId?: number;
-  collapsed: boolean;
   onNavigate: () => void;
 }) {
   const { user } = useSession();
@@ -201,20 +207,22 @@ function ContextSwitcher({
         if (!o && toSearch.current) openPalette();
       }}
     >
-      <BMenu.Trigger className="side-context switcher" title={title}>
-        {tile}
-        <span className="side-context-text">
-          <span className="side-context-kind">{kind}</span>
-          <span className="ellipsis">{name}</span>
-          {sub && <span className="side-context-ns ellipsis">{sub}</span>}
+      <BMenu.Trigger className="top-context" title={title}>
+        <span className="top-context-tile" aria-hidden="true">
+          {tile}
         </span>
-        <ChevronsUpDown size={14} className="side-context-chevron" aria-hidden />
+        {ancestors.length > 0 && <span className="top-context-ns">{ancestors.map((a) => a.name).join(" / ")} /</span>}
+        <span className="top-context-name">{name}</span>
+        <ChevronsUpDown size={14} className="top-context-chevron" aria-hidden />
       </BMenu.Trigger>
       <BMenu.Portal>
-        {/* folded, beside the rail rather than over the page */}
-        <BMenu.Positioner className="positioner" side={collapsed ? "right" : "bottom"} align="start" sideOffset={6}>
+        <BMenu.Positioner className="positioner" side="bottom" align="start" sideOffset={6}>
           <BMenu.Popup className="dropdown switcher-menu" finalFocus={() => !toSearch.current}>
             <SwitchLink to="/" icon={<Home size={15} />} label="Home" onNavigate={onNavigate} />
+            {/* the groups it sits in, from the top: the breadcrumbs start after the card */}
+            {ancestors.map((a) => (
+              <SwitchLink key={a.id} to={`/${a.full_path}`} icon={<Tile name={a.name} group />} label={a.name} title={a.full_path} onNavigate={onNavigate} />
+            ))}
             {recents.length > 0 && (
               <>
                 <BMenu.Separator className="dropdown-sep" />
@@ -245,20 +253,93 @@ function ContextSwitcher({
   );
 }
 
+/** The top bar's card (ContextSwitcher) for the project or group the page is in, kept
+ *  while the next page loads, as the sidebar keeps its menu. */
+function TopContext({ onNavigate }: { onNavigate: () => void }) {
+  const { nav } = useShellView();
+  if (nav.kind === "project") {
+    const p = nav.project;
+    return <ContextSwitcher tile={<Tile name={p.name} src={p.avatar_url} />} name={p.name} ancestors={p.ancestors} title={p.full_path} projectId={p.id} onNavigate={onNavigate} />;
+  }
+  if (nav.kind === "group") {
+    const g = nav.group;
+    return <ContextSwitcher tile={<Tile name={g.name} src={g.avatar_url} group />} name={g.name} ancestors={g.ancestors} title={g.full_path} onNavigate={onNavigate} />;
+  }
+  return null;
+}
+
+/** On a small screen, a project's sections also sit in a bar at the bottom: all of them up
+ *  to this many, else one less and More for the rest. ☰ still opens the whole menu, with
+ *  each section's own pages. */
+const BAR_SIZE = 5;
+
+/** Whether the page is in what an entry leads to: its own pattern, else its address. */
+function isCurrent(item: Item, pathname: string) {
+  return item.match ? item.match.test(pathname) : !!matchPath({ path: item.to, end: !!item.end }, pathname);
+}
+
+function BarLink({ item }: { item: Item }) {
+  const { pathname } = useLocation();
+  const pf = usePrefetch(item.prefetch ?? null);
+  const on = isCurrent(item, pathname);
+  return (
+    <Link to={item.to} {...pf} className={`bottom-bar-item${on ? " active" : ""}`} aria-current={on ? "page" : undefined}>
+      {item.icon}
+      <span className="bottom-bar-label">{item.label}</span>
+    </Link>
+  );
+}
+
+/** A section in More's menu. */
+function MoreLink({ item }: { item: Item }) {
+  const { pathname } = useLocation();
+  const pf = usePrefetch(item.prefetch ?? null);
+  return (
+    <BMenu.LinkItem className="dropdown-item" closeOnClick render={<Link to={item.to} aria-current={isCurrent(item, pathname) ? "page" : undefined} />} {...pf}>
+      {item.icon}
+      <span className="grow ellipsis">{item.label}</span>
+    </BMenu.LinkItem>
+  );
+}
+
+/** The bar at the bottom of a small screen (BAR_SIZE); hidden on a wide one (styles.css). */
+function BottomBar({ items, label }: { items: Item[]; label: string }) {
+  const { pathname } = useLocation();
+  if (!items.length) return null;
+  const fits = items.length <= BAR_SIZE;
+  const shown = fits ? items : items.slice(0, BAR_SIZE - 1);
+  const rest = fits ? [] : items.slice(BAR_SIZE - 1);
+  return (
+    <nav className="bottom-bar" aria-label={label}>
+      {shown.map((it) => (
+        <BarLink key={it.to + it.label} item={it} />
+      ))}
+      {rest.length > 0 && (
+        <BMenu.Root modal={false}>
+          {/* lit while the page is one of the sections it holds */}
+          <BMenu.Trigger className={`bottom-bar-item${rest.some((it) => isCurrent(it, pathname)) ? " active" : ""}`}>
+            <Ellipsis size={16} aria-hidden />
+            <span className="bottom-bar-label">More</span>
+          </BMenu.Trigger>
+          <BMenu.Portal>
+            <BMenu.Positioner className="positioner" side="top" align="end" sideOffset={10}>
+              <BMenu.Popup className="dropdown bottom-bar-menu">
+                {rest.map((it) => (
+                  <MoreLink key={it.to + it.label} item={it} />
+                ))}
+              </BMenu.Popup>
+            </BMenu.Positioner>
+          </BMenu.Portal>
+        </BMenu.Root>
+      )}
+    </nav>
+  );
+}
+
 function Sidebar({ collapsed, setCollapsed, mobileOpen, closeMobile }: { collapsed: boolean; setCollapsed: (c: boolean) => void; mobileOpen: boolean; closeMobile: () => void }) {
   const { user } = useSession();
-  const loc = useLocation();
-  // the admin area and your settings open their own menu, as a project does; while a
-  // page loads, the sidebar keeps what it showed (its context and area)
-  const { nav, area } = useSideView((n) =>
-    (n.kind !== "global" && n.kind !== "pending") || !user
-      ? null
-      : user.is_admin && /^\/admin(\/|$)/.test(loc.pathname)
-        ? "admin"
-        : /^\/profile(\/|$)/.test(loc.pathname)
-          ? "settings"
-          : null,
-  );
+  // while a page loads, the sidebar keeps what it showed (its context and area)
+  const { nav, area } = useShellView();
   const mrs = useQuery({
     // under ["mrs", id]: the merge request pages' invalidations refresh it
     // the same key as the merge request list's unfiltered count: one request
@@ -328,32 +409,10 @@ function Sidebar({ collapsed, setCollapsed, mobileOpen, closeMobile }: { collaps
 
   let header: ReactNode = null;
   let items: Item[];
+  // a project's or a group's card is in the top bar (TopContext); an area's stays here
   if (nav.kind === "project") {
-    header = (
-      <ContextSwitcher
-        tile={<Tile name={nav.project.name} src={nav.project.avatar_url} />}
-        kind="Project"
-        name={nav.project.name}
-        sub={nav.project.ancestors.map((a) => a.name).join(" / ") || undefined}
-        title={nav.project.full_path}
-        projectId={nav.project.id}
-        collapsed={c}
-        onNavigate={closeMobile}
-      />
-    );
     items = projectItems(nav.project, nav.ref ?? nav.project.default_branch ?? "main", mrs.data?.opened, issues.data?.opened);
   } else if (nav.kind === "group") {
-    header = (
-      <ContextSwitcher
-        tile={<Tile name={nav.group.name} src={nav.group.avatar_url} group />}
-        kind={groupKind(nav.group)}
-        name={nav.group.name}
-        sub={nav.group.ancestors.map((a) => a.name).join(" / ") || undefined}
-        title={nav.group.full_path}
-        collapsed={c}
-        onNavigate={closeMobile}
-      />
-    );
     items = groupItems(nav.group);
   } else if (area === "admin") {
     header = (
@@ -394,46 +453,49 @@ function Sidebar({ collapsed, setCollapsed, mobileOpen, closeMobile }: { collaps
   }
 
   return (
-    // folded, its icons' tips show beside the rail rather than over the page
-    <aside className={`sidebar ${c ? "collapsed" : ""} ${mobileOpen ? "open" : ""}`} aria-label="Navigation" data-tip-side={c ? "right" : undefined}>
-      {/* one level of the menu: a new one comes in sliding (levelOf) */}
-      <div key={level.key} className={`side-level${shown.key === level.key && shown.enter ? ` ${shown.enter}` : ""}`}>
-        {back && (
-          <Link to={back.to} className="side-link back" {...backPf} onClick={closeMobile} title={back.title} aria-label={back.title}>
-            <ChevronLeft size={16} />
-            <span className="side-label grow">{back.label}</span>
-          </Link>
-        )}
-        {header}
-        <nav className="side-items">
-          {items.map((it) => (
-            <SideEntry key={it.to + it.label} item={it} collapsed={c} onNavigate={closeMobile} />
-          ))}
-          {recents.length > 0 && (
-            <SideGroup label="Recent">
-              {recents.map((it) => (
-                <SideLink key={it.to} item={it} collapsed={c} onNavigate={closeMobile} />
-              ))}
-            </SideGroup>
+    <>
+      {/* folded, its icons' tips show beside the rail rather than over the page */}
+      <aside className={`sidebar ${c ? "collapsed" : ""} ${mobileOpen ? "open" : ""}`} aria-label="Navigation" data-tip-side={c ? "right" : undefined}>
+        {/* one level of the menu: a new one comes in sliding (levelOf) */}
+        <div key={level.key} className={`side-level${shown.key === level.key && shown.enter ? ` ${shown.enter}` : ""}`}>
+          {back && (
+            <Link to={back.to} className="side-link back" {...backPf} onClick={closeMobile} title={back.title} aria-label={back.title}>
+              <ChevronLeft size={16} />
+              <span className="side-label grow">{back.label}</span>
+            </Link>
           )}
-          {global && user && !hold && orgs.length > 0 && (
-            <SideGroup label="Organizations">
-              {orgs.slice(0, SIDE_GROUP_MAX).map((g) => (
-                <SideLink key={g.id} item={{ to: `/${g.full_path}`, label: g.name, title: g.full_path, icon: <Tile name={g.name} src={g.avatar_url} group /> }} collapsed={c} onNavigate={closeMobile} />
-              ))}
-              {orgs.length > SIDE_GROUP_MAX && (
-                <SideLink item={{ to: "/dashboard/groups", label: `All ${orgs.length} organizations`, icon: <Ellipsis size={16} />, match: /(?!)/ }} collapsed={c} onNavigate={closeMobile} />
-              )}
-            </SideGroup>
-          )}
-        </nav>
-      </div>
-      <div className="spacer" />
-      <CollapseButton collapsed={collapsed} setCollapsed={setCollapsed} />
-      <div inert={c}>
-        <SideVersion />
-      </div>
-    </aside>
+          {header}
+          <nav className="side-items">
+            {items.map((it) => (
+              <SideEntry key={it.to + it.label} item={it} collapsed={c} onNavigate={closeMobile} />
+            ))}
+            {recents.length > 0 && (
+              <SideGroup label="Recent">
+                {recents.map((it) => (
+                  <SideLink key={it.to} item={it} collapsed={c} onNavigate={closeMobile} />
+                ))}
+              </SideGroup>
+            )}
+            {global && user && !hold && orgs.length > 0 && (
+              <SideGroup label="Organizations">
+                {orgs.slice(0, SIDE_GROUP_MAX).map((g) => (
+                  <SideLink key={g.id} item={{ to: `/${g.full_path}`, label: g.name, title: g.full_path, icon: <Tile name={g.name} src={g.avatar_url} group /> }} collapsed={c} onNavigate={closeMobile} />
+                ))}
+                {orgs.length > SIDE_GROUP_MAX && (
+                  <SideLink item={{ to: "/dashboard/groups", label: `All ${orgs.length} organizations`, icon: <Ellipsis size={16} />, match: /(?!)/ }} collapsed={c} onNavigate={closeMobile} />
+                )}
+              </SideGroup>
+            )}
+          </nav>
+        </div>
+        <div className="spacer" />
+        <CollapseButton collapsed={collapsed} setCollapsed={setCollapsed} />
+        <div inert={c}>
+          <SideVersion />
+        </div>
+      </aside>
+      {nav.kind === "project" && <BottomBar items={items} label={nav.project.name} />}
+    </>
   );
 }
 
@@ -446,14 +508,10 @@ function CollapseButton({ collapsed, setCollapsed }: { collapsed: boolean; setCo
   );
 }
 
+/** Where the page is, past the project or group the top bar's card names (TopContext). */
 function Breadcrumbs() {
   const nav = useNav();
-  let items: { label: string; to?: string }[] = [];
-  if (nav.kind === "project") {
-    items = [...nav.project.ancestors.map((a) => ({ label: a.name, to: `/${a.full_path}` })), { label: nav.project.name, to: `/${nav.project.full_path}` }, ...(nav.crumbs ?? [])];
-  } else if (nav.kind === "group") {
-    items = [...nav.group.ancestors.map((a) => ({ label: a.name, to: `/${a.full_path}` })), { label: nav.group.name, to: `/${nav.group.full_path}` }, ...(nav.crumbs ?? [])];
-  }
+  const items = nav.kind === "project" || nav.kind === "group" ? (nav.crumbs ?? []) : [];
   if (items.length === 0) return <div className="grow" />;
   return (
     <nav className="breadcrumbs grow" aria-label="Breadcrumb">
@@ -817,6 +875,7 @@ export function Shell({ children }: { children: ReactNode }) {
           <Logo size={24} />
           <span className="brand-name">Forgust</span>
         </Link>
+        <TopContext onNavigate={() => setMobileOpen(false)} />
         <Breadcrumbs />
         <button className="search-btn" onClick={() => openPalette()} aria-label={`Search or go to (${MOD}+K)`}>
           <Search size={15} />

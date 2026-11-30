@@ -97,6 +97,19 @@ is the usual size: Save in a section, a window's buttons.
   `info`, `neutral` or `danger`.
 - `.alert ok|error|warn` is a form's result, under the form. Errors use `ErrorBox`.
 
+## Frame
+
+- The top bar names the project or group you are in, after the logo: its card (`TopContext`
+  in `shell/Shell.tsx`), with the groups it sits in, opens the switcher: home, those groups,
+  recent projects, the search. The breadcrumbs carry only what is past it. While the next page
+  loads, the card keeps the one shown, as the sidebar keeps its menu (`useShellView`). The admin
+  area's and your settings' cards stay at the top of the sidebar.
+- On a screen of 900 px or less, a project's sections also sit in a bar at the bottom
+  (`BottomBar`): all of them up to five, else the first four and More. ☰ still opens the whole
+  menu, with each section's own pages. What sits at the bottom of a page (its last rows, the
+  toasts, a sticky scrollbar, the web IDE) keeps above the bar with `--bottom-bar-space`, set
+  only while the bar is there.
+
 ## Settings
 
 `components/settings.tsx` holds their rules; `/-/ui` shows them.

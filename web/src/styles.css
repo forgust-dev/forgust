@@ -1709,6 +1709,75 @@ a.milestone-chip:hover {
   color: var(--text);
   font-weight: 600;
 }
+/* the project or group you are in, after the logo (TopContext): its tile, the groups it
+   sits in, its name; it opens the switcher. The groups give way first when it is short */
+.top-context {
+  display: inline-flex;
+  flex: 0 1 auto;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+  height: var(--control-h-lg);
+  padding: 0 8px 0 5px;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius);
+  background: var(--bg);
+  color: var(--text);
+  font: inherit;
+  font-size: 14px;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: border-color 120ms ease;
+}
+.top-context:hover,
+.top-context[data-popup-open] {
+  border-color: color-mix(in srgb, var(--border-strong), var(--text-faint) 35%);
+}
+.top-context:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+.top-context-tile {
+  display: inline-flex;
+  flex: none;
+  margin-right: 4px;
+}
+.top-context .tile {
+  width: 22px;
+  height: 22px;
+  border-radius: 6px;
+  font-size: 11px;
+}
+.top-context-ns {
+  flex: 0 3 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  color: var(--text-muted);
+}
+.top-context-name {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  font-weight: 600;
+}
+.top-context-chevron {
+  flex: none;
+  margin-left: 2px;
+  color: var(--text-faint);
+}
+/* a phone: the card is the tile and the name; what the page is, its own title says */
+@media (max-width: 600px) {
+  .top-context {
+    padding: 0 8px 0 4px;
+  }
+  .top-context-ns,
+  .top-context-chevron,
+  .topbar:has(.top-context) .breadcrumbs .crumb {
+    display: none;
+  }
+}
 .search-btn {
   display: inline-flex;
   align-items: center;
@@ -2414,6 +2483,109 @@ kbd {
   }
 }
 
+/* ---- a project's sections in a bar at the bottom of a small screen (BottomBar). What
+   sits at the bottom of the page (its last rows, the toasts, a diff's scrollbar, the web
+   IDE) keeps above it with --bottom-bar-space, set only while the bar is there */
+
+.bottom-bar {
+  display: none;
+}
+.main {
+  padding-bottom: var(--bottom-bar-space, 0px);
+}
+@media (max-width: 900px) {
+  :root:has(.bottom-bar) {
+    --bottom-bar-space: calc(88px + env(safe-area-inset-bottom));
+  }
+  .bottom-bar {
+    position: fixed;
+    right: 12px;
+    bottom: calc(12px + env(safe-area-inset-bottom));
+    left: 12px;
+    /* under the scrim: the open menu dims it */
+    z-index: 14;
+    display: flex;
+    gap: 2px;
+    max-width: 520px;
+    margin: 0 auto;
+    padding: 6px;
+    border: 1px solid var(--border-strong);
+    border-radius: 22px;
+    background: var(--bg);
+    box-shadow: var(--shadow-pop);
+  }
+}
+.bottom-bar-item {
+  display: flex;
+  flex: 1 1 0;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 3px;
+  min-width: 0;
+  min-height: 50px;
+  padding: 4px 2px;
+  border: 0;
+  border-radius: 16px;
+  background: none;
+  color: var(--text-muted);
+  font: inherit;
+  font-size: 11px;
+  font-weight: 500;
+  line-height: 1.15;
+  text-align: center;
+  cursor: pointer;
+}
+.bottom-bar-item:hover {
+  text-decoration: none;
+}
+@media (hover: hover) {
+  .bottom-bar-item:hover {
+    background: var(--bg-hover);
+    color: var(--text);
+  }
+}
+.bottom-bar-item > svg {
+  flex: none;
+  width: 20px;
+  height: 20px;
+}
+.bottom-bar-item.active,
+.bottom-bar-item[data-popup-open] {
+  background: var(--bg-side);
+  color: var(--text);
+  font-weight: 600;
+}
+.bottom-bar-item.active > svg {
+  color: var(--accent);
+}
+.bottom-bar-item:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+.bottom-bar-label {
+  max-width: 100%;
+  overflow-wrap: anywhere;
+}
+/* More's menu, above the bar: the other sections */
+.bottom-bar-menu {
+  min-width: 200px;
+}
+.bottom-bar-menu a.dropdown-item {
+  color: var(--text);
+  text-decoration: none;
+}
+.bottom-bar-menu .dropdown-item > svg {
+  flex: none;
+  color: var(--text-muted);
+}
+.bottom-bar-menu .dropdown-item[aria-current="page"] {
+  font-weight: 600;
+}
+.bottom-bar-menu .dropdown-item[aria-current="page"] > svg {
+  color: var(--accent);
+}
+
 /* the admin area: its pages are in the sidebar; the page names where it is */
 .admin-head {
   margin-bottom: 22px;
@@ -2423,43 +2595,17 @@ kbd {
   margin: 2px 0 0;
   font-size: 24px;
 }
-/* the project card at the top of the sidebar: name, then where it lives */
+/* the admin area's and your settings' card at the top of the sidebar: what it is, then its name */
 .side-context-text {
   display: flex;
   flex-direction: column;
   min-width: 0;
   line-height: 1.2;
 }
-.side-context-ns {
-  color: var(--text-faint);
-  font-family: var(--sans);
-  font-size: 12px;
-  font-weight: 500;
-  letter-spacing: 0;
-}
-/* the card opens the switcher (ContextSwitcher): a button, its chevron on the right */
-.side-context.switcher {
-  appearance: none;
-  cursor: pointer;
-  text-align: left;
-}
-.sidebar:not(.collapsed) .side-context.switcher:hover,
-.sidebar:not(.collapsed) .side-context.switcher[data-popup-open] {
-  border-color: var(--border-strong);
-}
 .side-context .side-context-text {
   flex: 1;
 }
-.side-context-chevron {
-  flex: none;
-  color: var(--text-faint);
-  transition: color 120ms ease;
-}
-.side-context.switcher:hover .side-context-chevron,
-.side-context.switcher[data-popup-open] .side-context-chevron {
-  color: var(--text-muted);
-}
-/* the switcher's menu: the main menu, the groups above, recent projects, the search */
+/* the switcher's menu (the top bar's card): home, the groups above, recent projects, the search */
 .switcher-menu {
   min-width: 240px;
   max-width: 300px;
@@ -2794,7 +2940,8 @@ kbd {
 .toasts {
   position: fixed;
   right: 16px;
-  bottom: 16px;
+  /* above a phone's bottom bar (BottomBar) */
+  bottom: calc(16px + var(--bottom-bar-space, 0px));
   z-index: 200;
   display: flex;
   flex-direction: column;
@@ -3500,7 +3647,8 @@ kbd {
 }
 .hscroll {
   position: sticky;
-  bottom: 0;
+  /* above a phone's bottom bar (BottomBar) */
+  bottom: var(--bottom-bar-space, 0px);
   z-index: 3;
   height: 14px;
   box-sizing: border-box;
@@ -5698,7 +5846,7 @@ a.status-badge:hover {
 }
 .diff-sticky-bottom {
   position: sticky;
-  bottom: 0;
+  bottom: var(--bottom-bar-space, 0px);
   z-index: 5;
   height: 0;
 }
@@ -7617,7 +7765,7 @@ a.item.import-row:hover {
   display: flex;
   flex-direction: column;
   max-width: none;
-  height: calc(100dvh - var(--topbar-h));
+  height: calc(100dvh - var(--topbar-h) - var(--bottom-bar-space, 0px));
   padding: 0;
 }
 .page-ide > .banner {
