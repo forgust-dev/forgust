@@ -73,6 +73,10 @@ export function ErrorBox({ error }: { error: unknown }) {
 }
 
 /** Loading / error / content in one place for queries. */
+/** A query a page waits for before it shows (so that it comes in one piece): only its first
+ *  try. A server error is tried again, seconds later: the page shows without it meanwhile. */
+export const awaiting = (q: { isLoading: boolean; failureCount: number }) => q.isLoading && q.failureCount === 0;
+
 export function Q<T>({ q, children }: { q: { isLoading: boolean; error: unknown; data: T | undefined }; children: (d: T) => ReactNode }) {
   if (q.isLoading) return <Spinner />;
   if (q.error) {

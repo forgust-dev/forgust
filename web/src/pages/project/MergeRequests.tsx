@@ -3,7 +3,7 @@ import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { api, ApiError, qs, refLink, timeAgo, type S } from "../../api/client";
 import { useSession } from "../../session";
-import { AuthorLink, Avatar, Badge, Empty, ErrorBox, Field, FilterTabs, ImportedMark, InternalMark, InternalToggle, ListHead, Q, SearchField, Spinner, UserLink, authorOf, noteAuthor, useDebounced } from "../../components/ui";
+import { awaiting, AuthorLink, Avatar, Badge, Empty, ErrorBox, Field, FilterTabs, ImportedMark, InternalMark, InternalToggle, ListHead, Q, SearchField, Spinner, UserLink, authorOf, noteAuthor, useDebounced } from "../../components/ui";
 import { MarkdownEditor } from "../../components/MarkdownEditor";
 import { TemplatePicker } from "../../components/templates";
 import { StateMark, StateOf, mrLook } from "../../components/states";
@@ -295,7 +295,7 @@ export function MergeRequestPage({ ctx, iid, tab }: { ctx: Ctx; iid: number; tab
   // and its pipeline's jobs, which the card lists
   const ciIid = pipes.data?.find((x) => !isSystemPipeline(x))?.iid;
   const jobs = useQuery({ ...pipelineQuery(ctx.p.id, ciIid ?? 0), enabled: open && ciIid != null });
-  const holding = open && (status.isLoading || pipes.isLoading || (ciIid != null && jobs.isLoading));
+  const holding = open && (awaiting(status) || awaiting(pipes) || (ciIid != null && awaiting(jobs)));
   const base = `${ctx.web}/-/merge_requests/${iid}`;
   const nav = useNavigate();
   const [panel, setPanel] = usePref("mr.panel", true);

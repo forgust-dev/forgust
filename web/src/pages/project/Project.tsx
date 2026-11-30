@@ -6,7 +6,7 @@ import { Archive, ArrowRight, BookOpen, Building2, CalendarDays, GitBranch, GitC
 import { api, bytes, qs, timeAgo, type S, encPath, filesLink, refLink } from "../../api/client";
 import { StatusBadge } from "./ci/Status";
 import { fetchers, keys } from "../../prefetch";
-import { Badge, CopyField, NotFound, Q, Spinner, Tile, StateBadge } from "../../components/ui";
+import { awaiting, Badge, CopyField, NotFound, Q, Spinner, Tile, StateBadge } from "../../components/ui";
 import { KeepNav, useSetNav } from "../../shell/nav";
 import { Blame, Blob, Tree, useBranches, useResolved } from "./Code";
 import { CodeLayout } from "./FileTree";
@@ -454,7 +454,7 @@ function FilesRoot({ ctx, refAndPath, gitRef }: { ctx: Ctx; refAndPath: string; 
   const open = useOpenMrs(ctx, pusher);
   // asked now and not waited for (slow on a big repository): its rows keep their place
   useRepoStats(p.id, gitRef);
-  if (pipeline.isLoading || entries.loading || branches.isLoading || open.isLoading) return <Spinner page />;
+  if (awaiting(pipeline) || awaiting(entries.resolved) || awaiting(entries.root) || awaiting(branches) || awaiting(open)) return <Spinner page />;
   return (
     <div className="repo-layout files-root">
       <div className="repo-main">
@@ -491,7 +491,7 @@ function useRootEntries(projectId: number, ref: string) {
     enabled: !!resolved.data,
     staleTime: 60_000,
   });
-  return { root, loading: resolved.isLoading || root.isLoading };
+  return { resolved, root };
 }
 
 /** A ref's languages: under About, and on a phone after the files (they come late). */

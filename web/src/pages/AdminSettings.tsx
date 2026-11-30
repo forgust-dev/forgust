@@ -100,7 +100,8 @@ const parseEnvLines = (text: string) => {
   return out;
 };
 
-/** A minutes field over a value in seconds. */
+/** A minutes field over a value in seconds. Numbers sit side by side (`row wrap`): a grid's
+ *  second column would hold them apart. */
 function Minutes({ label, secs, min, max, onChange }: { label: string; secs: number; min: number; max: number; onChange: (secs: number) => void }) {
   return (
     <Field label={label}>
@@ -331,7 +332,7 @@ function DependencyUpdatesSections({ s }: { s: S["AdminRenovateStatus"] }) {
           <Field label="Runner tags" hint="Comma-separated; instance runners only">
             <input value={rv.tags} onChange={(e) => runs.set({ ...rv, tags: e.target.value })} />
           </Field>
-          <div className="grid2">
+          <div className="row wrap" style={{ gap: 16, alignItems: "flex-start" }}>
             <Field label="Runs at once">
               <input type="number" min={1} max={100} value={rv.max_concurrent} onChange={(e) => runs.set({ ...rv, max_concurrent: Number(e.target.value) })} />
             </Field>
@@ -456,7 +457,7 @@ function ScanningSections({ a }: { a: S["AdminScanning"] }) {
           <Field label="Runner tags" hint="Comma-separated; empty: runners that take untagged jobs">
             <input value={sv.tags} onChange={(e) => scanners.set({ ...sv, tags: e.target.value })} />
           </Field>
-          <div className="grid2">
+          <div className="row wrap" style={{ gap: 16, alignItems: "flex-start" }}>
             <Field label="Scans at once">
               <input type="number" min={1} max={50} value={sv.max_concurrent} onChange={(e) => scanners.set({ ...sv, max_concurrent: Number(e.target.value) })} />
             </Field>
@@ -702,7 +703,7 @@ function AiReviewSections({ s }: { s: S["AdminAiReviewStatus"] }) {
       <Section id="reviews" title="Reviews" description="How many comments a review posts, how many reviews run at once and for how long.">
         <form className="stack" onSubmit={reviews.submit}>
           <ErrorBox error={reviews.error} />
-          <div className="grid2">
+          <div className="row wrap" style={{ gap: 16, alignItems: "flex-start" }}>
             <Field label="Comments per review">
               <input
                 type="number"

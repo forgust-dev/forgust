@@ -3267,11 +3267,13 @@ kbd {
 }
 .languages ul {
   display: flex;
+  flex-direction: column;
   flex-wrap: wrap;
   gap: 6px 14px;
   margin: 10px 0 0;
   padding: 0;
   list-style: none;
+  color: var(--text-muted);
   font-size: 12.5px;
 }
 .languages li {
@@ -6337,7 +6339,8 @@ a.row-title:hover,
   max-width: 440px;
 }
 .settings-body :is(label, div).field > input[type="number"] {
-  max-width: 160px;
+  width: 160px;
+  max-width: 100%;
 }
 .settings-page > .list-head + .settings-section,
 .settings-page > .error + .settings-section,
