@@ -3,7 +3,7 @@ import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { api, ApiError, qs, refLink, timeAgo, type S } from "../../api/client";
 import { useSession } from "../../session";
-import { AuthorLink, Avatar, Badge, Empty, ErrorBox, Field, FilterTabs, ImportedMark, InternalMark, InternalToggle, ListHead, Q, SearchField, UserLink, authorOf, noteAuthor, useDebounced } from "../../components/ui";
+import { AuthorLink, Avatar, Badge, Empty, ErrorBox, Field, FilterTabs, ImportedMark, InternalMark, InternalToggle, ListHead, Q, SearchField, Spinner, UserLink, authorOf, noteAuthor, useDebounced } from "../../components/ui";
 import { MarkdownEditor } from "../../components/MarkdownEditor";
 import { TemplatePicker } from "../../components/templates";
 import { StateMark, StateOf, mrLook } from "../../components/states";
@@ -13,7 +13,7 @@ import { Popover, Segmented, Select, Switch } from "../../components/controls";
 import { ArrowRight, Check, CheckCircle2, ChevronDown, ChevronRight, Circle, CircleAlert, Clock3, FileDiff, Dot, GitBranch, GitCommitHorizontal, GitMerge, MessageSquare, Milestone as MilestoneIcon, FileWarning, Tag, PanelRightClose, PanelRightOpen, Pencil, RotateCcw, X, XCircle } from "lucide-react";
 import { fetchers, keys, usePrefetch } from "../../prefetch";
 import { StatusIcon, duration, isActive, statusLabel } from "./ci/Status";
-import { isSystemPipeline, usePipeline } from "./ci/Pipelines";
+import { isSystemPipeline, pipelineQuery, usePipeline } from "./ci/Pipelines";
 import { usePref } from "../../shell/theme";
 import { useAct, useToast } from "../../shell/toast";
 import { useConfirm } from "../../shell/dialog";
@@ -285,6 +285,17 @@ type Tab = "overview" | "commits" | "diffs";
 export function MergeRequestPage({ ctx, iid, tab }: { ctx: Ctx; iid: number; tab: Tab }) {
   useLiveUpdates(ctx.p.id);
   const q = useQuery({ queryKey: keys.mr(ctx.p.id, iid), queryFn: () => fetchers.mr(ctx.p.id, iid) });
+  // the readiness card's own questions (Readiness, same keys), asked with the merge request
+  // rather than once it is shown: the overview comes in one piece, where the card used to
+  // push all below it down as it came (half a phone's screen)
+  const open = tab === "overview" && (q.data?.state ?? "opened") === "opened";
+  const path = `/projects/${ctx.p.id}/merge_requests/${iid}`;
+  const status = useQuery({ queryKey: ["mr", ctx.p.id, iid, "status"], queryFn: () => api.get<S["MergeStatus"]>(`${path}/merge_status`), enabled: open });
+  const pipes = useQuery({ queryKey: ["mr-pipelines", ctx.p.id, iid], queryFn: () => api.get<S["PipelineSummary"][]>(`${path}/pipelines`), enabled: open });
+  // and its pipeline's jobs, which the card lists
+  const ciIid = pipes.data?.find((x) => !isSystemPipeline(x))?.iid;
+  const jobs = useQuery({ ...pipelineQuery(ctx.p.id, ciIid ?? 0), enabled: open && ciIid != null });
+  const holding = open && (status.isLoading || pipes.isLoading || (ciIid != null && jobs.isLoading));
   const base = `${ctx.web}/-/merge_requests/${iid}`;
   const nav = useNavigate();
   const [panel, setPanel] = usePref("mr.panel", true);
@@ -292,6 +303,7 @@ export function MergeRequestPage({ ctx, iid, tab }: { ctx: Ctx; iid: number; tab
   return (
     <Q q={q}>
       {(m) => {
+        if (holding) return <Spinner />;
         const v = m.versions[0];
         const canEdit = m.can_edit && m.state !== "merged";
         const aside = panel && tab === "overview";

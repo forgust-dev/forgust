@@ -69,10 +69,12 @@ export function useSideView(fromUrl: (nav: Nav) => Area | null): SideView {
   return view;
 }
 
-/** Pages declare their context; it resets to global when they unmount. */
+/** Pages declare their context; it resets to global when they unmount. Before the page is
+ *  painted: what the frame shows of it (the card, the tabs) comes in the same frame as the
+ *  page, instead of pushing it down a frame later. */
 export function useSetNav(nav: Nav, deps: unknown[]) {
   const { setNav } = useContext(NavCtx);
-  useEffect(() => {
+  useLayoutEffect(() => {
     setNav(nav);
     return () => setNav(GLOBAL);
     // eslint-disable-next-line react-hooks/exhaustive-deps
