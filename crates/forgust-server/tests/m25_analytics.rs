@@ -617,3 +617,38 @@ async fn group_analytics(pool: sqlx::PgPool) {
     assert_eq!(sam.get("/api/v1/groups/acme/analytics/health").await.0, 404);
     assert_eq!(sam.get("/api/v1/groups/acme/analytics/projects").await.0, 404);
 }
+
+/// A project's analytics in the instance's Prometheus metrics: off by default,
+/// turned on by its Maintainers (audited), worked out by a job, gone when off.
+#[sqlx::test(migrator = "forgust_db::MIGRATOR")]
+async fn metrics_export(pool: sqlx::PgPool) {
+    let srv = TestServer::start(pool).await;
+    let owner = srv.user("olivia", false).await;
+    let rita = srv.user("rita", false).await;
+    let proj = owner.ok_post("/api/v1/projects", json!({ "name": "Gauge", "path": "gauge" })).await["id"].as_i64().unwrap();
+    let base = format!("/api/v1/projects/{proj}");
+    owner.ok_post(&format!("{base}/members"), json!({ "username": "rita", "access_level": "developer" })).await;
+    owner.ok_post(&format!("{base}/issues"), json!({ "title": "One" })).await;
+
+    assert_eq!(owner.ok_get(&format!("{base}/analytics/metrics")).await, json!({ "enabled": false, "available": false }));
+    // Maintainers only
+    assert_eq!(rita.put(&format!("{base}/analytics/metrics"), json!({ "enabled": true })).await.0, 403);
+    owner.ok_put(&format!("{base}/analytics/metrics"), json!({ "enabled": true })).await;
+    wait_jobs(&srv.state).await;
+    assert_eq!(srv.audit_events("analytics_metrics_enabled").await.len(), 1);
+    let rows = forgust_db::project_metrics::all(&srv.state.db).await.unwrap();
+    assert_eq!(rows.len(), 1, "{rows:?}");
+    assert_eq!(rows[0].0, "olivia/gauge");
+    let open = rows[0].1.iter().find(|s| s.name == "open_issues").unwrap();
+    assert_eq!(open.value, 1.0);
+    let text = forgust_server::services::project_metrics::render(&rows);
+    assert!(text.contains("forgust_project_open_issues{project=\"olivia/gauge\"} 1\n"), "{text}");
+
+    // the scheduled run works out every project that exports
+    forgust_server::services::project_metrics::refresh(&srv.state, None).await.unwrap();
+    assert_eq!(forgust_db::project_metrics::all(&srv.state.db).await.unwrap().len(), 1);
+
+    owner.ok_put(&format!("{base}/analytics/metrics"), json!({ "enabled": false })).await;
+    assert!(forgust_db::project_metrics::all(&srv.state.db).await.unwrap().is_empty());
+    assert_eq!(srv.audit_events("analytics_metrics_disabled").await.len(), 1);
+}

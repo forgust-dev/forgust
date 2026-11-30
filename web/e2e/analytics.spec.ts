@@ -59,6 +59,15 @@ test("a project's analytics: response times, weekly activity, open ages, the per
     await page.locator("nav.tabs").getByRole("link", { name: "Projects", exact: true }).click();
     await expect(page.getByRole("link", { name: web.slice(1) })).toBeVisible();
 
+    // its numbers in the instance's Prometheus metrics: off until a Maintainer turns them on
+    await page.goto(`${web}/-/settings/integrations`);
+    const toMetrics = page.getByRole("switch", { name: /analytics in the instance's metrics/ });
+    await expect(toMetrics).not.toBeChecked();
+    await toMetrics.click();
+    await expect(toMetrics).toBeChecked();
+    await page.reload();
+    await expect(toMetrics).toBeChecked();
+
     // an unknown tab is not a page
     await page.goto(`${web}/-/analytics/nope`);
     await expect(page.getByRole("heading", { name: "Not found" })).toBeVisible();

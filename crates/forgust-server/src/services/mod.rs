@@ -23,6 +23,7 @@ pub mod mr;
 pub mod notify;
 pub mod paths;
 pub mod people;
+pub mod project_metrics;
 pub mod projects;
 pub mod protected_refs;
 pub mod push_rules;

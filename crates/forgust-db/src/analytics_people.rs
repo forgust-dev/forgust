@@ -337,4 +337,3 @@ mod tests {
         assert_eq!(bus_factor(&[1, 1, 1, 1]), Some(2));
     }
 }
-

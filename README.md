@@ -153,7 +153,7 @@ FORGUST_SSH_PORT=2222
 - Analytics per project and per group: time to first response and to first review, time to merge,
   open issues and merge requests by age, activity per week, release cadence, time from
   merge to release; contributors (new and returning, how many wrote half the commits)
-  and reviewers
+  and reviewers; per project, opt-in, the same numbers in the Prometheus metrics
 
 ### ⚙️ CI/CD
 - Pipelines with stages and `needs` graphs, live logs, artifacts, JUnit test reports,

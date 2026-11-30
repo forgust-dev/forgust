@@ -53,4 +53,5 @@ export const SETTINGS_SECTIONS: { slug: SettingsSlug; id: string; label: string;
   { slug: "automation", id: "smart-view", label: "Smart View", words: "map blocks" },
   { slug: "integrations", id: "webhooks", label: "Webhooks", words: "hooks slack discord teams matrix mattermost" },
   { slug: "integrations", id: "access-tokens", label: "Access tokens", words: "tokens api bot" },
+  { slug: "integrations", id: "prometheus-metrics", label: "Prometheus metrics", words: "metrics prometheus grafana analytics monitoring" },
 ];
