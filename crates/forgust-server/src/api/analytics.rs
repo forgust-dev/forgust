@@ -6,15 +6,15 @@
 use axum::Json;
 use axum::extract::{Path, Query, State};
 use chrono::{Duration, Utc};
-use forgust_db::analytics::ProjectHealth;
+use forgust_db::analytics::{ProjectHealth, ProjectSummary};
 use forgust_db::analytics_ci::{CiAnalytics, CoverageHistory, REF_KINDS};
 use forgust_db::analytics_people::Contributors;
-use serde::Deserialize;
-use utoipa::IntoParams;
+use serde::{Deserialize, Serialize};
+use utoipa::{IntoParams, ToSchema};
 
-use super::project_for;
+use super::{group_for, project_for};
 use crate::auth::Viewer;
-use crate::auth::authz::ProjectAction;
+use crate::auth::authz::{GroupAction, ProjectAction};
 use crate::error::{ApiError, ApiResult};
 use crate::state::AppState;
 
@@ -43,7 +43,7 @@ pub async fn project_health(
 ) -> ApiResult<Json<ProjectHealth>> {
     let p = project_for(&state, &v, &id, ProjectAction::ReadCode).await?;
     let since = Utc::now() - Duration::days(q.days());
-    Ok(Json(forgust_db::analytics::project_health(&state.db, p.id, since).await?))
+    Ok(Json(forgust_db::analytics::project_health(&state.db, &[p.id], since).await?))
 }
 
 /// A project's contributors over a period: commit authors of the default branch (new, returning, the fewest who wrote half the commits), active authors per week, reviewers, and how long merged work waited for a release (all of it, and fixes). The commits are counted in the background: right after an upgrade or a first push, `counted` is false and a count is on its way.
@@ -100,6 +100,101 @@ pub async fn project_coverage(
     let p = project_for(&state, &v, &id, ProjectAction::ReadCode).await?;
     let since = Utc::now() - Duration::days(q.days());
     Ok(Json(forgust_db::analytics_ci::coverage_history(&state.db, p.id, since).await?))
+}
+
+// ------------------------------------------------------------------ groups
+
+/// The most projects a group's analytics count: the most active ones.
+const MAX_GROUP_PROJECTS: usize = 200;
+
+/// The projects of a group and of its subgroups whose code the viewer may read
+/// (at most [`MAX_GROUP_PROJECTS`], the most active), and whether there were more.
+async fn group_projects(state: &AppState, v: &crate::auth::Principal, id: &str) -> ApiResult<(Vec<i64>, bool)> {
+    let ns = group_for(state, v, id, GroupAction::Read).await?;
+    let list = forgust_db::projects::in_subtree_visible(
+        &state.db,
+        ns.id,
+        v.direct_user().map(|u| u.id),
+        v.is_admin(),
+        v.sees_internal(),
+        MAX_GROUP_PROJECTS as i64 * 2,
+    )
+    .await?;
+    let mut ids = Vec::new();
+    for p in &list {
+        if crate::auth::authz::can_project(state, v, ProjectAction::ReadCode, p).await? {
+            ids.push(p.id);
+        }
+    }
+    let more = ids.len() > MAX_GROUP_PROJECTS || list.len() as i64 >= MAX_GROUP_PROJECTS as i64 * 2;
+    ids.truncate(MAX_GROUP_PROJECTS);
+    Ok((ids, more))
+}
+
+/// A group's health over a period, across its projects and those of its subgroups whose code the viewer may read (the same numbers as a project's).
+#[utoipa::path(get, path = "/api/v1/groups/{id}/analytics/health", params(PeriodQuery), responses((status = 200, body = ProjectHealth)), tag = "groups")]
+pub async fn group_health(
+    State(state): State<AppState>,
+    Viewer(v): Viewer,
+    Path(id): Path<String>,
+    Query(q): Query<PeriodQuery>,
+) -> ApiResult<Json<ProjectHealth>> {
+    let (ids, _) = group_projects(&state, &v, &id).await?;
+    let since = Utc::now() - Duration::days(q.days());
+    Ok(Json(forgust_db::analytics::project_health(&state.db, &ids, since).await?))
+}
+
+/// A group's CI over a period, across its projects and those of its subgroups whose code the viewer may read.
+#[utoipa::path(get, path = "/api/v1/groups/{id}/analytics/ci", params(CiQuery), responses((status = 200, body = CiAnalytics)), tag = "groups")]
+pub async fn group_ci(
+    State(state): State<AppState>,
+    Viewer(v): Viewer,
+    Path(id): Path<String>,
+    Query(q): Query<CiQuery>,
+) -> ApiResult<Json<CiAnalytics>> {
+    let (ids, _) = group_projects(&state, &v, &id).await?;
+    let kind = q.ref_kind.as_deref().unwrap_or("all");
+    if !REF_KINDS.contains(&kind) {
+        return Err(ApiError::bad("ref_kind must be all, default, merge_request, tag or other"));
+    }
+    let since = Utc::now() - Duration::days(PeriodQuery { days: q.days }.days());
+    Ok(Json(forgust_db::analytics_ci::ci_analytics(&state.db, &ids, since, kind).await?))
+}
+
+/// A group's contributors over a period, across its projects and those of its subgroups whose code the viewer may read: one person per commit email across projects.
+#[utoipa::path(get, path = "/api/v1/groups/{id}/analytics/contributors", params(PeriodQuery), responses((status = 200, body = Contributors)), tag = "groups")]
+pub async fn group_contributors(
+    State(state): State<AppState>,
+    Viewer(v): Viewer,
+    Path(id): Path<String>,
+    Query(q): Query<PeriodQuery>,
+) -> ApiResult<Json<Contributors>> {
+    let (ids, _) = group_projects(&state, &v, &id).await?;
+    for p in forgust_db::analytics_people::never_counted(&state.db, &ids).await? {
+        crate::services::contributors::queue(&state, p).await;
+    }
+    let since = Utc::now() - Duration::days(q.days());
+    Ok(Json(forgust_db::analytics_people::contributors(&state.db, &ids, since).await?))
+}
+
+#[derive(Serialize, ToSchema)]
+pub struct GroupProjects {
+    pub projects: Vec<ProjectSummary>,
+    /// The group has more projects than its analytics count: only the most active are.
+    pub truncated: bool,
+}
+
+/// A group's projects side by side over a period: merges and time to merge, open issues and merge requests, pipelines, the default branch's coverage.
+#[utoipa::path(get, path = "/api/v1/groups/{id}/analytics/projects", params(PeriodQuery), responses((status = 200, body = GroupProjects)), tag = "groups")]
+pub async fn group_project_summaries(
+    State(state): State<AppState>,
+    Viewer(v): Viewer,
+    Path(id): Path<String>,
+    Query(q): Query<PeriodQuery>,
+) -> ApiResult<Json<GroupProjects>> {
+    let (ids, truncated) = group_projects(&state, &v, &id).await?;
+    let since = Utc::now() - Duration::days(q.days());
+    Ok(Json(GroupProjects { projects: forgust_db::analytics::project_summaries(&state.db, &ids, since).await?, truncated }))
 }
 
 #[cfg(test)]

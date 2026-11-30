@@ -51,6 +51,14 @@ test("a project's analytics: response times, weekly activity, open ages, the per
     // no coverage yet: how a job reports one
     await page.goto(`${web}/-/analytics/coverage`);
     await expect(page.getByText(/No pipeline of the default branch reported a coverage/)).toBeVisible();
+    // the group's analytics: its projects side by side
+    await page.goto(`/${web.split("/")[1]}`);
+    if (isMobile(page)) await page.goto(`/${web.split("/")[1]}/-/analytics`);
+    else await page.getByRole("link", { name: "Analytics" }).click();
+    await expect(page.getByRole("heading", { name: "Analytics" })).toBeVisible();
+    await page.locator("nav.tabs").getByRole("link", { name: "Projects", exact: true }).click();
+    await expect(page.getByRole("link", { name: web.slice(1) })).toBeVisible();
+
     // an unknown tab is not a page
     await page.goto(`${web}/-/analytics/nope`);
     await expect(page.getByRole("heading", { name: "Not found" })).toBeVisible();

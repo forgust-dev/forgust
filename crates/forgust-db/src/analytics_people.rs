@@ -312,6 +312,17 @@ pub async fn contributors(db: &sqlx::PgPool, projects: &[i64], since: DateTime<U
     })
 }
 
+/// Of these projects, those whose commits were never counted.
+pub async fn never_counted(e: impl PgExecutor<'_>, projects: &[i64]) -> Result<Vec<i64>> {
+    sqlx::query_scalar!(
+        r#"SELECT id AS "id!" FROM unnest($1::bigint[]) id
+            WHERE NOT EXISTS (SELECT 1 FROM commit_activity_state s WHERE s.project_id = id)"#,
+        projects
+    )
+    .fetch_all(e)
+    .await
+}
+
 #[cfg(test)]
 mod tests {
     use super::bus_factor;
@@ -326,3 +337,4 @@ mod tests {
         assert_eq!(bus_factor(&[1, 1, 1, 1]), Some(2));
     }
 }
+

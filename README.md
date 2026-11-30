@@ -150,7 +150,7 @@ FORGUST_SSH_PORT=2222
 - Emoji reactions, watching projects, per-project notification levels
 - A live notification inbox in the app, with a switch per kind of notification for
   the app and for email
-- Analytics per project: time to first response and to first review, time to merge,
+- Analytics per project and per group: time to first response and to first review, time to merge,
   open issues and merge requests by age, activity per week, release cadence, time from
   merge to release; contributors (new and returning, how many wrote half the commits)
   and reviewers
@@ -158,7 +158,7 @@ FORGUST_SSH_PORT=2222
 ### ⚙️ CI/CD
 - Pipelines with stages and `needs` graphs, live logs, artifacts, JUnit test reports,
   line coverage (Cobertura, JaCoCo) on merge request diffs, coverage badges
-- CI analytics per project: pipeline durations and success rates, failing and slow
+- CI analytics per project and per group: pipeline durations and success rates, failing and slow
   jobs, runner wait by tags, the critical path of a pipeline, coverage history
 - Runs on GitLab Runner (any executor; Docker is tested): `.gitlab-ci.yml` files work
   unchanged within a documented subset, and anything outside it fails with a clear

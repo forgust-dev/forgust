@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT count(*) AS \"n!\" FROM releases WHERE project_id = $1 AND released_at >= $2 AND released_at <= now()",
+  "query": "SELECT count(*) AS \"n!\" FROM releases WHERE project_id = ANY($1) AND released_at >= $2 AND released_at <= now()",
   "describe": {
     "columns": [
       {
@@ -12,7 +12,7 @@
     ],
     "parameters": {
       "Left": [
-        "Int8",
+        "Int8Array",
         "Timestamptz"
       ]
     },
@@ -20,5 +20,5 @@
       null
     ]
   },
-  "hash": "00aecbc4bcbbad246b9df6d4100e76cc5dab6ccbc5febeca000347627e9bacb6"
+  "hash": "a2c464d46400263052b78b9532a5174f6772abdcbe43b37a4fef25e1c271401b"
 }
