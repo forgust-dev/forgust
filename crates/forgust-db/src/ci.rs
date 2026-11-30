@@ -1794,6 +1794,42 @@ pub async fn coverages(e: impl PgExecutor<'_>, ids: &[i64]) -> Result<Vec<(i64, 
         .collect())
 }
 
+/// A pipeline's coverage: the average of its latest jobs that read one from
+/// their log (as the pipeline page shows it).
+#[derive(Debug, Clone)]
+pub struct PipelineCoverage {
+    pub id: i64,
+    pub iid: i64,
+    pub coverage: f64,
+}
+
+/// The newest pipeline with a coverage, for a commit (a merge request's head)
+/// or for a branch (its target, finished pipelines that are not a merge
+/// request's).
+pub async fn pipeline_coverage(
+    e: impl PgExecutor<'_>,
+    project_id: i64,
+    sha: Option<&str>,
+    branch: Option<&str>,
+) -> Result<Option<PipelineCoverage>> {
+    Ok(sqlx::query!(
+        r#"SELECT p.id, p.iid, AVG(b.coverage) AS "coverage!"
+             FROM ci_pipelines p JOIN ci_builds b ON b.pipeline_id = p.id
+            WHERE p.project_id = $1 AND NOT p.tag AND NOT is_system_source(p.source)
+              AND ($2::text IS NULL OR p.sha = $2)
+              AND ($3::text IS NULL OR (p.ref = $3 AND p.source <> 'merge_request_event' AND p.status IN ('success', 'failed')))
+              AND NOT b.retried AND b.coverage IS NOT NULL
+            GROUP BY p.id
+            ORDER BY p.id DESC LIMIT 1"#,
+        project_id,
+        sha,
+        branch
+    )
+    .fetch_optional(e)
+    .await?
+    .map(|r| PipelineCoverage { id: r.id, iid: r.iid, coverage: r.coverage }))
+}
+
 /// One file of a coverage report: its lines, ascending, and their hits.
 #[derive(Debug, Clone, PartialEq)]
 pub struct CoverageFile {

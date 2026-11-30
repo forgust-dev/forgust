@@ -1,0 +1,49 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT p.id, p.iid, AVG(b.coverage) AS \"coverage!\"\n             FROM ci_pipelines p JOIN ci_builds b ON b.pipeline_id = p.id\n            WHERE p.project_id = $1 AND NOT p.tag AND NOT is_system_source(p.source)\n              AND ($2::text IS NULL OR p.sha = $2)\n              AND ($3::text IS NULL OR (p.ref = $3 AND p.source <> 'merge_request_event' AND p.status IN ('success', 'failed')))\n              AND NOT b.retried AND b.coverage IS NOT NULL\n            GROUP BY p.id\n            ORDER BY p.id DESC LIMIT 1",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "ci_pipelines",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "iid",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "ci_pipelines",
+            "name": "iid"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "coverage!",
+        "type_info": "Float8",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Int8",
+        "Text",
+        "Text"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      null
+    ]
+  },
+  "hash": "d3e252ae83365771b0f11aafc5816808ea0e3c2f631ea7a873fae8f74b2b9f4a"
+}

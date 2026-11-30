@@ -24,7 +24,7 @@ import { useSignatures } from "./Signatures";
 import type { Ctx } from "./Project";
 import { MilestoneFact, useMilestones } from "./Milestones";
 import { ReactionBar } from "../../components/Reactions";
-import { MrTestSummary } from "./ci/Tests";
+import { MrCoverage, MrTestSummary } from "./ci/Tests";
 import { MrSecurity } from "./Security";
 import { StackChip, StackMap, RecentBranchBanner, StackOnFact, useStackTargets } from "./MrStack";
 import { useBranches } from "./Code";
@@ -434,6 +434,7 @@ function Overview({ ctx, m, editing, setEditing }: { ctx: Ctx; m: S["MrDetail"];
       )}
       <ReactionBar base={path} />
       <MrTestSummary ctx={ctx} iid={m.iid} />
+      <MrCoverage ctx={ctx} iid={m.iid} target={m.target_branch} />
       <MrSecurity ctx={ctx} iid={m.iid} />
       <Q q={notes}>{(list) => <Activity ctx={ctx} m={m} notes={list} />}</Q>
     </div>

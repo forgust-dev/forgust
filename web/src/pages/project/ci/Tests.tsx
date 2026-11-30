@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { Link } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
-import { CheckCircle2, ChevronDown, ChevronRight, CircleSlash, FlaskConical, XCircle } from "lucide-react";
+import { CheckCircle2, ChevronDown, ChevronRight, CircleSlash, FlaskConical, Gauge, XCircle } from "lucide-react";
 import { api, type S } from "../../../api/client";
 import type { Ctx } from "../Project";
 import { Segmented } from "../../../components/controls";
@@ -242,6 +242,44 @@ export function MrTestSummary({ ctx, iid }: { ctx: Ctx; iid: number }) {
         </div>
       )}
       {s.head_pipeline_iid != null && <TestCaseList ctx={ctx} iid={s.head_pipeline_iid} />}
+    </section>
+  );
+}
+
+/** A change of coverage, in points: "+0.90", "−1.20", "no change". */
+function points(d: number) {
+  if (Math.abs(d) < 0.005) return "no change";
+  return `${d > 0 ? "+" : "−"}${Math.abs(d).toFixed(2)}`;
+}
+
+/** A merge request's coverage (read from its jobs' logs), against the target branch's. */
+export function MrCoverage({ ctx, iid, target }: { ctx: Ctx; iid: number; target: string }) {
+  const q = useQuery({
+    queryKey: ["mr", ctx.p.id, iid, "coverage-change"],
+    queryFn: () => api.get<S["MrCoverageChange"]>(`/projects/${ctx.p.id}/merge_requests/${iid}/coverage_change`),
+  });
+  const c = q.data;
+  if (!c?.head) return null;
+  return (
+    <section className="card test-report" aria-label="Coverage">
+      <header className="row wrap" style={{ gap: 8 }}>
+        <Gauge size={16} />
+        <strong>Coverage</strong>
+        <span className="mono">{c.head.coverage.toFixed(2)}%</span>
+        <Link className="small" to={`${ctx.web}/-/pipelines/${c.head.pipeline_iid}`}>
+          pipeline #{c.head.pipeline_iid}
+        </Link>
+      </header>
+      <p className="small muted" style={{ margin: 0 }}>
+        {c.base ? (
+          <>
+            <span className="mono">{points(c.head.coverage - c.base.coverage)}</span> against {target} ({c.base.coverage.toFixed(2)}%,{" "}
+            <Link to={`${ctx.web}/-/pipelines/${c.base.pipeline_iid}`}>pipeline #{c.base.pipeline_iid}</Link>)
+          </>
+        ) : (
+          `No coverage on ${target} to compare with.`
+        )}
+      </p>
     </section>
   );
 }

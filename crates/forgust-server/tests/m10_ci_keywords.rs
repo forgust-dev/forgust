@@ -266,6 +266,33 @@ async fn coverage_release_and_failure_cancels(pool: sqlx::PgPool) {
 }
 
 #[sqlx::test(migrator = "forgust_db::MIGRATOR")]
+async fn coverage_change_on_merge_requests(pool: sqlx::PgPool) {
+    let ci = "test:\n  script: [make test]\n  coverage: '/TOTAL.*\\s(\\d+(?:\\.\\d+)?)%/'\n";
+    let fx = fixture(pool, &[(".gitlab-ci.yml", ci)]).await;
+    let main = request(&fx).await.unwrap();
+    log(&fx, &main, "TOTAL    120    19    84.20%\n").await;
+    finish(&fx, &main, "success").await;
+
+    must(git(&fx.work, &["checkout", "-q", "-b", "topic"]).await);
+    std::fs::write(fx.work.join("t.txt"), "t\n").unwrap();
+    must(git(&fx.work, &["add", "."]).await);
+    must(git(&fx.work, &["commit", "-q", "-m", "topic"]).await);
+    must(git(&fx.work, &["push", "-q", &fx.srv.http_url("olivia", REPO), "topic"]).await);
+    wait_jobs(&fx.srv.state).await;
+    fx.owner
+        .ok_post(&format!("/api/v1/projects/{}/merge_requests", fx.project), json!({ "source_branch": "topic", "title": "Topic" }))
+        .await;
+    let url = format!("/api/v1/projects/{}/merge_requests/1/coverage_change", fx.project);
+    assert_eq!(fx.owner.ok_get(&url).await, json!({ "head": null, "base": null }), "no coverage for the head yet");
+
+    let topic = request(&fx).await.unwrap();
+    log(&fx, &topic, "TOTAL    120    18    85.10%\n").await;
+    finish(&fx, &topic, "success").await;
+    let c = fx.owner.ok_get(&url).await;
+    assert_eq!(c, json!({ "head": { "pipeline_iid": 2, "coverage": 85.1 }, "base": { "pipeline_iid": 1, "coverage": 84.2 } }));
+}
+
+#[sqlx::test(migrator = "forgust_db::MIGRATOR")]
 async fn child_pipelines_and_strategy_depend(pool: sqlx::PgPool) {
     let ci = "child:\n  trigger:\n    include: ci/child.yml\n    strategy: depend\n  variables:\n    FROM_PARENT: hello\n";
     let child = "unit:\n  script: [make unit]\n";

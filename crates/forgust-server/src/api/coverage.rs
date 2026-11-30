@@ -1,5 +1,7 @@
-//! Line coverage on a merge request's diff, from the coverage reports of the
-//! pipeline of the commit it shows (GitLab's test coverage visualization).
+//! Coverage on merge requests: the lines of the diff, from the coverage
+//! reports of the pipeline of the commit it shows (GitLab's test coverage
+//! visualization), and the coverage read from job logs against the target
+//! branch's.
 
 use axum::Json;
 use axum::extract::{Path, Query, State};
@@ -75,4 +77,39 @@ pub async fn mr_line_coverage(
         })
         .collect();
     Ok(Json(out))
+}
+
+#[derive(Serialize, ToSchema)]
+pub struct CoverageAt {
+    pub pipeline_iid: i64,
+    /// The average of the pipeline's jobs that read a coverage from their log (`coverage:`).
+    pub coverage: f64,
+}
+
+#[derive(Serialize, ToSchema)]
+pub struct MrCoverageChange {
+    /// The newest pipeline of the merge request's head with a coverage.
+    pub head: Option<CoverageAt>,
+    /// The target branch's newest finished pipeline with a coverage.
+    pub base: Option<CoverageAt>,
+}
+
+/// A merge request's coverage (from its jobs' logs) against its target branch's.
+#[utoipa::path(get, path = "/api/v1/projects/{id}/merge_requests/{iid}/coverage_change", responses((status = 200, body = MrCoverageChange)), tag = "merge_requests")]
+pub async fn mr_coverage_change(
+    State(state): State<AppState>,
+    Viewer(v): Viewer,
+    Path((id, iid)): Path<(String, i64)>,
+) -> ApiResult<Json<MrCoverageChange>> {
+    let p = project_for(&state, &v, &id, ProjectAction::ReadCode).await?;
+    let m = forgust_db::merge_requests::find(&state.db, p.id, iid).await?.ok_or(ApiError::NotFound)?;
+    let at = |c: cidb::PipelineCoverage| CoverageAt { pipeline_iid: c.iid, coverage: c.coverage };
+    let Some(sha) = forgust_db::merge_requests::latest_diff(&state.db, m.id).await?.map(|d| d.head_sha) else {
+        return Ok(Json(MrCoverageChange { head: None, base: None }));
+    };
+    let Some(head) = cidb::pipeline_coverage(&state.db, p.id, Some(&sha), None).await? else {
+        return Ok(Json(MrCoverageChange { head: None, base: None }));
+    };
+    let base = cidb::pipeline_coverage(&state.db, p.id, None, Some(&m.target_branch)).await?.filter(|b| b.id != head.id);
+    Ok(Json(MrCoverageChange { head: Some(at(head)), base: base.map(at) }))
 }

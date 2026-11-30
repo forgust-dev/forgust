@@ -4692,6 +4692,26 @@
         }
       }
     },
+    "/api/v1/projects/{id}/merge_requests/{iid}/coverage_change": {
+      "get": {
+        "tags": [
+          "merge_requests"
+        ],
+        "summary": "A merge request's coverage (from its jobs' logs) against its target branch's.",
+        "operationId": "mr_coverage_change",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MrCoverageChange"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/projects/{id}/merge_requests/{iid}/diff": {
       "get": {
         "tags": [
@@ -12042,6 +12062,24 @@
           }
         }
       },
+      "CoverageAt": {
+        "type": "object",
+        "required": [
+          "pipeline_iid",
+          "coverage"
+        ],
+        "properties": {
+          "coverage": {
+            "type": "number",
+            "format": "double",
+            "description": "The average of the pipeline's jobs that read a coverage from their log (`coverage:`)."
+          },
+          "pipeline_iid": {
+            "type": "integer",
+            "format": "int64"
+          }
+        }
+      },
       "CoverageReportInfo": {
         "type": "object",
         "description": "What a job's coverage report holds, for its page.",
@@ -16801,6 +16839,33 @@
           "opened": {
             "type": "integer",
             "format": "int64"
+          }
+        }
+      },
+      "MrCoverageChange": {
+        "type": "object",
+        "properties": {
+          "base": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/CoverageAt",
+                "description": "The target branch's newest finished pipeline with a coverage."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "head": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/CoverageAt",
+                "description": "The newest pipeline of the merge request's head with a coverage."
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         }
       },

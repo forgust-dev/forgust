@@ -124,7 +124,7 @@ test("line coverage from a job's Cobertura report, on the merge request's diff",
   const branch = `e2e-coverage-${Date.now() % 100000}`;
   let mrIid: number | null = null;
   try {
-    const ci = "cov:\n  tags: [e2e-coverage]\n  script: [make test]\n  artifacts:\n    reports:\n      coverage_report:\n        coverage_format: cobertura\n        path: coverage.xml\n";
+    const ci = "cov:\n  tags: [e2e-coverage]\n  script: [make test]\n  coverage: '/TOTAL.*\\s(\\d+(?:\\.\\d+)?)%/'\n  artifacts:\n    reports:\n      coverage_report:\n        coverage_format: cobertura\n        path: coverage.xml\n";
     const c = await page.request.post(`${api}/repository/commits`, {
       headers: csrf,
       data: {
@@ -152,7 +152,10 @@ test("line coverage from a job's Cobertura report, on the merge request's diff",
       multipart: { file: { name: "coverage_report.gz", mimeType: "application/octet-stream", buffer: zlib.gzipSync(xml) } },
     });
     expect(upload.status()).toBe(201);
-    const done = await page.request.put(`/api/v4/jobs/${job.id}`, { data: { token: job.token, state: "success", exit_code: 0, output: { bytesize: 0 } } });
+    const log = "TOTAL    4    1    75.00%\n";
+    const trace = await page.request.patch(`/api/v4/jobs/${job.id}/trace`, { headers: { "JOB-TOKEN": job.token, "Content-Range": `0-${log.length - 1}` }, data: log });
+    expect(trace.status()).toBe(202);
+    const done = await page.request.put(`/api/v4/jobs/${job.id}`, { data: { token: job.token, state: "success", exit_code: 0, output: { bytesize: log.length } } });
     expect(done.status()).toBe(200);
     const mr = await (await page.request.post(`${api}/merge_requests`, { headers: csrf, data: { source_branch: branch, title: `Coverage ${branch}` } })).json();
     mrIid = mr.iid;
@@ -166,6 +169,12 @@ test("line coverage from a job's Cobertura report, on the merge request's diff",
     await expect(file.locator(".n.cov-miss")).toHaveAttribute("title", "Not covered by tests");
     await expect(page.locator(".diff-line", { hasText: "return sum(cart)" }).locator(".n.cov-hit")).toHaveAttribute("title", "Covered: ran 3 times");
     await expect(page.locator(".diff-line.del .cov-hit, .diff-line.del .cov-miss")).toHaveCount(0);
+
+    // the overview's coverage, from the job's log: nothing on main to compare with
+    await page.goto(`${P}/-/merge_requests/${mrIid}`);
+    const card = page.getByRole("region", { name: "Coverage" });
+    await expect(card).toContainText("75.00%");
+    await expect(card).toContainText("No coverage on main to compare with.");
 
     // the job says what its report held
     await page.goto(`${P}/-/jobs/${job.id}`);

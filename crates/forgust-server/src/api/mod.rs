@@ -244,6 +244,7 @@ pub fn router() -> Router<AppState> {
         .route("/projects/{id}/pipelines/{iid}/test_cases", get(tests::pipeline_test_cases))
         .route("/projects/{id}/merge_requests/{iid}/test_summary", get(tests::mr_tests))
         .route("/projects/{id}/merge_requests/{iid}/coverage", get(coverage::mr_line_coverage))
+        .route("/projects/{id}/merge_requests/{iid}/coverage_change", get(coverage::mr_coverage_change))
         .route("/projects/{id}/milestones", get(milestones::list).post(milestones::create))
         .route("/projects/{id}/milestones/{milestone_id}", get(milestones::show).put(milestones::update).delete(milestones::delete))
         .route("/projects/{id}/releases", get(releases::list).post(releases::create))

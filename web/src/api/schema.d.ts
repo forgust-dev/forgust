@@ -2686,6 +2686,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/projects/{id}/merge_requests/{iid}/coverage_change": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** A merge request's coverage (from its jobs' logs) against its target branch's. */
+        get: operations["mr_coverage_change"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/projects/{id}/merge_requests/{iid}/diff": {
         parameters: {
             query?: never;
@@ -6366,6 +6383,15 @@ export interface components {
             /** Format: int64 */
             projects: number;
         };
+        CoverageAt: {
+            /**
+             * Format: double
+             * @description The average of the pipeline's jobs that read a coverage from their log (`coverage:`).
+             */
+            coverage: number;
+            /** Format: int64 */
+            pipeline_iid: number;
+        };
         /** @description What a job's coverage report holds, for its page. */
         CoverageReportInfo: {
             /** @description Set when the report could not be read. */
@@ -7800,6 +7826,10 @@ export interface components {
             merged: number;
             /** Format: int64 */
             opened: number;
+        };
+        MrCoverageChange: {
+            base?: components["schemas"]["CoverageAt"] | null;
+            head?: components["schemas"]["CoverageAt"] | null;
         };
         MrDetail: components["schemas"]["MergeRequest"] & {
             approvals: components["schemas"]["Approval"][];
@@ -13981,6 +14011,25 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["MrLineCoverage"];
+                };
+            };
+        };
+    };
+    mr_coverage_change: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MrCoverageChange"];
                 };
             };
         };
