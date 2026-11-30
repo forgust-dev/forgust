@@ -8,7 +8,7 @@ import { StatusBadge } from "./ci/Status";
 import { fetchers, keys } from "../../prefetch";
 import { Badge, CopyField, NotFound, Q, Spinner, Tile, StateBadge } from "../../components/ui";
 import { KeepNav, useSetNav } from "../../shell/nav";
-import { Blame, Blob, Tree, useResolved } from "./Code";
+import { Blame, Blob, Tree, useBranches, useResolved } from "./Code";
 import { CodeLayout } from "./FileTree";
 import { Commit, Commits } from "./History";
 import { Branches, Compare, Tags } from "./Refs";
@@ -17,7 +17,7 @@ import { NotificationBell } from "../../components/Notifications";
 import { useSession } from "../../session";
 import { useToast } from "../../shell/toast";
 import { Members } from "../../components/Members";
-import { RecentBranchBanner } from "./MrStack";
+import { RecentBranchBanner, useOpenMrs } from "./MrStack";
 import { settingsPage } from "./settingsPages";
 import { chunk } from "../../lazy";
 
@@ -443,15 +443,61 @@ function licenseName(text: string): string | null {
  * project's head, its files and README, and beside them what is known of that ref.
  */
 function FilesRoot({ ctx, refAndPath, gitRef }: { ctx: Ctx; refAndPath: string; gitRef: string }) {
+  const { p } = ctx;
+  // what stands above the files or beside them, asked with them, and waited for: on a phone
+  // the pipeline and About sit above the files, and the recent branches' banner does on any
+  // screen; coming after the files, they pushed them down. The list reads the same keys.
+  const pipeline = useLatestPipeline(p.id, gitRef);
+  const entries = useRootEntries(p.id, gitRef);
+  const pusher = p.can_push && !p.empty_repo;
+  const branches = useBranches(ctx, pusher);
+  const open = useOpenMrs(ctx, pusher);
+  // asked now and not waited for (slow on a big repository): its rows keep their place
+  useRepoStats(p.id, gitRef);
+  if (pipeline.isLoading || entries.loading || branches.isLoading || open.isLoading) return <Spinner page />;
   return (
-    <div className="repo-layout">
+    <div className="repo-layout files-root">
       <div className="repo-main">
         <RecentBranchBanner ctx={ctx} />
         <Tree ctx={ctx} refAndPath={refAndPath} />
       </div>
       <RepoAbout ctx={ctx} gitRef={gitRef} />
+      <RepoLanguages ctx={ctx} gitRef={gitRef} />
     </div>
   );
+}
+
+/** The latest pipeline of a ref: the Files page's card. */
+const useLatestPipeline = (projectId: number, ref: string) =>
+  useQuery({
+    queryKey: ["pipelines", projectId, "latest", ref],
+    queryFn: () => api.get<S["PipelineSummary"][]>(`/projects/${projectId}/pipelines${qs({ ref, per_page: 1 })}`),
+  });
+
+/** What is known of a ref's files: their languages, the commits, the size. */
+const useRepoStats = (projectId: number, ref: string) =>
+  useQuery({
+    queryKey: ["repo-stats", projectId, ref],
+    queryFn: () => api.get<S["RepoStats"]>(`/projects/${projectId}/repository/stats${qs({ ref })}`),
+    staleTime: 60_000,
+  });
+
+/** The entries at a ref's root, which the file list reads too (same keys): one request. */
+function useRootEntries(projectId: number, ref: string) {
+  const resolved = useQuery({ queryKey: keys.resolve(projectId, ref), queryFn: () => fetchers.resolve(projectId, ref), staleTime: 5_000 });
+  const root = useQuery({
+    queryKey: keys.tree(projectId, resolved.data?.commit ?? "", resolved.data?.path ?? ""),
+    queryFn: () => fetchers.tree(projectId, resolved.data!.commit, resolved.data!.path),
+    enabled: !!resolved.data,
+    staleTime: 60_000,
+  });
+  return { root, loading: resolved.isLoading || root.isLoading };
+}
+
+/** A ref's languages: under About, and on a phone after the files (they come late). */
+function RepoLanguages({ ctx, gitRef }: { ctx: Ctx; gitRef: string }) {
+  const stats = useRepoStats(ctx.p.id, gitRef);
+  return stats.data && stats.data.languages.length > 0 ? <Languages langs={stats.data.languages} /> : null;
 }
 
 /** `/-/tree/<ref>/<path>`: a folder, or at a ref's root the Files page. */
@@ -472,24 +518,10 @@ function RepoAbout({ ctx, gitRef }: { ctx: Ctx; gitRef?: string }) {
   const { p } = ctx;
   // what is known of the ref being read: its pipeline, its languages, its files
   const ref = gitRef ?? p.default_branch ?? "main";
-  const pipeline = useQuery({
-    queryKey: ["pipelines", p.id, "latest", ref],
-    queryFn: () => api.get<S["PipelineSummary"][]>(`/projects/${p.id}/pipelines${qs({ ref, per_page: 1 })}`),
-  });
+  const pipeline = useLatestPipeline(p.id, ref);
   const last = pipeline.data?.[0];
-  const stats = useQuery({
-    queryKey: ["repo-stats", p.id, ref],
-    queryFn: () => api.get<S["RepoStats"]>(`/projects/${p.id}/repository/stats${qs({ ref })}`),
-    staleTime: 60_000,
-  });
-  // the entries the file list beside it reads (same keys): one request
-  const resolved = useQuery({ queryKey: keys.resolve(p.id, ref), queryFn: () => fetchers.resolve(p.id, ref), staleTime: 5_000 });
-  const root = useQuery({
-    queryKey: keys.tree(p.id, resolved.data?.commit ?? "", resolved.data?.path ?? ""),
-    queryFn: () => fetchers.tree(p.id, resolved.data!.commit, resolved.data!.path),
-    enabled: !!resolved.data,
-    staleTime: 60_000,
-  });
+  const stats = useRepoStats(p.id, ref);
+  const { root } = useRootEntries(p.id, ref);
   const files = communityFiles(root.data?.entries ?? []);
   const licenseFile = files.find((f) => f.kind === "license")?.path;
   const license = useQuery({
@@ -537,13 +569,23 @@ function RepoAbout({ ctx, gitRef }: { ctx: Ctx; gitRef?: string }) {
               <Link to={refLink(ctx.web, "blob", ref, f.path)}>{f.kind === "license" && license.data ? license.data : f.label}</Link>
             </li>
           ))}
-          {stats.data && (
+          {/* while the numbers come, their rows keep their place: nothing under them moves */}
+          {stats.isLoading ? (
             <li>
               <GitCommitHorizontal size={15} />
-              <Link to={refLink(ctx.web, "commits", ref)}>
-                {stats.data.commit_count.toLocaleString()} commit{stats.data.commit_count === 1 ? "" : "s"}
-              </Link>
+              <span>
+                <span className="skeleton" style={{ width: 84 }} />
+              </span>
             </li>
+          ) : (
+            stats.data && (
+              <li>
+                <GitCommitHorizontal size={15} />
+                <Link to={refLink(ctx.web, "commits", ref)}>
+                  {stats.data.commit_count.toLocaleString()} commit{stats.data.commit_count === 1 ? "" : "s"}
+                </Link>
+              </li>
+            )
           )}
           <li>
             <GitBranch size={15} />
@@ -555,18 +597,26 @@ function RepoAbout({ ctx, gitRef }: { ctx: Ctx; gitRef?: string }) {
             <CalendarDays size={15} />
             <span>Created {timeAgo(p.created_at)}</span>
           </li>
-          {stats.data && (
+          {stats.isLoading ? (
             <li>
               <HardDrive size={15} />
               <span>
-                {bytes(stats.data.repository_bytes)}
-                {stats.data.lfs_objects > 0 && ` · LFS ${bytes(stats.data.lfs_bytes)}`}
+                <span className="skeleton" style={{ width: 56 }} />
               </span>
             </li>
+          ) : (
+            stats.data && (
+              <li>
+                <HardDrive size={15} />
+                <span>
+                  {bytes(stats.data.repository_bytes)}
+                  {stats.data.lfs_objects > 0 && ` · LFS ${bytes(stats.data.lfs_bytes)}`}
+                </span>
+              </li>
+            )
           )}
         </ul>
       </section>
-      {stats.data && stats.data.languages.length > 0 && <Languages langs={stats.data.languages} />}
     </aside>
   );
 }

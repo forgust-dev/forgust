@@ -189,7 +189,10 @@ of a release, a project to import. So do comments and reactions.
 - A ref's root is the Files page, however it is reached: the project's head, the files and
   README, and beside them what is known of that ref. Link to it with `filesLink`: the project's
   own address for the default branch, `/-/tree/<ref>` for another. Code's Files tab keeps the
-  ref being read.
+  ref being read. It comes in one piece (`FilesRoot` waits for what stands above the files:
+  the pipeline, the entries, the recent branches' banner); what comes later keeps its place or
+  sits where it pushes nothing down (the About numbers, the languages after the files on a
+  phone).
 - A folder, a file and its blame have the project's files beside them (`CodeLayout`,
   `pages/project/FileTree.tsx`), kept mounted from one to the next. Its keys work only while
   focus is in it: the page's own `j`, `k` and arrows stay theirs.

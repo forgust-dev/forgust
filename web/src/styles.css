@@ -3340,12 +3340,34 @@ kbd {
 .clone-editors > span {
   flex-basis: 100%;
 }
+/* the Files page: the files, and beside them the pipeline and About, then the languages */
+.repo-layout.files-root {
+  grid-template-rows: auto 1fr;
+  grid-template-areas: "main about" "main langs";
+  row-gap: 14px;
+}
+.files-root > .repo-main {
+  grid-area: main;
+}
+.files-root > .repo-about {
+  grid-area: about;
+}
+.files-root > .languages {
+  grid-area: langs;
+}
 @media (max-width: 900px) {
   .repo-layout {
     grid-template-columns: minmax(0, 1fr);
   }
   .repo-about {
     order: -1;
+  }
+  /* on a phone the pipeline and About come first, then the files; the languages, which come
+     late, after them, where they push nothing down */
+  .repo-layout.files-root {
+    grid-template-rows: none;
+    grid-template-areas: "about" "main" "langs";
+    row-gap: 28px;
   }
 }
 
