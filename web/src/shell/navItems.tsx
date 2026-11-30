@@ -17,7 +17,6 @@ import {
   KeyRound,
   ListChecks,
   LockKeyhole,
-  Milestone as MilestoneIcon,
   Plus,
   RefreshCw,
   Rocket,
@@ -39,10 +38,9 @@ import { SETTINGS_PAGES, SETTINGS_SECTIONS, type SettingsSlug } from "../pages/p
 import { ADMIN_PAGES, type AdminPath } from "../pages/adminPages";
 import { PROFILE_PAGES, type ProfilePath } from "../pages/profilePages";
 
-/** A nav entry; `children` show under it while its section is active. `title`: the
- *  entry's tip, folded or not (a project's full path); `prefetch`: what it opens;
- *  `words`: other names the palette finds it by; `bar: false`: on a phone, in More
- *  rather than in the bar at the bottom (BottomBar). */
+/** A nav entry; `children`: its section's own pages, the tabs under the top bar while the
+ *  page is in it (SectionTabs). `title`: the entry's tip, folded or not (a project's full
+ *  path); `prefetch`: what it opens; `words`: other names the palette finds it by. */
 export type Item = {
   to: string;
   label: string;
@@ -54,7 +52,6 @@ export type Item = {
   title?: string;
   prefetch?: PrefetchTarget;
   words?: string;
-  bar?: boolean;
 };
 
 /** What each settings page holds, for the palette ("webhooks" finds Integrations). */
@@ -108,21 +105,20 @@ export function projectItems(p: S["ProjectDetail"], ref: string, mrCount?: numbe
         ...ide,
       ],
     },
-    { to: `${web}/-/issues`, label: "Issues", icon: <CircleDot size={16} />, count: issueCount, match: sec("issues") },
-    { to: `${web}/-/merge_requests`, label: "Merge requests", icon: <GitMerge size={16} />, count: mrCount, match: sec("merge_requests"), words: "mr pr pull" },
-    // milestones and labels gather issues and merge requests alike
+    // milestones and labels gather merge requests too, but are planned with the issues
     {
-      to: `${web}/-/milestones`,
-      label: "Plan",
-      icon: <MilestoneIcon size={16} />,
-      match: sec("labels|milestones"),
-      // on a phone, Pipelines takes its place in the bar at the bottom
-      bar: false,
+      to: `${web}/-/issues`,
+      label: "Issues",
+      icon: <CircleDot size={16} />,
+      count: issueCount,
+      match: sec("issues|milestones|labels"),
       children: [
-        { to: `${web}/-/milestones`, label: "Milestones", match: sec("milestones") },
+        { to: `${web}/-/issues`, label: "Issues", match: sec("issues") },
+        { to: `${web}/-/milestones`, label: "Milestones", match: sec("milestones"), words: "plan" },
         { to: `${web}/-/labels`, label: "Labels", match: sec("labels") },
       ],
     },
+    { to: `${web}/-/merge_requests`, label: "Merge requests", icon: <GitMerge size={16} />, count: mrCount, match: sec("merge_requests"), words: "mr pr pull" },
     {
       to: `${web}/-/pipelines`,
       label: "Pipelines",

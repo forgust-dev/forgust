@@ -56,10 +56,9 @@ test("the web IDE: files in tabs, edited, created, renamed and deleted, all stil
   const files = () => ide.panel("Files");
   const editor = () => ide.editor();
 
-  // from the sidebar's Code section
+  // from Code's tabs, under the top bar
   await page.goto(P);
-  if (isMobile(page)) await page.getByLabel("Open navigation").click();
-  await page.locator(".sidebar").getByRole("link", { name: "Web IDE" }).click();
+  await page.locator(".section-tabs").getByRole("link", { name: "Web IDE" }).click();
   await expect(page).toHaveURL(/\/-\/ide\/main$/);
   await expect(bar).toContainText("No changes");
   await expect(item("README.md")).toBeVisible();

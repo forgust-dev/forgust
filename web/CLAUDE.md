@@ -101,15 +101,23 @@ is the usual size: Save in a section, a window's buttons.
 
 - The top bar names the project or group you are in, after the logo: its card (`TopContext`
   in `shell/Shell.tsx`), with the groups it sits in, opens the switcher: home, those groups,
-  recent projects, the search. The breadcrumbs carry only what is past it. While the next page
-  loads, the card keeps the one shown, as the sidebar keeps its menu (`useShellView`). The admin
-  area's and your settings' cards stay at the top of the sidebar.
-- On a screen of 900 px or less, a project's sections also sit in a bar at the bottom
-  (`BottomBar`): all of them up to five, else the first four and More. A section marked
-  `bar: false` (Plan) goes to More, so Pipelines takes its place. ☰ still opens the whole
-  menu, with each section's own pages. What sits at the bottom of a page (its last rows, the
-  toasts, a sticky scrollbar, the web IDE) keeps above the bar with `--bottom-bar-space`, set
-  only while the bar is there.
+  recent projects, the search. While the next page loads, the card keeps the one shown, as the
+  sidebar keeps its menu (`useShellView`). The admin area's and your settings' cards stay at
+  the top of the sidebar.
+- A project's menu lists its sections and does not unfold. A section's own pages are tabs under
+  the top bar (`SectionTabs`, from the entry's `children` in `shell/navItems.tsx`): Code's
+  Files, Smart View, Commits…, Issues' Issues, Milestones and Labels. The page's tab is marked
+  as the menu marks its current entry, so only filters are underlined. A page that is a tab
+  gets no crumb: the breadcrumbs carry what is deeper ("Merge requests / !2").
+- A tab says one more thing under its name only when it matters (`useTabNotes`): main's
+  pipeline failed, production waits or failed, critical or high findings, the next milestone
+  within two weeks or late, issues given to you. Most tabs say nothing: a count or the latest
+  item is not worth a line.
+- On a screen of 900 px or less, a project's sections sit in a bar at the bottom
+  (`BottomBar`): all of them up to five, else the first four and More. ☰ opens the main menu
+  there (home, projects, recent projects). What sits at the bottom of a page (its last rows,
+  the toasts, a sticky scrollbar, the web IDE) keeps above the bar with `--bottom-bar-space`,
+  set only while the bar is there.
 
 ## Settings
 
@@ -159,7 +167,7 @@ of a release, a project to import. So do comments and reactions.
 
 - A ref's root is the Files page, however it is reached: the project's head, the files and
   README, and beside them what is known of that ref. Link to it with `filesLink`: the project's
-  own address for the default branch, `/-/tree/<ref>` for another. The sidebar's Files keeps the
+  own address for the default branch, `/-/tree/<ref>` for another. Code's Files tab keeps the
   ref being read.
 - A folder, a file and its blame have the project's files beside them (`CodeLayout`,
   `pages/project/FileTree.tsx`), kept mounted from one to the next. Its keys work only while

@@ -46,7 +46,9 @@ import { PROFILE_PAGES } from "../pages/profilePages";
 import { InboxBell } from "../components/Inbox";
 
 
-function SideLink({ item, collapsed, onNavigate, sub }: { item: Item; collapsed: boolean; onNavigate: () => void; sub?: boolean }) {
+/** An entry of the menu: a section, whose own pages are the tabs under the top bar
+ *  (SectionTabs), so the menu keeps one shape from page to page. */
+function SideLink({ item, collapsed, onNavigate }: { item: Item; collapsed: boolean; onNavigate: () => void }) {
   const loc = useLocation();
   const active = item.match ? item.match.test(loc.pathname) : undefined;
   const pf = usePrefetch(item.prefetch ?? null);
@@ -57,34 +59,13 @@ function SideLink({ item, collapsed, onNavigate, sub }: { item: Item; collapsed:
       {...pf}
       onClick={onNavigate}
       title={collapsed ? (item.title ?? item.label) : item.title}
-      className={({ isActive }) => `side-link ${sub ? "sub" : ""} ${(active ?? isActive) ? "active" : ""}`}
+      className={({ isActive }) => `side-link ${(active ?? isActive) ? "active" : ""}`}
     >
       {item.icon}
       {/* kept while folded: the sidebar clips and fades them (styles.css) */}
       <span className="side-label grow">{item.label}</span>
       {item.count != null && item.count > 0 && <span className="side-label count">{item.count}</span>}
     </NavLink>
-  );
-}
-
-/** A top-level entry, plus its sub-entries when its section is open. */
-function SideEntry({ item, collapsed, onNavigate }: { item: Item; collapsed: boolean; onNavigate: () => void }) {
-  const loc = useLocation();
-  const open = !!item.match?.test(loc.pathname) && (item.children?.length ?? 0) > 1;
-  return (
-    <>
-      <SideLink item={item} collapsed={collapsed} onNavigate={onNavigate} />
-      {open && (
-        // folded, not removed, while the sidebar is: it unfolds again with it
-        <div className={`side-sub${collapsed ? " folded" : ""}`} inert={collapsed}>
-          <div className="side-sub-inner">
-            {item.children!.map((c) => (
-              <SideLink key={c.to + c.label} item={c} collapsed={false} onNavigate={onNavigate} sub />
-            ))}
-          </div>
-        </div>
-      )}
-    </>
   );
 }
 
@@ -269,9 +250,8 @@ function TopContext({ onNavigate }: { onNavigate: () => void }) {
 }
 
 /** On a small screen, a project's sections also sit in a bar at the bottom: all of them up
- *  to this many, else the first ones not kept for More (`bar: false`), one less, and More
- *  for the rest in the menu's order. ☰ still opens the whole menu, with each section's
- *  own pages. */
+ *  to this many, else the first ones and More for the rest. Their own pages are the tabs
+ *  under the top bar, and ☰ opens the main menu (Sidebar). */
 const BAR_SIZE = 5;
 
 /** Whether the page is in what an entry leads to: its own pattern, else its address. */
@@ -308,8 +288,8 @@ function BottomBar({ items, label }: { items: Item[]; label: string }) {
   const { pathname } = useLocation();
   if (!items.length) return null;
   const fits = items.length <= BAR_SIZE;
-  const shown = fits ? items : items.filter((it) => it.bar !== false).slice(0, BAR_SIZE - 1);
-  const rest = items.filter((it) => !shown.includes(it));
+  const shown = fits ? items : items.slice(0, BAR_SIZE - 1);
+  const rest = items.slice(shown.length);
   return (
     <nav className="bottom-bar" aria-label={label}>
       {shown.map((it) => (
@@ -337,10 +317,138 @@ function BottomBar({ items, label }: { items: Item[]; label: string }) {
   );
 }
 
+/** Where the page is in a project's menu: its section, and which of the section's own pages. */
+function sectionOf(items: Item[], pathname: string): { section?: Item; tab?: Item } {
+  const section = items.find((it) => isCurrent(it, pathname));
+  return { section, tab: section?.children?.find((c) => isCurrent(c, pathname)) };
+}
+
+/** What a tab says under its name: only what matters there, a failure, something that
+ *  waits, a risk, a date close by, work given to you; most tabs say nothing. */
+type TabNote = { text: string; tone?: "danger" | "warn" };
+
+/** Days from today to a date (`YYYY-MM-DD`), in the reader's own days. */
+function daysTo(d: string) {
+  const [y, m, dd] = d.split("-").map(Number);
+  const now = new Date();
+  return Math.round((new Date(y, m - 1, dd).getTime() - new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime()) / 86_400_000);
+}
+
+/** The notes of a section's tabs, by the tab's name. Each one asks only while its
+ *  section's tabs show, with the key its own page uses: one request between them. */
+function useTabNotes(p: S["ProjectDetail"] | null, section?: string): Record<string, TabNote> {
+  const { user } = useSession();
+  const id = p?.id ?? 0;
+  const main = p?.default_branch ?? "main";
+  const on = (s: string) => !!p && section === s;
+  const pipeline = useQuery({
+    queryKey: ["pipelines", id, "latest", main],
+    queryFn: () => api.get<S["PipelineSummary"][]>(`/projects/${id}/pipelines${qs({ ref: main, per_page: 1 })}`),
+    enabled: on("Pipelines"),
+  });
+  const envs = useQuery({
+    queryKey: ["environments", id, false],
+    queryFn: () => api.get<S["EnvironmentRow"][]>(`/projects/${id}/environments?state=available`),
+    enabled: on("Deploy"),
+  });
+  const findings = useQuery({
+    queryKey: ["security", id, "detected", "triage"],
+    queryFn: () => api.get<S["SecurityOverview"]>(`/projects/${id}/security/findings${qs({ state: "detected", per_page: 100 })}`),
+    enabled: on("Security"),
+  });
+  const milestones = useQuery({
+    queryKey: ["milestones", id, "active"],
+    queryFn: () => api.get<S["Milestone"][]>(`/projects/${id}/milestones${qs({ state: "active" })}`),
+    enabled: on("Issues"),
+  });
+  const mine = useQuery({
+    queryKey: ["issues", id, "assigned", user?.id],
+    queryFn: () => api.get<S["IssueList"]>(`/projects/${id}/issues${qs({ state: "opened", assignee_id: user!.id, per_page: 100 })}`),
+    enabled: on("Issues") && !!user,
+  });
+  const notes: Record<string, TabNote> = {};
+  if (pipeline.data?.[0]?.status === "failed") notes.Pipelines = { text: `${main} failed`, tone: "danger" };
+  const prod = (envs.data ?? []).filter((e) => e.tier === "production");
+  const broke = prod.find((e) => e.last_deployment?.status === "failed");
+  const waits = prod.find((e) => e.last_deployment?.status === "blocked");
+  if (broke) notes.Environments = { text: `${broke.name} failed`, tone: "danger" };
+  else if (waits) notes.Environments = { text: `${waits.name} waits`, tone: "warn" };
+  const c = findings.data?.counts;
+  if (c && c.critical + c.high > 0) notes.Findings = { text: [c.critical > 0 && `${c.critical} critical`, c.high > 0 && `${c.high} high`].filter(Boolean).join(" · ") };
+  // the next milestone due: once it is two weeks away, or late
+  const next = (milestones.data ?? []).filter((m) => m.due_date).sort((a, b) => a.due_date!.localeCompare(b.due_date!))[0];
+  const days = next ? daysTo(next.due_date!) : Infinity;
+  if (next && days < 0) notes.Milestones = { text: `${next.title} is late`, tone: "warn" };
+  else if (next && days <= 14) notes.Milestones = { text: `${next.title} ${days === 0 ? "today" : days === 1 ? "tomorrow" : `in ${days} days`}` };
+  const n = mine.data?.issues.length ?? 0;
+  if (n > 0) notes.Issues = { text: `${n} assigned to you` };
+  return notes;
+}
+
+function SectionTab({ item, current, note }: { item: Item; current: boolean; note?: TabNote }) {
+  const pf = usePrefetch(item.prefetch ?? null);
+  return (
+    <Link to={item.to} {...pf} className={`section-tab${current ? " active" : ""}`} aria-current={current ? "page" : undefined}>
+      {/* the name's bold width kept by a hidden copy: the tabs stay put as the page changes */}
+      <span className="section-tab-label" data-label={item.label}>
+        {item.label}
+      </span>
+      {note && (
+        <span className="section-tab-note">
+          {note.tone && <span className={`dot ${note.tone}`} aria-hidden="true" />}
+          {note.text}
+        </span>
+      )}
+    </Link>
+  );
+}
+
+/** A project section's own pages, as tabs under the top bar; the page's one is marked as the
+ *  menu marks its current entry, so only filters are underlined. It keeps the context shown
+ *  while the next page loads, as the card does. */
+function SectionTabs() {
+  const { nav } = useShellView();
+  const { pathname } = useLocation();
+  const p = nav.kind === "project" ? nav.project : null;
+  const items = nav.kind === "project" ? projectItems(nav.project, nav.ref ?? nav.project.default_branch ?? "main") : [];
+  const { section, tab } = sectionOf(items, pathname);
+  const tabs = section?.children ?? [];
+  const notes = useTabNotes(tabs.length > 1 ? p : null, section?.label);
+  const bar = useRef<HTMLElement>(null);
+  // on a small screen they slide sideways: the page's tab comes into view
+  useEffect(() => {
+    bar.current?.querySelector<HTMLElement>('[aria-current="page"]')?.scrollIntoView({ block: "nearest", inline: "nearest" });
+  }, [tab?.to]);
+  if (!p || !section || tabs.length < 2) return null;
+  return (
+    <nav className="section-tabs" aria-label={`${section.label}'s pages`} ref={bar}>
+      {tabs.map((t) => (
+        <SectionTab key={t.to + t.label} item={t} current={t === tab} note={notes[t.label]} />
+      ))}
+    </nav>
+  );
+}
+
+/** Whether the sidebar is a drawer, opened by ☰ (styles.css: 900 px and less). */
+function useNarrow() {
+  const query = "(max-width: 900px)";
+  const [narrow, setNarrow] = useState(() => matchMedia(query).matches);
+  useEffect(() => {
+    const m = matchMedia(query);
+    const change = () => setNarrow(m.matches);
+    m.addEventListener("change", change);
+    return () => m.removeEventListener("change", change);
+  }, []);
+  return narrow;
+}
+
 function Sidebar({ collapsed, setCollapsed, mobileOpen, closeMobile }: { collapsed: boolean; setCollapsed: (c: boolean) => void; mobileOpen: boolean; closeMobile: () => void }) {
   const { user } = useSession();
   // while a page loads, the sidebar keeps what it showed (its context and area)
   const { nav, area } = useShellView();
+  // on a small screen a project's sections are in the bar at the bottom and its pages in
+  // the tabs: the drawer (☰) opens the main menu instead
+  const mainMenu = useNarrow() && nav.kind === "project";
   const mrs = useQuery({
     // under ["mrs", id]: the merge request pages' invalidations refresh it
     // the same key as the merge request list's unfiltered count: one request
@@ -356,7 +464,7 @@ function Sidebar({ collapsed, setCollapsed, mobileOpen, closeMobile }: { collaps
     staleTime: 30_000,
   });
   // the main menu: home, projects, the admin area, recent projects, organizations
-  const global = nav.kind === "global" && !area;
+  const global = (nav.kind === "global" && !area) || mainMenu;
   // opened on a project's or a group's address: no menu until its context comes
   const pending = nav.kind === "pending" && !area;
   const work = useWork(!!user && global);
@@ -399,7 +507,7 @@ function Sidebar({ collapsed, setCollapsed, mobileOpen, closeMobile }: { collaps
   const backPf = usePrefetch(up ? { kind: "group", id: up.id, path: up.full_path } : back ? { kind: "home" } : null);
 
   // the level shown, and how the menu came in when it changed (derived while rendering)
-  const level = levelOf(nav, area);
+  const level = mainMenu ? { key: "global", depth: 0 } : levelOf(nav, area);
   const [shown, setShown] = useState(() => ({ ...level, since: Date.now(), enter: "" }));
   if (shown.key !== level.key) {
     const settled = Date.now() - shown.since > SETTLED_MS;
@@ -410,9 +518,10 @@ function Sidebar({ collapsed, setCollapsed, mobileOpen, closeMobile }: { collaps
 
   let header: ReactNode = null;
   let items: Item[];
+  const sections = nav.kind === "project" ? projectItems(nav.project, nav.ref ?? nav.project.default_branch ?? "main", mrs.data?.opened, issues.data?.opened) : [];
   // a project's or a group's card is in the top bar (TopContext); an area's stays here
-  if (nav.kind === "project") {
-    items = projectItems(nav.project, nav.ref ?? nav.project.default_branch ?? "main", mrs.data?.opened, issues.data?.opened);
+  if (nav.kind === "project" && !mainMenu) {
+    items = sections;
   } else if (nav.kind === "group") {
     items = groupItems(nav.group);
   } else if (area === "admin") {
@@ -468,7 +577,7 @@ function Sidebar({ collapsed, setCollapsed, mobileOpen, closeMobile }: { collaps
           {header}
           <nav className="side-items">
             {items.map((it) => (
-              <SideEntry key={it.to + it.label} item={it} collapsed={c} onNavigate={closeMobile} />
+              <SideLink key={it.to + it.label} item={it} collapsed={c} onNavigate={closeMobile} />
             ))}
             {recents.length > 0 && (
               <SideGroup label="Recent">
@@ -480,7 +589,7 @@ function Sidebar({ collapsed, setCollapsed, mobileOpen, closeMobile }: { collaps
             {global && user && !hold && orgs.length > 0 && (
               <SideGroup label="Organizations">
                 {orgs.slice(0, SIDE_GROUP_MAX).map((g) => (
-                  <SideLink key={g.id} item={{ to: `/${g.full_path}`, label: g.name, title: g.full_path, icon: <Tile name={g.name} src={g.avatar_url} group /> }} collapsed={c} onNavigate={closeMobile} />
+                  <SideLink key={g.id} item={{ to: `/${g.full_path}`, label: g.name, title: g.full_path, icon: <Tile name={g.name} src={g.avatar_url} group />, end: true }} collapsed={c} onNavigate={closeMobile} />
                 ))}
                 {orgs.length > SIDE_GROUP_MAX && (
                   <SideLink item={{ to: "/dashboard/groups", label: `All ${orgs.length} organizations`, icon: <Ellipsis size={16} />, match: /(?!)/ }} collapsed={c} onNavigate={closeMobile} />
@@ -495,7 +604,7 @@ function Sidebar({ collapsed, setCollapsed, mobileOpen, closeMobile }: { collaps
           <SideVersion />
         </div>
       </aside>
-      {nav.kind === "project" && <BottomBar items={items} label={nav.project.name} />}
+      {nav.kind === "project" && <BottomBar items={sections} label={nav.project.name} />}
     </>
   );
 }
@@ -509,10 +618,16 @@ function CollapseButton({ collapsed, setCollapsed }: { collapsed: boolean; setCo
   );
 }
 
-/** Where the page is, past the project or group the top bar's card names (TopContext). */
+/** Where the page is, past the project or group the top bar's card names (TopContext), and
+ *  past its section and tab: a page that is one of the tabs needs no crumb. */
 function Breadcrumbs() {
   const nav = useNav();
-  const items = nav.kind === "project" || nav.kind === "group" ? (nav.crumbs ?? []) : [];
+  const { pathname } = useLocation();
+  let items = nav.kind === "project" || nav.kind === "group" ? (nav.crumbs ?? []) : [];
+  if (nav.kind === "project" && items.length) {
+    const { section, tab } = sectionOf(projectItems(nav.project, nav.ref ?? nav.project.default_branch ?? "main"), pathname);
+    if (tab && items.every((c) => c.label === section?.label || c.label === tab.label)) items = [];
+  }
   if (items.length === 0) return <div className="grow" />;
   return (
     <nav className="breadcrumbs grow" aria-label="Breadcrumb">
@@ -891,6 +1006,7 @@ export function Shell({ children }: { children: ReactNode }) {
       {mobileOpen && <div className="scrim" onClick={() => setMobileOpen(false)} />}
       <Sidebar collapsed={collapsed} setCollapsed={setCollapsed} mobileOpen={mobileOpen} closeMobile={() => setMobileOpen(false)} />
       <main className="main" ref={mainRef}>
+        <SectionTabs />
         <ImpersonationBanner />
         <UpdateNotice />
         <SiteBanner />
