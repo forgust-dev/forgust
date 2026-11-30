@@ -1,0 +1,59 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "WITH x AS (\n             SELECT EXTRACT(EPOCH FROM r.released_at - m.merged_at)::float8 AS secs,\n                    (m.title ~* '^(fix|bugfix|hotfix)(\\([^)]*\\))?!?:'\n                     OR EXISTS (SELECT 1 FROM merge_request_labels ml JOIN labels lb ON lb.id = ml.label_id\n                                 WHERE ml.merge_request_id = m.id AND lb.name ~* '(^|::)bug$')) AS fix\n               FROM merge_request_releases l\n               JOIN merge_requests m ON m.id = l.merge_request_id\n               JOIN releases r ON r.id = l.release_id\n              WHERE m.project_id = ANY($1) AND r.released_at >= $2 AND r.released_at <= now() AND m.merged_at IS NOT NULL\n           )\n           SELECT count(*) AS \"n!\", percentile_cont(0.5) WITHIN GROUP (ORDER BY secs) AS p50,\n                  percentile_cont(0.9) WITHIN GROUP (ORDER BY secs) AS p90,\n                  count(*) FILTER (WHERE fix) AS \"fixes!\",\n                  percentile_cont(0.5) WITHIN GROUP (ORDER BY secs) FILTER (WHERE fix) AS fix_p50,\n                  percentile_cont(0.9) WITHIN GROUP (ORDER BY secs) FILTER (WHERE fix) AS fix_p90\n             FROM x",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "n!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 1,
+        "name": "p50",
+        "type_info": "Float8",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 2,
+        "name": "p90",
+        "type_info": "Float8",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 3,
+        "name": "fixes!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 4,
+        "name": "fix_p50",
+        "type_info": "Float8",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 5,
+        "name": "fix_p90",
+        "type_info": "Float8",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Int8Array",
+        "Timestamptz"
+      ]
+    },
+    "nullable": [
+      null,
+      null,
+      null,
+      null,
+      null,
+      null
+    ]
+  },
+  "hash": "07c45405a6c804277997a664c932cc88e26417528b9c5cd3b67a0fb1afd8ae96"
+}

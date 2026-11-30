@@ -1,0 +1,45 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "WITH firsts AS (\n             SELECT author_email, min(day) AS first FROM commit_activity WHERE project_id = ANY($1) GROUP BY author_email\n           ), period AS (\n             SELECT author_email, (array_agg(author_name ORDER BY day DESC))[1] AS name, sum(commits)::bigint AS commits\n               FROM commit_activity WHERE project_id = ANY($1) AND day >= $2::timestamptz::date GROUP BY author_email\n           )\n           SELECT p.name AS \"name!\", p.commits AS \"commits!\", f.first AS \"first!\",\n                  (SELECT u.username FROM confirmed_emails c JOIN users u ON u.id = c.user_id\n                    WHERE c.email = p.author_email AND u.state = 'active' ORDER BY u.id LIMIT 1) AS username\n             FROM period p JOIN firsts f USING (author_email)\n            ORDER BY p.commits DESC, p.author_email",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "name!",
+        "type_info": "Text",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 1,
+        "name": "commits!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 2,
+        "name": "first!",
+        "type_info": "Date",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 3,
+        "name": "username",
+        "type_info": "Text",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Int8Array",
+        "Timestamptz"
+      ]
+    },
+    "nullable": [
+      null,
+      null,
+      null,
+      null
+    ]
+  },
+  "hash": "e0b8319d99095056a4c5a02ece0c0bfd9c2ede8cdc64f38d1f114abec34d395b"
+}

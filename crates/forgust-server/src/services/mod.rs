@@ -11,6 +11,7 @@ pub mod blob_scan;
 pub mod builtin;
 pub mod chat;
 pub mod codeowners;
+pub mod contributors;
 pub mod edits;
 pub mod emails;
 pub mod groups;

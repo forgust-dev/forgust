@@ -193,6 +193,8 @@ pub async fn create(state: &AppState, principal: &Principal, p: &Project, req: N
     }
     let r = forgust_db::releases::find(&state.db, p.id, &tag).await?.ok_or(ApiError::NotFound)?;
     emit(state, p, &r, "create").await;
+    // which merge requests it ships (Analytics)
+    super::contributors::queue(state, p.id).await;
     super::audit(state, principal, "release_created", Some(("project", p.id)), json!({ "tag": tag }), None).await;
     Ok(r)
 }

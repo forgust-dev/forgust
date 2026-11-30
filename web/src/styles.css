@@ -10315,3 +10315,16 @@ a.chart-timeline-mark:focus-visible {
 .analytics-wide {
   grid-column: 1 / -1;
 }
+/* name: value, two columns (analytics cards) */
+.analytics-facts {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  gap: 4px 16px;
+  margin: 0;
+}
+.analytics-facts dt {
+  color: var(--text-muted);
+}
+.analytics-facts dd {
+  margin: 0;
+}

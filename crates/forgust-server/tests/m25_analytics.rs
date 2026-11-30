@@ -463,3 +463,94 @@ async fn ci_and_coverage(pool: sqlx::PgPool) {
     let o = root.ok_get("/api/v1/admin/overview").await;
     assert!(o["ci"]["queue_by_tags"].as_array().unwrap().iter().any(|q| q["tags"] == json!(["docker"])), "{}", o["ci"]);
 }
+
+/// Contributors (FOR-32): the commits of the default branch counted in the
+/// background after a push (merges left out), new and returning authors, a
+/// commit email linked to its account, reviewers, merged work linked to the
+/// release that ships it, and a force push counted again from scratch.
+#[sqlx::test(migrator = "forgust_db::MIGRATOR")]
+async fn contributors(pool: sqlx::PgPool) {
+    let srv = TestServer::start(pool).await;
+    let owner = srv.user("olivia", false).await;
+    let rita = srv.user("rita", false).await;
+    let proj = owner.ok_post("/api/v1/projects", json!({ "name": "People", "path": "people" })).await["id"].as_i64().unwrap();
+    let base = format!("/api/v1/projects/{proj}");
+    owner.ok_post(&format!("{base}/members"), json!({ "username": "rita", "access_level": "developer" })).await;
+    // nothing pushed yet: counted all the same once the job ran, so the page stops waiting
+    assert_eq!(owner.ok_get(&format!("{base}/analytics/contributors")).await["counted"], false);
+    wait_jobs(&srv.state).await;
+    let empty = owner.ok_get(&format!("{base}/analytics/contributors")).await;
+    assert_eq!((empty["counted"].as_bool(), empty["commits"].as_i64()), (Some(true), Some(0)), "{empty}");
+    let remote = srv.http_url("olivia", "olivia/people");
+    let work = srv.work_dir("people");
+    // as someone else, `days` ago
+    let commit_as = |name: &'static str, email: &'static str, days: i64, file: &'static str| {
+        let work = work.clone();
+        async move {
+            let date = (chrono::Utc::now() - chrono::Duration::days(days)).to_rfc3339();
+            std::fs::write(work.join(file), format!("{name} {days}\n")).unwrap();
+            must(git(&work, &["add", file]).await);
+            let env = [("GIT_AUTHOR_NAME", name), ("GIT_AUTHOR_EMAIL", email), ("GIT_AUTHOR_DATE", date.as_str())];
+            must(git_env(&work, &["commit", "-q", "-m", file], &env).await);
+        }
+    };
+    // Ada (the seed's two commits, today): new; Bob 200 days ago and today: returning;
+    // Cy three times today, with an address Olivia confirmed
+    seed_repo(&work).await;
+    commit_as("Bob", "bob@example.com", 200, "old.txt").await;
+    commit_as("Bob", "bob@example.com", 1, "bob.txt").await;
+    for f in ["c1", "c2", "c3"] {
+        commit_as("Cy", "OLIVIA@example.com", 2, f).await;
+    }
+    // a merge commit: not counted
+    must(git(&work, &["checkout", "-q", "-b", "side"]).await);
+    commit_as("Cy", "olivia@example.com", 2, "side.txt").await;
+    must(git(&work, &["checkout", "-q", "main"]).await);
+    must(git(&work, &["merge", "-q", "--no-ff", "-m", "merge side", "side"]).await);
+    must(git(&work, &["push", "-q", &remote, "main"]).await);
+    wait_jobs(&srv.state).await;
+
+    let c = owner.ok_get(&format!("{base}/analytics/contributors")).await;
+    assert_eq!(c["counted"], true, "{c}");
+    assert_eq!((c["commits"].as_i64(), c["authors"].as_i64()), (Some(7), Some(3)), "{c}");
+    assert_eq!((c["new_authors"].as_i64(), c["returning_authors"].as_i64(), c["bus_factor"].as_i64()), (Some(2), Some(1), Some(1)), "{c}");
+    assert_eq!(
+        (c["top"][0]["name"].as_str(), c["top"][0]["commits"].as_i64(), c["top"][0]["username"].as_str()),
+        (Some("Cy"), Some(4), Some("olivia"))
+    );
+    let weeks = c["weeks"].as_array().unwrap();
+    assert_eq!(weeks.iter().map(|w| w["new"].as_i64().unwrap()).sum::<i64>(), 2, "{weeks:?}");
+    // no email in the answer
+    assert!(!c.to_string().contains("@example.com"), "{c}");
+
+    // a merge request Rita approves, then merged and released
+    must(git(&work, &["checkout", "-q", "-b", "fix-typo", "main"]).await);
+    commit_file(&work, "typo.txt", "fixed\n", "typo").await;
+    must(git(&work, &["push", "-q", &remote, "fix-typo"]).await);
+    wait_jobs(&srv.state).await;
+    let path = format!("{base}/merge_requests/1");
+    owner.ok_post(&format!("{base}/merge_requests"), json!({ "source_branch": "fix-typo", "title": "fix: a typo" })).await;
+    rita.ok_post(&format!("{path}/approve"), json!({})).await;
+    let st = owner.ok_get(&format!("{path}/merge_status")).await;
+    owner.ok_post(&format!("{path}/merge"), json!({ "method": "merge", "sha": st["head_sha"] })).await;
+    wait_jobs(&srv.state).await;
+    owner.ok_post(&format!("{base}/releases"), json!({ "tag_name": "v1.0", "ref": "main" })).await;
+    wait_jobs(&srv.state).await;
+    let c = owner.ok_get(&format!("{base}/analytics/contributors")).await;
+    assert_eq!((c["merge_to_release"]["count"].as_i64(), c["fix_to_release"]["count"].as_i64()), (Some(1), Some(1)), "{c}");
+    assert_eq!((c["reviewers"].as_i64(), c["top_reviewers"][0]["username"].as_str()), (Some(1), Some("rita")), "{c}");
+    // the merge request's own commit is Ada's: one more
+    assert_eq!(c["commits"], 8, "{c}");
+
+    // another default branch, shorter: counted again from scratch, as soon as the page asks
+    must(git(&work, &["checkout", "-q", "main"]).await);
+    must(git(&work, &["fetch", "-q", &remote, "main"]).await);
+    must(git(&work, &["push", "-q", &remote, "FETCH_HEAD~6:refs/heads/short"]).await);
+    wait_jobs(&srv.state).await;
+    owner.ok_put(&base, json!({ "name": "People", "visibility": "private", "default_branch": "short" })).await;
+    owner.ok_get(&format!("{base}/analytics/contributors")).await;
+    wait_jobs(&srv.state).await;
+    let c = owner.ok_get(&format!("{base}/analytics/contributors")).await;
+    // the seed's two commits and Bob's old one, out of the period
+    assert_eq!((c["commits"].as_i64(), c["authors"].as_i64(), c["new_authors"].as_i64()), (Some(2), Some(1), Some(1)), "{c}");
+}
