@@ -805,7 +805,8 @@ function Sidebar({
           ) : (
             backLink
           )}
-          <nav className="side-items" aria-label={here?.name}>
+          {/* a section's pages are named after it (the project's name is the phone bar's) */}
+          <nav className="side-items" aria-label={open?.label}>
             {/* the entries in runs under their heading (the admin area's), as they come */}
             {high
               .reduce<{ label?: string; items: Item[] }[]>((runs, it) => {
