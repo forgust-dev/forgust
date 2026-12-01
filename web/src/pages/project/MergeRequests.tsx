@@ -3,7 +3,7 @@ import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { api, ApiError, qs, refLink, timeAgo, type S } from "../../api/client";
 import { useSession } from "../../session";
-import { awaiting, AuthorLink, Avatar, Badge, Empty, ErrorBox, Field, FilterTabs, ImportedMark, InternalMark, InternalToggle, ListHead, Q, SearchField, Spinner, UserLink, authorOf, noteAuthor, useDebounced } from "../../components/ui";
+import { awaiting, AuthorLink, Avatar, Badge, Empty, ErrorBox, Field, FilterTabs, ImportedMark, InternalMark, InternalToggle, ListHead, Q, SearchField, Spinner, UserLink, authorOf, noteAuthor, useDebounced, useNamed } from "../../components/ui";
 import { MarkdownEditor } from "../../components/MarkdownEditor";
 import { TemplatePicker } from "../../components/templates";
 import { StateMark, StateOf, mrLook } from "../../components/states";
@@ -66,15 +66,16 @@ export function MergeRequestList({ ctx }: { ctx: Ctx }) {
     queryFn: () => api.get<S["MrCount"]>(`/projects/${ctx.p.id}/merge_requests_count${qs({ search: term })}`),
   });
   const c = counts.data;
+  // the menu names the page: the button ends the filter row (useNamed)
+  const named = useNamed("Merge requests");
+  const newMr = ctx.p.can_push && (
+    <Link className="btn primary" to={`${ctx.web}/-/merge_requests/new`}>
+      New merge request
+    </Link>
+  );
   return (
     <div className="stack list-page">
-      <ListHead title="Merge requests">
-        {ctx.p.can_push && (
-          <Link className="btn primary" to={`${ctx.web}/-/merge_requests/new`}>
-            New merge request
-          </Link>
-        )}
-      </ListHead>
+      <ListHead title="Merge requests">{!named && newMr}</ListHead>
       <div className="list-toolbar">
         <FilterTabs
           label="State"
@@ -87,7 +88,11 @@ export function MergeRequestList({ ctx }: { ctx: Ctx }) {
             { value: "all", label: "All", count: c && c.opened + c.merged + c.closed },
           ]}
         />
-        <SearchField value={search} onChange={setSearch} placeholder="Filter by title or branch" />
+        {/* the search and the button keep together as the row wraps */}
+        <div className="toolbar-end">
+          <SearchField value={search} onChange={setSearch} placeholder="Filter by title or branch" />
+          {named && newMr}
+        </div>
       </div>
       {state === "opened" && <RecentBranchBanner ctx={ctx} />}
       <Q q={q}>

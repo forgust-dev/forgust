@@ -339,10 +339,18 @@ const TAB_TITLES: Record<string, string> = {
 /** The top of a list page: a title, an optional line under it, actions on the right. A
  *  title that names what the frame already names ("Issues", "CI/CD settings") is left to
  *  assistive tech: the page starts with its line and its actions. */
-export function ListHead({ title, sub, children }: { title: ReactNode; sub?: ReactNode; children?: ReactNode }) {
+/** Whether the menu beside the page names it (FrameNames): its title is then left to assistive
+ *  tech, and a list's main action goes to the end of its filter row (as GitHub puts "New
+ *  issue"), the height of the controls beside it. Not named (a phone, the menu folded), the
+ *  title shows, and the action beside it. */
+export function useNamed(title: ReactNode) {
   const names = useContext(FrameNames);
   const t = typeof title === "string" ? title.toLowerCase() : null;
-  const said = t != null && names.some((n) => t === n.toLowerCase() || TAB_TITLES[t] === n.toLowerCase());
+  return t != null && names.some((n) => t === n.toLowerCase() || TAB_TITLES[t] === n.toLowerCase());
+}
+
+export function ListHead({ title, sub, children }: { title: ReactNode; sub?: ReactNode; children?: ReactNode }) {
+  const said = useNamed(title);
   const actions = children ? <div className="list-actions">{children}</div> : null;
   // named by the menu: the title is left to assistive tech
   if (said && !sub && !actions) return <h1 className="visually-hidden">{title}</h1>;

@@ -3,7 +3,7 @@ import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import { queryOptions, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Clock3, CornerDownRight, GitBranch, Play, RotateCcw, Server, ServerOff, Square, Tag, Timer, Plus, X, Shield } from "lucide-react";
 import { api, qs, refLink, timeAgo, type S } from "../../../api/client";
-import { Empty, ErrorBox, Field, FieldGroup, FilterTabs, ListHead, Q, SearchField } from "../../../components/ui";
+import { Empty, ErrorBox, Field, FieldGroup, FilterTabs, ListHead, Q, SearchField, useNamed } from "../../../components/ui";
 import { Select } from "../../../components/controls";
 import { useCiLive } from "../../../shell/live";
 import { useAct } from "../../../shell/toast";
@@ -159,16 +159,17 @@ export function PipelineList({ ctx }: { ctx: Ctx }) {
     queryKey: ["pipelines", ctx.p.id, status, gitRef],
     queryFn: () => api.get<S["PipelineSummary"][]>(`/projects/${ctx.p.id}/pipelines${qs({ status, ref: gitRef, per_page: 50 })}`),
   });
+  // the menu names the page: the button ends the filter row (useNamed)
+  const named = useNamed("Pipelines");
+  const run = ctx.p.can_push && (
+    <Link className="btn primary" to={`${ctx.web}/-/pipelines/new`}>
+      <Play size={15} /> Run pipeline
+    </Link>
+  );
   return (
     <div className="stack list-page">
       {/* Schedules is beside Pipelines in its menu (shell/navItems.tsx) */}
-      <ListHead title="Pipelines">
-        {ctx.p.can_push && (
-          <Link className="btn primary" to={`${ctx.web}/-/pipelines/new`}>
-            <Play size={15} /> Run pipeline
-          </Link>
-        )}
-      </ListHead>
+      <ListHead title="Pipelines">{!named && run}</ListHead>
       <div className="list-toolbar">
         <FilterTabs
           label="Status"
@@ -184,7 +185,11 @@ export function PipelineList({ ctx }: { ctx: Ctx }) {
             { value: "manual", label: "Manual" },
           ]}
         />
-        <SearchField value={gitRef} onChange={(v) => setRef(v.trim())} placeholder="Filter by branch or tag" />
+        {/* the search and the button keep together as the row wraps */}
+        <div className="toolbar-end">
+          <SearchField value={gitRef} onChange={(v) => setRef(v.trim())} placeholder="Filter by branch or tag" />
+          {named && run}
+        </div>
       </div>
       <Q q={q}>
         {(list) =>

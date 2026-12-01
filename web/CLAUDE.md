@@ -74,7 +74,10 @@ letters at 12.5 px; a sha, a branch or a path in it keep code's, by their own cl
 The one main action of a page is a step taller (`btn large`): the buttons of its head
 (`.list-head`, on its own), a creation page's submit and its Cancel (`.form-actions`, on its
 own, or `large`). Merge has its own full-width button in its box (`.btn.block`). Everything else
-is the usual size: Save in a section, a window's buttons.
+is the usual size: Save in a section, a window's buttons. A list whose title the menu says
+(`useNamed`) ends its filter row with its main action instead, as GitHub puts "New issue", the
+height of the controls beside it and wrapping with the search (`.toolbar-end`); shown, the
+title keeps it beside it (a phone, the menu folded).
 
 ## Buttons
 
