@@ -164,7 +164,7 @@ test("the user menu works from the keyboard", async ({ page }) => {
 });
 
 test("tree keyboard navigation and hover prefetch", async ({ page }) => {
-  await page.goto(P);
+  await page.goto(`${P}/-/tree/main`);
   await expect(page.locator(".tree-row").first()).toBeVisible();
   const requests: string[] = [];
   page.on("request", (r) => requests.push(r.url()));
@@ -218,7 +218,7 @@ test("moving to another project forgets the previous project's branch", async ({
 });
 
 test("Enter on a focused link is not taken by the tree shortcut", async ({ page }) => {
-  await page.goto(P);
+  await page.goto(`${P}/-/tree/main`);
   await expect(page.locator(".tree-row").first()).toBeVisible();
   await page.keyboard.press("j"); // a tree row is now selected
   await page.locator(".list .item").first().getByRole("link", { name: "History" }).focus();

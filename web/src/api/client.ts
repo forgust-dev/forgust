@@ -86,10 +86,9 @@ export const refLink = (web: string, kind: string, ref: string, path?: string) =
  *  its name. */
 export const refName = (ref: string) => (/^[0-9a-f]{40}$|^[0-9a-f]{64}$/.test(ref) ? ref.slice(0, 8) : ref);
 
-/** A project's files at `ref` (and `path`): the project's own address for the default branch's root,
- *  the Files page every way there leads to. */
-export const filesLink = (web: string, ref: string, defaultBranch: string | null | undefined, path?: string) =>
-  !path && ref === (defaultBranch ?? "main") ? web : refLink(web, "tree", ref, path);
+/** A project's files at `ref` (and `path`): the Files page, the default branch's root too, every
+ *  way there leads to; the project's own address is its Overview. */
+export const filesLink = (web: string, ref: string, path?: string) => refLink(web, "tree", ref, path);
 
 export function qs(params: Record<string, string | number | boolean | undefined | null>): string {
   const u = new URLSearchParams();

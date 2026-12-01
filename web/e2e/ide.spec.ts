@@ -57,7 +57,7 @@ test("the web IDE: files in tabs, edited, created, renamed and deleted, all stil
   const editor = () => ide.editor();
 
   // from the files' Clone menu
-  await page.goto(P);
+  await page.goto(`${P}/-/tree/main`);
   await page.getByRole("button", { name: "Clone" }).click();
   await page.getByRole("dialog", { name: "Clone" }).getByRole("link", { name: "Web IDE" }).click();
   await expect(page).toHaveURL(/\/-\/ide\/main$/);

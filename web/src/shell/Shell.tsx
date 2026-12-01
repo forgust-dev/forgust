@@ -154,9 +154,9 @@ function useSubMenu(nav: Nav) {
   // `closed`: the section's pages Back left on this page (the page keeps their names, useFrameNames)
   const [st, setSt] = useState<{ key: string; project: number; open: string | null; closed: string | null }>({ key: "", project: 0, open: null, closed: null });
   if (p && inside && st.key !== key) {
-    const home = pathname === web || pathname === `${web}/`;
+    // the project's own address is its Overview, which has no pages of its own: the project's menu
     const keep = st.project === p.id && st.open != null && route?.label === st.open;
-    setSt({ key, project: p.id, open: keep ? st.open : hasSubMenu(route) && !home ? route!.label : null, closed: null });
+    setSt({ key, project: p.id, open: keep ? st.open : hasSubMenu(route) ? route!.label : null, closed: null });
   }
   const find = (label: string | null) => (p && st.project === p.id && label ? (items.find((it) => it.label === label && hasSubMenu(it)) ?? null) : null);
   return {
@@ -471,7 +471,7 @@ function useSideNotes(p: S["ProjectDetail"] | null, ref: string, sections: Item[
   const web = p ? `/${p.full_path}` : "";
   const listed = (to: string) => sections.some((it) => it.to === to || it.children?.some((c) => c.to === to));
   const ask = (to: string) => on && !!p && listed(to);
-  const filesTo = filesLink(web, ref, p?.default_branch);
+  const filesTo = filesLink(web, ref);
   // merge requests waiting for your review here, as Home counts them
   const work = useWork(ask(`${web}/-/merge_requests`) && !!user);
   const schedules = useQuery({
@@ -837,7 +837,8 @@ function Sidebar({
       </aside>
       {nav.kind === "project" && (
         <BottomBar
-          items={sections}
+          // the sections; the project's Overview is in ☰
+          items={sections.filter((it) => !it.home)}
           label={nav.project.name}
           drawerOpen={mobileOpen}
           onPages={(it) => {

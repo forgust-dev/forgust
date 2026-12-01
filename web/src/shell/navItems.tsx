@@ -21,6 +21,7 @@ import {
   Home,
   Import,
   KeyRound,
+  LayoutDashboard,
   ListChecks,
   LockKeyhole,
   Plus,
@@ -70,6 +71,9 @@ export type Item = {
   /** the project's own management (Members, Settings): under the other sections, at the
    *  bottom of the menu, and after a rule in More's sheet; listed last all the same */
   bottom?: boolean;
+  /** the project's home (its Overview): first in the menu and in the palette; the phone's bar
+   *  keeps to the sections, ☰ has it */
+  home?: boolean;
 };
 
 /** What each settings page holds, for the palette ("webhooks" finds Integrations). */
@@ -100,7 +104,7 @@ export function projectItems(p: S["ProjectDetail"], ref: string, mrCount?: numbe
   const web = `/${p.full_path}`;
   const esc = p.full_path.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
   const sec = (s: string) => new RegExp(`^/${esc}/-/(${s})(/|$)`);
-  const files = new RegExp(`^/${esc}(/-/(tree|blob|blame|raw)(/|$)|/?$)`);
+  const files = new RegExp(`^/${esc}/-/(tree|blob|blame|raw)(/|$)`);
   const code = new RegExp(`${files.source}|${sec("smart_view|commits?|branches|tags|compare|ide").source}`);
   // the web IDE commits: for those who can change the repository (not a pull mirror)
   const ide = p.can_write_repository ? [{ to: refLink(web, "ide", ref), label: "Web IDE", match: sec("ide"), words: "editor edit files" }] : [];
@@ -121,13 +125,15 @@ export function projectItems(p: S["ProjectDetail"], ref: string, mrCount?: numbe
       ]
     : [];
   return [
+    // the project's own address: what it is, how it is doing, what waits for you
+    { to: web, label: "Overview", icon: <LayoutDashboard size={16} />, match: new RegExp(`^/${esc}/?$`), words: "home summary readme about dashboard", home: true },
     {
-      to: web,
+      to: filesLink(web, ref),
       label: "Code",
       icon: <Code2 size={16} />,
       match: code,
       children: [
-        { to: filesLink(web, ref, p.default_branch), label: "Files", icon: <FolderOpen size={16} />, match: files, words: "repository tree" },
+        { to: filesLink(web, ref), label: "Files", icon: <FolderOpen size={16} />, match: files, words: "repository tree" },
         // a map of the code: with the ways to read it
         { to: `${web}/-/smart_view`, label: "Smart View", icon: <Boxes size={16} />, match: sec("smart_view"), words: "map blocks architecture dependencies people owners experts" },
         { to: refLink(web, "commits", ref), label: "Commits", icon: <GitCommitHorizontal size={16} />, match: sec("commits?"), words: "history" },

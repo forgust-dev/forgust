@@ -108,23 +108,26 @@ button: `btn primary`, the usual size, a `Plus` of 14 when it has one.
   recent projects, the search. While the next page loads, the card keeps the one shown, as the
   sidebar keeps its menu (`useShellView`). The admin area and your settings have their card
   there too, which only names them.
-- A project's menu lists its sections. A section with pages of its own (two or more of its
-  `children` in `shell/navItems.tsx`: Code, Issues, Deploy, Settings; Pipelines with Schedules,
-  Security with the audit log) is a menu one level deeper: choosing it opens its first page and the
-  sidebar slides to its pages, under its name, as it slides from an organization to a project.
-  Every menu but Home's starts with Back (`.side-link.back`), on a light tint, its arrow first and
-  its words in the middle, so it reads as the way back rather than as an entry: "‹ Acme" in
-  Shop's menu, "‹ Shop" in a section's, "‹ Home" in an organization's; folded, the arrow on its
-  tint. "‹ <project>" brings the project's menu back and leaves the page as it is. Which menu
-  shows is kept, not read from the address (`useSubMenu`): a project's home is also Code's Files
-  page, and opening the project shows the project's menu, choosing Code shows Code's. A page
-  reached another way (a link, the palette, the browser's Back) keeps the menu while it is in its
-  section, else opens its section's, but on the project's home. Merge requests and Members stay one
-  entry each. Members and Settings, the project's own management (`bottom` in `navItems.tsx`), sit
-  at the bottom of the project's menu, over Collapse, after a rule; on a short window they follow
-  the other sections. A section is opened with the navigation, in its transition: the menu changes
-  as the next page shows, not while the page being left still does. A sub-menu's entries have their
-  icon, for the folded rail. Signed out, a public project has the same frame.
+- A project's menu starts with its Overview (`home` in `shell/navItems.tsx`), at the project's own
+  address: its head, the branch you just pushed, its README, and beside it what is known of its
+  default branch (the pipeline, About, the languages), each waited for so nothing moves; the
+  phone's bar keeps to the sections, and ☰ has it. Then its sections. A section with pages of its
+  own (two or more of its `children` in `shell/navItems.tsx`: Code, Issues, Deploy, Settings;
+  Pipelines with Schedules, Security with the audit log) is a menu one level deeper: choosing it
+  opens its first page and the sidebar slides to its pages, under its name, as it slides from an
+  organization to a project. Every menu but Home's starts with Back (`.side-link.back`), on a light
+  tint, its arrow first and its words in the middle, so it reads as the way back rather than as an
+  entry: "‹ Acme" in Shop's menu, "‹ Shop" in a section's, "‹ Home" in an organization's; folded,
+  the arrow on its tint. "‹ <project>" brings the project's menu back and leaves the page as it is.
+  Which menu shows is kept, not read from the address (`useSubMenu`): opening the project shows the
+  project's menu, choosing Code shows Code's. A page reached another way (a link, the palette, the
+  browser's Back) keeps the menu while it is in its section, else opens its section's. Merge
+  requests and Members stay one entry each. Members and Settings, the project's own management
+  (`bottom` in `navItems.tsx`), sit at the bottom of the project's menu, over Collapse, after a
+  rule; on a short window they follow the other sections. A section is opened with the navigation,
+  in its transition: the menu changes as the next page shows, not while the page being left still
+  does. A sub-menu's entries have their icon, for the folded rail. Signed out, a public project has
+  the same frame.
 - The menu names the page: the breadcrumbs carry what is deeper ("Merge requests / !2"), and a
   list page's title that names its section or its entry, word for word or by a name listed in
   `TAB_TITLES` ("CI/CD settings"), is not shown: `ListHead` reads `FrameNames`
@@ -209,13 +212,11 @@ of a release, a project to import. So do comments and reactions.
   Tags. A page opened from what it serves goes in the section's `unlisted`
   (`shell/navItems.tsx`): out of the menu, still found by Ctrl+K. Compare is opened from a
   branch, a release or Commits; the web IDE from Clone or a file's header.
-- A ref's root is the Files page, however it is reached: the project's head, the files and
-  README, and beside them what is known of that ref. Link to it with `filesLink`: the project's
-  own address for the default branch, `/-/tree/<ref>` for another. Code's Files entry keeps the
-  ref being read. It comes in one piece (`FilesRoot` waits for what stands above the files:
-  the pipeline, the entries, the recent branches' banner); what comes later keeps its place or
-  sits where it pushes nothing down (the About numbers, the languages after the files on a
-  phone).
+- A ref's root is the Files page, however it is reached: its files and README, and nothing else:
+  what the project is and how it is doing are its Overview's. Link to it with `filesLink`:
+  `/-/tree/<ref>`, the default branch's too. Code's Files entry keeps the ref being read. It comes
+  in one piece (`FilesRoot` waits for what stands above the files: the entries, the recent
+  branches' banner).
 - A folder, a file and its blame have the project's files beside them (`CodeLayout`,
   `pages/project/FileTree.tsx`), kept mounted from one to the next. Its keys work only while
   focus is in it: the page's own `j`, `k` and arrows stay theirs.

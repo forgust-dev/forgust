@@ -47,7 +47,7 @@ export function RefPicker({ ctx, current, path, kind }: { ctx: Ctx; current: str
       style={{ fontFamily: "var(--mono)", fontSize: 13, fontWeight: 600 }}
       value={current}
       label="Branch or tag"
-      onChange={(v) => nav(kind === "tree" ? filesLink(ctx.web, v, ctx.p.default_branch, path) : `${ctx.web}/-/${kind}/${v}${path ? `/${path}` : ""}`)}
+      onChange={(v) => nav(kind === "tree" ? filesLink(ctx.web, v, path) : `${ctx.web}/-/${kind}/${v}${path ? `/${path}` : ""}`)}
       options={options}
     />
   );
@@ -82,7 +82,7 @@ function RefCounts({ ctx }: { ctx: Ctx }) {
 }
 
 /** Clone URLs (HTTPS or SSH), editors that clone them, and archive downloads, in one menu. */
-function CloneMenu({ ctx, gitRef }: { ctx: Ctx; gitRef: string }) {
+export function CloneMenu({ ctx, gitRef }: { ctx: Ctx; gitRef: string }) {
   const [proto, setProto] = useState<"https" | "ssh">("https");
   const url = proto === "https" ? ctx.p.http_url : ctx.p.ssh_url;
   return (
@@ -168,13 +168,13 @@ export function PathCrumbs({ ctx, gitRef, path }: { ctx: Ctx; gitRef: string; pa
   const parts = path ? path.split("/") : [];
   return (
     <div className="crumbs" style={{ margin: 0 }}>
-      <Link to={filesLink(ctx.web, gitRef, ctx.p.default_branch)}>
+      <Link to={filesLink(ctx.web, gitRef)}>
         <strong>{ctx.p.path}</strong>
       </Link>
       {parts.map((part, i) => (
         <span key={i} className="row" style={{ gap: 4 }}>
           <span className="sep">/</span>
-          {i === parts.length - 1 ? <strong>{part}</strong> : <Link to={filesLink(ctx.web, gitRef, ctx.p.default_branch, parts.slice(0, i + 1).join("/"))}>{part}</Link>}
+          {i === parts.length - 1 ? <strong>{part}</strong> : <Link to={filesLink(ctx.web, gitRef, parts.slice(0, i + 1).join("/"))}>{part}</Link>}
         </span>
       ))}
     </div>
@@ -274,10 +274,7 @@ function TreeView({ ctx, res }: { ctx: Ctx; res: S["RefResolved"] }) {
     queryKey: keys.tree(ctx.p.id, res.commit, res.path),
     queryFn: () => fetchers.tree(ctx.p.id, res.commit, res.path),
   });
-  const readme = useQuery({
-    queryKey: ["readme", ctx.p.id, res.commit, res.path, res.ref],
-    queryFn: () => api.get<S["ReadmeResponse"] | null>(`${ctx.base}/readme${qs({ ref: res.ref, path: res.path })}`),
-  });
+  const readme = useReadme(ctx, res);
   // per-entry last commits come after the listing (slower on big histories);
   // an incomplete answer is asked again until the server has them all
   const lastCommits = useQuery({
@@ -350,7 +347,7 @@ function TreeView({ ctx, res }: { ctx: Ctx; res: S["RefResolved"] }) {
                 <span className="icon">
                   <CornerLeftUp size={16} />
                 </span>
-                <Link to={filesLink(ctx.web, res.ref, ctx.p.default_branch, res.path.split("/").slice(0, -1).join("/"))}>..</Link>
+                <Link to={filesLink(ctx.web, res.ref, res.path.split("/").slice(0, -1).join("/"))}>..</Link>
               </div>
             )}
             {virtual ? (
@@ -365,22 +362,35 @@ function TreeView({ ctx, res }: { ctx: Ctx; res: S["RefResolved"] }) {
           </div>
         )}
       </Q>
-      {readme.data && (
-        <div className="card readme" id="readme">
-          <div className="card-head">
-            <BookOpen size={15} className="muted" />
-            <strong>{readme.data.path.split("/").pop()}</strong>
-            <div className="spacer" />
-            <Outline html={readme.data.html} />
-            {ctx.p.can_write_repository && (
-              <Link className="icon-btn small-icon" to={`${ctx.web}/-/edit/${res.ref}/${readme.data.path}`} title="Edit this file" aria-label="Edit this file">
-                <Pencil size={16} />
-              </Link>
-            )}
-          </div>
-          <Markdown className="card-body markdown" html={readme.data.html} />
-        </div>
-      )}
+      {readme.data && <ReadmeCard ctx={ctx} gitRef={res.ref} readme={readme.data} />}
+    </div>
+  );
+}
+
+/** A folder's README (`res`: the folder, resolved), asked with its listing. */
+export const useReadme = (ctx: Ctx, res: S["RefResolved"] | undefined) =>
+  useQuery({
+    queryKey: ["readme", ctx.p.id, res?.commit, res?.path, res?.ref],
+    queryFn: () => api.get<S["ReadmeResponse"] | null>(`${ctx.base}/readme${qs({ ref: res!.ref, path: res!.path })}`),
+    enabled: !!res,
+  });
+
+/** A README as a card: under a folder's files, and on the project's Overview. */
+export function ReadmeCard({ ctx, gitRef, readme }: { ctx: Ctx; gitRef: string; readme: S["ReadmeResponse"] }) {
+  return (
+    <div className="card readme" id="readme">
+      <div className="card-head">
+        <BookOpen size={15} className="muted" />
+        <strong>{readme.path.split("/").pop()}</strong>
+        <div className="spacer" />
+        <Outline html={readme.html} />
+        {ctx.p.can_write_repository && (
+          <Link className="icon-btn small-icon" to={`${ctx.web}/-/edit/${gitRef}/${readme.path}`} title="Edit this file" aria-label="Edit this file">
+            <Pencil size={16} />
+          </Link>
+        )}
+      </div>
+      <Markdown className="card-body markdown" html={readme.html} />
     </div>
   );
 }

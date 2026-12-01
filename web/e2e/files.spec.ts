@@ -6,7 +6,7 @@ import { test, expect, freshProject } from "./fixtures";
 test("a file named with # and % opens from the tree", async ({ page }) => {
   const { web, remove } = await freshProject(page, "names", { "100% #1.md": "# Odd name\n", "README.md": "# Names\n" });
   try {
-    await page.goto(web);
+    await page.goto(`${web}/-/tree/main`);
     await page.getByRole("link", { name: "100% #1.md" }).click();
     await expect.poll(() => page.evaluate(() => location.pathname)).toContain("100%25%20%231.md");
     await expect(page.getByRole("heading", { name: "Odd name" })).toBeVisible();

@@ -142,7 +142,7 @@ function Entries({ where, dir, depth, open, toggle, current, focus }: { where: W
         <Entry key={e.path} where={where} e={e} depth={depth} open={open} toggle={toggle} current={current} focus={focus} />
       ))}
       {entries.length > MAX && (
-        <Link className="ft-row ft-note" style={depthStyle} to={filesLink(ctx.web, where.gitRef, ctx.p.default_branch, dir)}>
+        <Link className="ft-row ft-note" style={depthStyle} to={filesLink(ctx.web, where.gitRef, dir)}>
           {entries.length - MAX} more in this folder
         </Link>
       )}
@@ -154,7 +154,7 @@ function Entry({ where, e, depth, open, toggle, current, focus }: { where: Where
   const { ctx, gitRef } = where;
   const dir = e.kind === "tree";
   const expanded = dir && open.has(e.path);
-  const to = dir ? filesLink(ctx.web, gitRef, ctx.p.default_branch, e.path) : refLink(ctx.web, "blob", gitRef, e.path);
+  const to = dir ? filesLink(ctx.web, gitRef, e.path) : refLink(ctx.web, "blob", gitRef, e.path);
   // a submodule is another repository: named, not followed
   if (e.kind === "submodule") return null;
   return (

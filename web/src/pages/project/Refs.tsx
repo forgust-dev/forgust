@@ -136,7 +136,7 @@ export function Branches({ ctx }: { ctx: Ctx }) {
                     <GitBranch size={16} />
                   </span>
                   <div className="ref-main">
-                    <Link to={filesLink(ctx.web, b.name, ctx.p.default_branch)} className="ref-name ellipsis">
+                    <Link to={filesLink(ctx.web, b.name)} className="ref-name ellipsis">
                       {b.name}
                     </Link>
                     {b.default && (
@@ -304,7 +304,7 @@ export function Tags({ ctx }: { ctx: Ctx }) {
                     <Tag size={16} />
                   </span>
                   <div className="ref-main">
-                    <Link to={filesLink(ctx.web, t.name, ctx.p.default_branch)} className="ref-name ellipsis">
+                    <Link to={filesLink(ctx.web, t.name)} className="ref-name ellipsis">
                       {t.name}
                     </Link>
                     {t.annotated && <span className="pill">annotated</span>}

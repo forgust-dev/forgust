@@ -17,7 +17,7 @@ test("code is found from the repository page, the search page and the palette", 
       .toBe(2);
 
     // from the repository page: this project's code
-    await page.goto(web);
+    await page.goto(`${web}/-/tree/main`);
     await page.getByRole("searchbox", { name: "Search this project's code" }).fill(word);
     await page.keyboard.press("Enter");
     await expect(page).toHaveURL(/scope=code/);

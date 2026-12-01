@@ -8,7 +8,7 @@ import { StatusBadge } from "./ci/Status";
 import { fetchers, keys } from "../../prefetch";
 import { awaiting, Badge, CopyField, NotFound, Q, Spinner, Tile, StateBadge } from "../../components/ui";
 import { KeepNav, useSetNav } from "../../shell/nav";
-import { Blame, Blob, Tree, useBranches, useResolved } from "./Code";
+import { Blame, Blob, ReadmeCard, Tree, useBranches, useReadme, useResolved } from "./Code";
 import { CodeLayout } from "./FileTree";
 import { Commit, Commits } from "./History";
 import { Branches, Compare, Tags } from "./Refs";
@@ -145,7 +145,7 @@ function ProjectNav({ p, rest, gitRef }: { p: S["ProjectDetail"]; rest: string; 
   const web = `/${p.full_path}`;
   // the audit log is shown under Security
   if (section === "audit") crumbs.push({ label: "Security", to: `${web}/-/security` });
-  if (Object.hasOwn(SECTIONS, section)) crumbs.push({ label: SECTIONS[section], to: section === "commit" ? refLink(web, "commits", gitRef ?? p.default_branch ?? "main") : section === "tree" || section === "blob" ? filesLink(web, gitRef ?? p.default_branch ?? "main", p.default_branch) : section === "jobs" ? `${web}/-/pipelines` : `${web}/-/${section}` });
+  if (Object.hasOwn(SECTIONS, section)) crumbs.push({ label: SECTIONS[section], to: section === "commit" ? refLink(web, "commits", gitRef ?? p.default_branch ?? "main") : section === "tree" || section === "blob" ? filesLink(web, gitRef ?? p.default_branch ?? "main") : section === "jobs" ? `${web}/-/pipelines` : `${web}/-/${section}` });
   if (section === "merge_requests" && more[0]) crumbs.push({ label: more[0] === "new" ? "New" : `!${more[0]}` });
   if (section === "issues" && more[0]) crumbs.push({ label: more[0] === "new" ? "New" : `#${more[0]}` });
   if (section === "commit" && more[0]) crumbs.push({ label: more[0].slice(0, 8) });
@@ -194,7 +194,6 @@ export function ProjectPage({ id, fullPath, rest }: { id: number; fullPath: stri
             <>
               <ProjectNav p={p} rest={rest} gitRef={gitRef} />
               {section === "" && <ProjectHeader p={p} />}
-              {section === "tree" && <TreeRootHeader ctx={ctx} refAndPath={tail} />}
               <ArchivedBanner p={p} />
               <StorageBanner p={p} />
               {!p.can_read_code && !["members", "issues", "labels", "milestones"].includes(section) ? (
@@ -204,7 +203,7 @@ export function ProjectPage({ id, fullPath, rest }: { id: number; fullPath: stri
               ) : (
                 // a section still loading: a spinner here, the header and sidebar stay
                 <Suspense fallback={<Spinner page />}>
-                  {section === "" && <FilesRoot ctx={ctx} refAndPath={ref} gitRef={ref} />}
+                  {section === "" && <Overview ctx={ctx} />}
                   {/* one layout for a folder, a file and its blame: the files beside them stay as you go */}
                   {(section === "tree" || section === "blob" || section === "blame") && (
                     <CodeLayout ctx={ctx} kind={section === "tree" ? "tree" : "blob"} refAndPath={tail}>
@@ -439,30 +438,52 @@ function licenseName(text: string): string | null {
 
 /**
  * The Files page: a branch's (or tag's, or commit's) root, the same whichever way it is reached
- * (the project's address, the sidebar, the path above a folder, "..", the branch picker): the
- * project's head, its files and README, and beside them what is known of that ref.
+ * (the sidebar, the path above a folder, "..", the branch picker): its files and README, and
+ * nothing else; what the project is and how it is doing is its Overview's.
  */
 function FilesRoot({ ctx, refAndPath, gitRef }: { ctx: Ctx; refAndPath: string; gitRef: string }) {
   const { p } = ctx;
-  // what stands above the files or beside them, asked with them, and waited for: on a phone
-  // the pipeline and About sit above the files, and the recent branches' banner does on any
-  // screen; coming after the files, they pushed them down. The list reads the same keys.
-  const pipeline = useLatestPipeline(p.id, gitRef);
+  // the recent branches' banner stands above the files, asked with them and waited for: coming
+  // after the files, it pushed them down. The list reads the same keys.
   const entries = useRootEntries(p.id, gitRef);
   const pusher = p.can_push && !p.empty_repo;
   const branches = useBranches(ctx, pusher);
   const open = useOpenMrs(ctx, pusher);
-  // asked now and not waited for (slow on a big repository): its rows keep their place
-  useRepoStats(p.id, gitRef);
-  if (awaiting(pipeline) || awaiting(entries.resolved) || awaiting(entries.root) || awaiting(branches) || awaiting(open)) return <Spinner page />;
+  if (awaiting(entries.resolved) || awaiting(entries.root) || awaiting(branches) || awaiting(open)) return <Spinner page />;
   return (
-    <div className="repo-layout files-root">
-      <div className="repo-main">
+    <div className="stack">
+      <RecentBranchBanner ctx={ctx} />
+      <Tree ctx={ctx} refAndPath={refAndPath} />
+    </div>
+  );
+}
+
+/**
+ * The project's own address: what it is (its README) and what is known of its default branch
+ * beside it. The head above it is the page's (ProjectHeader).
+ */
+function Overview({ ctx }: { ctx: Ctx }) {
+  const { p } = ctx;
+  const ref = p.default_branch ?? "main";
+  // what stands beside the README or above it on a phone, asked with it and waited for
+  const pipeline = useLatestPipeline(p.id, ref);
+  const entries = useRootEntries(p.id, ref);
+  const readme = useReadme(ctx, entries.resolved.data);
+  // the branch you just pushed greets you here too, as on Files
+  const pusher = p.can_push && !p.empty_repo;
+  const branches = useBranches(ctx, pusher);
+  const open = useOpenMrs(ctx, pusher);
+  // asked now and not waited for (slow on a big repository): its rows keep their place
+  useRepoStats(p.id, ref);
+  if (awaiting(pipeline) || awaiting(entries.resolved) || awaiting(entries.root) || awaiting(readme) || awaiting(branches) || awaiting(open)) return <Spinner page />;
+  return (
+    <div className="repo-layout overview">
+      <div className="repo-main stack">
         <RecentBranchBanner ctx={ctx} />
-        <Tree ctx={ctx} refAndPath={refAndPath} />
+        {readme.data && <ReadmeCard ctx={ctx} gitRef={ref} readme={readme.data} />}
       </div>
-      <RepoAbout ctx={ctx} gitRef={gitRef} />
-      <RepoLanguages ctx={ctx} gitRef={gitRef} />
+      <RepoAbout ctx={ctx} gitRef={ref} />
+      <RepoLanguages ctx={ctx} gitRef={ref} />
     </div>
   );
 }
@@ -504,14 +525,6 @@ function RepoLanguages({ ctx, gitRef }: { ctx: Ctx; gitRef: string }) {
 function TreeRoute({ ctx, refAndPath }: { ctx: Ctx; refAndPath: string }) {
   const r = useResolved(ctx, refAndPath);
   return <Q q={r}>{(res) => (res.path === "" ? <FilesRoot ctx={ctx} refAndPath={refAndPath} gitRef={res.ref} /> : <Tree ctx={ctx} refAndPath={refAndPath} />)}</Q>;
-}
-
-/** The project's head above a ref's root, as on its home; guessed from the address until the ref
- *  is resolved (a branch named with a slash shows it once known). */
-function TreeRootHeader({ ctx, refAndPath }: { ctx: Ctx; refAndPath: string }) {
-  const r = useResolved(ctx, refAndPath);
-  const root = r.data ? r.data.path === "" : !refAndPath.includes("/");
-  return root ? <ProjectHeader p={ctx.p} /> : null;
 }
 
 function RepoAbout({ ctx, gitRef }: { ctx: Ctx; gitRef?: string }) {

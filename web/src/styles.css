@@ -3470,19 +3470,19 @@ kbd {
 .clone-editors > span {
   grid-column: 1 / -1;
 }
-/* the Files page: the files, and beside them the pipeline and About, then the languages */
-.repo-layout.files-root {
+/* a project's Overview: its README, and beside it the pipeline and About, then the languages */
+.repo-layout.overview {
   grid-template-rows: auto 1fr;
   grid-template-areas: "main about" "main langs";
   row-gap: 14px;
 }
-.files-root > .repo-main {
+.overview > .repo-main {
   grid-area: main;
 }
-.files-root > .repo-about {
+.overview > .repo-about {
   grid-area: about;
 }
-.files-root > .languages {
+.overview > .languages {
   grid-area: langs;
 }
 @media (max-width: 900px) {
@@ -3492,9 +3492,9 @@ kbd {
   .repo-about {
     order: -1;
   }
-  /* on a phone the pipeline and About come first, then the files; the languages, which come
+  /* on a phone the pipeline and About come first, then the README; the languages, which come
      late, after them, where they push nothing down */
-  .repo-layout.files-root {
+  .repo-layout.overview {
     grid-template-rows: none;
     grid-template-areas: "about" "main" "langs";
     row-gap: 28px;
