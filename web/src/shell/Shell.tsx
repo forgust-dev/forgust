@@ -1,4 +1,4 @@
-import { startTransition, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactElement, type ReactNode } from "react";
+import { Fragment, startTransition, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactElement, type ReactNode } from "react";
 import { Menu as BMenu } from "@base-ui/react/menu";
 import { Link, NavLink, matchPath, useLocation } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
@@ -402,8 +402,12 @@ function BottomBar({ items, label, onPages, drawerOpen }: { items: Item[]; label
             <span className="more-sheet-grip" aria-hidden="true" />
             <h2 className="more-sheet-title">More in {label}</h2>
             <nav className="side-items" aria-label={`More in ${label}`}>
-              {rest.map((it) => (
-                <SideLink key={it.to + it.label} item={it} collapsed={false} onNavigate={() => setMore(false)} />
+              {rest.map((it, i) => (
+                <Fragment key={it.to + it.label}>
+                  {/* the project's own management (Members, Settings) after a rule */}
+                  {it.bottom && i > 0 && !rest[i - 1].bottom && <span className="more-sheet-rule" aria-hidden="true" />}
+                  <SideLink item={it} collapsed={false} onNavigate={() => setMore(false)} />
+                </Fragment>
               ))}
             </nav>
           </div>
@@ -703,10 +707,10 @@ function Sidebar({
   const sections = nav.kind === "project" ? projectItems(nav.project, ref, mrs.data?.opened, issues.data?.opened) : [];
   // asked while the menu shows: on a small screen, once the drawer opens
   const notes = useSideNotes(nav.kind === "project" ? nav.project : null, ref, sections, !narrow || mobileOpen);
-  // what you are in is named by the card in the top bar (TopContext); a section's pages
-  // under its name
+  // what you are in is named by the card in the top bar (TopContext); in a project, by the
+  // menu's head too, which tells its menu from a section's pages (`here`)
   if (nav.kind === "project" && open) {
-    items = (sections.find((it) => it.label === open.label)?.children ?? []).map((c) => ({ ...c, group: open.label }));
+    items = sections.find((it) => it.label === open.label)?.children ?? [];
   } else if (nav.kind === "project") {
     items = sections;
   } else if (nav.kind === "group") {
@@ -728,6 +732,56 @@ function Sidebar({
       ...(user.is_admin ? [{ to: "/admin", label: "Admin area", icon: <Shield size={16} />, match: /^\/admin(\/|$)/ }] : []),
     ];
   }
+  // the project's own management (Members, Settings) at the bottom of its menu
+  const low = nav.kind === "project" && !open ? items.filter((it) => it.bottom) : [];
+  const high = low.length ? items.filter((it) => !it.bottom) : items;
+  // a project's menus say where they are, after Back: "‹ Acme / Shop", "‹ Shop / Code";
+  // folded, the project's tile or the section's icon under the arrow
+  const here =
+    nav.kind !== "project" ? null : open ? { name: open.label, mark: open.icon } : { name: nav.project.name, mark: <Tile name={nav.project.name} src={nav.project.avatar_url} /> };
+
+  const link = (it: Item) => {
+    // a section with pages of its own: its first one, and its pages in the menu
+    const deeper = nav.kind === "project" && !open && hasSubMenu(it);
+    const choose = (e: React.MouseEvent) => {
+      // opened in another tab (a modified click): this one's menu stays
+      if (e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
+      focusIn.current = true;
+      // with the navigation (a transition): the menu changes as the next page shows,
+      // not while the page being left still does
+      startTransition(() => {
+        sub.openSub(it.label);
+      });
+      // the drawer stays open on its pages
+      if (mobileOpen) openMobile(it.to !== pathname);
+    };
+    const note = nav.kind !== "project" ? undefined : open ? notes[it.to] : sectionNote(it, notes);
+    return <SideLink key={it.to + it.label} item={it} collapsed={c} onNavigate={deeper ? choose : closeMobile} note={note} />;
+  };
+  const backLink =
+    nav.kind === "project" && open ? (
+      // back to the project's menu: the page stays, and so does the drawer
+      <button
+        type="button"
+        className="side-link back"
+        onClick={() => {
+          focusIn.current = true;
+          sub.back();
+        }}
+        title={`Back to ${nav.project.name}'s menu`}
+        aria-label={`Back to ${nav.project.name}'s menu`}
+      >
+        <ChevronLeft size={16} />
+        <span className="side-label grow">{nav.project.name}</span>
+      </button>
+    ) : (
+      back && (
+        <Link to={back.to} className="side-link back" {...backPf} onClick={closeMobile} title={back.title} aria-label={back.title}>
+          <ChevronLeft size={16} />
+          <span className="side-label grow">{back.label}</span>
+        </Link>
+      )
+    );
 
   return (
     <>
@@ -735,65 +789,40 @@ function Sidebar({
       <aside ref={aside} className={`sidebar ${c ? "collapsed" : ""} ${mobileOpen ? "open" : ""}`} aria-label="Navigation" data-tip-side={c ? "right" : undefined}>
         {/* one level of the menu: a new one comes in sliding (levelOf) */}
         <div key={level.key} className={`side-level${shown.key === level.key && shown.enter ? ` ${shown.enter}` : ""}`}>
-          {nav.kind === "project" && open ? (
-            // back to the project's menu: the page stays, and so does the drawer
-            <button
-              type="button"
-              className="side-link back"
-              onClick={() => {
-                focusIn.current = true;
-                sub.back();
-              }}
-              title={`Back to ${nav.project.name}'s menu`}
-              aria-label={`Back to ${nav.project.name}'s menu`}
-            >
-              <ChevronLeft size={16} />
-              <span className="side-label grow">{nav.project.name}</span>
-            </button>
+          {here && backLink ? (
+            <div className="side-path">
+              <div className="side-path-row">
+                {backLink}
+                <span className="side-label side-path-sep" aria-hidden="true">
+                  /
+                </span>
+                <span className="side-label side-path-here">{here.name}</span>
+              </div>
+              <span className="side-path-mark" title={here.name} aria-hidden="true">
+                {here.mark}
+              </span>
+            </div>
           ) : (
-            back && (
-              <Link to={back.to} className="side-link back" {...backPf} onClick={closeMobile} title={back.title} aria-label={back.title}>
-                <ChevronLeft size={16} />
-                <span className="side-label grow">{back.label}</span>
-              </Link>
-            )
+            backLink
           )}
-          <nav className="side-items">
+          <nav className="side-items" aria-label={here?.name}>
             {/* the entries in runs under their heading (the admin area's), as they come */}
-            {items
+            {high
               .reduce<{ label?: string; items: Item[] }[]>((runs, it) => {
                 const last = runs.at(-1);
                 if (last && last.label === it.group) last.items.push(it);
                 else runs.push({ label: it.group, items: [it] });
                 return runs;
               }, [])
-              .map((run) => {
-                const links = run.items.map((it) => {
-                  // a section with pages of its own: its first one, and its pages in the menu
-                  const deeper = nav.kind === "project" && !open && hasSubMenu(it);
-                  const choose = (e: React.MouseEvent) => {
-                    // opened in another tab (a modified click): this one's menu stays
-                    if (e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
-                    focusIn.current = true;
-                    // with the navigation (a transition): the menu changes as the next page shows,
-                    // not while the page being left still does
-                    startTransition(() => {
-                      sub.openSub(it.label);
-                    });
-                    // the drawer stays open on its pages
-                    if (mobileOpen) openMobile(it.to !== pathname);
-                  };
-                  const note = nav.kind !== "project" ? undefined : open ? notes[it.to] : sectionNote(it, notes);
-                  return <SideLink key={it.to + it.label} item={it} collapsed={c} onNavigate={deeper ? choose : closeMobile} note={note} />;
-                });
-                return run.label ? (
+              .map((run) =>
+                run.label ? (
                   <SideGroup key={run.label} label={run.label}>
-                    {links}
+                    {run.items.map(link)}
                   </SideGroup>
                 ) : (
-                  links
-                );
-              })}
+                  run.items.map(link)
+                ),
+              )}
             {recents.length > 0 && (
               <SideGroup label="Recent">
                 {recents.map((it) => (
@@ -811,9 +840,15 @@ function Sidebar({
                 )}
               </SideGroup>
             )}
+            {/* over Collapse; on a short window, after the others */}
+            {low.length > 0 && (
+              <>
+                <span className="side-push" aria-hidden="true" />
+                <div className="side-bottom">{low.map(link)}</div>
+              </>
+            )}
           </nav>
         </div>
-        <div className="spacer" />
         <CollapseButton collapsed={collapsed} setCollapsed={setCollapsed} />
         <div inert={c}>
           <SideVersion />

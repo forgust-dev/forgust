@@ -2102,8 +2102,11 @@ kbd {
    from where it is, deeper from the right and back up from the left; a sibling fades */
 .side-level {
   display: flex;
-  flex: none;
+  flex: 1 0 auto;
   flex-direction: column;
+}
+.side-level > .side-items {
+  flex: 1 0 auto;
 }
 .side-level.in-deeper {
   animation: side-in-deeper 200ms var(--ease-out);
@@ -2211,7 +2214,129 @@ kbd {
   margin-bottom: 6px;
   font-size: 13px;
 }
-/* a section's own pages (a sub-menu), under its name: right under Back */
+/* a project's menus say where you are after Back: "‹ Acme / Shop", "‹ Shop / Code" (Sidebar
+   `here`), in the box Back alone takes in other menus, so their first entries line up.
+   Folded, the arrow stays, and the project's tile or the section's icon comes under it over
+   a short rule, as the notes fold away */
+.side-path {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  margin-bottom: 6px;
+}
+/* two long names share the line evenly, a short one keeps its whole width */
+.side-path-row {
+  display: grid;
+  grid-template-columns: minmax(0, max-content) max-content minmax(0, max-content);
+  align-items: center;
+}
+.side-path-row > .side-link.back {
+  width: auto;
+  min-width: 0;
+  margin-bottom: 0;
+  padding-right: 6px;
+}
+.side-path-sep {
+  padding-right: 6px;
+  color: var(--text-faint);
+  font-size: 13px;
+}
+.side-path-here {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  color: var(--text);
+  font-size: 13px;
+  font-weight: 700;
+}
+.side-path-mark {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 36px;
+  height: 0;
+  overflow: hidden;
+  color: var(--text);
+  opacity: 0;
+  transition:
+    opacity 120ms var(--ease-out),
+    height 240ms var(--ease-in-out);
+}
+.side-path-mark > .tile {
+  width: 18px;
+  height: 18px;
+  border-radius: 5px;
+  font-size: 10px;
+}
+.side-path::after {
+  content: "";
+  position: absolute;
+  bottom: 0;
+  left: 10px;
+  width: 16px;
+  border-top: 1px solid var(--border-strong);
+  opacity: 0;
+  transition: opacity 120ms var(--ease-out);
+}
+.sidebar.collapsed .side-path-mark {
+  height: 36px;
+  opacity: 1;
+  transition:
+    opacity 180ms var(--ease-out) 60ms,
+    height 240ms var(--ease-in-out);
+}
+.sidebar.collapsed .side-path::after {
+  opacity: 1;
+  transition: opacity 180ms var(--ease-out) 60ms;
+}
+/* reduced motion: the fold is instant (below), the icon just fades in */
+@media (prefers-reduced-motion: reduce) {
+  .side-path-mark,
+  .sidebar.collapsed .side-path-mark {
+    transition: opacity 120ms var(--ease-out);
+  }
+}
+/* a project's own management (Members, Settings): at the bottom, over Collapse; on a short
+   window, after the other sections. Its rule the menu's width; folded, a short one, as a
+   heading's (.side-heading) */
+.side-push {
+  flex: 1 0 12px;
+}
+.side-bottom {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding-top: 8px;
+}
+.side-bottom::before,
+.side-bottom::after {
+  content: "";
+  position: absolute;
+  top: 0;
+  border-top: 1px solid var(--border);
+}
+.side-bottom::before {
+  right: 0;
+  left: 0;
+  transition: opacity 180ms var(--ease-out) 60ms;
+}
+.side-bottom::after {
+  left: 10px;
+  width: 16px;
+  border-top-color: var(--border-strong);
+  opacity: 0;
+  transition: opacity 120ms var(--ease-out);
+}
+.sidebar.collapsed .side-bottom::before {
+  opacity: 0;
+  transition: opacity 120ms var(--ease-out);
+}
+.sidebar.collapsed .side-bottom::after {
+  opacity: 1;
+  transition: opacity 180ms var(--ease-out) 60ms;
+}
+/* the admin area's first heading: right under Back */
 .side-items > .side-group:first-child {
   margin-top: 0;
 }
@@ -2610,6 +2735,13 @@ kbd {
   .more-sheet .side-link {
     min-height: 48px;
     font-size: 15px;
+  }
+  /* before the project's own management (Members, Settings) */
+  .more-sheet-rule {
+    flex: none;
+    height: 1px;
+    margin: 6px 10px;
+    background: var(--border);
   }
   .bottom-bar-item[aria-expanded="true"] {
     background: var(--bg-side);

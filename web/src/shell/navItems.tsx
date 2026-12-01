@@ -67,6 +67,9 @@ export type Item = {
   words?: string;
   /** the heading it sits under in the menu (the admin area's) */
   group?: string;
+  /** the project's own management (Members, Settings): under the other sections, at the
+   *  bottom of the menu, and after a rule in More's sheet; listed last all the same */
+  bottom?: boolean;
 };
 
 /** What each settings page holds, for the palette ("webhooks" finds Integrations). */
@@ -170,7 +173,7 @@ export function projectItems(p: S["ProjectDetail"], ref: string, mrCount?: numbe
       ],
     },
     ...security,
-    { to: `${web}/-/members`, label: "Members", icon: <Users size={16} />, match: sec("members"), words: "people team" },
+    { to: `${web}/-/members`, label: "Members", icon: <Users size={16} />, match: sec("members"), words: "people team", bottom: true },
     ...(p.can_admin
       ? [
           {
@@ -178,6 +181,7 @@ export function projectItems(p: S["ProjectDetail"], ref: string, mrCount?: numbe
             label: "Settings",
             icon: <Settings size={16} />,
             match: sec("settings"),
+            bottom: true,
             // only the page's own path: deeper ones are not found
             children: SETTINGS_PAGES.map(({ slug, label }) => {
               const path = slug ? `settings/${slug}` : "settings";
@@ -187,7 +191,7 @@ export function projectItems(p: S["ProjectDetail"], ref: string, mrCount?: numbe
         ]
       : // archived, its Owner keeps the general page (rename, move, delete, unarchive)
         p.archived && p.can_own
-        ? [{ to: `${web}/-/settings`, label: "Settings", icon: <Settings size={16} />, match: sec("settings") }]
+        ? [{ to: `${web}/-/settings`, label: "Settings", icon: <Settings size={16} />, match: sec("settings"), bottom: true }]
         : []),
   ];
 }

@@ -111,15 +111,21 @@ button: `btn primary`, the usual size, a `Plus` of 14 when it has one.
 - A project's menu lists its sections. A section with pages of its own (two or more of its
   `children` in `shell/navItems.tsx`: Code, Issues, Deploy, Settings; Pipelines with Schedules,
   Security with the audit log) is a menu one level deeper: choosing it opens its first page and
-  the sidebar slides to its pages, under its name, as it slides from an organization to a
-  project. Its first row, "← <project>", brings the project's menu back and leaves the page as
-  it is. Which menu shows is kept, not read from the address (`useSubMenu`): a project's home
-  is also Code's Files page, and opening the project shows the project's menu, choosing Code
-  shows Code's. A page reached another way (a link, the palette, the browser's Back) keeps the
-  menu while it is in its section, else opens its section's, but on the project's home. Merge
-  requests and Members stay one entry each. A section is opened with the navigation, in its
-  transition: the menu changes as the next page shows, not while the page being left still does. A sub-menu's entries have their
-  icon, for the folded rail. Signed out, a public project has the same frame.
+  the sidebar slides to its pages, as it slides from an organization to a project. A project's
+  menus start with where you are (`here` in `Sidebar`): "‹ Acme / Shop" in the project's,
+  "‹ Shop / Code" in a section's, in the box Back alone takes in the other menus, so the first
+  entries line up; folded, the project's tile or the section's icon shows under the arrow.
+  "‹ <project>" brings the project's menu back and leaves the page as it is. Which menu shows is
+  kept, not read from the address (`useSubMenu`): a project's home is also Code's Files page,
+  and opening the project shows the project's menu, choosing Code shows Code's. A page reached
+  another way (a link, the palette, the browser's Back) keeps the menu while it is in its
+  section, else opens its section's, but on the project's home. Merge requests and Members stay
+  one entry each. Members and Settings, the project's own management (`bottom` in
+  `navItems.tsx`), sit at the bottom of the project's menu, over Collapse, after a rule; on a
+  short window they follow the other sections. A section is opened with the navigation, in its
+  transition: the menu changes as the next page shows, not while the page being left still does.
+  A sub-menu's entries have their icon, for the folded rail. Signed out, a public project has
+  the same frame.
 - The menu names the page: the breadcrumbs carry what is deeper ("Merge requests / !2"), and a
   list page's title that names its section or its entry, word for word or by a name listed in
   `TAB_TITLES` ("CI/CD settings"), is not shown: `ListHead` reads `FrameNames`
@@ -138,13 +144,13 @@ button: `btn primary`, the usual size, a `Plus` of 14 when it has one.
   a dot on the icon, in the note's tone (blue: something to know). Most entries say nothing: a
   count or the latest item is not worth a line. They are asked while the menu shows, kept a
   minute.
-- On a screen of 900 px or less, a project's sections sit in a bar at the bottom
-  (`BottomBar`): all of them up to five, else the first four and More, which slides up a sheet
-  with the others under the bar (the bar stays; More again, the dimmed page, Escape, a page or ☰
-  close it), with the drawer's curve and time. ☰ opens the drawer on
-  the menu the page is in: a section's pages, in a section that has them. The section's button
-  tapped again opens it there too. A section chosen in the drawer keeps it open on its pages; a
-  page chosen closes it. What sits at the bottom of a page (its last rows, the toasts, a sticky
+- On a screen of 900 px or less, a project's sections sit in a bar at the bottom (`BottomBar`):
+  all of them up to five, else the first four and More, which slides up a sheet with the others
+  under the bar (the bar stays; More again, the dimmed page, Escape, a page or ☰ close it), with
+  the drawer's curve and time; Members and Settings after a rule. ☰ opens the drawer on the menu
+  the page is in: a section's pages, in a section that has them. The section's button tapped
+  again opens it there too. A section chosen in the drawer keeps it open on its pages; a page
+  chosen closes it. What sits at the bottom of a page (its last rows, the toasts, a sticky
   scrollbar, the web IDE) keeps above the bar with `--bottom-bar-space`, set only while the bar
   is there.
 
