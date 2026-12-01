@@ -2382,12 +2382,13 @@ kbd {
   opacity: 1;
   transition: opacity 180ms var(--ease-out) 60ms;
 }
-/* a note that comes: its entry opens to it at the fold's pace, then the line fades in (its own
-   opacity delay); the entries under it move down with it rather than in one jump */
+/* a note that comes: its entry opens to it from its usual 32 px (the name in the middle, where
+   it was, 5.5 px above and under it), so it grows from the first frame; the line fades in once
+   it is nearly open (its delay, below): the entries under it move down with it, not in one jump */
 @media (prefers-reduced-motion: no-preference) {
   @starting-style {
     .side-text {
-      padding: 0;
+      padding: 5.5px 0;
     }
     .side-note {
       max-height: 0;
@@ -2433,7 +2434,7 @@ kbd {
    only its fade, so it comes in all at once */
 .side-label.side-note {
   transition:
-    opacity 180ms var(--ease-out) 60ms,
+    opacity 160ms var(--ease-out) 140ms,
     max-height 240ms var(--ease-in-out);
 }
 .sidebar.collapsed .side-label.side-note {
