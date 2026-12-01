@@ -1,0 +1,468 @@
+import { useMemo, type ReactNode } from "react";
+import { useQuery } from "@tanstack/react-query";
+import { Link } from "react-router-dom";
+import {
+  Archive,
+  BookOpen,
+  Building2,
+  CalendarDays,
+  GitBranch,
+  GitCommitHorizontal,
+  Globe,
+  Handshake,
+  HardDrive,
+  History as HistoryIcon,
+  Lock,
+  Milestone as MilestoneIcon,
+  RefreshCw,
+  Scale,
+  ShieldCheck,
+  Tag,
+  UserCheck,
+  Users as UsersIcon,
+} from "lucide-react";
+import { api, bytes, encPath, plural, qs, refLink, timeAgo, type S } from "../../api/client";
+import { awaiting, Badge, Spinner, StateBadge, Tile } from "../../components/ui";
+import { NotificationBell } from "../../components/Notifications";
+import { useSession } from "../../session";
+import { StatusIcon, statusLabel } from "./ci/Status";
+import { CloneMenu, ReadmeCard, useBranches, useReadme, useRootEntries } from "./Code";
+import { daysUntil, progressOf, useMilestones } from "./Milestones";
+import { RecentBranchBanner, useOpenMrs } from "./MrStack";
+import type { Ctx } from "./Project";
+
+const VISIBILITY_ICON: Record<string, ReactNode> = { private: <Lock size={12} />, internal: <Building2 size={12} />, public: <Globe size={12} /> };
+
+/** `github.com/owner/repo` from a repository's address. */
+const hostPath = (u: string) => {
+  try {
+    const x = new URL(u);
+    return `${x.host}${x.pathname.replace(/\.git$/, "")}`;
+  } catch {
+    return u;
+  }
+};
+
+/** Whether the project's code is there to read: its Overview then says what it holds. */
+const withCode = (p: S["ProjectDetail"]) => p.can_read_code && !p.empty_repo;
+
+/**
+ * The Overview's head: the project's name and what it is, Clone, and under its description the
+ * facts read in a glance (RepoFacts).
+ */
+export function ProjectHeader({ ctx }: { ctx: Ctx }) {
+  const { p } = ctx;
+  const { user } = useSession();
+  return (
+    <div className="page-head repo-head">
+      <div className="row wrap" style={{ gap: 12 }}>
+        <Tile name={p.name} src={p.avatar_url} big />
+        <h1 style={{ margin: 0 }}>{p.name}</h1>
+        <span className="pill">
+          {VISIBILITY_ICON[p.visibility]}
+          {p.visibility[0].toUpperCase() + p.visibility.slice(1)}
+        </span>
+        {p.ref_format === "reftable" && <span className="pill">reftable</span>}
+        {p.pull_mirror && (
+          <span className="pill" title={`Its branches and tags come from ${p.pull_mirror}, and are read-only here`}>
+            <RefreshCw size={13} /> Mirror of {hostPath(p.pull_mirror)}
+          </span>
+        )}
+        {p.archived && (
+          <StateBadge tone="neutral" icon={Archive} title={p.archived_at ? `Archived ${new Date(p.archived_at).toLocaleString()}` : undefined}>
+            Archived
+          </StateBadge>
+        )}
+        <span className="grow" />
+        {p.access_level !== "none" && <Badge>{p.access_level}</Badge>}
+        {user && <NotificationBell projectId={p.id} name={p.name} />}
+        {withCode(p) && <CloneMenu ctx={ctx} gitRef={p.default_branch ?? "main"} small />}
+      </div>
+      {p.description && <p className="repo-desc">{p.description}</p>}
+      {withCode(p) && <RepoFacts ctx={ctx} />}
+    </div>
+  );
+}
+
+/** A fact still on its way: its place kept, so the line does not move when it comes. */
+const Pending = ({ width }: { width: number }) => <span className="skeleton" style={{ width }} />;
+
+/**
+ * What a visitor wants to know first, in one line: whether the project lives, how much there
+ * is, its latest version, under what license, in what language. Each fact says nothing until
+ * it is known, and nothing at all when the project has none.
+ */
+function RepoFacts({ ctx }: { ctx: Ctx }) {
+  const { p } = ctx;
+  const ref = p.default_branch ?? "main";
+  const stats = useRepoStats(p.id, ref);
+  const releases = useReleases(p.id);
+  const license = useLicense(ctx, ref);
+  const latest = releases.data?.[0];
+  const language = stats.data?.languages[0]?.name;
+  return (
+    <p className="repo-facts">
+      <span>
+        Active <strong>{timeAgo(p.last_activity_at)}</strong>
+      </span>
+      {stats.isLoading ? (
+        <Pending width={84} />
+      ) : (
+        stats.data && (
+          <span>
+            <strong>{stats.data.commit_count.toLocaleString()}</strong> commit{stats.data.commit_count === 1 ? "" : "s"}
+          </span>
+        )
+      )}
+      {releases.isLoading ? (
+        <Pending width={150} />
+      ) : (
+        latest && (
+          <span>
+            Latest release <strong>{latest.tag_name}</strong>, {timeAgo(latest.released_at)}
+          </span>
+        )
+      )}
+      {license.isLoading ? <Pending width={84} /> : license.name && <span>{license.name}</span>}
+      {stats.isLoading ? <Pending width={60} /> : language && <strong>{language}</strong>}
+    </p>
+  );
+}
+
+/**
+ * The project's own address: what it is (its README) and, beside it, where it is (its default
+ * branch's pipeline, its latest release, its next milestone) and what it holds (About, the
+ * languages). Asked together and waited for: nothing moves once it shows. On a phone, where it is
+ * comes first, then the README, then the rest.
+ */
+export function Overview({ ctx }: { ctx: Ctx }) {
+  const { p } = ctx;
+  const ref = p.default_branch ?? "main";
+  const pipeline = useLatestPipeline(p.id, ref);
+  const entries = useRootEntries(p.id, ref);
+  const readme = useReadme(ctx, entries.resolved.data);
+  const releases = useReleases(p.id);
+  const milestones = useMilestones(p.id, "active");
+  // the branch you just pushed greets you here too, as on Files
+  const pusher = p.can_push && !p.empty_repo;
+  const branches = useBranches(ctx, pusher);
+  const open = useOpenMrs(ctx, pusher);
+  const pictures = useFirstPictures(readme.data?.html);
+  // asked now and not waited for (slow on a big repository): its rows keep their place
+  useRepoStats(p.id, ref);
+  if ([pipeline, entries.resolved, entries.root, readme, releases, milestones, branches, open].some(awaiting) || !pictures) return <Spinner page />;
+  return (
+    <div className="repo-layout overview">
+      <div className="repo-main stack">
+        <RecentBranchBanner ctx={ctx} />
+        {readme.data && <ReadmeCard ctx={ctx} gitRef={ref} readme={readme.data} />}
+      </div>
+      <div className="overview-side">
+        <WhereItIs ctx={ctx} pipeline={pipeline.data?.[0]} release={releases.data?.[0]} milestone={nextMilestone(milestones.data ?? [])} />
+        <AboutCard ctx={ctx} gitRef={ref} />
+        <RepoLanguages ctx={ctx} gitRef={ref} />
+      </div>
+    </div>
+  );
+}
+
+/**
+ * Whether the first pictures of a README are in: an image has no size until it loads, and the
+ * README here is at the top of the page, so one coming late pushed the page down. Waited for a
+ * second at most; a README without pictures shows at once.
+ */
+function useFirstPictures(html: string | undefined) {
+  // as the page will ask them: a parsed document has no address of its own to read them against
+  const srcs = useMemo(
+    () =>
+      html
+        ? [...new DOMParser().parseFromString(html, "text/html").images]
+            .slice(0, 8)
+            .map((i) => i.getAttribute("src"))
+            .filter((s): s is string => !!s)
+            .map((s) => new URL(s, location.href).href)
+        : [],
+    [html],
+  );
+  const q = useQuery({
+    queryKey: ["first-pictures", srcs],
+    queryFn: () =>
+      Promise.race([
+        Promise.allSettled(
+          srcs.map((src) => {
+            const img = new Image();
+            img.src = src;
+            return img.decode();
+          }),
+        ),
+        new Promise((r) => setTimeout(r, 1000)),
+      ]).then(() => true),
+    enabled: srcs.length > 0,
+    staleTime: Infinity,
+  });
+  return html === undefined || srcs.length === 0 || q.data === true;
+}
+
+/** The milestone due next (the latest one past due first); one without a date only when none has one. */
+function nextMilestone(list: S["Milestone"][]) {
+  const dated = list.filter((m) => m.due_date).sort((a, b) => a.due_date!.localeCompare(b.due_date!));
+  return dated[0] ?? list[0];
+}
+
+/** "due in 6 days", "due today", "3 days late". */
+function dueText(due: string) {
+  const d = daysUntil(due);
+  if (d < 0) return `${plural(-d, "day")} late`;
+  if (d === 0) return "due today";
+  if (d === 1) return "due tomorrow";
+  return `due in ${d} days`;
+}
+
+/**
+ * Where the project is: its default branch's latest pipeline, its latest release, and the
+ * milestone it works towards. Each row only when the project has it; no card when it has none.
+ */
+function WhereItIs({ ctx, pipeline, release, milestone }: { ctx: Ctx; pipeline?: S["PipelineSummary"]; release?: S["ReleaseDto"]; milestone?: S["Milestone"] }) {
+  if (!pipeline && !release && !milestone) return null;
+  const ref = ctx.p.default_branch ?? "main";
+  const progress = milestone && progressOf(milestone);
+  const pct = progress && progress.total > 0 ? Math.round((progress.done / progress.total) * 100) : 0;
+  return (
+    <section className="side-card where-card" aria-label="Where it is">
+      <h2>Where it is</h2>
+      <ul>
+        {pipeline && (
+          <li>
+            <StatusIcon status={pipeline.status} size={15} />
+            <div>
+              <strong>{ref}</strong>
+              <Link to={`${ctx.web}/-/pipelines/${pipeline.iid}`}>
+                Pipeline #{pipeline.iid} {statusLabel(pipeline.status).toLowerCase()}, {timeAgo(pipeline.created_at)}
+              </Link>
+            </div>
+          </li>
+        )}
+        {release && (
+          <li>
+            <Tag size={15} />
+            <div>
+              <Link to={`${ctx.web}/-/releases/${encPath(release.tag_name)}`}>
+                <strong>{release.tag_name}</strong>
+              </Link>
+              <span>
+                Released {timeAgo(release.released_at)}
+                {release.links.length + release.sources.length > 0 && <> · {plural(release.links.length + release.sources.length, "asset")}</>}
+              </span>
+            </div>
+          </li>
+        )}
+        {milestone && progress && (
+          <li>
+            <MilestoneIcon size={15} />
+            <div>
+              <Link to={`${ctx.web}/-/milestones/${milestone.id}`}>
+                <strong>{milestone.title}</strong>
+              </Link>
+              <span title={progress.title}>
+                {progress.done} of {progress.total} done{milestone.due_date && <> · {dueText(milestone.due_date)}</>}
+              </span>
+              <div className="ms-bar" role="progressbar" aria-valuenow={pct} aria-valuemin={0} aria-valuemax={100} aria-label={`${milestone.title} progress`}>
+                <span style={{ width: `${pct}%` }} />
+              </div>
+            </div>
+          </li>
+        )}
+      </ul>
+    </section>
+  );
+}
+
+/** Share of each language, as a bar and a legend (small ones grouped as "Other"). */
+function Languages({ langs }: { langs: S["LanguageShare"][] }) {
+  const total = langs.reduce((t, l) => t + l.bytes, 0) || 1;
+  const shown = langs.filter((l) => l.bytes / total >= 0.005).slice(0, 8);
+  const rest = total - shown.reduce((t, l) => t + l.bytes, 0);
+  const rows = [...shown.map((l) => ({ name: l.name, color: l.color, bytes: l.bytes })), ...(rest > 0 ? [{ name: "Other", color: "var(--text-faint)", bytes: rest }] : [])];
+  const pct = (b: number) => {
+    const v = (100 * b) / total;
+    return v >= 10 ? v.toFixed(0) : v.toFixed(1);
+  };
+  return (
+    <section className="side-card languages">
+      <h2>Languages</h2>
+      <div className="lang-bar" role="img" aria-label={rows.map((r) => `${r.name} ${pct(r.bytes)}%`).join(", ")}>
+        {rows.map((r) => (
+          <span key={r.name} style={{ flexGrow: r.bytes, background: r.color }} title={`${r.name} ${pct(r.bytes)}%`} />
+        ))}
+      </div>
+      <ul>
+        {rows.map((r) => (
+          <li key={r.name}>
+            <span className="lang-dot" style={{ background: r.color }} />
+            <strong>{r.name}</strong> <span className="muted">{pct(r.bytes)}%</span>
+          </li>
+        ))}
+      </ul>
+    </section>
+  );
+}
+
+/** A ref's languages: under About, and on a phone after the README (they come late). */
+function RepoLanguages({ ctx, gitRef }: { ctx: Ctx; gitRef: string }) {
+  const stats = useRepoStats(ctx.p.id, gitRef);
+  return stats.data && stats.data.languages.length > 0 ? <Languages langs={stats.data.languages} /> : null;
+}
+
+/** The latest pipeline of a ref. */
+export const useLatestPipeline = (projectId: number, ref: string) =>
+  useQuery({
+    queryKey: ["pipelines", projectId, "latest", ref],
+    queryFn: () => api.get<S["PipelineSummary"][]>(`/projects/${projectId}/pipelines${qs({ ref, per_page: 1 })}`),
+  });
+
+/** What is known of a ref's files: their languages, the commits, the size. */
+const useRepoStats = (projectId: number, ref: string) =>
+  useQuery({
+    queryKey: ["repo-stats", projectId, ref],
+    queryFn: () => api.get<S["RepoStats"]>(`/projects/${projectId}/repository/stats${qs({ ref })}`),
+    staleTime: 60_000,
+  });
+
+/** The project's releases, the latest first: the same request as the Releases page. */
+const useReleases = (projectId: number) =>
+  useQuery({ queryKey: ["releases", projectId], queryFn: () => api.get<S["ReleaseDto"][]>(`/projects/${projectId}/releases?per_page=50`) });
+
+type Community = { kind: string; label: string; icon: ReactNode; path: string };
+
+/** The files a project shows about itself (GitHub's community files), at the root. */
+const COMMUNITY: { kind: string; label: string; icon: ReactNode; re: RegExp }[] = [
+  { kind: "license", label: "License", icon: <Scale size={15} />, re: /^(licen[cs]e|copying)(\.(md|txt|rst))?$/i },
+  { kind: "security", label: "Security policy", icon: <ShieldCheck size={15} />, re: /^security(\.(md|txt|rst))?$/i },
+  { kind: "contributing", label: "Contributing", icon: <Handshake size={15} />, re: /^contributing(\.(md|txt|rst))?$/i },
+  { kind: "conduct", label: "Code of conduct", icon: <UsersIcon size={15} />, re: /^code[_-]of[_-]conduct(\.(md|txt|rst))?$/i },
+  { kind: "changelog", label: "Changelog", icon: <HistoryIcon size={15} />, re: /^(changelog|changes|history)(\.(md|txt|rst))?$/i },
+  { kind: "codeowners", label: "Code owners", icon: <UserCheck size={15} />, re: /^codeowners$/i },
+];
+
+function communityFiles(entries: S["TreeEntry"][]): Community[] {
+  const out: Community[] = [];
+  for (const c of COMMUNITY) {
+    const e = entries.find((x) => x.kind === "blob" && c.re.test(x.name));
+    if (e) out.push({ kind: c.kind, label: c.label, icon: c.icon, path: e.path });
+  }
+  return out;
+}
+
+/** The common licenses, recognized from the first lines of the file. */
+function licenseName(text: string): string | null {
+  const t = text.replace(/\s+/g, " ");
+  const known: [RegExp, string][] = [
+    [/MIT License|Permission is hereby granted, free of charge/i, "MIT license"],
+    [/Apache License,? Version 2\.0/i, "Apache-2.0 license"],
+    [/GNU AFFERO GENERAL PUBLIC LICENSE Version 3/i, "AGPL-3.0 license"],
+    [/GNU LESSER GENERAL PUBLIC LICENSE Version 3/i, "LGPL-3.0 license"],
+    [/GNU GENERAL PUBLIC LICENSE Version 3/i, "GPL-3.0 license"],
+    [/GNU GENERAL PUBLIC LICENSE Version 2/i, "GPL-2.0 license"],
+    [/Mozilla Public License,? (Version|v\.) 2\.0/i, "MPL-2.0 license"],
+    [/BSD 3-Clause|Neither the name of/i, "BSD-3-Clause license"],
+    [/BSD 2-Clause|Redistribution and use in source and binary forms/i, "BSD-2-Clause license"],
+    [/ISC License/i, "ISC license"],
+    [/This is free and unencumbered software released into the public domain/i, "Unlicense"],
+  ];
+  return known.find(([re]) => re.test(t))?.[1] ?? null;
+}
+
+/**
+ * A ref's community files, and its license by name when it is a common one (read from the
+ * file's first lines): About's rows and the facts' license. `isLoading` while it is not known
+ * yet whether there is one.
+ */
+function useLicense(ctx: Ctx, ref: string) {
+  const { p } = ctx;
+  const { root } = useRootEntries(p.id, ref);
+  const files = communityFiles(root.data?.entries ?? []);
+  const file = files.find((f) => f.kind === "license")?.path;
+  const name = useQuery({
+    queryKey: ["license", p.id, root.data?.commit, file],
+    queryFn: async () => {
+      const r = await fetch(`${ctx.web}/-/raw/${encodeURIComponent(root.data!.commit)}/${encPath(file!)}`, { credentials: "same-origin" });
+      return r.ok ? licenseName((await r.text()).slice(0, 4000)) : null;
+    },
+    enabled: !!file && !!root.data,
+    staleTime: Infinity,
+  });
+  return { files, name: name.data ?? null, isLoading: root.isLoading || (!!file && name.isLoading) };
+}
+
+/** What the project holds: its community files, its commits, its default branch, its age, its size. */
+function AboutCard({ ctx, gitRef }: { ctx: Ctx; gitRef: string }) {
+  const { p } = ctx;
+  const stats = useRepoStats(p.id, gitRef);
+  const license = useLicense(ctx, gitRef);
+  return (
+    <aside className="repo-about" aria-label="About this project">
+      <section className="side-card">
+        <h2>About</h2>
+        {/* the description is under the project's name, in the header */}
+        <ul>
+          <li>
+            <BookOpen size={15} />
+            <a href="#readme">Readme</a>
+          </li>
+          {license.files.map((f) => (
+            <li key={f.path}>
+              {f.icon}
+              <Link to={refLink(ctx.web, "blob", gitRef, f.path)}>{f.kind === "license" && license.name ? license.name : f.label}</Link>
+            </li>
+          ))}
+          {/* while the numbers come, their rows keep their place: nothing under them moves */}
+          {stats.isLoading ? (
+            <li>
+              <GitCommitHorizontal size={15} />
+              <span>
+                <span className="skeleton" style={{ width: 84 }} />
+              </span>
+            </li>
+          ) : (
+            stats.data && (
+              <li>
+                <GitCommitHorizontal size={15} />
+                <Link to={refLink(ctx.web, "commits", gitRef)}>
+                  {stats.data.commit_count.toLocaleString()} commit{stats.data.commit_count === 1 ? "" : "s"}
+                </Link>
+              </li>
+            )
+          )}
+          <li>
+            <GitBranch size={15} />
+            <span>
+              Default branch <code>{p.default_branch ?? gitRef}</code>
+            </span>
+          </li>
+          <li>
+            <CalendarDays size={15} />
+            <span>Created {timeAgo(p.created_at)}</span>
+          </li>
+          {stats.isLoading ? (
+            <li>
+              <HardDrive size={15} />
+              <span>
+                <span className="skeleton" style={{ width: 56 }} />
+              </span>
+            </li>
+          ) : (
+            stats.data && (
+              <li>
+                <HardDrive size={15} />
+                <span>
+                  {bytes(stats.data.repository_bytes)}
+                  {stats.data.lfs_objects > 0 && ` · LFS ${bytes(stats.data.lfs_bytes)}`}
+                </span>
+              </li>
+            )
+          )}
+        </ul>
+      </section>
+    </aside>
+  );
+}

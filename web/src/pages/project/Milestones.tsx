@@ -34,7 +34,7 @@ export function overdue(d?: string | null) {
 }
 
 /** How far a milestone is: its issues closed, or its merge requests merged when it has no issues. */
-function progressOf(m: M) {
+export function progressOf(m: M) {
   const issues = m.open_issues + m.closed_issues;
   const mrs = m.open_merge_requests + m.merged_merge_requests;
   if (issues > 0 || mrs === 0) return { done: m.closed_issues, total: issues, title: `${m.closed_issues} of ${issues} issues closed` };
@@ -42,7 +42,7 @@ function progressOf(m: M) {
 }
 
 /** Days from today to a date (`YYYY-MM-DD`): negative once past. */
-function daysUntil(d: string) {
+export function daysUntil(d: string) {
   const [y, m, dd] = d.split("-").map(Number);
   const today = new Date();
   today.setHours(0, 0, 0, 0);

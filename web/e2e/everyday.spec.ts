@@ -214,7 +214,7 @@ test("hovering a reference or a name shows a card", async ({ page }) => {
   await expect(page.getByRole("tooltip")).toContainText("Branch");
   await expect(page.getByRole("tooltip")).toContainText("feature/checkout");
   await page.mouse.move(0, 0);
-  await page.goto(P);
+  await page.goto(`${P}/-/tree/main`);
   await page.locator(`a[href*="/-/commit/"]`).first().hover();
   await expect(page.getByRole("tooltip")).toContainText("Commit");
   await expect(page.getByRole("tooltip")).toContainText("authored");

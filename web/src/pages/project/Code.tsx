@@ -82,14 +82,14 @@ function RefCounts({ ctx }: { ctx: Ctx }) {
 }
 
 /** Clone URLs (HTTPS or SSH), editors that clone them, and archive downloads, in one menu. */
-export function CloneMenu({ ctx, gitRef }: { ctx: Ctx; gitRef: string }) {
+export function CloneMenu({ ctx, gitRef, small }: { ctx: Ctx; gitRef: string; small?: boolean }) {
   const [proto, setProto] = useState<"https" | "ssh">("https");
   const url = proto === "https" ? ctx.p.http_url : ctx.p.ssh_url;
   return (
     <Popover
       label="Clone"
       trigger={
-        <button className="btn primary">
+        <button className={`btn primary${small ? " small" : ""}`}>
           <Code2 size={14} /> Clone <ChevronDown size={14} />
         </button>
       }
@@ -365,6 +365,18 @@ function TreeView({ ctx, res }: { ctx: Ctx; res: S["RefResolved"] }) {
       {readme.data && <ReadmeCard ctx={ctx} gitRef={res.ref} readme={readme.data} />}
     </div>
   );
+}
+
+/** The entries at a ref's root, which the file list reads too (same keys): one request. */
+export function useRootEntries(projectId: number, ref: string) {
+  const resolved = useQuery({ queryKey: keys.resolve(projectId, ref), queryFn: () => fetchers.resolve(projectId, ref), staleTime: 5_000 });
+  const root = useQuery({
+    queryKey: keys.tree(projectId, resolved.data?.commit ?? "", resolved.data?.path ?? ""),
+    queryFn: () => fetchers.tree(projectId, resolved.data!.commit, resolved.data!.path),
+    enabled: !!resolved.data,
+    staleTime: 60_000,
+  });
+  return { resolved, root };
 }
 
 /** A folder's README (`res`: the folder, resolved), asked with its listing. */

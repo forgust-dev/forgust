@@ -109,25 +109,32 @@ button: `btn primary`, the usual size, a `Plus` of 14 when it has one.
   sidebar keeps its menu (`useShellView`). The admin area and your settings have their card
   there too, which only names them.
 - A project's menu starts with its Overview (`home` in `shell/navItems.tsx`), at the project's own
-  address: its head, the branch you just pushed, its README, and beside it what is known of its
-  default branch (the pipeline, About, the languages), each waited for so nothing moves; the
-  phone's bar keeps to the sections, and ☰ has it. Then its sections. A section with pages of its
-  own (two or more of its `children` in `shell/navItems.tsx`: Code, Issues, Deploy, Settings;
-  Pipelines with Schedules, Security with the audit log) is a menu one level deeper: choosing it
-  opens its first page and the sidebar slides to its pages, under its name, as it slides from an
-  organization to a project. Every menu but Home's starts with Back (`.side-link.back`), on a light
-  tint, its arrow first and its words in the middle, so it reads as the way back rather than as an
-  entry: "‹ Acme" in Shop's menu, "‹ Shop" in a section's, "‹ Home" in an organization's; folded,
-  the arrow on its tint. "‹ <project>" brings the project's menu back and leaves the page as it is.
-  Which menu shows is kept, not read from the address (`useSubMenu`): opening the project shows the
-  project's menu, choosing Code shows Code's. A page reached another way (a link, the palette, the
-  browser's Back) keeps the menu while it is in its section, else opens its section's. Merge
-  requests and Members stay one entry each. Members and Settings, the project's own management
-  (`bottom` in `navItems.tsx`), sit at the bottom of the project's menu, over Collapse, after a
-  rule; on a short window they follow the other sections. A section is opened with the navigation,
-  in its transition: the menu changes as the next page shows, not while the page being left still
-  does. A sub-menu's entries have their icon, for the folded rail. Signed out, a public project has
-  the same frame.
+  address; the phone's bar keeps to the sections, and ☰ has it. Then its sections. A section with
+  pages of its own (two or more of its `children` in `shell/navItems.tsx`: Code, Issues, Deploy,
+  Settings; Pipelines with Schedules, Security with the audit log) is a menu one level deeper:
+  choosing it opens its first page and the sidebar slides to its pages, under its name, as it
+  slides from an organization to a project. Every menu but Home's starts with Back
+  (`.side-link.back`), on a light tint, its arrow first and its words in the middle, so it reads as
+  the way back rather than as an entry: "‹ Acme" in Shop's menu, "‹ Shop" in a section's, "‹ Home"
+  in an organization's; folded, the arrow on its tint. "‹ <project>" brings the project's menu back
+  and leaves the page as it is. Which menu shows is kept, not read from the address (`useSubMenu`):
+  opening the project shows the project's menu, choosing Code shows Code's. A page reached another
+  way (a link, the palette, the browser's Back) keeps the menu while it is in its section, else
+  opens its section's. Merge requests and Members stay one entry each. Members and Settings, the
+  project's own management (`bottom` in `navItems.tsx`), sit at the bottom of the project's menu,
+  over Collapse, after a rule; on a short window they follow the other sections. A section is
+  opened with the navigation, in its transition: the menu changes as the next page shows, not while
+  the page being left still does. A sub-menu's entries have their icon, for the folded rail. Signed
+  out, a public project has the same frame.
+- A project's Overview (`pages/project/Overview.tsx`) tells a visitor what the project is and a
+  developer where it is. Its head: the name, Clone, the description, then the facts in one line
+  (`.repo-facts`: active when, how many commits, the latest release, the license, the language),
+  each keeping its place until it is known. The README, and beside it Where it is (the default
+  branch's latest pipeline, the latest release, the next milestone, only those the project has),
+  About and the languages. It waits for what it shows and for the README's first pictures (a second
+  at most): an image has no size until it loads, and the README is at the top. On a phone Where it
+  is comes first, then the README, About and the languages. The branch you just pushed greets you
+  there, as on Files.
 - The menu names the page: the breadcrumbs carry what is deeper ("Merge requests / !2"), and a
   list page's title that names its section or its entry, word for word or by a name listed in
   `TAB_TITLES` ("CI/CD settings"), is not shown: `ListHead` reads `FrameNames`

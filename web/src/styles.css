@@ -3470,20 +3470,69 @@ kbd {
 .clone-editors > span {
   grid-column: 1 / -1;
 }
-/* a project's Overview: its README, and beside it the pipeline and About, then the languages */
-.repo-layout.overview {
-  grid-template-rows: auto 1fr;
-  grid-template-areas: "main about" "main langs";
-  row-gap: 14px;
+/* a project's Overview: its README, and beside it where it is, About and the languages */
+.overview-side {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  min-width: 0;
 }
-.overview > .repo-main {
-  grid-area: main;
+/* the facts under its description, read in a glance; one still on its way keeps its place */
+.repo-facts {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 16px;
+  margin: 10px 0 0;
+  color: var(--text-muted);
+  font-size: 13.5px;
 }
-.overview > .repo-about {
-  grid-area: about;
+.repo-facts strong {
+  color: var(--text);
+  font-weight: 600;
 }
-.overview > .languages {
-  grid-area: langs;
+.repo-facts .skeleton {
+  height: 12px;
+}
+/* where it is: a row for the pipeline, the latest release and the next milestone */
+.where-card h2 {
+  margin: 0;
+  font-size: 17px;
+  font-weight: 650;
+}
+.where-card ul {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  margin: 12px 0 0;
+  padding: 0;
+  list-style: none;
+  color: var(--text-muted);
+  font-size: 13.5px;
+}
+.where-card li {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+}
+.where-card li > svg {
+  flex: none;
+  margin-top: 2px;
+}
+.where-card li > div {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+.where-card li strong {
+  color: var(--text);
+  font-weight: 600;
+}
+.where-card .ms-bar {
+  flex: none;
+  width: 160px;
+  margin-top: 6px;
 }
 @media (max-width: 900px) {
   .repo-layout {
@@ -3492,12 +3541,22 @@ kbd {
   .repo-about {
     order: -1;
   }
-  /* on a phone the pipeline and About come first, then the README; the languages, which come
-     late, after them, where they push nothing down */
+  /* on a phone where it is comes first, then the README, About and the languages, which come
+     late, after it, where they push nothing down */
   .repo-layout.overview {
-    grid-template-rows: none;
-    grid-template-areas: "about" "main" "langs";
-    row-gap: 28px;
+    display: flex;
+    flex-direction: column;
+    align-items: stretch;
+    gap: 28px;
+  }
+  .overview-side {
+    display: contents;
+  }
+  .overview .where-card {
+    order: -1;
+  }
+  .overview .repo-about {
+    order: 0;
   }
 }
 

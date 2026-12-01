@@ -202,6 +202,56 @@ export function UiKit() {
         </div>
       </Section>
 
+      <Section title="A project's Overview" description="What a visitor reads first: the facts in one line under the description, each in its words and its number, none in color; beside the README, where the project is, a row each for its default branch's pipeline, its latest release and its next milestone, only those it has.">
+        <div className="ui-kit-rows" style={{ alignItems: "flex-start" }}>
+          <p className="repo-facts" style={{ margin: 0 }}>
+            <span>
+              Active <strong>5 days ago</strong>
+            </span>
+            <span>
+              <strong>13</strong> commits
+            </span>
+            <span>
+              Latest release <strong>v1.0.0</strong>, 1 month ago
+            </span>
+            <span>MIT license</span>
+            <strong>Python</strong>
+          </p>
+          <section className="side-card where-card" style={{ width: 300 }} aria-label="Where it is">
+            <h2>Where it is</h2>
+            <ul>
+              <li>
+                <StatusIcon status="success" size={15} />
+                <div>
+                  <strong>main</strong>
+                  <a href="#ui">Pipeline #27 passed, 5 days ago</a>
+                </div>
+              </li>
+              <li>
+                <Tag size={15} />
+                <div>
+                  <a href="#ui">
+                    <strong>v1.0.0</strong>
+                  </a>
+                  <span>Released 1 month ago · 4 assets</span>
+                </div>
+              </li>
+              <li>
+                <Milestone size={15} />
+                <div>
+                  <a href="#ui">
+                    <strong>v1.1</strong>
+                  </a>
+                  <span>1 of 3 done · due in 6 days</span>
+                  <div className="ms-bar" role="progressbar" aria-valuenow={33} aria-valuemin={0} aria-valuemax={100} aria-label="v1.1 progress">
+                    <span style={{ width: "33%" }} />
+                  </div>
+                </div>
+              </li>
+            </ul>
+          </section>
+        </div>
+      </Section>
       <Section title="Containers" description="A card holds content; a list is a card of rows; the dark panel says what waits for you, one per page at most, at the top. A banner is the whole page's state, an alert a form's result.">
         <div className="ui-kit-rows">
           <Card title="Test summary" actions={<button type="button" className="btn small ghost">Show all tests</button>}>
