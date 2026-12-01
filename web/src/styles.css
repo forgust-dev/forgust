@@ -9040,14 +9040,7 @@ button.test-case-row:hover {
      the tip as wide as its longest word, near the edge of the screen too */
   overflow-wrap: break-word;
   pointer-events: none;
-  transform: translateX(-50%);
   box-shadow: var(--shadow);
-}
-.tip.above {
-  transform: translate(-50%, -100%);
-}
-.tip.right {
-  transform: translateY(-50%);
 }
 .hover-card-status {
   display: inline-flex;

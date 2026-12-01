@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from "react";
 import { createPortal } from "react-dom";
 import { useQuery } from "@tanstack/react-query";
 import { ArrowRight, CalendarDays, GitBranch, GitCommitHorizontal, Lock, ShieldAlert, ShieldCheck, Tag, Timer } from "lucide-react";
@@ -72,18 +72,35 @@ const SHOW_MS = 350;
 const HIDE_MS = 200;
 const TIP_MS = 300;
 
+/** How far a tip keeps from its element, and from the edges of the window. */
+const TIP_GAP = 6;
+const TIP_EDGE = 8;
+
 /**
  * A plain tooltip, styled like the cards: for the `title` of anything that has no card.
- * Above its element (below near the top of the screen), or beside it when asked.
+ * Above its element, below it when there is no room above, or beside it when asked; centered
+ * on it, but always whole in the window: measured before it shows, then pushed in from an edge.
  */
 function Tip({ text, rect, side }: { text: string; rect: DOMRect; side?: string }) {
-  const place = side === "right" ? "right" : rect.top > 44 ? "above" : "below";
-  const style =
-    place === "right"
-      ? { left: rect.right + 8, top: rect.top + rect.height / 2 }
-      : { left: Math.max(8, Math.min(rect.left + rect.width / 2, window.innerWidth - 8)), top: place === "above" ? rect.top - 6 : rect.bottom + 6 };
+  const ref = useRef<HTMLDivElement>(null);
+  const [style, setStyle] = useState<CSSProperties>({ left: 0, top: 0, visibility: "hidden" });
+  useLayoutEffect(() => {
+    const el = ref.current;
+    if (!el) return;
+    const w = el.offsetWidth;
+    const h = el.offsetHeight;
+    const vw = document.documentElement.clientWidth;
+    const vh = document.documentElement.clientHeight;
+    const clamp = (v: number, size: number, max: number) => Math.max(TIP_EDGE, Math.min(v, max - size - TIP_EDGE));
+    if (side === "right" && rect.right + TIP_GAP + 2 + w <= vw - TIP_EDGE) {
+      setStyle({ left: rect.right + TIP_GAP + 2, top: clamp(rect.top + rect.height / 2 - h / 2, h, vh) });
+      return;
+    }
+    const above = rect.top - TIP_GAP - h >= TIP_EDGE || rect.bottom + TIP_GAP + h > vh - TIP_EDGE;
+    setStyle({ left: clamp(rect.left + rect.width / 2 - w / 2, w, vw), top: above ? rect.top - TIP_GAP - h : rect.bottom + TIP_GAP });
+  }, [text, rect, side]);
   return createPortal(
-    <div className={`tip ${place}`} role="tooltip" style={style}>
+    <div ref={ref} className="tip" role="tooltip" style={style}>
       {text}
     </div>,
     document.body,
