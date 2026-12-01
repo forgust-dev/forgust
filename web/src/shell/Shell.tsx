@@ -707,10 +707,10 @@ function Sidebar({
   const sections = nav.kind === "project" ? projectItems(nav.project, ref, mrs.data?.opened, issues.data?.opened) : [];
   // asked while the menu shows: on a small screen, once the drawer opens
   const notes = useSideNotes(nav.kind === "project" ? nav.project : null, ref, sections, !narrow || mobileOpen);
-  // what you are in is named by the card in the top bar (TopContext); in a project, by the
-  // menu's head too, which tells its menu from a section's pages (`here`)
+  // what you are in is named by the card in the top bar (TopContext); a section's pages
+  // under its name
   if (nav.kind === "project" && open) {
-    items = sections.find((it) => it.label === open.label)?.children ?? [];
+    items = (sections.find((it) => it.label === open.label)?.children ?? []).map((c) => ({ ...c, group: open.label }));
   } else if (nav.kind === "project") {
     items = sections;
   } else if (nav.kind === "group") {
@@ -735,10 +735,6 @@ function Sidebar({
   // the project's own management (Members, Settings) at the bottom of its menu
   const low = nav.kind === "project" && !open ? items.filter((it) => it.bottom) : [];
   const high = low.length ? items.filter((it) => !it.bottom) : items;
-  // a project's menus say where they are, after Back: "‹ Acme / Shop", "‹ Shop / Code";
-  // folded, the project's tile or the section's icon under the arrow
-  const here =
-    nav.kind !== "project" ? null : open ? { name: open.label, mark: open.icon } : { name: nav.project.name, mark: <Tile name={nav.project.name} src={nav.project.avatar_url} /> };
 
   const link = (it: Item) => {
     // a section with pages of its own: its first one, and its pages in the menu
@@ -789,25 +785,9 @@ function Sidebar({
       <aside ref={aside} className={`sidebar ${c ? "collapsed" : ""} ${mobileOpen ? "open" : ""}`} aria-label="Navigation" data-tip-side={c ? "right" : undefined}>
         {/* one level of the menu: a new one comes in sliding (levelOf) */}
         <div key={level.key} className={`side-level${shown.key === level.key && shown.enter ? ` ${shown.enter}` : ""}`}>
-          {here && backLink ? (
-            <div className="side-path">
-              <div className="side-path-row">
-                {backLink}
-                <span className="side-label side-path-sep" aria-hidden="true">
-                  /
-                </span>
-                <span className="side-label side-path-here">{here.name}</span>
-              </div>
-              <span className="side-path-mark" title={here.name} aria-hidden="true">
-                {here.mark}
-              </span>
-            </div>
-          ) : (
-            backLink
-          )}
-          {/* a section's pages are named after it (the project's name is the phone bar's) */}
-          <nav className="side-items" aria-label={open?.label}>
-            {/* the entries in runs under their heading (the admin area's), as they come */}
+          {backLink}
+          <nav className="side-items">
+            {/* the entries in runs under their heading (a section's pages, the admin area's), as they come */}
             {high
               .reduce<{ label?: string; items: Item[] }[]>((runs, it) => {
                 const last = runs.at(-1);

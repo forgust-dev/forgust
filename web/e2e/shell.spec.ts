@@ -22,15 +22,17 @@ test("dashboard → project through the sidebar and breadcrumbs", async ({ page 
   const sections = page.locator(isMobile(page) ? ".bottom-bar" : ".sidebar");
   await expect(sections.getByRole("link", { name: "Merge requests" })).toBeVisible();
   await expect(menu.getByRole("link", { name: "Branches" })).toHaveCount(0);
-  // the menu's head says where it is: "‹ <group> / Shop", then "‹ Shop / Code"
-  await expect(menu.locator(".side-path-here")).toHaveText("Shop");
+  // Back comes first, then the sections: no section's heading in the project's menu
+  await expect(menu.locator(".side-link.back")).toBeVisible();
+  await expect(menu.getByRole("group", { name: "Code" })).toHaveCount(0);
   // the project's own management at the bottom of its menu
   await expect(menu.locator(".side-bottom .side-link")).toHaveText(["Members", "Settings"]);
   // on a phone the menu is the drawer: it stays open as it goes to Code's pages
   if (isMobile(page)) await page.getByLabel("Open navigation").click();
   await menu.getByRole("link", { name: "Code" }).click();
   await expect(menu.locator(".side-link.back")).toContainText(/shop/i);
-  await expect(menu.locator(".side-path-here")).toHaveText("Code");
+  // its pages under its name
+  await expect(menu.getByRole("group", { name: "Code" })).toBeVisible();
   await expect(menu.locator(".side-bottom")).toHaveCount(0);
   await expect(menu.getByRole("link", { name: "Merge requests" })).toHaveCount(0);
   await menu.getByRole("link", { name: "Branches" }).click();
@@ -44,12 +46,12 @@ test("dashboard → project through the sidebar and breadcrumbs", async ({ page 
   await menu.locator(".side-link.back").click();
   await expect(menu.getByRole("link", { name: "Merge requests" })).toBeVisible();
   await expect(menu.locator(".side-link.active")).toContainText("Code");
-  await expect(menu.locator(".side-path-here")).toHaveText("Shop");
+  await expect(menu.getByRole("group", { name: "Code" })).toHaveCount(0);
   await at(page, `${P}/-/branches`);
   // Settings, from the bottom: its pages, and back to it
   await menu.locator(".side-bottom").getByRole("link", { name: "Settings" }).click();
   await at(page, `${P}/-/settings`);
-  await expect(menu.locator(".side-path-here")).toHaveText("Settings");
+  await expect(menu.getByRole("group", { name: "Settings" })).toBeVisible();
   await menu.locator(".side-link.back").click();
   await expect(menu.locator(".side-bottom .side-link.active")).toContainText("Settings");
 });

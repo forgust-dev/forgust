@@ -2210,91 +2210,17 @@ kbd {
   min-width: 20px;
   text-align: right;
 }
+/* Back, a menu's first row: a button, its arrow first and its words in the middle, so it
+   reads as the way back rather than as one of the entries. Folded, the arrow in its outline */
 .side-link.back {
-  margin-bottom: 6px;
-  font-size: 13px;
-}
-/* a project's menus say where you are after Back: "‹ Acme / Shop", "‹ Shop / Code" (Sidebar
-   `here`), in the box Back alone takes in other menus, so their first entries line up.
-   Folded, the arrow stays, and the project's tile or the section's icon comes under it over
-   a short rule, as the notes fold away */
-.side-path {
-  position: relative;
-  display: flex;
-  flex-direction: column;
-  margin-bottom: 6px;
-}
-/* two long names share the line evenly, a short one keeps its whole width */
-.side-path-row {
   display: grid;
-  grid-template-columns: minmax(0, max-content) max-content minmax(0, max-content);
-  align-items: center;
-}
-.side-path-row > .side-link.back {
-  width: auto;
-  min-width: 0;
-  margin-bottom: 0;
-  padding-right: 6px;
-}
-.side-path-sep {
-  padding-right: 6px;
-  color: var(--text-faint);
+  grid-template-columns: 16px minmax(0, 1fr) 16px;
+  min-height: var(--control-h);
+  margin-bottom: 8px;
+  box-shadow: inset 0 0 0 1px var(--border-strong);
   font-size: 13px;
-}
-.side-path-here {
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  color: var(--text);
-  font-size: 13px;
-  font-weight: 700;
-}
-.side-path-mark {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  width: 36px;
-  height: 0;
-  overflow: hidden;
-  color: var(--text);
-  opacity: 0;
-  transition:
-    opacity 120ms var(--ease-out),
-    height 240ms var(--ease-in-out);
-}
-.side-path-mark > .tile {
-  width: 18px;
-  height: 18px;
-  border-radius: 5px;
-  font-size: 10px;
-}
-.side-path::after {
-  content: "";
-  position: absolute;
-  bottom: 0;
-  left: 10px;
-  width: 16px;
-  border-top: 1px solid var(--border-strong);
-  opacity: 0;
-  transition: opacity 120ms var(--ease-out);
-}
-.sidebar.collapsed .side-path-mark {
-  height: 36px;
-  opacity: 1;
-  transition:
-    opacity 180ms var(--ease-out) 60ms,
-    height 240ms var(--ease-in-out);
-}
-.sidebar.collapsed .side-path::after {
-  opacity: 1;
-  transition: opacity 180ms var(--ease-out) 60ms;
-}
-/* reduced motion: the fold is instant (below), the icon just fades in */
-@media (prefers-reduced-motion: reduce) {
-  .side-path-mark,
-  .sidebar.collapsed .side-path-mark {
-    transition: opacity 120ms var(--ease-out);
-  }
+  font-weight: 500;
+  text-align: center;
 }
 /* a project's own management (Members, Settings): at the bottom, over Collapse; on a short
    window, after the other sections. Its rule the menu's width; folded, a short one, as a
@@ -2336,7 +2262,8 @@ kbd {
   opacity: 1;
   transition: opacity 180ms var(--ease-out) 60ms;
 }
-/* the admin area's first heading: right under Back */
+/* a section's own pages (a sub-menu) under its name, and the admin area's first heading:
+   right under Back */
 .side-items > .side-group:first-child {
   margin-top: 0;
 }

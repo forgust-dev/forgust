@@ -110,22 +110,21 @@ button: `btn primary`, the usual size, a `Plus` of 14 when it has one.
   there too, which only names them.
 - A project's menu lists its sections. A section with pages of its own (two or more of its
   `children` in `shell/navItems.tsx`: Code, Issues, Deploy, Settings; Pipelines with Schedules,
-  Security with the audit log) is a menu one level deeper: choosing it opens its first page and
-  the sidebar slides to its pages, as it slides from an organization to a project. A project's
-  menus start with where you are (`here` in `Sidebar`): "‹ Acme / Shop" in the project's,
-  "‹ Shop / Code" in a section's, in the box Back alone takes in the other menus, so the first
-  entries line up; folded, the project's tile or the section's icon shows under the arrow.
-  "‹ <project>" brings the project's menu back and leaves the page as it is. Which menu shows is
-  kept, not read from the address (`useSubMenu`): a project's home is also Code's Files page,
-  and opening the project shows the project's menu, choosing Code shows Code's. A page reached
-  another way (a link, the palette, the browser's Back) keeps the menu while it is in its
-  section, else opens its section's, but on the project's home. Merge requests and Members stay
-  one entry each. Members and Settings, the project's own management (`bottom` in
-  `navItems.tsx`), sit at the bottom of the project's menu, over Collapse, after a rule; on a
-  short window they follow the other sections. A section is opened with the navigation, in its
-  transition: the menu changes as the next page shows, not while the page being left still does.
-  A sub-menu's entries have their icon, for the folded rail. Signed out, a public project has
-  the same frame.
+  Security with the audit log) is a menu one level deeper: choosing it opens its first page and the
+  sidebar slides to its pages, under its name, as it slides from an organization to a project.
+  Every menu but Home's starts with Back (`.side-link.back`), outlined, its arrow first and its
+  words in the middle, so it reads as the way back rather than as an entry: "‹ Acme" in Shop's
+  menu, "‹ Shop" in a section's, "‹ Home" in an organization's; folded, the arrow alone in its
+  outline. "‹ <project>" brings the project's menu back and leaves the page as it is. Which menu
+  shows is kept, not read from the address (`useSubMenu`): a project's home is also Code's Files
+  page, and opening the project shows the project's menu, choosing Code shows Code's. A page
+  reached another way (a link, the palette, the browser's Back) keeps the menu while it is in its
+  section, else opens its section's, but on the project's home. Merge requests and Members stay one
+  entry each. Members and Settings, the project's own management (`bottom` in `navItems.tsx`), sit
+  at the bottom of the project's menu, over Collapse, after a rule; on a short window they follow
+  the other sections. A section is opened with the navigation, in its transition: the menu changes
+  as the next page shows, not while the page being left still does. A sub-menu's entries have their
+  icon, for the folded rail. Signed out, a public project has the same frame.
 - The menu names the page: the breadcrumbs carry what is deeper ("Merge requests / !2"), and a
   list page's title that names its section or its entry, word for word or by a name listed in
   `TAB_TITLES` ("CI/CD settings"), is not shown: `ListHead` reads `FrameNames`
