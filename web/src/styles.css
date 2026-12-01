@@ -2382,6 +2382,24 @@ kbd {
   opacity: 1;
   transition: opacity 180ms var(--ease-out) 60ms;
 }
+/* a note that comes: its entry opens to it at the fold's pace, then the line fades in (its own
+   opacity delay); the entries under it move down with it rather than in one jump */
+@media (prefers-reduced-motion: no-preference) {
+  @starting-style {
+    .side-text {
+      padding: 0;
+    }
+    .side-note {
+      max-height: 0;
+    }
+  }
+}
+@starting-style {
+  .side-note,
+  .side-dot {
+    opacity: 0;
+  }
+}
 /* folded: each entry becomes a square around its icon, the labels fade */
 .sidebar.collapsed .side-link {
   width: 36px;
@@ -2410,6 +2428,18 @@ kbd {
   opacity: 0;
   transition-duration: 120ms;
   transition-delay: 0ms;
+}
+/* a note's line also opens and closes (max-height): the labels' rule above would leave it
+   only its fade, so it comes in all at once */
+.side-label.side-note {
+  transition:
+    opacity 180ms var(--ease-out) 60ms,
+    max-height 240ms var(--ease-in-out);
+}
+.sidebar.collapsed .side-label.side-note {
+  transition:
+    opacity 120ms var(--ease-out),
+    max-height 240ms var(--ease-in-out);
 }
 .collapse-btn {
   margin-top: 8px;
