@@ -130,8 +130,9 @@ export function Branches({ ctx }: { ctx: Ctx }) {
             <Empty>{search ? <>No branch matches “{search}”.</> : "No branches yet."}</Empty>
           ) : (
             <div className="list rows">
-              {list.map((b) => (
-                <div className={"item ref-row" + fresh.fresh(b.name)} key={b.name}>
+              {/* the default branch first, whatever the order */}
+              {[...list].sort((a, b) => Number(b.default) - Number(a.default)).map((b) => (
+                <div className={"item ref-row" + (b.default ? " ref-default" : "") + fresh.fresh(b.name)} key={b.name}>
                   <span className="row-icon faint">
                     <GitBranch size={16} />
                   </span>
@@ -140,12 +141,12 @@ export function Branches({ ctx }: { ctx: Ctx }) {
                       {b.name}
                     </Link>
                     {b.default && (
-                      <span className="pill">
+                      <span className="pill ref-mark">
                         <Star size={11} aria-hidden /> default
                       </span>
                     )}
                     {b.protected && (
-                      <span className="pill">
+                      <span className="pill ref-mark">
                         <Shield size={11} aria-hidden /> protected
                       </span>
                     )}
@@ -309,7 +310,7 @@ export function Tags({ ctx }: { ctx: Ctx }) {
                     </Link>
                     {t.annotated && <span className="pill">annotated</span>}
                     {t.protected && (
-                      <span className="pill">
+                      <span className="pill ref-mark">
                         <Shield size={11} aria-hidden /> protected
                       </span>
                     )}

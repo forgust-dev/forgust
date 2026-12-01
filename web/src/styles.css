@@ -4468,7 +4468,7 @@ kbd {
 .fact {
   display: flex;
   gap: 12px;
-  align-items: flex-start;
+  align-items: baseline;
   padding: 10px 0;
   border-bottom: 1px solid var(--border);
 }
@@ -4477,7 +4477,6 @@ kbd {
 }
 .fact .fact-label {
   flex: 0 0 84px;
-  padding-top: 3px;
 }
 /* the value takes the rest of the row and never more: what is too long shortens or wraps */
 .fact-value {
@@ -6525,8 +6524,30 @@ a.row-title:hover,
 .ref-ci {
   display: inline-flex;
   flex: none;
+  align-items: center;
   justify-content: center;
   width: 18px;
+}
+.ref-ci > a {
+  display: inline-flex;
+}
+/* the branch or tag icon on the name's line, not above it */
+.ref-row > .row-icon {
+  align-self: center;
+  margin-top: 0;
+}
+/* the default branch and what is protected, read at a glance: the marks in the text's color,
+   the default branch's name in bold (still an attribute's grey outline, no color) */
+.pill.ref-mark {
+  border-color: var(--text-faint);
+  color: var(--text);
+  font-weight: 600;
+}
+.ref-default .ref-name {
+  font-weight: 700;
+}
+.ref-default > .row-icon {
+  color: var(--text);
 }
 .ref-mr {
   display: inline-flex;

@@ -1,6 +1,6 @@
 // Form controls on Base UI primitives (keyboard, focus and ARIA handled there),
 // styled by `styles.css` (`.select`, `.switch`, `.segmented`, `.choices`, `.dropdown`).
-import { createContext, useContext, type CSSProperties, type ReactElement, type ReactNode } from "react";
+import { createContext, useContext, useRef, useState, type CSSProperties, type ReactElement, type ReactNode } from "react";
 import { Combobox as BCombobox } from "@base-ui/react/combobox";
 import { Menu as BMenu } from "@base-ui/react/menu";
 import { Popover as BPopover } from "@base-ui/react/popover";
@@ -43,6 +43,17 @@ function groups(options: Option[]): [string | undefined, Option[]][] {
 }
 
 /** A select box. `label` names it when no `<label>` wraps it. */
+/** A list opened from a box speaks the box's size: a box in a 13.5 px card opens a 13.5 px list,
+ *  not the menus' 14 px. Read from the box as it opens. */
+function useBoxFont() {
+  const ref = useRef<HTMLButtonElement>(null);
+  const [size, setSize] = useState<string>();
+  const onOpenChange = (open: boolean) => {
+    if (open && ref.current) setSize(getComputedStyle(ref.current).fontSize);
+  };
+  return { ref, style: size ? { fontSize: size } : undefined, onOpenChange };
+}
+
 export function Select({
   value,
   onChange,
@@ -69,10 +80,11 @@ export function Select({
   disabled?: boolean;
 }) {
   const layer = usePositioner();
+  const font = useBoxFont();
   return (
     // `items` gives the box the chosen option's label; "" is a value like any other
-    <BSelect.Root value={value} onValueChange={(v) => onChange(v ?? "")} items={options.map((o) => ({ value: o.value, label: o.label }))} disabled={disabled}>
-      <BSelect.Trigger className={className ? `select ${className}` : "select"} aria-label={label} id={id} style={style} title={title}>
+    <BSelect.Root value={value} onValueChange={(v) => onChange(v ?? "")} items={options.map((o) => ({ value: o.value, label: o.label }))} disabled={disabled} onOpenChange={font.onOpenChange}>
+      <BSelect.Trigger ref={font.ref} className={className ? `select ${className}` : "select"} aria-label={label} id={id} style={style} title={title}>
         <BSelect.Value className="select-value" placeholder={placeholder} />
         <BSelect.Icon className="select-icon">
           <ChevronDown size={14} />
@@ -81,7 +93,7 @@ export function Select({
       <BSelect.Portal>
         {/* under the box, as a list (not over it, with the chosen option on the box) */}
         <BSelect.Positioner className={layer} side="bottom" align="start" sideOffset={4} alignItemWithTrigger={false}>
-          <BSelect.Popup className="select-menu">
+          <BSelect.Popup className="select-menu" style={font.style}>
             {groups(options).map(([group, opts], gi) =>
               group ? (
                 <BSelect.Group key={group}>
@@ -121,6 +133,7 @@ export function Combobox({
   // the items are the options themselves: the box shows the chosen one's label,
   // the filter matches labels; a value no option has shows as it is
   const chosen = options.find((o) => o.value === value) ?? { value, label: value };
+  const font = useBoxFont();
   return (
     <BCombobox.Root
       items={options}
@@ -130,8 +143,9 @@ export function Combobox({
       isItemEqualToValue={(a, b) => a.value === b.value}
       // the first match is highlighted as you type: Enter takes it
       autoHighlight
+      onOpenChange={font.onOpenChange}
     >
-      <BCombobox.Trigger className="select" aria-label={label} style={style}>
+      <BCombobox.Trigger ref={font.ref} className="select" aria-label={label} style={style}>
         <BCombobox.Value>{(o: { label: string } | null) => <span className="select-value">{o?.label}</span>}</BCombobox.Value>
         <BCombobox.Icon className="select-icon">
           <ChevronDown size={14} />
@@ -139,7 +153,7 @@ export function Combobox({
       </BCombobox.Trigger>
       <BCombobox.Portal>
         <BCombobox.Positioner className={layer} side="bottom" align="start" sideOffset={4}>
-          <BCombobox.Popup className="select-menu combo" aria-label={label}>
+          <BCombobox.Popup className="select-menu combo" aria-label={label} style={font.style}>
             <BCombobox.Input type="search" placeholder="Filter…" aria-label={`Filter: ${label}`} />
             <BCombobox.Empty className="combo-empty">Nothing matches</BCombobox.Empty>
             <BCombobox.List className="combo-list">
