@@ -397,7 +397,7 @@ export function ReadmeCard({ ctx, gitRef, readme }: { ctx: Ctx; gitRef: string; 
         <div className="spacer" />
         <Outline html={readme.html} />
         {ctx.p.can_write_repository && (
-          <Link className="icon-btn small-icon" to={`${ctx.web}/-/edit/${gitRef}/${readme.path}`} title="Edit this file" aria-label="Edit this file">
+          <Link className="icon-btn small-icon" to={refLink(ctx.web, "ide", gitRef, readme.path)} title="Edit in the web IDE" aria-label="Edit in the web IDE">
             <Pencil size={16} />
           </Link>
         )}
@@ -605,13 +605,8 @@ function BlobView({ ctx, res }: { ctx: Ctx; res: S["RefResolved"] }) {
                   </Link>
                 </div>
                 {ctx.p.can_write_repository && text && (
-                  <Link className="icon-btn" to={`${ctx.web}/-/edit/${res.ref}/${res.path}`} title="Edit this file" aria-label="Edit this file">
+                  <Link className="icon-btn" to={refLink(ctx.web, "ide", res.ref, res.path)} title="Edit in the web IDE" aria-label="Edit in the web IDE">
                     <Pencil size={16} />
-                  </Link>
-                )}
-                {ctx.p.can_write_repository && text && (
-                  <Link className="icon-btn" to={refLink(ctx.web, "ide", res.ref, res.path)} title="Open in the web IDE" aria-label="Open in the web IDE">
-                    <AppWindow size={16} />
                   </Link>
                 )}
                 {ctx.p.can_write_repository && (

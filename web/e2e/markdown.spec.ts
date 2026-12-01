@@ -138,8 +138,8 @@ test("a README written for GitHub", async ({ page }) => {
     await page.getByRole("menuitem", { name: "Use it" }).click();
     await expect(page).toHaveURL(/#use-it$/);
     await expect(md.locator("#user-content-use-it")).toBeInViewport();
-    // the README opens in the editor
-    await expect(page.getByRole("link", { name: "Edit this file" })).toHaveAttribute("href", `${web}/-/edit/main/README.md`);
+    // the README opens in the web IDE
+    await expect(page.getByRole("link", { name: "Edit in the web IDE" })).toHaveAttribute("href", new RegExp(`^${web}/-/ide/main/README\\.md$`));
     // a page opened at a section shows it
     await page.goto("about:blank");
     await page.goto(`${web}#options`);

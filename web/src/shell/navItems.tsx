@@ -188,6 +188,7 @@ export function projectItems(p: S["ProjectDetail"], ref: string, mrCount?: numbe
       icon: <ChartColumn size={16} />,
       match: sec("analytics"),
       words: "insights metrics statistics stats health ci coverage pipelines contributors",
+      bottom: true,
     },
     ...security,
     { to: `${web}/-/members`, label: "Members", icon: <Users size={16} />, match: sec("members"), words: "people team", bottom: true },

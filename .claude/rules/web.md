@@ -11,6 +11,7 @@ paths:
 - Reference (branch, tag, commit, milestone): a grey mono chip, the same on every page (`.ref-chip`, `.sha`, `.milestone-chip`)
 - Counter: a small grey number right after what it counts (`.tab-count`, `.section-count`); only unread (`.inbox-count`) is colored
 - Tones (`Tone` in `components/ui.tsx`, tokens in `src/styles.css` with `-soft` and dark values): `ok` green fine, `danger` red broke, `warn` amber waits or needs care, `info` blue runs, `merged` violet, `neutral` grey nothing to say
+- A select's list takes its box's text size (`useBoxFont`, `components/controls.tsx`)
 - Orange (`--accent`) means interaction only (links, focus, selected, current, unread), never a state, attribute, count, progress or decoration. Exceptions: logo, contribution heatmap, a project tile without a picture, folder icons, the page-loading bar
 - Progress takes the tone of what it counts (green done, blue running)
 - Never a hex color in a component (except data with its own colors: labels, code highlighting, the Smart View's kinds and logos); text on a filled tone uses `--on-tone` (or `--accent-text` on orange), never `#fff`
@@ -52,7 +53,7 @@ paths:
 - The top bar's card (`TopContext`, `shell/Shell.tsx`) names the project or group and opens the switcher (home, its groups, the projects you starred, recent projects, the search: each project in one list only, the open one in none); the admin area and your settings have a card that only names them
 - A project's menu starts with its Overview (`home` in `shell/navItems.tsx`), then its sections; a section with two or more `children` is a menu one level deeper: choosing it opens its first page and the sidebar slides to its pages, under its name. Which menu shows is kept (`useSubMenu`), and changes with the navigation, in its transition
 - Every menu but Home's starts with Back (`.side-link.back`): on a light tint, its arrow first and its words in the middle ("‹ Acme", "‹ Shop"); "‹ <project>" brings the project's menu back and leaves the page as it is
-- Members and Settings, the project's own management (`bottom`), sit at the bottom of its menu, over Collapse, after a rule
+- Analytics, Members and Settings (`bottom`), looked at now and then, sit at the bottom of its menu, over Collapse, after a rule
 - The menu names the page: a list's title it says is left to assistive tech (`ListHead`, `FrameNames`, `TAB_TITLES`); the breadcrumbs carry what is deeper ("Merge requests / !2")
 - An entry says one more thing under its name only when it matters (`useSideNotes`: a failure, what waits, a risk, a close date, work given to you); folded, a dot on its icon
 - At 900 px and less, a project's sections sit in a bar at the bottom (`BottomBar`; not the Overview): up to five, else four and More, a sheet; ☰ opens the drawer on the menu the page is in; `--bottom-bar-space` keeps the bottom of a page above the bar
@@ -63,9 +64,10 @@ paths:
 # Code views
 - Code's pages are Files, the Smart View, Commits, Branches and Tags; a page opened from what it serves (Compare, the web IDE) is in the section's `unlisted`: out of the menu, found by Ctrl+K
 - A ref's root is the Files page (`/-/tree/<ref>`, `filesLink`): the toolbar, the last commit, the files and the README, nothing about the project
-- Folders, files and blame keep the file tree beside them (`CodeLayout`, `pages/project/FileTree.tsx`); its keys work only while it has focus
+- The Files page, folders, files and blame keep the file tree beside them (`CodeLayout`, `pages/project/FileTree.tsx`), so the page has one shape from the first click; its keys work only while it has focus
 - A file's header stays under the top bar while it is read
 - A branch or tag is one line; Branches-page extras come with `?details=true`, not in the shared branch list
+- A file's pencil opens it in the web IDE; the single-file editor (`/-/edit/…`) is New file's and the address's
 - Long lines wrap by default (the toggle is remembered); without wrap each file scrolls sideways on its own and dragging a selection scrolls the code: reuse `components/hscroll.tsx`, never `overflow-x: auto` on a virtualized list
 
 # Numbers

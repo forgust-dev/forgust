@@ -17,14 +17,14 @@ type Where = { ctx: Ctx; gitRef: string; commit: string };
 /**
  * A folder, a file or its blame, with the project's files beside them on a wide screen. It stays
  * mounted from one file to the next (`kind` and `refAndPath` change, it does not), so the folders
- * opened in it stay open. At a ref's root, the Files page, it adds nothing.
+ * opened in it stay open; at a ref's root, the Files page, too, so the page keeps one shape.
  */
 export function CodeLayout({ ctx, kind, blame, refAndPath, children }: { ctx: Ctx; kind: "tree" | "blob"; blame?: boolean; refAndPath: string; children: ReactNode }) {
   // the same request as the page's own (same key); the last answer is kept while the next one comes
   const r = useQuery({ queryKey: keys.resolve(ctx.p.id, refAndPath), queryFn: () => fetchers.resolve(ctx.p.id, refAndPath), staleTime: 5_000, placeholderData: keepPreviousData });
   const [shown, setShown] = usePref("code.filetree", true);
   const res = r.data;
-  const panel = res && !(kind === "tree" && res.path === "");
+  const panel = !!res;
   usePageTitle(res && `${blame ? "Blame of " : ""}${res.path || "Files"} at ${refName(res.ref)}`);
   return (
     <div className={`code-layout${panel ? (shown ? "" : " tree-hidden") : " no-tree"}`}>

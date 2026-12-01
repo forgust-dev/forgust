@@ -337,8 +337,8 @@ test("edit a file in the browser onto a new branch, add and delete files, manage
   const branch = `e2e-edit-${Date.now() % 100000}`;
   try {
     // edit README on main, committed to a new branch → the new merge request form
-    await page.goto(`${P}/-/blob/main/README.md`);
-    await page.getByRole("link", { name: "Edit this file" }).click();
+    // the file's own editor is reached by its address (the file's pencil opens the web IDE)
+    await page.goto(`${P}/-/edit/main/README.md`);
     const editor = page.getByRole("textbox", { name: "File content" });
     await expect(editor).toContainText("A fixture project");
     await editor.fill("# Shop\n\nEdited in the browser.\n");

@@ -25,8 +25,8 @@ test("dashboard → project through the sidebar and breadcrumbs", async ({ page 
   // Back comes first, then the sections: no section's heading in the project's menu
   await expect(menu.locator(".side-link.back")).toBeVisible();
   await expect(menu.getByRole("group", { name: "Code" })).toHaveCount(0);
-  // the project's own management at the bottom of its menu
-  await expect(menu.locator(".side-bottom .side-link")).toHaveText(["Members", "Settings"]);
+  // what is looked at now and then, at the bottom of its menu
+  await expect(menu.locator(".side-bottom .side-link")).toHaveText(["Analytics", "Members", "Settings"]);
   // on a phone the menu is the drawer: it stays open as it goes to Code's pages
   if (isMobile(page)) await page.getByLabel("Open navigation").click();
   await menu.getByRole("link", { name: "Code" }).click();
