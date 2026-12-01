@@ -48,6 +48,7 @@ pub mod sessions;
 pub mod settings;
 pub mod smart_view;
 pub mod ssh_keys;
+pub mod stars;
 pub mod todos;
 pub mod tokens;
 pub mod user_emails;

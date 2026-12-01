@@ -130,8 +130,49 @@ pub async fn show(State(state): State<AppState>, Viewer(p): Viewer, Path(id): Pa
         },
         storage_warning: if role.can_push { forgust_db::quotas::warning(&state.db, proj.id).await? } else { None },
         pull_mirror,
+        star_count: forgust_db::stars::count(&state.db, proj.id).await?,
+        starred: match p.direct_user() {
+            Some(u) => forgust_db::stars::starred(&state.db, u.id, proj.id).await?,
+            None => false,
+        },
         project: ProjectDto::from(&proj, &state.cfg),
     }))
+}
+
+#[derive(Serialize, ToSchema)]
+pub struct StarDto {
+    /// The viewer starred it.
+    pub starred: bool,
+    /// How many people starred it.
+    pub star_count: i64,
+}
+
+/// Star a project: it comes first in your switcher and on your Projects page, and counts in its stars (not from a CI job).
+#[utoipa::path(put, path = "/api/v1/projects/{id}/star", responses((status = 200, body = StarDto)), tag = "projects")]
+pub async fn star(State(state): State<AppState>, SignedIn(u, p): SignedIn, Path(id): Path<String>) -> ApiResult<Json<StarDto>> {
+    set_star(&state, &u, &p, &id, true).await
+}
+
+/// Take your star back from a project.
+#[utoipa::path(delete, path = "/api/v1/projects/{id}/star", responses((status = 200, body = StarDto)), tag = "projects")]
+pub async fn unstar(State(state): State<AppState>, SignedIn(u, p): SignedIn, Path(id): Path<String>) -> ApiResult<Json<StarDto>> {
+    set_star(&state, &u, &p, &id, false).await
+}
+
+/// A person's own star, on a project they may read; twice the same changes nothing.
+async fn set_star(
+    state: &AppState,
+    u: &forgust_db::users::User,
+    p: &crate::auth::Principal,
+    id: &str,
+    starred: bool,
+) -> ApiResult<Json<StarDto>> {
+    if p.direct_user().is_none() {
+        return Err(ApiError::Unauthorized);
+    }
+    let proj = project_for(state, p, id, ProjectAction::Read).await?;
+    forgust_db::stars::set(&state.db, u.id, proj.id, starred).await?;
+    Ok(Json(StarDto { starred, star_count: forgust_db::stars::count(&state.db, proj.id).await? }))
 }
 
 #[derive(Deserialize, ToSchema)]

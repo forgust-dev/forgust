@@ -964,3 +964,54 @@ async fn git_http_hides_private_paths(pool: sqlx::PgPool) {
     assert_eq!(status("acme/platform/nope").await, 401);
     assert_eq!(status("nobody/nothing").await, 401);
 }
+
+/// Stars: a person's own mark on a project they may read; its count for everyone; the list of
+/// one's starred projects, the latest first, without those one may no longer read.
+#[sqlx::test(migrator = "forgust_db::MIGRATOR")]
+async fn project_stars(pool: sqlx::PgPool) {
+    let srv = TestServer::start(pool).await;
+    let (owner, dev, _rep, proj, _work) = setup(&srv).await;
+    let stranger = srv.user("sam", false).await;
+    let anon = Client::new(&srv.base);
+    let star = format!("/api/v1/projects/{proj}/star");
+    let detail = format!("/api/v1/projects/{proj}");
+    let ids = |v: serde_json::Value| v.as_array().unwrap().iter().map(|p| p["id"].as_i64().unwrap()).collect::<Vec<_>>();
+
+    // none yet; dave stars it, twice: one star, his own
+    let d = owner.ok_get(&detail).await;
+    assert_eq!((&d["star_count"], &d["starred"]), (&json!(0), &json!(false)));
+    assert_eq!(dev.put(&star, json!({})).await.1, json!({ "starred": true, "star_count": 1 }));
+    assert_eq!(dev.put(&star, json!({})).await.1["star_count"], 1);
+    assert_eq!(dev.ok_get(&detail).await["starred"], true);
+    let d = owner.ok_get(&detail).await;
+    assert_eq!((&d["star_count"], &d["starred"]), (&json!(1), &json!(false)));
+    // a private project: a stranger cannot star it, nor tell it exists; signed out, no star at all
+    assert_eq!(stranger.put(&star, json!({})).await.0, 404);
+    assert_eq!(anon.put(&star, json!({})).await.0, 401);
+
+    // a public project: anyone signed in stars it, anyone sees the count
+    let pubg =
+        owner.ok_post("/api/v1/groups", json!({ "name": "Open", "path": "open", "visibility": "public" })).await["id"].as_i64().unwrap();
+    let open = owner
+        .ok_post("/api/v1/projects", json!({ "name": "Site", "path": "site", "namespace_id": pubg, "visibility": "public" }))
+        .await["id"]
+        .as_i64()
+        .unwrap();
+    assert_eq!(stranger.put(&format!("/api/v1/projects/{open}/star"), json!({})).await.0, 200);
+    dev.ok_put(&format!("/api/v1/projects/{open}/star"), json!({})).await;
+    let d = anon.ok_get(&format!("/api/v1/projects/{open}")).await;
+    assert_eq!((&d["star_count"], &d["starred"]), (&json!(2), &json!(false)));
+
+    // one's starred projects, the latest first
+    assert_eq!(ids(dev.ok_get("/api/v1/user/starred").await), vec![open, proj]);
+    assert_eq!(ids(stranger.ok_get("/api/v1/user/starred").await), vec![open]);
+    // made private: out of the lists of those who may no longer read it
+    owner.ok_put(&format!("/api/v1/projects/{open}"), json!({ "name": "Site", "description": "", "visibility": "private" })).await;
+    assert_eq!(ids(stranger.ok_get("/api/v1/user/starred").await), Vec::<i64>::new());
+    assert_eq!(ids(dev.ok_get("/api/v1/user/starred").await), vec![proj]);
+    assert_eq!(anon.get("/api/v1/user/starred").await.0, 401);
+
+    // taken back
+    assert_eq!(dev.delete(&star).await.1, json!({ "starred": false, "star_count": 0 }));
+    assert_eq!(ids(dev.ok_get("/api/v1/user/starred").await), Vec::<i64>::new());
+}

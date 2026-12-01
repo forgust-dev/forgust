@@ -203,6 +203,10 @@ pub struct ProjectDetail {
     /// The repository is a pull mirror of this address: its branches and tags
     /// come from there, and are read-only here.
     pub pull_mirror: Option<String>,
+    /// How many people starred it.
+    pub star_count: i64,
+    /// The viewer starred it (never for someone signed out or a token).
+    pub starred: bool,
 }
 
 /// A quota and what it holds.

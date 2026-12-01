@@ -4495,6 +4495,24 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/projects/{id}/star": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** Star a project: it comes first in your switcher and on your Projects page, and counts in its stars (not from a CI job). */
+        put: operations["star"];
+        post?: never;
+        /** Take your star back from a project. */
+        delete: operations["unstar"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/projects/{id}/storage": {
         parameters: {
             query?: never;
@@ -5185,6 +5203,23 @@ export interface paths {
         };
         /** Projects you have a role in, with that role, most recently active first; `search` filters by path. */
         get: operations["my_projects"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/user/starred": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The projects you starred that you may still read, the latest starred first (at most 100). */
+        get: operations["starred"];
         put?: never;
         post?: never;
         delete?: never;
@@ -8888,6 +8923,13 @@ export interface components {
             pull_mirror?: string | null;
             /** @description Older paths that still redirect here. */
             redirects: string[];
+            /**
+             * Format: int64
+             * @description How many people starred it.
+             */
+            star_count: number;
+            /** @description The viewer starred it (never for someone signed out or a token). */
+            starred: boolean;
             storage_warning?: components["schemas"]["Warning"] | null;
         };
         ProjectDto: {
@@ -9894,6 +9936,15 @@ export interface components {
         StageStats: {
             duration: components["schemas"]["Spread"];
             stage: string;
+        };
+        StarDto: {
+            /**
+             * Format: int64
+             * @description How many people starred it.
+             */
+            star_count: number;
+            /** @description The viewer starred it. */
+            starred: boolean;
         };
         StartBody: {
             /** @description Target paths changed after the dry run (row id → path). */
@@ -17386,6 +17437,44 @@ export interface operations {
             };
         };
     };
+    star: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["StarDto"];
+                };
+            };
+        };
+    };
+    unstar: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["StarDto"];
+                };
+            };
+        };
+    };
     storage: {
         parameters: {
             query?: never;
@@ -18371,6 +18460,25 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["MyProject"][];
+                };
+            };
+        };
+    };
+    starred: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProjectDto"][];
                 };
             };
         };

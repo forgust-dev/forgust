@@ -7936,6 +7936,44 @@
         }
       }
     },
+    "/api/v1/projects/{id}/star": {
+      "put": {
+        "tags": [
+          "projects"
+        ],
+        "summary": "Star a project: it comes first in your switcher and on your Projects page, and counts in its stars (not from a CI job).",
+        "operationId": "star",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StarDto"
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "tags": [
+          "projects"
+        ],
+        "summary": "Take your star back from a project.",
+        "operationId": "unstar",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StarDto"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/projects/{id}/storage": {
       "get": {
         "tags": [
@@ -9034,6 +9072,29 @@
                   "type": "array",
                   "items": {
                     "$ref": "#/components/schemas/MyProject"
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/user/starred": {
+      "get": {
+        "tags": [
+          "user"
+        ],
+        "summary": "The projects you starred that you may still read, the latest starred first (at most 100).",
+        "operationId": "starred",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/ProjectDto"
                   }
                 }
               }
@@ -19644,7 +19705,9 @@
               "can_admin",
               "can_own",
               "empty_repo",
-              "redirects"
+              "redirects",
+              "star_count",
+              "starred"
             ],
             "properties": {
               "access_level": {
@@ -19688,6 +19751,15 @@
                   "type": "string"
                 },
                 "description": "Older paths that still redirect here."
+              },
+              "star_count": {
+                "type": "integer",
+                "format": "int64",
+                "description": "How many people starred it."
+              },
+              "starred": {
+                "type": "boolean",
+                "description": "The viewer starred it (never for someone signed out or a token)."
               },
               "storage_warning": {
                 "oneOf": [
@@ -22610,6 +22682,24 @@
           },
           "stage": {
             "type": "string"
+          }
+        }
+      },
+      "StarDto": {
+        "type": "object",
+        "required": [
+          "starred",
+          "star_count"
+        ],
+        "properties": {
+          "star_count": {
+            "type": "integer",
+            "format": "int64",
+            "description": "How many people starred it."
+          },
+          "starred": {
+            "type": "boolean",
+            "description": "The viewer starred it."
           }
         }
       },

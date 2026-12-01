@@ -840,6 +840,21 @@ pub async fn my_projects(
     ))
 }
 
+/// The projects you starred that you may still read, the latest starred first (at most 100).
+#[utoipa::path(get, path = "/api/v1/user/starred", responses((status = 200, body = [ProjectDto])), tag = "user")]
+pub async fn starred(State(state): State<AppState>, SignedIn(u, p): SignedIn) -> ApiResult<Json<Vec<ProjectDto>>> {
+    let mut out = Vec::new();
+    for id in forgust_db::stars::of_user(&state.db, u.id, 100).await? {
+        // one they may no longer read (made private, left) is left out, as if never starred
+        match super::project_for(&state, &p, &id.to_string(), crate::auth::authz::ProjectAction::Read).await {
+            Ok(proj) => out.push(ProjectDto::from(&proj, &state.cfg)),
+            Err(ApiError::NotFound) => {}
+            Err(e) => return Err(e),
+        }
+    }
+    Ok(Json(out))
+}
+
 /// How many of your projects [`my_project_states`] reports on: the first, most
 /// active, as many as the projects page lists (`per_page=100`); archived ones have none.
 const MY_STATE_LIMIT: i64 = 100;
