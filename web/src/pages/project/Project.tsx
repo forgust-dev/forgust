@@ -335,6 +335,8 @@ function FilesRoot({ ctx, refAndPath, gitRef }: { ctx: Ctx; refAndPath: string; 
   if (awaiting(entries.resolved) || awaiting(entries.root) || awaiting(branches) || awaiting(open)) return <Spinner page />;
   return (
     <div className="stack">
+      {/* the menu names the page; assistive tech gets its title */}
+      <h1 className="visually-hidden">Files</h1>
       <RecentBranchBanner ctx={ctx} />
       <Tree ctx={ctx} refAndPath={refAndPath} />
     </div>
