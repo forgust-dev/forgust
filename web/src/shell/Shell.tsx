@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactElement, type ReactNode } from "react";
+import { startTransition, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactElement, type ReactNode } from "react";
 import { Menu as BMenu } from "@base-ui/react/menu";
 import { Link, NavLink, matchPath, useLocation } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
@@ -151,18 +151,24 @@ function useSubMenu(nav: Nav) {
   const inside = !!p && (pathname === web || pathname.startsWith(`${web}/`));
   const route = inside ? items.find((it) => isCurrent(it, pathname)) : undefined;
   const key = `${p?.id ?? 0}:${pathname}`;
-  const [st, setSt] = useState<{ key: string; project: number; open: string | null }>({ key: "", project: 0, open: null });
+  // `closed`: the section's pages Back left on this page (the page keeps their names, useFrameNames)
+  const [st, setSt] = useState<{ key: string; project: number; open: string | null; closed: string | null }>({ key: "", project: 0, open: null, closed: null });
   if (p && inside && st.key !== key) {
     const home = pathname === web || pathname === `${web}/`;
     const keep = st.project === p.id && st.open != null && route?.label === st.open;
-    setSt({ key, project: p.id, open: keep ? st.open : hasSubMenu(route) && !home ? route!.label : null });
+    setSt({ key, project: p.id, open: keep ? st.open : hasSubMenu(route) && !home ? route!.label : null, closed: null });
   }
-  const open = p && st.project === p.id && st.open ? (items.find((it) => it.label === st.open && hasSubMenu(it)) ?? null) : null;
+  const find = (label: string | null) => (p && st.project === p.id && label ? (items.find((it) => it.label === label && hasSubMenu(it)) ?? null) : null);
   return {
     route,
-    open,
-    openSub: (label: string) => p && setSt({ key, project: p.id, open: label }),
-    back: () => p && setSt({ key, project: p.id, open: null }),
+    open: find(st.open),
+    closed: find(st.closed),
+    openSub: (label: string) => {
+      if (p) setSt({ key, project: p.id, open: label, closed: null });
+    },
+    back: () => {
+      if (p) setSt({ key, project: p.id, open: null, closed: st.open });
+    },
   };
 }
 type SubMenu = ReturnType<typeof useSubMenu>;
@@ -535,13 +541,19 @@ function frameItems(nav: Nav, area: Area | null): Item[] {
 /** The page's names the menu shows beside it, for the page's own head (ListHead), which
  *  then leaves its title to assistive tech: the section's pages' heading and the page's entry
  *  in a sub-menu, else the page's entry. None while the menu shows no words: folded, or on a
- *  small screen, where it is a drawer. */
-function useFrameNames(sub: SubMenu, folded: boolean): string[] {
+ *  small screen, where it is a drawer. What the menu does on a page does not show a title in
+ *  place, which would push the page down under the pointer: after Back the page keeps the
+ *  names of the section's pages it left, and a fold counts from the next page. */
+function useFrameNames(sub: SubMenu, folded: boolean, narrow: boolean): string[] {
   const { nav, area } = useShellView();
   const { pathname } = useLocation();
+  const [fold, setFold] = useState({ pathname, folded });
+  if (fold.pathname !== pathname) setFold({ pathname, folded });
+  const words = !narrow && !(fold.pathname === pathname ? fold.folded : folded);
   let names: (string | undefined)[] = [];
-  if (!folded) {
-    if (nav.kind === "project") names = sub.open ? [sub.open.label, sub.open.children?.find((c) => isCurrent(c, pathname))?.label] : [sub.route?.label];
+  if (words) {
+    const pages = sub.open ?? sub.closed;
+    if (nav.kind === "project") names = pages ? [pages.label, pages.children?.find((c) => isCurrent(c, pathname))?.label] : [sub.route?.label];
     else names = [frameItems(nav, area).find((it) => isCurrent(it, pathname))?.label];
   }
   const key = names.filter(Boolean).join("\n");
@@ -743,7 +755,11 @@ function Sidebar({
                     // opened in another tab (a modified click): this one's menu stays
                     if (e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
                     focusIn.current = true;
-                    sub.openSub(it.label);
+                    // with the navigation (a transition): the menu changes as the next page shows,
+                    // not while the page being left still does
+                    startTransition(() => {
+                      sub.openSub(it.label);
+                    });
                     // the drawer stays open on its pages
                     if (mobileOpen) openMobile(it.to !== pathname);
                   };
@@ -1122,7 +1138,7 @@ export function Shell({ children }: { children: ReactNode }) {
   const { nav: shownNav } = useShellView();
   const sub = useSubMenu(shownNav);
   const narrow = useNarrow();
-  const names = useFrameNames(sub, narrow || collapsed);
+  const names = useFrameNames(sub, collapsed, narrow);
   // the page slides along as the sidebar folds or unfolds (FLIP: its margin changes at
   // once, a transform eases each part of it over from where it was); the sidebar itself
   // is clipped. Each part on its own: the page is centred in what the sidebar leaves, so

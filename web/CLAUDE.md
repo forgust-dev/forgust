@@ -113,15 +113,17 @@ is the usual size: Save in a section, a window's buttons.
   is also Code's Files page, and opening the project shows the project's menu, choosing Code
   shows Code's. A page reached another way (a link, the palette, the browser's Back) keeps the
   menu while it is in its section, else opens its section's, but on the project's home. Merge
-  requests, the Smart View and Members stay one entry each. A sub-menu's entries have their
+  requests and Members stay one entry each. A section is opened with the navigation, in its
+  transition: the menu changes as the next page shows, not while the page being left still does. A sub-menu's entries have their
   icon, for the folded rail. Signed out, a public project has the same frame.
 - The menu names the page: the breadcrumbs carry what is deeper ("Merge requests / !2"), and a
   list page's title that names its section or its entry, word for word or by a name listed in
   `TAB_TITLES` ("CI/CD settings"), is not shown: `ListHead` reads `FrameNames`
   (`useFrameNames`) and leaves it to assistive tech. Only what the menu shows names it: the
-  section's pages and the page's entry in a sub-menu, the section in the project's menu (after
-  "← <project>", "Milestones" shows its title again). Folded, or on a phone, the menu shows no
-  words: every title shows. A title from people's own words never matches. The admin area's
+  section's pages and the page's entry in a sub-menu, the section in the project's menu. Folded,
+  or on a phone, the menu shows no words: every title shows. What the menu does on a page shows
+  no title in place, which would push the page down: after "← <project>" the page keeps the
+  names of the pages it left, and a fold counts from the next page. A title from people's own words never matches. The admin area's
   menu sits under headings (`group` in `adminPages.ts`).
 - An entry says one more thing under its name only when it matters (`useSideNotes`, by the
   entry's address): main's pipeline failed, a schedule still on whose last run failed,
@@ -192,10 +194,10 @@ of a release, a project to import. So do comments and reactions.
 
 ## Code
 
-- The sidebar's Code lists where the code is read: Files, Commits, Branches, Tags. A page
-  opened from what it serves goes in the section's `unlisted` (`shell/navItems.tsx`): out of the
-  sidebar, still found by Ctrl+K. Compare is opened from a branch, a release or Commits; the web
-  IDE from Clone or a file's header. The Smart View has an entry of its own.
+- Code's pages are where the code is read: Files, the Smart View (its map), Commits, Branches,
+  Tags. A page opened from what it serves goes in the section's `unlisted`
+  (`shell/navItems.tsx`): out of the menu, still found by Ctrl+K. Compare is opened from a
+  branch, a release or Commits; the web IDE from Clone or a file's header.
 - A ref's root is the Files page, however it is reached: the project's head, the files and
   README, and beside them what is known of that ref. Link to it with `filesLink`: the project's
   own address for the default branch, `/-/tree/<ref>` for another. Code's Files entry keeps the
