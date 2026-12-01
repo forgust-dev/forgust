@@ -68,7 +68,7 @@ function SideLink({ item, collapsed, onNavigate, note }: { item: Item; collapsed
       {note && <span className={`side-dot ${note.tone ?? "info"}`} aria-hidden="true" />}
       {/* kept while folded: the sidebar clips and fades them (styles.css) */}
       {note ? (
-        <span className="side-text grow">
+        <span className="side-text grow" key="noted">
           <span className="side-label">{item.label}</span>
           <span className="side-label side-note">
             {note.tone && <span className={`dot ${note.tone}`} aria-hidden="true" />}
@@ -76,7 +76,9 @@ function SideLink({ item, collapsed, onNavigate, note }: { item: Item; collapsed
           </span>
         </span>
       ) : (
-        <span className="side-label grow">{item.label}</span>
+        <span className="side-label grow" key="plain">
+          {item.label}
+        </span>
       )}
       {item.count != null && item.count > 0 && <span className="side-label count">{item.count}</span>}
     </NavLink>
@@ -483,6 +485,9 @@ const NOTE_STALE_MS = 60_000;
  * its page is in the menu, with the key its own page uses: one request between them. The
  * web IDE's work is said under Files, where Clone opens it, and read again on leaving it.
  */
+/** How long the menu's notes wait for the slowest of them before showing those in. */
+const NOTES_WAIT_MS = 1500;
+
 function useSideNotes(p: S["ProjectDetail"] | null, ref: string, sections: Item[], on: boolean): Record<string, SideNote> {
   const { user } = useSession();
   const { pathname } = useLocation();
@@ -537,8 +542,21 @@ function useSideNotes(p: S["ProjectDetail"] | null, ref: string, sections: Item[
     enabled: ask(`${web}/-/issues`) && !!user,
     staleTime: NOTE_STALE_MS,
   });
+  // they come in together, once every one asked has answered (or after NOTES_WAIT_MS): one by
+  // one, each pushed the entries under it down again
+  const waiting = [work, schedules, drafts, pipeline, envs, findings, milestones, mine].some((q) => q.isLoading);
+  const [late, setLate] = useState(false);
+  useEffect(() => {
+    setLate(false);
+    if (!waiting) return;
+    const t = setTimeout(() => setLate(true), NOTES_WAIT_MS);
+    return () => clearTimeout(t);
+  }, [id, waiting]);
+  // while one is asked again later (leaving the web IDE), the notes shown stay
+  const held = useRef<{ id: number; notes: Record<string, SideNote> }>(null);
   const notes: Record<string, SideNote> = {};
   if (!p) return notes;
+  if (waiting && !late) return held.current?.id === id ? held.current.notes : notes;
   if (pipeline.data?.[0]?.status === "failed") notes[`${web}/-/pipelines`] = { text: `${main} failed`, tone: "danger" };
   const prod = (envs.data ?? []).filter((e) => e.tier === "production");
   const broke = prod.find((e) => e.last_deployment?.status === "failed");
@@ -561,6 +579,7 @@ function useSideNotes(p: S["ProjectDetail"] | null, ref: string, sections: Item[
   if (broken.length) notes[`${web}/-/pipeline_schedules`] = { text: broken.length > 1 ? `${broken.length} failed` : `${broken[0].description} failed`, tone: "danger" };
   const files = drafts.data ? Object.keys(drafts.data.drafts).length : 0;
   if (files > 0) notes[filesTo] = { text: `${files} ${files === 1 ? "file" : "files"} not committed`, tone: "warn" };
+  held.current = { id, notes };
   return notes;
 }
 
