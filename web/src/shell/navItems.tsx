@@ -3,6 +3,7 @@ import {
   Bell,
   Boxes,
   CalendarClock,
+  ChartColumn,
   CircleDot,
   Code2,
   Compass,
@@ -180,6 +181,14 @@ export function projectItems(p: S["ProjectDetail"], ref: string, mrCount?: numbe
         { to: `${web}/-/environments`, label: "Environments", icon: <Globe size={16} />, match: sec("environments") },
       ],
     },
+    // its pages are tabs on the page itself
+    {
+      to: `${web}/-/analytics`,
+      label: "Analytics",
+      icon: <ChartColumn size={16} />,
+      match: sec("analytics"),
+      words: "insights metrics statistics stats health ci coverage pipelines contributors",
+    },
     ...security,
     { to: `${web}/-/members`, label: "Members", icon: <Users size={16} />, match: sec("members"), words: "people team", bottom: true },
     ...(p.can_admin
@@ -233,6 +242,17 @@ export function groupItems(g: S["GroupDetail"]): Item[] {
   const web = `/${g.full_path}`;
   return [
     { to: web, label: g.kind === "user" ? "Projects" : "Overview", icon: <Boxes size={16} />, end: true },
+    ...(g.kind === "group"
+      ? [
+          {
+            to: `${web}/-/analytics`,
+            label: "Analytics",
+            icon: <ChartColumn size={16} />,
+            match: new RegExp(`^${web.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}/-/analytics(/|$)`),
+            words: "insights metrics statistics stats health ci",
+          },
+        ]
+      : []),
     ...(g.kind === "group" ? [{ to: `${web}/-/members`, label: "Members", icon: <Users size={16} />, words: "people team" }] : []),
     ...(g.can_admin ? [{ to: `${web}/-/settings`, label: "Settings", icon: <Settings size={16} /> }] : []),
   ];

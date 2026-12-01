@@ -1,10 +1,10 @@
-import { useState } from "react";
+import { Suspense, useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { ArrowRight, AtSign, CalendarDays, FolderGit2, Network, Users } from "lucide-react";
 import { fetchers, keys } from "../prefetch";
 import { api, bytes, plural, timeAgo, type S } from "../api/client";
-import { Avatar, Badge, Section, Empty, ErrorBox, Field, LevelSelect, NotFound, Q, VISIBILITY_OPTIONS, VisibilitySelect, ListHead, SearchField, Tile, QuotaBar, UserLink, useFormRun } from "../components/ui";
+import { Avatar, Badge, Section, Empty, ErrorBox, Field, LevelSelect, NotFound, Q, Spinner, VISIBILITY_OPTIONS, VisibilitySelect, ListHead, SearchField, Tile, QuotaBar, UserLink, useFormRun } from "../components/ui";
 import { Select } from "../components/controls";
 import { KeepNav, useSetNav } from "../shell/nav";
 import { VariablesPanel } from "./project/ci/Settings";
@@ -14,6 +14,12 @@ import { AccessTokens, DeployTokens } from "../components/Tokens";
 import { Webhooks } from "../components/Webhooks";
 import { GroupRow, ProjectRow, ProjectStateBadges, Visibility } from "./Dashboard";
 import { AvatarUpload } from "../components/AvatarUpload";
+import { chunk } from "../lazy";
+
+// the charts load with the first visit of a group's analytics
+const analytics = chunk(() => import("./project/Analytics"));
+const Analytics = analytics.page((m) => m.Analytics);
+type AnalyticsTab = import("./project/Analytics").AnalyticsTab;
 
 export function GroupPage({ id, rest }: { id: number; fullPath: string; rest: string }) {
   const g = useQuery({ queryKey: keys.group(id), queryFn: () => fetchers.group(id) });
@@ -22,7 +28,7 @@ export function GroupPage({ id, rest }: { id: number; fullPath: string; rest: st
       {g.isLoading && <KeepNav />}
       <Q q={g}>
         {(group) => {
-          const tab = rest.split("/")[0];
+          const [tab, ...more] = rest.split("/");
           return (
             <>
               <GroupNav group={group} tab={tab} />
@@ -51,6 +57,14 @@ export function GroupPage({ id, rest }: { id: number; fullPath: string; rest: st
                   <GroupAbout group={group} />
                 </div>
               )}
+              {tab === "analytics" &&
+                (group.kind === "group" && more.length <= 1 && ["", "ci", "projects"].includes(more[0] ?? "") ? (
+                  <Suspense fallback={<Spinner page />}>
+                    <Analytics scope={{ api: `/groups/${id}`, web: `/${group.full_path}` }} tab={(more[0] || "health") as AnalyticsTab} />
+                  </Suspense>
+                ) : (
+                  <NotFound />
+                ))}
               {tab === "members" && <Members base={`/groups/${id}`} canManage={group.can_admin || group.access_level === "maintainer"} kind="group" />}
               {tab === "settings" &&
                 (group.can_admin ? (
@@ -80,7 +94,7 @@ export function GroupPage({ id, rest }: { id: number; fullPath: string; rest: st
 }
 
 function GroupNav({ group, tab }: { group: S["GroupDetail"]; tab: string }) {
-  const crumbs = tab === "members" ? [{ label: "Members" }] : tab === "settings" ? [{ label: "Settings" }] : [];
+  const crumbs = tab === "members" ? [{ label: "Members" }] : tab === "settings" ? [{ label: "Settings" }] : tab === "analytics" ? [{ label: "Analytics" }] : [];
   useSetNav({ kind: "group", group, crumbs }, [group, tab]);
   return null;
 }

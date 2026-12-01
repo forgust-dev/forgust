@@ -1,0 +1,59 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "WITH i AS (\n             SELECT i.state, i.created_at, i.closed_at,\n                    -- LEAST skips NULLs: the first comment by someone else, or their closing it\n                    LEAST(\n                      (SELECT min(n.created_at) FROM issue_notes n LEFT JOIN users u ON u.id = n.author_id\n                        WHERE n.issue_id = i.id AND NOT n.system AND NOT n.internal\n                          AND (u.id IS NULL OR u.user_type = 'human')\n                          AND COALESCE(n.author_id::text, '@' || n.imported_author)\n                              IS DISTINCT FROM COALESCE(i.author_id::text, '@' || i.imported_author)),\n                      CASE WHEN c.user_type = 'human' AND i.closed_by IS DISTINCT FROM i.author_id THEN i.closed_at END\n                    ) AS answered_at\n               FROM issues i\n               LEFT JOIN users a ON a.id = i.author_id\n               LEFT JOIN users c ON c.id = i.closed_by\n              WHERE i.project_id = ANY($1) AND NOT i.confidential AND (a.id IS NULL OR a.user_type = 'human')\n                AND (i.created_at >= $2 OR i.closed_at >= $2)\n           )\n           SELECT count(*) FILTER (WHERE created_at >= $2) AS \"opened!\",\n                  count(*) FILTER (WHERE state = 'closed' AND closed_at >= $2) AS \"closed!\",\n                  count(answered_at) FILTER (WHERE created_at >= $2) AS \"answered!\",\n                  count(*) FILTER (WHERE created_at >= $2 AND state = 'opened' AND answered_at IS NULL) AS \"waiting!\",\n                  percentile_cont(0.5) WITHIN GROUP (ORDER BY EXTRACT(EPOCH FROM answered_at - created_at)::float8)\n                    FILTER (WHERE created_at >= $2) AS p50,\n                  percentile_cont(0.9) WITHIN GROUP (ORDER BY EXTRACT(EPOCH FROM answered_at - created_at)::float8)\n                    FILTER (WHERE created_at >= $2) AS p90\n             FROM i",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "opened!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 1,
+        "name": "closed!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 2,
+        "name": "answered!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 3,
+        "name": "waiting!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 4,
+        "name": "p50",
+        "type_info": "Float8",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 5,
+        "name": "p90",
+        "type_info": "Float8",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Int8Array",
+        "Timestamptz"
+      ]
+    },
+    "nullable": [
+      null,
+      null,
+      null,
+      null,
+      null,
+      null
+    ]
+  },
+  "hash": "656001c428c622f5c25c6f17842c3126569bd8a3bf57eaa3db3ddaa261de482c"
+}

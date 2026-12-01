@@ -1,6 +1,6 @@
 import { AlertTriangle, Archive, Ban, Bell, CircleCheck, CircleX, Clock, Copy, GitBranch, GitMerge, Globe, HardDrive, Loader2, Lock, Milestone, Pencil, Plus, Shield, ShieldAlert, Star, Tag, Trash2, UserRound, type LucideIcon } from "lucide-react";
 import { useState } from "react";
-import { Badge, Card, Field, ListHead, Section, StateBadge, type Tone } from "../components/ui";
+import { Badge, Card, Field, ListHead, Section, StateBadge, Stat, type Tone } from "../components/ui";
 import { EmptyRow, ListSection, SaveRow, SettingSwitch, useSaved } from "../components/settings";
 import { FormActions, useJustAdded } from "../components/FormDialog";
 import { StateMark, StateOf, issueLook, mrLook } from "../components/states";
@@ -8,6 +8,7 @@ import { LabelChip } from "../components/labels";
 import { DecideCard } from "../components/decide";
 import { StatusBadge, StatusIcon } from "./project/ci/Status";
 import { DecisionRow } from "./project/decisions";
+import { ColumnChart, Distribution, Gantt, LineChart, Timeline, span } from "../components/charts";
 
 /** Each tone, what it says, and its usual icon. */
 const TONES: [Tone, string, LucideIcon][] = [
@@ -253,6 +254,45 @@ export function UiKit() {
           </section>
         </div>
       </Section>
+      <Section title="Line coverage" description="On a merge request's diff, from the coverage report of the version's own pipeline: a stripe on the new line number's edge, green where tests ran the line, red where none did, nothing where the report says nothing. Its tooltip says how many times.">
+        <div className="ui-kit-diff">
+          <div className="diff-line">
+            <span className="n">3</span>
+            <span className="n cov-hit" title="Covered: ran 4 times">
+              3
+            </span>
+            <span className="s"> </span>
+            <span className="t">def total(cart):</span>
+          </div>
+          <div className="diff-line add">
+            <span className="n" />
+            <span className="n cov-hit" title="Covered: ran 4 times">
+              4
+            </span>
+            <span className="s">+</span>
+            <span className="t">{"    return sum(i.price for i in cart)"}</span>
+          </div>
+          <div className="diff-line add">
+            <span className="n" />
+            <span className="n cov-miss" title="Not covered by tests">
+              5
+            </span>
+            <span className="s">+</span>
+            <span className="t">{"    raise EmptyCart()"}</span>
+          </div>
+          <div className="diff-line add">
+            <span className="n" />
+            <span className="n">6</span>
+            <span className="s">+</span>
+            <span className="t" />
+          </div>
+        </div>
+      </Section>
+
+      <Section title="Charts" description="Numbers over time (components/charts.tsx): columns for counts, a line for durations, a grey bar per part for a breakdown in its own order, grey bars on one time axis for steps that ran (a critical path), dots on a time line for moments. A series takes the tone of what it counts (opened green, merged violet, closed grey); its legend is round 8 px dots; values show on hover. No hex colors, no chart library.">
+        <ChartsDemo />
+      </Section>
+
       <Section title="Containers" description="A card holds content; a list is a card of rows; the dark panel says what waits for you, one per page at most, at the top. A banner is the whole page's state, an alert a form's result.">
         <div className="ui-kit-rows">
           <Card title="Test summary" actions={<button type="button" className="btn small ghost">Show all tests</button>}>
@@ -300,6 +340,57 @@ export function UiKit() {
       </Section>
 
       <SettingsDemo />
+    </div>
+  );
+}
+
+/** Eight weeks of made-up activity, for the charts. */
+const WEEKS = ["Oct 6", "Oct 13", "Oct 20", "Oct 27", "Nov 3", "Nov 10", "Nov 17", "Nov 24"];
+const OPENED = [5, 8, 3, 6, 9, 4, 7, 2];
+const MERGED = [4, 6, 5, 3, 8, 6, 5, 1];
+const TO_MERGE = [30_000, 52_000, null, 41_000, 90_000, 36_000, 28_000, 61_000];
+const DAY = 86_400_000;
+
+function ChartsDemo() {
+  const now = Date.UTC(2026, 10, 30);
+  return (
+    <div className="stack">
+      <div className="stat-grid analytics-stats">
+        <Stat label="Time to merge" value={span(129_600)} hint="median of 42 merge requests · 90 % within 4 days" />
+        <Stat label="Releases" value={6} hint="one every 2 weeks · latest v1.4, 3 days ago" />
+      </div>
+      <div className="analytics-grid">
+        <ColumnChart
+          title="Per week"
+          sub="44 opened · 38 merged"
+          series={[
+            { label: "Opened", tone: "ok" },
+            { label: "Merged", tone: "merged" },
+          ]}
+          points={WEEKS.map((w, i) => ({ label: w, values: [OPENED[i], MERGED[i]] }))}
+        />
+        <LineChart title="Median time to merge" series={[{ label: "Time to merge", tone: "merged" }]} points={WEEKS.map((w, i) => ({ label: w, values: [TO_MERGE[i]] }))} format={span} />
+        <Distribution
+          title="Open for"
+          label="Open issues by age"
+          rows={[
+            { label: "Under a week", value: 4 },
+            { label: "1–4 weeks", value: 9 },
+            { label: "1–3 months", value: 3 },
+            { label: "Over a year", value: 0 },
+          ]}
+        />
+        <Gantt
+          label="Critical path"
+          format={span}
+          rows={[
+            { key: "build", label: "build", start: 0, end: 95_000 },
+            { key: "test", label: "test", start: 100_000, end: 410_000 },
+            { key: "deploy", label: "deploy", start: 415_000, end: 470_000 },
+          ]}
+        />
+        <Timeline label="Releases" from={new Date(now - 90 * DAY)} to={new Date(now)} marks={[70, 52, 40, 21, 9, 3].map((d, i) => ({ at: new Date(now - d * DAY), label: `v1.${i - 1 < 0 ? "0-rc" : i - 1}` }))} />
+      </div>
     </div>
   );
 }

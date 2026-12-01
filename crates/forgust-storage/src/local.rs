@@ -1326,6 +1326,42 @@ impl Storage for LocalStorage {
         Ok(String::from_utf8_lossy(&out.stdout).lines().map(str::to_string).collect())
     }
 
+    async fn walk(&self, repo: i64, exclude: Option<&str>, to: &str, no_merges: bool, max: usize) -> Result<(Vec<CommitStamp>, bool)> {
+        self.ensure(repo).await?;
+        if !validate_rev(to) || exclude.is_some_and(|e| !validate_rev(e)) {
+            return Err(StorageError::Invalid("bad revision".into()));
+        }
+        let mut c = self.git(repo);
+        // one more than asked: whether there were more
+        c.args(["log", "--format=%H%x00%an%x00%ae%x00%at%x1e", &format!("--max-count={}", max + 1)]);
+        if no_merges {
+            c.arg("--no-merges");
+        }
+        c.arg(to);
+        if let Some(e) = exclude {
+            c.arg(format!("^{e}"));
+        }
+        c.arg("--");
+        let out = cli::run(c, 256 << 20, LONG).await?;
+        let mut stamps: Vec<CommitStamp> = String::from_utf8_lossy(&out.stdout)
+            .split('\x1e')
+            .filter_map(|r| {
+                let mut f = r.trim_start_matches('\n').split('\0');
+                let (id, author_name, author_email, time) = (f.next()?, f.next()?, f.next()?, f.next()?);
+                Some(CommitStamp {
+                    id: id.to_string(),
+                    author_name: author_name.to_string(),
+                    author_email: author_email.to_string(),
+                    time: time.trim().parse().ok()?,
+                })
+            })
+            .filter(|c| !c.id.is_empty())
+            .collect();
+        let more = out.truncated || stamps.len() > max;
+        stamps.truncate(max);
+        Ok((stamps, more))
+    }
+
     async fn ahead_behind(&self, repo: i64, base: &str, names: &[String]) -> Result<Vec<(String, u64, u64)>> {
         self.ensure(repo).await?;
         // a name git takes but a revision may not be (`-wip`) is left without a distance, so one

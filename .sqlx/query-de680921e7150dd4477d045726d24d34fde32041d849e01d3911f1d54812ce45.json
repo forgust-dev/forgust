@@ -1,0 +1,64 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT files, unresolved, truncated, error FROM ci_build_coverage_reports WHERE build_id = $1",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "files",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "ci_build_coverage_reports",
+            "name": "files"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "unresolved",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "ci_build_coverage_reports",
+            "name": "unresolved"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "truncated",
+        "type_info": "Bool",
+        "origin": {
+          "Table": {
+            "table": "ci_build_coverage_reports",
+            "name": "truncated"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "error",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "ci_build_coverage_reports",
+            "name": "error"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Int8"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      true
+    ]
+  },
+  "hash": "de680921e7150dd4477d045726d24d34fde32041d849e01d3911f1d54812ce45"
+}

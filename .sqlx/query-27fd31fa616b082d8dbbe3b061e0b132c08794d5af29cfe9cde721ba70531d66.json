@@ -1,0 +1,53 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT f.path, f.lines, f.hits FROM ci_build_coverage_files f JOIN ci_builds b ON b.id = f.build_id\n          WHERE f.pipeline_id = $1 AND f.path = ANY($2) AND NOT b.retried\n          ORDER BY f.path, f.build_id",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "path",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "ci_build_coverage_files",
+            "name": "path"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "lines",
+        "type_info": "Int4Array",
+        "origin": {
+          "Table": {
+            "table": "ci_build_coverage_files",
+            "name": "lines"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "hits",
+        "type_info": "Int4Array",
+        "origin": {
+          "Table": {
+            "table": "ci_build_coverage_files",
+            "name": "hits"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Int8",
+        "TextArray"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      false
+    ]
+  },
+  "hash": "27fd31fa616b082d8dbbe3b061e0b132c08794d5af29cfe9cde721ba70531d66"
+}

@@ -1,0 +1,18 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO commit_activity (project_id, day, author_email, author_name, commits)\n         SELECT $1, * FROM unnest($2::date[], $3::text[], $4::text[], $5::int[])\n         ON CONFLICT (project_id, day, author_email)\n         DO UPDATE SET commits = commit_activity.commits + EXCLUDED.commits, author_name = EXCLUDED.author_name",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Int8",
+        "DateArray",
+        "TextArray",
+        "TextArray",
+        "Int4Array"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "880fb8f0d9af44a868179184fd3268959b7a243209125b802f272453a0ca46a4"
+}

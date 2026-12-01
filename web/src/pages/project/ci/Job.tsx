@@ -3,7 +3,7 @@ import { Link, useLocation, useNavigate } from "react-router-dom";
 import { keepPreviousData, queryOptions, useQuery, useQueryClient, useSuspenseQuery } from "@tanstack/react-query";
 import { useWindowVirtualizer } from "@tanstack/react-virtual";
 import { ArrowDownToLine, ChevronDown, ChevronRight, Download, FileText, Play, RotateCcw, Square, FolderOpen } from "lucide-react";
-import { api, bytes, timeAgo, timeUntil, type S } from "../../../api/client";
+import { api, bytes, plural, timeAgo, timeUntil, type S } from "../../../api/client";
 import { Q, SPINNER_DELAY } from "../../../components/ui";
 import { useProjectEvents } from "../../../shell/live";
 import { useAct } from "../../../shell/toast";
@@ -13,6 +13,7 @@ import { LogParser, sectionDuration, type LogLine, type Span } from "./log";
 import { RETRYABLE, StatusBadge, StatusIcon, duration, isActive } from "./Status";
 import { PipelineHeader, pipelineHref, pipelineQuery, usePipeline } from "./Pipelines";
 import { useConfirmRun } from "../decisions";
+import { usePageTitle } from "../../../shell/title";
 
 const jobQuery = (pid: number, jobId: number) => queryOptions({ queryKey: ["job", pid, jobId], queryFn: () => api.get<S["JobDetail"]>(`/projects/${pid}/jobs/${jobId}`) });
 
@@ -302,6 +303,7 @@ export function JobPage({ ctx, jobId }: { ctx: Ctx; jobId: number }) {
   const nav = useNavigate();
   // a job that came after the wait: the last one stays on screen until it arrives
   const q = useQuery({ ...jobQuery(ctx.p.id, jobId), placeholderData: keepPreviousData });
+  usePageTitle(q.data?.id === jobId ? `${q.data.name} · Job #${jobId}` : null);
   // status changes: through usePipeline's live updates (the "job" queries too)
   const pipeline = usePipeline(ctx, q.data?.pipeline_iid);
   const trace = useTrace(ctx.p.id, jobId, q.data?.status);
@@ -430,6 +432,7 @@ export function JobPage({ ctx, jobId }: { ctx: Ctx; jobId: number }) {
                       <dd>{j.coverage.toFixed(2)}%</dd>
                     </div>
                   )}
+                  {j.coverage_report && <CoverageReport r={j.coverage_report} />}
                   {j.environment && (
                     <div>
                       <dt>{j.environment.action === "stop" ? "Stops" : "Deploys to"}</dt>
@@ -488,5 +491,20 @@ export function JobPage({ ctx, jobId }: { ctx: Ctx; jobId: number }) {
         );
       }}
     </Q>
+  );
+}
+
+/** What a job's coverage report held: its files, those the repository lacks, and what went wrong. */
+function CoverageReport({ r }: { r: S["CoverageReportInfo"] }) {
+  return (
+    <div>
+      <dt>Coverage report</dt>
+      <dd>
+        {plural(r.files, "file")}
+        {r.unresolved > 0 && `, ${r.unresolved} not found in the repository`}
+        {r.truncated && <div className="small muted">Read in part: the report or the repository is larger than the limits.</div>}
+        {r.error && <div className="small muted">{r.error}</div>}
+      </dd>
+    </div>
   );
 }

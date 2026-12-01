@@ -1,0 +1,14 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "WITH x AS (\n             SELECT f.path, u.line, max(u.hit) AS hit\n               FROM ci_build_coverage_files f\n               JOIN ci_builds b ON b.id = f.build_id AND NOT b.retried\n              CROSS JOIN LATERAL unnest(f.lines, f.hits) AS u(line, hit)\n              WHERE f.pipeline_id = $1\n              GROUP BY f.path, u.line\n           ), t AS (\n             SELECT count(*)::int AS lines, (count(*) FILTER (WHERE hit > 0))::int AS covered FROM x\n           ), up AS (\n             INSERT INTO ci_pipeline_coverage (pipeline_id, lines, covered)\n             SELECT $1, lines, covered FROM t WHERE lines > 0\n             ON CONFLICT (pipeline_id) DO UPDATE SET lines = EXCLUDED.lines, covered = EXCLUDED.covered, updated_at = now()\n           )\n           DELETE FROM ci_pipeline_coverage WHERE pipeline_id = $1 AND (SELECT lines FROM t) = 0",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Int8"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "05d7555515df1641f163b77d62c67754355dfd777eb80dcef35236f25af24ab8"
+}

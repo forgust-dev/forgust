@@ -18,13 +18,13 @@ import { usePref } from "../../shell/theme";
 import { useAct, useToast } from "../../shell/toast";
 import { useConfirm } from "../../shell/dialog";
 import { useCiLive, useProjectEvents } from "../../shell/live";
-import { PagedDiff, lineKey, type LineKey, type NewComment, type Review } from "./Diff";
+import { PagedDiff, lineKey, type Coverage, type LineKey, type NewComment, type Review } from "./Diff";
 import { CommitList, CommitRow } from "./History";
 import { useSignatures } from "./Signatures";
 import type { Ctx } from "./Project";
 import { MilestoneFact, useMilestones } from "./Milestones";
 import { ReactionBar } from "../../components/Reactions";
-import { MrTestSummary } from "./ci/Tests";
+import { MrCoverage, MrTestSummary } from "./ci/Tests";
 import { MrSecurity } from "./Security";
 import { StackChip, StackMap, RecentBranchBanner, StackOnFact, useStackTargets } from "./MrStack";
 import { useBranches } from "./Code";
@@ -34,6 +34,7 @@ import { readinessChecks, readinessScore } from "../../components/readiness";
 import { Timeline, type LogEntry } from "../../components/timeline";
 import { LINK_VERB, blockTitle, whoKnows } from "./blocks";
 import { chapterTitle } from "./mapHistory";
+import { usePageTitle } from "../../shell/title";
 
 /** Invalidate MR queries when the server reports a change (shared SSE stream). */
 export function useLiveUpdates(projectId: number) {
@@ -290,6 +291,7 @@ type Tab = "overview" | "commits" | "diffs";
 export function MergeRequestPage({ ctx, iid, tab }: { ctx: Ctx; iid: number; tab: Tab }) {
   useLiveUpdates(ctx.p.id);
   const q = useQuery({ queryKey: keys.mr(ctx.p.id, iid), queryFn: () => fetchers.mr(ctx.p.id, iid) });
+  usePageTitle(q.data && `${q.data.title} · Merge request !${iid}`);
   // the readiness card's own questions (Readiness, same keys), asked with the merge request
   // rather than once it is shown: the overview comes in one piece, where the card used to
   // push all below it down as it came (half a phone's screen)
@@ -451,6 +453,7 @@ function Overview({ ctx, m, editing, setEditing }: { ctx: Ctx; m: S["MrDetail"];
       )}
       <ReactionBar base={path} />
       <MrTestSummary ctx={ctx} iid={m.iid} />
+      <MrCoverage ctx={ctx} iid={m.iid} target={m.target_branch} />
       <MrSecurity ctx={ctx} iid={m.iid} />
       <Q q={notes}>{(list) => <Activity ctx={ctx} m={m} notes={list} />}</Q>
     </div>
@@ -1482,6 +1485,15 @@ function Changes({ ctx, m }: { ctx: Ctx; m: S["MrDetail"] }) {
   const [from, setFrom] = useState<number | "">("");
   const notes = useNotes(ctx, m.iid, version);
   const path = `/projects/${ctx.p.id}/merge_requests/${m.iid}`;
+  // the lines a coverage report of this version's head marks
+  const cov = useQuery({
+    queryKey: ["mr-coverage", ctx.p.id, m.iid, version],
+    queryFn: () => api.get<S["MrLineCoverage"]>(`${path}/coverage${qs({ version })}`),
+  });
+  const coverage: Coverage | undefined = useMemo(
+    () => (cov.data?.files.length ? new Map(cov.data.files.map((f) => [f.path, new Map(f.lines.map((n, i) => [n, f.hits[i]]))])) : undefined),
+    [cov.data],
+  );
 
   const { threads, outdated, unresolved, replies } = useMemo(() => {
     const t = new Map<LineKey, ReactNode>();
@@ -1546,6 +1558,16 @@ function Changes({ ctx, m }: { ctx: Ctx; m: S["MrDetail"] }) {
           options={m.versions.map((v) => ({ value: String(v.version), label: `version ${v.version}${v.version === latest ? " (latest)" : ""}` }))}
         />
         {from !== "" && <span className="muted">Comments are shown when comparing against the base.</span>}
+        {coverage && cov.data?.pipeline_iid != null && (
+          <span className="cov-legend muted">
+            <span className="dot ic-ok" aria-hidden="true" />
+            covered
+            <span className="dot ic-danger" aria-hidden="true" />
+            not covered
+            <span className="faint">·</span>
+            <Link to={`${ctx.web}/-/pipelines/${cov.data.pipeline_iid}`}>pipeline #{cov.data.pipeline_iid}</Link>
+          </span>
+        )}
       </div>
       {outdated.length > 0 && (
         <details className="card card-body">
@@ -1557,7 +1579,7 @@ function Changes({ ctx, m }: { ctx: Ctx; m: S["MrDetail"] }) {
           </div>
         </details>
       )}
-      <PagedDiff url={(offset) => `${path}/diff${qs({ version, from_version: from === "" ? undefined : from, offset })}`} review={review} />
+      <PagedDiff url={(offset) => `${path}/diff${qs({ version, from_version: from === "" ? undefined : from, offset })}`} review={review} coverage={coverage} />
     </div>
   );
 }

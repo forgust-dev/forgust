@@ -3,6 +3,9 @@
 
 pub mod admin;
 pub mod ai_review;
+pub mod analytics;
+pub mod analytics_ci;
+pub mod analytics_people;
 pub mod audit;
 pub mod authz;
 pub mod awards;
@@ -28,6 +31,7 @@ pub mod notifications;
 pub mod oauth;
 pub mod pages;
 pub mod people;
+pub mod project_metrics;
 pub mod project_mirrors;
 pub mod projects;
 pub mod protected_branches;

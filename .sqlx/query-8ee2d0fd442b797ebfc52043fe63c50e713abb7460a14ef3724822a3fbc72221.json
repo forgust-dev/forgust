@@ -1,0 +1,15 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE projects SET metrics_export = $2 WHERE id = $1 AND metrics_export <> $2",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Int8",
+        "Bool"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "8ee2d0fd442b797ebfc52043fe63c50e713abb7460a14ef3724822a3fbc72221"
+}

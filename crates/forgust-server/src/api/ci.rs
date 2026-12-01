@@ -735,6 +735,8 @@ pub struct JobDetail {
     pub attempts: Vec<i64>,
     pub can_run: bool,
     pub image: Option<String>,
+    /// What its coverage report held, once read.
+    pub coverage_report: Option<cidb::CoverageReportInfo>,
 }
 
 pub(crate) async fn load_job(state: &AppState, p: &Principal, id: &str, job_id: i64) -> ApiResult<(Project, Build)> {
@@ -770,6 +772,7 @@ pub async fn show_job(
     let mut job = [JobDto::from(&b)];
     enrich(&state, &v, &mut job, b.pipeline_id).await?;
     let [job] = job;
+    let coverage_report = cidb::coverage_report_info(&state.db, b.id).await?;
     Ok(Json(JobDetail {
         job,
         pipeline_iid: pipeline.iid,
@@ -780,6 +783,7 @@ pub async fn show_job(
         attempts,
         can_run,
         image,
+        coverage_report,
     }))
 }
 

@@ -1,5 +1,5 @@
 // The rules every settings page shares: how a form saves, and leaving a page with changes not
-// saved yet. web/CLAUDE.md, "Settings", says when to use which.
+// saved yet. .claude/rules/web.md, "Containers and settings", says when to use which.
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { useLocation, useNavigate } from "react-router-dom";
 import { Check, Plus } from "lucide-react";

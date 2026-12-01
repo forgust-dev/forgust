@@ -99,7 +99,7 @@ services:
 
   # CI: a stock gitlab-runner (docker executor), registered by deploy/seed.py
   runner:
-    image: gitlab/gitlab-runner:v19.6.0
+    image: gitlab/gitlab-runner:v19.6.1
     restart: unless-stopped
     depends_on: [forgust]
     volumes:

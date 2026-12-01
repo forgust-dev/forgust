@@ -380,6 +380,63 @@ async fn junit_reports_in_pipelines_and_merge_requests(pool: sqlx::PgPool) {
 }
 
 #[sqlx::test(migrator = "forgust_db::MIGRATOR")]
+async fn coverage_reports_on_merge_request_diffs(pool: sqlx::PgPool) {
+    let ci = "test:\n  script: [make test]\n  artifacts:\n    reports:\n      coverage_report:\n        coverage_format: cobertura\n        path: coverage.xml\n";
+    let f = fixture(pool, ci, |_, _| async {}).await;
+    let token = runner(&f).await;
+    let (_, job) = request_job(&f, &token).await;
+    finish(&f, &job, "success").await;
+
+    must(git(&f.work, &["checkout", "-q", "-b", "topic"]).await);
+    std::fs::create_dir_all(f.work.join("src")).unwrap();
+    std::fs::write(f.work.join("src/cart.py"), "a = 1\nb = 2\nc = 3\n").unwrap();
+    must(git(&f.work, &["add", "."]).await);
+    must(git(&f.work, &["commit", "-q", "-m", "cart"]).await);
+    must(git(&f.work, &["push", "-q", &f.srv.http_url("olivia", "acme/platform/api"), "topic"]).await);
+    wait_jobs(&f.srv.state).await;
+    f.owner.ok_post(&format!("/api/v1/projects/{}/merge_requests", f.project), json!({ "source_branch": "topic", "title": "Cart" })).await;
+    let base = format!("/api/v1/projects/{}/merge_requests/1/coverage", f.project);
+    let none = f.owner.ok_get(&base).await;
+    assert_eq!((none["pipeline_iid"].clone(), none["files"].clone()), (Value::Null, json!([])), "{none}");
+
+    // the report names files from its source, the runner's checkout; one is not in the repository
+    let (st, job) = request_job(&f, &token).await;
+    assert_eq!(st, StatusCode::CREATED, "{job}");
+    let xml = r#"<?xml version="1.0" ?><coverage><sources><source>/builds/acme/platform/api/src</source></sources><packages><package name="."><classes>
+<class name="cart" filename="cart.py"><lines><line number="1" hits="2"/><line number="2" hits="0"/></lines></class>
+<class name="gen" filename="generated.py"><lines><line number="1" hits="1"/></lines></class>
+</classes></package></packages></coverage>"#;
+    assert_eq!(upload_report(&f, &job, "coverage_report", "coverage_report.gz", gzip(xml.as_bytes())).await.0, StatusCode::CREATED);
+    finish(&f, &job, "success").await;
+    wait_jobs(&f.srv.state).await;
+    let c = f.owner.ok_get(&base).await;
+    assert_eq!(c["pipeline_iid"], 2, "{c}");
+    assert_eq!(c["files"], json!([{ "path": "src/cart.py", "lines": [1, 2], "hits": [2, 0] }]));
+    let detail = f.owner.ok_get(&format!("/api/v1/projects/{}/jobs/{}", f.project, job["id"])).await;
+    assert_eq!(detail["coverage_report"], json!({ "files": 1, "unresolved": 1, "truncated": false, "error": null }));
+    assert_eq!(f.owner.get(&format!("{base}?version=9")).await.0, 404);
+
+    // a new commit: its lines are not the report's until its own pipeline reports
+    std::fs::write(f.work.join("src/cart.py"), "z = 0\na = 1\nb = 2\nc = 3\n").unwrap();
+    must(git(&f.work, &["commit", "-q", "-am", "more"]).await);
+    must(git(&f.work, &["push", "-q", &f.srv.http_url("olivia", "acme/platform/api"), "topic"]).await);
+    wait_jobs(&f.srv.state).await;
+    let later = f.owner.ok_get(&base).await;
+    assert_eq!(later["files"], json!([]), "{later}");
+    assert_ne!(later["sha"], c["sha"]);
+    // the first version still shows its own
+    assert_eq!(f.owner.ok_get(&format!("{base}?version=1")).await["files"], c["files"]);
+
+    // a report that is not one is recorded as such
+    let (_, job) = request_job(&f, &token).await;
+    assert_eq!(upload_report(&f, &job, "coverage_report", "coverage_report.gz", gzip(b"<testsuite/>")).await.0, StatusCode::CREATED);
+    finish(&f, &job, "success").await;
+    wait_jobs(&f.srv.state).await;
+    let detail = f.owner.ok_get(&format!("/api/v1/projects/{}/jobs/{}", f.project, job["id"])).await;
+    assert!(detail["coverage_report"]["error"].is_string(), "{detail}");
+}
+
+#[sqlx::test(migrator = "forgust_db::MIGRATOR")]
 async fn browse_job_artifacts(pool: sqlx::PgPool) {
     let f = fixture(pool, "build:\n  script: [make]\n  artifacts:\n    paths: [out/]\n", |_, _| async {}).await;
     let token = runner(&f).await;

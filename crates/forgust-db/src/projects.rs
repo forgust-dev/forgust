@@ -89,6 +89,38 @@ pub async fn find(e: impl PgExecutor<'_>, id: i64) -> Result<Option<Project>> {
     .await
 }
 
+/// Projects in a namespace or any namespace under it that the viewer may see,
+/// the most active first, at most `limit`.
+pub async fn in_subtree_visible(
+    e: impl PgExecutor<'_>,
+    ns: i64,
+    user_id: Option<i64>,
+    is_admin: bool,
+    signed_in: bool,
+    limit: i64,
+) -> Result<Vec<Project>> {
+    sqlx::query_as!(
+        Project,
+        r#"SELECT p.id, p.namespace_id, p.name, p.path, r.path AS "full_path!", p.description, p.visibility,
+                  p.default_branch, p.ref_format, p.created_at, p.last_activity_at, n.traversal_ids, p.avatar_at, p.archived_at
+           FROM projects p
+           JOIN routes r ON r.source_type = 'project' AND r.source_id = p.id
+           JOIN namespaces n ON n.id = p.namespace_id
+           WHERE n.traversal_ids @> ARRAY[$1]::bigint[]
+             AND ($3 OR p.visibility = 20 OR (p.visibility = 10 AND $4)
+                  OR EXISTS (SELECT 1 FROM listed_project_authorizations a WHERE a.project_id = p.id AND a.user_id = $2))
+           ORDER BY p.last_activity_at DESC, p.id
+           LIMIT $5"#,
+        ns,
+        user_id,
+        is_admin,
+        signed_in,
+        limit
+    )
+    .fetch_all(e)
+    .await
+}
+
 /// Projects directly in a namespace that the viewer may see.
 pub async fn in_namespace_visible(
     e: impl PgExecutor<'_>,

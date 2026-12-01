@@ -116,3 +116,81 @@ test("a job's test report and artifacts, on the pipeline, the merge request and 
     await page.request.delete(`${api}/repository/branches/${branch}`, { headers: csrf });
   }
 });
+
+test("line coverage from a job's Cobertura report, on the merge request's diff", async ({ page }) => {
+  const csrf = await csrfHeaders(page);
+  const project = await (await page.request.get(`/api/v1/resolve?path=${P.slice(1)}`)).json();
+  const api = `/api/v1/projects/${project.id}`;
+  const branch = `e2e-coverage-${Date.now() % 100000}`;
+  let mrIid: number | null = null;
+  try {
+    const ci = "cov:\n  tags: [e2e-coverage]\n  script: [make test]\n  coverage: '/TOTAL.*\\s(\\d+(?:\\.\\d+)?)%/'\n  artifacts:\n    reports:\n      coverage_report:\n        coverage_format: cobertura\n        path: coverage.xml\n";
+    const c = await page.request.post(`${api}/repository/commits`, {
+      headers: csrf,
+      data: {
+        branch,
+        start_branch: "main",
+        commit_message: "coverage",
+        actions: [
+          { action: "update", file_path: ".gitlab-ci.yml", content: ci },
+          { action: "create", file_path: `src/${branch}.py`, content: "def total(cart):\n    if not cart:\n        raise ValueError()\n    return sum(cart)\n" },
+        ],
+      },
+    });
+    expect(c.ok(), await c.text()).toBe(true);
+    const runner = await (await page.request.post(`${api}/runners`, { headers: csrf, data: { description: "e2e coverage", tags: ["e2e-coverage"], run_untagged: false } })).json();
+    let job: any = null;
+    for (let i = 0; i < 40 && !job; i++) {
+      const r = await page.request.post("/api/v4/jobs/request", { data: { token: runner.token, system_id: "e2e-coverage", info: { version: "19.5.3", executor: "docker" } } });
+      if (r.status() === 201) job = await r.json();
+      else await page.waitForTimeout(250);
+    }
+    expect(job, "the tagged runner got the job").toBeTruthy();
+    const xml = `<?xml version="1.0"?><coverage><sources><source>/builds/${P.slice(1)}</source></sources><packages><package name="src"><classes><class name="cart" filename="src/${branch}.py"><lines><line number="1" hits="3"/><line number="2" hits="3"/><line number="3" hits="0"/><line number="4" hits="3"/></lines></class></classes></package></packages></coverage>`;
+    const upload = await page.request.post(`/api/v4/jobs/${job.id}/artifacts?artifact_type=coverage_report&artifact_format=gzip`, {
+      headers: { "JOB-TOKEN": job.token },
+      multipart: { file: { name: "coverage_report.gz", mimeType: "application/octet-stream", buffer: zlib.gzipSync(xml) } },
+    });
+    expect(upload.status()).toBe(201);
+    const log = "TOTAL    4    1    75.00%\n";
+    const trace = await page.request.patch(`/api/v4/jobs/${job.id}/trace`, { headers: { "JOB-TOKEN": job.token, "Content-Range": `0-${log.length - 1}` }, data: log });
+    expect(trace.status()).toBe(202);
+    const done = await page.request.put(`/api/v4/jobs/${job.id}`, { data: { token: job.token, state: "success", exit_code: 0, output: { bytesize: log.length } } });
+    expect(done.status()).toBe(200);
+    const mr = await (await page.request.post(`${api}/merge_requests`, { headers: csrf, data: { source_branch: branch, title: `Coverage ${branch}` } })).json();
+    mrIid = mr.iid;
+
+    // the report is read in the background
+    await expect(async () => {
+      await page.goto(`${P}/-/merge_requests/${mrIid}/diffs`);
+      await expect(page.locator(".cov-legend")).toBeVisible({ timeout: 1500 });
+    }).toPass({ timeout: 20_000 });
+    const file = page.locator(".diff-line", { hasText: "raise ValueError()" });
+    await expect(file.locator(".n.cov-miss")).toHaveAttribute("title", "Not covered by tests");
+    await expect(page.locator(".diff-line", { hasText: "return sum(cart)" }).locator(".n.cov-hit")).toHaveAttribute("title", "Covered: ran 3 times");
+    await expect(page.locator(".diff-line.del .cov-hit, .diff-line.del .cov-miss")).toHaveCount(0);
+
+    // the overview's coverage, from the job's log: nothing on main to compare with
+    await page.goto(`${P}/-/merge_requests/${mrIid}`);
+    const card = page.getByRole("region", { name: "Coverage" });
+    await expect(card).toContainText("75.00%");
+    await expect(card).toContainText("No coverage on main to compare with.");
+
+    // the job says what its report held
+    await page.goto(`${P}/-/jobs/${job.id}`);
+    await expect(page.getByText("Coverage report")).toBeVisible();
+    await expect(page.getByText("1 file", { exact: true })).toBeVisible();
+
+    // the coverage badge, offered in the CI/CD settings (main has no coverage)
+    await page.goto(`${P}/-/settings/ci_cd#coverage-badge`);
+    const badge = page.getByRole("img", { name: "Coverage of main" });
+    await expect(badge).toBeVisible();
+    await expect.poll(() => badge.evaluate((i: HTMLImageElement) => i.naturalWidth)).toBeGreaterThan(0);
+    const svg = await page.request.get(`${P}/badges/main/coverage.svg`);
+    expect(svg.headers()["content-type"]).toBe("image/svg+xml");
+    expect(await svg.text()).toContain("coverage: unknown");
+  } finally {
+    if (mrIid) await page.request.put(`${api}/merge_requests/${mrIid}`, { headers: csrf, data: { state_event: "close" } });
+    await page.request.delete(`${api}/repository/branches/${branch}`, { headers: csrf });
+  }
+});

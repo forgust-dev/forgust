@@ -6,6 +6,7 @@ import { api, type S, filesLink, refLink } from "../../api/client";
 import { fetchers, keys } from "../../prefetch";
 import { awaiting, CopyField, NotFound, Q, Spinner } from "../../components/ui";
 import { KeepNav, useSetNav } from "../../shell/nav";
+import { useCiLive } from "../../shell/live";
 import { Blame, Blob, Tree, useBranches, useResolved, useRootEntries } from "./Code";
 import { Overview, ProjectHeader } from "./Overview";
 import { CodeLayout } from "./FileTree";
@@ -17,6 +18,7 @@ import { Members } from "../../components/Members";
 import { RecentBranchBanner, useOpenMrs } from "./MrStack";
 import { settingsPage } from "./settingsPages";
 import { chunk } from "../../lazy";
+import type { AnalyticsTab } from "./Analytics";
 
 // each section loads with its first visit (the repository's home needs none of these)
 const mrs = chunk(() => import("./MergeRequests"));
@@ -58,6 +60,8 @@ const EditFile = edit.page((m) => m.EditFile);
 const smartView = chunk(() => import("./SmartView"));
 const SmartView = smartView.page((m) => m.SmartView);
 const ide = chunk(() => import("./ide/Ide"));
+const analytics = chunk(() => import("./Analytics"));
+const Analytics = analytics.page((m) => m.Analytics);
 const Ide = ide.page((m) => m.Ide);
 
 /**
@@ -99,6 +103,8 @@ export function sectionCode(rest: string): Promise<unknown> | undefined {
       return smartView.preload();
     case "ide":
       return ide.preload();
+    case "analytics":
+      return analytics.preload();
   }
 }
 
@@ -129,6 +135,7 @@ const SECTIONS: Record<string, string> = {
   pipeline_schedules: "Schedules",
   environments: "Environments",
   ide: "Web IDE",
+  analytics: "Analytics",
 };
 
 /** Sections with no breadcrumb: the project's home and the file editor's actions. */
@@ -175,6 +182,8 @@ function ReleaseRoute({ ctx, more }: { ctx: Ctx; more: string[] }) {
 
 export function ProjectPage({ id, fullPath, rest }: { id: number; fullPath: string; rest: string }) {
   const q = useQuery({ queryKey: keys.project(id), queryFn: () => fetchers.project(id) });
+  // every page of the project follows its CI: what CI feeds refreshes as jobs end
+  useCiLive(id);
   const [gitRef, setRef] = useState<string | undefined>();
   const top = rest.split("/")[0];
   // the Smart View's graph takes the room a wide screen has; the web IDE, the whole window
@@ -203,13 +212,19 @@ export function ProjectPage({ id, fullPath, rest }: { id: number; fullPath: stri
                   {section === "" && <Overview ctx={ctx} />}
                   {/* one layout for a folder, a file and its blame: the files beside them stay as you go */}
                   {(section === "tree" || section === "blob" || section === "blame") && (
-                    <CodeLayout ctx={ctx} kind={section === "tree" ? "tree" : "blob"} refAndPath={tail}>
+                    <CodeLayout ctx={ctx} kind={section === "tree" ? "tree" : "blob"} blame={section === "blame"} refAndPath={tail}>
                       {section === "tree" && <TreeRoute ctx={ctx} refAndPath={tail} />}
                       {section === "blob" && <Blob ctx={ctx} refAndPath={tail} />}
                       {section === "blame" && <Blame ctx={ctx} refAndPath={tail} />}
                     </CodeLayout>
                   )}
                   {section === "smart_view" && <SmartView ctx={ctx} />}
+                  {section === "analytics" &&
+                    (more.length <= 1 && ["", "ci", "coverage"].includes(more[0] ?? "") ? (
+                      <Analytics scope={{ api: `/projects/${ctx.p.id}`, web: ctx.web, ctx }} tab={(more[0] || "health") as AnalyticsTab} />
+                    ) : (
+                      <NotFound />
+                    ))}
                   {section === "ide" && (p.can_write_repository ? <Ide ctx={ctx} refAndPath={tail || ref} /> : <NotFound />)}
                   {(section === "edit" || section === "new" || section === "delete") && (p.can_write_repository ? <EditFile ctx={ctx} refAndPath={tail} mode={section} /> : <NotFound />)}
                   {section === "commits" && <Commits ctx={ctx} refAndPath={tail || ref} />}

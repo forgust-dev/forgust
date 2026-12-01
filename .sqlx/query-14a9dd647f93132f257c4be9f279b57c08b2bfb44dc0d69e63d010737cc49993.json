@@ -1,0 +1,83 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT * FROM (\n             SELECT DISTINCT ON (p.ref) p.ref AS \"tag!\", p.iid AS \"iid!\", p.finished_at AS \"finished_at!\",\n                    pipeline_log_coverage(p.id) AS log,\n                    c.lines AS \"lines?\", c.covered AS \"covered?\"\n               FROM ci_pipelines p LEFT JOIN ci_pipeline_coverage c ON c.pipeline_id = p.id\n              WHERE p.project_id = $1 AND p.status = 'success' AND p.finished_at IS NOT NULL\n                AND analytics_pipeline(p.source, p.tag, p.merge_request_id, p.ref, NULL, 'tag')\n              ORDER BY p.ref, p.id DESC\n           ) t WHERE log IS NOT NULL OR \"lines?\" IS NOT NULL\n           ORDER BY \"finished_at!\" DESC LIMIT 20",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "tag!",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "ci_pipelines",
+            "name": "ref"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "iid!",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "ci_pipelines",
+            "name": "iid"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "finished_at!",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "ci_pipelines",
+            "name": "finished_at"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "log",
+        "type_info": "Float8",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 4,
+        "name": "lines?",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "ci_pipeline_coverage",
+            "name": "lines"
+          }
+        }
+      },
+      {
+        "ordinal": 5,
+        "name": "covered?",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "ci_pipeline_coverage",
+            "name": "covered"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Int8"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      true,
+      null,
+      false,
+      false
+    ]
+  },
+  "hash": "14a9dd647f93132f257c4be9f279b57c08b2bfb44dc0d69e63d010737cc49993"
+}

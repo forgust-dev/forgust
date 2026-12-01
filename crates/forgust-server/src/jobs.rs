@@ -262,6 +262,13 @@ impl PostReceive {
             {
                 crate::code_search::indexer::queue(state, self.project_id).await;
             }
+            // contributors count the default branch's commits; a tag can bring a release its merge requests
+            if self.updates.iter().any(|u| {
+                u.name.starts_with("refs/tags/")
+                    || p.default_branch.as_deref().is_some_and(|d| u.name.strip_prefix("refs/heads/") == Some(d))
+            }) {
+                crate::services::contributors::queue(state, self.project_id).await;
+            }
         }
         // push mirrors follow (a pull mirror's updates come through here too)
         if let Err(e) = crate::services::repo_mirrors::after_push(state, self.project_id, &self.updates).await {
@@ -636,6 +643,97 @@ impl TaskHandler for ParseTestReport {
     }
 }
 
+/// Read a finished job's coverage report (Cobertura or JaCoCo).
+#[derive(Debug, Serialize, Deserialize)]
+pub struct ReadCoverageReport {
+    pub build_id: i64,
+}
+
+impl ReadCoverageReport {
+    pub fn request(self) -> JobRequest {
+        JobRequest {
+            task: Self::IDENTIFIER,
+            job_key: Some(format!("coverage-report:{}", self.build_id)),
+            payload: serde_json::to_value(&self).unwrap_or_default(),
+            queue: None,
+            max_attempts: Some(3),
+        }
+    }
+}
+
+impl TaskHandler for ReadCoverageReport {
+    const IDENTIFIER: &'static str = "read_coverage_report";
+
+    async fn run(self, ctx: WorkerContext) -> impl IntoTaskHandlerResult {
+        let state = ctx.get_ext::<AppState>().ok_or("no app state")?;
+        crate::ci::coverage::store(state, self.build_id).await.map_err(|e| e.to_string())?;
+        Ok::<(), String>(())
+    }
+}
+
+/// Count a project's new commits for its contributors (Analytics), and link
+/// merged merge requests to the releases that have them.
+#[derive(Debug, Serialize, Deserialize)]
+pub struct RefreshContributors {
+    pub project_id: i64,
+}
+
+impl RefreshContributors {
+    pub fn request(self) -> JobRequest {
+        JobRequest {
+            task: Self::IDENTIFIER,
+            job_key: Some(format!("contributors:{}", self.project_id)),
+            payload: serde_json::to_value(&self).unwrap_or_default(),
+            // one count at a time: a second one would add the same commits again
+            queue: Some(repo_queue(self.project_id)),
+            max_attempts: Some(3),
+        }
+    }
+}
+
+impl TaskHandler for RefreshContributors {
+    const IDENTIFIER: &'static str = "refresh_contributors";
+
+    async fn run(self, ctx: WorkerContext) -> impl IntoTaskHandlerResult {
+        let state = ctx.get_ext::<AppState>().ok_or("no app state")?;
+        crate::services::contributors::refresh(state, self.project_id).await.map_err(|e| e.to_string())?;
+        Ok::<(), String>(())
+    }
+}
+
+/// Work out the analytics that projects export to `/metrics`: of one project
+/// (just turned on), or of all of them (every 15 minutes).
+#[derive(Debug, Default, Serialize, Deserialize)]
+pub struct RefreshProjectMetrics {
+    #[serde(default)]
+    pub project_id: Option<i64>,
+}
+
+impl RefreshProjectMetrics {
+    pub fn request(self) -> JobRequest {
+        JobRequest {
+            task: Self::IDENTIFIER,
+            job_key: Some(match self.project_id {
+                Some(id) => format!("project-metrics:{id}"),
+                None => "project-metrics".into(),
+            }),
+            payload: serde_json::to_value(&self).unwrap_or_default(),
+            queue: None,
+            max_attempts: Some(3),
+        }
+    }
+}
+
+impl TaskHandler for RefreshProjectMetrics {
+    const IDENTIFIER: &'static str = "refresh_project_metrics";
+
+    async fn run(self, ctx: WorkerContext) -> impl IntoTaskHandlerResult {
+        let state = ctx.get_ext::<AppState>().ok_or("no app state")?;
+        crate::services::project_metrics::refresh(state, self.project_id).await.map_err(|e| e.to_string())?;
+        Ok::<(), String>(())
+    }
+}
+
 /// Read a finished job's security reports: one project at a time,
 /// in order, before its pipeline's resolution.
 #[derive(Debug, Serialize, Deserialize)]
@@ -897,6 +995,9 @@ pub async fn start_worker(state: AppState, concurrency: usize) -> anyhow::Result
         .define_job::<Backup>()
         .define_job::<Ping>()
         .define_job::<ParseTestReport>()
+        .define_job::<ReadCoverageReport>()
+        .define_job::<RefreshContributors>()
+        .define_job::<RefreshProjectMetrics>()
         .define_job::<DeliverWebhook>()
         .define_job::<StartBridge>()
         .define_job::<SendEmail>()
@@ -909,7 +1010,7 @@ pub async fn start_worker(state: AppState, concurrency: usize) -> anyhow::Result
         .define_job::<crate::services::repo_mirrors::MirrorUpdate>()
         .define_job::<crate::services::repo_mirrors::MirrorSweep>()
         .with_crontab(
-            "*/5 * * * * cleanup\n17 * * * * maintenance_sweep\n* * * * * ci_sweep\n43 */6 * * * update_check {report:false}\n29 */6 * * * mirror_vulnerability_dbs {report:false}\n*/5 * * * * mirror_sweep",
+            "*/5 * * * * cleanup\n17 * * * * maintenance_sweep\n* * * * * ci_sweep\n43 */6 * * * update_check {report:false}\n29 */6 * * * mirror_vulnerability_dbs {report:false}\n*/5 * * * * mirror_sweep\n*/15 * * * * refresh_project_metrics {}",
         )?
         .listen_os_shutdown_signals(false)
         // a worker that stops answering (a restart, a crash) gives its jobs back

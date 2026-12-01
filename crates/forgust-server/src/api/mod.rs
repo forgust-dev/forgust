@@ -2,10 +2,12 @@
 
 pub mod admin;
 pub mod ai_review;
+pub mod analytics;
 pub mod auth;
 pub mod avatars;
 pub mod awards;
 pub mod ci;
+pub mod coverage;
 pub mod dto;
 pub mod environments;
 pub mod groups;
@@ -242,6 +244,17 @@ pub fn router() -> Router<AppState> {
         .route("/projects/{id}/pipelines/{iid}/test_report", get(tests::pipeline_tests))
         .route("/projects/{id}/pipelines/{iid}/test_cases", get(tests::pipeline_test_cases))
         .route("/projects/{id}/merge_requests/{iid}/test_summary", get(tests::mr_tests))
+        .route("/projects/{id}/merge_requests/{iid}/coverage", get(coverage::mr_line_coverage))
+        .route("/projects/{id}/merge_requests/{iid}/coverage_change", get(coverage::mr_coverage_change))
+        .route("/projects/{id}/analytics/health", get(analytics::project_health))
+        .route("/projects/{id}/analytics/ci", get(analytics::project_ci))
+        .route("/projects/{id}/analytics/coverage", get(analytics::project_coverage))
+        .route("/projects/{id}/analytics/contributors", get(analytics::project_contributors))
+        .route("/projects/{id}/analytics/metrics", get(analytics::metrics_export).put(analytics::set_metrics_export))
+        .route("/groups/{id}/analytics/health", get(analytics::group_health))
+        .route("/groups/{id}/analytics/ci", get(analytics::group_ci))
+        .route("/groups/{id}/analytics/contributors", get(analytics::group_contributors))
+        .route("/groups/{id}/analytics/projects", get(analytics::group_project_summaries))
         .route("/projects/{id}/milestones", get(milestones::list).post(milestones::create))
         .route("/projects/{id}/milestones/{milestone_id}", get(milestones::show).put(milestones::update).delete(milestones::delete))
         .route("/projects/{id}/releases", get(releases::list).post(releases::create))

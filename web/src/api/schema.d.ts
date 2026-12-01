@@ -1206,6 +1206,74 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/groups/{id}/analytics/ci": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** A group's CI over a period, across its projects and those of its subgroups whose code the viewer may read. */
+        get: operations["group_ci"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/groups/{id}/analytics/contributors": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** A group's contributors over a period, across its projects and those of its subgroups whose code the viewer may read: one person per commit email across projects. */
+        get: operations["group_contributors"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/groups/{id}/analytics/health": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** A group's health over a period, across its projects and those of its subgroups whose code the viewer may read (the same numbers as a project's). */
+        get: operations["group_health"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/groups/{id}/analytics/projects": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** A group's projects side by side over a period: merges and time to merge, open issues and merge requests, pipelines, the default branch's coverage. */
+        get: operations["group_project_summaries"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/groups/{id}/avatar": {
         parameters: {
             query?: never;
@@ -1834,6 +1902,92 @@ export interface paths {
         get: operations["get"];
         /** Turn AI review on or off for the project. */
         put: operations["set"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/projects/{id}/analytics/ci": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** A project's CI over a period: pipeline durations (median, 95th percentile) and outcomes per week, the jobs that run most with their failures and durations, stage durations, how long jobs wait for a runner by tags, artifact bytes per week. Forgust's own pipelines and child pipelines are left out; a job counts by its latest attempt. */
+        get: operations["project_ci"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/projects/{id}/analytics/contributors": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** A project's contributors over a period: commit authors of the default branch (new, returning, the fewest who wrote half the commits), active authors per week, reviewers, and how long merged work waited for a release (all of it, and fixes). The commits are counted in the background: right after an upgrade or a first push, `counted` is false and a count is on its way. */
+        get: operations["project_contributors"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/projects/{id}/analytics/coverage": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** A project's coverage over a period: per day, the last finished pipeline of the default branch with a coverage (the average its jobs read from their logs, and the lines of its coverage reports), each job's when several report one, and the newest tags'. */
+        get: operations["project_coverage"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/projects/{id}/analytics/health": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** A project's health over a period: time to first response and to first review, time to merge, open issues and merge requests by age, activity per week, release cadence. Confidential issues, internal notes and what bots wrote are left out. */
+        get: operations["project_health"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/projects/{id}/analytics/metrics": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Whether the project's analytics are in the instance's Prometheus metrics (Maintainers). */
+        get: operations["metrics_export"];
+        /** Put the project's analytics in the instance's Prometheus metrics, or take them out (Maintainers): gauges labelled with the project's path, over the last 30 days, worked out every 15 minutes. Whoever reads `/metrics` sees them, so they are off by default. */
+        put: operations["set_metrics_export"];
         post?: never;
         delete?: never;
         options?: never;
@@ -2661,6 +2815,40 @@ export interface paths {
         };
         /** The commits of one version of a merge request (the latest by default), up to 500. */
         get: operations["commits"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/projects/{id}/merge_requests/{iid}/coverage": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Covered and uncovered lines of a merge request's changed files, at a version's head, from its pipeline's coverage reports. */
+        get: operations["mr_line_coverage"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/projects/{id}/merge_requests/{iid}/coverage_change": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** A merge request's coverage (from its jobs' logs) against its target branch's. */
+        get: operations["mr_coverage_change"];
         put?: never;
         post?: never;
         delete?: never;
@@ -6132,6 +6320,8 @@ export interface components {
             jobs_running: number;
             /** @description The last 30 days, oldest first (days without pipelines included). */
             pipelines_per_day: components["schemas"]["PipelineDay"][];
+            /** @description How long jobs waited for a runner in the last 30 days, by the tags they asked for. */
+            queue_by_tags: components["schemas"]["QueueTime"][];
             /** Format: int64 */
             runners: number;
             /**
@@ -6141,6 +6331,25 @@ export interface components {
             runners_online: number;
             /** Format: int64 */
             runners_paused: number;
+        };
+        CiAnalytics: {
+            /** @description The jobs that failed most (allowed failures after), at most 10. */
+            failing: components["schemas"]["JobStats"][];
+            /**
+             * Format: int64
+             * @description The newest pipeline of the default branch that passed: its critical path is shown.
+             */
+            latest_default_pipeline_iid?: number | null;
+            pipelines: components["schemas"]["PipelineTotals"];
+            queue: components["schemas"]["QueueTime"][];
+            ref_kind: components["schemas"]["RefKind"];
+            /** Format: date-time */
+            since: string;
+            /** @description The jobs with the longest median duration, at most 10. */
+            slowest: components["schemas"]["JobStats"][];
+            stages: components["schemas"]["StageStats"][];
+            /** @description Every week of the period, oldest first, named by its Monday. */
+            weeks: components["schemas"]["CiWeek"][];
         };
         CiSettingsBody: {
             /** @description Cancel older pipelines of a branch when a new commit's pipeline starts. */
@@ -6157,6 +6366,25 @@ export interface components {
             /** @description Merge requests merge through a merge train (needs pipelines to succeed). */
             merge_trains_enabled?: boolean;
             only_merge_if_pipeline_succeeds: boolean;
+        };
+        CiWeek: {
+            /**
+             * Format: int64
+             * @description Artifacts (not job logs) uploaded that week, in bytes.
+             */
+            artifact_bytes: number;
+            /** Format: double */
+            duration_p50?: number | null;
+            /** Format: double */
+            duration_p95?: number | null;
+            /** Format: int64 */
+            failed: number;
+            /** Format: int64 */
+            other: number;
+            /** Format: int64 */
+            success: number;
+            /** Format: date */
+            week: string;
         };
         CleanupPolicy: {
             enabled: boolean;
@@ -6341,6 +6569,84 @@ export interface components {
             total: number;
             username: string;
         };
+        Contributor: {
+            /** Format: int64 */
+            commits: number;
+            /**
+             * Format: date
+             * @description Their first commit on the default branch.
+             */
+            first_day: string;
+            /** @description The name in their latest commit. */
+            name: string;
+            /** @description Their account, when one has the commit email confirmed. */
+            username?: string | null;
+        };
+        ContributorWeek: {
+            /**
+             * Format: int64
+             * @description People who committed that week.
+             */
+            active: number;
+            /**
+             * Format: int64
+             * @description Of them, those whose first commit it was.
+             */
+            new: number;
+            /** Format: date */
+            week: string;
+        };
+        Contributors: {
+            /** Format: int64 */
+            authors: number;
+            /**
+             * Format: int64
+             * @description The fewest authors who wrote half of the period's commits.
+             */
+            bus_factor?: number | null;
+            /**
+             * Format: int64
+             * @description Commits of the period on the default branch (merges left out).
+             */
+            commits: number;
+            /** @description The commits of the default branch have been counted (false right after an upgrade or a first push: counting runs in the background). */
+            counted: boolean;
+            /** @description Of them, fixes: a title starting with `fix` (Conventional Commits) or a `bug` label. */
+            fix_to_release: components["schemas"]["Timing"];
+            /** @description Merge requests released in the period: from their merge to the release that has them. */
+            merge_to_release: components["schemas"]["Timing"];
+            /**
+             * Format: int64
+             * @description Authors whose first commit is in the period.
+             */
+            new_authors: number;
+            /**
+             * Format: int64
+             * @description Authors who had committed before the period too.
+             */
+            returning_authors: number;
+            /**
+             * Format: int64
+             * @description The fewest reviewers who did half of the period's reviews.
+             */
+            review_bus_factor?: number | null;
+            /** Format: int64 */
+            reviewers: number;
+            /**
+             * Format: int64
+             * @description Merge requests reviewed in the period, counted once per reviewer.
+             */
+            reviews: number;
+            /** Format: date-time */
+            since: string;
+            /** @description The authors with the most commits in the period, at most 20. */
+            top: components["schemas"]["Contributor"][];
+            /** @description The reviewers with the most reviews, at most 20. */
+            top_reviewers: components["schemas"]["ReviewerCount"][];
+            /** @description The history is longer than the count reads: only its newest commits count. */
+            truncated: boolean;
+            weeks: components["schemas"]["ContributorWeek"][];
+        };
         Counts: {
             /** Format: int64 */
             issues: number;
@@ -6348,6 +6654,67 @@ export interface components {
             merge_requests: number;
             /** Format: int64 */
             projects: number;
+        };
+        CoverageAt: {
+            /**
+             * Format: double
+             * @description The average of the pipeline's jobs that read a coverage from their log (`coverage:`).
+             */
+            coverage: number;
+            /** Format: int64 */
+            pipeline_iid: number;
+        };
+        CoverageDay: components["schemas"]["CoveragePoint"] & {
+            /** Format: date */
+            day: string;
+        };
+        CoverageHistory: {
+            /** @description The default branch: per day, its last finished pipeline with a coverage, oldest first. */
+            days: components["schemas"]["CoverageDay"][];
+            /** @description Per job, when more than one job of those pipelines reports a coverage. */
+            jobs: components["schemas"]["JobCoverage"][];
+            /** Format: date-time */
+            since: string;
+            /** @description The newest tags with a coverage, newest first (at most 20). */
+            tags: components["schemas"]["TagCoverage"][];
+        };
+        /**
+         * @description One pipeline's coverage: the average of what its jobs read from their
+         *     logs (`coverage:`), and the lines of its coverage reports.
+         */
+        CoveragePoint: {
+            /**
+             * Format: double
+             * @description Percent, from the job logs.
+             */
+            coverage?: number | null;
+            /** Format: int32 */
+            covered?: number | null;
+            /** Format: date-time */
+            finished_at: string;
+            /** Format: int32 */
+            lines?: number | null;
+            /**
+             * Format: double
+             * @description What to show, in percent: the line coverage of the reports, else the job logs'.
+             */
+            percent?: number | null;
+            /** Format: int64 */
+            pipeline_iid: number;
+        };
+        /** @description What a job's coverage report holds, for its page. */
+        CoverageReportInfo: {
+            /** @description Set when a report could not be read. */
+            error?: string | null;
+            /** Format: int32 */
+            files: number;
+            /** @description Read only in part: the report or the repository is larger than the limits. */
+            truncated: boolean;
+            /**
+             * Format: int32
+             * @description Files of the report that match no file of the repository.
+             */
+            unresolved: number;
         };
         CreateAccessToken: {
             access_level: string;
@@ -6716,6 +7083,14 @@ export interface components {
             /** @description The file's path before a `move`. */
             previous_path?: string | null;
         };
+        FileCoverage: {
+            /** @description How many times each line ran: 0 is a line not covered. */
+            hits: number[];
+            /** @description Line numbers (new side), ascending. */
+            lines: number[];
+            /** @description The file's path in the repository. */
+            path: string;
+        };
         FileList: {
             commit: string;
             paths: string[];
@@ -6840,6 +7215,12 @@ export interface components {
             visibility: string;
             web_url: string;
         };
+        GroupProjects: {
+            limit: number;
+            projects: components["schemas"]["ProjectSummary"][];
+            /** @description The group has more projects than its analytics count: only the `limit` most active are. */
+            truncated: boolean;
+        };
         GroupRenovate: {
             /** @description Dependency updates are on for the group's projects that never chose, and new ones. */
             enabled: boolean;
@@ -6896,6 +7277,24 @@ export interface components {
             name: string;
             /** @description ok, warn or fail */
             status: string;
+        };
+        /** @description One week (from Monday) of activity. */
+        HealthWeek: {
+            /** Format: int64 */
+            issues_closed: number;
+            /** Format: int64 */
+            issues_opened: number;
+            /**
+             * Format: double
+             * @description Median time to merge of the merge requests merged that week, in seconds.
+             */
+            merge_p50?: number | null;
+            /** Format: int64 */
+            merge_requests_merged: number;
+            /** Format: int64 */
+            merge_requests_opened: number;
+            /** Format: date */
+            week: string;
         };
         HistoryStart: {
             /** Format: date-time */
@@ -7105,6 +7504,27 @@ export interface components {
             assignees: components["schemas"]["UserBrief"][];
             labels: components["schemas"]["Label"][];
         };
+        IssueHealth: {
+            /**
+             * Format: int64
+             * @description Closed in the period (and still closed).
+             */
+            closed: number;
+            /** @description Opened in the period: until someone other than the author commented or closed it. */
+            first_response: components["schemas"]["Timing"];
+            /** @description Every open issue, by age. */
+            open_age: components["schemas"]["OpenAge"];
+            /**
+             * Format: int64
+             * @description Opened in the period.
+             */
+            opened: number;
+            /**
+             * Format: int64
+             * @description Opened in the period, still open, and no one else has answered.
+             */
+            waiting: number;
+        };
         IssueList: {
             /** Format: int64 */
             closed: number;
@@ -7148,11 +7568,23 @@ export interface components {
             /** Format: date-time */
             updated_at: string;
         };
+        /** @description One job's log coverage per day, when several jobs report one. */
+        JobCoverage: {
+            days: components["schemas"]["JobCoverageDay"][];
+            name: string;
+        };
+        JobCoverageDay: {
+            /** Format: double */
+            coverage: number;
+            /** Format: date */
+            day: string;
+        };
         JobDetail: components["schemas"]["JobDto"] & {
             artifacts: components["schemas"]["Artifact"][];
             /** @description Attempts of this job, newest first (ids). */
             attempts: number[];
             can_run: boolean;
+            coverage_report?: components["schemas"]["CoverageReportInfo"] | null;
             image?: string | null;
             /** Format: int64 */
             pipeline_iid: number;
@@ -7224,6 +7656,24 @@ export interface components {
             action: string;
             name: string;
             url?: string | null;
+        };
+        /** @description A job, by name, over the period. */
+        JobStats: {
+            /**
+             * Format: int64
+             * @description Failed where failing is allowed (`allow_failure`): the pipeline passes.
+             */
+            allowed_failures: number;
+            duration: components["schemas"]["Spread"];
+            /** Format: int64 */
+            failed: number;
+            name: string;
+            /**
+             * Format: int64
+             * @description Latest attempts that passed or failed.
+             */
+            runs: number;
+            stage: string;
         };
         JobTestCases: {
             /** Format: int64 */
@@ -7613,6 +8063,42 @@ export interface components {
             /** @description The source head the user reviewed (from merge_status.head_sha). */
             sha?: string | null;
         };
+        MergeRequestHealth: {
+            /**
+             * Format: int64
+             * @description Closed without merging in the period.
+             */
+            closed: number;
+            /**
+             * @description Opened in the period: until someone other than the author commented,
+             *     approved, asked for changes, closed or merged it.
+             */
+            first_response: components["schemas"]["Timing"];
+            /**
+             * @description Opened in the period: until someone other than the author approved,
+             *     asked for changes, commented on a line of the diff, or merged it.
+             */
+            first_review: components["schemas"]["Timing"];
+            /**
+             * Format: int64
+             * @description Merged in the period.
+             */
+            merged: number;
+            /** @description Every open merge request, by age. */
+            open_age: components["schemas"]["OpenAge"];
+            /**
+             * Format: int64
+             * @description Opened in the period.
+             */
+            opened: number;
+            /** @description Merged in the period: from opening to merge. */
+            time_to_merge: components["schemas"]["Timing"];
+            /**
+             * Format: int64
+             * @description Opened in the period, still open, and not reviewed yet.
+             */
+            waiting_review: number;
+        };
         MergeStatus: {
             approval_rules: components["schemas"]["RuleStatus"][];
             /** @description Human-readable reasons it cannot be merged yet. */
@@ -7638,6 +8124,15 @@ export interface components {
             /** Format: int64 */
             unresolved_threads: number;
             user_can_merge: boolean;
+        };
+        MetricsExport: {
+            /** @description The instance serves `/metrics` (`[telemetry] metrics`). */
+            available: boolean;
+            /** @description The project's analytics are in the instance's Prometheus metrics. */
+            enabled: boolean;
+        };
+        MetricsExportBody: {
+            enabled: boolean;
         };
         Milestone: {
             /** Format: int64 */
@@ -7763,6 +8258,10 @@ export interface components {
             /** Format: int64 */
             opened: number;
         };
+        MrCoverageChange: {
+            base?: components["schemas"]["CoverageAt"] | null;
+            head?: components["schemas"]["CoverageAt"] | null;
+        };
         MrDetail: components["schemas"]["MergeRequest"] & {
             approvals: components["schemas"]["Approval"][];
             approved_by_me: boolean;
@@ -7798,6 +8297,17 @@ export interface components {
             start_sha: string;
             /** Format: int32 */
             version: number;
+        };
+        MrLineCoverage: {
+            /** @description The changed files that the reports cover. */
+            files: components["schemas"]["FileCoverage"][];
+            /**
+             * Format: int64
+             * @description The pipeline of that commit whose jobs reported coverage.
+             */
+            pipeline_iid?: number | null;
+            /** @description The commit the lines are of: the version's head. */
+            sha?: string | null;
         };
         MrListItem: components["schemas"]["MergeRequest"] & {
             assignees: components["schemas"]["UserBrief"][];
@@ -8031,6 +8541,34 @@ export interface components {
             target_type: string;
             title: string;
         };
+        /** @description Open items by age. */
+        OpenAge: {
+            /**
+             * Format: int64
+             * @description 7 to 30 days.
+             */
+            month: number;
+            /**
+             * Format: int64
+             * @description Over a year.
+             */
+            older: number;
+            /**
+             * Format: int64
+             * @description 30 to 90 days.
+             */
+            quarter: number;
+            /**
+             * Format: int64
+             * @description Opened in the last 7 days.
+             */
+            week: number;
+            /**
+             * Format: int64
+             * @description 90 days to a year.
+             */
+            year: number;
+        };
         /**
          * @description What an import brings besides the repository (all on by default, but the mirror and the
          *     Smart View: the import page turns the Smart View on).
@@ -8260,6 +8798,21 @@ export interface components {
             /** @description One per job that uploaded a report. */
             jobs: components["schemas"]["TestReport"][];
         };
+        PipelineTotals: {
+            /** @description Of the pipelines that passed or failed: from their start to their end. */
+            duration: components["schemas"]["Spread"];
+            /** Format: int64 */
+            failed: number;
+            /**
+             * Format: int64
+             * @description Canceled, skipped, still running or waiting.
+             */
+            other: number;
+            /** Format: int64 */
+            success: number;
+            /** Format: int64 */
+            total: number;
+        };
         PolicyRequest: {
             max_visibility?: string | null;
             project_creation_level: string;
@@ -8363,6 +8916,21 @@ export interface components {
             visibility: string;
             web_url: string;
         };
+        ProjectHealth: {
+            issues: components["schemas"]["IssueHealth"];
+            merge_requests: components["schemas"]["MergeRequestHealth"];
+            releases: components["schemas"]["ReleaseCadence"];
+            /**
+             * Format: date-time
+             * @description Start of the period (it ends now).
+             */
+            since: string;
+            /**
+             * @description Every week of the period, oldest first, named by its Monday: the first one counts from `since`
+             *     only, so the weeks add up to the period's totals.
+             */
+            weeks: components["schemas"]["HealthWeek"][];
+        };
         ProjectHit: {
             description: string;
             full_path: string;
@@ -8418,6 +8986,41 @@ export interface components {
             repository_bytes: number;
             /** Format: int64 */
             total_bytes: number;
+        };
+        /** @description One project of a group's analytics, side by side with the others. */
+        ProjectSummary: {
+            /**
+             * Format: double
+             * @description The default branch's latest coverage, in percent: from its coverage reports, else from its job logs.
+             */
+            coverage?: number | null;
+            full_path: string;
+            /** Format: date-time */
+            last_activity_at: string;
+            /**
+             * Format: int64
+             * @description Merged in the period.
+             */
+            merge_requests_merged: number;
+            name: string;
+            /** Format: int64 */
+            open_issues: number;
+            /** Format: int64 */
+            open_merge_requests: number;
+            /** Format: int64 */
+            pipelines_failed: number;
+            /**
+             * Format: int64
+             * @description Pipelines of the period that passed and that failed (Forgust's own left out).
+             */
+            pipelines_success: number;
+            /** Format: int64 */
+            project_id: number;
+            /**
+             * Format: double
+             * @description Of them, the median time from opening to merge, in seconds.
+             */
+            time_to_merge_p50?: number | null;
         };
         ProjectsBody: {
             /** @description A user, group or organization; empty: every project the token can read. */
@@ -8501,6 +9104,12 @@ export interface components {
             /** @description Refuse commits without a verified signature. */
             reject_unsigned_commits?: boolean;
         };
+        /** @description How long jobs waited for a runner (from pending to picked up), by the tags they asked for. */
+        QueueTime: {
+            /** @description The job's tags, sorted; none: any runner that takes untagged jobs. */
+            tags: string[];
+            wait: components["schemas"]["Spread"];
+        };
         /** @description A quota and what it holds. */
         QuotaUse: {
             /** @description The project, or the top-level group or personal namespace (its path). */
@@ -8555,6 +9164,12 @@ export interface components {
             /** @description One of the account's recovery codes (case, dashes and spaces do not matter). */
             code: string;
         };
+        /**
+         * @description Which pipelines: of every ref, of the default branch, of merge requests,
+         *     of tags, or of the other branches (`analytics_pipeline` in SQL).
+         * @enum {string}
+         */
+        RefKind: "all" | "default" | "merge_request" | "tag" | "other";
         RefResolved: {
             commit: string;
             path: string;
@@ -8602,6 +9217,21 @@ export interface components {
             /** Format: date-time */
             updated_at: string;
         };
+        ReleaseCadence: {
+            /**
+             * Format: int64
+             * @description Released in the period.
+             */
+            count: number;
+            /**
+             * Format: double
+             * @description Median time between two releases of the period, in seconds.
+             */
+            interval_p50?: number | null;
+            latest?: components["schemas"]["ReleasePoint"] | null;
+            /** @description Releases of the period, newest first (at most 100). */
+            releases: components["schemas"]["ReleasePoint"][];
+        };
         ReleaseDto: components["schemas"]["Release"] & {
             commit?: components["schemas"]["CommitBrief"] | null;
             description_html: string;
@@ -8622,6 +9252,13 @@ export interface components {
             /** Format: int64 */
             release_id: number;
             url: string;
+        };
+        ReleasePoint: {
+            /** @description The project it belongs to (a group's releases come from several). */
+            project_path: string;
+            /** Format: date-time */
+            released_at: string;
+            tag_name: string;
         };
         RenovateRun: {
             /** Format: date-time */
@@ -8790,6 +9427,15 @@ export interface components {
             review_note_id?: number | null;
             /** @description unreviewed, reviewed (commented), requested_changes or approved */
             state: string;
+        };
+        ReviewerCount: {
+            name: string;
+            /**
+             * Format: int64
+             * @description Merge requests they reviewed (approved, asked for changes, commented on a line, merged).
+             */
+            reviews: number;
+            username: string;
         };
         RuleBody: {
             /** Format: int32 */
@@ -9178,6 +9824,15 @@ export interface components {
             visibility: string;
             web_url: string;
         };
+        /** @description A duration over the runs it was measured on, in seconds. */
+        Spread: {
+            /** Format: int64 */
+            count: number;
+            /** Format: double */
+            p50?: number | null;
+            /** Format: double */
+            p95?: number | null;
+        };
         SshKey: {
             /** Format: date-time */
             created_at: string;
@@ -9234,6 +9889,11 @@ export interface components {
             position: number;
             size: number;
             trunk: string;
+        };
+        /** @description A stage, by name: from its first job's start to its last job's end, per pipeline. */
+        StageStats: {
+            duration: components["schemas"]["Spread"];
+            stage: string;
         };
         StartBody: {
             /** @description Target paths changed after the dry run (row id → path). */
@@ -9331,6 +9991,9 @@ export interface components {
             /** Format: date-time */
             updated_at: string;
         };
+        TagCoverage: components["schemas"]["CoveragePoint"] & {
+            tag: string;
+        };
         TagDto: {
             annotated: boolean;
             commit?: components["schemas"]["CommitSummary"] | null;
@@ -9398,6 +10061,24 @@ export interface components {
             stage: string;
             /** Format: int32 */
             total: number;
+        };
+        /** @description How long something took, over the items it happened to. */
+        Timing: {
+            /**
+             * Format: int64
+             * @description Items it happened to.
+             */
+            count: number;
+            /**
+             * Format: double
+             * @description Median, in seconds.
+             */
+            p50?: number | null;
+            /**
+             * Format: double
+             * @description 90th percentile, in seconds.
+             */
+            p90?: number | null;
         };
         Todo: {
             /** @description assigned, review_requested or mentioned */
@@ -11502,6 +12183,96 @@ export interface operations {
             };
         };
     };
+    group_ci: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The period, in days up to now: 7 to 365 (90 by default). */
+                days: number | null;
+                /** @description The pipelines of every ref (default), of the default branch, of merge requests, of tags, or of the other branches. */
+                ref_kind: components["schemas"]["RefKind"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CiAnalytics"];
+                };
+            };
+        };
+    };
+    group_contributors: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The period, in days up to now: 7 to 365 (90 by default). */
+                days: number | null;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Contributors"];
+                };
+            };
+        };
+    };
+    group_health: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The period, in days up to now: 7 to 365 (90 by default). */
+                days: number | null;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProjectHealth"];
+                };
+            };
+        };
+    };
+    group_project_summaries: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The period, in days up to now: 7 to 365 (90 by default). */
+                days: number | null;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["GroupProjects"];
+                };
+            };
+        };
+    };
     group_avatar: {
         parameters: {
             query?: never;
@@ -12575,6 +13346,138 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["AiReviewSettings"];
+                };
+            };
+        };
+    };
+    project_ci: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The period, in days up to now: 7 to 365 (90 by default). */
+                days: number | null;
+                /** @description The pipelines of every ref (default), of the default branch, of merge requests, of tags, or of the other branches. */
+                ref_kind: components["schemas"]["RefKind"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CiAnalytics"];
+                };
+            };
+        };
+    };
+    project_contributors: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The period, in days up to now: 7 to 365 (90 by default). */
+                days: number | null;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Contributors"];
+                };
+            };
+        };
+    };
+    project_coverage: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The period, in days up to now: 7 to 365 (90 by default). */
+                days: number | null;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CoverageHistory"];
+                };
+            };
+        };
+    };
+    project_health: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The period, in days up to now: 7 to 365 (90 by default). */
+                days: number | null;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProjectHealth"];
+                };
+            };
+        };
+    };
+    metrics_export: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MetricsExport"];
+                };
+            };
+        };
+    };
+    set_metrics_export: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["MetricsExportBody"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MetricsExport"];
                 };
             };
         };
@@ -13910,6 +14813,47 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["CommitInfo"][];
+                };
+            };
+        };
+    };
+    mr_line_coverage: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description A diff version (the latest by default). */
+                version: number | null;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MrLineCoverage"];
+                };
+            };
+        };
+    };
+    mr_coverage_change: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MrCoverageChange"];
                 };
             };
         };

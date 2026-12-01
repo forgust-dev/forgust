@@ -267,3 +267,23 @@ test("tips go with a click, and do not come back when a popover closes", async (
   await page.waitForTimeout(600);
   await expect(tip).toHaveCount(0);
 });
+
+test("every page names its tab, what it shows first", async ({ page }) => {
+  // a list page: its title, its project, the site
+  await page.goto(`${P}/-/merge_requests`);
+  await expect(page).toHaveTitle(`Merge requests · ${P.slice(1)} · Forgust`);
+  // a page of one thing: its own name (the seed's first merge request)
+  await page.goto(`${P}/-/merge_requests/1`);
+  await expect(page).toHaveTitle(`Checkout with discounts · Merge request !1 · ${P.slice(1)} · Forgust`);
+  // a file at a branch
+  await page.goto(`${P}/-/blob/main/README.md`);
+  await expect(page).toHaveTitle(`README.md at main · ${P.slice(1)} · Forgust`);
+  // what is not there says so, though its page named itself first
+  await page.goto(`${P}/-/pipelines/999999`);
+  await expect(page).toHaveTitle(`Not found · ${P.slice(1)} · Forgust`);
+  // outside a project: the page, then the site
+  await page.goto("/new/project");
+  await expect(page).toHaveTitle("New project · Forgust");
+  // a field that holds a path is kept as typed
+  await expect(page.getByLabel("Path")).toHaveAttribute("autocapitalize", "none");
+});

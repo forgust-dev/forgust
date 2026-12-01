@@ -1063,8 +1063,18 @@ pub async fn set_build_user(e: impl PgExecutor<'_>, id: i64, user_id: i64) -> Re
     Ok(())
 }
 
-pub async fn mark_retried(e: impl PgExecutor<'_>, id: i64) -> Result<()> {
-    sqlx::query!("UPDATE ci_builds SET retried = true WHERE id = $1", id).execute(e).await?;
+/// Mark a job replaced by a newer attempt; its coverage report stops counting in its pipeline's.
+pub async fn mark_retried(conn: &mut PgConnection, id: i64) -> Result<()> {
+    let r = sqlx::query!(
+        r#"UPDATE ci_builds SET retried = true WHERE id = $1
+           RETURNING pipeline_id, EXISTS (SELECT 1 FROM ci_build_coverage_reports c WHERE c.build_id = $1) AS "reported!""#,
+        id
+    )
+    .fetch_one(&mut *conn)
+    .await?;
+    if r.reported {
+        crate::analytics_ci::refresh_pipeline_coverage(&mut *conn, r.pipeline_id).await?;
+    }
     Ok(())
 }
 
@@ -1792,6 +1802,180 @@ pub async fn coverages(e: impl PgExecutor<'_>, ids: &[i64]) -> Result<Vec<(i64, 
         .into_iter()
         .filter_map(|r| r.coverage.map(|c| (r.id, c)))
         .collect())
+}
+
+/// A pipeline's coverage: the average of its latest jobs that read one from
+/// their log (as the pipeline page shows it).
+#[derive(Debug, Clone)]
+pub struct PipelineCoverage {
+    pub id: i64,
+    pub iid: i64,
+    pub coverage: f64,
+}
+
+/// The newest pipeline of a commit (a merge request's head) with a coverage:
+/// a finished one first, as a running one averages only part of its jobs.
+pub async fn head_coverage(e: impl PgExecutor<'_>, project_id: i64, sha: &str) -> Result<Option<PipelineCoverage>> {
+    Ok(sqlx::query!(
+        r#"SELECT p.id, p.iid, AVG(b.coverage) AS "coverage!"
+             FROM ci_pipelines p JOIN ci_builds b ON b.pipeline_id = p.id
+            WHERE p.project_id = $1 AND p.sha = $2 AND NOT p.tag AND NOT is_system_source(p.source)
+              AND NOT b.retried AND b.coverage IS NOT NULL
+            GROUP BY p.id
+            ORDER BY p.status IN ('success', 'failed', 'canceled', 'skipped') DESC, p.id DESC LIMIT 1"#,
+        project_id,
+        sha
+    )
+    .fetch_optional(e)
+    .await?
+    .map(|r| PipelineCoverage { id: r.id, iid: r.iid, coverage: r.coverage }))
+}
+
+/// The newest finished pipeline of a branch (a merge request's target, not
+/// a merge request's own) with a coverage: walked newest first, each averaged
+/// on its own, so that the search stops at the first.
+pub async fn branch_coverage(e: impl PgExecutor<'_>, project_id: i64, branch: &str) -> Result<Option<PipelineCoverage>> {
+    Ok(sqlx::query!(
+        r#"SELECT p.id, p.iid, c.coverage AS "coverage!"
+             FROM ci_pipelines p
+             CROSS JOIN LATERAL (SELECT AVG(b.coverage) AS coverage FROM ci_builds b
+                                  WHERE b.pipeline_id = p.id AND NOT b.retried AND b.coverage IS NOT NULL) c
+            WHERE p.project_id = $1 AND p.ref = $2 AND NOT p.tag AND NOT is_system_source(p.source)
+              AND p.source <> 'merge_request_event' AND p.status IN ('success', 'failed')
+              AND c.coverage IS NOT NULL
+            ORDER BY p.id DESC LIMIT 1"#,
+        project_id,
+        branch
+    )
+    .fetch_optional(e)
+    .await?
+    .map(|r| PipelineCoverage { id: r.id, iid: r.iid, coverage: r.coverage }))
+}
+
+/// The coverage a badge shows: the newest successful pipeline of a ref (a
+/// branch or a tag), and the average of its latest jobs' coverage (of `job`
+/// only, when named); none when it has none.
+pub async fn badge_coverage(e: impl PgExecutor<'_>, project_id: i64, git_ref: &str, job: Option<&str>) -> Result<Option<f64>> {
+    Ok(sqlx::query!(
+        r#"SELECT (SELECT AVG(b.coverage) FROM ci_builds b
+                    WHERE b.pipeline_id = p.id AND NOT b.retried AND ($3::text IS NULL OR b.name = $3)) AS coverage
+             FROM ci_pipelines p
+            WHERE p.project_id = $1 AND p.ref = $2 AND p.status = 'success'
+              AND NOT is_system_source(p.source) AND p.source <> 'merge_request_event'
+            ORDER BY p.id DESC LIMIT 1"#,
+        project_id,
+        git_ref,
+        job
+    )
+    .fetch_optional(e)
+    .await?
+    .and_then(|r| r.coverage))
+}
+
+/// One file of a coverage report: its lines, ascending, and their hits.
+#[derive(Debug, Clone, PartialEq)]
+pub struct CoverageFile {
+    pub path: String,
+    pub lines: Vec<i32>,
+    pub hits: Vec<i32>,
+}
+
+pub struct NewCoverageReport<'a> {
+    pub build_id: i64,
+    pub pipeline_id: i64,
+    pub unresolved: i32,
+    /// Past a limit (the report's or the repository's size): the rest is left out.
+    pub truncated: bool,
+    pub error: Option<&'a str>,
+}
+
+/// Store a job's coverage report (in place of one stored before).
+pub async fn set_coverage_report(conn: &mut PgConnection, r: NewCoverageReport<'_>, files: &[CoverageFile]) -> Result<()> {
+    let NewCoverageReport { build_id, pipeline_id, unresolved, truncated, error } = r;
+    sqlx::query!(
+        "INSERT INTO ci_build_coverage_reports (build_id, pipeline_id, files, unresolved, truncated, error)
+         VALUES ($1, $2, $3, $4, $5, $6)
+         ON CONFLICT (build_id) DO UPDATE SET files = $3, unresolved = $4, truncated = $5, error = $6, created_at = now()",
+        build_id,
+        pipeline_id,
+        files.len() as i32,
+        unresolved,
+        truncated,
+        error
+    )
+    .execute(&mut *conn)
+    .await?;
+    sqlx::query!("DELETE FROM ci_build_coverage_files WHERE build_id = $1", build_id).execute(&mut *conn).await?;
+    // a thousand files per statement (5 binds each, under Postgres's 65,535)
+    for chunk in files.chunks(1000) {
+        sqlx::QueryBuilder::new("INSERT INTO ci_build_coverage_files (build_id, pipeline_id, path, lines, hits) ")
+            .push_values(chunk, |mut row, f| {
+                row.push_bind(build_id).push_bind(pipeline_id).push_bind(&f.path).push_bind(&f.lines).push_bind(&f.hits);
+            })
+            .build()
+            .execute(&mut *conn)
+            .await?;
+    }
+    // the pipeline's totals, for the coverage history (Analytics)
+    crate::analytics_ci::refresh_pipeline_coverage(&mut *conn, pipeline_id).await?;
+    Ok(())
+}
+
+/// The newest pipeline of a commit whose jobs uploaded a coverage report: a
+/// finished one first (a rerun still running holds only part of them).
+/// (id, iid).
+pub async fn pipeline_with_coverage_report(e: impl PgExecutor<'_>, project_id: i64, sha: &str) -> Result<Option<(i64, i64)>> {
+    Ok(sqlx::query!(
+        "SELECT p.id, p.iid FROM ci_pipelines p
+          WHERE p.project_id = $1 AND p.sha = $2 AND NOT is_system_source(p.source)
+            AND EXISTS (SELECT 1 FROM ci_build_coverage_reports r JOIN ci_builds b ON b.id = r.build_id
+                         WHERE r.pipeline_id = p.id AND NOT b.retried)
+          ORDER BY p.status IN ('success', 'failed', 'canceled', 'skipped') DESC, p.id DESC LIMIT 1",
+        project_id,
+        sha
+    )
+    .fetch_optional(e)
+    .await?
+    .map(|r| (r.id, r.iid)))
+}
+
+/// These files' coverage in a pipeline, one row per latest job that reports
+/// on the file (the caller merges them).
+pub async fn coverage_files(e: impl PgExecutor<'_>, pipeline_id: i64, paths: &[String]) -> Result<Vec<CoverageFile>> {
+    Ok(sqlx::query!(
+        "SELECT f.path, f.lines, f.hits FROM ci_build_coverage_files f JOIN ci_builds b ON b.id = f.build_id
+          WHERE f.pipeline_id = $1 AND f.path = ANY($2) AND NOT b.retried
+          ORDER BY f.path, f.build_id",
+        pipeline_id,
+        paths
+    )
+    .fetch_all(e)
+    .await?
+    .into_iter()
+    .map(|r| CoverageFile { path: r.path, lines: r.lines, hits: r.hits })
+    .collect())
+}
+
+/// What a job's coverage report holds, for its page.
+#[derive(Debug, Clone, Serialize, utoipa::ToSchema)]
+pub struct CoverageReportInfo {
+    pub files: i32,
+    /// Files of the report that match no file of the repository.
+    pub unresolved: i32,
+    /// Read only in part: the report or the repository is larger than the limits.
+    pub truncated: bool,
+    /// Set when a report could not be read.
+    pub error: Option<String>,
+}
+
+pub async fn coverage_report_info(e: impl PgExecutor<'_>, build_id: i64) -> Result<Option<CoverageReportInfo>> {
+    sqlx::query_as!(
+        CoverageReportInfo,
+        "SELECT files, unresolved, truncated, error FROM ci_build_coverage_reports WHERE build_id = $1",
+        build_id
+    )
+    .fetch_optional(e)
+    .await
 }
 
 pub async fn link_downstream(e: impl PgExecutor<'_>, build_id: i64, pipeline_id: i64) -> Result<()> {

@@ -1,0 +1,25 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT (SELECT AVG(b.coverage) FROM ci_builds b\n                    WHERE b.pipeline_id = p.id AND NOT b.retried AND ($3::text IS NULL OR b.name = $3)) AS coverage\n             FROM ci_pipelines p\n            WHERE p.project_id = $1 AND p.ref = $2 AND p.status = 'success'\n              AND NOT is_system_source(p.source) AND p.source <> 'merge_request_event'\n            ORDER BY p.id DESC LIMIT 1",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "coverage",
+        "type_info": "Float8",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Int8",
+        "Text",
+        "Text"
+      ]
+    },
+    "nullable": [
+      null
+    ]
+  },
+  "hash": "7bddddcef76abc41415234783df65d7962b0b66531a934d2bcce14ba5ad85702"
+}

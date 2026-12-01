@@ -3,7 +3,8 @@ import { Link } from "react-router-dom";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { AlertTriangle, ArrowUpCircle, CheckCircle2, RefreshCw, ShieldAlert, XCircle } from "lucide-react";
 import { api, bytes, qs, timeAgo, type S } from "../api/client";
-import { Card, ErrorBox, Field, Q, SearchField, useDebounced } from "../components/ui";
+import { Card, ErrorBox, Field, Q, SearchField, Stat, useDebounced } from "../components/ui";
+import { QueueTimes, day } from "../components/charts";
 import { DecideCard, type DecideRow } from "../components/decide";
 import { useConfirm } from "../shell/dialog";
 import { Fact } from "./InstanceCard";
@@ -11,20 +12,6 @@ import { Segmented } from "../components/controls";
 import { useAct, useToast } from "../shell/toast";
 
 // Admin > Overview, Storage, Jobs and Health: read-only views.
-
-function Stat({ label, value, hint, to }: { label: string; value: React.ReactNode; hint?: React.ReactNode; to?: string }) {
-  return (
-    <div className="stat">
-      <span className="stat-label">{label}</span>
-      <span className="stat-value">{to ? <Link to={to}>{value}</Link> : value}</span>
-      {hint && (
-        <span className="small muted" style={{ overflowWrap: "anywhere" }}>
-          {hint}
-        </span>
-      )}
-    </div>
-  );
-}
 
 /** Where an administrator acts on a health check that is not ok. */
 const HEALTH_LINK: Record<string, { to: string; label: string }> = {
@@ -124,6 +111,12 @@ export function AdminOverview() {
                     <Stat label="Runners online" value={`${ci.runners_online} / ${ci.runners}`} hint={`${ci.runners_paused} paused · seen in the last hour`} to="/admin/runners" />
                   </div>
                   <PipelinesChart days={ci.pipelines_per_day} />
+                  {ci.queue_by_tags.length > 0 && (
+                    <div>
+                      <h3 className="small">Waiting for a runner, by tags</h3>
+                      <QueueTimes label="Waiting for a runner, by tags" rows={ci.queue_by_tags} />
+                    </div>
+                  )}
                   {ci.busiest_projects.length > 0 && (
                     <div>
                       <h3 className="small">Most pipelines</h3>
@@ -190,7 +183,7 @@ export function AdminOverview() {
 function PipelinesChart({ days }: { days: S["PipelineDay"][] }) {
   const max = Math.max(1, ...days.map((d) => d.success + d.failed + d.other));
   const total = days.reduce((n, d) => n + d.success + d.failed + d.other, 0);
-  const fmt = (d: string) => new Date(`${d}T00:00:00`).toLocaleDateString(undefined, { month: "short", day: "numeric" });
+  const fmt = day;
   return (
     <figure className="pipe-chart" aria-label={`Pipelines per day, ${total} in 30 days`}>
       <div className="pipe-chart-head">

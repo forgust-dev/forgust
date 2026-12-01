@@ -1,0 +1,16 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO merge_request_releases (merge_request_id, release_id)\n         SELECT m.id, $2 FROM merge_requests m\n          WHERE m.project_id = $1 AND m.state = 'merged' AND m.merge_commit_sha = ANY($3)\n         ON CONFLICT (merge_request_id) DO NOTHING",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Int8",
+        "Int8",
+        "TextArray"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "26af96ac9fdaedd3ccca0d6e115b1448104f77f74594c0b4add74f5189acd0f5"
+}

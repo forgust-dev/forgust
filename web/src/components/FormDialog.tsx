@@ -1,4 +1,4 @@
-// Adding a row to a list, or changing one, in a window: web/CLAUDE.md, "Adding", says when.
+// Adding a row to a list, or changing one, in a window: .claude/rules/web.md, "Adding things", says when.
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { Dialog } from "@base-ui/react/dialog";
 import { InWindow } from "./controls";

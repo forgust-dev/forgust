@@ -38,7 +38,7 @@ And when you changed:
 - **the API:** `cargo run -p forgust-server -- openapi > web/openapi.json`, then
   `(cd web && npm run gen:api)`; a unit test fails while they are stale;
 - **the UI:** the shapes and colors of the `/-/ui` page (one shape per family, one
-  color per meaning: [`web/CLAUDE.md`](web/CLAUDE.md)); the Playwright tests
+  color per meaning: [`.claude/rules/web.md`](.claude/rules/web.md)); the Playwright tests
   (`cd web && npm run e2e`), at desktop width and 390 px; if a page in the README
   changed, its screenshots too (`node deploy/screenshots.mjs`, see the script for the
   demo it needs);

@@ -264,6 +264,13 @@ h2,
 h3 {
   line-height: 1.25;
   margin: 0 0 12px;
+  /* a title on two lines splits in two even halves, not a long line and a word */
+  text-wrap: balance;
+}
+/* a paragraph leaves no word alone on its last line (where the browser can: not Firefox yet) */
+p,
+.markdown :is(li, blockquote) {
+  text-wrap: pretty;
 }
 h1,
 h2 {
@@ -532,6 +539,18 @@ a.dropdown-item:focus-visible {
 .select-item[data-highlighted],
 .dropdown-item[data-highlighted] {
   background: var(--bg-hover);
+}
+/* Windows' high contrast (forced colors) paints over backgrounds: the entry the keyboard is on,
+   in a menu, a select, the palette or the suggestions, is outlined in the system's highlight */
+@media (forced-colors: active) {
+  .select-item[data-highlighted],
+  .dropdown-item[data-highlighted],
+  a.dropdown-item[data-highlighted]:focus-visible,
+  .palette-item.active,
+  .md-suggest li.active {
+    outline: 2px solid Highlight;
+    outline-offset: -2px;
+  }
 }
 .select-item[data-disabled],
 .dropdown-item[data-disabled] {
@@ -886,6 +905,12 @@ a.milestone-chip:hover {
 .ui-kit-rows {
   display: grid;
   gap: 14px;
+}
+.ui-kit-diff {
+  max-width: 520px;
+  overflow: hidden;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
 }
 .ui-kit-row {
   display: flex;
@@ -1446,6 +1471,29 @@ a.milestone-chip:hover {
 .diff-line.hunk {
   background: var(--hunk-bg);
   color: var(--text-muted);
+}
+/* line coverage: a stripe on the new line number's edge, by the sign */
+.diff-line .n.cov-hit::after,
+.diff-line .n.cov-miss::after {
+  content: "";
+  position: absolute;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  width: 3px;
+  background: var(--ok);
+}
+.diff-line .n.cov-miss::after {
+  background: var(--danger);
+}
+.cov-legend {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin-left: auto;
+}
+.cov-legend .dot.ic-danger {
+  margin-left: 6px;
 }
 .stat-add {
   color: var(--ok);
@@ -5651,6 +5699,11 @@ a.status-badge:hover {
 .job-card.dim {
   opacity: 0.4;
 }
+/* the jobs that set the pipeline's duration (Critical path) */
+.job-card.critical {
+  border-color: var(--text-muted);
+  box-shadow: inset 3px 0 0 var(--text-muted);
+}
 .needs-mark {
   padding: 0 6px;
   border-radius: var(--radius-sm);
@@ -6979,7 +7032,6 @@ a.item.group-row:hover .row-title {
   margin: 0;
   font-size: 32px;
   letter-spacing: -0.035em;
-  text-wrap: balance;
 }
 .auth-lede {
   margin: 6px 0 0;
@@ -9025,6 +9077,184 @@ button.test-case-row:hover {
   justify-content: space-between;
   margin-top: 4px;
 }
+
+/* charts (components/charts.tsx): a series in the tone of what it counts */
+.chart {
+  margin: 0;
+  min-width: 0;
+}
+.chart-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 8px;
+  margin-bottom: 8px;
+}
+.chart-legend {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: 4px 12px;
+  color: var(--text-muted);
+}
+.chart-legend .dot {
+  display: inline-block;
+  margin-right: 2px;
+}
+.chart-tone-ok {
+  color: var(--ok);
+}
+.chart-tone-danger {
+  color: var(--danger);
+}
+.chart-tone-warn {
+  color: var(--warn);
+}
+.chart-tone-info {
+  color: var(--info);
+}
+.chart-tone-merged {
+  color: var(--merged);
+}
+.chart-tone-neutral {
+  color: var(--chart-other);
+}
+.chart-plot {
+  position: relative;
+  border-bottom: 1px solid var(--border-strong);
+}
+.chart-plot svg {
+  display: block;
+  overflow: visible;
+}
+.chart-max {
+  position: absolute;
+  top: -2px;
+  right: 0;
+  padding-left: 6px;
+  background: var(--bg);
+  line-height: 1;
+  transform: translateY(-50%);
+}
+.chart-min {
+  position: absolute;
+  right: 0;
+  bottom: 2px;
+  padding-left: 6px;
+  background: var(--bg);
+  line-height: 1;
+}
+.chart-grid {
+  stroke: var(--border);
+  stroke-dasharray: 3 3;
+}
+/* columns: a step per period, its series side by side (the admin's pipelines per day) */
+.chart-cols {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  gap: 2px;
+  border-top: 1px dashed var(--border);
+}
+.chart-step {
+  display: flex;
+  flex: 1;
+  align-items: flex-end;
+  justify-content: center;
+  gap: 1px;
+  min-width: 3px;
+  padding: 0 2px;
+  cursor: default;
+}
+.chart-col {
+  flex: 1;
+  max-width: 24px;
+  border-radius: 3px 3px 0 0;
+  background: currentColor;
+}
+.chart-step:hover .chart-col {
+  filter: brightness(1.15);
+}
+.chart-line {
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 2;
+  stroke-linejoin: round;
+  stroke-linecap: round;
+}
+.chart-point {
+  position: absolute;
+  background: currentColor;
+  box-shadow: 0 0 0 2px var(--bg);
+  transform: translate(-50%, -50%);
+  cursor: default;
+}
+/* a year of weeks: smaller points, so they do not run into each other */
+.chart-point.dense {
+  width: 5px;
+  height: 5px;
+  box-shadow: none;
+}
+.chart-empty {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+}
+.chart-axis {
+  display: flex;
+  justify-content: space-between;
+  margin-top: 4px;
+}
+.distribution {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+}
+.distribution-row {
+  display: grid;
+  grid-template-columns: minmax(80px, 30%) 1fr auto;
+  align-items: center;
+  gap: 10px;
+}
+.distribution-bar {
+  height: 8px;
+  border-radius: 4px;
+  background: var(--bg-subtle);
+}
+.distribution-bar i {
+  display: block;
+  height: 100%;
+  min-width: 2px;
+  border-radius: 4px;
+  background: var(--chart-other);
+}
+.distribution-value {
+  min-width: 2ch;
+  text-align: right;
+}
+.chart-timeline {
+  position: relative;
+  height: 24px;
+}
+.chart-timeline-line {
+  position: absolute;
+  top: 50%;
+  right: 0;
+  left: 0;
+  border-top: 1px solid var(--border-strong);
+}
+.chart-timeline-mark {
+  position: absolute;
+  top: 50%;
+  color: var(--chart-other);
+  box-shadow: 0 0 0 2px var(--bg);
+  transform: translate(-50%, -50%);
+}
+a.chart-timeline-mark:hover,
+a.chart-timeline-mark:focus-visible {
+  color: var(--accent);
+}
 .warn-text {
   color: var(--warn);
 }
@@ -9164,7 +9394,8 @@ button.test-case-row:hover {
   height: 22px;
   border-radius: var(--radius-sm);
 }
-.code-search-filters .btn[aria-pressed="true"] {
+.code-search-filters .btn[aria-pressed="true"],
+.graph-legend .btn[aria-pressed="true"] {
   border-color: var(--accent);
   background: var(--accent-soft);
   color: var(--accent);
@@ -10444,4 +10675,77 @@ button.test-case-row:hover {
 /* what this browser has not seen of the history yet */
 .smart-visit {
   margin-bottom: 12px;
+}
+
+/* project analytics: two cards a row, one on a narrow screen */
+.analytics-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 420px), 1fr));
+  gap: 16px;
+}
+.analytics-pair {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 220px), 1fr));
+  gap: 20px;
+}
+.analytics-stats {
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 160px), 1fr));
+}
+.analytics-filters {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+/* rows of a card (jobs, tags): lines between them, no box of their own */
+.analytics-table {
+  display: flex;
+  flex-direction: column;
+}
+.analytics-table .item {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 7px 0;
+  border-top: 1px solid var(--border);
+}
+.analytics-table .item:first-child {
+  padding-top: 0;
+  border-top: 0;
+}
+.analytics-table .item:last-child {
+  padding-bottom: 0;
+}
+.analytics-table .item .grow {
+  min-width: 0;
+}
+.analytics-table .badge + .badge {
+  margin-left: 4px;
+}
+.gantt-track i {
+  min-width: 3px;
+}
+.analytics-wide {
+  grid-column: 1 / -1;
+}
+/* name: value, two columns (analytics cards) */
+.analytics-facts {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  gap: 4px 16px;
+  margin: 0;
+}
+.analytics-facts dt {
+  color: var(--text-muted);
+}
+.analytics-facts dd {
+  margin: 0;
+}
+
+/* what is typed on a touch screen: an iPhone zooms into a field whose text is under 16 px as it
+   is focused, and stays zoomed. :root's weight and this place, last, put it over each field's
+   own size (the 2FA code is larger already; a read-only field takes no typing) */
+@media (pointer: coarse) {
+  :root :is(input:not([type="checkbox"], [type="radio"], [type="range"], [readonly], .auth-code), textarea:not([readonly]), select) {
+    font-size: 16px;
+  }
 }

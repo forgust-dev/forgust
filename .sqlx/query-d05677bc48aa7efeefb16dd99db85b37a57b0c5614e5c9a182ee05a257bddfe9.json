@@ -1,0 +1,19 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO ci_build_coverage_reports (build_id, pipeline_id, files, unresolved, truncated, error)\n         VALUES ($1, $2, $3, $4, $5, $6)\n         ON CONFLICT (build_id) DO UPDATE SET files = $3, unresolved = $4, truncated = $5, error = $6, created_at = now()",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Int8",
+        "Int8",
+        "Int4",
+        "Int4",
+        "Bool",
+        "Text"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "d05677bc48aa7efeefb16dd99db85b37a57b0c5614e5c9a182ee05a257bddfe9"
+}
