@@ -383,7 +383,7 @@ export function Schedules({ ctx }: { ctx: Ctx }) {
           className="btn primary"
           onClick={() => setForm({ description: "", ref: ctx.p.default_branch ?? "main", cron: cronOf(DEFAULT_WHEN), cron_timezone: tz, active: true, variables: [], custom: false })}
         >
-          <Plus size={15} /> Add a schedule
+          <Plus size={14} /> Add a schedule
         </button>
       </ListHead>
       <FormDialog open={form != null} onClose={close} title={form?.id ? "Edit the schedule" : "Add a schedule"}>

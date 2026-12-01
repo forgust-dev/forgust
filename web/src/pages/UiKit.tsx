@@ -133,7 +133,7 @@ export function UiKit() {
         </div>
       </Section>
 
-      <Section title="Buttons" description="Primary: the one main action of a page or a section; faded while it cannot act yet or while it works (aria-busy). Secondary: every other one. Ghost: an action in a list or a card. Danger: outlined in a list, solid only in the confirmation, a red word in a line of text. An icon alone has its tooltip. Three heights: large for the one main action of a page (its head, a creation page's submit and its Cancel, Merge), the usual one, small in rows.">
+      <Section title="Buttons" description="Primary: the one main action of a page or a section; faded while it cannot act yet or while it works (aria-busy). Secondary: every other one. Ghost: an action in a list or a card. Danger: outlined in a list, solid only in the confirmation, a red word in a line of text. An icon alone has its tooltip. Three heights: large for a creation page's submit and its Cancel, and Merge; the usual one, a page head's New and Add buttons included; small in rows.">
         <div className="ui-kit-rows">
           <div className="ui-kit-row">
             <button type="button" className="btn primary large">

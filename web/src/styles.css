@@ -378,11 +378,10 @@ h3 {
   padding: 0 8px;
   font-size: 12px;
 }
-/* the one main action of a page, a step taller: the buttons of its head, a creation page's
-   submit and its Cancel, Merge. Every other button, Save and a window's included, is the
-   usual size. */
+/* a step taller: a creation page's submit and its Cancel, Merge. Every other button is the
+   usual size: a page head's (New milestone, as New issue at the end of its filter row), Save,
+   a window's. */
 .btn.large,
-.list-head .btn:not(.small),
 .form-actions .btn:not(.small) {
   height: var(--control-h-lg);
   padding: 0 14px;

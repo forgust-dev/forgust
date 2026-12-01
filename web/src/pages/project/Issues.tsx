@@ -603,7 +603,7 @@ export function LabelsPage({ ctx }: { ctx: Ctx }) {
       <ListHead title="Labels" sub="Sort issues and merge requests by topic, priority or team.">
         {ctx.p.can_push && (
           <button className="btn primary" onClick={() => setEditing("new")}>
-            <Plus size={15} /> Add a label
+            <Plus size={14} /> Add a label
           </button>
         )}
       </ListHead>
