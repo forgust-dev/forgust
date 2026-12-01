@@ -112,10 +112,10 @@ button: `btn primary`, the usual size, a `Plus` of 14 when it has one.
   `children` in `shell/navItems.tsx`: Code, Issues, Deploy, Settings; Pipelines with Schedules,
   Security with the audit log) is a menu one level deeper: choosing it opens its first page and the
   sidebar slides to its pages, under its name, as it slides from an organization to a project.
-  Every menu but Home's starts with Back (`.side-link.back`), outlined, its arrow first and its
-  words in the middle, so it reads as the way back rather than as an entry: "‹ Acme" in Shop's
-  menu, "‹ Shop" in a section's, "‹ Home" in an organization's; folded, the arrow alone in its
-  outline. "‹ <project>" brings the project's menu back and leaves the page as it is. Which menu
+  Every menu but Home's starts with Back (`.side-link.back`), on a light tint, its arrow first and
+  its words in the middle, so it reads as the way back rather than as an entry: "‹ Acme" in
+  Shop's menu, "‹ Shop" in a section's, "‹ Home" in an organization's; folded, the arrow on its
+  tint. "‹ <project>" brings the project's menu back and leaves the page as it is. Which menu
   shows is kept, not read from the address (`useSubMenu`): a project's home is also Code's Files
   page, and opening the project shows the project's menu, choosing Code shows Code's. A page
   reached another way (a link, the palette, the browser's Back) keeps the menu while it is in its
