@@ -1,8 +1,9 @@
 import { useMemo, type ReactNode } from "react";
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link } from "react-router-dom";
 import {
   Archive,
+  ArrowRight,
   BookOpen,
   Building2,
   CalendarDays,
@@ -21,8 +22,10 @@ import {
   UserCheck,
   Users as UsersIcon,
 } from "lucide-react";
-import { api, bytes, encPath, plural, qs, refLink, timeAgo, type S } from "../../api/client";
-import { awaiting, Badge, Spinner, StateBadge, Tile } from "../../components/ui";
+import { api, bytes, encPath, listAnd, plural, qs, refLink, timeAgo, type S } from "../../api/client";
+import { Avatar, awaiting, Badge, Spinner, StateBadge, Tile } from "../../components/ui";
+import { ColumnChart, day } from "../../components/charts";
+import { useProjectEvents } from "../../shell/live";
 import { NotificationBell } from "../../components/Notifications";
 import { useSession } from "../../session";
 import { StatusIcon, statusLabel } from "./ci/Status";
@@ -151,9 +154,10 @@ export function Overview({ ctx }: { ctx: Ctx }) {
   const open = useOpenMrs(ctx, pusher);
   const pictures = useFirstPictures(readme.data?.html);
   const forYou = useForYou(ctx, releases.data?.[0]);
+  const contributors = useContributors(ctx);
   // asked now and not waited for (slow on a big repository): its rows keep their place
   useRepoStats(p.id, ref);
-  if ([pipeline, entries.resolved, entries.root, readme, releases, milestones, branches, open].some(awaiting) || !pictures || forYou.pending) return <Spinner page />;
+  if ([pipeline, entries.resolved, entries.root, readme, releases, milestones, branches, open, contributors].some(awaiting) || !pictures || forYou.pending) return <Spinner page />;
   return (
     <div className="repo-layout overview">
       <div className="repo-main stack">
@@ -162,6 +166,7 @@ export function Overview({ ctx }: { ctx: Ctx }) {
         {readme.data && <ReadmeCard ctx={ctx} gitRef={ref} readme={readme.data} />}
       </div>
       <div className="overview-side">
+        <ActivityCard ctx={ctx} c={contributors.data} />
         <WhereItIs ctx={ctx} pipeline={pipeline.data?.[0]} release={releases.data?.[0]} milestone={nextMilestone(milestones.data ?? [])} />
         <AboutCard ctx={ctx} gitRef={ref} />
         <RepoLanguages ctx={ctx} gitRef={ref} />
@@ -256,6 +261,78 @@ function useFirstPictures(html: string | undefined) {
     staleTime: Infinity,
   });
   return html === undefined || srcs.length === 0 || q.data === true;
+}
+
+/** The weeks Activity reads, up to today. */
+const ACTIVITY_DAYS = 140;
+
+/**
+ * The default branch's commits of the last 20 weeks, as Analytics counts them (in the
+ * background, merges left out, one person per commit email): the same request as its page.
+ * Asked again when a count ends; a first count is asked after a while too, in case its event
+ * is missed.
+ */
+function useContributors(ctx: Ctx) {
+  const qc = useQueryClient();
+  const base = `/projects/${ctx.p.id}`;
+  const q = useQuery({
+    queryKey: ["analytics", base, "contributors", ACTIVITY_DAYS],
+    queryFn: () => api.get<S["Contributors"]>(`${base}/analytics/contributors?days=${ACTIVITY_DAYS}`),
+    refetchInterval: (query) => (query.state.data && !query.state.data.counted && query.state.dataUpdateCount < 40 ? 3000 : false),
+  });
+  useProjectEvents(ctx.p.id, (ev) => {
+    if (ev.type === "contributors") qc.invalidateQueries({ queryKey: ["analytics", base, "contributors"] });
+  });
+  return q;
+}
+
+/**
+ * Who has been working on it lately, for a visitor wondering whether it lives: the people who
+ * committed to the default branch each week of the last 20, how many commits, the most active.
+ * Its place is kept while the commits are counted; a server without the count shows none.
+ */
+function ActivityCard({ ctx, c }: { ctx: Ctx; c?: S["Contributors"] }) {
+  if (!c) return null;
+  const ref = ctx.p.default_branch ?? "main";
+  const shown = c.top.slice(0, 3);
+  const others = c.authors - shown.length;
+  const names = shown.map((a) => a.username ?? a.name);
+  return (
+    <section className="side-card activity-card" aria-label="Activity">
+      <h2>Activity</h2>
+      {!c.counted ? (
+        <p className="activity-wait">Counting the commits of {ref}…</p>
+      ) : c.commits === 0 ? (
+        <p>No commit on {ref} in the last 20 weeks.</p>
+      ) : (
+        <>
+          <ColumnChart
+            title="People who committed"
+            sub="each week"
+            series={[{ label: "People", tone: "neutral" }]}
+            points={c.weeks.map((w) => ({ label: day(w.week), values: [w.active] }))}
+            height={48}
+          />
+          <p>
+            {plural(c.commits, "commit")} on {ref} in 20 weeks, by {plural(c.authors, "person", "people")}.
+          </p>
+          <div className="activity-people">
+            <span className="avatars">
+              {shown.map((a, i) => (
+                <Avatar key={i} name={a.name || a.username || "?"} username={a.username} title={a.name} />
+              ))}
+            </span>
+            <span>
+              {others > 0 ? `${names.join(", ")} and ${plural(others, "other")}` : listAnd(names)}
+            </span>
+          </div>
+        </>
+      )}
+      <Link className="card-link" to={`${ctx.web}/-/analytics`}>
+        Analytics <ArrowRight size={14} />
+      </Link>
+    </section>
+  );
 }
 
 /** The milestone due next (the latest one past due first); one without a date only when none has one. */

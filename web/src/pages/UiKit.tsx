@@ -1,6 +1,6 @@
-import { AlertTriangle, Archive, Ban, Bell, CircleCheck, CircleX, Clock, Copy, GitBranch, GitMerge, Globe, HardDrive, Loader2, Lock, Milestone, Pencil, Plus, Shield, ShieldAlert, Star, Tag, Trash2, UserRound, type LucideIcon } from "lucide-react";
+import { AlertTriangle, Archive, ArrowRight, Ban, Bell, CircleCheck, CircleX, Clock, Copy, GitBranch, GitMerge, Globe, HardDrive, Loader2, Lock, Milestone, Pencil, Plus, Shield, ShieldAlert, Star, Tag, Trash2, UserRound, type LucideIcon } from "lucide-react";
 import { useState } from "react";
-import { Badge, Card, Field, ListHead, Section, StateBadge, Stat, type Tone } from "../components/ui";
+import { Avatar, Badge, Card, Field, ListHead, Section, StateBadge, Stat, type Tone } from "../components/ui";
 import { EmptyRow, ListSection, SaveRow, SettingSwitch, useSaved } from "../components/settings";
 import { FormActions, useJustAdded } from "../components/FormDialog";
 import { StateMark, StateOf, issueLook, mrLook } from "../components/states";
@@ -204,7 +204,7 @@ export function UiKit() {
         </div>
       </Section>
 
-      <Section title="A project's Overview" description="What a visitor reads first: the facts in one line under the description, each in its words and its number, none in color; beside the README, where the project is, a row each for its default branch's pipeline, its latest release and its next milestone, only those it has.">
+      <Section title="A project's Overview" description="What a visitor reads first: the facts in one line under the description, each in its words and its number, none in color; beside the README, its activity (the people who committed to its default branch each week of the last 20, in grey), and where the project is, a row each for its default branch's pipeline, its latest release and its next milestone, only those it has.">
         <div className="ui-kit-rows" style={{ alignItems: "flex-start" }}>
           <p className="repo-facts" style={{ margin: 0 }}>
             <span>
@@ -219,6 +219,28 @@ export function UiKit() {
             <span>MIT license</span>
             <strong>Python</strong>
           </p>
+          <section className="side-card activity-card" style={{ width: 300 }} aria-label="Activity">
+            <h2>Activity</h2>
+            <ColumnChart
+              title="People who committed"
+              sub="each week"
+              series={[{ label: "People", tone: "neutral" }]}
+              points={[0, 0, 1, 0, 2, 1, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 1, 2, 0, 1].map((v, i) => ({ label: `Week ${i + 1}`, values: [v] }))}
+              height={48}
+            />
+            <p>13 commits on main in 20 weeks, by 3 people.</p>
+            <div className="activity-people">
+              <span className="avatars">
+                <Avatar name="alice" />
+                <Avatar name="carol" />
+                <Avatar name="bob" />
+              </span>
+              <span>alice, carol and bob</span>
+            </div>
+            <a className="card-link" href="#ui">
+              Analytics <ArrowRight size={14} />
+            </a>
+          </section>
           <section className="side-card where-card" style={{ width: 300 }} aria-label="Where it is">
             <h2>Where it is</h2>
             <ul>

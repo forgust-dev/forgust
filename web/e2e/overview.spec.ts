@@ -12,6 +12,10 @@ test("a project opens on its Overview, and Code holds only its code", async ({ p
   await expect(page.locator("#readme")).toContainText("A fixture project");
   await expect(page.getByRole("complementary", { name: "About this project" })).toBeVisible();
   await expect(page.locator(".page-head").getByRole("button", { name: "Clone" })).toBeVisible();
+  // the default branch's last 20 weeks, as Analytics counts them: in the background, after a push
+  const activity = page.getByRole("region", { name: "Activity" });
+  await expect(activity).toContainText(/\d+ commits? on main in 20 weeks, by \d+ (person|people)/, { timeout: 20_000 });
+  await expect(activity.getByRole("link", { name: "Analytics" })).toHaveAttribute("href", `${P}/-/analytics`);
   // no files here: they are Code's
   await expect(page.locator(".tree-row")).toHaveCount(0);
   // on a phone the bar keeps to the sections

@@ -3552,6 +3552,37 @@ kbd {
 .decision-row .btn {
   flex: none;
 }
+/* who has been working on it lately: people per week, how many commits, the most active */
+.activity-card h2 {
+  margin: 0 0 12px;
+  font-size: 17px;
+  font-weight: 650;
+}
+.activity-card p {
+  margin: 10px 0 0;
+  color: var(--text-muted);
+  font-size: 13.5px;
+}
+.activity-people {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 10px;
+  color: var(--text-muted);
+  font-size: 13.5px;
+}
+.activity-card .card-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin-top: 10px;
+  font-size: 13.5px;
+  font-weight: 600;
+}
+/* while the commits are counted, the card keeps about the height it will have */
+.activity-wait {
+  min-height: 118px;
+}
 /* where it is: a row for the pipeline, the latest release and the next milestone */
 .where-card h2 {
   margin: 0;
@@ -3617,11 +3648,14 @@ kbd {
   .overview .readme {
     order: 2;
   }
-  .overview .repo-about {
+  .overview .activity-card {
     order: 3;
   }
-  .overview .languages {
+  .overview .repo-about {
     order: 4;
+  }
+  .overview .languages {
+    order: 5;
   }
 }
 
