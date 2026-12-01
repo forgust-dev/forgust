@@ -366,49 +366,69 @@ function BarLink({ item, onPages }: { item: Item; onPages: (item: Item) => void 
   );
 }
 
-/** A section in More's menu. */
-function MoreLink({ item }: { item: Item }) {
+/** The bar at the bottom of a small screen (BAR_SIZE); hidden on a wide one (styles.css).
+ *  More slides up a sheet with the other sections, under the bar, which stays: tapped again,
+ *  More closes it, and so do the dimmed page, Escape, a page chosen and the drawer (☰). */
+function BottomBar({ items, label, onPages, drawerOpen }: { items: Item[]; label: string; onPages: (item: Item) => void; drawerOpen: boolean }) {
   const { pathname } = useLocation();
-  const pf = usePrefetch(item.prefetch ?? null);
-  return (
-    <BMenu.LinkItem className="dropdown-item" closeOnClick render={<Link to={item.to} aria-current={isCurrent(item, pathname) ? "page" : undefined} />} {...pf}>
-      {item.icon}
-      <span className="grow ellipsis">{item.label}</span>
-    </BMenu.LinkItem>
-  );
-}
-
-/** The bar at the bottom of a small screen (BAR_SIZE); hidden on a wide one (styles.css). */
-function BottomBar({ items, label, onPages }: { items: Item[]; label: string; onPages: (item: Item) => void }) {
-  const { pathname } = useLocation();
+  const [more, setMore] = useState(false);
+  const moreBtn = useRef<HTMLButtonElement>(null);
+  const sheet = useRef<HTMLDivElement>(null);
+  useEffect(() => setMore(false), [pathname]);
+  useEffect(() => {
+    if (drawerOpen) setMore(false);
+  }, [drawerOpen]);
+  useEffect(() => {
+    if (!more) return;
+    sheet.current?.querySelector<HTMLElement>(".side-link")?.focus();
+    const key = (e: KeyboardEvent) => {
+      if (e.key !== "Escape") return;
+      setMore(false);
+      moreBtn.current?.focus();
+    };
+    window.addEventListener("keydown", key);
+    return () => window.removeEventListener("keydown", key);
+  }, [more]);
   if (!items.length) return null;
   const fits = items.length <= BAR_SIZE;
   const shown = fits ? items : items.slice(0, BAR_SIZE - 1);
   const rest = items.slice(shown.length);
   return (
-    <nav className="bottom-bar" aria-label={label}>
-      {shown.map((it) => (
-        <BarLink key={it.to + it.label} item={it} onPages={onPages} />
-      ))}
+    <>
       {rest.length > 0 && (
-        <BMenu.Root modal={false}>
-          {/* lit while the page is one of the sections it holds */}
-          <BMenu.Trigger className={`bottom-bar-item${rest.some((it) => isCurrent(it, pathname)) ? " active" : ""}`}>
+        <>
+          <div className={`more-scrim${more ? " open" : ""}`} onClick={() => setMore(false)} aria-hidden="true" />
+          <div ref={sheet} id="more-sheet" className={`more-sheet${more ? " open" : ""}`} role="dialog" aria-label={`More in ${label}`} inert={!more}>
+            <span className="more-sheet-grip" aria-hidden="true" />
+            <h2 className="more-sheet-title">More in {label}</h2>
+            <nav className="side-items" aria-label={`More in ${label}`}>
+              {rest.map((it) => (
+                <SideLink key={it.to + it.label} item={it} collapsed={false} onNavigate={() => setMore(false)} />
+              ))}
+            </nav>
+          </div>
+        </>
+      )}
+      <nav className="bottom-bar" aria-label={label}>
+        {shown.map((it) => (
+          <BarLink key={it.to + it.label} item={it} onPages={onPages} />
+        ))}
+        {rest.length > 0 && (
+          <button
+            ref={moreBtn}
+            type="button"
+            // lit while the page is one of the sections it holds, or its sheet is open
+            className={`bottom-bar-item${more || rest.some((it) => isCurrent(it, pathname)) ? " active" : ""}`}
+            aria-expanded={more}
+            aria-controls="more-sheet"
+            onClick={() => setMore(!more)}
+          >
             <Ellipsis size={16} aria-hidden />
             <span className="bottom-bar-label">More</span>
-          </BMenu.Trigger>
-          <BMenu.Portal>
-            <BMenu.Positioner className="positioner" side="top" align="end" sideOffset={10}>
-              <BMenu.Popup className="dropdown bottom-bar-menu">
-                {rest.map((it) => (
-                  <MoreLink key={it.to + it.label} item={it} />
-                ))}
-              </BMenu.Popup>
-            </BMenu.Positioner>
-          </BMenu.Portal>
-        </BMenu.Root>
-      )}
-    </nav>
+          </button>
+        )}
+      </nav>
+    </>
   );
 }
 
@@ -803,6 +823,7 @@ function Sidebar({
         <BottomBar
           items={sections}
           label={nav.project.name}
+          drawerOpen={mobileOpen}
           onPages={(it) => {
             sub.openSub(it.label);
             openMobile();

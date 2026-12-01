@@ -2531,8 +2531,7 @@ kbd {
   width: 20px;
   height: 20px;
 }
-.bottom-bar-item.active,
-.bottom-bar-item[data-popup-open] {
+.bottom-bar-item.active {
   background: var(--bg-side);
   color: var(--text);
   font-weight: 600;
@@ -2548,23 +2547,83 @@ kbd {
   max-width: 100%;
   overflow-wrap: anywhere;
 }
-/* More's menu, above the bar: the other sections */
-.bottom-bar-menu {
-  min-width: 200px;
+/* More's sheet, under the bar, which stays above it: the other sections. It slides up as the
+   drawer slides in, with its curve and time; the page under it dims */
+.more-scrim,
+.more-sheet {
+  display: none;
 }
-.bottom-bar-menu a.dropdown-item {
-  color: var(--text);
-  text-decoration: none;
+@media (max-width: 900px) {
+  .more-scrim {
+    display: block;
+    position: fixed;
+    inset: var(--topbar-h) 0 0 0;
+    z-index: 12;
+    background: rgba(0, 0, 0, 0.3);
+    opacity: 0;
+    pointer-events: none;
+    transition: opacity 320ms var(--ease-drawer);
+  }
+  .more-scrim.open {
+    opacity: 1;
+    pointer-events: auto;
+  }
+  .more-sheet {
+    display: flex;
+    flex-direction: column;
+    position: fixed;
+    right: 0;
+    bottom: 0;
+    left: 0;
+    z-index: 13;
+    max-height: calc(100dvh - var(--topbar-h) - 24px);
+    overflow-y: auto;
+    padding: 10px 12px calc(var(--bottom-bar-space, 88px) + 8px);
+    border-radius: 20px 20px 0 0;
+    background: var(--bg);
+    box-shadow: var(--shadow-pop);
+    transform: translateY(100%);
+    visibility: hidden;
+    transition:
+      transform 320ms var(--ease-drawer),
+      visibility 0s linear 320ms;
+  }
+  .more-sheet.open {
+    transform: none;
+    visibility: visible;
+    transition: transform 320ms var(--ease-drawer);
+  }
+  .more-sheet-grip {
+    align-self: center;
+    flex: none;
+    width: 40px;
+    height: 5px;
+    margin: 2px 0 10px;
+    border-radius: 3px;
+    background: var(--border-strong);
+  }
+  .more-sheet-title {
+    margin: 0 10px 6px;
+    color: var(--text-faint);
+    font-size: 12px;
+    font-weight: 600;
+  }
+  .more-sheet .side-link {
+    min-height: 48px;
+    font-size: 15px;
+  }
+  .bottom-bar-item[aria-expanded="true"] {
+    background: var(--bg-side);
+    color: var(--text);
+    font-weight: 600;
+  }
 }
-.bottom-bar-menu .dropdown-item > svg {
-  flex: none;
-  color: var(--text-muted);
-}
-.bottom-bar-menu .dropdown-item[aria-current="page"] {
-  font-weight: 600;
-}
-.bottom-bar-menu .dropdown-item[aria-current="page"] > svg {
-  color: var(--accent);
+@media (max-width: 900px) and (prefers-reduced-motion: reduce) {
+  .more-scrim,
+  .more-sheet,
+  .more-sheet.open {
+    transition: none;
+  }
 }
 
 /* read by assistive tech, not shown: a page's title that the frame already shows (ListHead) */

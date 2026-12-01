@@ -138,7 +138,9 @@ title keeps it beside it (a phone, the menu folded).
   count or the latest item is not worth a line. They are asked while the menu shows, kept a
   minute.
 - On a screen of 900 px or less, a project's sections sit in a bar at the bottom
-  (`BottomBar`): all of them up to five, else the first four and More. ☰ opens the drawer on
+  (`BottomBar`): all of them up to five, else the first four and More, which slides up a sheet
+  with the others under the bar (the bar stays; More again, the dimmed page, Escape, a page or ☰
+  close it), with the drawer's curve and time. ☰ opens the drawer on
   the menu the page is in: a section's pages, in a section that has them. The section's button
   tapped again opens it there too. A section chosen in the drawer keeps it open on its pages; a
   page chosen closes it. What sits at the bottom of a page (its last rows, the toasts, a sticky
