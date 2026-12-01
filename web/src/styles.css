@@ -3579,9 +3579,10 @@ kbd {
   font-size: 13.5px;
   font-weight: 600;
 }
-/* while the commits are counted, the card keeps about the height it will have */
+/* while the commits are counted, the card keeps about the height it will have: the chart, its
+   sentence and the people (measured 258 to 295 px counted; 272 counting) */
 .activity-wait {
-  min-height: 118px;
+  min-height: 181px;
 }
 /* where it is: a row for the pipeline, the latest release and the next milestone */
 .where-card h2 {
