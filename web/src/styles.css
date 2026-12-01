@@ -6364,15 +6364,18 @@ a.row-title:hover,
   gap: 4px;
   font-size: 13px;
 }
-/* every cell is there in every row, empty or not, so the columns line up */
+/* every cell is there in every row, empty or not, so the columns line up; an empty slot
+   keeps a button's height, so a row without Compare or Delete is as tall as the others */
 .ref-cells {
   display: contents;
 }
 .ref-slot {
   display: inline-flex;
   flex: none;
+  align-items: center;
   justify-content: center;
   width: var(--control-h);
+  height: var(--control-h);
 }
 .ref-release {
   display: inline-flex;
