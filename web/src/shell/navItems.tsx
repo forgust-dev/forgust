@@ -96,6 +96,9 @@ const SETTINGS_ICONS: Record<SettingsSlug, ReactNode> = {
   integrations: <Webhook size={16} />,
 };
 
+/** Findings are for Developers and above: the Security entry, the Overview's triage. */
+export const seesFindings = (p: S["ProjectDetail"]) => p.can_push || p.can_admin || ["developer", "maintainer", "owner"].includes(p.access_level);
+
 /** Whether a section opens a sub-menu of its own pages: when it lists two or more. */
 export const hasSubMenu = (it?: Item) => (it?.children?.length ?? 0) > 1;
 
@@ -109,8 +112,7 @@ export function projectItems(p: S["ProjectDetail"], ref: string, mrCount?: numbe
   // the web IDE commits: for those who can change the repository (not a pull mirror)
   const ide = p.can_write_repository ? [{ to: refLink(web, "ide", ref), label: "Web IDE", match: sec("ide"), words: "editor edit files" }] : [];
   const schedules = p.can_push ? [{ to: `${web}/-/pipeline_schedules`, label: "Schedules", icon: <CalendarClock size={16} />, match: sec("pipeline_schedules") }] : [];
-  // findings are for Developers and above
-  const developer = p.can_push || p.can_admin || ["developer", "maintainer", "owner"].includes(p.access_level);
+  const developer = seesFindings(p);
   // the audit log is for Maintainers and above, with the findings
   const audit = p.can_admin ? [{ to: `${web}/-/audit`, label: "Audit log", icon: <ScrollText size={16} />, match: sec("audit") }] : [];
   const security = developer

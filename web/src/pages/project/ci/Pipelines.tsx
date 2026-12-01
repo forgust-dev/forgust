@@ -7,7 +7,7 @@ import { Empty, ErrorBox, Field, FieldGroup, FilterTabs, ListHead, Q, SearchFiel
 import { Select } from "../../../components/controls";
 import { useCiLive } from "../../../shell/live";
 import { useAct } from "../../../shell/toast";
-import { useConfirm } from "../../../shell/dialog";
+import { useConfirmRun } from "../decisions";
 import type { Ctx } from "../Project";
 import { PipelineTests } from "./Tests";
 import { MiniPipeline, RETRYABLE, StatusBadge, StatusIcon, duration, isActive, statusLabel } from "./Status";
@@ -36,13 +36,6 @@ export const isSystemPipeline = (p: { source: string }) => SYSTEM_SOURCES.has(p.
 /** Where a pipeline lives on this server (another project's for multi-project pipelines). */
 export function pipelineHref(ctx: Ctx, l: S["PipelineLink"]) {
   return l.project_id === ctx.p.id ? `${ctx.web}/-/pipelines/${l.iid}` : `/${l.project_path}/-/pipelines/${l.iid}`;
-}
-
-/** Before running a job: those that ask for a confirmation (`manual_confirmation`)
- *  ask it in the app's dialog. True to go on. */
-export function useConfirmRun() {
-  const confirm = useConfirm();
-  return (j: S["JobDto"]) => (j.manual_confirmation ? confirm({ title: `Run ${j.name}?`, body: j.manual_confirmation, action: `Run ${j.name}` }) : Promise.resolve(true));
 }
 
 /** A pipeline in the list; the child pipelines it started (`trigger: include`) go

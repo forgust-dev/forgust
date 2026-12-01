@@ -1,16 +1,15 @@
 import { useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { ArrowRight, CalendarDays, ChevronDown, ChevronRight, Clock3, ExternalLink, Folder, GitBranch, Layers, Play, Rocket, RotateCcw, Server, ShieldCheck, Square, Tag, Timer, Trash2, XCircle, CircleCheck, Radio, type LucideIcon } from "lucide-react";
+import { ArrowRight, CalendarDays, ChevronDown, ChevronRight, Clock3, ExternalLink, Folder, GitBranch, Layers, Rocket, Server, ShieldCheck, Square, Tag, Timer, Trash2, CircleCheck, Radio, type LucideIcon } from "lucide-react";
 import { api, refLink, timeAgo, timeUntil, type S } from "../../../api/client";
 import { Empty, ListHead, Q, Tabs, StateBadge, type Tone } from "../../../components/ui";
-import { DecideCard } from "../../../components/decide";
 import { useConfirm } from "../../../shell/dialog";
-import { useAct, useToast } from "../../../shell/toast";
+import { useToast } from "../../../shell/toast";
 import { useCiLive } from "../../../shell/live";
 import type { Ctx } from "../Project";
 import { StatusIcon, duration, statusLabel } from "./Status";
-import { useConfirmRun } from "./Pipelines";
+import { DecisionCard, useDeployDecision } from "../decisions";
 
 type Env = S["Environment"];
 type Deployment = S["Deployment"];
@@ -332,84 +331,10 @@ function EnvironmentView({ ctx, e }: { ctx: Ctx; e: S["EnvironmentDetail"] }) {
   );
 }
 
-/**
- * The page's emphasized card, when the latest deployment waits on someone: a
- * manual job to start, or a failed one to run again. None otherwise.
- */
+/** The page's emphasized card, when the latest deployment waits on someone (useDeployDecision). */
 function DeployDecision({ ctx, e, d }: { ctx: Ctx; e: S["EnvironmentDetail"]; d: Deployment }) {
-  const qc = useQueryClient();
-  const confirmRun = useConfirmRun();
-  const job = useQuery({
-    queryKey: ["job", ctx.p.id, d.build_id],
-    queryFn: () => api.get<S["JobDetail"]>(`/projects/${ctx.p.id}/jobs/${d.build_id}`),
-    enabled: d.build_id != null && d.status !== "success" && d.status !== "running",
-  });
-  const run = useAct(() => {
-    qc.invalidateQueries({ queryKey: ["environment", ctx.p.id] });
-    qc.invalidateQueries({ queryKey: ["environments", ctx.p.id] });
-    qc.invalidateQueries({ queryKey: ["job", ctx.p.id] });
-  });
-  const j = job.data;
-  if (!j || !j.can_run) return null;
-  const where = (
-    <>
-      <span className="mono">{d.ref}</span> @<span className="mono">{d.sha.slice(0, 8)}</span>
-    </>
-  );
-  if (j.status === "manual") {
-    return (
-      <DecideCard
-        label="Waiting for you"
-        eyebrow={
-          <>
-            <Clock3 size={14} aria-hidden /> Waiting for you
-          </>
-        }
-        title={`Deploy #${d.iid} to ${e.name}`}
-        sub={<>{where}: {j.name} is a manual job, it runs when someone starts it.</>}
-        actions={
-          <button
-            type="button"
-            className="btn run"
-            onClick={async () => {
-              if (await confirmRun(j)) run(() => api.post(`/projects/${ctx.p.id}/jobs/${j.id}/play`), `Started ${j.name}`);
-            }}
-          >
-            <Play size={14} /> Start
-          </button>
-        }
-      />
-    );
-  }
-  if (j.status === "failed") {
-    return (
-      <DecideCard
-        label="The deployment failed"
-        late
-        eyebrow={
-          <>
-            <XCircle size={14} aria-hidden /> Failed{j.finished_at ? ` ${timeAgo(j.finished_at)}` : ""}
-          </>
-        }
-        title={`Deploy #${d.iid} to ${e.name} failed`}
-        sub={
-          <>
-            {where}
-            {j.failure_reason ? `: ${j.failure_reason.replaceAll("_", " ")}` : ""}. Look at its log, or run it again.
-          </>
-        }
-        actions={
-          <>
-            <button type="button" className="btn run" onClick={() => run(() => api.post(`/projects/${ctx.p.id}/jobs/${j.id}/retry`), `Retrying ${j.name}`)}>
-              <RotateCcw size={14} /> Run again
-            </button>
-            <Link to={`${ctx.web}/-/jobs/${j.id}`}>Open the log</Link>
-          </>
-        }
-      />
-    );
-  }
-  return null;
+  const { decision } = useDeployDecision(ctx, e, d);
+  return decision && <DecisionCard d={decision} />;
 }
 
 /** One deployment: where from, by whom, how it went; the live one is marked. */

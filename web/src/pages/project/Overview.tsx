@@ -29,6 +29,8 @@ import { StatusIcon, statusLabel } from "./ci/Status";
 import { CloneMenu, ReadmeCard, useBranches, useReadme, useRootEntries } from "./Code";
 import { daysUntil, progressOf, useMilestones } from "./Milestones";
 import { RecentBranchBanner, useOpenMrs } from "./MrStack";
+import { DecisionCard, DecisionRow, useDeployDecision, useOpenFindings, useTriageDecision, useUnreleasedDecision, type Decision } from "./decisions";
+import { seesFindings } from "../../shell/navItems";
 import type { Ctx } from "./Project";
 
 const VISIBILITY_ICON: Record<string, ReactNode> = { private: <Lock size={12} />, internal: <Building2 size={12} />, public: <Globe size={12} /> };
@@ -148,13 +150,15 @@ export function Overview({ ctx }: { ctx: Ctx }) {
   const branches = useBranches(ctx, pusher);
   const open = useOpenMrs(ctx, pusher);
   const pictures = useFirstPictures(readme.data?.html);
+  const forYou = useForYou(ctx, releases.data?.[0]);
   // asked now and not waited for (slow on a big repository): its rows keep their place
   useRepoStats(p.id, ref);
-  if ([pipeline, entries.resolved, entries.root, readme, releases, milestones, branches, open].some(awaiting) || !pictures) return <Spinner page />;
+  if ([pipeline, entries.resolved, entries.root, readme, releases, milestones, branches, open].some(awaiting) || !pictures || forYou.pending) return <Spinner page />;
   return (
     <div className="repo-layout overview">
       <div className="repo-main stack">
         <RecentBranchBanner ctx={ctx} />
+        <ForYou decisions={forYou.decisions} />
         {readme.data && <ReadmeCard ctx={ctx} gitRef={ref} readme={readme.data} />}
       </div>
       <div className="overview-side">
@@ -163,6 +167,57 @@ export function Overview({ ctx }: { ctx: Ctx }) {
         <RepoLanguages ctx={ctx} gitRef={ref} />
       </div>
     </div>
+  );
+}
+
+/**
+ * What waits on the one reading, from the sections' own decisions (decisions.tsx): a deployment
+ * of production to start or run again, critical or high findings to triage, a tag or commits to
+ * release; each only for whoever can act on it. A failure or a critical finding first, then in
+ * that order. `pending` while what they are made of is still on its way.
+ */
+function useForYou(ctx: Ctx, latest: S["ReleaseDto"] | undefined) {
+  const { p } = ctx;
+  // the same request as the menu's note on Deploy
+  const envs = useQuery({
+    queryKey: ["environments", p.id, false],
+    queryFn: () => api.get<S["EnvironmentRow"][]>(`/projects/${p.id}/environments?state=available`),
+    enabled: p.can_read_code,
+  });
+  const prod = (envs.data ?? []).filter((e) => e.tier === "production");
+  const env = prod.find((e) => e.last_deployment?.status === "failed") ?? prod.find((e) => e.last_deployment?.status === "blocked");
+  const deploy = useDeployDecision(ctx, env, env?.last_deployment);
+  const findings = useOpenFindings(ctx, seesFindings(p));
+  const triage = useTriageDecision(ctx, findings.data?.counts, findings.data?.findings);
+  const unreleased = useUnreleasedDecision(ctx, latest);
+  const all = [deploy, triage, unreleased];
+  const decisions = all.map((a) => a.decision).filter((d): d is Decision => !!d);
+  return {
+    decisions: [...decisions.filter((d) => d.late), ...decisions.filter((d) => !d.late)],
+    pending: awaiting(envs) || awaiting(findings) || all.some((a) => a.pending),
+  };
+}
+
+/** What waits on you: the most pressing as the page's dark card, the others as rows under it. */
+function ForYou({ decisions }: { decisions: Decision[] }) {
+  const [first, ...rest] = decisions;
+  if (!first) return null;
+  return (
+    <section className="stack" aria-label="For you" style={{ gap: 8 }}>
+      <div className="section-head">
+        <h2 className="section-title">
+          For you<span className="section-count"> {decisions.length}</span>
+        </h2>
+      </div>
+      <DecisionCard d={first} />
+      {rest.length > 0 && (
+        <div className="list rows">
+          {rest.map((d) => (
+            <DecisionRow key={d.key} d={d} />
+          ))}
+        </div>
+      )}
+    </section>
   );
 }
 

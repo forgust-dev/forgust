@@ -11,7 +11,8 @@ import { usePref } from "../../../shell/theme";
 import type { Ctx } from "../Project";
 import { LogParser, sectionDuration, type LogLine, type Span } from "./log";
 import { RETRYABLE, StatusBadge, StatusIcon, duration, isActive } from "./Status";
-import { PipelineHeader, pipelineHref, pipelineQuery, useConfirmRun, usePipeline } from "./Pipelines";
+import { PipelineHeader, pipelineHref, pipelineQuery, usePipeline } from "./Pipelines";
+import { useConfirmRun } from "../decisions";
 
 const jobQuery = (pid: number, jobId: number) => queryOptions({ queryKey: ["job", pid, jobId], queryFn: () => api.get<S["JobDetail"]>(`/projects/${pid}/jobs/${jobId}`) });
 

@@ -95,8 +95,11 @@ button: `btn primary`, the usual size, a `Plus` of 14 when it has one.
 ## Containers
 
 - `Card` holds content. A list is a card of rows.
-- `DecideCard` is the dark panel that says what waits for you. A page has at most one, at the
-  top.
+- `DecideCard` is the dark panel that says what waits for you. A page has at most one, at the top.
+  What a section has to decide is a hook in `pages/project/decisions.tsx` (`useDeployDecision`,
+  `useTriageDecision`, `useUnreleasedDecision`) that returns a `Decision`: its page draws it with
+  `DecisionCard`, the project's Overview the most pressing one so and the others as rows
+  (`DecisionRow`), so both say the same thing and offer the same action.
 - `.banner` is the state of the whole page, in the tone of what it says: amber by default,
   `info`, `neutral` or `danger`.
 - `.alert ok|error|warn` is a form's result, under the form. Errors use `ErrorBox`.
@@ -129,12 +132,16 @@ button: `btn primary`, the usual size, a `Plus` of 14 when it has one.
 - A project's Overview (`pages/project/Overview.tsx`) tells a visitor what the project is and a
   developer where it is. Its head: the name, Clone, the description, then the facts in one line
   (`.repo-facts`: active when, how many commits, the latest release, the license, the language),
-  each keeping its place until it is known. The README, and beside it Where it is (the default
-  branch's latest pipeline, the latest release, the next milestone, only those the project has),
-  About and the languages. It waits for what it shows and for the README's first pictures (a second
-  at most): an image has no size until it loads, and the README is at the top. On a phone Where it
-  is comes first, then the README, About and the languages. The branch you just pushed greets you
-  there, as on Files.
+  each keeping its place until it is known. For whoever can act on them, For you: the sections'
+  decisions (`useForYou`: a deployment of production to start or run again, critical or high
+  findings, a tag or commits to release), a failure or a critical finding first; the first as the
+  page's dark card, the others as rows; none, and no heading, when nothing waits. "Look at the
+  first" opens the finding on the Security page (`?finding=<id>`). The README, and beside it Where
+  it is (the default branch's latest pipeline, the latest release, the next milestone, only those
+  the project has), About and the languages. It waits for what it shows and for the README's first
+  pictures (a second at most): an image has no size until it loads, and the README is at the top.
+  On a phone, in one column: For you, Where it is, the README, About and the languages. The branch
+  you just pushed greets you there, as on Files.
 - The menu names the page: the breadcrumbs carry what is deeper ("Merge requests / !2"), and a
   list page's title that names its section or its entry, word for word or by a name listed in
   `TAB_TITLES` ("CI/CD settings"), is not shown: `ListHead` reads `FrameNames`

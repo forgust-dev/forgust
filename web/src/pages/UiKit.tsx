@@ -1,4 +1,4 @@
-import { AlertTriangle, Archive, Ban, Bell, CircleCheck, CircleX, Clock, Copy, GitBranch, GitMerge, Globe, HardDrive, Loader2, Lock, Milestone, Pencil, Plus, Shield, Star, Tag, Trash2, UserRound, type LucideIcon } from "lucide-react";
+import { AlertTriangle, Archive, Ban, Bell, CircleCheck, CircleX, Clock, Copy, GitBranch, GitMerge, Globe, HardDrive, Loader2, Lock, Milestone, Pencil, Plus, Shield, ShieldAlert, Star, Tag, Trash2, UserRound, type LucideIcon } from "lucide-react";
 import { useState } from "react";
 import { Badge, Card, Field, ListHead, Section, StateBadge, type Tone } from "../components/ui";
 import { EmptyRow, ListSection, SaveRow, SettingSwitch, useSaved } from "../components/settings";
@@ -7,6 +7,7 @@ import { StateMark, StateOf, issueLook, mrLook } from "../components/states";
 import { LabelChip } from "../components/labels";
 import { DecideCard } from "../components/decide";
 import { StatusBadge, StatusIcon } from "./project/ci/Status";
+import { DecisionRow } from "./project/decisions";
 
 /** Each tone, what it says, and its usual icon. */
 const TONES: [Tone, string, LucideIcon][] = [
@@ -269,6 +270,10 @@ export function UiKit() {
             }
             rows={[{ key: "email", tone: "warn", text: "Email · not configured" }]}
           />
+          {/* on a project's Overview, the decisions after the first: a row each, with its action */}
+          <div className="list rows">
+            <DecisionRow d={{ key: "triage", label: "To triage", icon: ShieldAlert, eyebrow: "To triage", title: "2 high findings", sub: "Open on the default branch: fix them, or dismiss them with a reason.", act: { label: "Look at the first", to: "#ui" } }} />
+          </div>
           <div className="banner info" role="note">
             <Loader2 size={16} className="spin" aria-hidden />
             <span className="grow small">A newer commit is being mapped: this is the map of the one before.</span>

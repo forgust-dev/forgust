@@ -3494,6 +3494,16 @@ kbd {
 .repo-facts .skeleton {
   height: 12px;
 }
+/* a decision as a row (the Overview's For you, after the first): its icon, red when it failed */
+.decision-row .row-icon {
+  color: var(--text-muted);
+}
+.decision-row .row-icon.late {
+  color: var(--danger);
+}
+.decision-row .btn {
+  flex: none;
+}
 /* where it is: a row for the pipeline, the latest release and the next milestone */
 .where-card h2 {
   margin: 0;
@@ -3541,22 +3551,29 @@ kbd {
   .repo-about {
     order: -1;
   }
-  /* on a phone where it is comes first, then the README, About and the languages, which come
-     late, after it, where they push nothing down */
+  /* on a phone, in one column: what waits on you, where the project is, the README, then About
+     and the languages, which come late, where they push nothing down */
   .repo-layout.overview {
     display: flex;
     flex-direction: column;
     align-items: stretch;
     gap: 28px;
   }
+  .overview > .repo-main,
   .overview-side {
     display: contents;
   }
   .overview .where-card {
-    order: -1;
+    order: 1;
+  }
+  .overview .readme {
+    order: 2;
   }
   .overview .repo-about {
-    order: 0;
+    order: 3;
+  }
+  .overview .languages {
+    order: 4;
   }
 }
 
