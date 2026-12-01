@@ -5,7 +5,7 @@ import { GitMerge, Globe, Lock, Shield } from "lucide-react";
 import { api, qs, timeAgo, type S } from "../api/client";
 import { Empty, ListHead, Q, SearchField, Tile, useDebounced } from "../components/ui";
 import { Segmented, Select } from "../components/controls";
-import { useGroups, useMyProjects, useMyProjectStates, usePrefetch } from "../prefetch";
+import { useGroups, useMyProjects, useMyProjectStates, usePrefetch, useStarred } from "../prefetch";
 import { useSession } from "../session";
 import { usePref } from "../shell/theme";
 import { StatusIcon, statusLabel } from "./project/ci/Status";
@@ -159,6 +159,16 @@ function ByNamespace({ list, stateOf, groups, username }: { list: S["MyProject"]
   );
 }
 
+function ProjectRows({ list, stateOf }: { list: S["MyProject"][]; stateOf: Map<number, S["ProjectState"]> }) {
+  return (
+    <div className="list rows">
+      {list.map((p) => (
+        <MyProjectRow key={p.id} p={p} st={stateOf.get(p.id)} />
+      ))}
+    </div>
+  );
+}
+
 function ProjectsTab() {
   const { user } = useSession();
   const [search, setSearch] = useState("");
@@ -179,7 +189,12 @@ function ProjectsTab() {
     personal: mine ? live.filter((p) => p.full_path.startsWith(mine)) : [],
     archived: all.filter((p) => p.archived),
   };
-  const list = [...lists[scope]].sort(SORTS[sort]);
+  // the ones you starred come first, in a section of their own, while every project shows
+  // and none is searched for; the list under it leaves them out
+  const stars = useStarred(!!user);
+  const starred = scope === "all" && !term ? (stars.data ?? []).filter((p) => !p.archived) : [];
+  const starredIds = new Set(starred.map((p) => p.id));
+  const list = [...lists[scope]].filter((p) => !starredIds.has(p.id)).sort(SORTS[sort]);
   const counted = (v: Scope) => (q.data ? lists[v].length : undefined);
   // a filter with nothing in it only shows while it is chosen
   const shown = (v: Scope) => v === "all" || v === "owned" || v === scope || lists[v].length > 0;
@@ -227,9 +242,25 @@ function ProjectsTab() {
           <SearchField value={search} onChange={setSearch} placeholder="Filter projects" />
         </div>
       </div>
+      {starred.length > 0 && (
+        <section className="stack" aria-label="Starred" style={{ gap: 8 }}>
+          <div className="section-head">
+            <h2 className="section-title">
+              Starred<span className="section-count"> {starred.length}</span>
+            </h2>
+          </div>
+          <div className="list rows">
+            {starred.map((p) => {
+              // one you are a member of says your role and how it is doing, as below
+              const m = all.find((x) => x.id === p.id);
+              return m ? <MyProjectRow key={p.id} p={m} st={stateOf.get(p.id)} /> : <ProjectRow key={p.id} p={p} />;
+            })}
+          </div>
+        </section>
+      )}
       <Q q={q}>
         {() =>
-          list.length === 0 ? (
+          starred.length > 0 && list.length === 0 ? null : list.length === 0 ? (
             <Empty>
               {search ? (
                 <>No project matches “{search}”.</>
@@ -247,12 +278,18 @@ function ProjectsTab() {
             </Empty>
           ) : view === "namespace" ? (
             <ByNamespace list={list} stateOf={stateOf} groups={groups.data ?? []} username={user?.username} />
+          ) : starred.length > 0 ? (
+            // under the starred ones, the others have a title of their own
+            <section className="stack" aria-label="Other projects" style={{ gap: 8 }}>
+              <div className="section-head">
+                <h2 className="section-title">
+                  Other projects<span className="section-count"> {list.length}</span>
+                </h2>
+              </div>
+              <ProjectRows list={list} stateOf={stateOf} />
+            </section>
           ) : (
-            <div className="list rows">
-              {list.map((p) => (
-                <MyProjectRow key={p.id} p={p} st={stateOf.get(p.id)} />
-              ))}
-            </div>
+            <ProjectRows list={list} stateOf={stateOf} />
           )
         }
       </Q>

@@ -1,6 +1,6 @@
-import { useMemo, type ReactNode } from "react";
+import { useMemo, useState, type ReactNode } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { Link } from "react-router-dom";
+import { Link, useLocation } from "react-router-dom";
 import {
   Archive,
   ArrowRight,
@@ -18,6 +18,7 @@ import {
   RefreshCw,
   Scale,
   ShieldCheck,
+  Star,
   Tag,
   UserCheck,
   Users as UsersIcon,
@@ -28,6 +29,8 @@ import { ColumnChart, day } from "../../components/charts";
 import { useProjectEvents } from "../../shell/live";
 import { NotificationBell } from "../../components/Notifications";
 import { useSession } from "../../session";
+import { useToast } from "../../shell/toast";
+import { keys } from "../../prefetch";
 import { StatusIcon, statusLabel } from "./ci/Status";
 import { CloneMenu, ReadmeCard, useBranches, useReadme, useRootEntries } from "./Code";
 import { daysUntil, progressOf, useMilestones } from "./Milestones";
@@ -81,11 +84,58 @@ export function ProjectHeader({ ctx }: { ctx: Ctx }) {
         <span className="grow" />
         {p.access_level !== "none" && <Badge>{p.access_level}</Badge>}
         {user && <NotificationBell projectId={p.id} name={p.name} />}
+        <StarButton p={p} />
         {withCode(p) && <CloneMenu ctx={ctx} gitRef={p.default_branch ?? "main"} small />}
       </div>
       {p.description && <p className="repo-desc">{p.description}</p>}
       {withCode(p) && <RepoFacts ctx={ctx} />}
     </div>
+  );
+}
+
+/**
+ * A person's star: the project comes first in their switcher and on their Projects page; the
+ * count says how many people starred it (none yet: the word alone). Signed out, it leads to
+ * signing in, and back.
+ */
+function StarButton({ p }: { p: S["ProjectDetail"] }) {
+  const { user } = useSession();
+  const { pathname } = useLocation();
+  const qc = useQueryClient();
+  const toast = useToast();
+  const [busy, setBusy] = useState(false);
+  const count = p.star_count > 0 ? <span className="star-count">{p.star_count.toLocaleString()}</span> : null;
+  if (!user) {
+    return (
+      <Link className="btn small star-btn" to={`/login?next=${encodeURIComponent(pathname)}`} title="Sign in to star it">
+        <Star size={14} aria-hidden /> Star {count}
+      </Link>
+    );
+  }
+  const toggle = async () => {
+    setBusy(true);
+    try {
+      const r = p.starred ? await api.del<S["StarDto"]>(`/projects/${p.id}/star`) : await api.put<S["StarDto"]>(`/projects/${p.id}/star`, {});
+      qc.setQueryData(keys.project(p.id), (old: S["ProjectDetail"] | undefined) => old && { ...old, starred: r.starred, star_count: r.star_count });
+      qc.invalidateQueries({ queryKey: ["starred"] });
+    } catch (e) {
+      toast.error(e);
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <button
+      type="button"
+      className={`btn small star-btn${p.starred ? " on" : ""}`}
+      aria-pressed={p.starred}
+      aria-busy={busy || undefined}
+      disabled={busy}
+      onClick={toggle}
+      title={p.starred ? "Starred: first in your switcher and on your Projects page" : "Star it: first in your switcher and on your Projects page"}
+    >
+      <Star size={14} aria-hidden /> {p.starred ? "Starred" : "Star"} {count}
+    </button>
   );
 }
 

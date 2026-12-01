@@ -18,7 +18,7 @@ export const useMyGroups = (enabled = true) => useQuery({ ...myGroupsQuery, enab
 /** A project or a group was made, renamed, moved, archived or deleted: the lists of
  *  yours (kept a minute) are read again where they show. */
 export function refreshMine(qc: QueryClient) {
-  for (const queryKey of [["my-projects"], ["my-project-states"], ["groups"]]) qc.invalidateQueries({ queryKey });
+  for (const queryKey of [["my-projects"], ["my-project-states"], ["groups"], ["starred"]]) qc.invalidateQueries({ queryKey });
 }
 
 const myProjectsQuery = (search: string) =>
@@ -31,6 +31,12 @@ const myProjectsQuery = (search: string) =>
 /** The projects the user is a member of, the latest active first (the dashboard and its
  *  filter, the palette, the sidebar's recent projects, your work's cards). */
 export const useMyProjects = (search = "", enabled = true) => useQuery({ ...myProjectsQuery(search), enabled });
+
+/** The projects the user starred and may still read, the latest starred first: first in the
+ *  switcher and on the Projects page. A star given or taken back asks it again, as a project
+ *  renamed, archived or deleted does (`refreshMine`). */
+export const useStarred = (enabled = true) =>
+  useQuery({ queryKey: ["starred"], queryFn: () => api.get<S["ProjectDto"][]>("/user/starred"), staleTime: 5 * 60_000, enabled });
 
 const myProjectStatesQuery = queryOptions({
   queryKey: ["my-project-states"],

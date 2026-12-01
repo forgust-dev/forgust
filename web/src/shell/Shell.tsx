@@ -37,7 +37,7 @@ import { HoverCards } from "../components/HoverCards";
 import { Avatar, FrameNames, Spinner, Tile } from "../components/ui";
 import { ResendLink } from "../components/ResendLink";
 import { Logo } from "../components/Logo";
-import { fetchers, keys, useMyGroups, useMyProjects, usePrefetch, useWork, type PrefetchTarget } from "../prefetch";
+import { fetchers, keys, useMyGroups, useMyProjects, usePrefetch, useStarred, useWork, type PrefetchTarget } from "../prefetch";
 import { useRecentProjects, useRememberProject, type RecentProject } from "./recent";
 import { ADMIN_ICONS, PROFILE_ICONS, areaItems, groupItems, hasSubMenu, newItems, projectItems, type Item } from "./navItems";
 import { IS_MAC, MOD } from "./platform";
@@ -101,9 +101,9 @@ const SIDE_GROUP_MAX = 5;
 
 /** The projects you opened last, then (to fill up) your latest active ones; archived
  *  ones left out (one that is gone leaves the list when its address is not found). */
-function recentItems(recent: RecentProject[], mine: S["MyProject"][] | undefined): Item[] {
+function recentItems(recent: RecentProject[], mine: S["MyProject"][] | undefined, skip: number[] = []): Item[] {
   const fresh = new Map((mine ?? []).map((p) => [p.id, p]));
-  const seen = new Set<number>();
+  const seen = new Set<number>(skip);
   const out: Item[] = [];
   for (const p of [...recent.map((r) => fresh.get(r.id) ?? r), ...(mine ?? [])]) {
     if (seen.has(p.id) || out.length >= SIDE_GROUP_MAX || ("archived" in p && p.archived)) continue;
@@ -112,6 +112,9 @@ function recentItems(recent: RecentProject[], mine: S["MyProject"][] | undefined
   }
   return out;
 }
+
+/** A project as an entry of the switcher's lists. */
+const projectItem = (p: S["ProjectDto"]): Item => ({ to: `/${p.full_path}`, label: p.name, title: p.full_path, icon: <Tile name={p.name} src={p.avatar_url} />, prefetch: { kind: "project", id: p.id, path: p.full_path } });
 
 /** What the sidebar shows: the main menu (0), or a group or a project, the deeper the
  *  more groups it sits in, and one deeper a project section's own pages (`sub`). Going
@@ -210,7 +213,8 @@ function SwitchLink({ to, icon, label, title, prefetch, onNavigate }: { to: stri
 /**
  * The card of the project or group you are in, at the top left of the top bar: its tile,
  * the groups it sits in and its name. It opens a menu to go elsewhere without going back
- * first: home, the groups above it, your recent projects (this one left out), the search.
+ * first: home, the groups above it, the projects you starred, your recent projects (this one
+ * left out of both), the search.
  */
 function ContextSwitcher({
   tile,
@@ -232,9 +236,14 @@ function ContextSwitcher({
   const recent = useRecentProjects(user?.id);
   // your latest active projects fill the list up: asked for once it opens
   const mine = useMyProjects("", !!user && open);
+  // the ones you starred come first, each project in one list only: known before it opens,
+  // so that none moves from one list to the other under the pointer
+  const stars = useStarred(!!user);
+  const starred = (stars.data ?? []).filter((p) => p.id !== projectId && !p.archived).slice(0, SIDE_GROUP_MAX);
   const recents = recentItems(
     recent.filter((r) => r.id !== projectId),
     mine.data?.filter((p) => p.id !== projectId),
+    starred.map((p) => p.id),
   );
   // the search opens once the menu has closed: focus goes to its field, not back here
   const toSearch = useRef(false);
@@ -267,6 +276,17 @@ function ContextSwitcher({
             {ancestors.map((a) => (
               <SwitchLink key={a.id} to={`/${a.full_path}`} icon={<Tile name={a.name} group />} label={a.name} title={a.full_path} onNavigate={onNavigate} />
             ))}
+            {starred.length > 0 && (
+              <>
+                <BMenu.Separator className="dropdown-sep" />
+                <BMenu.Group>
+                  <BMenu.GroupLabel className="select-label">Starred</BMenu.GroupLabel>
+                  {starred.map(projectItem).map((it) => (
+                    <SwitchLink key={it.to} to={it.to} icon={it.icon} label={it.label} title={it.title} prefetch={it.prefetch} onNavigate={onNavigate} />
+                  ))}
+                </BMenu.Group>
+              </>
+            )}
             {recents.length > 0 && (
               <>
                 <BMenu.Separator className="dropdown-sep" />

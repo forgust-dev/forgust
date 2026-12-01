@@ -80,3 +80,63 @@ test("For you: what waits on whoever can act on it, nothing for a guest or a rep
     await remove();
   }
 });
+
+test("a star: its count on the Overview, the project first in the switcher and on Projects", async ({ page, browser }) => {
+  // a person of its own: their switcher and their Projects page show nobody else's stars
+  const { project, web, api, remove } = await freshProject(page, "stars", { "README.md": "# Stars\n" });
+  const group = await api("get", `/resolve?path=${project.full_path.split("/")[0]}`);
+  const other = await api("post", "/projects", { namespace_id: group.id, name: `Other ${project.id}`, path: `other-${project.id}` });
+  const username = `star${project.id}`;
+  const pw = "a-long-test-password";
+  const user = await api("post", "/admin/users", { username, email: `${username}@example.com`, password: pw });
+  const ctx = await browser.newContext({ storageState: { cookies: [], origins: [] } });
+  try {
+    for (const p of [project, other]) await api("post", `/projects/${p.id}/members`, { username, access_level: "developer" });
+    const s = await ctx.newPage();
+    await s.goto("/login");
+    await s.getByLabel("Username or email").fill(username);
+    await s.getByLabel("Password").fill(pw);
+    await s.getByRole("button", { name: "Sign in", exact: true }).click();
+    await expect.poll(() => s.evaluate(() => location.pathname)).not.toBe("/login");
+
+    // none yet: the word alone; once given, filled, with its count
+    await s.goto(web);
+    const head = s.locator(".page-head");
+    await expect(head.getByRole("button", { name: "Star", exact: true })).toHaveAttribute("aria-pressed", "false");
+    await head.getByRole("button", { name: "Star", exact: true }).click();
+    await expect(head.getByRole("button", { name: "Starred 1" })).toHaveAttribute("aria-pressed", "true");
+    // someone else sees the count, not the star as theirs
+    await page.goto(web);
+    await expect(page.locator(".page-head").getByRole("button", { name: "Star 1" })).toHaveAttribute("aria-pressed", "false");
+
+    // from another project, the switcher lists it under Starred, and not again under Recent projects
+    await s.goto(`/${other.full_path}`);
+    await s.locator(".top-context").click();
+    const starred = s.getByRole("group", { name: "Starred" });
+    await expect(starred.getByRole("menuitem", { name: project.name })).toBeVisible();
+    await expect(s.getByRole("group", { name: "Recent projects" }).getByRole("menuitem", { name: project.name })).toHaveCount(0);
+    await s.keyboard.press("Escape");
+
+    // the Projects page: first, in a section of its own, once
+    await s.goto("/dashboard/projects");
+    const section = s.getByRole("region", { name: "Starred" });
+    await expect(section.locator(".project-row")).toHaveCount(1);
+    await expect(section.locator(".project-row")).toContainText(project.full_path);
+    await expect(s.locator(".project-row", { hasText: `/${project.path}` })).toHaveCount(1);
+    await expect(s.getByRole("heading", { name: "Other projects" })).toBeVisible();
+
+    // taken back: the word alone again, and the section goes
+    await s.goto(web);
+    await head.getByRole("button", { name: "Starred 1" }).click();
+    await expect(head.getByRole("button", { name: "Star", exact: true })).toHaveAttribute("aria-pressed", "false");
+    await s.goto("/dashboard/projects");
+    await expect(s.locator(".project-row", { hasText: `/${project.path}` })).toHaveCount(1);
+    await expect(s.getByRole("region", { name: "Starred" })).toHaveCount(0);
+  } finally {
+    await ctx.close();
+    // the person's stars go with them
+    await api("delete", `/admin/users/${user.id}`);
+    await api("delete", `/projects/${other.id}`);
+    await remove();
+  }
+});

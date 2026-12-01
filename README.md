@@ -147,7 +147,8 @@ FORGUST_SSH_PORT=2222
   and internal comments on issues and merge requests (only Reporters and up)
 - Mentions, `#12` and `!45` references, to-dos and a Home page of what is waiting
   for you
-- Emoji reactions, watching projects, per-project notification levels
+- Emoji reactions, stars (the projects you star come first in the project switcher and on
+  your Projects page), watching projects, per-project notification levels
 - A live notification inbox in the app, with a switch per kind of notification for
   the app and for email
 - Analytics per project and per group: time to first response and to first review, time to merge,

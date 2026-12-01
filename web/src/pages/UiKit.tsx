@@ -204,8 +204,19 @@ export function UiKit() {
         </div>
       </Section>
 
-      <Section title="A project's Overview" description="What a visitor reads first: the facts in one line under the description, each in its words and its number, none in color; beside the README, its activity (the people who committed to its default branch each week of the last 20, in grey), and where the project is, a row each for its default branch's pipeline, its latest release and its next milestone, only those it has.">
+      <Section title="A project's Overview" description="What a visitor reads first: the facts in one line under the description, each in its words and its number, none in color; beside the README, its activity (the people who committed to its default branch each week of the last 20, in grey), and where the project is, a row each for its default branch's pipeline, its latest release and its next milestone, only those it has. In its head, the star: a small button, its count a counter (none yet: the word alone); once given, the star is filled in orange, what the person selected, and the project comes first in their switcher and on their Projects page.">
         <div className="ui-kit-rows" style={{ alignItems: "flex-start" }}>
+          <div className="ui-kit-row">
+            <button type="button" className="btn small star-btn" aria-pressed="false">
+              <Star size={14} aria-hidden /> Star
+            </button>
+            <button type="button" className="btn small star-btn" aria-pressed="false">
+              <Star size={14} aria-hidden /> Star <span className="star-count">4</span>
+            </button>
+            <button type="button" className="btn small star-btn on" aria-pressed="true">
+              <Star size={14} aria-hidden /> Starred <span className="star-count">5</span>
+            </button>
+          </div>
           <p className="repo-facts" style={{ margin: 0 }}>
             <span>
               Active <strong>5 days ago</strong>

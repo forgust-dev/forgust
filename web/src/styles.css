@@ -3518,6 +3518,12 @@ kbd {
 .clone-editors > span {
   grid-column: 1 / -1;
 }
+/* a project's star (its count is a counter, above): once given, the star is filled in orange,
+   what the person selected; the button stays as it was */
+.star-btn.on svg {
+  color: var(--accent);
+  fill: currentColor;
+}
 /* a project's Overview: its README, and beside it where it is, About and the languages */
 .overview-side {
   display: flex;
@@ -4129,7 +4135,8 @@ kbd {
    counts (tabs, the sidebar, section titles); unread is the one counter in color */
 .tab-count,
 .section-count,
-.side-link .count {
+.side-link .count,
+.star-count {
   color: var(--text-faint);
   font: 500 12px/1 var(--sans);
   font-variant-numeric: tabular-nums;
