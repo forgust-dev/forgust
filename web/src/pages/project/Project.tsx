@@ -353,7 +353,17 @@ function TreeRoute({ ctx, refAndPath }: { ctx: Ctx; refAndPath: string }) {
   const pusher = p.can_push && !p.empty_repo;
   const branches = useBranches(ctx, pusher);
   const open = useOpenMrs(ctx, pusher);
+  // the folder's own entries (the tree's request): a folder that is not there (another branch,
+  // an old link) is not found, rather than the tree with a path to nowhere
+  const res = r.data;
+  const folder = useQuery({
+    queryKey: keys.tree(p.id, res?.commit ?? "", res?.path ?? ""),
+    queryFn: () => fetchers.tree(p.id, res!.commit, res!.path),
+    enabled: !!res?.path,
+    staleTime: Infinity,
+  });
   if (awaiting(branches) || awaiting(open)) return <Spinner page />;
+  if (res?.path && folder.error) return <Q q={folder}>{() => null}</Q>;
   return (
     <Q q={r}>
       {(res) => (

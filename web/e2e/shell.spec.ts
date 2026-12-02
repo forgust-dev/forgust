@@ -264,6 +264,9 @@ test("one tree: a folder opens in place, its name opens its page, and a file has
   await expect(page.locator(".blob-commit")).toBeVisible();
   await page.getByRole("radio", { name: "Code" }).click();
   await at(page, `${P}/-/blob/main/src/cart.rs`);
+  // a folder that is not there: not found, not the tree with a path to nowhere
+  await page.goto(`${P}/-/tree/main/no-such-folder`);
+  await expect(page.getByRole("heading", { name: "Not found" })).toBeVisible();
 });
 
 test("search issues and merge requests across projects", async ({ page }) => {
