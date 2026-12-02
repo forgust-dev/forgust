@@ -3605,14 +3605,31 @@ kbd {
 .clone-row > span {
   flex: 1;
 }
+.clone-editors {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding-top: 10px;
+  border-top: 1px solid var(--border);
+}
+.clone-editor-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(112px, 1fr));
+  gap: 6px;
+}
+.clone-editor-grid > .btn {
+  justify-content: flex-start;
+  gap: 8px;
+}
 /* a project's star (its count is a counter, above): once given, the star is filled in orange,
    what the person selected; the button stays as it was */
 .star-btn.on svg {
   color: var(--accent);
   fill: currentColor;
 }
-/* the Overview's glance at the code (Overview.tsx, CodeGlance): what the project looks like, the
-   root's folders and files by name, small, its branch's last commit on one line */
+/* the Overview's glance at the code (Overview.tsx, CodeGlance): what the project looks like, its
+   branch's last commit on one line, then the root's folders and files by name, top to bottom as
+   in Files */
 .code-glance .card-head {
   gap: 8px;
 }
@@ -3645,24 +3662,26 @@ kbd {
   color: var(--accent);
 }
 .code-glance-list {
-  display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(170px, 1fr));
-  gap: 0 12px;
   margin: 0;
-  padding: 8px 14px 10px;
+  padding: 0;
   list-style: none;
-  font-size: 13px;
+  font-size: 13.5px;
+}
+.code-glance-list > li + li {
+  border-top: 1px solid var(--border);
 }
 .code-glance-list a,
 .code-glance-list > li > span {
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: 10px;
   min-width: 0;
-  height: 26px;
+  height: 32px;
+  padding: 0 14px;
   color: var(--text);
 }
 .code-glance-list a:hover {
+  background: var(--row-hover);
   color: var(--accent);
 }
 .code-glance-list svg {
@@ -3670,12 +3689,6 @@ kbd {
 }
 .code-glance-list svg:not(.ic-folder) {
   color: var(--text-faint);
-}
-/* a phone: two columns, small as it is */
-@media (max-width: 700px) {
-  .code-glance-list {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-  }
 }
 /* a project's Overview: its README, and beside it where it is, About and the languages */
 .overview-side {
@@ -6161,40 +6174,18 @@ a.status-badge:hover {
   border: 0;
   background: none;
 }
-/* the tree's head: the branch, the search and the fold, then Edit and Clone; the view beside it
-   has no toolbar, a folder's and a file's alike */
+/* the branch heads the tree, then the search and the fold: a file has no toolbar above it */
 .ft-head {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-  padding: 6px;
-  border-bottom: 1px solid var(--border);
-}
-.ft-head-row {
   display: flex;
   align-items: center;
   gap: 2px;
+  padding: 6px;
+  border-bottom: 1px solid var(--border);
 }
 .ft-head .select.ref-picker {
   flex: 0 1 auto;
   min-width: 0;
   margin-right: auto;
-}
-.ft-actions {
-  display: flex;
-  gap: 6px;
-}
-.ft-actions > .btn,
-.ft-actions > * > .btn {
-  flex: 1 1 0;
-  justify-content: center;
-}
-.ft-actions > :not(.btn) {
-  display: flex;
-  flex: 1 1 0;
-}
-.ft-actions > :not(.btn) > .btn {
-  width: 100%;
 }
 .ft-items {
   overflow-y: auto;
@@ -6512,11 +6503,19 @@ a.status-badge:hover {
 .files-pick p {
   margin: 0;
 }
-.files-pick-folder {
-  font-size: 13px;
+/* the bar above a folder's view: its name and History on the left, Edit and Clone on the right */
+.files-band-folder {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
 }
-.files-pick-folder strong {
-  color: var(--text);
+.files-band-folder > svg {
+  flex: none;
+  color: var(--accent);
+}
+.files-band-folder > strong {
+  min-width: 0;
   font-weight: 600;
 }
 

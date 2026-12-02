@@ -107,16 +107,19 @@ export function CloneMenu({ ctx, gitRef, small }: { ctx: Ctx; gitRef: string; sm
           />
         </div>
         <CopyField value={url} />
-        <div className="clone-row clone-editors">
-          <span className="muted small">Open in</span>
-          {EDITORS.map((e) => (
-            <a key={e.name} className="btn small" href={e.link(url)}>
-              <svg viewBox="0 0 24 24" width={13} height={13} fill="currentColor" aria-hidden="true">
-                <path d={e.logo} />
-              </svg>
-              {e.name}
-            </a>
-          ))}
+        {/* the editors on your computer: each clones the address above */}
+        <div className="clone-editors">
+          <span className="muted small">Open in an editor on your computer</span>
+          <div className="clone-editor-grid">
+            {EDITORS.map((e) => (
+              <a key={e.name} className="btn small" href={e.link(url)}>
+                <svg viewBox="0 0 24 24" width={13} height={13} fill="currentColor" aria-hidden="true">
+                  <path d={e.logo} />
+                </svg>
+                {e.name}
+              </a>
+            ))}
+          </div>
         </div>
         <div className="clone-row">
           <span className="muted small">Download {refName(gitRef)}</span>
@@ -288,31 +291,43 @@ function covered(bar: HTMLElement | null) {
 }
 
 /**
- * The toolbar where the tree is folded away (its head is then here): the branch, the search, and
- * on a folder Edit and Clone. Never a path above a file: the tree says where it is.
+ * The bar above the view beside the tree. On a folder: its name and History, then Edit and
+ * Clone; where the tree is folded away (or on a phone, for a file), its head comes here too: the
+ * branch and the search. Never a path above a file: the tree says where it is.
  */
 function FilesBar({ ctx, res, kind }: { ctx: Ctx; res: S["RefResolved"]; kind: "tree" | "blob" | "blame" }) {
+  const { panel } = useFilesTree();
+  const folder = kind === "tree";
   return (
-    <div className="repo-toolbar">
-      <RefPicker ctx={ctx} current={res.ref} path={res.path} kind={kind} />
+    <div className="repo-toolbar files-band">
+      {!panel && <RefPicker ctx={ctx} current={res.ref} path={res.path} kind={kind} />}
+      {folder && res.path && (
+        <span className="files-band-folder">
+          <FolderOpen size={15} aria-hidden />
+          <strong className="ellipsis">{res.path.split("/").pop()}</strong>
+          <Link className="history-link" to={refLink(ctx.web, "commits", res.ref, res.path)} title={`The commits that changed ${res.path}`}>
+            <History size={14} /> History
+          </Link>
+        </span>
+      )}
       <div className="spacer" />
-      <FilesSearch ctx={ctx} icon />
-      {kind === "tree" && ctx.p.can_write_repository && <EditLink ctx={ctx} gitRef={res.ref} />}
-      {kind === "tree" && <CloneMenu ctx={ctx} gitRef={res.ref} />}
+      {!panel && <FilesSearch ctx={ctx} icon />}
+      {folder && ctx.p.can_write_repository && <EditLink ctx={ctx} gitRef={res.ref} />}
+      {folder && <CloneMenu ctx={ctx} gitRef={res.ref} />}
     </div>
   );
 }
 
 /**
  * A folder, or a ref's root (the Files page), beside the tree: the tree says what it holds, and
- * the view stays empty until a file is picked in it. Its History is said here, under its name.
+ * the view stays empty until a file is picked in it; the bar above has the folder's History,
+ * Edit and Clone.
  */
 export function FolderAside({ ctx, res }: { ctx: Ctx; res: S["RefResolved"] }) {
   const { panel, unfold } = useFilesTree();
-  const name = res.path.split("/").pop();
   return (
     <>
-      {!panel && <FilesBar ctx={ctx} res={res} kind="tree" />}
+      <FilesBar ctx={ctx} res={res} kind="tree" />
       <div className="card files-pick">
         <FolderOpen size={22} aria-hidden />
         {panel ? (
@@ -326,14 +341,6 @@ export function FolderAside({ ctx, res }: { ctx: Ctx; res: S["RefResolved"] }) {
               show them
             </button>
             , or find one with <kbd>t</kbd>.
-          </p>
-        )}
-        {res.path && (
-          <p className="files-pick-folder">
-            <strong>{name}</strong> ·{" "}
-            <Link to={refLink(ctx.web, "commits", res.ref, res.path)} title={`The commits that changed ${res.path}`}>
-              History
-            </Link>
           </p>
         )}
       </div>

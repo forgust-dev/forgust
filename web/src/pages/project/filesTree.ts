@@ -15,8 +15,8 @@ export type FilesTree = {
   toggle: (path: string) => void;
   /** Room for the tree on the left (it may be folded): a folder's view is the empty one. */
   wide: boolean;
-  /** The tree shows on the left: its head holds the branch, the search, Edit and Clone, so the
-   *  view beside it has no toolbar. */
+  /** The tree shows on the left: its head holds the branch and the search, so a file has no
+   *  toolbar above it (a folder's bar has its History, Edit and Clone). */
   panel: boolean;
   /** Shows the tree again where it was folded. */
   unfold: () => void;

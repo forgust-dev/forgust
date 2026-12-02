@@ -8,7 +8,7 @@ import { usePref } from "../../shell/theme";
 import { useShortcuts } from "../../shell/palette";
 import type { Ctx } from "./Project";
 import { usePageTitle } from "../../shell/title";
-import { CloneMenu, EditLink, FilesSearch, RefPicker } from "./Code";
+import { FilesSearch, RefPicker } from "./Code";
 import { FilesTreeContext, opening, useTreeRows, type FilesTree } from "./filesTree";
 
 /** A folder shows this many entries at most in the tree; past it, the search (t) finds the rest. */
@@ -207,20 +207,13 @@ function FileTreePanel({
 
   return (
     <nav className="file-tree" aria-label="Files" ref={ref}>
-      {/* the tree's head: the branch and the search, then what changes the code or takes it; the
-          view beside it has no toolbar, a folder's and a file's alike */}
+      {/* the branch heads the tree, with the search and the fold: a file has no toolbar above it */}
       <div className="ft-head">
-        <div className="ft-head-row">
-          <RefPicker ctx={ctx} current={res.ref} path={path} kind={kind} />
-          <FilesSearch ctx={ctx} icon />
-          <button type="button" className="icon-btn" onClick={() => setShown(false)} title="Hide the files" aria-label="Hide the files">
-            <PanelLeftClose size={16} />
-          </button>
-        </div>
-        <div className="ft-actions">
-          {ctx.p.can_write_repository && <EditLink ctx={ctx} gitRef={res.ref} />}
-          <CloneMenu ctx={ctx} gitRef={res.ref} />
-        </div>
+        <RefPicker ctx={ctx} current={res.ref} path={path} kind={kind} />
+        <FilesSearch ctx={ctx} icon />
+        <button type="button" className="icon-btn" onClick={() => setShown(false)} title="Hide the files" aria-label="Hide the files">
+          <PanelLeftClose size={16} />
+        </button>
       </div>
       <div className="ft-items" role="tree" aria-label="The project's files" onKeyDown={keys_}>
         {rows.map((r) =>
