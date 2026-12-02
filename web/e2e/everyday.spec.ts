@@ -375,8 +375,8 @@ test("edit a file in the browser onto a new branch, add and delete files, manage
     await page.getByRole("button", { name: "Commit changes" }).click();
     await expect(page.getByRole("heading", { name: "New merge request" })).toBeVisible();
     await expect(page).toHaveURL(new RegExp(`source=${branch}`));
-    // a new file, straight on that branch, in the single-file editor (by its address: the files
-    // have no New file, the web IDE adds them; the Smart View writes assay.toml through it)
+    // a new file, straight on that branch, in the single-file editor (by its address; Edit's New
+    // file leads there too, and the Smart View writes assay.toml through it)
     await page.goto(`${P}/-/new/${branch}/docs`);
     await page.getByLabel("File path").fill("docs/added.md");
     await page.getByRole("textbox", { name: "File content" }).fill("Added\n");
