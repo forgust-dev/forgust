@@ -31,12 +31,14 @@ test("a project opens on its Overview, and Code holds only its code", async ({ p
     await expect(menu).not.toBeInViewport();
   }
   await expect(page.locator(".tree-row").first()).toBeVisible();
-  await expect(page.locator("#readme")).toBeVisible();
+  // its README is the Overview's: not here again
+  await expect(page.locator("#readme")).toHaveCount(0);
   await expect(page.locator(".page-head.repo-head")).toHaveCount(0);
   await expect(page.getByRole("complementary", { name: "About this project" })).toHaveCount(0);
-  // a folder's ".." leads back to the Files page, not to the Overview
+  // a folder's path leads back to the Files page, not to the Overview
   await page.locator(".tree-row a.tree-name", { hasText: "src" }).click();
-  await page.getByRole("link", { name: "..", exact: true }).click();
+  await at(page, `${P}/-/tree/main/src`);
+  await page.locator(".files-bar .crumbs").getByRole("link", { name: P.split("/").pop(), exact: true }).click();
   await at(page, `${P}/-/tree/main`);
 });
 

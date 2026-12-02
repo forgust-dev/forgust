@@ -16,10 +16,12 @@ test("code is found from the repository page, the search page and the palette", 
       .poll(async () => (await (await page.request.get(`/api/v1/search/code?q=${word}`)).json()).files.length, { timeout: 30_000 })
       .toBe(2);
 
-    // from the repository page: this project's code
+    // from the repository page: this project's one search, a file by its name or else its code
     await page.goto(`${web}/-/tree/main`);
-    await page.getByRole("searchbox", { name: "Search this project's code" }).fill(word);
-    await page.keyboard.press("Enter");
+    await page.getByRole("button", { name: /files and code$/ }).click();
+    const finder = page.getByRole("dialog", { name: "Search" });
+    await finder.locator("input").fill(word);
+    await finder.getByRole("option", { name: new RegExp(`^Search .*'s code for “${word}”`) }).click();
     await expect(page).toHaveURL(/scope=code/);
     const python = page.getByRole("region", { name: /app\.py/ });
     const notes = page.getByRole("region", { name: /Notes\.txt/ });

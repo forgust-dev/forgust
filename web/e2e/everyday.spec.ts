@@ -382,8 +382,15 @@ test("edit a file in the browser onto a new branch, add and delete files, manage
     await page.getByRole("textbox", { name: "File content" }).fill("Added\n");
     await page.getByRole("button", { name: "Commit changes" }).click();
     await expect(page.getByText("Added", { exact: true })).toBeVisible();
-    // deleted again
-    await page.getByRole("link", { name: "Delete this file" }).click();
+    // deleted again: from its head, or its ⋯ where its icons have no room (a phone, a laptop with
+    // the tree beside it)
+    const more = page.getByRole("button", { name: "More on this file" });
+    // the file's page, not the editor's text still there
+    await expect(more.or(page.getByRole("link", { name: "Delete this file" }))).toBeVisible();
+    if (await more.isVisible()) {
+      await more.click();
+      await page.getByRole("menuitem", { name: "Delete this file" }).click();
+    } else await page.getByRole("link", { name: "Delete this file" }).click();
     await page.getByRole("button", { name: "Delete the file" }).click();
     await expect(page.getByRole("link", { name: "added.md" })).toHaveCount(0);
     // the branches page: create and delete one
