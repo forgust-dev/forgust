@@ -7,6 +7,9 @@ import {
   BookOpen,
   Building2,
   CalendarDays,
+  Code2,
+  FileText,
+  Folder,
   GitBranch,
   GitCommitHorizontal,
   Globe,
@@ -23,7 +26,7 @@ import {
   UserCheck,
   Users as UsersIcon,
 } from "lucide-react";
-import { api, bytes, encPath, listAnd, plural, qs, refLink, timeAgo, type S } from "../../api/client";
+import { api, bytes, encPath, filesLink, listAnd, plural, qs, refLink, refName, timeAgo, type S } from "../../api/client";
 import { Avatar, awaiting, Badge, Spinner, StateBadge, Tile } from "../../components/ui";
 import { ColumnChart, day } from "../../components/charts";
 import { useProjectEvents } from "../../shell/live";
@@ -213,6 +216,7 @@ export function Overview({ ctx }: { ctx: Ctx }) {
       <div className="repo-main stack">
         <RecentBranchBanner ctx={ctx} />
         <ForYou decisions={forYou.decisions} />
+        {withCode(p) && !!entries.root.data?.entries.length && <CodeGlance ctx={ctx} gitRef={ref} tree={entries.root.data} />}
         {readme.data && <ReadmeCard ctx={ctx} gitRef={ref} readme={readme.data} />}
       </div>
       <div className="overview-side">
@@ -222,6 +226,54 @@ export function Overview({ ctx }: { ctx: Ctx }) {
         <RepoLanguages ctx={ctx} gitRef={ref} />
       </div>
     </div>
+  );
+}
+
+/**
+ * What the project looks like, at a glance: the folders and files at its root by name, each
+ * opening in Files, and its branch's last commit on one line. For whoever may read its code, a
+ * visitor of a public project too; someone who sees the project but not its code has no Files.
+ */
+function CodeGlance({ ctx, gitRef, tree }: { ctx: Ctx; gitRef: string; tree: S["TreeResponse"] }) {
+  const c = tree.last_commit;
+  return (
+    <section className="card code-glance" aria-label="Code">
+      <div className="card-head">
+        <Code2 size={15} className="muted" aria-hidden />
+        <strong>Code</strong>
+        <span className="ref-chip">{refName(gitRef)}</span>
+        <div className="spacer" />
+        <Link className="small code-glance-all" to={filesLink(ctx.web, gitRef)}>
+          Browse the files <ArrowRight size={13} aria-hidden />
+        </Link>
+      </div>
+      {c && (
+        <div className="code-glance-commit">
+          <Avatar name={c.author.name} username={c.author.username} title={c.author.name} />
+          <Link className="ellipsis" to={`${ctx.web}/-/commit/${c.id}`} title={c.subject}>
+            {c.subject}
+          </Link>
+          <span className="faint nowrap">{timeAgo(c.committer.time)}</span>
+        </div>
+      )}
+      <ul className="code-glance-list">
+        {tree.entries.map((e) => (
+          <li key={e.path}>
+            {e.kind === "submodule" ? (
+              // another repository: named, not followed
+              <span>
+                <Folder size={14} aria-hidden /> <span className="ellipsis">{e.name}</span>
+              </span>
+            ) : (
+              <Link to={e.kind === "tree" ? filesLink(ctx.web, gitRef, e.path) : refLink(ctx.web, "blob", gitRef, e.path)}>
+                {e.kind === "tree" ? <Folder size={14} className="ic-folder" aria-hidden /> : <FileText size={14} aria-hidden />}
+                <span className="ellipsis">{e.name}</span>
+              </Link>
+            )}
+          </li>
+        ))}
+      </ul>
+    </section>
   );
 }
 

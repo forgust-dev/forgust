@@ -3611,6 +3611,72 @@ kbd {
   color: var(--accent);
   fill: currentColor;
 }
+/* the Overview's glance at the code (Overview.tsx, CodeGlance): what the project looks like, the
+   root's folders and files by name, small, its branch's last commit on one line */
+.code-glance .card-head {
+  gap: 8px;
+}
+.code-glance-all {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+.code-glance-commit {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  padding: 8px 14px;
+  border-bottom: 1px solid var(--border);
+  background: var(--bg-subtle);
+  font-size: 13px;
+}
+.code-glance-commit .avatar {
+  width: 20px;
+  height: 20px;
+  font-size: 10px;
+}
+.code-glance-commit a {
+  flex: 1 1 auto;
+  min-width: 0;
+  color: var(--text-muted);
+}
+.code-glance-commit a:hover {
+  color: var(--accent);
+}
+.code-glance-list {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(170px, 1fr));
+  gap: 0 12px;
+  margin: 0;
+  padding: 8px 14px 10px;
+  list-style: none;
+  font-size: 13px;
+}
+.code-glance-list a,
+.code-glance-list > li > span {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  height: 26px;
+  color: var(--text);
+}
+.code-glance-list a:hover {
+  color: var(--accent);
+}
+.code-glance-list svg {
+  flex: none;
+}
+.code-glance-list svg:not(.ic-folder) {
+  color: var(--text-faint);
+}
+/* a phone: two columns, small as it is */
+@media (max-width: 700px) {
+  .code-glance-list {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
 /* a project's Overview: its README, and beside it where it is, About and the languages */
 .overview-side {
   display: flex;
@@ -3739,6 +3805,7 @@ kbd {
   .overview .where-card {
     order: 1;
   }
+  .overview .code-glance,
   .overview .readme {
     order: 2;
   }
