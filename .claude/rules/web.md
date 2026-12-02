@@ -11,6 +11,8 @@ paths:
 - Reference (branch, tag, commit, milestone): a grey mono chip, the same on every page (`.ref-chip`, `.sha`, `.milestone-chip`)
 - Counter: a small grey number right after what it counts (`.tab-count`, `.section-count`); only unread (`.inbox-count`) is colored
 - Tones (`Tone` in `components/ui.tsx`, tokens in `src/styles.css` with `-soft` and dark values): `ok` green fine, `danger` red broke, `warn` amber waits or needs care, `info` blue runs, `merged` violet, `neutral` grey nothing to say
+- Something copied: its button's icon or word fades into a green check for a moment (`CopyIcon`, `CopyLabel`, `.copy-swap`; Markdown's code blocks the same), the same everywhere
+- Taking access away (removing a member, unsharing a group) asks first (`useConfirm`), saying who loses what
 - A select's list takes its box's text size (`useBoxFont`, `components/controls.tsx`)
 - Orange (`--accent`) means interaction only (links, focus, selected, current, unread), never a state, attribute, count, progress or decoration. Exceptions: logo, contribution heatmap, a project tile without a picture, folder icons, the page-loading bar
 - Progress takes the tone of what it counts (green done, blue running)
@@ -64,7 +66,7 @@ paths:
 # Code views
 - Code's pages are Files, the Smart View, Commits, Branches and Tags; a page opened from what it serves (Compare, the web IDE) is in the section's `unlisted`: out of the menu, found by Ctrl+K
 - A ref's root is the Files page (`/-/tree/<ref>`, `filesLink`): the toolbar, the last commit, the files and the README, nothing about the project
-- The Files page, folders, files and blame keep the file tree beside them (`CodeLayout`, `pages/project/FileTree.tsx`), so the page has one shape from the first click; its keys work only while it has focus
+- The Files page, folders, files and blame keep the file tree beside them (`CodeLayout`, `pages/project/FileTree.tsx`), so the page has one shape from the first click; its keys work only while it has focus; while it shows, no path above them (`.crumbs`, CSS): it comes back on a narrower screen or with the tree folded, and a file's Copy the path sits beside its name
 - A file's header stays under the top bar while it is read
 - A branch or tag is one line; Branches-page extras come with `?details=true`, not in the shared branch list
 - The files' toolbar: the ref picker (or a folder's path), Go to file, the code search, Edit and Clone. Branches and Tags are Code's menu, not counts in the toolbar; files are added in the web IDE (no New file)

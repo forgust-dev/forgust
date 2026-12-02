@@ -261,12 +261,26 @@ export function CopyField({ value }: { value: string }) {
   );
 }
 
-/** "Copy", or "Copied" for a moment, in one cell: the button keeps its width, nothing beside it moves. */
+/** "Copy", or for a moment a green check and "Copied", in one cell: the button keeps its width,
+ *  nothing beside it moves, and one fades into the other (`.copy-swap`, as `CopyIcon`). */
 export function CopyLabel({ copied }: { copied: boolean }) {
   return (
-    <span className="copy-label" data-copied={copied || undefined}>
-      <span>Copy</span>
-      <span>Copied</span>
+    <span className="copy-swap copy-label" data-copied={copied || undefined}>
+      <span className="copy-idle">Copy</span>
+      <span className="copy-done">
+        <Check size={13} aria-hidden /> Copied
+      </span>
+    </span>
+  );
+}
+
+/** A copy button's icon (`icon`, the copy sign by default), which fades into a green check for a
+ *  moment once copied, and back: the same everywhere something is copied. */
+export function CopyIcon({ copied, size, icon: Icon = Copy }: { copied: boolean; size: number; icon?: LucideIcon }) {
+  return (
+    <span className="copy-swap" data-copied={copied || undefined}>
+      <Icon size={size} className="copy-idle" aria-hidden />
+      <Check size={size} className="copy-done" aria-hidden />
     </span>
   );
 }
@@ -433,7 +447,7 @@ export function ShaCopy({ sha, to }: { sha: string; to?: string }) {
         aria-label="Copy the full SHA"
         onClick={() => copy(sha)}
       >
-        {copied ? <Check size={13} className="copied-icon" /> : <Copy size={13} />}
+        <CopyIcon copied={copied} size={13} />
       </button>
     </span>
   );

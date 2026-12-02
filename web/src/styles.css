@@ -1088,21 +1088,38 @@ a.milestone-chip:hover {
   font-family: var(--mono);
   font-size: 12px;
 }
-/* "Copy" and "Copied" share one cell: the button is as wide as the longer one
-   and keeps that width (ui.tsx) */
-.copy-label {
+/* something copied (ui.tsx CopyIcon, CopyLabel; Markdown's code blocks below): what the button
+   shows fades into a green check (the copy went well: green is what is fine) for a moment, and
+   back, in one cell, so the button keeps its width */
+.copy-swap {
   display: inline-grid;
+  place-items: center;
 }
-.copy-label > span {
+/* the hidden one also leaves assistive tech once faded (visibility flips at the fade's end when
+   going, at its start when coming): one label is read, "Copy" or "Copied" */
+.copy-swap > * {
   grid-area: 1 / 1;
-  text-align: center;
+  transition:
+    opacity 150ms var(--ease-out),
+    visibility 150ms;
 }
-.copy-label > span:last-child,
-.copy-label[data-copied] > span:first-child {
+.copy-done {
+  color: var(--ok);
+  opacity: 0;
   visibility: hidden;
 }
-.copy-label[data-copied] > span:last-child {
+.copy-swap[data-copied] > .copy-idle {
+  opacity: 0;
+  visibility: hidden;
+}
+.copy-swap[data-copied] > .copy-done {
+  opacity: 1;
   visibility: visible;
+}
+.copy-label > .copy-done {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
 }
 .tree-row {
   display: flex;
@@ -1373,18 +1390,29 @@ a.milestone-chip:hover {
   background: var(--bg);
   opacity: 0;
 }
-.markdown .code-copy::before {
+/* its copy sign fades into a green check for a moment, and back, as every copy button's */
+.markdown .code-copy::before,
+.markdown .code-copy::after {
   content: "";
   width: 14px;
   height: 14px;
   background: currentColor;
   mask: var(--icon-copy) center / contain no-repeat;
+  transition: opacity 150ms var(--ease-out);
 }
-.markdown .code-copy.copied {
-  color: var(--ok);
+.markdown .code-copy::after {
+  position: absolute;
+  inset: 0;
+  margin: auto;
+  background: var(--ok);
+  mask-image: var(--icon-check);
+  opacity: 0;
 }
 .markdown .code-copy.copied::before {
-  mask-image: var(--icon-check);
+  opacity: 0;
+}
+.markdown .code-copy.copied::after {
+  opacity: 1;
 }
 .markdown .code-block:hover > .code-copy,
 .markdown .code-copy:focus-visible,
@@ -6139,6 +6167,13 @@ a.status-badge:hover {
     display: none;
   }
 }
+/* while the file tree shows beside them, the folder, the file or its blame need no path above
+   them: the tree says where they are (the path stays on a narrower screen, or the tree folded) */
+@media (min-width: 1200px) {
+  .code-layout:not(.tree-hidden):not(.no-tree) .crumbs {
+    display: none;
+  }
+}
 /* a file's header stays in view while the file is read (on a phone it wraps: it scrolls away) */
 .blob-head {
   position: sticky;
@@ -6169,6 +6204,12 @@ a.status-badge:hover {
   flex-wrap: wrap;
   color: var(--text-muted);
   font-size: 12.5px;
+}
+.blob-meta {
+  align-items: center;
+}
+.blob-copy-path {
+  margin-left: 2px;
 }
 .blob-meta > * + span::before {
   content: "·";
@@ -6494,18 +6535,6 @@ a.row-title:hover,
 .sha-copy .icon-btn {
   width: 26px;
   height: 26px;
-}
-/* the check after a copy comes in: the click did something */
-.copied-icon {
-  transition:
-    opacity 150ms var(--ease-out),
-    transform 150ms var(--ease-out);
-}
-@starting-style {
-  .copied-icon {
-    opacity: 0;
-    transform: scale(0.8);
-  }
 }
 .pager {
   display: flex;
@@ -9649,7 +9678,6 @@ a.chart-timeline-mark:focus-visible {
   @starting-style {
     .toast,
     .theme-icon,
-    .copied-icon,
     .inbox-count {
       transform: none;
     }

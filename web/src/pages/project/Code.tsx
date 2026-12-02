@@ -3,11 +3,11 @@ import { Link, useLocation, useNavigate } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
 import { useWindowVirtualizer } from "@tanstack/react-virtual";
 import { api, bytes, qs, refLink, refName, timeAgo, type S, filesLink } from "../../api/client";
-import { Avatar, Badge, CopyField, GitPerson, Q, useCopy } from "../../components/ui";
+import { Avatar, Badge, CopyField, CopyIcon, GitPerson, Q, useCopy } from "../../components/ui";
 import { Menu as BMenu } from "@base-ui/react/menu";
 import { Popover, Segmented, Select } from "../../components/controls";
 import { type Ctx } from "./Project";
-import { AppWindow, BookOpen, Box, Boxes, Check, ChevronDown, Code2, Copy, CornerLeftUp, Download, FileCode, FileText, Folder, History, Link2, Search, WrapText, Pencil, Trash2 } from "lucide-react";
+import { AppWindow, BookOpen, Box, Boxes, ChevronDown, Code2, CornerLeftUp, Download, FileCode, FileText, Folder, History, Link2, Search, WrapText, Pencil, Trash2 } from "lucide-react";
 import { fetchers, keys, usePrefetch } from "../../prefetch";
 import { openPalette, useShortcuts } from "../../shell/palette";
 import { usePref } from "../../shell/theme";
@@ -545,9 +545,6 @@ function BlobView({ ctx, res }: { ctx: Ctx; res: S["RefResolved"] }) {
       <div className="repo-toolbar">
         <RefPicker ctx={ctx} current={res.ref} path={res.path} kind="blob" />
         <PathCrumbs ctx={ctx} gitRef={res.ref} path={res.path} />
-        <button className="icon-btn" onClick={() => copyPath(res.path)} title="Copy the path" aria-label="Copy the path">
-          {pathCopied ? <Check size={14} /> : <Copy size={14} />}
-        </button>
         <BlockChip ctx={ctx} path={res.path} />
         <div className="spacer" />
         <button className="btn hide-narrow" onClick={() => openPalette("files")} title="Find a file (t)" aria-label="Go to file">
@@ -582,6 +579,10 @@ function BlobView({ ctx, res }: { ctx: Ctx; res: S["RefResolved"] }) {
                   <strong className="blob-name ellipsis" title={res.path}>
                     {blob.name}
                   </strong>
+                  {/* beside the name: the path above may be hidden (the file tree says where it is) */}
+                  <button className="icon-btn small-icon blob-copy-path" onClick={() => copyPath(res.path)} title="Copy the path" aria-label="Copy the path">
+                    <CopyIcon copied={pathCopied} size={13} />
+                  </button>
                   {blob.lines.length > 0 && (
                     <span>
                       {blob.lines.length} line{blob.lines.length === 1 ? "" : "s"}
@@ -623,11 +624,11 @@ function BlobView({ ctx, res }: { ctx: Ctx; res: S["RefResolved"] }) {
                 )}
                 {text && (
                   <button className="icon-btn" onClick={copy} title="Copy the file's contents" aria-label="Copy the file's contents">
-                    {copied ? <Check size={16} /> : <Copy size={16} />}
+                    <CopyIcon copied={copied} size={16} />
                   </button>
                 )}
                 <button className="icon-btn" onClick={() => copyLink(permalink())} title="Copy a permanent link: this commit, and the lines picked" aria-label="Copy a permanent link">
-                  {linkCopied ? <Check size={16} /> : <Link2 size={16} />}
+                  <CopyIcon copied={linkCopied} size={16} icon={Link2} />
                 </button>
                 <a className="icon-btn" href={raw} download={blob.name} title="Download" aria-label="Download">
                   <Download size={16} />
