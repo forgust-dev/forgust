@@ -7,7 +7,7 @@ import { Avatar, Badge, CopyField, CopyIcon, GitPerson, Q, useCopy } from "../..
 import { Menu as BMenu } from "@base-ui/react/menu";
 import { Popover, Segmented, Select } from "../../components/controls";
 import { type Ctx } from "./Project";
-import { AppWindow, BookOpen, Box, Boxes, ChevronDown, Code2, CornerLeftUp, Download, FileCode, FileText, Folder, History, Link2, Search, WrapText, Pencil, Trash2 } from "lucide-react";
+import { AppWindow, BookOpen, Box, Boxes, ChevronDown, Code2, CornerLeftUp, Download, FileCode, FilePlus2, FileText, Folder, History, Link2, Search, WrapText, Pencil, Trash2 } from "lucide-react";
 import { fetchers, keys, usePrefetch } from "../../prefetch";
 import { openPalette, useShortcuts } from "../../shell/palette";
 import { usePref } from "../../shell/theme";
@@ -62,9 +62,10 @@ export const useTags = (ctx: Ctx, enabled = true) => useQuery({ queryKey: ["tags
 
 /**
  * Where to change the code, for those who can commit to it (not a pull mirror): the web IDE, in
- * the browser on this ref, or an editor on your computer, which clones the project.
+ * the browser on this ref, a new file in this folder, or an editor on your computer, which
+ * clones the project.
  */
-function EditMenu({ ctx, gitRef }: { ctx: Ctx; gitRef: string }) {
+function EditMenu({ ctx, gitRef, path }: { ctx: Ctx; gitRef: string; path: string }) {
   return (
     <BMenu.Root modal={false}>
       <BMenu.Trigger className="btn" title="Change the code: in the web IDE, or in an editor on your computer" aria-label="Edit">
@@ -75,6 +76,9 @@ function EditMenu({ ctx, gitRef }: { ctx: Ctx; gitRef: string }) {
           <BMenu.Popup className="dropdown edit-menu">
             <BMenu.LinkItem className="dropdown-item" closeOnClick render={<Link to={refLink(ctx.web, "ide", gitRef)} />}>
               <AppWindow size={14} aria-hidden /> Web IDE <span className="select-hint">in your browser, on {refName(gitRef)}</span>
+            </BMenu.LinkItem>
+            <BMenu.LinkItem className="dropdown-item" closeOnClick render={<Link to={refLink(ctx.web, "new", gitRef, path)} />}>
+              <FilePlus2 size={14} aria-hidden /> New file <span className="select-hint">in {path ? `${path}/` : "the root"}</span>
             </BMenu.LinkItem>
             <BMenu.Separator className="dropdown-sep" />
             <DesktopEditors ctx={ctx} />
@@ -342,7 +346,7 @@ function TreeView({ ctx, res }: { ctx: Ctx; res: S["RefResolved"] }) {
           <Search size={14} /> <span className="repo-wide-only">Go to file</span> <kbd>t</kbd>
         </button>
         <CodeSearchBox ctx={ctx} path={res.path} />
-        {ctx.p.can_write_repository && <EditMenu ctx={ctx} gitRef={res.ref} />}
+        {ctx.p.can_write_repository && <EditMenu ctx={ctx} gitRef={res.ref} path={res.path} />}
         <CloneMenu ctx={ctx} gitRef={res.ref} />
       </div>
       <Q q={tree}>

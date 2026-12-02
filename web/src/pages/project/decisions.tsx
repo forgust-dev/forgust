@@ -4,6 +4,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Clock3, GitCommitHorizontal, Package, Play, RotateCcw, ShieldAlert, Tag, XCircle, type LucideIcon } from "lucide-react";
 import { api, enc, qs, timeAgo, type S } from "../../api/client";
 import { DecideCard, type DecideRow } from "../../components/decide";
+import { awaiting } from "../../components/ui";
 import { useConfirm } from "../../shell/dialog";
 import { useAct } from "../../shell/toast";
 import { useTags } from "./Code";
@@ -117,7 +118,8 @@ export function useDeployDecision(ctx: Ctx, env: { name: string } | undefined, d
     qc.invalidateQueries({ queryKey: ["environments", ctx.p.id] });
     qc.invalidateQueries({ queryKey: ["job", ctx.p.id] });
   });
-  const pending = wanted && job.isLoading;
+  // the first try only: a failing request's retries don't hold the page
+  const pending = wanted && awaiting(job);
   const j = job.data;
   if (!env || !d || !j || !j.can_run) return { decision: null, pending };
   const where = (
@@ -215,9 +217,12 @@ export function useTriageDecision(ctx: Ctx, counts: S["SecurityCounts"] | undefi
     .sort((a, b) => rank(a) - rank(b))
     .slice(0, 4);
   const to = (f: Finding) => `${ctx.web}/-/security?finding=${f.id}`;
+  // the Security page lists them under the card; elsewhere they are on that page
+  const more = top.length > 0 ? urgent - top.length : 0;
+  const foot = more <= 0 ? undefined : onOpen ? `And ${more} more below.` : <Link to={`${ctx.web}/-/security`}>And {more} more in Security.</Link>;
   const parts = [counts.critical > 0 && `${counts.critical} critical`, counts.high > 0 && `${counts.high} high`].filter(Boolean).join(" and ");
   return {
-    pending: !open && q.isLoading,
+    pending: !open && awaiting(q),
     decision: {
       key: "triage",
       label: "To triage",
@@ -241,7 +246,7 @@ export function useTriageDecision(ctx: Ctx, counts: S["SecurityCounts"] | undefi
         ),
         aside: whereText(f),
       })),
-      foot: top.length > 0 && urgent > top.length ? `And ${urgent - top.length} more below.` : undefined,
+      foot,
     },
   };
 }
@@ -261,7 +266,7 @@ export function useUnreleasedDecision(ctx: Ctx, latest: S["ReleaseDto"] | undefi
     enabled: ctx.p.can_push && !!latest,
     staleTime: 60_000,
   });
-  const pending = ctx.p.can_push && (tags.isLoading || (!!latest && since.isLoading));
+  const pending = ctx.p.can_push && (awaiting(tags) || (!!latest && awaiting(since)));
   if (!ctx.p.can_push || !tags.data || (latest && !since.data)) return { decision: null, pending };
   const released = latest ? (tags.data.find((t) => t.name === latest.tag_name)?.commit?.committed_at ?? 0) : 0;
   const fresh = tags.data.filter((t) => !t.release && (!latest || (t.commit?.committed_at ?? 0) > released));

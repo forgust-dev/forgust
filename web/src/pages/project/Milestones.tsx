@@ -144,15 +144,22 @@ function Dates({ m }: { m: M }) {
   );
 }
 
+/**
+ * The active milestone due next: the nearest one still to come, or when all are past due the
+ * latest of them, not a long forgotten one (as the menu's note, `next_due`); none without dates.
+ */
+export function nextMilestone(list: M[]) {
+  const dated = list.filter((m) => m.state === "active" && m.due_date).sort((a, b) => a.due_date!.localeCompare(b.due_date!));
+  return dated.find((m) => daysUntil(m.due_date!) >= 0) ?? dated.at(-1);
+}
+
 export function MilestonesPage({ ctx }: { ctx: Ctx }) {
   const [params, setParams] = useSearchParams();
   const state = (params.get("state") as "active" | "closed" | "all") || "active";
   const q = useMilestones(ctx.p.id, state);
   // the open one due first, whatever the tab shows
   const open = useMilestones(ctx.p.id, "active");
-  const next = (open.data ?? [])
-    .filter((m) => m.state === "active" && m.due_date)
-    .sort((a, b) => a.due_date!.localeCompare(b.due_date!))[0];
+  const next = nextMilestone(open.data ?? []);
   return (
     <div className="stack list-page">
       <ListHead title="Milestones" sub="Goals with dates that issues and merge requests work towards.">

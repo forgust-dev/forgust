@@ -33,7 +33,7 @@ import { useToast } from "../../shell/toast";
 import { keys } from "../../prefetch";
 import { StatusIcon, statusLabel } from "./ci/Status";
 import { CloneMenu, ReadmeCard, useBranches, useReadme, useRootEntries } from "./Code";
-import { daysUntil, progressOf, useMilestones } from "./Milestones";
+import { daysUntil, nextMilestone, progressOf, useMilestones } from "./Milestones";
 import { RecentBranchBanner, useOpenMrs } from "./MrStack";
 import { DecisionCard, DecisionRow, useDeployDecision, useOpenFindings, useTriageDecision, useUnreleasedDecision, type Decision } from "./decisions";
 import { seesFindings } from "../../shell/navItems";
@@ -217,7 +217,7 @@ export function Overview({ ctx }: { ctx: Ctx }) {
       </div>
       <div className="overview-side">
         <ActivityCard ctx={ctx} c={contributors.data} />
-        <WhereItIs ctx={ctx} pipeline={pipeline.data?.[0]} release={releases.data?.[0]} milestone={nextMilestone(milestones.data ?? [])} />
+        <WhereItIs ctx={ctx} pipeline={pipeline.data?.[0]} release={releases.data?.[0]} milestone={nextMilestone(milestones.data ?? []) ?? milestones.data?.[0]} />
         <AboutCard ctx={ctx} gitRef={ref} />
         <RepoLanguages ctx={ctx} gitRef={ref} />
       </div>
@@ -290,7 +290,14 @@ function useFirstPictures(html: string | undefined) {
             .slice(0, 8)
             .map((i) => i.getAttribute("src"))
             .filter((s): s is string => !!s)
-            .map((s) => new URL(s, location.href).href)
+            .flatMap((s) => {
+              // a malformed address the browser could not load anyway is left out, not thrown
+              try {
+                return [new URL(s, location.href).href];
+              } catch {
+                return [];
+              }
+            })
         : [],
     [html],
   );
@@ -383,12 +390,6 @@ function ActivityCard({ ctx, c }: { ctx: Ctx; c?: S["Contributors"] }) {
       </Link>
     </section>
   );
-}
-
-/** The milestone due next (the latest one past due first); one without a date only when none has one. */
-function nextMilestone(list: S["Milestone"][]) {
-  const dated = list.filter((m) => m.due_date).sort((a, b) => a.due_date!.localeCompare(b.due_date!));
-  return dated[0] ?? list[0];
 }
 
 /** "due in 6 days", "due today", "3 days late". */
