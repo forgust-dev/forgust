@@ -1772,7 +1772,7 @@
         "tags": [
           "groups"
         ],
-        "summary": "Top-level groups the viewer may see, by name; `member=true` keeps those they belong to.",
+        "summary": "Top-level groups the viewer may see, by name; `member=true` keeps those they belong to.\nWith `search`, the groups at any depth whose name or full path has it, subgroups too.",
         "operationId": "list_top",
         "parameters": [
           {
@@ -1782,6 +1782,15 @@
             "required": true,
             "schema": {
               "type": "boolean"
+            }
+          },
+          {
+            "name": "search",
+            "in": "path",
+            "description": "The groups at any depth whose name or full path has it, the closest first (at most 20):\na group picker's suggestions.",
+            "required": true,
+            "schema": {
+              "type": "string"
             }
           }
         ],

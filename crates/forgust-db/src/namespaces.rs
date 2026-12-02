@@ -136,6 +136,52 @@ pub async fn children_visible(
     .await
 }
 
+/// The groups at any depth whose name or full path has `search` (as typed, any case) that
+/// `user_id` may see, by `children_visible`'s rule; `member`: only those they belong to, as
+/// `top_level_visible` says it. The closest first: the full path itself, then a group named
+/// so, then those starting with it; at most `limit`.
+pub async fn search_visible(
+    e: impl PgExecutor<'_>,
+    search: &str,
+    user_id: Option<i64>,
+    is_admin: bool,
+    signed_in: bool,
+    member: bool,
+    limit: i64,
+) -> Result<Vec<Namespace>> {
+    sqlx::query_as!(
+        Namespace,
+        r#"SELECT n.id, n.kind, n.name, n.path, r.path AS "full_path!", n.parent_id, n.traversal_ids, n.visibility,
+                  n.description, n.owner_id, n.max_visibility, n.require_two_factor, n.project_creation_level,
+                  n.subgroup_creation_level, n.created_at, n.avatar_at
+           FROM namespaces n JOIN routes r ON r.source_type = 'namespace' AND r.source_id = n.id
+           WHERE n.kind = 'group'
+             AND (strpos(lower(n.name), lower($1)) > 0 OR strpos(lower(r.path), lower($1)) > 0)
+             AND ((NOT $5 AND ($3 OR n.visibility = 20 OR (n.visibility = 10 AND $4)))
+                  OR ((NOT (SELECT require_two_factor FROM namespaces WHERE id = n.traversal_ids[1])
+                       OR EXISTS (SELECT 1 FROM users u WHERE u.id = $2 AND (u.two_factor_enabled OR u.is_admin OR u.user_type <> 'human')))
+                      AND (EXISTS (SELECT 1 FROM namespaces d JOIN namespace_authorizations a ON a.namespace_id = d.id
+                                   WHERE d.traversal_ids @> ARRAY[n.id] AND a.user_id = $2)
+                           OR EXISTS (SELECT 1 FROM projects p JOIN namespaces d ON d.id = p.namespace_id
+                                      JOIN listed_project_authorizations pa ON pa.project_id = p.id
+                                      WHERE d.traversal_ids @> ARRAY[n.id] AND pa.user_id = $2))))
+           ORDER BY lower(r.path) = lower($1) DESC,
+                    (lower(n.path) = lower($1) OR lower(n.name) = lower($1)) DESC,
+                    starts_with(lower(r.path), lower($1)) DESC,
+                    (starts_with(lower(n.path), lower($1)) OR starts_with(lower(n.name), lower($1))) DESC,
+                    lower(r.path)
+           LIMIT $6"#,
+        search,
+        user_id,
+        is_admin,
+        signed_in,
+        member,
+        limit
+    )
+    .fetch_all(e)
+    .await
+}
+
 /// Groups the user can see at the top level: their orgs, plus public/internal ones.
 /// The top-level groups `user_id` may see; `member`: only those they belong to (as a
 /// member of the group, of one of its subgroups or of one of its projects).

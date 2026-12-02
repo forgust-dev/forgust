@@ -1141,7 +1141,10 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Top-level groups the viewer may see, by name; `member=true` keeps those they belong to. */
+        /**
+         * Top-level groups the viewer may see, by name; `member=true` keeps those they belong to.
+         *     With `search`, the groups at any depth whose name or full path has it, subgroups too.
+         */
         get: operations["list_top"];
         put?: never;
         /** Create a top-level group, or a subgroup of `parent_id` (who may create subgroups there); the creator owns it. Not bots. */
@@ -12135,6 +12138,11 @@ export interface operations {
             path: {
                 /** @description Only the groups you belong to (yours, not every one you may see). */
                 member: boolean;
+                /**
+                 * @description The groups at any depth whose name or full path has it, the closest first (at most 20):
+                 *     a group picker's suggestions.
+                 */
+                search: string;
             };
             cookie?: never;
         };

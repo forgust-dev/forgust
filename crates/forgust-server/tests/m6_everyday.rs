@@ -1087,3 +1087,47 @@ async fn todos_read_only_their_own_notifications(pool: sqlx::PgPool) {
     assert!(paths(dev.ok_get("/api/v1/groups").await).contains(&"elsewhere".to_string()));
     assert_eq!(paths(dev.ok_get("/api/v1/groups?member=true").await), vec!["acme".to_string()]);
 }
+
+/// A picker's search: groups at any depth that the viewer may see, never a person's namespace,
+/// the closest first; people with the username searched first.
+#[sqlx::test(migrator = "forgust_db::MIGRATOR")]
+async fn groups_and_people_searched_for_a_picker(pool: sqlx::PgPool) {
+    let srv = TestServer::start(pool).await;
+    let owner = srv.user("olivia", false).await;
+    let dev = srv.user("dave", false).await;
+    let sam = srv.user("sam", false).await;
+    let admin = srv.user("root", true).await;
+    srv.user("adave", false).await;
+    // acme and acme/platform, private; acme/platform/tools deeper; dave only on the project
+    let (_org, sub, proj) = org_project(&owner).await;
+    owner.ok_post("/api/v1/groups", json!({ "name": "Platform tools", "path": "tools", "parent_id": sub })).await;
+    owner.ok_post(&format!("/api/v1/projects/{proj}/members"), json!({ "username": "dave", "access_level": "developer" })).await;
+    // sam's: a private group, and a public one named as acme's subgroup
+    sam.ok_post("/api/v1/groups", json!({ "name": "Secret platform", "path": "secret", "visibility": "private" })).await;
+    sam.ok_post("/api/v1/groups", json!({ "name": "Platform", "path": "platform", "visibility": "public" })).await;
+    let paths = |v: Value| v.as_array().unwrap().iter().map(|g| g["full_path"].as_str().unwrap().to_string()).collect::<Vec<_>>();
+    let search = |c: &Client, q: &str| {
+        let c = c.clone();
+        let url = format!("/api/v1/groups?search={q}");
+        async move { paths(c.ok_get(&url).await) }
+    };
+
+    // the full path itself, then a group named so, then one starting with it, then the others
+    assert_eq!(search(&admin, "platform").await, ["platform", "acme/platform", "acme/platform/tools", "secret"]);
+    assert_eq!(search(&admin, "ACME/PL").await, ["acme/platform", "acme/platform/tools"], "a full path, any case");
+    // the owner: all of acme's, sam's public one, not his private one
+    assert_eq!(search(&owner, "platform").await, ["platform", "acme/platform", "acme/platform/tools"]);
+    // dave, through the project: its groups, not the subgroup beside it
+    assert_eq!(search(&dev, "platform").await, ["platform", "acme/platform"]);
+    assert_eq!(search(&dev, "acme").await, ["acme", "acme/platform"]);
+    assert_eq!(paths(dev.ok_get("/api/v1/groups?search=platform&member=true").await), ["acme/platform"]);
+    // sam sees none of acme's; nobody finds a person's namespace; signed out, the public one
+    assert!(search(&sam, "acme").await.is_empty());
+    assert!(search(&admin, "olivia").await.is_empty());
+    assert_eq!(search(&Client::new(&srv.base), "platform").await, ["platform"]);
+    // with no search, the top-level groups as before
+    assert_eq!(paths(dev.ok_get("/api/v1/groups?search=").await), paths(dev.ok_get("/api/v1/groups").await));
+
+    // people: the username searched first, then by username
+    assert_eq!(names(&dev.ok_get("/api/v1/users?search=dave").await), ["dave", "adave"]);
+}
