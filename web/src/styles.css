@@ -2377,8 +2377,11 @@ kbd {
   opacity: 0;
   transition: opacity 120ms var(--ease-out);
 }
+/* folded, the name and the note give way to the entry's 32 px: 5.5 px above and under the name,
+   as when it has no note, so the entry closes (and opens again) over the fold's whole 240 ms,
+   not in its last frames */
 .sidebar.collapsed .side-text {
-  padding: 0;
+  padding: 5.5px 0;
 }
 .sidebar.collapsed .side-note {
   max-height: 0;
@@ -2387,22 +2390,26 @@ kbd {
   opacity: 1;
   transition: opacity 180ms var(--ease-out) 60ms;
 }
-/* a note that comes: its entry opens to it from its usual 32 px (the name in the middle, where
-   it was, 5.5 px above and under it), so it grows from the first frame; the line fades in once
-   it is nearly open (its delay, below): the entries under it move down with it, not in one jump */
+/* a note that comes while its entry shows (`note-in`, useNoteMotion in Shell.tsx): its entry
+   opens to it from its usual 32 px (the name in the middle, where it was, 5.5 px above and under
+   it), so it grows from the first frame; the line fades in once it is nearly open (its delay,
+   below): the entries under it move down with it, not in one jump. A note there when its entry
+   came (a menu that slides in) is part of it, and does not come in again. A count that comes
+   after its entry fades in. */
 @media (prefers-reduced-motion: no-preference) {
   @starting-style {
-    .side-text {
+    .side-link.note-in .side-text {
       padding: 5.5px 0;
     }
-    .side-note {
+    .side-link.note-in .side-note {
       max-height: 0;
     }
   }
 }
 @starting-style {
-  .side-note,
-  .side-dot {
+  .side-link.note-in .side-note,
+  .side-link.note-in .side-dot,
+  .side-label.count {
     opacity: 0;
   }
 }
@@ -2446,6 +2453,25 @@ kbd {
   transition:
     opacity 120ms var(--ease-out),
     max-height 240ms var(--ease-in-out);
+}
+/* a note that goes (`note-out`): its line fades, then its entry closes to its 32 px, where the name
+   sits alone, so nothing moves when the note leaves the page (NOTE_OUT_MS) */
+.side-link.note-out .side-note,
+.side-link.note-out .side-dot {
+  opacity: 0;
+  transition: opacity 120ms var(--ease-out);
+}
+@media (prefers-reduced-motion: no-preference) {
+  .side-link.note-out .side-text {
+    padding: 5.5px 0;
+    transition-delay: 60ms;
+  }
+  .side-link.note-out .side-note {
+    max-height: 0;
+    transition:
+      opacity 120ms var(--ease-out),
+      max-height 240ms var(--ease-in-out) 60ms;
+  }
 }
 .collapse-btn {
   margin-top: 8px;

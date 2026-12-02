@@ -47,14 +47,48 @@ import { InboxBell } from "../components/Inbox";
 import { loadDrafts } from "../pages/project/ide/store";
 
 
+/** How long a note that goes takes to leave the page: its fade, then its entry closing (styles.css). */
+const NOTE_OUT_MS = 320;
+
+/**
+ * The note an entry shows, and how it moves. One there when the entry came (a menu that slides
+ * in, a project whose notes are known) is part of it: no motion. One that comes while the entry
+ * shows opens it (`in`). One that goes fades, and its entry closes, before it leaves the page
+ * (`out`); another coming meanwhile takes its place.
+ */
+function useNoteMotion(note: SideNote | undefined): { shown?: SideNote; motion?: "in" | "out" } {
+  // the entry showed without a note: the next one comes in
+  const [bare, setBare] = useState(!note);
+  const [kept, setKept] = useState(note);
+  const [out, setOut] = useState(false);
+  const same = note?.text === kept?.text && note?.tone === kept?.tone;
+  if (note && (!same || out)) {
+    setKept(note);
+    setOut(false);
+  } else if (!note && kept && !out) setOut(true);
+  else if (!note && !kept && !bare) setBare(true);
+  useEffect(() => {
+    if (!out) return;
+    const t = setTimeout(() => {
+      setKept(undefined);
+      setOut(false);
+      setBare(true);
+    }, NOTE_OUT_MS);
+    return () => clearTimeout(t);
+  }, [out]);
+  if (note) return { shown: note, motion: bare ? "in" : undefined };
+  return out ? { shown: kept, motion: "out" } : {};
+}
+
 /** An entry of the menu. A section with pages of its own (hasSubMenu) slides the menu to
  *  them as it opens the first one (useSubMenu). `note`: what matters there now
  *  (useSideNotes), a line under its name, and on the folded rail a dot on its icon. */
-function SideLink({ item, collapsed, onNavigate, note }: { item: Item; collapsed: boolean; onNavigate: (e: React.MouseEvent) => void; note?: SideNote }) {
+function SideLink({ item, collapsed, onNavigate, note: asked }: { item: Item; collapsed: boolean; onNavigate: (e: React.MouseEvent) => void; note?: SideNote }) {
   const loc = useLocation();
   const active = item.match ? item.match.test(loc.pathname) : undefined;
   const pf = usePrefetch(item.prefetch ?? null);
   const name = item.title ?? item.label;
+  const { shown: note, motion } = useNoteMotion(asked);
   return (
     <NavLink
       to={item.to}
@@ -62,7 +96,7 @@ function SideLink({ item, collapsed, onNavigate, note }: { item: Item; collapsed
       {...pf}
       onClick={onNavigate}
       title={collapsed ? (note ? `${name}: ${note.text}` : name) : item.title}
-      className={({ isActive }) => `side-link${note ? " has-note" : ""} ${(active ?? isActive) ? "active" : ""}`}
+      className={({ isActive }) => `side-link${note ? " has-note" : ""}${motion ? ` note-${motion}` : ""} ${(active ?? isActive) ? "active" : ""}`}
     >
       {item.icon}
       {note && <span className={`side-dot ${note.tone ?? "info"}`} aria-hidden="true" />}
@@ -487,6 +521,8 @@ const NOTE_STALE_MS = 60_000;
  */
 /** How long the menu's notes wait for the slowest of them before showing those in. */
 const NOTES_WAIT_MS = 1500;
+/** How long, at most, notes all in wait for the browser to be idle before they show. */
+const NOTES_IDLE_MS = 300;
 
 function useSideNotes(p: S["ProjectDetail"] | null, ref: string, sections: Item[], on: boolean): Record<string, SideNote> {
   const { user } = useSession();
@@ -552,11 +588,27 @@ function useSideNotes(p: S["ProjectDetail"] | null, ref: string, sections: Item[
     const t = setTimeout(() => setLate(true), NOTES_WAIT_MS);
     return () => clearTimeout(t);
   }, [id, waiting]);
+  // A project whose notes had to be waited for shows them once the browser is idle: the page
+  // that came with them is drawn by then, and their arrival plays on a quiet main thread (drawn
+  // in the same frames, it stalled, then jumped). One whose notes are known shows them at once.
+  const [calm, setCalm] = useState({ id, calm: !waiting });
+  if (calm.id !== id) setCalm({ id, calm: !waiting });
+  const ready = !waiting || late;
+  useEffect(() => {
+    if (calm.calm || !ready) return;
+    const done = () => setCalm({ id, calm: true });
+    if (window.requestIdleCallback) {
+      const h = window.requestIdleCallback(done, { timeout: NOTES_IDLE_MS });
+      return () => window.cancelIdleCallback(h);
+    }
+    const t = window.setTimeout(done, 80);
+    return () => window.clearTimeout(t);
+  }, [calm, ready, id]);
   // while one is asked again later (leaving the web IDE), the notes shown stay
   const held = useRef<{ id: number; notes: Record<string, SideNote> }>(null);
   const notes: Record<string, SideNote> = {};
   if (!p) return notes;
-  if (waiting && !late) return held.current?.id === id ? held.current.notes : notes;
+  if (!ready || (calm.id === id && !calm.calm)) return held.current?.id === id ? held.current.notes : notes;
   if (pipeline.data?.[0]?.status === "failed") notes[`${web}/-/pipelines`] = { text: `${main} failed`, tone: "danger" };
   const prod = (envs.data ?? []).filter((e) => e.tier === "production");
   const broke = prod.find((e) => e.last_deployment?.status === "failed");
