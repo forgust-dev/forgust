@@ -9650,6 +9650,28 @@ a.chart-timeline-mark:focus-visible {
   padding: 6px 10px;
   color: var(--text-faint);
 }
+/* a field's suggestions (Suggest): a picture, the name over what tells it apart, and on the
+   right what it already is here; no check, nothing is chosen in a list of suggestions */
+.suggest-item {
+  padding-left: 8px;
+}
+/* "nothing matches" is always there for assistive tech; empty, it takes no room */
+.suggest .combo-empty:empty {
+  display: none;
+}
+.suggest-item .select-text {
+  flex: 1;
+}
+.suggest-item .select-text > span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.suggest-mark {
+  flex: none;
+  color: var(--text-muted);
+  font-size: 12px;
+}
 
 /* reduced motion: what moves stops moving; fades that explain a change stay */
 @media (prefers-reduced-motion: reduce) {

@@ -5,6 +5,7 @@ import { EmptyRow, ListSection, SaveRow, SettingSwitch, useSaved } from "../comp
 import { FormActions, useJustAdded } from "../components/FormDialog";
 import { StateMark, StateOf, issueLook, mrLook } from "../components/states";
 import { LabelChip } from "../components/labels";
+import { Suggest } from "../components/controls";
 import { DecideCard } from "../components/decide";
 import { StatusBadge, StatusIcon } from "./project/ci/Status";
 import { DecisionRow } from "./project/decisions";
@@ -437,6 +438,47 @@ function ChartsDemo() {
   );
 }
 
+const PEOPLE = [
+  { username: "alice", name: "Alice Martin", role: "maintainer" },
+  { username: "bob", name: "Bob Builder" },
+  { username: "carol", name: "Carol Dupont" },
+  { username: "dave", name: "Dave Lee", role: "developer" },
+];
+
+/** A field for one among many (Suggest, components/controls.tsx), on a few made-up people. */
+function SuggestDemo() {
+  const [who, setWho] = useState("");
+  const q = who.trim().toLowerCase();
+  const found = PEOPLE.filter((p) => !q || p.username.includes(q) || p.name.toLowerCase().includes(q));
+  return (
+    <Section
+      title="Settings: one among many"
+      description="A person or a group is found as it is typed: the server suggests, the first is highlighted, Enter or a click puts it in the field, and what is typed stays valid. Those already here say what they are; adding one again changes it, and the button says so."
+    >
+      <Field label="Username">
+        <Suggest
+          value={who}
+          onChange={setWho}
+          items={found}
+          itemValue={(p) => p.username}
+          empty="Nobody matches"
+          placeholder="Search by name or username"
+          render={(p) => (
+            <>
+              <Avatar name={p.name} />
+              <span className="select-text">
+                <span>{p.name}</span>
+                <span className="select-hint">@{p.username}</span>
+              </span>
+              {p.role && <span className="suggest-mark">Member · {p.role}</span>}
+            </>
+          )}
+        />
+      </Field>
+    </Section>
+  );
+}
+
 /** The settings' own rules (components/settings.tsx), with nothing sent anywhere. */
 function SettingsDemo() {
   const form = useSaved({ name: "Marketplace" });
@@ -506,6 +548,7 @@ function SettingsDemo() {
           </div>
         )}
       </ListSection>
+      <SuggestDemo />
       <Section title="Settings: danger zone" description="What cannot be undone lightly, at the bottom of its page: one row per action, what it does beside it. Deleting asks to type the name." danger>
         <div className="danger-rows">
           <div className="danger-row">

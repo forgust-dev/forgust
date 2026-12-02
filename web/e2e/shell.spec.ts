@@ -321,3 +321,64 @@ test("removing a member or a share asks first, and Cancel keeps them", async ({ 
     await remove();
   }
 });
+
+test("adding a member or sharing with a group suggests as you type, and keeps the window on Esc", async ({ page }) => {
+  const { project, web, api, remove } = await freshProject(page, "pickers", { "README.md": "# Pickers\n" });
+  const id = project.id;
+  const username = `picked${id}`;
+  const user = await api("post", "/admin/users", { username, name: `Picked Person ${id}`, email: `${username}@example.com`, password: "a-long-test-password" });
+  const group = await api("post", "/groups", { name: `Pick ${id}`, path: `pick-${id}` });
+  const team = await api("post", "/groups", { name: `Team ${id}`, path: `team-${id}`, parent_id: group.id });
+  try {
+    await page.goto(`${web}/-/members`);
+    const win = page.getByRole("dialog");
+    const list = page.getByRole("listbox");
+    // a person, by part of their name: the field starts focused, the first suggestion is highlighted
+    await page.getByRole("button", { name: "Add a member" }).click();
+    const who = win.getByLabel("Username");
+    await expect(who).toBeFocused();
+    await who.pressSequentially(`person ${id}`);
+    const option = list.getByRole("option");
+    await expect(option).toHaveCount(1);
+    await expect(option).toContainText(`@${username}`);
+    await expect(option).toHaveAttribute("data-highlighted", "");
+    // Esc closes the suggestions, not the window; the arrow brings them back
+    await who.press("Escape");
+    await expect(list).toHaveCount(0);
+    await expect(win).toBeVisible();
+    await who.press("ArrowDown");
+    await expect(option).toHaveAttribute("data-highlighted", "");
+    // Enter puts the username in the field, the next Enter adds them
+    await who.press("Enter");
+    await expect(who).toHaveValue(username);
+    await expect(win).toBeVisible();
+    await who.press("Enter");
+    await expect(win).toHaveCount(0);
+    await expect(page.locator(".item", { hasText: `@${username}` })).toBeVisible();
+    // once a member, they say so, and the button changes their role
+    await page.getByRole("button", { name: "Add a member" }).click();
+    await who.pressSequentially(username);
+    await expect(option.first()).toContainText("Member · developer");
+    await option.first().click();
+    await expect(who).toHaveValue(username);
+    await expect(win.getByRole("button", { name: "Change role" })).toBeVisible();
+    await win.getByRole("button", { name: "Cancel" }).click();
+    await expect(win).toHaveCount(0);
+
+    // a subgroup, by its name: a click puts its path in the field
+    await page.getByRole("button", { name: "Share with a group" }).click();
+    const path = win.getByLabel("Group path");
+    await path.pressSequentially(`team ${id}`);
+    await list.getByRole("option", { name: new RegExp(`pick-${id}/team-${id}`) }).click();
+    await expect(path).toHaveValue(`pick-${id}/team-${id}`);
+    await win.getByRole("button", { name: "Share", exact: true }).click();
+    await expect(win).toHaveCount(0);
+    await expect(page.locator(".item", { hasText: `pick-${id}/team-${id}` })).toBeVisible();
+  } finally {
+    await api("delete", `/projects/${id}/shares/${team.id}`).catch(() => undefined);
+    await api("delete", `/admin/users/${user.id}`);
+    await api("delete", `/groups/${team.id}`);
+    await api("delete", `/groups/${group.id}`);
+    await remove();
+  }
+});

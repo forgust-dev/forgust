@@ -1,15 +1,90 @@
 import { useState } from "react";
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { keepPreviousData, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { fetchers } from "../prefetch";
-import { api, timeAgo, type S } from "../api/client";
-import { AS_TYPED, Avatar, ErrorBox, Field, LevelSelect, ListHead, Q } from "./ui";
+import { api, qs, timeAgo, type S } from "../api/client";
+import { Avatar, ErrorBox, Field, LevelSelect, ListHead, Q, Tile, useDebounced } from "./ui";
+import { Suggest } from "./controls";
 import { EmptyRow, ListSection } from "./settings";
 import { FormActions, useJustAdded } from "./FormDialog";
 import { useConfirm } from "../shell/dialog";
 import { useSession } from "../session";
 
-/** Members and sharing for a group (`/groups/:id`) or project (`/projects/:id`). */
-export function Members({ base, canManage, kind }: { base: string; canManage: boolean; kind: "group" | "project" }) {
+/** What the server finds for what is typed (`/users` or `/groups`, `search`), asked once typing
+ *  pauses; the last answer stays while the next comes, so the suggestions do not blink. */
+function useFound<T>(what: "users" | "groups", typed: string) {
+  const search = useDebounced(typed.trim(), 150);
+  return useQuery({
+    queryKey: ["found", what, search],
+    queryFn: () => api.get<T[]>(`/${what}${qs({ search })}`),
+    staleTime: 30_000,
+    placeholderData: keepPreviousData,
+  });
+}
+
+const same = (a: string, b: string) => a.trim().toLowerCase() === b.trim().toLowerCase();
+
+/** Who to add: anyone on the instance, by name or username; the members already here say their role. */
+function PersonField({ value, onChange, members }: { value: string; onChange: (v: string) => void; members: S["MemberDto"][] }) {
+  const found = useFound<S["UserDto"]>("users", value);
+  return (
+    <Suggest
+      value={value}
+      onChange={onChange}
+      items={found.data ?? []}
+      itemValue={(u) => u.username}
+      loading={found.isPending}
+      empty="Nobody matches"
+      placeholder="Search by name or username"
+      render={(u) => {
+        const role = members.find((m) => m.user_id === u.id)?.access_level;
+        return (
+          <>
+            <Avatar name={u.name || u.username} username={u.username} />
+            <span className="select-text">
+              <span>{u.name || u.username}</span>
+              <span className="select-hint">@{u.username}</span>
+            </span>
+            {role && <span className="suggest-mark">Member · {role}</span>}
+          </>
+        );
+      }}
+    />
+  );
+}
+
+/** Which group to share with, at any depth, by name or path; those shared with already say up to
+ *  what. On a group's page, not itself, a parent or a subgroup (the server refuses them). */
+function GroupField({ value, onChange, shares, here }: { value: string; onChange: (v: string) => void; shares: S["ShareDto"][]; here?: string }) {
+  const found = useFound<S["GroupDto"]>("groups", value);
+  const related = (p: string) => !!here && (p === here || here.startsWith(`${p}/`) || p.startsWith(`${here}/`));
+  return (
+    <Suggest
+      value={value}
+      onChange={onChange}
+      items={(found.data ?? []).filter((g) => !related(g.full_path))}
+      itemValue={(g) => g.full_path}
+      loading={found.isPending}
+      empty="No group matches"
+      placeholder="Search by name or path"
+      render={(g) => {
+        const level = shares.find((s) => s.group_id === g.id)?.max_access_level;
+        return (
+          <>
+            <Tile name={g.name} src={g.avatar_url} group />
+            <span className="select-text">
+              <span>{g.name}</span>
+              <span className="select-hint">{g.full_path}</span>
+            </span>
+            {level && <span className="suggest-mark">Shared · up to {level}</span>}
+          </>
+        );
+      }}
+    />
+  );
+}
+
+/** Members and sharing for a group (`/groups/:id`, `path` its full path) or project (`/projects/:id`). */
+export function Members({ base, canManage, kind, path }: { base: string; canManage: boolean; kind: "group" | "project"; path?: string }) {
   const qc = useQueryClient();
   const members = useQuery({ queryKey: ["members", base], queryFn: () => api.get<S["MemberDto"][]>(`${base}/members`) });
   const shares = useQuery({ queryKey: ["shares", base], queryFn: () => api.get<S["ShareDto"][]>(`${base}/shares`) });
@@ -26,6 +101,9 @@ export function Members({ base, canManage, kind }: { base: string; canManage: bo
   const confirm = useConfirm();
   const { user } = useSession();
   const where = kind === "group" ? "this group and its projects" : "this project";
+  // adding someone who is a member already, or a group shared with already, changes their level
+  const isMember = members.data?.some((m) => same(m.username, username));
+  const isShared = shares.data?.some((s) => same(s.group_full_path, shareGroup));
   // asked first, in the app's window: a click on Remove or Unshare takes access away at once
   const askRemove = async (m: S["MemberDto"]) => {
     const you = m.username === user?.username;
@@ -108,12 +186,12 @@ export function Members({ base, canManage, kind }: { base: string; canManage: bo
           >
             <ErrorBox error={formError} />
             <Field label="Username">
-              <input value={username} onChange={(e) => setUsername(e.target.value)} placeholder="username" {...AS_TYPED} autoComplete="off" />
+              <PersonField value={username} onChange={setUsername} members={members.data ?? []} />
             </Field>
             <Field label="Role">
               <LevelSelect value={level} onChange={setLevel} />
             </Field>
-            <FormActions label="Add member" disabled={!username.trim()} busy={add.isPending} onCancel={closeAdd} />
+            <FormActions label={isMember ? "Change role" : "Add member"} disabled={!username.trim()} busy={add.isPending} onCancel={closeAdd} />
           </form>
         }
       >
@@ -166,12 +244,12 @@ export function Members({ base, canManage, kind }: { base: string; canManage: bo
           >
             <ErrorBox error={formError} />
             <Field label="Group path">
-              <input value={shareGroup} onChange={(e) => setShareGroup(e.target.value)} placeholder="acme/platform" {...AS_TYPED} autoComplete="off" />
+              <GroupField value={shareGroup} onChange={setShareGroup} shares={shares.data ?? []} here={kind === "group" ? path : undefined} />
             </Field>
             <Field label="Up to">
               <LevelSelect value={shareLevel} onChange={setShareLevel} />
             </Field>
-            <FormActions label="Share" disabled={!shareGroup.trim()} busy={share.isPending} onCancel={closeShare} />
+            <FormActions label={isShared ? "Change level" : "Share"} disabled={!shareGroup.trim()} busy={share.isPending} onCancel={closeShare} />
           </form>
         }
       >

@@ -43,6 +43,7 @@ paths:
 # Adding things
 - What gets its own page afterwards (issue, MR, milestone, release, file, project, group) is created on a `…/new` page, button "New …"
 - A list row (protected branch, key, token, webhook, variable, schedule, label, member…) is added and edited in a `FormDialog`, button with a verb ("Add a label", "Protect a branch"): title = the button's words, fields, then `FormActions`; starts on its first field, Enter sends; closes on Cancel, Esc or an outside click (not once something was typed); a secret shown once replaces the form and only Done closes it; field popups via `InWindow`
+- A field naming one among many (a person, a group) suggests as you type (`Suggest`, `components/controls.tsx`), from the server (`/users?search=`, `/groups?search=` at any depth): the first is highlighted, Enter or a click fills the field and the next Enter sends; what is typed stays valid. Those already here say what they are ("Member · developer") and the button says it changes them; a group's page leaves out itself, its parents and its subgroups
 - The added row comes in highlighted, then fades (`useJustAdded`)
 - What is added inside a form being filled (a pipeline's variable, a release link) stays in that form
 

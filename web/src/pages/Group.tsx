@@ -65,7 +65,7 @@ export function GroupPage({ id, rest }: { id: number; fullPath: string; rest: st
                 ) : (
                   <NotFound />
                 ))}
-              {tab === "members" && <Members base={`/groups/${id}`} canManage={group.can_admin || group.access_level === "maintainer"} kind="group" />}
+              {tab === "members" && <Members base={`/groups/${id}`} canManage={group.can_admin || group.access_level === "maintainer"} kind="group" path={group.full_path} />}
               {tab === "settings" &&
                 (group.can_admin ? (
                   <div className="stack settings-page">

@@ -1,6 +1,7 @@
 // Form controls on Base UI primitives (keyboard, focus and ARIA handled there),
 // styled by `styles.css` (`.select`, `.switch`, `.segmented`, `.choices`, `.dropdown`).
 import { createContext, useContext, useRef, useState, type CSSProperties, type ReactElement, type ReactNode } from "react";
+import { Autocomplete as BAutocomplete } from "@base-ui/react/autocomplete";
 import { Combobox as BCombobox } from "@base-ui/react/combobox";
 import { Menu as BMenu } from "@base-ui/react/menu";
 import { Popover as BPopover } from "@base-ui/react/popover";
@@ -9,6 +10,12 @@ import { RadioGroup } from "@base-ui/react/radio-group";
 import { Select as BSelect } from "@base-ui/react/select";
 import { Switch as BSwitch } from "@base-ui/react/switch";
 import { Check, ChevronDown } from "lucide-react";
+
+/**
+ * For a field that holds what a machine reads (a username, a path, a branch, an address, a code, a
+ * search): kept as typed, without a capital, a correction or a spelling check.
+ */
+export const AS_TYPED = { autoCapitalize: "none", autoCorrect: "off", spellCheck: false } as const;
 
 /** Inside a window (FormDialog): the popups its fields open show above it. */
 export const InWindow = createContext(false);
@@ -45,8 +52,8 @@ function groups(options: Option[]): [string | undefined, Option[]][] {
 /** A select box. `label` names it when no `<label>` wraps it. */
 /** A list opened from a box speaks the box's size: a box in a 13.5 px card opens a 13.5 px list,
  *  not the menus' 14 px. Read from the box as it opens. */
-function useBoxFont() {
-  const ref = useRef<HTMLButtonElement>(null);
+function useBoxFont<E extends HTMLElement = HTMLButtonElement>() {
+  const ref = useRef<E>(null);
   const [size, setSize] = useState<string>();
   const onOpenChange = (open: boolean) => {
     if (open && ref.current) setSize(getComputedStyle(ref.current).fontSize);
@@ -170,6 +177,67 @@ export function Combobox({
         </BCombobox.Positioner>
       </BCombobox.Portal>
     </BCombobox.Root>
+  );
+}
+
+/**
+ * A text field that suggests as you type, for one among many (a person, a group): `items` are
+ * the server's answer for what is typed, shown as they come. The first is highlighted; Enter or
+ * a click puts its `itemValue` in the field, and the next Enter sends the form. A suggestion
+ * fills the field, it does not gate it: what is typed stays valid.
+ */
+export function Suggest<T>({
+  value,
+  onChange,
+  items,
+  itemValue,
+  render,
+  placeholder,
+  empty,
+  loading,
+}: {
+  value: string;
+  onChange: (v: string) => void;
+  items: T[];
+  /** what an item puts in the field; its key too */
+  itemValue: (item: T) => string;
+  render: (item: T) => ReactNode;
+  placeholder?: string;
+  /** said when nothing matches */
+  empty: string;
+  /** the first answer is on its way */
+  loading?: boolean;
+}) {
+  const layer = usePositioner();
+  const font = useBoxFont<HTMLInputElement>();
+  return (
+    <BAutocomplete.Root
+      items={items}
+      value={value}
+      onValueChange={(v) => onChange(v)}
+      itemToStringValue={itemValue}
+      // the server's answer as it is: it matched what is typed
+      filter={null}
+      autoHighlight
+      openOnInputClick
+      onOpenChange={font.onOpenChange}
+    >
+      <BAutocomplete.Input ref={font.ref} placeholder={placeholder} autoComplete="off" {...AS_TYPED} />
+      <BAutocomplete.Portal>
+        <BAutocomplete.Positioner className={layer} side="bottom" align="start" sideOffset={4}>
+          <BAutocomplete.Popup className="select-menu suggest" style={font.style}>
+            <BAutocomplete.Empty className="combo-empty">{loading ? "Searching…" : empty}</BAutocomplete.Empty>
+            <BAutocomplete.List>
+              {(item: T) => (
+                <BAutocomplete.Item key={itemValue(item)} value={item} className="select-item suggest-item">
+                  {render(item)}
+                </BAutocomplete.Item>
+              )}
+            </BAutocomplete.List>
+          </BAutocomplete.Popup>
+        </BAutocomplete.Positioner>
+      </BAutocomplete.Portal>
+    </BAutocomplete.Root>
   );
 }
 

@@ -2,7 +2,7 @@ import { Component, createContext, useContext, useEffect, useLayoutEffect, useRe
 import { Check, Copy, Eye, EyeOff, Loader2, Lock, Search, type LucideIcon } from "lucide-react";
 import { Link, NavLink } from "react-router-dom";
 import { ApiError, LEVELS, bytes } from "../api/client";
-import { Select } from "./controls";
+import { AS_TYPED, Select } from "./controls";
 import { useConfirm, type Ask } from "../shell/dialog";
 import { usePageTitle } from "../shell/title";
 
@@ -155,11 +155,8 @@ export function Badge({ children }: { children: ReactNode }) {
   return <span className="badge">{children}</span>;
 }
 
-/**
- * For a field that holds what a machine reads (a username, a path, a branch, an address, a code, a
- * search): kept as typed, without a capital, a correction or a spelling check.
- */
-export const AS_TYPED = { autoCapitalize: "none", autoCorrect: "off", spellCheck: false } as const;
+// AS_TYPED lives with the form controls, which use it too; fields take it from here
+export { AS_TYPED };
 
 /**
  * A password input with a button that shows what was typed, and hides it again. The button is
