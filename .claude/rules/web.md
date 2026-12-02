@@ -67,7 +67,9 @@ paths:
 - The Files page, folders, files and blame keep the file tree beside them (`CodeLayout`, `pages/project/FileTree.tsx`), so the page has one shape from the first click; its keys work only while it has focus
 - A file's header stays under the top bar while it is read
 - A branch or tag is one line; Branches-page extras come with `?details=true`, not in the shared branch list
-- A file's pencil opens it in the web IDE; the single-file editor (`/-/edit/…`) is New file's and the address's
+- The files' toolbar: the ref picker (or a folder's path), Go to file, the code search, Edit and Clone. Branches and Tags are Code's menu, not counts in the toolbar; files are added in the web IDE (no New file)
+- Edit (`EditMenu`, for those who can commit) holds the web IDE, then the editors on your computer, which clone over the protocol chosen in Clone (`clone.protocol`, kept per browser); Clone holds the address and the archives
+- A file's pencil opens it in the web IDE; the single-file editor (`/-/edit`, `/-/new`, `/-/delete`, `pages/project/Edit.tsx`) is out of the toolbar: the Smart View writes its corrections to assay.toml through it, and a file's Delete asks its commit there
 - Long lines wrap by default (the toggle is remembered); without wrap each file scrolls sideways on its own and dragging a selection scrolls the code: reuse `components/hscroll.tsx`, never `overflow-x: auto` on a virtualized list
 
 # Numbers

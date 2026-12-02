@@ -4,9 +4,10 @@ import { useQuery } from "@tanstack/react-query";
 import { useWindowVirtualizer } from "@tanstack/react-virtual";
 import { api, bytes, qs, refLink, refName, timeAgo, type S, filesLink } from "../../api/client";
 import { Avatar, Badge, CopyField, GitPerson, Q, useCopy } from "../../components/ui";
+import { Menu as BMenu } from "@base-ui/react/menu";
 import { Popover, Segmented, Select } from "../../components/controls";
 import { type Ctx } from "./Project";
-import { AppWindow, BookOpen, Box, Boxes, Check, ChevronDown, Code2, Copy, CornerLeftUp, Download, FileCode, FileText, Folder, GitBranch, History, Link2, Search, Tag, WrapText, FilePlus2, Pencil, Trash2 } from "lucide-react";
+import { AppWindow, BookOpen, Box, Boxes, Check, ChevronDown, Code2, Copy, CornerLeftUp, Download, FileCode, FileText, Folder, History, Link2, Search, WrapText, Pencil, Trash2 } from "lucide-react";
 import { fetchers, keys, usePrefetch } from "../../prefetch";
 import { openPalette, useShortcuts } from "../../shell/palette";
 import { usePref } from "../../shell/theme";
@@ -58,32 +59,59 @@ export const useBranches = (ctx: Ctx, enabled = true) =>
   // every picker shares this list; the Branches page asks for its details on its own key
   useQuery({ queryKey: ["branches", ctx.p.id, ""], queryFn: () => api.get<S["BranchDto"][]>(`${ctx.base}/branches${qs({ per_page: 100 })}`), enabled });
 export const useTags = (ctx: Ctx, enabled = true) => useQuery({ queryKey: ["tags", ctx.p.id], queryFn: () => api.get<S["TagDto"][]>(`${ctx.base}/tags${qs({ per_page: 100 })}`), enabled });
-const atLeast = (n: number) => (n >= 100 ? "100+" : String(n));
 
-/** "4 branches · 1 tag" next to the ref picker. */
-function RefCounts({ ctx }: { ctx: Ctx }) {
-  const branches = useBranches(ctx);
-  const tags = useTags(ctx);
-  const nb = branches.data?.length ?? 0;
-  const nt = tags.data?.length ?? 0;
-  // on a narrow toolbar the words go (styles.css): the links keep them as their names
-  const branchWords = `${atLeast(nb)} ${nb === 1 ? "branch" : "branches"}`;
-  const tagWords = `${atLeast(nt)} ${nt === 1 ? "tag" : "tags"}`;
+/**
+ * Where to change the code, for those who can commit to it (not a pull mirror): the web IDE, in
+ * the browser on this ref, or an editor on your computer, which clones the project.
+ */
+function EditMenu({ ctx, gitRef }: { ctx: Ctx; gitRef: string }) {
   return (
-    <span className="ref-counts">
-      <Link to={`${ctx.web}/-/branches`} title={branchWords} aria-label={branchWords}>
-        <GitBranch size={14} /> <strong>{atLeast(nb)}</strong> <span className="repo-roomy-only">{nb === 1 ? "branch" : "branches"}</span>
-      </Link>
-      <Link to={`${ctx.web}/-/tags`} title={tagWords} aria-label={tagWords}>
-        <Tag size={14} /> <strong>{atLeast(nt)}</strong> <span className="repo-roomy-only">{nt === 1 ? "tag" : "tags"}</span>
-      </Link>
-    </span>
+    <BMenu.Root modal={false}>
+      <BMenu.Trigger className="btn" title="Change the code: in the web IDE, or in an editor on your computer" aria-label="Edit">
+        <Pencil size={14} /> <span className="repo-wide-only">Edit</span> <ChevronDown size={14} />
+      </BMenu.Trigger>
+      <BMenu.Portal>
+        <BMenu.Positioner className="positioner" align="end" sideOffset={6}>
+          <BMenu.Popup className="dropdown edit-menu">
+            <BMenu.LinkItem className="dropdown-item" closeOnClick render={<Link to={refLink(ctx.web, "ide", gitRef)} />}>
+              <AppWindow size={14} aria-hidden /> Web IDE <span className="select-hint">in your browser, on {refName(gitRef)}</span>
+            </BMenu.LinkItem>
+            <BMenu.Separator className="dropdown-sep" />
+            <DesktopEditors ctx={ctx} />
+          </BMenu.Popup>
+        </BMenu.Positioner>
+      </BMenu.Portal>
+    </BMenu.Root>
   );
 }
 
-/** Clone URLs (HTTPS or SSH), editors that clone them, and archive downloads, in one menu. */
+/** The editors on your computer: each clones the project, over the protocol last chosen in Clone
+ *  (read as the menu opens). */
+function DesktopEditors({ ctx }: { ctx: Ctx }) {
+  const [proto] = useCloneProtocol();
+  const url = proto === "https" ? ctx.p.http_url : ctx.p.ssh_url;
+  return (
+    <BMenu.Group>
+      <BMenu.GroupLabel className="select-label">On your computer, cloned over {proto === "https" ? "HTTPS" : "SSH"}</BMenu.GroupLabel>
+      {EDITORS.map((e) => (
+        <BMenu.LinkItem key={e.name} className="dropdown-item" closeOnClick render={<a href={e.link(url)} />}>
+          <svg viewBox="0 0 24 24" width={14} height={14} fill="currentColor" aria-hidden="true">
+            <path d={e.logo} />
+          </svg>
+          {e.name}
+        </BMenu.LinkItem>
+      ))}
+    </BMenu.Group>
+  );
+}
+
+/** How you clone, HTTPS or SSH: chosen in Clone, kept in this browser, and the way the editors of
+ *  Edit clone too. */
+const useCloneProtocol = () => usePref<"https" | "ssh">("clone.protocol", "https");
+
+/** Clone URLs (HTTPS or SSH) and archive downloads, in one menu; editors are Edit's (`EditMenu`). */
 export function CloneMenu({ ctx, gitRef, small }: { ctx: Ctx; gitRef: string; small?: boolean }) {
-  const [proto, setProto] = useState<"https" | "ssh">("https");
+  const [proto, setProto] = useCloneProtocol();
   const url = proto === "https" ? ctx.p.http_url : ctx.p.ssh_url;
   return (
     <Popover
@@ -108,23 +136,6 @@ export function CloneMenu({ ctx, gitRef, small }: { ctx: Ctx; gitRef: string; sm
           />
         </div>
         <CopyField value={url} />
-        <div className="clone-row clone-editors">
-          <span className="muted small">Open in</span>
-          {/* the web IDE commits: for those who can change the repository (not a pull mirror) */}
-          {ctx.p.can_write_repository && (
-            <Link className="btn small" to={refLink(ctx.web, "ide", gitRef)}>
-              <AppWindow size={13} aria-hidden /> Web IDE
-            </Link>
-          )}
-          {EDITORS.map((e) => (
-            <a key={e.name} className="btn small" href={e.link(url)}>
-              <svg viewBox="0 0 24 24" width={13} height={13} fill="currentColor" aria-hidden="true">
-                <path d={e.logo} />
-              </svg>
-              {e.name}
-            </a>
-          ))}
-        </div>
         <div className="clone-row">
           <span className="muted small">Download {refName(gitRef)}</span>
           <a className="btn small" href={`/api/v1${ctx.base}/archive${qs({ ref: gitRef, format: "zip" })}`}>
@@ -324,18 +335,14 @@ function TreeView({ ctx, res }: { ctx: Ctx; res: S["RefResolved"] }) {
     <div className="stack">
       <div className="repo-toolbar">
         <RefPicker ctx={ctx} current={res.ref} path={res.path} kind="tree" />
-        {res.path ? <PathCrumbs ctx={ctx} gitRef={res.ref} path={res.path} /> : <RefCounts ctx={ctx} />}
+        {res.path && <PathCrumbs ctx={ctx} gitRef={res.ref} path={res.path} />}
         {res.path && <BlockChip ctx={ctx} path={res.path} />}
         <div className="spacer" />
         <button className="btn" onClick={() => openPalette("files")} title="Find a file (t)" aria-label="Go to file">
           <Search size={14} /> <span className="repo-wide-only">Go to file</span> <kbd>t</kbd>
         </button>
         <CodeSearchBox ctx={ctx} path={res.path} />
-        {ctx.p.can_write_repository && (
-          <Link className="btn" to={`${ctx.web}/-/new/${res.ref}${res.path ? `/${res.path}` : ""}`} title="Create a file here" aria-label="New file">
-            <FilePlus2 size={14} /> <span className="hide-narrow repo-wide-only">New file</span>
-          </Link>
-        )}
+        {ctx.p.can_write_repository && <EditMenu ctx={ctx} gitRef={res.ref} />}
         <CloneMenu ctx={ctx} gitRef={res.ref} />
       </div>
       <Q q={tree}>

@@ -56,10 +56,16 @@ test("the web IDE: files in tabs, edited, created, renamed and deleted, all stil
   const files = () => ide.panel("Files");
   const editor = () => ide.editor();
 
-  // from the files' Clone menu
+  // from the files' Edit menu; its editors clone over the protocol chosen in Clone
   await page.goto(`${P}/-/tree/main`);
   await page.getByRole("button", { name: "Clone" }).click();
-  await page.getByRole("dialog", { name: "Clone" }).getByRole("link", { name: "Web IDE" }).click();
+  const clone = page.getByRole("dialog", { name: "Clone" });
+  await expect(clone.getByRole("link", { name: "Web IDE" })).toHaveCount(0);
+  await clone.getByRole("radio", { name: "SSH" }).click();
+  await page.keyboard.press("Escape");
+  await page.getByRole("button", { name: "Edit", exact: true }).click();
+  await expect(page.getByRole("menuitem", { name: "VS Code" })).toHaveAttribute("href", /^vscode:\/\/vscode\.git\/clone\?url=ssh/);
+  await page.getByRole("menuitem", { name: /Web IDE/ }).click();
   await expect(page).toHaveURL(/\/-\/ide\/main$/);
   await expect(bar).toContainText("No changes");
   await expect(item("README.md")).toBeVisible();

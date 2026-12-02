@@ -532,7 +532,12 @@ input[type="radio"] {
 .dropdown-item {
   padding-left: 10px;
 }
-/* a link in a menu: its highlight shows where the keyboard is, not the links' ring */
+/* a link in a menu is one of its entries: in the text's color, not underlined (the highlight says
+   which); its highlight shows where the keyboard is, not the links' ring */
+a.dropdown-item {
+  color: var(--text);
+  text-decoration: none;
+}
 a.dropdown-item:focus-visible {
   outline: none;
 }
@@ -3360,46 +3365,26 @@ kbd {
 .stack > .repo-toolbar + .file-table {
   margin-top: -8px;
 }
-.ref-counts {
-  display: inline-flex;
-  gap: 8px;
-  padding: 0;
-}
-.ref-counts a {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  color: var(--text-muted);
-  height: var(--control-h);
-  padding: 0 10px;
-  border: 1px solid var(--border-strong);
-  border-radius: var(--radius);
-  background: var(--bg);
-}
-.ref-counts a:hover {
-  background: var(--bg-hover);
-  text-decoration: none;
-}
-.ref-counts strong {
-  color: var(--text);
-}
 .repo-toolbar kbd {
   margin-left: 2px;
 }
-/* the toolbar keeps one line: under 820 px "Go to file" and "New file" are their icons (and
-   tooltips) and a block chip its name (who to ask is in its tooltip), under 700 px the branch
-   and tag counts their icon and number (the links keep the words as their names). By the toolbar's own width, not the window's: at 1,366 px the window
-   was past the old 1,360 px line and the toolbar, 762 px beside the About column, went on two */
+/* the toolbar keeps one line: under 820 px "Go to file" and "Edit" are their icons (and
+   tooltips) and a block chip its name (who to ask is in its tooltip). By the toolbar's own
+   width, not the window's: at 1,366 px the window was past the old 1,360 px line and the
+   toolbar, 762 px beside the About column, went on two */
 @container (width < 820px) {
   .repo-wide-only,
   .block-chip-who {
     display: none;
   }
 }
-@container (width < 700px) {
-  .repo-roomy-only {
-    display: none;
-  }
+/* Edit: the web IDE, what it is on the right; then the editors on your computer */
+.edit-menu {
+  min-width: 260px;
+}
+.edit-menu .select-hint {
+  margin-left: auto;
+  padding-left: 16px;
 }
 .file-table {
   border-radius: var(--radius-lg);
@@ -3539,15 +3524,6 @@ kbd {
 }
 .clone-row > span {
   flex: 1;
-}
-/* the web IDE and five editors: three by three under the label, rather than a short second
-   line */
-.clone-editors {
-  display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-}
-.clone-editors > span {
-  grid-column: 1 / -1;
 }
 /* a project's star (its count is a counter, above): once given, the star is filled in orange,
    what the person selected; the button stays as it was */
