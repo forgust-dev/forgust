@@ -1,26 +1,28 @@
-import { createContext, useContext, useMemo, type MouseEvent } from "react";
-import { useNavigate } from "react-router-dom";
+import { createContext, useContext, useMemo } from "react";
 import { keepPreviousData, useQueries, useQuery, type UseQueryResult } from "@tanstack/react-query";
 import { ancestors, api, parentOf, qs, type S } from "../../api/client";
 import { fetchers, keys } from "../../prefetch";
 
 /**
- * The project's files are one tree: on a folder it is the page, beside a file it is a panel on
- * the left (`CodeLayout`, FileTree.tsx). The folders open in it are the same in both, from one
- * page to the next, until the branch changes.
+ * The project's files are one tree, on the left of the code wherever there is room for it (a
+ * screen wider than a phone): it stays there from a folder to a file and back, and a folder's
+ * view stays empty until a file is picked in it (`CodeLayout`, FileTree.tsx). On a phone the
+ * tree is a folder's page (`FolderView`). The folders open in it stay open from page to page,
+ * until the branch changes.
  */
 export type FilesTree = {
   open: ReadonlySet<string>;
   toggle: (path: string) => void;
-  /** A file's page has the tree beside it (a wide screen, the tree not folded): the tree's head
-   *  holds the branch and the search, so the file has no toolbar above it. */
+  /** Room for the tree on the left (it may be folded): a folder's view is the empty one. */
+  wide: boolean;
+  /** The tree shows on the left: its head holds the branch, the search, Edit and Clone, so the
+   *  view beside it has no toolbar. */
   panel: boolean;
-  /** A file opened would have the tree beside it (on a folder's page too): the tree can move
-   *  between its two shapes (`useFilesMorph`). */
-  beside: boolean;
+  /** Shows the tree again where it was folded. */
+  unfold: () => void;
 };
 
-export const FilesTreeContext = createContext<FilesTree>({ open: new Set(), toggle: () => {}, panel: false, beside: false });
+export const FilesTreeContext = createContext<FilesTree>({ open: new Set(), toggle: () => {}, wide: false, panel: false, unfold: () => {} });
 export const useFilesTree = () => useContext(FilesTreeContext);
 
 /** The folders a page opens: those above what it shows, and a folder itself. */
@@ -103,69 +105,3 @@ export function useLastCommits(base: string, pid: number, commit: string, dirs: 
 
 /** An entry's last commit is on its way: its folder's answer has not come, or not all of it. */
 export const commitPending = (last: Last, path: string) => !last.commits.has(path) && last.pending.has(parentOf(path));
-
-/** How long a move waits for the page it goes to (its tree and its file), the old one held still
- *  meanwhile: a page not there by then comes after. */
-const MORPH_WAIT_MS = 400;
-
-/** From a folder's page to a file, the tree narrows to the left (`narrow`); back to a folder, it
- *  widens (`widen`). */
-type Way = "narrow" | "widen";
-
-/** The move under way: one begun over another ends the first, which leaves the second's marks. */
-let moving = 0;
-
-/** A plain click, which a move may take: not one opening a tab or a window. */
-export const plainClick = (e: MouseEvent) => e.button === 0 && !e.metaKey && !e.ctrlKey && !e.shiftKey && !e.altKey;
-
-/**
- * The tree moving between its two shapes, a view transition (styles.css, `data-files-morph`):
- * from a folder's page the tree narrows to the left, its columns going, and the file comes in;
- * back to a folder it widens from the left. The page's frame stays. Only where a file has the
- * tree beside it, where the browser can, and not when less motion is asked: otherwise the page
- * just changes.
- */
-export function useFilesMorph() {
-  const navigate = useNavigate();
-  const { beside } = useFilesTree();
-  return (to: string, way: Way) => {
-    if (!beside || typeof document.startViewTransition !== "function" || matchMedia("(prefers-reduced-motion: reduce)").matches) {
-      navigate(to);
-      return;
-    }
-    const root = document.documentElement;
-    const layout = () => document.querySelector<HTMLElement>(".code-layout");
-    // where the old page was: the new one may start scrolled elsewhere (a file at its top)
-    const top = layout()?.getBoundingClientRect().top ?? 0;
-    const ready =
-      way === "narrow"
-        ? () => !!document.querySelector("nav.file-tree .ft-row") && !!document.querySelector(".code-layout .card.blob")
-        : // the folder's page, gone down to the folder: measured before that, the pictures would jump
-          () => !!document.querySelector(".files-tree[data-landed]") && !document.querySelector("nav.file-tree");
-    const me = ++moving;
-    root.dataset.filesMorph = way;
-    const t = document.startViewTransition(
-      () =>
-        new Promise<void>((done) => {
-          navigate(to);
-          const start = performance.now();
-          // timers, not frames: the page is held still while this waits
-          const wait = () => {
-            if (!ready() && performance.now() - start < MORPH_WAIT_MS) return void setTimeout(wait, 16);
-            root.style.setProperty("--files-morph-dy", `${top - (layout()?.getBoundingClientRect().top ?? top)}px`);
-            done();
-          };
-          wait();
-        }),
-    );
-    const end = () => {
-      if (moving !== me) return;
-      delete root.dataset.filesMorph;
-      root.style.removeProperty("--files-morph-dy");
-    };
-    t.finished.then(end, end);
-    // skipped (another one began, the tab hidden): the page has changed all the same
-    t.ready.catch(() => {});
-  };
-}
-

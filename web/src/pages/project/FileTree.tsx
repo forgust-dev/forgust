@@ -3,19 +3,20 @@ import { Link, useNavigate, useNavigationType, useLocation } from "react-router-
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import { ChevronDown, ChevronRight, FileText, Folder, PanelLeftClose, PanelLeftOpen } from "lucide-react";
 import { filesLink, refLink, refName, type S } from "../../api/client";
-import { fetchers, keys } from "../../prefetch";
+import { fetchers, keys, usePrefetch } from "../../prefetch";
 import { usePref } from "../../shell/theme";
+import { useShortcuts } from "../../shell/palette";
 import type { Ctx } from "./Project";
 import { usePageTitle } from "../../shell/title";
-import { FilesSearch, RefPicker } from "./Code";
-import { FilesTreeContext, opening, plainClick, useFilesMorph, useTreeRows, type FilesTree } from "./filesTree";
+import { CloneMenu, EditLink, FilesSearch, RefPicker } from "./Code";
+import { FilesTreeContext, opening, useTreeRows, type FilesTree } from "./filesTree";
 
-/** Beside a file, a folder shows this many entries at most; its own page shows them all. */
-const MAX = 500;
+/** A folder shows this many entries at most in the tree; past it, the search (t) finds the rest. */
+const MAX = 2000;
 
-/** Wide enough for the tree beside a file (styles.css: the file tree from 1200 px). */
+/** Room for the tree on the left: a screen wider than a phone (styles.css: 701 px and more). */
 function useWide() {
-  const query = "(min-width: 1200px)";
+  const query = "(min-width: 701px)";
   const [wide, setWide] = useState(() => matchMedia(query).matches);
   useEffect(() => {
     const m = matchMedia(query);
@@ -27,10 +28,11 @@ function useWide() {
 }
 
 /**
- * A folder, a file or its blame: the project's files are one tree, which is the page on a folder
- * (Code.tsx, `TreeView`) and stands on the left of a file on a wide screen. It stays mounted from
- * one of them to the next (`kind` and `refAndPath` change, it does not), so the folders opened
- * stay open, in either shape.
+ * A folder, a file or its blame: the project's files are one tree, on the left wherever there is
+ * room for it, from a folder to a file and back; a folder's view beside it stays empty until a
+ * file is picked (Code.tsx, `FolderAside`). On a phone the tree is a folder's page (`FolderView`).
+ * It stays mounted from one page to the next (`kind` and `refAndPath` change, it does not), so
+ * the folders opened stay open.
  */
 export function CodeLayout({ ctx, kind, blame, refAndPath, children }: { ctx: Ctx; kind: "tree" | "blob"; blame?: boolean; refAndPath: string; children: ReactNode }) {
   // the same request as the page's own (same key); the last answer is kept while the next one comes
@@ -45,8 +47,11 @@ export function CodeLayout({ ctx, kind, blame, refAndPath, children }: { ctx: Ct
   // until the ref changes (another ref, not a new commit of the same one: a push while reading)
   const [open, setOpen] = useState<Set<string>>(() => new Set(res ? opening(res.path, folder) : []));
   const lastRef = useRef(res?.ref);
+  // the address's own answer: the last one, kept while it comes, may be a file's (a file's path
+  // opened as a folder is a request for nothing)
+  const settled = !!res && !r.isPlaceholderData;
   useEffect(() => {
-    if (!res) return;
+    if (!res || !settled) return;
     const changedRef = lastRef.current !== undefined && lastRef.current !== res.ref;
     lastRef.current = res.ref;
     setOpen((prev) => {
@@ -54,7 +59,7 @@ export function CodeLayout({ ctx, kind, blame, refAndPath, children }: { ctx: Ct
       if (!changedRef && add.every((p) => prev.has(p))) return prev;
       return new Set([...(changedRef ? [] : prev), ...add]);
     });
-  }, [res?.ref, res?.path, folder]);
+  }, [res?.ref, res?.path, folder, settled]);
   const toggle = useCallback(
     (p: string) =>
       setOpen((prev) => {
@@ -66,9 +71,9 @@ export function CodeLayout({ ctx, kind, blame, refAndPath, children }: { ctx: Ct
     [],
   );
 
-  // a file opened from a folder's tree, or from another file: its page starts at its top, as a
-  // new page does (not for a line asked by the address, nor back and forward: the browser's
-  // place). Code and Blame are one page: switching keeps the place.
+  // a file opened from the tree, or from another file: its page starts at its top, as a new page
+  // does (not for a line asked by the address, nor back and forward: the browser's place). Code
+  // and Blame are one page: switching keeps the place.
   const loc = useLocation();
   const how = useNavigationType();
   const before = useRef<{ folder: boolean; key: string } | null>(null);
@@ -82,13 +87,14 @@ export function CodeLayout({ ctx, kind, blame, refAndPath, children }: { ctx: Ct
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [folder, res?.ref, res?.path]);
 
-  // beside a file, on a wide screen: the tree, or the button that brings it back
-  const side = !folder && !!res && wide;
-  const value = useMemo<FilesTree>(() => ({ open, toggle, panel: side && shown, beside: wide && shown }), [open, toggle, side, shown, wide]);
+  // on the left wherever there is room: the tree, or the button that brings it back
+  const side = !!res && wide;
+  const unfold = useCallback(() => setShown(true), [setShown]);
+  const value = useMemo<FilesTree>(() => ({ open, toggle, wide, panel: side && shown, unfold }), [open, toggle, wide, side, shown, unfold]);
   return (
     <FilesTreeContext.Provider value={value}>
       <div className={`code-layout${side ? (shown ? "" : " tree-hidden") : " no-tree"}`}>
-        {side ? <FileTreePanel ctx={ctx} res={res} blame={!!blame} open={open} toggle={toggle} shown={shown} setShown={setShown} /> : null}
+        {side ? <FileTreePanel ctx={ctx} res={res} kind={folder ? "tree" : blame ? "blame" : "blob"} open={open} toggle={toggle} shown={shown} setShown={setShown} /> : null}
         <div>{children}</div>
       </div>
     </FilesTreeContext.Provider>
@@ -98,7 +104,7 @@ export function CodeLayout({ ctx, kind, blame, refAndPath, children }: { ctx: Ct
 function FileTreePanel({
   ctx,
   res,
-  blame,
+  kind,
   open,
   toggle,
   shown,
@@ -106,7 +112,7 @@ function FileTreePanel({
 }: {
   ctx: Ctx;
   res: S["RefResolved"];
-  blame: boolean;
+  kind: "tree" | "blob" | "blame";
   open: ReadonlySet<string>;
   toggle: (p: string) => void;
   shown: boolean;
@@ -114,7 +120,6 @@ function FileTreePanel({
 }) {
   const ref = useRef<HTMLDivElement>(null);
   const navigate = useNavigate();
-  const morph = useFilesMorph();
   const path = res.path;
   const [focus, setFocus] = useState(path);
   const { rows } = useTreeRows(ctx.p.id, res.commit, open, MAX);
@@ -132,6 +137,32 @@ function FileTreePanel({
     if (cur.offsetTop < box.scrollTop || cur.offsetTop > box.scrollTop + box.clientHeight - 30) box.scrollTop = cur.offsetTop - box.clientHeight / 3;
   }, [res.ref, path, rows]);
 
+  const items = () => [...(ref.current?.querySelectorAll<HTMLElement>('[role="treeitem"]') ?? [])];
+  const go = (list: HTMLElement[], i: number) => {
+    const t = list[Math.max(0, Math.min(list.length - 1, i))];
+    if (!t) return;
+    setFocus(t.dataset.path!);
+    t.focus();
+  };
+  // j and k from anywhere on the page: down and up the tree, from what is read when the tree has
+  // no focus yet; then its own keys (arrows, Enter) take over
+  useShortcuts(
+    {
+      j: () => {
+        const list = items();
+        const at = list.findIndex((x) => x === document.activeElement);
+        go(list, at >= 0 ? at + 1 : list.findIndex((x) => x.getAttribute("aria-current") === "page") + 1);
+      },
+      k: () => {
+        const list = items();
+        const at = list.findIndex((x) => x === document.activeElement);
+        const cur = list.findIndex((x) => x.getAttribute("aria-current") === "page");
+        go(list, at >= 0 ? at - 1 : cur >= 0 ? cur - 1 : 0);
+      },
+    },
+    shown,
+  );
+
   if (!shown)
     return (
       <div className="file-tree hidden-tree">
@@ -143,68 +174,62 @@ function FileTreePanel({
 
   // keys while focus is in it: the page's own wait
   const keys_ = (e: KeyboardEvent) => {
-    const items = [...(ref.current?.querySelectorAll<HTMLElement>('[role="treeitem"]') ?? [])];
-    const at = items.findIndex((x) => x === document.activeElement);
+    const list = items();
+    const at = list.findIndex((x) => x === document.activeElement);
     if (at < 0) return;
-    const item = items[at];
+    const item = list[at];
     const p = item.dataset.path!;
     const dir = item.dataset.dir === "1";
-    const go = (i: number) => {
-      const t = items[Math.max(0, Math.min(items.length - 1, i))];
-      setFocus(t.dataset.path!);
-      t.focus();
-    };
     const handled = () => {
       e.preventDefault();
       e.stopPropagation();
     };
-    if (e.key === "ArrowDown") (handled(), go(at + 1));
-    else if (e.key === "ArrowUp") (handled(), go(at - 1));
-    else if (e.key === "Home") (handled(), go(0));
-    else if (e.key === "End") (handled(), go(items.length - 1));
+    if (e.key === "ArrowDown") (handled(), go(list, at + 1));
+    else if (e.key === "ArrowUp") (handled(), go(list, at - 1));
+    else if (e.key === "Home") (handled(), go(list, 0));
+    else if (e.key === "End") (handled(), go(list, list.length - 1));
     else if (e.key === "ArrowRight" && dir) {
       handled();
       if (!open.has(p)) toggle(p);
-      else go(at + 1);
+      else go(list, at + 1);
     } else if (e.key === "ArrowLeft") {
       handled();
       if (dir && open.has(p)) toggle(p);
       else {
-        const up = items.findIndex((x) => x.dataset.path === p.split("/").slice(0, -1).join("/"));
-        if (up >= 0) go(up);
+        const up = list.findIndex((x) => x.dataset.path === p.split("/").slice(0, -1).join("/"));
+        if (up >= 0) go(list, up);
       }
     } else if (e.key === "Enter" || e.key === " ") {
       handled();
-      // a folder's page: the tree widens into it
-      if (dir) morph(item.dataset.to!, "widen");
-      else navigate(item.dataset.to!);
+      navigate(item.dataset.to!);
     }
   };
 
   return (
     <nav className="file-tree" aria-label="Files" ref={ref}>
-      {/* the branch heads the tree: the file has no toolbar above it */}
+      {/* the tree's head: the branch and the search, then what changes the code or takes it; the
+          view beside it has no toolbar, a folder's and a file's alike */}
       <div className="ft-head">
-        <RefPicker ctx={ctx} current={res.ref} path={path} kind={blame ? "blame" : "blob"} />
-        <FilesSearch ctx={ctx} icon />
-        <button type="button" className="icon-btn" onClick={() => setShown(false)} title="Hide the files" aria-label="Hide the files">
-          <PanelLeftClose size={16} />
-        </button>
+        <div className="ft-head-row">
+          <RefPicker ctx={ctx} current={res.ref} path={path} kind={kind} />
+          <FilesSearch ctx={ctx} icon />
+          <button type="button" className="icon-btn" onClick={() => setShown(false)} title="Hide the files" aria-label="Hide the files">
+            <PanelLeftClose size={16} />
+          </button>
+        </div>
+        <div className="ft-actions">
+          {ctx.p.can_write_repository && <EditLink ctx={ctx} gitRef={res.ref} />}
+          <CloneMenu ctx={ctx} gitRef={res.ref} />
+        </div>
       </div>
       <div className="ft-items" role="tree" aria-label="The project's files" onKeyDown={keys_}>
         {rows.map((r) =>
           "note" in r ? (
-            r.note === "more" ? (
-              <Link key={`more:${r.dir}`} className="ft-row ft-note" style={{ "--depth": r.depth } as CSSProperties} to={filesLink(ctx.web, res.ref, r.dir)}>
-                {r.count} more in this folder
-              </Link>
-            ) : (
-              <div key={`note:${r.dir}`} className="ft-row ft-note" style={{ "--depth": r.depth } as CSSProperties}>
-                {r.note === "error" ? "Could not be read" : "Loading…"}
-              </div>
-            )
+            <div key={`note:${r.dir}`} className="ft-row ft-note" style={{ "--depth": r.depth } as CSSProperties}>
+              {r.note === "more" ? `${r.count} more: find them with t` : r.note === "error" ? "Could not be read" : "Loading…"}
+            </div>
           ) : (
-            <Entry key={r.e.path} ctx={ctx} gitRef={res.ref} e={r.e} depth={r.depth} open={open} toggle={toggle} current={path} focus={focus} onFolder={(to) => morph(to, "widen")} />
+            <Entry key={r.e.path} ctx={ctx} gitRef={res.ref} e={r.e} depth={r.depth} open={open} toggle={toggle} current={path} focus={focus} />
           ),
         )}
       </div>
@@ -212,30 +237,12 @@ function FileTreePanel({
   );
 }
 
-function Entry({
-  ctx,
-  gitRef,
-  e,
-  depth,
-  open,
-  toggle,
-  current,
-  focus,
-  onFolder,
-}: {
-  ctx: Ctx;
-  gitRef: string;
-  e: S["TreeEntry"];
-  depth: number;
-  open: ReadonlySet<string>;
-  toggle: (p: string) => void;
-  current: string;
-  focus: string;
-  onFolder: (to: string) => void;
-}) {
+function Entry({ ctx, gitRef, e, depth, open, toggle, current, focus }: { ctx: Ctx; gitRef: string; e: S["TreeEntry"]; depth: number; open: ReadonlySet<string>; toggle: (p: string) => void; current: string; focus: string }) {
   const dir = e.kind === "tree";
   const expanded = dir && open.has(e.path);
   const to = dir ? filesLink(ctx.web, gitRef, e.path) : refLink(ctx.web, "blob", gitRef, e.path);
+  // what a pointer rests on comes ahead: the file (or the folder) opens on its data
+  const pf = usePrefetch(e.kind === "submodule" ? null : { kind: dir ? "tree" : "blob", pid: ctx.p.id, refAndPath: `${gitRef}/${e.path}` });
   // a submodule is another repository: named, not followed
   if (e.kind === "submodule") return null;
   return (
@@ -259,16 +266,7 @@ function Entry({
       ) : (
         <span className="ft-toggle" />
       )}
-      <Link
-        tabIndex={-1}
-        className="ft-name"
-        to={to}
-        onClick={(ev) => {
-          if (!dir || !plainClick(ev)) return;
-          ev.preventDefault();
-          onFolder(to);
-        }}
-      >
+      <Link tabIndex={-1} className="ft-name" to={to} {...pf}>
         {dir ? <Folder size={15} className="ic-folder" aria-hidden /> : <FileText size={15} aria-hidden />}
         <span className="ellipsis">{e.name}</span>
       </Link>

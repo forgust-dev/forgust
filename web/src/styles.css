@@ -6138,6 +6138,12 @@ a.status-badge:hover {
   grid-template-columns: 30px minmax(0, 1fr);
   gap: 12px;
 }
+@media (max-width: 1199px) {
+  .code-layout:not(.tree-hidden):not(.no-tree) {
+    grid-template-columns: 220px minmax(0, 1fr);
+    gap: 16px;
+  }
+}
 .code-layout.no-tree {
   display: block;
 }
@@ -6155,18 +6161,40 @@ a.status-badge:hover {
   border: 0;
   background: none;
 }
-/* the branch heads the tree (the file has no toolbar above it), then the search and the fold */
+/* the tree's head: the branch, the search and the fold, then Edit and Clone; the view beside it
+   has no toolbar, a folder's and a file's alike */
 .ft-head {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 6px;
+  border-bottom: 1px solid var(--border);
+}
+.ft-head-row {
   display: flex;
   align-items: center;
   gap: 2px;
-  padding: 6px;
-  border-bottom: 1px solid var(--border);
 }
 .ft-head .select.ref-picker {
   flex: 0 1 auto;
   min-width: 0;
   margin-right: auto;
+}
+.ft-actions {
+  display: flex;
+  gap: 6px;
+}
+.ft-actions > .btn,
+.ft-actions > * > .btn {
+  flex: 1 1 0;
+  justify-content: center;
+}
+.ft-actions > :not(.btn) {
+  display: flex;
+  flex: 1 1 0;
+}
+.ft-actions > :not(.btn) > .btn {
+  width: 100%;
 }
 .ft-items {
   overflow-y: auto;
@@ -6466,81 +6494,30 @@ a.status-badge:hover {
   }
 }
 
-/* the tree moving between its two shapes (filesTree.ts, useFilesMorph), a view transition of the
-   files' part of the page, the page's frame staying: from a folder, the tree narrows to the left,
-   cut from its right as it fades (its columns go first), and the file comes in; back to a folder,
-   the tree widens from the left. The sidebar's fold's curve and length (a clip too). The tree's
-   picture is the one on top, whole: its cut uncovers the file, or it spreads over it, and only
-   the panel's column crosses (no moment where both are faint, no two trees through each other).
-   The old picture
-   stays where it was on the screen (the new page may start scrolled elsewhere). Reduced motion:
-   no move (useFilesMorph does not start one) */
-html[data-files-morph] .code-layout {
-  view-transition-name: files-main;
+/* a folder beside the tree: nothing to read until a file is picked in it (Code.tsx, FolderAside) */
+.files-pick {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-height: 220px;
+  padding: 40px 24px;
+  color: var(--text-muted);
+  text-align: center;
 }
-/* the top bar, still, stays over the old picture, whose rows that had scrolled under it would
-   otherwise show */
-html[data-files-morph] .topbar {
-  view-transition-name: files-top;
+.files-pick > svg {
+  color: var(--text-faint);
 }
-html[data-files-morph]::view-transition-group(files-main) {
-  animation: none;
+.files-pick p {
+  margin: 0;
 }
-html[data-files-morph]::view-transition-old(files-main) {
-  translate: 0 var(--files-morph-dy, 0px);
+.files-pick-folder {
+  font-size: 13px;
 }
-html[data-files-morph="narrow"]::view-transition-old(files-main) {
-  /* over the file, whole: its cut uncovers it, then what is left fades into the panel */
-  z-index: 1;
-  animation:
-    files-cut 240ms var(--ease-in-out) both,
-    files-fade-late 240ms linear both;
-}
-html[data-files-morph="narrow"]::view-transition-new(files-main) {
-  animation: none;
-}
-html[data-files-morph="widen"]::view-transition-old(files-main) {
-  animation: none;
-}
-html[data-files-morph="widen"]::view-transition-new(files-main) {
-  /* over the file: it comes in where the panel was, then spreads over the file */
-  animation:
-    files-uncut 240ms var(--ease-in-out) both,
-    files-fade-early 240ms linear both;
-}
-@keyframes files-cut {
-  from {
-    clip-path: inset(0 0 0 0);
-  }
-  to {
-    clip-path: inset(0 calc(100% - 250px) 0 0);
-  }
-}
-@keyframes files-uncut {
-  from {
-    clip-path: inset(0 calc(100% - 250px) 0 0);
-  }
-  to {
-    clip-path: inset(0 0 0 0);
-  }
-}
-@keyframes files-fade-late {
-  0%,
-  60% {
-    opacity: 1;
-  }
-  100% {
-    opacity: 0;
-  }
-}
-@keyframes files-fade-early {
-  0% {
-    opacity: 0;
-  }
-  30%,
-  100% {
-    opacity: 1;
-  }
+.files-pick-folder strong {
+  color: var(--text);
+  font-weight: 600;
 }
 
 /* ---- a file's page: one head (Code | Blame, its name, Raw and History), its last commit, its
@@ -6558,7 +6535,7 @@ html[data-files-morph="widen"]::view-transition-new(files-main) {
 .card.blob {
   container: blob / inline-size;
 }
-@media (min-width: 701px) {
+@container blob (width >= 620px) {
   .blob-head {
     flex-wrap: nowrap;
   }
@@ -6591,9 +6568,9 @@ html[data-files-morph="widen"]::view-transition-new(files-main) {
     display: inline-flex;
   }
 }
-/* a phone: its name and how long it is, then a second line, Code | Blame, Raw and History, the
-   rest under ⋯ */
-@media (max-width: 700px) {
+/* a narrow card (a phone, or beside the tree on a small screen): its name and how long it is,
+   then a second line, Code | Blame, Raw and History, the rest under ⋯ */
+@container blob (width < 620px) {
   /* the second line's own margin makes the gap: the break between them is a line of its own */
   .blob-head {
     row-gap: 0;
@@ -6660,7 +6637,7 @@ html[data-files-morph="widen"]::view-transition-new(files-main) {
 .blob-commit-msg:hover {
   color: var(--accent);
 }
-@media (max-width: 700px) {
+@container blob (width < 620px) {
   .blob-commit {
     flex-wrap: wrap;
     row-gap: 2px;
@@ -6674,7 +6651,8 @@ html[data-files-morph="widen"]::view-transition-new(files-main) {
     display: none;
   }
 }
-/* its blame: who last changed each run of lines, when and why (a phone: who and when) */
+/* its blame: who last changed each run of lines, when and why (a narrow card: who and when;
+   BlameLines reads the same 640 px) */
 .blame-gut {
   display: flex;
   flex: none;
@@ -6707,7 +6685,7 @@ html[data-files-morph="widen"]::view-transition-new(files-main) {
 .blame-sub:hover {
   color: var(--accent);
 }
-@media (max-width: 700px) {
+@container blob (width < 640px) {
   .blame-gut {
     padding: 0 8px;
   }

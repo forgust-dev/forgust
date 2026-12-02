@@ -7,7 +7,7 @@ import { Avatar, Badge, CopyField, CopyIcon, GitPerson, Q, useCopy } from "../..
 import { Menu as BMenu } from "@base-ui/react/menu";
 import { Popover, Segmented, Select } from "../../components/controls";
 import { type Ctx } from "./Project";
-import { AppWindow, BookOpen, Box, Boxes, ChevronDown, ChevronRight, Code2, Download, FileCode, FilePlus2, FileText, Folder, History, Link2, MoreHorizontal, Search, WrapText, Pencil, Trash2 } from "lucide-react";
+import { BookOpen, Box, Boxes, ChevronDown, ChevronRight, Code2, Download, FileCode, FileText, Folder, FolderOpen, History, Link2, MoreHorizontal, Search, WrapText, Pencil, Trash2 } from "lucide-react";
 import { fetchers, keys, prefetch, usePrefetch } from "../../prefetch";
 import { openPalette, useShortcuts } from "../../shell/palette";
 import { usePref } from "../../shell/theme";
@@ -16,7 +16,7 @@ import { Markdown, Outline } from "../../components/Markdown";
 import { SignatureBadge, useSignatures } from "./Signatures";
 import { EDITORS } from "./editors";
 import { blockTitle, whoKnows } from "./blocks";
-import { commitPending, plainClick, useFilesMorph, useFilesTree, useLastCommits, useTreeRows, type TreeRow } from "./filesTree";
+import { commitPending, useFilesTree, useLastCommits, useTreeRows, type TreeRow } from "./filesTree";
 
 /** Resolve `<ref>/<path>` (refs may contain slashes) once per URL. `keep`: the last answer stays
  *  while the next one comes (a folder's page, which keeps its tree from one folder to the next). */
@@ -65,58 +65,22 @@ export const useTags = (ctx: Ctx, enabled = true) => useQuery({ queryKey: ["tags
 
 /**
  * Where to change the code, for those who can commit to it (not a pull mirror): the web IDE, in
- * the browser on this ref, a new file in this folder, or an editor on your computer, which
- * clones the project.
+ * the browser, on this ref. The editors on your computer are Clone's: they clone the project.
  */
-function EditMenu({ ctx, gitRef, path }: { ctx: Ctx; gitRef: string; path: string }) {
+export function EditLink({ ctx, gitRef }: { ctx: Ctx; gitRef: string }) {
   return (
-    <BMenu.Root modal={false}>
-      <BMenu.Trigger className="btn" title="Change the code: in the web IDE, or in an editor on your computer" aria-label="Edit">
-        <Pencil size={14} /> <span className="repo-wide-only">Edit</span> <ChevronDown size={14} />
-      </BMenu.Trigger>
-      <BMenu.Portal>
-        <BMenu.Positioner className="positioner" align="end" sideOffset={6}>
-          <BMenu.Popup className="dropdown edit-menu">
-            <BMenu.LinkItem className="dropdown-item" closeOnClick render={<Link to={refLink(ctx.web, "ide", gitRef)} />}>
-              <AppWindow size={14} aria-hidden /> Web IDE <span className="select-hint">in your browser, on {refName(gitRef)}</span>
-            </BMenu.LinkItem>
-            <BMenu.LinkItem className="dropdown-item" closeOnClick render={<Link to={refLink(ctx.web, "new", gitRef, path)} />}>
-              <FilePlus2 size={14} aria-hidden /> New file <span className="select-hint">in {path ? `${path}/` : "the root"}</span>
-            </BMenu.LinkItem>
-            <BMenu.Separator className="dropdown-sep" />
-            <DesktopEditors ctx={ctx} />
-          </BMenu.Popup>
-        </BMenu.Positioner>
-      </BMenu.Portal>
-    </BMenu.Root>
+    <Link className="btn" to={refLink(ctx.web, "ide", gitRef)} title={`Edit in the web IDE, on ${refName(gitRef)}`} aria-label="Edit">
+      <Pencil size={14} /> <span className="repo-wide-only">Edit</span>
+    </Link>
   );
 }
 
-/** The editors on your computer: each clones the project, over the protocol last chosen in Clone
- *  (read as the menu opens). */
-function DesktopEditors({ ctx }: { ctx: Ctx }) {
-  const [proto] = useCloneProtocol();
-  const url = proto === "https" ? ctx.p.http_url : ctx.p.ssh_url;
-  return (
-    <BMenu.Group>
-      <BMenu.GroupLabel className="select-label">On your computer, cloned over {proto === "https" ? "HTTPS" : "SSH"}</BMenu.GroupLabel>
-      {EDITORS.map((e) => (
-        <BMenu.LinkItem key={e.name} className="dropdown-item" closeOnClick render={<a href={e.link(url)} />}>
-          <svg viewBox="0 0 24 24" width={14} height={14} fill="currentColor" aria-hidden="true">
-            <path d={e.logo} />
-          </svg>
-          {e.name}
-        </BMenu.LinkItem>
-      ))}
-    </BMenu.Group>
-  );
-}
-
-/** How you clone, HTTPS or SSH: chosen in Clone, kept in this browser, and the way the editors of
- *  Edit clone too. */
+/** How you clone, HTTPS or SSH: chosen in Clone, kept in this browser; the editors beside the
+ *  address clone over it too. */
 const useCloneProtocol = () => usePref<"https" | "ssh">("clone.protocol", "https");
 
-/** Clone URLs (HTTPS or SSH) and archive downloads, in one menu; editors are Edit's (`EditMenu`). */
+/** Clone: the address (HTTPS or SSH), the editors on your computer that clone it, and the
+ *  archives, in one menu. */
 export function CloneMenu({ ctx, gitRef, small }: { ctx: Ctx; gitRef: string; small?: boolean }) {
   const [proto, setProto] = useCloneProtocol();
   const url = proto === "https" ? ctx.p.http_url : ctx.p.ssh_url;
@@ -143,6 +107,17 @@ export function CloneMenu({ ctx, gitRef, small }: { ctx: Ctx; gitRef: string; sm
           />
         </div>
         <CopyField value={url} />
+        <div className="clone-row clone-editors">
+          <span className="muted small">Open in</span>
+          {EDITORS.map((e) => (
+            <a key={e.name} className="btn small" href={e.link(url)}>
+              <svg viewBox="0 0 24 24" width={13} height={13} fill="currentColor" aria-hidden="true">
+                <path d={e.logo} />
+              </svg>
+              {e.name}
+            </a>
+          ))}
+        </div>
         <div className="clone-row">
           <span className="muted small">Download {refName(gitRef)}</span>
           <a className="btn small" href={`/api/v1${ctx.base}/archive${qs({ ref: gitRef, format: "zip" })}`}>
@@ -218,21 +193,8 @@ const ICONS: Record<string, ReactElement> = {
 function TreeLink({ ctx, e, gitRef, selected }: { ctx: Ctx; e: S["TreeEntry"]; gitRef: string; selected: boolean }) {
   const kind = e.kind === "tree" ? "tree" : "blob";
   const pf = usePrefetch({ kind, pid: ctx.p.id, refAndPath: `${gitRef}/${e.path}` });
-  const morph = useFilesMorph();
-  const to = refLink(ctx.web, kind, gitRef, e.path);
   return (
-    <Link
-      to={to}
-      className="tree-name ellipsis"
-      data-selected={selected || undefined}
-      {...pf}
-      // a file: the tree narrows to the left of it
-      onClick={(ev) => {
-        if (kind !== "blob" || !plainClick(ev)) return;
-        ev.preventDefault();
-        morph(to, "narrow");
-      }}
-    >
+    <Link to={refLink(ctx.web, kind, gitRef, e.path)} className="tree-name ellipsis" data-selected={selected || undefined} {...pf}>
       {e.name}
     </Link>
   );
@@ -326,12 +288,65 @@ function covered(bar: HTMLElement | null) {
 }
 
 /**
- * `/-/tree/<ref>/<path>`: a folder, or at a ref's root the Files page. The project's files are
- * one tree, and here it is the page: each entry with what last changed it, who and when; a
- * folder opens in place by its arrow, and its name opens its page (its address, its History, its
- * README). On a folder's page its folders above are open and the page goes down to it, the
- * toolbar staying on top. `settled`: `res` is the address's own, not the last one kept while it
- * comes.
+ * The toolbar where the tree is folded away (its head is then here): the branch, the search, and
+ * on a folder Edit and Clone. Never a path above a file: the tree says where it is.
+ */
+function FilesBar({ ctx, res, kind }: { ctx: Ctx; res: S["RefResolved"]; kind: "tree" | "blob" | "blame" }) {
+  return (
+    <div className="repo-toolbar">
+      <RefPicker ctx={ctx} current={res.ref} path={res.path} kind={kind} />
+      <div className="spacer" />
+      <FilesSearch ctx={ctx} icon />
+      {kind === "tree" && ctx.p.can_write_repository && <EditLink ctx={ctx} gitRef={res.ref} />}
+      {kind === "tree" && <CloneMenu ctx={ctx} gitRef={res.ref} />}
+    </div>
+  );
+}
+
+/**
+ * A folder, or a ref's root (the Files page), beside the tree: the tree says what it holds, and
+ * the view stays empty until a file is picked in it. Its History is said here, under its name.
+ */
+export function FolderAside({ ctx, res }: { ctx: Ctx; res: S["RefResolved"] }) {
+  const { panel, unfold } = useFilesTree();
+  const name = res.path.split("/").pop();
+  return (
+    <>
+      {!panel && <FilesBar ctx={ctx} res={res} kind="tree" />}
+      <div className="card files-pick">
+        <FolderOpen size={22} aria-hidden />
+        {panel ? (
+          <p>
+            Pick a file in the tree to read it, or find one with <kbd>t</kbd>.
+          </p>
+        ) : (
+          <p>
+            The files are folded away:{" "}
+            <button type="button" className="link-btn" onClick={unfold}>
+              show them
+            </button>
+            , or find one with <kbd>t</kbd>.
+          </p>
+        )}
+        {res.path && (
+          <p className="files-pick-folder">
+            <strong>{name}</strong> ·{" "}
+            <Link to={refLink(ctx.web, "commits", res.ref, res.path)} title={`The commits that changed ${res.path}`}>
+              History
+            </Link>
+          </p>
+        )}
+      </div>
+    </>
+  );
+}
+
+/**
+ * On a phone, a folder or a ref's root (the Files page): the project's files are one tree, and
+ * here it is the page, each entry with what last changed it and when; a folder opens in place by
+ * its arrow, and its name opens its page (its address, its History, its README). On a folder's
+ * page its folders above are open and the page goes down to it. `settled`: `res` is the
+ * address's own, not the last one kept while it comes.
  */
 export function FolderView({ ctx, res, settled }: { ctx: Ctx; res: S["RefResolved"]; settled: boolean }) {
   const { open, toggle } = useFilesTree();
@@ -340,10 +355,8 @@ export function FolderView({ ctx, res, settled }: { ctx: Ctx; res: S["RefResolve
   // a folder's README, under its tree; the root's is the project's Overview's
   const readme = useReadme(ctx, res.path ? res : undefined);
   const barRef = useRef<HTMLDivElement>(null);
-  const listRef = useRef<HTMLDivElement>(null);
   const rowsRef = useRef<HTMLDivElement>(null);
   const navigate = useNavigate();
-  const morph = useFilesMorph();
   const qc = useQueryClient();
   // one height for every row (styles.css), so where a row is can be counted
   const rowH = matchMedia("(pointer: coarse)").matches ? 36 : 30;
@@ -423,8 +436,7 @@ export function FolderView({ ctx, res, settled }: { ctx: Ctx; res: S["RefResolve
     Enter: () => {
       const r = at(sel);
       if (!r || r.e.kind === "submodule") return false;
-      if (r.e.kind === "tree") navigate(filesLink(ctx.web, res.ref, r.e.path));
-      else morph(refLink(ctx.web, "blob", res.ref, r.e.path), "narrow");
+      navigate(r.e.kind === "tree" ? filesLink(ctx.web, res.ref, r.e.path) : refLink(ctx.web, "blob", res.ref, r.e.path));
     },
   });
 
@@ -436,11 +448,7 @@ export function FolderView({ ctx, res, settled }: { ctx: Ctx; res: S["RefResolve
   useEffect(() => {
     if (!settled || landed.current === loc.key) return;
     const first = landed.current === null;
-    // where it ended: the tree's move waits for it (useFilesMorph)
-    const land = () => {
-      landed.current = loc.key;
-      listRef.current?.setAttribute("data-landed", "");
-    };
+    const land = () => void (landed.current = loc.key);
     if (!first && how === "POP") return land();
     if (!res.path) {
       land();
@@ -519,10 +527,10 @@ export function FolderView({ ctx, res, settled }: { ctx: Ctx; res: S["RefResolve
         )}
         <div className="spacer" />
         <FilesSearch ctx={ctx} />
-        {ctx.p.can_write_repository && <EditMenu ctx={ctx} gitRef={res.ref} path={res.path} />}
+        {ctx.p.can_write_repository && <EditLink ctx={ctx} gitRef={res.ref} />}
         <CloneMenu ctx={ctx} gitRef={res.ref} />
       </div>
-      <div className="list file-table files-tree" ref={listRef}>
+      <div className="list file-table files-tree">
         {root.data?.last_commit && <LastCommitBar ctx={ctx} c={root.data.last_commit} />}
         <div ref={rowsRef} className="tree-rows" style={virtual ? { height: v.getTotalSize(), position: "relative" } : undefined}>
           {virtual
@@ -683,20 +691,6 @@ export function Blob({ ctx, refAndPath, blame = false }: { ctx: Ctx; refAndPath:
   return <Q q={r}>{(res) => <BlobView ctx={ctx} res={res} blame={blame} />}</Q>;
 }
 
-/** A phone's width (styles.css: 700 px and less): the file's head on two lines, the blame's
- *  margin who and when. */
-function usePhone() {
-  const query = "(max-width: 700px)";
-  const [phone, setPhone] = useState(() => matchMedia(query).matches);
-  useEffect(() => {
-    const m = matchMedia(query);
-    const change = () => setPhone(m.matches);
-    m.addEventListener("change", change);
-    return () => m.removeEventListener("change", change);
-  }, []);
-  return phone;
-}
-
 /** A file's last commit, in its card under its head: who, what, its signature, its sha and when
  *  (on a phone who and when, then what). Its History is the head's. */
 function FileCommit({ ctx, c }: { ctx: Ctx; c: S["CommitInfo"] }) {
@@ -728,12 +722,16 @@ function BlameLines({ ctx, res, lines, wrap }: { ctx: Ctx; res: S["RefResolved"]
     queryKey: ["blame", ctx.p.id, res.commit, res.path],
     queryFn: () => api.get<S["BlameResponse"]>(`${ctx.base}/blame${qs({ ref: res.commit, path: res.path })}`),
   });
-  const phone = usePhone();
+  // a narrow card (a phone, or beside the tree on a small screen): who and when, not why
+  const box = useRef<HTMLDivElement>(null);
+  const cardWidth = useWidth(box);
+  const narrow = cardWidth > 0 && cardWidth < 640;
   // which hunk starts at each line
   const starts = useMemo(() => new Map((q.data?.hunks ?? []).map((h) => [h.start_line - 1, h])), [q.data]);
   if (q.error) return <Q q={q}>{() => null}</Q>;
-  const width = phone ? 64 : 250;
+  const width = narrow ? 64 : 250;
   return (
+    <div ref={box}>
     <CodeLines
       lines={q.data?.lines ?? lines}
       wrap={wrap}
@@ -757,6 +755,7 @@ function BlameLines({ ctx, res, lines, wrap }: { ctx: Ctx; res: S["RefResolved"]
         );
       }}
     />
+    </div>
   );
 }
 
@@ -840,16 +839,9 @@ function BlobView({ ctx, res, blame }: { ctx: Ctx; res: S["RefResolved"]; blame:
   };
   return (
     <div className="stack">
-      {/* beside the tree, the tree's head holds the branch and the search, and the tree says where
-          the file is; without it (a narrower screen, the tree folded) they are here */}
-      {!panel && (
-        <div className="repo-toolbar">
-          <RefPicker ctx={ctx} current={res.ref} path={res.path} kind={blame ? "blame" : "blob"} />
-          <PathCrumbs ctx={ctx} gitRef={res.ref} path={res.path} />
-          <div className="spacer" />
-          <FilesSearch ctx={ctx} icon />
-        </div>
-      )}
+      {/* beside the tree, its head holds the branch and the search, and it says where the file
+          is; folded (or on a phone), the branch and the search are here, and no path */}
+      {!panel && <FilesBar ctx={ctx} res={res} kind={blame ? "blame" : "blob"} />}
       <Q q={b}>
         {(blob) => {
           const text = !blob.binary && !blob.too_large && !blob.lfs && !blob.image;

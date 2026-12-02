@@ -7,7 +7,8 @@ import { fetchers, keys } from "../../prefetch";
 import { awaiting, CopyField, NotFound, Q, Spinner } from "../../components/ui";
 import { KeepNav, useSetNav } from "../../shell/nav";
 import { useCiLive } from "../../shell/live";
-import { Blob, FolderView, useBranches, useResolved } from "./Code";
+import { Blob, FolderAside, FolderView, useBranches, useResolved } from "./Code";
+import { useFilesTree } from "./filesTree";
 import { Overview, ProjectHeader } from "./Overview";
 import { CodeLayout } from "./FileTree";
 import { Commit, Commits } from "./History";
@@ -340,13 +341,14 @@ function StorageBanner({ p }: { p: S["ProjectDetail"] }) {
 
 /**
  * `/-/tree/<ref>/<path>`: a folder, or at a ref's root the Files page, the same whichever way it is
- * reached (the sidebar, the path above a folder, the branch picker): the project's files as one
- * tree (`FolderView`), and nothing else; what the project is and how it is doing is its
- * Overview's, its README too. It stays as it is from one folder to the next: the last address's
- * answer is kept while the next one's comes.
+ * reached: beside the tree (on the left wherever there is room), a view that stays empty until a
+ * file is picked (`FolderAside`); on a phone, the tree itself (`FolderView`). Nothing else: what
+ * the project is and how it is doing is its Overview's, its README too. It stays as it is from
+ * one folder to the next: the last address's answer is kept while the next one's comes.
  */
 function TreeRoute({ ctx, refAndPath }: { ctx: Ctx; refAndPath: string }) {
   const { p } = ctx;
+  const { wide } = useFilesTree();
   const r = useResolved(ctx, refAndPath, true);
   // the recent branches' banner stands above the files, asked with them and waited for: coming
   // after the files, it pushed them down
@@ -371,7 +373,7 @@ function TreeRoute({ ctx, refAndPath }: { ctx: Ctx; refAndPath: string }) {
           {/* the menu names the page; assistive tech gets its title */}
           {res.path === "" && <h1 className="visually-hidden">Files</h1>}
           {res.path === "" && <RecentBranchBanner ctx={ctx} />}
-          <FolderView ctx={ctx} res={res} settled={!r.isPlaceholderData} />
+          {wide ? <FolderAside ctx={ctx} res={res} /> : <FolderView ctx={ctx} res={res} settled={!r.isPlaceholderData} />}
         </div>
       )}
     </Q>
