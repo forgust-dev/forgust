@@ -5,6 +5,8 @@ import { api, timeAgo, type S } from "../api/client";
 import { AS_TYPED, Avatar, ErrorBox, Field, LevelSelect, ListHead, Q } from "./ui";
 import { EmptyRow, ListSection } from "./settings";
 import { FormActions, useJustAdded } from "./FormDialog";
+import { useConfirm } from "../shell/dialog";
+import { useSession } from "../session";
 
 /** Members and sharing for a group (`/groups/:id`) or project (`/projects/:id`). */
 export function Members({ base, canManage, kind }: { base: string; canManage: boolean; kind: "group" | "project" }) {
@@ -21,6 +23,31 @@ export function Members({ base, canManage, kind }: { base: string; canManage: bo
   const [adding, setAdding] = useState(false);
   const [sharing, setSharing] = useState(false);
   const fresh = useJustAdded();
+  const confirm = useConfirm();
+  const { user } = useSession();
+  const where = kind === "group" ? "this group and its projects" : "this project";
+  // asked first, in the app's window: a click on Remove or Unshare takes access away at once
+  const askRemove = async (m: S["MemberDto"]) => {
+    const you = m.username === user?.username;
+    const ok = await confirm({
+      title: you ? `Leave ${kind === "group" ? "this group" : "this project"}?` : `Remove ${m.name || m.username}?`,
+      body: you
+        ? `You lose your direct access to ${where}. Access through a parent group or a shared group stays.`
+        : `@${m.username} loses their direct access to ${where}. Access through a parent group or a shared group stays.`,
+      action: you ? "Leave" : "Remove",
+      danger: true,
+    });
+    if (ok) remove.mutate(m.user_id);
+  };
+  const askUnshare = async (s: S["ShareDto"]) => {
+    const ok = await confirm({
+      title: `Stop sharing with ${s.group_full_path}?`,
+      body: `Its members lose the access this share gave them (up to ${s.max_access_level}). Their own memberships stay.`,
+      action: "Unshare",
+      danger: true,
+    });
+    if (ok) unshare.mutate(s.group_id);
+  };
   const closeAdd = () => {
     setAdding(false);
     setUsername("");
@@ -111,7 +138,7 @@ export function Members({ base, canManage, kind }: { base: string; canManage: bo
                     </div>
                     <span className="pill">{m.access_level}</span>
                     {canManage && (
-                      <button className="btn small danger" onClick={() => remove.mutate(m.user_id)}>
+                      <button className="btn small danger" onClick={() => void askRemove(m)}>
                         Remove
                       </button>
                     )}
@@ -160,7 +187,7 @@ export function Members({ base, canManage, kind }: { base: string; canManage: bo
                     <span className="grow ref-name">{s.group_full_path}</span>
                     <span className="pill">up to {s.max_access_level}</span>
                     {canManage && (
-                      <button className="btn small danger" onClick={() => unshare.mutate(s.group_id)}>
+                      <button className="btn small danger" onClick={() => void askUnshare(s)}>
                         Unshare
                       </button>
                     )}

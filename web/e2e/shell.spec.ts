@@ -1,4 +1,4 @@
-import { test, expect, P, ADMIN, SEED, at, isMobile } from "./fixtures";
+import { test, expect, P, ADMIN, SEED, at, isMobile, freshProject } from "./fixtures";
 
 test("dashboard → project through the sidebar and breadcrumbs", async ({ page }) => {
   await page.goto("/dashboard/projects");
@@ -286,4 +286,38 @@ test("every page names its tab, what it shows first", async ({ page }) => {
   await expect(page).toHaveTitle("New project · Forgust");
   // a field that holds a path is kept as typed
   await expect(page.getByLabel("Path")).toHaveAttribute("autocapitalize", "none");
+});
+
+test("removing a member or a share asks first, and Cancel keeps them", async ({ page }) => {
+  const { project, web, api, remove } = await freshProject(page, "members", { "README.md": "# Members\n" });
+  const username = `member${project.id}`;
+  const user = await api("post", "/admin/users", { username, email: `${username}@example.com`, password: "a-long-test-password" });
+  const group = await api("post", "/groups", { name: `Share ${project.id}`, path: `share-${project.id}` });
+  try {
+    await api("post", `/projects/${project.id}/members`, { username, access_level: "developer" });
+    await api("post", `/projects/${project.id}/shares`, { group_id: group.id, max_access_level: "developer" });
+    await page.goto(`${web}/-/members`);
+    const member = page.locator(".item", { hasText: `@${username}` });
+    const dialog = page.getByRole("alertdialog");
+    // asked; Cancel keeps them
+    await member.getByRole("button", { name: "Remove" }).click();
+    await expect(dialog).toContainText(`@${username} loses their direct access to this project`);
+    await dialog.getByRole("button", { name: "Cancel" }).click();
+    await expect(dialog).toHaveCount(0);
+    await expect(member).toBeVisible();
+    // confirmed: gone
+    await member.getByRole("button", { name: "Remove" }).click();
+    await dialog.getByRole("button", { name: "Remove" }).click();
+    await expect(member).toHaveCount(0);
+    // a share likewise
+    const share = page.locator(".item", { hasText: `share-${project.id}` });
+    await share.getByRole("button", { name: "Unshare" }).click();
+    await expect(dialog).toContainText(`Stop sharing with`);
+    await dialog.getByRole("button", { name: "Unshare" }).click();
+    await expect(share).toHaveCount(0);
+  } finally {
+    await api("delete", `/admin/users/${user.id}`);
+    await api("delete", `/groups/${group.id}`);
+    await remove();
+  }
 });
