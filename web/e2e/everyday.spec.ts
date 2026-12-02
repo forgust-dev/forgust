@@ -242,8 +242,9 @@ test("hovering a reference or a name shows a card", async ({ page }) => {
   await expect(page.getByRole("tooltip")).toContainText("Branch");
   await expect(page.getByRole("tooltip")).toContainText("feature/checkout");
   await page.mouse.move(0, 0);
-  await page.goto(`${P}/-/tree/main`);
-  await page.locator(`a[href*="/-/commit/"]`).first().hover();
+  // the branch's last commit, on the Overview's glance at the code
+  await page.goto(P);
+  await page.locator(`.code-glance-commit a[href*="/-/commit/"]`).hover();
   await expect(page.getByRole("tooltip")).toContainText("Commit");
   await expect(page.getByRole("tooltip")).toContainText("authored");
 });
@@ -375,8 +376,8 @@ test("edit a file in the browser onto a new branch, add and delete files, manage
     await page.getByRole("button", { name: "Commit changes" }).click();
     await expect(page.getByRole("heading", { name: "New merge request" })).toBeVisible();
     await expect(page).toHaveURL(new RegExp(`source=${branch}`));
-    // a new file, straight on that branch, in the single-file editor (by its address; Edit's New
-    // file leads there too, and the Smart View writes assay.toml through it)
+    // a new file, straight on that branch, in the single-file editor (by its address: the files
+    // have no New file, the web IDE adds them; the Smart View writes assay.toml through it)
     await page.goto(`${P}/-/new/${branch}/docs`);
     await page.getByLabel("File path").fill("docs/added.md");
     await page.getByRole("textbox", { name: "File content" }).fill("Added\n");

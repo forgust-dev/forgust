@@ -16,7 +16,8 @@ test("a project opens on its Overview, and Code holds only its code", async ({ p
   const activity = page.getByRole("region", { name: "Activity" });
   await expect(activity).toContainText(/\d+ commits? on main in 20 weeks, by \d+ (person|people)/, { timeout: 20_000 });
   await expect(activity.getByRole("link", { name: "Analytics" })).toHaveAttribute("href", `${P}/-/analytics`);
-  // no files here: they are Code's
+  // what it looks like, at a glance: the root's folders and files, each into Files (read there)
+  await expect(page.getByRole("region", { name: "Code" }).getByRole("link", { name: "src", exact: true })).toHaveAttribute("href", `${P}/-/tree/main/src`);
   await expect(page.locator(".tree-row")).toHaveCount(0);
   // on a phone the bar keeps to the sections
   if (isMobile(page)) await expect(page.locator(".bottom-bar")).not.toContainText("Overview");
@@ -30,15 +31,17 @@ test("a project opens on its Overview, and Code holds only its code", async ({ p
     await menu.getByRole("link", { name: "Files" }).click();
     await expect(menu).not.toBeInViewport();
   }
-  await expect(page.locator(".tree-row").first()).toBeVisible();
+  await expect(page.getByRole("link", { name: "src", exact: true }).first()).toBeVisible();
   // its README is the Overview's: not here again
   await expect(page.locator("#readme")).toHaveCount(0);
   await expect(page.locator(".page-head.repo-head")).toHaveCount(0);
   await expect(page.getByRole("complementary", { name: "About this project" })).toHaveCount(0);
-  // a folder's path leads back to the Files page, not to the Overview
-  await page.locator(".tree-row a.tree-name", { hasText: "src" }).click();
+  // a folder, and back to the Files page, not to the Overview: by the menu beside the tree, by
+  // its path on a phone
+  await page.getByRole("link", { name: "src", exact: true }).first().click();
   await at(page, `${P}/-/tree/main/src`);
-  await page.locator(".files-bar .crumbs").getByRole("link", { name: P.split("/").pop(), exact: true }).click();
+  if (isMobile(page)) await page.locator(".files-bar .crumbs").getByRole("link", { name: P.split("/").pop(), exact: true }).click();
+  else await page.locator(".sidebar").getByRole("link", { name: "Files", exact: true }).click();
   await at(page, `${P}/-/tree/main`);
 });
 
@@ -69,12 +72,15 @@ test("For you: what waits on whoever can act on it, nothing for a guest or a rep
     await expect(g.locator(".page-head h1")).toBeVisible();
     await expect(g.getByText("You can see this project but not its code")).toBeVisible();
     await expect(g.getByRole("region", { name: "For you" })).toHaveCount(0);
+    await expect(g.getByRole("region", { name: "Code" })).toHaveCount(0);
     // a reporter reads what the project is, and has nothing to do here either
     await api("delete", `/projects/${project.id}/members/${user.id}`);
     await member("reporter");
     await g.reload();
     await expect(g.locator("#readme")).toContainText("What this project is.");
     await expect(g.locator(".repo-facts")).toBeVisible();
+    // and what it looks like: its files at a glance
+    await expect(g.getByRole("region", { name: "Code" }).getByRole("link", { name: "README.md", exact: true })).toBeVisible();
     await expect(g.getByRole("region", { name: "For you" })).toHaveCount(0);
   } finally {
     await guest.close();
