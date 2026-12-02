@@ -11,7 +11,8 @@ test("a project's analytics: response times, weekly activity, open ages, the per
 
     await page.goto(web);
     if (isMobile(page)) await page.goto(`${web}/-/analytics`);
-    else await page.getByRole("link", { name: "Analytics" }).click();
+    // the menu's entry: the Overview's Activity card links to Analytics too
+    else await page.locator(".sidebar").getByRole("link", { name: "Analytics" }).click();
     await at(page, `${web}/-/analytics`);
     await expect(page.getByRole("heading", { name: "Analytics" })).toBeVisible();
 
@@ -54,7 +55,8 @@ test("a project's analytics: response times, weekly activity, open ages, the per
     // the group's analytics: its projects side by side
     await page.goto(`/${web.split("/")[1]}`);
     if (isMobile(page)) await page.goto(`/${web.split("/")[1]}/-/analytics`);
-    else await page.getByRole("link", { name: "Analytics" }).click();
+    // the group's menu entry, as above
+    else await page.locator(".sidebar").getByRole("link", { name: "Analytics" }).click();
     await expect(page.getByRole("heading", { name: "Analytics" })).toBeVisible();
     await page.locator("nav.tabs").getByRole("link", { name: "Projects", exact: true }).click();
     await expect(page.getByRole("link", { name: web.slice(1) })).toBeVisible();
