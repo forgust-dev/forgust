@@ -250,7 +250,7 @@ function SwitchLink({ to, icon, label, title, prefetch, onNavigate }: { to: stri
  * The card of the project or group you are in, at the top left of the top bar: its tile,
  * the groups it sits in and its name. It opens a menu to go elsewhere without going back
  * first: home, the groups above it, the projects you starred, your recent projects (this one
- * left out of both), the search.
+ * left out of both). The search is the top bar's own, beside it.
  */
 function ContextSwitcher({
   tile,
@@ -281,21 +281,8 @@ function ContextSwitcher({
     mine.data?.filter((p) => p.id !== projectId),
     starred.map((p) => p.id),
   );
-  // the search opens once the menu has closed: focus goes to its field, not back here
-  const toSearch = useRef(false);
   return (
-    <BMenu.Root
-      modal={false}
-      open={open}
-      onOpenChange={(o) => {
-        // reset when it opens again: the close asks for it (finalFocus) after it completes
-        if (o) toSearch.current = false;
-        setOpen(o);
-      }}
-      onOpenChangeComplete={(o) => {
-        if (!o && toSearch.current) openPalette();
-      }}
-    >
+    <BMenu.Root modal={false} open={open} onOpenChange={setOpen}>
       <BMenu.Trigger className="top-context" title={title}>
         <span className="top-context-tile" aria-hidden="true">
           {tile}
@@ -306,7 +293,7 @@ function ContextSwitcher({
       </BMenu.Trigger>
       <BMenu.Portal>
         <BMenu.Positioner className="positioner" side="bottom" align="start" sideOffset={6}>
-          <BMenu.Popup className="dropdown switcher-menu" finalFocus={() => !toSearch.current}>
+          <BMenu.Popup className="dropdown switcher-menu">
             <SwitchLink to="/" icon={<Home size={15} />} label="Home" onNavigate={onNavigate} />
             {/* the groups it sits in, from the top: the breadcrumbs start after the card */}
             {ancestors.map((a) => (
@@ -334,18 +321,6 @@ function ContextSwitcher({
                 </BMenu.Group>
               </>
             )}
-            <BMenu.Separator className="dropdown-sep" />
-            <BMenu.Item
-              className="dropdown-item"
-              onClick={() => {
-                toSearch.current = true;
-                onNavigate();
-              }}
-            >
-              <Search size={15} />
-              <span className="grow">Search…</span>
-              <kbd>{IS_MAC ? "⌘K" : "Ctrl K"}</kbd>
-            </BMenu.Item>
           </BMenu.Popup>
         </BMenu.Positioner>
       </BMenu.Portal>
