@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState, type CSSProperties, type ReactElement } from "react";
 import { Link, useLocation, useNavigate, useNavigationType } from "react-router-dom";
-import { keepPreviousData, useQuery } from "@tanstack/react-query";
+import { keepPreviousData, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useWindowVirtualizer } from "@tanstack/react-virtual";
 import { ancestors, api, bytes, parentOf, qs, refLink, refName, shortAgo, timeAgo, type S, filesLink } from "../../api/client";
 import { Avatar, Badge, CopyField, CopyIcon, GitPerson, Q, useCopy } from "../../components/ui";
@@ -8,7 +8,7 @@ import { Menu as BMenu } from "@base-ui/react/menu";
 import { Popover, Segmented, Select } from "../../components/controls";
 import { type Ctx } from "./Project";
 import { AppWindow, BookOpen, Box, Boxes, ChevronDown, ChevronRight, Code2, Download, FileCode, FilePlus2, FileText, Folder, History, Link2, MoreHorizontal, Search, WrapText, Pencil, Trash2 } from "lucide-react";
-import { fetchers, keys, usePrefetch } from "../../prefetch";
+import { fetchers, keys, prefetch, usePrefetch } from "../../prefetch";
 import { openPalette, useShortcuts } from "../../shell/palette";
 import { usePref } from "../../shell/theme";
 import { columns, HBar, hsVar, htmlText, remeasure, useCharWidth, useHScroll, useWidth } from "../../components/hscroll";
@@ -340,9 +340,11 @@ export function FolderView({ ctx, res, settled }: { ctx: Ctx; res: S["RefResolve
   // a folder's README, under its tree; the root's is the project's Overview's
   const readme = useReadme(ctx, res.path ? res : undefined);
   const barRef = useRef<HTMLDivElement>(null);
+  const listRef = useRef<HTMLDivElement>(null);
   const rowsRef = useRef<HTMLDivElement>(null);
   const navigate = useNavigate();
   const morph = useFilesMorph();
+  const qc = useQueryClient();
   // one height for every row (styles.css), so where a row is can be counted
   const rowH = matchMedia("(pointer: coarse)").matches ? 36 : 30;
   const virtual = rows.length > 300;
@@ -358,6 +360,13 @@ export function FolderView({ ctx, res, settled }: { ctx: Ctx; res: S["RefResolve
   };
   const indexOf = (path: string) => rows.findIndex((r) => "e" in r && r.e.path === path);
   const sel = selPath === null ? -1 : indexOf(selPath);
+  // the entry the keyboard rests on comes ahead, as a pointer resting on a name does
+  const selKind = at(sel)?.e.kind;
+  useEffect(() => {
+    if (!selPath || !selKind || selKind === "submodule") return;
+    const t = setTimeout(() => prefetch(qc, { kind: selKind === "tree" ? "tree" : "blob", pid: ctx.p.id, refAndPath: `${res.ref}/${selPath}` }), 120);
+    return () => clearTimeout(t);
+  }, [selPath, selKind, qc, ctx.p.id, res.ref]);
 
   /** Brings row `i` into view when it is not: the least scroll, or with `top`, at the top under
    *  the toolbar, its folders above with it when they fit in the upper half. */
@@ -427,12 +436,14 @@ export function FolderView({ ctx, res, settled }: { ctx: Ctx; res: S["RefResolve
   useEffect(() => {
     if (!settled || landed.current === loc.key) return;
     const first = landed.current === null;
-    if (!first && how === "POP") {
+    // where it ended: the tree's move waits for it (useFilesMorph)
+    const land = () => {
       landed.current = loc.key;
-      return;
-    }
+      listRef.current?.setAttribute("data-landed", "");
+    };
+    if (!first && how === "POP") return land();
     if (!res.path) {
-      landed.current = loc.key;
+      land();
       if (!first) window.scrollTo(0, 0);
       return;
     }
@@ -441,8 +452,8 @@ export function FolderView({ ctx, res, settled }: { ctx: Ctx; res: S["RefResolve
     // and its own entries, or the page is not long enough yet to go down to it
     const next = rows[i + 1];
     if (next && "note" in next && next.note === "loading" && next.dir === res.path) return;
-    landed.current = loc.key;
     reveal(i, true);
+    land();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [settled, loc.key, rows, res.path]);
 
@@ -511,7 +522,7 @@ export function FolderView({ ctx, res, settled }: { ctx: Ctx; res: S["RefResolve
         {ctx.p.can_write_repository && <EditMenu ctx={ctx} gitRef={res.ref} path={res.path} />}
         <CloneMenu ctx={ctx} gitRef={res.ref} />
       </div>
-      <div className="list file-table files-tree">
+      <div className="list file-table files-tree" ref={listRef}>
         {root.data?.last_commit && <LastCommitBar ctx={ctx} c={root.data.last_commit} />}
         <div ref={rowsRef} className="tree-rows" style={virtual ? { height: v.getTotalSize(), position: "relative" } : undefined}>
           {virtual

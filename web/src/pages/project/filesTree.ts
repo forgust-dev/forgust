@@ -140,7 +140,8 @@ export function useFilesMorph() {
     const ready =
       way === "narrow"
         ? () => !!document.querySelector("nav.file-tree .ft-row") && !!document.querySelector(".code-layout .card.blob")
-        : () => !!document.querySelector(".files-tree .tree-row") && !document.querySelector("nav.file-tree");
+        : // the folder's page, gone down to the folder: measured before that, the pictures would jump
+          () => !!document.querySelector(".files-tree[data-landed]") && !document.querySelector("nav.file-tree");
     const me = ++moving;
     root.dataset.filesMorph = way;
     const t = document.startViewTransition(

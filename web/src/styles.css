@@ -6402,8 +6402,10 @@ a.status-badge:hover {
 /* the tree moving between its two shapes (filesTree.ts, useFilesMorph), a view transition of the
    files' part of the page, the page's frame staying: from a folder, the tree narrows to the left,
    cut from its right as it fades (its columns go first), and the file comes in; back to a folder,
-   the tree widens from the left. The sidebar's fold's curve and length (a clip too); the two
-   pictures cross at its pace, so the narrowing shows before the file covers it. The old picture
+   the tree widens from the left. The sidebar's fold's curve and length (a clip too). The tree's
+   picture is the one on top, whole: its cut uncovers the file, or it spreads over it, and only
+   the panel's column crosses (no moment where both are faint, no two trees through each other).
+   The old picture
    stays where it was on the screen (the new page may start scrolled elsewhere). Reduced motion:
    no move (useFilesMorph does not start one) */
 html[data-files-morph] .code-layout {
@@ -6421,43 +6423,56 @@ html[data-files-morph]::view-transition-old(files-main) {
   translate: 0 var(--files-morph-dy, 0px);
 }
 html[data-files-morph="narrow"]::view-transition-old(files-main) {
-  animation: files-narrow 240ms var(--ease-in-out) both;
+  /* over the file, whole: its cut uncovers it, then what is left fades into the panel */
+  z-index: 1;
+  animation:
+    files-cut 240ms var(--ease-in-out) both,
+    files-fade-late 240ms linear both;
 }
 html[data-files-morph="narrow"]::view-transition-new(files-main) {
-  animation: files-come 240ms var(--ease-in-out) both;
+  animation: none;
 }
 html[data-files-morph="widen"]::view-transition-old(files-main) {
-  animation: files-go 240ms var(--ease-in-out) both;
+  animation: none;
 }
 html[data-files-morph="widen"]::view-transition-new(files-main) {
-  animation: files-widen 240ms var(--ease-in-out) both;
+  /* over the file: it comes in where the panel was, then spreads over the file */
+  animation:
+    files-uncut 240ms var(--ease-in-out) both,
+    files-fade-early 240ms linear both;
 }
-@keyframes files-narrow {
+@keyframes files-cut {
   from {
     clip-path: inset(0 0 0 0);
   }
   to {
     clip-path: inset(0 calc(100% - 250px) 0 0);
-    opacity: 0;
   }
 }
-@keyframes files-widen {
+@keyframes files-uncut {
   from {
     clip-path: inset(0 calc(100% - 250px) 0 0);
-    opacity: 0;
   }
   to {
     clip-path: inset(0 0 0 0);
   }
 }
-@keyframes files-come {
-  from {
+@keyframes files-fade-late {
+  0%,
+  60% {
+    opacity: 1;
+  }
+  100% {
     opacity: 0;
   }
 }
-@keyframes files-go {
-  to {
+@keyframes files-fade-early {
+  0% {
     opacity: 0;
+  }
+  30%,
+  100% {
+    opacity: 1;
   }
 }
 
