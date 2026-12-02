@@ -256,11 +256,15 @@ test("the tree stays on the left: a folder is an empty view beside it, a file is
   await item("src").locator(".ft-toggle").click();
   await expect(item("cart.rs")).toBeVisible();
   await at(page, `${P}/-/tree/main`);
-  // its name: its page, current in the tree, its History beside it
+  // its name: its page, current in the tree; the bar above its view has its History, then Edit
+  // (the web IDE) and Clone
   await item("src").getByRole("link").click();
   await at(page, `${P}/-/tree/main/src`);
   await expect(item("src")).toHaveAttribute("aria-current", "page");
-  await expect(page.getByRole("link", { name: "History", exact: true })).toHaveAttribute("href", `${P}/-/commits/main/src`);
+  const band = page.locator(".files-band");
+  await expect(band.getByRole("link", { name: "History", exact: true })).toHaveAttribute("href", `${P}/-/commits/main/src`);
+  await expect(band.getByRole("link", { name: "Edit", exact: true })).toHaveAttribute("href", `${P}/-/ide/main`);
+  await expect(band.getByRole("button", { name: "Clone" })).toBeVisible();
   // a file: read beside the same tree, which has not moved; no path above it
   await item("cart.rs").getByRole("link").click();
   await at(page, `${P}/-/blob/main/src/cart.rs`);
@@ -268,9 +272,6 @@ test("the tree stays on the left: a folder is an empty view beside it, a file is
   await expect(page.locator(".crumbs")).toHaveCount(0);
   await expect(page.getByRole("link", { name: "History", exact: true })).toHaveCount(1);
   await expect(page.getByRole("combobox", { name: "Branch or tag" })).toHaveCount(1);
-  // Edit (the web IDE) and Clone stay at the tree's head
-  await expect(tree.getByRole("link", { name: "Edit", exact: true })).toHaveAttribute("href", `${P}/-/ide/main`);
-  await expect(tree.getByRole("button", { name: "Clone" })).toBeVisible();
   // its blame is the same page, Blame chosen
   await page.getByRole("radio", { name: "Blame" }).click();
   await at(page, `${P}/-/blame/main/src/cart.rs`);
