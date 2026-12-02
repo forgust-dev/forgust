@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT p.id, p.namespace_id, p.name, p.path, r.path AS \"full_path!\", p.description, p.visibility,\n                  p.default_branch, p.ref_format, p.created_at, p.last_activity_at, n.traversal_ids, p.avatar_at, p.archived_at, a.access_level AS \"access_level!\"\n           FROM listed_project_authorizations a\n           JOIN projects p ON p.id = a.project_id\n           JOIN routes r ON r.source_type = 'project' AND r.source_id = p.id\n           JOIN namespaces n ON n.id = p.namespace_id\n           WHERE a.user_id = $1 AND ($2 = '' OR r.path ILIKE '%' || $2 || '%')\n           ORDER BY p.last_activity_at DESC LIMIT $3 OFFSET $4",
+  "query": "SELECT p.id, p.namespace_id, p.name, p.path, r.path AS \"full_path!\", p.description, p.visibility,\n                  p.default_branch, p.ref_format, p.created_at, p.last_activity_at, n.traversal_ids, p.avatar_at, p.archived_at\n           FROM projects p\n           JOIN routes r ON r.source_type = 'project' AND r.source_id = p.id\n           JOIN namespaces n ON n.id = p.namespace_id\n           WHERE (p.visibility = 20 OR (p.visibility = 10 AND $1)) AND ($2 = '' OR strpos(lower(r.path), lower($2)) > 0)\n           ORDER BY p.last_activity_at DESC LIMIT $3 OFFSET $4",
   "describe": {
     "columns": [
       {
@@ -156,22 +156,11 @@
             "name": "archived_at"
           }
         }
-      },
-      {
-        "ordinal": 14,
-        "name": "access_level!",
-        "type_info": "Int2",
-        "origin": {
-          "Table": {
-            "table": "listed_project_authorizations",
-            "name": "access_level"
-          }
-        }
       }
     ],
     "parameters": {
       "Left": [
-        "Int8",
+        "Bool",
         "Text",
         "Int8",
         "Int8"
@@ -191,9 +180,8 @@
       false,
       false,
       true,
-      true,
       true
     ]
   },
-  "hash": "67ebcfc4a64aeebf54f9eee19157bcdb3c8ae5d5f2dcd0183257665cc31848c4"
+  "hash": "7a0cfc2438eb62fdd8c96d205a4ee4dca89244213ad578e847ca2b728915b657"
 }

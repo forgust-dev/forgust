@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT iid, title, state FROM merge_requests\n            WHERE project_id = $1 AND source_branch LIKE 'renovate/%' AND state IN ('opened', 'merged')\n              AND (title ILIKE '%' || $2 || '%' OR source_branch ILIKE '%' || $2 || '%')\n            ORDER BY (state = 'opened') DESC, iid DESC LIMIT 5",
+  "query": "SELECT iid, title, state FROM merge_requests\n            WHERE project_id = $1 AND source_branch LIKE 'renovate/%' AND state IN ('opened', 'merged')\n              AND (strpos(lower(title), lower($2)) > 0 OR strpos(lower(source_branch), lower($2)) > 0)\n            ORDER BY (state = 'opened') DESC, iid DESC LIMIT 5",
   "describe": {
     "columns": [
       {
@@ -49,5 +49,5 @@
       false
     ]
   },
-  "hash": "452c563bcc45200d3dc1c1c63a94a646b6852c0eb38910217aac91cead9e3a5f"
+  "hash": "c8547e4451e705a027273414bcc576e6c4168e156a5887dac0a6d72c77855cee"
 }

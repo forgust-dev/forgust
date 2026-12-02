@@ -1,0 +1,28 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT s.description FROM ci_pipeline_schedules s\n           JOIN ci_pipelines p ON p.id = s.last_pipeline_id\n           WHERE s.project_id = $1 AND s.active AND p.status = 'failed'\n           ORDER BY s.id",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "description",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "ci_pipeline_schedules",
+            "name": "description"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Int8"
+      ]
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "3995e1c9e4d0235a237c49df332a9354090b9511659367dc0c361e9aa07f2987"
+}

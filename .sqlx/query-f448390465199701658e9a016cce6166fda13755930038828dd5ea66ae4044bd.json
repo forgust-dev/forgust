@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT id, username, email, name, user_type, is_admin, is_external, state, namespace_id, totp_enabled, security_keys_enabled, created_at,\n                  email_verified_at, unconfirmed_email, avatar_at\n         FROM users\n         WHERE ($1 = '' OR username ILIKE '%' || $1 || '%' OR name ILIKE '%' || $1 || '%' OR ($5 AND email ILIKE '%' || $1 || '%'))\n           AND ($2 OR user_type = 'human')\n         ORDER BY lower(username) = lower($1) DESC, starts_with(lower(username), lower($1)) DESC, username LIMIT $3 OFFSET $4",
+  "query": "SELECT id, username, email, name, user_type, is_admin, is_external, state, namespace_id, totp_enabled, security_keys_enabled, created_at,\n                  email_verified_at, unconfirmed_email, avatar_at\n         FROM users\n         WHERE ($1 = '' OR strpos(lower(username), lower($1)) > 0 OR strpos(lower(name), lower($1)) > 0 OR ($5 AND strpos(lower(email), lower($1)) > 0))\n           AND ($2 OR user_type = 'human')\n         ORDER BY lower(username) = lower($1) DESC, starts_with(lower(username), lower($1)) DESC, username LIMIT $3 OFFSET $4",
   "describe": {
     "columns": [
       {
@@ -196,5 +196,5 @@
       true
     ]
   },
-  "hash": "7d31ab6c6d52f1f8536f235e71ba39e47283f1499f79faa096cd98a02e16f0b2"
+  "hash": "f448390465199701658e9a016cce6166fda13755930038828dd5ea66ae4044bd"
 }

@@ -1373,6 +1373,19 @@ pub async fn schedules(e: impl PgExecutor<'_>, project_id: i64) -> Result<Vec<Sc
     .await
 }
 
+/// The descriptions of a project's active schedules whose last pipeline failed, in one query.
+pub async fn failed_schedules(e: impl PgExecutor<'_>, project_id: i64) -> Result<Vec<String>> {
+    sqlx::query_scalar!(
+        r#"SELECT s.description FROM ci_pipeline_schedules s
+           JOIN ci_pipelines p ON p.id = s.last_pipeline_id
+           WHERE s.project_id = $1 AND s.active AND p.status = 'failed'
+           ORDER BY s.id"#,
+        project_id
+    )
+    .fetch_all(e)
+    .await
+}
+
 pub async fn schedule(e: impl PgExecutor<'_>, project_id: i64, id: i64) -> Result<Option<Schedule>> {
     sqlx::query_as!(
         Schedule,

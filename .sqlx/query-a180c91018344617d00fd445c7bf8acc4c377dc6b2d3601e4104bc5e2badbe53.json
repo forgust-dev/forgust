@@ -1,0 +1,26 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT count(*) AS \"n!\" FROM issues i\n           JOIN issue_assignees a ON a.issue_id = i.id AND a.user_id = $2\n           WHERE i.project_id = $1 AND i.state = 'opened' AND issue_visible(i, $3, $4)",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "n!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Int8",
+        "Int8",
+        "Int8",
+        "Bool"
+      ]
+    },
+    "nullable": [
+      null
+    ]
+  },
+  "hash": "a180c91018344617d00fd445c7bf8acc4c377dc6b2d3601e4104bc5e2badbe53"
+}

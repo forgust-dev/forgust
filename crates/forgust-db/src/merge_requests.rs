@@ -146,7 +146,7 @@ pub async fn list(
                   m.milestone_id, ms.title AS "milestone_title?"
            FROM merge_requests m LEFT JOIN users u ON u.id = m.author_id LEFT JOIN milestones ms ON ms.id = m.milestone_id
            WHERE m.project_id = $1 AND ($2 = 'all' OR m.state = $2)
-             AND ($3 = '' OR m.title ILIKE '%' || $3 || '%' OR m.source_branch ILIKE '%' || $3 || '%'
+             AND ($3 = '' OR strpos(lower(m.title), lower($3)) > 0 OR strpos(lower(m.source_branch), lower($3)) > 0
                   OR m.iid::text = $3 OR ('!' || m.iid::text) = $3)
              AND ($6::bigint IS NULL OR m.author_id = $6)
              AND ($7::bigint IS NULL OR EXISTS (SELECT 1 FROM merge_request_assignees a WHERE a.merge_request_id = m.id AND a.user_id = $7))
@@ -831,7 +831,7 @@ pub async fn list_filtered(e: impl PgExecutor<'_>, project_id: i64, f: ListFilte
              AND ($4::text IS NULL OR m.target_branch = $4)
              AND ($5::bigint IS NULL OR m.author_id = $5)
              AND ($6::timestamptz IS NULL OR m.updated_at > $6)
-             AND ($7 = '' OR m.title ILIKE '%' || $7 || '%' OR m.description ILIKE '%' || $7 || '%')
+             AND ($7 = '' OR strpos(lower(m.title), lower($7)) > 0 OR strpos(lower(m.description), lower($7)) > 0)
              AND ($12::bigint IS NULL OR EXISTS (SELECT 1 FROM merge_request_assignees a WHERE a.merge_request_id = m.id AND a.user_id = $12))
              AND ($13::bigint IS NULL OR EXISTS (SELECT 1 FROM merge_request_reviewers r WHERE r.merge_request_id = m.id AND r.user_id = $13))
            ORDER BY
@@ -1045,7 +1045,7 @@ pub async fn count_by_state(e: impl PgExecutor<'_>, project_id: i64, search: &st
                   count(*) FILTER (WHERE m.state = 'closed') AS "closed!"
            FROM merge_requests m
            WHERE m.project_id = $1
-             AND ($2 = '' OR m.title ILIKE '%' || $2 || '%' OR m.source_branch ILIKE '%' || $2 || '%'
+             AND ($2 = '' OR strpos(lower(m.title), lower($2)) > 0 OR strpos(lower(m.source_branch), lower($2)) > 0
                   OR m.iid::text = $2 OR ('!' || m.iid::text) = $2)
              AND ($3::bigint IS NULL OR m.author_id = $3)
              AND ($4::bigint IS NULL OR EXISTS (SELECT 1 FROM merge_request_assignees a WHERE a.merge_request_id = m.id AND a.user_id = $4))

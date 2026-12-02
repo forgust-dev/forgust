@@ -1050,7 +1050,7 @@ async fn project_attention(pool: sqlx::PgPool) {
     // nothing yet
     let a = dev.ok_get(&url).await;
     assert_eq!(a["default_branch_failed"], false);
-    assert_eq!((&a["production"], &a["next_milestone"]), (&json!(null), &json!(null)));
+    assert_eq!((&a["production"], &a["milestones"]), (&json!(null), &json!([])));
     assert_eq!((&a["assigned_issues"], &a["review_requests"], &a["failed_schedules"]), (&json!(0), &json!(0), &json!([])));
 
     // main's latest pipeline failed; a high finding on the default branch; production waits on
@@ -1084,8 +1084,8 @@ async fn project_attention(pool: sqlx::PgPool) {
         .execute(db)
         .await
         .unwrap();
-    // three milestones: the next due is the sooner still to come, not a forgotten late one; an
-    // issue for dave; dave asked to review
+    // three dated milestones, listed soonest first (the reader picks the next in their own days);
+    // an issue for dave; dave asked to review
     let day = |n: i64| (chrono::Utc::now().date_naive() + chrono::Duration::days(n)).to_string();
     owner.ok_post(&format!("/api/v1/projects/{proj}/milestones"), json!({ "title": "v2.0", "due_date": day(40) })).await;
     owner.ok_post(&format!("/api/v1/projects/{proj}/milestones"), json!({ "title": "v1.1", "due_date": day(3) })).await;
@@ -1099,9 +1099,16 @@ async fn project_attention(pool: sqlx::PgPool) {
     // a developer: all of it
     let a = dev.ok_get(&url).await;
     assert_eq!(a["default_branch_failed"], true);
-    assert_eq!(a["production"], json!({ "name": "production", "status": "blocked" }));
+    // production with the deployment that waits, the one the Overview's For you offers to start
+    let prod = &a["production"];
+    assert_eq!((&prod["name"], &prod["status"]), (&json!("production"), &json!("blocked")));
+    assert_eq!((&prod["deployment"]["status"], &prod["deployment"]["ref"]), (&json!("blocked"), &json!("main")));
     assert_eq!(a["findings"], json!({ "critical": 0, "high": 1 }));
-    assert_eq!(a["next_milestone"], json!({ "title": "v1.1", "due_date": day(3) }));
+    let titles = |a: &serde_json::Value| {
+        a["milestones"].as_array().unwrap().iter().map(|m| m["title"].as_str().unwrap().to_owned()).collect::<Vec<_>>()
+    };
+    assert_eq!(titles(&a), ["v0.9", "v1.1", "v2.0"]);
+    assert_eq!(a["milestones"][1], json!({ "title": "v1.1", "due_date": day(3) }));
     assert_eq!((&a["assigned_issues"], &a["review_requests"]), (&json!(1), &json!(1)));
     assert_eq!(a["failed_schedules"], json!(["Nightly"]));
     // the owner: the same, without dave's own work
@@ -1112,7 +1119,7 @@ async fn project_attention(pool: sqlx::PgPool) {
     let a = rep.ok_get(&url).await;
     assert_eq!((&a["default_branch_failed"], &a["production"]["status"]), (&json!(true), &json!("blocked")));
     assert_eq!((&a["findings"], &a["failed_schedules"]), (&json!(null), &json!([])));
-    assert_eq!(a["next_milestone"]["title"], "v1.1");
+    assert_eq!(titles(&a), ["v0.9", "v1.1", "v2.0"]);
     // an administrator, no member: the findings (a read), not the schedules (their list audits it)
     let a = admin.ok_get(&url).await;
     assert_eq!((&a["findings"]["high"], &a["failed_schedules"]), (&json!(1), &json!([])));

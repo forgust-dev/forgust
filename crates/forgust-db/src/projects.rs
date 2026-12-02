@@ -209,7 +209,7 @@ pub async fn for_user(e: impl PgExecutor<'_>, user_id: i64, search: &str, limit:
            JOIN projects p ON p.id = a.project_id
            JOIN routes r ON r.source_type = 'project' AND r.source_id = p.id
            JOIN namespaces n ON n.id = p.namespace_id
-           WHERE a.user_id = $1 AND ($2 = '' OR r.path ILIKE '%' || $2 || '%')
+           WHERE a.user_id = $1 AND ($2 = '' OR strpos(lower(r.path), lower($2)) > 0)
            ORDER BY p.last_activity_at DESC LIMIT $3 OFFSET $4"#,
         user_id,
         search,
@@ -253,7 +253,7 @@ pub async fn explore(e: impl PgExecutor<'_>, signed_in: bool, search: &str, limi
            FROM projects p
            JOIN routes r ON r.source_type = 'project' AND r.source_id = p.id
            JOIN namespaces n ON n.id = p.namespace_id
-           WHERE (p.visibility = 20 OR (p.visibility = 10 AND $1)) AND ($2 = '' OR r.path ILIKE '%' || $2 || '%')
+           WHERE (p.visibility = 20 OR (p.visibility = 10 AND $1)) AND ($2 = '' OR strpos(lower(r.path), lower($2)) > 0)
            ORDER BY p.last_activity_at DESC LIMIT $3 OFFSET $4"#,
         signed_in,
         search,

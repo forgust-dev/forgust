@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT n.id, r.path AS \"full_path!\", n.name, n.visibility,\n                  (SELECT count(*) FROM projects p JOIN namespaces pn ON pn.id = p.namespace_id WHERE n.id = ANY(pn.traversal_ids)) AS \"projects!\",\n                  (SELECT count(*) FROM members m WHERE m.source_type = 'namespace' AND m.source_id = n.id) AS \"members!\",\n                  (SELECT count(*) FROM namespaces c WHERE c.parent_id = n.id) AS \"subgroups!\",\n                  n.created_at\n             FROM namespaces n JOIN routes r ON r.source_type = 'namespace' AND r.source_id = n.id\n            WHERE n.kind = 'group' AND ($1 = '' OR r.path ILIKE '%' || $1 || '%' OR n.name ILIKE '%' || $1 || '%')\n            ORDER BY r.path LIMIT $2 OFFSET $3",
+  "query": "SELECT n.id, r.path AS \"full_path!\", n.name, n.visibility,\n                  (SELECT count(*) FROM projects p JOIN namespaces pn ON pn.id = p.namespace_id WHERE n.id = ANY(pn.traversal_ids)) AS \"projects!\",\n                  (SELECT count(*) FROM members m WHERE m.source_type = 'namespace' AND m.source_id = n.id) AS \"members!\",\n                  (SELECT count(*) FROM namespaces c WHERE c.parent_id = n.id) AS \"subgroups!\",\n                  n.created_at\n             FROM namespaces n JOIN routes r ON r.source_type = 'namespace' AND r.source_id = n.id\n            WHERE n.kind = 'group' AND ($1 = '' OR strpos(lower(r.path), lower($1)) > 0 OR strpos(lower(n.name), lower($1)) > 0)\n            ORDER BY r.path LIMIT $2 OFFSET $3",
   "describe": {
     "columns": [
       {
@@ -95,5 +95,5 @@
       false
     ]
   },
-  "hash": "fcabba61e87291990ee7cd3379d852459bea829eb9a32c268f050b49a62dfb69"
+  "hash": "698cbb21355bf4e2edc9f11d22f15b78835b270dbda2903e7e695b0f2fec3d96"
 }

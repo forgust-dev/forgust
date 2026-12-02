@@ -1098,6 +1098,7 @@ async fn groups_and_people_searched_for_a_picker(pool: sqlx::PgPool) {
     let sam = srv.user("sam", false).await;
     let admin = srv.user("root", true).await;
     srv.user("adave", false).await;
+    srv.user("ops_bot", false).await;
     // acme and acme/platform, private; acme/platform/tools deeper; dave only on the project
     let (_org, sub, proj) = org_project(&owner).await;
     owner.ok_post("/api/v1/groups", json!({ "name": "Platform tools", "path": "tools", "parent_id": sub })).await;
@@ -1130,4 +1131,8 @@ async fn groups_and_people_searched_for_a_picker(pool: sqlx::PgPool) {
 
     // people: the username searched first, then by username
     assert_eq!(names(&dev.ok_get("/api/v1/users?search=dave").await), ["dave", "adave"]);
+    // what is typed is matched as it is: `_` and `%` are no wildcards, and a name holding one is found
+    assert_eq!(names(&dev.ok_get("/api/v1/users?search=_").await), ["ops_bot"]);
+    assert_eq!(names(&dev.ok_get("/api/v1/users?search=s_b").await), ["ops_bot"]);
+    assert!(names(&dev.ok_get("/api/v1/users?search=d%25e").await).is_empty());
 }

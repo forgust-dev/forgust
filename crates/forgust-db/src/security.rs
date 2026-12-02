@@ -266,8 +266,8 @@ pub async fn list(e: impl PgExecutor<'_>, project_id: i64, q: &ListQuery<'_>) ->
               AND ($2 = 'all' OR f.state = $2)
               AND ($3::text IS NULL OR f.severity = $3)
               AND ($4::text IS NULL OR f.report_type = $4)
-              AND ($5 = '' OR f.title ILIKE '%' || $5 || '%' OR f.file ILIKE '%' || $5 || '%' OR f.package_name ILIKE '%' || $5 || '%'
-                   OR f.rule_id ILIKE '%' || $5 || '%')
+              AND ($5 = '' OR strpos(lower(f.title), lower($5)) > 0 OR strpos(lower(f.file), lower($5)) > 0 OR strpos(lower(f.package_name), lower($5)) > 0
+                   OR strpos(lower(f.rule_id), lower($5)) > 0)
             ORDER BY array_position(ARRAY['critical', 'high', 'medium', 'low', 'info', 'unknown'], f.severity), f.last_seen_at DESC, f.id
             LIMIT $6 OFFSET $7"#,
         project_id,
@@ -669,7 +669,7 @@ pub async fn fix_merge_requests(e: impl PgExecutor<'_>, project_id: i64, package
         FixMergeRequest,
         r#"SELECT iid, title, state FROM merge_requests
             WHERE project_id = $1 AND source_branch LIKE 'renovate/%' AND state IN ('opened', 'merged')
-              AND (title ILIKE '%' || $2 || '%' OR source_branch ILIKE '%' || $2 || '%')
+              AND (strpos(lower(title), lower($2)) > 0 OR strpos(lower(source_branch), lower($2)) > 0)
             ORDER BY (state = 'opened') DESC, iid DESC LIMIT 5"#,
         project_id,
         package

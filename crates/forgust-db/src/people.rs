@@ -146,8 +146,8 @@ pub async fn project_users(e: impl PgExecutor<'_>, project_id: i64, min_level: i
         UserBrief,
         "SELECT u.id, u.username, u.name FROM project_authorizations a JOIN users u ON u.id = a.user_id
          WHERE a.project_id = $1 AND a.access_level >= $2 AND u.state = 'active' AND u.user_type = 'human'
-           AND ($3 = '' OR u.username ILIKE $3 || '%' OR u.name ILIKE '%' || $3 || '%')
-         ORDER BY (u.username ILIKE $3 || '%') DESC, u.username LIMIT $4",
+           AND ($3 = '' OR starts_with(lower(u.username), lower($3)) OR strpos(lower(u.name), lower($3)) > 0)
+         ORDER BY (starts_with(lower(u.username), lower($3))) DESC, u.username LIMIT $4",
         project_id,
         min_level,
         search,

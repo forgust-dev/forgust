@@ -2058,10 +2058,10 @@ export interface paths {
             cookie?: never;
         };
         /**
-         * What needs attention in a project now, for its menu: the default branch's pipeline when it
-         *     failed, production when it failed or waits, critical and high findings, the next milestone
-         *     due, your assigned issues and review requests, failing schedules. Each part only for whoever
-         *     may read its list.
+         * What needs attention in a project now, for its menu and its Overview's For you: the default
+         *     branch's pipeline when it failed, production when it failed or waits, critical and high
+         *     findings, the dated milestones, your assigned issues and review requests, failing schedules.
+         *     Each part only for whoever may read its list.
          */
         get: operations["attention"];
         put?: never;
@@ -6070,6 +6070,8 @@ export interface components {
             truncated: boolean;
         };
         AttentionEnvironment: {
+            /** @description Its last deployment, the one to run again or to start (the Overview's For you). */
+            deployment: components["schemas"]["Deployment"];
             name: string;
             /** @description `failed` or `blocked`. */
             status: string;
@@ -8923,7 +8925,7 @@ export interface components {
         ProjectAttention: {
             /**
              * Format: int64
-             * @description Open issues assigned to the viewer (at most 100; none signed out).
+             * @description Open issues assigned to the viewer (none signed out).
              */
             assigned_issues: number;
             /** @description The default branch's latest pipeline failed (false too when the viewer may not read CI). */
@@ -8931,7 +8933,11 @@ export interface components {
             /** @description Active schedules whose last pipeline failed, by their description (members who may push). */
             failed_schedules: string[];
             findings?: components["schemas"]["AttentionFindings"] | null;
-            next_milestone?: components["schemas"]["AttentionMilestone"] | null;
+            /**
+             * @description The active milestones with a due date, the soonest first: the reader picks the one due
+             *     next in their own days (the web app's `nextDue`), so its note and the date agree.
+             */
+            milestones: components["schemas"]["AttentionMilestone"][];
             production?: components["schemas"]["AttentionEnvironment"] | null;
             /**
              * Format: int64

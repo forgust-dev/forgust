@@ -228,7 +228,7 @@ pub async fn list(
         "SELECT id, username, email, name, user_type, is_admin, is_external, state, namespace_id, totp_enabled, security_keys_enabled, created_at,
                   email_verified_at, unconfirmed_email, avatar_at
          FROM users
-         WHERE ($1 = '' OR username ILIKE '%' || $1 || '%' OR name ILIKE '%' || $1 || '%' OR ($5 AND email ILIKE '%' || $1 || '%'))
+         WHERE ($1 = '' OR strpos(lower(username), lower($1)) > 0 OR strpos(lower(name), lower($1)) > 0 OR ($5 AND strpos(lower(email), lower($1)) > 0))
            AND ($2 OR user_type = 'human')
          ORDER BY lower(username) = lower($1) DESC, starts_with(lower(username), lower($1)) DESC, username LIMIT $3 OFFSET $4",
         search,

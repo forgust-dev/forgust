@@ -48,6 +48,8 @@ async fn issues_labels_and_comments(pool: sqlx::PgPool) {
     assert_eq!(ui_only["issues"].as_array().unwrap().len(), 1);
     assert_eq!(owner.ok_get(&format!("{base}/issues?search=crash")).await["issues"][0]["iid"], 1);
     assert_eq!(owner.ok_get(&format!("{base}/issues?search=%232")).await["issues"][0]["iid"], 2);
+    // a `%` is what it is, no wildcard
+    assert!(owner.ok_get(&format!("{base}/issues?search=%25")).await["issues"].as_array().unwrap().is_empty());
 
     // detail renders Markdown and says what the viewer may do
     let d = guest.ok_get(&format!("{base}/issues/1")).await;

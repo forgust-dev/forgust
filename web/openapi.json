@@ -3646,7 +3646,7 @@
         "tags": [
           "projects"
         ],
-        "summary": "What needs attention in a project now, for its menu: the default branch's pipeline when it\nfailed, production when it failed or waits, critical and high findings, the next milestone\ndue, your assigned issues and review requests, failing schedules. Each part only for whoever\nmay read its list.",
+        "summary": "What needs attention in a project now, for its menu and its Overview's For you: the default\nbranch's pipeline when it failed, production when it failed or waits, critical and high\nfindings, the dated milestones, your assigned issues and review requests, failing schedules.\nEach part only for whoever may read its list.",
         "operationId": "attention",
         "responses": {
           "200": {
@@ -10850,9 +10850,14 @@
         "type": "object",
         "required": [
           "name",
-          "status"
+          "status",
+          "deployment"
         ],
         "properties": {
+          "deployment": {
+            "$ref": "#/components/schemas/Deployment",
+            "description": "Its last deployment, the one to run again or to start (the Overview's For you)."
+          },
           "name": {
             "type": "string"
           },
@@ -19718,6 +19723,7 @@
         "type": "object",
         "required": [
           "default_branch_failed",
+          "milestones",
           "assigned_issues",
           "review_requests",
           "failed_schedules"
@@ -19726,7 +19732,7 @@
           "assigned_issues": {
             "type": "integer",
             "format": "int64",
-            "description": "Open issues assigned to the viewer (at most 100; none signed out)."
+            "description": "Open issues assigned to the viewer (none signed out)."
           },
           "default_branch_failed": {
             "type": "boolean",
@@ -19750,16 +19756,12 @@
               }
             ]
           },
-          "next_milestone": {
-            "oneOf": [
-              {
-                "$ref": "#/components/schemas/AttentionMilestone",
-                "description": "The active milestone due next, or when none is still to come the one most recently past due."
-              },
-              {
-                "type": "null"
-              }
-            ]
+          "milestones": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/AttentionMilestone"
+            },
+            "description": "The active milestones with a due date, the soonest first: the reader picks the one due\nnext in their own days (the web app's `nextDue`), so its note and the date agree."
           },
           "production": {
             "oneOf": [

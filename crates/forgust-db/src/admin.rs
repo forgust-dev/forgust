@@ -327,7 +327,7 @@ pub async fn projects(e: impl PgExecutor<'_>, search: &str, sort: &str, limit: i
              JOIN routes r ON r.source_type = 'project' AND r.source_id = p.id
              LEFT JOIN lfs ON lfs.project_id = p.id LEFT JOIN art ON art.project_id = p.id
              LEFT JOIN reg ON reg.project_id = p.id LEFT JOIN up ON up.project_id = p.id
-            WHERE $1 = '' OR r.path ILIKE '%' || $1 || '%' OR p.name ILIKE '%' || $1 || '%'
+            WHERE $1 = '' OR strpos(lower(r.path), lower($1)) > 0 OR strpos(lower(p.name), lower($1)) > 0
             ORDER BY CASE WHEN $2 = 'size' THEN (p.repository_bytes + coalesce(lfs.b, 0) + coalesce(art.b, 0) + coalesce(reg.b, 0) + coalesce(up.b, 0)) END DESC NULLS LAST,
                      CASE WHEN $2 = 'name' THEN r.path END,
                      p.last_activity_at DESC
@@ -364,7 +364,7 @@ pub async fn groups(e: impl PgExecutor<'_>, search: &str, limit: i64, offset: i6
                   (SELECT count(*) FROM namespaces c WHERE c.parent_id = n.id) AS "subgroups!",
                   n.created_at
              FROM namespaces n JOIN routes r ON r.source_type = 'namespace' AND r.source_id = n.id
-            WHERE n.kind = 'group' AND ($1 = '' OR r.path ILIKE '%' || $1 || '%' OR n.name ILIKE '%' || $1 || '%')
+            WHERE n.kind = 'group' AND ($1 = '' OR strpos(lower(r.path), lower($1)) > 0 OR strpos(lower(n.name), lower($1)) > 0)
             ORDER BY r.path LIMIT $2 OFFSET $3"#,
         search,
         limit,
@@ -557,8 +557,8 @@ pub async fn users(e: impl PgExecutor<'_>, search: &str, filter: &str, limit: i6
              FROM users u
              CROSS JOIN LATERAL (SELECT count(*) AS n, count(*) FILTER (WHERE confirmed_at IS NULL) AS pending
                                    FROM user_emails WHERE user_id = u.id) x
-            WHERE ($1 = '' OR u.username ILIKE '%' || $1 || '%' OR u.name ILIKE '%' || $1 || '%' OR u.email ILIKE '%' || $1 || '%'
-                   OR EXISTS (SELECT 1 FROM user_emails e WHERE e.user_id = u.id AND e.email ILIKE '%' || $1 || '%'))
+            WHERE ($1 = '' OR strpos(lower(u.username), lower($1)) > 0 OR strpos(lower(u.name), lower($1)) > 0 OR strpos(lower(u.email), lower($1)) > 0
+                   OR EXISTS (SELECT 1 FROM user_emails e WHERE e.user_id = u.id AND strpos(lower(e.email), lower($1)) > 0))
               AND CASE $2
                     WHEN 'bots' THEN u.user_type <> 'human'
                     WHEN 'admins' THEN u.user_type = 'human' AND u.is_admin

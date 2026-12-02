@@ -11,11 +11,8 @@ use utoipa::ToSchema;
 use super::project_for;
 use crate::auth::Viewer;
 use crate::auth::authz::{ProjectAction, allows, project_role};
-use crate::error::ApiResult;
+use crate::error::{ApiError, ApiResult};
 use crate::state::AppState;
-
-/// How many open issues assigned to the viewer are counted, as the menu's note says them.
-const ASSIGNED_MAX: i64 = 100;
 
 #[derive(Serialize, ToSchema)]
 pub struct ProjectAttention {
@@ -26,9 +23,10 @@ pub struct ProjectAttention {
     pub production: Option<AttentionEnvironment>,
     /// Open critical and high findings on the default branch (Developers and above).
     pub findings: Option<AttentionFindings>,
-    /// The active milestone due next, or when none is still to come the one most recently past due.
-    pub next_milestone: Option<AttentionMilestone>,
-    /// Open issues assigned to the viewer (at most 100; none signed out).
+    /// The active milestones with a due date, the soonest first: the reader picks the one due
+    /// next in their own days (the web app's `nextDue`), so its note and the date agree.
+    pub milestones: Vec<AttentionMilestone>,
+    /// Open issues assigned to the viewer (none signed out).
     pub assigned_issues: i64,
     /// Open merge requests waiting for the viewer's review (none signed out).
     pub review_requests: i64,
@@ -41,6 +39,8 @@ pub struct AttentionEnvironment {
     pub name: String,
     /// `failed` or `blocked`.
     pub status: String,
+    /// Its last deployment, the one to run again or to start (the Overview's For you).
+    pub deployment: forgust_db::environments::Deployment,
 }
 
 #[derive(Serialize, ToSchema)]
@@ -55,16 +55,10 @@ pub struct AttentionMilestone {
     pub due_date: NaiveDate,
 }
 
-/// The milestone due next: the nearest one still to come, or when all are past due the
-/// latest of them (the one the team most likely still works on), not a long forgotten one.
-fn next_due(dated: impl Iterator<Item = AttentionMilestone>, today: NaiveDate) -> Option<AttentionMilestone> {
-    dated.min_by_key(|m| if m.due_date >= today { (0, m.due_date - today) } else { (1, today - m.due_date) })
-}
-
-/// What needs attention in a project now, for its menu: the default branch's pipeline when it
-/// failed, production when it failed or waits, critical and high findings, the next milestone
-/// due, your assigned issues and review requests, failing schedules. Each part only for whoever
-/// may read its list.
+/// What needs attention in a project now, for its menu and its Overview's For you: the default
+/// branch's pipeline when it failed, production when it failed or waits, critical and high
+/// findings, the dated milestones, your assigned issues and review requests, failing schedules.
+/// Each part only for whoever may read its list.
 #[utoipa::path(get, path = "/api/v1/projects/{id}/attention", responses((status = 200, body = ProjectAttention)), tag = "projects")]
 pub async fn attention(State(state): State<AppState>, Viewer(v): Viewer, Path(id): Path<String>) -> ApiResult<Json<ProjectAttention>> {
     let p = project_for(&state, &v, &id, ProjectAction::Read).await?;
@@ -79,93 +73,64 @@ pub async fn attention(State(state): State<AppState>, Viewer(v): Viewer, Path(id
     // their notes are for the members who may push
     let pusher = me.is_some() && allows(&v, &role, ProjectAction::Push, &p) && !role.bypass;
 
-    let mut default_branch_failed = false;
-    if code && let Some(branch) = p.default_branch.as_deref() {
+    // each part on its own: asked together, the answer waits for the slowest, not their sum
+    let default_branch_failed = async {
+        let Some(branch) = p.default_branch.as_deref().filter(|_| code) else { return Ok(false) };
         // the pipelines' list for that ref, first page of one
         let latest = forgust_db::ci::list_pipelines(&state.db, p.id, Some(branch), None, None, 1, 0).await?;
-        default_branch_failed = latest.first().is_some_and(|x| x.status == "failed");
-    }
-
-    let mut production = None;
-    if code {
+        Ok::<_, ApiError>(latest.first().is_some_and(|x| x.status == "failed"))
+    };
+    let production = async {
+        if !code {
+            return Ok(None);
+        }
         let mut conn = state.db.acquire().await?;
         let envs = forgust_db::environments::list(&mut conn, p.id, Some("available")).await?;
-        drop(conn);
         let prod = || envs.iter().filter(|e| e.environment.tier == "production");
         let with = |status: &str| prod().find(|e| e.last_deployment.as_ref().is_some_and(|d| d.status == status));
-        production = with("failed").or_else(|| with("blocked")).map(|e| AttentionEnvironment {
-            name: e.environment.name.clone(),
-            status: e.last_deployment.as_ref().map(|d| d.status.clone()).unwrap_or_default(),
-        });
-    }
-
-    let findings = if developer {
-        let c = forgust_db::security::counts(&state.db, p.id).await?;
-        Some(AttentionFindings { critical: c.critical, high: c.high })
-    } else {
-        None
+        Ok::<_, ApiError>(with("failed").or_else(|| with("blocked")).and_then(|e| {
+            let d = e.last_deployment.clone()?;
+            Some(AttentionEnvironment { name: e.environment.name.clone(), status: d.status.clone(), deployment: d })
+        }))
     };
-
-    let dated = forgust_db::milestones::list(&state.db, p.id, "active", "", v.search_viewer())
-        .await?
-        .into_iter()
-        .filter_map(|m| m.due_date.map(|due_date| AttentionMilestone { title: m.title, due_date }));
-    let next_milestone = next_due(dated, chrono::Utc::now().date_naive());
-
-    let (mut assigned_issues, mut review_requests) = (0, 0);
-    if let Some(uid) = me {
-        let filter = forgust_db::issues::ListFilter {
-            state: "opened",
-            search: "",
-            label: "",
-            assignee_id: Some(uid),
-            author_id: None,
-            milestone_id: None,
-            confidential: None,
-            viewer: v.search_viewer(),
-            limit: ASSIGNED_MAX,
-            offset: 0,
-        };
-        assigned_issues = forgust_db::issues::list(&state.db, p.id, filter).await?.len() as i64;
-        review_requests = forgust_db::people::pending_reviews(&state.db, uid, p.id).await?;
-    }
-
-    let mut failed_schedules = Vec::new();
-    if pusher {
-        for s in forgust_db::ci::schedules(&state.db, p.id).await? {
-            let Some(last) = s.last_pipeline_id.filter(|_| s.active) else { continue };
-            if forgust_db::ci::pipeline(&state.db, last).await?.is_some_and(|x| x.status == "failed") {
-                failed_schedules.push(s.description);
-            }
+    let findings = async {
+        if !developer {
+            return Ok(None);
         }
-    }
+        let c = forgust_db::security::counts(&state.db, p.id).await?;
+        Ok::<_, ApiError>(Some(AttentionFindings { critical: c.critical, high: c.high }))
+    };
+    // listed soonest due first
+    let milestones = async {
+        let list = forgust_db::milestones::list(&state.db, p.id, "active", "", v.search_viewer()).await?;
+        Ok::<_, ApiError>(
+            list.into_iter().filter_map(|m| m.due_date.map(|due_date| AttentionMilestone { title: m.title, due_date })).collect(),
+        )
+    };
+    let assigned_issues = async {
+        let Some(uid) = me else { return Ok(0) };
+        Ok::<_, ApiError>(forgust_db::issues::assigned_open_count(&state.db, p.id, uid, v.search_viewer()).await?)
+    };
+    let review_requests = async {
+        let Some(uid) = me else { return Ok(0) };
+        Ok::<_, ApiError>(forgust_db::people::pending_reviews(&state.db, uid, p.id).await?)
+    };
+    let failed_schedules = async {
+        if !pusher {
+            return Ok(Vec::new());
+        }
+        Ok::<_, ApiError>(forgust_db::ci::failed_schedules(&state.db, p.id).await?)
+    };
+    let (default_branch_failed, production, findings, milestones, assigned_issues, review_requests, failed_schedules) =
+        tokio::try_join!(default_branch_failed, production, findings, milestones, assigned_issues, review_requests, failed_schedules)?;
 
     Ok(Json(ProjectAttention {
         default_branch_failed,
         production,
         findings,
-        next_milestone,
+        milestones,
         assigned_issues,
         review_requests,
         failed_schedules,
     }))
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn m(title: &str, due: &str) -> AttentionMilestone {
-        AttentionMilestone { title: title.into(), due_date: due.parse().unwrap() }
-    }
-
-    #[test]
-    fn next_due_prefers_the_nearest_to_come_then_the_latest_late() {
-        let today: NaiveDate = "2026-06-10".parse().unwrap();
-        let title = |v: Vec<AttentionMilestone>| next_due(v.into_iter(), today).map(|m| m.title);
-        assert_eq!(title(vec![m("old", "2025-01-10"), m("next", "2026-06-17"), m("later", "2026-09-01")]).as_deref(), Some("next"));
-        assert_eq!(title(vec![m("today", "2026-06-10"), m("next", "2026-06-17")]).as_deref(), Some("today"));
-        assert_eq!(title(vec![m("old", "2025-01-10"), m("recent", "2026-06-01")]).as_deref(), Some("recent"));
-        assert_eq!(title(vec![]), None);
-    }
 }

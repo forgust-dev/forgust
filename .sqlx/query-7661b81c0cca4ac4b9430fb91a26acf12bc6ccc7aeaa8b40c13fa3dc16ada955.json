@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT f.id, f.project_id, f.report_type, f.scanner, f.severity, f.title, f.description, f.solution, f.rule_id,\n                  f.identifiers, f.file, f.start_line, f.end_line, f.package_name, f.package_version, f.fixed_version, f.image,\n                  f.state, f.on_default, f.dismissal_reason, f.dismissal_comment, u.username AS \"dismissed_by?\", f.dismissed_at,\n                  f.first_seen_at, f.last_seen_at, f.resolved_at, lp.iid AS \"last_pipeline_iid?\"\n             FROM security_findings f\n             LEFT JOIN users u ON u.id = f.dismissed_by\n             LEFT JOIN ci_pipelines lp ON lp.id = f.last_pipeline_id\n            WHERE f.project_id = $1\n              AND (f.on_default OR f.state = 'resolved')\n              AND ($2 = 'all' OR f.state = $2)\n              AND ($3::text IS NULL OR f.severity = $3)\n              AND ($4::text IS NULL OR f.report_type = $4)\n              AND ($5 = '' OR f.title ILIKE '%' || $5 || '%' OR f.file ILIKE '%' || $5 || '%' OR f.package_name ILIKE '%' || $5 || '%'\n                   OR f.rule_id ILIKE '%' || $5 || '%')\n            ORDER BY array_position(ARRAY['critical', 'high', 'medium', 'low', 'info', 'unknown'], f.severity), f.last_seen_at DESC, f.id\n            LIMIT $6 OFFSET $7",
+  "query": "SELECT f.id, f.project_id, f.report_type, f.scanner, f.severity, f.title, f.description, f.solution, f.rule_id,\n                  f.identifiers, f.file, f.start_line, f.end_line, f.package_name, f.package_version, f.fixed_version, f.image,\n                  f.state, f.on_default, f.dismissal_reason, f.dismissal_comment, u.username AS \"dismissed_by?\", f.dismissed_at,\n                  f.first_seen_at, f.last_seen_at, f.resolved_at, lp.iid AS \"last_pipeline_iid?\"\n             FROM security_findings f\n             LEFT JOIN users u ON u.id = f.dismissed_by\n             LEFT JOIN ci_pipelines lp ON lp.id = f.last_pipeline_id\n            WHERE f.project_id = $1\n              AND (f.on_default OR f.state = 'resolved')\n              AND ($2 = 'all' OR f.state = $2)\n              AND ($3::text IS NULL OR f.severity = $3)\n              AND ($4::text IS NULL OR f.report_type = $4)\n              AND ($5 = '' OR strpos(lower(f.title), lower($5)) > 0 OR strpos(lower(f.file), lower($5)) > 0 OR strpos(lower(f.package_name), lower($5)) > 0\n                   OR strpos(lower(f.rule_id), lower($5)) > 0)\n            ORDER BY array_position(ARRAY['critical', 'high', 'medium', 'low', 'info', 'unknown'], f.severity), f.last_seen_at DESC, f.id\n            LIMIT $6 OFFSET $7",
   "describe": {
     "columns": [
       {
@@ -342,5 +342,5 @@
       false
     ]
   },
-  "hash": "d930b07e785f5f86ab7f2164ec928198fc9ff8bdaee0ee8572d772c2613f0a63"
+  "hash": "7661b81c0cca4ac4b9430fb91a26acf12bc6ccc7aeaa8b40c13fa3dc16ada955"
 }

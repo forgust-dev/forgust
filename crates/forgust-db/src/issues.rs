@@ -272,7 +272,7 @@ pub async fn list(e: impl PgExecutor<'_>, project_id: i64, f: ListFilter<'_>) ->
                   i.milestone_id, ms.title AS "milestone_title?", i.due_date, i.confidential
            FROM issues i LEFT JOIN users u ON u.id = i.author_id LEFT JOIN milestones ms ON ms.id = i.milestone_id
            WHERE i.project_id = $1 AND ($2 = 'all' OR i.state = $2)
-             AND ($3 = '' OR i.title ILIKE '%' || $3 || '%' OR ('#' || i.iid::text) = $3 OR i.iid::text = $3)
+             AND ($3 = '' OR strpos(lower(i.title), lower($3)) > 0 OR ('#' || i.iid::text) = $3 OR i.iid::text = $3)
              AND ($4 = '' OR EXISTS (SELECT 1 FROM issue_labels il JOIN labels l ON l.id = il.label_id
                                      WHERE il.issue_id = i.id AND l.name = $4))
              AND ($7::bigint IS NULL OR EXISTS (SELECT 1 FROM issue_assignees a WHERE a.issue_id = i.id AND a.user_id = $7))
@@ -295,6 +295,21 @@ pub async fn list(e: impl PgExecutor<'_>, project_id: i64, f: ListFilter<'_>) ->
         f.viewer.admin
     )
     .fetch_all(e)
+    .await
+}
+
+/// How many open issues of a project are assigned to `user_id` (of those `v` may see).
+pub async fn assigned_open_count(e: impl PgExecutor<'_>, project_id: i64, user_id: i64, v: Viewer) -> Result<i64> {
+    sqlx::query_scalar!(
+        r#"SELECT count(*) AS "n!" FROM issues i
+           JOIN issue_assignees a ON a.issue_id = i.id AND a.user_id = $2
+           WHERE i.project_id = $1 AND i.state = 'opened' AND issue_visible(i, $3, $4)"#,
+        project_id,
+        user_id,
+        v.user_id,
+        v.admin
+    )
+    .fetch_one(e)
     .await
 }
 
