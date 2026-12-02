@@ -1010,6 +1010,23 @@ async fn project_stars(pool: sqlx::PgPool) {
     assert_eq!(ids(stranger.ok_get("/api/v1/user/starred").await), Vec::<i64>::new());
     assert_eq!(ids(dev.ok_get("/api/v1/user/starred").await), vec![proj]);
     assert_eq!(anon.get("/api/v1/user/starred").await.0, 401);
+    // dave in a group that now requires two-factor he has not set up: that project is left out
+    // of his list, the list itself still answers
+    let other = owner
+        .ok_post("/api/v1/projects", json!({ "name": "Docs", "path": "docs", "namespace_id": pubg, "visibility": "public" }))
+        .await["id"]
+        .as_i64()
+        .unwrap();
+    dev.ok_put(&format!("/api/v1/projects/{other}/star"), json!({})).await;
+    owner.ok_post(&format!("/api/v1/groups/{pubg}/members"), json!({ "username": "dave", "access_level": "developer" })).await;
+    owner
+        .ok_put(
+            &format!("/api/v1/groups/{pubg}/policy"),
+            json!({ "require_two_factor": true, "project_creation_level": "maintainer", "subgroup_creation_level": "owner" }),
+        )
+        .await;
+    assert_eq!(dev.get(&format!("/api/v1/projects/{other}")).await.1["error"], "two_factor_required");
+    assert_eq!(ids(dev.ok_get("/api/v1/user/starred").await), vec![proj]);
 
     // taken back
     assert_eq!(dev.delete(&star).await.1, json!({ "starred": false, "star_count": 0 }));
@@ -1067,10 +1084,12 @@ async fn project_attention(pool: sqlx::PgPool) {
         .execute(db)
         .await
         .unwrap();
-    // two milestones: the next due is the sooner; an issue for dave; dave asked to review
+    // three milestones: the next due is the sooner still to come, not a forgotten late one; an
+    // issue for dave; dave asked to review
     let day = |n: i64| (chrono::Utc::now().date_naive() + chrono::Duration::days(n)).to_string();
     owner.ok_post(&format!("/api/v1/projects/{proj}/milestones"), json!({ "title": "v2.0", "due_date": day(40) })).await;
     owner.ok_post(&format!("/api/v1/projects/{proj}/milestones"), json!({ "title": "v1.1", "due_date": day(3) })).await;
+    owner.ok_post(&format!("/api/v1/projects/{proj}/milestones"), json!({ "title": "v0.9", "due_date": day(-200) })).await;
     owner.ok_post(&format!("/api/v1/projects/{proj}/issues"), json!({ "title": "Fix it", "assignee_ids": [dave] })).await;
     push_branch(&srv, &work, "feat", "feat.txt").await;
     let mrs = format!("/api/v1/projects/{proj}/merge_requests");

@@ -247,12 +247,9 @@ pub async fn project_states(
     let ns = group_for(&state, &p, &id, GroupAction::Read).await?;
     let list = forgust_db::projects::in_namespace_visible(&state.db, ns.id, p.direct_user().map(|u| u.id), p.is_admin(), p.sees_internal())
         .await?;
-    let mut ids = Vec::new();
-    for x in list.iter().filter(|x| !x.archived()).take(STATE_LIMIT) {
-        if crate::auth::authz::can_project(&state, &p, crate::auth::authz::ProjectAction::ReadCode, x).await? {
-            ids.push(x.id);
-        }
-    }
+    let open = list.iter().filter(|x| !x.archived()).take(STATE_LIMIT);
+    let ids: Vec<_> =
+        crate::auth::authz::readable(&state, &p, crate::auth::authz::ProjectAction::ReadCode, open).await?.iter().map(|x| x.id).collect();
     Ok(Json(forgust_db::projects::states(&state.db, &ids).await?))
 }
 

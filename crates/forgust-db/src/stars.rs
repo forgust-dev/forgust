@@ -35,15 +35,3 @@ pub async fn starred(e: impl PgExecutor<'_>, user_id: i64, project_id: i64) -> R
     .fetch_one(e)
     .await
 }
-
-/// The projects a person starred, the latest first (at most `limit`): whether they may still
-/// read each is the caller's to check.
-pub async fn of_user(e: impl PgExecutor<'_>, user_id: i64, limit: i64) -> Result<Vec<i64>> {
-    sqlx::query_scalar!(
-        "SELECT project_id FROM project_stars WHERE user_id = $1 ORDER BY created_at DESC, project_id DESC LIMIT $2",
-        user_id,
-        limit
-    )
-    .fetch_all(e)
-    .await
-}

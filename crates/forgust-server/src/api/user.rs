@@ -843,16 +843,10 @@ pub async fn my_projects(
 /// The projects you starred that you may still read, the latest starred first (at most 100).
 #[utoipa::path(get, path = "/api/v1/user/starred", responses((status = 200, body = [ProjectDto])), tag = "user")]
 pub async fn starred(State(state): State<AppState>, SignedIn(u, p): SignedIn) -> ApiResult<Json<Vec<ProjectDto>>> {
-    let mut out = Vec::new();
-    for id in forgust_db::stars::of_user(&state.db, u.id, 100).await? {
-        // one they may no longer read (made private, left) is left out, as if never starred
-        match super::project_for(&state, &p, &id.to_string(), crate::auth::authz::ProjectAction::Read).await {
-            Ok(proj) => out.push(ProjectDto::from(&proj, &state.cfg)),
-            Err(ApiError::NotFound) => {}
-            Err(e) => return Err(e),
-        }
-    }
-    Ok(Json(out))
+    let starred = forgust_db::projects::starred_by(&state.db, u.id, 100).await?;
+    // one they may no longer open (made private, left, 2FA now required) is left out, as if never starred
+    let read = crate::auth::authz::readable(&state, &p, crate::auth::authz::ProjectAction::Read, &starred).await?;
+    Ok(Json(read.into_iter().map(|x| ProjectDto::from(x, &state.cfg)).collect()))
 }
 
 /// How many of your projects [`my_project_states`] reports on: the first, most
@@ -868,16 +862,9 @@ pub async fn my_project_states(
     SignedIn(u, p): SignedIn,
 ) -> ApiResult<Json<Vec<forgust_db::projects::ProjectState>>> {
     let rows = forgust_db::projects::for_user(&state.db, u.id, "", MY_STATE_LIMIT, 0).await?;
-    // a few checks at a time, not one after the other (in the list's order)
-    let open: Vec<_> = rows.iter().map(|(x, _)| x).filter(|x| !x.archived()).collect();
-    let mut ids = Vec::new();
-    for chunk in open.chunks(8) {
-        let read = futures::future::try_join_all(
-            chunk.iter().map(|x| crate::auth::authz::can_project(&state, &p, crate::auth::authz::ProjectAction::ReadCode, x)),
-        )
-        .await?;
-        ids.extend(chunk.iter().zip(read).filter(|(_, ok)| *ok).map(|(x, _)| x.id));
-    }
+    let open = rows.iter().map(|(x, _)| x).filter(|x| !x.archived());
+    let ids: Vec<_> =
+        crate::auth::authz::readable(&state, &p, crate::auth::authz::ProjectAction::ReadCode, open).await?.iter().map(|x| x.id).collect();
     Ok(Json(forgust_db::projects::states(&state.db, &ids).await?))
 }
 

@@ -19754,7 +19754,7 @@
             "oneOf": [
               {
                 "$ref": "#/components/schemas/AttentionMilestone",
-                "description": "The next active milestone with a due date."
+                "description": "The active milestone due next, or when none is still to come the one most recently past due."
               },
               {
                 "type": "null"

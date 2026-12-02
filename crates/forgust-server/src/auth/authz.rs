@@ -162,6 +162,32 @@ pub async fn can_project(state: &AppState, principal: &Principal, action: Projec
     Ok(ok)
 }
 
+/// Of a list of projects, those the principal may `action` on, in the list's order, checked a
+/// few at a time. One in a group that requires two-factor authentication they lack is left out,
+/// not the whole list with it.
+pub async fn readable<'a>(
+    state: &AppState,
+    principal: &Principal,
+    action: ProjectAction,
+    projects: impl IntoIterator<Item = &'a Project>,
+) -> ApiResult<Vec<&'a Project>> {
+    // in chunks with `join_all`, not a buffered stream: that one's borrows make a handler's
+    // future fail axum's `Send` bound
+    let projects: Vec<_> = projects.into_iter().collect();
+    let mut out = Vec::new();
+    for chunk in projects.chunks(8) {
+        let checked = futures::future::join_all(chunk.iter().map(|p| can_project(state, principal, action, p))).await;
+        for (p, ok) in chunk.iter().zip(checked) {
+            match ok {
+                Ok(true) => out.push(*p),
+                Ok(false) | Err(ApiError::TwoFactorRequired) => {}
+                Err(e) => return Err(e),
+            }
+        }
+    }
+    Ok(out)
+}
+
 /// Like [`can_project`], but hides projects the principal cannot see (404) and
 /// returns 403 when it can see but not act (the role worked out once).
 pub async fn require_project(state: &AppState, principal: &Principal, action: ProjectAction, project: &Project) -> ApiResult<()> {

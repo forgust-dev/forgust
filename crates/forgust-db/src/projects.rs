@@ -89,6 +89,26 @@ pub async fn find(e: impl PgExecutor<'_>, id: i64) -> Result<Option<Project>> {
     .await
 }
 
+/// The projects a person starred, the latest first (at most `limit`), in one query: whether
+/// they may still read each is the caller's to check.
+pub async fn starred_by(e: impl PgExecutor<'_>, user_id: i64, limit: i64) -> Result<Vec<Project>> {
+    sqlx::query_as!(
+        Project,
+        r#"SELECT p.id, p.namespace_id, p.name, p.path, r.path AS "full_path!", p.description, p.visibility,
+                  p.default_branch, p.ref_format, p.created_at, p.last_activity_at, n.traversal_ids, p.avatar_at, p.archived_at
+           FROM project_stars s
+           JOIN projects p ON p.id = s.project_id
+           JOIN routes r ON r.source_type = 'project' AND r.source_id = p.id
+           JOIN namespaces n ON n.id = p.namespace_id
+           WHERE s.user_id = $1
+           ORDER BY s.created_at DESC, s.project_id DESC LIMIT $2"#,
+        user_id,
+        limit
+    )
+    .fetch_all(e)
+    .await
+}
+
 /// Projects in a namespace or any namespace under it that the viewer may see,
 /// the most active first, at most `limit`.
 pub async fn in_subtree_visible(

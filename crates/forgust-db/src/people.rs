@@ -239,6 +239,21 @@ pub async fn work_mrs(e: impl PgExecutor<'_>, user_id: i64, kind: &str, limit: i
     .await
 }
 
+/// How many open MRs of one project ask `user_id` for a review they haven't given yet
+/// (still `unreviewed`, or asked again).
+pub async fn pending_reviews(e: impl PgExecutor<'_>, user_id: i64, project_id: i64) -> Result<i64> {
+    sqlx::query_scalar!(
+        r#"SELECT count(*) AS "n!"
+           FROM merge_requests m
+           JOIN merge_request_reviewers rv ON rv.merge_request_id = m.id AND rv.user_id = $1
+           WHERE m.project_id = $2 AND m.state = 'opened' AND rv.state = 'unreviewed'"#,
+        user_id,
+        project_id
+    )
+    .fetch_one(e)
+    .await
+}
+
 #[derive(Debug, Clone, Serialize, utoipa::ToSchema)]
 pub struct WorkIssue {
     pub project_id: i64,

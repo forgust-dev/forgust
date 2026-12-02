@@ -172,16 +172,12 @@ async fn group_projects(state: &AppState, v: &crate::auth::Principal, id: &str) 
         MAX_GROUP_PROJECTS as i64 * 2,
     )
     .await?;
-    let mut ids = Vec::new();
-    for p in &list {
-        // administrators read every project's code; for the others, a subgroup that
-        // requires two-factor authentication they lack leaves its projects out, not the page
-        match if v.is_admin() { Ok(true) } else { crate::auth::authz::can_project(state, v, ProjectAction::ReadCode, p).await } {
-            Ok(true) => ids.push(p.id),
-            Ok(false) | Err(ApiError::TwoFactorRequired) => {}
-            Err(e) => return Err(e),
-        }
-    }
+    // administrators read every project's code: no need to ask for each
+    let mut ids: Vec<i64> = if v.is_admin() {
+        list.iter().map(|p| p.id).collect()
+    } else {
+        crate::auth::authz::readable(state, v, ProjectAction::ReadCode, &list).await?.iter().map(|p| p.id).collect()
+    };
     let more = ids.len() > MAX_GROUP_PROJECTS || list.len() as i64 >= MAX_GROUP_PROJECTS as i64 * 2;
     ids.truncate(MAX_GROUP_PROJECTS);
     Ok((ids, more))

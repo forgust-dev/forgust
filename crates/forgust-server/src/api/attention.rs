@@ -16,8 +16,6 @@ use crate::state::AppState;
 
 /// How many open issues assigned to the viewer are counted, as the menu's note says them.
 const ASSIGNED_MAX: i64 = 100;
-/// How many of the viewer's review requests are looked through, as their work's list.
-const REVIEWS_MAX: i64 = 50;
 
 #[derive(Serialize, ToSchema)]
 pub struct ProjectAttention {
@@ -28,7 +26,7 @@ pub struct ProjectAttention {
     pub production: Option<AttentionEnvironment>,
     /// Open critical and high findings on the default branch (Developers and above).
     pub findings: Option<AttentionFindings>,
-    /// The next active milestone with a due date.
+    /// The active milestone due next, or when none is still to come the one most recently past due.
     pub next_milestone: Option<AttentionMilestone>,
     /// Open issues assigned to the viewer (at most 100; none signed out).
     pub assigned_issues: i64,
@@ -55,6 +53,12 @@ pub struct AttentionFindings {
 pub struct AttentionMilestone {
     pub title: String,
     pub due_date: NaiveDate,
+}
+
+/// The milestone due next: the nearest one still to come, or when all are past due the
+/// latest of them (the one the team most likely still works on), not a long forgotten one.
+fn next_due(dated: impl Iterator<Item = AttentionMilestone>, today: NaiveDate) -> Option<AttentionMilestone> {
+    dated.min_by_key(|m| if m.due_date >= today { (0, m.due_date - today) } else { (1, today - m.due_date) })
 }
 
 /// What needs attention in a project now, for its menu: the default branch's pipeline when it
@@ -102,11 +106,11 @@ pub async fn attention(State(state): State<AppState>, Viewer(v): Viewer, Path(id
         None
     };
 
-    let next_milestone = forgust_db::milestones::list(&state.db, p.id, "active", "", v.search_viewer())
+    let dated = forgust_db::milestones::list(&state.db, p.id, "active", "", v.search_viewer())
         .await?
         .into_iter()
-        .filter_map(|m| m.due_date.map(|due_date| AttentionMilestone { title: m.title, due_date }))
-        .min_by_key(|m| m.due_date);
+        .filter_map(|m| m.due_date.map(|due_date| AttentionMilestone { title: m.title, due_date }));
+    let next_milestone = next_due(dated, chrono::Utc::now().date_naive());
 
     let (mut assigned_issues, mut review_requests) = (0, 0);
     if let Some(uid) = me {
@@ -123,12 +127,7 @@ pub async fn attention(State(state): State<AppState>, Viewer(v): Viewer, Path(id
             offset: 0,
         };
         assigned_issues = forgust_db::issues::list(&state.db, p.id, filter).await?.len() as i64;
-        // asked and not reviewed yet: no state, or asked again
-        review_requests = forgust_db::people::work_mrs(&state.db, uid, "review", REVIEWS_MAX)
-            .await?
-            .iter()
-            .filter(|m| m.project_id == p.id && m.review_state.as_deref().is_none_or(|s| s == "unreviewed"))
-            .count() as i64;
+        review_requests = forgust_db::people::pending_reviews(&state.db, uid, p.id).await?;
     }
 
     let mut failed_schedules = Vec::new();
@@ -150,4 +149,23 @@ pub async fn attention(State(state): State<AppState>, Viewer(v): Viewer, Path(id
         review_requests,
         failed_schedules,
     }))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn m(title: &str, due: &str) -> AttentionMilestone {
+        AttentionMilestone { title: title.into(), due_date: due.parse().unwrap() }
+    }
+
+    #[test]
+    fn next_due_prefers_the_nearest_to_come_then_the_latest_late() {
+        let today: NaiveDate = "2026-06-10".parse().unwrap();
+        let title = |v: Vec<AttentionMilestone>| next_due(v.into_iter(), today).map(|m| m.title);
+        assert_eq!(title(vec![m("old", "2025-01-10"), m("next", "2026-06-17"), m("later", "2026-09-01")]).as_deref(), Some("next"));
+        assert_eq!(title(vec![m("today", "2026-06-10"), m("next", "2026-06-17")]).as_deref(), Some("today"));
+        assert_eq!(title(vec![m("old", "2025-01-10"), m("recent", "2026-06-01")]).as_deref(), Some("recent"));
+        assert_eq!(title(vec![]), None);
+    }
 }
