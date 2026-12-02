@@ -6399,6 +6399,68 @@ a.status-badge:hover {
   }
 }
 
+/* the tree moving between its two shapes (filesTree.ts, useFilesMorph), a view transition of the
+   files' part of the page, the page's frame staying: from a folder, the tree narrows to the left,
+   cut from its right as it fades (its columns go first), and the file comes in; back to a folder,
+   the tree widens from the left. The sidebar's fold's curve and length (a clip too); the two
+   pictures cross at its pace, so the narrowing shows before the file covers it. The old picture
+   stays where it was on the screen (the new page may start scrolled elsewhere). Reduced motion:
+   no move (useFilesMorph does not start one) */
+html[data-files-morph] .code-layout {
+  view-transition-name: files-main;
+}
+/* the top bar, still, stays over the old picture, whose rows that had scrolled under it would
+   otherwise show */
+html[data-files-morph] .topbar {
+  view-transition-name: files-top;
+}
+html[data-files-morph]::view-transition-group(files-main) {
+  animation: none;
+}
+html[data-files-morph]::view-transition-old(files-main) {
+  translate: 0 var(--files-morph-dy, 0px);
+}
+html[data-files-morph="narrow"]::view-transition-old(files-main) {
+  animation: files-narrow 240ms var(--ease-in-out) both;
+}
+html[data-files-morph="narrow"]::view-transition-new(files-main) {
+  animation: files-come 240ms var(--ease-in-out) both;
+}
+html[data-files-morph="widen"]::view-transition-old(files-main) {
+  animation: files-go 240ms var(--ease-in-out) both;
+}
+html[data-files-morph="widen"]::view-transition-new(files-main) {
+  animation: files-widen 240ms var(--ease-in-out) both;
+}
+@keyframes files-narrow {
+  from {
+    clip-path: inset(0 0 0 0);
+  }
+  to {
+    clip-path: inset(0 calc(100% - 250px) 0 0);
+    opacity: 0;
+  }
+}
+@keyframes files-widen {
+  from {
+    clip-path: inset(0 calc(100% - 250px) 0 0);
+    opacity: 0;
+  }
+  to {
+    clip-path: inset(0 0 0 0);
+  }
+}
+@keyframes files-come {
+  from {
+    opacity: 0;
+  }
+}
+@keyframes files-go {
+  to {
+    opacity: 0;
+  }
+}
+
 /* ---- a file's page: one head (Code | Blame, its name, Raw and History), its last commit, its
    lines */
 .blob-tools,

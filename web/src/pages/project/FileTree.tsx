@@ -8,7 +8,7 @@ import { usePref } from "../../shell/theme";
 import type { Ctx } from "./Project";
 import { usePageTitle } from "../../shell/title";
 import { FilesSearch, RefPicker } from "./Code";
-import { FilesTreeContext, opening, useTreeRows, type FilesTree } from "./filesTree";
+import { FilesTreeContext, opening, plainClick, useFilesMorph, useTreeRows, type FilesTree } from "./filesTree";
 
 /** Beside a file, a folder shows this many entries at most; its own page shows them all. */
 const MAX = 500;
@@ -84,7 +84,7 @@ export function CodeLayout({ ctx, kind, blame, refAndPath, children }: { ctx: Ct
 
   // beside a file, on a wide screen: the tree, or the button that brings it back
   const side = !folder && !!res && wide;
-  const value = useMemo<FilesTree>(() => ({ open, toggle, panel: side && shown }), [open, toggle, side, shown]);
+  const value = useMemo<FilesTree>(() => ({ open, toggle, panel: side && shown, beside: wide && shown }), [open, toggle, side, shown, wide]);
   return (
     <FilesTreeContext.Provider value={value}>
       <div className={`code-layout${side ? (shown ? "" : " tree-hidden") : " no-tree"}`}>
@@ -114,6 +114,7 @@ function FileTreePanel({
 }) {
   const ref = useRef<HTMLDivElement>(null);
   const navigate = useNavigate();
+  const morph = useFilesMorph();
   const path = res.path;
   const [focus, setFocus] = useState(path);
   const { rows } = useTreeRows(ctx.p.id, res.commit, open, MAX);
@@ -174,8 +175,9 @@ function FileTreePanel({
       }
     } else if (e.key === "Enter" || e.key === " ") {
       handled();
-      if (dir && !open.has(p)) toggle(p);
-      navigate(item.dataset.to!);
+      // a folder's page: the tree widens into it
+      if (dir) morph(item.dataset.to!, "widen");
+      else navigate(item.dataset.to!);
     }
   };
 
@@ -202,7 +204,7 @@ function FileTreePanel({
               </div>
             )
           ) : (
-            <Entry key={r.e.path} ctx={ctx} gitRef={res.ref} e={r.e} depth={r.depth} open={open} toggle={toggle} current={path} focus={focus} />
+            <Entry key={r.e.path} ctx={ctx} gitRef={res.ref} e={r.e} depth={r.depth} open={open} toggle={toggle} current={path} focus={focus} onFolder={(to) => morph(to, "widen")} />
           ),
         )}
       </div>
@@ -210,7 +212,27 @@ function FileTreePanel({
   );
 }
 
-function Entry({ ctx, gitRef, e, depth, open, toggle, current, focus }: { ctx: Ctx; gitRef: string; e: S["TreeEntry"]; depth: number; open: ReadonlySet<string>; toggle: (p: string) => void; current: string; focus: string }) {
+function Entry({
+  ctx,
+  gitRef,
+  e,
+  depth,
+  open,
+  toggle,
+  current,
+  focus,
+  onFolder,
+}: {
+  ctx: Ctx;
+  gitRef: string;
+  e: S["TreeEntry"];
+  depth: number;
+  open: ReadonlySet<string>;
+  toggle: (p: string) => void;
+  current: string;
+  focus: string;
+  onFolder: (to: string) => void;
+}) {
   const dir = e.kind === "tree";
   const expanded = dir && open.has(e.path);
   const to = dir ? filesLink(ctx.web, gitRef, e.path) : refLink(ctx.web, "blob", gitRef, e.path);
@@ -237,7 +259,16 @@ function Entry({ ctx, gitRef, e, depth, open, toggle, current, focus }: { ctx: C
       ) : (
         <span className="ft-toggle" />
       )}
-      <Link tabIndex={-1} className="ft-name" to={to}>
+      <Link
+        tabIndex={-1}
+        className="ft-name"
+        to={to}
+        onClick={(ev) => {
+          if (!dir || !plainClick(ev)) return;
+          ev.preventDefault();
+          onFolder(to);
+        }}
+      >
         {dir ? <Folder size={15} className="ic-folder" aria-hidden /> : <FileText size={15} aria-hidden />}
         <span className="ellipsis">{e.name}</span>
       </Link>

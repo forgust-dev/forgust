@@ -16,7 +16,7 @@ import { Markdown, Outline } from "../../components/Markdown";
 import { SignatureBadge, useSignatures } from "./Signatures";
 import { EDITORS } from "./editors";
 import { blockTitle, whoKnows } from "./blocks";
-import { commitPending, useFilesTree, useLastCommits, useTreeRows, type TreeRow } from "./filesTree";
+import { commitPending, plainClick, useFilesMorph, useFilesTree, useLastCommits, useTreeRows, type TreeRow } from "./filesTree";
 
 /** Resolve `<ref>/<path>` (refs may contain slashes) once per URL. `keep`: the last answer stays
  *  while the next one comes (a folder's page, which keeps its tree from one folder to the next). */
@@ -218,8 +218,21 @@ const ICONS: Record<string, ReactElement> = {
 function TreeLink({ ctx, e, gitRef, selected }: { ctx: Ctx; e: S["TreeEntry"]; gitRef: string; selected: boolean }) {
   const kind = e.kind === "tree" ? "tree" : "blob";
   const pf = usePrefetch({ kind, pid: ctx.p.id, refAndPath: `${gitRef}/${e.path}` });
+  const morph = useFilesMorph();
+  const to = refLink(ctx.web, kind, gitRef, e.path);
   return (
-    <Link to={refLink(ctx.web, kind, gitRef, e.path)} className="tree-name ellipsis" data-selected={selected || undefined} {...pf}>
+    <Link
+      to={to}
+      className="tree-name ellipsis"
+      data-selected={selected || undefined}
+      {...pf}
+      // a file: the tree narrows to the left of it
+      onClick={(ev) => {
+        if (kind !== "blob" || !plainClick(ev)) return;
+        ev.preventDefault();
+        morph(to, "narrow");
+      }}
+    >
       {e.name}
     </Link>
   );
@@ -329,6 +342,7 @@ export function FolderView({ ctx, res, settled }: { ctx: Ctx; res: S["RefResolve
   const barRef = useRef<HTMLDivElement>(null);
   const rowsRef = useRef<HTMLDivElement>(null);
   const navigate = useNavigate();
+  const morph = useFilesMorph();
   // one height for every row (styles.css), so where a row is can be counted
   const rowH = matchMedia("(pointer: coarse)").matches ? 36 : 30;
   const virtual = rows.length > 300;
@@ -400,7 +414,8 @@ export function FolderView({ ctx, res, settled }: { ctx: Ctx; res: S["RefResolve
     Enter: () => {
       const r = at(sel);
       if (!r || r.e.kind === "submodule") return false;
-      navigate(r.e.kind === "tree" ? filesLink(ctx.web, res.ref, r.e.path) : refLink(ctx.web, "blob", res.ref, r.e.path));
+      if (r.e.kind === "tree") navigate(filesLink(ctx.web, res.ref, r.e.path));
+      else morph(refLink(ctx.web, "blob", res.ref, r.e.path), "narrow");
     },
   });
 
