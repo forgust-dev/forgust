@@ -3,6 +3,7 @@ import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { CalendarClock, CalendarDays, CheckCircle2, CircleDot, GitMerge, Milestone as MilestoneIcon, Pencil, Plus, Trash2 } from "lucide-react";
 import { api, plural, qs, type S } from "../../api/client";
+import { daysUntil, localIso, nextDue } from "../../dates";
 import { ConfidentialMark, Empty, ErrorBox, Field, FilterTabs, ListHead, Q, StateBadge } from "../../components/ui";
 import { DecideCard, Ring, type DecideRow } from "../../components/decide";
 import { Select } from "../../components/controls";
@@ -29,9 +30,7 @@ export function day(d: string) {
 /** Past due (and still open). */
 export function overdue(d?: string | null) {
   if (!d) return false;
-  const today = new Date();
-  const iso = `${today.getFullYear()}-${String(today.getMonth() + 1).padStart(2, "0")}-${String(today.getDate()).padStart(2, "0")}`;
-  return d < iso;
+  return d < localIso();
 }
 
 /** How far a milestone is: its issues closed, or its merge requests merged when it has no issues. */
@@ -40,14 +39,6 @@ export function progressOf(m: M) {
   const mrs = m.open_merge_requests + m.merged_merge_requests;
   if (issues > 0 || mrs === 0) return { done: m.closed_issues, total: issues, title: `${m.closed_issues} of ${issues} issues closed` };
   return { done: m.merged_merge_requests, total: mrs, title: `${m.merged_merge_requests} of ${mrs} merge requests merged` };
-}
-
-/** Days from today to a date (`YYYY-MM-DD`): negative once past. */
-export function daysUntil(d: string) {
-  const [y, m, dd] = d.split("-").map(Number);
-  const today = new Date();
-  today.setHours(0, 0, 0, 0);
-  return Math.round((new Date(y, m - 1, dd).getTime() - today.getTime()) / 86_400_000);
 }
 
 function dueIn(d: string) {
@@ -144,14 +135,8 @@ function Dates({ m }: { m: M }) {
   );
 }
 
-/**
- * The active milestone due next: the nearest one still to come, or when all are past due the
- * latest of them, not a long forgotten one (as the menu's note, `next_due`); none without dates.
- */
-export function nextMilestone(list: M[]) {
-  const dated = list.filter((m) => m.state === "active" && m.due_date).sort((a, b) => a.due_date!.localeCompare(b.due_date!));
-  return dated.find((m) => daysUntil(m.due_date!) >= 0) ?? dated.at(-1);
-}
+/** The active milestone due next (`nextDue`); none without dates. */
+export const nextMilestone = (list: M[]) => nextDue(list.filter((m) => m.state === "active"));
 
 export function MilestonesPage({ ctx }: { ctx: Ctx }) {
   const [params, setParams] = useSearchParams();

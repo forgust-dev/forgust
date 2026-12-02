@@ -30,7 +30,7 @@ test("dashboard → project through the sidebar and breadcrumbs", async ({ page 
   // on a phone the menu is the drawer: it stays open as it goes to Code's pages
   if (isMobile(page)) await page.getByLabel("Open navigation").click();
   await menu.getByRole("link", { name: "Code" }).click();
-  await expect(menu.locator(".side-link.back")).toContainText(/shop/i);
+  await expect(menu.locator(".side-link.back")).toHaveText("Overview");
   // its pages under its name
   await expect(menu.getByRole("group", { name: "Code" })).toBeVisible();
   await expect(menu.locator(".side-bottom")).toHaveCount(0);
@@ -41,19 +41,20 @@ test("dashboard → project through the sidebar and breadcrumbs", async ({ page 
   await expect(menu.locator(".side-link.active")).toContainText("Branches");
   // the menu names the page: no crumb says it again
   await expect(page.locator(".breadcrumbs .current")).toHaveCount(0);
-  // back to the project's menu: the page stays
+  // back to the project: its Overview, and the project's menu
   if (isMobile(page)) await page.getByLabel("Open navigation").click();
   await menu.locator(".side-link.back").click();
+  await at(page, P);
+  if (isMobile(page)) await page.getByLabel("Open navigation").click();
   await expect(menu.getByRole("link", { name: "Merge requests" })).toBeVisible();
-  await expect(menu.locator(".side-link.active")).toContainText("Code");
+  await expect(menu.locator(".side-link.active")).toContainText("Overview");
   await expect(menu.getByRole("group", { name: "Code" })).toHaveCount(0);
-  await at(page, `${P}/-/branches`);
-  // Settings, from the bottom: its pages, and back to it
+  // Settings, from the bottom: its pages, and back to the Overview
   await menu.locator(".side-bottom").getByRole("link", { name: "Settings" }).click();
   await at(page, `${P}/-/settings`);
   await expect(menu.getByRole("group", { name: "Settings" })).toBeVisible();
   await menu.locator(".side-link.back").click();
-  await expect(menu.locator(".side-bottom .side-link.active")).toContainText("Settings");
+  await at(page, P);
 });
 
 test("theme switch cycles and persists", async ({ page }) => {

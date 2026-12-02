@@ -4,7 +4,6 @@ import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import { ChevronDown, ChevronRight, FileText, Folder, PanelLeftClose, PanelLeftOpen } from "lucide-react";
 import { filesLink, refLink, refName, type S } from "../../api/client";
 import { fetchers, keys, usePrefetch } from "../../prefetch";
-import { usePref } from "../../shell/theme";
 import { useShortcuts } from "../../shell/palette";
 import type { Ctx } from "./Project";
 import { usePageTitle } from "../../shell/title";
@@ -37,7 +36,8 @@ function useWide() {
 export function CodeLayout({ ctx, kind, blame, refAndPath, children }: { ctx: Ctx; kind: "tree" | "blob"; blame?: boolean; refAndPath: string; children: ReactNode }) {
   // the same request as the page's own (same key); the last answer is kept while the next one comes
   const r = useQuery({ queryKey: keys.resolve(ctx.p.id, refAndPath), queryFn: () => fetchers.resolve(ctx.p.id, refAndPath), staleTime: 5_000, placeholderData: keepPreviousData });
-  const [shown, setShown] = usePref("code.filetree", true);
+  // every visit opens on the tree: folded, it stays so only while the files are browsed
+  const [shown, setShown] = useState(true);
   const wide = useWide();
   const res = r.data;
   const folder = kind === "tree";

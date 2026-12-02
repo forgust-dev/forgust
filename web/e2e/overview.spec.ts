@@ -6,9 +6,7 @@ test("a project opens on its Overview, and Code holds only its code", async ({ p
   await page.goto(P);
   const menu = page.locator(".sidebar");
   if (!isMobile(page)) await expect(menu.locator(".side-link.active")).toHaveText(/Overview/);
-  // the facts in one line, the README, and what the project holds
-  await expect(page.locator(".repo-facts")).toContainText(/Active (just now|.* ago)/);
-  await expect(page.locator(".repo-facts")).toContainText(/\d+ commits?/);
+  // the README, and what the project holds
   await expect(page.locator("#readme")).toContainText("A fixture project");
   await expect(page.getByRole("complementary", { name: "About this project" })).toBeVisible();
   await expect(page.locator(".page-head").getByRole("button", { name: "Clone" })).toBeVisible();
@@ -71,6 +69,9 @@ test("For you: what waits on whoever can act on it, nothing for a guest or a rep
     await g.goto(web);
     await expect(g.locator(".page-head h1")).toBeVisible();
     await expect(g.getByText("You can see this project but not its code")).toBeVisible();
+    // their menu holds what they may open: no Code, the releases
+    await expect(g.locator(".sidebar").getByRole("link", { name: "Code", exact: true })).toHaveCount(0);
+    await expect(g.locator(".sidebar").getByRole("link", { name: "Releases", exact: true })).toHaveCount(1);
     await expect(g.getByRole("region", { name: "For you" })).toHaveCount(0);
     await expect(g.getByRole("region", { name: "Code" })).toHaveCount(0);
     // a reporter reads what the project is, and has nothing to do here either
@@ -78,7 +79,6 @@ test("For you: what waits on whoever can act on it, nothing for a guest or a rep
     await member("reporter");
     await g.reload();
     await expect(g.locator("#readme")).toContainText("What this project is.");
-    await expect(g.locator(".repo-facts")).toBeVisible();
     // and what it looks like: its files at a glance
     await expect(g.getByRole("region", { name: "Code" }).getByRole("link", { name: "README.md", exact: true })).toBeVisible();
     await expect(g.getByRole("region", { name: "For you" })).toHaveCount(0);

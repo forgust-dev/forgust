@@ -3,17 +3,13 @@ import { Link } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
 import { CircleDot, GitCommitHorizontal, GitMerge, MessageSquare, ThumbsUp } from "lucide-react";
 import { api, enc, qs, type S } from "../api/client";
+import { localIso } from "../dates";
 import { Q } from "./ui";
 import { Timeline, type LogEntry } from "./timeline";
 
 const DAY = 86_400_000;
 const WEEKS = 53;
 const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
-
-/** Local `YYYY-MM-DD` of a date (the server counts days in the viewer's time zone). */
-function iso(d: Date) {
-  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
-}
 
 /** The days' words' column, as in styles.css (`.contrib-grid`). */
 const LABELS = 30;
@@ -83,7 +79,7 @@ export function ContributionCalendar({ days }: { days: S["Day"][] }) {
       const col = [];
       for (let d = 0; d < 7; d++) {
         const date = new Date(start.getTime() + (w * 7 + d) * DAY);
-        col.push({ date, count: counts.get(iso(date)) ?? 0, future: date > today });
+        col.push({ date, count: counts.get(localIso(date)) ?? 0, future: date > today });
       }
       const first = col[0].date;
       if (w === 0 || first.getDate() <= 7) {
@@ -130,7 +126,7 @@ export function ContributionCalendar({ days }: { days: S["Day"][] }) {
                   className={`contrib-cell l${level(count, max)}`}
                   style={{ gridColumn: w + 2, gridRow: d + 2 }}
                   title={`${count === 0 ? "No" : count} contribution${count === 1 ? "" : "s"} on ${date.toLocaleDateString(undefined, { weekday: "short", month: "short", day: "numeric", year: "numeric" })}`}
-                  aria-label={`${iso(date)}: ${count}`}
+                  aria-label={`${localIso(date)}: ${count}`}
                 />
               ),
             ),

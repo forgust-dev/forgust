@@ -227,19 +227,6 @@ export function UiKit() {
               <Star size={14} aria-hidden /> Starred <span className="star-count">5</span>
             </button>
           </div>
-          <p className="repo-facts" style={{ margin: 0 }}>
-            <span>
-              Active <strong>5 days ago</strong>
-            </span>
-            <span>
-              <strong>13</strong> commits
-            </span>
-            <span>
-              Latest release <strong>v1.0.0</strong>, 1 month ago
-            </span>
-            <span>MIT license</span>
-            <strong>Python</strong>
-          </p>
           <section className="side-card activity-card" style={{ width: 300 }} aria-label="Activity">
             <h2>Activity</h2>
             <ColumnChart

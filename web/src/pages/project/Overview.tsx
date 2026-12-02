@@ -33,10 +33,11 @@ import { useProjectEvents } from "../../shell/live";
 import { NotificationBell } from "../../components/Notifications";
 import { useSession } from "../../session";
 import { useToast } from "../../shell/toast";
-import { keys } from "../../prefetch";
+import { attentionQuery, keys } from "../../prefetch";
 import { StatusIcon, statusLabel } from "./ci/Status";
 import { CloneMenu, ReadmeCard, useBranches, useReadme, useRootEntries } from "./Code";
-import { daysUntil, nextMilestone, progressOf, useMilestones } from "./Milestones";
+import { daysUntil } from "../../dates";
+import { nextMilestone, progressOf, useMilestones } from "./Milestones";
 import { RecentBranchBanner, useOpenMrs } from "./MrStack";
 import { DecisionCard, DecisionRow, useDeployDecision, useOpenFindings, useTriageDecision, useUnreleasedDecision, type Decision } from "./decisions";
 import { seesFindings } from "../../shell/navItems";
@@ -54,13 +55,10 @@ const hostPath = (u: string) => {
   }
 };
 
-/** Whether the project's code is there to read: its Overview then says what it holds. */
+/** Whether the project's code is there to read: the full Overview, the header's Clone. */
 const withCode = (p: S["ProjectDetail"]) => p.can_read_code && !p.empty_repo;
 
-/**
- * The Overview's head: the project's name and what it is, Clone, and under its description the
- * facts read in a glance (RepoFacts).
- */
+/** The Overview's head: the project's name and what it is, its star and Clone. */
 export function ProjectHeader({ ctx }: { ctx: Ctx }) {
   const { p } = ctx;
   const { user } = useSession();
@@ -91,7 +89,6 @@ export function ProjectHeader({ ctx }: { ctx: Ctx }) {
         {withCode(p) && <CloneMenu ctx={ctx} gitRef={p.default_branch ?? "main"} small />}
       </div>
       {p.description && <p className="repo-desc">{p.description}</p>}
-      {withCode(p) && <RepoFacts ctx={ctx} />}
     </div>
   );
 }
@@ -142,58 +139,37 @@ function StarButton({ p }: { p: S["ProjectDetail"] }) {
   );
 }
 
-/** A fact still on its way: its place kept, so the line does not move when it comes. */
-const Pending = ({ width }: { width: number }) => <span className="skeleton" style={{ width }} />;
-
 /**
- * What a visitor wants to know first, in one line: whether the project lives, how much there
- * is, its latest version, under what license, in what language. Each fact says nothing until
- * it is known, and nothing at all when the project has none.
+ * The project's own address, for everyone who may see it. With code: what it is (its README)
+ * and, beside it, where it is (its default branch's pipeline, its latest release, its next
+ * milestone) and what it holds (About, the languages). Without (a Guest, an empty repository):
+ * `instead`, why, beside its latest release and next milestone; nothing of the code is asked.
  */
-function RepoFacts({ ctx }: { ctx: Ctx }) {
-  const { p } = ctx;
-  const ref = p.default_branch ?? "main";
-  const stats = useRepoStats(p.id, ref);
-  const releases = useReleases(p.id);
-  const license = useLicense(ctx, ref);
-  const latest = releases.data?.[0];
-  const language = stats.data?.languages[0]?.name;
+export function Overview({ ctx, instead }: { ctx: Ctx; instead: ReactNode }) {
+  return withCode(ctx.p) ? <CodeOverview ctx={ctx} /> : <CodelessOverview ctx={ctx} instead={instead} />;
+}
+
+/** Where it is's milestone: the one due next, or one without a date when none has one. */
+const shownMilestone = (list: S["Milestone"][] = []) => nextMilestone(list) ?? list[0];
+
+function CodelessOverview({ ctx, instead }: { ctx: Ctx; instead: ReactNode }) {
+  const milestones = useMilestones(ctx.p.id, "active");
+  // a release reads without the code (a Guest's too)
+  const releases = useReleases(ctx.p.id);
+  if (awaiting(milestones) || awaiting(releases)) return <Spinner page />;
   return (
-    <p className="repo-facts">
-      <span>
-        Active <strong>{timeAgo(p.last_activity_at)}</strong>
-      </span>
-      {stats.isLoading ? (
-        <Pending width={84} />
-      ) : (
-        stats.data && (
-          <span>
-            <strong>{stats.data.commit_count.toLocaleString()}</strong> commit{stats.data.commit_count === 1 ? "" : "s"}
-          </span>
-        )
-      )}
-      {releases.isLoading ? (
-        <Pending width={150} />
-      ) : (
-        latest && (
-          <span>
-            Latest release <strong>{latest.tag_name}</strong>, {timeAgo(latest.released_at)}
-          </span>
-        )
-      )}
-      {license.isLoading ? <Pending width={84} /> : license.name && <span>{license.name}</span>}
-      {stats.isLoading ? <Pending width={60} /> : language && <strong>{language}</strong>}
-    </p>
+    <div className="repo-layout overview">
+      <div className="repo-main stack">{instead}</div>
+      <div className="overview-side">
+        <WhereItIs ctx={ctx} release={releases.data?.[0]} milestone={shownMilestone(milestones.data)} />
+      </div>
+    </div>
   );
 }
 
-/**
- * The project's own address: what it is (its README) and, beside it, where it is (its default
- * branch's pipeline, its latest release, its next milestone) and what it holds (About, the
- * languages). Asked together and waited for: nothing moves once it shows. On a phone, where it is
- * comes first, then the README, then the rest.
- */
-export function Overview({ ctx }: { ctx: Ctx }) {
+/** Asked together and waited for: nothing moves once it shows. On a phone, where it is comes
+ *  first, then the README, then the rest. */
+function CodeOverview({ ctx }: { ctx: Ctx }) {
   const { p } = ctx;
   const ref = p.default_branch ?? "main";
   const pipeline = useLatestPipeline(p.id, ref);
@@ -216,12 +192,12 @@ export function Overview({ ctx }: { ctx: Ctx }) {
       <div className="repo-main stack">
         <RecentBranchBanner ctx={ctx} />
         <ForYou decisions={forYou.decisions} />
-        {withCode(p) && !!entries.root.data?.entries.length && <CodeGlance ctx={ctx} gitRef={ref} tree={entries.root.data} />}
+        {!!entries.root.data?.entries.length && <CodeGlance ctx={ctx} gitRef={ref} tree={entries.root.data} />}
         {readme.data && <ReadmeCard ctx={ctx} gitRef={ref} readme={readme.data} />}
       </div>
       <div className="overview-side">
         <ActivityCard ctx={ctx} c={contributors.data} />
-        <WhereItIs ctx={ctx} pipeline={pipeline.data?.[0]} release={releases.data?.[0]} milestone={nextMilestone(milestones.data ?? []) ?? milestones.data?.[0]} />
+        <WhereItIs ctx={ctx} pipeline={pipeline.data?.[0]} release={releases.data?.[0]} milestone={shownMilestone(milestones.data)} />
         <AboutCard ctx={ctx} gitRef={ref} />
         <RepoLanguages ctx={ctx} gitRef={ref} />
       </div>
@@ -285,15 +261,10 @@ function CodeGlance({ ctx, gitRef, tree }: { ctx: Ctx; gitRef: string; tree: S["
  */
 function useForYou(ctx: Ctx, latest: S["ReleaseDto"] | undefined) {
   const { p } = ctx;
-  // the same request as the menu's note on Deploy
-  const envs = useQuery({
-    queryKey: ["environments", p.id, false],
-    queryFn: () => api.get<S["EnvironmentRow"][]>(`/projects/${p.id}/environments?state=available`),
-    enabled: p.can_read_code,
-  });
-  const prod = (envs.data ?? []).filter((e) => e.tier === "production");
-  const env = prod.find((e) => e.last_deployment?.status === "failed") ?? prod.find((e) => e.last_deployment?.status === "blocked");
-  const deploy = useDeployDecision(ctx, env, env?.last_deployment);
+  // production that failed or waits, as the menu's note says it: the same answer (the server's rule)
+  const attention = useQuery(attentionQuery(p.id));
+  const env = attention.data?.production ?? undefined;
+  const deploy = useDeployDecision(ctx, env, env?.deployment);
   const findings = useOpenFindings(ctx, seesFindings(p));
   const triage = useTriageDecision(ctx, findings.data?.counts, findings.data?.findings);
   const unreleased = useUnreleasedDecision(ctx, latest);
@@ -301,7 +272,7 @@ function useForYou(ctx: Ctx, latest: S["ReleaseDto"] | undefined) {
   const decisions = all.map((a) => a.decision).filter((d): d is Decision => !!d);
   return {
     decisions: [...decisions.filter((d) => d.late), ...decisions.filter((d) => !d.late)],
-    pending: awaiting(envs) || awaiting(findings) || all.some((a) => a.pending),
+    pending: awaiting(attention) || awaiting(findings) || all.some((a) => a.pending),
   };
 }
 

@@ -7,6 +7,7 @@ import { fetchers, keys } from "../../prefetch";
 import { awaiting, CopyField, NotFound, Q, Spinner } from "../../components/ui";
 import { KeepNav, useSetNav } from "../../shell/nav";
 import { useCiLive } from "../../shell/live";
+import { READ_WITHOUT_CODE } from "../../shell/navItems";
 import { Blob, FolderAside, FolderView, useBranches, useResolved } from "./Code";
 import { useFilesTree } from "./filesTree";
 import { Overview, ProjectHeader } from "./Overview";
@@ -193,7 +194,7 @@ export function ProjectPage({ id, fullPath, rest }: { id: number; fullPath: stri
   const top = rest.split("/")[0];
   // the Smart View's graph takes the room a wide screen has; the web IDE, the whole window
   return (
-    <div className={top === "smart_view" ? "page wide" : top === "ide" ? "page page-ide" : "page"}>
+    <div className={top === "smart_view" ? "page wide" : top === "ide" ? "page page-ide" : ["tree", "blob", "blame"].includes(top) ? "page page-code" : "page"}>
       {q.isLoading && <KeepNav />}
       <Q q={q}>
         {(p) => {
@@ -207,14 +208,15 @@ export function ProjectPage({ id, fullPath, rest }: { id: number; fullPath: stri
               {section === "" && <ProjectHeader ctx={ctx} />}
               <ArchivedBanner p={p} />
               <StorageBanner p={p} />
-              {!p.can_read_code && !["members", "issues", "labels", "milestones"].includes(section) ? (
-                <p className="muted">You can see this project but not its code. Ask a maintainer for the Reporter role.</p>
-              ) : p.empty_repo && ["", "tree", "blob", "commits", "merge_requests", "pipelines", "smart_view", "ide"].includes(section) ? (
+              {/* the Overview is everyone's: without code it says why, beside what they may read */}
+              {!p.can_read_code && !READ_WITHOUT_CODE.includes(section) ? (
+                <NoCode />
+              ) : p.empty_repo && ["tree", "blob", "commits", "merge_requests", "pipelines", "smart_view", "ide"].includes(section) ? (
                 <EmptyRepo p={p} />
               ) : (
                 // a section still loading: a spinner here, the header and sidebar stay
                 <Suspense fallback={<Spinner page />}>
-                  {section === "" && <Overview ctx={ctx} />}
+                  {section === "" && <Overview ctx={ctx} instead={p.can_read_code ? <EmptyRepo p={p} /> : <NoCode />} />}
                   {/* one layout for a folder, a file and its blame: the files beside them stay as you go */}
                   {(section === "tree" || section === "blob" || section === "blame") && (
                     <CodeLayout ctx={ctx} kind={section === "tree" ? "tree" : "blob"} blame={section === "blame"} refAndPath={tail}>
@@ -388,6 +390,8 @@ export function CloneBox({ p }: { p: S["ProjectDetail"] }) {
     </div>
   );
 }
+
+const NoCode = () => <p className="muted">You can see this project but not its code. Ask a maintainer for the Reporter role.</p>;
 
 function EmptyRepo({ p }: { p: S["ProjectDetail"] }) {
   const branch = p.default_branch ?? "main";

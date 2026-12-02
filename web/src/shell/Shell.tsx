@@ -28,6 +28,7 @@ import {
   User,
 } from "lucide-react";
 import { api, filesLink, qs, type S } from "../api/client";
+import { daysUntil, nextDue } from "../dates";
 import { useSession, wasSignedIn } from "../session";
 import { useToast } from "./toast";
 import { usePref, useTheme } from "./theme";
@@ -37,7 +38,7 @@ import { HoverCards } from "../components/HoverCards";
 import { Avatar, FrameNames, Spinner, Tile } from "../components/ui";
 import { ResendLink } from "../components/ResendLink";
 import { Logo } from "../components/Logo";
-import { fetchers, keys, useMyGroups, useMyProjects, usePrefetch, useStarred, useWork, type PrefetchTarget } from "../prefetch";
+import { attentionQuery, fetchers, keys, useMyGroups, useMyProjects, usePrefetch, useStarred, useWork, type PrefetchTarget } from "../prefetch";
 import { useRecentProjects, useRememberProject, type RecentProject } from "./recent";
 import { ADMIN_ICONS, PROFILE_ICONS, areaItems, groupItems, hasSubMenu, newItems, projectItems, type Item } from "./navItems";
 import { IS_MAC, MOD } from "./platform";
@@ -175,7 +176,7 @@ function levelOf(nav: Nav, area: Area | null, sub?: string): { key: string; dept
  * read from the address: a project's home is also Code's Files page, and it shows the
  * project's menu when the project is opened, Code's once Code is chosen. So:
  * - choosing a section with pages of its own (`openSub`) opens its first one and its menu;
- * - Back (`back`) shows the project's menu again, the page staying;
+ * - Back goes to the project's Overview, which shows the project's menu;
  * - any other way to a page (a link, the palette, Back in the browser) keeps the menu while
  *   the page is in its section, and else opens the section's own, but on the project's home.
  * It changes only on a page of the project the frame shows: on the way to another one (its
@@ -190,23 +191,18 @@ function useSubMenu(nav: Nav) {
   const inside = !!p && (pathname === web || pathname.startsWith(`${web}/`));
   const route = inside ? items.find((it) => isCurrent(it, pathname)) : undefined;
   const key = `${p?.id ?? 0}:${pathname}`;
-  // `closed`: the section's pages Back left on this page (the page keeps their names, useFrameNames)
-  const [st, setSt] = useState<{ key: string; project: number; open: string | null; closed: string | null }>({ key: "", project: 0, open: null, closed: null });
+  const [st, setSt] = useState<{ key: string; project: number; open: string | null }>({ key: "", project: 0, open: null });
   if (p && inside && st.key !== key) {
     // the project's own address is its Overview, which has no pages of its own: the project's menu
     const keep = st.project === p.id && st.open != null && route?.label === st.open;
-    setSt({ key, project: p.id, open: keep ? st.open : hasSubMenu(route) ? route!.label : null, closed: null });
+    setSt({ key, project: p.id, open: keep ? st.open : hasSubMenu(route) ? route!.label : null });
   }
   const find = (label: string | null) => (p && st.project === p.id && label ? (items.find((it) => it.label === label && hasSubMenu(it)) ?? null) : null);
   return {
     route,
     open: find(st.open),
-    closed: find(st.closed),
     openSub: (label: string) => {
-      if (p) setSt({ key, project: p.id, open: label, closed: null });
-    },
-    back: () => {
-      if (p) setSt({ key, project: p.id, open: null, closed: st.open });
+      if (p) setSt({ key, project: p.id, open: label });
     },
   };
 }
@@ -506,16 +502,6 @@ function sectionOf(items: Item[], pathname: string): { section?: Item; tab?: Ite
  *  say nothing. */
 type SideNote = { text: string; tone?: "danger" | "warn" };
 
-/** Days from today to a date (`YYYY-MM-DD`), in the reader's own days. */
-function daysTo(d: string) {
-  const [y, m, dd] = d.split("-").map(Number);
-  const now = new Date();
-  return Math.round((new Date(y, m - 1, dd).getTime() - new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime()) / 86_400_000);
-}
-
-/** Their notes are kept a minute: the menu asks on every page of the project. */
-const NOTE_STALE_MS = 60_000;
-
 /**
  * The notes of a project's pages, by the address of the entry that says it (`Item.to`).
  * Asked while the menu shows (`on`: a wide screen, or the drawer open), each only where
@@ -541,12 +527,7 @@ function useSideNotes(p: S["ProjectDetail"] | null, ref: string, sections: Item[
   // server's rule); asked on every page of the project: its menu shows the notes, and on a phone
   // its bar. Read again after a write to the project (main.tsx), on a CI event (useCiLive), and on
   // a page change once it is a little old, so a note never says what the page no longer does
-  const attention = useQuery({
-    queryKey: ["attention", id],
-    queryFn: () => api.get<S["ProjectAttention"]>(`/projects/${id}/attention`),
-    enabled: !!p,
-    staleTime: NOTE_STALE_MS,
-  });
+  const attention = useQuery({ ...attentionQuery(id), enabled: !!p });
   const { dataUpdatedAt, refetch } = attention;
   useEffect(() => {
     if (dataUpdatedAt && Date.now() - dataUpdatedAt > NOTE_FRESH_MS) void refetch();
@@ -598,8 +579,8 @@ function useSideNotes(p: S["ProjectDetail"] | null, ref: string, sections: Item[
   const c = a?.findings;
   if (c && c.critical + c.high > 0) note(`${web}/-/security`, { text: [c.critical > 0 && `${c.critical} critical`, c.high > 0 && `${c.high} high`].filter(Boolean).join(" · ") });
   // the next milestone due: once it is two weeks away, or late
-  const next = a?.next_milestone;
-  const days = next ? daysTo(next.due_date) : Infinity;
+  const next = nextDue(a?.milestones ?? []);
+  const days = next ? daysUntil(next.due_date) : Infinity;
   if (next && days < 0) note(`${web}/-/milestones`, { text: `${next.title} is late`, tone: "warn" });
   else if (next && days <= 14) note(`${web}/-/milestones`, { text: `${next.title} ${days === 0 ? "today" : days === 1 ? "tomorrow" : `in ${days} days`}` });
   if (a && a.assigned_issues > 0) note(`${web}/-/issues`, { text: `${a.assigned_issues} assigned to you` });
@@ -639,8 +620,7 @@ function frameItems(nav: Nav, area: Area | null): Item[] {
  *  then leaves its title to assistive tech: the section's pages' heading and the page's entry
  *  in a sub-menu, else the page's entry. None while the menu shows no words: folded, or on a
  *  small screen, where it is a drawer. What the menu does on a page does not show a title in
- *  place, which would push the page down under the pointer: after Back the page keeps the
- *  names of the section's pages it left, and a fold counts from the next page. */
+ *  place, which would push the page down under the pointer: a fold counts from the next page. */
 function useFrameNames(sub: SubMenu, folded: boolean, narrow: boolean): string[] {
   const { nav, area } = useShellView();
   const { pathname } = useLocation();
@@ -649,7 +629,7 @@ function useFrameNames(sub: SubMenu, folded: boolean, narrow: boolean): string[]
   const words = !narrow && !(fold.pathname === pathname ? fold.folded : folded);
   let names: (string | undefined)[] = [];
   if (words) {
-    const pages = sub.open ?? sub.closed;
+    const pages = sub.open;
     if (nav.kind === "project") names = pages ? [pages.label, pages.children?.find((c) => isCurrent(c, pathname))?.label] : [sub.route?.label];
     else names = [frameItems(nav, area).find((it) => isCurrent(it, pathname))?.label];
   }
@@ -827,20 +807,20 @@ function Sidebar({
   };
   const backLink =
     nav.kind === "project" && open ? (
-      // back to the project's menu: the page stays, and so does the drawer
-      <button
-        type="button"
+      // back to the project: its Overview, whose menu is the project's (useSubMenu)
+      <Link
+        to={`/${nav.project.full_path}`}
         className="side-link back"
         onClick={() => {
           focusIn.current = true;
-          sub.back();
+          closeMobile();
         }}
-        title={`Back to ${nav.project.name}'s menu`}
-        aria-label={`Back to ${nav.project.name}'s menu`}
+        title={`Back to ${nav.project.name}'s Overview`}
+        aria-label={`Back to ${nav.project.name}'s Overview`}
       >
         <ChevronLeft size={16} />
-        <span className="side-label grow">{nav.project.name}</span>
-      </button>
+        <span className="side-label grow">Overview</span>
+      </Link>
     ) : (
       back && (
         <Link to={back.to} className="side-link back" {...backPf} onClick={closeMobile} title={back.title} aria-label={back.title}>

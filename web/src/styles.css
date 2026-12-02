@@ -3697,23 +3697,6 @@ kbd {
   gap: 14px;
   min-width: 0;
 }
-/* the facts under its description, read in a glance; one still on its way keeps its place */
-.repo-facts {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 4px 16px;
-  margin: 10px 0 0;
-  color: var(--text-muted);
-  font-size: 13.5px;
-}
-.repo-facts strong {
-  color: var(--text);
-  font-weight: 600;
-}
-.repo-facts .skeleton {
-  height: 12px;
-}
 /* a decision as a row (the Overview's For you, after the first): its icon, red when it failed */
 .decision-row .row-icon {
   color: var(--text-muted);
@@ -6141,14 +6124,21 @@ a.status-badge:hover {
 
 /* a folder, a file or its blame with the project's files beside them (pages/project/FileTree.tsx);
    on a screen too narrow for both, the files go */
+/* on a big screen the code stays in the middle, as wide as a page's, the files in the room on its
+   left: the page is wider by twice the tree, the code grows first (to a page's width), then the
+   last column, the tree's twin, takes what is left. Narrower, that column is empty and the code
+   takes the rest, as before */
+.page.page-code {
+  max-width: 1740px;
+}
 .code-layout {
   display: grid;
-  grid-template-columns: 250px minmax(0, 1fr);
+  grid-template-columns: 250px minmax(0, 1160px) minmax(0, 1fr);
   gap: 20px;
   align-items: start;
 }
 .code-layout.tree-hidden {
-  grid-template-columns: 30px minmax(0, 1fr);
+  grid-template-columns: 30px minmax(0, 1fr) 30px;
   gap: 12px;
 }
 @media (max-width: 1199px) {

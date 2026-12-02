@@ -72,6 +72,8 @@ export const keys = {
   blob: (pid: number, commit: string, path: string, ref: string) => ["blob", pid, commit, path, ref] as const,
   mr: (pid: number, iid: number) => ["mr", pid, iid] as const,
   group: (id: number) => ["group", id] as const,
+  /** what needs attention in a project: the menu's notes and the Overview's For you */
+  attention: (pid: number) => ["attention", pid] as const,
 };
 
 const base = (pid: number) => `/projects/${pid}/repository`;
@@ -84,9 +86,14 @@ export const fetchers = {
   project: (id: number) => api.get<S["ProjectDetail"]>(`/projects/${id}`),
   pathResolve: (path: string) => api.get<S["Resolved"]>(`/resolve${qs({ path })}`),
   group: (id: number) => api.get<S["GroupDetail"]>(`/groups/${id}`),
+  attention: (pid: number) => api.get<S["ProjectAttention"]>(`/projects/${pid}/attention`),
 };
 
 const STALE = 30_000;
+
+/** What needs attention in a project, one request for the menu's notes and the Overview's For
+ *  you: kept a minute, as the menu asks on every page of the project. */
+export const attentionQuery = (pid: number) => ({ queryKey: keys.attention(pid), queryFn: () => fetchers.attention(pid), staleTime: 60_000 });
 
 async function prefetchCode(qc: QueryClient, pid: number, kind: "tree" | "blob", refAndPath: string) {
   const res = await qc.fetchQuery({ queryKey: keys.resolve(pid, refAndPath), queryFn: () => fetchers.resolve(pid, refAndPath), staleTime: 5_000 });

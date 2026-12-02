@@ -100,6 +100,11 @@ const SETTINGS_ICONS: Record<SettingsSlug, ReactNode> = {
 /** Findings are for Developers and above: the Security entry, the Overview's triage. */
 export const seesFindings = (p: S["ProjectDetail"]) => p.can_push || p.can_admin || ["developer", "maintainer", "owner"].includes(p.access_level);
 
+/** The sections (a project's address's first segment) a reader without its code may open: the
+ *  rest are its code's, CI's and what is built from them. The menu leaves the others out, and
+ *  the project's page says why at their address (pages/project/Project.tsx). */
+export const READ_WITHOUT_CODE = ["", "members", "issues", "labels", "milestones", "releases"];
+
 /** Whether a section opens a sub-menu of its own pages: when it lists two or more. */
 export const hasSubMenu = (it?: Item) => (it?.children?.length ?? 0) > 1;
 
@@ -114,6 +119,9 @@ export function projectItems(p: S["ProjectDetail"], ref: string, mrCount?: numbe
   const ide = p.can_write_repository ? [{ to: refLink(web, "ide", ref), label: "Web IDE", match: sec("ide"), words: "editor edit files" }] : [];
   const schedules = p.can_push ? [{ to: `${web}/-/pipeline_schedules`, label: "Schedules", icon: <CalendarClock size={16} />, match: sec("pipeline_schedules") }] : [];
   const developer = seesFindings(p);
+  // a Guest's: what they may read without the code (READ_WITHOUT_CODE)
+  const readsCode = p.can_read_code;
+  const ifCode = <T,>(xs: T[]) => (readsCode ? xs : []);
   // the audit log is for Maintainers and above, with the findings
   const audit = p.can_admin ? [{ to: `${web}/-/audit`, label: "Audit log", icon: <ScrollText size={16} />, match: sec("audit") }] : [];
   const security = developer
@@ -130,7 +138,7 @@ export function projectItems(p: S["ProjectDetail"], ref: string, mrCount?: numbe
   return [
     // the project's own address: what it is, how it is doing, what waits for you
     { to: web, label: "Overview", icon: <LayoutDashboard size={16} />, match: new RegExp(`^/${esc}/?$`), words: "home summary readme about dashboard", home: true },
-    {
+    ...ifCode([{
       to: filesLink(web, ref),
       label: "Code",
       icon: <Code2 size={16} />,
@@ -146,7 +154,7 @@ export function projectItems(p: S["ProjectDetail"], ref: string, mrCount?: numbe
       // opened from what they serve: Compare from a branch, a release or the commits; the web
       // IDE from Clone and from a file's header
       unlisted: [{ to: `${web}/-/compare`, label: "Compare", match: sec("compare"), words: "diff" }, ...ide],
-    },
+    }]),
     // milestones and labels gather merge requests too, but are planned with the issues
     {
       to: `${web}/-/issues`,
@@ -160,38 +168,45 @@ export function projectItems(p: S["ProjectDetail"], ref: string, mrCount?: numbe
         { to: `${web}/-/labels`, label: "Labels", icon: <Tags size={16} />, match: sec("labels") },
       ],
     },
-    { to: `${web}/-/merge_requests`, label: "Merge requests", icon: <GitMerge size={16} />, count: mrCount, match: sec("merge_requests"), words: "mr pr pull" },
-    {
+    ...ifCode([
+      { to: `${web}/-/merge_requests`, label: "Merge requests", icon: <GitMerge size={16} />, count: mrCount, match: sec("merge_requests"), words: "mr pr pull" },
+      {
       to: `${web}/-/pipelines`,
       label: "Pipelines",
       icon: <Workflow size={16} />,
       match: sec("pipelines|jobs|pipeline_schedules"),
       words: "ci jobs builds",
       children: [{ to: `${web}/-/pipelines`, label: "Pipelines", icon: <Workflow size={16} />, match: sec("pipelines|jobs") }, ...schedules],
-    },
-    // what the project ships, and where: its releases, its images, its environments
-    {
-      to: `${web}/-/releases`,
-      label: "Deploy",
-      icon: <Rocket size={16} />,
-      match: sec("releases|container_registry|environments"),
-      children: [
-        { to: `${web}/-/releases`, label: "Releases", icon: <Rocket size={16} />, match: sec("releases") },
-        { to: `${web}/-/container_registry`, label: "Container registry", icon: <Container size={16} />, match: sec("container_registry"), words: "docker images" },
-        { to: `${web}/-/environments`, label: "Environments", icon: <Globe size={16} />, match: sec("environments") },
-      ],
-    },
+      },
+    ]),
+    // what the project ships, and where: its releases, its images, its environments; without
+    // the code, its releases alone
+    readsCode
+      ? {
+          to: `${web}/-/releases`,
+          label: "Deploy",
+          icon: <Rocket size={16} />,
+          match: sec("releases|container_registry|environments"),
+          children: [
+            { to: `${web}/-/releases`, label: "Releases", icon: <Rocket size={16} />, match: sec("releases") },
+            { to: `${web}/-/container_registry`, label: "Container registry", icon: <Container size={16} />, match: sec("container_registry"), words: "docker images" },
+            { to: `${web}/-/environments`, label: "Environments", icon: <Globe size={16} />, match: sec("environments") },
+          ],
+        }
+      : { to: `${web}/-/releases`, label: "Releases", icon: <Rocket size={16} />, match: sec("releases") },
     ...security,
     // looked at now and then, at the bottom with Members and Settings (after every section, so
     // the More sheet on a phone draws its rule once); its pages are tabs on the page itself
-    {
-      to: `${web}/-/analytics`,
-      label: "Analytics",
-      icon: <ChartColumn size={16} />,
-      match: sec("analytics"),
-      words: "insights metrics statistics stats health ci coverage pipelines contributors",
-      bottom: true,
-    },
+    ...ifCode([
+      {
+        to: `${web}/-/analytics`,
+        label: "Analytics",
+        icon: <ChartColumn size={16} />,
+        match: sec("analytics"),
+        words: "insights metrics statistics stats health ci coverage pipelines contributors",
+        bottom: true,
+      },
+    ]),
     { to: `${web}/-/members`, label: "Members", icon: <Users size={16} />, match: sec("members"), words: "people team", bottom: true },
     ...(p.can_admin
       ? [

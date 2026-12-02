@@ -52,7 +52,8 @@ const queryClient = new QueryClient({
 });
 
 setOnMineChanged(() => refreshMine(queryClient));
-// what needs attention in a project (its menu's notes) after a write to it: once per burst
+// what needs attention in a project (its menu's notes, the Overview's For you) after a write to
+// it: once per burst
 const attentionTimers = new Map<number, number>();
 setOnProjectWrite((id) => {
   window.clearTimeout(attentionTimers.get(id));

@@ -798,7 +798,7 @@ function BlobMore({ ctx, res, name, text, raw, onCopy, copied, onCopyLink, linkC
             {ctx.p.can_write_repository && (
               <>
                 <BMenu.Separator className="dropdown-sep" />
-                <BMenu.LinkItem className="dropdown-item danger" closeOnClick render={<Link to={`${ctx.web}/-/delete/${res.ref}/${res.path}`} />}>
+                <BMenu.LinkItem className="dropdown-item danger" closeOnClick render={<Link to={refLink(ctx.web, "delete", res.ref, res.path)} />}>
                   <Trash2 size={14} aria-hidden /> Delete this file
                 </BMenu.LinkItem>
               </>
@@ -909,7 +909,7 @@ function BlobView({ ctx, res, blame }: { ctx: Ctx; res: S["RefResolved"]; blame:
                     </Link>
                   )}
                   {ctx.p.can_write_repository && (
-                    <Link className="icon-btn" to={`${ctx.web}/-/delete/${res.ref}/${res.path}`} title="Delete this file" aria-label="Delete this file">
+                    <Link className="icon-btn" to={refLink(ctx.web, "delete", res.ref, res.path)} title="Delete this file" aria-label="Delete this file">
                       <Trash2 size={16} />
                     </Link>
                   )}
