@@ -181,7 +181,9 @@ export function projectItems(p: S["ProjectDetail"], ref: string, mrCount?: numbe
         { to: `${web}/-/environments`, label: "Environments", icon: <Globe size={16} />, match: sec("environments") },
       ],
     },
-    // its pages are tabs on the page itself
+    ...security,
+    // looked at now and then, at the bottom with Members and Settings (after every section, so
+    // the More sheet on a phone draws its rule once); its pages are tabs on the page itself
     {
       to: `${web}/-/analytics`,
       label: "Analytics",
@@ -190,7 +192,6 @@ export function projectItems(p: S["ProjectDetail"], ref: string, mrCount?: numbe
       words: "insights metrics statistics stats health ci coverage pipelines contributors",
       bottom: true,
     },
-    ...security,
     { to: `${web}/-/members`, label: "Members", icon: <Users size={16} />, match: sec("members"), words: "people team", bottom: true },
     ...(p.can_admin
       ? [

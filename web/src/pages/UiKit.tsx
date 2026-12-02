@@ -98,6 +98,15 @@ export function UiKit() {
           </Badge>
           <Badge>bot</Badge>
         </div>
+        <div className="ui-kit-row">
+          <span className="pill ref-mark">
+            <Star size={11} aria-hidden /> default
+          </span>
+          <span className="pill ref-mark">
+            <Shield size={11} aria-hidden /> protected
+          </span>
+          <span className="muted small">In a list of branches or tags, the marks to find at a glance: the text's color, a step stronger, still uncolored (.pill.ref-mark).</span>
+        </div>
       </Section>
 
       <Section title="References" description="A branch, a tag, a commit, a milestone: a grey chip in mono, clickable, the same on every page (.ref-chip, .sha, .milestone-chip).">

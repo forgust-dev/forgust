@@ -7,7 +7,7 @@ paths:
 - One shape per family, one color per meaning. The `/-/ui` page (`src/pages/UiKit.tsx`) shows every family with the real components: reuse what it shows, and update it when a family changes
 - State (open, merged, running, failed): a pill tinted with its tone, its icon and its word: `StateBadge`, or `StateOf` with `mrLook`/`issueLook` (`components/states.tsx`); `StateMark` (icon alone) in dense lists; CI uses `StatusBadge`/`StatusIcon`
 - Label: `LabelChip`, the only family in free colors (the team's own)
-- Attribute (visibility, role, protected, default, a kind): a fine grey outline, never colored (`Badge`, `.pill`); if it changes over time it is a state
+- Attribute (visibility, role, protected, default, a kind): a fine grey outline, never colored (`Badge`, `.pill`); if it changes over time it is a state; in a list of branches or tags, default and protected take `.pill.ref-mark` (the text's color, 600), and the default branch comes first, its name in bold
 - Reference (branch, tag, commit, milestone): a grey mono chip, the same on every page (`.ref-chip`, `.sha`, `.milestone-chip`)
 - Counter: a small grey number right after what it counts (`.tab-count`, `.section-count`); only unread (`.inbox-count`) is colored
 - Tones (`Tone` in `components/ui.tsx`, tokens in `src/styles.css` with `-soft` and dark values): `ok` green fine, `danger` red broke, `warn` amber waits or needs care, `info` blue runs, `merged` violet, `neutral` grey nothing to say
