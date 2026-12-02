@@ -110,6 +110,34 @@ test("your work keeps review requests you already reviewed apart from those wait
   }
 });
 
+test("a comment given as a reviewer takes the menu's \"to review\" note down at once", async ({ page }) => {
+  test.skip(isMobile(page), "the menu's notes are in the drawer there; the desktop run covers it");
+  const call = await apiCall(page);
+  const project = await call("get", `/resolve?path=${P.slice(1)}`);
+  const me = await call("get", `/users/${ADMIN}`);
+  const mr2 = `/projects/${project.id}/merge_requests/2`;
+  const entry = page.locator(".sidebar .side-link", { hasText: "Merge requests" });
+  const waiting = async () => Number(/(\d+) to review/.exec(await entry.innerText())?.[1] ?? 0);
+  // !2 is shared: whatever happens, leave no reviewer and no comment behind
+  let note: { id: number } | null = null;
+  try {
+    await call("put", mr2, { reviewer_ids: [] });
+    await call("put", mr2, { reviewer_ids: [me.id] });
+    await page.goto(`${MR}/2`);
+    await expect(entry).toContainText(/\d+ to review/);
+    const before = await waiting();
+    const posted = page.waitForResponse((r) => r.request().method() === "POST" && /\/merge_requests\/2\/notes$/.test(r.url()));
+    await page.getByRole("textbox", { name: /comment/i }).last().fill("Looked at it.");
+    await page.getByRole("button", { name: "Comment", exact: true }).click();
+    note = await (await posted).json();
+    // the comment is the admin's review: one less waits, without leaving the page
+    await expect.poll(waiting).toBe(before - 1);
+  } finally {
+    if (note) await call("delete", `${mr2}/notes/${note.id}`);
+    await call("put", mr2, { reviewer_ids: [] });
+  }
+});
+
 test("references in a comment preview link to what they name", async ({ page }) => {
   await page.goto(`${MR}/2`);
   const box = page.getByRole("textbox", { name: /comment/i }).last();

@@ -467,6 +467,8 @@ function MrAside({ ctx, m }: { ctx: Ctx; m: S["MrDetail"] }) {
   const act = useAct(() => {
     qc.invalidateQueries({ queryKey: ["mr", ctx.p.id, m.iid] });
     qc.invalidateQueries({ queryKey: ["mrs", ctx.p.id] });
+    // a review given or asked changes what waits for whom: Home, and the menu's "N to review"
+    qc.invalidateQueries({ queryKey: ["work"] });
   });
   return (
     <aside className="mr-aside" aria-label="Merge request details">
@@ -1079,7 +1081,11 @@ function Thread({ ctx, m, root, replies, boxed }: { ctx: Ctx; m: S["MrDetail"]; 
   const [open, setOpen] = useState(false);
   const [error, setError] = useState<unknown>(null);
   const path = `/projects/${ctx.p.id}/merge_requests/${m.iid}`;
-  const refresh = () => qc.invalidateQueries({ queryKey: ["mr", ctx.p.id, m.iid] });
+  const refresh = () => {
+    qc.invalidateQueries({ queryKey: ["mr", ctx.p.id, m.iid] });
+    // a reviewer's reply counts as their review (what waits for them changes)
+    qc.invalidateQueries({ queryKey: ["work"] });
+  };
   const send = async (e: FormEvent) => {
     e.preventDefault();
     try {
@@ -1259,6 +1265,8 @@ function Activity({ ctx, m, notes }: { ctx: Ctx; m: S["MrDetail"]; notes: S["Not
       // History hides comments: back to everything, so the new one shows
       if (filter === "history") setFilter("all");
       qc.invalidateQueries({ queryKey: ["mr", ctx.p.id, m.iid] });
+      // a reviewer's comment counts as their review (what waits for them changes)
+      qc.invalidateQueries({ queryKey: ["work"] });
     } catch (err) {
       setError(err);
     }
@@ -1528,7 +1536,12 @@ function Changes({ ctx, m }: { ctx: Ctx; m: S["MrDetail"] }) {
             threads,
             unresolved,
             composer: (_key, pos: NewComment, close) => (
-              <Composer projectId={ctx.p.id} path={path} version={version} pos={pos} canInternal={m.can_comment_internal} close={close} onDone={() => qc.invalidateQueries({ queryKey: ["mr", ctx.p.id, m.iid] })} />
+              <Composer projectId={ctx.p.id} path={path} version={version} pos={pos} canInternal={m.can_comment_internal} close={close} onDone={() => {
+                  qc.invalidateQueries({ queryKey: ["mr", ctx.p.id, m.iid] });
+                  // a reviewer's line comment counts as their review
+                  qc.invalidateQueries({ queryKey: ["work"] });
+                }}
+              />
             ),
           }
         : undefined,
