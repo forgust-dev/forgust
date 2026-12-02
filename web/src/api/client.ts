@@ -22,6 +22,13 @@ export function setCsrf(token: string | null) {
 // arrives later, by its job).
 const MINE = /^\/(projects|groups)(\/\d+(\/(path|transfer|archive|unarchive))?)?$/;
 let onMineChanged: (() => void) | null = null;
+// Writes to a project (`/projects/<id>/…`, by its number): what needs attention in it may change
+const PROJECT_WRITE = /^\/projects\/(\d+)\//;
+let onProjectWrite: ((projectId: number) => void) | null = null;
+/** Called after each write to a project, with its id (main.tsx): its menu's notes are read again. */
+export function setOnProjectWrite(fn: (projectId: number) => void) {
+  onProjectWrite = fn;
+}
 /** Called after each write that changes the user's lists of projects or groups (main.tsx). */
 export function setOnMineChanged(fn: () => void) {
   onMineChanged = fn;
@@ -45,6 +52,8 @@ async function request<T>(method: string, path: string, body?: unknown): Promise
     throw new ApiError(res.status, data?.error ?? "error", data?.message ?? res.statusText);
   }
   if (method !== "GET" && MINE.test(path)) onMineChanged?.();
+  const wrote = method !== "GET" ? PROJECT_WRITE.exec(path) : null;
+  if (wrote) onProjectWrite?.(Number(wrote[1]));
   return data as T;
 }
 

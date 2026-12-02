@@ -399,7 +399,13 @@ function isCurrent(item: Item, pathname: string) {
   return item.match ? item.match.test(pathname) : !!matchPath({ path: item.to, end: !!item.end }, pathname);
 }
 
-function BarLink({ item, onPages }: { item: Item; onPages: (item: Item) => void }) {
+/** A section's note on a phone's bar: a dot on its icon, in the note's tone (the drawer and the
+ *  More sheet say it in words); assistive tech reads it after the section's name. */
+function BarDot({ note }: { note?: SideNote }) {
+  return note ? <span className={`bar-dot ${note.tone ?? "info"}`} aria-hidden="true" /> : null;
+}
+
+function BarLink({ item, onPages, note }: { item: Item; onPages: (item: Item) => void; note?: SideNote }) {
   const { pathname } = useLocation();
   const pf = usePrefetch(item.prefetch ?? null);
   const on = isCurrent(item, pathname);
@@ -416,8 +422,12 @@ function BarLink({ item, onPages }: { item: Item; onPages: (item: Item) => void 
         onPages(item);
       }}
     >
-      {item.icon}
+      <span className="bottom-bar-icon">
+        {item.icon}
+        <BarDot note={note} />
+      </span>
       <span className="bottom-bar-label">{item.label}</span>
+      {note && <span className="visually-hidden">: {note.text}</span>}
     </Link>
   );
 }
@@ -425,7 +435,19 @@ function BarLink({ item, onPages }: { item: Item; onPages: (item: Item) => void 
 /** The bar at the bottom of a small screen (BAR_SIZE); hidden on a wide one (styles.css).
  *  More slides up a sheet with the other sections, under the bar, which stays: tapped again,
  *  More closes it, and so do the dimmed page, Escape, a page chosen and the drawer (☰). */
-function BottomBar({ items, label, onPages, drawerOpen }: { items: Item[]; label: string; onPages: (item: Item) => void; drawerOpen: boolean }) {
+function BottomBar({
+  items,
+  notes,
+  label,
+  onPages,
+  drawerOpen,
+}: {
+  items: Item[];
+  notes: Record<string, SideNote>;
+  label: string;
+  onPages: (item: Item) => void;
+  drawerOpen: boolean;
+}) {
   const { pathname } = useLocation();
   const [more, setMore] = useState(false);
   const moreBtn = useRef<HTMLButtonElement>(null);
@@ -449,6 +471,8 @@ function BottomBar({ items, label, onPages, drawerOpen }: { items: Item[]; label
   const fits = items.length <= BAR_SIZE;
   const shown = fits ? items : items.slice(0, BAR_SIZE - 1);
   const rest = items.slice(shown.length);
+  // More's dot: the most pressing note of the sections it holds
+  const restNote = mostPressing(rest.map((it) => sectionNote(it, notes)));
   return (
     <>
       {rest.length > 0 && (
@@ -462,7 +486,7 @@ function BottomBar({ items, label, onPages, drawerOpen }: { items: Item[]; label
                 <Fragment key={it.to + it.label}>
                   {/* the project's own management (Members, Settings) after a rule */}
                   {it.bottom && i > 0 && !rest[i - 1].bottom && <span className="more-sheet-rule" aria-hidden="true" />}
-                  <SideLink item={it} collapsed={false} onNavigate={() => setMore(false)} />
+                  <SideLink item={it} collapsed={false} onNavigate={() => setMore(false)} note={sectionNote(it, notes)} />
                 </Fragment>
               ))}
             </nav>
@@ -471,7 +495,7 @@ function BottomBar({ items, label, onPages, drawerOpen }: { items: Item[]; label
       )}
       <nav className="bottom-bar" aria-label={label}>
         {shown.map((it) => (
-          <BarLink key={it.to + it.label} item={it} onPages={onPages} />
+          <BarLink key={it.to + it.label} item={it} onPages={onPages} note={sectionNote(it, notes)} />
         ))}
         {rest.length > 0 && (
           <button
@@ -483,8 +507,12 @@ function BottomBar({ items, label, onPages, drawerOpen }: { items: Item[]; label
             aria-controls="more-sheet"
             onClick={() => setMore(!more)}
           >
-            <Ellipsis size={16} aria-hidden />
+            <span className="bottom-bar-icon">
+              <Ellipsis size={16} aria-hidden />
+              <BarDot note={restNote} />
+            </span>
             <span className="bottom-bar-label">More</span>
+            {restNote && <span className="visually-hidden">: {restNote.text}</span>}
           </button>
         )}
       </nav>
@@ -523,64 +551,40 @@ const NOTE_STALE_MS = 60_000;
 const NOTES_WAIT_MS = 1500;
 /** How long, at most, notes all in wait for the browser to be idle before they show. */
 const NOTES_IDLE_MS = 300;
+/** How old the notes may be when the page changes inside the project before they are read again. */
+const NOTE_FRESH_MS = 10_000;
 
-function useSideNotes(p: S["ProjectDetail"] | null, ref: string, sections: Item[], on: boolean): Record<string, SideNote> {
+function useSideNotes(p: S["ProjectDetail"] | null, ref: string, sections: Item[]): Record<string, SideNote> {
   const { user } = useSession();
   const { pathname } = useLocation();
   const id = p?.id ?? 0;
   const main = p?.default_branch ?? "main";
   const web = p ? `/${p.full_path}` : "";
   const listed = (to: string) => sections.some((it) => it.to === to || it.children?.some((c) => c.to === to));
-  const ask = (to: string) => on && !!p && listed(to);
   const filesTo = filesLink(web, ref);
-  // merge requests waiting for your review here, as Home counts them
-  const work = useWork(ask(`${web}/-/merge_requests`) && !!user);
-  const schedules = useQuery({
-    queryKey: ["schedules", id],
-    queryFn: () => api.get<S["ScheduleDto"][]>(`/projects/${id}/pipeline_schedules`),
-    enabled: ask(`${web}/-/pipeline_schedules`),
+  // what needs attention, in one answer, each part only for whoever may read its list (the
+  // server's rule); asked on every page of the project: its menu shows the notes, and on a phone
+  // its bar. Read again after a write to the project (main.tsx), on a CI event (useCiLive), and on
+  // a page change once it is a little old, so a note never says what the page no longer does
+  const attention = useQuery({
+    queryKey: ["attention", id],
+    queryFn: () => api.get<S["ProjectAttention"]>(`/projects/${id}/attention`),
+    enabled: !!p,
     staleTime: NOTE_STALE_MS,
   });
+  const { dataUpdatedAt, refetch } = attention;
+  useEffect(() => {
+    if (dataUpdatedAt && Date.now() - dataUpdatedAt > NOTE_FRESH_MS) void refetch();
+  }, [pathname]);
   // what the web IDE keeps of this ref in this browser, not committed yet
   const inIde = /\/-\/ide(\/|$)/.test(pathname);
   const drafts = useQuery({
     queryKey: ["ide-drafts", user?.id, id, ref, inIde],
     queryFn: () => loadDrafts({ userId: user!.id, projectId: id, ref }),
-    enabled: ask(filesTo) && !!user && !!p?.can_write_repository,
+    enabled: !!p && listed(filesTo) && !!user && !!p.can_write_repository,
   });
-  const pipeline = useQuery({
-    queryKey: ["pipelines", id, "latest", main],
-    queryFn: () => api.get<S["PipelineSummary"][]>(`/projects/${id}/pipelines${qs({ ref: main, per_page: 1 })}`),
-    enabled: ask(`${web}/-/pipelines`) && !!p?.can_read_code,
-    staleTime: NOTE_STALE_MS,
-  });
-  const envs = useQuery({
-    queryKey: ["environments", id, false],
-    queryFn: () => api.get<S["EnvironmentRow"][]>(`/projects/${id}/environments?state=available`),
-    enabled: ask(`${web}/-/environments`) && !!p?.can_read_code,
-    staleTime: NOTE_STALE_MS,
-  });
-  const findings = useQuery({
-    queryKey: ["security", id, "detected", "triage"],
-    queryFn: () => api.get<S["SecurityOverview"]>(`/projects/${id}/security/findings${qs({ state: "detected", per_page: 100 })}`),
-    enabled: ask(`${web}/-/security`),
-    staleTime: NOTE_STALE_MS,
-  });
-  const milestones = useQuery({
-    queryKey: ["milestones", id, "active"],
-    queryFn: () => api.get<S["Milestone"][]>(`/projects/${id}/milestones${qs({ state: "active" })}`),
-    enabled: ask(`${web}/-/milestones`),
-    staleTime: NOTE_STALE_MS,
-  });
-  const mine = useQuery({
-    queryKey: ["issues", id, "assigned", user?.id],
-    queryFn: () => api.get<S["IssueList"]>(`/projects/${id}/issues${qs({ state: "opened", assignee_id: user!.id, per_page: 100 })}`),
-    enabled: ask(`${web}/-/issues`) && !!user,
-    staleTime: NOTE_STALE_MS,
-  });
-  // they come in together, once every one asked has answered (or after NOTES_WAIT_MS): one by
-  // one, each pushed the entries under it down again
-  const waiting = [work, schedules, drafts, pipeline, envs, findings, milestones, mine].some((q) => q.isLoading);
+  // they come in together, once both have answered (or after NOTES_WAIT_MS)
+  const waiting = attention.isLoading || drafts.isLoading;
   const [late, setLate] = useState(false);
   useEffect(() => {
     setLate(false);
@@ -609,38 +613,41 @@ function useSideNotes(p: S["ProjectDetail"] | null, ref: string, sections: Item[
   const notes: Record<string, SideNote> = {};
   if (!p) return notes;
   if (!ready || (calm.id === id && !calm.calm)) return held.current?.id === id ? held.current.notes : notes;
-  if (pipeline.data?.[0]?.status === "failed") notes[`${web}/-/pipelines`] = { text: `${main} failed`, tone: "danger" };
-  const prod = (envs.data ?? []).filter((e) => e.tier === "production");
-  const broke = prod.find((e) => e.last_deployment?.status === "failed");
-  const waits = prod.find((e) => e.last_deployment?.status === "blocked");
-  if (broke) notes[`${web}/-/environments`] = { text: `${broke.name} failed`, tone: "danger" };
-  else if (waits) notes[`${web}/-/environments`] = { text: `${waits.name} waits`, tone: "warn" };
-  const c = findings.data?.counts;
-  if (c && c.critical + c.high > 0) notes[`${web}/-/security`] = { text: [c.critical > 0 && `${c.critical} critical`, c.high > 0 && `${c.high} high`].filter(Boolean).join(" · ") };
+  const a = attention.data;
+  // a note only on an entry the menu has
+  const note = (to: string, n: SideNote) => {
+    if (listed(to)) notes[to] = n;
+  };
+  if (a?.default_branch_failed) note(`${web}/-/pipelines`, { text: `${main} failed`, tone: "danger" });
+  if (a?.production) note(`${web}/-/environments`, a.production.status === "failed" ? { text: `${a.production.name} failed`, tone: "danger" } : { text: `${a.production.name} waits`, tone: "warn" });
+  const c = a?.findings;
+  if (c && c.critical + c.high > 0) note(`${web}/-/security`, { text: [c.critical > 0 && `${c.critical} critical`, c.high > 0 && `${c.high} high`].filter(Boolean).join(" · ") });
   // the next milestone due: once it is two weeks away, or late
-  const next = (milestones.data ?? []).filter((m) => m.due_date).sort((a, b) => a.due_date!.localeCompare(b.due_date!))[0];
-  const days = next ? daysTo(next.due_date!) : Infinity;
-  if (next && days < 0) notes[`${web}/-/milestones`] = { text: `${next.title} is late`, tone: "warn" };
-  else if (next && days <= 14) notes[`${web}/-/milestones`] = { text: `${next.title} ${days === 0 ? "today" : days === 1 ? "tomorrow" : `in ${days} days`}` };
-  const n = mine.data?.issues.length ?? 0;
-  if (n > 0) notes[`${web}/-/issues`] = { text: `${n} assigned to you` };
-  const review = (work.data?.review_requests ?? []).filter((m) => m.project_id === id && (!m.review_state || m.review_state === "unreviewed")).length;
-  if (review > 0) notes[`${web}/-/merge_requests`] = { text: `${review} to review`, tone: "warn" };
+  const next = a?.next_milestone;
+  const days = next ? daysTo(next.due_date) : Infinity;
+  if (next && days < 0) note(`${web}/-/milestones`, { text: `${next.title} is late`, tone: "warn" });
+  else if (next && days <= 14) note(`${web}/-/milestones`, { text: `${next.title} ${days === 0 ? "today" : days === 1 ? "tomorrow" : `in ${days} days`}` });
+  if (a && a.assigned_issues > 0) note(`${web}/-/issues`, { text: `${a.assigned_issues} assigned to you` });
+  if (a && a.review_requests > 0) note(`${web}/-/merge_requests`, { text: `${a.review_requests} to review`, tone: "warn" });
   // a schedule still on, whose last run failed: nobody watches it run
-  const broken = (schedules.data ?? []).filter((s) => s.active && s.last_pipeline?.[1] === "failed");
-  if (broken.length) notes[`${web}/-/pipeline_schedules`] = { text: broken.length > 1 ? `${broken.length} failed` : `${broken[0].description} failed`, tone: "danger" };
+  const broken = a?.failed_schedules ?? [];
+  if (broken.length) note(`${web}/-/pipeline_schedules`, { text: broken.length > 1 ? `${broken.length} failed` : `${broken[0]} failed`, tone: "danger" });
   const files = drafts.data ? Object.keys(drafts.data.drafts).length : 0;
-  if (files > 0) notes[filesTo] = { text: `${files} ${files === 1 ? "file" : "files"} not committed`, tone: "warn" };
+  if (files > 0) note(filesTo, { text: `${files} ${files === 1 ? "file" : "files"} not committed`, tone: "warn" });
   held.current = { id, notes };
   return notes;
 }
 
-/** A section's note in the project's menu: the most pressing of its pages' (a failure,
- *  then what waits, then the rest), the first one listed among equals. */
-function sectionNote(section: Item, notes: Record<string, SideNote>): SideNote | undefined {
-  const all = [section.to, ...(section.children ?? []).map((c) => c.to)].map((to) => notes[to]).filter((n): n is SideNote => !!n);
+/** The most pressing of some notes (a failure, then what waits, then the rest), the first
+ *  among equals. */
+function mostPressing(list: (SideNote | undefined)[]): SideNote | undefined {
   const rank = (n: SideNote) => (n.tone === "danger" ? 0 : n.tone === "warn" ? 1 : 2);
-  return all.sort((a, b) => rank(a) - rank(b))[0];
+  return list.filter((n): n is SideNote => !!n).sort((a, b) => rank(a) - rank(b))[0];
+}
+
+/** A section's note in the project's menu: the most pressing of its pages'. */
+function sectionNote(section: Item, notes: Record<string, SideNote>): SideNote | undefined {
+  return mostPressing([section.to, ...(section.children ?? []).map((c) => c.to)].map((to) => notes[to]));
 }
 
 /** The menu entries the frame names a page by: a project's sections, a group's pages, the
@@ -695,7 +702,6 @@ function Sidebar({
   closeMobile,
   openMobile,
   sub,
-  narrow,
 }: {
   collapsed: boolean;
   setCollapsed: (c: boolean) => void;
@@ -704,7 +710,6 @@ function Sidebar({
   /** the drawer opens and stays open as the page changes once (a section chosen in it) */
   openMobile: (keep?: boolean) => void;
   sub: SubMenu;
-  narrow: boolean;
 }) {
   const { user } = useSession();
   const { pathname } = useLocation();
@@ -797,7 +802,7 @@ function Sidebar({
   const ref = nav.kind === "project" ? (nav.ref ?? nav.project.default_branch ?? "main") : "main";
   const sections = nav.kind === "project" ? projectItems(nav.project, ref, mrs.data?.opened, issues.data?.opened) : [];
   // asked while the menu shows: on a small screen, once the drawer opens
-  const notes = useSideNotes(nav.kind === "project" ? nav.project : null, ref, sections, !narrow || mobileOpen);
+  const notes = useSideNotes(nav.kind === "project" ? nav.project : null, ref, sections);
   // what you are in is named by the card in the top bar (TopContext); a section's pages
   // under its name
   if (nav.kind === "project" && open) {
@@ -930,6 +935,7 @@ function Sidebar({
         <BottomBar
           // the sections; the project's Overview is in ☰
           items={sections.filter((it) => !it.home)}
+          notes={notes}
           label={nav.project.name}
           drawerOpen={mobileOpen}
           onPages={(it) => {
@@ -1349,7 +1355,7 @@ export function Shell({ children }: { children: ReactNode }) {
         )}
       </header>
       {mobileOpen && <div className="scrim" onClick={() => setMobileOpen(false)} />}
-      <Sidebar collapsed={collapsed} setCollapsed={setCollapsed} mobileOpen={mobileOpen} closeMobile={closeMobile} openMobile={openMobile} sub={sub} narrow={narrow} />
+      <Sidebar collapsed={collapsed} setCollapsed={setCollapsed} mobileOpen={mobileOpen} closeMobile={closeMobile} openMobile={openMobile} sub={sub} />
       <main className="main" ref={mainRef}>
         <ImpersonationBanner />
         <UpdateNotice />

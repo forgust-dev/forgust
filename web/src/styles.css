@@ -2355,14 +2355,17 @@ kbd {
     max-height 240ms var(--ease-in-out);
 }
 .side-note .dot.danger,
-.side-dot.danger {
+.side-dot.danger,
+.bar-dot.danger {
   color: var(--danger);
 }
 .side-note .dot.warn,
-.side-dot.warn {
+.side-dot.warn,
+.bar-dot.warn {
   color: var(--warn);
 }
-.side-dot.info {
+.side-dot.info,
+.bar-dot.info {
   color: var(--info);
 }
 .side-dot {
@@ -2691,17 +2694,40 @@ kbd {
     color: var(--text);
   }
 }
-.bottom-bar-item > svg {
+.bottom-bar-item svg {
   flex: none;
   width: 20px;
   height: 20px;
+}
+/* the icon, and a section's note as a dot on its top right corner, ringed in what is behind */
+.bottom-bar-icon {
+  position: relative;
+  display: inline-flex;
+}
+.bar-dot {
+  position: absolute;
+  top: -2px;
+  right: -4px;
+  width: var(--dot);
+  height: var(--dot);
+  border-radius: 50%;
+  background: currentColor;
+  box-shadow: 0 0 0 2px var(--bg);
+}
+.bottom-bar-item.active .bar-dot {
+  box-shadow: 0 0 0 2px var(--bg-side);
+}
+@media (hover: hover) {
+  .bottom-bar-item:hover .bar-dot {
+    box-shadow: 0 0 0 2px var(--bg-hover);
+  }
 }
 .bottom-bar-item.active {
   background: var(--bg-side);
   color: var(--text);
   font-weight: 600;
 }
-.bottom-bar-item.active > svg {
+.bottom-bar-item.active svg {
   color: var(--accent);
 }
 .bottom-bar-item:focus-visible {

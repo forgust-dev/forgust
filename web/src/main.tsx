@@ -9,7 +9,7 @@ import { BrowserRouter, Navigate, Route, createRoutesFromElements, matchRoutes, 
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { chunk } from "./lazy";
 import { PathRoute, pathCode } from "./pages/PathRoute";
-import { ApiError, setOnMineChanged } from "./api/client";
+import { ApiError, setOnMineChanged, setOnProjectWrite } from "./api/client";
 import { refreshMine } from "./prefetch";
 import { SessionProvider, useSession, wasSignedIn } from "./session";
 import { PageErrorBoundary, Spinner } from "./components/ui";
@@ -52,6 +52,18 @@ const queryClient = new QueryClient({
 });
 
 setOnMineChanged(() => refreshMine(queryClient));
+// what needs attention in a project (its menu's notes) after a write to it: once per burst
+const attentionTimers = new Map<number, number>();
+setOnProjectWrite((id) => {
+  window.clearTimeout(attentionTimers.get(id));
+  attentionTimers.set(
+    id,
+    window.setTimeout(() => {
+      attentionTimers.delete(id);
+      void queryClient.invalidateQueries({ queryKey: ["attention", id] });
+    }, 300),
+  );
+});
 
 function RequireUser({ children }: { children: ReactElement }) {
   const { user, loading } = useSession();
