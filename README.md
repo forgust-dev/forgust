@@ -243,7 +243,7 @@ against 300 ms).
 
 ## Status
 
-Forgust is young (0.8) and built for private teams first. Not there yet: forks and
+Forgust is young (0.9) and built for private teams first. Not there yet: forks and
 merge requests from forks, wikis, snippets, package registries, issue boards, system
 hooks, and SAML or LDAP sign-in.
 Code search covers each project's default branch, not other branches or tags.
