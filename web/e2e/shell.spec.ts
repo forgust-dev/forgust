@@ -337,6 +337,15 @@ test("adding a member or sharing with a group suggests as you type, and keeps th
     await page.getByRole("button", { name: "Add a member" }).click();
     const who = win.getByLabel("Username");
     await expect(who).toBeFocused();
+    // clicked empty, it lists people at once; one picked there fills the field, and the window
+    // stays (nothing was typed: the list is not a click outside it)
+    await who.click();
+    const first = list.getByRole("option").first();
+    const picked = (await first.locator(".select-hint").innerText()).replace(/^@/, "");
+    await first.click();
+    await expect(who).toHaveValue(picked);
+    await expect(win).toBeVisible();
+    await who.fill("");
     await who.pressSequentially(`person ${id}`);
     const option = list.getByRole("option");
     await expect(option).toHaveCount(1);
