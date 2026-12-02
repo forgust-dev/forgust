@@ -6088,14 +6088,18 @@ a.status-badge:hover {
   border: 0;
   background: none;
 }
+/* the branch heads the tree (the file has no toolbar above it), then the search and the fold */
 .ft-head {
   display: flex;
   align-items: center;
-  justify-content: space-between;
-  padding: 4px 4px 4px 12px;
+  gap: 2px;
+  padding: 6px;
   border-bottom: 1px solid var(--border);
-  font-size: 13px;
-  font-weight: 600;
+}
+.ft-head .select.ref-picker {
+  flex: 0 1 auto;
+  min-width: 0;
+  margin-right: auto;
 }
 .ft-items {
   overflow-y: auto;
@@ -6158,22 +6162,6 @@ a.status-badge:hover {
   color: var(--text-faint);
   font-size: 12.5px;
 }
-@media (max-width: 1199px) {
-  .code-layout,
-  .code-layout.tree-hidden {
-    display: block;
-  }
-  .file-tree {
-    display: none;
-  }
-}
-/* while the file tree shows beside them, the folder, the file or its blame need no path above
-   them: the tree says where they are (the path stays on a narrower screen, or the tree folded) */
-@media (min-width: 1200px) {
-  .code-layout:not(.tree-hidden):not(.no-tree) .crumbs {
-    display: none;
-  }
-}
 /* a file's header stays in view while the file is read (on a phone it wraps: it scrolls away) */
 .blob-head {
   position: sticky;
@@ -6221,6 +6209,379 @@ a.status-badge:hover {
 }
 .blob .code {
   padding: 6px 0;
+}
+
+/* ---- the files as one tree (Code.tsx, FolderView): on a folder the tree is the page */
+
+/* its toolbar (the branch, the folder's path and History, the search, Edit, Clone) stays under
+   the top bar while the tree goes by; its own padding hides the rows passing under it. On a
+   phone it scrolls away, as a file's head does */
+.files-bar {
+  position: sticky;
+  top: var(--topbar-h);
+  z-index: 4;
+  margin: -10px 0 -8px;
+  padding: 10px 0 8px;
+  background: var(--bg-page);
+}
+@media (max-width: 700px) {
+  .files-bar {
+    position: static;
+  }
+}
+/* the folder shown: its path, its History and its Smart View block, as wide as they need of what
+   the line leaves; on a phone, a line of their own under the tools */
+.repo-where {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 14px;
+  flex: 1 1 120px;
+  min-width: 0;
+  max-width: max-content;
+}
+.repo-where > .crumbs {
+  min-width: 0;
+}
+.repo-where > .block-chip {
+  flex: 4 1 64px;
+  max-width: max-content;
+}
+@container (width < 560px) {
+  .repo-where {
+    order: 9;
+    flex-basis: 100%;
+    max-width: none;
+  }
+}
+/* the project's one search, beside its files: a field that opens the file finder (t), which
+   finds a file or the code; an icon where room is short (the tree's head, a file's toolbar, a
+   phone) */
+.files-search {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  flex: 0 1 220px;
+  min-width: 0;
+  height: var(--control-h);
+  padding: 0 6px 0 10px;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius);
+  background: var(--bg);
+  color: var(--text-faint);
+  font: inherit;
+  font-size: 13px;
+  cursor: pointer;
+  transition:
+    border-color 120ms ease,
+    color 120ms ease;
+}
+.files-search:hover {
+  border-color: color-mix(in srgb, var(--border-strong), var(--text-faint) 35%);
+  color: var(--text-muted);
+}
+.files-search svg {
+  flex: none;
+}
+.files-search-label {
+  flex: 1;
+  min-width: 0;
+  text-align: left;
+}
+.files-search.icon {
+  flex: none;
+  width: var(--control-h);
+  padding: 0;
+  justify-content: center;
+  border-color: transparent;
+  background: none;
+  color: var(--text-muted);
+}
+.files-search.icon:hover {
+  background: var(--bg-hover);
+  color: var(--text);
+}
+.files-search.icon .files-search-label,
+.files-search.icon kbd {
+  display: none;
+}
+@container (width < 560px) {
+  .files-search {
+    flex: none;
+    width: var(--control-h);
+    padding: 0;
+    justify-content: center;
+    border-color: transparent;
+    background: none;
+    color: var(--text-muted);
+  }
+  .files-search .files-search-label,
+  .files-search kbd {
+    display: none;
+  }
+}
+/* each entry: its depth, its arrow (a folder opens in place), its name, then what last changed
+   it, who and when; the depth comes off the name's column, so the others stay aligned */
+.files-tree .tree-row {
+  padding-left: 10px;
+  scroll-margin-top: calc(var(--topbar-h) + 48px);
+  scroll-margin-bottom: var(--bottom-bar-space, 0px);
+}
+.tree-indent {
+  flex: none;
+  width: calc(var(--depth, 0) * 20px - 10px);
+}
+.tree-chev {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: 14px;
+  height: 100%;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--text-faint);
+  cursor: pointer;
+}
+.tree-chev:hover {
+  color: var(--text);
+}
+.files-tree .tree-name {
+  flex: 0 0 calc(34% - var(--depth, 0) * 20px);
+  min-width: 0;
+}
+.tree-who {
+  display: inline-flex;
+  flex: none;
+  justify-content: center;
+  width: 22px;
+}
+.tree-who .avatar {
+  width: 20px;
+  height: 20px;
+  font-size: 10px;
+}
+/* the folder shown, in the color of what is current */
+.files-tree .tree-row[aria-current="page"] {
+  background: var(--accent-soft);
+}
+.files-tree .tree-row[aria-current="page"] .tree-name {
+  font-weight: 600;
+}
+.tree-note {
+  color: var(--text-faint);
+  font-size: 12.5px;
+}
+/* when, in words; in a few letters on a phone */
+.age-short {
+  display: none;
+}
+@media (max-width: 700px) {
+  .age-long {
+    display: none;
+  }
+  .age-short {
+    display: inline;
+  }
+  .tree-who {
+    display: none;
+  }
+  .files-tree .tree-name {
+    flex: 1 1 auto;
+  }
+  .files-tree .tree-time {
+    min-width: 0;
+  }
+  /* the branch's last commit: who, what, its sha (its signature is on the commit's page) */
+  .files-tree .last-commit .sig-badge {
+    display: none;
+  }
+}
+
+/* ---- a file's page: one head (Code | Blame, its name, Raw and History), its last commit, its
+   lines */
+.blob-tools,
+.blob-view-tools {
+  display: contents;
+}
+.blob-break,
+.blob-more {
+  display: none;
+}
+/* the head keeps one line: its name ends in "…" before anything goes under it, and where the card
+   is too narrow for its icons (the tree beside it on a laptop), they wait under ⋯ as on a phone */
+.card.blob {
+  container: blob / inline-size;
+}
+@media (min-width: 701px) {
+  .blob-head {
+    flex-wrap: nowrap;
+  }
+  .blob-head > .blob-meta {
+    flex: 0 1 auto;
+    flex-wrap: nowrap;
+    min-width: 0;
+    overflow: hidden;
+  }
+  .blob-meta > span {
+    flex: none;
+  }
+  .blob-head > :not(.blob-meta, .spacer) {
+    flex-shrink: 0;
+  }
+}
+@container blob (width < 860px) {
+  .blob-head:not([data-views="3"]) > .blob-tools {
+    display: none;
+  }
+  .blob-head:not([data-views="3"]) > .blob-more {
+    display: inline-flex;
+  }
+}
+@container blob (width < 960px) {
+  .blob-head[data-views="3"] > .blob-tools {
+    display: none;
+  }
+  .blob-head[data-views="3"] > .blob-more {
+    display: inline-flex;
+  }
+}
+/* a phone: its name and how long it is, then a second line, Code | Blame, Raw and History, the
+   rest under ⋯ */
+@media (max-width: 700px) {
+  /* the second line's own margin makes the gap: the break between them is a line of its own */
+  .blob-head {
+    row-gap: 0;
+  }
+  .blob-head > .segmented,
+  .blob-head > .btn-group,
+  .blob-head > .blob-more {
+    margin-top: 10px;
+  }
+  .blob-head > .blob-meta {
+    order: 1;
+    min-width: 0;
+  }
+  .blob-head > .badge,
+  .blob-head > .block-chip {
+    order: 2;
+  }
+  .blob-head > .spacer {
+    order: 3;
+  }
+  .blob-head > .blob-view-tools {
+    display: inline-flex;
+    order: 4;
+    gap: 8px;
+  }
+  .blob-head > .blob-break {
+    display: block;
+    order: 5;
+    flex-basis: 100%;
+    height: 0;
+  }
+  .blob-head > .segmented {
+    order: 6;
+  }
+  .blob-head > .btn-group {
+    order: 7;
+  }
+  .blob-head > .blob-tools {
+    display: none;
+  }
+  .blob-head > .blob-more {
+    display: inline-flex;
+    order: 9;
+    margin-left: auto;
+  }
+}
+/* its last commit, inside its card: who, what, its signature, its sha, when; on a phone who and
+   when, then what */
+.blob-commit {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+  padding: 8px 14px;
+  border-bottom: 1px solid var(--border);
+  background: var(--bg-subtle);
+  font-size: 13.5px;
+}
+.blob-commit-msg {
+  flex: 1 1 auto;
+  min-width: 0;
+  color: var(--text-muted);
+}
+.blob-commit-msg:hover {
+  color: var(--accent);
+}
+@media (max-width: 700px) {
+  .blob-commit {
+    flex-wrap: wrap;
+    row-gap: 2px;
+  }
+  .blob-commit-msg {
+    order: 9;
+    flex-basis: 100%;
+    padding-left: 34px;
+  }
+  .blob-commit-far {
+    display: none;
+  }
+}
+/* its blame: who last changed each run of lines, when and why (a phone: who and when) */
+.blame-gut {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 6px;
+  padding: 0 10px;
+  border-right: 1px solid var(--border);
+  color: var(--text-muted);
+  font: 12px/20px var(--sans);
+  white-space: nowrap;
+  overflow: hidden;
+}
+.blame-gut.start {
+  box-shadow: inset 0 1px 0 var(--border);
+}
+.blame-gut .avatar {
+  width: 16px;
+  height: 16px;
+  font-size: 9px;
+}
+.blame-when {
+  flex: none;
+  width: 40px;
+  color: var(--text-faint);
+}
+.blame-sub {
+  min-width: 0;
+  color: var(--text-muted);
+}
+.blame-sub:hover {
+  color: var(--accent);
+}
+@media (max-width: 700px) {
+  .blame-gut {
+    padding: 0 8px;
+  }
+  .blame-sub {
+    display: none;
+  }
+}
+/* a path on a phone: its last two names, after "…" (the folder above them) */
+.crumb-more {
+  display: none;
+}
+@media (max-width: 700px) {
+  .crumbs .crumb-far {
+    display: none;
+  }
+  .crumbs .crumb-more {
+    display: inline;
+  }
 }
 .btn-group {
   display: inline-flex;
@@ -9616,14 +9977,6 @@ a.chart-timeline-mark:focus-visible {
   .search-bar .segmented {
     flex: 1;
   }
-}
-/* starts small, so the toolbar stays on one line, and grows into the room left
-   ("Search this folder…" whole when there is room) */
-.repo-code-search {
-  flex: 1 1 100px;
-  width: auto;
-  min-width: 110px;
-  max-width: 200px;
 }
 
 /* a select box with a filter (Combobox): the filter stays, the list scrolls */

@@ -1,13 +1,13 @@
-import { useEffect, useMemo, useRef, useState, type ReactElement } from "react";
-import { Link, useLocation, useNavigate } from "react-router-dom";
-import { useQuery } from "@tanstack/react-query";
+import { useEffect, useMemo, useRef, useState, type CSSProperties, type ReactElement } from "react";
+import { Link, useLocation, useNavigate, useNavigationType } from "react-router-dom";
+import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import { useWindowVirtualizer } from "@tanstack/react-virtual";
-import { api, bytes, qs, refLink, refName, timeAgo, type S, filesLink } from "../../api/client";
+import { ancestors, api, bytes, parentOf, qs, refLink, refName, shortAgo, timeAgo, type S, filesLink } from "../../api/client";
 import { Avatar, Badge, CopyField, CopyIcon, GitPerson, Q, useCopy } from "../../components/ui";
 import { Menu as BMenu } from "@base-ui/react/menu";
 import { Popover, Segmented, Select } from "../../components/controls";
 import { type Ctx } from "./Project";
-import { AppWindow, BookOpen, Box, Boxes, ChevronDown, Code2, CornerLeftUp, Download, FileCode, FilePlus2, FileText, Folder, History, Link2, Search, WrapText, Pencil, Trash2 } from "lucide-react";
+import { AppWindow, BookOpen, Box, Boxes, ChevronDown, ChevronRight, Code2, Download, FileCode, FilePlus2, FileText, Folder, History, Link2, MoreHorizontal, Search, WrapText, Pencil, Trash2 } from "lucide-react";
 import { fetchers, keys, usePrefetch } from "../../prefetch";
 import { openPalette, useShortcuts } from "../../shell/palette";
 import { usePref } from "../../shell/theme";
@@ -16,13 +16,16 @@ import { Markdown, Outline } from "../../components/Markdown";
 import { SignatureBadge, useSignatures } from "./Signatures";
 import { EDITORS } from "./editors";
 import { blockTitle, whoKnows } from "./blocks";
+import { commitPending, useFilesTree, useLastCommits, useTreeRows, type TreeRow } from "./filesTree";
 
-/** Resolve `<ref>/<path>` (refs may contain slashes) once per URL. */
-export function useResolved(ctx: Ctx, refAndPath: string) {
+/** Resolve `<ref>/<path>` (refs may contain slashes) once per URL. `keep`: the last answer stays
+ *  while the next one comes (a folder's page, which keeps its tree from one folder to the next). */
+export function useResolved(ctx: Ctx, refAndPath: string, keep = false) {
   const q = useQuery({
     queryKey: keys.resolve(ctx.p.id, refAndPath),
     queryFn: () => fetchers.resolve(ctx.p.id, refAndPath),
     staleTime: 5_000,
+    placeholderData: keep ? keepPreviousData : undefined,
   });
   const resolvedRef = q.data?.ref;
   const { setRef } = ctx;
@@ -32,7 +35,7 @@ export function useResolved(ctx: Ctx, refAndPath: string) {
   return q;
 }
 
-export function RefPicker({ ctx, current, path, kind }: { ctx: Ctx; current: string; path: string; kind: "tree" | "blob" | "commits" }) {
+export function RefPicker({ ctx, current, path, kind }: { ctx: Ctx; current: string; path: string; kind: "tree" | "blob" | "blame" | "commits" }) {
   const nav = useNavigate();
   const branches = useBranches(ctx);
   const tags = useTags(ctx);
@@ -181,13 +184,21 @@ function BlockChip({ ctx, path }: { ctx: Ctx; path: string }) {
 
 export function PathCrumbs({ ctx, gitRef, path }: { ctx: Ctx; gitRef: string; path: string }) {
   const parts = path ? path.split("/") : [];
+  // on a phone, the last two names on one line, after "…": the folder above them
+  const far = Math.max(0, parts.length - 2);
+  const above = parts.slice(0, far).join("/");
   return (
     <div className="crumbs" style={{ margin: 0 }}>
-      <Link to={filesLink(ctx.web, gitRef)}>
+      {far > 0 && (
+        <Link className="crumb-more" to={filesLink(ctx.web, gitRef, above)} title={above} aria-label={`Up to ${above}`}>
+          …
+        </Link>
+      )}
+      <Link to={filesLink(ctx.web, gitRef)} className={far > 0 ? "crumb-far" : undefined}>
         <strong>{ctx.p.path}</strong>
       </Link>
       {parts.map((part, i) => (
-        <span key={i} className="row" style={{ gap: 4 }}>
+        <span key={i} className={`row${i < far ? " crumb-far" : ""}`} style={{ gap: 4 }}>
           <span className="sep">/</span>
           {i === parts.length - 1 ? <strong>{part}</strong> : <Link to={filesLink(ctx.web, gitRef, parts.slice(0, i + 1).join("/"))}>{part}</Link>}
         </span>
@@ -214,12 +225,23 @@ function TreeLink({ ctx, e, gitRef, selected }: { ctx: Ctx; e: S["TreeEntry"]; g
   );
 }
 
-/** Subject and age of the last commit that touched a tree entry. */
+/** When something last changed: in words, and in a few letters on a phone (styles.css). */
+function Age({ t, className = "tree-time" }: { t: number; className?: string }) {
+  return (
+    <span className={className} title={new Date(t * 1000).toLocaleString()}>
+      <span className="age-long">{timeAgo(t)}</span>
+      <span className="age-short">{shortAgo(t)}</span>
+    </span>
+  );
+}
+
+/** What last changed a tree entry: its subject, who made it, and when. */
 function EntryCommit({ ctx, c, loading }: { ctx: Ctx; c?: S["CommitInfo"] | null; loading: boolean }) {
   if (!c)
     return (
       <>
         <span className="tree-msg">{loading && <span className="skeleton" style={{ width: "40%" }} />}</span>
+        <span className="tree-who" />
         <span className="tree-time">{loading && <span className="skeleton" style={{ width: 56 }} />}</span>
       </>
     );
@@ -228,15 +250,16 @@ function EntryCommit({ ctx, c, loading }: { ctx: Ctx; c?: S["CommitInfo"] | null
       <Link to={`${ctx.web}/-/commit/${c.id}`} className="tree-msg ellipsis" title={c.subject} tabIndex={-1}>
         {c.subject}
       </Link>
-      <span className="tree-time" title={new Date(c.committer.time * 1000).toLocaleString()}>
-        {timeAgo(c.committer.time)}
+      <span className="tree-who">
+        <Avatar name={c.author.name} username={c.author.username} title={c.author.name} />
       </span>
+      <Age t={c.committer.time} />
     </>
   );
 }
 
-/** The last commit of a directory or file: author, subject, sha, age, and its history. */
-function LastCommitBar({ ctx, c, history }: { ctx: Ctx; c: S["CommitInfo"]; history: string }) {
+/** The branch's last commit, at the head of its tree: who, what, its signature, its sha, when. */
+function LastCommitBar({ ctx, c }: { ctx: Ctx; c: S["CommitInfo"] }) {
   const signature = useSignatures(ctx, [c.id])[c.id];
   return (
     <div className="item last-commit">
@@ -253,128 +276,236 @@ function LastCommitBar({ ctx, c, history }: { ctx: Ctx; c: S["CommitInfo"]; hist
         {c.id.slice(0, 8)}
       </Link>
       <span className="faint small nowrap hide-narrow">{timeAgo(c.committer.time)}</span>
-      <Link className="history-link" to={history}>
-        <History size={14} /> History
-      </Link>
     </div>
   );
 }
 
-/** Search the text of this project's files (its default branch), in the folder shown. */
-function CodeSearchBox({ ctx, path }: { ctx: Ctx; path: string }) {
-  const navigate = useNavigate();
-  const [text, setText] = useState("");
+/**
+ * This project's one search, beside its files: a file by its name (at the branch shown), or the
+ * code (the default branch's), in the folder shown or the whole project. It opens the file finder,
+ * as `t` does, which offers both; the top bar's search goes everywhere.
+ */
+export function FilesSearch({ ctx, icon }: { ctx: Ctx; icon?: boolean }) {
   return (
-    <form
-      className="search-field repo-code-search"
-      role="search"
-      onSubmit={(e) => {
-        e.preventDefault();
-        if (text.trim()) navigate(`/search${qs({ q: text.trim(), scope: "code", project_id: ctx.p.full_path, path: path ? `${path}/` : undefined })}`);
-      }}
+    <button
+      type="button"
+      className={`files-search${icon ? " icon" : ""}`}
+      onClick={() => openPalette("files")}
+      title="Find a file, or search the code (t)"
+      aria-label={`Search ${ctx.p.name}'s files and code`}
+      aria-keyshortcuts="t"
     >
       <Search size={14} aria-hidden />
-      <input type="search" value={text} placeholder={path ? "Search this folder…" : "Search code…"} aria-label="Search this project's code" onChange={(e) => setText(e.target.value)} />
-    </form>
+      <span className="files-search-label ellipsis">Search {ctx.p.name}</span>
+      <kbd aria-hidden>t</kbd>
+    </button>
   );
 }
 
-export function Tree({ ctx, refAndPath }: { ctx: Ctx; refAndPath: string }) {
-  const r = useResolved(ctx, refAndPath);
-  return <Q q={r}>{(res) => <TreeView ctx={ctx} res={res} />}</Q>;
+/** The height a sticky bar covers at the top (the top bar, and the files' toolbar while it sticks)
+ *  and the phone's bottom bar at the bottom: a row under either is out of view. */
+function covered(bar: HTMLElement | null) {
+  const topbar = document.querySelector(".topbar")?.getBoundingClientRect().bottom ?? 0;
+  const sticks = bar && getComputedStyle(bar).position === "sticky" ? bar.offsetHeight : 0;
+  // the phone's bar is in the page on a wide screen too, hidden: it covers nothing there
+  const bottomBar = document.querySelector(".bottom-bar")?.getBoundingClientRect();
+  return { top: Math.max(0, topbar) + sticks, bottom: bottomBar && bottomBar.height > 0 ? Math.max(0, innerHeight - bottomBar.top) : 0 };
 }
 
-function TreeView({ ctx, res }: { ctx: Ctx; res: S["RefResolved"] }) {
-  const tree = useQuery({
-    queryKey: keys.tree(ctx.p.id, res.commit, res.path),
-    queryFn: () => fetchers.tree(ctx.p.id, res.commit, res.path),
-  });
-  const readme = useReadme(ctx, res);
-  // per-entry last commits come after the listing (slower on big histories);
-  // an incomplete answer is asked again until the server has them all
-  const lastCommits = useQuery({
-    queryKey: ["last-commits", ctx.p.id, res.commit, res.path],
-    queryFn: () => api.get<S["LastCommits"]>(`${ctx.base}/last_commits${qs({ ref: res.commit, path: res.path })}`),
-    refetchInterval: (q) => (q.state.data && !q.state.data.complete ? 4000 : false),
-    staleTime: Infinity,
-  });
-  const lastOf = useMemo(() => new Map((lastCommits.data?.entries ?? []).map((e) => [e.path, e.commit])), [lastCommits.data]);
-  const listRef = useRef<HTMLDivElement>(null);
-  const entries = tree.data?.entries ?? [];
-  const virtual = entries.length > 300;
-  // asked once a render, not once per row the virtualizer estimates
-  const rowH = matchMedia("(pointer: coarse)").matches ? 36 : 30;
-  const v = useWindowVirtualizer({ count: entries.length, estimateSize: () => rowH, overscan: 20, scrollMargin: listRef.current?.offsetTop ?? 0 });
+/**
+ * `/-/tree/<ref>/<path>`: a folder, or at a ref's root the Files page. The project's files are
+ * one tree, and here it is the page: each entry with what last changed it, who and when; a
+ * folder opens in place by its arrow, and its name opens its page (its address, its History, its
+ * README). On a folder's page its folders above are open and the page goes down to it, the
+ * toolbar staying on top. `settled`: `res` is the address's own, not the last one kept while it
+ * comes.
+ */
+export function FolderView({ ctx, res, settled }: { ctx: Ctx; res: S["RefResolved"]; settled: boolean }) {
+  const { open, toggle } = useFilesTree();
+  const { rows, root, dirs } = useTreeRows(ctx.p.id, res.commit, open);
+  const last = useLastCommits(ctx.base, ctx.p.id, res.commit, dirs);
+  // a folder's README, under its tree; the root's is the project's Overview's
+  const readme = useReadme(ctx, res.path ? res : undefined);
+  const barRef = useRef<HTMLDivElement>(null);
+  const rowsRef = useRef<HTMLDivElement>(null);
   const navigate = useNavigate();
-  const [sel, setSel] = useState(-1);
-  useEffect(() => setSel(-1), [res.commit, res.path]);
+  // one height for every row (styles.css), so where a row is can be counted
+  const rowH = matchMedia("(pointer: coarse)").matches ? 36 : 30;
+  const virtual = rows.length > 300;
+  const rowsTop = () => (rowsRef.current ? rowsRef.current.getBoundingClientRect().top + window.scrollY : 0);
+  const v = useWindowVirtualizer({ count: rows.length, estimateSize: () => rowH, overscan: 20, scrollMargin: rowsRef.current ? rowsTop() : 0 });
+
+  // the entry selected (j, k), kept by its path: opening a folder above it does not move it
+  const [selPath, setSelPath] = useState<string | null>(null);
+  useEffect(() => setSelPath(null), [res.commit, res.path]);
+  const at = (i: number) => {
+    const r = rows[i];
+    return r && "e" in r ? r : undefined;
+  };
+  const indexOf = (path: string) => rows.findIndex((r) => "e" in r && r.e.path === path);
+  const sel = selPath === null ? -1 : indexOf(selPath);
+
+  /** Brings row `i` into view when it is not: the least scroll, or with `top`, at the top under
+   *  the toolbar, its folders above with it when they fit in the upper half. */
+  const reveal = (i: number, top = false) => {
+    const c = covered(barRef.current);
+    const y = rowsTop() + i * rowH;
+    const from = window.scrollY + c.top;
+    const to = window.scrollY + innerHeight - c.bottom;
+    if (y >= from && y + rowH <= to) return;
+    let first = i;
+    if (top) {
+      const room = (innerHeight - c.top - c.bottom) / 2;
+      const r = at(i);
+      for (const p of r ? ancestors(r.e.path) : []) {
+        const k = indexOf(p);
+        if (k >= 0 && (i - k) * rowH <= room) {
+          first = k;
+          break;
+        }
+      }
+    }
+    window.scrollTo(0, top || y < from ? rowsTop() + first * rowH - c.top : y + rowH - innerHeight + c.bottom);
+  };
+  const select = (i: number) => {
+    const r = at(i);
+    if (!r) return;
+    setSelPath(r.e.path);
+    reveal(i);
+  };
   const move = (d: number) => {
-    if (!entries.length) return;
-    const n = Math.max(0, Math.min(entries.length - 1, sel + d));
-    setSel(n);
-    if (virtual) v.scrollToIndex(n, { align: "auto" });
-    else listRef.current?.querySelector(`[data-row="${n}"]`)?.scrollIntoView({ block: "nearest" });
+    let i = sel < 0 ? (d > 0 ? -1 : rows.length) : sel;
+    do i += d;
+    while (i >= 0 && i < rows.length && !at(i));
+    if (at(i)) select(i);
   };
   useShortcuts({
     j: () => move(1),
     k: () => move(-1),
     ArrowDown: () => (sel >= 0 ? move(1) : false),
     ArrowUp: () => (sel >= 0 ? move(-1) : false),
+    // a folder opens and closes in place; on a file, or a closed one, ← goes to its folder
+    ArrowRight: () => {
+      const r = at(sel);
+      if (!r || r.e.kind !== "tree") return false;
+      if (!open.has(r.e.path)) toggle(r.e.path);
+      else move(1);
+    },
+    ArrowLeft: () => {
+      const r = at(sel);
+      if (!r) return false;
+      if (r.e.kind === "tree" && open.has(r.e.path)) toggle(r.e.path);
+      else select(indexOf(parentOf(r.e.path)));
+    },
     Enter: () => {
-      const e = entries[sel];
-      if (!e || e.kind === "submodule") return false;
-      navigate(`${ctx.web}/-/${e.kind === "tree" ? "tree" : "blob"}/${res.ref}/${e.path}`);
+      const r = at(sel);
+      if (!r || r.e.kind === "submodule") return false;
+      navigate(r.e.kind === "tree" ? filesLink(ctx.web, res.ref, r.e.path) : refLink(ctx.web, "blob", res.ref, r.e.path));
     },
   });
 
-  const row = (e: S["TreeEntry"], i: number, style?: React.CSSProperties) => (
-    <div className={`tree-row ${i === sel ? "selected" : ""}`} key={e.path} style={style} data-row={i} onMouseDown={() => setSel(i)}>
-      <span className="icon">{ICONS[e.kind] ?? ICONS.blob}</span>
-      {e.kind === "submodule" ? <span className="tree-name">{e.name}</span> : <TreeLink ctx={ctx} e={e} gitRef={res.ref} selected={i === sel} />}
-      <EntryCommit ctx={ctx} c={lastOf.get(e.path)} loading={lastCommits.isLoading || (!lastOf.has(e.path) && !lastCommits.data?.complete)} />
-    </div>
-  );
+  // arriving on a folder: the page goes down to it once its folders above have come, unless it
+  // is in view already (its name clicked); back and forward keep the browser's place
+  const loc = useLocation();
+  const how = useNavigationType();
+  const landed = useRef<string | null>(null);
+  useEffect(() => {
+    if (!settled || landed.current === loc.key) return;
+    const first = landed.current === null;
+    if (!first && how === "POP") {
+      landed.current = loc.key;
+      return;
+    }
+    if (!res.path) {
+      landed.current = loc.key;
+      if (!first) window.scrollTo(0, 0);
+      return;
+    }
+    const i = indexOf(res.path);
+    if (i < 0) return;
+    // and its own entries, or the page is not long enough yet to go down to it
+    const next = rows[i + 1];
+    if (next && "note" in next && next.note === "loading" && next.dir === res.path) return;
+    landed.current = loc.key;
+    reveal(i, true);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [settled, loc.key, rows, res.path]);
+
+  const row = (r: TreeRow, i: number, style?: CSSProperties) => {
+    if ("note" in r)
+      return (
+        <div key={`note:${r.dir}`} className="tree-row tree-note" style={{ ...style, "--depth": r.depth } as CSSProperties}>
+          {r.depth > 0 && <span className="tree-indent" aria-hidden />}
+          <span className="tree-chev" aria-hidden />
+          {r.note === "error" ? <span className="faint">This folder could not be read.</span> : <span className="skeleton" style={{ width: 160 }} />}
+        </div>
+      );
+    const { e, depth } = r;
+    const dir = e.kind === "tree";
+    const expanded = dir && open.has(e.path);
+    return (
+      <div
+        key={e.path}
+        className={`tree-row${i === sel ? " selected" : ""}`}
+        style={{ ...style, "--depth": depth } as CSSProperties}
+        data-row={i}
+        aria-current={e.path === res.path ? "page" : undefined}
+        onMouseDown={() => setSelPath(e.path)}
+      >
+        {depth > 0 && <span className="tree-indent" aria-hidden />}
+        {dir ? (
+          // in place, without a page: the keyboard has → and ← on a selected folder
+          <button
+            type="button"
+            className="tree-chev"
+            tabIndex={-1}
+            aria-expanded={expanded}
+            aria-label={`${expanded ? "Collapse" : "Expand"} ${e.name}`}
+            // a toggle, not a pick: the row is not selected by it
+            onMouseDown={(ev) => ev.stopPropagation()}
+            onClick={() => toggle(e.path)}
+          >
+            {expanded ? <ChevronDown size={14} /> : <ChevronRight size={14} />}
+          </button>
+        ) : (
+          <span className="tree-chev" aria-hidden />
+        )}
+        <span className="icon">{ICONS[e.kind] ?? ICONS.blob}</span>
+        {e.kind === "submodule" ? <span className="tree-name">{e.name}</span> : <TreeLink ctx={ctx} e={e} gitRef={res.ref} selected={i === sel} />}
+        <EntryCommit ctx={ctx} c={last.commits.get(e.path)} loading={commitPending(last, e.path)} />
+      </div>
+    );
+  };
 
   return (
-    <div className="stack">
-      <div className="repo-toolbar">
+    <>
+      <div className="repo-toolbar files-bar" ref={barRef}>
         <RefPicker ctx={ctx} current={res.ref} path={res.path} kind="tree" />
-        {res.path && <PathCrumbs ctx={ctx} gitRef={res.ref} path={res.path} />}
-        {res.path && <BlockChip ctx={ctx} path={res.path} />}
+        {res.path && (
+          <div className="repo-where">
+            <PathCrumbs ctx={ctx} gitRef={res.ref} path={res.path} />
+            {/* a folder's History, once; the root's is Commits, in the menu */}
+            <Link className="history-link" to={refLink(ctx.web, "commits", res.ref, res.path)}>
+              <History size={14} /> History
+            </Link>
+            <BlockChip ctx={ctx} path={res.path} />
+          </div>
+        )}
         <div className="spacer" />
-        <button className="btn" onClick={() => openPalette("files")} title="Find a file (t)" aria-label="Go to file">
-          <Search size={14} /> <span className="repo-wide-only">Go to file</span> <kbd>t</kbd>
-        </button>
-        <CodeSearchBox ctx={ctx} path={res.path} />
+        <FilesSearch ctx={ctx} />
         {ctx.p.can_write_repository && <EditMenu ctx={ctx} gitRef={res.ref} path={res.path} />}
         <CloneMenu ctx={ctx} gitRef={res.ref} />
       </div>
-      <Q q={tree}>
-        {(t) => (
-          <div className="list file-table" ref={listRef}>
-            {t.last_commit && <LastCommitBar ctx={ctx} c={t.last_commit} history={refLink(ctx.web, "commits", res.ref, res.path)} />}
-            {res.path && (
-              <div className="tree-row">
-                <span className="icon">
-                  <CornerLeftUp size={16} />
-                </span>
-                <Link to={filesLink(ctx.web, res.ref, res.path.split("/").slice(0, -1).join("/"))}>..</Link>
-              </div>
-            )}
-            {virtual ? (
-              <div style={{ height: v.getTotalSize(), position: "relative" }}>
-                {v.getVirtualItems().map((vi) =>
-                  row(entries[vi.index], vi.index, { position: "absolute", top: 0, left: 0, right: 0, transform: `translateY(${vi.start - v.options.scrollMargin}px)` }),
-                )}
-              </div>
-            ) : (
-              entries.map((e, i) => row(e, i))
-            )}
-          </div>
-        )}
-      </Q>
+      <div className="list file-table files-tree">
+        {root.data?.last_commit && <LastCommitBar ctx={ctx} c={root.data.last_commit} />}
+        <div ref={rowsRef} className="tree-rows" style={virtual ? { height: v.getTotalSize(), position: "relative" } : undefined}>
+          {virtual
+            ? v.getVirtualItems().map((vi) => row(rows[vi.index], vi.index, { position: "absolute", top: 0, left: 0, right: 0, transform: `translateY(${vi.start - v.options.scrollMargin}px)` }))
+            : rows.map((r, i) => row(r, i))}
+        </div>
+      </div>
       {readme.data && <ReadmeCard ctx={ctx} gitRef={res.ref} readme={readme.data} />}
-    </div>
+    </>
   );
 }
 
@@ -519,12 +650,140 @@ export function CodeLines({ lines, gutter, gutterWidth = 0, wrap = false }: { li
   );
 }
 
-export function Blob({ ctx, refAndPath }: { ctx: Ctx; refAndPath: string }) {
+/** A file at `/-/blob/…`, and its blame at `/-/blame/…`: one page, Blame chosen in its head. The
+ *  router keeps it mounted from one to the other, so the head stays as it is. */
+export function Blob({ ctx, refAndPath, blame = false }: { ctx: Ctx; refAndPath: string; blame?: boolean }) {
   const r = useResolved(ctx, refAndPath);
-  return <Q q={r}>{(res) => <BlobView ctx={ctx} res={res} />}</Q>;
+  return <Q q={r}>{(res) => <BlobView ctx={ctx} res={res} blame={blame} />}</Q>;
 }
 
-function BlobView({ ctx, res }: { ctx: Ctx; res: S["RefResolved"] }) {
+/** A phone's width (styles.css: 700 px and less): the file's head on two lines, the blame's
+ *  margin who and when. */
+function usePhone() {
+  const query = "(max-width: 700px)";
+  const [phone, setPhone] = useState(() => matchMedia(query).matches);
+  useEffect(() => {
+    const m = matchMedia(query);
+    const change = () => setPhone(m.matches);
+    m.addEventListener("change", change);
+    return () => m.removeEventListener("change", change);
+  }, []);
+  return phone;
+}
+
+/** A file's last commit, in its card under its head: who, what, its signature, its sha and when
+ *  (on a phone who and when, then what). Its History is the head's. */
+function FileCommit({ ctx, c }: { ctx: Ctx; c: S["CommitInfo"] }) {
+  const signature = useSignatures(ctx, [c.id])[c.id];
+  return (
+    <div className="blob-commit">
+      <Avatar name={c.author.name} username={c.author.username} />
+      <strong className="nowrap">
+        <GitPerson p={c.author} />
+      </strong>
+      <Link to={`${ctx.web}/-/commit/${c.id}`} className="blob-commit-msg ellipsis" title={c.subject}>
+        {c.subject}
+      </Link>
+      <SignatureBadge v={signature} className="blob-commit-far" />
+      <Link to={`${ctx.web}/-/commit/${c.id}`} className="sha blob-commit-far">
+        {c.id.slice(0, 8)}
+      </Link>
+      <span className="blob-commit-when faint small nowrap" title={new Date(c.committer.time * 1000).toLocaleString()}>
+        {timeAgo(c.committer.time)}
+      </span>
+    </div>
+  );
+}
+
+/** Who last changed each run of lines, when and why, in a margin beside them (a phone: who and
+ *  when). The file's own lines hold the place while it comes, its margin empty. */
+function BlameLines({ ctx, res, lines, wrap }: { ctx: Ctx; res: S["RefResolved"]; lines: string[]; wrap: boolean }) {
+  const q = useQuery({
+    queryKey: ["blame", ctx.p.id, res.commit, res.path],
+    queryFn: () => api.get<S["BlameResponse"]>(`${ctx.base}/blame${qs({ ref: res.commit, path: res.path })}`),
+  });
+  const phone = usePhone();
+  // which hunk starts at each line
+  const starts = useMemo(() => new Map((q.data?.hunks ?? []).map((h) => [h.start_line - 1, h])), [q.data]);
+  if (q.error) return <Q q={q}>{() => null}</Q>;
+  const width = phone ? 64 : 250;
+  return (
+    <CodeLines
+      lines={q.data?.lines ?? lines}
+      wrap={wrap}
+      gutterWidth={width}
+      gutter={(i) => {
+        const h = starts.get(i);
+        return (
+          <span className={`blame-gut${h ? " start" : ""}`} style={{ width }}>
+            {h && (
+              <>
+                <Avatar name={h.commit.author_name} title={h.commit.author_name} />
+                <span className="blame-when" title={new Date(h.commit.committed_at * 1000).toLocaleString()}>
+                  {shortAgo(h.commit.committed_at)}
+                </span>
+                <Link to={`${ctx.web}/-/commit/${h.commit.id}`} className="blame-sub ellipsis" title={`${h.commit.subject} · ${h.commit.author_name}`}>
+                  {h.commit.subject}
+                </Link>
+              </>
+            )}
+          </span>
+        );
+      }}
+    />
+  );
+}
+
+/** A phone's ⋯ in a file's head: what its icons do on a wider screen. A copy says so in its
+ *  entry, the green check, then the menu closes. */
+function BlobMore({ ctx, res, name, text, raw, onCopy, copied, onCopyLink, linkCopied }: { ctx: Ctx; res: S["RefResolved"]; name: string; text: boolean; raw: string; onCopy: () => Promise<void>; copied: boolean; onCopyLink: () => Promise<void>; linkCopied: boolean }) {
+  const [open, setOpen] = useState(false);
+  const thenClose = (p: Promise<void>) => p.then(() => window.setTimeout(() => setOpen(false), 900));
+  return (
+    <BMenu.Root open={open} onOpenChange={setOpen} modal={false}>
+      <BMenu.Trigger className="icon-btn blob-more" title="More" aria-label="More on this file">
+        <MoreHorizontal size={16} />
+      </BMenu.Trigger>
+      <BMenu.Portal>
+        <BMenu.Positioner className="positioner" align="end" sideOffset={6}>
+          <BMenu.Popup className="dropdown">
+            {ctx.p.can_write_repository && text && (
+              <BMenu.LinkItem className="dropdown-item" closeOnClick render={<Link to={refLink(ctx.web, "ide", res.ref, res.path)} />}>
+                <Pencil size={14} aria-hidden /> Edit in the web IDE
+              </BMenu.LinkItem>
+            )}
+            {text && (
+              <BMenu.Item className="dropdown-item" closeOnClick={false} onClick={() => thenClose(onCopy())}>
+                <CopyIcon copied={copied} size={14} /> Copy the file's contents
+              </BMenu.Item>
+            )}
+            <BMenu.Item className="dropdown-item" closeOnClick={false} onClick={() => thenClose(onCopyLink())}>
+              <CopyIcon copied={linkCopied} size={14} icon={Link2} /> Copy a permanent link
+            </BMenu.Item>
+            <BMenu.LinkItem className="dropdown-item" closeOnClick render={<a href={raw} download={name} />}>
+              <Download size={14} aria-hidden /> Download
+            </BMenu.LinkItem>
+            {ctx.p.can_write_repository && (
+              <>
+                <BMenu.Separator className="dropdown-sep" />
+                <BMenu.LinkItem className="dropdown-item danger" closeOnClick render={<Link to={`${ctx.web}/-/delete/${res.ref}/${res.path}`} />}>
+                  <Trash2 size={14} aria-hidden /> Delete this file
+                </BMenu.LinkItem>
+              </>
+            )}
+          </BMenu.Popup>
+        </BMenu.Positioner>
+      </BMenu.Portal>
+    </BMenu.Root>
+  );
+}
+
+type View = "preview" | "code" | "blame";
+
+function BlobView({ ctx, res, blame }: { ctx: Ctx; res: S["RefResolved"]; blame: boolean }) {
+  const { panel } = useFilesTree();
+  const navigate = useNavigate();
+  const loc = useLocation();
   const b = useQuery({
     queryKey: keys.blob(ctx.p.id, res.commit, res.path, res.ref),
     queryFn: () => fetchers.blob(ctx.p.id, res.ref, res.path),
@@ -544,40 +803,42 @@ function BlobView({ ctx, res }: { ctx: Ctx; res: S["RefResolved"] }) {
   const permalink = () => `${location.origin}${refLink(ctx.web, "blob", res.commit, res.path)}${/^#L\d/.test(location.hash) ? location.hash : ""}`;
   const copy = () => copyText(() => fetch(raw, { credentials: "same-origin" }).then((r) => r.text()));
   const lastCommit = last.data?.[0];
+  // Code and Blame are one page at two addresses; the lines picked stay picked
+  const show = (v: View) => {
+    const lines = /^#L\d/.test(loc.hash) ? loc.hash : "";
+    if (v === "blame") navigate(refLink(ctx.web, "blame", res.ref, res.path) + lines);
+    else {
+      setView(v);
+      if (blame) navigate(refLink(ctx.web, "blob", res.ref, res.path) + lines);
+    }
+  };
   return (
     <div className="stack">
-      <div className="repo-toolbar">
-        <RefPicker ctx={ctx} current={res.ref} path={res.path} kind="blob" />
-        <PathCrumbs ctx={ctx} gitRef={res.ref} path={res.path} />
-        <BlockChip ctx={ctx} path={res.path} />
-        <div className="spacer" />
-        <button className="btn hide-narrow" onClick={() => openPalette("files")} title="Find a file (t)" aria-label="Go to file">
-          <Search size={14} /> <span className="repo-wide-only">Go to file</span> <kbd>t</kbd>
-        </button>
-      </div>
-      {lastCommit && (
-        <div className="list file-table">
-          <LastCommitBar ctx={ctx} c={lastCommit} history={refLink(ctx.web, "commits", res.ref, res.path)} />
+      {/* beside the tree, the tree's head holds the branch and the search, and the tree says where
+          the file is; without it (a narrower screen, the tree folded) they are here */}
+      {!panel && (
+        <div className="repo-toolbar">
+          <RefPicker ctx={ctx} current={res.ref} path={res.path} kind={blame ? "blame" : "blob"} />
+          <PathCrumbs ctx={ctx} gitRef={res.ref} path={res.path} />
+          <div className="spacer" />
+          <FilesSearch ctx={ctx} icon />
         </div>
       )}
       <Q q={b}>
         {(blob) => {
-          const preview = !!blob.markdown_html && view === "preview";
           const text = !blob.binary && !blob.too_large && !blob.lfs && !blob.image;
+          const shown: View = blame && text ? "blame" : blob.markdown_html && view === "preview" ? "preview" : "code";
+          const views: { value: View; label: string }[] = [
+            ...(blob.markdown_html ? [{ value: "preview" as const, label: "Preview" }] : []),
+            { value: "code", label: "Code" },
+            ...(text ? [{ value: "blame" as const, label: "Blame" }] : []),
+          ];
+          const preview = shown === "preview";
           return (
             <div className="card blob">
-              <div className="blob-head">
-                {blob.markdown_html ? (
-                  <Segmented
-                    label="View"
-                    value={view}
-                    onChange={setView}
-                    options={[
-                      { value: "preview", label: "Preview" },
-                      { value: "code", label: "Code" },
-                    ]}
-                  />
-                ) : null}
+              {/* how many views it has sets the width its icons need (styles.css: under ⋯ below it) */}
+              <div className="blob-head" data-views={views.length}>
+                {views.length > 1 && <Segmented label="View" value={shown} onChange={show} options={views} />}
                 <span className="blob-meta">
                   {/* what is read, still said once the path above has scrolled away */}
                   <strong className="blob-name ellipsis" title={res.path}>
@@ -596,48 +857,52 @@ function BlobView({ ctx, res }: { ctx: Ctx; res: S["RefResolved"] }) {
                   {blob.language && <span className="hide-narrow">{blob.language}</span>}
                 </span>
                 {blob.lfs && <Badge>LFS</Badge>}
+                <BlockChip ctx={ctx} path={res.path} />
                 <div className="spacer" />
-                {preview && <Outline html={blob.markdown_html!} />}
-                {text && !preview && (
-                  <button className={`icon-btn ${wrap ? "on" : ""}`} onClick={() => setWrap(!wrap)} aria-pressed={wrap} title="Wrap long lines" aria-label="Wrap long lines">
-                    <WrapText size={16} />
-                  </button>
-                )}
+                <span className="blob-view-tools">
+                  {preview && <Outline html={blob.markdown_html!} />}
+                  {text && !preview && (
+                    <button className={`icon-btn ${wrap ? "on" : ""}`} onClick={() => setWrap(!wrap)} aria-pressed={wrap} title="Wrap long lines" aria-label="Wrap long lines">
+                      <WrapText size={16} />
+                    </button>
+                  )}
+                </span>
+                {/* a phone's second line starts here */}
+                <span className="blob-break" aria-hidden />
                 <div className="btn-group">
                   <a className="btn small" href={raw}>
                     Raw
                   </a>
-                  {!blob.binary && !blob.too_large && (
-                    <Link className="btn small" to={refLink(ctx.web, "blame", res.ref, res.path)}>
-                      Blame
-                    </Link>
-                  )}
-                  <Link className="btn small hide-narrow" to={refLink(ctx.web, "commits", res.ref, res.path)}>
+                  <Link className="btn small" to={refLink(ctx.web, "commits", res.ref, res.path)}>
                     History
                   </Link>
                 </div>
-                {ctx.p.can_write_repository && text && (
-                  <Link className="icon-btn" to={refLink(ctx.web, "ide", res.ref, res.path)} title="Edit in the web IDE" aria-label="Edit in the web IDE">
-                    <Pencil size={16} />
-                  </Link>
-                )}
-                {ctx.p.can_write_repository && (
-                  <Link className="icon-btn" to={`${ctx.web}/-/delete/${res.ref}/${res.path}`} title="Delete this file" aria-label="Delete this file">
-                    <Trash2 size={16} />
-                  </Link>
-                )}
-                {text && (
-                  <button className="icon-btn" onClick={copy} title="Copy the file's contents" aria-label="Copy the file's contents">
-                    <CopyIcon copied={copied} size={16} />
+                <span className="blob-tools">
+                  {ctx.p.can_write_repository && text && (
+                    <Link className="icon-btn" to={refLink(ctx.web, "ide", res.ref, res.path)} title="Edit in the web IDE" aria-label="Edit in the web IDE">
+                      <Pencil size={16} />
+                    </Link>
+                  )}
+                  {ctx.p.can_write_repository && (
+                    <Link className="icon-btn" to={`${ctx.web}/-/delete/${res.ref}/${res.path}`} title="Delete this file" aria-label="Delete this file">
+                      <Trash2 size={16} />
+                    </Link>
+                  )}
+                  {text && (
+                    <button className="icon-btn" onClick={copy} title="Copy the file's contents" aria-label="Copy the file's contents">
+                      <CopyIcon copied={copied} size={16} />
+                    </button>
+                  )}
+                  <button className="icon-btn" onClick={() => copyLink(permalink())} title="Copy a permanent link: this commit, and the lines picked" aria-label="Copy a permanent link">
+                    <CopyIcon copied={linkCopied} size={16} icon={Link2} />
                   </button>
-                )}
-                <button className="icon-btn" onClick={() => copyLink(permalink())} title="Copy a permanent link: this commit, and the lines picked" aria-label="Copy a permanent link">
-                  <CopyIcon copied={linkCopied} size={16} icon={Link2} />
-                </button>
-                <a className="icon-btn" href={raw} download={blob.name} title="Download" aria-label="Download">
-                  <Download size={16} />
-                </a>
+                  <a className="icon-btn" href={raw} download={blob.name} title="Download" aria-label="Download">
+                    <Download size={16} />
+                  </a>
+                </span>
+                <BlobMore ctx={ctx} res={res} name={blob.name} text={text} raw={raw} onCopy={copy} copied={copied} onCopyLink={() => copyLink(permalink())} linkCopied={linkCopied} />
               </div>
+              {lastCommit && <FileCommit ctx={ctx} c={lastCommit} />}
               {preview ? (
                 <Markdown className="markdown blob-body" html={blob.markdown_html!} />
               ) : blob.image && (!blob.lfs || blob.lfs.stored) ? (
@@ -656,66 +921,14 @@ function BlobView({ ctx, res }: { ctx: Ctx; res: S["RefResolved"] }) {
                 <div className="empty">
                   Binary file. <a href={raw}>Download</a>.
                 </div>
+              ) : shown === "blame" ? (
+                <BlameLines ctx={ctx} res={res} lines={blob.lines} wrap={wrap} />
               ) : (
                 <CodeLines lines={blob.lines} wrap={wrap} />
               )}
             </div>
           );
         }}
-      </Q>
-    </div>
-  );
-}
-
-export function Blame({ ctx, refAndPath }: { ctx: Ctx; refAndPath: string }) {
-  const r = useResolved(ctx, refAndPath);
-  return <Q q={r}>{(res) => <BlameView ctx={ctx} res={res} />}</Q>;
-}
-
-function BlameView({ ctx, res }: { ctx: Ctx; res: S["RefResolved"] }) {
-  const q = useQuery({
-    queryKey: ["blame", ctx.p.id, res.commit, res.path],
-    queryFn: () => api.get<S["BlameResponse"]>(`${ctx.base}/blame${qs({ ref: res.commit, path: res.path })}`),
-  });
-  // which hunk starts at each line
-  const starts = useMemo(() => {
-    const m = new Map<number, S["BlameHunk"]>();
-    for (const h of q.data?.hunks ?? []) m.set(h.start_line - 1, h);
-    return m;
-  }, [q.data]);
-  return (
-    <div className="stack">
-      <div className="row wrap">
-        <PathCrumbs ctx={ctx} gitRef={res.ref} path={res.path} />
-        <div className="spacer" />
-        <Link className="btn small" to={refLink(ctx.web, "blob", res.ref, res.path)}>
-          Normal view
-        </Link>
-      </div>
-      <Q q={q}>
-        {(b) => (
-          <div className="card" style={{ overflow: "clip" }}>
-            <CodeLines
-              lines={b.lines}
-              gutterWidth={300}
-              gutter={(i) => {
-                const h = starts.get(i);
-                return (
-                  <span className="small ellipsis" style={{ flex: "none", width: 300, padding: "0 10px", borderRight: "1px solid var(--border)", borderTop: h ? "1px solid var(--border)" : undefined }}>
-                    {h && (
-                      <>
-                        <Link to={`${ctx.web}/-/commit/${h.commit.id}`} className="sha">
-                          {h.commit.id.slice(0, 8)}
-                        </Link>{" "}
-                        <span title={h.commit.subject}>{h.commit.subject}</span> <span className="faint">· {h.commit.author_name}</span>
-                      </>
-                    )}
-                  </span>
-                );
-              }}
-            />
-          </div>
-        )}
       </Q>
     </div>
   );

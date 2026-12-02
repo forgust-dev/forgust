@@ -218,12 +218,55 @@ test("moving to another project forgets the previous project's branch", async ({
 });
 
 test("Enter on a focused link is not taken by the tree shortcut", async ({ page }) => {
-  await page.goto(`${P}/-/tree/main`);
+  await page.goto(`${P}/-/tree/main/src`);
   await expect(page.locator(".tree-row").first()).toBeVisible();
   await page.keyboard.press("j"); // a tree row is now selected
-  await page.locator(".list .item").first().getByRole("link", { name: "History" }).focus();
+  // a folder's History, once: in its toolbar
+  await page.locator(".files-bar").getByRole("link", { name: "History" }).focus();
   await page.keyboard.press("Enter");
-  await at(page, `${P}/-/commits/main`);
+  await at(page, `${P}/-/commits/main/src`);
+});
+
+test("one tree: a folder opens in place, its name opens its page, and a file has its tree beside it", async ({ page }) => {
+  await page.goto(`${P}/-/tree/main`);
+  const row = (name: string) => page.locator(".files-tree .tree-row", { has: page.locator(".tree-name", { hasText: new RegExp(`^${name}$`) }) });
+  await expect(row("src")).toBeVisible();
+  // in place: the page stays, src's files come under it with what last changed them
+  await page.getByRole("button", { name: "Expand src" }).click();
+  await expect(row("cart.rs")).toBeVisible();
+  await expect(row("cart.rs").locator(".tree-msg")).not.toBeEmpty();
+  await at(page, `${P}/-/tree/main`);
+  await page.getByRole("button", { name: "Collapse src" }).click();
+  await expect(row("cart.rs")).toHaveCount(0);
+  // with the keyboard: j to it, → opens it in place, ← closes it
+  const names = await page.locator(".files-tree .tree-row[data-row] .tree-name").allTextContents();
+  for (let i = 0; i <= names.indexOf("src"); i++) await page.keyboard.press("j");
+  await expect(row("src")).toHaveClass(/selected/);
+  await page.keyboard.press("ArrowRight");
+  await expect(row("cart.rs")).toBeVisible();
+  await page.keyboard.press("ArrowLeft");
+  await expect(row("cart.rs")).toHaveCount(0);
+  // its name: its page, the folder current, its History in the toolbar
+  await row("src").locator(".tree-name").click();
+  await at(page, `${P}/-/tree/main/src`);
+  await expect(row("src")).toHaveAttribute("aria-current", "page");
+  await expect(page.locator(".files-bar").getByRole("link", { name: "History" })).toHaveAttribute("href", `${P}/-/commits/main/src`);
+  // a file: one head, Code | Blame, History once; the branch heads the tree beside it
+  await row("cart.rs").locator(".tree-name").click();
+  await at(page, `${P}/-/blob/main/src/cart.rs`);
+  await expect(page.getByRole("link", { name: "History", exact: true })).toHaveCount(1);
+  await expect(page.getByRole("combobox", { name: "Branch or tag" })).toHaveCount(1);
+  if (!isMobile(page)) await expect(page.locator("nav.file-tree").getByRole("combobox", { name: "Branch or tag" })).toBeVisible();
+  // its blame is the same page, Blame chosen
+  await page.getByRole("radio", { name: "Blame" }).click();
+  await at(page, `${P}/-/blame/main/src/cart.rs`);
+  await expect(page.locator(".blame-gut.start").first()).toBeVisible();
+  await expect(page.locator(".blob-commit")).toBeVisible();
+  await page.getByRole("radio", { name: "Code" }).click();
+  await at(page, `${P}/-/blob/main/src/cart.rs`);
+  // a folder that is not there: not found, not the tree with a path to nowhere
+  await page.goto(`${P}/-/tree/main/no-such-folder`);
+  await expect(page.getByRole("heading", { name: "Not found" })).toBeVisible();
 });
 
 test("search issues and merge requests across projects", async ({ page }) => {

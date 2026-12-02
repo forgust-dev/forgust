@@ -50,11 +50,12 @@ export function useShortcuts(map: Record<string, Handler>, enabled = true) {
 export const SHORTCUTS: { keys: string[]; join?: "or"; what: string; where: string }[] = [
   { keys: [MOD, "K"], what: "Search or go to", where: "Everywhere" },
   { keys: ["/"], what: "Search or go to", where: "Signed in" },
-  { keys: ["t"], what: "Find a file in this project", where: "Project" },
+  { keys: ["t"], what: "Find a file, or search the code, in this project", where: "Project" },
   { keys: [MOD, "P"], what: "Find a file, from the editor too", where: "Web IDE" },
   { keys: ["?"], what: "Show or hide keyboard shortcuts", where: "Everywhere" },
-  { keys: ["j", "k"], join: "or", what: "Move down / up the file list", where: "Repository" },
+  { keys: ["j", "k"], join: "or", what: "Move down / up the files", where: "Repository" },
   { keys: ["Enter"], what: "Open the selected entry", where: "Repository" },
+  { keys: ["→", "←"], join: "or", what: "Open / close the selected folder, in place", where: "Repository" },
   { keys: ["]", "["], join: "or", what: "Next / previous file", where: "Diffs" },
   { keys: ["n", "p"], join: "or", what: "Next / previous unresolved thread", where: "Merge request" },
   { keys: ["j", "k"], join: "or", what: "Move the line cursor (Shift: select lines)", where: "Merge request changes" },
@@ -78,7 +79,7 @@ type Entry = { key: string; label: string; hint?: string; file?: boolean; icon: 
 type Section = { key: string; title: string; entries: Entry[]; more?: number; moreHint?: string; start?: number };
 
 /** At most this many of each, once something is typed (the file finder lists more). */
-const CAP = { pages: 4, files: 5, finder: 50, projects: 6, groups: 4, found: 5 };
+const CAP = { pages: 4, files: 5, finder: 50, finderWithCode: 10, projects: 6, groups: 4, found: 5 };
 
 /** Subsequence match, scored so contiguous and basename hits rank first. */
 function fuzzy(needle: string, hay: string): number {
@@ -181,6 +182,8 @@ function Palette({ mode, close }: { mode: Mode; close: () => void }) {
   const project = nav.kind === "project" ? nav.project : null;
   const ref = nav.kind === "project" ? (nav.ref ?? project?.default_branch ?? "main") : "";
   const inIde = nav.kind === "project" && !!nav.ide;
+  // a folder's page: the code search keeps to it first
+  const folder = nav.kind === "project" ? nav.folder : undefined;
   const recent = useRecentProjects(user?.id);
 
   const files = useQuery({
@@ -237,10 +240,12 @@ function Palette({ mode, close }: { mode: Mode; close: () => void }) {
   const pages = useMemo(() => (user ? [...globalPages(user), ...newItems(nav).filter((i) => !i.here)] : []), [user, nav]);
 
   // the files on their own: a search response must not rank the whole repository again
+  // the finder's code rows come after its files, and in view: fewer files then
+  const withCode = mode === "files" && !inIde && t.length >= 3;
   const fileHits = useMemo(() => {
     if (!project || !files.data || (mode === "all" && !t)) return null;
-    return ranked(files.data.paths, t, (f) => f, mode === "files" ? CAP.finder : CAP.files);
-  }, [project, files.data, t, mode]);
+    return ranked(files.data.paths, t, (f) => f, mode === "files" ? (withCode ? CAP.finderWithCode : CAP.finder) : CAP.files);
+  }, [project, files.data, t, mode, withCode]);
 
   const { sections, entries, searchAll, searchCode } = useMemo(() => {
     const out: Section[] = [];
@@ -260,6 +265,23 @@ function Palette({ mode, close }: { mode: Mode; close: () => void }) {
 
     if (mode === "files") {
       if (fileHits) push("files", "Files", fileHits.top.map(fileEntry), fileHits.more, "keep typing to narrow");
+      // this project's one search (its Files page's): a file by its name, or else its code, which
+      // is searched on the default branch (said when another one is shown). Not from the web IDE,
+      // where a file found opens in it
+      if (project && withCode) {
+        const def = project.default_branch ?? "main";
+        const on = ref !== def ? ` on ${def}` : "";
+        const code = (key: string, label: string, path?: string): Entry => ({
+          key,
+          label,
+          icon: <FileSearch size={15} />,
+          to: `/search${qs({ q: t, scope: "code", project_id: project.full_path, path })}`,
+        });
+        const rows = [...(folder ? [code("code-folder", `Search the code in ${folder}/${on} for “${t}”`, `${folder}/`)] : []), code("code-here", `Search ${project.name}'s code${on} for “${t}”`)];
+        searchCode = rows[0];
+        searchCode.hint = `${MOD}↵`;
+        push("search", "Search the code", rows);
+      }
     } else if (!t) {
       // nothing typed: where to go next, not every file of the repository
       if (here) push("here", here.title, here.top.map(pageEntry));
@@ -335,7 +357,7 @@ function Palette({ mode, close }: { mode: Mode; close: () => void }) {
       n += s.entries.length;
     }
     return { sections: out, entries: out.flatMap((s) => s.entries), searchAll, searchCode };
-  }, [t, mode, fileHits, projects.data, groups.data, found.data, found.isPlaceholderData, settled, project, ref, inIde, here, pages, recent, jumpTitle, jumpGone]);
+  }, [t, mode, fileHits, withCode, projects.data, groups.data, found.data, found.isPlaceholderData, settled, project, ref, inIde, folder, here, pages, recent, jumpTitle, jumpGone]);
 
   useEffect(() => setSelKey(null), [term]);
   const sel = Math.max(0, entries.findIndex((e) => e.key === selKey));
@@ -353,7 +375,9 @@ function Palette({ mode, close }: { mode: Mode; close: () => void }) {
   const searching = mode === "all" && t.length >= 2 && (settled !== t || found.isFetching || item.isFetching);
   const placeholder =
     mode === "files" && project
-      ? `Find a file in ${project.name}…`
+      ? inIde
+        ? `Find a file in ${project.name}…`
+        : `Find a file in ${project.name}, or search its code…`
       : project
         ? "Search files, pages, projects, issues and merge requests…"
         : "Search pages, projects, groups, issues and merge requests…";
@@ -448,7 +472,7 @@ function Palette({ mode, close }: { mode: Mode; close: () => void }) {
           )}
           {searchCode && (
             <span>
-              <kbd>{MOD} ↵</kbd> {searchCode.key === "code-here" ? "search code here" : "search code"}
+              <kbd>{MOD} ↵</kbd> {searchCode.key === "code-folder" ? "search this folder" : searchCode.key === "code-here" ? "search code here" : "search code"}
             </span>
           )}
           {searching && <span className="grow palette-busy">Searching…</span>}

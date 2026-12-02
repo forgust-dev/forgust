@@ -1,67 +1,135 @@
-import { useEffect, useRef, useState, type CSSProperties, type KeyboardEvent, type ReactNode } from "react";
-import { Link, useNavigate } from "react-router-dom";
+import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent, type ReactNode } from "react";
+import { Link, useNavigate, useNavigationType, useLocation } from "react-router-dom";
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import { ChevronDown, ChevronRight, FileText, Folder, PanelLeftClose, PanelLeftOpen } from "lucide-react";
-import { ancestors, filesLink, refLink, refName, type S } from "../../api/client";
+import { filesLink, refLink, refName, type S } from "../../api/client";
 import { fetchers, keys } from "../../prefetch";
 import { usePref } from "../../shell/theme";
 import type { Ctx } from "./Project";
 import { usePageTitle } from "../../shell/title";
+import { FilesSearch, RefPicker } from "./Code";
+import { FilesTreeContext, opening, useTreeRows, type FilesTree } from "./filesTree";
 
-/** A folder shows this many entries here at most; its page shows them all. */
+/** Beside a file, a folder shows this many entries at most; its own page shows them all. */
 const MAX = 500;
 
-
-type Where = { ctx: Ctx; gitRef: string; commit: string };
+/** Wide enough for the tree beside a file (styles.css: the file tree from 1200 px). */
+function useWide() {
+  const query = "(min-width: 1200px)";
+  const [wide, setWide] = useState(() => matchMedia(query).matches);
+  useEffect(() => {
+    const m = matchMedia(query);
+    const change = () => setWide(m.matches);
+    m.addEventListener("change", change);
+    return () => m.removeEventListener("change", change);
+  }, []);
+  return wide;
+}
 
 /**
- * A folder, a file or its blame, with the project's files beside them on a wide screen. It stays
- * mounted from one file to the next (`kind` and `refAndPath` change, it does not), so the folders
- * opened in it stay open; at a ref's root, the Files page, too, so the page keeps one shape.
+ * A folder, a file or its blame: the project's files are one tree, which is the page on a folder
+ * (Code.tsx, `TreeView`) and stands on the left of a file on a wide screen. It stays mounted from
+ * one of them to the next (`kind` and `refAndPath` change, it does not), so the folders opened
+ * stay open, in either shape.
  */
 export function CodeLayout({ ctx, kind, blame, refAndPath, children }: { ctx: Ctx; kind: "tree" | "blob"; blame?: boolean; refAndPath: string; children: ReactNode }) {
   // the same request as the page's own (same key); the last answer is kept while the next one comes
   const r = useQuery({ queryKey: keys.resolve(ctx.p.id, refAndPath), queryFn: () => fetchers.resolve(ctx.p.id, refAndPath), staleTime: 5_000, placeholderData: keepPreviousData });
   const [shown, setShown] = usePref("code.filetree", true);
+  const wide = useWide();
   const res = r.data;
-  const panel = !!res;
+  const folder = kind === "tree";
   usePageTitle(res && `${blame ? "Blame of " : ""}${res.path || "Files"} at ${refName(res.ref)}`);
+
+  // the folders open: those above what is read (and a folder itself), and those opened by hand,
+  // until the ref changes (another ref, not a new commit of the same one: a push while reading)
+  const [open, setOpen] = useState<Set<string>>(() => new Set(res ? opening(res.path, folder) : []));
+  const lastRef = useRef(res?.ref);
+  useEffect(() => {
+    if (!res) return;
+    const changedRef = lastRef.current !== undefined && lastRef.current !== res.ref;
+    lastRef.current = res.ref;
+    setOpen((prev) => {
+      const add = opening(res.path, folder);
+      if (!changedRef && add.every((p) => prev.has(p))) return prev;
+      return new Set([...(changedRef ? [] : prev), ...add]);
+    });
+  }, [res?.ref, res?.path, folder]);
+  const toggle = useCallback(
+    (p: string) =>
+      setOpen((prev) => {
+        const next = new Set(prev);
+        if (next.has(p)) next.delete(p);
+        else next.add(p);
+        return next;
+      }),
+    [],
+  );
+
+  // a file opened from a folder's tree, or from another file: its page starts at its top, as a
+  // new page does (not for a line asked by the address, nor back and forward: the browser's
+  // place). Code and Blame are one page: switching keeps the place.
+  const loc = useLocation();
+  const how = useNavigationType();
+  const before = useRef<{ folder: boolean; key: string } | null>(null);
+  useEffect(() => {
+    if (!res) return;
+    const key = `${res.ref}\n${res.path}`;
+    const prev = before.current;
+    before.current = { folder, key };
+    if (folder || !prev || how === "POP" || loc.hash) return;
+    if (prev.folder || prev.key !== key) window.scrollTo(0, 0);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [folder, res?.ref, res?.path]);
+
+  // beside a file, on a wide screen: the tree, or the button that brings it back
+  const side = !folder && !!res && wide;
+  const value = useMemo<FilesTree>(() => ({ open, toggle, panel: side && shown }), [open, toggle, side, shown]);
   return (
-    <div className={`code-layout${panel ? (shown ? "" : " tree-hidden") : " no-tree"}`}>
-      {panel ? <FileTreePanel where={{ ctx, gitRef: res.ref, commit: res.commit }} path={res.path} folder={kind === "tree"} shown={shown} setShown={setShown} /> : null}
-      <div>{children}</div>
-    </div>
+    <FilesTreeContext.Provider value={value}>
+      <div className={`code-layout${side ? (shown ? "" : " tree-hidden") : " no-tree"}`}>
+        {side ? <FileTreePanel ctx={ctx} res={res} blame={!!blame} open={open} toggle={toggle} shown={shown} setShown={setShown} /> : null}
+        <div>{children}</div>
+      </div>
+    </FilesTreeContext.Provider>
   );
 }
 
-function FileTreePanel({ where, path, folder, shown, setShown }: { where: Where; path: string; folder: boolean; shown: boolean; setShown: (v: boolean) => void }) {
+function FileTreePanel({
+  ctx,
+  res,
+  blame,
+  open,
+  toggle,
+  shown,
+  setShown,
+}: {
+  ctx: Ctx;
+  res: S["RefResolved"];
+  blame: boolean;
+  open: ReadonlySet<string>;
+  toggle: (p: string) => void;
+  shown: boolean;
+  setShown: (v: boolean) => void;
+}) {
   const ref = useRef<HTMLDivElement>(null);
   const navigate = useNavigate();
-  // the folders open: those above what is read, and those opened by hand, until the ref changes
-  const opening = (p: string) => (folder ? [...ancestors(p), p] : ancestors(p));
-  const [open, setOpen] = useState<Set<string>>(() => new Set(opening(path)));
+  const path = res.path;
   const [focus, setFocus] = useState(path);
-  // another ref, not a new commit of the same one (a push while reading)
-  const last = useRef(where.gitRef);
+  const { rows } = useTreeRows(ctx.p.id, res.commit, open, MAX);
+  useEffect(() => setFocus(path), [res.ref, path]);
+  // what is read, in view in the panel (the panel scrolls, not the page), once its folders above
+  // have come: an address opened as is has them come one by one
+  const shownFor = useRef<string | null>(null);
   useEffect(() => {
-    const changedRef = last.current !== where.gitRef;
-    last.current = where.gitRef;
-    setOpen((prev) => new Set([...(changedRef ? [] : prev), ...opening(path)]));
-    setFocus(path);
-    // what is read, in view in the panel (the panel scrolls, not the page)
-    requestAnimationFrame(() => {
-      const box = ref.current?.querySelector<HTMLElement>(".ft-items");
-      const cur = box?.querySelector<HTMLElement>('[aria-current="page"]');
-      if (box && cur && (cur.offsetTop < box.scrollTop || cur.offsetTop > box.scrollTop + box.clientHeight - 30)) box.scrollTop = cur.offsetTop - box.clientHeight / 3;
-    });
-  }, [where.gitRef, path]);
-  const toggle = (p: string) =>
-    setOpen((prev) => {
-      const next = new Set(prev);
-      if (next.has(p)) next.delete(p);
-      else next.add(p);
-      return next;
-    });
+    const key = `${res.ref}\n${path}`;
+    if (shownFor.current === key) return;
+    const box = ref.current?.querySelector<HTMLElement>(".ft-items");
+    const cur = box?.querySelector<HTMLElement>('[aria-current="page"]');
+    if (!box || !cur) return;
+    shownFor.current = key;
+    if (cur.offsetTop < box.scrollTop || cur.offsetTop > box.scrollTop + box.clientHeight - 30) box.scrollTop = cur.offsetTop - box.clientHeight / 3;
+  }, [res.ref, path, rows]);
 
   if (!shown)
     return (
@@ -72,7 +140,7 @@ function FileTreePanel({ where, path, folder, shown, setShown }: { where: Where;
       </div>
     );
 
-  // keys while focus is in it: the page's own (j, k, arrows on the folder list) wait
+  // keys while focus is in it: the page's own wait
   const keys_ = (e: KeyboardEvent) => {
     const items = [...(ref.current?.querySelectorAll<HTMLElement>('[role="treeitem"]') ?? [])];
     const at = items.findIndex((x) => x === document.activeElement);
@@ -113,84 +181,66 @@ function FileTreePanel({ where, path, folder, shown, setShown }: { where: Where;
 
   return (
     <nav className="file-tree" aria-label="Files" ref={ref}>
+      {/* the branch heads the tree: the file has no toolbar above it */}
       <div className="ft-head">
-        <span>Files</span>
+        <RefPicker ctx={ctx} current={res.ref} path={path} kind={blame ? "blame" : "blob"} />
+        <FilesSearch ctx={ctx} icon />
         <button type="button" className="icon-btn" onClick={() => setShown(false)} title="Hide the files" aria-label="Hide the files">
           <PanelLeftClose size={16} />
         </button>
       </div>
       <div className="ft-items" role="tree" aria-label="The project's files" onKeyDown={keys_}>
-        <Entries where={where} dir="" depth={0} open={open} toggle={toggle} current={path} focus={focus} />
+        {rows.map((r) =>
+          "note" in r ? (
+            r.note === "more" ? (
+              <Link key={`more:${r.dir}`} className="ft-row ft-note" style={{ "--depth": r.depth } as CSSProperties} to={filesLink(ctx.web, res.ref, r.dir)}>
+                {r.count} more in this folder
+              </Link>
+            ) : (
+              <div key={`note:${r.dir}`} className="ft-row ft-note" style={{ "--depth": r.depth } as CSSProperties}>
+                {r.note === "error" ? "Could not be read" : "Loading…"}
+              </div>
+            )
+          ) : (
+            <Entry key={r.e.path} ctx={ctx} gitRef={res.ref} e={r.e} depth={r.depth} open={open} toggle={toggle} current={path} focus={focus} />
+          ),
+        )}
       </div>
     </nav>
   );
 }
 
-function Entries({ where, dir, depth, open, toggle, current, focus }: { where: Where; dir: string; depth: number; open: Set<string>; toggle: (p: string) => void; current: string; focus: string }) {
-  const { ctx, commit } = where;
-  const q = useQuery({ queryKey: keys.tree(ctx.p.id, commit, dir), queryFn: () => fetchers.tree(ctx.p.id, commit, dir), staleTime: Infinity });
-  const depthStyle = { "--depth": depth } as CSSProperties;
-  if (q.isLoading)
-    return (
-      <div className="ft-row ft-note" style={depthStyle}>
-        Loading…
-      </div>
-    );
-  if (!q.data) return null;
-  const entries = q.data.entries;
-  return (
-    <>
-      {entries.slice(0, MAX).map((e) => (
-        <Entry key={e.path} where={where} e={e} depth={depth} open={open} toggle={toggle} current={current} focus={focus} />
-      ))}
-      {entries.length > MAX && (
-        <Link className="ft-row ft-note" style={depthStyle} to={filesLink(ctx.web, where.gitRef, dir)}>
-          {entries.length - MAX} more in this folder
-        </Link>
-      )}
-    </>
-  );
-}
-
-function Entry({ where, e, depth, open, toggle, current, focus }: { where: Where; e: S["TreeEntry"]; depth: number; open: Set<string>; toggle: (p: string) => void; current: string; focus: string }) {
-  const { ctx, gitRef } = where;
+function Entry({ ctx, gitRef, e, depth, open, toggle, current, focus }: { ctx: Ctx; gitRef: string; e: S["TreeEntry"]; depth: number; open: ReadonlySet<string>; toggle: (p: string) => void; current: string; focus: string }) {
   const dir = e.kind === "tree";
   const expanded = dir && open.has(e.path);
   const to = dir ? filesLink(ctx.web, gitRef, e.path) : refLink(ctx.web, "blob", gitRef, e.path);
   // a submodule is another repository: named, not followed
   if (e.kind === "submodule") return null;
   return (
-    <>
-      <div
-        role="treeitem"
-        aria-level={depth + 1}
-        aria-expanded={dir ? expanded : undefined}
-        aria-current={e.path === current ? "page" : undefined}
-        aria-label={e.name}
-        tabIndex={e.path === focus ? 0 : -1}
-        className="ft-row"
-        style={{ "--depth": depth } as CSSProperties}
-        data-path={e.path}
-        data-dir={dir ? "1" : undefined}
-        data-to={to}
-      >
-        {dir ? (
-          <button type="button" tabIndex={-1} className="ft-toggle" aria-hidden onClick={() => toggle(e.path)}>
-            {expanded ? <ChevronDown size={14} /> : <ChevronRight size={14} />}
-          </button>
-        ) : (
-          <span className="ft-toggle" />
-        )}
-        <Link tabIndex={-1} className="ft-name" to={to} onClick={() => dir && !expanded && toggle(e.path)}>
-          {dir ? <Folder size={15} className="ic-folder" aria-hidden /> : <FileText size={15} aria-hidden />}
-          <span className="ellipsis">{e.name}</span>
-        </Link>
-      </div>
-      {expanded && (
-        <div role="group">
-          <Entries where={where} dir={e.path} depth={depth + 1} open={open} toggle={toggle} current={current} focus={focus} />
-        </div>
+    <div
+      role="treeitem"
+      aria-level={depth + 1}
+      aria-expanded={dir ? expanded : undefined}
+      aria-current={e.path === current ? "page" : undefined}
+      aria-label={e.name}
+      tabIndex={e.path === focus ? 0 : -1}
+      className="ft-row"
+      style={{ "--depth": depth } as CSSProperties}
+      data-path={e.path}
+      data-dir={dir ? "1" : undefined}
+      data-to={to}
+    >
+      {dir ? (
+        <button type="button" tabIndex={-1} className="ft-toggle" aria-hidden onClick={() => toggle(e.path)}>
+          {expanded ? <ChevronDown size={14} /> : <ChevronRight size={14} />}
+        </button>
+      ) : (
+        <span className="ft-toggle" />
       )}
-    </>
+      <Link tabIndex={-1} className="ft-name" to={to}>
+        {dir ? <Folder size={15} className="ic-folder" aria-hidden /> : <FileText size={15} aria-hidden />}
+        <span className="ellipsis">{e.name}</span>
+      </Link>
+    </div>
   );
 }

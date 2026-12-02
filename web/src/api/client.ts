@@ -133,6 +133,19 @@ export function timeAgo(ts: number | string): string {
   return `${n} ${unit[1]}${n === 1 ? "" : "s"} ago`;
 }
 
+/** `timeAgo` in a few letters, where room is short (a phone's file tree, a blame's margin):
+ *  "now", "5 min", "3 h", "19 d", "3 mo", "2 y". */
+export function shortAgo(ts: number | string): string {
+  const t = typeof ts === "number" ? ts * 1000 : Date.parse(ts);
+  const s = Math.max(0, (Date.now() - t) / 1000);
+  if (s < 60) return "now";
+  if (s < 3600) return `${Math.floor(s / 60)} min`;
+  if (s < 86400) return `${Math.floor(s / 3600)} h`;
+  if (s < 86400 * 30) return `${Math.floor(s / 86400)} d`;
+  if (s < 86400 * 365) return `${Math.floor(s / (86400 * 30))} mo`;
+  return `${Math.floor(s / (86400 * 365))} y`;
+}
+
 /**
  * How long until a moment to come: "in 5 minutes", "in 2 days" (timeAgo's
  * other way). One already past (a scheduler running late) is due any moment,

@@ -7,7 +7,7 @@ import { fetchers, keys } from "../../prefetch";
 import { awaiting, CopyField, NotFound, Q, Spinner } from "../../components/ui";
 import { KeepNav, useSetNav } from "../../shell/nav";
 import { useCiLive } from "../../shell/live";
-import { Blame, Blob, Tree, useBranches, useResolved, useRootEntries } from "./Code";
+import { Blob, FolderView, useBranches, useResolved } from "./Code";
 import { Overview, ProjectHeader } from "./Overview";
 import { CodeLayout } from "./FileTree";
 import { Commit, Commits } from "./History";
@@ -113,7 +113,8 @@ export type Ctx = { p: S["ProjectDetail"]; base: string; web: string; setRef?: (
 const SECTIONS: Record<string, string> = {
   tree: "Files",
   blob: "Files",
-  blame: "Blame",
+  // a file's blame is its page, Blame chosen
+  blame: "Files",
   smart_view: "Smart View",
   commits: "Commits",
   commit: "Commits",
@@ -149,7 +150,7 @@ function ProjectNav({ p, rest, gitRef }: { p: S["ProjectDetail"]; rest: string; 
   const web = `/${p.full_path}`;
   // the audit log is shown under Security
   if (section === "audit") crumbs.push({ label: "Security", to: `${web}/-/security` });
-  if (Object.hasOwn(SECTIONS, section)) crumbs.push({ label: SECTIONS[section], to: section === "commit" ? refLink(web, "commits", gitRef ?? p.default_branch ?? "main") : section === "tree" || section === "blob" ? filesLink(web, gitRef ?? p.default_branch ?? "main") : section === "jobs" ? `${web}/-/pipelines` : `${web}/-/${section}` });
+  if (Object.hasOwn(SECTIONS, section)) crumbs.push({ label: SECTIONS[section], to: section === "commit" ? refLink(web, "commits", gitRef ?? p.default_branch ?? "main") : section === "tree" || section === "blob" || section === "blame" ? filesLink(web, gitRef ?? p.default_branch ?? "main") : section === "jobs" ? `${web}/-/pipelines` : `${web}/-/${section}` });
   if (section === "merge_requests" && more[0]) crumbs.push({ label: more[0] === "new" ? "New" : `!${more[0]}` });
   if (section === "issues" && more[0]) crumbs.push({ label: more[0] === "new" ? "New" : `#${more[0]}` });
   if (section === "commit" && more[0]) crumbs.push({ label: more[0].slice(0, 8) });
@@ -162,7 +163,10 @@ function ProjectNav({ p, rest, gitRef }: { p: S["ProjectDetail"]; rest: string; 
   }
   if (section === "milestones" && more[0]) crumbs.push({ label: more[0] === "new" ? "New" : more[1] === "edit" ? "Edit" : `Milestone` });
   if (section === "releases" && more[0]) crumbs.push({ label: more.length === 1 && more[0] === "new" ? "New" : more.at(-1) === "edit" ? `Edit ${more.slice(0, -1).join("/")}` : more.join("/") });
-  useSetNav({ kind: "project", project: p, ref: gitRef, ide: section === "ide", crumbs }, [p, rest, gitRef]);
+  // the folder shown (its address is `<ref>/<path>`), which the file finder's code search keeps to
+  const tail = more.join("/");
+  const folder = section === "tree" && gitRef && (tail === gitRef || tail.startsWith(`${gitRef}/`)) ? tail.slice(gitRef.length + 1) : undefined;
+  useSetNav({ kind: "project", project: p, ref: gitRef, ide: section === "ide", folder, crumbs }, [p, rest, gitRef]);
   return null;
 }
 
@@ -214,8 +218,8 @@ export function ProjectPage({ id, fullPath, rest }: { id: number; fullPath: stri
                   {(section === "tree" || section === "blob" || section === "blame") && (
                     <CodeLayout ctx={ctx} kind={section === "tree" ? "tree" : "blob"} blame={section === "blame"} refAndPath={tail}>
                       {section === "tree" && <TreeRoute ctx={ctx} refAndPath={tail} />}
-                      {section === "blob" && <Blob ctx={ctx} refAndPath={tail} />}
-                      {section === "blame" && <Blame ctx={ctx} refAndPath={tail} />}
+                      {/* a file and its blame are one page: it stays mounted from one to the other */}
+                      {section !== "tree" && <Blob ctx={ctx} refAndPath={tail} blame={section === "blame"} />}
                     </CodeLayout>
                   )}
                   {section === "smart_view" && <SmartView ctx={ctx} />}
@@ -335,33 +339,43 @@ function StorageBanner({ p }: { p: S["ProjectDetail"] }) {
 }
 
 /**
- * The Files page: a branch's (or tag's, or commit's) root, the same whichever way it is reached
- * (the sidebar, the path above a folder, "..", the branch picker): its files and README, and
- * nothing else; what the project is and how it is doing is its Overview's.
+ * `/-/tree/<ref>/<path>`: a folder, or at a ref's root the Files page, the same whichever way it is
+ * reached (the sidebar, the path above a folder, the branch picker): the project's files as one
+ * tree (`FolderView`), and nothing else; what the project is and how it is doing is its
+ * Overview's, its README too. It stays as it is from one folder to the next: the last address's
+ * answer is kept while the next one's comes.
  */
-function FilesRoot({ ctx, refAndPath, gitRef }: { ctx: Ctx; refAndPath: string; gitRef: string }) {
+function TreeRoute({ ctx, refAndPath }: { ctx: Ctx; refAndPath: string }) {
   const { p } = ctx;
+  const r = useResolved(ctx, refAndPath, true);
   // the recent branches' banner stands above the files, asked with them and waited for: coming
-  // after the files, it pushed them down. The list reads the same keys.
-  const entries = useRootEntries(p.id, gitRef);
+  // after the files, it pushed them down
   const pusher = p.can_push && !p.empty_repo;
   const branches = useBranches(ctx, pusher);
   const open = useOpenMrs(ctx, pusher);
-  if (awaiting(entries.resolved) || awaiting(entries.root) || awaiting(branches) || awaiting(open)) return <Spinner page />;
+  // the folder's own entries (the tree's request): a folder that is not there (another branch,
+  // an old link) is not found, rather than the tree with a path to nowhere
+  const res = r.data;
+  const folder = useQuery({
+    queryKey: keys.tree(p.id, res?.commit ?? "", res?.path ?? ""),
+    queryFn: () => fetchers.tree(p.id, res!.commit, res!.path),
+    enabled: !!res?.path,
+    staleTime: Infinity,
+  });
+  if (awaiting(branches) || awaiting(open)) return <Spinner page />;
+  if (res?.path && folder.error) return <Q q={folder}>{() => null}</Q>;
   return (
-    <div className="stack">
-      {/* the menu names the page; assistive tech gets its title */}
-      <h1 className="visually-hidden">Files</h1>
-      <RecentBranchBanner ctx={ctx} />
-      <Tree ctx={ctx} refAndPath={refAndPath} />
-    </div>
+    <Q q={r}>
+      {(res) => (
+        <div className="stack files-page">
+          {/* the menu names the page; assistive tech gets its title */}
+          {res.path === "" && <h1 className="visually-hidden">Files</h1>}
+          {res.path === "" && <RecentBranchBanner ctx={ctx} />}
+          <FolderView ctx={ctx} res={res} settled={!r.isPlaceholderData} />
+        </div>
+      )}
+    </Q>
   );
-}
-
-/** `/-/tree/<ref>/<path>`: a folder, or at a ref's root the Files page. */
-function TreeRoute({ ctx, refAndPath }: { ctx: Ctx; refAndPath: string }) {
-  const r = useResolved(ctx, refAndPath);
-  return <Q q={r}>{(res) => (res.path === "" ? <FilesRoot ctx={ctx} refAndPath={refAndPath} gitRef={res.ref} /> : <Tree ctx={ctx} refAndPath={refAndPath} />)}</Q>;
 }
 
 export function CloneBox({ p }: { p: S["ProjectDetail"] }) {
