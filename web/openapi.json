@@ -3632,6 +3632,26 @@
         }
       }
     },
+    "/api/v1/projects/{id}/attention": {
+      "get": {
+        "tags": [
+          "projects"
+        ],
+        "summary": "What needs attention in a project now, for its menu: the default branch's pipeline when it\nfailed, production when it failed or waits, critical and high findings, the next milestone\ndue, your assigned issues and review requests, failing schedules. Each part only for whoever\nmay read its list.",
+        "operationId": "attention",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProjectAttention"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/projects/{id}/audit": {
       "get": {
         "tags": [
@@ -10814,6 +10834,55 @@
           "truncated": {
             "type": "boolean",
             "description": "The archive has more entries than can be listed."
+          }
+        }
+      },
+      "AttentionEnvironment": {
+        "type": "object",
+        "required": [
+          "name",
+          "status"
+        ],
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "status": {
+            "type": "string",
+            "description": "`failed` or `blocked`."
+          }
+        }
+      },
+      "AttentionFindings": {
+        "type": "object",
+        "required": [
+          "critical",
+          "high"
+        ],
+        "properties": {
+          "critical": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "high": {
+            "type": "integer",
+            "format": "int64"
+          }
+        }
+      },
+      "AttentionMilestone": {
+        "type": "object",
+        "required": [
+          "title",
+          "due_date"
+        ],
+        "properties": {
+          "due_date": {
+            "type": "string",
+            "format": "date"
+          },
+          "title": {
+            "type": "string"
           }
         }
       },
@@ -19633,6 +19702,71 @@
           },
           "username": {
             "type": "string"
+          }
+        }
+      },
+      "ProjectAttention": {
+        "type": "object",
+        "required": [
+          "default_branch_failed",
+          "assigned_issues",
+          "review_requests",
+          "failed_schedules"
+        ],
+        "properties": {
+          "assigned_issues": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Open issues assigned to the viewer (at most 100; none signed out)."
+          },
+          "default_branch_failed": {
+            "type": "boolean",
+            "description": "The default branch's latest pipeline failed (false too when the viewer may not read CI)."
+          },
+          "failed_schedules": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Active schedules whose last pipeline failed, by their description (members who may push)."
+          },
+          "findings": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/AttentionFindings",
+                "description": "Open critical and high findings on the default branch (Developers and above)."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "next_milestone": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/AttentionMilestone",
+                "description": "The next active milestone with a due date."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "production": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/AttentionEnvironment",
+                "description": "A production environment whose last deployment failed, else one whose deployment waits\n(a manual or blocked job); for those who may read the code."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "review_requests": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Open merge requests waiting for the viewer's review (none signed out)."
           }
         }
       },

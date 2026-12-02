@@ -2047,6 +2047,28 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/projects/{id}/attention": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * What needs attention in a project now, for its menu: the default branch's pipeline when it
+         *     failed, production when it failed or waits, critical and high findings, the next milestone
+         *     due, your assigned issues and review requests, failing schedules. Each part only for whoever
+         *     may read its list.
+         */
+        get: operations["attention"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/projects/{id}/audit": {
         parameters: {
             query?: never;
@@ -6044,6 +6066,22 @@ export interface components {
             /** @description The archive has more entries than can be listed. */
             truncated: boolean;
         };
+        AttentionEnvironment: {
+            name: string;
+            /** @description `failed` or `blocked`. */
+            status: string;
+        };
+        AttentionFindings: {
+            /** Format: int64 */
+            critical: number;
+            /** Format: int64 */
+            high: number;
+        };
+        AttentionMilestone: {
+            /** Format: date */
+            due_date: string;
+            title: string;
+        };
         AuditCatalogue: {
             events: components["schemas"]["EventType"][];
             /** Format: int32 */
@@ -8878,6 +8916,25 @@ export interface components {
             /** @description Projects in their personal namespace that the viewer can see. */
             projects: components["schemas"]["ProjectDto"][];
             username: string;
+        };
+        ProjectAttention: {
+            /**
+             * Format: int64
+             * @description Open issues assigned to the viewer (at most 100; none signed out).
+             */
+            assigned_issues: number;
+            /** @description The default branch's latest pipeline failed (false too when the viewer may not read CI). */
+            default_branch_failed: boolean;
+            /** @description Active schedules whose last pipeline failed, by their description (members who may push). */
+            failed_schedules: string[];
+            findings?: components["schemas"]["AttentionFindings"] | null;
+            next_milestone?: components["schemas"]["AttentionMilestone"] | null;
+            production?: components["schemas"]["AttentionEnvironment"] | null;
+            /**
+             * Format: int64
+             * @description Open merge requests waiting for the viewer's review (none signed out).
+             */
+            review_requests: number;
         };
         ProjectCiSettings: {
             /** @description Cancel older pipelines of a branch when a new commit's pipeline starts. */
@@ -13606,6 +13663,25 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+        };
+    };
+    attention: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProjectAttention"];
+                };
             };
         };
     };
