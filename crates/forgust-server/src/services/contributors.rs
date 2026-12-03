@@ -1,8 +1,9 @@
 //! The commit rollup behind a project's contributors (FOR-32): commits per
-//! author per day of the default branch, counted in the background after a
-//! push (only the new commits) and from scratch when the history moved
-//! (a force push, another default branch); and the release each merged
-//! merge request first shipped in. One count at a time per project (the
+//! author per day of the default branch (authors as its `.mailmap` names
+//! them), counted in the background after a push (only the new commits) and
+//! from scratch when the history moved (a force push, another default
+//! branch) or its `.mailmap` changed; and the release each merged merge
+//! request first shipped in. One count at a time per project (the
 //! repository's job queue): two would add the same commits twice.
 
 use std::collections::HashMap;
@@ -70,6 +71,11 @@ pub async fn refresh(state: &AppState, project_id: i64) -> anyhow::Result<()> {
             }
             _ => None,
         };
+        // a `.mailmap` added or changed since names the whole history anew: from scratch too
+        let from = match from {
+            Some(last) if mailmap_of(state, p.id, &last).await? == mailmap_of(state, p.id, &head).await? => Some(last),
+            _ => None,
+        };
         let (commits, more) =
             if head.is_empty() { (vec![], false) } else { state.storage.walk(p.id, from.as_deref(), &head, true, MAX_COMMITS).await? };
         let truncated = more || (from.is_some() && before.as_ref().is_some_and(|s| s.truncated));
@@ -84,6 +90,12 @@ pub async fn refresh(state: &AppState, project_id: i64) -> anyhow::Result<()> {
     link_releases(state, p.id).await?;
     state.events.publish(Event::Contributors { project_id: p.id });
     Ok(())
+}
+
+/// The `.mailmap` at the top of a commit's tree (its blob), if there is one.
+async fn mailmap_of(state: &AppState, project_id: i64, commit: &str) -> anyhow::Result<Option<String>> {
+    let root = state.storage.tree(project_id, commit, "").await?;
+    Ok(root.into_iter().find(|e| e.name == ".mailmap").map(|e| e.id))
 }
 
 /// For each release not looked at yet whose tag is there: the merged merge

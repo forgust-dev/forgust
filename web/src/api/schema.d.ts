@@ -1273,7 +1273,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** A group's contributors over a period, across its projects and those of its subgroups whose code the viewer may read: one person per commit email across projects. */
+        /** A group's contributors over a period, across its projects and those of its subgroups whose code the viewer may read: one person across projects, as a project counts them. */
         get: operations["group_contributors"];
         put?: never;
         post?: never;
@@ -1994,7 +1994,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** A project's contributors over a period: commit authors of the default branch (new, returning, the fewest who wrote half the commits), active authors per week, reviewers, and how long merged work waited for a release (all of it, and fixes). The commits are counted in the background: right after an upgrade or a first push, `counted` is false and a count is on its way. */
+        /** A project's contributors over a period: commit authors of the default branch (new, returning, the fewest who wrote half the commits), commits and active authors per week, reviewers, and how long merged work waited for a release (all of it, and fixes). An author is a person: the repository's `.mailmap` applied, an account's confirmed emails are one, and so are emails sharing a name; bots are left out of the numbers and listed apart. The commits are counted in the background: right after an upgrade or a first push, `counted` is false and a count is on its way. */
         get: operations["project_contributors"];
         put?: never;
         post?: never;
@@ -6867,6 +6867,10 @@ export interface components {
             total: number;
             username: string;
         };
+        /**
+         * @description Someone who committed to the default branch: one per account (its confirmed commit
+         *     emails), and one per name or email shared, the `.mailmap` applied; or a bot, by its name.
+         */
         Contributor: {
             /** Format: int64 */
             commits: number;
@@ -6877,7 +6881,7 @@ export interface components {
             first_day: string;
             /** @description The name in their latest commit. */
             name: string;
-            /** @description Their account, when one has the commit email confirmed. */
+            /** @description Their account, when one has one of their commit emails confirmed. */
             username?: string | null;
         };
         ContributorWeek: {
@@ -6888,15 +6892,28 @@ export interface components {
             active: number;
             /**
              * Format: int64
+             * @description Commits that week (bots' left out).
+             */
+            commits: number;
+            /**
+             * Format: int64
              * @description Of them, those whose first commit it was.
              */
             new: number;
-            /** Format: date */
+            /**
+             * Format: date
+             * @description Its Monday.
+             */
             week: string;
         };
         Contributors: {
-            /** Format: int64 */
+            /**
+             * Format: int64
+             * @description People who committed in the period (see `Contributor`).
+             */
             authors: number;
+            /** @description Bots that committed in the period (a name or email saying so: dependabot, renovate, `[bot]`…), the most commits first: left out of every number above. */
+            bots: components["schemas"]["Contributor"][];
             /**
              * Format: int64
              * @description The fewest authors who wrote half of the period's commits.
@@ -6904,11 +6921,16 @@ export interface components {
             bus_factor?: number | null;
             /**
              * Format: int64
-             * @description Commits of the period on the default branch (merges left out).
+             * @description Commits of the period on the default branch (merges and bots' left out).
              */
             commits: number;
             /** @description The commits of the default branch have been counted (false right after an upgrade or a first push: counting runs in the background). */
             counted: boolean;
+            /**
+             * Format: date
+             * @description The day of the default branch's first commit; none when the history is longer than the count reads.
+             */
+            first_day?: string | null;
             /** @description Of them, fixes: a title starting with `fix` (Conventional Commits) or a `bug` label. */
             fix_to_release: components["schemas"]["Timing"];
             /** @description Merge requests released in the period: from their merge to the release that has them. */
@@ -6943,6 +6965,7 @@ export interface components {
             top_reviewers: components["schemas"]["ReviewerCount"][];
             /** @description The history is longer than the count reads: only its newest commits count. */
             truncated: boolean;
+            /** @description Each week of the period, from the one it starts in to this one. */
             weeks: components["schemas"]["ContributorWeek"][];
         };
         Counts: {

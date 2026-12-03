@@ -1,0 +1,43 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT author_email AS \"email!\", day - (EXTRACT(ISODOW FROM day)::int - 1) AS \"week!\", sum(commits)::bigint AS \"commits!\"\n             FROM commit_activity WHERE project_id = ANY($1) AND day >= $2::timestamptz::date\n            GROUP BY 1, 2",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "email!",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "commit_activity",
+            "name": "author_email"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "week!",
+        "type_info": "Date",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 2,
+        "name": "commits!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Int8Array",
+        "Timestamptz"
+      ]
+    },
+    "nullable": [
+      false,
+      null,
+      null
+    ]
+  },
+  "hash": "65db36f0e2a96b83f7e1fd30347d043cc6b30a338ea5c27af714f5e686da401b"
+}

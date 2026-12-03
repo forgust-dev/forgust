@@ -2044,7 +2044,7 @@
         "tags": [
           "groups"
         ],
-        "summary": "A group's contributors over a period, across its projects and those of its subgroups whose code the viewer may read: one person per commit email across projects.",
+        "summary": "A group's contributors over a period, across its projects and those of its subgroups whose code the viewer may read: one person across projects, as a project counts them.",
         "operationId": "group_contributors",
         "parameters": [
           {
@@ -3499,7 +3499,7 @@
         "tags": [
           "projects"
         ],
-        "summary": "A project's contributors over a period: commit authors of the default branch (new, returning, the fewest who wrote half the commits), active authors per week, reviewers, and how long merged work waited for a release (all of it, and fixes). The commits are counted in the background: right after an upgrade or a first push, `counted` is false and a count is on its way.",
+        "summary": "A project's contributors over a period: commit authors of the default branch (new, returning, the fewest who wrote half the commits), commits and active authors per week, reviewers, and how long merged work waited for a release (all of it, and fixes). An author is a person: the repository's `.mailmap` applied, an account's confirmed emails are one, and so are emails sharing a name; bots are left out of the numbers and listed apart. The commits are counted in the background: right after an upgrade or a first push, `counted` is false and a count is on its way.",
         "operationId": "project_contributors",
         "parameters": [
           {
@@ -13039,6 +13039,7 @@
       },
       "Contributor": {
         "type": "object",
+        "description": "Someone who committed to the default branch: one per account (its confirmed commit\nemails), and one per name or email shared, the `.mailmap` applied; or a bot, by its name.",
         "required": [
           "name",
           "commits",
@@ -13063,7 +13064,7 @@
               "string",
               "null"
             ],
-            "description": "Their account, when one has the commit email confirmed."
+            "description": "Their account, when one has one of their commit emails confirmed."
           }
         }
       },
@@ -13071,6 +13072,7 @@
         "type": "object",
         "required": [
           "week",
+          "commits",
           "active",
           "new"
         ],
@@ -13080,6 +13082,11 @@
             "format": "int64",
             "description": "People who committed that week."
           },
+          "commits": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Commits that week (bots' left out)."
+          },
           "new": {
             "type": "integer",
             "format": "int64",
@@ -13087,7 +13094,8 @@
           },
           "week": {
             "type": "string",
-            "format": "date"
+            "format": "date",
+            "description": "Its Monday."
           }
         }
       },
@@ -13103,6 +13111,7 @@
           "returning_authors",
           "top",
           "weeks",
+          "bots",
           "reviews",
           "reviewers",
           "top_reviewers",
@@ -13112,7 +13121,15 @@
         "properties": {
           "authors": {
             "type": "integer",
-            "format": "int64"
+            "format": "int64",
+            "description": "People who committed in the period (see `Contributor`)."
+          },
+          "bots": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Contributor"
+            },
+            "description": "Bots that committed in the period (a name or email saying so: dependabot, renovate, `[bot]`…), the most commits first: left out of every number above."
           },
           "bus_factor": {
             "type": [
@@ -13125,11 +13142,19 @@
           "commits": {
             "type": "integer",
             "format": "int64",
-            "description": "Commits of the period on the default branch (merges left out)."
+            "description": "Commits of the period on the default branch (merges and bots' left out)."
           },
           "counted": {
             "type": "boolean",
             "description": "The commits of the default branch have been counted (false right after an upgrade or a first push: counting runs in the background)."
+          },
+          "first_day": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date",
+            "description": "The day of the default branch's first commit; none when the history is longer than the count reads."
           },
           "fix_to_release": {
             "$ref": "#/components/schemas/Timing",
@@ -13192,7 +13217,8 @@
             "type": "array",
             "items": {
               "$ref": "#/components/schemas/ContributorWeek"
-            }
+            },
+            "description": "Each week of the period, from the one it starts in to this one."
           }
         }
       },

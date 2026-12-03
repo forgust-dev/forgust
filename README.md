@@ -167,8 +167,9 @@ FORGUST_HTTP_BIND=127.0.0.1           # plain http only for a proxy on this host
   the app and for email
 - Analytics per project and per group: time to first response and to first review, time to merge,
   open issues and merge requests by age, activity per week, release cadence, time from
-  merge to release; contributors (new and returning, how many wrote half the commits)
-  and reviewers; per project, opt-in, the same numbers in the Prometheus metrics
+  merge to release; contributors (new and returning, how many wrote half the commits; one
+  person per account or name, the repository's `.mailmap` applied, bots apart) and reviewers;
+  per project, opt-in, the same numbers in the Prometheus metrics
 - A built-in bot for commands in comments, written as GitLab's quick actions:
   `/label ~bug`, `/assign @alice`, `/milestone`, `/cc`, `/hold`, `/retest`,
   `/rebase`, `/merge`. A `.forgust/bot.toml` in the repository says who else may
