@@ -20,8 +20,9 @@ export { day, percent, points, span } from "./numbers";
 /** What a series counts, as a tone: its color is the color of that state. */
 export type SeriesTone = "ok" | "danger" | "warn" | "info" | "merged" | "neutral";
 export type Series = { label: string; tone: SeriesTone };
-/** One step of the x axis (a week, a day): its name and a value per series (`null`: none). */
-export type Point = { label: string; values: (number | null)[] };
+/** One step of the x axis (a week, a day): its name and a value per series (`null`: none);
+ *  `note`, what else its tip says of it ("3 people"). */
+export type Point = { label: string; values: (number | null)[]; note?: string };
 
 /** The marks' color of each tone (the legend and the tips use `.chart-tone-*`). */
 const COLOR: Record<SeriesTone, string> = {
@@ -180,6 +181,7 @@ function Tip({
           <span>{s.label}</span>
         </div>
       ))}
+      {p.note && <div className="chart-tip-note">{p.note}</div>}
     </div>
   );
 }
@@ -291,6 +293,7 @@ export function ColumnChart({
   stacked = false,
   per,
   axes = true,
+  ends,
 }: {
   title: ReactNode;
   sub?: ReactNode;
@@ -303,6 +306,8 @@ export function ColumnChart({
   /** Each step is a week (its tip says "Week of Nov 24"). */
   per?: "week";
   axes?: boolean;
+  /** Without axes, what its first and last steps are, under the strip (as a timeline's). */
+  ends?: [ReactNode, ReactNode];
 }) {
   const said = series.map((s, j) => `${s.label} ${points.reduce((a, p) => a + (p.values[j] ?? 0), 0)}`).join(", ");
   const heights = stacked ? points.map((p) => p.values.reduce<number>((a, v) => a + (v ?? 0), 0)) : points.flatMap((p) => p.values.map((v) => v ?? 0));
@@ -345,6 +350,12 @@ export function ColumnChart({
           )
         )}
       </div>
+      {!axes && ends && (
+        <div className="chart-axis small faint">
+          <span>{ends[0]}</span>
+          <span>{ends[1]}</span>
+        </div>
+      )}
     </figure>
   );
 }

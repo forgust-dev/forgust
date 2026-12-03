@@ -5,6 +5,7 @@ import {
   Archive,
   ArrowRight,
   BookOpen,
+  Bot,
   Building2,
   CalendarDays,
   Code2,
@@ -26,7 +27,7 @@ import {
   UserCheck,
   Users as UsersIcon,
 } from "lucide-react";
-import { api, bytes, encPath, filesLink, listAnd, plural, qs, refLink, refName, timeAgo, type S } from "../../api/client";
+import { api, botName, bytes, encPath, filesLink, listAnd, plural, qs, refLink, refName, timeAgo, type S } from "../../api/client";
 import { Avatar, awaiting, Badge, Spinner, StateBadge, Tile } from "../../components/ui";
 import { day } from "../../components/numbers";
 import { chunk, useChunk } from "../../lazy";
@@ -211,7 +212,7 @@ function CodeOverview({ ctx }: { ctx: Ctx }) {
         {readme.data && <ReadmeCard ctx={ctx} gitRef={ref} readme={readme.data} />}
       </div>
       <div className="overview-side">
-        <ActivityCard ctx={ctx} c={contributors.data} charts={charts} />
+        <ActivityCard web={ctx.web} branch={ref} c={contributors.data} charts={charts} last={entries.root.data?.last_commit} />
         <WhereItIs ctx={ctx} pipeline={pipeline.data?.[0]} release={releases.data?.[0]} milestone={shownMilestone(milestones.data)} />
         <AboutCard ctx={ctx} gitRef={ref} />
         <RepoLanguages ctx={ctx} gitRef={ref} />
@@ -358,21 +359,25 @@ function useFirstPictures(html: string | undefined) {
   return html === undefined || srcs.length === 0 || q.data === true;
 }
 
-/** The weeks Activity reads, up to today. */
-const ACTIVITY_DAYS = 140;
+/** The weeks Activity shows: this one and the 19 before it. */
+const ACTIVITY_WEEKS = 20;
+
+/** The days back to the Monday they start on, in UTC as the count's days are: the first week
+ *  whole, not cut where 140 days back falls. */
+const activityDays = () => 7 * (ACTIVITY_WEEKS - 1) + ((new Date().getUTCDay() + 6) % 7);
 
 /**
  * The default branch's commits of the last 20 weeks, as Analytics counts them (in the
- * background, merges left out, one person per commit email): the same request as its page.
- * Asked again when a count ends; a first count is asked after a while too, in case its event
- * is missed.
+ * background, merges left out, one person per account or name, bots apart). Asked again when a
+ * count ends; a first count is asked after a while too, in case its event is missed.
  */
 function useContributors(ctx: Ctx) {
   const qc = useQueryClient();
   const base = `/projects/${ctx.p.id}`;
+  const days = activityDays();
   const q = useQuery({
-    queryKey: ["analytics", base, "contributors", ACTIVITY_DAYS],
-    queryFn: () => api.get<S["Contributors"]>(`${base}/analytics/contributors?days=${ACTIVITY_DAYS}`),
+    queryKey: ["analytics", base, "contributors", days],
+    queryFn: () => api.get<S["Contributors"]>(`${base}/analytics/contributors?days=${days}`),
     refetchInterval: (query) => (query.state.data && !query.state.data.counted && query.state.dataUpdateCount < 40 ? 3000 : false),
   });
   useProjectEvents(ctx.p.id, (ev) => {
@@ -381,57 +386,124 @@ function useContributors(ctx: Ctx) {
   return q;
 }
 
+/** "Apr 30", or "Apr 30, 2025" another year. */
+function dayOf(t: number) {
+  const d = new Date(t * 1000);
+  return d.toLocaleDateString(undefined, { month: "short", day: "numeric", year: d.getFullYear() === new Date().getFullYear() ? undefined : "numeric" });
+}
+
 /**
- * Who has been working on it lately, for a visitor wondering whether it lives: the people who
- * committed to the default branch each week of the last 20, how many commits, the most active.
- * Its place is kept while the commits are counted; a server without the count shows none.
+ * Whether the project lives, for a visitor: its default branch's commits each week of the last
+ * 20, how many people wrote them and who most; when nobody did, since when it is quiet (its last
+ * commit, `last`). Its place is kept while the commits are counted; a server without the count
+ * shows none.
  */
-function ActivityCard({ ctx, c, charts }: { ctx: Ctx; c?: S["Contributors"]; charts: Charts | null | undefined }) {
+export function ActivityCard({
+  web,
+  branch,
+  c,
+  charts,
+  last,
+}: {
+  web: string;
+  branch: string;
+  c?: S["Contributors"];
+  charts: Charts | null | undefined;
+  last?: S["CommitInfo"] | null;
+}) {
   if (!c) return null;
-  const ref = ctx.p.default_branch ?? "main";
-  const shown = c.top.slice(0, 3);
-  const others = c.authors - shown.length;
-  const names = shown.map((a) => a.username ?? a.name);
+  const first = c.weeks[0]?.week;
+  // a project that began after the first week shown says since when
+  const began = c.first_day && first && Date.parse(c.first_day) >= Date.parse(first) + 7 * 86_400_000 ? c.first_day : null;
+  const period = began ? `since ${day(began)}` : `last ${ACTIVITY_WEEKS} weeks`;
+  const figures = `${plural(c.commits, "commit")} · ${plural(c.authors, "person", "people")}`;
+  const bots = listAnd(c.bots.map((b) => botName(b.name)));
   return (
     <section className="side-card activity-card" aria-label="Activity">
-      <h2>Activity</h2>
+      <div className="activity-head">
+        <h2>Activity</h2>
+        <Link className="small activity-more" to={`${web}/-/analytics`}>
+          Analytics <ArrowRight size={13} aria-hidden />
+        </Link>
+      </div>
       {!c.counted ? (
-        <p className="activity-wait">Counting the commits of {ref}…</p>
+        <p className="activity-wait">Counting the commits of {branch}…</p>
       ) : c.commits === 0 ? (
-        <p>No commit on {ref} in the last 20 weeks.</p>
+        <p className="activity-quiet">
+          {c.bots.length > 0 ? (
+            <>
+              Nobody committed on {branch} in the last {ACTIVITY_WEEKS} weeks, only {bots}.
+            </>
+          ) : last && first && last.committer.time * 1000 < Date.parse(first) ? (
+            // its last commit before the weeks shown (a merge in them is no work of its own)
+            <>
+              Quiet since {dayOf(last.committer.time)}: the last commit on {branch} was {timeAgo(last.committer.time)}.
+            </>
+          ) : (
+            <>
+              No commit on {branch} in the last {ACTIVITY_WEEKS} weeks.
+            </>
+          )}
+        </p>
       ) : (
         <>
-          {/* without its code (it could not be loaded), the sentences alone */}
-          {charts && (
+          {charts && first ? (
             <charts.ColumnChart
-              title="People who committed"
-              sub="each week"
-              series={[{ label: "People", tone: "neutral" }]}
-              points={c.weeks.map((w) => ({ label: day(w.week), values: [w.active] }))}
+              title={figures}
+              sub={period}
+              series={[{ label: "Commits", tone: "neutral" }]}
+              points={c.weeks.map((w) => ({ label: day(w.week), values: [w.commits], note: w.active > 0 ? plural(w.active, "person", "people") : undefined }))}
               height={48}
               per="week"
               axes={false}
+              ends={[day(first), "This week"]}
             />
+          ) : (
+            // without its code (it could not be loaded), the figures alone
+            <p className="activity-figures">
+              <strong>{figures}</strong> <span className="muted">{period}</span>
+            </p>
           )}
-          <p>
-            {plural(c.commits, "commit")} on {ref} in 20 weeks, by {plural(c.authors, "person", "people")}.
-          </p>
-          <div className="activity-people">
-            <span className="avatars">
-              {shown.map((a, i) => (
-                <Avatar key={i} name={a.name || a.username || "?"} username={a.username} title={a.name} />
-              ))}
-            </span>
-            <span>
-              {others > 0 ? `${names.join(", ")} and ${plural(others, "other")}` : listAnd(names)}
-            </span>
-          </div>
+          <ActivityPeople c={c} bots={bots} />
         </>
       )}
-      <Link className="card-link" to={`${ctx.web}/-/analytics`}>
-        Analytics <ArrowRight size={14} />
-      </Link>
     </section>
+  );
+}
+
+/** The people with the most commits, their faces side by side (each says who and how many,
+ *  and leads to their profile when they have an account), the others counted; bots apart. */
+function ActivityPeople({ c, bots }: { c: S["Contributors"]; bots: string }) {
+  const shown = c.top.slice(0, 5);
+  const others = c.authors - shown.length;
+  const names = shown.map((a) => a.name || a.username || "?");
+  const said = others > 0 ? `${names.join(", ")} and ${plural(others, "other")}` : listAnd(names);
+  return (
+    <div className="activity-people">
+      <span className="avatars overlap" role="group" aria-label={`Most commits: ${said}`}>
+        {shown.map((a, i) => {
+          const who = `${names[i]} · ${plural(a.commits, "commit")}`;
+          const face = <Avatar name={names[i]} username={a.username} title={who} />;
+          return a.username ? (
+            <Link key={i} to={`/${a.username}`} aria-label={who}>
+              {face}
+            </Link>
+          ) : (
+            <span key={i}>{face}</span>
+          );
+        })}
+      </span>
+      {others > 0 && (
+        <span className="avatars-more" title={plural(others, "other person", "other people")}>
+          +{others}
+        </span>
+      )}
+      {c.bots.length > 0 && (
+        <span className="activity-bots" title={`${c.bots.map((b) => `${b.name} · ${plural(b.commits, "commit")}`).join("\n")}\nBots are not counted with the people`}>
+          <Bot size={13} aria-hidden /> {bots}
+        </span>
+      )}
+    </div>
   );
 }
 

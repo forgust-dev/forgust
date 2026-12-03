@@ -10,9 +10,11 @@ test("a project opens on its Overview, and Code holds only its code", async ({ p
   await expect(page.locator("#readme")).toContainText("A fixture project");
   await expect(page.getByRole("complementary", { name: "About this project" })).toBeVisible();
   await expect(page.locator(".page-head").getByRole("button", { name: "Clone" })).toBeVisible();
-  // the default branch's last 20 weeks, as Analytics counts them: in the background, after a push
+  // whether it lives: the default branch's commits of the last 20 weeks and who wrote them, as
+  // Analytics counts them (in the background, after a push)
   const activity = page.getByRole("region", { name: "Activity" });
-  await expect(activity).toContainText(/\d+ commits? on main in 20 weeks, by \d+ (person|people)/, { timeout: 20_000 });
+  await expect(activity).toContainText(/\d+ commits? · \d+ (person|people)/, { timeout: 20_000 });
+  await expect(activity.getByRole("group", { name: /^Most commits: / })).toBeVisible();
   await expect(activity.getByRole("link", { name: "Analytics" })).toHaveAttribute("href", `${P}/-/analytics`);
   // what it looks like, at a glance: the root's folders and files, each into Files (read there)
   await expect(page.getByRole("region", { name: "Code" }).getByRole("link", { name: "src", exact: true })).toHaveAttribute("href", `${P}/-/tree/main/src`);

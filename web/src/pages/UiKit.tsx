@@ -1,4 +1,4 @@
-import { AlertTriangle, Archive, ArrowRight, Ban, Bell, CircleCheck, CircleX, Clock, Copy, GitBranch, GitMerge, Globe, HardDrive, Loader2, Lock, Milestone, Pencil, Plus, Shield, ShieldAlert, Star, Tag, Trash2, UserRound, type LucideIcon } from "lucide-react";
+import { AlertTriangle, Archive, Ban, Bell, CircleCheck, CircleX, Clock, Copy, GitBranch, GitMerge, Globe, HardDrive, Loader2, Lock, Milestone, Pencil, Plus, Shield, ShieldAlert, Star, Tag, Trash2, UserRound, type LucideIcon } from "lucide-react";
 import { useState } from "react";
 import { Avatar, Badge, Card, Field, ListHead, Section, StateBadge, Stat, type Tone } from "../components/ui";
 import { EmptyRow, ListSection, SaveRow, SettingSwitch, useSaved } from "../components/settings";
@@ -10,7 +10,9 @@ import { DecideCard } from "../components/decide";
 import { StatusBadge, StatusIcon } from "./project/ci/Status";
 import { DecisionRow } from "./project/decisions";
 import { ColumnChart, Distribution, Gantt, LineChart, Timeline, percent, span } from "../components/charts";
-import { bytes } from "../api/client";
+import * as charts from "../components/charts";
+import { ActivityCard } from "./project/Overview";
+import { bytes, type S } from "../api/client";
 
 /** Each tone, what it says, and its usual icon. */
 const TONES: [Tone, string, LucideIcon][] = [
@@ -215,7 +217,7 @@ export function UiKit() {
         </div>
       </Section>
 
-      <Section title="A project's Overview" description="What a visitor reads first: the facts in one line under the description, each in its words and its number, none in color; beside the README, its activity (the people who committed to its default branch each week of the last 20, in grey), and where the project is, a row each for its default branch's pipeline, its latest release and its next milestone, only those it has. In its head, the star: a small button, its count a counter (none yet: the word alone); once given, the star is filled in orange, what the person selected, and the project comes first in their switcher and on their Projects page.">
+      <Section title="A project's Overview" description="What a visitor reads first: the facts in one line under the description, each in its words and its number, none in color; beside the README, its activity (its default branch's commits each week of the last 20, in grey, how many people wrote them, the faces of those who wrote most side by side, bots apart; when nobody did, since when it is quiet), and where the project is, a row each for its default branch's pipeline, its latest release and its next milestone, only those it has. In its head, the star: a small button, its count a counter (none yet: the word alone); once given, the star is filled in orange, what the person selected, and the project comes first in their switcher and on their Projects page.">
         <div className="ui-kit-rows" style={{ alignItems: "flex-start" }}>
           <div className="ui-kit-row">
             <button type="button" className="btn small star-btn" aria-pressed="false">
@@ -228,30 +230,12 @@ export function UiKit() {
               <Star size={14} aria-hidden /> Starred <span className="star-count">5</span>
             </button>
           </div>
-          <section className="side-card activity-card" style={{ width: 300 }} aria-label="Activity">
-            <h2>Activity</h2>
-            <ColumnChart
-              title="People who committed"
-              sub="each week"
-              series={[{ label: "People", tone: "neutral" }]}
-              points={[0, 0, 1, 0, 2, 1, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 1, 2, 0, 1].map((v, i) => ({ label: weekOf(19 - i), values: [v] }))}
-              height={48}
-              per="week"
-              axes={false}
-            />
-            <p>13 commits on main in 20 weeks, by 3 people.</p>
-            <div className="activity-people">
-              <span className="avatars">
-                <Avatar name="alice" />
-                <Avatar name="carol" />
-                <Avatar name="bob" />
-              </span>
-              <span>alice, carol and bob</span>
-            </div>
-            <a className="card-link" href="#ui">
-              Analytics <ArrowRight size={14} />
-            </a>
-          </section>
+          <div style={{ width: 300 }}>
+            <ActivityCard web="#ui" branch="main" c={ACTIVITY} charts={charts} />
+          </div>
+          <div style={{ width: 300 }}>
+            <ActivityCard web="#ui" branch="main" c={QUIET} charts={charts} last={LAST_COMMIT} />
+          </div>
           <section className="side-card where-card" style={{ width: 300 }} aria-label="Where it is">
             <h2>Where it is</h2>
             <ul>
@@ -380,6 +364,45 @@ export function UiKit() {
 const DAY = 86_400_000;
 /** The week `ago` weeks before the made-up one of the charts (Nov 24, 2026), as an axis names it. */
 const weekOf = (ago: number) => new Date(Date.UTC(2026, 10, 24) - ago * 7 * DAY).toLocaleDateString(undefined, { month: "short", day: "numeric", timeZone: "UTC" });
+
+/** Twenty weeks of a made-up project's commits (Monday Jul 13 to Nov 23, 2026), for its Activity. */
+const COMMITS = [0, 2, 2, 2, 4, 0, 0, 0, 0, 3, 1, 0, 0, 0, 0, 0, 1, 6, 9, 2];
+const person = (name: string, commits: number, username: string | null = null) => ({ name, username, commits, first_day: "2025-03-02" });
+const ACTIVITY: S["Contributors"] = {
+  since: "2026-07-13T00:00:00Z",
+  counted: true,
+  truncated: false,
+  first_day: "2025-03-02",
+  commits: COMMITS.reduce((a, b) => a + b, 0),
+  authors: 7,
+  new_authors: 1,
+  returning_authors: 6,
+  bus_factor: 2,
+  top: [person("Alice Martin", 12), person("Bob Nguyen", 6), person("Carol Diaz", 4), person("Dave Okafor", 4), person("Erin Kowalski", 2)],
+  weeks: COMMITS.map((commits, i) => ({
+    week: new Date(Date.UTC(2026, 6, 13) + i * 7 * DAY).toISOString().slice(0, 10),
+    commits,
+    active: Math.min(commits, 3),
+    new: 0,
+  })),
+  bots: [{ name: "dependabot[bot]", username: null, commits: 3, first_day: "2026-08-03" }],
+  reviews: 0,
+  reviewers: 0,
+  review_bus_factor: null,
+  top_reviewers: [],
+  merge_to_release: { count: 0 },
+  fix_to_release: { count: 0 },
+};
+/** The same project, without a commit in those weeks. */
+const QUIET: S["Contributors"] = { ...ACTIVITY, commits: 0, authors: 0, top: [], bots: [], weeks: ACTIVITY.weeks.map((w) => ({ ...w, commits: 0, active: 0 })) };
+const LAST_COMMIT: S["CommitInfo"] = {
+  id: "4f1c2a9",
+  parents: [],
+  subject: "Release 2.3",
+  body: "",
+  author: { name: "Alice Martin", email: "alice@example.com", time: Date.UTC(2026, 3, 30) / 1000 },
+  committer: { name: "Alice Martin", email: "alice@example.com", time: Date.UTC(2026, 3, 30) / 1000 },
+};
 
 /** Eight weeks of made-up activity, for the charts. */
 const WEEKS = Array.from({ length: 8 }, (_, i) => weekOf(7 - i));
