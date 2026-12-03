@@ -9,9 +9,11 @@ version = 2
 yanked = "warn"
 # Reviewed 2026-11-07; no fixed versions exist. Revisit at every milestone.
 ignore = [
-    # rsa "Marvin" timing attack: affects private-key RSA operations. Forgust only
-    # verifies RSA client keys (public-key ops); its SSH host key is ed25519.
-    { id = "RUSTSEC-2023-0071", reason = "no private-key RSA operations" },
+    # rsa "Marvin" timing attack: affects private-key RSA operations, fixed in rsa
+    # 0.10.0 (2026-11-08). SSH and WebAuthn use 0.10; openidconnect 4.1 and pgp 0.21
+    # still pull 0.9 (no release on 0.10 yet). Forgust only verifies RSA signatures
+    # (public-key ops); its SSH host key is ed25519. Drop once nothing uses 0.9.
+    { id = "RUSTSEC-2023-0071", reason = "no private-key RSA operations; rsa 0.9 left only via openidconnect and pgp" },
     # bincode unmaintained: used by syntect to load its bundled syntax dumps.
     { id = "RUSTSEC-2025-0141", reason = "unmaintained, not vulnerable; via syntect" },
     # yaml-rust unmaintained: via syntect

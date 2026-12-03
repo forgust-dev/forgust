@@ -271,6 +271,16 @@ async fn git_over_ssh_with_user_and_deploy_keys(pool: sqlx::PgPool) {
     must(git_env(&work, &["-c", "protocol.version=2", "clone", "-q", &url, clone.to_str().unwrap()], &env).await);
     assert!(clone.join("src/main.rs").exists());
 
+    // an RSA key signs in too (rsa-sha2-512 and -256, verified by the rsa crate)
+    let rsa_path = work.join("id_rsa");
+    let made =
+        std::process::Command::new("ssh-keygen").args(["-q", "-t", "rsa", "-b", "3072", "-N", "", "-f"]).arg(&rsa_path).status().unwrap();
+    assert!(made.success());
+    let rsa_public = std::fs::read_to_string(rsa_path.with_extension("pub")).unwrap();
+    owner.ok_post("/api/v1/user/keys", json!({ "title": "rsa", "key": rsa_public.trim() })).await;
+    let rsa_cmd = ssh_cmd.replace(key_path.to_str().unwrap(), rsa_path.to_str().unwrap());
+    must(git_env(&work, &["ls-remote", &url], &[("GIT_SSH_COMMAND", rsa_cmd.as_str())]).await);
+
     // a read-only deploy key can clone but not push
     let dkey = test_key();
     let dpath = work.join("deploy_key");
