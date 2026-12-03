@@ -142,7 +142,7 @@ export function DateField({ value, onChange, label, required }: { value: string;
   // sent once that is rendered, by its button (a disabled one sends nothing, as Enter would);
   // a date that is not one yet sends nothing
   const enter = (e: KeyboardEvent<HTMLInputElement>) => {
-    if (e.key !== "Enter") return;
+    if (e.key !== "Enter" || composing(e)) return;
     if (text.trim() === "") {
       if (!value) return;
       e.preventDefault();
