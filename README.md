@@ -96,8 +96,12 @@ FORGUST_SMTP_URL=smtps://user:pass@smtp.example.com:465
 FORGUST_EMAIL_FROM="Forgust <git@example.com>"
 FORGUST_HTTP_PORT=8080                # host ports
 FORGUST_SSH_PORT=2222
+FORGUST_HTTP_BIND=127.0.0.1           # plain http only for a proxy on this host
 ```
 
+- **Plain http stays local:** the http port is published on `127.0.0.1` only, for a
+  reverse proxy on the same host; set `FORGUST_HTTP_BIND=0.0.0.0` when the proxy is on
+  another machine, and firewall it (Docker's published ports bypass ufw).
 - **Behind a reverse proxy:** Forgust believes `X-Forwarded-For` only from
   `FORGUST_TRUSTED_PROXIES`. In Docker the proxy never connects from loopback: a proxy
   on the host comes through the gateway of Forgust's network, one in a container from

@@ -13,7 +13,9 @@ services:
     depends_on:
       db: { condition: service_healthy, restart: true }
     ports:
-      - "${FORGUST_HTTP_PORT:-8080}:8080"
+      # plain http, for the reverse proxy on this host: not on the public address
+      # (FORGUST_HTTP_BIND=0.0.0.0 when the proxy runs on another machine)
+      - "${FORGUST_HTTP_BIND:-127.0.0.1}:${FORGUST_HTTP_PORT:-8080}:8080"
       - "${FORGUST_SSH_PORT:-2222}:2222"
     environment:
       FORGUST_SERVER__EXTERNAL_URL: ${FORGUST_URL:-http://localhost:${FORGUST_HTTP_PORT:-8080}}
