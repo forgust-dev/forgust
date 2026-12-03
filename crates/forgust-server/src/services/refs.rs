@@ -49,9 +49,15 @@ pub async fn targets(state: &AppState, p: &Project, texts: &[&str], code: bool, 
 }
 
 /// Texts, each with its ref, → sanitized HTML with links. Off the async runtime: highlighting
-/// their code is work for a blocking thread, one for the whole page.
-async fn render_all(state: &AppState, t: RefTargets, items: Vec<(String, String)>) -> Vec<String> {
-    let (hl, images) = (state.highlighter.clone(), state.images.clone());
+/// their code is work for a blocking thread, one for the whole page. Other sites' images go
+/// through `images` (signed links to the image proxy) when there is one.
+async fn render_all(
+    state: &AppState,
+    t: RefTargets,
+    items: Vec<(String, String)>,
+    images: Option<crate::render::ImageProxy>,
+) -> Vec<String> {
+    let hl = state.highlighter.clone();
     let n = items.len();
     let done = tokio::task::spawn_blocking(move || {
         let extras = render::MarkdownExtras { images: images.as_ref(), code: Some(&hl) };
@@ -75,14 +81,23 @@ pub async fn render(state: &AppState, p: &Project, text: &str, git_ref: &str, co
 /// Several texts of one page with a single lookup.
 pub async fn render_many(state: &AppState, p: &Project, texts: &[&str], git_ref: &str, code: bool, v: Viewer) -> Vec<String> {
     let t = targets(state, p, texts, code, v).await;
-    render_all(state, t, texts.iter().map(|text| (text.to_string(), git_ref.to_string())).collect()).await
+    render_all(state, t, texts.iter().map(|text| (text.to_string(), git_ref.to_string())).collect(), state.images.clone()).await
+}
+
+/// A preview of text someone is writing. Signed out, other sites' images are not proxied: the
+/// server would otherwise fetch any address an anonymous visitor writes (the page's CSP then
+/// leaves them out).
+pub async fn render_preview(state: &AppState, p: &Project, text: &str, git_ref: &str, v: &crate::auth::Principal) -> String {
+    let images = state.images.clone().filter(|_| !matches!(v, crate::auth::Principal::Anonymous));
+    let t = targets(state, p, &[text], true, v.search_viewer()).await;
+    render_all(state, t, vec![(text.to_string(), git_ref.to_string())], images).await.pop().unwrap_or_default()
 }
 
 /// Texts each rendered at its own ref (a release's tag), with one lookup.
 pub async fn render_at(state: &AppState, p: &Project, items: &[(&str, &str)], code: bool, v: Viewer) -> Vec<String> {
     let texts: Vec<&str> = items.iter().map(|(t, _)| *t).collect();
     let t = targets(state, p, &texts, code, v).await;
-    render_all(state, t, items.iter().map(|(text, git_ref)| (text.to_string(), git_ref.to_string())).collect()).await
+    render_all(state, t, items.iter().map(|(text, git_ref)| (text.to_string(), git_ref.to_string())).collect(), state.images.clone()).await
 }
 
 /// Where something was written.

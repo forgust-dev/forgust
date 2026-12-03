@@ -115,7 +115,7 @@ async fn markdown_images_come_through_the_proxy(pool: sqlx::PgPool) {
     })
     .await;
     let owner = srv.user("olivia", false).await;
-    let (_org, _sub, project) = org_project(&owner).await;
+    let (org, sub, project) = org_project(&owner).await;
     let render = |text: String| {
         let owner = owner.clone();
         async move {
@@ -141,6 +141,17 @@ async fn markdown_images_come_through_the_proxy(pool: sqlx::PgPool) {
     // not an image: nothing is passed on
     let path = proxied(&render(format!("![p]({host}/page)")).await);
     assert_eq!(http.get(format!("{}{path}", srv.base)).send().await.unwrap().status(), 502);
+    // signed out, a preview of a public project links no proxied image: the server would
+    // fetch whatever an anonymous visitor writes
+    for g in [org, sub] {
+        owner.ok_put(&format!("/api/v1/groups/{g}"), json!({ "name": format!("g{g}"), "description": "", "visibility": "public" })).await;
+    }
+    owner.ok_put(&format!("/api/v1/projects/{project}"), json!({ "name": "api", "description": "", "visibility": "public" })).await;
+    let anonymous = Client::new(&srv.base)
+        .ok_post(&format!("/api/v1/projects/{project}/markdown"), json!({ "text": format!("![a]({host}/a.png)") }))
+        .await;
+    assert!(!anonymous["html"].as_str().unwrap().contains("/-/image/"), "{anonymous}");
+    assert!(proxied(&render(format!("![a]({host}/a.png)")).await).starts_with("/-/image/"), "signed in, still proxied");
     // only URLs the server signed
     let forged = format!("/-/image/AAAA/{}", path.rsplit('/').next().unwrap());
     assert_eq!(http.get(format!("{}{forged}", srv.base)).send().await.unwrap().status(), 404);
