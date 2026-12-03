@@ -528,7 +528,7 @@ export function DiffView({
               if (r.kind === "file") {
                 const folded = collapsed.has(r.fi);
                 return (
-                  <div key={vi.key} {...common} data-file={r.fi}>
+                  <div key={vi.key} {...common} className="diff-paper" data-file={r.fi}>
                     <div className={`diff-head ${folded ? "folded" : ""}`}>
                       <button className="diff-fold" onClick={() => toggleFile(r.fi)} aria-expanded={!folded} aria-label={folded ? "Expand file" : "Collapse file"}>
                         {folded ? <ChevronRight size={15} /> : <ChevronDown size={15} />}
@@ -557,7 +557,7 @@ export function DiffView({
                 );
               if (r.kind === "gap")
                 return (
-                  <div key={vi.key} {...common}>
+                  <div key={vi.key} {...common} className="diff-paper">
                     {!collapsed.has(r.fi) && <div className="diff-end" />}
                   </div>
                 );

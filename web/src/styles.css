@@ -4028,6 +4028,12 @@ kbd {
   border-radius: 0 0 var(--radius) var(--radius);
   background: var(--bg);
 }
+/* a file's head and the room after its foot are on the page's paper: the surface is only under
+   the code, so it shows neither around their rounded corners, nor between two files, nor under
+   the last one (in light, where the surface is whiter than the page) */
+.diff-rows > .diff-paper {
+  background: var(--bg-page);
+}
 .diff-head.folded {
   border-radius: var(--radius);
 }
