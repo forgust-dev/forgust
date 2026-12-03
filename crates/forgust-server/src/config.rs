@@ -717,6 +717,34 @@ impl Config {
         Ok(())
     }
 
+    /// What an instance others reach should not keep from the defaults: plain
+    /// http, and the database password of the examples. Nothing for one on
+    /// this machine (`localhost`).
+    pub fn unsafe_defaults(&self) -> Vec<String> {
+        if self.is_local() {
+            return Vec::new();
+        }
+        let mut out = Vec::new();
+        if self.server.external_url.starts_with("http://") {
+            let mut off = vec!["sign-ins cross the network unencrypted", "no HSTS"];
+            if !self.secure_cookies() {
+                off.push("cookies are not Secure");
+            }
+            if crate::auth::webauthn::build(self).is_err() {
+                off.push("passkeys are off");
+            }
+            out.push(format!(
+                "server.external_url is plain http ({}): {}; serve it over https behind a reverse proxy",
+                self.server.external_url,
+                off.join(", ")
+            ));
+        }
+        if url::Url::parse(&self.database.url).is_ok_and(|u| u.password() == Some("forgust")) {
+            out.push("the database password is the examples' (forgust): set POSTGRES_PASSWORD before exposing the instance".into());
+        }
+        out
+    }
+
     pub fn repos_dir(&self) -> PathBuf {
         self.storage.repos_dir.clone().unwrap_or_else(|| self.server.data_dir.join("repositories"))
     }
@@ -800,5 +828,25 @@ mod tests {
         let (d, url) = with("https://git.example.com", ".Pages.Example.com.").unwrap();
         assert_eq!((d.as_str(), url.as_deref()), ("pages.example.com", Some("https://acme.pages.example.com/platform/shop/")));
         assert_eq!(with("https://git.example.com", "").unwrap().1, None, "off");
+    }
+
+    #[test]
+    fn exposed_instances_are_told_about_unsafe_defaults() {
+        let with = |url: &str, db: &str| {
+            let mut c = Config::default();
+            c.server.external_url = url.into();
+            c.database.url = db.into();
+            c.unsafe_defaults().len()
+        };
+        let default_db = "postgres://forgust:forgust@db:5432/forgust";
+        let own_db = "postgres://forgust:s3cret@db:5432/forgust";
+        assert_eq!(with("http://localhost:8080", default_db), 0, "on this machine");
+        assert_eq!(with("http://127.0.0.1:8080", default_db), 0);
+        assert_eq!(with("http://[::1]:8080", default_db), 0);
+        assert_eq!(with("http://git.example.com", default_db), 2, "plain http and the default password");
+        assert_eq!(with("https://git.example.com", default_db), 1, "the default password");
+        assert_eq!(with("https://git.example.com", own_db), 0);
+        assert_eq!(with("http://10.0.0.5:8080", own_db), 1, "plain http on a network");
+        assert_eq!(with("git.example.com", default_db), 1, "no scheme: not taken for this machine");
     }
 }
