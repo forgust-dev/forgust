@@ -105,9 +105,9 @@ export function useCiLive(pid: number) {
         ciTimers.delete(pid);
         // and what a finished job's reports feed (once read, in the background,
         // the job's event comes again)
-        // and an environment's last deployment (a deploy is a job), and what the menu's notes
+        // and the environments' deployments (a deploy is a job), and what the menu's notes
         // say (a failed pipeline or schedule run, production)
-        for (const key of ["pipelines", "pipeline", "job", "commit-statuses", "mr-pipelines", "mr-tests", "mr-coverage", "mr-coverage-change", "environments", "attention"])
+        for (const key of ["pipelines", "pipeline", "job", "commit-statuses", "mr-pipelines", "mr-tests", "mr-coverage", "mr-coverage-change", "environments", "environment", "attention"])
           qc.invalidateQueries({ queryKey: [key, pid] });
       }, 250),
     );
