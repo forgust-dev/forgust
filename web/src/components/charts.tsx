@@ -1,4 +1,4 @@
-import { useId, type ReactNode } from "react";
+import { useId, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { Link } from "react-router-dom";
 import { Area, Bar, BarChart, CartesianGrid, ComposedChart, Line, Tooltip, XAxis, YAxis, type BarShapeProps, type DotItemDotProps, type TooltipIndex } from "recharts";
 import { bytes, type S } from "../api/client";
@@ -187,6 +187,7 @@ function Tip({
 /**
  * The tip's settings: in front, as it is (no motion), always whole inside the chart's width, and
  * above the pointer: never under a finger, over the axis' names or behind a phone's bottom bar.
+ * A step without any value still has its tip ("–"), so that the arrow keys say every step.
  */
 function tip(content: (index?: TooltipIndex) => ReactNode, cursor: object) {
   return (
@@ -194,6 +195,7 @@ function tip(content: (index?: TooltipIndex) => ReactNode, cursor: object) {
       content={(p) => content(p.activeIndex)}
       cursor={cursor}
       isAnimationActive={false}
+      filterNull={false}
       offset={14}
       allowEscapeViewBox={{ x: false, y: true }}
       reverseDirection={{ x: false, y: true }}
@@ -203,17 +205,55 @@ function tip(content: (index?: TooltipIndex) => ReactNode, cursor: object) {
 }
 
 /**
- * A column on whole screen pixels, so that its sides and the gaps stay sharp and even at 125 or
- * 150 % (Recharts places them between two): its left side, its width (the same for every column),
- * its top and its foot; `gap` leaves the card's color under it, `round` rounds its upper corners.
+ * A plot's size on whole screen pixels: its box's width (measured, and again as it changes) and
+ * its height, each rounded down to a screen pixel; `d` is screen pixels to a CSS pixel. At 125 or
+ * 150 % a browser puts an svg between two screen pixels onto whole ones, stretching its drawing a
+ * hair, the columns' sides with it; on whole pixels Recharts draws at scale 1, and what is set on
+ * whole pixels inside (`snap`) stays sharp. Measured before the screen shows the chart.
  */
-function column(x: number, y: number, width: number, height: number, gap: boolean, round: boolean) {
-  const d = window.devicePixelRatio || 1;
-  const snap = (v: number) => Math.round(v * d) / d;
-  const left = snap(x);
+type Size = { width: number; height: number; d: number };
+
+function usePlotSize(height: number) {
+  const box = useRef<HTMLDivElement>(null);
+  const [size, setSize] = useState<Size | null>(null);
+  useLayoutEffect(() => {
+    const el = box.current;
+    if (!el) return;
+    const measure = () => {
+      const d = window.devicePixelRatio || 1;
+      // a hair over: 538.4 × 1.25 is 673 screen pixels, which floats write 672.999…
+      const whole = (v: number) => Math.floor(v * d + 0.01) / d;
+      const next = { width: whole(el.getBoundingClientRect().width), height: whole(height), d };
+      setSize((old) => (old && old.width === next.width && old.height === next.height && old.d === d ? old : next));
+    };
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(el);
+    // the browser's zoom changes the screen pixels a CSS pixel takes
+    window.addEventListener("resize", measure);
+    return () => {
+      observer.disconnect();
+      window.removeEventListener("resize", measure);
+    };
+  }, [height]);
+  return [box, size] as const;
+}
+
+/** A coordinate of the drawing on the nearest screen pixel's edge. */
+const snap = (v: number, d: number) => Math.round(v * d) / d;
+
+/**
+ * A column on whole screen pixels, so that its sides and the gaps stay sharp and even at 125 or
+ * 150 %: its left side, its width (the same for every column), its top and its foot; `gap` leaves
+ * the card's color under it, `round` rounds its upper corners.
+ */
+function column(d: number, x: number, y: number, width: number, height: number, gap: boolean, round: boolean) {
+  const left = snap(x, d);
   const w = Math.max(1, Math.round(width * d)) / d;
-  const top = snap(y);
-  const h = snap(y + height) - (gap ? Math.round(GAP * d) / d : 0) - top;
+  const foot = snap(y + height, d) - (gap ? Math.round(GAP * d) / d : 0);
+  // a value too small for its pixels (1 failed among 300 passed) still shows: a screen pixel at least
+  const top = height > 0 ? Math.min(snap(y, d), foot - 1 / d) : snap(y, d);
+  const h = foot - top;
   if (!(h > 0)) return null;
   if (!round) return `M${left},${top}h${w}v${h}h${-w}Z`;
   const r = Math.min(4, w / 2, h);
@@ -221,18 +261,20 @@ function column(x: number, y: number, width: number, height: number, gap: boolea
 }
 
 /** A series' column, side by side with the others': its top rounded. */
-function single(props: BarShapeProps) {
-  const d = column(props.x, props.y, props.width, props.height, false, true);
-  return d && <path d={d} fill={props.fill} />;
+function single(px: number) {
+  return function Single(props: BarShapeProps) {
+    const d = column(px, props.x, props.y, props.width, props.height, false, true);
+    return d && <path d={d} fill={props.fill} />;
+  };
 }
 
 /** A stacked part: the card's color between it and the part under it; the top part rounded. */
-function part(j: number) {
+function part(px: number, j: number) {
   return function Part(props: BarShapeProps) {
     const values = (props.payload as Point).values;
     const under = values.slice(0, j).some((v) => (v ?? 0) > 0);
     const over = values.slice(j + 1).some((v) => (v ?? 0) > 0);
-    const d = column(props.x, props.y, props.width, props.height, under, !over);
+    const d = column(px, props.x, props.y, props.width, props.height, under, !over);
     return d && <path d={d} fill={props.fill} />;
   };
 }
@@ -265,50 +307,58 @@ export function ColumnChart({
   const said = series.map((s, j) => `${s.label} ${points.reduce((a, p) => a + (p.values[j] ?? 0), 0)}`).join(", ");
   const heights = stacked ? points.map((p) => p.values.reduce<number>((a, v) => a + (v ?? 0), 0)) : points.flatMap((p) => p.values.map((v) => v ?? 0));
   const full = height + (axes ? AXIS : 0);
+  const [box, size] = usePlotSize(full);
   return (
     <figure className="chart" aria-label={`${typeof title === "string" ? title : "Chart"}: ${said}`}>
       <ChartHead title={title} sub={sub} series={series} />
-      {Math.max(0, ...heights) === 0 ? (
-        <Empty height={full} />
-      ) : (
-        <BarChart
-          className="chart-plot"
-          data={points}
-          responsive
-          style={{ width: "100%", height: full }}
-          margin={{ top: axes ? 6 : 0, right: axes ? 2 : 0, bottom: 0, left: 0 }}
-          barCategoryGap="20%"
-          barGap={GAP}
-          maxBarSize={24}
-          aria-label="The values, with the arrow keys"
-        >
-          {axes ? <Axes values={heights} format={format} /> : <YAxis hide domain={[0, "dataMax"]} />}
-          {/* a strip without axes keeps the line under it: a week without a column still shows */}
-          {!axes && <XAxis dataKey="label" height={1} tick={false} tickLine={false} />}
-          {tip((i) => <Tip index={i} points={points} series={series} format={format} per={per} stacked={stacked} />, { fill: "var(--bg-hover)", stroke: "none" })}
-          {series.map((s, j) => (
-            <Bar
-              key={s.label}
-              dataKey={(p: Point) => p.values[j] ?? 0}
-              name={s.label}
-              fill={COLOR[s.tone]}
-              isAnimationActive={false}
-              {...(stacked ? { stackId: "all", shape: part(j) } : { shape: single })}
-            />
-          ))}
-        </BarChart>
-      )}
+      <div ref={box} style={{ height: full }}>
+        {Math.max(0, ...heights) === 0 ? (
+          <Empty height={full} />
+        ) : (
+          size && (
+            <BarChart
+              className="chart-plot"
+              data={points}
+              width={size.width}
+              height={size.height}
+              margin={{ top: axes ? 6 : 0, right: axes ? 2 : 0, bottom: 0, left: 0 }}
+              barCategoryGap="20%"
+              barGap={GAP}
+              maxBarSize={24}
+              aria-label="The values, with the arrow keys"
+            >
+              {axes ? <Axes values={heights} format={format} /> : <YAxis hide domain={[0, "dataMax"]} />}
+              {/* a strip without axes keeps the line under it: a week without a column still shows */}
+              {!axes && <XAxis dataKey="label" height={1} tick={false} tickLine={false} />}
+              {tip((i) => <Tip index={i} points={points} series={series} format={format} per={per} stacked={stacked} />, { fill: "var(--bg-hover)", stroke: "none" })}
+              {series.map((s, j) => (
+                <Bar
+                  key={s.label}
+                  dataKey={(p: Point) => p.values[j] ?? 0}
+                  name={s.label}
+                  fill={COLOR[s.tone]}
+                  isAnimationActive={false}
+                  {...(stacked ? { stackId: "all", shape: part(size.d, j) } : { shape: single(size.d) })}
+                />
+              ))}
+            </BarChart>
+          )
+        )}
+      </div>
     </figure>
   );
 }
 
-/** The 8 px dot of a point, ringed with the card's color where it crosses a line. */
-function Marker({ cx, cy, color }: { cx?: number; cy?: number; color: string }) {
+/** The 8 px dot of a point, ringed with the card's color where it crosses a line; centered on a
+ *  screen pixel's corner (`px`: screen pixels to a CSS pixel), as round at 125 or 150 % as at 100. */
+function Marker({ cx, cy, color, px }: { cx?: number; cy?: number; color: string; px: number }) {
   if (cx == null || cy == null) return null;
+  const x = snap(cx, px);
+  const y = snap(cy, px);
   return (
     <g>
-      <circle cx={cx} cy={cy} r={6} fill="var(--bg)" />
-      <circle cx={cx} cy={cy} r={4} fill={color} />
+      <circle cx={x} cy={y} r={6} fill="var(--bg)" />
+      <circle cx={x} cy={y} r={4} fill={color} />
     </g>
   );
 }
@@ -344,64 +394,70 @@ export function LineChart({
   const values = points.flatMap((p) => p.values.filter((v): v is number => v != null));
   const washed = series.length === 1 && fromZero;
   const full = height + AXIS;
+  const [box, size] = usePlotSize(full);
+  const px = size?.d ?? 1;
   /** A value alone, between two steps without one: no line reaches it. */
   const alone = (j: number) =>
     function Alone(props: DotItemDotProps) {
       const i = props.index;
       return points[i]?.values[j] != null && points[i - 1]?.values[j] == null && points[i + 1]?.values[j] == null ? (
-        <Marker key={i} cx={props.cx} cy={props.cy} color={COLOR[series[j].tone]} />
+        <Marker key={i} cx={props.cx} cy={props.cy} color={COLOR[series[j].tone]} px={px} />
       ) : null;
     };
   return (
     <figure className="chart" aria-label={`${typeof title === "string" ? title : "Chart"}${values.length ? "" : ": no data"}`}>
       <ChartHead title={title} sub={sub} series={series} />
-      {values.length === 0 ? (
-        <Empty height={full} />
-      ) : (
-        <ComposedChart
-          className="chart-plot"
-          data={points}
-          responsive
-          style={{ width: "100%", height: full }}
-          margin={{ top: 6, right: 2, bottom: 0, left: 0 }}
-          aria-label="The values, with the arrow keys"
-        >
-          {washed && (
-            <defs>
-              <linearGradient id={wash} x1="0" y1="0" x2="0" y2="1">
-                <stop offset="0" stopColor={COLOR[series[0].tone]} stopOpacity={0.16} />
-                <stop offset="1" stopColor={COLOR[series[0].tone]} stopOpacity={0.02} />
-              </linearGradient>
-            </defs>
-          )}
-          <Axes values={values} format={format} fromZero={fromZero} top={top} line />
-          {tip((i) => <Tip index={i} points={points} series={series} format={format} per={per} />, { stroke: "var(--border-strong)", strokeWidth: 1 })}
-          {washed && (
-            <Area
-              type="monotone"
-              dataKey={(p: Point) => p.values[0]}
-              stroke="none"
-              fill={`url(#${wash})`}
-              isAnimationActive={false}
-              activeDot={false}
-              tooltipType="none"
-            />
-          )}
-          {series.map((s, j) => (
-            <Line
-              key={s.label}
-              type="monotone"
-              dataKey={(p: Point) => p.values[j]}
-              name={s.label}
-              stroke={COLOR[s.tone]}
-              strokeWidth={2}
-              dot={alone(j)}
-              activeDot={(p) => <Marker cx={p.cx} cy={p.cy} color={COLOR[s.tone]} />}
-              isAnimationActive={false}
-            />
-          ))}
-        </ComposedChart>
-      )}
+      <div ref={box} style={{ height: full }}>
+        {values.length === 0 ? (
+          <Empty height={full} />
+        ) : (
+          size && (
+            <ComposedChart
+              className="chart-plot"
+              data={points}
+              width={size.width}
+              height={size.height}
+              margin={{ top: 6, right: 2, bottom: 0, left: 0 }}
+              aria-label="The values, with the arrow keys"
+            >
+              {washed && (
+                <defs>
+                  <linearGradient id={wash} x1="0" y1="0" x2="0" y2="1">
+                    <stop offset="0" stopColor={COLOR[series[0].tone]} stopOpacity={0.16} />
+                    <stop offset="1" stopColor={COLOR[series[0].tone]} stopOpacity={0.02} />
+                  </linearGradient>
+                </defs>
+              )}
+              <Axes values={values} format={format} fromZero={fromZero} top={top} line />
+              {tip((i) => <Tip index={i} points={points} series={series} format={format} per={per} />, { stroke: "var(--border-strong)", strokeWidth: 1 })}
+              {washed && (
+                <Area
+                  type="monotone"
+                  dataKey={(p: Point) => p.values[0]}
+                  stroke="none"
+                  fill={`url(#${wash})`}
+                  isAnimationActive={false}
+                  activeDot={false}
+                  tooltipType="none"
+                />
+              )}
+              {series.map((s, j) => (
+                <Line
+                  key={s.label}
+                  type="monotone"
+                  dataKey={(p: Point) => p.values[j]}
+                  name={s.label}
+                  stroke={COLOR[s.tone]}
+                  strokeWidth={2}
+                  dot={alone(j)}
+                  activeDot={(p) => <Marker cx={p.cx} cy={p.cy} color={COLOR[s.tone]} px={px} />}
+                  isAnimationActive={false}
+                />
+              ))}
+            </ComposedChart>
+          )
+        )}
+      </div>
     </figure>
   );
 }
