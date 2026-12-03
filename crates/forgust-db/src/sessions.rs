@@ -46,53 +46,98 @@ pub async fn delete(e: impl PgExecutor<'_>, token_hash: &[u8]) -> Result<()> {
     Ok(())
 }
 
-/// Every session of `user_id` but the one with `keep` (the one in use).
-/// Whose live session this is and when it was created (its sign-in), if it
-/// is the account's own (not an impersonation).
+/// Whose live session this is and when its user last proved who they are in
+/// it (its sign-in), if it is the account's own (not an impersonation).
 pub async fn own_sign_in(e: impl PgExecutor<'_>, token_hash: &[u8]) -> Result<Option<(i64, DateTime<Utc>)>> {
     let r = sqlx::query!(
-        "SELECT user_id, created_at FROM sessions WHERE token_hash = $1 AND expires_at > now() AND impersonator_id IS NULL",
+        r#"SELECT user_id AS "user_id!", authenticated_at AS "authenticated_at!" FROM live_sessions WHERE token_hash = $1 AND impersonator_id IS NULL"#,
         token_hash
     )
     .fetch_optional(e)
     .await?;
-    Ok(r.map(|r| (r.user_id, r.created_at)))
+    Ok(r.map(|r| (r.user_id, r.authenticated_at)))
 }
 
-pub async fn delete_others(e: impl PgExecutor<'_>, user_id: i64, keep: &[u8]) -> Result<()> {
-    sqlx::query!(
+/// Every session of `user_id` but the one with `keep` (the one in use), and
+/// the sign-ins waiting for a second factor; how many sessions ended. A key
+/// being added from the session kept goes on (the others' go with them).
+pub async fn delete_others(e: impl PgExecutor<'_>, user_id: i64, keep: &[u8]) -> Result<u64> {
+    Ok(sqlx::query!(
         "WITH c AS (DELETE FROM login_challenges WHERE user_id = $1),
-              w AS (DELETE FROM webauthn_ceremonies WHERE user_id = $1)
+              w AS (DELETE FROM webauthn_ceremonies WHERE user_id = $1 AND session_id IS NULL)
          DELETE FROM sessions WHERE user_id = $1 AND token_hash <> $2",
         user_id,
         keep
     )
     .execute(e)
-    .await?;
-    Ok(())
+    .await?
+    .rows_affected())
 }
 
-pub async fn delete_for_user(e: impl PgExecutor<'_>, user_id: i64) -> Result<()> {
-    sqlx::query!(
+/// End one session of `user_id`; false when it has no such session.
+pub async fn delete_one(e: impl PgExecutor<'_>, user_id: i64, id: i64) -> Result<bool> {
+    Ok(sqlx::query!("DELETE FROM sessions WHERE user_id = $1 AND id = $2", user_id, id).execute(e).await?.rows_affected() > 0)
+}
+
+/// A live session, as its user (or an administrator) sees it in a list.
+#[derive(Debug, serde::Serialize, utoipa::ToSchema)]
+pub struct ActiveSession {
+    pub id: i64,
+    pub ip: Option<String>,
+    pub user_agent: Option<String>,
+    /// The sign-in.
+    pub created_at: DateTime<Utc>,
+    /// The last request made in it (within a minute; background refreshes of
+    /// an open page do not count).
+    pub last_seen_at: DateTime<Utc>,
+    /// When it ends if nothing else happens: the earliest of its maximum
+    /// lifetime and, with an idle timeout, the last request plus the timeout.
+    pub ends_at: DateTime<Utc>,
+    /// The administrator signed in as the user in it (impersonation).
+    pub impersonator_id: Option<i64>,
+}
+
+/// The live sessions of `user_id` under the session policy, latest activity first.
+pub async fn list_for_user(e: impl PgExecutor<'_>, user_id: i64) -> Result<Vec<ActiveSession>> {
+    sqlx::query_as!(
+        ActiveSession,
+        r#"SELECT id AS "id!", ip, user_agent, created_at AS "created_at!", last_seen_at AS "last_seen_at!", impersonator_id, ends_at AS "ends_at!"
+             FROM live_sessions WHERE user_id = $1
+            ORDER BY last_seen_at DESC, id DESC"#,
+        user_id
+    )
+    .fetch_all(e)
+    .await
+}
+
+/// Every session of `user_id` and what waits to become one; how many sessions ended.
+pub async fn delete_for_user(e: impl PgExecutor<'_>, user_id: i64) -> Result<u64> {
+    Ok(sqlx::query!(
         "WITH c AS (DELETE FROM login_challenges WHERE user_id = $1),
               w AS (DELETE FROM webauthn_ceremonies WHERE user_id = $1)
          DELETE FROM sessions WHERE user_id = $1",
         user_id
     )
     .execute(e)
-    .await?;
-    Ok(())
+    .await?
+    .rows_affected())
 }
 
-/// Drop what ran out: sessions, each with a `session_expired` audit row (by
-/// `system`, the session's address) in the same statement, sign-in
-/// challenges, OIDC states, WebAuthn ceremonies and LFS tokens for SSH.
+/// Drop what ran out: sessions past their end under the session policy, each with a `session_expired` audit row (by `system`, the
+/// session's address, `reason` idle or lifetime) in the same statement,
+/// sign-in challenges, OIDC states, WebAuthn ceremonies and LFS tokens for SSH.
 pub async fn delete_expired(pool: &sqlx::PgPool) -> Result<u64> {
     let mut n = sqlx::query!(
-        "WITH gone AS (DELETE FROM sessions WHERE expires_at < now() RETURNING id, user_id, ip, impersonator_id)
+        // what `live_sessions` leaves out; `lifetime` when it would have
+        // ended even if just used (its end with a last request now), `idle` otherwise
+        "WITH gone AS (DELETE FROM sessions s USING instance_settings i
+                        WHERE NOT EXISTS (SELECT 1 FROM live_sessions l WHERE l.id = s.id)
+                    RETURNING s.id, s.user_id, s.ip, s.impersonator_id,
+                              CASE WHEN session_ends_at(s.created_at, now(), s.expires_at, i.session_max_lifetime_hours, 0) < now()
+                                   THEN 'lifetime' ELSE 'idle' END AS reason)
          INSERT INTO audit_events (principal_kind, action, target_type, target_id, details, ip)
          SELECT 'system', 'session_expired', 'user', user_id,
-                jsonb_strip_nulls(jsonb_build_object('session_id', id, 'impersonated_by', impersonator_id)), ip
+                jsonb_strip_nulls(jsonb_build_object('session_id', id, 'impersonated_by', impersonator_id, 'reason', reason)), ip
            FROM gone"
     )
     .execute(pool)
@@ -157,7 +202,7 @@ pub async fn challenge_user(e: impl PgExecutor<'_>, token_hash: &[u8]) -> Result
 
 /// The session behind a cookie's token (its id), if live.
 pub async fn id_by_token(e: impl PgExecutor<'_>, token_hash: &[u8]) -> Result<Option<i64>> {
-    sqlx::query_scalar!("SELECT id FROM sessions WHERE token_hash = $1 AND expires_at > now()", token_hash).fetch_optional(e).await
+    sqlx::query_scalar!(r#"SELECT id AS "id!" FROM live_sessions WHERE token_hash = $1"#, token_hash).fetch_optional(e).await
 }
 
 pub async fn delete_challenge(e: impl PgExecutor<'_>, token_hash: &[u8]) -> Result<()> {
@@ -216,14 +261,15 @@ pub async fn signed_in_from(e: impl PgExecutor<'_>, user_id: i64, ip: &str) -> R
         .await
 }
 
-/// A live session and its user, in one round trip (every signed-in request).
+/// A live session and its user, in one round trip (every signed-in request):
+/// live under the instance's session policy (`live_sessions`, in the database).
 pub async fn find_with_user(e: impl PgExecutor<'_>, token_hash: &[u8]) -> Result<Option<(SessionRow, crate::users::User)>> {
     let r = sqlx::query!(
-        r#"SELECT s.id AS sid, s.user_id, s.csrf_token, s.expires_at, s.last_seen_at, s.impersonator_id,
+        r#"SELECT s.id AS "sid!", s.user_id AS "user_id!", s.csrf_token AS "csrf_token!", s.expires_at AS "expires_at!", s.last_seen_at AS "last_seen_at!", s.impersonator_id,
                   u.id, u.username, u.email, u.name, u.user_type, u.is_admin, u.is_external, u.state, u.namespace_id, u.totp_enabled, u.security_keys_enabled,
                   u.created_at, u.email_verified_at, u.unconfirmed_email, u.avatar_at
-             FROM sessions s JOIN users u ON u.id = s.user_id
-            WHERE s.token_hash = $1 AND s.expires_at > now()"#,
+             FROM live_sessions s JOIN users u ON u.id = s.user_id
+            WHERE s.token_hash = $1"#,
         token_hash
     )
     .fetch_optional(e)
@@ -283,8 +329,9 @@ pub async fn create_impersonation(
     .await
 }
 
-/// A session that does not count as a recent sign-in (`created_at` a day ago).
+/// A session that does not count as a recent sign-in (`authenticated_at` a
+/// day ago); its maximum lifetime still counts from its real sign-in.
 pub async fn mark_not_recent(e: impl PgExecutor<'_>, token_hash: &[u8]) -> Result<()> {
-    sqlx::query!("UPDATE sessions SET created_at = now() - interval '1 day' WHERE token_hash = $1", token_hash).execute(e).await?;
+    sqlx::query!("UPDATE sessions SET authenticated_at = now() - interval '1 day' WHERE token_hash = $1", token_hash).execute(e).await?;
     Ok(())
 }

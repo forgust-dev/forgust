@@ -1,15 +1,15 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT id FROM sessions WHERE token_hash = $1 AND expires_at > now()",
+  "query": "SELECT id AS \"id!\" FROM live_sessions WHERE token_hash = $1",
   "describe": {
     "columns": [
       {
         "ordinal": 0,
-        "name": "id",
+        "name": "id!",
         "type_info": "Int8",
         "origin": {
           "Table": {
-            "table": "sessions",
+            "table": "live_sessions",
             "name": "id"
           }
         }
@@ -21,8 +21,8 @@
       ]
     },
     "nullable": [
-      false
+      true
     ]
   },
-  "hash": "fa885ba55330606d374f2f33ec424fd6ccacf9c6cc9b446256f9fdbaf52d3b0f"
+  "hash": "30c7dbb179874a8f38d3399462a87a295ace80ac31f888d302235cd60a04d33a"
 }

@@ -406,6 +406,8 @@ pub struct SecurityConfig {
     /// Base64 of 32 random bytes; encrypts secrets at rest (TOTP seeds, later CI
     /// variables). Generated into `<data_dir>/secret.key` when empty.
     pub secret_key: String,
+    /// Read once, by the first start with the session policy: the maximum
+    /// session lifetime then lives in the instance settings (Admin → Settings).
     pub session_ttl_hours: i64,
     /// Mark cookies `Secure` even when `external_url` is plain http (they
     /// always are when it is https).

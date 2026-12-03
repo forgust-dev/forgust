@@ -773,8 +773,38 @@ pub async fn sign_out(State(state): State<AppState>, Admin(me, p): Admin, Path(i
     if u.id == me.id {
         return Err(ApiError::bad("sign yourself out from your profile instead"));
     }
-    forgust_db::sessions::delete_for_user(&state.db, u.id).await?;
-    services::audit(&state, &p, "sessions_revoked", Some(("user", u.id)), json!({}), None).await;
+    let n = forgust_db::sessions::delete_for_user(&state.db, u.id).await?;
+    services::audit(&state, &p, "sessions_revoked", Some(("user", u.id)), json!({ "count": n }), None).await;
+    Ok(Json(json!({ "ok": true })))
+}
+
+/// A user's live browser sessions, latest activity first (impersonations
+/// included, with the administrator's id).
+#[utoipa::path(get, path = "/api/v1/admin/users/{id}/sessions", responses((status = 200, body = Vec<forgust_db::sessions::ActiveSession>)), tag = "admin")]
+pub async fn user_sessions(
+    State(state): State<AppState>,
+    Admin(..): Admin,
+    Path(id): Path<i64>,
+) -> ApiResult<Json<Vec<forgust_db::sessions::ActiveSession>>> {
+    let u = person(&state, id).await?;
+    Ok(Json(forgust_db::sessions::list_for_user(&state.db, u.id).await?))
+}
+
+/// End one browser session of a user (a lost or shared device).
+#[utoipa::path(delete, path = "/api/v1/admin/users/{id}/sessions/{session_id}", responses((status = 200), (status = 404)), tag = "admin")]
+pub async fn revoke_user_session(
+    State(state): State<AppState>,
+    Admin(me, p): Admin,
+    Path((id, session_id)): Path<(i64, i64)>,
+) -> ApiResult<Json<serde_json::Value>> {
+    let u = person(&state, id).await?;
+    if u.id == me.id {
+        return Err(ApiError::bad("sign out your own sessions from your profile instead"));
+    }
+    if !forgust_db::sessions::delete_one(&state.db, u.id, session_id).await? {
+        return Err(ApiError::NotFound);
+    }
+    services::audit(&state, &p, "session_revoked", Some(("user", u.id)), json!({ "session_id": session_id }), None).await;
     Ok(Json(json!({ "ok": true })))
 }
 
@@ -1040,7 +1070,8 @@ pub async fn update_user(
     Ok(Json(UserDto::from(&u, true)))
 }
 
-/// The instance settings (sign-up, personal projects, default branch, MCP, update check).
+/// The instance settings (sign-up, personal projects, default branch, MCP,
+/// update check, session policy).
 #[utoipa::path(get, path = "/api/v1/admin/settings", responses((status = 200, body = InstanceSettings)), tag = "admin")]
 pub async fn settings(State(state): State<AppState>, Admin(..): Admin) -> ApiResult<Json<InstanceSettings>> {
     Ok(Json(forgust_db::settings::get(&state.db).await?))
@@ -1057,6 +1088,12 @@ pub struct UpdateInstanceSettings {
     pub mcp_code_mode: Option<bool>,
     pub update_check_enabled: Option<bool>,
     pub auto_confirm_emails: Option<bool>,
+    /// Minutes without a request before a browser session ends: 0 (never) or
+    /// 15 to 43,200. Applies to sessions already open.
+    pub session_idle_timeout_minutes: Option<i32>,
+    /// Hours from sign-in before a browser session ends: 1 to 8,760. A shorter
+    /// one applies to sessions already open; a longer one to new sign-ins.
+    pub session_max_lifetime_hours: Option<i32>,
 }
 
 /// Save the instance settings; a switch left out keeps its value.
@@ -1068,6 +1105,26 @@ pub async fn update_settings(
 ) -> ApiResult<Json<InstanceSettings>> {
     if !forgust_storage::validate_rev(&req.default_branch_name) {
         return Err(ApiError::bad("invalid default branch name"));
+    }
+    use forgust_db::settings::{SESSION_IDLE_MINUTES, SESSION_MAX_HOURS};
+    if let Some(m) = req.session_idle_timeout_minutes
+        && m != 0
+        && !SESSION_IDLE_MINUTES.contains(&m)
+    {
+        return Err(ApiError::bad(format!(
+            "the idle timeout is 0 (none) or {} to {} minutes",
+            SESSION_IDLE_MINUTES.start(),
+            SESSION_IDLE_MINUTES.end()
+        )));
+    }
+    if let Some(h) = req.session_max_lifetime_hours
+        && !SESSION_MAX_HOURS.contains(&h)
+    {
+        return Err(ApiError::bad(format!(
+            "the maximum session lifetime is {} to {} hours",
+            SESSION_MAX_HOURS.start(),
+            SESSION_MAX_HOURS.end()
+        )));
     }
     // one save at a time: a switch left out keeps what the last save wrote,
     // not what this one read before another save landed
@@ -1081,6 +1138,8 @@ pub async fn update_settings(
         mcp_code_mode: req.mcp_code_mode.unwrap_or(before.mcp_code_mode),
         update_check_enabled: req.update_check_enabled.unwrap_or(before.update_check_enabled),
         auto_confirm_emails: req.auto_confirm_emails.unwrap_or(before.auto_confirm_emails),
+        session_idle_timeout_minutes: req.session_idle_timeout_minutes.unwrap_or(before.session_idle_timeout_minutes),
+        session_max_lifetime_hours: req.session_max_lifetime_hours.unwrap_or(before.session_max_lifetime_hours),
     };
     forgust_db::settings::update(&mut *tx, &after).await?;
     tx.commit().await?;

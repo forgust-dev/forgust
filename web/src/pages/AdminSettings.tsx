@@ -7,6 +7,7 @@ import { Card, ErrorBox, Field, ListHead, PasswordInput, Q, Section } from "../c
 import { Combobox, Select } from "../components/controls";
 import { EmptyRow, SaveRow, SettingSwitch, useHashSection, useSaved } from "../components/settings";
 import { HostRules } from "../components/HostRules";
+import { span } from "../components/charts";
 import { adminPage } from "./adminPages";
 
 // The admin area's pages of settings, laid out as a project's (web/CLAUDE.md, Settings): a
@@ -119,7 +120,7 @@ const Note = ({ children }: { children: ReactNode }) => (
 export function InstanceSettings() {
   const q = useQuery({ queryKey: ["admin-settings"], queryFn: () => api.get<S["InstanceSettings"]>("/admin/settings") });
   return (
-    <SettingsPage sub="Who can join, what a new project starts with, AI assistants, new releases and the banner on every page.">
+    <SettingsPage sub="Who can join, what a new project starts with, how long people stay signed in, AI assistants, new releases and the banner on every page.">
       <Q q={q}>{(s) => <InstanceSections s={s} />}</Q>
     </SettingsPage>
   );
@@ -130,6 +131,13 @@ function InstanceSections({ s }: { s: S["InstanceSettings"] }) {
   const { emailEnabled } = useSession();
   const put = usePartSave<S["InstanceSettings"]>(["admin-settings"], "/admin/settings");
   const branch = useSectionForm({ default_branch_name: s.default_branch_name }, async (v) => ({ default_branch_name: (await put(v)).default_branch_name }));
+  const sessions = useSectionForm(
+    { session_idle_timeout_minutes: s.session_idle_timeout_minutes, session_max_lifetime_hours: s.session_max_lifetime_hours },
+    async (v) => {
+      const r = await put(v);
+      return { session_idle_timeout_minutes: r.session_idle_timeout_minutes, session_max_lifetime_hours: r.session_max_lifetime_hours };
+    },
+  );
   return (
     <>
       <Section id="sign-up" title="Sign-up" description="Whether anyone can make an account here, and whether the addresses people add need confirming.">
@@ -160,6 +168,36 @@ function InstanceSections({ s }: { s: S["InstanceSettings"] }) {
             <SaveRow dirty={branch.dirty} busy={branch.busy} saved={branch.saved} />
           </form>
         </div>
+      </Section>
+      <Section
+        id="sessions"
+        title="Sessions"
+        description="How long a browser stays signed in. A shorter time applies at once to the sessions already open; people see theirs in their settings."
+      >
+        <form className="stack" onSubmit={sessions.submit}>
+          <ErrorBox error={sessions.error} />
+          <div className="row wrap">
+            <Field label="Idle timeout, minutes" hint={`Signed out after this long unused; 0: never.${sessions.value.session_idle_timeout_minutes > 0 ? ` ${span(sessions.value.session_idle_timeout_minutes * 60)}.` : ""}`}>
+              <input
+                type="number"
+                min={0}
+                max={43200}
+                value={sessions.value.session_idle_timeout_minutes}
+                onChange={(e) => sessions.set({ ...sessions.value, session_idle_timeout_minutes: Number(e.target.value) })}
+              />
+            </Field>
+            <Field label="Maximum lifetime, hours" hint={`From sign-in, however active. ${span(sessions.value.session_max_lifetime_hours * 3600)}.`}>
+              <input
+                type="number"
+                min={1}
+                max={8760}
+                value={sessions.value.session_max_lifetime_hours}
+                onChange={(e) => sessions.set({ ...sessions.value, session_max_lifetime_hours: Number(e.target.value) })}
+              />
+            </Field>
+          </div>
+          <SaveRow dirty={sessions.dirty} busy={sessions.busy} saved={sessions.saved} />
+        </form>
       </Section>
       <Section
         id="mcp"

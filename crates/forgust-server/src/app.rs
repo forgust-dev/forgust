@@ -91,6 +91,7 @@ pub async fn build_state(
     let hooks_dir = cfg.server.data_dir.join("hooks");
     crate::hooks::install_hooks(&hooks_dir, cfg.server.hooks_exe.as_deref())?;
     check_git_version(&cfg.storage.git_bin)?;
+    forgust_db::settings::seed_session_lifetime(&pool, cfg.security.session_ttl_hours).await?;
     let blobs = ObjectStoreBlobs::from_config(&cfg)?;
     let secrets = secret_box(&cfg)?;
     let images = cfg.security.image_proxy.then(|| crate::render::ImageProxy::new(secrets.clone(), &cfg.server.external_url));

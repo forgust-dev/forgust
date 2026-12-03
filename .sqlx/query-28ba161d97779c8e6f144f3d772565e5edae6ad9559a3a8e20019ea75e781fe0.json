@@ -1,0 +1,15 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "WITH c AS (DELETE FROM login_challenges WHERE user_id = $1),\n              w AS (DELETE FROM webauthn_ceremonies WHERE user_id = $1 AND session_id IS NULL)\n         DELETE FROM sessions WHERE user_id = $1 AND token_hash <> $2",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Int8",
+        "Bytea"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "28ba161d97779c8e6f144f3d772565e5edae6ad9559a3a8e20019ea75e781fe0"
+}

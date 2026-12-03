@@ -1,0 +1,14 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE instance_settings SET session_max_lifetime_hours = $1 WHERE session_max_lifetime_hours IS NULL",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Int4"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "70937cd3ed3e6b03c5468af54ce4d935ebd32b1b015490bf44b4f60e26820fc2"
+}

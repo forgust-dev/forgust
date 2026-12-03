@@ -201,6 +201,17 @@ pub async fn principal_from_token(state: &AppState, token: &str) -> Result<Optio
     Ok(None)
 }
 
+/// Sent by the web app on requests made within a minute of the person's last
+/// click, key or scroll: only those keep a session from going idle. What a page
+/// does by itself (polls, refetches after a live event, the event stream,
+/// images) leaves the idle clock running.
+pub const ACTIVE_HEADER: &str = "x-forgust-active";
+
+/// Whether the person is behind this request (see [`ACTIVE_HEADER`]).
+pub fn is_active(headers: &axum::http::HeaderMap) -> bool {
+    headers.contains_key(ACTIVE_HEADER)
+}
+
 /// Extractor: the request's principal (Anonymous when no credentials).
 /// Sessions must send the CSRF header on unsafe methods; tokens need `api` (or
 /// `read_api` for reads).
@@ -243,7 +254,7 @@ impl FromRequestParts<AppState> for Viewer {
 
         let jar = CookieJar::from_headers(&parts.headers);
         if let Some(c) = session_cookie(&state.cfg, &jar)
-            && let Some((user, csrf, impersonator)) = session::lookup(state, c).await?
+            && let Some((user, csrf, impersonator)) = session::lookup(state, c, is_active(&parts.headers)).await?
         {
             if !read_only {
                 let sent = parts.headers.get(CSRF_HEADER).and_then(|v| v.to_str().ok()).unwrap_or("");

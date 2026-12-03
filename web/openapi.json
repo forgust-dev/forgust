@@ -763,7 +763,7 @@
         "tags": [
           "admin"
         ],
-        "summary": "The instance settings (sign-up, personal projects, default branch, MCP, update check).",
+        "summary": "The instance settings (sign-up, personal projects, default branch, MCP,\nupdate check, session policy).",
         "operationId": "settings",
         "responses": {
           "200": {
@@ -1258,6 +1258,42 @@
         "operationId": "revoke_tokens",
         "responses": {
           "200": {}
+        }
+      }
+    },
+    "/api/v1/admin/users/{id}/sessions": {
+      "get": {
+        "tags": [
+          "admin"
+        ],
+        "summary": "A user's live browser sessions, latest activity first (impersonations\nincluded, with the administrator's id).",
+        "operationId": "user_sessions",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/ActiveSession"
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/admin/users/{id}/sessions/{session_id}": {
+      "delete": {
+        "tags": [
+          "admin"
+        ],
+        "summary": "End one browser session of a user (a lost or shared device).",
+        "operationId": "revoke_user_session",
+        "responses": {
+          "200": {},
+          "404": {}
         }
       }
     },
@@ -9109,6 +9145,52 @@
         }
       }
     },
+    "/api/v1/user/sessions": {
+      "get": {
+        "tags": [
+          "user"
+        ],
+        "summary": "Your live browser sessions, latest activity first, with where they were\nsigned in from and when they end under the instance's session policy\n(needs a signed-in browser session of the account).",
+        "operationId": "list_sessions",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/UserSession"
+                  }
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "tags": [
+          "user"
+        ],
+        "summary": "Sign out every browser session of yours but the one making the request.",
+        "operationId": "revoke_other_sessions",
+        "responses": {
+          "200": {}
+        }
+      }
+    },
+    "/api/v1/user/sessions/{id}": {
+      "delete": {
+        "tags": [
+          "user"
+        ],
+        "summary": "Sign out one of your other browser sessions (a device you no longer use).\nThe one making the request signs out with `POST /api/v1/auth/logout`.",
+        "operationId": "revoke_session",
+        "responses": {
+          "200": {},
+          "404": {}
+        }
+      }
+    },
     "/api/v1/user/starred": {
       "get": {
         "tags": [
@@ -9869,6 +9951,57 @@
           "delete",
           "move"
         ]
+      },
+      "ActiveSession": {
+        "type": "object",
+        "description": "A live session, as its user (or an administrator) sees it in a list.",
+        "required": [
+          "id",
+          "created_at",
+          "last_seen_at",
+          "ends_at"
+        ],
+        "properties": {
+          "created_at": {
+            "type": "string",
+            "format": "date-time",
+            "description": "The sign-in."
+          },
+          "ends_at": {
+            "type": "string",
+            "format": "date-time",
+            "description": "When it ends if nothing else happens: the earliest of its maximum\nlifetime and, with an idle timeout, the last request plus the timeout."
+          },
+          "id": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "impersonator_id": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "The administrator signed in as the user in it (impersonation)."
+          },
+          "ip": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "last_seen_at": {
+            "type": "string",
+            "format": "date-time",
+            "description": "The last request made in it (within a minute; background refreshes of\nan open page do not count)."
+          },
+          "user_agent": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        }
       },
       "Activity": {
         "type": "object",
@@ -15398,7 +15531,9 @@
           "mcp_enabled",
           "mcp_code_mode",
           "update_check_enabled",
-          "auto_confirm_emails"
+          "auto_confirm_emails",
+          "session_idle_timeout_minutes",
+          "session_max_lifetime_hours"
         ],
         "properties": {
           "allow_personal_projects": {
@@ -15418,6 +15553,16 @@
           "mcp_enabled": {
             "type": "boolean",
             "description": "The MCP server answers."
+          },
+          "session_idle_timeout_minutes": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Minutes without a request before a browser session ends (0: never;\notherwise 15 to 43,200, 30 days)."
+          },
+          "session_max_lifetime_hours": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Hours from sign-in before a browser session ends, however active (1 to\n8,760, a year). Set from the configuration when the server starts (NULL\nin the table only before its first start)."
           },
           "signup_enabled": {
             "type": "boolean"
@@ -23661,6 +23806,22 @@
               "null"
             ]
           },
+          "session_idle_timeout_minutes": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "description": "Minutes without a request before a browser session ends: 0 (never) or\n15 to 43,200. Applies to sessions already open."
+          },
+          "session_max_lifetime_hours": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "description": "Hours from sign-in before a browser session ends: 1 to 8,760. A shorter\none applies to sessions already open; a longer one to new sign-ins."
+          },
           "signup_enabled": {
             "type": "boolean"
           },
@@ -24117,6 +24278,26 @@
             "format": "int64"
           }
         }
+      },
+      "UserSession": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/ActiveSession"
+          },
+          {
+            "type": "object",
+            "required": [
+              "current"
+            ],
+            "properties": {
+              "current": {
+                "type": "boolean",
+                "description": "The session making this request."
+              }
+            }
+          }
+        ],
+        "description": "One of your live browser sessions."
       },
       "VariableBody": {
         "type": "object",

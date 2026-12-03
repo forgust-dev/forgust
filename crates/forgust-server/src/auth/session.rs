@@ -18,7 +18,8 @@ pub struct NewSession {
 pub async fn create(state: &AppState, user_id: i64, ip: Option<&str>, user_agent: Option<&str>) -> ApiResult<NewSession> {
     let token = crypto::random_token(crypto::prefix::SESSION);
     let csrf = crypto::random_urlsafe(24);
-    let ttl = Duration::hours(state.cfg.security.session_ttl_hours);
+    // the policy also applies to it as it changes later (a shorter lifetime ends it sooner)
+    let ttl = Duration::hours(forgust_db::settings::get(&state.db).await?.session_max_lifetime_hours.into());
     forgust_db::sessions::create(&state.db, &crypto::token_hash(&token), user_id, &csrf, ip, user_agent, Utc::now() + ttl).await?;
     // every sign-in (password, two-factor, SSO) starts here
     if let Err(e) = forgust_db::admin::record_sign_in(&state.db, user_id).await {
@@ -45,10 +46,15 @@ pub fn clear_cookie(state: &AppState) -> Cookie<'static> {
     Cookie::build((session_cookie_name(&state.cfg), "")).path("/").secure(state.cfg.secure_cookies()).max_age(time::Duration::ZERO).build()
 }
 
-/// (user, csrf token) for a live session cookie value.
+/// How often the last request of a session is written down: the idle timeout
+/// can end a session up to this much early.
+const TOUCH_EVERY: Duration = Duration::minutes(1);
+
 /// The session's user, its CSRF token and, when an administrator is signed in
-/// as that user, the administrator's id.
-pub async fn lookup(state: &AppState, token: &str) -> ApiResult<Option<(User, String, Option<i64>)>> {
+/// as that user, the administrator's id, for a live session cookie value.
+/// `activity`: the request is the person's doing, so it keeps the session from
+/// going idle (false for an open page's background refreshes).
+pub async fn lookup(state: &AppState, token: &str, activity: bool) -> ApiResult<Option<(User, String, Option<i64>)>> {
     let Some((s, user)) = forgust_db::sessions::find_with_user(&state.db, &crypto::token_hash(token)).await? else { return Ok(None) };
     if !user.is_active() {
         return Ok(None);
@@ -60,7 +66,7 @@ pub async fn lookup(state: &AppState, token: &str) -> ApiResult<Option<(User, St
         forgust_db::sessions::delete(&state.db, &crypto::token_hash(token)).await?;
         return Ok(None);
     }
-    if Utc::now() - s.last_seen_at > Duration::minutes(5) {
+    if activity && Utc::now() - s.last_seen_at > TOUCH_EVERY {
         forgust_db::sessions::touch(&state.db, s.id).await?;
     }
     Ok(Some((user, s.csrf_token, s.impersonator_id)))

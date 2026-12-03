@@ -17,12 +17,23 @@ pub struct InstanceSettings {
     /// While the instance sends no email and sign-up is closed, the addresses
     /// people add to their account are confirmed at once.
     pub auto_confirm_emails: bool,
+    /// Minutes without a request before a browser session ends (0: never;
+    /// otherwise 15 to 43,200, 30 days).
+    pub session_idle_timeout_minutes: i32,
+    /// Hours from sign-in before a browser session ends, however active (1 to
+    /// 8,760, a year). Set from the configuration when the server starts (NULL
+    /// in the table only before its first start).
+    pub session_max_lifetime_hours: i32,
 }
+
+/// Bounds of the session policy (the table checks them too).
+pub const SESSION_IDLE_MINUTES: std::ops::RangeInclusive<i32> = 15..=43_200;
+pub const SESSION_MAX_HOURS: std::ops::RangeInclusive<i32> = 1..=8_760;
 
 pub async fn get(e: impl PgExecutor<'_>) -> Result<InstanceSettings> {
     sqlx::query_as!(
         InstanceSettings,
-        "SELECT signup_enabled, allow_personal_projects, default_branch_name, mcp_enabled, mcp_code_mode, update_check_enabled, auto_confirm_emails FROM instance_settings"
+        r#"SELECT signup_enabled, allow_personal_projects, default_branch_name, mcp_enabled, mcp_code_mode, update_check_enabled, auto_confirm_emails, session_idle_timeout_minutes, session_max_lifetime_hours AS "session_max_lifetime_hours!" FROM instance_settings"#
     )
     .fetch_one(e)
     .await
@@ -33,7 +44,7 @@ pub async fn get(e: impl PgExecutor<'_>) -> Result<InstanceSettings> {
 pub async fn get_for_update(e: impl PgExecutor<'_>) -> Result<InstanceSettings> {
     sqlx::query_as!(
         InstanceSettings,
-        "SELECT signup_enabled, allow_personal_projects, default_branch_name, mcp_enabled, mcp_code_mode, update_check_enabled, auto_confirm_emails FROM instance_settings FOR UPDATE"
+        r#"SELECT signup_enabled, allow_personal_projects, default_branch_name, mcp_enabled, mcp_code_mode, update_check_enabled, auto_confirm_emails, session_idle_timeout_minutes, session_max_lifetime_hours AS "session_max_lifetime_hours!" FROM instance_settings FOR UPDATE"#
     )
     .fetch_one(e)
     .await
@@ -41,14 +52,17 @@ pub async fn get_for_update(e: impl PgExecutor<'_>) -> Result<InstanceSettings> 
 
 pub async fn update(e: impl PgExecutor<'_>, s: &InstanceSettings) -> Result<()> {
     sqlx::query!(
-        "UPDATE instance_settings SET signup_enabled = $1, allow_personal_projects = $2, default_branch_name = $3, mcp_enabled = $4, mcp_code_mode = $5, update_check_enabled = $6, auto_confirm_emails = $7, updated_at = now()",
+        "UPDATE instance_settings SET signup_enabled = $1, allow_personal_projects = $2, default_branch_name = $3, mcp_enabled = $4, mcp_code_mode = $5, update_check_enabled = $6, auto_confirm_emails = $7,
+             session_idle_timeout_minutes = $8, session_max_lifetime_hours = $9, updated_at = now()",
         s.signup_enabled,
         s.allow_personal_projects,
         s.default_branch_name,
         s.mcp_enabled,
         s.mcp_code_mode,
         s.update_check_enabled,
-        s.auto_confirm_emails
+        s.auto_confirm_emails,
+        s.session_idle_timeout_minutes,
+        s.session_max_lifetime_hours
     )
     .execute(e)
     .await?;
@@ -76,5 +90,15 @@ pub async fn latest_release(e: impl PgExecutor<'_>) -> Result<Option<LatestRelea
 
 pub async fn set_latest_release(e: impl PgExecutor<'_>, version: &str, url: Option<&str>) -> Result<()> {
     sqlx::query!("UPDATE instance_settings SET latest_version = $1, latest_release_url = $2", version, url).execute(e).await?;
+    Ok(())
+}
+
+/// The maximum session lifetime, set once from the configuration's old
+/// `security.session_ttl_hours` (clamped) while the administrators have not set it.
+pub async fn seed_session_lifetime(e: impl PgExecutor<'_>, hours: i64) -> Result<()> {
+    let hours = hours.clamp(i64::from(*SESSION_MAX_HOURS.start()), i64::from(*SESSION_MAX_HOURS.end())) as i32;
+    sqlx::query!("UPDATE instance_settings SET session_max_lifetime_hours = $1 WHERE session_max_lifetime_hours IS NULL", hours)
+        .execute(e)
+        .await?;
     Ok(())
 }

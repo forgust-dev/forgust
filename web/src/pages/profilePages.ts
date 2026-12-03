@@ -6,6 +6,7 @@ export const PROFILE_PAGES = [
   { path: "gpg_keys", label: "GPG keys" },
   { path: "tokens", label: "Access tokens" },
   { path: "security", label: "Password & 2FA" },
+  { path: "sessions", label: "Sessions" },
   { path: "notifications", label: "Notifications" },
 ] as const satisfies readonly { path: string; label: string }[];
 

@@ -427,6 +427,11 @@ async fn impersonation(pool: sqlx::PgPool) {
     assert_eq!(as_dave.put("/api/v1/user", json!({ "name": "Hacked", "email": "evil@example.com" })).await.0, 403);
     assert_eq!(as_dave.put("/api/v1/user/password", json!({ "current": "x", "new": "whatever-long-1" })).await.0, 403);
     assert_eq!(as_dave.get("/api/v1/admin/users").await.0, 403, "dave is no admin");
+    // nor dave's sessions; dave sees the administrator's among his (and could end it)
+    assert_eq!(as_dave.get("/api/v1/user/sessions").await.0, 403);
+    assert_eq!(as_dave.delete("/api/v1/user/sessions").await.0, 403);
+    let theirs = dave.ok_get("/api/v1/user/sessions").await;
+    assert_eq!(theirs.as_array().unwrap().iter().filter(|s| s["impersonator_id"].is_i64()).count(), 1, "{theirs}");
 
     // every change made meanwhile is audited, with the admin
     let audit = other_admin.ok_get("/api/v1/admin/audit").await;
@@ -448,7 +453,7 @@ async fn impersonation(pool: sqlx::PgPool) {
     let audit = back.ok_get("/api/v1/admin/audit").await;
     let root_id = back.ok_get("/api/v1/user").await["id"].as_i64().unwrap();
     // that session is no fresh sign-in (changes needing one ask again)
-    let fresh: bool = sqlx::query_scalar("SELECT max(created_at) > now() - interval '10 minutes' FROM sessions WHERE user_id = $1")
+    let fresh: bool = sqlx::query_scalar("SELECT max(authenticated_at) > now() - interval '10 minutes' FROM sessions WHERE user_id = $1")
         .bind(root_id)
         .fetch_one(&srv.state.db)
         .await

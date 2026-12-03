@@ -25,6 +25,7 @@ import {
   LayoutDashboard,
   ListChecks,
   LockKeyhole,
+  MonitorSmartphone,
   Plus,
   RefreshCw,
   Rocket,
@@ -299,6 +300,7 @@ export const PROFILE_ICONS: Record<ProfilePath, ReactNode> = {
   gpg_keys: <FileKey size={16} />,
   tokens: <Ticket size={16} />,
   security: <LockKeyhole size={16} />,
+  sessions: <MonitorSmartphone size={16} />,
   notifications: <Bell size={16} />,
 };
 
@@ -310,6 +312,7 @@ const AREA_WORDS: Record<string, string> = {
   "/profile": "name picture",
   "/profile/tokens": "personal api",
   "/profile/security": "two-factor passkeys security keys webauthn",
+  "/profile/sessions": "devices browsers sign out signed in",
   "/profile/notifications": "email",
 };
 

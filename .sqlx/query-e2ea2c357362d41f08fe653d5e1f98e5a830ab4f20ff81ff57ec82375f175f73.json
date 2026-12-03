@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT signup_enabled, allow_personal_projects, default_branch_name, mcp_enabled, mcp_code_mode, update_check_enabled, auto_confirm_emails FROM instance_settings",
+  "query": "SELECT signup_enabled, allow_personal_projects, default_branch_name, mcp_enabled, mcp_code_mode, update_check_enabled, auto_confirm_emails, session_idle_timeout_minutes, session_max_lifetime_hours AS \"session_max_lifetime_hours!\" FROM instance_settings FOR UPDATE",
   "describe": {
     "columns": [
       {
@@ -79,6 +79,28 @@
             "name": "auto_confirm_emails"
           }
         }
+      },
+      {
+        "ordinal": 7,
+        "name": "session_idle_timeout_minutes",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "instance_settings",
+            "name": "session_idle_timeout_minutes"
+          }
+        }
+      },
+      {
+        "ordinal": 8,
+        "name": "session_max_lifetime_hours!",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "instance_settings",
+            "name": "session_max_lifetime_hours"
+          }
+        }
       }
     ],
     "parameters": {
@@ -91,8 +113,10 @@
       false,
       false,
       false,
-      false
+      false,
+      false,
+      true
     ]
   },
-  "hash": "25ef47657d3d9e9e3bc3dfe01b4d334cd6b3d5cd7d06db10f4813dd336b4cd4c"
+  "hash": "e2ea2c357362d41f08fe653d5e1f98e5a830ab4f20ff81ff57ec82375f175f73"
 }

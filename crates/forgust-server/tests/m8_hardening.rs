@@ -1,6 +1,6 @@
 //! Hardening left from the security review (headers, the image proxy,
 //! limits on anonymous reads, reauthentication without a password, what user
-//! search shows, live streams that follow access).
+//! search shows, live streams that follow access, the session policy).
 
 mod common;
 
@@ -159,7 +159,7 @@ async fn session_aged(srv: &TestServer, user_id: i64, age: chrono::Duration) -> 
     forgust_db::sessions::create(&srv.state.db, &hash, user_id, "csrf-x", None, None, chrono::Utc::now() + chrono::Duration::days(1))
         .await
         .unwrap();
-    sqlx::query("UPDATE sessions SET created_at = now() - make_interval(secs => $1) WHERE token_hash = $2")
+    sqlx::query("UPDATE sessions SET authenticated_at = now() - make_interval(secs => $1) WHERE token_hash = $2")
         .bind(age.num_seconds() as f64)
         .bind(&hash)
         .execute(&srv.state.db)
@@ -276,4 +276,149 @@ async fn https_sessions_use_a_host_only_cookie(pool: sqlx::PgPool) {
     };
     assert_eq!(get(format!("__Host-forgust_session={token}")).await, 200);
     assert_eq!(get(format!("forgust_session={token}")).await, 401, "the unprefixed name is not read over https");
+}
+
+/// Move a session's sign-in and last request `age` into the past.
+async fn age_session(srv: &TestServer, id: i64, signed_in: chrono::Duration, last_seen: chrono::Duration) {
+    sqlx::query(
+        "UPDATE sessions SET created_at = now() - make_interval(secs => $2), last_seen_at = now() - make_interval(secs => $3) WHERE id = $1",
+    )
+    .bind(id)
+    .bind(signed_in.num_seconds() as f64)
+    .bind(last_seen.num_seconds() as f64)
+    .execute(&srv.state.db)
+    .await
+    .unwrap();
+}
+
+/// The id of the session a client signs in with.
+async fn session_id(c: &Client) -> i64 {
+    let list = c.ok_get("/api/v1/user/sessions").await;
+    list.as_array().unwrap().iter().find(|s| s["current"] == true).unwrap()["id"].as_i64().unwrap()
+}
+
+#[sqlx::test(migrator = "forgust_db::MIGRATOR")]
+async fn session_policy_ends_idle_and_old_sessions_and_lists_them(pool: sqlx::PgPool) {
+    let srv = TestServer::start(pool).await;
+    let admin = srv.user("root", true).await;
+    let ann = srv.user("ann", false).await;
+    let ann_id = srv.user_id("ann").await;
+
+    // the policy: 8 hours idle and the configuration's 14 days, by default
+    let mut settings = admin.ok_get("/api/v1/admin/settings").await;
+    assert_eq!(
+        (settings["session_idle_timeout_minutes"].as_i64(), settings["session_max_lifetime_hours"].as_i64()),
+        (Some(480), Some(336))
+    );
+    for (field, bad) in [("session_idle_timeout_minutes", 5), ("session_idle_timeout_minutes", 50_000), ("session_max_lifetime_hours", 0)] {
+        let mut body = settings.clone();
+        body[field] = bad.into();
+        assert_eq!(admin.put("/api/v1/admin/settings", body).await.0, 400, "{field} = {bad}");
+    }
+
+    // a second device: both listed, the one asking marked
+    let mut laptop = Client::new(&srv.base);
+    laptop.login("ann", &password("ann")).await;
+    let list = ann.ok_get("/api/v1/user/sessions").await;
+    assert_eq!(list.as_array().unwrap().len(), 2, "{list}");
+    assert_eq!(list.as_array().unwrap().iter().filter(|s| s["current"] == true).count(), 1);
+    let phone_id = session_id(&ann).await;
+    let laptop_id = session_id(&laptop).await;
+
+    // idle past the timeout: refused at once, then swept with its reason
+    age_session(&srv, laptop_id, chrono::Duration::hours(9), chrono::Duration::hours(9)).await;
+    assert_eq!(laptop.get("/api/v1/user").await.0, 401);
+    assert_eq!(ann.ok_get("/api/v1/user/sessions").await.as_array().unwrap().len(), 1);
+    admin.ok_post("/api/v1/admin/tasks/cleanup", json!({})).await;
+    wait_jobs(&srv.state).await;
+    let expired = srv.audit_events("session_expired").await;
+    assert_eq!((expired.len(), expired[0].2["reason"].as_str(), expired[0].2["session_id"].as_i64()), (1, Some("idle"), Some(laptop_id)));
+
+    // an open page's own refreshes do not keep a session alive; the person's requests do
+    let last_seen = |id: i64| {
+        let db = srv.state.db.clone();
+        async move {
+            sqlx::query_scalar::<_, chrono::DateTime<chrono::Utc>>("SELECT last_seen_at FROM sessions WHERE id = $1")
+                .bind(id)
+                .fetch_one(&db)
+                .await
+                .unwrap()
+        }
+    };
+    age_session(&srv, phone_id, chrono::Duration::hours(1), chrono::Duration::minutes(10)).await;
+    let before = last_seen(phone_id).await;
+    assert_eq!(ann.get("/api/v1/user").await.0, 200);
+    assert_eq!(last_seen(phone_id).await, before, "a request the page made by itself");
+    let r = ann.req(reqwest::Method::GET, "/api/v1/user").header("x-forgust-active", "1").send().await.unwrap();
+    assert_eq!(r.status(), 200);
+    assert!(last_seen(phone_id).await > before, "a request the person made");
+
+    // no idle timeout: only the lifetime counts
+    settings["session_idle_timeout_minutes"] = 0.into();
+    admin.ok_put("/api/v1/admin/settings", settings.clone()).await;
+    age_session(&srv, phone_id, chrono::Duration::days(3), chrono::Duration::days(3)).await;
+    assert_eq!(ann.get("/api/v1/user").await.0, 200);
+
+    // a shorter lifetime applies to sessions already open
+    settings["session_max_lifetime_hours"] = 48.into();
+    admin.ok_put("/api/v1/admin/settings", settings.clone()).await;
+    assert_eq!(ann.get("/api/v1/user").await.0, 401);
+    admin.ok_post("/api/v1/admin/tasks/cleanup", json!({})).await;
+    wait_jobs(&srv.state).await;
+    let expired = srv.audit_events("session_expired").await;
+    assert_eq!((expired.len(), expired[1].2["reason"].as_str()), (2, Some("lifetime")));
+    // and to new ones: their end is at most 48 hours away
+    let mut ann = Client::new(&srv.base);
+    ann.login("ann", &password("ann")).await;
+    let s = &ann.ok_get("/api/v1/user/sessions").await[0];
+    let ends = chrono::DateTime::parse_from_rfc3339(s["ends_at"].as_str().unwrap()).unwrap();
+    assert!(ends <= chrono::Utc::now() + chrono::Duration::hours(48), "{s}");
+
+    // signing out one other session, not the one in use
+    let mut tablet = Client::new(&srv.base);
+    tablet.login("ann", &password("ann")).await;
+    let tablet_id = session_id(&tablet).await;
+    let own = session_id(&ann).await;
+    assert_eq!(ann.delete(&format!("/api/v1/user/sessions/{own}")).await.0, 400);
+    assert_eq!(ann.delete(&format!("/api/v1/user/sessions/{}", session_id(&admin).await)).await.0, 404, "someone else's");
+    assert_eq!(ann.delete(&format!("/api/v1/user/sessions/{tablet_id}")).await.0, 200);
+    assert_eq!(tablet.get("/api/v1/user").await.0, 401);
+    let revoked = srv.audit_events("session_revoked").await;
+    assert_eq!((revoked[0].1, revoked[0].2["session_id"].as_i64()), (Some(ann_id), Some(tablet_id)));
+
+    // every other one
+    for _ in 0..2 {
+        Client::new(&srv.base).login("ann", &password("ann")).await;
+    }
+    assert_eq!(ann.delete("/api/v1/user/sessions").await.1["revoked"], 2);
+    assert_eq!(ann.ok_get("/api/v1/user/sessions").await.as_array().unwrap().len(), 1);
+    assert_eq!(srv.audit_events("sessions_revoked").await[0].2["count"], 2);
+
+    // an administrator sees them and ends one; not with a token, not their own here
+    let mut desk = Client::new(&srv.base);
+    desk.login("ann", &password("ann")).await;
+    let desk_id = session_id(&desk).await;
+    assert_eq!(ann.get(&format!("/api/v1/admin/users/{ann_id}/sessions")).await.0, 403);
+    let listed = admin.ok_get(&format!("/api/v1/admin/users/{ann_id}/sessions")).await;
+    assert_eq!(listed.as_array().unwrap().len(), 2, "{listed}");
+    assert!(listed[0].get("current").is_none());
+    assert_eq!(admin.delete(&format!("/api/v1/admin/users/{ann_id}/sessions/{desk_id}")).await.0, 200);
+    assert_eq!(desk.get("/api/v1/user").await.0, 401);
+    assert_eq!(admin.delete(&format!("/api/v1/admin/users/{ann_id}/sessions/{desk_id}")).await.0, 404);
+    let root_id = srv.user_id("root").await;
+    let mine = session_id(&admin).await;
+    assert_eq!(admin.delete(&format!("/api/v1/admin/users/{root_id}/sessions/{mine}")).await.0, 400);
+    assert_eq!(srv.audit_events("session_revoked").await.len(), 2);
+
+    // the users list counts only what is live under the policy
+    let mut stale = Client::new(&srv.base);
+    stale.login("ann", &password("ann")).await;
+    age_session(&srv, session_id(&stale).await, chrono::Duration::hours(1), chrono::Duration::hours(1)).await;
+    settings["session_idle_timeout_minutes"] = 30.into();
+    admin.ok_put("/api/v1/admin/settings", settings).await;
+    let users = admin.ok_get("/api/v1/admin/users?search=ann").await;
+    assert_eq!(users[0]["sessions"], 1, "{users}");
+    // signing out everywhere says how many
+    admin.ok_post(&format!("/api/v1/admin/users/{ann_id}/sign_out"), json!({})).await;
+    assert_eq!(srv.audit_events("sessions_revoked").await[1].2["count"], 2, "the stale one too");
 }

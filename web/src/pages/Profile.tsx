@@ -12,11 +12,27 @@ import { OtherEmails } from "../components/UserEmails";
 import { AvatarUpload } from "../components/AvatarUpload";
 import { DateField } from "../components/DateField";
 import { NotificationDefaults } from "../components/Notifications";
+import { MySessions } from "../components/Sessions";
 import { cancelled, createCredential, webauthnSupported } from "../api/webauthn";
 import { profilePage } from "./profilePages";
 import { useTopOnSwitch } from "../shell/scroll";
 import { usePageTitle } from "../shell/title";
 import { Ban, CircleCheck, Link2, ShieldCheck, ShieldOff, Unlink } from "lucide-react";
+
+/** Where you are signed in: each browser, and signing one out. */
+function Sessions() {
+  return (
+    <div className="settings-page">
+      <Section
+        id="sessions"
+        title="Browser sessions"
+        description="Where your account is signed in. Each ends on its own once unused for a while or old enough, as your administrators set; sign out the ones you do not recognize, then change your password."
+      >
+        <MySessions />
+      </Section>
+    </div>
+  );
+}
 
 export function Profile() {
   const loc = useLocation();
@@ -33,6 +49,7 @@ export function Profile() {
         <Route path="gpg_keys" element={<GpgKeys />} />
         <Route path="tokens" element={<Tokens />} />
         <Route path="security" element={<Security />} />
+        <Route path="sessions" element={<Sessions />} />
         <Route path="notifications" element={<NotificationDefaults />} />
       </Routes>
     </div>

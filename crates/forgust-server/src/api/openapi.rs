@@ -13,7 +13,7 @@ use super::{
     info(title = "Forgust API", description = "Forgust REST API (v1)"),
     paths(
         auth::login, auth::login_totp, auth::login_recovery, auth::second_factors, auth::security_key_start, auth::login_webauthn, auth::passkey_start, auth::passkey_finish, auth::session, auth::forgot_password, auth::reset_password, auth::confirm_email,
-        user::me, user::list_identities, user::list_keys, user::list_emails, user::list_tokens, crate::oauth::authorize_info, crate::oauth::authorize, user::my_projects, user::starred, user::my_project_states, user::work, user::todos, user::contributions, user::profile,
+        user::me, user::list_identities, user::list_keys, user::list_emails, user::list_tokens, user::list_sessions, user::revoke_session, user::revoke_other_sessions, crate::oauth::authorize_info, crate::oauth::authorize, user::my_projects, user::starred, user::my_project_states, user::work, user::todos, user::contributions, user::profile,
         groups::list_top, groups::create, groups::show, groups::subgroups, groups::projects, groups::project_states, groups::members, groups::storage,
         projects::explore, projects::protected_tags, projects::storage, projects::pages, projects::protect_tag, projects::unprotect_tag, projects::create, projects::show, projects::star, projects::unstar, attention::attention, projects::members, projects::users, projects::protected_branches,
         repo::tree, repo::last_commits, repo::stats, repo::blob, repo::commits, repo::commit, repo::commit_diff, repo::branches, repo::blame, repo::templates, repo::create_branch, repo::create_commit, repo::create_tag, repo::delete_tag,
@@ -47,7 +47,7 @@ use super::{
         super::resolve_path, super::highlight_css, super::version, spec,
         admin::overview, admin::storage, admin::projects, admin::project_maintenance, admin::groups, admin::backups, admin::start_backup, admin::delete_backup,
         admin::scan_storage, admin::set_default_quota, admin::set_namespace_quota, admin::set_project_quota, admin::health, admin::jobs, admin::users,
-        admin::create_user, admin::update_user, admin::delete_user, admin::reset_two_factor, admin::sign_out, admin::link_identity, admin::unlink_identity,
+        admin::create_user, admin::update_user, admin::delete_user, admin::reset_two_factor, admin::sign_out, admin::user_sessions, admin::revoke_user_session, admin::link_identity, admin::unlink_identity,
         admin::revoke_tokens, admin::resend_confirmation, admin::confirm_email, admin::retry_job, admin::drop_job, admin::runnable, admin::update_status,
         admin::run_task, admin::test_email, admin::banner_settings, admin::set_banner, admin::banner, admin::settings, admin::update_settings, admin::audit,
         admin::audit_catalogue, admin::list_user_emails, admin::confirm_user_email, admin::remove_user_email,

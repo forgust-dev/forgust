@@ -1,0 +1,14 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE sessions SET authenticated_at = now() - interval '1 day' WHERE token_hash = $1",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Bytea"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "e349dfc6b483b1c66c7420cc6d54644b119ddd80187f8f3cc7fb7f6158dc919f"
+}

@@ -15,6 +15,7 @@ import { FormActions, FormDialog, useJustAdded } from "../components/FormDialog"
 import { useAct, useToast } from "../shell/toast";
 import { useConfirm, usePrompt, type Ask } from "../shell/dialog";
 import { AdminUserEmails } from "../components/UserEmails";
+import { AdminUserSessions } from "../components/Sessions";
 import { RunnersPanel } from "./project/ci/Runners";
 import { AdminBackups, AdminHealth, AdminJobs, AdminOverview, AdminProjects, AdminStorage } from "./AdminTools";
 import { ADMIN_SETTINGS_PAGES, AiReviewAdmin, DependencyUpdatesAdmin, InstanceSettings, SecurityScanningAdmin, SmartViewAdmin } from "./AdminSettings";
@@ -210,6 +211,11 @@ function Users() {
                             action: "Sign out everywhere",
                             danger: true,
                           }),
+                      },
+                      {
+                        label: u.sessions ? `Sessions (${u.sessions})…` : "Sessions…",
+                        disabled: u.sessions === 0,
+                        onSelect: () => void confirm({ title: `${u.username}'s sessions`, body: <AdminUserSessions user={u} />, action: "Done" }),
                       },
                       {
                         label: "Revoke access tokens",

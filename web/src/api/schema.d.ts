@@ -412,7 +412,10 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** The instance settings (sign-up, personal projects, default branch, MCP, update check). */
+        /**
+         * The instance settings (sign-up, personal projects, default branch, MCP,
+         *     update check, session policy).
+         */
         get: operations["settings"];
         /** Save the instance settings; a switch left out keeps its value. */
         put: operations["update_settings"];
@@ -772,6 +775,43 @@ export interface paths {
         /** Revoke every personal access token of a user. */
         post: operations["revoke_tokens"];
         delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/users/{id}/sessions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * A user's live browser sessions, latest activity first (impersonations
+         *     included, with the administrator's id).
+         */
+        get: operations["user_sessions"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/users/{id}/sessions/{session_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** End one browser session of a user (a lost or shared device). */
+        delete: operations["revoke_user_session"];
         options?: never;
         head?: never;
         patch?: never;
@@ -5236,6 +5276,48 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/user/sessions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Your live browser sessions, latest activity first, with where they were
+         *     signed in from and when they end under the instance's session policy
+         *     (needs a signed-in browser session of the account).
+         */
+        get: operations["list_sessions"];
+        put?: never;
+        post?: never;
+        /** Sign out every browser session of yours but the one making the request. */
+        delete: operations["revoke_other_sessions"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/user/sessions/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * Sign out one of your other browser sessions (a device you no longer use).
+         *     The one making the request signs out with `POST /api/v1/auth/logout`.
+         */
+        delete: operations["revoke_session"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/user/starred": {
         parameters: {
             query?: never;
@@ -5719,6 +5801,35 @@ export interface components {
         };
         /** @enum {string} */
         ActionKind: "create" | "update" | "delete" | "move";
+        /** @description A live session, as its user (or an administrator) sees it in a list. */
+        ActiveSession: {
+            /**
+             * Format: date-time
+             * @description The sign-in.
+             */
+            created_at: string;
+            /**
+             * Format: date-time
+             * @description When it ends if nothing else happens: the earliest of its maximum
+             *     lifetime and, with an idle timeout, the last request plus the timeout.
+             */
+            ends_at: string;
+            /** Format: int64 */
+            id: number;
+            /**
+             * Format: int64
+             * @description The administrator signed in as the user in it (impersonation).
+             */
+            impersonator_id?: number | null;
+            ip?: string | null;
+            /**
+             * Format: date-time
+             * @description The last request made in it (within a minute; background refreshes of
+             *     an open page do not count).
+             */
+            last_seen_at: string;
+            user_agent?: string | null;
+        };
         Activity: {
             /**
              * @description pushed, opened_merge_request, merged_merge_request, opened_issue,
@@ -7521,6 +7632,19 @@ export interface components {
             mcp_code_mode: boolean;
             /** @description The MCP server answers. */
             mcp_enabled: boolean;
+            /**
+             * Format: int32
+             * @description Minutes without a request before a browser session ends (0: never;
+             *     otherwise 15 to 43,200, 30 days).
+             */
+            session_idle_timeout_minutes: number;
+            /**
+             * Format: int32
+             * @description Hours from sign-in before a browser session ends, however active (1 to
+             *     8,760, a year). Set from the configuration when the server starts (NULL
+             *     in the table only before its first start).
+             */
+            session_max_lifetime_hours: number;
             signup_enabled: boolean;
             /** @description Ask GitHub for new Forgust releases, to tell administrators. */
             update_check_enabled: boolean;
@@ -10325,6 +10449,18 @@ export interface components {
             default_branch_name: string;
             mcp_code_mode?: boolean | null;
             mcp_enabled?: boolean | null;
+            /**
+             * Format: int32
+             * @description Minutes without a request before a browser session ends: 0 (never) or
+             *     15 to 43,200. Applies to sessions already open.
+             */
+            session_idle_timeout_minutes?: number | null;
+            /**
+             * Format: int32
+             * @description Hours from sign-in before a browser session ends: 1 to 8,760. A shorter
+             *     one applies to sessions already open; a longer one to new sign-ins.
+             */
+            session_max_lifetime_hours?: number | null;
             signup_enabled: boolean;
             update_check_enabled?: boolean | null;
         };
@@ -10469,6 +10605,11 @@ export interface components {
             email: string;
             /** Format: int64 */
             id: number;
+        };
+        /** @description One of your live browser sessions. */
+        UserSession: components["schemas"]["ActiveSession"] & {
+            /** @description The session making this request. */
+            current: boolean;
         };
         VariableBody: {
             description?: string;
@@ -11710,6 +11851,48 @@ export interface operations {
         requestBody?: never;
         responses: {
             200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    user_sessions: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ActiveSession"][];
+                };
+            };
+        };
+    };
+    revoke_user_session: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            404: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -18551,6 +18734,65 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["MyProject"][];
                 };
+            };
+        };
+    };
+    list_sessions: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["UserSession"][];
+                };
+            };
+        };
+    };
+    revoke_other_sessions: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    revoke_session: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
         };
     };

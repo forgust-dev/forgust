@@ -656,9 +656,9 @@ pub async fn register(
 
 /// Current session (for the web app on load).
 #[utoipa::path(get, path = "/api/v1/session", responses((status = 200, body = SessionInfo)), tag = "auth")]
-pub async fn session(State(state): State<AppState>, jar: CookieJar) -> ApiResult<Json<SessionInfo>> {
+pub async fn session(State(state): State<AppState>, jar: CookieJar, headers: HeaderMap) -> ApiResult<Json<SessionInfo>> {
     let c = session_cookie(&state.cfg, &jar).ok_or(ApiError::Unauthorized)?;
-    let (user, csrf, impersonator) = session::lookup(&state, c).await?.ok_or(ApiError::Unauthorized)?;
+    let (user, csrf, impersonator) = session::lookup(&state, c, crate::auth::is_active(&headers)).await?.ok_or(ApiError::Unauthorized)?;
     let impersonator = match impersonator {
         Some(id) => forgust_db::users::find(&state.db, id).await?.map(|a| UserDto::from(&a, false)),
         None => None,
@@ -798,7 +798,7 @@ async fn link_identity(
     ip: Option<&str>,
 ) -> ApiResult<()> {
     let session = match session_cookie(&state.cfg, jar) {
-        Some(c) => session::lookup(state, c).await?,
+        Some(c) => session::lookup(state, c, true).await?,
         None => None,
     };
     let user = match session {

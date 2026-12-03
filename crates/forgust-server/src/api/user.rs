@@ -163,7 +163,7 @@ async fn reauth(state: &AppState, jar: &axum_extra::extract::CookieJar, ip: Clie
             Ok(Reauthed { fresh_session: None })
         }
         None => {
-            let token = crate::auth::session_cookie(&state.cfg, jar).map(crypto::token_hash).unwrap_or_default();
+            let token = current_token_hash(state, jar);
             let fresh = forgust_db::sessions::own_sign_in(&state.db, &token)
                 .await?
                 .is_some_and(|(owner, at)| owner == user_id && Utc::now() - at < FRESH_SIGN_IN);
@@ -193,10 +193,68 @@ pub async fn change_password(
     forgust_db::users::set_password(&state.db, u.id, &crypto::hash_password_gated(&req.new).await?).await?;
     reauthed.spend(&state).await?;
     // whoever else is signed in (perhaps with the old password) is signed out
-    let current = crate::auth::session_cookie(&state.cfg, &jar).map(crypto::token_hash).unwrap_or_default();
-    forgust_db::sessions::delete_others(&state.db, u.id, &current).await?;
+    forgust_db::sessions::delete_others(&state.db, u.id, &current_token_hash(&state, &jar)).await?;
     services::audit(&state, &p, "password_changed", Some(("user", u.id)), json!({}), None).await;
     Ok(Json(json!({ "ok": true })))
+}
+
+// ------------------------------------------------------------------ sessions
+
+/// One of your live browser sessions.
+#[derive(Serialize, ToSchema)]
+pub struct UserSession {
+    #[serde(flatten)]
+    pub session: forgust_db::sessions::ActiveSession,
+    /// The session making this request.
+    pub current: bool,
+}
+
+/// Your live browser sessions, latest activity first, with where they were
+/// signed in from and when they end under the instance's session policy
+/// (needs a signed-in browser session of the account).
+#[utoipa::path(get, path = "/api/v1/user/sessions", responses((status = 200, body = Vec<UserSession>)), tag = "user")]
+pub async fn list_sessions(
+    State(state): State<AppState>,
+    SignedIn(u, p): SignedIn,
+    jar: axum_extra::extract::CookieJar,
+) -> ApiResult<Json<Vec<UserSession>>> {
+    require_interactive(&u, &p)?;
+    let current = current_session(&state, &jar).await?;
+    let sessions = forgust_db::sessions::list_for_user(&state.db, u.id).await?;
+    Ok(Json(sessions.into_iter().map(|s| UserSession { current: s.id == current, session: s }).collect()))
+}
+
+/// Sign out one of your other browser sessions (a device you no longer use).
+/// The one making the request signs out with `POST /api/v1/auth/logout`.
+#[utoipa::path(delete, path = "/api/v1/user/sessions/{id}", responses((status = 200), (status = 404)), tag = "user")]
+pub async fn revoke_session(
+    State(state): State<AppState>,
+    SignedIn(u, p): SignedIn,
+    jar: axum_extra::extract::CookieJar,
+    Path(id): Path<i64>,
+) -> ApiResult<Json<Value>> {
+    require_interactive(&u, &p)?;
+    if id == current_session(&state, &jar).await? {
+        return Err(ApiError::bad("this is the session you are using: sign out instead"));
+    }
+    if !forgust_db::sessions::delete_one(&state.db, u.id, id).await? {
+        return Err(ApiError::NotFound);
+    }
+    services::audit(&state, &p, "session_revoked", Some(("user", u.id)), json!({ "session_id": id }), None).await;
+    Ok(Json(json!({ "ok": true })))
+}
+
+/// Sign out every browser session of yours but the one making the request.
+#[utoipa::path(delete, path = "/api/v1/user/sessions", responses((status = 200)), tag = "user")]
+pub async fn revoke_other_sessions(
+    State(state): State<AppState>,
+    SignedIn(u, p): SignedIn,
+    jar: axum_extra::extract::CookieJar,
+) -> ApiResult<Json<Value>> {
+    require_interactive(&u, &p)?;
+    let n = forgust_db::sessions::delete_others(&state.db, u.id, &current_token_hash(&state, &jar)).await?;
+    services::audit(&state, &p, "sessions_revoked", Some(("user", u.id)), json!({ "count": n }), None).await;
+    Ok(Json(json!({ "revoked": n })))
 }
 
 // ------------------------------------------------------------------ sign-in providers
@@ -603,10 +661,14 @@ pub struct WebauthnRegistration {
     pub options: Value,
 }
 
+/// The hash of the session cookie this request sent (empty without one).
+fn current_token_hash(state: &AppState, jar: &axum_extra::extract::CookieJar) -> Vec<u8> {
+    crate::auth::session_cookie(&state.cfg, jar).map(crypto::token_hash).unwrap_or_default()
+}
+
 /// The browser session making this request (its id).
 async fn current_session(state: &AppState, jar: &axum_extra::extract::CookieJar) -> ApiResult<i64> {
-    let token = crate::auth::session_cookie(&state.cfg, jar).map(crypto::token_hash).unwrap_or_default();
-    forgust_db::sessions::id_by_token(&state.db, &token).await?.ok_or(ApiError::Unauthorized)
+    forgust_db::sessions::id_by_token(&state.db, &current_token_hash(state, jar)).await?.ok_or(ApiError::Unauthorized)
 }
 
 /// Start adding a security key or a passkey. The authenticator is asked not to

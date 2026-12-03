@@ -34,8 +34,20 @@ export function setOnMineChanged(fn: () => void) {
   onMineChanged = fn;
 }
 
+// The session's idle timeout counts the person's requests, not the page's own (polls, refetches
+// after a live event): only a request made within a minute of the last click, key or scroll
+// says `x-forgust-active`, so an open tab alone does not keep the session alive.
+const ACTIVE_FOR = 60_000;
+let lastInput = Date.now();
+if (typeof window !== "undefined") {
+  for (const ev of ["pointerdown", "keydown", "wheel", "touchstart"]) {
+    window.addEventListener(ev, () => (lastInput = Date.now()), { capture: true, passive: true });
+  }
+}
+
 async function request<T>(method: string, path: string, body?: unknown): Promise<T> {
   const headers: Record<string, string> = {};
+  if (Date.now() - lastInput <= ACTIVE_FOR) headers["x-forgust-active"] = "1";
   // a file goes as it is (avatars), a form as multipart (uploads); anything else as JSON
   const raw = body instanceof Blob || body instanceof FormData;
   if (body !== undefined && !(body instanceof FormData)) headers["content-type"] = body instanceof Blob ? body.type || "application/octet-stream" : "application/json";

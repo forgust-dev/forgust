@@ -175,11 +175,13 @@ FORGUST_SSH_PORT=2222
 - An SBOM (CycloneDX and SPDX) of each new tag, attached to its release
 - OIDC sign-in, passkeys, two-factor authentication (an authenticator app or security
   keys, with recovery codes), personal, project and deploy tokens
+- Session policy: an idle timeout and a maximum lifetime; everyone sees where they
+  are signed in and signs out a device
 - Strict CSP, an image proxy for Markdown images, rate limits
 
 ### 🛠️ Administration
 - Overview with activity and CI statistics
-- Users: block, reset two-factor, impersonate (audited)
+- Users: block, reset two-factor, sign out a session or every one, impersonate (audited)
 - Storage by kind and by project, quotas per group and project
 - Runners, background jobs, health checks and backups from the UI
 - An instance banner, and a notice to administrators when a new release is out (can

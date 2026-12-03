@@ -549,7 +549,7 @@ pub async fn users(e: impl PgExecutor<'_>, search: &str, filter: &str, limit: i6
         r#"SELECT u.id, u.username, u.name, u.email, u.user_type, u.is_admin, u.is_external, u.state,
                   u.two_factor_enabled AS "two_factor_enabled!", (u.email_verified_at IS NOT NULL) AS "email_verified!",
                   u.created_at, u.last_sign_in_at,
-                  (SELECT count(*) FROM sessions s WHERE s.user_id = u.id AND s.expires_at > now()) AS "sessions!",
+                  (SELECT count(*) FROM live_sessions s WHERE s.user_id = u.id) AS "sessions!",
                   (SELECT count(*) FROM personal_access_tokens t WHERE t.user_id = u.id AND NOT t.revoked
                      AND (t.expires_at IS NULL OR t.expires_at > now())) AS "tokens!",
                   COALESCE((SELECT array_agg(DISTINCT i.provider) FROM identities i WHERE i.user_id = u.id), '{}') AS "providers!",
