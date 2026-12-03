@@ -75,11 +75,31 @@ test("admin: the banner", async ({ page }) => {
   const banner = page.locator("#banner");
   const text = `Maintenance window ${Date.now() % 100000}`;
   await banner.getByLabel("Message").fill(text);
+  // until a day: the end of it, then a time typed over it
+  const until = banner.getByRole("group", { name: "Until" });
+  await until.getByLabel("Date", { exact: true }).fill("2099-01-02");
+  await expect(until.getByLabel("Time", { exact: true })).toHaveValue("23:59");
+  const time = until.getByLabel("Time", { exact: true });
+  await time.fill("10:30");
+  // changed in place, it stays as typed: 10:30 → 1:30 → 11:30, not 01:30 then 01:301
+  await time.press("Home");
+  await time.press("ArrowRight");
+  await time.press("Delete");
+  await expect(time).toHaveValue("1:30");
+  await time.press("1");
+  await expect(time).toHaveValue("11:30");
+  // half typed, the form is not sent
+  await time.fill("11:3");
+  await banner.getByRole("button", { name: "Save", exact: true }).click();
+  expect(await time.evaluate((e: HTMLInputElement) => e.validity.valid)).toBe(false);
+  await time.fill("11:30");
   await banner.getByRole("button", { name: "Save", exact: true }).click();
   await expect(banner.getByRole("status")).toHaveText("Saved");
   await page.goto("/");
   await expect(page.getByRole("status").filter({ hasText: text })).toBeVisible();
   await page.goto("/admin/settings");
+  await expect(until.getByLabel("Date", { exact: true })).toHaveValue("2099-01-02");
+  await expect(until.getByLabel("Time", { exact: true })).toHaveValue("11:30");
   await banner.getByRole("button", { name: "Remove the banner" }).click();
   await expect(banner.getByRole("status")).toHaveText("Saved");
   await page.goto("/");

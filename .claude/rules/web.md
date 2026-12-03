@@ -21,7 +21,7 @@ paths:
 - A dot standing for a state or a series (a stage, a legend) is round, 8 px: `.dot`, `--dot`
 - On `--bg-side` (sidebar, top bar, job list) a hover uses `--side-hover`; a hovered row on a card uses `--row-hover`
 - `Loader2` always has `className="spin"`
-- A date is a `DateField`, never `type="date"`; a password a `PasswordInput`
+- A date is a `DateField`, never `type="date"`; a date with a time of day a `DateTimeField` (in a `FieldGroup`); a password a `PasswordInput`
 
 # Sizes and buttons
 - Controls share the height tokens `--control-h` (30), `--control-h-sm` (26, `btn small`), `--control-h-lg` (34); never write a height

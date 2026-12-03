@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type KeyboardEvent } from "react";
 import { CalendarDays, ChevronLeft, ChevronRight } from "lucide-react";
 import { Popover } from "./controls";
+import { composing } from "../shell/platform";
 
 /**
  * A date as the API writes it, "YYYY-MM-DD", read and written from its parts: a Date parsed
@@ -122,7 +123,7 @@ function Calendar({ value, onPick }: { value: Ymd | null; onPick: (d: Ymd) => vo
  * "YYYY-MM-DD", "" for none. A typed date counts once it is whole; an emptied field clears the
  * date when you leave it or press Enter, so retyping a date does not clear it on the way.
  */
-export function DateField({ value, onChange, label }: { value: string; onChange: (v: string) => void; label?: string }) {
+export function DateField({ value, onChange, label, required }: { value: string; onChange: (v: string) => void; label?: string; required?: boolean }) {
   const [text, setText] = useState(value);
   const [open, setOpen] = useState(false);
   // a date set from elsewhere (picked, saved) shows as it is
@@ -161,6 +162,7 @@ export function DateField({ value, onChange, label }: { value: string; onChange:
         autoComplete="off"
         placeholder="YYYY-MM-DD"
         aria-label={label}
+        required={required}
         aria-invalid={text.trim() !== "" && !parse(text) ? true : undefined}
         value={text}
         onChange={(e) => type(e.target.value)}
@@ -186,6 +188,90 @@ export function DateField({ value, onChange, label }: { value: string; onChange:
           </div>
         )}
       </Popover>
+    </span>
+  );
+}
+
+/** A time of day typed "H:MM" or "HH:MM", as "HH:MM"; null while it is not one. */
+function parseTime(s: string): string | null {
+  const r = /^(\d{1,2}):(\d{2})$/.exec(s.trim());
+  if (!r) return null;
+  const h = Number(r[1]);
+  const m = Number(r[2]);
+  return h < 24 && m < 60 ? `${pad(h)}:${pad(m)}` : null;
+}
+
+/** The time a day given without one takes: its end. */
+const END_OF_DAY = "23:59";
+
+/** What a time field accepts, for the browser to refuse the form while it holds something else. */
+const TIME_PATTERN = "\\s*([01]?\\d|2[0-3]):[0-5]\\d\\s*";
+
+/**
+ * A date and a time of day: the date as a `DateField` (typed or picked on the calendar), the
+ * time typed (HH:MM). `value` and `onChange` speak "YYYY-MM-DDTHH:MM" in local time, as
+ * `<input type="datetime-local">` does, "" for none. A date given without a time takes the end
+ * of its day (shown, to change); clearing the date clears both. In a `FieldGroup`, which names
+ * the two. The time stays as typed until you leave it; one that is not a time yet, or a time
+ * without its date, keeps the form from being sent.
+ */
+export function DateTimeField({ value, onChange }: { value: string; onChange: (v: string) => void }) {
+  const [date = "", time = ""] = value ? value.split("T") : [];
+  const [text, setText] = useState(time);
+  // the time this field last sent: its echo leaves the text as typed
+  const sent = useRef(time);
+  // a time set from elsewhere (a date picked, saved, removed) shows as it is
+  useEffect(() => {
+    if (time !== sent.current) setText(time);
+    sent.current = time;
+  }, [time]);
+  const send = (d: string, hm: string) => {
+    sent.current = hm;
+    onChange(`${d}T${hm}`);
+  };
+  // a time typed before the date counts once the date comes; one half typed stays to finish
+  const setDate = (d: string) => {
+    if (!d) return onChange("");
+    const hm = parseTime(text);
+    if (hm || text.trim() === "") return onChange(`${d}T${hm ?? (time || END_OF_DAY)}`);
+    send(d, time || END_OF_DAY);
+  };
+  const type = (t: string) => {
+    setText(t);
+    const hm = parseTime(t);
+    if (hm && date && hm !== time) send(date, hm);
+  };
+  // left, a time shows as HH:MM, and an emptied one as the day's default
+  const leave = () => {
+    const hm = parseTime(text);
+    if (hm) setText(hm);
+    else if (text.trim() === "" && date) {
+      setText(END_OF_DAY);
+      if (time !== END_OF_DAY) send(date, END_OF_DAY);
+    }
+  };
+  // Enter sends the form, but not while the time is half typed
+  const enter = (e: KeyboardEvent<HTMLInputElement>) => {
+    if (e.key !== "Enter" || composing(e)) return;
+    if (text.trim() !== "" && !parseTime(text)) e.preventDefault();
+  };
+  return (
+    <span className="datetime-field">
+      <DateField value={date} onChange={setDate} label="Date" required={!date && !!parseTime(text)} />
+      <input
+        type="text"
+        className="time-field"
+        autoComplete="off"
+        placeholder="HH:MM"
+        aria-label="Time"
+        pattern={TIME_PATTERN}
+        title="A time of day, HH:MM"
+        aria-invalid={text.trim() !== "" && !parseTime(text) ? true : undefined}
+        value={text}
+        onChange={(e) => type(e.target.value)}
+        onBlur={leave}
+        onKeyDown={enter}
+      />
     </span>
   );
 }

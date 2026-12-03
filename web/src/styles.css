@@ -2014,6 +2014,22 @@ kbd {
   width: calc(var(--control-h) - 6px);
   height: calc(var(--control-h) - 6px);
 }
+/* a date and a time of day (DateTimeField): the date's field, then the time's, as wide as HH:MM */
+.datetime-field {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  max-width: 100%;
+}
+.datetime-field > .date-field {
+  flex: 0 1 auto;
+}
+.datetime-field > .time-field {
+  flex: none;
+  /* HH:MM and the padding, at the field's size: 14 px, 16 px on a touch screen */
+  width: calc(4em + 22px);
+  font-variant-numeric: tabular-nums;
+}
 .calendar {
   display: flex;
   flex-direction: column;

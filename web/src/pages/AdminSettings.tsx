@@ -3,8 +3,9 @@ import { Link, useLocation } from "react-router-dom";
 import { useMutation, useQuery, useQueryClient, type QueryKey } from "@tanstack/react-query";
 import { api, bytes, timeAgo, type S } from "../api/client";
 import { useSession } from "../session";
-import { Card, ErrorBox, Field, ListHead, PasswordInput, Q, Section } from "../components/ui";
+import { Card, ErrorBox, Field, FieldGroup, ListHead, PasswordInput, Q, Section } from "../components/ui";
 import { Combobox, Select } from "../components/controls";
+import { DateTimeField } from "../components/DateField";
 import { EmptyRow, SaveRow, SettingSwitch, useHashSection, useSaved } from "../components/settings";
 import { HostRules } from "../components/HostRules";
 import { span } from "../components/charts";
@@ -266,7 +267,9 @@ function BannerForm({ initial }: { initial: S["Banner"] }) {
   const qc = useQueryClient();
   type V = { text: string; tone: string; until: string };
   const send = async (v: V) => {
-    const b = { text: v.text, tone: v.tone, until: v.until ? new Date(v.until).toISOString() : null };
+    // the end of a day is its last second, not the start of its last minute
+    const until = v.until.endsWith("T23:59") ? `${v.until}:59` : v.until;
+    const b = { text: v.text, tone: v.tone, until: until ? new Date(until).toISOString() : null };
     await api.put("/admin/banner", b);
     qc.setQueryData(["admin-banner"], b);
     qc.invalidateQueries({ queryKey: ["banner"] });
@@ -284,9 +287,9 @@ function BannerForm({ initial }: { initial: S["Banner"] }) {
         <Field label="Tone">
           <Select value={v.tone} onChange={(tone) => form.set({ ...v, tone })} options={BANNER_TONES} label="Tone" />
         </Field>
-        <Field label="Until" hint="Empty: until you remove it.">
-          <input type="datetime-local" value={v.until} onChange={(e) => form.set({ ...v, until: e.target.value })} />
-        </Field>
+        <FieldGroup label="Until" hint="Empty: until you remove it.">
+          <DateTimeField value={v.until} onChange={(until) => form.set({ ...v, until })} />
+        </FieldGroup>
       </div>
       <SaveRow dirty={form.dirty} busy={form.busy} saved={form.saved}>
         {initial.text && (
