@@ -72,7 +72,8 @@ totp-rs = { version = "6", features = ["otpauth", "gen_secret"] }
 webauthn-rs = { version = "0.6.2", features = ["conditional-ui", "danger-allow-state-serialisation"] }
 # its option types, to adjust what the browser is asked for (same version)
 webauthn-rs-proto = "=0.6.2"
-openidconnect = { version = "4", default-features = false, features = ["reqwest", "rustls-tls"] }
+# no HTTP client of its own: it uses the server's (auth::oidc::Http), whose TLS has post-quantum key exchange
+openidconnect = { version = "4", default-features = false }
 aes-gcm = "0.11"
 russh = "0.65"
 # OpenPGP signatures on commits; no bzip2: signatures are not compressed

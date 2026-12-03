@@ -21,18 +21,39 @@ pub struct OidcClients {
     /// fetched again when an ID token does not verify: the keys may have rotated).
     metadata: moka::future::Cache<String, CoreProviderMetadata>,
     /// Talks to the providers (never follows redirects).
-    http: openidconnect::reqwest::Client,
+    http: Http,
+}
+
+/// The server's HTTP client (`tls::http_client`: its authorities, and TLS on
+/// aws-lc-rs with hybrid post-quantum key exchange) as openidconnect's.
+#[derive(Clone)]
+struct Http(reqwest::Client);
+
+type HttpError = openidconnect::HttpClientError<reqwest::Error>;
+
+impl<'c> openidconnect::AsyncHttpClient<'c> for Http {
+    type Error = HttpError;
+    type Future = std::pin::Pin<Box<dyn std::future::Future<Output = Result<openidconnect::HttpResponse, HttpError>> + Send + 'c>>;
+
+    fn call(&'c self, request: openidconnect::HttpRequest) -> Self::Future {
+        Box::pin(async move {
+            let response = self.0.execute(request.try_into().map_err(Box::new)?).await.map_err(Box::new)?;
+            let (status, headers) = (response.status(), response.headers().clone());
+            let mut out = openidconnect::http::Response::new(response.bytes().await.map_err(Box::new)?.to_vec());
+            *out.status_mut() = status;
+            *out.headers_mut() = headers;
+            Ok(out)
+        })
+    }
 }
 
 impl OidcClients {
     pub fn new(providers: BTreeMap<String, OidcProvider>) -> anyhow::Result<Self> {
         let metadata = moka::future::Cache::builder().max_capacity(64).time_to_live(std::time::Duration::from_secs(3600)).build();
         // after `tls::init`: the providers may be behind `security.ca_file`
-        let mut http = openidconnect::reqwest::ClientBuilder::new().redirect(openidconnect::reqwest::redirect::Policy::none());
-        for cert in crate::tls::certs() {
-            http = http.add_root_certificate(openidconnect::reqwest::Certificate::from_der(cert)?);
-        }
-        let http = http.build()?;
+        let http = Http(
+            crate::tls::http_client().redirect(reqwest::redirect::Policy::none()).timeout(std::time::Duration::from_secs(15)).build()?,
+        );
         Ok(OidcClients { providers, metadata, http })
     }
 
