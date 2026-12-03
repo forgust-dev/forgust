@@ -138,8 +138,9 @@ pub trait Storage: Send + Sync + 'static {
     /// Commits in `from..to`, oldest first.
     async fn rev_list(&self, repo: i64, from: &str, to: &str, merges_only: bool) -> Result<Vec<String>>;
     /// Commits reachable from `to` and not from `exclude`, newest first, with
-    /// their authors; merge commits left out with `no_merges`. At most `max`:
-    /// the flag says when there were more.
+    /// their authors as the `.mailmap` at `to` names them (as shortlog and
+    /// blame do); merge commits left out with `no_merges`. At most `max`: the
+    /// flag says when there were more.
     async fn walk(&self, repo: i64, exclude: Option<&str>, to: &str, no_merges: bool, max: usize) -> Result<(Vec<CommitStamp>, bool)>;
     /// For each of these branches (names without `refs/heads/`), the commits it has that `base`
     /// has not (ahead) and those `base` has that it has not (behind): (name, ahead, behind).
