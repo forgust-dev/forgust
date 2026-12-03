@@ -1142,3 +1142,34 @@ async fn project_attention(pool: sqlx::PgPool) {
     let a = anon.ok_get(&format!("/api/v1/projects/{site}/attention")).await;
     assert_eq!((&a["findings"], &a["assigned_issues"], &a["review_requests"]), (&json!(null), &json!(0), &json!(0)));
 }
+
+/// A branch's pipeline is its own: neither a child pipeline started after it (the Pipelines page
+/// lists it under its parent) nor one Forgust ran itself (the Smart View) stands for the branch,
+/// on the Overview (the list without children), in the menu's note or on the Branches page.
+#[sqlx::test(migrator = "forgust_db::MIGRATOR")]
+async fn a_branch_pipeline_is_its_own(pool: sqlx::PgPool) {
+    let srv = TestServer::start(pool).await;
+    let (_owner, dev, _rep, proj, _work) = setup(&srv).await;
+    // main's scheduled pipeline failed, then its child passed, then the Smart View's run passed
+    for (iid, source, status) in [(1000, "schedule", "failed"), (1001, "parent_pipeline", "success"), (1002, "smart_view", "success")] {
+        sqlx::query("INSERT INTO ci_pipelines (project_id, iid, ref, sha, source, status) VALUES ($1, $2, 'main', 'abc', $3, $4)")
+            .bind(proj)
+            .bind(iid)
+            .bind(source)
+            .bind(status)
+            .execute(&srv.state.db)
+            .await
+            .unwrap();
+    }
+    let first = |v: serde_json::Value| (v[0]["iid"].as_i64(), v[0]["status"].as_str().map(str::to_owned));
+    let list = format!("/api/v1/projects/{proj}/pipelines?ref=main&per_page=1");
+    // the list holds the child, for the Pipelines page to put it under its parent
+    assert_eq!(first(dev.ok_get(&list).await), (Some(1001), Some("success".to_owned())));
+    // without the children, main's own latest: the parent, which failed
+    assert_eq!(first(dev.ok_get(&format!("{list}&children=false")).await), (Some(1000), Some("failed".to_owned())));
+    // the menu's note and the Branches page say so too
+    assert_eq!(dev.ok_get(&format!("/api/v1/projects/{proj}/attention")).await["default_branch_failed"], true);
+    let branches = dev.ok_get(&format!("/api/v1/projects/{proj}/repository/branches?details=true")).await;
+    let main = branches.as_array().unwrap().iter().find(|b| b["name"] == "main").unwrap();
+    assert_eq!((&main["pipeline"]["iid"], &main["pipeline"]["status"]), (&json!(1000), &json!("failed")), "{main}");
+}

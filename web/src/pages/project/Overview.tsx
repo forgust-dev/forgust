@@ -1,17 +1,15 @@
 import { useMemo, useState, type ReactNode } from "react";
-import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useQueries, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link, useLocation } from "react-router-dom";
 import {
   Archive,
   ArrowRight,
-  BookOpen,
+  Bot,
   Building2,
   CalendarDays,
   Code2,
   FileText,
   Folder,
-  GitBranch,
-  GitCommitHorizontal,
   Globe,
   Handshake,
   HardDrive,
@@ -26,7 +24,7 @@ import {
   UserCheck,
   Users as UsersIcon,
 } from "lucide-react";
-import { api, bytes, encPath, filesLink, listAnd, plural, qs, refLink, refName, timeAgo, type S } from "../../api/client";
+import { api, botName, bytes, encPath, filesLink, listAnd, plural, qs, refLink, refName, timeAgo, type S } from "../../api/client";
 import { Avatar, awaiting, Badge, Spinner, StateBadge, Tile } from "../../components/ui";
 import { day } from "../../components/numbers";
 import { chunk, useChunk } from "../../lazy";
@@ -51,6 +49,19 @@ const hostPath = (u: string) => {
   try {
     const x = new URL(u);
     return `${x.host}${x.pathname.replace(/\.git$/, "")}`;
+  } catch {
+    return u;
+  }
+};
+
+/** An address to open in the browser: a web one only (as Environments links them). */
+const siteOf = (u?: string | null) => (u && /^https?:\/\//i.test(u) ? u : null);
+
+/** `shop.example.com` from `https://shop.example.com/`: the host and the path, as read. */
+const siteName = (u: string) => {
+  try {
+    const x = new URL(u);
+    return `${x.host}${x.pathname}`.replace(/\/$/, "");
   } catch {
     return u;
   }
@@ -183,6 +194,9 @@ function CodeOverview({ ctx }: { ctx: Ctx }) {
   const readme = useReadme(ctx, entries.resolved.data);
   const releases = useReleases(p.id);
   const milestones = useMilestones(p.id, "active");
+  const environments = useEnvironments(p.id);
+  const production = useProduction(p.id, environments.data);
+  const pages = usePages(p.id);
   // the branch you just pushed greets you here too, as on Files
   const pusher = p.can_push && !p.empty_repo;
   const branches = useBranches(ctx, pusher);
@@ -196,12 +210,15 @@ function CodeOverview({ ctx }: { ctx: Ctx }) {
   // asked now and not waited for (slow on a big repository): its rows keep their place
   useRepoStats(p.id, ref);
   if (
-    [pipeline, entries.resolved, entries.root, readme, releases, milestones, branches, open, contributors].some(awaiting) ||
+    [pipeline, entries.resolved, entries.root, readme, releases, milestones, environments, pages, branches, open, contributors].some(awaiting) ||
     !pictures ||
+    production.pending ||
     forYou.pending ||
     (charted && charts === undefined)
   )
     return <Spinner page />;
+  // the project's Pages site, once published
+  const site = pages.data?.enabled && pages.data.deployment && siteOf(pages.data.url) ? pages.data : undefined;
   return (
     <div className="repo-layout overview">
       <div className="repo-main stack">
@@ -211,22 +228,35 @@ function CodeOverview({ ctx }: { ctx: Ctx }) {
         {readme.data && <ReadmeCard ctx={ctx} gitRef={ref} readme={readme.data} />}
       </div>
       <div className="overview-side">
-        <ActivityCard ctx={ctx} c={contributors.data} charts={charts} />
-        <WhereItIs ctx={ctx} pipeline={pipeline.data?.[0]} release={releases.data?.[0]} milestone={shownMilestone(milestones.data)} />
-        <AboutCard ctx={ctx} gitRef={ref} />
+        <ActivityCard web={ctx.web} branch={ref} c={contributors.data} charts={charts} last={entries.root.data?.last_commit} />
+        <WhereItIs
+          ctx={ctx}
+          pipeline={pipeline.data?.[0]}
+          production={production.rows}
+          site={site}
+          release={releases.data?.[0]}
+          milestone={shownMilestone(milestones.data)}
+        />
+        <AboutCard ctx={ctx} gitRef={ref} started={contributors.data?.first_day} />
         <RepoLanguages ctx={ctx} gitRef={ref} />
       </div>
     </div>
   );
 }
 
+/** The most entries the code at a glance lists before "+N more": the README stays in sight. */
+const GLANCE_ENTRIES = 10;
+
 /**
  * What the project looks like, at a glance: the folders and files at its root by name, each
- * opening in Files, and its branch's last commit on one line. For whoever may read its code, a
- * visitor of a public project too; someone who sees the project but not its code has no Files.
+ * opening in Files, in Files' order, ten at most and then how many more (one more is listed),
+ * and its branch's last commit on one line. For whoever may read its code, a visitor of a public
+ * project too; someone who sees the project but not its code has no Files.
  */
 function CodeGlance({ ctx, gitRef, tree }: { ctx: Ctx; gitRef: string; tree: S["TreeResponse"] }) {
   const c = tree.last_commit;
+  const shown = tree.entries.length > GLANCE_ENTRIES + 1 ? tree.entries.slice(0, GLANCE_ENTRIES) : tree.entries;
+  const more = tree.entries.length - shown.length;
   return (
     <section className="card code-glance" aria-label="Code">
       <div className="card-head">
@@ -248,7 +278,7 @@ function CodeGlance({ ctx, gitRef, tree }: { ctx: Ctx; gitRef: string; tree: S["
         </div>
       )}
       <ul className="code-glance-list">
-        {tree.entries.map((e) => (
+        {shown.map((e) => (
           <li key={e.path}>
             {e.kind === "submodule" ? (
               // another repository: named, not followed
@@ -263,6 +293,13 @@ function CodeGlance({ ctx, gitRef, tree }: { ctx: Ctx; gitRef: string; tree: S["
             )}
           </li>
         ))}
+        {more > 0 && (
+          <li>
+            <Link className="code-glance-more" to={filesLink(ctx.web, gitRef)}>
+              +{more} more
+            </Link>
+          </li>
+        )}
       </ul>
     </section>
   );
@@ -358,21 +395,25 @@ function useFirstPictures(html: string | undefined) {
   return html === undefined || srcs.length === 0 || q.data === true;
 }
 
-/** The weeks Activity reads, up to today. */
-const ACTIVITY_DAYS = 140;
+/** The weeks Activity shows: this one and the 19 before it. */
+const ACTIVITY_WEEKS = 20;
+
+/** The days back to the Monday they start on, in UTC as the count's days are: the first week
+ *  whole, not cut where 140 days back falls. */
+const activityDays = () => 7 * (ACTIVITY_WEEKS - 1) + ((new Date().getUTCDay() + 6) % 7);
 
 /**
  * The default branch's commits of the last 20 weeks, as Analytics counts them (in the
- * background, merges left out, one person per commit email): the same request as its page.
- * Asked again when a count ends; a first count is asked after a while too, in case its event
- * is missed.
+ * background, merges left out, one person per account or name, bots apart). Asked again when a
+ * count ends; a first count is asked after a while too, in case its event is missed.
  */
 function useContributors(ctx: Ctx) {
   const qc = useQueryClient();
   const base = `/projects/${ctx.p.id}`;
+  const days = activityDays();
   const q = useQuery({
-    queryKey: ["analytics", base, "contributors", ACTIVITY_DAYS],
-    queryFn: () => api.get<S["Contributors"]>(`${base}/analytics/contributors?days=${ACTIVITY_DAYS}`),
+    queryKey: ["analytics", base, "contributors", days],
+    queryFn: () => api.get<S["Contributors"]>(`${base}/analytics/contributors?days=${days}`),
     refetchInterval: (query) => (query.state.data && !query.state.data.counted && query.state.dataUpdateCount < 40 ? 3000 : false),
   });
   useProjectEvents(ctx.p.id, (ev) => {
@@ -381,57 +422,124 @@ function useContributors(ctx: Ctx) {
   return q;
 }
 
+/** "Apr 30", or "Apr 30, 2025" another year. */
+function dayOf(t: number) {
+  const d = new Date(t * 1000);
+  return d.toLocaleDateString(undefined, { month: "short", day: "numeric", year: d.getFullYear() === new Date().getFullYear() ? undefined : "numeric" });
+}
+
 /**
- * Who has been working on it lately, for a visitor wondering whether it lives: the people who
- * committed to the default branch each week of the last 20, how many commits, the most active.
- * Its place is kept while the commits are counted; a server without the count shows none.
+ * Whether the project lives, for a visitor: its default branch's commits each week of the last
+ * 20, how many people wrote them and who most; when nobody did, since when it is quiet (its last
+ * commit, `last`). Its place is kept while the commits are counted; a server without the count
+ * shows none.
  */
-function ActivityCard({ ctx, c, charts }: { ctx: Ctx; c?: S["Contributors"]; charts: Charts | null | undefined }) {
+export function ActivityCard({
+  web,
+  branch,
+  c,
+  charts,
+  last,
+}: {
+  web: string;
+  branch: string;
+  c?: S["Contributors"];
+  charts: Charts | null | undefined;
+  last?: S["CommitInfo"] | null;
+}) {
   if (!c) return null;
-  const ref = ctx.p.default_branch ?? "main";
-  const shown = c.top.slice(0, 3);
-  const others = c.authors - shown.length;
-  const names = shown.map((a) => a.username ?? a.name);
+  const first = c.weeks[0]?.week;
+  // a project that began after the first week shown says since when
+  const began = c.first_day && first && Date.parse(c.first_day) >= Date.parse(first) + 7 * 86_400_000 ? c.first_day : null;
+  const period = began ? `since ${day(began)}` : `last ${ACTIVITY_WEEKS} weeks`;
+  const figures = `${plural(c.commits, "commit")} · ${plural(c.authors, "person", "people")}`;
+  const bots = listAnd(c.bots.map((b) => botName(b.name)));
   return (
     <section className="side-card activity-card" aria-label="Activity">
-      <h2>Activity</h2>
+      <div className="activity-head">
+        <h2>Activity</h2>
+        <Link className="small activity-more" to={`${web}/-/analytics`}>
+          Analytics <ArrowRight size={13} aria-hidden />
+        </Link>
+      </div>
       {!c.counted ? (
-        <p className="activity-wait">Counting the commits of {ref}…</p>
+        <p className="activity-wait">Counting the commits of {branch}…</p>
       ) : c.commits === 0 ? (
-        <p>No commit on {ref} in the last 20 weeks.</p>
+        <p className="activity-quiet">
+          {c.bots.length > 0 ? (
+            <>
+              Nobody committed on {branch} in the last {ACTIVITY_WEEKS} weeks, only {bots}.
+            </>
+          ) : last && first && last.committer.time * 1000 < Date.parse(first) ? (
+            // its last commit before the weeks shown (a merge in them is no work of its own)
+            <>
+              Quiet since {dayOf(last.committer.time)}: the last commit on {branch} was {timeAgo(last.committer.time)}.
+            </>
+          ) : (
+            <>
+              No commit on {branch} in the last {ACTIVITY_WEEKS} weeks.
+            </>
+          )}
+        </p>
       ) : (
         <>
-          {/* without its code (it could not be loaded), the sentences alone */}
-          {charts && (
+          {charts && first ? (
             <charts.ColumnChart
-              title="People who committed"
-              sub="each week"
-              series={[{ label: "People", tone: "neutral" }]}
-              points={c.weeks.map((w) => ({ label: day(w.week), values: [w.active] }))}
+              title={figures}
+              sub={period}
+              series={[{ label: "Commits", tone: "neutral" }]}
+              points={c.weeks.map((w) => ({ label: day(w.week), values: [w.commits], note: w.active > 0 ? plural(w.active, "person", "people") : undefined }))}
               height={48}
               per="week"
               axes={false}
+              ends={[day(first), "This week"]}
             />
+          ) : (
+            // without its code (it could not be loaded), the figures alone
+            <p className="activity-figures">
+              <strong>{figures}</strong> <span className="muted">{period}</span>
+            </p>
           )}
-          <p>
-            {plural(c.commits, "commit")} on {ref} in 20 weeks, by {plural(c.authors, "person", "people")}.
-          </p>
-          <div className="activity-people">
-            <span className="avatars">
-              {shown.map((a, i) => (
-                <Avatar key={i} name={a.name || a.username || "?"} username={a.username} title={a.name} />
-              ))}
-            </span>
-            <span>
-              {others > 0 ? `${names.join(", ")} and ${plural(others, "other")}` : listAnd(names)}
-            </span>
-          </div>
+          <ActivityPeople c={c} bots={bots} />
         </>
       )}
-      <Link className="card-link" to={`${ctx.web}/-/analytics`}>
-        Analytics <ArrowRight size={14} />
-      </Link>
     </section>
+  );
+}
+
+/** The people with the most commits, their faces side by side (each says who and how many,
+ *  and leads to their profile when they have an account), the others counted; bots apart. */
+function ActivityPeople({ c, bots }: { c: S["Contributors"]; bots: string }) {
+  const shown = c.top.slice(0, 5);
+  const others = c.authors - shown.length;
+  const names = shown.map((a) => a.name || a.username || "?");
+  const said = others > 0 ? `${names.join(", ")} and ${plural(others, "other")}` : listAnd(names);
+  return (
+    <div className="activity-people">
+      <span className="avatars overlap" role="group" aria-label={`Most commits: ${said}`}>
+        {shown.map((a, i) => {
+          const who = `${names[i]} · ${plural(a.commits, "commit")}`;
+          const face = <Avatar name={names[i]} username={a.username} title={who} />;
+          return a.username ? (
+            <Link key={i} to={`/${a.username}`} aria-label={who}>
+              {face}
+            </Link>
+          ) : (
+            <span key={i}>{face}</span>
+          );
+        })}
+      </span>
+      {others > 0 && (
+        <span className="avatars-more" title={plural(others, "other person", "other people")}>
+          +{others}
+        </span>
+      )}
+      {c.bots.length > 0 && (
+        <span className="activity-bots" title={`${c.bots.map((b) => `${b.name} · ${plural(b.commits, "commit")}`).join("\n")}\nBots are not counted with the people`}>
+          <Bot size={13} aria-hidden /> {bots}
+        </span>
+      )}
+    </div>
   );
 }
 
@@ -444,12 +552,35 @@ function dueText(due: string) {
   return `due in ${d} days`;
 }
 
+/** A production deployment that ran, in words: "deployed" once it went through, else that it
+ *  runs or failed. */
+function deployText(d: S["Deployment"]) {
+  if (d.status === "running") return `Deployment #${d.iid} running`;
+  const when = timeAgo(d.finished_at ?? d.created_at);
+  return d.status === "success" ? `${d.tag ? `${d.ref} deployed` : "Deployed"} ${when}` : `Deployment #${d.iid} failed ${when}`;
+}
+
 /**
- * Where the project is: its default branch's latest pipeline, its latest release, and the
- * milestone it works towards. Each row only when the project has it; no card when it has none.
+ * Where the project is: its default branch's own latest pipeline, production (its address and
+ * its newest deployment that ran) and its Pages site, its latest release, and the milestone it works
+ * towards. Each row only when the project has it; no card when it has none.
  */
-function WhereItIs({ ctx, pipeline, release, milestone }: { ctx: Ctx; pipeline?: S["PipelineSummary"]; release?: S["ReleaseDto"]; milestone?: S["Milestone"] }) {
-  if (!pipeline && !release && !milestone) return null;
+function WhereItIs({
+  ctx,
+  pipeline,
+  production = [],
+  site,
+  release,
+  milestone,
+}: {
+  ctx: Ctx;
+  pipeline?: S["PipelineSummary"];
+  production?: Ran[];
+  site?: S["PagesInfo"];
+  release?: S["ReleaseDto"];
+  milestone?: S["Milestone"];
+}) {
+  if (!pipeline && production.length === 0 && !site && !release && !milestone) return null;
   const ref = ctx.p.default_branch ?? "main";
   const progress = milestone && progressOf(milestone);
   const pct = progress && progress.total > 0 ? Math.round((progress.done / progress.total) * 100) : 0;
@@ -465,6 +596,38 @@ function WhereItIs({ ctx, pipeline, release, milestone }: { ctx: Ctx; pipeline?:
               <Link to={`${ctx.web}/-/pipelines/${pipeline.iid}`}>
                 Pipeline #{pipeline.iid} {statusLabel(pipeline.status).toLowerCase()}, {timeAgo(pipeline.created_at)}
               </Link>
+            </div>
+          </li>
+        )}
+        {production.map(({ env: e, d }) => {
+          const url = siteOf(e.external_url);
+          return (
+            <li key={e.id}>
+              <StatusIcon status={d.status} size={15} />
+              <div>
+                <Link to={`${ctx.web}/-/environments/${e.id}`}>
+                  <strong>{e.name}</strong>
+                </Link>
+                {/* its address on a line of its own: a long one wraps there, nothing else with it */}
+                {url && (
+                  <a className="where-site" href={url} target="_blank" rel="noreferrer">
+                    {siteName(url)}
+                  </a>
+                )}
+                <span>{deployText(d)}</span>
+              </div>
+            </li>
+          );
+        })}
+        {site?.url && site.deployment && (
+          <li>
+            <Globe size={15} />
+            <div>
+              <strong>Pages</strong>
+              <a className="where-site" href={site.url} target="_blank" rel="noreferrer">
+                {siteName(site.url)}
+              </a>
+              <span>Published {timeAgo(site.deployment.created_at)}</span>
             </div>
           </li>
         )}
@@ -539,12 +702,53 @@ function RepoLanguages({ ctx, gitRef }: { ctx: Ctx; gitRef: string }) {
   return stats.data && stats.data.languages.length > 0 ? <Languages langs={stats.data.languages} /> : null;
 }
 
-/** The latest pipeline of a ref. */
+/** The latest pipeline of a ref: its own, never a child pipeline (its parent stands for it). */
 export const useLatestPipeline = (projectId: number, ref: string) =>
   useQuery({
     queryKey: ["pipelines", projectId, "latest", ref],
-    queryFn: () => api.get<S["PipelineSummary"][]>(`/projects/${projectId}/pipelines${qs({ ref, per_page: 1 })}`),
+    queryFn: () => api.get<S["PipelineSummary"][]>(`/projects/${projectId}/pipelines${qs({ ref, per_page: 1, children: false })}`),
   });
+
+/** The available environments: the same request as the Environments page. */
+const useEnvironments = (projectId: number) =>
+  useQuery({
+    queryKey: ["environments", projectId, false],
+    queryFn: () => api.get<S["EnvironmentRow"][]>(`/projects/${projectId}/environments?state=available`),
+  });
+
+/** A deployment that ran: it went through, runs or failed. One that waits, was skipped or was
+ *  canceled is passed over: it says nothing of what runs there. */
+const RAN = new Set(["running", "success", "failed"]);
+
+/** A production environment and its newest deployment that ran. */
+type Ran = { env: S["EnvironmentRow"]; d: S["Deployment"] };
+
+/**
+ * What runs in production: each production environment's newest deployment that ran. Its last
+ * one most of the time; when that one waits (each pipeline makes its deployment as it starts),
+ * was skipped or canceled, the environment's own list says, asked only then (the same request as
+ * its page). None ran, no row.
+ */
+function useProduction(projectId: number, envs: S["EnvironmentRow"][] | undefined) {
+  const prod = (envs ?? []).filter((e) => e.tier === "production" && e.last_deployment);
+  const behind = prod.filter((e) => !RAN.has(e.last_deployment!.status));
+  const lists = useQueries({
+    queries: behind.map((e) => ({
+      queryKey: ["environment", projectId, e.id],
+      queryFn: () => api.get<S["EnvironmentDetail"]>(`/projects/${projectId}/environments/${e.id}`),
+    })),
+  });
+  const rows = prod.flatMap((env): Ran[] => {
+    const i = behind.indexOf(env);
+    const d = i < 0 ? env.last_deployment! : lists[i].data?.deployments.find((x) => RAN.has(x.status));
+    return d ? [{ env, d }] : [];
+  });
+  return { pending: lists.some(awaiting), rows };
+}
+
+/** The project's Pages site: the same request as its settings. */
+const usePages = (projectId: number) =>
+  useQuery({ queryKey: ["pages", projectId], queryFn: () => api.get<S["PagesInfo"]>(`/projects/${projectId}/pages`) });
 
 /** What is known of a ref's files: their languages, the commits, the size. */
 const useRepoStats = (projectId: number, ref: string) =>
@@ -620,8 +824,15 @@ function useLicense(ctx: Ctx, ref: string) {
   return { files, name: name.data ?? null, isLoading: root.isLoading || (!!file && name.isLoading) };
 }
 
-/** What the project holds: its community files, its commits, its default branch, its age, its size. */
-function AboutCard({ ctx, gitRef }: { ctx: Ctx; gitRef: string }) {
+/** A day with its year: "Jul 22, 2026". */
+const fullDay = (d: string) => new Date(`${d}T00:00:00`).toLocaleDateString(undefined, { month: "short", day: "numeric", year: "numeric" });
+
+/**
+ * What the page says nowhere else: the license by name and the project's community files, since
+ * when it exists (its first commit; until counted, when it was created here), its size. The
+ * README, the branch and the commits are the page's own.
+ */
+function AboutCard({ ctx, gitRef, started }: { ctx: Ctx; gitRef: string; started?: string | null }) {
   const { p } = ctx;
   const stats = useRepoStats(p.id, gitRef);
   const license = useLicense(ctx, gitRef);
@@ -631,44 +842,17 @@ function AboutCard({ ctx, gitRef }: { ctx: Ctx; gitRef: string }) {
         <h2>About</h2>
         {/* the description is under the project's name, in the header */}
         <ul>
-          <li>
-            <BookOpen size={15} />
-            <a href="#readme">Readme</a>
-          </li>
           {license.files.map((f) => (
             <li key={f.path}>
               {f.icon}
               <Link to={refLink(ctx.web, "blob", gitRef, f.path)}>{f.kind === "license" && license.name ? license.name : f.label}</Link>
             </li>
           ))}
-          {/* while the numbers come, their rows keep their place: nothing under them moves */}
-          {stats.isLoading ? (
-            <li>
-              <GitCommitHorizontal size={15} />
-              <span>
-                <span className="skeleton" style={{ width: 84 }} />
-              </span>
-            </li>
-          ) : (
-            stats.data && (
-              <li>
-                <GitCommitHorizontal size={15} />
-                <Link to={refLink(ctx.web, "commits", gitRef)}>
-                  {stats.data.commit_count.toLocaleString()} commit{stats.data.commit_count === 1 ? "" : "s"}
-                </Link>
-              </li>
-            )
-          )}
-          <li>
-            <GitBranch size={15} />
-            <span>
-              Default branch <code>{p.default_branch ?? gitRef}</code>
-            </span>
-          </li>
           <li>
             <CalendarDays size={15} />
-            <span>Created {timeAgo(p.created_at)}</span>
+            <span title={started ? undefined : new Date(p.created_at).toLocaleString()}>{started ? `Started ${fullDay(started)}` : `Created ${timeAgo(p.created_at)}`}</span>
           </li>
+          {/* while the size comes, its row keeps its place: nothing under it moves */}
           {stats.isLoading ? (
             <li>
               <HardDrive size={15} />

@@ -125,6 +125,8 @@ export const plural = (n: number, one: string, many = `${one}s`) => `${n.toLocal
 
 /** "a", "a and b", "a, b and c". */
 export const listAnd = (l: string[]) => (l.length > 1 ? `${l.slice(0, -1).join(", ")} and ${l[l.length - 1]}` : (l[0] ?? ""));
+/** A bot as people know it: "dependabot", not "dependabot[bot]". */
+export const botName = (name: string) => name.replace(/\[bot\]$/i, "").trim() || name;
 
 export const LEVELS = ["guest", "reporter", "developer", "maintainer", "owner"] as const;
 

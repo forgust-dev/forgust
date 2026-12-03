@@ -10,9 +10,11 @@ test("a project opens on its Overview, and Code holds only its code", async ({ p
   await expect(page.locator("#readme")).toContainText("A fixture project");
   await expect(page.getByRole("complementary", { name: "About this project" })).toBeVisible();
   await expect(page.locator(".page-head").getByRole("button", { name: "Clone" })).toBeVisible();
-  // the default branch's last 20 weeks, as Analytics counts them: in the background, after a push
+  // whether it lives: the default branch's commits of the last 20 weeks and who wrote them, as
+  // Analytics counts them (in the background, after a push)
   const activity = page.getByRole("region", { name: "Activity" });
-  await expect(activity).toContainText(/\d+ commits? on main in 20 weeks, by \d+ (person|people)/, { timeout: 20_000 });
+  await expect(activity).toContainText(/\d+ commits? · \d+ (person|people)/, { timeout: 20_000 });
+  await expect(activity.getByRole("group", { name: /^Most commits: / })).toBeVisible();
   await expect(activity.getByRole("link", { name: "Analytics" })).toHaveAttribute("href", `${P}/-/analytics`);
   // what it looks like, at a glance: the root's folders and files, each into Files (read there)
   await expect(page.getByRole("region", { name: "Code" }).getByRole("link", { name: "src", exact: true })).toHaveAttribute("href", `${P}/-/tree/main/src`);
@@ -85,6 +87,46 @@ test("For you: what waits on whoever can act on it, nothing for a guest or a rep
   } finally {
     await guest.close();
     await api("delete", `/admin/users/${user.id}`);
+    await remove();
+  }
+});
+
+test("the code at a glance: ten entries at most, then how many more Files holds", async ({ page }) => {
+  test.skip(isMobile(page), "the same list; the desktop run covers it");
+  // the README and 13 files: 14 entries at the root
+  const files = Object.fromEntries(Array.from({ length: 13 }, (_, i) => [`file${String(i + 1).padStart(2, "0")}.txt`, `${i + 1}\n`]));
+  const { web, remove } = await freshProject(page, "glance", { "README.md": "# Glance\n", ...files });
+  try {
+    await page.goto(web);
+    const code = page.getByRole("region", { name: "Code" });
+    await expect(code.getByRole("listitem")).toHaveCount(11);
+    await expect(code.getByRole("link", { name: "file10.txt", exact: true })).toBeVisible();
+    await expect(code.getByRole("link", { name: "file11.txt", exact: true })).toHaveCount(0);
+    await expect(code.getByRole("link", { name: "+4 more" })).toHaveAttribute("href", `${web}/-/tree/main`);
+  } finally {
+    await remove();
+  }
+});
+
+test("Where it is: production once a deployment ran there, never for one that waits", async ({ page }) => {
+  test.skip(isMobile(page), "the same card; the desktop run covers it");
+  // a deploy job on main: no runner here, so its deployment waits, made with the pipeline
+  const ci = "deploy:\n  script: [deploy]\n  environment:\n    name: production\n    url: https://shop.example.com\n";
+  const { project, web, api, remove } = await freshProject(page, "production", { "README.md": "# Production\n", ".gitlab-ci.yml": ci });
+  try {
+    type Env = { tier: string; last_deployment?: { status: string } | null };
+    await expect
+      .poll(async () => ((await api("get", `/projects/${project.id}/environments`)) as Env[]).map((e) => `${e.tier} ${e.last_deployment?.status}`), {
+        timeout: 20_000,
+      })
+      .toEqual(["production created"]);
+    await page.goto(web);
+    const where = page.getByRole("region", { name: "Where it is" });
+    await expect(where).toContainText(/Pipeline #\d+/);
+    // nothing runs there yet: no row, not one saying a deployment waits
+    await expect(where.getByRole("link", { name: "production" })).toHaveCount(0);
+    await expect(where).not.toContainText("Deploy");
+  } finally {
     await remove();
   }
 });

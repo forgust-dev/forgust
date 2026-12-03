@@ -51,7 +51,7 @@ pub async fn project_health(
     Ok(Json(forgust_db::analytics::project_health(&state.db, &[p.id], since).await?))
 }
 
-/// A project's contributors over a period: commit authors of the default branch (new, returning, the fewest who wrote half the commits), active authors per week, reviewers, and how long merged work waited for a release (all of it, and fixes). The commits are counted in the background: right after an upgrade or a first push, `counted` is false and a count is on its way.
+/// A project's contributors over a period: commit authors of the default branch (new, returning, the fewest who wrote half the commits), commits and active authors per week, reviewers, and how long merged work waited for a release (all of it, and fixes). An author is a person: the repository's `.mailmap` applied, an account's confirmed emails are one, and so are emails sharing a name; bots are left out of the numbers and listed apart. The commits are counted in the background: right after an upgrade or a first push, `counted` is false and a count is on its way.
 #[utoipa::path(get, path = "/api/v1/projects/{id}/analytics/contributors", params(PeriodQuery), responses((status = 200, body = Contributors)), tag = "projects")]
 pub async fn project_contributors(
     State(state): State<AppState>,
@@ -208,7 +208,7 @@ pub async fn group_ci(
     Ok(Json(forgust_db::analytics_ci::ci_analytics(&state.db, &ids, since(q.days), q.ref_kind).await?))
 }
 
-/// A group's contributors over a period, across its projects and those of its subgroups whose code the viewer may read: one person per commit email across projects.
+/// A group's contributors over a period, across its projects and those of its subgroups whose code the viewer may read: one person across projects, as a project counts them.
 #[utoipa::path(get, path = "/api/v1/groups/{id}/analytics/contributors", params(PeriodQuery), responses((status = 200, body = Contributors)), tag = "groups")]
 pub async fn group_contributors(
     State(state): State<AppState>,

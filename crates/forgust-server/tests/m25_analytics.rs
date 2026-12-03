@@ -563,6 +563,71 @@ async fn contributors(pool: sqlx::PgPool) {
     assert_eq!((c["commits"].as_i64(), c["authors"].as_i64(), c["new_authors"].as_i64()), (Some(2), Some(1), Some(1)), "{c}");
 }
 
+/// Contributors are people: an account's emails are one, so are emails
+/// sharing a name (never two accounts), the `.mailmap` names them (a
+/// `.mailmap` pushed later counts the history again), and bots are apart;
+/// the weeks' commits add up to the period's.
+#[sqlx::test(migrator = "forgust_db::MIGRATOR")]
+async fn contributors_are_people(pool: sqlx::PgPool) {
+    let srv = TestServer::start(pool).await;
+    let owner = srv.user("olivia", false).await;
+    srv.user("rita", false).await;
+    srv.user("sam", false).await;
+    let proj = owner.ok_post("/api/v1/projects", json!({ "name": "Ids", "path": "ids" })).await["id"].as_i64().unwrap();
+    let base = format!("/api/v1/projects/{proj}");
+    let remote = srv.http_url("olivia", "olivia/ids");
+    let work = srv.work_dir("ids");
+    let commit_as = |name: &'static str, email: &'static str, days: i64, file: &'static str| {
+        let work = work.clone();
+        async move {
+            let date = (chrono::Utc::now() - chrono::Duration::days(days)).to_rfc3339();
+            std::fs::write(work.join(file), format!("{name} {days}\n")).unwrap();
+            must(git(&work, &["add", file]).await);
+            let env = [("GIT_AUTHOR_NAME", name), ("GIT_AUTHOR_EMAIL", email), ("GIT_AUTHOR_DATE", date.as_str())];
+            must(git_env(&work, &["commit", "-q", "-m", file], &env).await);
+        }
+    };
+    // Ada: the seed's two commits, and one from home
+    seed_repo(&work).await;
+    commit_as("Ada", "ada@home.example.com", 3, "a.txt").await;
+    // Robert, whom a .mailmap will name Bob
+    commit_as("Robert", "robert@example.com", 3, "r.txt").await;
+    commit_as("Bob", "bob@example.com", 2, "b.txt").await;
+    // two people named Alex, each with an account
+    commit_as("Alex", "rita@example.com", 2, "x1.txt").await;
+    commit_as("Alex", "sam@example.com", 2, "x2.txt").await;
+    commit_as("dependabot[bot]", "49699333+dependabot[bot]@users.noreply.github.com", 1, "dep.txt").await;
+    must(git(&work, &["push", "-q", &remote, "main"]).await);
+    wait_jobs(&srv.state).await;
+
+    let people = |c: &Value| -> Vec<(String, Option<String>, i64)> {
+        let top = c["top"].as_array().unwrap();
+        top.iter()
+            .map(|p| (p["name"].as_str().unwrap().into(), p["username"].as_str().map(Into::into), p["commits"].as_i64().unwrap()))
+            .collect()
+    };
+    let c = owner.ok_get(&format!("{base}/analytics/contributors")).await;
+    assert_eq!((c["commits"].as_i64(), c["authors"].as_i64()), (Some(7), Some(5)), "{c}");
+    let alex = |u: &str| ("Alex".to_string(), Some(u.to_string()), 1);
+    let one = |n: &str| (n.to_string(), None, 1);
+    assert_eq!(people(&c), [("Ada".into(), None, 3), alex("rita"), alex("sam"), one("Bob"), one("Robert")]);
+    assert_eq!((c["bots"][0]["name"].as_str(), c["bots"][0]["commits"].as_i64()), (Some("dependabot[bot]"), Some(1)), "{c}");
+    let first = (chrono::Utc::now() - chrono::Duration::days(3)).date_naive().to_string();
+    assert_eq!(c["first_day"].as_str(), Some(first.as_str()), "{c}");
+    let weeks = c["weeks"].as_array().unwrap();
+    assert_eq!(weeks.iter().map(|w| w["commits"].as_i64().unwrap()).sum::<i64>(), 7, "{weeks:?}");
+
+    // a .mailmap: Robert is Bob, all along
+    std::fs::write(work.join(".mailmap"), "Bob <bob@example.com> <robert@example.com>\n").unwrap();
+    must(git(&work, &["add", ".mailmap"]).await);
+    must(git(&work, &["commit", "-q", "-m", "who is who"]).await);
+    must(git(&work, &["push", "-q", &remote, "main"]).await);
+    wait_jobs(&srv.state).await;
+    let c = owner.ok_get(&format!("{base}/analytics/contributors")).await;
+    assert_eq!((c["commits"].as_i64(), c["authors"].as_i64()), (Some(8), Some(4)), "{c}");
+    assert_eq!(people(&c), [("Ada".into(), None, 4), ("Bob".into(), None, 2), alex("rita"), alex("sam")]);
+}
+
 /// A group's analytics (FOR-32, FOR-41): its projects and those of its
 /// subgroups, only those whose code the viewer may read.
 #[sqlx::test(migrator = "forgust_db::MIGRATOR")]
@@ -653,9 +718,15 @@ async fn metrics_export(pool: sqlx::PgPool) {
     let text = forgust_server::services::project_metrics::render(&rows);
     assert!(text.contains("forgust_project_open_issues{project=\"olivia/gauge\"} 1\n"), "{text}");
 
+    // its commits were never counted: the first run asks for a count, the next one has it
+    assert!(!rows[0].1.iter().any(|s| s.name == "contributors_30d"), "{rows:?}");
+    wait_jobs(&srv.state).await;
+
     // the scheduled run works out every project that exports
     forgust_server::services::project_metrics::refresh(&srv.state, None).await.unwrap();
-    assert_eq!(forgust_db::project_metrics::all(&srv.state.db).await.unwrap().len(), 1);
+    let rows = forgust_db::project_metrics::all(&srv.state.db).await.unwrap();
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0].1.iter().find(|s| s.name == "contributors_30d").map(|s| s.value), Some(0.0), "{rows:?}");
 
     owner.ok_put(&format!("{base}/analytics/metrics"), json!({ "enabled": false })).await;
     assert!(forgust_db::project_metrics::all(&srv.state.db).await.unwrap().is_empty());

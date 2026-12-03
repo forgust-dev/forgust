@@ -508,16 +508,20 @@ pub async fn pipeline_variables(e: impl PgExecutor<'_>, id: i64) -> Result<Optio
     Ok(sqlx::query_scalar!("SELECT variables_enc FROM ci_pipelines WHERE id = $1", id).fetch_optional(e).await?.flatten())
 }
 
-/// Newest first; filters are optional (`None` or empty matches everything).
 /// Statuses of a pipeline that is not finished yet.
 pub const ACTIVE: &[&str] = &["created", "waiting_for_resource", "preparing", "pending", "running", "scheduled", "manual"];
 
+/// Newest first; filters are optional (`None` or empty matches everything). `children`: the
+/// child pipelines too (the Pipelines page lists them under their parent); without them, a
+/// ref's first is its own latest pipeline, which a child started after it does not replace.
+#[allow(clippy::too_many_arguments)]
 pub async fn list_pipelines(
     e: impl PgExecutor<'_>,
     project_id: i64,
     git_ref: Option<&str>,
     status: Option<&str>,
     sha: Option<&str>,
+    children: bool,
     limit: i64,
     offset: i64,
 ) -> Result<Vec<Pipeline>> {
@@ -530,11 +534,13 @@ pub async fn list_pipelines(
                AND ($4::text IS NULL OR p.sha = $4)
                -- built-in Renovate and security runs show in the full list, never as a ref's or commit's pipeline
                AND (($2::text IS NULL AND $4::text IS NULL) OR NOT is_system_source(p.source))
-             ORDER BY p.id DESC LIMIT $5 OFFSET $6",
+               AND ($5 OR p.source <> 'parent_pipeline')
+             ORDER BY p.id DESC LIMIT $6 OFFSET $7",
         project_id,
         git_ref,
         status,
         sha,
+        children,
         limit,
         offset
     )
@@ -2104,13 +2110,16 @@ pub async fn mark_started(e: impl PgExecutor<'_>, build_id: i64) -> Result<()> {
     Ok(())
 }
 
-/// The latest pipeline of each of these branches: (branch, iid, status). Checked at run time.
+/// The latest pipeline of each of these branches: (branch, iid, status), the branch's own: never
+/// a child pipeline (its parent stands for it), nor one Forgust runs itself (the Smart View,
+/// Renovate, a scan), as a ref's list leaves them out. Checked at run time.
 /// One look into `ci_pipelines_ref_idx` per branch, not every pipeline of each.
 pub async fn latest_per_branch(e: impl PgExecutor<'_>, project_id: i64, branches: &[String]) -> Result<Vec<(String, i64, String)>> {
     let rows = sqlx::query(
         "SELECT b.ref, p.iid, p.status FROM unnest($2::text[]) AS b(ref)
           CROSS JOIN LATERAL (SELECT iid, status FROM ci_pipelines
-            WHERE project_id = $1 AND ref = b.ref AND NOT tag ORDER BY id DESC LIMIT 1) p",
+            WHERE project_id = $1 AND ref = b.ref AND NOT tag AND source <> 'parent_pipeline' AND NOT is_system_source(source)
+            ORDER BY id DESC LIMIT 1) p",
     )
     .bind(project_id)
     .bind(branches)

@@ -1673,6 +1673,27 @@ a.milestone-chip:hover {
   display: inline-flex;
   gap: 8px;
 }
+/* faces side by side, each over the edge of the one before, ringed with the card's color; 4 px
+   over, whole screen pixels at 125 and 150 % (5 px spaced them unevenly there) */
+.avatars.overlap {
+  gap: 0;
+}
+.avatars.overlap > * + * {
+  margin-left: -4px;
+}
+.avatars.overlap .avatar {
+  box-shadow: 0 0 0 2px var(--bg);
+}
+.avatars.overlap > a {
+  display: inline-flex;
+  border-radius: 50%;
+}
+/* the others, counted after the faces */
+.avatars-more {
+  color: var(--text-faint);
+  font-size: 12.5px;
+  font-variant-numeric: tabular-nums;
+}
 .add-comment {
   position: absolute;
   left: 2px;
@@ -3706,7 +3727,12 @@ kbd {
 .code-glance-list svg:not(.ic-folder) {
   color: var(--text-faint);
 }
-/* a project's Overview: its README, and beside it where it is, About and the languages */
+/* how many more Files holds: a quiet last row, its words under the names */
+.code-glance-list a.code-glance-more {
+  padding-left: 38px;
+  color: var(--text-muted);
+}
+/* a project's Overview: its README, and beside it Activity, where it is, About and the languages */
 .overview-side {
   display: flex;
   flex-direction: column;
@@ -3723,14 +3749,27 @@ kbd {
 .decision-row .btn {
   flex: none;
 }
-/* who has been working on it lately: people per week, how many commits, the most active */
+/* whether the project lives: its commits each week, who wrote them, the link to Analytics in
+   its head as the code card's "Browse the files" */
+.activity-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 12px;
+}
 .activity-card h2 {
-  margin: 0 0 12px;
+  margin: 0;
   font-size: 17px;
   font-weight: 650;
 }
+.activity-more {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
 .activity-card p {
-  margin: 10px 0 0;
+  margin: 0;
   color: var(--text-muted);
   font-size: 13.5px;
 }
@@ -3738,22 +3777,23 @@ kbd {
   display: flex;
   align-items: center;
   gap: 8px;
-  margin-top: 10px;
+  margin-top: 12px;
   color: var(--text-muted);
   font-size: 13.5px;
 }
-.activity-card .card-link {
+.activity-bots {
   display: inline-flex;
   align-items: center;
-  gap: 6px;
-  margin-top: 10px;
-  font-size: 13.5px;
-  font-weight: 600;
+  gap: 4px;
+  margin-left: auto;
+  min-width: 0;
+  color: var(--text-faint);
+  font-size: 12.5px;
 }
 /* while the commits are counted, the card keeps about the height it will have: the chart, its
-   sentence and the people (measured 258 to 295 px counted; 272 counting) */
+   ends and the people */
 .activity-wait {
-  min-height: 181px;
+  min-height: 132px;
 }
 /* where it is: a row for the pipeline, the latest release and the next milestone */
 .where-card h2 {
@@ -3790,6 +3830,10 @@ kbd {
   color: var(--text);
   font-weight: 600;
 }
+/* an environment's or the Pages site's address: a long one wraps anywhere, inside the card */
+.where-card .where-site {
+  overflow-wrap: anywhere;
+}
 .where-card .ms-bar {
   flex: none;
   width: 160px;
@@ -3802,8 +3846,9 @@ kbd {
   .repo-about {
     order: -1;
   }
-  /* on a phone, in one column: what waits on you, where the project is, the README, then About
-     and the languages, which come late, where they push nothing down */
+  /* on a phone, in one column: what waits on you, where the project is, whether it lives and
+     what it is (before a README that can be long), the code and the README, then the
+     languages, which come late, where they push nothing down */
   .repo-layout.overview {
     display: flex;
     flex-direction: column;
@@ -3817,14 +3862,14 @@ kbd {
   .overview .where-card {
     order: 1;
   }
-  .overview .code-glance,
-  .overview .readme {
+  .overview .activity-card {
     order: 2;
   }
-  .overview .activity-card {
+  .overview .repo-about {
     order: 3;
   }
-  .overview .repo-about {
+  .overview .code-glance,
+  .overview .readme {
     order: 4;
   }
   .overview .languages {
@@ -9760,6 +9805,10 @@ button.test-case-row:hover {
   font-variant-numeric: tabular-nums;
 }
 .chart-tip-row span {
+  color: var(--text-muted);
+}
+.chart-tip-note {
+  margin-top: 2px;
   color: var(--text-muted);
 }
 .chart-axis {
