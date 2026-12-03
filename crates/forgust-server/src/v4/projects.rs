@@ -314,7 +314,7 @@ pub async fn commit(State(state): State<AppState>, Viewer(v): Viewer, Path((id, 
     let full = commit_of(&state, &p, Some(&sha)).await?;
     let c = state.storage.commit(p.id, &full).await?.ok_or(ApiError::NotFound)?;
     let mut out = j::commit(&state.cfg, &p, &c);
-    let last = forgust_db::ci::list_pipelines(&state.db, p.id, None, None, Some(&full), 1, 0).await?;
+    let last = forgust_db::ci::list_pipelines(&state.db, p.id, None, None, Some(&full), true, 1, 0).await?;
     out["last_pipeline"] = last.first().map(|pl| j::pipeline(&state.cfg, &p, pl)).unwrap_or(Value::Null);
     out["status"] = last.first().map(|pl| json!(pl.status)).unwrap_or(Value::Null);
     Ok(Json(out))
@@ -331,7 +331,7 @@ pub async fn statuses(
     let p = project_for(&state, &v, &id, ProjectAction::ReadCode).await?;
     let full = commit_of(&state, &p, Some(&sha)).await?;
     let mut items = Vec::new();
-    if let Some(pl) = forgust_db::ci::list_pipelines(&state.db, p.id, None, None, Some(&full), 1, 0).await?.first() {
+    if let Some(pl) = forgust_db::ci::list_pipelines(&state.db, p.id, None, None, Some(&full), true, 1, 0).await?.first() {
         for b in forgust_db::ci::builds_of_pipeline(&state.db, pl.id).await?.iter().filter(|b| !b.retried) {
             items.push(json!({
                 "id": b.id, "sha": full, "ref": pl.git_ref, "status": b.status, "name": b.name, "allow_failure": b.allow_failure,

@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT p.id, p.project_id, p.iid, p.ref AS git_ref, p.tag, p.sha, p.before_sha, p.source, p.status, p.protected,\n                    p.merge_request_id, p.schedule_id, p.user_id, u.username AS \"username?\", p.commit_title, p.yaml_errors, p.created_at,\n                    p.started_at, p.finished_at, p.updated_at\n             FROM ci_pipelines p LEFT JOIN users u ON u.id = p.user_id WHERE p.project_id = $1 AND ($2::text IS NULL OR p.ref = $2) AND ($3::text IS NULL OR p.status = $3)\n               AND ($4::text IS NULL OR p.sha = $4)\n               -- built-in Renovate and security runs show in the full list, never as a ref's or commit's pipeline\n               AND (($2::text IS NULL AND $4::text IS NULL) OR NOT is_system_source(p.source))\n             ORDER BY p.id DESC LIMIT $5 OFFSET $6",
+  "query": "SELECT p.id, p.project_id, p.iid, p.ref AS git_ref, p.tag, p.sha, p.before_sha, p.source, p.status, p.protected,\n                    p.merge_request_id, p.schedule_id, p.user_id, u.username AS \"username?\", p.commit_title, p.yaml_errors, p.created_at,\n                    p.started_at, p.finished_at, p.updated_at\n             FROM ci_pipelines p LEFT JOIN users u ON u.id = p.user_id WHERE p.project_id = $1 AND ($2::text IS NULL OR p.ref = $2) AND ($3::text IS NULL OR p.status = $3)\n               AND ($4::text IS NULL OR p.sha = $4)\n               -- built-in Renovate and security runs show in the full list, never as a ref's or commit's pipeline\n               AND (($2::text IS NULL AND $4::text IS NULL) OR NOT is_system_source(p.source))\n               AND ($5 OR p.source <> 'parent_pipeline')\n             ORDER BY p.id DESC LIMIT $6 OFFSET $7",
   "describe": {
     "columns": [
       {
@@ -230,6 +230,7 @@
         "Text",
         "Text",
         "Text",
+        "Bool",
         "Int8",
         "Int8"
       ]
@@ -257,5 +258,5 @@
       false
     ]
   },
-  "hash": "5bea1f68300fd18de095e13083a2cec01c24a61964eac5d409393afe753d98ef"
+  "hash": "f2da7144ae11708a5a0491a48035c0cc9edbe64d944367a262a62a4ed6d4c9f9"
 }
