@@ -4943,6 +4943,11 @@ a.status-badge:hover {
   height: 2px;
   background: var(--border-strong);
 }
+/* a stage's icon alone, without the line of text an inline icon sits on: the line between two
+   stages is then level with their middles, not a few pixels under */
+.mini-stage {
+  display: flex;
+}
 .pipeline-row {
   align-items: center;
 }
