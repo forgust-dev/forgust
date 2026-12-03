@@ -16,7 +16,10 @@ commit_name = "Forgust"
 commit_email = "noreply@forgust.local"
 # proxies whose X-Forwarded-For is believed (client IP for rate limits and audit);
 # add your load balancer's network when it is not on this host (else every client
-# looks like the proxy and shares one budget of failed sign-ins)
+# looks like the proxy and shares one budget of failed sign-ins). In Docker a proxy
+# never connects from loopback: list the gateway (a proxy on the host) or the
+# proxy container's address, not a whole range.
+# As an environment variable, a list in brackets: FORGUST_SERVER__TRUSTED_PROXIES="[172.18.0.1/32]"
 trusted_proxies = ["127.0.0.0/8", "::1/128"]
 
 [database]

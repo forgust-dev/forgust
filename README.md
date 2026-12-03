@@ -89,6 +89,7 @@ a default, changed in a `.env` file next to it:
 ```bash
 FORGUST_URL=https://git.example.com   # what browsers type, behind your https reverse proxy
 FORGUST_SSH=git.example.com:2222      # what git clients type for SSH
+FORGUST_TRUSTED_PROXIES=[172.18.0.1/32]  # the reverse proxy's address, as Forgust sees it (see below)
 POSTGRES_PASSWORD=ChangeMe2Something  # before the first start: letters and digits only
 FORGUST_SMTP_URL=smtps://user:pass@smtp.example.com:465
 FORGUST_EMAIL_FROM="Forgust <git@example.com>"
@@ -96,6 +97,14 @@ FORGUST_HTTP_PORT=8080                # host ports
 FORGUST_SSH_PORT=2222
 ```
 
+- **Behind a reverse proxy:** Forgust believes `X-Forwarded-For` only from
+  `FORGUST_TRUSTED_PROXIES`. In Docker the proxy never connects from loopback: a proxy
+  on the host comes through the gateway of Forgust's network, one in a container from
+  that container's address (both in `docker network inspect forgust_default`). List that
+  one address, not a whole range: any container in a trusted range can name its own
+  client address. Left out, every visitor shares the proxy's address, and one client's
+  failed sign-ins lock everyone out. The server logs a warning when it sees forwarding
+  headers from a proxy it does not trust.
 - **Verify the image:** releases are signed and carry an SBOM, see
   [SECURITY.md](SECURITY.md#verifying-a-release).
 - **Configuration:** every key in [`forgust.example.toml`](forgust.example.toml) can

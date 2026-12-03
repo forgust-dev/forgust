@@ -363,6 +363,7 @@ impl ClientIp {
         let trusts = |ip: &std::net::IpAddr| trusted.iter().any(|n| n.contains(ip));
         let mut ip = peer?.to_canonical();
         if !trusts(&ip) {
+            warn_untrusted_proxy(ip, headers);
             return Some(ip);
         }
         // every proxy appends the address it saw: walk back from the nearest
@@ -402,6 +403,40 @@ impl ClientIp {
     /// As stored in audit records and sessions.
     pub fn text(&self) -> Option<String> {
         self.0.map(|ip| ip.to_string())
+    }
+}
+
+/// Whether a proxy says whom it forwards: the headers `ClientIp::resolve`
+/// reads, and the standard one it does not.
+pub(crate) fn forwarded(headers: &axum::http::HeaderMap) -> bool {
+    ["x-forwarded-for", "x-real-ip", "forwarded"].iter().any(|h| headers.contains_key(*h))
+}
+
+/// A caller on this host or a private network: loopback, RFC 1918, carrier-grade
+/// NAT, link-local, IPv6 unique-local.
+pub(crate) fn private_peer(ip: std::net::IpAddr) -> bool {
+    match ip.to_canonical() {
+        std::net::IpAddr::V4(v4) => {
+            let o = v4.octets();
+            v4.is_loopback() || v4.is_private() || v4.is_link_local() || (o[0] == 100 && (o[1] & 0xc0) == 64)
+        }
+        std::net::IpAddr::V6(v6) => v6.is_loopback() || v6.is_unique_local() || v6.is_unicast_link_local(),
+    }
+}
+
+/// Say once that a proxy forwards clients' addresses from a peer that
+/// `trusted_proxies` does not list: every client then looks like that proxy
+/// (one budget of failed sign-ins for all). A private peer only: a client on
+/// the internet sending the header itself is no proxy of ours.
+fn warn_untrusted_proxy(peer: std::net::IpAddr, headers: &axum::http::HeaderMap) {
+    static WARNED: std::sync::Once = std::sync::Once::new();
+    if forwarded(headers) && private_peer(peer) {
+        WARNED.call_once(|| {
+            tracing::warn!(
+                %peer,
+                "a proxy server.trusted_proxies does not list forwards clients' addresses: every client looks like it (rate limits, audit); add its address"
+            )
+        });
     }
 }
 
@@ -485,6 +520,17 @@ mod tests {
         }
         let trusted = ["127.0.0.0/8".parse().unwrap(), "10.0.0.0/8".parse().unwrap()];
         ClientIp::resolve(Some(peer.parse().unwrap()), &h, &trusted).unwrap().to_string()
+    }
+
+    #[test]
+    fn private_peers_are_this_host_and_private_networks() {
+        for ip in ["127.0.0.1", "10.1.2.3", "172.17.0.1", "192.168.1.5", "100.64.0.1", "::1", "fd00::1", "fe80::1", "::ffff:10.0.0.1"] {
+            assert!(super::private_peer(ip.parse().unwrap()), "{ip}");
+        }
+        // public, and the IPv6 forms that only carry an IPv4 address (6to4, NAT64)
+        for ip in ["203.0.113.7", "8.8.8.8", "2001:db8::1", "2002:a00:1::1", "64:ff9b:1::a00:1", "2606:4700::1111"] {
+            assert!(!super::private_peer(ip.parse().unwrap()), "{ip}");
+        }
     }
 
     #[test]
