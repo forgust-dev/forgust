@@ -1332,8 +1332,11 @@ impl Storage for LocalStorage {
             return Err(StorageError::Invalid("bad revision".into()));
         }
         let mut c = self.git(repo);
+        // the authors as `to`'s `.mailmap` names them (`%aN`, `%aE`): one person under two
+        // identities is one; without that file, as they are
+        c.args(["-c", &format!("mailmap.blob={to}:.mailmap")]);
         // one more than asked: whether there were more
-        c.args(["log", "--format=%H%x00%an%x00%ae%x00%at%x1e", &format!("--max-count={}", max + 1)]);
+        c.args(["log", "--format=%H%x00%aN%x00%aE%x00%at%x1e", &format!("--max-count={}", max + 1)]);
         if no_merges {
             c.arg("--no-merges");
         }

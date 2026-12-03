@@ -26,7 +26,7 @@ pub const METRICS: &[(&str, &str)] = &[
     ("pipeline_duration_seconds", "Duration of the pipelines of the last 30 days that passed or failed, by quantile."),
     ("pipelines_30d", "Pipelines of the last 30 days, by status (passed or failed)."),
     ("coverage_percent", "The default branch's latest coverage."),
-    ("contributors_30d", "Commit authors on the default branch in the last 30 days."),
+    ("contributors_30d", "People who committed to the default branch in the last 30 days, bots left out."),
 ];
 
 fn sample(name: &str, labels: &[(&str, &str)], value: Option<f64>) -> Option<Sample> {
@@ -43,6 +43,10 @@ pub async fn samples(state: &AppState, project_id: i64) -> anyhow::Result<Vec<Sa
     let ci = forgust_db::analytics_ci::pipeline_totals(&state.db, &ids, since, "all").await?;
     let coverage = forgust_db::analytics::default_branch_coverage(&state.db, project_id).await?;
     let authors = forgust_db::analytics_people::author_count(&state.db, project_id, since).await?;
+    if authors.is_none() {
+        // never counted (or to count again after an upgrade): the next run has it
+        crate::services::contributors::queue(state, project_id).await;
+    }
     let open = |a: &forgust_db::analytics::OpenAge| (a.week + a.month + a.quarter + a.year + a.older) as f64;
     Ok([
         sample("issue_first_response_seconds", &[], issues.first_response.p50),

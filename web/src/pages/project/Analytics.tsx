@@ -1,7 +1,7 @@
 import { Link, useSearchParams } from "react-router-dom";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useProjectEvents } from "../../shell/live";
-import { api, plural, timeAgo, type S } from "../../api/client";
+import { api, botName, listAnd, plural, timeAgo, type S } from "../../api/client";
 import { Card, ListHead, Q, Stat, Tabs } from "../../components/ui";
 import { CiTab, CoverageTab, ProjectsTab } from "./AnalyticsCi";
 import { Segmented } from "../../components/controls";
@@ -50,6 +50,12 @@ function Contributors({ scope, c }: { scope: Scope; c?: S["Contributors"] }) {
                     <dd>{plural(c.bus_factor, "person", "people")}</dd>
                   </>
                 )}
+                {c.bots.length > 0 && (
+                  <>
+                    <dt title="Their commits are not counted above">Bots</dt>
+                    <dd>{listAnd(c.bots.map((b) => `${botName(b.name)} (${plural(b.commits, "commit")})`))}</dd>
+                  </>
+                )}
               </dl>
               {/* a week's column is its active authors; the new ones are a part of them, on top */}
               <ColumnChart
@@ -72,7 +78,7 @@ function Contributors({ scope, c }: { scope: Scope; c?: S["Contributors"] }) {
               title="Most commits"
               label="Authors with the most commits"
               rows={c.top.slice(0, 10).map((a, i) => ({
-                // one row per commit email: two can share a name
+                // one row per person: two people can share a name if they have accounts
                 key: String(i),
                 label: a.username ? <Link to={`/${a.username}`}>{a.name || a.username}</Link> : a.name,
                 value: a.commits,
@@ -82,7 +88,7 @@ function Contributors({ scope, c }: { scope: Scope; c?: S["Contributors"] }) {
         )}
         {c?.counted && (
           <p className="small faint" style={{ margin: "12px 0 0" }}>
-            Commits of the default branch, merges left out; one person per commit email.
+            Commits of the default branch, merges and bots left out; one person per account or name, as the repository's .mailmap names them.
             {scope.ctx && (
               <>
                 {" "}
