@@ -9685,6 +9685,10 @@ button.test-case-row:hover {
 .chart-plot .recharts-cartesian-axis-line {
   stroke: var(--border-strong);
 }
+/* hairlines on one row of screen pixels, sharp at 125 or 150 % too */
+.chart-plot :is(.recharts-cartesian-grid line, .recharts-cartesian-axis-line) {
+  shape-rendering: crispEdges;
+}
 /* the arrow keys go through the steps once it has focus: its ring from the keyboard only */
 .chart-plot svg:focus {
   outline: none;

@@ -184,7 +184,10 @@ function Tip({
   );
 }
 
-/** The tip's settings: in front, as it is (no motion), always whole inside the chart's width. */
+/**
+ * The tip's settings: in front, as it is (no motion), always whole inside the chart's width, and
+ * above the pointer: never under a finger, over the axis' names or behind a phone's bottom bar.
+ */
 function tip(content: (index?: TooltipIndex) => ReactNode, cursor: object) {
   return (
     <Tooltip
@@ -193,27 +196,44 @@ function tip(content: (index?: TooltipIndex) => ReactNode, cursor: object) {
       isAnimationActive={false}
       offset={14}
       allowEscapeViewBox={{ x: false, y: true }}
+      reverseDirection={{ x: false, y: true }}
       wrapperStyle={{ zIndex: 5, outline: "none" }}
     />
   );
 }
 
-/** The column of a top part: its two upper corners rounded. */
-function roundedTop(x: number, y: number, w: number, h: number) {
+/**
+ * A column on whole screen pixels, so that its sides and the gaps stay sharp and even at 125 or
+ * 150 % (Recharts places them between two): its left side, its width (the same for every column),
+ * its top and its foot; `gap` leaves the card's color under it, `round` rounds its upper corners.
+ */
+function column(x: number, y: number, width: number, height: number, gap: boolean, round: boolean) {
+  const d = window.devicePixelRatio || 1;
+  const snap = (v: number) => Math.round(v * d) / d;
+  const left = snap(x);
+  const w = Math.max(1, Math.round(width * d)) / d;
+  const top = snap(y);
+  const h = snap(y + height) - (gap ? Math.round(GAP * d) / d : 0) - top;
+  if (!(h > 0)) return null;
+  if (!round) return `M${left},${top}h${w}v${h}h${-w}Z`;
   const r = Math.min(4, w / 2, h);
-  return `M${x},${y + h}V${y + r}Q${x},${y} ${x + r},${y}H${x + w - r}Q${x + w},${y} ${x + w},${y + r}V${y + h}Z`;
+  return `M${left},${top + h}V${top + r}Q${left},${top} ${left + r},${top}H${left + w - r}Q${left + w},${top} ${left + w},${top + r}V${top + h}Z`;
+}
+
+/** A series' column, side by side with the others': its top rounded. */
+function single(props: BarShapeProps) {
+  const d = column(props.x, props.y, props.width, props.height, false, true);
+  return d && <path d={d} fill={props.fill} />;
 }
 
 /** A stacked part: the card's color between it and the part under it; the top part rounded. */
 function part(j: number) {
   return function Part(props: BarShapeProps) {
-    const { x, y, width, height, fill } = props;
     const values = (props.payload as Point).values;
     const under = values.slice(0, j).some((v) => (v ?? 0) > 0);
     const over = values.slice(j + 1).some((v) => (v ?? 0) > 0);
-    const h = height - (under ? GAP : 0);
-    if (!(h > 0 && width > 0)) return null;
-    return <path d={over ? `M${x},${y}h${width}v${h}h${-width}Z` : roundedTop(x, y, width, h)} fill={fill} />;
+    const d = column(props.x, props.y, props.width, props.height, under, !over);
+    return d && <path d={d} fill={props.fill} />;
   };
 }
 
@@ -273,7 +293,7 @@ export function ColumnChart({
               name={s.label}
               fill={COLOR[s.tone]}
               isAnimationActive={false}
-              {...(stacked ? { stackId: "all", shape: part(j) } : { radius: [4, 4, 0, 0] as [number, number, number, number] })}
+              {...(stacked ? { stackId: "all", shape: part(j) } : { shape: single })}
             />
           ))}
         </BarChart>
