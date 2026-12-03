@@ -78,6 +78,8 @@ paths:
 
 # Numbers
 - A breakdown is a grey bar per part, largest first; empty parts are one line
+- Numbers over time are `ColumnChart` and `LineChart` (`components/charts.tsx`, drawn by Recharts, never its own tooltip or legend): a series in the tone of what it counts, columns side by side or `stacked` when they are the parts of a whole (pipelines by outcome), round values on the axis, a step's values in one tip (hover, tap, arrow keys), weeks named "Week of …" (`per="week"`); no chart moves
+- Recharts is about 450 kB: only pages loaded on their own (`chunk`) import `components/charts.tsx`; a page of the main bundle loads it with `chunk` and waits for it with its data (`useChunk`, the Overview's Activity); `components/numbers.ts` writes durations, days and percentages without it
 
 # Checking
 - Check new UI in light and dark, at desktop width and at 390 px

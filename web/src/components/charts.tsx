@@ -1,12 +1,21 @@
-import type { ReactNode } from "react";
+import { useId, type ReactNode } from "react";
 import { Link } from "react-router-dom";
-import type { S } from "../api/client";
+import { Area, Bar, BarChart, CartesianGrid, ComposedChart, Line, Tooltip, XAxis, YAxis, type BarShapeProps, type DotItemDotProps, type TooltipIndex } from "recharts";
+import { bytes, type S } from "../api/client";
 import { Badge } from "./ui";
+import { span } from "./numbers";
 
-/* Small charts drawn in SVG and HTML, on the site's tokens (no chart library).
- * A series takes the tone of what it counts (opened green, merged violet,
- * closed grey); a value shows on hover (`<title>`), and each chart has a
- * sentence for screen readers. Shown on the `/-/ui` page. */
+export { day, percent, points, span } from "./numbers";
+
+/* The site's charts. Columns and lines are drawn by Recharts (about 450 kB): only pages loaded
+ * on their own import this file, and the Overview, in the main bundle, loads it as a chunk
+ * (`numbers.ts` writes the numbers without it). Breakdowns, a pipeline's jobs and moments in
+ * time stay rows in HTML, their names often links.
+ *
+ * A series takes the tone of what it counts (opened green, merged violet, closed grey); text
+ * keeps the text's colors. Each step's values show in one tip, on hover, on a tap and with the
+ * arrow keys once the chart has focus; each chart has a sentence for screen readers. Nothing
+ * moves as the data changes. Shown on the `/-/ui` page. */
 
 /** What a series counts, as a tone: its color is the color of that state. */
 export type SeriesTone = "ok" | "danger" | "warn" | "info" | "merged" | "neutral";
@@ -14,7 +23,20 @@ export type Series = { label: string; tone: SeriesTone };
 /** One step of the x axis (a week, a day): its name and a value per series (`null`: none). */
 export type Point = { label: string; values: (number | null)[] };
 
-const top = (points: Point[]) => Math.max(0, ...points.flatMap((p) => p.values.map((v) => v ?? 0)));
+/** The marks' color of each tone (the legend and the tips use `.chart-tone-*`). */
+const COLOR: Record<SeriesTone, string> = {
+  ok: "var(--ok)",
+  danger: "var(--danger)",
+  warn: "var(--warn)",
+  info: "var(--info)",
+  merged: "var(--merged)",
+  neutral: "var(--chart-other)",
+};
+
+/** The x axis' band under the plot, for its names. */
+const AXIS = 22;
+/** The card's color between two stacked parts. */
+const GAP = 2;
 
 /** Title, sentence and legend above a chart. */
 function ChartHead({ title, sub, series }: { title: ReactNode; sub?: ReactNode; series: Series[] }) {
@@ -36,17 +58,167 @@ function ChartHead({ title, sub, series }: { title: ReactNode; sub?: ReactNode; 
   );
 }
 
-function Axis({ points }: { points: Point[] }) {
-  if (points.length === 0) return null;
+/** A plot with nothing to draw: its place kept, and why it is empty. */
+function Empty({ height }: { height: number }) {
   return (
-    <div className="chart-axis small faint">
-      <span>{points[0].label}</span>
-      {points.length > 1 && <span>{points[points.length - 1].label}</span>}
+    <div className="chart-empty" style={{ height }}>
+      <span className="small faint">Nothing in this period</span>
     </div>
   );
 }
 
-/** Columns per step, the series side by side. */
+/** What the numbers of an axis are: counts and percentages, durations (seconds), sizes (bytes). */
+type Kind = "number" | "time" | "bytes";
+const kindOf = (format: (v: number) => string): Kind => (format === span ? "time" : format === bytes ? "bytes" : "number");
+
+/** The steps of a duration axis, in seconds: whole seconds, minutes, hours, days, then whole weeks
+ *  (past a week `span` writes weeks and months, which days such as 5 or 30 would not be on). */
+const WEEK = 604800;
+const TIME_STEPS = [1, 2, 5, 10, 15, 30, 60, 120, 300, 600, 900, 1800, 3600, 7200, 10800, 21600, 43200, 86400, 172800, WEEK, 2 * WEEK, 4 * WEEK];
+
+/** A round step of at least `raw`: 1, 2, 2.5 or 5 times a power of ten of `unit` (2.5 not for whole
+ *  numbers, nor under 1: 0.25 takes two decimals, and the formats write one). */
+function roundStep(raw: number, unit: number, whole: boolean) {
+  const r = raw / unit;
+  if (whole && r <= 1) return unit;
+  const p = 10 ** Math.floor(Math.log10(r));
+  const f = r / p;
+  const m = f <= 1 ? 1 : f <= 2 ? 2 : f <= 2.5 && p >= (whole ? 10 : 1) ? 2.5 : f <= 5 ? 5 : 10;
+  return m * p * unit;
+}
+
+/** A step for about three spaces between `lo` and `hi`, round in the axis' unit. */
+function stepFor(lo: number, hi: number, kind: Kind, whole: boolean) {
+  // nothing but zeros: one of the unit
+  const raw = hi > lo ? (hi - lo) / 3 : 1;
+  if (kind === "time") return TIME_STEPS.find((s) => s >= raw) ?? roundStep(raw, WEEK, true);
+  if (kind === "bytes") {
+    const unit = 1024 ** Math.max(0, Math.floor(Math.log(Math.max(1, hi)) / Math.log(1024)));
+    return roundStep(raw, unit, unit === 1);
+  }
+  return roundStep(raw, 1, whole);
+}
+
+/**
+ * The value axis: from zero (counts, durations) or around the values (a percentage that moves
+ * little), to a round step past the highest, `top` at most (100 for a percentage).
+ */
+function scale(values: number[], kind: Kind, fromZero: boolean, top?: number): { domain: [number, number]; ticks: number[] } {
+  const high = Math.max(...values);
+  const low = Math.min(...values);
+  const whole = values.every(Number.isInteger);
+  let lo = 0;
+  let hi = high;
+  if (!fromZero) {
+    const pad = high > low ? (high - low) * 0.2 : Math.max(Math.abs(high) * 0.02, 0.5);
+    lo = Math.max(0, low - pad);
+    hi = high + pad;
+  }
+  const step = stepFor(lo, hi, kind, whole);
+  lo = Math.floor(lo / step) * step;
+  hi = Math.max(lo + step, Math.ceil(hi / step) * step);
+  if (top != null && hi > top) hi = Math.max(top, lo + step);
+  const ticks: number[] = [];
+  for (let i = 0; lo + i * step <= hi + step / 1e6; i++) ticks.push(Number((lo + i * step).toFixed(9)));
+  return { domain: [lo, hi], ticks };
+}
+
+/** An axis' value: round, so without a trailing ".0" ("5 KB", not "5.0 KB"); a duration of whole
+ *  weeks in weeks ("8 weeks", where `span` would round 60 days to "9 weeks" or "2 months"). */
+const tick = (format: (v: number) => string) => (v: number) =>
+  v === 0 ? "0" : format === span && v >= 2 * WEEK && v % WEEK === 0 ? `${v / WEEK} weeks` : format(v).replace(/(\d)\.0(?!\d)/, "$1");
+
+/** The axes' common settings: names and values in the faint text, a line under the plot only;
+ *  the steps' names evenly spaced, the latest always there. */
+function Axes({ values, format, fromZero = true, top, line }: { values: number[]; format: (v: number) => string; fromZero?: boolean; top?: number; line?: boolean }) {
+  const s = scale(values, kindOf(format), fromZero, top);
+  return (
+    <>
+      <CartesianGrid vertical={false} />
+      <XAxis
+        dataKey="label"
+        height={AXIS}
+        tickLine={false}
+        tickMargin={6}
+        interval="equidistantPreserveEnd"
+        minTickGap={16}
+        {...(line ? { scale: "point" as const, padding: { left: 6, right: 6 } } : {})}
+      />
+      <YAxis width="auto" domain={s.domain} ticks={s.ticks} axisLine={false} tickLine={false} tickMargin={6} tickFormatter={tick(format)} />
+    </>
+  );
+}
+
+/** A step's tip: its name (and a stack's total), then each series' value, the value first. */
+function Tip({
+  index,
+  points,
+  series,
+  format,
+  per,
+  stacked,
+}: {
+  index?: TooltipIndex;
+  points: Point[];
+  series: Series[];
+  format: (v: number) => string;
+  per?: "week";
+  stacked?: boolean;
+}) {
+  const p = index == null ? undefined : points[Number(index)];
+  if (!p) return null;
+  return (
+    <div className="chart-tip">
+      <div className="chart-tip-head">
+        <span>{per === "week" ? `Week of ${p.label}` : p.label}</span>
+        {stacked && series.length > 1 && <strong>{format(p.values.reduce<number>((a, v) => a + (v ?? 0), 0))}</strong>}
+      </div>
+      {series.map((s, j) => (
+        <div key={s.label} className="chart-tip-row">
+          <i className={`dot chart-tone-${s.tone}`} aria-hidden />
+          <strong>{p.values[j] == null ? "–" : format(p.values[j] as number)}</strong>
+          <span>{s.label}</span>
+        </div>
+      ))}
+    </div>
+  );
+}
+
+/** The tip's settings: in front, as it is (no motion), always whole inside the chart's width. */
+function tip(content: (index?: TooltipIndex) => ReactNode, cursor: object) {
+  return (
+    <Tooltip
+      content={(p) => content(p.activeIndex)}
+      cursor={cursor}
+      isAnimationActive={false}
+      offset={14}
+      allowEscapeViewBox={{ x: false, y: true }}
+      wrapperStyle={{ zIndex: 5, outline: "none" }}
+    />
+  );
+}
+
+/** The column of a top part: its two upper corners rounded. */
+function roundedTop(x: number, y: number, w: number, h: number) {
+  const r = Math.min(4, w / 2, h);
+  return `M${x},${y + h}V${y + r}Q${x},${y} ${x + r},${y}H${x + w - r}Q${x + w},${y} ${x + w},${y + r}V${y + h}Z`;
+}
+
+/** A stacked part: the card's color between it and the part under it; the top part rounded. */
+function part(j: number) {
+  return function Part(props: BarShapeProps) {
+    const { x, y, width, height, fill } = props;
+    const values = (props.payload as Point).values;
+    const under = values.slice(0, j).some((v) => (v ?? 0) > 0);
+    const over = values.slice(j + 1).some((v) => (v ?? 0) > 0);
+    const h = height - (under ? GAP : 0);
+    if (!(h > 0 && width > 0)) return null;
+    return <path d={over ? `M${x},${y}h${width}v${h}h${-width}Z` : roundedTop(x, y, width, h)} fill={fill} />;
+  };
+}
+
+/** Columns per step: the series side by side, or stacked when they are the parts of a whole
+ *  (pipelines by outcome). Without axes, a strip of columns in a card (the Overview's). */
 export function ColumnChart({
   title,
   sub,
@@ -54,43 +226,75 @@ export function ColumnChart({
   points,
   format = String,
   height = 120,
+  stacked = false,
+  per,
+  axes = true,
 }: {
   title: ReactNode;
   sub?: ReactNode;
   series: Series[];
   points: Point[];
   format?: (v: number) => string;
+  /** The plot's height, the axis' names under it. */
   height?: number;
+  stacked?: boolean;
+  /** Each step is a week (its tip says "Week of Nov 24"). */
+  per?: "week";
+  axes?: boolean;
 }) {
-  const max = top(points);
-  const said = series.map((s, i) => `${s.label} ${points.reduce((a, p) => a + (p.values[i] ?? 0), 0)}`).join(", ");
+  const said = series.map((s, j) => `${s.label} ${points.reduce((a, p) => a + (p.values[j] ?? 0), 0)}`).join(", ");
+  const heights = stacked ? points.map((p) => p.values.reduce<number>((a, v) => a + (v ?? 0), 0)) : points.flatMap((p) => p.values.map((v) => v ?? 0));
+  const full = height + (axes ? AXIS : 0);
   return (
     <figure className="chart" aria-label={`${typeof title === "string" ? title : "Chart"}: ${said}`}>
       <ChartHead title={title} sub={sub} series={series} />
-      <div className="chart-plot" style={{ height }}>
-        {max > 0 ? <span className="chart-max small faint">{format(max)}</span> : <span className="chart-empty small faint">Nothing in this period</span>}
-        {/* as the admin's pipelines per day: a step's values in its tip (HoverCards styles the title), its columns lit on hover */}
-        <div className="chart-cols" aria-hidden>
-          {points.map((p, i) => (
-            <div
-              key={i}
-              className="chart-step"
-              title={`${p.label}\n${series.map((s, j) => `${s.label}: ${p.values[j] == null ? "–" : format(p.values[j] as number)}`).join("\n")}`}
-            >
-              {series.map((s, j) => {
-                const v = p.values[j] ?? 0;
-                return <span key={j} className={`chart-col chart-tone-${s.tone}`} style={{ height: `${max > 0 ? (v / max) * 100 : 0}%` }} />;
-              })}
-            </div>
+      {Math.max(0, ...heights) === 0 ? (
+        <Empty height={full} />
+      ) : (
+        <BarChart
+          className="chart-plot"
+          data={points}
+          responsive
+          style={{ width: "100%", height: full }}
+          margin={{ top: axes ? 6 : 0, right: axes ? 2 : 0, bottom: 0, left: 0 }}
+          barCategoryGap="20%"
+          barGap={GAP}
+          maxBarSize={24}
+          aria-label="The values, with the arrow keys"
+        >
+          {axes ? <Axes values={heights} format={format} /> : <YAxis hide domain={[0, "dataMax"]} />}
+          {/* a strip without axes keeps the line under it: a week without a column still shows */}
+          {!axes && <XAxis dataKey="label" height={1} tick={false} tickLine={false} />}
+          {tip((i) => <Tip index={i} points={points} series={series} format={format} per={per} stacked={stacked} />, { fill: "var(--bg-hover)", stroke: "none" })}
+          {series.map((s, j) => (
+            <Bar
+              key={s.label}
+              dataKey={(p: Point) => p.values[j] ?? 0}
+              name={s.label}
+              fill={COLOR[s.tone]}
+              isAnimationActive={false}
+              {...(stacked ? { stackId: "all", shape: part(j) } : { radius: [4, 4, 0, 0] as [number, number, number, number] })}
+            />
           ))}
-        </div>
-      </div>
-      <Axis points={points} />
+        </BarChart>
+      )}
     </figure>
   );
 }
 
-/** A line per series; a step without a value breaks the line. */
+/** The 8 px dot of a point, ringed with the card's color where it crosses a line. */
+function Marker({ cx, cy, color }: { cx?: number; cy?: number; color: string }) {
+  if (cx == null || cy == null) return null;
+  return (
+    <g>
+      <circle cx={cx} cy={cy} r={6} fill="var(--bg)" />
+      <circle cx={cx} cy={cy} r={4} fill={color} />
+    </g>
+  );
+}
+
+/** A line per series; a step without a value breaks the line, and a value alone between two
+ *  steps without one is a dot. A single series from zero gets a wash of its tone under it. */
 export function LineChart({
   title,
   sub,
@@ -99,68 +303,85 @@ export function LineChart({
   format = String,
   height = 120,
   fromZero = true,
+  top,
+  per,
 }: {
   title: ReactNode;
   sub?: ReactNode;
   series: Series[];
   points: Point[];
   format?: (v: number) => string;
+  /** The plot's height, the axis' names under it. */
   height?: number;
   /** Start the axis at zero (durations, counts), or a little under the lowest value (a percentage that moves little). */
   fromZero?: boolean;
+  /** The highest the values can be (100 for a percentage): the axis stops there. */
+  top?: number;
+  /** Each step is a week (its tip says "Week of Nov 24"). */
+  per?: "week";
 }) {
+  const wash = `chart-wash-${useId().replace(/[^a-zA-Z0-9_-]/g, "")}`;
   const values = points.flatMap((p) => p.values.filter((v): v is number => v != null));
-  const high = Math.max(0, ...values);
-  const low = fromZero || values.length === 0 ? 0 : Math.max(0, Math.min(...values) - Math.max(1, (high - Math.min(...values)) * 0.25));
-  // a little room above the highest point
-  const max = low + (high - low) * 1.1;
-  const n = points.length;
-  const x = (i: number) => (n === 1 ? 50 : (i / (n - 1)) * 100);
-  const y = (v: number) => (max > low ? 100 - ((v - low) / (max - low)) * 100 : 100);
-  const runs = (j: number) => {
-    const out: string[][] = [];
-    let run: string[] = [];
-    points.forEach((p, i) => {
-      const v = p.values[j];
-      if (v == null) {
-        if (run.length) out.push(run);
-        run = [];
-      } else run.push(`${x(i)},${y(v)}`);
-    });
-    if (run.length) out.push(run);
-    return out;
-  };
-  const any = points.some((p) => p.values.some((v) => v != null));
+  const washed = series.length === 1 && fromZero;
+  const full = height + AXIS;
+  /** A value alone, between two steps without one: no line reaches it. */
+  const alone = (j: number) =>
+    function Alone(props: DotItemDotProps) {
+      const i = props.index;
+      return points[i]?.values[j] != null && points[i - 1]?.values[j] == null && points[i + 1]?.values[j] == null ? (
+        <Marker key={i} cx={props.cx} cy={props.cy} color={COLOR[series[j].tone]} />
+      ) : null;
+    };
   return (
-    <figure className="chart" aria-label={`${typeof title === "string" ? title : "Chart"}${any ? "" : ": no data"}`}>
+    <figure className="chart" aria-label={`${typeof title === "string" ? title : "Chart"}${values.length ? "" : ": no data"}`}>
       <ChartHead title={title} sub={sub} series={series} />
-      <div className="chart-plot" style={{ height }}>
-        {any ? <span className="chart-max small faint">{format(high)}</span> : <span className="chart-empty small faint">Nothing in this period</span>}
-        {any && low > 0 && <span className="chart-min small faint">{format(low)}</span>}
-        <svg width="100%" height="100%" viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden>
-          <line className="chart-grid" x1="0" x2="100" y1={y(high)} y2={y(high)} vectorEffect="non-scaling-stroke" />
-          {series.map((s, j) =>
-            runs(j).map((r, k) => <polyline key={`${j}-${k}`} className={`chart-line chart-tone-${s.tone}`} points={r.join(" ")} vectorEffect="non-scaling-stroke" />),
+      {values.length === 0 ? (
+        <Empty height={full} />
+      ) : (
+        <ComposedChart
+          className="chart-plot"
+          data={points}
+          responsive
+          style={{ width: "100%", height: full }}
+          margin={{ top: 6, right: 2, bottom: 0, left: 0 }}
+          aria-label="The values, with the arrow keys"
+        >
+          {washed && (
+            <defs>
+              <linearGradient id={wash} x1="0" y1="0" x2="0" y2="1">
+                <stop offset="0" stopColor={COLOR[series[0].tone]} stopOpacity={0.16} />
+                <stop offset="1" stopColor={COLOR[series[0].tone]} stopOpacity={0.02} />
+              </linearGradient>
+            </defs>
           )}
-        </svg>
-        {/* the points in HTML: round whatever the chart's width */}
-        {points.map((p, i) =>
-          series.map((s, j) =>
-            p.values[j] == null ? null : (
-              <span
-                key={`${i}-${j}`}
-                className={`dot chart-point${n > 20 ? " dense" : ""} chart-tone-${s.tone}`}
-                style={{
-                  left: `${x(i)}%`,
-                  top: `${y(p.values[j] as number)}%`,
-                }}
-                title={`${p.label}\n${s.label}: ${format(p.values[j] as number)}`}
-              />
-            ),
-          ),
-        )}
-      </div>
-      <Axis points={points} />
+          <Axes values={values} format={format} fromZero={fromZero} top={top} line />
+          {tip((i) => <Tip index={i} points={points} series={series} format={format} per={per} />, { stroke: "var(--border-strong)", strokeWidth: 1 })}
+          {washed && (
+            <Area
+              type="monotone"
+              dataKey={(p: Point) => p.values[0]}
+              stroke="none"
+              fill={`url(#${wash})`}
+              isAnimationActive={false}
+              activeDot={false}
+              tooltipType="none"
+            />
+          )}
+          {series.map((s, j) => (
+            <Line
+              key={s.label}
+              type="monotone"
+              dataKey={(p: Point) => p.values[j]}
+              name={s.label}
+              stroke={COLOR[s.tone]}
+              strokeWidth={2}
+              dot={alone(j)}
+              activeDot={(p) => <Marker cx={p.cx} cy={p.cy} color={COLOR[s.tone]} />}
+              isAnimationActive={false}
+            />
+          ))}
+        </ComposedChart>
+      )}
     </figure>
   );
 }
@@ -252,38 +473,6 @@ export function Timeline({ from, to, marks, label }: { from: Date; to: Date; mar
       </div>
     </figure>
   );
-}
-
-/** A duration in seconds in its largest unit: "40 min", "3.5 h", "2.1 days", "5 weeks". */
-export function span(secs?: number | null): string {
-  if (secs == null) return "–";
-  // one decimal under 10, without a trailing ".0"
-  const n = (v: number) => (v < 10 ? String(Number(v.toFixed(1))) : String(Math.round(v)));
-  const m = secs / 60;
-  if (m < 1) return `${Math.round(secs)} s`;
-  if (m < 60) return `${Math.round(m)} min`;
-  const h = m / 60;
-  if (h < 23.95) return `${n(h)} h`;
-  const d = h / 24;
-  if (d < 14) return `${n(d)} day${n(d) === "1" ? "" : "s"}`;
-  const w = d / 7;
-  return w < 9 ? `${Math.round(w)} weeks` : `${Math.round(d / 30)} months`;
-}
-
-/** A day (`YYYY-MM-DD`, a week's Monday) on a chart's axis: "Nov 24". */
-export function day(d: string): string {
-  return new Date(`${d}T00:00:00`).toLocaleDateString(undefined, { month: "short", day: "numeric" });
-}
-
-/** A share in percent, one decimal: "84.4 %"; of nothing: "–". */
-export function percent(n?: number | null, of = 100): string {
-  return n == null || of <= 0 ? "–" : `${Math.round((n / of) * 1000) / 10} %`;
-}
-
-/** A change in percentage points: "+1.2 pts", "−0.4 pts", "no change". */
-export function points(d: number): string {
-  const r = Math.round(d * 10) / 10;
-  return r === 0 ? "no change" : `${r > 0 ? "+" : "−"}${Math.abs(r)} pts`;
 }
 
 /** How long jobs waited for a runner, by the tags they asked for (a project's CI, the admin overview). */

@@ -9625,75 +9625,6 @@ button.test-case-row:hover {
   margin: 0;
 }
 
-/* admin: pipelines per day, stacked by outcome */
-.pipe-chart {
-  margin: 0;
-}
-.pipe-chart-head {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  margin-bottom: 8px;
-}
-.pipe-legend {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px 6px;
-  color: var(--text-muted);
-}
-.pipe-legend i {
-  display: inline-block;
-  flex: none; /* a flex item: without it, a narrow legend squeezes the dot into an oval */
-  width: var(--dot);
-  height: var(--dot);
-  margin-left: 6px;
-  border-radius: 50%;
-}
-.pipe-legend i.ok,
-.pipe-bar .pipe-seg.ok {
-  background: var(--ok);
-}
-.pipe-legend i.bad,
-.pipe-bar .pipe-seg.bad {
-  background: var(--danger);
-}
-.pipe-legend i.other,
-.pipe-bar .pipe-seg.other {
-  background: var(--chart-other);
-}
-.pipe-bars {
-  display: flex;
-  align-items: flex-end;
-  gap: 2px;
-  height: 120px;
-  padding-bottom: 1px;
-  border-bottom: 1px solid var(--border-strong);
-}
-.pipe-bar {
-  display: flex;
-  flex: 1;
-  flex-direction: column-reverse;
-  gap: 2px;
-  height: 100%;
-  min-width: 4px;
-  cursor: default;
-}
-.pipe-bar .pipe-seg {
-  display: block;
-  width: 100%;
-}
-.pipe-bar .pipe-seg:last-child {
-  border-radius: 4px 4px 0 0;
-}
-.pipe-bar:hover .pipe-seg {
-  filter: brightness(1.15);
-}
-.pipe-axis {
-  display: flex;
-  justify-content: space-between;
-  margin-top: 4px;
-}
-
 /* charts (components/charts.tsx): a series in the tone of what it counts */
 .chart {
   margin: 0;
@@ -9734,87 +9665,71 @@ button.test-case-row:hover {
 .chart-tone-neutral {
   color: var(--chart-other);
 }
+/* the plot (Recharts): its names and values in the faint text, solid hairlines, the line under
+   it a step stronger */
 .chart-plot {
-  position: relative;
-  border-bottom: 1px solid var(--border-strong);
+  font: 11px/1 var(--sans);
+  font-variant-numeric: tabular-nums;
+  -webkit-tap-highlight-color: transparent;
 }
+.chart-plot .recharts-text {
+  fill: var(--text-faint);
+}
+/* what is drawn at its edges (a point's ring at the top) is never cut */
 .chart-plot svg {
-  display: block;
   overflow: visible;
 }
-.chart-max {
-  position: absolute;
-  top: -2px;
-  right: 0;
-  padding-left: 6px;
-  background: var(--bg);
-  line-height: 1;
-  transform: translateY(-50%);
-}
-.chart-min {
-  position: absolute;
-  right: 0;
-  bottom: 2px;
-  padding-left: 6px;
-  background: var(--bg);
-  line-height: 1;
-}
-.chart-grid {
+.chart-plot .recharts-cartesian-grid line {
   stroke: var(--border);
-  stroke-dasharray: 3 3;
 }
-/* columns: a step per period, its series side by side (the admin's pipelines per day) */
-.chart-cols {
-  position: absolute;
-  inset: 0;
-  display: flex;
-  gap: 2px;
-  border-top: 1px dashed var(--border);
+.chart-plot .recharts-cartesian-axis-line {
+  stroke: var(--border-strong);
 }
-.chart-step {
-  display: flex;
-  flex: 1;
-  align-items: flex-end;
-  justify-content: center;
-  gap: 1px;
-  min-width: 3px;
-  padding: 0 2px;
-  cursor: default;
+/* the arrow keys go through the steps once it has focus: its ring from the keyboard only */
+.chart-plot svg:focus {
+  outline: none;
 }
-.chart-col {
-  flex: 1;
-  max-width: 24px;
-  border-radius: 3px 3px 0 0;
-  background: currentColor;
-}
-.chart-step:hover .chart-col {
-  filter: brightness(1.15);
-}
-.chart-line {
-  fill: none;
-  stroke: currentColor;
-  stroke-width: 2;
-  stroke-linejoin: round;
-  stroke-linecap: round;
-}
-.chart-point {
-  position: absolute;
-  background: currentColor;
-  box-shadow: 0 0 0 2px var(--bg);
-  transform: translate(-50%, -50%);
-  cursor: default;
-}
-/* a year of weeks: smaller points, so they do not run into each other */
-.chart-point.dense {
-  width: 5px;
-  height: 5px;
-  box-shadow: none;
+.chart-plot svg:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+  border-radius: var(--radius-sm);
 }
 .chart-empty {
-  position: absolute;
-  inset: 0;
   display: grid;
   place-items: center;
+  border-bottom: 1px solid var(--border-strong);
+}
+/* a step's values, on the card's surface as the hover cards: the number first, then its name */
+.chart-tip {
+  min-width: 120px;
+  padding: 8px 10px;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius);
+  background: var(--bg);
+  box-shadow: var(--shadow-pop);
+  font-size: 12px;
+  line-height: 1.4;
+  white-space: nowrap;
+}
+.chart-tip-head {
+  display: flex;
+  justify-content: space-between;
+  gap: 16px;
+  margin-bottom: 4px;
+  color: var(--text-muted);
+}
+.chart-tip-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.chart-tip strong {
+  color: var(--text);
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+.chart-tip-row span {
+  color: var(--text-muted);
 }
 .chart-axis {
   display: flex;

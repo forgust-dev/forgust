@@ -69,6 +69,8 @@ export function CiTab({ scope, days }: { scope: Scope; days: Period }) {
                   <ColumnChart
                     title="Per week"
                     sub={`${pl.total} in the period`}
+                    stacked
+                    per="week"
                     series={[
                       { label: "Passed", tone: "ok" },
                       { label: "Failed", tone: "danger" },
@@ -80,6 +82,7 @@ export function CiTab({ scope, days }: { scope: Scope; days: Period }) {
                 <Card title="Duration">
                   <LineChart
                     title="Per week"
+                    per="week"
                     series={[
                       { label: "Median", tone: "info" },
                       { label: "95th percentile", tone: "neutral" },
@@ -133,6 +136,7 @@ export function CiTab({ scope, days }: { scope: Scope; days: Period }) {
                 <Card title="Artifacts">
                   <ColumnChart
                     title="Uploaded per week"
+                    per="week"
                     sub={bytes(weeks.reduce((n, w) => n + w.artifact_bytes, 0))}
                     series={[{ label: "Artifacts", tone: "neutral" }]}
                     points={weeks.map((w) => ({ label: w.label, values: [w.artifact_bytes] }))}
@@ -249,6 +253,7 @@ export function CoverageTab({ ctx, days }: { ctx: Ctx; days: Period }) {
                   }))}
                   format={(v) => percent(v)}
                   fromZero={false}
+                  top={100}
                 />
               </Card>
               {c.jobs.length > 0 && (

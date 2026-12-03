@@ -28,7 +28,8 @@ import {
 } from "lucide-react";
 import { api, bytes, encPath, filesLink, listAnd, plural, qs, refLink, refName, timeAgo, type S } from "../../api/client";
 import { Avatar, awaiting, Badge, Spinner, StateBadge, Tile } from "../../components/ui";
-import { ColumnChart, day } from "../../components/charts";
+import { day } from "../../components/numbers";
+import { chunk, useChunk } from "../../lazy";
 import { useProjectEvents } from "../../shell/live";
 import { NotificationBell } from "../../components/Notifications";
 import { useSession } from "../../session";
@@ -54,6 +55,11 @@ const hostPath = (u: string) => {
     return u;
   }
 };
+
+/** Activity's chart: the chart library is no part of the main bundle, so it loads with the
+ *  Overview, which waits for it as for its data. */
+const chartCode = chunk(() => import("../../components/charts"));
+type Charts = Awaited<ReturnType<typeof chartCode.preload>>;
 
 /** Whether the project's code is there to read: the full Overview, the header's Clone. */
 const withCode = (p: S["ProjectDetail"]) => p.can_read_code && !p.empty_repo;
@@ -184,9 +190,18 @@ function CodeOverview({ ctx }: { ctx: Ctx }) {
   const pictures = useFirstPictures(readme.data?.html);
   const forYou = useForYou(ctx, releases.data?.[0]);
   const contributors = useContributors(ctx);
+  const charts = useChunk(chartCode);
+  // Activity draws a chart once the commits are counted (now or later), unless there are none
+  const charted = !!contributors.data && !(contributors.data.counted && contributors.data.commits === 0);
   // asked now and not waited for (slow on a big repository): its rows keep their place
   useRepoStats(p.id, ref);
-  if ([pipeline, entries.resolved, entries.root, readme, releases, milestones, branches, open, contributors].some(awaiting) || !pictures || forYou.pending) return <Spinner page />;
+  if (
+    [pipeline, entries.resolved, entries.root, readme, releases, milestones, branches, open, contributors].some(awaiting) ||
+    !pictures ||
+    forYou.pending ||
+    (charted && charts === undefined)
+  )
+    return <Spinner page />;
   return (
     <div className="repo-layout overview">
       <div className="repo-main stack">
@@ -196,7 +211,7 @@ function CodeOverview({ ctx }: { ctx: Ctx }) {
         {readme.data && <ReadmeCard ctx={ctx} gitRef={ref} readme={readme.data} />}
       </div>
       <div className="overview-side">
-        <ActivityCard ctx={ctx} c={contributors.data} />
+        <ActivityCard ctx={ctx} c={contributors.data} charts={charts} />
         <WhereItIs ctx={ctx} pipeline={pipeline.data?.[0]} release={releases.data?.[0]} milestone={shownMilestone(milestones.data)} />
         <AboutCard ctx={ctx} gitRef={ref} />
         <RepoLanguages ctx={ctx} gitRef={ref} />
@@ -371,7 +386,7 @@ function useContributors(ctx: Ctx) {
  * committed to the default branch each week of the last 20, how many commits, the most active.
  * Its place is kept while the commits are counted; a server without the count shows none.
  */
-function ActivityCard({ ctx, c }: { ctx: Ctx; c?: S["Contributors"] }) {
+function ActivityCard({ ctx, c, charts }: { ctx: Ctx; c?: S["Contributors"]; charts: Charts | null | undefined }) {
   if (!c) return null;
   const ref = ctx.p.default_branch ?? "main";
   const shown = c.top.slice(0, 3);
@@ -386,13 +401,18 @@ function ActivityCard({ ctx, c }: { ctx: Ctx; c?: S["Contributors"] }) {
         <p>No commit on {ref} in the last 20 weeks.</p>
       ) : (
         <>
-          <ColumnChart
-            title="People who committed"
-            sub="each week"
-            series={[{ label: "People", tone: "neutral" }]}
-            points={c.weeks.map((w) => ({ label: day(w.week), values: [w.active] }))}
-            height={48}
-          />
+          {/* without its code (it could not be loaded), the sentences alone */}
+          {charts && (
+            <charts.ColumnChart
+              title="People who committed"
+              sub="each week"
+              series={[{ label: "People", tone: "neutral" }]}
+              points={c.weeks.map((w) => ({ label: day(w.week), values: [w.active] }))}
+              height={48}
+              per="week"
+              axes={false}
+            />
+          )}
           <p>
             {plural(c.commits, "commit")} on {ref} in 20 weeks, by {plural(c.authors, "person", "people")}.
           </p>

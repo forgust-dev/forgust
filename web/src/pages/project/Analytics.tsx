@@ -51,13 +51,16 @@ function Contributors({ scope, c }: { scope: Scope; c?: S["Contributors"] }) {
                   </>
                 )}
               </dl>
+              {/* a week's column is its active authors; the new ones are a part of them, on top */}
               <ColumnChart
                 title="Authors per week"
+                stacked
+                per="week"
                 series={[
-                  { label: "Active", tone: "neutral" },
+                  { label: "Returning", tone: "neutral" },
                   { label: "New", tone: "ok" },
                 ]}
-                points={c.weeks.map((w) => ({ label: day(w.week), values: [w.active, w.new] }))}
+                points={c.weeks.map((w) => ({ label: day(w.week), values: [Math.max(0, w.active - w.new), w.new] }))}
               />
               {c.truncated && (
                 <p className="small faint" style={{ margin: 0 }}>
@@ -228,6 +231,7 @@ function HealthTab({ scope, days }: { scope: Scope; days: Period }) {
                 <Card title="Merge requests">
                   <ColumnChart
                     title="Per week"
+                    per="week"
                     sub={`${m.opened} opened · ${m.merged} merged · ${m.closed} closed`}
                     series={[
                       { label: "Opened", tone: "ok" },
@@ -242,6 +246,7 @@ function HealthTab({ scope, days }: { scope: Scope; days: Period }) {
                 <Card title="Issues">
                   <ColumnChart
                     title="Per week"
+                    per="week"
                     sub={`${i.opened} opened · ${i.closed} closed`}
                     series={[
                       { label: "Opened", tone: "ok" },
@@ -256,6 +261,7 @@ function HealthTab({ scope, days }: { scope: Scope; days: Period }) {
                 <Card title="Time to merge">
                   <LineChart
                     title="Median per week"
+                    per="week"
                     sub={m.first_response.count > 0 ? `first response to a merge request: ${span(m.first_response.p50)}` : undefined}
                     series={[{ label: "Time to merge", tone: "merged" }]}
                     points={weeks.map((w) => ({

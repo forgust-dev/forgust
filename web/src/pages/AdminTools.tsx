@@ -4,7 +4,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { AlertTriangle, ArrowUpCircle, CheckCircle2, RefreshCw, ShieldAlert, XCircle } from "lucide-react";
 import { api, bytes, qs, timeAgo, type S } from "../api/client";
 import { Card, ErrorBox, Field, Q, SearchField, Stat, useDebounced } from "../components/ui";
-import { QueueTimes, day } from "../components/charts";
+import { ColumnChart, QueueTimes, day } from "../components/charts";
 import { DecideCard, type DecideRow } from "../components/decide";
 import { useConfirm } from "../shell/dialog";
 import { Fact } from "./InstanceCard";
@@ -179,44 +179,21 @@ export function AdminOverview() {
   );
 }
 
-/** Pipelines per day, stacked by outcome (status colors: they mean the state). */
+/** Pipelines per day, stacked by outcome (status colors: they mean the state), passed on the baseline. */
 function PipelinesChart({ days }: { days: S["PipelineDay"][] }) {
-  const max = Math.max(1, ...days.map((d) => d.success + d.failed + d.other));
   const total = days.reduce((n, d) => n + d.success + d.failed + d.other, 0);
-  const fmt = day;
   return (
-    <figure className="pipe-chart" aria-label={`Pipelines per day, ${total} in 30 days`}>
-      <div className="pipe-chart-head">
-        <strong className="small">Pipelines per day</strong>
-        <span className="small muted">{total} in 30 days</span>
-        <span className="grow" />
-        <span className="pipe-legend small">
-          <i className="ok" /> passed <i className="bad" /> failed <i className="other" /> other
-        </span>
-      </div>
-      <div className="pipe-bars" role="list">
-        {days.map((d) => {
-          const n = d.success + d.failed + d.other;
-          return (
-            <div
-              key={d.day}
-              className="pipe-bar"
-              role="listitem"
-              title={`${fmt(d.day)}: ${n} pipeline${n === 1 ? "" : "s"}\n${d.success} passed · ${d.failed} failed · ${d.other} other`}
-            >
-              {/* bottom up: passed on the baseline, then failed, then the rest */}
-              {d.success > 0 && <span className="pipe-seg ok" style={{ height: `${(d.success / max) * 100}%` }} />}
-              {d.failed > 0 && <span className="pipe-seg bad" style={{ height: `${(d.failed / max) * 100}%` }} />}
-              {d.other > 0 && <span className="pipe-seg other" style={{ height: `${(d.other / max) * 100}%` }} />}
-            </div>
-          );
-        })}
-      </div>
-      <div className="pipe-axis small faint">
-        <span>{fmt(days[0].day)}</span>
-        <span>{fmt(days[days.length - 1].day)}</span>
-      </div>
-    </figure>
+    <ColumnChart
+      title="Pipelines per day"
+      sub={`${total} in 30 days`}
+      stacked
+      series={[
+        { label: "Passed", tone: "ok" },
+        { label: "Failed", tone: "danger" },
+        { label: "Other", tone: "neutral" },
+      ]}
+      points={days.map((d) => ({ label: day(d.day), values: [d.success, d.failed, d.other] }))}
+    />
   );
 }
 

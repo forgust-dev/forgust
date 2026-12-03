@@ -1,4 +1,4 @@
-import { lazy, useState, type ComponentType } from "react";
+import { lazy, useEffect, useState, type ComponentType } from "react";
 
 /**
  * A part of the app's code that loads with its first use, and can be asked for before
@@ -39,5 +39,26 @@ export function chunk<M>(load: () => Promise<M>) {
       return <Loaded {...props} />;
     };
   }
-  return { preload, page };
+  return { preload, page, loaded: () => mod };
+}
+
+/**
+ * A chunk's code for a part of a page that waits for what it shows (the Overview's chart):
+ * asked for as the page mounts, beside its data. `undefined` while it loads, then its module,
+ * or `null` when it could not be loaded (the page shows without that part, not a loader for good).
+ */
+export function useChunk<M>(c: { preload: () => Promise<M>; loaded: () => M | undefined }): M | null | undefined {
+  const [m, setM] = useState<M | null | undefined>(c.loaded);
+  useEffect(() => {
+    if (m !== undefined) return;
+    let on = true;
+    c.preload().then(
+      (got) => on && setM(() => got),
+      () => on && setM(null),
+    );
+    return () => {
+      on = false;
+    };
+  }, [c, m]);
+  return m;
 }

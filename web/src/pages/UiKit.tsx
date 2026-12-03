@@ -9,7 +9,8 @@ import { Suggest } from "../components/controls";
 import { DecideCard } from "../components/decide";
 import { StatusBadge, StatusIcon } from "./project/ci/Status";
 import { DecisionRow } from "./project/decisions";
-import { ColumnChart, Distribution, Gantt, LineChart, Timeline, span } from "../components/charts";
+import { ColumnChart, Distribution, Gantt, LineChart, Timeline, percent, span } from "../components/charts";
+import { bytes } from "../api/client";
 
 /** Each tone, what it says, and its usual icon. */
 const TONES: [Tone, string, LucideIcon][] = [
@@ -233,8 +234,10 @@ export function UiKit() {
               title="People who committed"
               sub="each week"
               series={[{ label: "People", tone: "neutral" }]}
-              points={[0, 0, 1, 0, 2, 1, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 1, 2, 0, 1].map((v, i) => ({ label: `Week ${i + 1}`, values: [v] }))}
+              points={[0, 0, 1, 0, 2, 1, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 1, 2, 0, 1].map((v, i) => ({ label: weekOf(19 - i), values: [v] }))}
               height={48}
+              per="week"
+              axes={false}
             />
             <p>13 commits on main in 20 weeks, by 3 people.</p>
             <div className="activity-people">
@@ -319,7 +322,7 @@ export function UiKit() {
         </div>
       </Section>
 
-      <Section title="Charts" description="Numbers over time (components/charts.tsx): columns for counts, a line for durations, a grey bar per part for a breakdown in its own order, grey bars on one time axis for steps that ran (a critical path), dots on a time line for moments. A series takes the tone of what it counts (opened green, merged violet, closed grey); its legend is round 8 px dots; values show on hover. No hex colors, no chart library.">
+      <Section title="Charts" description="Numbers over time (components/charts.tsx, drawn by Recharts): columns for counts, side by side, or stacked when they are the parts of a whole (pipelines by outcome); a line for durations and percentages, washed when it is alone; a grey bar per part for a breakdown in its own order, grey bars on one time axis for steps that ran (a critical path), dots on a time line for moments. A series takes the tone of what it counts (opened green, merged violet, closed grey); its legend is round 8 px dots; the axis' values are round; a step's values show in one tip on hover, on a tap, or with the arrow keys. No hex colors, no motion.">
         <ChartsDemo />
       </Section>
 
@@ -374,12 +377,28 @@ export function UiKit() {
   );
 }
 
+const DAY = 86_400_000;
+/** The week `ago` weeks before the made-up one of the charts (Nov 24, 2026), as an axis names it. */
+const weekOf = (ago: number) => new Date(Date.UTC(2026, 10, 24) - ago * 7 * DAY).toLocaleDateString(undefined, { month: "short", day: "numeric", timeZone: "UTC" });
+
 /** Eight weeks of made-up activity, for the charts. */
-const WEEKS = ["Oct 6", "Oct 13", "Oct 20", "Oct 27", "Nov 3", "Nov 10", "Nov 17", "Nov 24"];
+const WEEKS = Array.from({ length: 8 }, (_, i) => weekOf(7 - i));
 const OPENED = [5, 8, 3, 6, 9, 4, 7, 2];
 const MERGED = [4, 6, 5, 3, 8, 6, 5, 1];
-const TO_MERGE = [30_000, 52_000, null, 41_000, 90_000, 36_000, 28_000, 61_000];
-const DAY = 86_400_000;
+// the third week alone between two without a merge: a dot
+const TO_MERGE = [30_000, null, 52_000, null, 41_000, 90_000, 36_000, 61_000];
+const P50 = [380, 410, 395, 520, null, 450, 430, 400];
+const P95 = [900, 1_150, 980, 1_700, null, 1_300, 1_020, 960];
+/** A year of weeks of pipelines: passed, failed, other. */
+const YEAR = Array.from({ length: 52 }, (_, i) => ({
+  label: weekOf(51 - i),
+  values: [i % 13 === 6 ? 0 : 6 + ((i * 7) % 11), i % 5 === 0 ? 3 : i % 3 === 0 ? 1 : 0, i % 4 === 0 ? 1 : 0],
+}));
+/** A month of the default branch's coverage, a little up. */
+const COVERAGE = Array.from({ length: 30 }, (_, i) => ({
+  label: new Date(Date.UTC(2026, 10, 1) + i * DAY).toLocaleDateString(undefined, { month: "short", day: "numeric", timeZone: "UTC" }),
+  values: [i % 9 === 4 ? null : Math.round((84 + i * 0.09 + ((i * 5) % 7) * 0.12) * 10) / 10],
+}));
 
 function ChartsDemo() {
   const now = Date.UTC(2026, 10, 30);
@@ -393,13 +412,53 @@ function ChartsDemo() {
         <ColumnChart
           title="Per week"
           sub="44 opened · 38 merged"
+          per="week"
           series={[
             { label: "Opened", tone: "ok" },
             { label: "Merged", tone: "merged" },
           ]}
           points={WEEKS.map((w, i) => ({ label: w, values: [OPENED[i], MERGED[i]] }))}
         />
-        <LineChart title="Median time to merge" series={[{ label: "Time to merge", tone: "merged" }]} points={WEEKS.map((w, i) => ({ label: w, values: [TO_MERGE[i]] }))} format={span} />
+        <LineChart title="Median time to merge" per="week" series={[{ label: "Time to merge", tone: "merged" }]} points={WEEKS.map((w, i) => ({ label: w, values: [TO_MERGE[i]] }))} format={span} />
+        <ColumnChart
+          title="Pipelines per week"
+          sub="a year, stacked by outcome"
+          stacked
+          per="week"
+          series={[
+            { label: "Passed", tone: "ok" },
+            { label: "Failed", tone: "danger" },
+            { label: "Other", tone: "neutral" },
+          ]}
+          points={YEAR}
+        />
+        <LineChart
+          title="Duration per week"
+          per="week"
+          series={[
+            { label: "Median", tone: "info" },
+            { label: "95th percentile", tone: "neutral" },
+          ]}
+          points={WEEKS.map((w, i) => ({ label: w, values: [P50[i], P95[i]] }))}
+          format={span}
+        />
+        <LineChart title="Coverage per day" series={[{ label: "Lines", tone: "ok" }]} points={COVERAGE} format={(v) => percent(v)} fromZero={false} top={100} />
+        <ColumnChart
+          title="Artifacts uploaded per week"
+          per="week"
+          series={[{ label: "Artifacts", tone: "neutral" }]}
+          points={WEEKS.map((w, i) => ({ label: w, values: [[120, 340, 0, 95, 610, 230, 180, 405][i] * 1024 * 1024] }))}
+          format={bytes}
+        />
+        <ColumnChart
+          title="A quiet period"
+          per="week"
+          series={[
+            { label: "Opened", tone: "ok" },
+            { label: "Closed", tone: "neutral" },
+          ]}
+          points={WEEKS.map((w) => ({ label: w, values: [0, 0] }))}
+        />
         <Distribution
           title="Open for"
           label="Open issues by age"
