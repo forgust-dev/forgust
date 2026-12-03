@@ -3,7 +3,8 @@ import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { BookOpen, ExternalLink, FileArchive, Image, Package, Paperclip, Pencil, Plus, Tag, Trash2, Wrench, Clock } from "lucide-react";
 import { api, bytes, enc, refLink, timeAgo, type S } from "../../api/client";
-import { AS_TYPED, AuthorLink, Empty, ErrorBox, Field, ListHead, Q, StateBadge } from "../../components/ui";
+import { AS_TYPED, AuthorLink, Empty, ErrorBox, Field, FieldGroup, ListHead, Q, StateBadge } from "../../components/ui";
+import { DateTimeField } from "../../components/DateField";
 import { DecisionCard, useUnreleasedDecision } from "./decisions";
 import { MarkdownEditor } from "../../components/MarkdownEditor";
 import { useToast } from "../../shell/toast";
@@ -329,9 +330,9 @@ function Form({ ctx, r }: { ctx: Ctx; r?: S["ReleaseDto"] }) {
         <Field label="Release notes" hint="Markdown">
           <MarkdownEditor projectId={ctx.p.id} rows={10} value={notes} onChange={setNotes} label="Release notes" />
         </Field>
-        <Field label="Release date" hint="Now when empty; a future date marks an upcoming release">
-          <input type="datetime-local" value={date} onChange={(e) => setDate(e.target.value)} />
-        </Field>
+        <FieldGroup label="Release date" hint="Now when empty; a future date marks an upcoming release">
+          <DateTimeField value={date} onChange={setDate} defaultTime="00:00" />
+        </FieldGroup>
         <fieldset className="release-files">
           <legend className="small muted">Assets</legend>
           {links.length > 0 && (

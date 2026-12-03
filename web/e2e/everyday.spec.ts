@@ -455,11 +455,21 @@ test("tag, release with a file, download it, edit and delete", async ({ page }) 
     await expect(page.getByRole("article", { name: `Release Shop ${tag}` })).toBeVisible();
     await page.goto(`${P}/-/tags`);
     await expect(page.getByRole("link", { name: `Shop ${tag}` })).toBeVisible();
-    // edited
+    // edited: its date shows as saved, and another day keeps its time
     await page.getByRole("link", { name: `Shop ${tag}` }).click();
     await page.getByRole("link", { name: `Edit release Shop ${tag}` }).click();
     await page.getByLabel(/^Title/).fill(`Shop ${tag} final`);
+    const when = page.getByRole("group", { name: "Release date" });
+    await expect(when.getByLabel("Date", { exact: true })).toHaveValue(/^\d{4}-\d{2}-\d{2}$/);
+    const time = await when.getByLabel("Time", { exact: true }).inputValue();
+    expect(time).toMatch(/^\d{2}:\d{2}$/);
+    await when.getByLabel("Date", { exact: true }).fill("2020-01-02");
     await page.getByRole("button", { name: "Save changes" }).click();
+    await expect(page.getByRole("heading", { name: `Shop ${tag} final` })).toBeVisible();
+    await page.getByRole("link", { name: `Edit release Shop ${tag} final` }).click();
+    await expect(when.getByLabel("Date", { exact: true })).toHaveValue("2020-01-02");
+    await expect(when.getByLabel("Time", { exact: true })).toHaveValue(time);
+    await page.getByRole("button", { name: "Cancel", exact: true }).click();
     await expect(page.getByRole("heading", { name: `Shop ${tag} final` })).toBeVisible();
     // deleted: the tag stays
     await page.getByRole("button", { name: `Delete release Shop ${tag} final` }).click();

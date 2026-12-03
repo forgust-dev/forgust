@@ -201,7 +201,7 @@ function parseTime(s: string): string | null {
   return h < 24 && m < 60 ? `${pad(h)}:${pad(m)}` : null;
 }
 
-/** The time a day given without one takes: its end. */
+/** The time a day given without one takes, unless the field says otherwise: its end. */
 const END_OF_DAY = "23:59";
 
 /** What a time field accepts, for the browser to refuse the form while it holds something else. */
@@ -210,12 +210,13 @@ const TIME_PATTERN = "\\s*([01]?\\d|2[0-3]):[0-5]\\d\\s*";
 /**
  * A date and a time of day: the date as a `DateField` (typed or picked on the calendar), the
  * time typed (HH:MM). `value` and `onChange` speak "YYYY-MM-DDTHH:MM" in local time, as
- * `<input type="datetime-local">` does, "" for none. A date given without a time takes the end
- * of its day (shown, to change); clearing the date clears both. In a `FieldGroup`, which names
+ * `<input type="datetime-local">` does, "" for none. A date given without a time takes
+ * `defaultTime` (shown, to change): the end of its day, as an end wants, or "00:00" where the
+ * date is when something starts. Clearing the date clears both. In a `FieldGroup`, which names
  * the two. The time stays as typed until you leave it; one that is not a time yet, or a time
  * without its date, keeps the form from being sent.
  */
-export function DateTimeField({ value, onChange }: { value: string; onChange: (v: string) => void }) {
+export function DateTimeField({ value, onChange, defaultTime = END_OF_DAY }: { value: string; onChange: (v: string) => void; defaultTime?: string }) {
   const [date = "", time = ""] = value ? value.split("T") : [];
   const [text, setText] = useState(time);
   // the time this field last sent: its echo leaves the text as typed
@@ -233,8 +234,8 @@ export function DateTimeField({ value, onChange }: { value: string; onChange: (v
   const setDate = (d: string) => {
     if (!d) return onChange("");
     const hm = parseTime(text);
-    if (hm || text.trim() === "") return onChange(`${d}T${hm ?? (time || END_OF_DAY)}`);
-    send(d, time || END_OF_DAY);
+    if (hm || text.trim() === "") return onChange(`${d}T${hm ?? (time || defaultTime)}`);
+    send(d, time || defaultTime);
   };
   const type = (t: string) => {
     setText(t);
@@ -246,8 +247,8 @@ export function DateTimeField({ value, onChange }: { value: string; onChange: (v
     const hm = parseTime(text);
     if (hm) setText(hm);
     else if (text.trim() === "" && date) {
-      setText(END_OF_DAY);
-      if (time !== END_OF_DAY) send(date, END_OF_DAY);
+      setText(defaultTime);
+      if (time !== defaultTime) send(date, defaultTime);
     }
   };
   // Enter sends the form, but not while the time is half typed
