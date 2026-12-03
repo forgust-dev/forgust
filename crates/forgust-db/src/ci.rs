@@ -2117,14 +2117,16 @@ pub async fn mark_started(e: impl PgExecutor<'_>, build_id: i64) -> Result<()> {
     Ok(())
 }
 
-/// The latest pipeline of each of these branches: (branch, iid, status), never a child pipeline
-/// (its parent stands for it). Checked at run time.
+/// The latest pipeline of each of these branches: (branch, iid, status), the branch's own: never
+/// a child pipeline (its parent stands for it), nor one Forgust runs itself (the Smart View,
+/// Renovate, a scan), as a ref's list leaves them out. Checked at run time.
 /// One look into `ci_pipelines_ref_idx` per branch, not every pipeline of each.
 pub async fn latest_per_branch(e: impl PgExecutor<'_>, project_id: i64, branches: &[String]) -> Result<Vec<(String, i64, String)>> {
     let rows = sqlx::query(
         "SELECT b.ref, p.iid, p.status FROM unnest($2::text[]) AS b(ref)
           CROSS JOIN LATERAL (SELECT iid, status FROM ci_pipelines
-            WHERE project_id = $1 AND ref = b.ref AND NOT tag AND source <> 'parent_pipeline' ORDER BY id DESC LIMIT 1) p",
+            WHERE project_id = $1 AND ref = b.ref AND NOT tag AND source <> 'parent_pipeline' AND NOT is_system_source(source)
+            ORDER BY id DESC LIMIT 1) p",
     )
     .bind(project_id)
     .bind(branches)

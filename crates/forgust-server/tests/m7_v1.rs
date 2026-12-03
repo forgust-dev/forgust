@@ -1143,15 +1143,15 @@ async fn project_attention(pool: sqlx::PgPool) {
     assert_eq!((&a["findings"], &a["assigned_issues"], &a["review_requests"]), (&json!(null), &json!(0), &json!(0)));
 }
 
-/// A branch's pipeline is its own: a child pipeline started after it (the Pipelines page lists it
-/// under its parent) stands for the branch neither on the Overview (the list without children),
-/// nor in the menu's note, nor on the Branches page.
+/// A branch's pipeline is its own: neither a child pipeline started after it (the Pipelines page
+/// lists it under its parent) nor one Forgust ran itself (the Smart View) stands for the branch,
+/// on the Overview (the list without children), in the menu's note or on the Branches page.
 #[sqlx::test(migrator = "forgust_db::MIGRATOR")]
-async fn a_branch_pipeline_is_never_a_child(pool: sqlx::PgPool) {
+async fn a_branch_pipeline_is_its_own(pool: sqlx::PgPool) {
     let srv = TestServer::start(pool).await;
     let (_owner, dev, _rep, proj, _work) = setup(&srv).await;
-    // main's scheduled pipeline failed, then its child passed: the child comes after it
-    for (iid, source, status) in [(1000, "schedule", "failed"), (1001, "parent_pipeline", "success")] {
+    // main's scheduled pipeline failed, then its child passed, then the Smart View's run passed
+    for (iid, source, status) in [(1000, "schedule", "failed"), (1001, "parent_pipeline", "success"), (1002, "smart_view", "success")] {
         sqlx::query("INSERT INTO ci_pipelines (project_id, iid, ref, sha, source, status) VALUES ($1, $2, 'main', 'abc', $3, $4)")
             .bind(proj)
             .bind(iid)
