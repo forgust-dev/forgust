@@ -281,9 +281,9 @@ function Form({ ctx, r }: { ctx: Ctx; r?: S["ReleaseDto"] }) {
         });
       } else {
         const path = `${base}/${enc(t)}`;
-        // the field shows minutes: a date left as it was keeps its seconds
+        // the field shows minutes: a date left as it was keeps its seconds; emptied, it is now
         const dateChanged = date !== toLocal(r.released_at);
-        await api.put(path, { name: name.trim() || undefined, description: notes, released_at: dateChanged ? released_at : undefined });
+        await api.put(path, { name: name.trim() || undefined, description: notes, released_at: dateChanged ? (released_at ?? new Date().toISOString()) : undefined });
         for (const old of r.links) if (!links.some((l) => l.id === old.id)) await api.del(`${path}/links/${old.id}`);
         for (const l of links) if (l.id == null) await api.post(`${path}/links`, linkBody(l));
       }
