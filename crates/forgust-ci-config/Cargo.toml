@@ -11,8 +11,8 @@ publish.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 thiserror.workspace = true
-saphyr = "0.3.3"
-saphyr-parser = "0.3.3"
+saphyr = "0.4.1"
+saphyr-parser = "0.4.1"
 indexmap = { version = "2", features = ["serde"] }
 regex = "1"
 async-trait.workspace = true
