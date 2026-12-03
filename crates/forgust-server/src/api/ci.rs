@@ -455,6 +455,8 @@ pub struct PipelineQuery {
     sha: Option<String>,
     /// those this schedule started (the others are left out)
     schedule_id: Option<i64>,
+    /// false: no child pipeline, so a ref's first is its own latest (a child's parent stands for it)
+    children: Option<bool>,
     page: Option<i64>,
     per_page: Option<i64>,
 }
@@ -504,6 +506,7 @@ pub async fn list_pipelines(
                 q.git_ref.as_deref().filter(|s| !s.is_empty()),
                 q.status.as_deref().filter(|s| !s.is_empty()),
                 q.sha.as_deref().filter(|s| !s.is_empty()),
+                q.children.unwrap_or(true),
                 paging.limit(),
                 paging.offset(),
             )
