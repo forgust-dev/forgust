@@ -58,11 +58,11 @@ opentelemetry-otlp = { version = "0.33", features = ["grpc-tonic", "trace"] }
 tracing-opentelemetry = "0.34"
 # errors and panics to Sentry (off without `telemetry.sentry_dsn`); no native-tls
 sentry = { version = "0.49", default-features = false, features = ["backtrace", "contexts", "panic", "reqwest", "rustls", "tracing"] }
-metrics = "0.24"
-metrics-exporter-prometheus = { version = "0.18", default-features = false }
+metrics = "0.25"
+metrics-exporter-prometheus = { version = "0.19", default-features = false }
 utoipa = { version = "6", features = ["chrono"] }
 time = "0.3"
-graphile_worker = "0.14"
+graphile_worker = "0.15"
 object_store = { version = "0.14", features = ["aws"] }
 argon2 = "0.6"
 totp-rs = { version = "6", features = ["otpauth", "gen_secret"] }
@@ -85,14 +85,14 @@ async-compression = { version = "0.4", features = ["tokio", "gzip", "deflate"] }
 zstd = { version = "0.14", default-features = false }
 syntect = { version = "5", default-features = false, features = ["parsing", "default-syntaxes", "default-themes", "html", "dump-load", "regex-fancy"] }
 # shortcodes: `:tada:` as emoji (also in the default features, named so it stays)
-comrak = { version = "0.59", features = ["shortcodes"] }
+comrak = { version = "1.2", features = ["shortcodes"] }
 ammonia = "4"
 mime_guess = "2"
 quick-xml = "0.42"
 globset = "0.4"
 # .forgust/bot.toml (the version figment already brings)
 toml = "1"
-croner = "4"
+croner = "5"
 chrono-tz = "0.10"
 regex = "1"
 image = { version = "0.25", default-features = false, features = ["png", "jpeg", "gif", "webp"] }
@@ -109,7 +109,7 @@ tantivy = { version = "0.27", default-features = false, features = ["mmap"] }
 regex-syntax = "0.8.11"
 # the MCP server's code mode: a sandbox for the scripts an assistant writes
 # (QuickJS: no file, network or process access unless given; memory and time limits)
-rquickjs = "0.14"
+rquickjs = "0.15"
 
 [dev-dependencies]
 tempfile = "3"
