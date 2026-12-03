@@ -16,9 +16,8 @@ import { useAct, useToast } from "../shell/toast";
 import { useConfirm, usePrompt, type Ask } from "../shell/dialog";
 import { AdminUserEmails } from "../components/UserEmails";
 import { AdminUserSessions } from "../components/Sessions";
-import { RunnersPanel } from "./project/ci/Runners";
 import { AdminBackups, AdminHealth, AdminJobs, AdminOverview, AdminProjects, AdminStorage } from "./AdminTools";
-import { ADMIN_SETTINGS_PAGES, AiReviewAdmin, DependencyUpdatesAdmin, InstanceSettings, SecurityScanningAdmin, SmartViewAdmin } from "./AdminSettings";
+import { ADMIN_SETTINGS_PAGES, AiReviewAdmin, DependencyUpdatesAdmin, InstanceSettings, RunnersAdmin, SecurityScanningAdmin, SmartViewAdmin } from "./AdminSettings";
 
 export function Admin() {
   const { user } = useSession();
@@ -40,10 +39,7 @@ export function Admin() {
         <Route path="backups" element={<AdminBackups />} />
         <Route path="jobs" element={<AdminJobs />} />
         <Route path="health" element={<AdminHealth />} />
-        <Route
-          path="runners"
-          element={<RunnersPanel title="Instance runners" list="/admin/runners" create="/admin/runners" note="Shared runners: every project can use them unless it turns them off in its CI/CD settings." />}
-        />
+        <Route path="runners" element={<RunnersAdmin />} />
         <Route path="settings" element={<InstanceSettings />} />
         <Route path="dependency-updates" element={<DependencyUpdatesAdmin />} />
         <Route path="security-scanning" element={<SecurityScanningAdmin />} />
