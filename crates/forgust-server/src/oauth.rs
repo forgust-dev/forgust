@@ -120,7 +120,8 @@ fn redirect_allowed(u: &str) -> bool {
     }
 }
 
-fn is_loopback(url: &url::Url) -> bool {
+/// A URL on this machine: `localhost` or a loopback address.
+pub(crate) fn is_loopback(url: &url::Url) -> bool {
     match url.host() {
         Some(url::Host::Domain(d)) => d.eq_ignore_ascii_case("localhost"),
         Some(url::Host::Ipv4(ip)) => ip.is_loopback(),

@@ -57,6 +57,35 @@ async fn https_instances_send_hsts_and_metrics_can_need_a_token(pool: sqlx::PgPo
     assert_eq!(http.get(format!("{}/metrics", srv.base)).bearer_auth("scrape-me").send().await.unwrap().status(), 404);
 }
 
+#[sqlx::test(migrator = "forgust_db::MIGRATOR")]
+async fn metrics_without_a_token_are_not_served_through_a_proxy(pool: sqlx::PgPool) {
+    let srv = TestServer::start_with(pool.clone(), |c| {
+        c.telemetry.metrics_token = String::new();
+        c.server.trusted_proxies = Vec::new();
+    })
+    .await;
+    let http = reqwest::Client::new();
+    let metrics = format!("{}/metrics", srv.base);
+    // a scraper on this host connecting directly: let through (the test server has no metrics: 404)
+    assert_eq!(http.get(&metrics).send().await.unwrap().status(), 404);
+    // forwarded by a reverse proxy: refused
+    for (h, v) in [("x-forwarded-for", "203.0.113.7"), ("forwarded", "for=203.0.113.7"), ("x-real-ip", "203.0.113.7")] {
+        assert_eq!(http.get(&metrics).header(h, v).send().await.unwrap().status(), 403, "{h}");
+    }
+    // from a trusted proxy that forwards no header at all: refused too
+    let srv = TestServer::start_with(pool.clone(), |c| c.telemetry.metrics_token = String::new()).await;
+    assert_eq!(http.get(format!("{}/metrics", srv.base)).send().await.unwrap().status(), 403);
+    // an instance others reach (not localhost): a direct scraper needs the token too, since a proxy
+    // that is not listed and forwards no header looks like one
+    let srv = TestServer::start_with(pool, |c| {
+        c.server.external_url = "https://forge.example.com".into();
+        c.telemetry.metrics_token = String::new();
+        c.server.trusted_proxies = Vec::new();
+    })
+    .await;
+    assert_eq!(http.get(format!("{}/metrics", srv.base)).send().await.unwrap().status(), 403);
+}
+
 /// An image host on loopback: a PNG, a redirect to it, and a page that is not an image.
 async fn image_host() -> String {
     use axum::http::header;

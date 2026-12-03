@@ -90,6 +90,7 @@ a default, changed in a `.env` file next to it:
 FORGUST_URL=https://git.example.com   # what browsers type, behind your https reverse proxy
 FORGUST_SSH=git.example.com:2222      # what git clients type for SSH
 FORGUST_TRUSTED_PROXIES=[172.18.0.1/32]  # the reverse proxy's address, as Forgust sees it (see below)
+FORGUST_METRICS_TOKEN=                # for Prometheus (bearer token); empty, /metrics is off
 POSTGRES_PASSWORD=ChangeMe2Something  # before the first start: letters and digits only
 FORGUST_SMTP_URL=smtps://user:pass@smtp.example.com:465
 FORGUST_EMAIL_FROM="Forgust <git@example.com>"

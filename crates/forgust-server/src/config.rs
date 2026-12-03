@@ -438,8 +438,9 @@ pub struct TelemetryConfig {
     pub sentry_environment: String,
     pub metrics: bool,
     /// When set, `/metrics` answers only to `Authorization: Bearer <token>`
-    /// (Prometheus `authorization.credentials`). Empty: open to anyone who can
-    /// reach the server.
+    /// (Prometheus `authorization.credentials`). Empty: only on an instance of
+    /// this machine (`is_local`), to scrapers on this host or a private network
+    /// connecting directly, not through a proxy (nor from `server.trusted_proxies`).
     pub metrics_token: String,
 }
 
@@ -752,6 +753,12 @@ impl Config {
     }
 
     /// Whether cookies only travel over https.
+    /// An instance only this machine reaches: `external_url` on `localhost` or
+    /// a loopback address.
+    pub fn is_local(&self) -> bool {
+        url::Url::parse(&self.server.external_url).is_ok_and(|u| crate::oauth::is_loopback(&u))
+    }
+
     pub fn secure_cookies(&self) -> bool {
         self.security.cookie_secure || self.server.external_url.starts_with("https://")
     }

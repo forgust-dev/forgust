@@ -59,8 +59,10 @@ otlp_endpoint = ""         # e.g. "http://otel-collector:4317"
 sentry_dsn = ""            # e.g. "https://<key>@sentry.example.com/1"
 sentry_environment = "production"
 metrics = true
-# set it to require "Authorization: Bearer <token>" on /metrics (else anyone who
-# can reach the server reads it)
+# set it to require "Authorization: Bearer <token>" on /metrics; needed as soon
+# as external_url is not localhost. Empty, on localhost, only a scraper on this
+# host or a private network reads it, connecting directly: not through the
+# reverse proxy, nor from an address in trusted_proxies
 metrics_token = ""
 
 [features]

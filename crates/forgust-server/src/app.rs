@@ -178,12 +178,27 @@ async fn health(State(state): State<AppState>) -> Response {
     }
 }
 
-async fn metrics_endpoint(State(state): State<AppState>, headers: axum::http::HeaderMap) -> Response {
+/// `/metrics`: with `telemetry.metrics_token`, to whoever sends it. Without
+/// one, only on an instance of this machine (`external_url` on localhost), to
+/// a scraper on this host or a private network that connects directly: not
+/// through a reverse proxy (one of `server.trusted_proxies`, or one that says
+/// whom it forwards), which may not say so.
+async fn metrics_endpoint(
+    State(state): State<AppState>,
+    axum::extract::ConnectInfo(peer): axum::extract::ConnectInfo<std::net::SocketAddr>,
+    headers: axum::http::HeaderMap,
+) -> Response {
     let want = &state.cfg.telemetry.metrics_token;
     if !want.is_empty() {
         let given = headers.get(axum::http::header::AUTHORIZATION).and_then(|v| v.to_str().ok()).and_then(|v| v.strip_prefix("Bearer "));
         if !given.is_some_and(|g| crate::crypto::eq_ct(g, want)) {
             return StatusCode::UNAUTHORIZED.into_response();
+        }
+    } else {
+        let peer = peer.ip().to_canonical();
+        let proxy = state.cfg.server.trusted_proxies.iter().any(|n| n.contains(&peer)) || crate::auth::forwarded(&headers);
+        if !state.cfg.is_local() || proxy || !crate::auth::private_peer(peer) {
+            return (StatusCode::FORBIDDEN, "set telemetry.metrics_token to read /metrics\n").into_response();
         }
     }
     match &state.metrics {

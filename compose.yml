@@ -20,6 +20,8 @@ services:
       FORGUST_SERVER__SSH_EXTERNAL: ${FORGUST_SSH:-localhost:${FORGUST_SSH_PORT:-2222}}
       # the reverse proxy, whose X-Forwarded-For names the client (a list in brackets)
       FORGUST_SERVER__TRUSTED_PROXIES: ${FORGUST_TRUSTED_PROXIES:-[127.0.0.0/8, ::1/128]}
+      # Prometheus sends it as a bearer token; without one, /metrics is off
+      FORGUST_TELEMETRY__METRICS_TOKEN: ${FORGUST_METRICS_TOKEN:-}
       FORGUST_DATABASE__URL: postgres://forgust:${POSTGRES_PASSWORD:-forgust}@db:5432/forgust
       FORGUST_EMAIL__SMTP_URL: ${FORGUST_SMTP_URL:-}
       FORGUST_EMAIL__FROM: ${FORGUST_EMAIL_FROM:-Forgust <noreply@localhost>}
