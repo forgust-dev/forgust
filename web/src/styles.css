@@ -3727,7 +3727,12 @@ kbd {
 .code-glance-list svg:not(.ic-folder) {
   color: var(--text-faint);
 }
-/* a project's Overview: its README, and beside it where it is, About and the languages */
+/* how many more Files holds: a quiet last row, its words under the names */
+.code-glance-list a.code-glance-more {
+  padding-left: 38px;
+  color: var(--text-muted);
+}
+/* a project's Overview: its README, and beside it Activity, where it is, About and the languages */
 .overview-side {
   display: flex;
   flex-direction: column;
@@ -3825,6 +3830,10 @@ kbd {
   color: var(--text);
   font-weight: 600;
 }
+/* an environment's or the Pages site's address: a long one wraps anywhere, inside the card */
+.where-card .where-site {
+  overflow-wrap: anywhere;
+}
 .where-card .ms-bar {
   flex: none;
   width: 160px;
@@ -3837,8 +3846,9 @@ kbd {
   .repo-about {
     order: -1;
   }
-  /* on a phone, in one column: what waits on you, where the project is, the README, then About
-     and the languages, which come late, where they push nothing down */
+  /* on a phone, in one column: what waits on you, where the project is, whether it lives and
+     what it is (before a README that can be long), the code and the README, then the
+     languages, which come late, where they push nothing down */
   .repo-layout.overview {
     display: flex;
     flex-direction: column;
@@ -3852,14 +3862,14 @@ kbd {
   .overview .where-card {
     order: 1;
   }
-  .overview .code-glance,
-  .overview .readme {
+  .overview .activity-card {
     order: 2;
   }
-  .overview .activity-card {
+  .overview .repo-about {
     order: 3;
   }
-  .overview .repo-about {
+  .overview .code-glance,
+  .overview .readme {
     order: 4;
   }
   .overview .languages {

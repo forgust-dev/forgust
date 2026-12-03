@@ -247,6 +247,18 @@ export function UiKit() {
                 </div>
               </li>
               <li>
+                <StatusIcon status="success" size={15} />
+                <div>
+                  <a href="#ui">
+                    <strong>production</strong>
+                  </a>
+                  <a className="where-site" href="#ui">
+                    shop.example.com
+                  </a>
+                  <span>Deployed 2 days ago</span>
+                </div>
+              </li>
+              <li>
                 <Tag size={15} />
                 <div>
                   <a href="#ui">
