@@ -294,6 +294,7 @@ function ProjectLine({ p }: { p: S["SourceProject"] }) {
             Archived
           </StateBadge>
         )}
+        {p.object_format === "sha256" && <span className="pill">SHA-256</span>}
         {p.empty && <span className="pill">empty</span>}
       </div>
       {p.description && <div className="row-desc ellipsis">{p.description}</div>}
@@ -752,6 +753,7 @@ function ImportRow({
               {target}/{p.target_path}
             </span>
           )}
+          {r.object_format === "sha256" && <span className="pill">SHA-256</span>}
         </div>
         <div className="row-meta">
           {facts
@@ -763,7 +765,6 @@ function ImportRow({
             ))}
           {r.repository_bytes != null && <span>{bytes(r.repository_bytes)} repository</span>}
           {r.lfs_bytes != null && <span>{bytes(r.lfs_bytes)} LFS</span>}
-          {r.object_format === "sha256" && <span className="pill">SHA-256</span>}
         </div>
         {p.status === "running" && (
           <div className="import-progress">

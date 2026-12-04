@@ -129,6 +129,9 @@ struct TRepo {
     has_pull_requests: bool,
     #[serde(default)]
     has_wiki: bool,
+    /// `sha1` or `sha256`, since 1.22
+    #[serde(default)]
+    object_format_name: Option<String>,
 }
 
 fn yes() -> bool {
@@ -159,6 +162,7 @@ impl TRepo {
             archived: self.archived,
             empty: self.empty,
             issues_enabled: self.has_issues,
+            object_format: self.object_format_name.clone().filter(|f| !f.is_empty()),
         }
     }
 }

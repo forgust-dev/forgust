@@ -129,6 +129,8 @@ impl HRepo {
             archived: self.archived,
             empty: self.size == 0,
             issues_enabled: self.has_issues,
+            // GitHub hosts SHA-1 repositories only
+            object_format: None,
         }
     }
 }
