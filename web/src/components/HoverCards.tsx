@@ -2,7 +2,7 @@ import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from
 import { createPortal } from "react-dom";
 import { useQuery } from "@tanstack/react-query";
 import { ArrowRight, CalendarDays, GitBranch, GitCommitHorizontal, Lock, ShieldAlert, ShieldCheck, Tag, Timer } from "lucide-react";
-import { api, timeAgo, type S } from "../api/client";
+import { api, isFullSha, timeAgo, type S } from "../api/client";
 import { fetchers, keys } from "../prefetch";
 import { Avatar } from "./ui";
 import { LabelList } from "./labels";
@@ -515,7 +515,7 @@ function CommitPipeline({ pid, sha }: { pid: number; sha: string }) {
   const q = useQuery({
     queryKey: ["commit-status", pid, sha],
     queryFn: () => api.get<S["CommitStatus"][]>(`/projects/${pid}/commit_statuses?shas=${sha}`),
-    enabled: sha.length === 40 || sha.length === 64,
+    enabled: isFullSha(sha),
     staleTime: 15_000,
   });
   const st = q.data?.[0];

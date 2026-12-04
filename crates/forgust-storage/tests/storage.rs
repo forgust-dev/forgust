@@ -51,9 +51,8 @@ async fn exercise(format: RefFormat, object: ObjectFormat) {
         .unwrap();
     assert!(storage.is_empty(repo).await.unwrap());
     assert_eq!(storage.ref_format(repo).await.unwrap(), format);
-    assert_eq!(storage.object_format(repo).await.unwrap(), object);
     let (first, second) = seed(&storage, repo, work.path(), object);
-    assert_eq!(first.len(), object.hex_len());
+    assert_eq!(ObjectFormat::of_oid(&first), Some(object));
 
     assert!(!storage.is_empty(repo).await.unwrap());
     assert_eq!(storage.default_branch(repo).await.unwrap().as_deref(), Some("main"));
@@ -66,7 +65,7 @@ async fn exercise(format: RefFormat, object: ObjectFormat) {
     assert_eq!(names, vec![("src", EntryKind::Tree), ("README", EntryKind::Blob)]);
     let sub = storage.tree(repo, &second, "src").await.unwrap();
     assert_eq!(sub[0].path, "src/lib.rs");
-    assert_eq!(sub[0].id.len(), object.hex_len());
+    assert_eq!(ObjectFormat::of_oid(&sub[0].id), Some(object), "raw tree ids are read whole");
 
     let blob = storage.blob(repo, "main", "src/lib.rs", 1 << 20).await.unwrap();
     assert_eq!(blob.data, b"fn a() {}\nfn B() {}\nfn c() {}\n");
@@ -157,7 +156,6 @@ async fn exercise(format: RefFormat, object: ObjectFormat) {
     assert!(storage.bundle_create(repo, &bundle).await.unwrap());
     let opts = CreateRepoOptions { default_branch: "main".into(), ref_format: format, object_format: object };
     storage.restore_from_bundle(7, Some(&bundle), opts).await.unwrap();
-    assert_eq!(storage.object_format(7).await.unwrap(), object);
     assert_eq!(storage.resolve(7, "main").await.unwrap().as_deref(), Some(second.as_str()));
     assert_eq!(storage.refs(7, "refs/").await.unwrap().len(), 3);
 

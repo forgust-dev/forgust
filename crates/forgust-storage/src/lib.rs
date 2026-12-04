@@ -104,8 +104,6 @@ pub trait Storage: Send + Sync + 'static {
     async fn bundle_create(&self, repo: i64, dest: &Path) -> Result<bool>;
     async fn restore_from_bundle(&self, repo: i64, bundle: Option<&Path>, opts: CreateRepoOptions) -> Result<()>;
     async fn ref_format(&self, repo: i64) -> Result<RefFormat>;
-    /// SHA-1 or SHA-256, set when the repo was created.
-    async fn object_format(&self, repo: i64) -> Result<ObjectFormat>;
     /// The object format of a remote, from the length of the ids it lists;
     /// None for an empty remote, which has no id to tell.
     async fn remote_object_format(&self, url: &str, config: &[(String, String)]) -> Result<Option<ObjectFormat>>;
