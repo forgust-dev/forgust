@@ -19,6 +19,7 @@ test("a project can be created with SHA-256 object ids", async ({ page }) => {
   await at(page, new RegExp(`/${path}$`));
   await expect(page.locator(".page-head .pill", { hasText: "SHA-256" })).toBeVisible();
   // an empty one says how to start a repository it takes
+  await expect(page.getByText("Push an existing SHA-256 repository:")).toBeVisible();
   await expect(page.getByText("git init --object-format=sha256")).toBeVisible();
   const fullPath = await page.evaluate(() => location.pathname.slice(1));
   const { id } = await call("get", `/resolve?path=${fullPath}`);
