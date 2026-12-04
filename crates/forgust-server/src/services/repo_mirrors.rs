@@ -322,8 +322,9 @@ pub async fn after_push(state: &AppState, project_id: i64, updates: &[RefUpdate]
 }
 
 /// Pull mirrors whose turn has come (cron, every 5 minutes).
-#[derive(Debug, Default, Serialize, Deserialize)]
-pub struct MirrorSweep {}
+#[derive(Debug, Default, Serialize)]
+pub struct MirrorSweep;
+crate::jobs::payload_free!(MirrorSweep);
 
 impl TaskHandler for MirrorSweep {
     const IDENTIFIER: &'static str = "mirror_sweep";

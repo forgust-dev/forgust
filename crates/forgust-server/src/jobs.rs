@@ -26,6 +26,7 @@ macro_rules! payload_free {
         }
     };
 }
+pub(crate) use payload_free;
 
 /// A task whose payload is `{ report }` (missing: true), queued once at a
 /// time (it replaces one still waiting) and not retried.
@@ -53,6 +54,10 @@ macro_rules! reported {
 }
 
 pub const SCHEMA: &str = "graphile_worker";
+
+/// What runs on its own, and when. Each task must read the payload its line
+/// gives (none is `null`): `scheduled_tasks_read_their_payload` checks it.
+const CRONTAB: &str = "*/5 * * * * cleanup\n17 * * * * maintenance_sweep\n* * * * * ci_sweep\n43 */6 * * * update_check {report:false}\n29 */6 * * * mirror_vulnerability_dbs {report:false}\n*/5 * * * * mirror_sweep\n*/15 * * * * refresh_project_metrics {}";
 
 #[derive(Debug, Clone, Default)]
 pub struct JobRequest {
@@ -1009,9 +1014,7 @@ pub async fn start_worker(state: AppState, concurrency: usize) -> anyhow::Result
         .define_job::<crate::import::ImportJob>()
         .define_job::<crate::services::repo_mirrors::MirrorUpdate>()
         .define_job::<crate::services::repo_mirrors::MirrorSweep>()
-        .with_crontab(
-            "*/5 * * * * cleanup\n17 * * * * maintenance_sweep\n* * * * * ci_sweep\n43 */6 * * * update_check {report:false}\n29 */6 * * * mirror_vulnerability_dbs {report:false}\n*/5 * * * * mirror_sweep\n*/15 * * * * refresh_project_metrics {}",
-        )?
+        .with_crontab(CRONTAB)?
         .listen_os_shutdown_signals(false)
         // a worker that stops answering (a restart, a crash) gives its jobs back
         // within minutes: else they stay locked to it for hours, and so does
@@ -1062,6 +1065,32 @@ mod payload_tests {
             serde_json::from_value::<MeasureRepositories>(payload.clone()).unwrap();
             serde_json::from_value::<ScanBlobs>(payload.clone()).unwrap();
             serde_json::from_value::<Backup>(payload).unwrap();
+        }
+    }
+
+    /// A scheduled task that can't read its line's payload fails every run,
+    /// and nothing else says so (the mirror sweep did, from 0.7.0 to 0.9.1).
+    #[test]
+    fn scheduled_tasks_read_their_payload() {
+        fn reads<T: serde::de::DeserializeOwned>(payload: serde_json::Value) -> Result<(), String> {
+            serde_json::from_value::<T>(payload).map(|_| ()).map_err(|e| e.to_string())
+        }
+        for line in graphile_worker::parse_crontab(CRONTAB).unwrap() {
+            let mut cron = line.payload.clone().unwrap_or(serde_json::json!({}));
+            cron["_cron"] = serde_json::json!({ "ts": "x", "backfilled": false });
+            for payload in [line.payload.clone().unwrap_or(serde_json::Value::Null), cron] {
+                let read = match line.task_identifier.as_str() {
+                    Cleanup::IDENTIFIER => reads::<Cleanup>(payload),
+                    MaintenanceSweep::IDENTIFIER => reads::<MaintenanceSweep>(payload),
+                    CiSweep::IDENTIFIER => reads::<CiSweep>(payload),
+                    UpdateCheck::IDENTIFIER => reads::<UpdateCheck>(payload),
+                    MirrorVulnerabilityDbs::IDENTIFIER => reads::<MirrorVulnerabilityDbs>(payload),
+                    crate::services::repo_mirrors::MirrorSweep::IDENTIFIER => reads::<crate::services::repo_mirrors::MirrorSweep>(payload),
+                    RefreshProjectMetrics::IDENTIFIER => reads::<RefreshProjectMetrics>(payload),
+                    other => panic!("`{other}` is scheduled: add its type here"),
+                };
+                assert!(read.is_ok(), "{}: {}", line.task_identifier, read.unwrap_err());
+            }
         }
     }
 
