@@ -442,10 +442,7 @@ async fn gitlab_api_searches_blobs(pool: sqlx::PgPool) {
 async fn a_sha256_project_is_indexed(pool: sqlx::PgPool) {
     let srv = TestServer::start(pool).await;
     let owner = srv.user("olivia", false).await;
-    let p = owner.ok_post("/api/v1/projects", json!({ "name": "sha", "object_format": "sha256" })).await;
-    let (id, path) = (p["id"].as_i64().unwrap(), p["full_path"].as_str().unwrap().to_string());
-    let work = srv.work_dir("index256");
-    seed_repo_as(&work, "sha256").await;
+    let (id, path, work) = sha256_project(&srv, &owner, "index256").await;
     push(&srv, &work, "olivia", &path, &["main"]).await;
     assert_eq!(indexed(&srv, "hello, world"), vec![format!("{id}:src/main.rs")]);
     // and follows a change

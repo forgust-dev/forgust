@@ -21,7 +21,6 @@ pub mod variables;
 
 use forgust_db::ci::Pipeline;
 use forgust_db::projects::Project;
-use forgust_storage::is_zero_oid;
 
 use crate::auth::Principal;
 use crate::events::Event;
@@ -36,7 +35,7 @@ pub async fn on_push(state: &AppState, project_id: i64, updates: &[RefUpdate], p
     let Some(p) = forgust_db::projects::find(&state.db, project_id).await? else { return Ok(()) };
     // built-in Renovate rebases its branches on a moved default branch
     if let Some(default) = &p.default_branch
-        && let Some(head) = updates.iter().find(|u| u.name.strip_prefix("refs/heads/") == Some(default.as_str()) && !is_zero_oid(&u.new))
+        && let Some(head) = updates.iter().find(|u| u.name.strip_prefix("refs/heads/") == Some(default.as_str()) && !u.is_delete())
     {
         crate::services::renovate::on_default_branch_push(state, project_id, pusher).await;
         crate::services::scanning::on_default_branch_push(state, project_id).await;
@@ -46,7 +45,7 @@ pub async fn on_push(state: &AppState, project_id: i64, updates: &[RefUpdate], p
     // each pushed branch's open merge requests, read once for the scanners and
     // the pipelines below
     let mut open: std::collections::HashMap<&str, Vec<forgust_db::merge_requests::MergeRequest>> = std::collections::HashMap::new();
-    for u in updates.iter().filter(|u| !is_zero_oid(&u.new)) {
+    for u in updates.iter().filter(|u| !u.is_delete()) {
         let Some(branch) = u.name.strip_prefix("refs/heads/") else { continue };
         let mrs = forgust_db::merge_requests::open_with_source(&state.db, project_id, branch).await?;
         // built-in scanners look at merge requests' new heads
@@ -59,7 +58,7 @@ pub async fn on_push(state: &AppState, project_id: i64, updates: &[RefUpdate], p
     // pipelines run as a person: pushes by deploy keys or tokens run none
     let Some(user_id) = pusher.and_then(|p| p.user()).map(|u| u.id) else { return Ok(()) };
     for u in updates {
-        if is_zero_oid(&u.new) {
+        if u.is_delete() {
             continue;
         }
         let (git_ref, tag) = match (u.name.strip_prefix("refs/heads/"), u.name.strip_prefix("refs/tags/")) {

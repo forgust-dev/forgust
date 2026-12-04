@@ -40,6 +40,18 @@ pub struct HookUpdate {
     pub force: bool,
 }
 
+impl HookUpdate {
+    /// The ref did not exist before (its old id is null).
+    pub fn is_create(&self) -> bool {
+        is_zero_oid(&self.old)
+    }
+
+    /// The ref is gone (its new id is null).
+    pub fn is_delete(&self) -> bool {
+        is_zero_oid(&self.new)
+    }
+}
+
 #[derive(Debug, Serialize, Deserialize)]
 pub struct HookRequest {
     pub project_id: i64,
@@ -277,7 +289,7 @@ pub async fn check_push(
             return Ok(HookResponse { allowed: false, message: format!("{}: only branches and tags can be pushed.", u.name) });
         }
         // a tag named like a branch (or the reverse) would shadow it wherever the bare name is used
-        if is_zero_oid(&u.old) && !is_zero_oid(&u.new) {
+        if u.is_create() && !u.is_delete() {
             let other = match u.name.strip_prefix("refs/heads/") {
                 Some(b) => format!("refs/tags/{b}"),
                 None => format!("refs/heads/{}", &u.name["refs/tags/".len()..]),
@@ -294,13 +306,13 @@ pub async fn check_push(
             if matching.is_empty() {
                 continue;
             }
-            if is_zero_oid(&u.new) {
+            if u.is_delete() {
                 return Ok(HookResponse {
                     allowed: false,
                     message: format!("You cannot delete the protected tag {tag} by pushing; a Maintainer can delete it in Forgust."),
                 });
             }
-            if !is_zero_oid(&u.old) {
+            if !u.is_create() {
                 return Ok(HookResponse { allowed: false, message: format!("You cannot update the protected tag {tag}.") });
             }
             let human = matches!(principal, Principal::User { user, .. } | Principal::Job { user, .. } if !user.is_bot() || level > 0);
@@ -323,7 +335,7 @@ pub async fn check_push(
         if matching.is_empty() {
             // unprotected, the default branch still stays, as the API keeps it:
             // without it the project has no home page, clone default or MR target
-            if is_zero_oid(&u.new) && project.as_ref().and_then(|p| p.default_branch.as_deref()) == Some(branch) {
+            if u.is_delete() && project.as_ref().and_then(|p| p.default_branch.as_deref()) == Some(branch) {
                 return Ok(HookResponse {
                     allowed: false,
                     message: format!("You cannot delete the default branch {branch}: make another branch the default first."),
@@ -331,7 +343,7 @@ pub async fn check_push(
             }
             continue;
         }
-        if is_zero_oid(&u.new) {
+        if u.is_delete() {
             return Ok(HookResponse { allowed: false, message: format!("You cannot delete the protected branch {branch}.") });
         }
         // the most permissive matching rule applies, as in GitLab

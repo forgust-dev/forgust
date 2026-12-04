@@ -713,13 +713,10 @@ async fn a_merge_request_that_cannot_follow_does_not_stop_the_push(pool: sqlx::P
 async fn sha256_merge_requests_merge_and_rebase(pool: sqlx::PgPool) {
     let srv = TestServer::start_with(pool, |c| c.features.webhooks_allow_local = true).await;
     let owner = srv.user("olivia", false).await;
-    let p = owner.ok_post("/api/v1/projects", json!({ "name": "sha", "object_format": "sha256" })).await;
-    let (proj, repo) = (p["id"].as_i64().unwrap(), p["full_path"].as_str().unwrap().to_string());
+    let (proj, repo, work) = sha256_project(&srv, &owner, "mr256").await;
     let (hook_url, received) = webhook_listener().await;
     owner.ok_post(&format!("/api/v1/projects/{proj}/hooks"), json!({ "url": hook_url, "events": ["push"] })).await;
 
-    let work = srv.work_dir("mr256");
-    seed_repo_as(&work, "sha256").await;
     must(git(&work, &["push", "-q", &srv.http_url("olivia", &repo), "main"]).await);
     wait_jobs(&srv.state).await;
     // a branch created: "before" is the null id of the repository's own format

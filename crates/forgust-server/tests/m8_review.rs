@@ -367,10 +367,7 @@ async fn a_signed_sha256_commit_is_verified(pool: sqlx::PgPool) {
     }
     let srv = TestServer::start(pool).await;
     let owner = srv.user("olivia", false).await;
-    let p = owner.ok_post("/api/v1/projects", json!({ "name": "sha", "object_format": "sha256" })).await;
-    let (project, path) = (p["id"].as_i64().unwrap(), p["full_path"].as_str().unwrap().to_string());
-    let work = srv.work_dir("signed256");
-    seed_repo_as(&work, "sha256").await;
+    let (project, path, work) = sha256_project(&srv, &owner, "signed256").await;
     let (private, public) = ssh_signing_key(&srv.work_dir("keys"));
     must(git_env(&work, &["commit", "-q", "--allow-empty", "-S", "-m", "signed"], &signing_env(&private)).await);
     let sha = must(git(&work, &["rev-parse", "HEAD"]).await);

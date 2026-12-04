@@ -9,7 +9,6 @@ use forgust_db::push_rules::PushRules;
 
 use crate::auth::Principal;
 use crate::error::{ApiError, ApiResult};
-use forgust_storage::is_zero_oid;
 
 use crate::hooks::HookUpdate;
 use crate::state::AppState;
@@ -91,7 +90,7 @@ pub async fn check(
         return Ok(None);
     }
     if let Some(re) = compile(&rules.branch_name_regex) {
-        for u in updates.iter().filter(|u| is_zero_oid(&u.old) && !is_zero_oid(&u.new)) {
+        for u in updates.iter().filter(|u| u.is_create() && !u.is_delete()) {
             if let Some(b) = u.name.strip_prefix("refs/heads/")
                 && !re.is_match(b)
             {
@@ -99,7 +98,7 @@ pub async fn check(
             }
         }
     }
-    let tips: Vec<String> = updates.iter().filter(|u| !is_zero_oid(&u.new)).map(|u| u.new.clone()).collect();
+    let tips: Vec<String> = updates.iter().filter(|u| !u.is_delete()).map(|u| u.new.clone()).collect();
     if tips.is_empty() {
         return Ok(None);
     }
@@ -200,7 +199,7 @@ async fn check_locks(
 ) -> ApiResult<Option<String>> {
     let Some(default) = state.storage.default_branch(project_id).await? else { return Ok(None) };
     let target = format!("refs/heads/{default}");
-    let Some(u) = updates.iter().find(|u| u.name == target && !is_zero_oid(&u.old) && !is_zero_oid(&u.new)) else { return Ok(None) };
+    let Some(u) = updates.iter().find(|u| u.name == target && !u.is_create() && !u.is_delete()) else { return Ok(None) };
     if forgust_db::lfs_locks::list(&state.db, project_id, None, None, 0, 1).await?.is_empty() {
         return Ok(None);
     }
