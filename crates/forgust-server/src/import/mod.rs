@@ -385,8 +385,29 @@ async fn plan_project(state: &AppState, import: &Import, row: &ImportProject, sr
     if (options.variables || options.members) && !owner_of(state, &principal, &target).await? {
         report.warnings.push("Variables, protected branches and members are imported only by an Owner of the target group.".into());
     }
+    if !sp.empty {
+        match source_object_format(state, src, &sp).await {
+            Ok(format) => {
+                report.object_format = format.map(|f| f.as_str().to_string());
+                if format == Some(forgust_storage::ObjectFormat::Sha256) {
+                    report.warnings.push(SHA256_WARNING.into());
+                }
+            }
+            Err(e) => report.warnings.push(format!("The repository could not be read with git ({e}): the import will try again.")),
+        }
+    }
     idb::set_report(&state.db, row.id, &serde_json::to_value(&report).unwrap_or_default()).await.map_err(other)?;
     Ok(())
+}
+
+/// What a SHA-256 source means for its project, in the dry run and the import's report.
+const SHA256_WARNING: &str = "SHA-256, like its source: the project can't be mirrored to or from SHA-1 repositories.";
+
+/// The source repository's object format, as git reads it (`ls-remote`):
+/// None when it has no refs yet.
+async fn source_object_format(state: &AppState, src: &dyn Source, sp: &SourceProject) -> Result<Option<forgust_storage::ObjectFormat>> {
+    let (url, cfg) = client::git_remote(&sp.http_url, state.cfg.features.imports_allow_local, src.git_auth()).await?;
+    state.storage.remote_object_format(url.as_str(), &cfg).await.map_err(|e| SourceError::Transient(format!("git ls-remote: {e}")))
 }
 
 async fn owner_of(state: &AppState, principal: &Principal, ns: &Namespace) -> Result<bool> {
@@ -686,17 +707,9 @@ impl<'a> Runner<'a> {
     /// format never changes). An empty source has none to tell: SHA-1. Not
     /// reached, the import waits and asks again before any project exists.
     async fn source_object_format(&mut self, sp: &SourceProject) -> Result<forgust_storage::ObjectFormat> {
-        let (url, cfg) = self.git_remote(sp).await?;
-        let format = self
-            .state
-            .storage
-            .remote_object_format(url.as_str(), &cfg)
-            .await
-            .map_err(|e| SourceError::Transient(format!("git ls-remote: {e}")))?
-            .unwrap_or_default();
+        let format = source_object_format(self.state, self.src, sp).await?.unwrap_or_default();
         if format == forgust_storage::ObjectFormat::Sha256 {
-            self.warnings
-                .push("Imported as a SHA-256 project, like its source: it can't be mirrored to or from SHA-1 repositories.".into());
+            self.warnings.push(SHA256_WARNING.into());
         }
         Ok(format)
     }
