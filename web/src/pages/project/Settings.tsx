@@ -1283,7 +1283,14 @@ function Mirrors({ ctx }: { ctx: Ctx }) {
             { value: "pull", label: "Pull from", disabled: pulling, hint: pulling ? "This repository is already a pull mirror" : undefined },
           ]}
         />
-        <Field label="Repository address" hint="Its http(s) clone address, without a name or password in it.">
+        <Field
+          label="Repository address"
+          hint={
+            ctx.p.object_format === "sha256"
+              ? "Its http(s) clone address, without a name or password in it. This project is SHA-256: the other repository must be SHA-256 too (GitHub has none)."
+              : "Its http(s) clone address, without a name or password in it."
+          }
+        >
           <input value={form.url} onChange={(e) => setForm({ ...form, url: e.target.value })} placeholder="https://github.com/owner/repository.git" />
         </Field>
         <div className="grid2">
