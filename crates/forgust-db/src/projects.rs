@@ -15,6 +15,8 @@ pub struct Project {
     pub visibility: i16,
     pub default_branch: Option<String>,
     pub ref_format: String,
+    /// `sha1` or `sha256`.
+    pub object_format: String,
     pub created_at: DateTime<Utc>,
     pub last_activity_at: DateTime<Utc>,
     /// Ancestors of the project's namespace, root first.
@@ -39,19 +41,21 @@ pub struct NewProject<'a> {
     pub visibility: i16,
     pub default_branch: &'a str,
     pub ref_format: &'a str,
+    pub object_format: &'a str,
 }
 
 pub async fn insert(e: impl PgExecutor<'_>, p: NewProject<'_>) -> Result<i64> {
     sqlx::query_scalar!(
-        "INSERT INTO projects (namespace_id, name, path, description, visibility, default_branch, ref_format)
-         VALUES ($1, $2, $3, $4, $5, $6, $7) RETURNING id",
+        "INSERT INTO projects (namespace_id, name, path, description, visibility, default_branch, ref_format, object_format)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8) RETURNING id",
         p.namespace_id,
         p.name,
         p.path,
         p.description,
         p.visibility,
         p.default_branch,
-        p.ref_format
+        p.ref_format,
+        p.object_format
     )
     .fetch_one(e)
     .await
@@ -63,7 +67,7 @@ pub async fn find_by_path(e: impl PgExecutor<'_>, path: &str) -> Result<Option<P
     sqlx::query_as!(
         Project,
         r#"SELECT p.id, p.namespace_id, p.name, p.path, r.path AS "full_path!", p.description, p.visibility,
-                  p.default_branch, p.ref_format, p.created_at, p.last_activity_at, n.traversal_ids, p.avatar_at, p.archived_at
+                  p.default_branch, p.ref_format, p.object_format, p.created_at, p.last_activity_at, n.traversal_ids, p.avatar_at, p.archived_at
            FROM routes r
            JOIN projects p ON p.id = r.source_id
            JOIN namespaces n ON n.id = p.namespace_id
@@ -78,7 +82,7 @@ pub async fn find(e: impl PgExecutor<'_>, id: i64) -> Result<Option<Project>> {
     sqlx::query_as!(
         Project,
         r#"SELECT p.id, p.namespace_id, p.name, p.path, r.path AS "full_path!", p.description, p.visibility,
-                  p.default_branch, p.ref_format, p.created_at, p.last_activity_at, n.traversal_ids, p.avatar_at, p.archived_at
+                  p.default_branch, p.ref_format, p.object_format, p.created_at, p.last_activity_at, n.traversal_ids, p.avatar_at, p.archived_at
            FROM projects p
            JOIN routes r ON r.source_type = 'project' AND r.source_id = p.id
            JOIN namespaces n ON n.id = p.namespace_id
@@ -95,7 +99,7 @@ pub async fn starred_by(e: impl PgExecutor<'_>, user_id: i64, limit: i64) -> Res
     sqlx::query_as!(
         Project,
         r#"SELECT p.id, p.namespace_id, p.name, p.path, r.path AS "full_path!", p.description, p.visibility,
-                  p.default_branch, p.ref_format, p.created_at, p.last_activity_at, n.traversal_ids, p.avatar_at, p.archived_at
+                  p.default_branch, p.ref_format, p.object_format, p.created_at, p.last_activity_at, n.traversal_ids, p.avatar_at, p.archived_at
            FROM project_stars s
            JOIN projects p ON p.id = s.project_id
            JOIN routes r ON r.source_type = 'project' AND r.source_id = p.id
@@ -122,7 +126,7 @@ pub async fn in_subtree_visible(
     sqlx::query_as!(
         Project,
         r#"SELECT p.id, p.namespace_id, p.name, p.path, r.path AS "full_path!", p.description, p.visibility,
-                  p.default_branch, p.ref_format, p.created_at, p.last_activity_at, n.traversal_ids, p.avatar_at, p.archived_at
+                  p.default_branch, p.ref_format, p.object_format, p.created_at, p.last_activity_at, n.traversal_ids, p.avatar_at, p.archived_at
            FROM projects p
            JOIN routes r ON r.source_type = 'project' AND r.source_id = p.id
            JOIN namespaces n ON n.id = p.namespace_id
@@ -152,7 +156,7 @@ pub async fn in_namespace_visible(
     sqlx::query_as!(
         Project,
         r#"SELECT p.id, p.namespace_id, p.name, p.path, r.path AS "full_path!", p.description, p.visibility,
-                  p.default_branch, p.ref_format, p.created_at, p.last_activity_at, n.traversal_ids, p.avatar_at, p.archived_at
+                  p.default_branch, p.ref_format, p.object_format, p.created_at, p.last_activity_at, n.traversal_ids, p.avatar_at, p.archived_at
            FROM projects p
            JOIN routes r ON r.source_type = 'project' AND r.source_id = p.id
            JOIN namespaces n ON n.id = p.namespace_id
@@ -204,7 +208,7 @@ pub async fn states(e: impl PgExecutor<'_>, ids: &[i64]) -> Result<Vec<ProjectSt
 pub async fn for_user(e: impl PgExecutor<'_>, user_id: i64, search: &str, limit: i64, offset: i64) -> Result<Vec<(Project, i16)>> {
     let rows = sqlx::query!(
         r#"SELECT p.id, p.namespace_id, p.name, p.path, r.path AS "full_path!", p.description, p.visibility,
-                  p.default_branch, p.ref_format, p.created_at, p.last_activity_at, n.traversal_ids, p.avatar_at, p.archived_at, a.access_level AS "access_level!"
+                  p.default_branch, p.ref_format, p.object_format, p.created_at, p.last_activity_at, n.traversal_ids, p.avatar_at, p.archived_at, a.access_level AS "access_level!"
            FROM listed_project_authorizations a
            JOIN projects p ON p.id = a.project_id
            JOIN routes r ON r.source_type = 'project' AND r.source_id = p.id
@@ -232,6 +236,7 @@ pub async fn for_user(e: impl PgExecutor<'_>, user_id: i64, search: &str, limit:
                     visibility: r.visibility,
                     default_branch: r.default_branch,
                     ref_format: r.ref_format,
+                    object_format: r.object_format,
                     created_at: r.created_at,
                     last_activity_at: r.last_activity_at,
                     traversal_ids: r.traversal_ids,
@@ -249,7 +254,7 @@ pub async fn explore(e: impl PgExecutor<'_>, signed_in: bool, search: &str, limi
     sqlx::query_as!(
         Project,
         r#"SELECT p.id, p.namespace_id, p.name, p.path, r.path AS "full_path!", p.description, p.visibility,
-                  p.default_branch, p.ref_format, p.created_at, p.last_activity_at, n.traversal_ids, p.avatar_at, p.archived_at
+                  p.default_branch, p.ref_format, p.object_format, p.created_at, p.last_activity_at, n.traversal_ids, p.avatar_at, p.archived_at
            FROM projects p
            JOIN routes r ON r.source_type = 'project' AND r.source_id = p.id
            JOIN namespaces n ON n.id = p.namespace_id
@@ -264,9 +269,11 @@ pub async fn explore(e: impl PgExecutor<'_>, signed_in: bool, search: &str, limi
     .await
 }
 
-pub async fn all_ids(e: impl PgExecutor<'_>) -> Result<Vec<(i64, Option<String>, String)>> {
-    let r = sqlx::query!("SELECT id, default_branch, ref_format FROM projects ORDER BY id").fetch_all(e).await?;
-    Ok(r.into_iter().map(|r| (r.id, r.default_branch, r.ref_format)).collect())
+/// Every project's (id, default branch, ref format, object format): what a
+/// backup needs to recreate the repositories.
+pub async fn all_ids(e: impl PgExecutor<'_>) -> Result<Vec<(i64, Option<String>, String, String)>> {
+    let r = sqlx::query!("SELECT id, default_branch, ref_format, object_format FROM projects ORDER BY id").fetch_all(e).await?;
+    Ok(r.into_iter().map(|r| (r.id, r.default_branch, r.ref_format, r.object_format)).collect())
 }
 
 pub async fn update_details(e: impl PgExecutor<'_>, id: i64, name: &str, description: &str, visibility: i16) -> Result<()> {

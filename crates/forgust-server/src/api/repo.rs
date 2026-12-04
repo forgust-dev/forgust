@@ -116,7 +116,7 @@ pub async fn split_ref(state: &AppState, p: &Project, ref_and_path: &str) -> Api
     }
     let first = segs[0];
     if first.len() >= 7
-        && first.len() <= 40
+        && first.len() <= 64
         && first.bytes().all(|b| b.is_ascii_hexdigit())
         && let Some(commit) = state.storage.resolve(p.id, first).await?
     {

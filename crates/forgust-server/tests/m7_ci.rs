@@ -686,3 +686,36 @@ async fn merge_request_pipelines_need_the_source(pool: sqlx::PgPool) {
         list.as_array().unwrap().iter().filter(|p| p["source"] == "merge_request_event").map(|p| p["ref"].as_str().unwrap()).collect();
     assert_eq!(refs, ["topic"]);
 }
+
+/// A SHA-256 project's jobs tell the runner to clone in SHA-256, and its
+/// first pipeline's previous commit is the 64-zero null id.
+#[sqlx::test(migrator = "forgust_db::MIGRATOR")]
+async fn a_sha256_project_runs_jobs(pool: sqlx::PgPool) {
+    let srv = TestServer::start_with(pool, |c| c.ci.long_poll_secs = 1).await;
+    let owner = srv.user("olivia", false).await;
+    let p = owner.ok_post("/api/v1/projects", json!({ "name": "sha", "object_format": "sha256" })).await;
+    let project = p["id"].as_i64().unwrap();
+    let work = srv.work_dir("ci256");
+    must(git(&work, &["init", "-q", "-b", "main", "--object-format=sha256"]).await);
+    std::fs::write(work.join(".gitlab-ci.yml"), "build:\n  script: [make]\n").unwrap();
+    must(git(&work, &["add", "."]).await);
+    must(git(&work, &["commit", "-q", "-m", "add ci"]).await);
+    must(git(&work, &["push", "-q", &srv.http_url("olivia", p["full_path"].as_str().unwrap()), "main"]).await);
+    let sha = must(git(&work, &["rev-parse", "HEAD"]).await);
+    wait_jobs(&srv.state).await;
+    let f = Fixture { srv, owner, project, work };
+
+    let token = runner(&f).await;
+    let (s, job) = request_job(&f, &token).await;
+    assert_eq!(s, StatusCode::CREATED, "{job}");
+    assert_eq!(job["git_info"]["repo_object_format"], "sha256");
+    assert_eq!(job["git_info"]["sha"], sha);
+    assert_eq!(job["git_info"]["before_sha"], "0".repeat(64));
+    let var = |k: &str| job["variables"].as_array().unwrap().iter().find(|v| v["key"] == k).map(|v| v["value"].clone());
+    assert_eq!(var("CI_COMMIT_BEFORE_SHA"), Some(json!("0".repeat(64))));
+    finish(&f, &job, "success").await;
+    wait_jobs(&f.srv.state).await;
+    // the commit's status is found by its 64-character id
+    let st = f.owner.ok_get(&format!("/api/v1/projects/{project}/commit_statuses?shas={sha}")).await;
+    assert_eq!(st[0]["status"], "success", "{st}");
+}

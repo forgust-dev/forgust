@@ -309,3 +309,52 @@ async fn tree_last_commits_and_repo_stats(pool: sqlx::PgPool) {
     assert_eq!(st["commit_count"], 2);
     assert_eq!(c.ok_get(&format!("{base}/stats?ref=feature/x")).await["commit_count"], 3);
 }
+
+#[sqlx::test(migrator = "forgust_db::MIGRATOR")]
+async fn sha256_project_browses_through_git_processes(pool: sqlx::PgPool) {
+    let srv = TestServer::start(pool).await;
+    let owner = srv.user("olivia", false).await;
+    assert_eq!(owner.post("/api/v1/projects", json!({ "name": "bad", "object_format": "md5" })).await.0, 400);
+    let p = owner.ok_post("/api/v1/projects", json!({ "name": "sha", "object_format": "sha256" })).await;
+    assert_eq!(p["object_format"], "sha256");
+    let plain = owner.ok_post("/api/v1/projects", json!({ "name": "plain" })).await;
+    assert_eq!(plain["object_format"], "sha1");
+
+    let work = srv.work_dir("sha256");
+    seed_repo_as(&work, "sha256").await;
+    let path = p["full_path"].as_str().unwrap();
+    must(git(&work, &["push", "-q", &srv.http_url("olivia", path), "main"]).await);
+    // a SHA-1 history can't go into it
+    let sha1 = srv.work_dir("sha1");
+    seed_repo(&sha1).await;
+    assert!(!git(&sha1, &["push", "-q", &srv.http_url("olivia", path), "main:other"]).await.ok);
+    wait_jobs(&srv.state).await;
+
+    let base = format!("/api/v1/projects/{}/repository", p["id"]);
+    let t = owner.ok_get(&format!("{base}/tree?ref=main")).await;
+    assert_eq!(t["entries"].as_array().unwrap().len(), 2);
+    let b = owner.ok_get(&format!("{base}/blob?ref=main&path=src/main.rs")).await;
+    assert_eq!(b["lines"].as_array().unwrap().len(), 3);
+
+    let log = owner.ok_get(&format!("{base}/commits?ref=main")).await;
+    let (head, root) = (log[0]["id"].as_str().unwrap(), log[1]["id"].as_str().unwrap());
+    assert_eq!((head.len(), root.len()), (64, 64));
+    assert_eq!(owner.ok_get(&format!("{base}/commits/{}", &head[..8])).await["id"], head);
+    let root_diff = owner.ok_get(&format!("{base}/commits/{root}/diff")).await;
+    assert_eq!(root_diff["files"].as_array().unwrap().len(), 2);
+    // a full SHA-256 id in a path
+    let r = owner.ok_get(&format!("{base}/resolve?path={head}/src/main.rs")).await;
+    assert_eq!((r["commit"].as_str(), r["path"].as_str()), (Some(head), Some("src/main.rs")));
+
+    let blame = owner.ok_get(&format!("{base}/blame?ref=main&path=src/main.rs")).await;
+    assert_eq!(blame["lines"].as_array().unwrap().len(), 3);
+    let blamed: Vec<&str> = blame["hunks"].as_array().unwrap().iter().map(|h| h["commit"]["id"].as_str().unwrap()).collect();
+    assert!(blamed.contains(&head) && blamed.contains(&root), "{blame}");
+
+    // a branch deleted by push, whose old id is 64 zeros
+    must(git(&work, &["push", "-q", &srv.http_url("olivia", path), "main:gone"]).await);
+    must(git(&work, &["push", "-q", &srv.http_url("olivia", path), ":gone"]).await);
+    wait_jobs(&srv.state).await;
+    let branches = owner.ok_get(&format!("{base}/branches")).await;
+    assert_eq!(branches.as_array().unwrap().len(), 1, "{branches}");
+}

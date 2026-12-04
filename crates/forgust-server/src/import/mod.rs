@@ -615,6 +615,7 @@ impl<'a> Runner<'a> {
         if wanted < source && max < ns.visibility {
             self.warnings.push(format!("Imported as {}: the organization allows at most that.", forgust_db::visibility::name(wanted)));
         }
+        let object_format = self.source_object_format(sp).await;
         let create = |visibility: i16| services::projects::CreateProject {
             name: &sp.name,
             path: &path,
@@ -622,6 +623,7 @@ impl<'a> Runner<'a> {
             visibility,
             default_branch: sp.default_branch.as_deref(),
             ref_format: Default::default(),
+            object_format,
         };
         let p = services::projects::create(self.state, &self.principal, &ns, create(wanted)).await.map_err(api)?;
         idb::set_local_project(&self.state.db, self.row.id, p.id).await.map_err(other)?;
@@ -677,6 +679,30 @@ impl<'a> Runner<'a> {
         let id = services::repo_mirrors::add(self.state, &self.principal, new).await.map_err(api)?;
         // just fetched: the next update comes at its turn
         mdb::set_result(&self.state.db, id, None).await.map_err(other)
+    }
+
+    /// The source repository's object format: the project is created with the
+    /// same, since git can't fetch between SHA-1 and SHA-256. SHA-1 when the
+    /// source is empty or can't be asked (the fetch then says what is wrong).
+    async fn source_object_format(&mut self, sp: &SourceProject) -> forgust_storage::ObjectFormat {
+        let asked = match self.git_remote(sp).await {
+            Ok((url, cfg)) => self.state.storage.remote_object_format(url.as_str(), &cfg).await.map_err(|e| e.to_string()),
+            Err(e) => Err(format!("{e:?}")),
+        };
+        match asked {
+            Ok(Some(f)) => {
+                if f == forgust_storage::ObjectFormat::Sha256 {
+                    self.warnings
+                        .push("Imported as a SHA-256 project, like its source: it can't be mirrored to or from SHA-1 repositories.".into());
+                }
+                f
+            }
+            Ok(None) => Default::default(),
+            Err(e) => {
+                tracing::warn!(import = self.row.id, error = %e, "source object format unknown; SHA-1");
+                Default::default()
+            }
+        }
     }
 
     // -------------------------------------------------------------- repository

@@ -128,7 +128,7 @@ pub struct PostReceive {
 /// Where a pushed ref's new commits start: its old commit, or for a new ref
 /// the default branch's head (none when it is the default branch).
 async fn push_base(state: &AppState, p: &forgust_db::projects::Project, u: &RefUpdate) -> Option<String> {
-    if u.old != forgust_storage::ZERO_OID {
+    if !forgust_storage::is_zero_oid(&u.old) {
         return Some(u.old.clone());
     }
     match p.default_branch.as_deref().map(|b| format!("refs/heads/{b}")).filter(|r| *r != u.name) {
@@ -145,8 +145,7 @@ async fn push_commits(
     u: &RefUpdate,
     from: Option<&str>,
 ) -> (Vec<serde_json::Value>, usize) {
-    use forgust_storage::ZERO_OID;
-    if u.new == ZERO_OID || u.name.starts_with("refs/tags/") {
+    if forgust_storage::is_zero_oid(&u.new) || u.name.starts_with("refs/tags/") {
         return (Vec::new(), 0);
     }
     let list = match from {
@@ -211,7 +210,7 @@ impl PostReceive {
             let deleted_tags: Vec<String> = self
                 .updates
                 .iter()
-                .filter(|u| u.new == forgust_storage::ZERO_OID)
+                .filter(|u| forgust_storage::is_zero_oid(&u.new))
                 .filter_map(|u| u.name.strip_prefix("refs/tags/").map(str::to_string))
                 .collect();
             if !deleted_tags.is_empty()
@@ -226,7 +225,7 @@ impl PostReceive {
             let pushed_tags: Vec<(String, String)> = self
                 .updates
                 .iter()
-                .filter(|u| u.new != forgust_storage::ZERO_OID)
+                .filter(|u| !forgust_storage::is_zero_oid(&u.new))
                 .filter_map(|u| u.name.strip_prefix("refs/tags/").map(|t| (t.to_string(), u.new.clone())))
                 .collect();
             crate::services::sbom::on_tags_pushed(state, &p, &pushed_tags).await;
@@ -235,10 +234,10 @@ impl PostReceive {
             // the contributions calendar: a push event per branch or tag a person pushed
             let person = author.and_then(|p| p.direct_user());
             for u in &self.updates {
-                let from = if u.new == forgust_storage::ZERO_OID { None } else { push_base(state, &p, u).await };
+                let from = if forgust_storage::is_zero_oid(&u.new) { None } else { push_base(state, &p, u).await };
                 let (commits, total) = push_commits(state, &p, u, from.as_deref()).await;
                 if let Some(user) = person
-                    && u.new != forgust_storage::ZERO_OID
+                    && !forgust_storage::is_zero_oid(&u.new)
                     && (u.name.starts_with("refs/heads/") || u.name.starts_with("refs/tags/"))
                 {
                     // a branch's count is the hook's; a tag's is walked here
@@ -252,8 +251,9 @@ impl PostReceive {
                     }
                 }
                 let payload = serde_json::json!({
-                    "object_kind": "push", "event_name": "push", "ref": u.name, "before": u.old, "after": u.new,
-                    "checkout_sha": (u.new != forgust_storage::ZERO_OID).then_some(&u.new),
+                    "object_kind": "push", "event_name": "push", "ref": u.name,
+                    "before": forgust_storage::null_as(&u.old, &u.new), "after": forgust_storage::null_as(&u.new, &u.old),
+                    "checkout_sha": (!forgust_storage::is_zero_oid(&u.new)).then_some(&u.new),
                     "user_id": who.map(|w| w.id), "user_username": who.map(|w| &w.username), "user_name": who.map(|w| &w.name),
                     "project": crate::services::mr::project_json(state, &p),
                     "commits": commits, "total_commits_count": total,

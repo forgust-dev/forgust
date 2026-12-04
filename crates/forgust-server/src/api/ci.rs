@@ -715,7 +715,7 @@ pub async fn commit_statuses(
     Query(q): Query<ShaQuery>,
 ) -> ApiResult<Json<Vec<CommitStatus>>> {
     let p = project_for(&state, &v, &id, ProjectAction::ReadCode).await?;
-    let shas: Vec<String> = q.shas.split(',').filter(|s| s.len() == 40).take(200).map(String::from).collect();
+    let shas: Vec<String> = q.shas.split(',').filter(|s| forgust_storage::is_valid_oid(s)).take(200).map(String::from).collect();
     Ok(Json(
         cidb::statuses_for_shas(&state.db, p.id, &shas)
             .await?

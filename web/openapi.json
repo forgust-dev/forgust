@@ -13673,6 +13673,13 @@
             ],
             "format": "int64"
           },
+          "object_format": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "`sha1` (default) or `sha256`: the hash the repository names its\nobjects with. Permanent; a SHA-256 project can't be mirrored to or\nfrom a SHA-1 repository."
+          },
           "path": {
             "type": [
               "string",
@@ -20444,6 +20451,7 @@
           "description",
           "visibility",
           "ref_format",
+          "object_format",
           "http_url",
           "ssh_url",
           "web_url",
@@ -20503,6 +20511,10 @@
           "namespace_id": {
             "type": "integer",
             "format": "int64"
+          },
+          "object_format": {
+            "type": "string",
+            "description": "`sha1` or `sha256`."
           },
           "path": {
             "type": "string"

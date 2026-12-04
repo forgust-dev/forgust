@@ -248,3 +248,46 @@ async fn mirrors_refuse_internal_addresses_by_default(pool: sqlx::PgPool) {
         assert_eq!(s, 400, "{url}: {b}");
     }
 }
+
+/// git can't mirror between SHA-1 and SHA-256: a mirror across them says so
+/// plainly, and one between two SHA-256 repositories works.
+#[sqlx::test(migrator = "forgust_db::MIGRATOR")]
+async fn mirrors_and_object_formats(pool: sqlx::PgPool) {
+    let srv = TestServer::start_with(pool, |c| c.features.imports_allow_local = true).await;
+    let owner = srv.user("olivia", false).await;
+    let org = owner.ok_post("/api/v1/groups", json!({ "name": "Acme", "path": "acme" })).await;
+    let new = |path: &str, format: &str| json!({ "name": path, "path": path, "namespace_id": org["id"], "object_format": format });
+    for (path, format) in [("up1", "sha1"), ("up256", "sha256")] {
+        owner.ok_post("/api/v1/projects", new(path, format)).await;
+        let work = srv.work_dir(path);
+        seed_repo_as(&work, format).await;
+        must(git(&work, &["push", "-q", &srv.http_url("olivia", &format!("acme/{path}")), "main"]).await);
+    }
+    let read = token(&owner, &["read_repository"]).await;
+    let write = token(&owner, &["write_repository"]).await;
+    let add = |p: i64, direction: &str, from: &str, token: &str| {
+        let body = json!({ "direction": direction, "url": format!("{}/acme/{from}.git", srv.base), "username": "olivia", "token": token });
+        let c = &owner;
+        async move { c.ok_post(&format!("/api/v1/projects/{p}/mirrors"), body).await }
+    };
+    let mismatch = "the remote uses the other object format (SHA-1 or SHA-256): git can't mirror between them";
+
+    // pull: SHA-1 into SHA-256 is refused, SHA-256 into SHA-256 works
+    let pulls_1 = owner.ok_post("/api/v1/projects", new("pulls1", "sha256")).await["id"].as_i64().unwrap();
+    add(pulls_1, "pull", "up1", &read).await;
+    let pulls_256 = owner.ok_post("/api/v1/projects", new("pulls256", "sha256")).await["id"].as_i64().unwrap();
+    add(pulls_256, "pull", "up256", &read).await;
+    // push: SHA-256 to SHA-1 is refused
+    let pushes = owner.ok_post("/api/v1/projects", new("pushes", "sha256")).await["id"].as_i64().unwrap();
+    let work = srv.work_dir("pushes");
+    seed_repo_as(&work, "sha256").await;
+    must(git(&work, &["push", "-q", &srv.http_url("olivia", "acme/pushes"), "main"]).await);
+    add(pushes, "push", "up1", &write).await;
+    wait_jobs(&srv.state).await;
+
+    assert_eq!(mirror(&owner, pulls_1).await["last_error"], mismatch);
+    let ok = mirror(&owner, pulls_256).await;
+    assert!(ok["last_error"].is_null(), "{ok}");
+    assert_eq!(branches(&owner.ok_get(&format!("/api/v1/projects/{pulls_256}/repository/branches")).await), ["main"]);
+    assert_eq!(mirror(&owner, pushes).await["last_error"], mismatch);
+}

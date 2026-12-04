@@ -296,7 +296,12 @@ pub async fn commit_file(dir: &Path, file: &str, content: &str, msg: &str) {
 }
 
 pub async fn seed_repo(dir: &Path) {
-    must(git(dir, &["init", "-q", "-b", "main"]).await);
+    seed_repo_as(dir, "sha1").await
+}
+
+/// `seed_repo` in a repo of that object format (`sha1` or `sha256`).
+pub async fn seed_repo_as(dir: &Path, object_format: &str) {
+    must(git(dir, &["init", "-q", "-b", "main", &format!("--object-format={object_format}")]).await);
     std::fs::create_dir_all(dir.join("src")).unwrap();
     std::fs::write(dir.join("README.md"), "# Demo\n\nSee [the code](src/main.rs).\n").unwrap();
     std::fs::write(dir.join("src/main.rs"), "fn main() {\n    println!(\"hello\");\n}\n").unwrap();

@@ -1482,3 +1482,59 @@ async fn import_refuses_too_old_a_server(pool: sqlx::PgPool) {
     assert_eq!(names, ["gitlab", "github", "gitea", "forgejo"]);
     assert!(sources.as_array().unwrap().iter().all(|s| !s["minimum_version"].as_str().unwrap().is_empty()));
 }
+
+/// A SHA-256 source becomes a SHA-256 project: git can't fetch between formats.
+#[sqlx::test(migrator = "forgust_db::MIGRATOR")]
+async fn import_a_sha256_repository(pool: sqlx::PgPool) {
+    let srv = TestServer::start_with(pool, |c| c.features.imports_allow_local = true).await;
+    let owner = srv.user("olivia", false).await;
+    let org = owner.ok_post("/api/v1/groups", json!({ "name": "Open", "path": "open", "visibility": "public" })).await;
+    let p = json!({ "name": "Pub", "path": "pub", "namespace_id": org["id"], "visibility": "public", "object_format": "sha256" });
+    owner.ok_post("/api/v1/projects", p).await;
+    let work = srv.work_dir("gh-256");
+    seed_repo_as(&work, "sha256").await;
+    must(git(&work, &["push", "-q", &srv.http_url("olivia", "open/pub"), "main"]).await);
+    let head = must(git(&work, &["rev-parse", "HEAD"]).await);
+    wait_jobs(&srv.state).await;
+
+    let repo = json!({
+        "full_name": "someone/pub", "name": "pub", "description": "", "private": false, "visibility": "public", "default_branch": "main",
+        "clone_url": format!("{}/open/pub.git", srv.base), "html_url": "https://github.example/someone/pub", "archived": false,
+        "fork": false, "size": 1, "has_issues": true
+    });
+    let routes: HashMap<String, Value> = [
+        ("/api/v3/repos/someone/pub", repo),
+        ("/api/v3/rate_limit", json!({ "resources": { "core": { "limit": 5000, "remaining": 5000, "reset": 0 } } })),
+        ("/api/v3/search/issues", json!({ "total_count": 0 })),
+        ("/api/v3/repos/someone/pub/labels", json!([])),
+        ("/api/v3/repos/someone/pub/branches", json!([])),
+        ("/api/v3/repos/someone/pub/issues", json!([])),
+        ("/api/v3/repos/someone/pub/issues/comments", json!([])),
+        ("/api/v3/repos/someone/pub/pulls", json!([])),
+        ("/api/v3/repos/someone/pub/pulls/comments", json!([])),
+    ]
+    .into_iter()
+    .map(|(k, v)| (k.to_string(), v))
+    .collect();
+    let (github, _hits) = mock_github(routes, true).await;
+    let target = owner.ok_post("/api/v1/groups", json!({ "name": "Imported", "path": "imported" })).await;
+    let started = owner
+        .ok_post(
+            "/api/v1/imports",
+            json!({ "source": "github", "url": github, "target_namespace_id": target["id"],
+                    "projects": [{ "source_id": "someone/pub", "source_path": "someone/pub", "target_path": "pub" }] }),
+        )
+        .await;
+    let id = started["id"].as_i64().unwrap();
+    wait_jobs(&srv.state).await;
+    owner.ok_post(&format!("/api/v1/imports/{id}/start"), json!({})).await;
+    wait_jobs(&srv.state).await;
+    let done = owner.ok_get(&format!("/api/v1/imports/{id}")).await;
+    assert_eq!(done["projects"][0]["status"], "finished", "{done}");
+    let warnings = done["projects"][0]["report"]["warnings"].to_string();
+    assert!(warnings.contains("Imported as a SHA-256 project"), "{warnings}");
+    let pid = done["projects"][0]["project_id"].as_i64().unwrap();
+    assert_eq!(owner.ok_get(&format!("/api/v1/projects/{pid}")).await["object_format"], "sha256");
+    let log = owner.ok_get(&format!("/api/v1/projects/{pid}/repository/commits?ref=main")).await;
+    assert_eq!(log[0]["id"], head);
+}

@@ -53,15 +53,9 @@ where
     false
 }
 
-#[sqlx::test(migrator = "forgust_db::MIGRATOR")]
-async fn stock_runner_runs_pipelines(pool: sqlx::PgPool) {
-    let Ok(image) = std::env::var("FORGUST_TEST_RUNNER") else {
-        eprintln!("skipped: set FORGUST_TEST_RUNNER=gitlab/gitlab-runner:<version> to run against a real runner");
-        return;
-    };
-    let srv = TestServer::start(pool).await;
-    let owner = srv.user("olivia", false).await;
-    let (_org, _sub, project) = org_project(&owner).await;
+/// A stock runner for `project`, registered as an operator would, running
+/// until the guard drops.
+async fn real_runner(srv: &TestServer, owner: &Client, project: i64, image: &str) -> Container {
     let runner = owner.ok_post(&format!("/api/v1/projects/{project}/runners"), json!({ "description": "real runner" })).await;
     let token = runner["token"].as_str().unwrap();
 
@@ -69,7 +63,7 @@ async fn stock_runner_runs_pipelines(pool: sqlx::PgPool) {
     let network = std::env::var("FORGUST_TEST_RUNNER_NETWORK").unwrap_or_else(|_| "host".into());
     let socket = std::env::var("FORGUST_TEST_RUNNER_SOCKET").unwrap_or_else(|_| "/var/run/docker.sock".into());
     let name = format!("forgust-test-runner-{}", std::process::id());
-    let _guard = Container(name.clone());
+    let guard = Container(name.clone());
     let (ok, out) = docker(&["volume", "create", &format!("{name}-config")]).await;
     assert!(ok, "config volume: {out}");
     let conf_mount = format!("{name}-config:/etc/gitlab-runner");
@@ -81,7 +75,7 @@ async fn stock_runner_runs_pipelines(pool: sqlx::PgPool) {
         &network,
         "-v",
         &conf_mount,
-        &image,
+        image,
         "register",
         "--non-interactive",
         "--url",
@@ -103,6 +97,19 @@ async fn stock_runner_runs_pipelines(pool: sqlx::PgPool) {
     assert!(ok && out.contains("Runner registered successfully"), "register failed: {out}");
     let (ok, out) = docker(&["run", "-d", "--name", &name, "--network", &network, "-v", &socket_mount, "-v", &conf_mount, &image]).await;
     assert!(ok, "runner did not start: {out}");
+    guard
+}
+
+#[sqlx::test(migrator = "forgust_db::MIGRATOR")]
+async fn stock_runner_runs_pipelines(pool: sqlx::PgPool) {
+    let Ok(image) = std::env::var("FORGUST_TEST_RUNNER") else {
+        eprintln!("skipped: set FORGUST_TEST_RUNNER=gitlab/gitlab-runner:<version> to run against a real runner");
+        return;
+    };
+    let srv = TestServer::start(pool).await;
+    let owner = srv.user("olivia", false).await;
+    let (_org, _sub, project) = org_project(&owner).await;
+    let _guard = real_runner(&srv, &owner, project, &image).await;
 
     let work = srv.work_dir("app");
     must(git(&work, &["init", "-q", "-b", "main"]).await);
@@ -218,4 +225,41 @@ check:
     wait_jobs(&srv.state).await;
     let t = owner.ok_get(&format!("/api/v1/projects/{project}/pipelines/3/test_report")).await;
     assert_eq!((t["total"].as_i64(), t["failed"].as_i64()), (Some(3), Some(1)), "{t}");
+}
+
+/// A SHA-256 project: the runner clones it in SHA-256 (`repo_object_format`).
+#[sqlx::test(migrator = "forgust_db::MIGRATOR")]
+async fn stock_runner_clones_a_sha256_project(pool: sqlx::PgPool) {
+    let Ok(image) = std::env::var("FORGUST_TEST_RUNNER") else {
+        eprintln!("skipped: set FORGUST_TEST_RUNNER=gitlab/gitlab-runner:<version> to run against a real runner");
+        return;
+    };
+    let srv = TestServer::start(pool).await;
+    let owner = srv.user("olivia", false).await;
+    let p = owner.ok_post("/api/v1/projects", json!({ "name": "sha", "object_format": "sha256" })).await;
+    let project = p["id"].as_i64().unwrap();
+    let _guard = real_runner(&srv, &owner, project, &image).await;
+
+    let work = srv.work_dir("app256");
+    must(git(&work, &["init", "-q", "-b", "main", "--object-format=sha256"]).await);
+    std::fs::write(
+        work.join(".gitlab-ci.yml"),
+        "check:\n  image: alpine:3.20\n  script:\n    - test ${#CI_COMMIT_SHA} -eq 64\n    - echo \"before $CI_COMMIT_BEFORE_SHA\"\n    - test -f .gitlab-ci.yml\n",
+    )
+    .unwrap();
+    must(git(&work, &["add", "."]).await);
+    must(git(&work, &["commit", "-q", "-m", "ci"]).await);
+    must(git(&work, &["push", "-q", &srv.http_url("olivia", p["full_path"].as_str().unwrap()), "main"]).await);
+    wait_jobs(&srv.state).await;
+
+    let done = wait_for(Duration::from_secs(240), || async {
+        let p = owner.ok_get(&format!("/api/v1/projects/{project}/pipelines/1")).await;
+        matches!(p["status"].as_str(), Some("success" | "failed" | "canceled"))
+    })
+    .await;
+    let pl = owner.ok_get(&format!("/api/v1/projects/{project}/pipelines/1")).await;
+    let id = pl["jobs"][0]["id"].as_i64().unwrap();
+    let log = owner.ok_get(&format!("/api/v1/projects/{project}/jobs/{id}/trace")).await;
+    assert!(done && pl["status"] == "success", "pipeline: {pl}\n{}", log["content"]);
+    assert!(log["content"].as_str().unwrap_or("").contains(&format!("before {}", "0".repeat(64))), "{}", log["content"]);
 }

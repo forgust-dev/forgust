@@ -257,7 +257,8 @@ pub fn job_response(state: &AppState, c: &Context<'_>) -> anyhow::Result<Value> 
         },
         "git_info": {
             "repo_url": repo_url_with_token(state, &c.project.full_path, c.token),
-            "repo_object_format": "sha1",
+            // the runner inits its clone with it: a SHA-1 clone can't fetch a SHA-256 repository
+            "repo_object_format": c.project.object_format,
             "ref": git_ref,
             "sha": c.pipeline.sha,
             "before_sha": c.pipeline.before_sha,
