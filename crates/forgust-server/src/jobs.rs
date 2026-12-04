@@ -108,6 +108,18 @@ pub struct RefUpdate {
     pub name: String,
 }
 
+impl RefUpdate {
+    /// The ref did not exist before (its old id is null).
+    pub fn is_create(&self) -> bool {
+        is_zero_oid(&self.old)
+    }
+
+    /// The ref is gone (its new id is null).
+    pub fn is_delete(&self) -> bool {
+        is_zero_oid(&self.new)
+    }
+}
+
 /// Follow-up work after a push (enqueued by the post-receive hook).
 #[derive(Debug, Serialize, Deserialize)]
 pub struct PostReceive {
@@ -125,7 +137,7 @@ pub struct PostReceive {
 /// Where a pushed ref's new commits start: its old commit, or for a new ref
 /// the default branch's head (none when it is the default branch).
 async fn push_base(state: &AppState, p: &forgust_db::projects::Project, u: &RefUpdate) -> Option<String> {
-    if !is_zero_oid(&u.old) {
+    if !u.is_create() {
         return Some(u.old.clone());
     }
     match p.default_branch.as_deref().map(|b| format!("refs/heads/{b}")).filter(|r| *r != u.name) {
@@ -142,7 +154,7 @@ async fn push_commits(
     u: &RefUpdate,
     from: Option<&str>,
 ) -> (Vec<serde_json::Value>, usize) {
-    if is_zero_oid(&u.new) || u.name.starts_with("refs/tags/") {
+    if u.is_delete() || u.name.starts_with("refs/tags/") {
         return (Vec::new(), 0);
     }
     let list = match from {
@@ -218,7 +230,7 @@ impl PostReceive {
             let deleted_tags: Vec<String> = self
                 .updates
                 .iter()
-                .filter(|u| is_zero_oid(&u.new))
+                .filter(|u| u.is_delete())
                 .filter_map(|u| u.name.strip_prefix("refs/tags/").map(str::to_string))
                 .collect();
             if !deleted_tags.is_empty()
@@ -233,7 +245,7 @@ impl PostReceive {
             let pushed_tags: Vec<(String, String)> = self
                 .updates
                 .iter()
-                .filter(|u| !is_zero_oid(&u.new))
+                .filter(|u| !u.is_delete())
                 .filter_map(|u| u.name.strip_prefix("refs/tags/").map(|t| (t.to_string(), u.new.clone())))
                 .collect();
             crate::services::sbom::on_tags_pushed(state, &p, &pushed_tags).await;
@@ -242,10 +254,10 @@ impl PostReceive {
             // the contributions calendar: a push event per branch or tag a person pushed
             let person = author.and_then(|p| p.direct_user());
             for u in &self.updates {
-                let from = if is_zero_oid(&u.new) { None } else { push_base(state, &p, u).await };
+                let from = if u.is_delete() { None } else { push_base(state, &p, u).await };
                 let (commits, total) = push_commits(state, &p, u, from.as_deref()).await;
                 if let Some(user) = person
-                    && !is_zero_oid(&u.new)
+                    && !u.is_delete()
                     && (u.name.starts_with("refs/heads/") || u.name.starts_with("refs/tags/"))
                 {
                     // a branch's count is the hook's; a tag's is walked here
@@ -261,7 +273,7 @@ impl PostReceive {
                 let payload = serde_json::json!({
                     "object_kind": "push", "event_name": "push", "ref": u.name,
                     "before": u.old, "after": u.new,
-                    "checkout_sha": (!is_zero_oid(&u.new)).then_some(&u.new),
+                    "checkout_sha": (!u.is_delete()).then_some(&u.new),
                     "user_id": who.map(|w| w.id), "user_username": who.map(|w| &w.username), "user_name": who.map(|w| &w.name),
                     "project": crate::services::mr::project_json(state, &p),
                     "commits": commits, "total_commits_count": total,

@@ -57,6 +57,8 @@ pub struct LocalStorage {
     gix: Mutex<LruCache<i64, Option<gix::ThreadSafeRepository>>>,
     /// Object format per repo: raw trees and null ids depend on it.
     formats: Mutex<LruCache<i64, ObjectFormat>>,
+    /// The storage root, resolved, where git runs outside any repository.
+    outside_dir: tokio::sync::OnceCell<PathBuf>,
 }
 
 /// git for another server (mirrors, imports): http(s) only (no file://,
@@ -155,7 +157,13 @@ impl LocalStorage {
         cli::set_limit(if cfg.max_processes == 0 { cli::default_limit() } else { cfg.max_processes });
         let catfile = CatFilePool::new(cfg.git_bin.clone(), cfg.catfile_pool_size, cfg.catfile_idle);
         let cap = NonZeroUsize::new(cfg.gix_cache_size.max(1)).unwrap();
-        LocalStorage { cfg, catfile, gix: Mutex::new(LruCache::new(cap)), formats: Mutex::new(LruCache::new(cap)) }
+        LocalStorage {
+            cfg,
+            catfile,
+            gix: Mutex::new(LruCache::new(cap)),
+            formats: Mutex::new(LruCache::new(cap)),
+            outside_dir: Default::default(),
+        }
     }
 
     pub fn config(&self) -> &LocalStorageConfig {
@@ -1481,12 +1489,17 @@ impl Storage for LocalStorage {
         // format. It runs in the storage root, which Forgust owns and which is
         // no repository, and git looks no higher: a `.git` above (in a shared
         // folder) would bring its own config and ownership checks.
-        tokio::fs::create_dir_all(&self.cfg.root).await?;
-        let root = tokio::fs::canonicalize(&self.cfg.root).await?;
-        let ceiling = root.parent().unwrap_or(&root).to_path_buf();
+        let root = self
+            .outside_dir
+            .get_or_try_init(|| async {
+                tokio::fs::create_dir_all(&self.cfg.root).await?;
+                tokio::fs::canonicalize(&self.cfg.root).await
+            })
+            .await?;
+        let ceiling = root.parent().unwrap_or(root).to_path_buf();
         let list = |patterns: &[&str]| -> Result<tokio::process::Command> {
             let mut c = remote_options(cli::outside(&self.cfg.git_bin), url, config)?;
-            c.current_dir(&root).env("GIT_CEILING_DIRECTORIES", &ceiling).args(["ls-remote", "--"]).arg(url).args(patterns);
+            c.current_dir(root).env("GIT_CEILING_DIRECTORIES", &ceiling).args(["ls-remote", "--"]).arg(url).args(patterns);
             Ok(c)
         };
         let first_id = |out: &[u8]| String::from_utf8_lossy(out).lines().find_map(|l| l.split('\t').next().and_then(ObjectFormat::of_oid));

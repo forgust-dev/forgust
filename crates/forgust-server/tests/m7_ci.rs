@@ -65,12 +65,7 @@ where
     let (_org, _sub, project) = org_project(&owner).await;
     before(owner.clone(), project).await;
     let work = srv.work_dir("ci7");
-    must(git(&work, &["init", "-q", "-b", "main"]).await);
-    std::fs::write(work.join(".gitlab-ci.yml"), ci).unwrap();
-    must(git(&work, &["add", "."]).await);
-    must(git(&work, &["commit", "-q", "-m", "add ci"]).await);
-    must(git(&work, &["push", "-q", &srv.http_url("olivia", "acme/platform/api"), "main"]).await);
-    wait_jobs(&srv.state).await;
+    push_ci(&srv, &work, "acme/platform/api", ci, "sha1").await;
     Fixture { srv, owner, project, work }
 }
 
@@ -690,13 +685,8 @@ async fn a_sha256_project_runs_jobs(pool: sqlx::PgPool) {
     let p = owner.ok_post("/api/v1/projects", json!({ "name": "sha", "object_format": "sha256" })).await;
     let project = p["id"].as_i64().unwrap();
     let work = srv.work_dir("ci256");
-    must(git(&work, &["init", "-q", "-b", "main", "--object-format=sha256"]).await);
-    std::fs::write(work.join(".gitlab-ci.yml"), "build:\n  script: [make]\n").unwrap();
-    must(git(&work, &["add", "."]).await);
-    must(git(&work, &["commit", "-q", "-m", "add ci"]).await);
-    must(git(&work, &["push", "-q", &srv.http_url("olivia", p["full_path"].as_str().unwrap()), "main"]).await);
+    push_ci(&srv, &work, p["full_path"].as_str().unwrap(), "build:\n  script: [make]\n", "sha256").await;
     let sha = must(git(&work, &["rev-parse", "HEAD"]).await);
-    wait_jobs(&srv.state).await;
     let f = Fixture { srv, owner, project, work };
 
     let token = runner(&f).await;

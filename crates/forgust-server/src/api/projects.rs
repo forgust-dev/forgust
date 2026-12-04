@@ -50,6 +50,14 @@ fn private() -> String {
     "private".into()
 }
 
+/// A repository format chosen at creation: its default when absent or empty.
+fn repo_format<F: Default>(given: Option<&str>, parse: fn(&str) -> Option<F>, error: &'static str) -> ApiResult<F> {
+    match given {
+        None | Some("") => Ok(F::default()),
+        Some(f) => parse(f).ok_or_else(|| ApiError::bad(error)),
+    }
+}
+
 /// Create a project in a namespace (your own by default) with its default branch protected (who may create projects there).
 #[utoipa::path(post, path = "/api/v1/projects", request_body = CreateProject, responses((status = 200, body = ProjectDto)), tag = "projects")]
 pub async fn create(
@@ -60,14 +68,8 @@ pub async fn create(
     let ns_id = req.namespace_id.or(u.namespace_id).ok_or_else(|| ApiError::bad("namespace_id is required"))?;
     let ns = load_namespace(&state, &ns_id.to_string()).await?;
     let path = req.path.clone().filter(|s| !s.is_empty()).unwrap_or_else(|| services::paths::slug(&req.name));
-    let ref_format = match req.ref_format.as_deref() {
-        None | Some("") => RefFormat::Files,
-        Some(f) => RefFormat::parse(f).ok_or_else(|| ApiError::bad("ref_format must be files or reftable"))?,
-    };
-    let object_format = match req.object_format.as_deref() {
-        None | Some("") => ObjectFormat::Sha1,
-        Some(f) => ObjectFormat::parse(f).ok_or_else(|| ApiError::bad("object_format must be sha1 or sha256"))?,
-    };
+    let ref_format = repo_format(req.ref_format.as_deref(), RefFormat::parse, "ref_format must be files or reftable")?;
+    let object_format = repo_format(req.object_format.as_deref(), ObjectFormat::parse, "object_format must be sha1 or sha256")?;
     let proj = projects::create(
         &state,
         &p,

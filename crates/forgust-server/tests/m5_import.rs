@@ -734,6 +734,46 @@ async fn import_a_github_repository(pool: sqlx::PgPool) {
     assert_eq!(hits_on(&hits, |p| p == "/api/v3/repos/octo/app/issues/comments"), 1, "read once for issues and pull requests");
 }
 
+/// GitHub's answers for `someone/pub`, cloned from `open/pub` on `srv`: no
+/// issues, pull requests or labels unless `answers` says otherwise.
+fn pub_routes(srv: &TestServer, answers: Vec<(&str, Value)>) -> HashMap<String, Value> {
+    let repo = json!({
+        "full_name": "someone/pub", "name": "pub", "description": "", "private": false, "visibility": "public", "default_branch": "main",
+        "clone_url": format!("{}/open/pub.git", srv.base), "html_url": "https://github.example/someone/pub", "archived": false,
+        "fork": false, "size": 1, "has_issues": true
+    });
+    let mut routes: HashMap<String, Value> = [
+        ("/api/v3/repos/someone/pub", repo),
+        ("/api/v3/rate_limit", json!({ "resources": { "core": { "limit": 5000, "remaining": 5000, "reset": 0 } } })),
+        ("/api/v3/search/issues", json!({ "total_count": 0 })),
+        ("/api/v3/repos/someone/pub/labels", json!([])),
+        ("/api/v3/repos/someone/pub/branches", json!([])),
+        ("/api/v3/repos/someone/pub/issues", json!([])),
+        ("/api/v3/repos/someone/pub/issues/comments", json!([])),
+        ("/api/v3/repos/someone/pub/pulls", json!([])),
+        ("/api/v3/repos/someone/pub/pulls/comments", json!([])),
+    ]
+    .into_iter()
+    .map(|(k, v)| (k.to_string(), v))
+    .collect();
+    routes.extend(answers.into_iter().map(|(k, v)| (k.to_string(), v)));
+    routes
+}
+
+/// `someone/pub` from the mock `github`, planned into a new group `imported`: the import's id.
+async fn plan_pub_import(srv: &TestServer, owner: &Client, github: &str) -> i64 {
+    let target = owner.ok_post("/api/v1/groups", json!({ "name": "Imported", "path": "imported" })).await;
+    let started = owner
+        .ok_post(
+            "/api/v1/imports",
+            json!({ "source": "github", "url": github, "target_namespace_id": target["id"],
+                    "projects": [{ "source_id": "someone/pub", "source_path": "someone/pub", "target_path": "pub" }] }),
+        )
+        .await;
+    wait_jobs(&srv.state).await;
+    started["id"].as_i64().unwrap()
+}
+
 /// A public GitHub repository without a token: GitHub allows 60 requests an hour,
 /// so nothing is asked per pull request or per person, and the dry run says how
 /// long the quota will make it.
@@ -754,58 +794,40 @@ async fn import_a_public_github_repository_without_a_token(pool: sqlx::PgPool) {
     wait_jobs(&srv.state).await;
 
     let someone = json!({ "id": 3, "login": "someone" });
-    let repo = json!({
-        "full_name": "someone/pub", "name": "pub", "description": "", "private": false, "visibility": "public", "default_branch": "main",
-        "clone_url": format!("{}/open/pub.git", srv.base), "html_url": "https://github.example/someone/pub", "archived": false,
-        "fork": false, "size": 1, "has_issues": true
-    });
-    let routes: HashMap<String, Value> = [
-        ("/api/v3/repos/someone/pub", repo.clone()),
-        ("/api/v3/rate_limit", json!({ "resources": { "core": { "limit": 60, "remaining": 2, "reset": 0 } } })),
-        ("/api/v3/search/issues", json!({ "total_count": 1 })),
-        ("/api/v3/repos/someone/pub/labels", json!([])),
-        ("/api/v3/repos/someone/pub/branches", json!([])),
-        (
-            "/api/v3/repos/someone/pub/issues",
-            json!([{ "id": 11, "number": 1, "title": "Public issue", "user": someone, "state": "open", "labels": [],
+    let routes = pub_routes(
+        &srv,
+        vec![
+            ("/api/v3/rate_limit", json!({ "resources": { "core": { "limit": 60, "remaining": 2, "reset": 0 } } })),
+            ("/api/v3/search/issues", json!({ "total_count": 1 })),
+            (
+                "/api/v3/repos/someone/pub/issues",
+                json!([{ "id": 11, "number": 1, "title": "Public issue", "user": someone, "state": "open", "labels": [],
                      "created_at": "2024-01-01T00:00:00Z", "updated_at": "2024-01-01T00:00:00Z" }]),
-        ),
-        (
-            "/api/v3/repos/someone/pub/issues/comments",
-            json!([
-                { "id": 21, "issue_url": "https://api.github.example/repos/someone/pub/issues/1", "body": "Me too", "user": someone,
-                  "created_at": "2024-01-01T01:00:00Z" },
-                { "id": 22, "issue_url": "https://api.github.example/repos/someone/pub/issues/2", "body": "Nice", "user": someone,
-                  "created_at": "2024-01-02T01:00:00Z" }
-            ]),
-        ),
-        (
-            "/api/v3/repos/someone/pub/pulls",
-            json!([{ "id": 12, "number": 2, "title": "Public PR", "body": "", "user": someone, "state": "open", "draft": false, "labels": [],
+            ),
+            (
+                "/api/v3/repos/someone/pub/issues/comments",
+                json!([
+                    { "id": 21, "issue_url": "https://api.github.example/repos/someone/pub/issues/1", "body": "Me too", "user": someone,
+                      "created_at": "2024-01-01T01:00:00Z" },
+                    { "id": 22, "issue_url": "https://api.github.example/repos/someone/pub/issues/2", "body": "Nice", "user": someone,
+                      "created_at": "2024-01-02T01:00:00Z" }
+                ]),
+            ),
+            (
+                "/api/v3/repos/someone/pub/pulls",
+                json!([{ "id": 12, "number": 2, "title": "Public PR", "body": "", "user": someone, "state": "open", "draft": false, "labels": [],
                      "created_at": "2024-01-02T00:00:00Z", "updated_at": "2024-01-02T00:00:00Z",
                      "head": { "ref": "topic", "sha": topic, "repo": { "full_name": "someone/pub" } }, "base": { "ref": "main", "sha": "x" } }]),
-        ),
-        ("/api/v3/repos/someone/pub/pulls/comments", json!([])),
-    ]
-    .into_iter()
-    .map(|(k, v)| (k.to_string(), v))
-    .collect();
+            ),
+        ],
+    );
     let (github, hits) = mock_github(routes, true).await;
     let found = owner
         .ok_post("/api/v1/imports/lookup", json!({ "source": "github", "url": github, "path": format!("{github}/someone/pub") }))
         .await;
     assert_eq!(found["id"], "someone/pub");
 
-    let target = owner.ok_post("/api/v1/groups", json!({ "name": "Imported", "path": "imported" })).await;
-    let started = owner
-        .ok_post(
-            "/api/v1/imports",
-            json!({ "source": "github", "url": github, "target_namespace_id": target["id"],
-                    "projects": [{ "source_id": "someone/pub", "source_path": "someone/pub", "target_path": "pub" }] }),
-        )
-        .await;
-    let id = started["id"].as_i64().unwrap();
-    wait_jobs(&srv.state).await;
+    let id = plan_pub_import(&srv, &owner, &github).await;
     let planned = owner.ok_get(&format!("/api/v1/imports/{id}")).await;
     let warnings = planned["projects"][0]["report"]["warnings"].as_array().unwrap().clone();
     let says = |start: &str| warnings.iter().any(|w| w.as_str().unwrap().starts_with(start));
@@ -1497,36 +1519,9 @@ async fn import_a_sha256_repository(pool: sqlx::PgPool) {
     let head = must(git(&work, &["rev-parse", "HEAD"]).await);
     wait_jobs(&srv.state).await;
 
-    let repo = json!({
-        "full_name": "someone/pub", "name": "pub", "description": "", "private": false, "visibility": "public", "default_branch": "main",
-        "clone_url": format!("{}/open/pub.git", srv.base), "html_url": "https://github.example/someone/pub", "archived": false,
-        "fork": false, "size": 1, "has_issues": true
-    });
-    let routes: HashMap<String, Value> = [
-        ("/api/v3/repos/someone/pub", repo),
-        ("/api/v3/rate_limit", json!({ "resources": { "core": { "limit": 5000, "remaining": 5000, "reset": 0 } } })),
-        ("/api/v3/search/issues", json!({ "total_count": 0 })),
-        ("/api/v3/repos/someone/pub/labels", json!([])),
-        ("/api/v3/repos/someone/pub/branches", json!([])),
-        ("/api/v3/repos/someone/pub/issues", json!([])),
-        ("/api/v3/repos/someone/pub/issues/comments", json!([])),
-        ("/api/v3/repos/someone/pub/pulls", json!([])),
-        ("/api/v3/repos/someone/pub/pulls/comments", json!([])),
-    ]
-    .into_iter()
-    .map(|(k, v)| (k.to_string(), v))
-    .collect();
+    let routes = pub_routes(&srv, vec![]);
     let (github, _hits) = mock_github(routes, true).await;
-    let target = owner.ok_post("/api/v1/groups", json!({ "name": "Imported", "path": "imported" })).await;
-    let started = owner
-        .ok_post(
-            "/api/v1/imports",
-            json!({ "source": "github", "url": github, "target_namespace_id": target["id"],
-                    "projects": [{ "source_id": "someone/pub", "source_path": "someone/pub", "target_path": "pub" }] }),
-        )
-        .await;
-    let id = started["id"].as_i64().unwrap();
-    wait_jobs(&srv.state).await;
+    let id = plan_pub_import(&srv, &owner, &github).await;
     owner.ok_post(&format!("/api/v1/imports/{id}/start"), json!({})).await;
     wait_jobs(&srv.state).await;
     let done = owner.ok_get(&format!("/api/v1/imports/{id}")).await;

@@ -8,7 +8,7 @@ use forgust_db::access::DEVELOPER;
 use forgust_db::merge_requests::{self as mrdb, MergeRequest, MrDiff, NewDiff, NewMergeRequest, Note, Position};
 use forgust_db::projects::Project;
 use forgust_db::users::User;
-use forgust_storage::{DiffOptions, Identity, StorageError, ZERO_OID, is_zero_oid, map_old_line_to_new};
+use forgust_storage::{DiffOptions, Identity, StorageError, ZERO_OID, map_old_line_to_new};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 use utoipa::ToSchema;
@@ -278,7 +278,7 @@ pub async fn on_push(state: &AppState, project_id: i64, updates: &[RefUpdate]) -
     let mut project: Option<forgust_db::projects::Project> = None;
     for u in updates {
         let Some(branch) = u.name.strip_prefix("refs/heads/") else { continue };
-        if is_zero_oid(&u.new) {
+        if u.is_delete() {
             continue;
         }
         let Some(head) = branch_head(state, project_id, branch).await? else { continue };
