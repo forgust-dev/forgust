@@ -50,6 +50,7 @@ export const SETTINGS_SECTIONS: { slug: SettingsSlug; id: string; label: string;
   { slug: "automation", id: "security-scanning", label: "Security scanning", words: "sast secrets dependencies sbom trivy semgrep" },
   { slug: "automation", id: "dependency-updates", label: "Dependency updates", words: "renovate registries" },
   { slug: "automation", id: "ai-review", label: "AI review", words: "model llm" },
+  { slug: "automation", id: "bot", label: "Forgust bot", words: "commands quick actions slash label assign merge reviewers" },
   { slug: "automation", id: "smart-view", label: "Smart View", words: "map blocks" },
   { slug: "integrations", id: "webhooks", label: "Webhooks", words: "hooks slack discord teams matrix mattermost" },
   { slug: "integrations", id: "access-tokens", label: "Access tokens", words: "tokens api bot" },

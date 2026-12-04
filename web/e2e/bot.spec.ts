@@ -8,9 +8,13 @@ test("forgust bot: turn on, a command in a comment, turn off", async ({ page }) 
   try {
     await page.goto(`${web}/-/settings/automation`);
     const section = page.locator("section.settings-section", { has: page.getByRole("heading", { name: "Forgust bot" }) });
-    await section.getByRole("checkbox", { name: /commands written in comments/ }).check();
-    await section.getByRole("button", { name: "Save", exact: true }).click();
-    await expect(section.getByText("@forgust-bot joined the project")).toBeVisible();
+    // a switch: saved on flip, and what the bot does shows once it is on
+    const toggle = section.getByRole("switch", { name: /commands written in comments/ });
+    await expect(section.getByText("It asks nobody to review yet.")).toHaveCount(0);
+    await toggle.click();
+    await expect(section.getByRole("status")).toHaveText("Saved");
+    await expect(toggle).toBeChecked();
+    await expect(section.getByText("is a member of the project")).toBeVisible();
     // no `[labels]` rules in the repository yet
     await expect(section.getByText("It labels no merge request yet.")).toBeVisible();
     await expect(section.getByText("It asks nobody to review yet.")).toBeVisible();
@@ -49,9 +53,13 @@ test("forgust bot: turn on, a command in a comment, turn off", async ({ page }) 
     await expect(page.locator(".thread.plain", { hasText: "there is no such command" })).toBeVisible();
 
     await page.goto(`${web}/-/settings/automation`);
-    await section.getByRole("checkbox", { name: /commands written in comments/ }).uncheck();
-    await section.getByRole("button", { name: "Save", exact: true }).click();
-    await expect(section.getByText("The bot is off: it left the project.")).toBeVisible();
+    await toggle.click();
+    await expect(section.getByRole("status")).toHaveText("Saved");
+    await expect(toggle).not.toBeChecked();
+    await expect(section.getByText("It asks nobody to review yet.")).toHaveCount(0);
+    // it left the project: its only direct member
+    await page.goto(`${web}/-/members`);
+    await expect(page.getByText("No direct members")).toBeVisible();
   } finally {
     await remove();
   }

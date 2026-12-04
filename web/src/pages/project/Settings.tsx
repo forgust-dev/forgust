@@ -231,63 +231,48 @@ function Bot({ ctx }: { ctx: Ctx }) {
 }
 
 function BotForm({ ctx, initial, onSaved }: { ctx: Ctx; initial: S["BotStatus"]; onSaved: () => void }) {
-  const [enabled, setEnabled] = useState(initial.enabled);
-  const [error, setError] = useState<unknown>(null);
-  const [msg, setMsg] = useState<string | null>(null);
-  const save = useMutation({
-    mutationFn: () => api.put(`/projects/${ctx.p.id}/bot`, { enabled }),
-    onSuccess: () => {
-      setError(null);
-      setMsg(enabled ? `The bot is on: @${initial.username} joined the project and reads new comments.` : "The bot is off: it left the project.");
-      onSaved();
-    },
-    onError: setError,
-  });
   if (!initial.available && !initial.enabled) return <div className="muted small">This instance does not offer the Forgust bot.</div>;
   return (
-    <form
-      className="stack"
-      onSubmit={(e) => {
-        e.preventDefault();
-        save.mutate();
-      }}
-    >
-      <ErrorBox error={error} />
-      {msg && <div className="alert ok">{msg}</div>}
-      {initial.config_error && (
-        <div className="alert error">
-          No command runs: <code>{initial.config_path}</code> on the default branch cannot be used ({initial.config_error}).
-        </div>
+    <div className="stack">
+      <SettingSwitch
+        checked={initial.enabled}
+        onSave={async (on) => {
+          await api.put(`/projects/${ctx.p.id}/bot`, { enabled: on });
+          onSaved();
+        }}
+      >
+        Run the commands written in comments
+      </SettingSwitch>
+      {initial.enabled && (
+        <>
+          {initial.config_error && (
+            <div className="alert error">
+              No command runs: <code>{initial.config_path}</code> on the default branch cannot be used ({initial.config_error}).
+            </div>
+          )}
+          <p className="small muted" style={{ margin: 0 }}>
+            <code>@{initial.username}</code> is a member of the project. A command is a line of a comment on an issue or a merge request:{" "}
+            {initial.commands.map((c, i) => (
+              <span key={c}>
+                {i > 0 && ", "}
+                <code>/{c}</code>
+              </span>
+            ))}
+            . People run the commands for what they could do from the page; <code>{initial.config_path}</code> on the target branch lets
+            more people run some of them, or turns them off.
+          </p>
+          <p className="small muted" style={{ margin: 0 }}>
+            {botLabels(initial.label_rules)} Rules under <code>[labels]</code> in <code>{initial.config_path}</code> label merge requests
+            by the paths they change, by their size and by the type of their title (<code>fix: …</code>).
+          </p>
+          <p className="small muted" style={{ margin: 0 }}>
+            {initial.reviewers ? "It asks for the review of merge requests." : "It asks nobody to review yet."} Rules under{" "}
+            <code>[reviewers]</code> have it ask the code owners of the changed files, then people or groups in turn, when a merge request
+            is ready.
+          </p>
+        </>
       )}
-      <label className="check">
-        <input type="checkbox" checked={enabled} onChange={(e) => setEnabled(e.target.checked)} /> Run the commands written in comments
-      </label>
-      <p className="small muted" style={{ margin: 0 }}>
-        A command is a line of a comment on an issue or a merge request:{" "}
-        {initial.commands.map((c, i) => (
-          <span key={c}>
-            {i > 0 && ", "}
-            <code>/{c}</code>
-          </span>
-        ))}
-        . People run the commands for what they could do from the page; <code>{initial.config_path}</code> on the target branch lets more
-        people run some of them, or turns them off.
-      </p>
-      <p className="small muted" style={{ margin: 0 }}>
-        {botLabels(initial.label_rules)} Rules under <code>[labels]</code> in <code>{initial.config_path}</code> label merge requests by
-        the paths they change, by their size and by the type of their title (<code>fix: …</code>).
-      </p>
-      <p className="small muted" style={{ margin: 0 }}>
-        {initial.reviewers ? "It asks for the review of merge requests." : "It asks nobody to review yet."} Rules under{" "}
-        <code>[reviewers]</code> have it ask the code owners of the changed files, then people or groups in turn, when a merge request is
-        ready.
-      </p>
-      <div>
-        <button className="btn primary" disabled={save.isPending || enabled === initial.enabled}>
-          Save
-        </button>
-      </div>
-    </form>
+    </div>
   );
 }
 
