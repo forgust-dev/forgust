@@ -31,6 +31,9 @@ pub fn outside(git: &Path) -> Command {
         .env("GIT_NO_REPLACE_OBJECTS", "1")
         .env("GIT_CONFIG_NOSYSTEM", "1")
         .env("HOME", "/nonexistent")
+        // git's messages in English whatever the server's language: Forgust
+        // reads some of them (refused credentials, another object format)
+        .env("LC_ALL", "C.UTF-8")
         .kill_on_drop(true);
     cmd
 }
@@ -191,5 +194,19 @@ pub async fn run_raw(mut cmd: Command, cap: usize, timeout: Duration) -> Result<
         }
         Ok(Err(e)) => Err(e.into()),
         Err(_) => Err(StorageError::Git("timeout".into())),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn git_speaks_english_whatever_the_language() {
+        let mut c = outside(Path::new("git"));
+        c.env("LANGUAGE", "fr").env("LANG", "fr_FR.UTF-8").args(["ls-remote", "--", "file:///nonexistent"]);
+        let out = c.output().await.unwrap();
+        let err = String::from_utf8_lossy(&out.stderr);
+        assert!(err.contains("Could not read from remote repository"), "{err}");
     }
 }
