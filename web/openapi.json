@@ -23127,6 +23127,13 @@
           "name": {
             "type": "string"
           },
+          "object_format": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "`sha1` or `sha256`, when the source's API says (Gitea and Forgejo\n1.22 and later, GitLab with SHA-256 repositories): git can't tell for\nan empty repository."
+          },
           "path": {
             "type": "string"
           },

@@ -10208,6 +10208,12 @@ export interface components {
             /** @description The source says this project's issues are turned on. */
             issues_enabled: boolean;
             name: string;
+            /**
+             * @description `sha1` or `sha256`, when the source's API says (Gitea and Forgejo
+             *     1.22 and later, GitLab with SHA-256 repositories): git can't tell for
+             *     an empty repository.
+             */
+            object_format?: string | null;
             path: string;
             /** @description private / internal / public */
             visibility: string;

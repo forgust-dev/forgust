@@ -84,6 +84,9 @@ struct GProject {
     wiki_enabled: Option<bool>,
     #[serde(default)]
     forked_from_project: Option<serde_json::Value>,
+    /// `sha1` or `sha256`, on instances with SHA-256 repositories
+    #[serde(default)]
+    repository_object_format: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -107,6 +110,7 @@ impl GProject {
             archived: self.archived,
             empty: self.empty_repo,
             issues_enabled: self.issues_enabled.unwrap_or(true) && self.issues_access_level.as_deref() != Some("disabled"),
+            object_format: self.repository_object_format.clone().filter(|f| !f.is_empty()),
         }
     }
 }

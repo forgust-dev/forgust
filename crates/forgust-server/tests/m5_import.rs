@@ -1538,3 +1538,52 @@ async fn import_a_sha256_repository(pool: sqlx::PgPool) {
     let log = owner.ok_get(&format!("/api/v1/projects/{pid}/repository/commits?ref=main")).await;
     assert_eq!(log[0]["id"], head);
 }
+
+/// An empty repository has no ids for git to measure: the format comes from
+/// the forge's API (Gitea and Forgejo say it), so the project still matches.
+#[sqlx::test(migrator = "forgust_db::MIGRATOR")]
+async fn an_empty_sha256_repository_matches_its_forge(pool: sqlx::PgPool) {
+    let srv = TestServer::start_with(pool, |c| c.features.imports_allow_local = true).await;
+    let owner = srv.user("olivia", false).await;
+    let repo = json!({
+        "full_name": "octo/new", "name": "new", "description": "", "private": true, "default_branch": "main",
+        "clone_url": format!("{}/nowhere/new.git", srv.base), "html_url": "https://codeberg.example/octo/new",
+        "empty": true, "size": 0, "object_format_name": "sha256"
+    });
+    let routes: HashMap<String, Value> = [
+        ("/api/forgejo/v1/version", json!({ "version": "9.0.1+gitea-1.22.0" })),
+        ("/api/v1/version", json!({ "version": "9.0.1+gitea-1.22.0" })),
+        ("/api/v1/user", json!({ "id": 1, "login": "importer" })),
+        ("/api/v1/repos/octo/new", repo),
+    ]
+    .into_iter()
+    .map(|(k, v)| (k.to_string(), v))
+    .collect();
+    let forgejo = mock_gitea(routes).await;
+    let found = owner
+        .ok_post(
+            "/api/v1/imports/lookup",
+            json!({ "source": "forgejo", "url": forgejo, "token": "t", "path": format!("{forgejo}/octo/new") }),
+        )
+        .await;
+    assert_eq!(found["object_format"], "sha256", "the picker shows it: {found}");
+
+    let target = owner.ok_post("/api/v1/groups", json!({ "name": "Imported", "path": "imported" })).await;
+    let started = owner
+        .ok_post(
+            "/api/v1/imports",
+            json!({ "source": "forgejo", "url": forgejo, "token": "t", "target_namespace_id": target["id"],
+                    "projects": [{ "source_id": "octo/new", "source_path": "octo/new", "target_path": "new" }] }),
+        )
+        .await;
+    let id = started["id"].as_i64().unwrap();
+    wait_jobs(&srv.state).await;
+    let planned = owner.ok_get(&format!("/api/v1/imports/{id}")).await;
+    assert_eq!(planned["projects"][0]["report"]["object_format"], "sha256", "{planned}");
+    owner.ok_post(&format!("/api/v1/imports/{id}/start"), json!({})).await;
+    wait_jobs(&srv.state).await;
+    let done = owner.ok_get(&format!("/api/v1/imports/{id}")).await;
+    assert_eq!(done["projects"][0]["status"], "finished", "{done}");
+    let pid = done["projects"][0]["project_id"].as_i64().unwrap();
+    assert_eq!(owner.ok_get(&format!("/api/v1/projects/{pid}")).await["object_format"], "sha256");
+}

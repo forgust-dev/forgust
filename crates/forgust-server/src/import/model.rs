@@ -118,6 +118,11 @@ pub struct SourceProject {
     pub empty: bool,
     /// The source says this project's issues are turned on.
     pub issues_enabled: bool,
+    /// `sha1` or `sha256`, when the source's API says (Gitea and Forgejo
+    /// 1.22 and later, GitLab with SHA-256 repositories): git can't tell for
+    /// an empty repository.
+    #[serde(default)]
+    pub object_format: Option<String>,
 }
 
 /// Where projects live on the source: a user's own, or a group (GitLab) or
