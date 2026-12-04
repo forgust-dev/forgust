@@ -158,6 +158,9 @@ async fn exercise(format: RefFormat, object: ObjectFormat) {
     storage.restore_from_bundle(7, Some(&bundle), opts).await.unwrap();
     assert_eq!(storage.resolve(7, "main").await.unwrap().as_deref(), Some(second.as_str()));
     assert_eq!(storage.refs(7, "refs/").await.unwrap().len(), 3);
+    // restored in its own format: its raw trees read whole
+    let restored = storage.tree(7, &second, "src").await.unwrap();
+    assert_eq!(ObjectFormat::of_oid(&restored[0].id), Some(object), "restored in its format");
 
     storage.delete_repo(repo).await.unwrap();
     assert!(!storage.repo_exists(repo).await.unwrap());
