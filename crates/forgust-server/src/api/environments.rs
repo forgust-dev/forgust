@@ -64,11 +64,22 @@ pub async fn list(
     Ok(Json(list.into_iter().map(|summary| EnvironmentRow { can_stop: may_stop(&summary.environment.name), summary }).collect()))
 }
 
+/// A deployment, with the pipeline and the merge request it came from.
+#[derive(Serialize, ToSchema)]
+pub struct DeploymentRow {
+    #[serde(flatten)]
+    pub deployment: Deployment,
+    /// The pipeline of its job.
+    pub pipeline_iid: Option<i64>,
+    /// That pipeline's merge request, or the one whose merge made its commit.
+    pub merge_request: Option<forgust_db::merge_requests::MrRef>,
+}
+
 #[derive(Serialize, ToSchema)]
 pub struct EnvironmentDetail {
     #[serde(flatten)]
     pub environment: Environment,
-    pub deployments: Vec<Deployment>,
+    pub deployments: Vec<DeploymentRow>,
     pub protected: bool,
     pub can_stop: bool,
 }
@@ -83,6 +94,20 @@ pub async fn show(
     let p = project_for(&state, &v, &id, ProjectAction::ReadCode).await?;
     let e = edb::find(&state.db, p.id, env_id).await?.ok_or(ApiError::NotFound)?;
     let deployments = edb::deployments(&state.db, e.id, 100).await?;
+    let ids: Vec<i64> = deployments.iter().map(|d| d.id).collect();
+    let mut origins: std::collections::HashMap<i64, edb::DeploymentOrigin> =
+        edb::origins(&state.db, &ids).await?.into_iter().map(|o| (o.deployment_id, o)).collect();
+    let deployments = deployments
+        .into_iter()
+        .map(|d| {
+            let o = origins.remove(&d.id);
+            DeploymentRow {
+                pipeline_iid: o.as_ref().and_then(|o| o.pipeline_iid),
+                merge_request: o.and_then(|o| o.merge_request),
+                deployment: d,
+            }
+        })
+        .collect();
     let protected = edb::protected(&state.db, p.id).await?.iter().any(|r| r.matches(&e.name));
     let can_stop = stop_rule(&state, &v, &p).await?(&e.name);
     Ok(Json(EnvironmentDetail { environment: e, deployments, protected, can_stop }))

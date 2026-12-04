@@ -1,0 +1,76 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT d.id AS \"id!\", p.iid AS \"pipeline_iid?\", m.iid AS \"mr_iid?\", m.title AS \"mr_title?\", m.state AS \"mr_state?\"\n             FROM deployments d\n             LEFT JOIN ci_builds b ON b.id = d.build_id\n             LEFT JOIN ci_pipelines p ON p.id = b.pipeline_id\n             LEFT JOIN LATERAL (\n                 SELECT m.iid, m.title, m.state FROM merge_requests m\n                  WHERE m.project_id = d.project_id\n                    AND (m.id = p.merge_request_id\n                         OR (NOT d.tag AND m.state = 'opened' AND m.source_branch = d.ref)\n                         OR (m.state = 'merged' AND m.merge_commit_sha = d.sha))\n                  ORDER BY (m.id = p.merge_request_id) IS TRUE DESC, m.state = 'opened' DESC, m.id DESC LIMIT 1\n             ) m ON true\n            WHERE d.id = ANY($1)",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id!",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "deployments",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "pipeline_iid?",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "ci_pipelines",
+            "name": "iid"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "mr_iid?",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "merge_requests",
+            "name": "iid"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "mr_title?",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "merge_requests",
+            "name": "title"
+          }
+        }
+      },
+      {
+        "ordinal": 4,
+        "name": "mr_state?",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "merge_requests",
+            "name": "state"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Int8Array"
+      ]
+    },
+    "nullable": [
+      true,
+      true,
+      true,
+      true,
+      true
+    ]
+  },
+  "hash": "1794515f0f65cdcfeba7b661adfaf5f2dc374390bcb1ca9763bcc7f533267c01"
+}

@@ -437,7 +437,7 @@ export function JobPage({ ctx, jobId }: { ctx: Ctx; jobId: number }) {
                     <div>
                       <dt>{j.environment.action === "stop" ? "Stops" : "Deploys to"}</dt>
                       <dd>
-                        <Link to={`${ctx.web}/-/environments`}>{j.environment.name}</Link>
+                        <Link to={`${ctx.web}/-/environments${j.environment.id != null ? `/${j.environment.id}` : ""}`}>{j.environment.name}</Link>
                       </dd>
                     </div>
                   )}

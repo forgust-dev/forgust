@@ -281,3 +281,43 @@ pub async fn unprotect(e: impl PgExecutor<'_>, project_id: i64, id: i64) -> Resu
         .rows_affected()
         > 0)
 }
+
+/// Where deployments come from: the pipeline of their job, and its merge
+/// request (as [`crate::merge_requests::of_pipeline`] finds it).
+pub struct DeploymentOrigin {
+    pub deployment_id: i64,
+    pub pipeline_iid: Option<i64>,
+    pub merge_request: Option<crate::merge_requests::MrRef>,
+}
+
+pub async fn origins(e: impl PgExecutor<'_>, deployment_ids: &[i64]) -> Result<Vec<DeploymentOrigin>> {
+    let rows = sqlx::query!(
+        r#"SELECT d.id AS "id!", p.iid AS "pipeline_iid?", m.iid AS "mr_iid?", m.title AS "mr_title?", m.state AS "mr_state?"
+             FROM deployments d
+             LEFT JOIN ci_builds b ON b.id = d.build_id
+             LEFT JOIN ci_pipelines p ON p.id = b.pipeline_id
+             LEFT JOIN LATERAL (
+                 SELECT m.iid, m.title, m.state FROM merge_requests m
+                  WHERE m.project_id = d.project_id
+                    AND (m.id = p.merge_request_id
+                         OR (NOT d.tag AND m.state = 'opened' AND m.source_branch = d.ref)
+                         OR (m.state = 'merged' AND m.merge_commit_sha = d.sha))
+                  ORDER BY (m.id = p.merge_request_id) IS TRUE DESC, m.state = 'opened' DESC, m.id DESC LIMIT 1
+             ) m ON true
+            WHERE d.id = ANY($1)"#,
+        deployment_ids
+    )
+    .fetch_all(e)
+    .await?;
+    Ok(rows
+        .into_iter()
+        .map(|r| DeploymentOrigin {
+            deployment_id: r.id,
+            pipeline_iid: r.pipeline_iid,
+            merge_request: match (r.mr_iid, r.mr_title, r.mr_state) {
+                (Some(iid), Some(title), Some(state)) => Some(crate::merge_requests::MrRef { iid, title, state }),
+                _ => None,
+            },
+        })
+        .collect())
+}

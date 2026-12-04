@@ -119,8 +119,17 @@ async fn environments_deployments_and_stopping(pool: sqlx::PgPool) {
     assert_eq!((env["state"].as_str(), env["external_url"].as_str()), (Some("available"), Some("https://main.example.com")));
     assert_eq!(env["last_deployment"]["status"], "success");
     assert!(env["auto_stop_at"].is_string() && env["stop_build_id"].is_i64(), "{env}");
-    // stopping it runs the stop job
+    // the job leads to its environment, the deployment to its pipeline
     let eid = env["id"].as_i64().unwrap();
+    let j = fx.owner.ok_get(&format!("/api/v1/projects/{}/jobs/{}", fx.project, job["id"])).await;
+    assert_eq!(j["environment"]["id"], eid, "{j}");
+    let detail = fx.owner.ok_get(&format!("/api/v1/projects/{}/environments/{eid}", fx.project)).await;
+    assert_eq!(
+        (detail["deployments"][0]["pipeline_iid"].as_i64(), &detail["deployments"][0]["merge_request"]),
+        (Some(1), &Value::Null),
+        "{detail}"
+    );
+    // stopping it runs the stop job
     fx.owner.ok_post(&format!("/api/v1/projects/{}/environments/{eid}/stop", fx.project), json!({})).await;
     let detail = fx.owner.ok_get(&format!("/api/v1/projects/{}/environments/{eid}", fx.project)).await;
     assert_eq!(detail["state"], "stopping");

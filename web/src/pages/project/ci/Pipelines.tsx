@@ -14,6 +14,7 @@ import { MiniPipeline, RETRYABLE, StatusBadge, StatusIcon, duration, isActive, s
 import { DecideCard } from "../../../components/decide";
 import { useBranches, useTags } from "../Code";
 import { usePageTitle } from "../../../shell/title";
+import { StateMark, mrLook } from "../../../components/states";
 
 export const SOURCE: Record<string, string> = {
   push: "push",
@@ -432,6 +433,16 @@ export function PipelineHeader({ ctx, p, tab }: { ctx: Ctx; p: S["PipelineDetail
         <h1 className="pipeline-title grow">
           {p.commit_title || `Pipeline #${p.iid}`} <span className="faint mono">#{p.iid}</span>
         </h1>
+        {p.merge_request && (
+          <Link
+            className="btn"
+            to={`${ctx.web}/-/merge_requests/${p.merge_request.iid}`}
+            title={p.merge_request.title}
+            aria-label={`Merge request !${p.merge_request.iid}: ${p.merge_request.title}`}
+          >
+            <StateMark look={mrLook(p.merge_request.state)} size={14} /> Merge request !{p.merge_request.iid}
+          </Link>
+        )}
         {p.can_run && isActive(p.status) && (
           <button className="btn" onClick={() => act("cancel")}>
             <Square size={14} /> Cancel

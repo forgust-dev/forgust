@@ -1,4 +1,4 @@
-import { test, expect, P, at, isMobile } from "./fixtures";
+import { test, expect, P, SEED, at, isMobile } from "./fixtures";
 
 test("pipelines list, graph and a job log with sections", async ({ page }) => {
   await page.goto(`${P}/-/pipelines`);
@@ -22,6 +22,25 @@ test("pipelines list, graph and a job log with sections", async ({ page }) => {
   await page.locator(".log-header", { hasText: "step_script" }).getByRole("button").click();
   await expect(page.locator(".log-line", { hasText: "Compiling shop" })).toHaveCount(0);
   await expect(page.locator(".log-line", { hasText: "Job succeeded" })).toBeVisible();
+});
+
+test("a pipeline leads to its merge request, a job sits under its pipeline", async ({ page }) => {
+  await page.goto(`${P}/-/pipelines`);
+  const row = page.locator(".pipeline-row").filter({ has: page.getByRole("link", { name: SEED.feature, exact: true }) });
+  await row.first().locator(".status-badge").click();
+  await at(page, new RegExp(`^${P}/-/pipelines/\\d+$`));
+  const iid = new URL(page.url()).pathname.split("/").pop();
+  // a job's crumbs: its pipeline, then its name
+  await page.getByRole("list", { name: "Stages" }).getByRole("link", { name: "build" }).click();
+  await at(page, new RegExp(`^${P}/-/jobs/\\d+$`));
+  if (!isMobile(page)) {
+    await expect(page.locator(".breadcrumbs").getByRole("link", { name: `#${iid}`, exact: true })).toBeVisible();
+    await expect(page.locator(".breadcrumbs")).toContainText("build");
+  }
+  // the branch's open merge request, from the pipeline's head (the job's too)
+  await page.getByRole("link", { name: /^Merge request !\d+: Checkout with discounts$/ }).click();
+  await at(page, new RegExp(`^${P}/-/merge_requests/\\d+$`));
+  await expect(page.getByRole("heading", { name: /Checkout with discounts/ })).toBeVisible();
 });
 
 test("run a pipeline from the UI", async ({ page }) => {

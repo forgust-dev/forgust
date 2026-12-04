@@ -6,7 +6,7 @@ import { useSession } from "../../session";
 import { awaiting, AuthorLink, Avatar, Badge, Empty, ErrorBox, Field, FilterTabs, ImportedMark, InternalMark, InternalToggle, ListHead, Q, SearchField, Spinner, UserLink, authorOf, noteAuthor, useDebounced, useNamed } from "../../components/ui";
 import { MarkdownEditor } from "../../components/MarkdownEditor";
 import { TemplatePicker } from "../../components/templates";
-import { StateMark, StateOf, mrLook } from "../../components/states";
+import { StateMark, StateOf, issueLook, mrLook } from "../../components/states";
 import { EditLabelsButton, LabelList, LabelPicker, MilestoneChip, SystemText, useLabels } from "../../components/labels";
 import { EditPeopleButton, PeopleAvatars, PeopleList, PeoplePicker, ReviewerList } from "../../components/people";
 import { Popover, Segmented, Select, Switch } from "../../components/controls";
@@ -599,6 +599,20 @@ function MrAside({ ctx, m }: { ctx: Ctx; m: S["MrDetail"] }) {
           canEdit={ctx.p.can_push && m.state !== "merged"}
           onChange={(id) => act(() => api.put(path, { milestone_id: id }), "Milestone updated")}
         />
+        {m.closes_issues.length > 0 && (
+          <div className="fact">
+            <span className="fact-label">Closes</span>
+            <div className="fact-value column related-mrs">
+              {m.closes_issues.map((i) => (
+                <Link key={i.iid} to={`${ctx.web}/-/issues/${i.iid}`} className="related-mr" title="Closed when this merge request merges">
+                  <StateMark look={issueLook(i.state)} size={14} />
+                  <span className="ellipsis">{i.title}</span>
+                  <span className="faint nowrap">#{i.iid}</span>
+                </Link>
+              ))}
+            </div>
+          </div>
+        )}
         <StackOnFact ctx={ctx} m={m} />
         <div className="fact">
           <span className="fact-label">Author</span>

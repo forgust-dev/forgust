@@ -1076,3 +1076,41 @@ pub async fn open_per_source_branch(e: impl PgExecutor<'_>, project_id: i64, bra
     .await?;
     rows.into_iter().map(|r| Ok((r.try_get("source_branch")?, r.try_get("iid")?, r.try_get("title")?))).collect()
 }
+
+// ------------------------------------------------------------------ links
+
+/// A merge request as a link names it: `!12 Fix the login`, with its state.
+#[derive(Debug, Clone, Serialize, utoipa::ToSchema)]
+pub struct MrRef {
+    pub iid: i64,
+    pub title: String,
+    /// opened, merged, closed or locked
+    pub state: String,
+}
+
+/// The merge request a pipeline (or a deployment) is for: its own (a merge
+/// request pipeline), else the open one from its branch, else the one whose
+/// merge made its commit.
+pub async fn of_pipeline(
+    e: impl PgExecutor<'_>,
+    project_id: i64,
+    merge_request_id: Option<i64>,
+    git_ref: &str,
+    tag: bool,
+    sha: &str,
+) -> Result<Option<MrRef>> {
+    sqlx::query_as!(
+        MrRef,
+        "SELECT m.iid, m.title, m.state FROM merge_requests m
+          WHERE m.project_id = $1
+            AND (m.id = $2 OR (NOT $3 AND m.state = 'opened' AND m.source_branch = $4) OR (m.state = 'merged' AND m.merge_commit_sha = $5))
+          ORDER BY (m.id = $2) IS TRUE DESC, m.state = 'opened' DESC, m.id DESC LIMIT 1",
+        project_id,
+        merge_request_id,
+        tag,
+        git_ref,
+        sha
+    )
+    .fetch_optional(e)
+    .await
+}

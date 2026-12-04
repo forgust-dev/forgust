@@ -149,6 +149,9 @@ const knownSection = (section: string) => UNTITLED.includes(section) || Object.h
 function ProjectNav({ p, rest, gitRef }: { p: S["ProjectDetail"]; rest: string; gitRef?: string }) {
   const [section, ...more] = rest.split("/");
   const crumbs: { label: string; to?: string }[] = [];
+  // a job's page reads it; its crumbs follow (nothing fetched here)
+  const jobId = section === "jobs" && /^\d+$/.test(more[0] ?? "") ? Number(more[0]) : 0;
+  const job = useQuery({ queryKey: ["job", p.id, jobId], queryFn: () => api.get<S["JobDetail"]>(`/projects/${p.id}/jobs/${jobId}`), enabled: false });
   const web = `/${p.full_path}`;
   // the audit log is shown under Security
   if (section === "audit") crumbs.push({ label: "Security", to: `${web}/-/security` });
@@ -157,7 +160,12 @@ function ProjectNav({ p, rest, gitRef }: { p: S["ProjectDetail"]; rest: string; 
   if (section === "issues" && more[0]) crumbs.push({ label: more[0] === "new" ? "New" : `#${more[0]}` });
   if (section === "commit" && more[0]) crumbs.push({ label: more[0].slice(0, 8) });
   if (section === "pipelines" && more[0]) crumbs.push({ label: more[0] === "new" ? "Run" : `#${more[0]}` });
-  if (section === "jobs" && more[0]) crumbs.push({ label: `#${more[0]}` });
+  if (section === "jobs" && more[0]) {
+    // under its pipeline, once the job page has read it
+    if (job.data) crumbs.push({ label: `#${job.data.pipeline_iid}`, to: `${web}/-/pipelines/${job.data.pipeline_iid}` });
+    crumbs.push({ label: job.data?.name ?? `Job #${more[0]}`, to: more[1] ? `${web}/-/jobs/${more[0]}` : undefined });
+    if (more[1] === "artifacts") crumbs.push({ label: "Artifacts" });
+  }
   if (section === "environments" && /^\d+$/.test(more[0] ?? "")) crumbs.push({ label: "Environment" });
   if (section === "settings" && more.length === 1) {
     const page = settingsPage(more[0]);
@@ -168,7 +176,7 @@ function ProjectNav({ p, rest, gitRef }: { p: S["ProjectDetail"]; rest: string; 
   // the folder shown (its address is `<ref>/<path>`), which the file finder's code search keeps to
   const tail = more.join("/");
   const folder = section === "tree" && gitRef && (tail === gitRef || tail.startsWith(`${gitRef}/`)) ? tail.slice(gitRef.length + 1) : undefined;
-  useSetNav({ kind: "project", project: p, ref: gitRef, ide: section === "ide", folder, crumbs }, [p, rest, gitRef]);
+  useSetNav({ kind: "project", project: p, ref: gitRef, ide: section === "ide", folder, crumbs }, [p, rest, gitRef, job.data?.pipeline_iid, job.data?.name]);
   return null;
 }
 

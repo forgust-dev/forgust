@@ -10,10 +10,13 @@ import { useCiLive } from "../../../shell/live";
 import type { Ctx } from "../Project";
 import { StatusIcon, duration, statusLabel } from "./Status";
 import { DecisionCard, useDeployDecision } from "../decisions";
+import { StateMark, mrLook } from "../../../components/states";
 import { usePageTitle } from "../../../shell/title";
 
 type Env = S["Environment"];
 type Deployment = S["Deployment"];
+/** A deployment of an environment's page, with where it came from. */
+type Deployed = S["DeploymentRow"];
 
 /** Production first, as GitLab orders them. */
 const TIERS = ["production", "staging", "testing", "development", "other"];
@@ -275,6 +278,11 @@ function EnvironmentView({ ctx, e }: { ctx: Ctx; e: S["EnvironmentDetail"] }) {
                 </Link>
                 {live.username && <> · by {live.username}</>} · {timeAgo(live.finished_at ?? live.created_at)}
               </p>
+              {(live.pipeline_iid != null || live.merge_request) && (
+                <p className="row wrap small" style={{ gap: 8, margin: 0 }}>
+                  From <DeploymentOrigin ctx={ctx} d={live} />
+                </p>
+              )}
               {live.build_id && (
                 <Link className="ci-link" to={`${ctx.web}/-/jobs/${live.build_id}`}>
                   Its deployment job <ArrowRight size={14} />
@@ -340,7 +348,21 @@ function DeployDecision({ ctx, e, d }: { ctx: Ctx; e: S["EnvironmentDetail"]; d:
 }
 
 /** One deployment: where from, by whom, how it went; the live one is marked. */
-function DeploymentRow({ ctx, d, live }: { ctx: Ctx; d: Deployment; live: boolean }) {
+/** The pipeline and merge request a deployment came from, as links. */
+function DeploymentOrigin({ ctx, d }: { ctx: Ctx; d: Deployed }) {
+  return (
+    <>
+      {d.pipeline_iid != null && <Link to={`${ctx.web}/-/pipelines/${d.pipeline_iid}`}>pipeline #{d.pipeline_iid}</Link>}
+      {d.merge_request && (
+        <Link to={`${ctx.web}/-/merge_requests/${d.merge_request.iid}`} title={d.merge_request.title}>
+          <StateMark look={mrLook(d.merge_request.state)} size={12} /> !{d.merge_request.iid}
+        </Link>
+      )}
+    </>
+  );
+}
+
+function DeploymentRow({ ctx, d, live }: { ctx: Ctx; d: Deployed; live: boolean }) {
   const took = d.finished_at ? (new Date(d.finished_at).getTime() - new Date(d.created_at).getTime()) / 1000 : null;
   return (
     <div className={`item deploy-row${live ? " live" : ""}`}>
@@ -363,6 +385,7 @@ function DeploymentRow({ ctx, d, live }: { ctx: Ctx; d: Deployment; live: boolea
         <div className="row-meta">
           <span>{statusLabel(d.status).toLowerCase()}</span>
           <Link to={`${ctx.web}/-/commit/${d.sha}`}>{d.sha.slice(0, 8)}</Link>
+          <DeploymentOrigin ctx={ctx} d={d} />
           {d.username && <span>by {d.username}</span>}
           {took != null && took > 0 && <span>took {duration(took)}</span>}
         </div>

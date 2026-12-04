@@ -327,6 +327,12 @@ async fn confidential_issues_and_internal_notes(pool: sqlx::PgPool) {
     let n = bodies(&gus.ok_get(&format!("{base}/issues/1/notes")).await);
     assert!(n.contains(&mentioned), "{n:?}");
 
+    // a merge request lists the issues it closes that the viewer may see
+    owner.ok_put(&format!("{base}/merge_requests/1"), json!({ "description": "Closes #1, closes #2" })).await;
+    let iids = |v: Value| v["closes_issues"].as_array().unwrap().iter().map(|i| i["iid"].as_i64().unwrap()).collect::<Vec<_>>();
+    assert_eq!(iids(owner.ok_get(&format!("{base}/merge_requests/1")).await), vec![1, 2]);
+    assert_eq!(iids(gus.ok_get(&format!("{base}/merge_requests/1")).await), vec![1], "#2 is confidential");
+
     // an issue closed by a merge tells the `issue` hook
     owner.ok_put(&format!("{base}/merge_requests/1"), json!({ "description": "Closes #1" })).await;
     let st = owner.ok_get(&format!("{base}/merge_requests/1/merge_status")).await;

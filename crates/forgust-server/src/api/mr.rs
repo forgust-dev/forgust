@@ -240,10 +240,21 @@ pub async fn create(
     Ok(Json(m))
 }
 
+/// An issue a merge request closes.
+#[derive(Serialize, ToSchema)]
+pub struct ClosedIssue {
+    pub iid: i64,
+    pub title: String,
+    /// opened or closed
+    pub state: String,
+}
+
 #[derive(Serialize, ToSchema)]
 pub struct MrDetail {
     #[serde(flatten)]
     pub merge_request: MergeRequest,
+    /// The issues its description closes when it merges (`Closes #12`), those the viewer may see.
+    pub closes_issues: Vec<ClosedIssue>,
     /// Newest first.
     pub versions: Vec<MrDiff>,
     pub approvals: Vec<mrdb::Approval>,
@@ -276,11 +287,21 @@ pub async fn show(State(state): State<AppState>, Viewer(v): Viewer, Path((id, ii
     let labels = labels_by_mr(&state, &[m.id]).await?.remove(&m.id).unwrap_or_default();
     let (mut assignees, mut reviewers) = people_by_mr(&state, &[m.id]).await?;
     let stack = crate::services::stack::view(&state, &p, &m).await?;
+    let closing = crate::services::refs::closing_issues(&m.description);
+    let closes_issues = match closing.is_empty() {
+        true => Vec::new(),
+        false => forgust_db::issues::titles(&state.db, p.id, &closing, v.search_viewer())
+            .await?
+            .into_iter()
+            .map(|(iid, title, state)| ClosedIssue { iid, title, state })
+            .collect(),
+    };
     let auto_merge_user = match m.auto_merge_by {
         Some(id) => forgust_db::users::find(&state.db, id).await?.map(|u| UserBrief { id: u.id, username: u.username, name: u.name }),
         None => None,
     };
     Ok(Json(MrDetail {
+        closes_issues,
         auto_merge_user,
         stack,
         labels,

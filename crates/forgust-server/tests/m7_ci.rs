@@ -362,6 +362,12 @@ async fn junit_reports_in_pipelines_and_merge_requests(pool: sqlx::PgPool) {
     assert_eq!(s["new_failures"][0]["case"]["name"], "adds");
     assert_eq!(s["existing_failures"], json!([]));
     assert_eq!(s["resolved"], json!(["cart::removes"]));
+    // a pipeline of the branch leads to its merge request; main's to none
+    let list = f.owner.ok_get(&format!("/api/v1/projects/{}/pipelines", f.project)).await;
+    let topic = list.as_array().unwrap().iter().find(|p| p["ref"] == "topic").expect("the topic pipeline")["iid"].as_i64().unwrap();
+    let p = f.owner.ok_get(&format!("/api/v1/projects/{}/pipelines/{topic}", f.project)).await;
+    assert_eq!(p["merge_request"], json!({ "iid": 1, "title": "Topic", "state": "opened" }), "{p}");
+    assert_eq!(f.owner.ok_get(&format!("/api/v1/projects/{}/pipelines/1", f.project)).await["merge_request"], Value::Null);
 
     // a broken report is recorded as such, not fatal
     must(git(&f.work, &["checkout", "-q", "main"]).await);

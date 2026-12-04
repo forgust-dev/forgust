@@ -354,6 +354,8 @@ pub struct JobDto {
 
 #[derive(Serialize, ToSchema, Clone)]
 pub struct JobEnvironment {
+    /// The environment's page, once it exists (its first deployment makes it).
+    pub id: Option<i64>,
     pub name: String,
     /// start, prepare, stop, verify or access.
     pub action: String,
@@ -395,6 +397,7 @@ impl From<&Build> for JobDto {
             trace_size: b.trace_size,
             bridge: spec.as_ref().is_some_and(|s| s.job.trigger.is_some()),
             environment: spec.as_ref().and_then(|s| s.job.environment.as_ref()).map(|e| JobEnvironment {
+                id: None,
                 name: e.name.clone(),
                 action: e.action.clone(),
                 url: e.url.clone(),
@@ -407,8 +410,9 @@ impl From<&Build> for JobDto {
     }
 }
 
-/// Fill what a job's row does not hold: coverage, delay, downstream pipeline.
-async fn enrich(state: &AppState, viewer: &Principal, jobs: &mut [JobDto], pipeline_id: i64) -> ApiResult<()> {
+/// Fill what a job's row does not hold: coverage, delay, downstream pipeline,
+/// its environment's page.
+async fn enrich(state: &AppState, viewer: &Principal, jobs: &mut [JobDto], project_id: i64, pipeline_id: i64) -> ApiResult<()> {
     let ids: Vec<i64> = jobs.iter().map(|j| j.id).collect();
     let cov: std::collections::HashMap<i64, f64> = cidb::coverages(&state.db, &ids).await?.into_iter().collect();
     let mut down: std::collections::HashMap<i64, cidb::PipelineLink> = std::collections::HashMap::new();
@@ -426,6 +430,13 @@ async fn enrich(state: &AppState, viewer: &Principal, jobs: &mut [JobDto], pipel
         j.downstream = down.remove(&j.id);
         if j.status == "scheduled" {
             j.scheduled_at = cidb::scheduled_at(&state.db, j.id).await?;
+        }
+        if let Some(env) = j.environment.as_mut() {
+            // the environment its deployment went to (its name expanded), else by the name written
+            env.id = match forgust_db::environments::of_build(&state.db, j.id).await? {
+                Some(d) => Some(d.environment_id),
+                None => forgust_db::environments::by_name(&state.db, project_id, &env.name).await?.map(|e| e.id),
+            };
         }
     }
     Ok(())
@@ -445,6 +456,9 @@ pub struct PipelineDetail {
     pub upstream: Option<cidb::PipelineLink>,
     /// Average coverage of its jobs that report one.
     pub coverage: Option<f64>,
+    /// The merge request it ran for: its own, the open one from its branch,
+    /// or the one whose merge made its commit.
+    pub merge_request: Option<forgust_db::merge_requests::MrRef>,
 }
 
 #[derive(Deserialize)]
@@ -538,7 +552,7 @@ async fn pipeline_detail(state: &AppState, p: &Principal, proj: &Project, pipeli
     let live: Vec<&Build> = builds.iter().filter(|b| !b.retried).collect();
     let can_run = crate::ci::may_run(state, p, proj, &pipeline.git_ref, pipeline.tag).await?;
     let mut jobs: Vec<JobDto> = builds.iter().map(JobDto::from).collect();
-    enrich(state, p, &mut jobs, pipeline.id).await?;
+    enrich(state, p, &mut jobs, proj.id, pipeline.id).await?;
     let covered: Vec<f64> = jobs.iter().filter(|j| !j.retried).filter_map(|j| j.coverage).collect();
     let coverage = (!covered.is_empty()).then(|| covered.iter().sum::<f64>() / covered.len() as f64);
     let upstream = match cidb::upstream_pipeline(&state.db, pipeline.id).await? {
@@ -548,7 +562,17 @@ async fn pipeline_detail(state: &AppState, p: &Principal, proj: &Project, pipeli
         },
         None => None,
     };
+    let merge_request = forgust_db::merge_requests::of_pipeline(
+        &state.db,
+        proj.id,
+        pipeline.merge_request_id,
+        &pipeline.git_ref,
+        pipeline.tag,
+        &pipeline.sha,
+    )
+    .await?;
     Ok(PipelineDetail {
+        merge_request,
         stages: stage_names(&live).into_iter().map(|(_, s)| s).collect(),
         jobs,
         duration: secs_between(pipeline.started_at, pipeline.finished_at),
@@ -770,7 +794,7 @@ pub async fn show_job(
     let can_run = crate::ci::may_run(&state, &v, &proj, &pipeline.git_ref, pipeline.tag).await?;
     let image = pl::StoredSpec::of(&b).ok().and_then(|s| s.job.image).map(|i| i.name);
     let mut job = [JobDto::from(&b)];
-    enrich(&state, &v, &mut job, b.pipeline_id).await?;
+    enrich(&state, &v, &mut job, proj.id, b.pipeline_id).await?;
     let [job] = job;
     let coverage_report = cidb::coverage_report_info(&state.db, b.id).await?;
     Ok(Json(JobDetail {

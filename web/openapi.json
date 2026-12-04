@@ -12273,6 +12273,28 @@
           }
         }
       },
+      "ClosedIssue": {
+        "type": "object",
+        "description": "An issue a merge request closes.",
+        "required": [
+          "iid",
+          "title",
+          "state"
+        ],
+        "properties": {
+          "iid": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "state": {
+            "type": "string",
+            "description": "opened or closed"
+          },
+          "title": {
+            "type": "string"
+          }
+        }
+      },
       "CodeChunk": {
         "type": "object",
         "required": [
@@ -13841,6 +13863,38 @@
           }
         }
       },
+      "DeploymentRow": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/Deployment"
+          },
+          {
+            "type": "object",
+            "properties": {
+              "merge_request": {
+                "oneOf": [
+                  {
+                    "$ref": "#/components/schemas/MrRef",
+                    "description": "That pipeline's merge request, or the one whose merge made its commit."
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "pipeline_iid": {
+                "type": [
+                  "integer",
+                  "null"
+                ],
+                "format": "int64",
+                "description": "The pipeline of its job."
+              }
+            }
+          }
+        ],
+        "description": "A deployment, with the pipeline and the merge request it came from."
+      },
       "DescriptionTemplate": {
         "type": "object",
         "required": [
@@ -14197,7 +14251,7 @@
               "deployments": {
                 "type": "array",
                 "items": {
-                  "$ref": "#/components/schemas/Deployment"
+                  "$ref": "#/components/schemas/DeploymentRow"
                 }
               },
               "protected": {
@@ -16251,6 +16305,14 @@
             "type": "string",
             "description": "start, prepare, stop, verify or access."
           },
+          "id": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "The environment's page, once it exists (its first deployment makes it)."
+          },
           "name": {
             "type": "string"
           },
@@ -18152,6 +18214,7 @@
           {
             "type": "object",
             "required": [
+              "closes_issues",
               "versions",
               "approvals",
               "can_edit",
@@ -18199,6 +18262,13 @@
               },
               "can_edit": {
                 "type": "boolean"
+              },
+              "closes_issues": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/ClosedIssue"
+                },
+                "description": "The issues its description closes when it merges (`Closes #12`), those the viewer may see."
               },
               "description_html": {
                 "type": "string",
@@ -18366,6 +18436,28 @@
             }
           }
         ]
+      },
+      "MrRef": {
+        "type": "object",
+        "description": "A merge request as a link names it: `!12 Fix the login`, with its state.",
+        "required": [
+          "iid",
+          "title",
+          "state"
+        ],
+        "properties": {
+          "iid": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "state": {
+            "type": "string",
+            "description": "opened, merged, closed or locked"
+          },
+          "title": {
+            "type": "string"
+          }
+        }
       },
       "MrSecurity": {
         "type": "object",
@@ -19608,6 +19700,17 @@
                   "$ref": "#/components/schemas/JobDto"
                 },
                 "description": "Latest attempt of each job, plus older attempts with `retried: true`."
+              },
+              "merge_request": {
+                "oneOf": [
+                  {
+                    "$ref": "#/components/schemas/MrRef",
+                    "description": "The merge request it ran for: its own, the open one from its branch,\nor the one whose merge made its commit."
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
               },
               "stages": {
                 "type": "array",
