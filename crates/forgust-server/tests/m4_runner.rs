@@ -95,7 +95,7 @@ async fn real_runner(srv: &TestServer, owner: &Client, project: i64, image: &str
     ])
     .await;
     assert!(ok && out.contains("Runner registered successfully"), "register failed: {out}");
-    let (ok, out) = docker(&["run", "-d", "--name", &name, "--network", &network, "-v", &socket_mount, "-v", &conf_mount, &image]).await;
+    let (ok, out) = docker(&["run", "-d", "--name", &name, "--network", &network, "-v", &socket_mount, "-v", &conf_mount, image]).await;
     assert!(ok, "runner did not start: {out}");
     guard
 }
