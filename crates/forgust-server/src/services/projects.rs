@@ -73,7 +73,11 @@ pub async fn create(state: &AppState, principal: &Principal, ns: &Namespace, req
     forgust_db::members::refresh_authorizations(&mut tx, &affected).await?;
     tx.commit().await?;
 
-    if let Err(e) = state.storage.create_repo(id, CreateRepoOptions { default_branch: branch.clone(), ref_format: req.ref_format }).await {
+    if let Err(e) = state
+        .storage
+        .create_repo(id, CreateRepoOptions { default_branch: branch.clone(), ref_format: req.ref_format, ..Default::default() })
+        .await
+    {
         // roll back the metadata so the path is free again
         let mut tx = state.db.begin().await?;
         forgust_db::routes::delete_for(&mut tx, "project", id).await?;

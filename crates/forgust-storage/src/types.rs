@@ -2,7 +2,11 @@ use serde::Serialize;
 use std::pin::Pin;
 use tokio::io::{AsyncRead, AsyncWrite};
 
+/// The empty tree of a SHA-1 repository; `ObjectFormat::empty_tree` for any.
 pub const EMPTY_TREE: &str = "4b825dc642cb6eb9a060e54bf8d69288fbee4904";
+/// "No object": a ref that must not exist yet, or one created or deleted.
+/// Storage takes it for the repository's own null id (64 zeros in a SHA-256
+/// one); compare with `is_zero_oid`, which accepts both.
 pub const ZERO_OID: &str = "0000000000000000000000000000000000000000";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Default)]
@@ -29,10 +33,71 @@ impl RefFormat {
     }
 }
 
+/// The hash a repository names its objects with; chosen at creation, for good.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Default)]
+#[serde(rename_all = "lowercase")]
+pub enum ObjectFormat {
+    #[default]
+    Sha1,
+    Sha256,
+}
+
+impl ObjectFormat {
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            ObjectFormat::Sha1 => "sha1",
+            ObjectFormat::Sha256 => "sha256",
+        }
+    }
+    pub fn parse(s: &str) -> Option<Self> {
+        match s {
+            "sha1" => Some(ObjectFormat::Sha1),
+            "sha256" => Some(ObjectFormat::Sha256),
+            _ => None,
+        }
+    }
+    /// The format of an object id, by its length.
+    pub fn of_oid(oid: &str) -> Option<Self> {
+        match oid.len() {
+            40 => Some(ObjectFormat::Sha1),
+            64 => Some(ObjectFormat::Sha256),
+            _ => None,
+        }
+    }
+    /// Length of an id in hex.
+    pub fn hex_len(&self) -> usize {
+        self.raw_len() * 2
+    }
+    /// Length of an id in a raw tree object.
+    pub fn raw_len(&self) -> usize {
+        match self {
+            ObjectFormat::Sha1 => 20,
+            ObjectFormat::Sha256 => 32,
+        }
+    }
+    pub fn null_oid(&self) -> &'static str {
+        match self {
+            ObjectFormat::Sha1 => ZERO_OID,
+            ObjectFormat::Sha256 => "0000000000000000000000000000000000000000000000000000000000000000",
+        }
+    }
+    pub fn empty_tree(&self) -> &'static str {
+        match self {
+            ObjectFormat::Sha1 => EMPTY_TREE,
+            ObjectFormat::Sha256 => "6ef19b41225c5369f1c104d45d8d85efa9b057b53b14b4b9b939dd74decc5321",
+        }
+    }
+    /// `oid`, or this format's null id when `oid` is a null id of any length.
+    pub fn own<'a>(&self, oid: &'a str) -> &'a str {
+        if is_zero_oid(oid) { self.null_oid() } else { oid }
+    }
+}
+
 #[derive(Debug, Clone, Default)]
 pub struct CreateRepoOptions {
     pub default_branch: String,
     pub ref_format: RefFormat,
+    pub object_format: ObjectFormat,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -239,8 +304,14 @@ pub struct BlobChange {
     pub oid: Option<String>,
 }
 
+/// A full object id, SHA-1 (40 hex digits) or SHA-256 (64).
 pub fn is_valid_oid(s: &str) -> bool {
-    s.len() == 40 && s.bytes().all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase())
+    matches!(s.len(), 40 | 64) && s.bytes().all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase())
+}
+
+/// The null id of either format: "no object".
+pub fn is_zero_oid(s: &str) -> bool {
+    matches!(s.len(), 40 | 64) && s.bytes().all(|b| b == b'0')
 }
 
 /// Reject revisions that git could read as options or that contain odd characters.

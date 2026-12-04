@@ -165,8 +165,9 @@ impl CatFilePool {
     }
 }
 
-/// Parse a raw (binary) tree object into (mode, name, oid hex).
-pub fn parse_raw_tree(data: &[u8]) -> Vec<(u32, String, String)> {
+/// Parse a raw (binary) tree object into (mode, name, oid hex); ids are
+/// `oid_len` bytes (20 for SHA-1, 32 for SHA-256).
+pub fn parse_raw_tree(data: &[u8], oid_len: usize) -> Vec<(u32, String, String)> {
     let mut out = Vec::new();
     let mut i = 0;
     while i < data.len() {
@@ -176,11 +177,11 @@ pub fn parse_raw_tree(data: &[u8]) -> Vec<(u32, String, String)> {
         let Some(nul) = data[i..].iter().position(|&b| b == 0) else { break };
         let name = String::from_utf8_lossy(&data[i..i + nul]).into_owned();
         i += nul + 1;
-        if i + 20 > data.len() {
+        if i + oid_len > data.len() {
             break;
         }
-        let oid = hex::encode(&data[i..i + 20]);
-        i += 20;
+        let oid = hex::encode(&data[i..i + oid_len]);
+        i += oid_len;
         out.push((mode, name, oid));
     }
     out
