@@ -407,12 +407,17 @@ function EmptyRepo({ p }: { p: S["ProjectDetail"] }) {
             <>
               {p.object_format === "sha256" ? (
                 <>
-                  <p style={{ margin: 0 }}>
-                    Push an existing SHA-256 repository, or start one: a SHA-1 repository, which <code>git init</code> makes by default, is refused.
-                  </p>
+                  <p style={{ margin: 0 }}>Push an existing SHA-256 repository:</p>
                   <pre className="markdown" style={{ margin: 0 }}>
-                    <code>{`git init --object-format=sha256 -b ${branch}\ngit remote add origin ${p.ssh_url}\ngit push -u origin ${branch}`}</code>
+                    <code>{`git remote add origin ${p.ssh_url}\ngit push -u origin ${branch}`}</code>
                   </pre>
+                  <p style={{ margin: 0 }}>Or start one, in a new folder:</p>
+                  <pre className="markdown" style={{ margin: 0 }}>
+                    <code>{`git init --object-format=sha256 -b ${branch}\ngit commit --allow-empty -m "First commit"\ngit remote add origin ${p.ssh_url}\ngit push -u origin ${branch}`}</code>
+                  </pre>
+                  <p className="muted small" style={{ margin: 0 }}>
+                    A SHA-1 repository, which <code>git init</code> makes by default, is refused.
+                  </p>
                 </>
               ) : (
                 <>
