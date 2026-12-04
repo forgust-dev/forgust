@@ -413,10 +413,23 @@ function EmptyRepo({ p }: { p: S["ProjectDetail"] }) {
           <CloneBox p={p} />
           {p.can_push ? (
             <>
-              <p style={{ margin: 0 }}>Push an existing repository:</p>
-              <pre className="markdown" style={{ margin: 0 }}>
-                <code>{`git remote add origin ${p.ssh_url}\ngit push -u origin ${branch}`}</code>
-              </pre>
+              {p.object_format === "sha256" ? (
+                <>
+                  <p style={{ margin: 0 }}>
+                    Push an existing SHA-256 repository, or start one: a SHA-1 repository, which <code>git init</code> makes by default, is refused.
+                  </p>
+                  <pre className="markdown" style={{ margin: 0 }}>
+                    <code>{`git init --object-format=sha256 -b ${branch}\ngit remote add origin ${p.ssh_url}\ngit push -u origin ${branch}`}</code>
+                  </pre>
+                </>
+              ) : (
+                <>
+                  <p style={{ margin: 0 }}>Push an existing repository:</p>
+                  <pre className="markdown" style={{ margin: 0 }}>
+                    <code>{`git remote add origin ${p.ssh_url}\ngit push -u origin ${branch}`}</code>
+                  </pre>
+                </>
+              )}
               <p className="muted small" style={{ margin: 0 }}>
                 The default branch <code>{branch}</code> is protected: Maintainers push to it, Developers push other branches.
               </p>
