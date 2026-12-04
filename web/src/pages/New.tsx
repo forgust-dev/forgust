@@ -98,6 +98,7 @@ export function NewProject() {
   const [visibility, setVisibility] = useState("private");
   const [description, setDescription] = useState("");
   const [refFormat, setRefFormat] = useState("files");
+  const [objectFormat, setObjectFormat] = useState("sha1");
   const [error, setError] = useState<unknown>(null);
 
   const options: NsOption[] = [];
@@ -116,7 +117,7 @@ export function NewProject() {
   const submit = async (e: FormEvent) => {
     e.preventDefault();
     try {
-      const p = await api.post<S["ProjectDto"]>("/projects", { namespace_id: Number(ns), name, path, visibility, description, ref_format: refFormat });
+      const p = await api.post<S["ProjectDto"]>("/projects", { namespace_id: Number(ns), name, path, visibility, description, ref_format: refFormat, object_format: objectFormat });
       nav(`/${p.full_path}`);
     } catch (err) {
       setError(err);
@@ -174,6 +175,16 @@ export function NewProject() {
             options={[
               { value: "files", label: "files", hint: "Default" },
               { value: "reftable", label: "reftable" },
+            ]}
+          />
+        </Field>
+        <Field label="Object format" hint="Permanent. A SHA-256 project can't be mirrored to or from a SHA-1 repository, such as any on GitHub.">
+          <Select
+            value={objectFormat}
+            onChange={setObjectFormat}
+            options={[
+              { value: "sha1", label: "SHA-1", hint: "Default" },
+              { value: "sha256", label: "SHA-256" },
             ]}
           />
         </Field>

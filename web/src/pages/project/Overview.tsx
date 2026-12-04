@@ -78,6 +78,7 @@ export function ProjectHeader({ ctx }: { ctx: Ctx }) {
           {p.visibility[0].toUpperCase() + p.visibility.slice(1)}
         </span>
         {p.ref_format === "reftable" && <span className="pill">reftable</span>}
+        {p.object_format === "sha256" && <span className="pill" title="Its objects are named with SHA-256">SHA-256</span>}
         {p.pull_mirror && (
           <span className="pill" title={`Its branches and tags come from ${p.pull_mirror}, and are read-only here`}>
             <RefreshCw size={13} /> Mirror of {hostPath(p.pull_mirror)}
