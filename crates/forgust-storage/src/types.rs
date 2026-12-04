@@ -309,6 +309,16 @@ pub fn is_valid_oid(s: &str) -> bool {
     matches!(s.len(), 40 | 64) && s.bytes().all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase())
 }
 
+/// `oid`, or when it is a null id, the null id of `like`'s format: what
+/// Forgust says outside about a ref created or deleted (webhooks, CI), in the
+/// repository's own format whatever null id was used inside.
+pub fn null_as<'a>(oid: &'a str, like: &str) -> &'a str {
+    match ObjectFormat::of_oid(like) {
+        Some(f) => f.own(oid),
+        None => oid,
+    }
+}
+
 /// The null id of either format: "no object".
 pub fn is_zero_oid(s: &str) -> bool {
     matches!(s.len(), 40 | 64) && s.bytes().all(|b| b == b'0')

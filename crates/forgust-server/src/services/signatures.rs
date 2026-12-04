@@ -54,16 +54,23 @@ fn split(raw: &[u8]) -> Option<Signed> {
     let mut payload = Vec::with_capacity(raw.len());
     let mut signature: Option<String> = None;
     let mut committer_email = String::new();
-    let mut in_sig = false;
+    // in a signature header (its lines are not signed), and whether it is the one checked
+    let (mut in_sig, mut checked) = (false, false);
     for line in headers.split_inclusive(|b| *b == b'\n') {
         if in_sig && line.first() == Some(&b' ') {
-            let s = signature.as_mut().expect("in a signature");
-            s.push_str(&String::from_utf8_lossy(&line[1..]));
+            if checked && let Some(s) = signature.as_mut() {
+                s.push_str(&String::from_utf8_lossy(&line[1..]));
+            }
             continue;
         }
         in_sig = false;
-        if let Some(sig) = line.strip_prefix(b"gpgsig ") {
-            signature = Some(String::from_utf8_lossy(sig).into_owned());
+        // `gpgsig-sha256` in a SHA-256 repository. A commit with both (git's
+        // interop mode) is signed without either: the first is checked.
+        if let Some(sig) = line.strip_prefix(b"gpgsig ").or_else(|| line.strip_prefix(b"gpgsig-sha256 ")) {
+            checked = signature.is_none();
+            if checked {
+                signature = Some(String::from_utf8_lossy(sig).into_owned());
+            }
             in_sig = true;
             continue;
         }
@@ -215,5 +222,22 @@ mod tests {
             "tree 4b825dc642cb6eb9a060e54bf8d69288fbee4904\nauthor A <a@x> 1 +0000\ncommitter C <c@x.org> 1 +0000\n\nmsg\n\nbody\n"
         );
         assert!(split(b"tree x\ncommitter C <c@x> 1 +0000\n\nunsigned\n").is_none());
+    }
+
+    #[test]
+    fn a_sha256_commit_signs_in_gpgsig_sha256() {
+        let tree = "6ef19b41225c5369f1c104d45d8d85efa9b057b53b14b4b9b939dd74decc5321";
+        let raw = format!(
+            "tree {tree}\ncommitter C <c@x.org> 1 +0000\ngpgsig-sha256 -----BEGIN SSH SIGNATURE-----\n U1NI\n -----END SSH SIGNATURE-----\n\nmsg\n"
+        );
+        let s = split(raw.as_bytes()).unwrap();
+        assert_eq!(s.kind, "SSH");
+        assert_eq!(s.signature, "-----BEGIN SSH SIGNATURE-----\nU1NI\n-----END SSH SIGNATURE-----\n");
+        assert_eq!(String::from_utf8(s.payload).unwrap(), format!("tree {tree}\ncommitter C <c@x.org> 1 +0000\n\nmsg\n"));
+        // both headers: the first is checked, neither is in the payload
+        let both = raw.replace("\n\nmsg", "\ngpgsig -----BEGIN SSH SIGNATURE-----\n OTHER\n -----END SSH SIGNATURE-----\n\nmsg");
+        let s = split(both.as_bytes()).unwrap();
+        assert_eq!(s.signature, "-----BEGIN SSH SIGNATURE-----\nU1NI\n-----END SSH SIGNATURE-----\n");
+        assert_eq!(String::from_utf8(s.payload).unwrap(), format!("tree {tree}\ncommitter C <c@x.org> 1 +0000\n\nmsg\n"));
     }
 }

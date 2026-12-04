@@ -1,4 +1,4 @@
-use forgust_storage::ZERO_OID;
+use forgust_storage::is_zero_oid;
 
 use crate::events::Event;
 use crate::jobs::RefUpdate;
@@ -25,7 +25,7 @@ pub async fn after_push(state: &AppState, project_id: i64, updates: &[RefUpdate]
     // pushed: point HEAD (and the project) at the first pushed branch.
     let head = project.default_branch.clone().unwrap_or_default();
     let head_exists = !head.is_empty() && state.storage.resolve(project_id, &format!("refs/heads/{head}")).await?.is_some();
-    if !head_exists && let Some(b) = updates.iter().filter(|u| u.new != ZERO_OID).find_map(|u| u.name.strip_prefix("refs/heads/")) {
+    if !head_exists && let Some(b) = updates.iter().filter(|u| !is_zero_oid(&u.new)).find_map(|u| u.name.strip_prefix("refs/heads/")) {
         adopt_default_branch(state, project_id, b).await?;
     }
 

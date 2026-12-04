@@ -177,7 +177,7 @@ async fn changed_paths(
             };
             state.storage.merge_base(t.project_id, &target, t.sha).await?
         }
-        ("push", _) if t.before_sha != ZERO_OID => Some(t.before_sha.to_string()),
+        ("push", _) if !forgust_storage::is_zero_oid(t.before_sha) => Some(t.before_sha.to_string()),
         // new branches, web and scheduled pipelines: `changes` is always true
         _ => None,
     };
@@ -198,7 +198,9 @@ async fn changed_paths(
 /// Create a pipeline for `t`: read the config (with includes), apply rules,
 /// and insert the jobs. A broken config still makes a (failed) pipeline that
 /// says why.
-pub async fn create(state: &AppState, t: Trigger<'_>) -> anyhow::Result<Created> {
+pub async fn create(state: &AppState, mut t: Trigger<'_>) -> anyhow::Result<Created> {
+    // no previous commit: the null id of the commit's own format (64 zeros in a SHA-256 repo)
+    t.before_sha = forgust_storage::null_as(t.before_sha, t.sha);
     let settings = forgust_db::ci::settings(&state.db, t.project_id).await?;
     // a child pipeline's config comes from its trigger job
     let child_config = t.upstream.as_ref().and_then(|u| u.config.clone());

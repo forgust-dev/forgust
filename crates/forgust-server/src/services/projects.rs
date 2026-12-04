@@ -1,7 +1,7 @@
 use forgust_db::access::{MAINTAINER, OWNER};
 use forgust_db::namespaces::Namespace;
 use forgust_db::projects::{NewProject, Project};
-use forgust_storage::{CreateRepoOptions, RefFormat};
+use forgust_storage::{CreateRepoOptions, ObjectFormat, RefFormat};
 use serde_json::json;
 
 use super::{audit, paths};
@@ -18,6 +18,7 @@ pub struct CreateProject<'a> {
     pub visibility: i16,
     pub default_branch: Option<&'a str>,
     pub ref_format: RefFormat,
+    pub object_format: ObjectFormat,
 }
 
 async fn check_visibility(state: &AppState, ns: &Namespace, wanted: i16) -> ApiResult<()> {
@@ -57,6 +58,7 @@ pub async fn create(state: &AppState, principal: &Principal, ns: &Namespace, req
             visibility: req.visibility,
             default_branch: &branch,
             ref_format: req.ref_format.as_str(),
+            object_format: req.object_format.as_str(),
         },
     )
     .await?;
@@ -75,7 +77,7 @@ pub async fn create(state: &AppState, principal: &Principal, ns: &Namespace, req
 
     if let Err(e) = state
         .storage
-        .create_repo(id, CreateRepoOptions { default_branch: branch.clone(), ref_format: req.ref_format, ..Default::default() })
+        .create_repo(id, CreateRepoOptions { default_branch: branch.clone(), ref_format: req.ref_format, object_format: req.object_format })
         .await
     {
         // roll back the metadata so the path is free again

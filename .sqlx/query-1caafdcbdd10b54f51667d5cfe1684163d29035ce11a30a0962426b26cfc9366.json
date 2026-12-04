@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT p.id, p.namespace_id, p.name, p.path, r.path AS \"full_path!\", p.description, p.visibility,\n                  p.default_branch, p.ref_format, p.created_at, p.last_activity_at, n.traversal_ids, p.avatar_at, p.archived_at\n           FROM projects p\n           JOIN routes r ON r.source_type = 'project' AND r.source_id = p.id\n           JOIN namespaces n ON n.id = p.namespace_id\n           WHERE p.id = $1",
+  "query": "SELECT p.id, p.namespace_id, p.name, p.path, r.path AS \"full_path!\", p.description, p.visibility,\n                  p.default_branch, p.ref_format, p.object_format, p.created_at, p.last_activity_at, n.traversal_ids, p.avatar_at, p.archived_at\n           FROM projects p\n           JOIN routes r ON r.source_type = 'project' AND r.source_id = p.id\n           JOIN namespaces n ON n.id = p.namespace_id\n           WHERE p.id = $1",
   "describe": {
     "columns": [
       {
@@ -104,6 +104,17 @@
       },
       {
         "ordinal": 9,
+        "name": "object_format",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "projects",
+            "name": "object_format"
+          }
+        }
+      },
+      {
+        "ordinal": 10,
         "name": "created_at",
         "type_info": "Timestamptz",
         "origin": {
@@ -114,7 +125,7 @@
         }
       },
       {
-        "ordinal": 10,
+        "ordinal": 11,
         "name": "last_activity_at",
         "type_info": "Timestamptz",
         "origin": {
@@ -125,7 +136,7 @@
         }
       },
       {
-        "ordinal": 11,
+        "ordinal": 12,
         "name": "traversal_ids",
         "type_info": "Int8Array",
         "origin": {
@@ -136,7 +147,7 @@
         }
       },
       {
-        "ordinal": 12,
+        "ordinal": 13,
         "name": "avatar_at",
         "type_info": "Timestamptz",
         "origin": {
@@ -147,7 +158,7 @@
         }
       },
       {
-        "ordinal": 13,
+        "ordinal": 14,
         "name": "archived_at",
         "type_info": "Timestamptz",
         "origin": {
@@ -176,9 +187,10 @@
       false,
       false,
       false,
+      false,
       true,
       true
     ]
   },
-  "hash": "1579e1665d989433b10f4ab4a9307200942568aa3a9cf20613c1aedded0cce0b"
+  "hash": "1caafdcbdd10b54f51667d5cfe1684163d29035ce11a30a0962426b26cfc9366"
 }

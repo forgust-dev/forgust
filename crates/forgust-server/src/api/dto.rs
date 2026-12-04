@@ -145,6 +145,8 @@ pub struct ProjectDto {
     pub visibility: String,
     pub default_branch: Option<String>,
     pub ref_format: String,
+    /// `sha1` or `sha256`.
+    pub object_format: String,
     pub http_url: String,
     pub ssh_url: String,
     pub web_url: String,
@@ -169,6 +171,7 @@ impl ProjectDto {
             visibility: visibility::name(p.visibility).into(),
             default_branch: p.default_branch.clone(),
             ref_format: p.ref_format.clone(),
+            object_format: p.object_format.clone(),
             http_url: cfg.http_clone_url(&p.full_path),
             ssh_url: cfg.ssh_clone_url(&p.full_path),
             web_url: cfg.web_url(&p.full_path),

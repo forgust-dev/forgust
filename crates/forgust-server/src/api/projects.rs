@@ -3,7 +3,7 @@ use axum::extract::{Path, Query, State};
 use forgust_db::audit::AuditEvent;
 use forgust_db::ssh_keys::DeployKey;
 use forgust_db::tokens::DeployToken;
-use forgust_storage::RefFormat;
+use forgust_storage::{ObjectFormat, RefFormat};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use utoipa::ToSchema;
@@ -40,6 +40,10 @@ pub struct CreateProject {
     pub default_branch: Option<String>,
     /// `files` (default) or `reftable` (ADR-0011).
     pub ref_format: Option<String>,
+    /// `sha1` (default) or `sha256`: the hash the repository names its
+    /// objects with. Permanent; a SHA-256 project can't be mirrored to or
+    /// from a SHA-1 repository.
+    pub object_format: Option<String>,
 }
 
 fn private() -> String {
@@ -60,6 +64,10 @@ pub async fn create(
         None | Some("") => RefFormat::Files,
         Some(f) => RefFormat::parse(f).ok_or_else(|| ApiError::bad("ref_format must be files or reftable"))?,
     };
+    let object_format = match req.object_format.as_deref() {
+        None | Some("") => ObjectFormat::Sha1,
+        Some(f) => ObjectFormat::parse(f).ok_or_else(|| ApiError::bad("object_format must be sha1 or sha256"))?,
+    };
     let proj = projects::create(
         &state,
         &p,
@@ -71,6 +79,7 @@ pub async fn create(
             visibility: forgust_db::visibility::parse(&req.visibility).ok_or_else(|| ApiError::bad("bad visibility"))?,
             default_branch: req.default_branch.as_deref(),
             ref_format,
+            object_format,
         },
     )
     .await?;

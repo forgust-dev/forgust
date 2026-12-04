@@ -278,7 +278,7 @@ pub async fn on_push(state: &AppState, project_id: i64, updates: &[RefUpdate]) -
     let mut project: Option<forgust_db::projects::Project> = None;
     for u in updates {
         let Some(branch) = u.name.strip_prefix("refs/heads/") else { continue };
-        if u.new == ZERO_OID {
+        if forgust_storage::is_zero_oid(&u.new) {
             continue;
         }
         let Some(head) = branch_head(state, project_id, branch).await? else { continue };

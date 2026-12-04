@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 use std::process::Stdio;
 
 use anyhow::Context;
-use forgust_storage::{CreateRepoOptions, RefFormat, Storage};
+use forgust_storage::{CreateRepoOptions, ObjectFormat, RefFormat, Storage};
 use serde::{Deserialize, Serialize};
 use tokio::io::AsyncWriteExt;
 
@@ -20,11 +20,18 @@ pub struct Manifest {
     pub projects: Vec<RepoEntry>,
 }
 
+fn sha1() -> String {
+    "sha1".into()
+}
+
 #[derive(Serialize, Deserialize)]
 pub struct RepoEntry {
     pub id: i64,
     pub default_branch: Option<String>,
     pub ref_format: String,
+    /// Absent from backups made before SHA-256 repositories: SHA-1.
+    #[serde(default = "sha1")]
+    pub object_format: String,
     /// False for empty repos (nothing to bundle).
     pub bundle: bool,
 }
@@ -56,7 +63,7 @@ pub async fn backup(cfg: &Config, storage: &dyn Storage, pool: &sqlx::PgPool, ou
 
     // 2. repositories (after the dump: a repo newer than its metadata is harmless)
     let mut projects = Vec::new();
-    for (id, default_branch, ref_format) in forgust_db::projects::all_ids(pool).await? {
+    for (id, default_branch, ref_format, object_format) in forgust_db::projects::all_ids(pool).await? {
         let bundle = match storage.bundle_create(id, &dir.join("repos").join(format!("{id}.bundle"))).await {
             Ok(b) => b,
             Err(forgust_storage::StorageError::RepoNotFound(_)) => {
@@ -65,7 +72,7 @@ pub async fn backup(cfg: &Config, storage: &dyn Storage, pool: &sqlx::PgPool, ou
             }
             Err(e) => return Err(e.into()),
         };
-        projects.push(RepoEntry { id, default_branch, ref_format, bundle });
+        projects.push(RepoEntry { id, default_branch, ref_format, object_format, bundle });
     }
     let manifest = Manifest { version: 1, forgust_version: env!("CARGO_PKG_VERSION").into(), created_at: chrono::Utc::now(), projects };
     tokio::fs::write(dir.join("manifest.json"), serde_json::to_vec_pretty(&manifest)?).await?;
@@ -131,7 +138,7 @@ pub async fn restore(cfg: &Config, storage: &dyn Storage, input: &Path) -> anyho
         let opts = CreateRepoOptions {
             default_branch: p.default_branch.clone().unwrap_or_else(|| "main".into()),
             ref_format: RefFormat::parse(&p.ref_format).unwrap_or_default(),
-            ..Default::default()
+            object_format: ObjectFormat::parse(&p.object_format).unwrap_or_default(),
         };
         storage
             .restore_from_bundle(p.id, p.bundle.then_some(bundle.as_path()), opts)

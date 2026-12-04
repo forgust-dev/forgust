@@ -437,3 +437,20 @@ async fn gitlab_api_searches_blobs(pool: sqlx::PgPool) {
     assert_eq!(owner.get("/api/v4/search?scope=issues&search=launch").await.0, 400);
     assert_eq!(owner.get("/api/v4/search?search=launch").await.0, 400);
 }
+
+#[sqlx::test(migrator = "forgust_db::MIGRATOR")]
+async fn a_sha256_project_is_indexed(pool: sqlx::PgPool) {
+    let srv = TestServer::start(pool).await;
+    let owner = srv.user("olivia", false).await;
+    let p = owner.ok_post("/api/v1/projects", json!({ "name": "sha", "object_format": "sha256" })).await;
+    let (id, path) = (p["id"].as_i64().unwrap(), p["full_path"].as_str().unwrap().to_string());
+    let work = srv.work_dir("index256");
+    seed_repo_as(&work, "sha256").await;
+    push(&srv, &work, "olivia", &path, &["main"]).await;
+    assert_eq!(indexed(&srv, "hello, world"), vec![format!("{id}:src/main.rs")]);
+    // and follows a change
+    commit_file(&work, "src/main.rs", "fn main() {\n    println!(\"goodbye\");\n}\n", "say goodbye").await;
+    push(&srv, &work, "olivia", &path, &["main"]).await;
+    assert!(indexed(&srv, "hello, world").is_empty());
+    assert_eq!(indexed(&srv, "goodbye"), vec![format!("{id}:src/main.rs")]);
+}

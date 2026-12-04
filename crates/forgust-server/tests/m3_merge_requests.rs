@@ -708,3 +708,58 @@ async fn a_merge_request_that_cannot_follow_does_not_stop_the_push(pool: sqlx::P
     let update = forgust_server::jobs::RefUpdate { old: head.clone(), new: head.clone(), name: "refs/heads/topic".into() };
     forgust_server::services::mr::on_push(&srv.state, proj, &[update]).await.expect("the push is followed up");
 }
+
+#[sqlx::test(migrator = "forgust_db::MIGRATOR")]
+async fn sha256_merge_requests_merge_and_rebase(pool: sqlx::PgPool) {
+    let srv = TestServer::start_with(pool, |c| c.features.webhooks_allow_local = true).await;
+    let owner = srv.user("olivia", false).await;
+    let p = owner.ok_post("/api/v1/projects", json!({ "name": "sha", "object_format": "sha256" })).await;
+    let (proj, repo) = (p["id"].as_i64().unwrap(), p["full_path"].as_str().unwrap().to_string());
+    let (hook_url, received) = webhook_listener().await;
+    owner.ok_post(&format!("/api/v1/projects/{proj}/hooks"), json!({ "url": hook_url, "events": ["push"] })).await;
+
+    let work = srv.work_dir("mr256");
+    seed_repo_as(&work, "sha256").await;
+    must(git(&work, &["push", "-q", &srv.http_url("olivia", &repo), "main"]).await);
+    wait_jobs(&srv.state).await;
+    // a branch created: "before" is the null id of the repository's own format
+    let pushes: Vec<Value> = received.lock().unwrap().iter().map(|(_, _, b)| serde_json::from_slice(b).unwrap()).collect();
+    assert_eq!(pushes[0]["before"], "0".repeat(64));
+    assert_eq!(pushes[0]["after"].as_str().unwrap().len(), 64);
+
+    // a merge commit
+    must(git(&work, &["checkout", "-q", "-b", "greeting"]).await);
+    commit_file(&work, "greeting.txt", "hello\n", "add greeting").await;
+    must(git(&work, &["push", "-q", &srv.http_url("olivia", &repo), "greeting"]).await);
+    owner.ok_post(&format!("/api/v1/projects/{proj}/merge_requests"), json!({ "source_branch": "greeting", "title": "Greeting" })).await;
+    let path = mr_path(proj, 1);
+    assert_eq!(owner.ok_get(&format!("{path}/diff")).await["files"][0]["new_path"], "greeting.txt");
+    let st = owner.ok_get(&format!("{path}/merge_status")).await;
+    assert_eq!(st["can_merge"], true, "{st}");
+    let merged =
+        owner.ok_post(&format!("{path}/merge"), json!({ "method": "merge", "sha": st["head_sha"], "remove_source_branch": true })).await;
+    let sha = merged["merge_commit_sha"].as_str().unwrap();
+    assert_eq!(sha.len(), 64);
+    let c = owner.ok_get(&format!("/api/v1/projects/{proj}/repository/commits/{sha}")).await;
+    assert_eq!(c["parents"].as_array().unwrap().len(), 2);
+
+    // a rebase, main having moved on
+    must(git(&work, &["fetch", "-q", &srv.http_url("olivia", &repo), "main"]).await);
+    must(git(&work, &["checkout", "-q", "-b", "topic", "FETCH_HEAD"]).await);
+    for i in 0..3 {
+        commit_file(&work, "topic.txt", &format!("{i}\n"), &format!("topic {i}")).await;
+    }
+    must(git(&work, &["push", "-q", &srv.http_url("olivia", &repo), "topic"]).await);
+    must(git(&work, &["checkout", "-q", "-b", "moves", "FETCH_HEAD"]).await);
+    commit_file(&work, "other.txt", "x\n", "main moves").await;
+    must(git(&work, &["push", "-q", &srv.http_url("olivia", &repo), "moves:main"]).await);
+    owner.ok_post(&format!("/api/v1/projects/{proj}/merge_requests"), json!({ "source_branch": "topic", "title": "Topic" })).await;
+    let path = mr_path(proj, 2);
+    let st = owner.ok_get(&format!("{path}/merge_status")).await;
+    let merged = owner.ok_post(&format!("{path}/merge"), json!({ "method": "rebase", "sha": st["head_sha"] })).await;
+    let new_main = merged["merge_commit_sha"].as_str().unwrap();
+    let log = owner.ok_get(&format!("/api/v1/projects/{proj}/repository/commits?ref=main")).await;
+    assert_eq!(log[0]["id"], new_main);
+    assert_eq!(log[0]["subject"], "topic 2");
+    assert_eq!(log[0]["parents"].as_array().unwrap().len(), 1);
+}

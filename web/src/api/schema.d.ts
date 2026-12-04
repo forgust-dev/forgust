@@ -6992,6 +6992,12 @@ export interface components {
             name: string;
             /** Format: int64 */
             namespace_id?: number | null;
+            /**
+             * @description `sha1` (default) or `sha256`: the hash the repository names its
+             *     objects with. Permanent; a SHA-256 project can't be mirrored to or
+             *     from a SHA-1 repository.
+             */
+            object_format?: string | null;
             path?: string | null;
             /** @description `files` (default) or `reftable` (ADR-0011). */
             ref_format?: string | null;
@@ -9142,6 +9148,8 @@ export interface components {
             name: string;
             /** Format: int64 */
             namespace_id: number;
+            /** @description `sha1` or `sha256`. */
+            object_format: string;
             path: string;
             ref_format: string;
             ssh_url: string;

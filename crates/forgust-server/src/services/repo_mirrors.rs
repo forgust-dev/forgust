@@ -92,6 +92,11 @@ fn git_error(e: StorageError) -> String {
     if refused.iter().any(|r| text.contains(r)) {
         return "the remote refused the credentials (or the repository is not there)".into();
     }
+    // git 2.47: "mismatched algorithms: client sha1; server sha256" (fetch),
+    // "the receiving end does not support this repository's hash algorithm" (push)
+    if text.contains("mismatched algorithms") || text.contains("does not support this repository's hash algorithm") {
+        return "the remote uses the other object format (SHA-1 or SHA-256): git can't mirror between them".into();
+    }
     let text = text.trim().trim_start_matches("fatal: ").trim_start_matches("error: ");
     // the end of git's complaint says what went wrong
     match text.char_indices().rev().nth(600) {

@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT p.id, p.namespace_id, p.name, p.path, r.path AS \"full_path!\", p.description, p.visibility,\n                  p.default_branch, p.ref_format, p.created_at, p.last_activity_at, n.traversal_ids, p.avatar_at, p.archived_at\n           FROM projects p\n           JOIN routes r ON r.source_type = 'project' AND r.source_id = p.id\n           JOIN namespaces n ON n.id = p.namespace_id\n           WHERE (p.visibility = 20 OR (p.visibility = 10 AND $1)) AND ($2 = '' OR strpos(lower(r.path), lower($2)) > 0)\n           ORDER BY p.last_activity_at DESC LIMIT $3 OFFSET $4",
+  "query": "SELECT p.id, p.namespace_id, p.name, p.path, r.path AS \"full_path!\", p.description, p.visibility,\n                  p.default_branch, p.ref_format, p.object_format, p.created_at, p.last_activity_at, n.traversal_ids, p.avatar_at, p.archived_at\n           FROM projects p\n           JOIN routes r ON r.source_type = 'project' AND r.source_id = p.id\n           JOIN namespaces n ON n.id = p.namespace_id\n           WHERE p.namespace_id = $1\n             AND ($3 OR p.visibility = 20 OR (p.visibility = 10 AND $4)\n                  OR EXISTS (SELECT 1 FROM listed_project_authorizations a WHERE a.project_id = p.id AND a.user_id = $2))\n           ORDER BY p.last_activity_at DESC",
   "describe": {
     "columns": [
       {
@@ -104,6 +104,17 @@
       },
       {
         "ordinal": 9,
+        "name": "object_format",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "projects",
+            "name": "object_format"
+          }
+        }
+      },
+      {
+        "ordinal": 10,
         "name": "created_at",
         "type_info": "Timestamptz",
         "origin": {
@@ -114,7 +125,7 @@
         }
       },
       {
-        "ordinal": 10,
+        "ordinal": 11,
         "name": "last_activity_at",
         "type_info": "Timestamptz",
         "origin": {
@@ -125,7 +136,7 @@
         }
       },
       {
-        "ordinal": 11,
+        "ordinal": 12,
         "name": "traversal_ids",
         "type_info": "Int8Array",
         "origin": {
@@ -136,7 +147,7 @@
         }
       },
       {
-        "ordinal": 12,
+        "ordinal": 13,
         "name": "avatar_at",
         "type_info": "Timestamptz",
         "origin": {
@@ -147,7 +158,7 @@
         }
       },
       {
-        "ordinal": 13,
+        "ordinal": 14,
         "name": "archived_at",
         "type_info": "Timestamptz",
         "origin": {
@@ -160,10 +171,10 @@
     ],
     "parameters": {
       "Left": [
-        "Bool",
-        "Text",
         "Int8",
-        "Int8"
+        "Int8",
+        "Bool",
+        "Bool"
       ]
     },
     "nullable": [
@@ -179,9 +190,10 @@
       false,
       false,
       false,
+      false,
       true,
       true
     ]
   },
-  "hash": "7a0cfc2438eb62fdd8c96d205a4ee4dca89244213ad578e847ca2b728915b657"
+  "hash": "e54e4703ad87a091fafc7354e851d71d8228cb4559a52985564eaab54774618b"
 }

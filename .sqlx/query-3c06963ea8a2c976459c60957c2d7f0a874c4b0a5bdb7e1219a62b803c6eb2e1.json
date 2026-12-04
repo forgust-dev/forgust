@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT id, default_branch, ref_format FROM projects ORDER BY id",
+  "query": "SELECT id, default_branch, ref_format, object_format FROM projects ORDER BY id",
   "describe": {
     "columns": [
       {
@@ -35,6 +35,17 @@
             "name": "ref_format"
           }
         }
+      },
+      {
+        "ordinal": 3,
+        "name": "object_format",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "projects",
+            "name": "object_format"
+          }
+        }
       }
     ],
     "parameters": {
@@ -43,8 +54,9 @@
     "nullable": [
       false,
       true,
+      false,
       false
     ]
   },
-  "hash": "2c052cfdb175926737db18e83bb5f744a2e2d505f4519464d2b090aa8b6c5b7f"
+  "hash": "3c06963ea8a2c976459c60957c2d7f0a874c4b0a5bdb7e1219a62b803c6eb2e1"
 }
