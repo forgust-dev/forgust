@@ -1,0 +1,16 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO merge_request_auto_labels (merge_request_id, name, added)\n         SELECT $1, n, a FROM unnest($2::text[], $3::bool[]) AS l (n, a)\n         ON CONFLICT (merge_request_id, name) DO UPDATE SET added = excluded.added",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Int8",
+        "TextArray",
+        "BoolArray"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "61cfb1b67bfa025d1f0581e3b7f81cf5569c77bfe70c89baefe56cd65f3b7e59"
+}

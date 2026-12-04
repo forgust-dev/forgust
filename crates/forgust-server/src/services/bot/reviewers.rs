@@ -51,6 +51,17 @@ pub(super) async fn sync(state: &AppState, p: &Project, m: &MergeRequest, rules:
     if !forgust_db::bot::claim_review(&state.db, m.id).await? {
         return Ok(());
     }
+    // failed: not asked, so the next change (a push, an edit) tries again
+    let asked = ask(state, p, m, rules).await;
+    if asked.is_err()
+        && let Err(e) = forgust_db::bot::release_review(&state.db, m.id).await
+    {
+        tracing::warn!(mr = m.id, error = %e, "bot: review claim not released");
+    }
+    asked
+}
+
+async fn ask(state: &AppState, p: &Project, m: &MergeRequest, rules: &ReviewerRules) -> ApiResult<()> {
     let asked: Vec<i64> = forgust_db::people::mr_reviewers(&state.db, &[m.id]).await?.into_iter().map(|(_, r)| r.user.id).collect();
     let need = rules.count.saturating_sub(asked.len());
     if need == 0 {

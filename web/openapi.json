@@ -3924,7 +3924,7 @@
         "tags": [
           "bot"
         ],
-        "summary": "The commands a comment can use here, for the composer's suggestions: none\nwhile the bot is off, and not those the default branch's\n`.forgust/bot.toml` turns off.",
+        "summary": "The commands a comment can use here, for the composer's suggestions: none\nwhile the bot is off, and not those the default branch's\n`.forgust/bot.toml` turns off (for whoever may read the code: the others\nget them all).",
         "operationId": "commands",
         "responses": {
           "200": {

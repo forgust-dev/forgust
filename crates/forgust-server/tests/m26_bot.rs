@@ -143,6 +143,9 @@ async fn commands_on_issues(pool: sqlx::PgPool) {
         assert!(reply.contains(says), "{says}: {reply}");
     }
     assert_eq!(replies(&dev, &issue).await, 2);
+    // lines that only look like commands get no answer
+    dev.ok_post(&format!("{issue}/notes"), json!({ "body": "/tmp is full on the runner\n/shrug" })).await;
+    assert_eq!(replies(&dev, &issue).await, 2);
 
     // an answer to an internal comment is internal
     rep.ok_post(&format!("{issue}/notes"), json!({ "body": "/close\n/label ~ui", "internal": true })).await;
@@ -238,6 +241,13 @@ async fn commands_on_merge_requests(pool: sqlx::PgPool) {
     dev.ok_post(&format!("{mr}/notes"), json!({ "body": "/unhold" })).await;
     let notes = dev.ok_get(&format!("{mr}/notes")).await.to_string();
     assert!(notes.contains("put this merge request on hold") && notes.contains("took this merge request off hold"));
+    // the bot turned off lifts its holds: nobody could `/unhold` them
+    dev.ok_post(&format!("{mr}/notes"), json!({ "body": "/hold" })).await;
+    owner.ok_put(&format!("/api/v1/projects/{proj}/bot"), json!({ "enabled": false })).await;
+    let status = owner.ok_get(&format!("{mr}/merge_status")).await;
+    assert!(!status["blockers"].to_string().contains("on hold"), "{status}");
+    assert!(dev.ok_get(&format!("{mr}/notes")).await.to_string().contains("the Forgust bot was turned off"));
+    owner.ok_put(&format!("/api/v1/projects/{proj}/bot"), json!({ "enabled": true })).await;
 
     // `/rebase`, `/retest` and `/merge` run as the commenter, with their rights
     must(git(&work, &["checkout", "-q", "main"]).await);
@@ -297,10 +307,12 @@ async fn groups_turn_it_on_for_their_projects(pool: sqlx::PgPool) {
 #[sqlx::test(migrator = "forgust_db::MIGRATOR")]
 async fn an_instance_can_do_without(pool: sqlx::PgPool) {
     let srv = TestServer::start_with(pool, |c| c.bot.enabled = false).await;
-    let (owner, _dev, _rep, _org, proj, _work) = setup(&srv).await;
+    let (owner, _dev, _rep, org, proj, _work) = setup(&srv).await;
     assert_eq!(owner.ok_get(&format!("/api/v1/projects/{proj}/bot")).await["available"], false);
     let (code, v) = owner.put(&format!("/api/v1/projects/{proj}/bot"), json!({ "enabled": true })).await;
     assert_eq!(code, 409, "{v}");
+    let s = owner.ok_put(&format!("/api/v1/groups/{org}/bot"), json!({ "enabled": false })).await;
+    assert_eq!(s["available"], false, "{s}");
 }
 
 #[sqlx::test(migrator = "forgust_db::MIGRATOR")]
@@ -359,10 +371,16 @@ async fn labels_on_merge_requests(pool: sqlx::PgPool) {
     dev.ok_post(&format!("{base}/merge_requests"), json!({ "source_branch": "feature/rules", "title": "fix: rules" })).await;
     assert_eq!(names(&dev.ok_get(&format!("{base}/merge_requests/2")).await["labels"], "name"), vec!["bug", "size/XS"]);
 
+    // a label a person put on stays theirs, even once a rule asked for it too
+    dev.ok_put(&format!("{mr}/labels"), json!({ "labels": ["bug", "code", "mine", "size/M"] })).await;
+    dev.ok_put(&mr, json!({ "title": "fix: the guide" })).await;
+    dev.ok_put(&mr, json!({ "title": "The guide" })).await;
+    assert_eq!(names(&dev.ok_get(&mr).await["labels"], "name"), vec!["bug", "code", "mine", "size/M"]);
+
     // off: merge requests are left alone
     owner.ok_put(&format!("{base}/bot"), json!({ "enabled": false })).await;
-    dev.ok_put(&mr, json!({ "title": "fix: the guide" })).await;
-    assert_eq!(names(&dev.ok_get(&mr).await["labels"], "name"), vec!["code", "mine", "size/M"]);
+    dev.ok_put(&mr, json!({ "title": "feat: the guide" })).await;
+    assert_eq!(names(&dev.ok_get(&mr).await["labels"], "name"), vec!["bug", "code", "mine", "size/M"]);
 }
 
 #[sqlx::test(migrator = "forgust_db::MIGRATOR")]

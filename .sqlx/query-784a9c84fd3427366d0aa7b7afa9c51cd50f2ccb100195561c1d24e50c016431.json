@@ -1,0 +1,40 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT name, added FROM merge_request_auto_labels WHERE merge_request_id = $1 ORDER BY name",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "name",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "merge_request_auto_labels",
+            "name": "name"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "added",
+        "type_info": "Bool",
+        "origin": {
+          "Table": {
+            "table": "merge_request_auto_labels",
+            "name": "added"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Int8"
+      ]
+    },
+    "nullable": [
+      false,
+      false
+    ]
+  },
+  "hash": "784a9c84fd3427366d0aa7b7afa9c51cd50f2ccb100195561c1d24e50c016431"
+}

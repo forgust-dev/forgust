@@ -6,9 +6,11 @@
 //! and when its title or target changes. The bot remembers what the rules
 //! asked for: a label is put on when a rule starts to ask for it, and taken
 //! off when none does any more. So `size/S` gives way to `size/M`, and a
-//! label somebody took off by hand is not put back at the next push.
+//! label somebody took off by hand is not put back at the next push. A label
+//! that was on already when a rule started to ask for it is a person's: the
+//! bot never takes it off.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use forgust_db::merge_requests::MergeRequest;
 use forgust_db::projects::Project;
@@ -62,7 +64,8 @@ pub fn wanted(rules: &LabelRules, title: &str, paths: &[String], lines: u32) -> 
 
 /// Label an open merge request by `rules` ([`super::on_merge_request`]).
 pub(super) async fn sync(state: &AppState, p: &Project, m: &MergeRequest, rules: &LabelRules) -> ApiResult<()> {
-    let before: BTreeSet<String> = forgust_db::bot::auto_labels(&state.db, m.id).await?.into_iter().collect();
+    // what the rules asked for last time → whether the bot put it on
+    let before: BTreeMap<String, bool> = forgust_db::bot::auto_labels(&state.db, m.id).await?.into_iter().collect();
     if rules.is_empty() && before.is_empty() {
         return Ok(());
     }
@@ -73,12 +76,13 @@ pub(super) async fn sync(state: &AppState, p: &Project, m: &MergeRequest, rules:
     };
     let lines = (diff.additions.max(0) as u32).saturating_add(diff.deletions.max(0) as u32);
     let wanted = wanted(rules, &m.title, &paths, lines);
-    if wanted == before {
+    if wanted.iter().eq(before.keys()) {
         return Ok(());
     }
     let current: BTreeSet<String> = forgust_db::issues::labels_of_mrs(&state.db, &[m.id]).await?.into_iter().map(|(_, l)| l.name).collect();
-    let added: Vec<String> = wanted.difference(&before).filter(|n| !current.contains(*n)).cloned().collect();
-    let removed: Vec<String> = before.difference(&wanted).filter(|n| current.contains(*n)).cloned().collect();
+    let added: Vec<String> = wanted.iter().filter(|n| !before.contains_key(*n) && !current.contains(*n)).cloned().collect();
+    let removed: Vec<String> =
+        before.iter().filter(|(n, ours)| **ours && !wanted.contains(*n) && current.contains(*n)).map(|(n, _)| n.clone()).collect();
     if !added.is_empty() || !removed.is_empty() {
         let (bot, bot_id) = super::member(state, p).await?;
         let names: Vec<String> = current.iter().filter(|n| !removed.contains(n)).chain(&added).cloned().collect();
@@ -93,7 +97,15 @@ pub(super) async fn sync(state: &AppState, p: &Project, m: &MergeRequest, rules:
         crate::services::write_audit(state, "bot", Some(bot_id), "bot_labels", Some(("project", p.id)), details, None).await;
     }
     let mut conn = state.db.acquire().await?;
-    forgust_db::bot::set_auto_labels(&mut conn, m.id, &wanted.into_iter().collect::<Vec<_>>()).await?;
+    // asked for before: as it was; new: the bot's if it put it on
+    let remembered: Vec<(String, bool)> = wanted
+        .into_iter()
+        .map(|n| {
+            let ours = before.get(&n).copied().unwrap_or_else(|| added.contains(&n));
+            (n, ours)
+        })
+        .collect();
+    forgust_db::bot::set_auto_labels(&mut conn, m.id, &remembered).await?;
     Ok(())
 }
 

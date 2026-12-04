@@ -421,8 +421,10 @@ pub async fn merge_status(state: &AppState, principal: &Principal, p: &Project, 
     if let Some(b) = super::stack::merge_blocker(state, mr).await? {
         blockers.push(b);
     }
-    // `/hold` (ADR-0026)
-    if let Some(by) = forgust_db::bot::held_by(&state.db, mr.id).await? {
+    // `/hold` (ADR-0026); an instance without the bot has nobody to `/unhold`
+    if state.cfg.bot.enabled
+        && let Some(by) = forgust_db::bot::held_by(&state.db, mr.id).await?
+    {
         let by = by.map(|u| format!(" by @{u}")).unwrap_or_default();
         blockers.push(format!("the merge request was put on hold{by} (`/unhold` lifts it)"));
     }

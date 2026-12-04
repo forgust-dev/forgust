@@ -128,12 +128,6 @@ pub struct Parsed {
     pub dropped: usize,
 }
 
-impl Parsed {
-    pub fn is_empty(&self) -> bool {
-        self.commands.is_empty() && self.unknown.is_empty()
-    }
-}
-
 /// The commands of a comment, in order.
 pub fn parse(body: &str) -> Parsed {
     let mut out = Parsed::default();
@@ -177,6 +171,11 @@ pub fn parse(body: &str) -> Parsed {
 fn fence_of(text: &str) -> Option<(char, usize)> {
     let c = text.chars().next().filter(|c| *c == '`' || *c == '~')?;
     let n = text.chars().take_while(|x| *x == c).count();
+    // "```cargo test``` fails" is inline code (CommonMark: no backtick after a
+    // backtick fence's opening)
+    if c == '`' && text[n..].contains('`') {
+        return None;
+    }
     (n >= 3).then_some((c, n))
 }
 
@@ -253,6 +252,9 @@ mod tests {
     fn code_is_left_alone() {
         let p = parse("```sh\n/close\n```\n    /merge\n\t/merge\n~~~~\n/rebase\n```\n/retest\n~~~~\n/unhold");
         assert_eq!(p.commands, vec![cmd(Kind::Unhold, &[])]);
+        // inline code with three backticks opens no block
+        let p = parse("```cargo test``` fails\n/label ~bug\n/hold");
+        assert_eq!(p.commands, vec![cmd(Kind::Label, &["bug"]), cmd(Kind::Hold, &[])]);
     }
 
     #[test]

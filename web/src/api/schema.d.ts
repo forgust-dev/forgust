@@ -2200,7 +2200,8 @@ export interface paths {
         /**
          * The commands a comment can use here, for the composer's suggestions: none
          *     while the bot is off, and not those the default branch's
-         *     `.forgust/bot.toml` turns off.
+         *     `.forgust/bot.toml` turns off (for whoever may read the code: the others
+         *     get them all).
          */
         get: operations["commands"];
         put?: never;

@@ -102,7 +102,8 @@ pub struct BotCommand {
 
 /// The commands a comment can use here, for the composer's suggestions: none
 /// while the bot is off, and not those the default branch's
-/// `.forgust/bot.toml` turns off.
+/// `.forgust/bot.toml` turns off (for whoever may read the code: the others
+/// get them all).
 #[utoipa::path(get, path = "/api/v1/projects/{id}/bot/commands", responses((status = 200, body = Vec<BotCommand>)), tag = "bot")]
 pub async fn commands(
     State(state): State<AppState>,
@@ -114,7 +115,10 @@ pub async fn commands(
         return Ok(Json(Vec::new()));
     }
     // rules that cannot be read: every command is offered, and the bot's reply says what is wrong
-    let rules = svc::rules(&state, &p, None).await?.unwrap_or_default();
+    let rules = match crate::auth::authz::can_project(&state, &principal, ProjectAction::ReadCode, &p).await? {
+        true => svc::rules(&state, &p, None).await?.unwrap_or_default(),
+        false => Default::default(),
+    };
     Ok(Json(
         svc::parse::Kind::ALL
             .into_iter()
@@ -170,5 +174,5 @@ pub async fn group_set(
         return Err(ApiError::bad("only groups have a default"));
     }
     let turned_on = svc::set_group_default(&state, &principal, &ns, body.enabled).await?;
-    Ok(Json(GroupBotStatus { available: true, enabled: body.enabled, turned_on }))
+    Ok(Json(GroupBotStatus { available: state.cfg.bot.enabled, enabled: body.enabled, turned_on }))
 }

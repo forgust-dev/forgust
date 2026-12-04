@@ -94,6 +94,20 @@ pub async fn hold(e: impl PgExecutor<'_>, merge_request_id: i64, user_id: i64) -
     Ok(n > 0)
 }
 
+/// Lift every hold of a project's merge requests (the bot is turned off: no
+/// `/unhold` would be read): their ids and iids.
+pub async fn unhold_project(e: impl PgExecutor<'_>, project_id: i64) -> Result<Vec<(i64, i64)>> {
+    let rows = sqlx::query!(
+        "DELETE FROM merge_request_holds h USING merge_requests m
+         WHERE m.id = h.merge_request_id AND m.project_id = $1
+         RETURNING m.id, m.iid",
+        project_id
+    )
+    .fetch_all(e)
+    .await?;
+    Ok(rows.into_iter().map(|r| (r.id, r.iid)).collect())
+}
+
 /// Lift the hold; false when there was none.
 pub async fn unhold(e: impl PgExecutor<'_>, merge_request_id: i64) -> Result<bool> {
     let n = sqlx::query!("DELETE FROM merge_request_holds WHERE merge_request_id = $1", merge_request_id).execute(e).await?.rows_affected();
@@ -102,21 +116,29 @@ pub async fn unhold(e: impl PgExecutor<'_>, merge_request_id: i64) -> Result<boo
 
 // --------------------------------------------------------------- auto-labels
 
-/// The labels the bot's rules asked for when it last looked at the merge request.
-pub async fn auto_labels(e: impl PgExecutor<'_>, merge_request_id: i64) -> Result<Vec<String>> {
-    sqlx::query_scalar!("SELECT name FROM merge_request_auto_labels WHERE merge_request_id = $1 ORDER BY name", merge_request_id)
-        .fetch_all(e)
-        .await
+/// The labels the bot's rules asked for when it last looked at the merge
+/// request, and whether the bot put each on (else it was there already).
+pub async fn auto_labels(e: impl PgExecutor<'_>, merge_request_id: i64) -> Result<Vec<(String, bool)>> {
+    let rows =
+        sqlx::query!("SELECT name, added FROM merge_request_auto_labels WHERE merge_request_id = $1 ORDER BY name", merge_request_id)
+            .fetch_all(e)
+            .await?;
+    Ok(rows.into_iter().map(|r| (r.name, r.added)).collect())
 }
 
-pub async fn set_auto_labels(conn: &mut sqlx::PgConnection, merge_request_id: i64, names: &[String]) -> Result<()> {
-    sqlx::query!("DELETE FROM merge_request_auto_labels WHERE merge_request_id = $1 AND name <> ALL ($2)", merge_request_id, names)
+/// What the rules ask for now ([`auto_labels`]): the rest is forgotten.
+pub async fn set_auto_labels(conn: &mut sqlx::PgConnection, merge_request_id: i64, labels: &[(String, bool)]) -> Result<()> {
+    let (names, added): (Vec<String>, Vec<bool>) = labels.iter().cloned().unzip();
+    sqlx::query!("DELETE FROM merge_request_auto_labels WHERE merge_request_id = $1 AND name <> ALL ($2)", merge_request_id, &names)
         .execute(&mut *conn)
         .await?;
     sqlx::query!(
-        "INSERT INTO merge_request_auto_labels (merge_request_id, name) SELECT $1, n FROM unnest($2::text[]) AS n ON CONFLICT DO NOTHING",
+        "INSERT INTO merge_request_auto_labels (merge_request_id, name, added)
+         SELECT $1, n, a FROM unnest($2::text[], $3::bool[]) AS l (n, a)
+         ON CONFLICT (merge_request_id, name) DO UPDATE SET added = excluded.added",
         merge_request_id,
-        names
+        &names,
+        &added
     )
     .execute(&mut *conn)
     .await?;
@@ -124,6 +146,12 @@ pub async fn set_auto_labels(conn: &mut sqlx::PgConnection, merge_request_id: i6
 }
 
 // ----------------------------------------------------------------- reviewers
+
+/// Forget [`claim_review`]: asking failed, the next change asks again.
+pub async fn release_review(e: impl PgExecutor<'_>, merge_request_id: i64) -> Result<()> {
+    sqlx::query!("DELETE FROM merge_request_bot_reviews WHERE merge_request_id = $1", merge_request_id).execute(e).await?;
+    Ok(())
+}
 
 /// Mark the merge request as looked at for reviewers; false when it already was.
 pub async fn claim_review(e: impl PgExecutor<'_>, merge_request_id: i64) -> Result<bool> {

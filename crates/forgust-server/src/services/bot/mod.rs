@@ -115,7 +115,7 @@ pub async fn is_on(state: &AppState, project_id: i64) -> ApiResult<bool> {
 }
 
 /// Turn the bot on or off for a project. On: it joins as a Developer. Off: it
-/// leaves (what it did stays).
+/// leaves (what it did stays), and lifts its holds: nobody could `/unhold` them.
 pub async fn configure(state: &AppState, principal: &Principal, project: &Project, enabled: bool) -> ApiResult<()> {
     if enabled && !state.cfg.bot.enabled {
         return Err(ApiError::conflict("the Forgust bot is turned off on this instance"));
@@ -127,7 +127,17 @@ pub async fn configure(state: &AppState, principal: &Principal, project: &Projec
         let mut tx = state.db.begin().await?;
         forgust_db::members::remove(&mut *tx, "project", project.id, bot.id).await?;
         forgust_db::members::refresh_authorizations(&mut tx, &[bot.id]).await?;
+        let held = forgust_db::bot::unhold_project(&mut *tx, project.id).await?;
+        for (id, _) in &held {
+            let text = "took this merge request off hold: the Forgust bot was turned off";
+            forgust_db::merge_requests::add_note(&mut *tx, *id, Some(bot.id), None, text, true, false, Position::default()).await?;
+            forgust_db::merge_requests::touch(&mut *tx, *id).await?;
+        }
         tx.commit().await?;
+        for (_, iid) in held {
+            state.events.publish(Event::MergeRequest { project_id: project.id, iid });
+            super::auto_merge::poke(state, project.id, iid).await;
+        }
     }
     forgust_db::bot::set_enabled(&state.db, project.id, enabled, principal.direct_user().map(|u| u.id)).await?;
     if enabled != was_on {
@@ -283,7 +293,8 @@ async fn read_note(state: &AppState, principal: &Principal, p: &Project, target:
     // people's and tokens' comments; never the bot's own (no loops)
     let Some(user) = principal.direct_user().filter(|u| u.user_type != BOT_TYPE) else { return };
     let parsed = parse::parse(body);
-    if parsed.is_empty() {
+    // only what looks like one (`/tmp is full`, `/shrug`): no command, no answer
+    if parsed.commands.is_empty() {
         return;
     }
     if let Err(e) = run(state, principal, user, p, target, parsed, internal).await {

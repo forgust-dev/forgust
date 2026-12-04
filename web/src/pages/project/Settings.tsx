@@ -227,7 +227,12 @@ function Bot({ ctx }: { ctx: Ctx }) {
   const qc = useQueryClient();
   const key = ["bot", ctx.p.id];
   const q = useQuery({ queryKey: key, queryFn: () => api.get<S["BotStatus"]>(`/projects/${ctx.p.id}/bot`) });
-  return <Q q={q}>{(s) => <BotForm ctx={ctx} initial={s} onSaved={() => qc.invalidateQueries({ queryKey: key })} />}</Q>;
+  // the composer's commands come and go with the bot
+  const saved = () => {
+    qc.invalidateQueries({ queryKey: key });
+    qc.invalidateQueries({ queryKey: ["bot-commands", ctx.p.id] });
+  };
+  return <Q q={q}>{(s) => <BotForm ctx={ctx} initial={s} onSaved={saved} />}</Q>;
 }
 
 function BotForm({ ctx, initial, onSaved }: { ctx: Ctx; initial: S["BotStatus"]; onSaved: () => void }) {
