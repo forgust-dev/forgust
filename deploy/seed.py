@@ -8,7 +8,11 @@ role, groups, projects with history (LFS, tags, releases; a monorepo for the Sma
 View; a README that uses all of Markdown), issues, merge requests in
 every state (review threads, suggestions, approvals, stacks, a conflict, a train),
 CI (artifacts, test reports, environments, services, child pipelines, registry
-images, schedules), webhooks, tokens and keys. Every user's password is PASSWORD.
+images, schedules), webhooks, tokens and keys.
+
+SEED_HISTORY=1 adds twelve weeks of acme/shop's history for Analytics: past issues
+and merge requests with their pipelines, made now and dated back in the database
+(a few more minutes). Every user's password is PASSWORD.
 Needs python3, git and git-lfs on the host. Run it once, on an empty instance.
 """
 import json, os, random, shutil, struct, subprocess, sys, time, urllib.error, urllib.request, zlib
@@ -17,6 +21,7 @@ from pathlib import Path
 HOST = os.environ.get("FORGUST_HOST") or sys.exit("set FORGUST_HOST to the address compose.demo.yml was started with")
 BASE = f"http://{HOST}:8080"
 PASSWORD = os.environ.get("SEED_PASSWORD", "forgust-demo-pass")
+HISTORY = os.environ.get("SEED_HISTORY", "") not in ("", "0")  # twelve weeks of acme/shop for Analytics (seed_history)
 ROOT = Path(__file__).resolve().parent.parent
 WORK = ROOT / "deploy" / ".seed"  # working copies and the demo SSH keys (git-ignored)
 random.seed(7)
@@ -79,8 +84,14 @@ def sh(*cmd, cwd=None, env=None, check=True, input=None):
     return r.stdout.strip()
 
 
-def compose(*args, check=True):
-    return sh("docker", "compose", "-f", str(ROOT / "deploy" / "compose.demo.yml"), *args, check=check)
+def compose(*args, check=True, input=None):
+    return sh("docker", "compose", "-f", str(ROOT / "deploy" / "compose.demo.yml"), *args, check=check, input=input)
+
+
+def psql(sql):
+    """Run SQL in the demo's database, in one transaction (for what the API cannot do: dates in the past)."""
+    return compose("exec", "-T", "db", "psql", "-U", "forgust", "-d", "forgust", "-v", "ON_ERROR_STOP=1", "-q", "-At", "-1",
+                   input=sql)
 
 
 def wait_until(what, fn, timeout=600, every=3):
@@ -217,6 +228,9 @@ SHOP_CI = r"""# Pipelines for merge requests, the default branch and tags.
 workflow:
   name: '$CI_COMMIT_TITLE'
   rules:
+    # as GitLab's `[skip ci]`
+    - if: $CI_COMMIT_MESSAGE =~ /\[skip ci\]/
+      when: never
     - if: $CI_PIPELINE_SOURCE == "merge_request_event"
     - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH
     - if: $CI_COMMIT_TAG
@@ -797,7 +811,7 @@ def seed_shop(apis, ids, acme):
     for b in ("chore/gitignore", "docs/cart-merging"):
         alice.post(f"/projects/{pid}/merge_requests/{mrs[b]}/approve")
     bob.post(f"/projects/{pid}/merge_requests/{m_store}/request_changes", {"body": "Needs a test with a fake Redis before it goes in."})
-    return pid, mrs, m_fix
+    return pid, mrs, m_fix, r
 
 
 # --------------------------------------------------------------------------- other projects
@@ -2237,6 +2251,253 @@ def seed_import(apis, imported):
 
 # --------------------------------------------------------------------------- main
 
+# --------------------------------------------------------------------------- history
+
+# acme/shop's last twelve weeks, for Analytics: what the API makes now is dated
+# in the past afterwards (backdate). Days ago, then who and what.
+HISTORY_ISSUES = [
+    # (days ago, author, title, body, who answers, the answer, closed by)
+    (83, "dave", "Checkout button hidden on small screens", "Below 400 px the button is under the footer.", "carol", "Reproduced on a phone, the footer is fixed. Fixing it.", "carol"),
+    (79, "erin", "Show the VAT on the receipt", "Customers ask what part of the price is tax.", "bob", "Makes sense, the receipt has the room.", "bob"),
+    (76, "dave", "Removing the last item leaves an empty cart page", "It should say the cart is empty.", "carol", "Good catch, a one-liner.", "carol"),
+    (72, "frank", "Prices in the API are floats", "We get `9.99` and lose cents on our side.", "bob", "They are cents as integers since 1.0; which endpoint?", "bob"),
+    (69, "erin", "A changelog for each release", "Partners want to know what changed.", "alice", "Agreed, Bob will start one.", "alice"),
+    (65, "dave", "Quantity field accepts negative numbers", "`-2` mugs make the total go down.", "carol", "Validating it in the cart, with a test.", "carol"),
+    (62, "dave", "Typo on the checkout page", "\"Procede\" instead of \"Proceed\".", "alice", "Thanks, fixed.", "alice"),
+    (58, "erin", "Stock levels on product pages", "Show \"only 3 left\" below 5.", "carol", "Needs the stock service first, see the plan.", None),
+    (55, "frank", "Webhook payloads miss the order id", "We cannot match them to our orders.", "bob", "It is there in `object_attributes.id`; I will document it.", "bob"),
+    (51, "dave", "Cart total wrong after removing a discounted item", "Seen once, cannot reproduce.", None, None, None),
+    (48, "erin", "Gift cards", "Customers ask for them before the holidays.", "alice", "Not this quarter, keeping it open.", None),
+    (44, "dave", "Slow checkout with 50 items", "Takes 3 s to show the total.", "bob", "The total was computed per item, twice. Fixed.", "bob"),
+    (41, "carol", "Tests take too long in CI", "The unit job takes as long as the rest together.", "bob", "Split in two shards now.", "bob"),
+    (37, "dave", "Receipt shows the wrong date", "UTC instead of the shop's time zone.", "bob", "Using the shop's zone now.", "bob"),
+    (34, "erin", "Wishlist", "Save items for later.", None, None, None),
+    (30, "frank", "Rate limit on the catalog API", "We hit 429 when syncing the catalog at night.", "alice", "Raised it for partners' tokens.", "alice"),
+    (26, "dave", "Discount code field is case sensitive", "`spring10` is refused.", "carol", "Handled in the discounts merge request.", None),
+    (22, "dave", "Logo is blurry on retina screens", "The PNG is 160 px.", "alice", "An SVG is on its way.", "alice"),
+    (17, "erin", "Show delivery estimates", "\"Arrives Thursday\" at checkout.", "carol", "Needs the carrier's API, looking at it.", None),
+    (13, "dave", "Empty search shows every product", "Should show nothing until something is typed.", "carol", "Will be part of search.", None),
+    (9, "frank", "Export orders as CSV", "For our accounting.", None, None, None),
+]
+
+HISTORY_MRS = [
+    # (days ago, author, approver, branch, title, files; then "closed", or what its first commit breaks: a failed pipeline, then the fix)
+    (81, "carol", "bob", "fix/checkout-small-screens", "Checkout button above the footer on small screens",
+     {"docs/checkout.md": "# Checkout\n\nThe button stays above the footer, at every width.\n"}, None),
+    (74, "carol", "alice", "fix/empty-cart", "Say the cart is empty",
+     {"shop/messages.py": '"""Texts shown to customers."""\n\nEMPTY_CART = "Your cart is empty."\n',
+      "tests/test_messages.py": "import unittest\n\nfrom shop.messages import EMPTY_CART\n\n\nclass MessagesTest(unittest.TestCase):\n    def test_empty(self):\n        self.assertIn(\"empty\", EMPTY_CART)\n"}, None),
+    (67, "bob", "alice", "docs/changelog", "Start a changelog",
+     {"CHANGELOG.md": "# Changelog\n\n## Unreleased\n\n- VAT rounding\n- Empty cart message\n"}, None),
+    (63, "carol", "bob", "fix/negative-quantity", "Refuse negative quantities",
+     {"shop/quantity.py": '"""Quantities."""\n\n\ndef checked(quantity: int) -> int:\n    if quantity < 1:\n        raise ValueError("a quantity is at least 1")\n    return quantity\n',
+      "tests/test_quantity.py": "import unittest\n\nfrom shop.quantity import checked\n\n\nclass QuantityTest(unittest.TestCase):\n    def test_negative(self):\n        with self.assertRaises(ValueError):\n            checked(-2)\n\n    def test_one(self):\n        self.assertEqual(checked(1), 1)\n"},
+     {"shop/quantity.py": '"""Quantities."""\n\n\ndef checked(quantity: int) -> int:\n    return quantity\n'}),
+    (56, "bob", "alice", "docs/webhooks", "Document the order id in webhooks",
+     {"docs/webhooks.md": "# Webhooks\n\nThe order id is `object_attributes.id`.\n"}, None),
+    (52, "bob", "alice", "experiment/async-cart", "Experiment: an async cart", {"shop/async_cart.py": "# experiment\n"}, "closed"),
+    (43, "bob", "alice", "perf/total-once", "Compute the total once",
+     {"shop/totals.py": '"""Totals."""\n\n\ndef total(prices: list[int]) -> int:\n    return sum(prices)\n',
+      "tests/test_totals.py": "import unittest\n\nfrom shop.totals import total\n\n\nclass TotalsTest(unittest.TestCase):\n    def test_total(self):\n        self.assertEqual(total([1, 2, 3]), 6)\n"}, None),
+    (36, "bob", "alice", "fix/receipt-timezone", "Receipts in the shop's time zone",
+     {"shop/receipt.py": '"""Receipts."""\nfrom datetime import datetime\nfrom zoneinfo import ZoneInfo\n\nSHOP_ZONE = ZoneInfo("Europe/Paris")\n\n\ndef stamp(at: datetime) -> str:\n    return at.astimezone(SHOP_ZONE).strftime("%Y-%m-%d %H:%M")\n',
+      "tests/test_receipt.py": "import unittest\nfrom datetime import datetime, timezone\n\nfrom shop.receipt import stamp\n\n\nclass ReceiptTest(unittest.TestCase):\n    def test_paris(self):\n        self.assertEqual(stamp(datetime(2026, 1, 1, 12, tzinfo=timezone.utc)), \"2026-01-01 13:00\")\n"},
+     {"tests/test_receipt.py": "import unittest\nfrom datetime import datetime, timezone\n\nfrom shop.receipt import stamp\n\n\nclass ReceiptTest(unittest.TestCase):\n    def test_paris(self):\n        self.assertEqual(stamp(datetime(2026, 1, 1, 12, tzinfo=timezone.utc)), \"2026-01-01 12:00\")\n"}),
+    (29, "alice", "bob", "docs/rate-limits", "Document the API's rate limits",
+     {"docs/api.md": "# API\n\nPartners' tokens may make 600 requests a minute.\n"}, None),
+    (21, "alice", "bob", "assets/svg-logo", "An SVG logo", {"assets/logo.svg": '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16"><circle cx="8" cy="8" r="7" fill="#e4572e"/></svg>\n'}, None),
+    (15, "carol", "bob", "docs/testing", "docs: running the tests",
+     {"docs/testing.md": "# Tests\n\n`python ci/run_tests.py` runs them all; CI runs them in two shards.\n"}, None),
+]
+
+HISTORY_REVIEWS = ["Looks good to me.", "Nice and small, thanks!", "One question: is this covered by a test? Fine as is otherwise.",
+                   "Thanks, this was overdue.", "LGTM.", "Good, merging after the pipeline."]
+
+
+def seed_history(apis, pid, r):
+    """acme/shop's last twelve weeks: past issues and merge requests, made now, then dated back (backdate)."""
+    alice, bob = apis["alice"], apis["bob"]
+    plan = []  # (kind, iid, days ago, minutes to the first answer, minutes to the end)
+
+    log("acme/shop history: twelve weeks of issues")
+    for days, author, title, body, answerer, answer, closer in HISTORY_ISSUES:
+        iid = apis[author].post(f"/projects/{pid}/issues", {"title": title, "description": body})["iid"]
+        if answer:
+            apis[answerer].post(f"/projects/{pid}/issues/{iid}/notes", {"body": answer})
+        if closer:
+            apis[closer].put(f"/projects/{pid}/issues/{iid}", {"state_event": "close"})
+        plan.append(("i", iid, days, random.randint(20, 26 * 60), random.randint(26 * 60, 9 * 24 * 60) if closer else None))
+
+    log("acme/shop history: merge requests, their pipelines, reviews and merges")
+    settings = alice.get(f"/projects/{pid}/ci/settings")
+    # merges in a row: each main pipeline runs to its end, none cancels the one before
+    alice.put(f"/projects/{pid}/ci/settings", {**settings, "auto_cancel_redundant": False})
+    made = []
+    for days, author, approver, branch, title, files, then in HISTORY_MRS:
+        url = f"http://{author}:{apis[author].token}@{HOST}:8080/acme/shop.git"
+        r.git("fetch", "-q", url, "main")
+        r.git("checkout", "-q", "-B", branch, "FETCH_HEAD")
+        broken = isinstance(then, dict)
+        r.commit(author, title, {**files, **then} if broken else files, days_ago=days)
+        r.push(branch, url=url, force=True)
+        time.sleep(4)  # the push first, as in seed_shop
+        iid = apis[author].post(f"/projects/{pid}/merge_requests", {"source_branch": branch, "target_branch": "main", "title": title,
+                                                                   "description": "", "remove_source_branch": True})["iid"]
+        if broken:
+            # its first pipeline fails; the fix comes once it has
+            failed = wait_until(f"!{iid}'s first pipeline", lambda: last_pipeline(apis[author], pid, iid, done=True), timeout=900, every=5)
+            r.commit(author, f"{title}: fix the test", files, days_ago=days)
+            r.push(branch, url=url)
+            wait_until(f"!{iid}'s second pipeline", lambda: (last_pipeline(apis[author], pid, iid, done=False) or failed)["id"] != failed["id"], every=2)
+        made.append((days, author, approver, iid, then))
+    for n, (days, author, approver, iid, then) in enumerate(made):
+        p = wait_until(f"!{iid}'s pipeline", lambda: last_pipeline(apis[author], pid, iid, done=True), timeout=1200, every=5)
+        apis[approver].post(f"/projects/{pid}/merge_requests/{iid}/notes", {"body": HISTORY_REVIEWS[n % len(HISTORY_REVIEWS)]})
+        if then == "closed":
+            apis[approver].post(f"/projects/{pid}/merge_requests/{iid}/notes", {"body": "Let's not: the sync cart is fast enough."})
+            apis[author].post(f"/projects/{pid}/merge_requests/{iid}/close")
+        else:
+            apis[approver].post(f"/projects/{pid}/merge_requests/{iid}/approve")
+            try:
+                # no main pipeline: twelve of them would take longer than the rest of the seed
+                apis[author].post(f"/projects/{pid}/merge_requests/{iid}/merge", {"method": "merge", "remove_source_branch": True,
+                                                                                  "message": f"Merge !{iid} [skip ci]"})
+            except ApiError as e:
+                print(f"   !{iid} not merged ({p['status']}): {e}")
+        plan.append(("m", iid, days, random.randint(25, 20 * 60), random.randint(20 * 60, 4 * 24 * 60)))
+
+    log("acme/shop history: waiting for every pipeline to end")
+    active = f"SELECT count(*) FROM ci_pipelines WHERE project_id = {int(pid)} AND status IN ('created', 'waiting_for_resource', 'preparing', 'pending', 'running')"
+    try:
+        wait_until("the shop's pipelines", lambda: psql(active) == "0", timeout=1800, every=10)
+    finally:
+        alice.put(f"/projects/{pid}/ci/settings", settings)
+
+    # the rest of the shop: its issues over the last five weeks, its merge requests over the last ten days
+    for kind, path, first, last in (("i", "issues", 35, 3), ("m", "merge_requests", 10, 1)):
+        planned = {iid for k, iid, *_ in plan if k == kind}
+        listed = apis["alice"].get(f"/projects/{pid}/{path}?state=all&per_page=100")
+        listed = listed["issues"] if isinstance(listed, dict) else listed
+        rest = sorted(x["iid"] for x in listed if x["iid"] not in planned)
+        for n, iid in enumerate(rest):
+            days = first - (first - last) * n / max(1, len(rest) - 1)
+            plan.append((kind, iid, days, random.randint(15, 8 * 60), random.randint(8 * 60, 2 * 24 * 60)))
+    backdate(pid, plan)
+
+
+def last_pipeline(api, pid, iid, done):
+    ps = api.get(f"/projects/{pid}/merge_requests/{iid}/pipelines")
+    ps = ps.get("pipelines", ps) if isinstance(ps, dict) else ps
+    if ps and (not done or ps[0]["status"] in ("success", "failed", "canceled", "skipped", "manual")):
+        return ps[0]
+
+
+def backdate(pid, plan):
+    """Date the shop's issues and merge requests as `plan` says, with all that hangs on them.
+
+    Each one starts `days ago`; what it had before its first answer (a comment by someone
+    else, an approval) is spread over `minutes to the first answer`, the rest until `minutes
+    to the end`, in the order it happened. Pipelines keep their durations, moved with
+    their merge request (a main pipeline with its merge). Nothing ends after now."""
+    log("acme/shop history: dating it back")
+    now = time.time()
+    rows = []
+    for kind, iid, days, answer, end in plan:
+        start = now - days * 86400 - random.randint(0, 8 * 3600)
+        end = min(end or answer + 60, (now - start) / 60 - 30)
+        answer = min(answer, end * 0.8)
+        rows.append(f"('{kind}', {int(iid)}, to_timestamp({start:.0f}), make_interval(mins => {answer:.0f}), make_interval(mins => {end:.0f}))")
+    psql(BACKDATE_SQL.replace(":pid", str(int(pid))).replace(":plan", ",\n".join(rows)))
+
+
+BACKDATE_SQL = r"""
+CREATE TEMP TABLE plan (kind text, iid bigint, start timestamptz, answer interval, span interval);
+INSERT INTO plan VALUES :plan;
+
+-- t in [a, b] onto [s, s + d]
+CREATE FUNCTION pg_temp.lin(t timestamptz, a timestamptz, b timestamptz, s timestamptz, d interval) RETURNS timestamptz
+LANGUAGE sql IMMUTABLE AS $$
+  SELECT CASE WHEN t IS NULL THEN NULL WHEN t <= a THEN s WHEN t >= b THEN s + d
+              ELSE s + d * (EXTRACT(EPOCH FROM t - a) / EXTRACT(EPOCH FROM b - a)) END $$;
+-- before the first answer k onto [start, start + answer], after it onto the rest of span
+CREATE FUNCTION pg_temp.f(t timestamptz, t0 timestamptz, k timestamptz, t1 timestamptz, s timestamptz, answer interval, span interval)
+RETURNS timestamptz LANGUAGE sql IMMUTABLE AS $$
+  SELECT CASE WHEN k IS NULL THEN pg_temp.lin(t, t0, t1, s, span)
+              WHEN t <= k THEN pg_temp.lin(t, t0, k, s, answer)
+              ELSE pg_temp.lin(t, k, t1, s + answer, span - answer) END $$;
+
+CREATE TEMP TABLE io AS
+SELECT i.id, p.start, p.answer, p.span, i.created_at AS t0,
+       (SELECT min(n.created_at) FROM issue_notes n WHERE n.issue_id = i.id AND NOT n.system AND n.author_id IS DISTINCT FROM i.author_id) AS k,
+       GREATEST(i.updated_at, i.closed_at, (SELECT max(n.created_at) FROM issue_notes n WHERE n.issue_id = i.id),
+                (SELECT max(e.created_at) FROM award_emoji e WHERE e.issue_id = i.id)) AS t1
+  FROM plan p JOIN issues i ON i.project_id = :pid AND i.iid = p.iid WHERE p.kind = 'i';
+
+CREATE TEMP TABLE mo AS
+SELECT m.id, m.merged_at, p.start, p.answer, p.span, m.created_at AS t0,
+       (SELECT min(n.created_at) FROM notes n WHERE n.merge_request_id = m.id AND n.author_id IS DISTINCT FROM m.author_id
+           AND (NOT n.system OR n.body IN ('approved', 'requested changes'))) AS k,
+       GREATEST(m.updated_at, m.merged_at, m.closed_at, (SELECT max(n.created_at) FROM notes n WHERE n.merge_request_id = m.id),
+                (SELECT max(a.created_at) FROM approvals a WHERE a.merge_request_id = m.id)) AS t1
+  FROM plan p JOIN merge_requests m ON m.project_id = :pid AND m.iid = p.iid WHERE p.kind = 'm';
+
+UPDATE issues i SET created_at = pg_temp.f(i.created_at, o.t0, o.k, o.t1, o.start, o.answer, o.span),
+                    updated_at = pg_temp.f(i.updated_at, o.t0, o.k, o.t1, o.start, o.answer, o.span),
+                    closed_at = pg_temp.f(i.closed_at, o.t0, o.k, o.t1, o.start, o.answer, o.span)
+  FROM io o WHERE i.id = o.id;
+UPDATE issue_notes n SET created_at = pg_temp.f(n.created_at, o.t0, o.k, o.t1, o.start, o.answer, o.span),
+                         updated_at = pg_temp.f(n.updated_at, o.t0, o.k, o.t1, o.start, o.answer, o.span)
+  FROM io o WHERE n.issue_id = o.id;
+UPDATE issue_assignees a SET created_at = pg_temp.f(a.created_at, o.t0, o.k, o.t1, o.start, o.answer, o.span) FROM io o WHERE a.issue_id = o.id;
+UPDATE award_emoji e SET created_at = pg_temp.f(e.created_at, o.t0, o.k, o.t1, o.start, o.answer, o.span) FROM io o WHERE e.issue_id = o.id;
+
+-- pipelines: moved whole, with their merge request (at their creation) or its merge (main's)
+CREATE TEMP TABLE po AS
+SELECT c.id, pg_temp.f(c.created_at, o.t0, o.k, o.t1, o.start, o.answer, o.span) - c.created_at AS shift
+  FROM ci_pipelines c JOIN mo o ON c.merge_request_id = o.id
+UNION ALL
+SELECT c.id, pg_temp.f(o.merged_at, o.t0, o.k, o.t1, o.start, o.answer, o.span) - o.merged_at
+  FROM ci_pipelines c JOIN merge_requests m ON m.merge_commit_sha = c.sha AND m.project_id = c.project_id
+  JOIN mo o ON o.id = m.id
+ WHERE c.project_id = :pid AND c.merge_request_id IS NULL AND NOT c.tag AND o.merged_at IS NOT NULL;
+-- and their child pipelines
+INSERT INTO po SELECT c.id, po.shift FROM ci_pipelines c JOIN ci_builds b ON b.id = c.upstream_build_id JOIN po ON po.id = b.pipeline_id;
+
+UPDATE merge_requests m SET created_at = pg_temp.f(m.created_at, o.t0, o.k, o.t1, o.start, o.answer, o.span),
+                            updated_at = pg_temp.f(m.updated_at, o.t0, o.k, o.t1, o.start, o.answer, o.span),
+                            merged_at = pg_temp.f(m.merged_at, o.t0, o.k, o.t1, o.start, o.answer, o.span),
+                            closed_at = pg_temp.f(m.closed_at, o.t0, o.k, o.t1, o.start, o.answer, o.span)
+  FROM mo o WHERE m.id = o.id;
+UPDATE notes n SET created_at = pg_temp.f(n.created_at, o.t0, o.k, o.t1, o.start, o.answer, o.span),
+                   updated_at = pg_temp.f(n.updated_at, o.t0, o.k, o.t1, o.start, o.answer, o.span),
+                   resolved_at = pg_temp.f(n.resolved_at, o.t0, o.k, o.t1, o.start, o.answer, o.span)
+  FROM mo o WHERE n.merge_request_id = o.id;
+UPDATE approvals a SET created_at = pg_temp.f(a.created_at, o.t0, o.k, o.t1, o.start, o.answer, o.span) FROM mo o WHERE a.merge_request_id = o.id;
+UPDATE award_emoji e SET created_at = pg_temp.f(e.created_at, o.t0, o.k, o.t1, o.start, o.answer, o.span) FROM mo o WHERE e.merge_request_id = o.id;
+UPDATE merge_request_diffs d SET created_at = pg_temp.f(d.created_at, o.t0, o.k, o.t1, o.start, o.answer, o.span) FROM mo o WHERE d.merge_request_id = o.id;
+UPDATE merge_request_reviewers r SET created_at = pg_temp.f(r.created_at, o.t0, o.k, o.t1, o.start, o.answer, o.span),
+                                     updated_at = pg_temp.f(r.updated_at, o.t0, o.k, o.t1, o.start, o.answer, o.span)
+  FROM mo o WHERE r.merge_request_id = o.id;
+UPDATE merge_request_assignees a SET created_at = pg_temp.f(a.created_at, o.t0, o.k, o.t1, o.start, o.answer, o.span) FROM mo o WHERE a.merge_request_id = o.id;
+
+UPDATE ci_pipelines c SET created_at = c.created_at + po.shift, started_at = c.started_at + po.shift,
+                          finished_at = c.finished_at + po.shift, updated_at = c.updated_at + po.shift
+  FROM po WHERE c.id = po.id;
+UPDATE ci_builds b SET created_at = b.created_at + po.shift, queued_at = b.queued_at + po.shift, started_at = b.started_at + po.shift,
+                       finished_at = b.finished_at + po.shift, updated_at = b.updated_at + po.shift
+  FROM po WHERE b.pipeline_id = po.id;
+UPDATE ci_pipeline_coverage c SET updated_at = c.updated_at + po.shift FROM po WHERE c.pipeline_id = po.id;
+UPDATE ci_build_test_reports t SET created_at = t.created_at + po.shift FROM po WHERE t.pipeline_id = po.id;
+UPDATE ci_build_coverage_reports t SET created_at = t.created_at + po.shift FROM po WHERE t.pipeline_id = po.id;
+UPDATE ci_job_artifacts a SET created_at = a.created_at + po.shift FROM ci_builds b JOIN po ON po.id = b.pipeline_id WHERE a.build_id = b.id;
+UPDATE deployments d SET created_at = d.created_at + po.shift, finished_at = d.finished_at + po.shift
+  FROM ci_builds b JOIN po ON po.id = b.pipeline_id WHERE d.build_id = b.id;
+
+-- the shop was there before all that
+UPDATE projects SET created_at = now() - interval '120 days' WHERE id = :pid;
+"""
+
+
 def main():
     shutil.which("git-lfs") or sys.exit("git-lfs is needed")
     apis, ids = bootstrap()
@@ -2258,7 +2519,7 @@ def main():
                                                "expires_at": time.strftime("%Y-%m-%dT00:00:00Z", time.gmtime(time.time() + 60 * 86400))})
 
     seed_keys(apis)
-    shop, mrs, m_fix = seed_shop(apis, ids, acme)
+    shop, mrs, m_fix, shop_repo = seed_shop(apis, ids, acme)
     seed_others(apis, ids, acme, platform, partners, shop)
     seed_marketplace(apis, platform)
     seed_steady(apis, acme)
@@ -2278,6 +2539,8 @@ def main():
         print("   merged !%d" % m_fix)
     except ApiError as e:
         print(f"   merge refused: {e}")
+    if HISTORY:
+        seed_history(apis, shop, shop_repo)
     alice.put(f"/projects/{shop}/push_rule", {"commit_message_negative_regex": "^(fixup|squash)!", "prevent_secrets": True,
                                              "max_file_size_mb": 50, "branch_name_regex": "", "author_email_regex": "",
                                              "commit_message_regex": "", "reject_unsigned_commits": False})

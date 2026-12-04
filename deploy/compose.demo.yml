@@ -1,6 +1,7 @@
 # A Forgust instance to try every feature, built from this checkout:
 #   FORGUST_HOST=192.0.2.10 docker compose -f deploy/compose.demo.yml up -d --build   # your machine's address
 #   FORGUST_HOST=192.0.2.10 python3 deploy/seed.py   # first admin, a runner, users, projects, MRs, CI...
+#   (SEED_HISTORY=1 python3 deploy/seed.py adds twelve weeks of history to acme/shop, for Analytics)
 # (to run the released image alone, use ../compose.yml)
 #
 # FORGUST_HOST is the address browsers, git clients and CI jobs use to reach this

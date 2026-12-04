@@ -91,6 +91,7 @@ const SHOTS = [
   ["job", "alice", () => `${P}/-/jobs/${job.id}`],
   ["issues", "alice", `${P}/-/issues`],
   ["security", "alice", `${P}/-/security`],
+  ["analytics", "alice", `${P}/-/analytics/ci?days=30`],
   ["releases", "alice", `${P}/-/releases`],
   ["registry", "alice", `${P}/-/container_registry`],
   ["environments", "alice", `${P}/-/environments`],
