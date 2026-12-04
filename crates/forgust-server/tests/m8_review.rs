@@ -372,3 +372,34 @@ async fn code_owners_must_approve_when_the_branch_says_so(pool: sqlx::PgPool) {
     let rule = status["approval_rules"].as_array().unwrap().iter().find(|r| r["name"] == "Code owners").unwrap().clone();
     assert_eq!((rule["given"].as_i64(), rule["satisfied"].as_bool()), (Some(1), Some(true)));
 }
+
+/// A SHA-256 commit carries its signature in `gpgsig-sha256`: verified all the same.
+#[sqlx::test(migrator = "forgust_db::MIGRATOR")]
+async fn a_signed_sha256_commit_is_verified(pool: sqlx::PgPool) {
+    if std::process::Command::new("ssh-keygen").arg("-?").output().is_err() {
+        eprintln!("skipped: no ssh-keygen");
+        return;
+    }
+    let srv = TestServer::start(pool).await;
+    let owner = srv.user("olivia", false).await;
+    let p = owner.ok_post("/api/v1/projects", json!({ "name": "sha", "object_format": "sha256" })).await;
+    let (project, path) = (p["id"].as_i64().unwrap(), p["full_path"].as_str().unwrap().to_string());
+    let work = srv.work_dir("signed256");
+    seed_repo_as(&work, "sha256").await;
+    let (private, public) = ssh_signing_key(&srv.work_dir("keys"));
+    let mut env = OLIVIA.to_vec();
+    env.extend([("GIT_CONFIG_COUNT", "2"), ("GIT_CONFIG_KEY_0", "gpg.format"), ("GIT_CONFIG_VALUE_0", "ssh")]);
+    env.extend([("GIT_CONFIG_KEY_1", "user.signingkey"), ("GIT_CONFIG_VALUE_1", private.as_str())]);
+    must(git_env(&work, &["commit", "-q", "--allow-empty", "-S", "-m", "signed"], &env).await);
+    let sha = must(git(&work, &["rev-parse", "HEAD"]).await);
+    assert!(must(git(&work, &["cat-file", "-p", "HEAD"]).await).contains("\ngpgsig-sha256 "));
+    must(git(&work, &["push", "-q", &srv.http_url("olivia", &path), "main"]).await);
+    wait_jobs(&srv.state).await;
+
+    owner.ok_post("/api/v1/user/keys", json!({ "title": "laptop", "key": public, "usage_type": "signing" })).await;
+    let (s, v) = signature(&owner, project, &sha).await;
+    assert_eq!(s, 200, "{v}");
+    assert_eq!((v["signature_type"].as_str(), v["verification_status"].as_str()), (Some("SSH"), Some("verified")), "{v}");
+    let batch = owner.ok_post(&format!("/api/v1/projects/{project}/repository/signatures"), json!({ "shas": [sha] })).await;
+    assert_eq!(batch[&sha]["verification_status"], "verified", "{batch}");
+}
