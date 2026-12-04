@@ -12,10 +12,15 @@ use tokio::sync::{OwnedSemaphorePermit, Semaphore};
 use crate::StorageError;
 
 pub fn base(git: &Path, repo: &Path) -> Command {
+    let mut cmd = outside(git);
+    cmd.arg("--git-dir").arg(repo);
+    cmd
+}
+
+/// git with no repository: the same isolated environment as `base`.
+pub fn outside(git: &Path) -> Command {
     let mut cmd = Command::new(git);
-    cmd.arg("--git-dir")
-        .arg(repo)
-        .args(["-c", "core.quotePath=false", "-c", "color.ui=false"])
+    cmd.args(["-c", "core.quotePath=false", "-c", "color.ui=false"])
         .env_remove("GIT_DIR")
         .env_remove("GIT_WORK_TREE")
         .env_remove("GIT_OBJECT_DIRECTORY")

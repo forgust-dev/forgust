@@ -131,6 +131,7 @@ pub async fn restore(cfg: &Config, storage: &dyn Storage, input: &Path) -> anyho
         let opts = CreateRepoOptions {
             default_branch: p.default_branch.clone().unwrap_or_else(|| "main".into()),
             ref_format: RefFormat::parse(&p.ref_format).unwrap_or_default(),
+            ..Default::default()
         };
         storage
             .restore_from_bundle(p.id, p.bundle.then_some(bundle.as_path()), opts)

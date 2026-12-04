@@ -25,12 +25,16 @@ fn bot() -> Identity {
 
 /// main: base + 2 commits; topic: 20 commits on its own file; clash: edits the same line as main.
 async fn setup() -> (tempfile::TempDir, tempfile::TempDir, LocalStorage) {
+    setup_in(ObjectFormat::Sha1).await
+}
+
+async fn setup_in(object_format: ObjectFormat) -> (tempfile::TempDir, tempfile::TempDir, LocalStorage) {
     let root = tempfile::tempdir().unwrap();
     let work = tempfile::tempdir().unwrap();
     let st = LocalStorage::new(LocalStorageConfig::new(root.path()));
-    st.create_repo(1, CreateRepoOptions { default_branch: "main".into(), ref_format: RefFormat::Files }).await.unwrap();
+    st.create_repo(1, CreateRepoOptions { default_branch: "main".into(), ref_format: RefFormat::Files, object_format }).await.unwrap();
     let w = work.path();
-    git(w, &["init", "-q", "-b", "main"]);
+    git(w, &["init", "-q", "-b", "main", &format!("--object-format={}", object_format.as_str())]);
     std::fs::write(w.join("shared.txt"), "one\ntwo\nthree\n").unwrap();
     git(w, &["add", "."]);
     git(w, &["commit", "-q", "-m", "base"]);
@@ -55,7 +59,11 @@ async fn setup() -> (tempfile::TempDir, tempfile::TempDir, LocalStorage) {
 
 #[tokio::test]
 async fn merge_tree_clean_and_conflicting() {
-    let (_r, _w, st) = setup().await;
+    merge_tree_clean_and_conflicting_in(ObjectFormat::Sha1).await;
+}
+
+async fn merge_tree_clean_and_conflicting_in(format: ObjectFormat) {
+    let (_r, _w, st) = setup_in(format).await;
     let clean = st.merge_tree(1, "main", "topic", None).await.unwrap();
     assert!(clean.clean());
     let conflict = st.merge_tree(1, "main", "clash", None).await.unwrap();
@@ -64,7 +72,11 @@ async fn merge_tree_clean_and_conflicting() {
 
 #[tokio::test]
 async fn merge_commit_and_compare_and_swap() {
-    let (_r, _w, st) = setup().await;
+    merge_commit_and_compare_and_swap_in(ObjectFormat::Sha1).await;
+}
+
+async fn merge_commit_and_compare_and_swap_in(format: ObjectFormat) {
+    let (_r, _w, st) = setup_in(format).await;
     let main = st.resolve(1, "main").await.unwrap().unwrap();
     let topic = st.resolve(1, "topic").await.unwrap().unwrap();
     let m = st.merge_tree(1, &main, &topic, None).await.unwrap();
@@ -87,7 +99,11 @@ async fn merge_commit_and_compare_and_swap() {
 
 #[tokio::test]
 async fn rebase_twenty_commits_without_a_working_copy() {
-    let (_r, _w, st) = setup().await;
+    rebase_twenty_commits_without_a_working_copy_in(ObjectFormat::Sha1).await;
+}
+
+async fn rebase_twenty_commits_without_a_working_copy_in(format: ObjectFormat) {
+    let (_r, _w, st) = setup_in(format).await;
     let main = st.resolve(1, "main").await.unwrap().unwrap();
     let base = st.merge_base(1, "main", "topic").await.unwrap().unwrap();
     let replays = replay_rebases();
@@ -135,7 +151,11 @@ async fn full_maintenance_prunes_old_unreachable_objects() {
 
 #[tokio::test]
 async fn rebase_reports_conflicts() {
-    let (_r, _w, st) = setup().await;
+    rebase_reports_conflicts_in(ObjectFormat::Sha1).await;
+}
+
+async fn rebase_reports_conflicts_in(format: ObjectFormat) {
+    let (_r, _w, st) = setup_in(format).await;
     let main = st.resolve(1, "main").await.unwrap().unwrap();
     let base = st.merge_base(1, "main", "clash").await.unwrap().unwrap();
     match st.rebase(1, &main, &base, "refs/heads/clash", &bot()).await {
@@ -146,8 +166,12 @@ async fn rebase_reports_conflicts() {
 
 #[tokio::test]
 async fn tree_with_changes_edits_without_a_working_copy() {
+    tree_with_changes_edits_without_a_working_copy_in(ObjectFormat::Sha1).await;
+}
+
+async fn tree_with_changes_edits_without_a_working_copy_in(format: ObjectFormat) {
     use forgust_storage::FileChange;
-    let (_r, _w, st) = setup().await;
+    let (_r, _w, st) = setup_in(format).await;
     let main = st.resolve(1, "main").await.unwrap().unwrap();
     let files = st.list_paths(1, &main, 1000).await.unwrap().0;
     let existing = files.first().unwrap().clone();
@@ -199,4 +223,29 @@ async fn ahead_behind_skips_odd_names_and_counts_against_the_branch() {
     git(w, &["push", "-q", bare.to_str().unwrap(), "refs/tags/main", "topic:refs/heads/-wip"]);
     let names = ["-wip", "topic"].map(String::from);
     assert_eq!(st.ahead_behind(1, "main", &names).await.unwrap(), vec![("topic".to_string(), 20, 2)]);
+}
+
+#[tokio::test]
+async fn sha256_merge_tree_clean_and_conflicting() {
+    merge_tree_clean_and_conflicting_in(ObjectFormat::Sha256).await;
+}
+
+#[tokio::test]
+async fn sha256_merge_commit_and_compare_and_swap() {
+    merge_commit_and_compare_and_swap_in(ObjectFormat::Sha256).await;
+}
+
+#[tokio::test]
+async fn sha256_rebase_twenty_commits_without_a_working_copy() {
+    rebase_twenty_commits_without_a_working_copy_in(ObjectFormat::Sha256).await;
+}
+
+#[tokio::test]
+async fn sha256_rebase_reports_conflicts() {
+    rebase_reports_conflicts_in(ObjectFormat::Sha256).await;
+}
+
+#[tokio::test]
+async fn sha256_tree_with_changes_edits_without_a_working_copy() {
+    tree_with_changes_edits_without_a_working_copy_in(ObjectFormat::Sha256).await;
 }
