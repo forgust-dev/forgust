@@ -9748,6 +9748,11 @@ export interface components {
             members?: number | null;
             /** Format: int64 */
             merge_requests?: number | null;
+            /**
+             * @description The repository's object format (`sha1` or `sha256`), which the project
+             *     takes: unknown when the source is empty or git could not reach it.
+             */
+            object_format?: string | null;
             /** Format: int64 */
             protected_branches?: number | null;
             /**

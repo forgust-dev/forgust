@@ -624,6 +624,7 @@ impl Source for GitLab {
             protected_branches: self.http.count(&format!("{base}/protected_branches"), &[]).await?,
             repository_bytes: full.statistics.as_ref().and_then(|s| s.repository_size),
             lfs_bytes: full.statistics.as_ref().and_then(|s| s.lfs_objects_size).filter(|n| *n > 0),
+            object_format: None,
             warnings: Vec::new(),
         };
         let w = &mut r.warnings;

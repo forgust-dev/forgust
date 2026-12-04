@@ -833,6 +833,7 @@ async fn import_a_public_github_repository_without_a_token(pool: sqlx::PgPool) {
     let says = |start: &str| warnings.iter().any(|w| w.as_str().unwrap().starts_with(start));
     assert!(says("Without a token GitHub allows 60 requests an hour (2 left now)"), "{warnings:?}");
     assert!(says("Without a token, review summaries"), "{warnings:?}");
+    assert_eq!(planned["projects"][0]["report"]["object_format"], "sha1");
 
     owner.ok_post(&format!("/api/v1/imports/{id}/start"), json!({})).await;
     wait_jobs(&srv.state).await;
@@ -1522,12 +1523,16 @@ async fn import_a_sha256_repository(pool: sqlx::PgPool) {
     let routes = pub_routes(&srv, vec![]);
     let (github, _hits) = mock_github(routes, true).await;
     let id = plan_pub_import(&srv, &owner, &github).await;
+    // the dry run already says it
+    let planned = owner.ok_get(&format!("/api/v1/imports/{id}")).await;
+    assert_eq!(planned["projects"][0]["report"]["object_format"], "sha256", "{planned}");
     owner.ok_post(&format!("/api/v1/imports/{id}/start"), json!({})).await;
     wait_jobs(&srv.state).await;
     let done = owner.ok_get(&format!("/api/v1/imports/{id}")).await;
     assert_eq!(done["projects"][0]["status"], "finished", "{done}");
-    let warnings = done["projects"][0]["report"]["warnings"].to_string();
-    assert!(warnings.contains("Imported as a SHA-256 project"), "{warnings}");
+    let warnings = done["projects"][0]["report"]["warnings"].as_array().unwrap().clone();
+    let said = warnings.iter().filter(|w| w.as_str().unwrap().starts_with("SHA-256, like its source")).count();
+    assert_eq!(said, 1, "once, from the dry run to the end: {warnings:?}");
     let pid = done["projects"][0]["project_id"].as_i64().unwrap();
     assert_eq!(owner.ok_get(&format!("/api/v1/projects/{pid}")).await["object_format"], "sha256");
     let log = owner.ok_get(&format!("/api/v1/projects/{pid}/repository/commits?ref=main")).await;

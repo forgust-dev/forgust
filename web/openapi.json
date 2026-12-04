@@ -21799,6 +21799,13 @@
             ],
             "format": "int64"
           },
+          "object_format": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The repository's object format (`sha1` or `sha256`), which the project\ntakes: unknown when the source is empty or git could not reach it."
+          },
           "protected_branches": {
             "type": [
               "integer",

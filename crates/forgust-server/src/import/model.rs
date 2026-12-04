@@ -337,6 +337,10 @@ pub struct Report {
     /// Repository size on the source, when it says.
     pub repository_bytes: Option<i64>,
     pub lfs_bytes: Option<i64>,
+    /// The repository's object format (`sha1` or `sha256`), which the project
+    /// takes: unknown when the source is empty or git could not reach it.
+    #[serde(default)]
+    pub object_format: Option<String>,
     /// Things that will not come over or will not work the same.
     pub warnings: Vec<String>,
 }
