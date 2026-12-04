@@ -54,6 +54,11 @@ fn split(raw: &[u8]) -> Option<Signed> {
     let mut payload = Vec::with_capacity(raw.len());
     let mut signature: Option<String> = None;
     let mut committer_email = String::new();
+    // git reads the signature of the repository's hash: `gpgsig` in SHA-1,
+    // `gpgsig-sha256` in SHA-256, told here by the length of the tree's id. A
+    // commit may hold both (git's interop mode): neither is signed.
+    let tree_id_len = headers.strip_prefix(b"tree ").and_then(|t| t.iter().position(|b| *b == b'\n')).unwrap_or(0);
+    let ours: &[u8] = if tree_id_len == 64 { b"gpgsig-sha256 " } else { b"gpgsig " };
     // in a signature header (its lines are not signed), and whether it is the one checked
     let (mut in_sig, mut checked) = (false, false);
     for line in headers.split_inclusive(|b| *b == b'\n') {
@@ -64,11 +69,9 @@ fn split(raw: &[u8]) -> Option<Signed> {
             continue;
         }
         in_sig = false;
-        // `gpgsig-sha256` in a SHA-256 repository. A commit with both (git's
-        // interop mode) is signed without either: the first is checked.
-        if let Some(sig) = line.strip_prefix(b"gpgsig ").or_else(|| line.strip_prefix(b"gpgsig-sha256 ")) {
-            checked = signature.is_none();
-            if checked {
+        if line.starts_with(b"gpgsig ") || line.starts_with(b"gpgsig-sha256 ") {
+            checked = line.starts_with(ours);
+            if let Some(sig) = line.strip_prefix(ours) {
                 signature = Some(String::from_utf8_lossy(sig).into_owned());
             }
             in_sig = true;
@@ -234,10 +237,14 @@ mod tests {
         assert_eq!(s.kind, "SSH");
         assert_eq!(s.signature, "-----BEGIN SSH SIGNATURE-----\nU1NI\n-----END SSH SIGNATURE-----\n");
         assert_eq!(String::from_utf8(s.payload).unwrap(), format!("tree {tree}\ncommitter C <c@x.org> 1 +0000\n\nmsg\n"));
-        // both headers: the first is checked, neither is in the payload
-        let both = raw.replace("\n\nmsg", "\ngpgsig -----BEGIN SSH SIGNATURE-----\n OTHER\n -----END SSH SIGNATURE-----\n\nmsg");
+        // both headers, the SHA-1 one first: the repository's own is checked, neither is in the payload
+        let both =
+            raw.replace("\ngpgsig-sha256", "\ngpgsig -----BEGIN SSH SIGNATURE-----\n OTHER\n -----END SSH SIGNATURE-----\ngpgsig-sha256");
         let s = split(both.as_bytes()).unwrap();
         assert_eq!(s.signature, "-----BEGIN SSH SIGNATURE-----\nU1NI\n-----END SSH SIGNATURE-----\n");
         assert_eq!(String::from_utf8(s.payload).unwrap(), format!("tree {tree}\ncommitter C <c@x.org> 1 +0000\n\nmsg\n"));
+        // in a SHA-1 commit, a lone `gpgsig-sha256` is not git's signature
+        let sha1 = "tree 4b825dc642cb6eb9a060e54bf8d69288fbee4904\ncommitter C <c@x.org> 1 +0000\ngpgsig-sha256 x\n\nmsg\n";
+        assert!(split(sha1.as_bytes()).is_none());
     }
 }
