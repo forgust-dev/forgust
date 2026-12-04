@@ -20,17 +20,13 @@ pub struct Manifest {
     pub projects: Vec<RepoEntry>,
 }
 
-fn sha1() -> String {
-    "sha1".into()
-}
-
 #[derive(Serialize, Deserialize)]
 pub struct RepoEntry {
     pub id: i64,
     pub default_branch: Option<String>,
     pub ref_format: String,
-    /// Absent from backups made before SHA-256 repositories: SHA-1.
-    #[serde(default = "sha1")]
+    /// Absent (empty) from backups made before SHA-256 repositories: SHA-1.
+    #[serde(default)]
     pub object_format: String,
     /// False for empty repos (nothing to bundle).
     pub bundle: bool,

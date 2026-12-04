@@ -59,16 +59,21 @@ pub struct LocalStorage {
     formats: Mutex<LruCache<i64, ObjectFormat>>,
 }
 
-/// What every command reaching a remote gets: http(s) only, no stored
-/// credentials, no redirects, and the caller's config (auth headers).
-fn remote_options(mut c: tokio::process::Command, config: &[(String, String)]) -> tokio::process::Command {
+/// git for another server (mirrors, imports): http(s) only (no file://,
+/// ext:: or ssh), no stored credentials, no redirects (the caller pins the
+/// checked addresses, a redirect would leave them), and `config` (credentials,
+/// pinned addresses) as `GIT_CONFIG_*` variables, never on the command line.
+fn remote_options(mut c: tokio::process::Command, url: &str, config: &[(String, String)]) -> Result<tokio::process::Command> {
+    if !(url.starts_with("https://") || url.starts_with("http://")) {
+        return Err(StorageError::Invalid("only http(s) remotes are reached".into()));
+    }
     c.args(["-c", "protocol.allow=never", "-c", "protocol.http.allow=always", "-c", "protocol.https.allow=always"])
         .args(["-c", "credential.helper=", "-c", "http.followRedirects=false"])
         .env("GIT_CONFIG_COUNT", config.len().to_string());
     for (i, (k, v)) in config.iter().enumerate() {
         c.env(format!("GIT_CONFIG_KEY_{i}"), k).env(format!("GIT_CONFIG_VALUE_{i}"), v);
     }
-    c
+    Ok(c)
 }
 
 fn kind_from_mode(mode: u32) -> EntryKind {
@@ -202,7 +207,7 @@ impl LocalStorage {
         }
         // gitoxide cannot read reftable or SHA-256 repos yet (crate-status, 2026-11-06)
         let config = std::fs::read_to_string(path.join("config")).unwrap_or_default().to_lowercase();
-        let unsupported = config.contains("refstorage = reftable") || config.contains("objectformat = sha256");
+        let unsupported = config.contains("refstorage = reftable") || self.format_of(repo).ok() != Some(ObjectFormat::Sha1);
         let opened = if unsupported {
             None
         } else {
@@ -388,16 +393,10 @@ impl LocalStorage {
 }
 
 impl LocalStorage {
-    /// git for another server (mirrors): http(s) only (no file://, ext:: or
-    /// ssh), no stored credentials, no redirects (the caller pins the checked
-    /// addresses, a redirect would leave them), and `config` (credentials,
-    /// pinned addresses) as `GIT_CONFIG_*` variables, never on the command line.
+    /// `remote_options` in `repo`.
     async fn remote_git(&self, repo: i64, url: &str, config: &[(String, String)]) -> Result<tokio::process::Command> {
         self.ensure(repo).await?;
-        if !(url.starts_with("https://") || url.starts_with("http://")) {
-            return Err(StorageError::Invalid("only http(s) remotes are reached".into()));
-        }
-        Ok(remote_options(self.git(repo), config))
+        remote_options(self.git(repo), url, config)
     }
 }
 
@@ -811,7 +810,10 @@ impl Storage for LocalStorage {
 
     async fn diff(&self, repo: i64, from: Option<&str>, to: &str, opts: DiffOptions) -> Result<Diff> {
         self.ensure(repo).await?;
-        let from = from.unwrap_or(self.format_of(repo)?.empty_tree());
+        let from = match from {
+            Some(f) => f,
+            None => self.format_of(repo)?.empty_tree(),
+        };
         if !validate_rev(from) || !validate_rev(to) {
             return Err(StorageError::Invalid("bad revision".into()));
         }
@@ -906,7 +908,7 @@ impl Storage for LocalStorage {
             }
             let mut parts = line.split(' ');
             let first = parts.next().unwrap_or("");
-            if matches!(first.len(), 40 | 64) && first.bytes().all(|b| b.is_ascii_hexdigit()) {
+            if is_valid_oid(first) {
                 cur_sha = first.to_string();
                 let _orig = parts.next();
                 cur_final = parts.next().and_then(|s| s.parse().ok()).unwrap_or(0);
@@ -1070,11 +1072,6 @@ impl Storage for LocalStorage {
         Ok(RefFormat::parse(String::from_utf8_lossy(&out.stdout).trim()).unwrap_or_default())
     }
 
-    async fn object_format(&self, repo: i64) -> Result<ObjectFormat> {
-        self.ensure(repo).await?;
-        self.format_of(repo)
-    }
-
     async fn update_ref(&self, repo: i64, name: &str, new: &str, expected_old: Option<&str>) -> Result<()> {
         self.ensure(repo).await?;
         check_ref_name(name)?;
@@ -1083,7 +1080,7 @@ impl Storage for LocalStorage {
         }
         let format = self.format_of(repo)?;
         let mut c = self.git(repo);
-        c.args(["update-ref", "-m", "forgust", name, format.own(new)]);
+        c.args(["update-ref", "-m", "forgust", name, new]);
         if let Some(old) = expected_old {
             c.arg(format.own(old));
         }
@@ -1107,14 +1104,13 @@ impl Storage for LocalStorage {
         self.ensure(repo).await?;
         // one update per ref (git refuses duplicates in a transaction); the last wins
         let unique: std::collections::BTreeMap<&str, &str> = updates.iter().map(|(n, v)| (n.as_str(), v.as_str())).collect();
-        let format = self.format_of(repo)?;
         let mut input = String::new();
         for (name, new) in unique {
             check_ref_name(name)?;
             if !is_valid_oid(new) {
                 return Err(StorageError::Invalid("bad object id".into()));
             }
-            input.push_str(&format!("update {name} {}\n", format.own(new)));
+            input.push_str(&format!("update {name} {new}\n"));
         }
         let mut c = self.git(repo);
         c.args(["update-ref", "-m", "forgust", "--stdin"])
@@ -1147,7 +1143,7 @@ impl Storage for LocalStorage {
             }
             let old = ch.old.as_deref().map(|o| format!(" {}", format.own(o))).unwrap_or_default();
             match &ch.new {
-                Some(new) => input.push_str(&format!("update {} {}{old}\n", ch.name, format.own(new))),
+                Some(new) => input.push_str(&format!("update {} {new}{old}\n", ch.name)),
                 None => input.push_str(&format!("delete {}{old}\n", ch.name)),
             }
         }
@@ -1481,9 +1477,6 @@ impl Storage for LocalStorage {
     }
 
     async fn remote_object_format(&self, url: &str, config: &[(String, String)]) -> Result<Option<ObjectFormat>> {
-        if !(url.starts_with("https://") || url.starts_with("http://")) {
-            return Err(StorageError::Invalid("only http(s) remotes are reached".into()));
-        }
         // Outside any repository, ls-remote lists ids in the remote's own
         // format. It runs in the storage root, which Forgust owns and which is
         // no repository, and git looks no higher: a `.git` above (in a shared
@@ -1491,18 +1484,18 @@ impl Storage for LocalStorage {
         tokio::fs::create_dir_all(&self.cfg.root).await?;
         let root = tokio::fs::canonicalize(&self.cfg.root).await?;
         let ceiling = root.parent().unwrap_or(&root).to_path_buf();
-        let list = |patterns: &[&str]| {
-            let mut c = remote_options(cli::outside(&self.cfg.git_bin), config);
+        let list = |patterns: &[&str]| -> Result<tokio::process::Command> {
+            let mut c = remote_options(cli::outside(&self.cfg.git_bin), url, config)?;
             c.current_dir(&root).env("GIT_CEILING_DIRECTORIES", &ceiling).args(["ls-remote", "--"]).arg(url).args(patterns);
-            c
+            Ok(c)
         };
         let first_id = |out: &[u8]| String::from_utf8_lossy(out).lines().find_map(|l| l.split('\t').next().and_then(ObjectFormat::of_oid));
         // HEAD is enough, but a remote may have none (or an unborn one) and still have branches
-        let out = cli::run(list(&["HEAD"]), 64 * 1024, Duration::from_secs(120)).await?;
+        let out = cli::run(list(&["HEAD"])?, 64 * 1024, Duration::from_secs(120)).await?;
         if let Some(f) = first_id(&out.stdout) {
             return Ok(Some(f));
         }
-        let out = cli::run(list(&["refs/heads/*", "refs/tags/*"]), 64 << 20, Duration::from_secs(120)).await?;
+        let out = cli::run(list(&["refs/heads/*", "refs/tags/*"])?, 64 << 20, Duration::from_secs(120)).await?;
         Ok(first_id(&out.stdout))
     }
 

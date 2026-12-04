@@ -2,8 +2,6 @@ use serde::Serialize;
 use std::pin::Pin;
 use tokio::io::{AsyncRead, AsyncWrite};
 
-/// The empty tree of a SHA-1 repository; `ObjectFormat::empty_tree` for any.
-pub const EMPTY_TREE: &str = "4b825dc642cb6eb9a060e54bf8d69288fbee4904";
 /// "No object": a ref that must not exist yet, or one created or deleted.
 /// Storage takes it for the repository's own null id (64 zeros in a SHA-256
 /// one); compare with `is_zero_oid`, which accepts both.
@@ -64,10 +62,6 @@ impl ObjectFormat {
             _ => None,
         }
     }
-    /// Length of an id in hex.
-    pub fn hex_len(&self) -> usize {
-        self.raw_len() * 2
-    }
     /// Length of an id in a raw tree object.
     pub fn raw_len(&self) -> usize {
         match self {
@@ -83,7 +77,7 @@ impl ObjectFormat {
     }
     pub fn empty_tree(&self) -> &'static str {
         match self {
-            ObjectFormat::Sha1 => EMPTY_TREE,
+            ObjectFormat::Sha1 => "4b825dc642cb6eb9a060e54bf8d69288fbee4904",
             ObjectFormat::Sha256 => "6ef19b41225c5369f1c104d45d8d85efa9b057b53b14b4b9b939dd74decc5321",
         }
     }

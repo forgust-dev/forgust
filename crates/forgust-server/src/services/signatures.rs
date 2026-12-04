@@ -55,26 +55,30 @@ fn split(raw: &[u8]) -> Option<Signed> {
     let mut signature: Option<String> = None;
     let mut committer_email = String::new();
     // git reads the signature of the repository's hash: `gpgsig` in SHA-1,
-    // `gpgsig-sha256` in SHA-256, told here by the length of the tree's id. A
-    // commit may hold both (git's interop mode): neither is signed.
-    let tree_id_len = headers.strip_prefix(b"tree ").and_then(|t| t.iter().position(|b| *b == b'\n')).unwrap_or(0);
-    let ours: &[u8] = if tree_id_len == 64 { b"gpgsig-sha256 " } else { b"gpgsig " };
-    // in a signature header (its lines are not signed), and whether it is the one checked
-    let (mut in_sig, mut checked) = (false, false);
+    // `gpgsig-sha256` in SHA-256, told here by the commit's tree id. A commit
+    // may hold both (git's interop mode): neither is signed.
+    let tree_id = headers.strip_prefix(b"tree ").and_then(|t| t.split(|b| *b == b'\n').next()).unwrap_or_default();
+    let sha256 = forgust_storage::ObjectFormat::of_oid(&String::from_utf8_lossy(tree_id)) == Some(forgust_storage::ObjectFormat::Sha256);
+    let (ours, other): (&[u8], &[u8]) = if sha256 { (b"gpgsig-sha256 ", b"gpgsig ") } else { (b"gpgsig ", b"gpgsig-sha256 ") };
+    // in a signature header (its lines are not signed): Some(true) in the one checked
+    let mut in_sig: Option<bool> = None;
     for line in headers.split_inclusive(|b| *b == b'\n') {
-        if in_sig && line.first() == Some(&b' ') {
-            if checked && let Some(s) = signature.as_mut() {
+        if let Some(ours) = in_sig
+            && line.first() == Some(&b' ')
+        {
+            if ours && let Some(s) = signature.as_mut() {
                 s.push_str(&String::from_utf8_lossy(&line[1..]));
             }
             continue;
         }
-        in_sig = false;
-        if line.starts_with(b"gpgsig ") || line.starts_with(b"gpgsig-sha256 ") {
-            checked = line.starts_with(ours);
-            if let Some(sig) = line.strip_prefix(ours) {
-                signature = Some(String::from_utf8_lossy(sig).into_owned());
-            }
-            in_sig = true;
+        in_sig = None;
+        if let Some(sig) = line.strip_prefix(ours) {
+            signature = Some(String::from_utf8_lossy(sig).into_owned());
+            in_sig = Some(true);
+            continue;
+        }
+        if line.starts_with(other) {
+            in_sig = Some(false);
             continue;
         }
         if let Some(c) = line.strip_prefix(b"committer ") {

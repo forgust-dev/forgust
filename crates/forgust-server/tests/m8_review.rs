@@ -91,6 +91,14 @@ async fn push_rules_refuse_what_they_should(pool: sqlx::PgPool) {
 }
 
 /// An SSH signing key made with ssh-keygen: (private key path, public key line).
+/// Olivia's identity, signing with the SSH key at `key`.
+fn signing_env(key: &str) -> Vec<(&str, &str)> {
+    let mut env = OLIVIA.to_vec();
+    env.extend([("GIT_CONFIG_COUNT", "2"), ("GIT_CONFIG_KEY_0", "gpg.format"), ("GIT_CONFIG_VALUE_0", "ssh")]);
+    env.extend([("GIT_CONFIG_KEY_1", "user.signingkey"), ("GIT_CONFIG_VALUE_1", key)]);
+    env
+}
+
 fn ssh_signing_key(dir: &Path) -> (String, String) {
     let key = dir.join("signing");
     let out =
@@ -115,15 +123,7 @@ async fn ssh_signed_commits_are_verified_and_can_be_required(pool: sqlx::PgPool)
     let signed = |msg: &'static str| {
         let (work, private) = (work.clone(), private.clone());
         async move {
-            let mut env = OLIVIA.to_vec();
-            env.extend([
-                ("GIT_CONFIG_COUNT", "2"),
-                ("GIT_CONFIG_KEY_0", "gpg.format"),
-                ("GIT_CONFIG_VALUE_0", "ssh"),
-                ("GIT_CONFIG_KEY_1", "user.signingkey"),
-            ]);
-            env.push(("GIT_CONFIG_VALUE_1", Box::leak(private.into_boxed_str())));
-            must(git_env(&work, &["commit", "-q", "--allow-empty", "-S", "-m", msg], &env).await);
+            must(git_env(&work, &["commit", "-q", "--allow-empty", "-S", "-m", msg], &signing_env(&private)).await);
             must(git(&work, &["rev-parse", "HEAD"]).await)
         }
     };
@@ -165,15 +165,8 @@ async fn ssh_signed_commits_are_verified_and_can_be_required(pool: sqlx::PgPool)
     assert!(!out.ok && out.stderr.contains("is not signed"), "{}", out.stderr);
     must(git(&work, &["reset", "-q", "--hard", "HEAD~1"]).await);
     // signed, but committed as someone else: not verified
-    let mut env = OLIVIA.to_vec();
+    let mut env = signing_env(&private);
     env[3] = ("GIT_COMMITTER_EMAIL", "someone@example.com");
-    env.extend([
-        ("GIT_CONFIG_COUNT", "2"),
-        ("GIT_CONFIG_KEY_0", "gpg.format"),
-        ("GIT_CONFIG_VALUE_0", "ssh"),
-        ("GIT_CONFIG_KEY_1", "user.signingkey"),
-    ]);
-    env.push(("GIT_CONFIG_VALUE_1", Box::leak(private.clone().into_boxed_str())));
     must(git_env(&work, &["commit", "-q", "--allow-empty", "-S", "-m", "other email"], &env).await);
     let out = push(&srv, &work, "olivia", "main").await;
     assert!(!out.ok && out.stderr.contains("not verified (unverified)"), "{}", out.stderr);
@@ -192,15 +185,7 @@ async fn ssh_signed_commits_are_verified_and_can_be_required(pool: sqlx::PgPool)
     assert_eq!(signature(&owner, project, &sha).await.1["verification_status"], "unverified");
     // signed with a key not added for signing: the refusal says how to add it
     let (other, _) = ssh_signing_key(&srv.work_dir("other-keys"));
-    let mut env = OLIVIA.to_vec();
-    env.extend([
-        ("GIT_CONFIG_COUNT", "2"),
-        ("GIT_CONFIG_KEY_0", "gpg.format"),
-        ("GIT_CONFIG_VALUE_0", "ssh"),
-        ("GIT_CONFIG_KEY_1", "user.signingkey"),
-    ]);
-    env.push(("GIT_CONFIG_VALUE_1", Box::leak(other.into_boxed_str())));
-    must(git_env(&work, &["commit", "-q", "--allow-empty", "-S", "-m", "unknown key"], &env).await);
+    must(git_env(&work, &["commit", "-q", "--allow-empty", "-S", "-m", "unknown key"], &signing_env(&other)).await);
     let out = push(&srv, &work, "olivia", "main").await;
     assert!(!out.ok && out.stderr.contains("not verified (unknown key)"), "{}", out.stderr);
     assert!(out.stderr.contains("an SSH key for signing (or for authentication and signing)"), "{}", out.stderr);
@@ -387,10 +372,7 @@ async fn a_signed_sha256_commit_is_verified(pool: sqlx::PgPool) {
     let work = srv.work_dir("signed256");
     seed_repo_as(&work, "sha256").await;
     let (private, public) = ssh_signing_key(&srv.work_dir("keys"));
-    let mut env = OLIVIA.to_vec();
-    env.extend([("GIT_CONFIG_COUNT", "2"), ("GIT_CONFIG_KEY_0", "gpg.format"), ("GIT_CONFIG_VALUE_0", "ssh")]);
-    env.extend([("GIT_CONFIG_KEY_1", "user.signingkey"), ("GIT_CONFIG_VALUE_1", private.as_str())]);
-    must(git_env(&work, &["commit", "-q", "--allow-empty", "-S", "-m", "signed"], &env).await);
+    must(git_env(&work, &["commit", "-q", "--allow-empty", "-S", "-m", "signed"], &signing_env(&private)).await);
     let sha = must(git(&work, &["rev-parse", "HEAD"]).await);
     assert!(must(git(&work, &["cat-file", "-p", "HEAD"]).await).contains("\ngpgsig-sha256 "));
     must(git(&work, &["push", "-q", &srv.http_url("olivia", &path), "main"]).await);
