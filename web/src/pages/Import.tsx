@@ -313,7 +313,7 @@ function ImportOne({ conn, project, back, started }: { conn: Conn; project: S["S
       <ErrorBox error={error} />
       <Section title="Project" description="The project at the address you gave.">
         <div className="list rows">
-          <a className="item" href={project.web_url} target="_blank" rel="noreferrer">
+          <a className="item import-row" href={project.web_url} target="_blank" rel="noreferrer">
             <ProjectLine p={project} />
             <ExternalLink size={14} className="faint" />
           </a>
