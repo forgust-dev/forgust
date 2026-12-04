@@ -858,6 +858,18 @@ pub async fn finish_job(state: &AppState, id: i64, status: &str, reason: Option<
     Ok(status.to_string())
 }
 
+/// Run a pipeline's failed and canceled jobs again: how many.
+pub async fn retry_failed(state: &AppState, pipeline_id: i64, user_id: Option<i64>) -> anyhow::Result<usize> {
+    let mut retried = 0;
+    for b in forgust_db::ci::builds_of_pipeline(&state.db, pipeline_id).await? {
+        if !b.retried && matches!(b.status.as_str(), "failed" | "canceled") {
+            retry_job(state, &b, user_id).await?;
+            retried += 1;
+        }
+    }
+    Ok(retried)
+}
+
 /// Run a job again as a new attempt (the old one stays, marked retried).
 pub async fn retry_job(state: &AppState, build: &Build, user_id: Option<i64>) -> anyhow::Result<i64> {
     // the job's definition first, on its own: inside the transaction, adding it

@@ -237,12 +237,17 @@ pub enum ReviewAction {
     RequestedChanges,
 }
 
+/// Who may assign an issue: Reporter+ (`level`) or its author.
+pub(crate) fn may_assign_issue(level: i16, i: &Issue, user_id: i64) -> bool {
+    level >= REPORTER || i.author_id == Some(user_id)
+}
+
 /// Replace an issue's assignees: Reporter+ or the author.
 pub async fn set_issue(state: &AppState, principal: &Principal, p: &Project, i: &Issue, assignees: &[i64]) -> ApiResult<()> {
     crate::auth::authz::writable(p)?;
     let actor = principal.direct_user().ok_or(ApiError::Unauthorized)?.clone();
     let level = project_role(state, principal, p).await?.level;
-    if level < REPORTER && i.author_id != Some(actor.id) {
+    if !may_assign_issue(level, i, actor.id) {
         return Err(ApiError::forbidden("assigning issues needs at least the Reporter role"));
     }
     let list = check(state, p, assignees).await?;

@@ -31,10 +31,8 @@ function commandAt(text: string, caret: number): Trigger | null {
 }
 
 /** The reference being typed before the caret: `@na`, `#12`, `!fix`. */
-function triggerAt(text: string, caret: number, commands: boolean): Trigger | null {
+function triggerAt(text: string, caret: number): Trigger | null {
   const before = text.slice(0, caret);
-  const command = commands ? commandAt(text, caret) : null;
-  if (command) return command;
   const m = before.match(/(?:^|[\s([{,;])([@#!])([\w.\-]*)$/);
   if (!m) return null;
   return {
@@ -210,6 +208,8 @@ export function MarkdownEditor({
   const [pos, setPos] = useState({ x: 0, y: 0, line: 20 });
   const listId = useId();
   const botCommands = useCommands(projectId, commands);
+  // a `/` command first, where the bot takes them; else a reference
+  const typing = (text: string, caret: number) => (botCommands.length > 0 ? commandAt(text, caret) : null) ?? triggerAt(text, caret);
   const items = useSuggestions(projectId, trigger, botCommands);
   const open = trigger != null && items.length > 0;
   const pending = useRef<number | null>(null);
@@ -259,7 +259,7 @@ export function MarkdownEditor({
   const look = () => {
     const el = ta.current;
     if (!el || el.selectionStart !== el.selectionEnd) return setTrigger(null);
-    const t = triggerAt(el.value, el.selectionStart, botCommands.length > 0);
+    const t = typing(el.value, el.selectionStart);
     if (!t) dismissed.current = null;
     if (t && dismissed.current === t.start) return setTrigger(null);
     setTrigger(t);
@@ -412,7 +412,7 @@ export function MarkdownEditor({
               }
               // Escape drops the suggestions, also before they arrive (or before
               // the reference just typed was even noticed)
-              const now = e.key === "Escape" ? (trigger ?? triggerAt(e.currentTarget.value, e.currentTarget.selectionStart, botCommands.length > 0)) : null;
+              const now = e.key === "Escape" ? (trigger ?? typing(e.currentTarget.value, e.currentTarget.selectionStart)) : null;
               if (now) {
                 e.preventDefault();
                 e.stopPropagation();

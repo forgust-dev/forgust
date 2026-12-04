@@ -15,7 +15,6 @@ use forgust_db::projects::Project;
 use serde_json::json;
 
 use super::config::LabelRules;
-use crate::auth::Principal;
 use crate::error::{ApiError, ApiResult};
 use crate::state::AppState;
 
@@ -23,7 +22,7 @@ use crate::state::AppState;
 /// `Draft: feat(api)!: add a thing`.
 pub fn title_type(title: &str) -> Option<String> {
     let mut t = title.trim_start();
-    for prefix in ["draft:", "[draft]", "(draft)", "wip:", "[wip]"] {
+    for prefix in crate::services::mr::DRAFT_PREFIXES {
         if t.get(..prefix.len()).is_some_and(|p| p.eq_ignore_ascii_case(prefix)) {
             t = t[prefix.len()..].trim_start();
             break;
@@ -61,28 +60,8 @@ pub fn wanted(rules: &LabelRules, title: &str, paths: &[String], lines: u32) -> 
     out
 }
 
-/// A merge request was opened or changed: label it. It is opened and
-/// updated whatever happens here: a failure is logged.
-pub async fn on_merge_request(state: &AppState, p: &Project, mr: &MergeRequest) {
-    if let Err(e) = sync(state, p, mr.iid).await {
-        tracing::warn!(project_id = p.id, iid = mr.iid, error = ?e, "bot: merge request not labeled");
-    }
-}
-
-async fn sync(state: &AppState, p: &Project, iid: i64) -> ApiResult<()> {
-    if !super::is_on(state, p.id).await? {
-        return Ok(());
-    }
-    // as it is now: its title or target may just have changed
-    let Some(m) = forgust_db::merge_requests::find(&state.db, p.id, iid).await?.filter(|m| m.state == "opened") else { return Ok(()) };
-    let rules = match super::rules(state, p, Some(&m.target_branch)).await? {
-        Ok(rules) => rules.labels,
-        // said on the settings page, and in the reply to the next command
-        Err(e) => {
-            tracing::debug!(project_id = p.id, iid, error = %e, "bot: rules not usable, merge request not labeled");
-            return Ok(());
-        }
-    };
+/// Label an open merge request by `rules` ([`super::on_merge_request`]).
+pub(super) async fn sync(state: &AppState, p: &Project, m: &MergeRequest, rules: &LabelRules) -> ApiResult<()> {
     let before: BTreeSet<String> = forgust_db::bot::auto_labels(&state.db, m.id).await?.into_iter().collect();
     if rules.is_empty() && before.is_empty() {
         return Ok(());
@@ -93,7 +72,7 @@ async fn sync(state: &AppState, p: &Project, iid: i64) -> ApiResult<()> {
         false => state.storage.changed_paths(p.id, None, &diff.base_sha, &diff.head_sha).await?,
     };
     let lines = (diff.additions.max(0) as u32).saturating_add(diff.deletions.max(0) as u32);
-    let wanted = wanted(&rules, &m.title, &paths, lines);
+    let wanted = wanted(rules, &m.title, &paths, lines);
     if wanted == before {
         return Ok(());
     }
@@ -101,9 +80,7 @@ async fn sync(state: &AppState, p: &Project, iid: i64) -> ApiResult<()> {
     let added: Vec<String> = wanted.difference(&before).filter(|n| !current.contains(*n)).cloned().collect();
     let removed: Vec<String> = before.difference(&wanted).filter(|n| current.contains(*n)).cloned().collect();
     if !added.is_empty() || !removed.is_empty() {
-        let bot = super::member(state, p).await?;
-        let bot_id = bot.id;
-        let bot = Principal::member(bot);
+        let (bot, bot_id) = super::member(state, p).await?;
         let names: Vec<String> = current.iter().filter(|n| !removed.contains(n)).chain(&added).cloned().collect();
         match crate::services::issues::ensure_labels(state, &bot, p, &added).await {
             Ok(()) => {}
@@ -111,7 +88,7 @@ async fn sync(state: &AppState, p: &Project, iid: i64) -> ApiResult<()> {
             Err(ApiError::Forbidden(_)) => return Ok(()),
             Err(e) => return Err(e),
         }
-        crate::services::mr::set_labels(state, &bot, p, &m, &names).await?;
+        crate::services::mr::set_labels(state, &bot, p, m, &names).await?;
         let details = json!({ "merge_request": m.iid, "added": added, "removed": removed });
         crate::services::write_audit(state, "bot", Some(bot_id), "bot_labels", Some(("project", p.id)), details, None).await;
     }

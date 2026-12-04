@@ -1,7 +1,7 @@
 import { useEffect, useState, type ChangeEvent, type ComponentType, type FormEvent } from "react";
 import { useLocation, useNavigate } from "react-router-dom";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { api, timeAgo, type S, bytes } from "../../api/client";
+import { api, plural, timeAgo, type S, bytes } from "../../api/client";
 import { AS_TYPED, Badge, Section, ErrorBox, Field, FieldGroup, Q, VisibilitySelect, ListHead, NotFound, PasswordInput, Tile, QuotaBar, useFormRun } from "../../components/ui";
 import { AvatarUpload } from "../../components/AvatarUpload";
 import { Segmented, Select, Switch } from "../../components/controls";
@@ -279,9 +279,9 @@ function BotForm({ ctx, initial, onSaved }: { ctx: Ctx; initial: S["BotStatus"];
 /** What the rules on the default branch label merge requests by. */
 function botLabels(r: S["BotLabelRules"]): string {
   const by = [
-    r.paths > 0 && `the paths they change (${r.paths} ${r.paths === 1 ? "label" : "labels"})`,
+    r.paths > 0 && `the paths they change (${plural(r.paths, "label")})`,
     r.size && "their size",
-    r.title > 0 && `the type of their title (${r.title} ${r.title === 1 ? "type" : "types"})`,
+    r.title > 0 && `the type of their title (${plural(r.title, "type")})`,
   ].filter(Boolean);
   if (by.length === 0) return "It labels no merge request yet.";
   return `It labels merge requests by ${by.join(", ")}.`;

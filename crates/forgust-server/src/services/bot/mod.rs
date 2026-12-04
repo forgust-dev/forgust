@@ -25,7 +25,7 @@ pub mod labels;
 pub mod parse;
 pub mod reviewers;
 
-use forgust_db::access::{DEVELOPER, REPORTER};
+use forgust_db::access::DEVELOPER;
 use forgust_db::issues::Issue;
 use forgust_db::merge_requests::{MergeRequest, Position};
 use forgust_db::projects::Project;
@@ -95,8 +95,9 @@ pub async fn account(state: &AppState) -> ApiResult<User> {
     Err(ApiError::Internal(anyhow::anyhow!("the bot account could not be created")))
 }
 
-/// The bot, a Developer of the project (unless a Maintainer gave it another role).
-async fn member(state: &AppState, project: &Project) -> ApiResult<User> {
+/// The bot, a Developer of the project (unless a Maintainer gave it another
+/// role), acting with that membership; and its id, for the audit log.
+async fn member(state: &AppState, project: &Project) -> ApiResult<(Principal, i64)> {
     let bot = account(state).await?;
     if forgust_db::members::level_of(&state.db, "project", project.id, bot.id).await?.is_none() {
         let mut tx = state.db.begin().await?;
@@ -104,7 +105,8 @@ async fn member(state: &AppState, project: &Project) -> ApiResult<User> {
         forgust_db::members::refresh_authorizations(&mut tx, &[bot.id]).await?;
         tx.commit().await?;
     }
-    Ok(bot)
+    let id = bot.id;
+    Ok((Principal::member(bot), id))
 }
 
 /// Whether the bot reads this project's comments.
@@ -208,38 +210,76 @@ pub(crate) async fn rules(state: &AppState, p: &Project, branch: Option<&str>) -
     }
 }
 
+// ------------------------------------------------------------ merge requests
+
+/// What changed on a merge request, for the bot.
+#[derive(Clone, Copy)]
+pub struct MrChange {
+    /// Its paths, size, title or target: label it again.
+    pub labels: bool,
+    /// Opened, or ready: ask for its review (once).
+    pub reviewers: bool,
+}
+
+/// A merge request was opened or changed: label it and ask for its review,
+/// by the rules on its target branch. It is opened and updated whatever
+/// happens here: a failure is logged.
+pub async fn on_merge_request(state: &AppState, p: &Project, iid: i64, change: MrChange) {
+    if !change.labels && !change.reviewers {
+        return;
+    }
+    let found = match is_on(state, p.id).await {
+        Ok(false) => return,
+        // as it is now: its title or target may just have changed
+        Ok(true) => forgust_db::merge_requests::find(&state.db, p.id, iid).await.map_err(ApiError::from),
+        Err(e) => Err(e),
+    };
+    let m = match found {
+        Ok(Some(m)) if m.state == "opened" => m,
+        Ok(_) => return,
+        Err(e) => return tracing::warn!(project_id = p.id, iid, error = ?e, "bot: merge request not read"),
+    };
+    let rules = match rules(state, p, Some(&m.target_branch)).await {
+        Ok(Ok(rules)) => rules,
+        // said on the settings page, and in the reply to the next command
+        Ok(Err(e)) => return tracing::debug!(project_id = p.id, iid, error = %e, "bot: rules not usable"),
+        Err(e) => return tracing::warn!(project_id = p.id, iid, error = ?e, "bot: rules not read"),
+    };
+    if change.labels
+        && let Err(e) = labels::sync(state, p, &m, &rules.labels).await
+    {
+        tracing::warn!(project_id = p.id, iid, error = ?e, "bot: merge request not labeled");
+    }
+    // a draft waits until it is ready
+    if change.reviewers
+        && !m.draft
+        && let Some(r) = &rules.reviewers
+        && let Err(e) = reviewers::sync(state, p, &m, r).await
+    {
+        tracing::warn!(project_id = p.id, iid, error = ?e, "bot: no reviewer asked");
+    }
+}
+
 // ------------------------------------------------------------------ comments
 
 /// What the comment services await: boxed, since the bot's reply goes
 /// through them again (and stops there: it is the bot's).
 type Reading<'a> = std::pin::Pin<Box<dyn Future<Output = ()> + Send + 'a>>;
 
-/// A comment was written on an issue: run its commands.
-pub fn on_issue_note<'a>(
+/// A comment was written on an issue or a merge request: run its commands.
+pub fn on_note<'a>(
     state: &'a AppState,
     principal: &'a Principal,
     p: &'a Project,
-    issue: &'a Issue,
+    target: Target<'a>,
     body: &'a str,
     internal: bool,
 ) -> Reading<'a> {
-    Box::pin(on_note(state, principal, p, Target::Issue(issue), body, internal))
-}
-
-/// A comment was written on a merge request: run its commands.
-pub fn on_mr_note<'a>(
-    state: &'a AppState,
-    principal: &'a Principal,
-    p: &'a Project,
-    mr: &'a MergeRequest,
-    body: &'a str,
-    internal: bool,
-) -> Reading<'a> {
-    Box::pin(on_note(state, principal, p, Target::MergeRequest(mr), body, internal))
+    Box::pin(read_note(state, principal, p, target, body, internal))
 }
 
 /// The comment is saved whatever happens here: a failure is logged.
-async fn on_note(state: &AppState, principal: &Principal, p: &Project, target: Target<'_>, body: &str, internal: bool) {
+async fn read_note(state: &AppState, principal: &Principal, p: &Project, target: Target<'_>, body: &str, internal: bool) {
     // people's and tokens' comments; never the bot's own (no loops)
     let Some(user) = principal.direct_user().filter(|u| u.user_type != BOT_TYPE) else { return };
     let parsed = parse::parse(body);
@@ -258,7 +298,7 @@ struct Ctx<'a> {
     principal: &'a Principal,
     user: &'a User,
     /// The bot, with its membership's rights.
-    bot: Principal,
+    bot: &'a Principal,
     bot_id: i64,
     p: &'a Project,
     rules: BotConfig,
@@ -283,7 +323,7 @@ async fn run(
     if !is_on(state, p.id).await? {
         return Ok(());
     }
-    let bot = member(state, p).await?;
+    let (bot, bot_id) = member(state, p).await?;
     let branch = match target {
         Target::MergeRequest(m) => Some(m.target_branch.as_str()),
         Target::Issue(_) => None,
@@ -292,7 +332,7 @@ async fn run(
     match rules(state, p, branch).await? {
         Err(e) => problems.push(format!("no command was run: `{}` cannot be used ({e})", config::PATH)),
         Ok(rules) => {
-            let ctx = Ctx { state, principal, user, bot: Principal::member(bot.clone()), bot_id: bot.id, p, rules };
+            let ctx = Ctx { state, principal, user, bot: &bot, bot_id, p, rules };
             for c in &parsed.commands {
                 let outcome = match ctx.command(target, c).await {
                     Ok(o) => o,
@@ -328,7 +368,6 @@ async fn run(
         let known = Kind::ALL.iter().map(|k| format!("`/{}`", k.name())).collect::<Vec<_>>().join(", ");
         reply.push_str(&format!("\n\nThe commands are {known}."));
     }
-    let bot = Principal::member(bot);
     // an answer to an internal comment is internal: it quotes it
     match target {
         Target::Issue(i) => {
@@ -352,10 +391,15 @@ fn written(c: &Command) -> String {
     let args: Vec<String> = c
         .args
         .iter()
-        .map(|a| match a.contains(char::is_whitespace) {
-            true => format!(" {sigil}\"{}\"", a.replace('`', "'")),
-            false if a == "me" => " me".to_string(),
-            false => format!(" {sigil}{}", a.replace('`', "'")),
+        .map(|a| {
+            let a = a.replace('`', "'");
+            if a == "me" {
+                " me".to_string()
+            } else if a.contains(char::is_whitespace) {
+                format!(" {sigil}\"{a}\"")
+            } else {
+                format!(" {sigil}{a}")
+            }
         })
         .collect();
     format!("/{}{}", c.kind.name(), args.concat())
@@ -390,20 +434,14 @@ impl Ctx<'_> {
             Target::Issue(_) if c.kind.merge_request_only() => refused(format!("`/{name}` works on merge requests only")),
             Target::Issue(i) => {
                 let i = forgust_db::issues::find(&self.state.db, self.p.id, i.iid).await?.ok_or(ApiError::NotFound)?;
-                if !self.allowed(Target::Issue(&i), c.kind).await? {
-                    return refused(format!("you are not allowed to run `/{name}` here"));
-                }
-                self.on_issue(&i, c).await
+                self.triage(Target::Issue(&i), c).await
             }
             Target::MergeRequest(m) => {
                 let m = forgust_db::merge_requests::find(&self.state.db, self.p.id, m.iid).await?.ok_or(ApiError::NotFound)?;
                 if c.kind.as_commenter() {
                     return self.as_commenter(&m, c.kind).await;
                 }
-                if !self.allowed(Target::MergeRequest(&m), c.kind).await? {
-                    return refused(format!("you are not allowed to run `/{name}` here"));
-                }
-                self.on_mr(&m, c).await
+                self.triage(Target::MergeRequest(&m), c).await
             }
         }
     }
@@ -417,7 +455,7 @@ impl Ctx<'_> {
             (Kind::Label | Kind::Unlabel | Kind::Milestone | Kind::RemoveMilestone, _) => {
                 can_project(state, principal, ProjectAction::Push, p).await?
             }
-            (Kind::Assign | Kind::Unassign, Target::Issue(i)) => role >= REPORTER || i.author_id == Some(self.user.id),
+            (Kind::Assign | Kind::Unassign, Target::Issue(i)) => super::people::may_assign_issue(role, i, self.user.id),
             (Kind::Close | Kind::Reopen, Target::Issue(i)) => super::issues::may_edit(state, principal, p, i).await.is_ok(),
             (_, Target::MergeRequest(m)) => super::mr::may_edit(state, principal, p, m).await.is_ok(),
             (_, Target::Issue(_)) => false,
@@ -459,21 +497,13 @@ impl Ctx<'_> {
         Ok(Ok(ids))
     }
 
-    /// `current` with `ids` added or taken out (no `ids` to take out: all go).
-    fn changed(current: Vec<i64>, ids: &[i64], add: bool) -> Vec<i64> {
-        match (add, ids.is_empty()) {
-            (true, _) => current.iter().chain(ids).copied().collect(),
+    /// `current` with `xs` (people, label names) added or taken out (none to
+    /// take out: all go).
+    fn changed<T: Clone + PartialEq>(current: Vec<T>, xs: &[T], add: bool) -> Vec<T> {
+        match (add, xs.is_empty()) {
+            (true, _) => current.into_iter().chain(xs.iter().cloned()).collect(),
             (false, true) => Vec::new(),
-            (false, false) => current.into_iter().filter(|id| !ids.contains(id)).collect(),
-        }
-    }
-
-    /// Label names, the same way.
-    fn relabeled(current: Vec<String>, names: &[String], add: bool) -> Vec<String> {
-        match (add, names.is_empty()) {
-            (true, _) => current.iter().chain(names).cloned().collect(),
-            (false, true) => Vec::new(),
-            (false, false) => current.into_iter().filter(|n| !names.contains(n)).collect(),
+            (false, false) => current.into_iter().filter(|x| !xs.contains(x)).collect(),
         }
     }
 
@@ -488,58 +518,31 @@ impl Ctx<'_> {
         Ok(found.map(|(_, id)| id).ok_or_else(|| format!("there is no milestone `{}` in this project", title.replace('`', "'"))))
     }
 
-    async fn on_issue(&self, i: &Issue, c: &Command) -> Outcome {
-        let (state, bot, p) = (self.state, &self.bot, self.p);
-        match c.kind {
-            Kind::Assign | Kind::Unassign => {
-                let add = c.kind == Kind::Assign;
-                let me = ["me".to_string()];
-                let ids = match self.people(if add && c.args.is_empty() { &me } else { &c.args }).await? {
-                    Ok(ids) => ids,
-                    Err(e) => return refused(e),
-                };
-                let current = forgust_db::people::issue_assignees(&state.db, &[i.id]).await?.into_iter().map(|(_, u)| u.id).collect();
-                super::people::set_issue(state, bot, p, i, &Self::changed(current, &ids, add)).await?;
-            }
-            Kind::Label | Kind::Unlabel => {
-                let add = c.kind == Kind::Label;
-                if add && c.args.is_empty() {
-                    return refused("which labels? `/label ~bug ~\"needs info\"`");
-                }
-                let current = forgust_db::issues::labels_of_issues(&state.db, &[i.id]).await?.into_iter().map(|(_, l)| l.name).collect();
-                let names = Self::relabeled(current, &c.args, add);
-                super::issues::update(state, bot, p, i, super::issues::UpdateIssue { labels: Some(&names), ..Default::default() }).await?;
-            }
-            Kind::Close | Kind::Reopen => {
-                let open = Some(c.kind == Kind::Reopen);
-                super::issues::update(state, bot, p, i, super::issues::UpdateIssue { open, ..Default::default() }).await?;
-            }
-            Kind::Milestone => match self.milestone(&c.args).await? {
-                Ok(id) => super::milestones::set_issue(state, bot, p, i, Some(id)).await?,
-                Err(e) => return refused(e),
-            },
-            Kind::RemoveMilestone => super::milestones::set_issue(state, bot, p, i, None).await?,
-            Kind::Cc | Kind::Hold | Kind::Unhold | Kind::Retest | Kind::Merge | Kind::Rebase => {
-                return refused(format!("`/{}` works on merge requests only", c.kind.name()));
-            }
+    /// A triage command, carried out as the bot once the commenter may run it.
+    async fn triage(&self, target: Target<'_>, c: &Command) -> Outcome {
+        if !self.allowed(target, c.kind).await? {
+            return refused(format!("you are not allowed to run `/{}` here", c.kind.name()));
         }
-        Ok(Ok(()))
-    }
-
-    async fn on_mr(&self, m: &MergeRequest, c: &Command) -> Outcome {
-        let (state, bot, p) = (self.state, &self.bot, self.p);
-        match c.kind {
-            Kind::Assign | Kind::Unassign => {
+        let (state, bot, p) = (self.state, self.bot, self.p);
+        match (c.kind, target) {
+            (Kind::Assign | Kind::Unassign, _) => {
                 let add = c.kind == Kind::Assign;
                 let me = ["me".to_string()];
                 let ids = match self.people(if add && c.args.is_empty() { &me } else { &c.args }).await? {
                     Ok(ids) => ids,
                     Err(e) => return refused(e),
                 };
-                let current = forgust_db::people::mr_assignees(&state.db, &[m.id]).await?.into_iter().map(|(_, u)| u.id).collect();
-                super::people::set_mr(state, bot, p, m, Some(&Self::changed(current, &ids, add)), None).await?;
+                let current = match target {
+                    Target::Issue(i) => forgust_db::people::issue_assignees(&state.db, &[i.id]).await?,
+                    Target::MergeRequest(m) => forgust_db::people::mr_assignees(&state.db, &[m.id]).await?,
+                };
+                let list = Self::changed(current.into_iter().map(|(_, u)| u.id).collect(), &ids, add);
+                match target {
+                    Target::Issue(i) => super::people::set_issue(state, bot, p, i, &list).await?,
+                    Target::MergeRequest(m) => super::people::set_mr(state, bot, p, m, Some(&list), None).await?,
+                }
             }
-            Kind::Cc => {
+            (Kind::Cc, Target::MergeRequest(m)) => {
                 if c.args.is_empty() {
                     return refused("who should review? `/cc @alice`");
                 }
@@ -550,24 +553,52 @@ impl Ctx<'_> {
                 let current = forgust_db::people::mr_reviewers(&state.db, &[m.id]).await?.into_iter().map(|(_, r)| r.user.id).collect();
                 super::people::set_mr(state, bot, p, m, None, Some(&Self::changed(current, &ids, true))).await?;
             }
-            Kind::Label | Kind::Unlabel => {
+            (Kind::Label | Kind::Unlabel, _) => {
                 let add = c.kind == Kind::Label;
                 if add && c.args.is_empty() {
                     return refused("which labels? `/label ~bug ~\"needs info\"`");
                 }
-                let current = forgust_db::issues::labels_of_mrs(&state.db, &[m.id]).await?.into_iter().map(|(_, l)| l.name).collect();
-                super::mr::set_labels(state, bot, p, m, &Self::relabeled(current, &c.args, add)).await?;
+                let current = match target {
+                    Target::Issue(i) => forgust_db::issues::labels_of_issues(&state.db, &[i.id]).await?,
+                    Target::MergeRequest(m) => forgust_db::issues::labels_of_mrs(&state.db, &[m.id]).await?,
+                };
+                let names = Self::changed(current.into_iter().map(|(_, l)| l.name).collect(), &c.args, add);
+                match target {
+                    Target::Issue(i) => {
+                        let change = super::issues::UpdateIssue { labels: Some(&names), ..Default::default() };
+                        super::issues::update(state, bot, p, i, change).await?;
+                    }
+                    Target::MergeRequest(m) => {
+                        super::mr::set_labels(state, bot, p, m, &names).await?;
+                    }
+                }
             }
-            Kind::Close | Kind::Reopen => {
+            (Kind::Close | Kind::Reopen, Target::Issue(i)) => {
+                let open = Some(c.kind == Kind::Reopen);
+                super::issues::update(state, bot, p, i, super::issues::UpdateIssue { open, ..Default::default() }).await?;
+            }
+            (Kind::Close | Kind::Reopen, Target::MergeRequest(m)) => {
                 super::mr::set_open(state, bot, p, m, c.kind == Kind::Reopen).await?;
             }
-            Kind::Milestone => match self.milestone(&c.args).await? {
-                Ok(id) => super::milestones::set_merge_request(state, bot, p, m, Some(id)).await?,
-                Err(e) => return refused(e),
-            },
-            Kind::RemoveMilestone => super::milestones::set_merge_request(state, bot, p, m, None).await?,
-            Kind::Hold | Kind::Unhold => return self.hold(m, c.kind == Kind::Hold).await,
-            Kind::Retest | Kind::Merge | Kind::Rebase => return self.as_commenter(m, c.kind).await,
+            (Kind::Milestone | Kind::RemoveMilestone, _) => {
+                let id = match c.kind {
+                    Kind::Milestone => match self.milestone(&c.args).await? {
+                        Ok(id) => Some(id),
+                        Err(e) => return refused(e),
+                    },
+                    _ => None,
+                };
+                match target {
+                    Target::Issue(i) => super::milestones::set_issue(state, bot, p, i, id).await?,
+                    Target::MergeRequest(m) => super::milestones::set_merge_request(state, bot, p, m, id).await?,
+                }
+            }
+            (Kind::Hold | Kind::Unhold, Target::MergeRequest(m)) => return self.hold(m, c.kind == Kind::Hold).await,
+            // [`Self::command`] answers the merge requests' own commands on an
+            // issue, and runs those that run as the commenter
+            (Kind::Cc | Kind::Hold | Kind::Unhold | Kind::Retest | Kind::Merge | Kind::Rebase, _) => {
+                return refused(format!("`/{}` works on merge requests only", c.kind.name()));
+            }
         }
         Ok(Ok(()))
     }
@@ -629,21 +660,14 @@ impl Ctx<'_> {
                 }
                 let head = state.storage.resolve(p.id, &format!("refs/heads/{}", m.source_branch)).await?;
                 let Some(head) = head else { return refused(format!("source branch `{}` no longer exists", m.source_branch)) };
-                let Some(id) = forgust_db::ci::latest_id_for_sha(&state.db, p.id, &head, m.id).await? else {
+                let Some((id, _)) = forgust_db::ci::latest_for_sha(&state.db, p.id, &head, m.id).await? else {
                     return refused("no pipeline ran for the latest commit");
                 };
                 let pipeline = forgust_db::ci::pipeline(&state.db, id).await?.ok_or(ApiError::NotFound)?;
                 if !crate::ci::may_run(state, principal, p, &pipeline.git_ref, pipeline.tag).await? {
                     return refused("you cannot run pipelines for this ref");
                 }
-                let mut retried = 0;
-                for b in forgust_db::ci::builds_of_pipeline(&state.db, pipeline.id).await? {
-                    if !b.retried && matches!(b.status.as_str(), "failed" | "canceled") {
-                        crate::ci::pipeline::retry_job(state, &b, Some(self.user.id)).await.map_err(ApiError::Internal)?;
-                        retried += 1;
-                    }
-                }
-                if retried == 0 {
+                if crate::ci::pipeline::retry_failed(state, pipeline.id, Some(self.user.id)).await.map_err(ApiError::Internal)? == 0 {
                     return refused(format!("pipeline #{} has no failed job to run again (it is {})", pipeline.iid, pipeline.status));
                 }
             }
@@ -673,6 +697,6 @@ mod tests {
         assert_eq!(Ctx::changed(vec![1, 2], &[3], true), vec![1, 2, 3]);
         assert_eq!(Ctx::changed(vec![1, 2], &[2], false), vec![1]);
         assert_eq!(Ctx::changed(vec![1, 2], &[], false), Vec::<i64>::new());
-        assert_eq!(Ctx::relabeled(vec!["a".into()], &["b".into()], true), vec!["a".to_string(), "b".to_string()]);
+        assert_eq!(Ctx::changed(vec!["a".to_string()], &["b".into()], true), vec!["a".to_string(), "b".to_string()]);
     }
 }

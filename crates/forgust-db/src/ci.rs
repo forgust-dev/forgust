@@ -635,22 +635,14 @@ pub async fn has_mr_pipeline(e: impl PgExecutor<'_>, mr_id: i64, sha: &str) -> R
 }
 
 pub async fn latest_status_for_sha(e: impl PgExecutor<'_>, project_id: i64, sha: &str, mr_id: i64) -> Result<Option<String>> {
-    sqlx::query_scalar!(
-        "SELECT status FROM ci_pipelines
-         WHERE project_id = $1 AND sha = $2 AND (merge_request_id = $3 OR (merge_request_id IS NULL AND NOT tag)) AND NOT is_system_source(source)
-         ORDER BY id DESC LIMIT 1",
-        project_id,
-        sha,
-        mr_id
-    )
-    .fetch_optional(e)
-    .await
+    Ok(latest_for_sha(e, project_id, sha, mr_id).await?.map(|(_, status)| status))
 }
 
-/// The pipeline [`latest_status_for_sha`] reads the status of.
-pub async fn latest_id_for_sha(e: impl PgExecutor<'_>, project_id: i64, sha: &str, mr_id: i64) -> Result<Option<i64>> {
-    sqlx::query_scalar!(
-        "SELECT id FROM ci_pipelines
+/// The pipeline that counts for a merge request at `sha` (its own, or the
+/// branch's): its id and status.
+pub async fn latest_for_sha(e: impl PgExecutor<'_>, project_id: i64, sha: &str, mr_id: i64) -> Result<Option<(i64, String)>> {
+    let row = sqlx::query!(
+        "SELECT id, status FROM ci_pipelines
          WHERE project_id = $1 AND sha = $2 AND (merge_request_id = $3 OR (merge_request_id IS NULL AND NOT tag)) AND NOT is_system_source(source)
          ORDER BY id DESC LIMIT 1",
         project_id,
@@ -658,7 +650,8 @@ pub async fn latest_id_for_sha(e: impl PgExecutor<'_>, project_id: i64, sha: &st
         mr_id
     )
     .fetch_optional(e)
-    .await
+    .await?;
+    Ok(row.map(|r| (r.id, r.status)))
 }
 
 pub async fn set_pipeline_status(e: impl PgExecutor<'_>, id: i64, status: &str) -> Result<bool> {

@@ -17,8 +17,7 @@ use forgust_db::merge_requests::MergeRequest;
 use forgust_db::projects::Project;
 use serde_json::json;
 
-use super::config::Pick;
-use crate::auth::Principal;
+use super::config::{Pick, ReviewerRules};
 use crate::error::ApiResult;
 use crate::state::AppState;
 
@@ -46,22 +45,9 @@ pub fn choose(mut candidates: Vec<Candidate>, pick: Pick, need: usize) -> Vec<Ca
     candidates
 }
 
-/// A merge request was opened, or is no longer a draft: ask for its review.
-/// A failure is logged and nothing more.
-pub async fn on_merge_request(state: &AppState, p: &Project, mr: &MergeRequest) {
-    if let Err(e) = sync(state, p, mr.iid).await {
-        tracing::warn!(project_id = p.id, iid = mr.iid, error = ?e, "bot: no reviewer asked");
-    }
-}
-
-async fn sync(state: &AppState, p: &Project, iid: i64) -> ApiResult<()> {
-    if !super::is_on(state, p.id).await? {
-        return Ok(());
-    }
-    // as it is now; a draft waits until it is ready
-    let found = forgust_db::merge_requests::find(&state.db, p.id, iid).await?;
-    let Some(m) = found.filter(|m| m.state == "opened" && !m.draft) else { return Ok(()) };
-    let Ok(Some(rules)) = super::rules(state, p, Some(&m.target_branch)).await?.map(|r| r.reviewers) else { return Ok(()) };
+/// Ask for the review of an open merge request that is ready, by `rules`
+/// ([`super::on_merge_request`]): once.
+pub(super) async fn sync(state: &AppState, p: &Project, m: &MergeRequest, rules: &ReviewerRules) -> ApiResult<()> {
     if !forgust_db::bot::claim_review(&state.db, m.id).await? {
         return Ok(());
     }
@@ -79,7 +65,7 @@ async fn sync(state: &AppState, p: &Project, iid: i64) -> ApiResult<()> {
         }
     }
     if rules.code_owners {
-        for u in crate::services::codeowners::for_merge_request(state, p, &m).await?.suggested_reviewers {
+        for u in crate::services::codeowners::for_merge_request(state, p, m).await?.suggested_reviewers {
             found.insert(u.id, true);
         }
     }
@@ -108,11 +94,10 @@ async fn sync(state: &AppState, p: &Project, iid: i64) -> ApiResult<()> {
     if chosen.is_empty() {
         return Ok(());
     }
-    let bot = super::member(state, p).await?;
-    let bot_id = bot.id;
+    let (bot, bot_id) = super::member(state, p).await?;
     let ids: Vec<i64> = chosen.iter().map(|c| c.id).collect();
     let all: Vec<i64> = asked.iter().chain(&ids).copied().collect();
-    crate::services::people::set_mr(state, &Principal::member(bot), p, &m, None, Some(&all)).await?;
+    crate::services::people::set_mr(state, &bot, p, m, None, Some(&all)).await?;
     forgust_db::bot::took_review_turn(&state.db, p.id, &ids).await?;
     let details = json!({
         "merge_request": m.iid,

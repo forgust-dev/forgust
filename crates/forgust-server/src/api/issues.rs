@@ -426,7 +426,7 @@ const PALETTE: [&str; 10] = ["#6366f1", "#0ea5e9", "#14b8a6", "#22c55e", "#eab30
 
 fn check_label(body: &LabelBody, fallback_index: usize) -> ApiResult<(String, String)> {
     let name = body.name.trim();
-    if name.is_empty() || name.len() > 255 || name.contains(',') {
+    if !crate::services::issues::valid_label_name(name) {
         return Err(ApiError::bad("a label name of 1-255 characters, without commas, is required"));
     }
     let color = match body.color.as_deref().map(str::trim) {

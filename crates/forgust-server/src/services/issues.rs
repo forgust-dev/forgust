@@ -40,6 +40,11 @@ pub async fn resolve_labels(state: &AppState, project_id: i64, names: &[String])
 /// Colors given to labels created on the fly, in turn.
 const PALETTE: [&str; 10] = ["#6366f1", "#0ea5e9", "#14b8a6", "#22c55e", "#eab308", "#f97316", "#ef4444", "#ec4899", "#a855f7", "#64748b"];
 
+/// A label's name (trimmed): 1-255 characters, no comma (lists are comma-separated).
+pub fn valid_label_name(name: &str) -> bool {
+    !name.is_empty() && name.len() <= 255 && !name.contains(',')
+}
+
 /// Create the labels of `names` the project lacks (GitLab does this when an
 /// issue or MR names a new label). Setting labels is for Developers.
 pub async fn ensure_labels(state: &AppState, principal: &Principal, p: &Project, names: &[String]) -> ApiResult<()> {
@@ -51,7 +56,7 @@ pub async fn ensure_labels(state: &AppState, principal: &Principal, p: &Project,
     let existing = idb::label_names(&state.db, project_id).await?;
     let mut n = existing.len();
     for name in names.iter().map(|s| s.trim()).filter(|s| !s.is_empty()) {
-        if name.len() > 255 || name.contains(',') || existing.iter().any(|l| l == name) {
+        if !valid_label_name(name) || existing.iter().any(|l| l == name) {
             continue;
         }
         idb::upsert_label(&state.db, project_id, name, PALETTE[n % PALETTE.len()], "").await?;
@@ -302,7 +307,7 @@ pub async fn add_note(state: &AppState, principal: &Principal, p: &Project, issu
     });
     super::webhooks::emit_members_only(state, p, "note", internal || issue.confidential, payload).await;
     // `/label ~bug`, `/close`: the bot's to carry out
-    super::bot::on_issue_note(state, principal, p, issue, body, internal).await;
+    super::bot::on_note(state, principal, p, super::bot::Target::Issue(issue), body, internal).await;
     Ok(id)
 }
 

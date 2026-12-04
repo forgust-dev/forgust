@@ -665,11 +665,7 @@ pub async fn retry_pipeline(
     Path((id, iid)): Path<(String, i64)>,
 ) -> ApiResult<Json<PipelineDetail>> {
     let (proj, pipeline) = runnable_pipeline(&state, &p, &id, iid).await?;
-    for b in cidb::builds_of_pipeline(&state.db, pipeline.id).await? {
-        if !b.retried && matches!(b.status.as_str(), "failed" | "canceled") {
-            pl::retry_job(&state, &b, Some(me.id)).await?;
-        }
-    }
+    pl::retry_failed(&state, pipeline.id, Some(me.id)).await?;
     let pipeline = cidb::pipeline(&state.db, pipeline.id).await?.ok_or(ApiError::NotFound)?;
     Ok(Json(pipeline_detail(&state, &p, &proj, pipeline).await?))
 }

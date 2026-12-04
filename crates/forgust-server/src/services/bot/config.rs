@@ -230,7 +230,7 @@ const MAX_PATH_RULES: usize = 100;
 /// A label the bot can make: what the labels' own page accepts.
 fn label_name(table: &str, name: &str) -> Result<String, String> {
     let name = name.trim();
-    if name.is_empty() || name.len() > 255 || name.contains(',') {
+    if !crate::services::issues::valid_label_name(name) {
         return Err(format!("`[labels.{table}]`: `{name}` cannot be a label (1-255 characters, no comma)"));
     }
     Ok(name.to_string())

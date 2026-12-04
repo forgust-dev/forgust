@@ -141,15 +141,16 @@ pub async fn create(state: &AppState, principal: &Principal, p: &Project, req: C
     {
         tracing::warn!(project_id = p.id, iid = mr.iid, error = %e, "merge request pipeline not created");
     }
-    super::bot::labels::on_merge_request(state, p, &mr).await;
-    super::bot::reviewers::on_merge_request(state, p, &mr).await;
+    super::bot::on_merge_request(state, p, mr.iid, super::bot::MrChange { labels: true, reviewers: true }).await;
     Ok(mr)
 }
 
-/// GitLab's draft prefixes.
+/// GitLab's draft prefixes of a title, lowercase.
+pub(crate) const DRAFT_PREFIXES: [&str; 5] = ["draft:", "[draft]", "(draft)", "wip:", "[wip]"];
+
 pub(crate) fn is_draft_title(t: &str) -> bool {
     let t = t.trim_start().to_ascii_lowercase();
-    ["draft:", "[draft]", "(draft)", "wip:", "[wip]"].iter().any(|p| t.starts_with(p))
+    DRAFT_PREFIXES.iter().any(|p| t.starts_with(p))
 }
 
 /// What an edit of an MR may change (absent: unchanged).
@@ -214,14 +215,10 @@ pub async fn update_details(state: &AppState, principal: &Principal, p: &Project
             .await
             .map_err(ApiError::Internal)?;
     }
-    if m.draft && !draft {
-        // ready: the bot asks for its review, if it has not yet
-        super::bot::reviewers::on_merge_request(state, p, m).await;
-    }
-    if title != m.title || retarget {
-        // another type in the title, or the rules of another branch
-        super::bot::labels::on_merge_request(state, p, m).await;
-    }
+    // ready: the bot asks for its review, if it has not yet; another type in
+    // the title, or the rules of another branch: it labels it again
+    let bot = super::bot::MrChange { labels: title != m.title || retarget, reviewers: m.draft && !draft };
+    super::bot::on_merge_request(state, p, m.iid, bot).await;
     state.events.publish(Event::MergeRequest { project_id: p.id, iid: m.iid });
     // marking ready, or a new target, may let a pending auto-merge go (or cancel it)
     super::auto_merge::poke(state, p.id, m.iid).await;
@@ -339,7 +336,7 @@ async fn follow_push(
         if let Some(p) = project.as_ref() {
             super::webhooks::emit(state, p, "merge_request", merge_request_payload(state, p, mr, "update", None, Some(&d))).await;
             // other paths, another size
-            super::bot::labels::on_merge_request(state, p, mr).await;
+            super::bot::on_merge_request(state, p, mr.iid, super::bot::MrChange { labels: true, reviewers: false }).await;
         }
     }
     Ok(())
@@ -1066,7 +1063,7 @@ pub async fn add_note(
     done(state, user.id, p, mr).await;
     super::notify::merge_request_note(state, p, mr, &user, &note, &mentioned).await;
     // `/label ~bug`, `/merge`: the bot's to carry out
-    super::bot::on_mr_note(state, principal, p, mr, body, note.internal).await;
+    super::bot::on_note(state, principal, p, super::bot::Target::MergeRequest(mr), body, note.internal).await;
     Ok(note)
 }
 
