@@ -20,8 +20,8 @@ fn git(dir: &Path, args: &[&str]) -> String {
 }
 
 /// Build a small history in a work tree and push it into the stored repo.
-fn seed(storage: &LocalStorage, repo: i64, work: &Path) -> (String, String) {
-    git(work, &["init", "-q", "-b", "main"]);
+fn seed(storage: &LocalStorage, repo: i64, work: &Path, object: ObjectFormat) -> (String, String) {
+    git(work, &["init", "-q", "-b", "main", &format!("--object-format={}", object.as_str())]);
     std::fs::create_dir_all(work.join("src")).unwrap();
     std::fs::write(work.join("README.md"), "# Hello\n").unwrap();
     std::fs::write(work.join("src/lib.rs"), "fn a() {}\nfn b() {}\n").unwrap();
@@ -40,15 +40,19 @@ fn seed(storage: &LocalStorage, repo: i64, work: &Path) -> (String, String) {
     (first, second)
 }
 
-async fn exercise(format: RefFormat) {
+async fn exercise(format: RefFormat, object: ObjectFormat) {
     let root = tempfile::tempdir().unwrap();
     let work = tempfile::tempdir().unwrap();
     let storage = LocalStorage::new(LocalStorageConfig::new(root.path()));
     let repo = 42;
-    storage.create_repo(repo, CreateRepoOptions { default_branch: "main".into(), ref_format: format }).await.unwrap();
+    storage
+        .create_repo(repo, CreateRepoOptions { default_branch: "main".into(), ref_format: format, object_format: object })
+        .await
+        .unwrap();
     assert!(storage.is_empty(repo).await.unwrap());
     assert_eq!(storage.ref_format(repo).await.unwrap(), format);
-    let (first, second) = seed(&storage, repo, work.path());
+    let (first, second) = seed(&storage, repo, work.path(), object);
+    assert_eq!(ObjectFormat::of_oid(&first), Some(object));
 
     assert!(!storage.is_empty(repo).await.unwrap());
     assert_eq!(storage.default_branch(repo).await.unwrap().as_deref(), Some("main"));
@@ -61,6 +65,7 @@ async fn exercise(format: RefFormat) {
     assert_eq!(names, vec![("src", EntryKind::Tree), ("README", EntryKind::Blob)]);
     let sub = storage.tree(repo, &second, "src").await.unwrap();
     assert_eq!(sub[0].path, "src/lib.rs");
+    assert_eq!(ObjectFormat::of_oid(&sub[0].id), Some(object), "raw tree ids are read whole");
 
     let blob = storage.blob(repo, "main", "src/lib.rs", 1 << 20).await.unwrap();
     assert_eq!(blob.data, b"fn a() {}\nfn B() {}\nfn c() {}\n");
@@ -111,7 +116,7 @@ async fn exercise(format: RefFormat) {
     );
     assert!(storage.changed_blobs(repo, &second, &second).await.unwrap().is_empty());
 
-    let asked = vec![blobs[1].oid.clone(), "0".repeat(40), second.clone(), blobs[0].oid.clone()];
+    let asked = vec![blobs[1].oid.clone(), object.null_oid().to_string(), second.clone(), blobs[0].oid.clone()];
     let read = storage.blobs_by_id(repo, &asked, 12).await.unwrap();
     assert_eq!(read[0], Some((30, b"fn a() {}\nfn".to_vec())));
     // missing, then a commit: neither is a blob
@@ -124,6 +129,16 @@ async fn exercise(format: RefFormat) {
     let tags = storage.refs(repo, "refs/tags/").await.unwrap();
     assert_eq!(tags[0].peeled.as_deref(), Some(first.as_str()));
     assert_eq!(tags[0].commit.as_ref().unwrap().subject, "first");
+
+    // compare-and-swap: the 40-zero ZERO_OID means "must not exist" in either format
+    storage.update_ref(repo, "refs/heads/cas", &first, Some(ZERO_OID)).await.unwrap();
+    assert!(matches!(storage.update_ref(repo, "refs/heads/cas", &second, Some(ZERO_OID)).await, Err(StorageError::RefChanged(_))));
+    storage.update_ref(repo, "refs/heads/cas", &second, Some(&first)).await.unwrap();
+    let delete = RefChange { name: "refs/heads/cas".into(), new: None, old: Some(second.clone()) };
+    storage.transact_refs(repo, &[delete]).await.unwrap();
+    let create = RefChange { name: "refs/heads/cas".into(), new: Some(first.clone()), old: Some(ZERO_OID.into()) };
+    storage.transact_refs(repo, &[create]).await.unwrap();
+    storage.delete_ref(repo, "refs/heads/cas", Some(&first)).await.unwrap();
 
     assert!(storage.is_ancestor(repo, &first, &second).await.unwrap());
     assert!(!storage.is_ancestor(repo, &second, &first).await.unwrap());
@@ -139,9 +154,13 @@ async fn exercise(format: RefFormat) {
 
     let bundle = root.path().join("b.bundle");
     assert!(storage.bundle_create(repo, &bundle).await.unwrap());
-    storage.restore_from_bundle(7, Some(&bundle), CreateRepoOptions { default_branch: "main".into(), ref_format: format }).await.unwrap();
+    let opts = CreateRepoOptions { default_branch: "main".into(), ref_format: format, object_format: object };
+    storage.restore_from_bundle(7, Some(&bundle), opts).await.unwrap();
     assert_eq!(storage.resolve(7, "main").await.unwrap().as_deref(), Some(second.as_str()));
     assert_eq!(storage.refs(7, "refs/").await.unwrap().len(), 3);
+    // restored in its own format: its raw trees read whole
+    let restored = storage.tree(7, &second, "src").await.unwrap();
+    assert_eq!(ObjectFormat::of_oid(&restored[0].id), Some(object), "restored in its format");
 
     storage.delete_repo(repo).await.unwrap();
     assert!(!storage.repo_exists(repo).await.unwrap());
@@ -149,18 +168,28 @@ async fn exercise(format: RefFormat) {
 
 #[tokio::test]
 async fn files_backend_uses_gitoxide() {
-    exercise(RefFormat::Files).await;
+    exercise(RefFormat::Files, ObjectFormat::Sha1).await;
 }
 
 #[tokio::test]
 async fn reftable_backend_uses_git_processes() {
-    exercise(RefFormat::Reftable).await;
+    exercise(RefFormat::Reftable, ObjectFormat::Sha1).await;
+}
+
+#[tokio::test]
+async fn sha256_repo_uses_git_processes() {
+    exercise(RefFormat::Files, ObjectFormat::Sha256).await;
+}
+
+#[tokio::test]
+async fn sha256_reftable_repo() {
+    exercise(RefFormat::Reftable, ObjectFormat::Sha256).await;
 }
 
 #[tokio::test]
 async fn empty_repo_bundle_is_skipped() {
     let root = tempfile::tempdir().unwrap();
     let storage = LocalStorage::new(LocalStorageConfig::new(root.path()));
-    storage.create_repo(1, CreateRepoOptions { default_branch: "main".into(), ref_format: RefFormat::Files }).await.unwrap();
+    storage.create_repo(1, CreateRepoOptions { default_branch: "main".into(), ..Default::default() }).await.unwrap();
     assert!(!storage.bundle_create(1, &root.path().join("x.bundle")).await.unwrap());
 }

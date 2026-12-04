@@ -385,8 +385,34 @@ async fn plan_project(state: &AppState, import: &Import, row: &ImportProject, sr
     if (options.variables || options.members) && !owner_of(state, &principal, &target).await? {
         report.warnings.push("Variables, protected branches and members are imported only by an Owner of the target group.".into());
     }
+    match source_object_format(state, src, &sp).await {
+        Ok(format) => {
+            report.object_format = format.map(|f| f.as_str().to_string());
+            if format == Some(forgust_storage::ObjectFormat::Sha256) {
+                report.warnings.push(SHA256_WARNING.into());
+            }
+        }
+        Err(e) => report.warnings.push(format!("The repository could not be read with git ({e}): the import will try again.")),
+    }
     idb::set_report(&state.db, row.id, &serde_json::to_value(&report).unwrap_or_default()).await.map_err(other)?;
     Ok(())
+}
+
+/// What a SHA-256 source means for its project, in the dry run and the import's report.
+const SHA256_WARNING: &str = "SHA-256, like its source: the project can't be mirrored to or from SHA-1 repositories.";
+
+/// The source repository's object format: as its forge says, else as git
+/// reads it (`ls-remote`, the length of its ids). None when neither can tell
+/// (an empty repository on a forge that does not say).
+async fn source_object_format(state: &AppState, src: &dyn Source, sp: &SourceProject) -> Result<Option<forgust_storage::ObjectFormat>> {
+    if let Some(said) = sp.object_format.as_deref().and_then(forgust_storage::ObjectFormat::parse) {
+        return Ok(Some(said));
+    }
+    if sp.empty {
+        return Ok(None);
+    }
+    let (url, cfg) = client::git_remote(&sp.http_url, state.cfg.features.imports_allow_local, src.git_auth()).await?;
+    state.storage.remote_object_format(url.as_str(), &cfg).await.map_err(|e| SourceError::Transient(format!("git ls-remote: {e}")))
 }
 
 async fn owner_of(state: &AppState, principal: &Principal, ns: &Namespace) -> Result<bool> {
@@ -615,6 +641,7 @@ impl<'a> Runner<'a> {
         if wanted < source && max < ns.visibility {
             self.warnings.push(format!("Imported as {}: the organization allows at most that.", forgust_db::visibility::name(wanted)));
         }
+        let object_format = self.source_object_format(sp).await?;
         let create = |visibility: i16| services::projects::CreateProject {
             name: &sp.name,
             path: &path,
@@ -622,6 +649,7 @@ impl<'a> Runner<'a> {
             visibility,
             default_branch: sp.default_branch.as_deref(),
             ref_format: Default::default(),
+            object_format,
         };
         let p = services::projects::create(self.state, &self.principal, &ns, create(wanted)).await.map_err(api)?;
         idb::set_local_project(&self.state.db, self.row.id, p.id).await.map_err(other)?;
@@ -677,6 +705,18 @@ impl<'a> Runner<'a> {
         let id = services::repo_mirrors::add(self.state, &self.principal, new).await.map_err(api)?;
         // just fetched: the next update comes at its turn
         mdb::set_result(&self.state.db, id, None).await.map_err(other)
+    }
+
+    /// The source repository's object format: the project is created with the
+    /// same, since git can't fetch between SHA-1 and SHA-256 (and a project's
+    /// format never changes). An empty source has none to tell: SHA-1. Not
+    /// reached, the import waits and asks again before any project exists.
+    async fn source_object_format(&mut self, sp: &SourceProject) -> Result<forgust_storage::ObjectFormat> {
+        let format = source_object_format(self.state, self.src, sp).await?.unwrap_or_default();
+        if format == forgust_storage::ObjectFormat::Sha256 {
+            self.warnings.push(SHA256_WARNING.into());
+        }
+        Ok(format)
     }
 
     // -------------------------------------------------------------- repository

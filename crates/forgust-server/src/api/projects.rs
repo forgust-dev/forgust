@@ -3,7 +3,7 @@ use axum::extract::{Path, Query, State};
 use forgust_db::audit::AuditEvent;
 use forgust_db::ssh_keys::DeployKey;
 use forgust_db::tokens::DeployToken;
-use forgust_storage::RefFormat;
+use forgust_storage::{ObjectFormat, RefFormat};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use utoipa::ToSchema;
@@ -40,10 +40,22 @@ pub struct CreateProject {
     pub default_branch: Option<String>,
     /// `files` (default) or `reftable` (ADR-0011).
     pub ref_format: Option<String>,
+    /// `sha1` (default) or `sha256`: the hash the repository names its
+    /// objects with. Permanent; a SHA-256 project can't be mirrored to or
+    /// from a SHA-1 repository.
+    pub object_format: Option<String>,
 }
 
 fn private() -> String {
     "private".into()
+}
+
+/// A repository format chosen at creation: its default when absent or empty.
+fn repo_format<F: Default>(given: Option<&str>, parse: fn(&str) -> Option<F>, error: &'static str) -> ApiResult<F> {
+    match given {
+        None | Some("") => Ok(F::default()),
+        Some(f) => parse(f).ok_or_else(|| ApiError::bad(error)),
+    }
 }
 
 /// Create a project in a namespace (your own by default) with its default branch protected (who may create projects there).
@@ -56,10 +68,8 @@ pub async fn create(
     let ns_id = req.namespace_id.or(u.namespace_id).ok_or_else(|| ApiError::bad("namespace_id is required"))?;
     let ns = load_namespace(&state, &ns_id.to_string()).await?;
     let path = req.path.clone().filter(|s| !s.is_empty()).unwrap_or_else(|| services::paths::slug(&req.name));
-    let ref_format = match req.ref_format.as_deref() {
-        None | Some("") => RefFormat::Files,
-        Some(f) => RefFormat::parse(f).ok_or_else(|| ApiError::bad("ref_format must be files or reftable"))?,
-    };
+    let ref_format = repo_format(req.ref_format.as_deref(), RefFormat::parse, "ref_format must be files or reftable")?;
+    let object_format = repo_format(req.object_format.as_deref(), ObjectFormat::parse, "object_format must be sha1 or sha256")?;
     let proj = projects::create(
         &state,
         &p,
@@ -71,6 +81,7 @@ pub async fn create(
             visibility: forgust_db::visibility::parse(&req.visibility).ok_or_else(|| ApiError::bad("bad visibility"))?,
             default_branch: req.default_branch.as_deref(),
             ref_format,
+            object_format,
         },
     )
     .await?;

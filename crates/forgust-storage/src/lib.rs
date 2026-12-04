@@ -50,7 +50,8 @@ pub struct RefChange {
     pub name: String,
     /// The new target; None deletes the ref.
     pub new: Option<String>,
-    /// What it must point at first (`ZERO_OID`: must not exist); None: anything.
+    /// What it must point at first (a null id, `ZERO_OID` or 64 zeros: must
+    /// not exist); None: anything.
     pub old: Option<String>,
 }
 
@@ -103,9 +104,12 @@ pub trait Storage: Send + Sync + 'static {
     async fn bundle_create(&self, repo: i64, dest: &Path) -> Result<bool>;
     async fn restore_from_bundle(&self, repo: i64, bundle: Option<&Path>, opts: CreateRepoOptions) -> Result<()>;
     async fn ref_format(&self, repo: i64) -> Result<RefFormat>;
+    /// The object format of a remote, from the length of the ids it lists;
+    /// None for an empty remote, which has no id to tell.
+    async fn remote_object_format(&self, url: &str, config: &[(String, String)]) -> Result<Option<ObjectFormat>>;
 
     /// Set `name` to `new`. With `expected_old`, only if the ref currently has that
-    /// value (`ZERO_OID` = must not exist): compare-and-swap.
+    /// value (`ZERO_OID`, or the 64-zero id: must not exist): compare-and-swap.
     async fn update_ref(&self, repo: i64, name: &str, new: &str, expected_old: Option<&str>) -> Result<()>;
     async fn delete_ref(&self, repo: i64, name: &str, expected_old: Option<&str>) -> Result<()>;
     /// Set many refs in one transaction (no compare-and-swap): imports.

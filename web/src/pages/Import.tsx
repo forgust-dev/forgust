@@ -294,6 +294,7 @@ function ProjectLine({ p }: { p: S["SourceProject"] }) {
             Archived
           </StateBadge>
         )}
+        {p.object_format === "sha256" && <span className="pill">SHA-256</span>}
         {p.empty && <span className="pill">empty</span>}
       </div>
       {p.description && <div className="row-desc ellipsis">{p.description}</div>}
@@ -312,7 +313,7 @@ function ImportOne({ conn, project, back, started }: { conn: Conn; project: S["S
       <ErrorBox error={error} />
       <Section title="Project" description="The project at the address you gave.">
         <div className="list rows">
-          <a className="item" href={project.web_url} target="_blank" rel="noreferrer">
+          <a className="item import-row" href={project.web_url} target="_blank" rel="noreferrer">
             <ProjectLine p={project} />
             <ExternalLink size={14} className="faint" />
           </a>
@@ -752,6 +753,7 @@ function ImportRow({
               {target}/{p.target_path}
             </span>
           )}
+          {r.object_format === "sha256" && <span className="pill">SHA-256</span>}
         </div>
         <div className="row-meta">
           {facts

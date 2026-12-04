@@ -23,7 +23,7 @@ use crate::crypto;
 use crate::error::{ApiError, ApiResult};
 use crate::jobs::{PostReceive, RefUpdate};
 use crate::state::AppState;
-use forgust_storage::ZERO_OID;
+use forgust_storage::is_zero_oid;
 
 pub const ENV_SOCKET: &str = "FORGUST_HOOK_SOCKET";
 pub const ENV_SECRET: &str = "FORGUST_HOOK_SECRET";
@@ -38,6 +38,18 @@ pub struct HookUpdate {
     pub name: String,
     /// Non-fast-forward (computed by the hook in the quarantine environment).
     pub force: bool,
+}
+
+impl HookUpdate {
+    /// The ref did not exist before (its old id is null).
+    pub fn is_create(&self) -> bool {
+        is_zero_oid(&self.old)
+    }
+
+    /// The ref is gone (its new id is null).
+    pub fn is_delete(&self) -> bool {
+        is_zero_oid(&self.new)
+    }
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -112,7 +124,7 @@ async fn run_hook_inner(name: &str) -> anyhow::Result<i32> {
         let line = line?;
         let mut parts = line.split_whitespace();
         let (Some(old), Some(new), Some(refname)) = (parts.next(), parts.next(), parts.next()) else { continue };
-        let force = name == "pre-receive" && old != ZERO_OID && new != ZERO_OID && !is_ancestor(old, new)?;
+        let force = name == "pre-receive" && !is_zero_oid(old) && !is_zero_oid(new) && !is_ancestor(old, new)?;
         updates.push(HookUpdate { old: old.into(), new: new.into(), name: refname.into(), force });
     }
     let quarantine = std::env::var("GIT_QUARANTINE_PATH").ok().filter(|q| !q.is_empty());
@@ -277,7 +289,7 @@ pub async fn check_push(
             return Ok(HookResponse { allowed: false, message: format!("{}: only branches and tags can be pushed.", u.name) });
         }
         // a tag named like a branch (or the reverse) would shadow it wherever the bare name is used
-        if u.old == ZERO_OID && u.new != ZERO_OID {
+        if u.is_create() && !u.is_delete() {
             let other = match u.name.strip_prefix("refs/heads/") {
                 Some(b) => format!("refs/tags/{b}"),
                 None => format!("refs/heads/{}", &u.name["refs/tags/".len()..]),
@@ -294,13 +306,13 @@ pub async fn check_push(
             if matching.is_empty() {
                 continue;
             }
-            if u.new == ZERO_OID {
+            if u.is_delete() {
                 return Ok(HookResponse {
                     allowed: false,
                     message: format!("You cannot delete the protected tag {tag} by pushing; a Maintainer can delete it in Forgust."),
                 });
             }
-            if u.old != ZERO_OID {
+            if !u.is_create() {
                 return Ok(HookResponse { allowed: false, message: format!("You cannot update the protected tag {tag}.") });
             }
             let human = matches!(principal, Principal::User { user, .. } | Principal::Job { user, .. } if !user.is_bot() || level > 0);
@@ -323,7 +335,7 @@ pub async fn check_push(
         if matching.is_empty() {
             // unprotected, the default branch still stays, as the API keeps it:
             // without it the project has no home page, clone default or MR target
-            if u.new == ZERO_OID && project.as_ref().and_then(|p| p.default_branch.as_deref()) == Some(branch) {
+            if u.is_delete() && project.as_ref().and_then(|p| p.default_branch.as_deref()) == Some(branch) {
                 return Ok(HookResponse {
                     allowed: false,
                     message: format!("You cannot delete the default branch {branch}: make another branch the default first."),
@@ -331,7 +343,7 @@ pub async fn check_push(
             }
             continue;
         }
-        if u.new == ZERO_OID {
+        if u.is_delete() {
             return Ok(HookResponse { allowed: false, message: format!("You cannot delete the protected branch {branch}.") });
         }
         // the most permissive matching rule applies, as in GitLab

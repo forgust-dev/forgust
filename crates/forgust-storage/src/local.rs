@@ -55,6 +55,27 @@ pub struct LocalStorage {
     cfg: LocalStorageConfig,
     catfile: CatFilePool,
     gix: Mutex<LruCache<i64, Option<gix::ThreadSafeRepository>>>,
+    /// Object format per repo: raw trees and null ids depend on it.
+    formats: Mutex<LruCache<i64, ObjectFormat>>,
+    /// The storage root, resolved, where git runs outside any repository.
+    outside_dir: tokio::sync::OnceCell<PathBuf>,
+}
+
+/// git for another server (mirrors, imports): http(s) only (no file://,
+/// ext:: or ssh), no stored credentials, no redirects (the caller pins the
+/// checked addresses, a redirect would leave them), and `config` (credentials,
+/// pinned addresses) as `GIT_CONFIG_*` variables, never on the command line.
+fn remote_options(mut c: tokio::process::Command, url: &str, config: &[(String, String)]) -> Result<tokio::process::Command> {
+    if !(url.starts_with("https://") || url.starts_with("http://")) {
+        return Err(StorageError::Invalid("only http(s) remotes are reached".into()));
+    }
+    c.args(["-c", "protocol.allow=never", "-c", "protocol.http.allow=always", "-c", "protocol.https.allow=always"])
+        .args(["-c", "credential.helper=", "-c", "http.followRedirects=false"])
+        .env("GIT_CONFIG_COUNT", config.len().to_string());
+    for (i, (k, v)) in config.iter().enumerate() {
+        c.env(format!("GIT_CONFIG_KEY_{i}"), k).env(format!("GIT_CONFIG_VALUE_{i}"), v);
+    }
+    Ok(c)
 }
 
 fn kind_from_mode(mode: u32) -> EntryKind {
@@ -136,7 +157,13 @@ impl LocalStorage {
         cli::set_limit(if cfg.max_processes == 0 { cli::default_limit() } else { cfg.max_processes });
         let catfile = CatFilePool::new(cfg.git_bin.clone(), cfg.catfile_pool_size, cfg.catfile_idle);
         let cap = NonZeroUsize::new(cfg.gix_cache_size.max(1)).unwrap();
-        LocalStorage { cfg, catfile, gix: Mutex::new(LruCache::new(cap)) }
+        LocalStorage {
+            cfg,
+            catfile,
+            gix: Mutex::new(LruCache::new(cap)),
+            formats: Mutex::new(LruCache::new(cap)),
+            outside_dir: Default::default(),
+        }
     }
 
     pub fn config(&self) -> &LocalStorageConfig {
@@ -188,7 +215,7 @@ impl LocalStorage {
         }
         // gitoxide cannot read reftable or SHA-256 repos yet (crate-status, 2026-11-06)
         let config = std::fs::read_to_string(path.join("config")).unwrap_or_default().to_lowercase();
-        let unsupported = config.contains("refstorage = reftable") || config.contains("objectformat = sha256");
+        let unsupported = config.contains("refstorage = reftable") || self.format_of(repo).ok() != Some(ObjectFormat::Sha1);
         let opened = if unsupported {
             None
         } else {
@@ -202,8 +229,26 @@ impl LocalStorage {
         res
     }
 
+    /// The repo's object format, from its config (`extensions.objectformat`).
+    /// Only a config that was read is remembered: a guess would garble every
+    /// raw tree and null id of a SHA-256 repo until the repo is forgotten.
+    fn format_of(&self, repo: i64) -> Result<ObjectFormat> {
+        if let Some(f) = self.formats.lock().unwrap().get(&repo) {
+            return Ok(*f);
+        }
+        let config = std::fs::read_to_string(self.repo_path(repo).join("config"))?.to_lowercase();
+        let f = if config.lines().any(|l| l.trim().replace(' ', "") == "objectformat=sha256") {
+            ObjectFormat::Sha256
+        } else {
+            ObjectFormat::Sha1
+        };
+        self.formats.lock().unwrap().put(repo, f);
+        Ok(f)
+    }
+
     fn forget(&self, repo: i64) {
         self.gix.lock().unwrap().pop(&repo);
+        self.formats.lock().unwrap().pop(&repo);
         self.catfile.forget(&self.repo_path(repo));
     }
 
@@ -223,7 +268,7 @@ impl LocalStorage {
         Ok(())
     }
 
-    async fn tree_catfile(&self, path: &Path, commit: &str, dir: &str) -> Result<Vec<TreeEntry>> {
+    async fn tree_catfile(&self, path: &Path, format: ObjectFormat, commit: &str, dir: &str) -> Result<Vec<TreeEntry>> {
         let spec = if dir.is_empty() { format!("{commit}^{{tree}}") } else { format!("{commit}:{dir}") };
         let res = self
             .catfile
@@ -236,7 +281,7 @@ impl LocalStorage {
         if h.kind != "tree" {
             return Err(StorageError::Invalid(format!("{dir} is not a directory")));
         }
-        let mut entries: Vec<TreeEntry> = parse_raw_tree(&data)
+        let mut entries: Vec<TreeEntry> = parse_raw_tree(&data, format.raw_len())
             .into_iter()
             .map(|(mode, name, id)| TreeEntry { path: join_path(dir, &name), name, kind: kind_from_mode(mode), id })
             .collect();
@@ -356,23 +401,10 @@ impl LocalStorage {
 }
 
 impl LocalStorage {
-    /// git for another server (mirrors): http(s) only (no file://, ext:: or
-    /// ssh), no stored credentials, no redirects (the caller pins the checked
-    /// addresses, a redirect would leave them), and `config` (credentials,
-    /// pinned addresses) as `GIT_CONFIG_*` variables, never on the command line.
+    /// `remote_options` in `repo`.
     async fn remote_git(&self, repo: i64, url: &str, config: &[(String, String)]) -> Result<tokio::process::Command> {
         self.ensure(repo).await?;
-        if !(url.starts_with("https://") || url.starts_with("http://")) {
-            return Err(StorageError::Invalid("only http(s) remotes are reached".into()));
-        }
-        let mut c = self.git(repo);
-        c.args(["-c", "protocol.allow=never", "-c", "protocol.http.allow=always", "-c", "protocol.https.allow=always"])
-            .args(["-c", "credential.helper=", "-c", "http.followRedirects=false"])
-            .env("GIT_CONFIG_COUNT", config.len().to_string());
-        for (i, (k, v)) in config.iter().enumerate() {
-            c.env(format!("GIT_CONFIG_KEY_{i}"), k).env(format!("GIT_CONFIG_VALUE_{i}"), v);
-        }
-        Ok(c)
+        remote_options(self.git(repo), url, config)
     }
 }
 
@@ -392,6 +424,7 @@ impl Storage for LocalStorage {
         c.args(["init", "--bare", "--quiet"])
             .arg(format!("--initial-branch={branch}"))
             .arg(format!("--ref-format={}", opts.ref_format.as_str()))
+            .arg(format!("--object-format={}", opts.object_format.as_str()))
             .arg(&path)
             .env_remove("GIT_DIR")
             .env("GIT_CONFIG_NOSYSTEM", "1")
@@ -569,7 +602,7 @@ impl Storage for LocalStorage {
                 .await
                 .map_err(|e| StorageError::Git(e.to_string()))?;
         }
-        self.tree_catfile(&path, commit, &dir).await
+        self.tree_catfile(&path, self.format_of(repo)?, commit, &dir).await
     }
 
     async fn list_paths(&self, repo: i64, commit: &str, max: usize) -> Result<(Vec<String>, bool)> {
@@ -721,7 +754,7 @@ impl Storage for LocalStorage {
             Some((p, n)) => (p.to_string(), n.to_string()),
             None => (String::new(), file.to_string()),
         };
-        let entries = self.tree_catfile(&path, commit, &parent).await?;
+        let entries = self.tree_catfile(&path, self.format_of(repo)?, commit, &parent).await?;
         let entry = entries.into_iter().find(|e| e.name == name).ok_or_else(|| StorageError::PathNotFound(file.into()))?;
         if matches!(entry.kind, EntryKind::Tree | EntryKind::Submodule) {
             return Err(StorageError::Invalid(format!("{file} is not a file")));
@@ -785,7 +818,10 @@ impl Storage for LocalStorage {
 
     async fn diff(&self, repo: i64, from: Option<&str>, to: &str, opts: DiffOptions) -> Result<Diff> {
         self.ensure(repo).await?;
-        let from = from.unwrap_or(EMPTY_TREE);
+        let from = match from {
+            Some(f) => f,
+            None => self.format_of(repo)?.empty_tree(),
+        };
         if !validate_rev(from) || !validate_rev(to) {
             return Err(StorageError::Invalid("bad revision".into()));
         }
@@ -880,7 +916,7 @@ impl Storage for LocalStorage {
             }
             let mut parts = line.split(' ');
             let first = parts.next().unwrap_or("");
-            if first.len() == 40 && first.bytes().all(|b| b.is_ascii_hexdigit()) {
+            if is_valid_oid(first) {
                 cur_sha = first.to_string();
                 let _orig = parts.next();
                 cur_final = parts.next().and_then(|s| s.parse().ok()).unwrap_or(0);
@@ -1050,10 +1086,11 @@ impl Storage for LocalStorage {
         if !is_valid_oid(new) || expected_old.is_some_and(|o| !is_valid_oid(o)) {
             return Err(StorageError::Invalid("bad object id".into()));
         }
+        let format = self.format_of(repo)?;
         let mut c = self.git(repo);
         c.args(["update-ref", "-m", "forgust", name, new]);
         if let Some(old) = expected_old {
-            c.arg(old);
+            c.arg(format.own(old));
         }
         let (code, _, err) = cli::run_raw(c, 4096, SHORT).await?;
         match code {
@@ -1105,13 +1142,14 @@ impl Storage for LocalStorage {
             return Ok(());
         }
         self.ensure(repo).await?;
+        let format = self.format_of(repo)?;
         let mut input = String::new();
         for ch in changes {
             check_ref_name(&ch.name)?;
             if ch.new.iter().chain(&ch.old).any(|o| !is_valid_oid(o)) {
                 return Err(StorageError::Invalid("bad object id".into()));
             }
-            let old = ch.old.as_deref().map(|o| format!(" {o}")).unwrap_or_default();
+            let old = ch.old.as_deref().map(|o| format!(" {}", format.own(o))).unwrap_or_default();
             match &ch.new {
                 Some(new) => input.push_str(&format!("update {} {new}{old}\n", ch.name)),
                 None => input.push_str(&format!("delete {}{old}\n", ch.name)),
@@ -1139,7 +1177,7 @@ impl Storage for LocalStorage {
         let mut c = self.git(repo);
         c.args(["update-ref", "-d", name]);
         if let Some(old) = expected_old {
-            c.arg(old);
+            c.arg(self.format_of(repo)?.own(old));
         }
         let (code, _, err) = cli::run_raw(c, 4096, SHORT).await?;
         if code == 0 {
@@ -1444,6 +1482,34 @@ impl Storage for LocalStorage {
         Ok(String::from_utf8_lossy(&out.stdout)
             .lines()
             .find_map(|l| l.strip_prefix("ref: refs/heads/")?.split('\t').next().map(str::to_string)))
+    }
+
+    async fn remote_object_format(&self, url: &str, config: &[(String, String)]) -> Result<Option<ObjectFormat>> {
+        // Outside any repository, ls-remote lists ids in the remote's own
+        // format. It runs in the storage root, which Forgust owns and which is
+        // no repository, and git looks no higher: a `.git` above (in a shared
+        // folder) would bring its own config and ownership checks.
+        let root = self
+            .outside_dir
+            .get_or_try_init(|| async {
+                tokio::fs::create_dir_all(&self.cfg.root).await?;
+                tokio::fs::canonicalize(&self.cfg.root).await
+            })
+            .await?;
+        let ceiling = root.parent().unwrap_or(root).to_path_buf();
+        let list = |patterns: &[&str]| -> Result<tokio::process::Command> {
+            let mut c = remote_options(cli::outside(&self.cfg.git_bin), url, config)?;
+            c.current_dir(root).env("GIT_CEILING_DIRECTORIES", &ceiling).args(["ls-remote", "--"]).arg(url).args(patterns);
+            Ok(c)
+        };
+        let first_id = |out: &[u8]| String::from_utf8_lossy(out).lines().find_map(|l| l.split('\t').next().and_then(ObjectFormat::of_oid));
+        // HEAD is enough, but a remote may have none (or an unborn one) and still have branches
+        let out = cli::run(list(&["HEAD"])?, 64 * 1024, Duration::from_secs(120)).await?;
+        if let Some(f) = first_id(&out.stdout) {
+            return Ok(Some(f));
+        }
+        let out = cli::run(list(&["refs/heads/*", "refs/tags/*"])?, 64 << 20, Duration::from_secs(120)).await?;
+        Ok(first_id(&out.stdout))
     }
 
     async fn small_blobs(&self, repo: i64, max_size: u64) -> Result<Vec<String>> {

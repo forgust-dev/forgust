@@ -13,7 +13,7 @@ use forgust_db::ci::{Build, NewBuild, NewPipeline};
 use crate::events::Event;
 use crate::state::AppState;
 
-pub use forgust_storage::ZERO_OID;
+use forgust_storage::{ZERO_OID, is_zero_oid, null_as};
 
 /// Statuses a job or pipeline ends in.
 pub fn is_complete(status: &str) -> bool {
@@ -177,7 +177,7 @@ async fn changed_paths(
             };
             state.storage.merge_base(t.project_id, &target, t.sha).await?
         }
-        ("push", _) if t.before_sha != ZERO_OID => Some(t.before_sha.to_string()),
+        ("push", _) if !is_zero_oid(t.before_sha) => Some(t.before_sha.to_string()),
         // new branches, web and scheduled pipelines: `changes` is always true
         _ => None,
     };
@@ -198,7 +198,9 @@ async fn changed_paths(
 /// Create a pipeline for `t`: read the config (with includes), apply rules,
 /// and insert the jobs. A broken config still makes a (failed) pipeline that
 /// says why.
-pub async fn create(state: &AppState, t: Trigger<'_>) -> anyhow::Result<Created> {
+pub async fn create(state: &AppState, mut t: Trigger<'_>) -> anyhow::Result<Created> {
+    // no previous commit: the null id of the commit's own format (64 zeros in a SHA-256 repo)
+    t.before_sha = null_as(t.before_sha, t.sha);
     let settings = forgust_db::ci::settings(&state.db, t.project_id).await?;
     // a child pipeline's config comes from its trigger job
     let child_config = t.upstream.as_ref().and_then(|u| u.config.clone());

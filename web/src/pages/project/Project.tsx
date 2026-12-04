@@ -403,6 +403,7 @@ const NoCode = () => <p className="muted">You can see this project but not its c
 
 function EmptyRepo({ p }: { p: S["ProjectDetail"] }) {
   const branch = p.default_branch ?? "main";
+  const sha256 = p.object_format === "sha256";
   return (
     <div className="stack">
       <div className="card">
@@ -413,10 +414,21 @@ function EmptyRepo({ p }: { p: S["ProjectDetail"] }) {
           <CloneBox p={p} />
           {p.can_push ? (
             <>
-              <p style={{ margin: 0 }}>Push an existing repository:</p>
+              <p style={{ margin: 0 }}>Push an existing {sha256 && "SHA-256 "}repository:</p>
               <pre className="markdown" style={{ margin: 0 }}>
                 <code>{`git remote add origin ${p.ssh_url}\ngit push -u origin ${branch}`}</code>
               </pre>
+              {sha256 && (
+                <>
+                  <p style={{ margin: 0 }}>Or start one, in a new folder:</p>
+                  <pre className="markdown" style={{ margin: 0 }}>
+                    <code>{`git init --object-format=sha256 -b ${branch}\ngit commit --allow-empty -m "First commit"\ngit remote add origin ${p.ssh_url}\ngit push -u origin ${branch}`}</code>
+                  </pre>
+                  <p className="muted small" style={{ margin: 0 }}>
+                    A SHA-1 repository, which <code>git init</code> makes by default, is refused.
+                  </p>
+                </>
+              )}
               <p className="muted small" style={{ margin: 0 }}>
                 The default branch <code>{branch}</code> is protected: Maintainers push to it, Developers push other branches.
               </p>

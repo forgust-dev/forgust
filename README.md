@@ -130,6 +130,9 @@ FORGUST_HTTP_BIND=127.0.0.1           # plain http only for a proxy on this host
 ## Features
 ### 📦 Code
 - Git over HTTP and SSH, Git LFS with file locking
+- SHA-256 repositories, chosen when a project is created (an import keeps its source's
+  format); git can't mirror between SHA-1 and SHA-256, so they mirror only to and from
+  SHA-256 repositories
 - Fast code browsing: tree, blame, history, compare, syntax highlighting
 - Smart View: the code as blocks (packages, images, services, database schemas, Helm
   charts, Kubernetes, Ansible, Terraform and Pulumi, the CI), what each needs and who to ask

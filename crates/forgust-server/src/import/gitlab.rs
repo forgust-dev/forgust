@@ -84,6 +84,9 @@ struct GProject {
     wiki_enabled: Option<bool>,
     #[serde(default)]
     forked_from_project: Option<serde_json::Value>,
+    /// `sha1` or `sha256`, on instances with SHA-256 repositories
+    #[serde(default)]
+    repository_object_format: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -107,6 +110,7 @@ impl GProject {
             archived: self.archived,
             empty: self.empty_repo,
             issues_enabled: self.issues_enabled.unwrap_or(true) && self.issues_access_level.as_deref() != Some("disabled"),
+            object_format: self.repository_object_format.clone().filter(|f| !f.is_empty()),
         }
     }
 }
@@ -624,6 +628,7 @@ impl Source for GitLab {
             protected_branches: self.http.count(&format!("{base}/protected_branches"), &[]).await?,
             repository_bytes: full.statistics.as_ref().and_then(|s| s.repository_size),
             lfs_bytes: full.statistics.as_ref().and_then(|s| s.lfs_objects_size).filter(|n| *n > 0),
+            object_format: None,
             warnings: Vec::new(),
         };
         let w = &mut r.warnings;

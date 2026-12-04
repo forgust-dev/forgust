@@ -296,7 +296,12 @@ pub async fn commit_file(dir: &Path, file: &str, content: &str, msg: &str) {
 }
 
 pub async fn seed_repo(dir: &Path) {
-    must(git(dir, &["init", "-q", "-b", "main"]).await);
+    seed_repo_as(dir, "sha1").await
+}
+
+/// `seed_repo` in a repo of that object format (`sha1` or `sha256`).
+pub async fn seed_repo_as(dir: &Path, object_format: &str) {
+    must(git(dir, &["init", "-q", "-b", "main", &format!("--object-format={object_format}")]).await);
     std::fs::create_dir_all(dir.join("src")).unwrap();
     std::fs::write(dir.join("README.md"), "# Demo\n\nSee [the code](src/main.rs).\n").unwrap();
     std::fs::write(dir.join("src/main.rs"), "fn main() {\n    println!(\"hello\");\n}\n").unwrap();
@@ -304,6 +309,24 @@ pub async fn seed_repo(dir: &Path) {
     must(git(dir, &["commit", "-q", "-m", "initial commit"]).await);
     std::fs::write(dir.join("src/main.rs"), "fn main() {\n    println!(\"hello, world\");\n}\n").unwrap();
     must(git(dir, &["commit", "-q", "-am", "greet the world"]).await);
+}
+/// A SHA-256 project named `sha` of `owner`, and a work dir `work` seeded
+/// with a SHA-256 repository (not pushed): its id and full path.
+pub async fn sha256_project(srv: &TestServer, owner: &Client, work: &str) -> (i64, String, PathBuf) {
+    let p = owner.ok_post("/api/v1/projects", json!({ "name": "sha", "object_format": "sha256" })).await;
+    let dir = srv.work_dir(work);
+    seed_repo_as(&dir, "sha256").await;
+    (p["id"].as_i64().unwrap(), p["full_path"].as_str().unwrap().to_string(), dir)
+}
+
+/// A new repository in `work` whose `main` gets `ci`, pushed to `path` as olivia.
+pub async fn push_ci(srv: &TestServer, work: &Path, path: &str, ci: &str, object_format: &str) {
+    must(git(work, &["init", "-q", "-b", "main", &format!("--object-format={object_format}")]).await);
+    std::fs::write(work.join(".gitlab-ci.yml"), ci).unwrap();
+    must(git(work, &["add", "."]).await);
+    must(git(work, &["commit", "-q", "-m", "add ci"]).await);
+    must(git(work, &["push", "-q", &srv.http_url("olivia", path), "main"]).await);
+    wait_jobs(&srv.state).await;
 }
 
 /// Org `acme` → subgroup `platform` → project `api`, created by `owner`.

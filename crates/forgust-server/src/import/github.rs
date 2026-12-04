@@ -129,6 +129,8 @@ impl HRepo {
             archived: self.archived,
             empty: self.size == 0,
             issues_enabled: self.has_issues,
+            // GitHub hosts SHA-1 repositories only
+            object_format: None,
         }
     }
 }
@@ -601,6 +603,7 @@ impl Source for GitHub {
             protected_branches: self.http.count(&format!("{}/branches", repo(p)), &[("protected", "true")]).await?,
             repository_bytes: Some(full.size * 1024),
             lfs_bytes: None,
+            object_format: None,
             warnings: Vec::new(),
         };
         let w = &mut r.warnings;

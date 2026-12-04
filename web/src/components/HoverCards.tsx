@@ -2,7 +2,7 @@ import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from
 import { createPortal } from "react-dom";
 import { useQuery } from "@tanstack/react-query";
 import { ArrowRight, CalendarDays, GitBranch, GitCommitHorizontal, Lock, ShieldAlert, ShieldCheck, Tag, Timer } from "lucide-react";
-import { api, timeAgo, type S } from "../api/client";
+import { api, isFullSha, timeAgo, type S } from "../api/client";
 import { fetchers, keys } from "../prefetch";
 import { Avatar } from "./ui";
 import { LabelList } from "./labels";
@@ -37,7 +37,7 @@ function targetOf(a: HTMLAnchorElement): Target | null {
     if (here && here[1] === m[1] && here[2] === m[2] && here[3] === m[3]) return null;
     return { kind: KINDS[m[2]], path: decodeURIComponent(m[1]), iid: Number(m[3]) };
   }
-  const c = url.pathname.match(/^\/(.+?)\/-\/commit\/([0-9a-f]{7,40})\/?$/);
+  const c = url.pathname.match(/^\/(.+?)\/-\/commit\/([0-9a-f]{7,64})\/?$/);
   if (c) {
     // a commit list already shows what the card would
     if (location.pathname.startsWith(`/${c[1]}/-/commit/${c[2]}`) || a.closest(".commit-row")) return null;
@@ -515,7 +515,7 @@ function CommitPipeline({ pid, sha }: { pid: number; sha: string }) {
   const q = useQuery({
     queryKey: ["commit-status", pid, sha],
     queryFn: () => api.get<S["CommitStatus"][]>(`/projects/${pid}/commit_statuses?shas=${sha}`),
-    enabled: sha.length === 40,
+    enabled: isFullSha(sha),
     staleTime: 15_000,
   });
   const st = q.data?.[0];

@@ -7101,6 +7101,12 @@ export interface components {
             name: string;
             /** Format: int64 */
             namespace_id?: number | null;
+            /**
+             * @description `sha1` (default) or `sha256`: the hash the repository names its
+             *     objects with. Permanent; a SHA-256 project can't be mirrored to or
+             *     from a SHA-1 repository.
+             */
+            object_format?: string | null;
             path?: string | null;
             /** @description `files` (default) or `reftable` (ADR-0011). */
             ref_format?: string | null;
@@ -9286,6 +9292,8 @@ export interface components {
             name: string;
             /** Format: int64 */
             namespace_id: number;
+            /** @description `sha1` or `sha256`. */
+            object_format: string;
             path: string;
             ref_format: string;
             ssh_url: string;
@@ -9740,6 +9748,11 @@ export interface components {
             members?: number | null;
             /** Format: int64 */
             merge_requests?: number | null;
+            /**
+             * @description The repository's object format (`sha1` or `sha256`), which the project
+             *     takes: unknown when the source is empty or git could not reach it.
+             */
+            object_format?: string | null;
             /** Format: int64 */
             protected_branches?: number | null;
             /**
@@ -10195,6 +10208,12 @@ export interface components {
             /** @description The source says this project's issues are turned on. */
             issues_enabled: boolean;
             name: string;
+            /**
+             * @description `sha1` or `sha256`, when the source's API says (Gitea and Forgejo
+             *     1.22 and later, GitLab with SHA-256 repositories): git can't tell for
+             *     an empty repository.
+             */
+            object_format?: string | null;
             path: string;
             /** @description private / internal / public */
             visibility: string;
