@@ -2413,6 +2413,7 @@ name = "forgust-db"
 version = "0.9.1"
 dependencies = [
  "chrono",
+ "futures",
  "globset",
  "serde",
  "serde_json",

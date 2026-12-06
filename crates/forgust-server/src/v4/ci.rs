@@ -53,7 +53,9 @@ pub async fn latest(
 ) -> ApiResult<Json<Value>> {
     let p = project_for(&state, &v, &id, ProjectAction::ReadCode).await?;
     let r = q.git_ref.or(p.default_branch.clone()).ok_or(ApiError::NotFound)?;
-    let pl = cidb::list_pipelines(&state.db, p.id, Some(&r), None, None, true, 1, 0).await?.into_iter().next().ok_or(ApiError::NotFound)?;
+    // as GitLab: a ref's latest is its own pipeline, never a child one
+    let pl =
+        cidb::list_pipelines(&state.db, p.id, Some(&r), None, None, false, 1, 0).await?.into_iter().next().ok_or(ApiError::NotFound)?;
     Ok(Json(j::pipeline(&state.cfg, &p, &pl)))
 }
 

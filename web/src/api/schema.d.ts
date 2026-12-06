@@ -6928,7 +6928,8 @@ export interface components {
             counted: boolean;
             /**
              * Format: date
-             * @description The day of the default branch's first commit; none when the history is longer than the count reads.
+             * @description The day of the default branch's first commit by a person (not a bot, nor dated before 1971);
+             *     none when the history is longer than the count reads.
              */
             first_day?: string | null;
             /** @description Of them, fixes: a title starting with `fix` (Conventional Commits) or a `bug` label. */

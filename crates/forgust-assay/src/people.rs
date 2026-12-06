@@ -64,9 +64,14 @@ pub fn head(root: &Path) -> Option<String> {
     out.status.success().then(|| String::from_utf8_lossy(&out.stdout).trim().to_string())
 }
 
+/// A name and email that say bot, as Analytics tells them (`forgust_db::analytics_people`, the
+/// same rule): `[bot]` anywhere, or one of the bots' words as a whole word (a person at
+/// renovatebot.com or named Renovatelli is not one).
 fn is_bot(name: &str, email: &str) -> bool {
     let s = format!("{name} {email}").to_lowercase();
-    ["[bot]", "dependabot", "renovate", "github-actions", "gitlab-bot", "forgust-bot"].iter().any(|b| s.contains(b))
+    s.contains("[bot]")
+        || s.split(|c: char| !(c.is_alphanumeric() || c == '-'))
+            .any(|w| matches!(w, "dependabot" | "renovate" | "renovate-bot" | "github-actions" | "gitlab-bot" | "forgust-bot"))
 }
 
 /// The people behind the commits: one per name or address shared (two addresses under one

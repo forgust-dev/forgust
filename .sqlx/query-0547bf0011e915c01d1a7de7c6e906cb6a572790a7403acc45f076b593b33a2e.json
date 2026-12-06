@@ -1,0 +1,56 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "WITH ca AS (\n             SELECT author_email AS e, author_name AS n, min(day) AS f, max(day) AS l\n               FROM commit_activity WHERE project_id = ANY($1) GROUP BY 1, 2\n           ), recent AS (\n             SELECT DISTINCT e FROM ca WHERE l >= $2::timestamptz::date\n           ), kin AS (\n             SELECT e FROM recent\n             UNION\n             SELECT m.email FROM confirmed_emails c JOIN confirmed_emails m ON m.user_id = c.user_id WHERE c.email IN (SELECT e FROM recent)\n           ), names AS (\n             SELECT DISTINCT lower(trim(n)) AS n FROM ca JOIN kin USING (e) WHERE lower(trim(n)) <> ALL($3)\n           )\n           SELECT e AS \"email!\", n AS \"name!\", f AS \"first!\", l AS \"last!\" FROM ca\n            WHERE e IN (SELECT e FROM kin) OR lower(trim(n)) IN (SELECT n FROM names)\n            ORDER BY e, l, n",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "email!",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "commit_activity",
+            "name": "author_email"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "name!",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "commit_activity",
+            "name": "author_name"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "first!",
+        "type_info": "Date",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 3,
+        "name": "last!",
+        "type_info": "Date",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Int8Array",
+        "Timestamptz",
+        "TextArray"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      null,
+      null
+    ]
+  },
+  "hash": "0547bf0011e915c01d1a7de7c6e906cb6a572790a7403acc45f076b593b33a2e"
+}

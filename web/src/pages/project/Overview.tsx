@@ -410,7 +410,8 @@ const activityDays = () => 7 * (ACTIVITY_WEEKS - 1) + ((new Date().getUTCDay() +
 function useContributors(ctx: Ctx) {
   const qc = useQueryClient();
   const base = `/projects/${ctx.p.id}`;
-  const days = activityDays();
+  // once, as the page opens: a new day (past UTC midnight) is not a new query, nor a spinner
+  const [days] = useState(activityDays);
   const q = useQuery({
     queryKey: ["analytics", base, "contributors", days],
     queryFn: () => api.get<S["Contributors"]>(`${base}/analytics/contributors?days=${days}`),

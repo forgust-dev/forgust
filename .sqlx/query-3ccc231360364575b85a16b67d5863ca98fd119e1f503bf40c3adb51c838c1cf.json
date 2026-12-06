@@ -1,0 +1,52 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT f.day AS \"day!\", f.author_email AS \"email!\", f.author_name AS \"name!\"\n             FROM unnest($1::bigint[]) p(id),\n                  LATERAL (SELECT day, author_email, author_name FROM commit_activity\n                            WHERE project_id = p.id AND day >= DATE '1971-01-01' ORDER BY day LIMIT 100) f\n            ORDER BY 1",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "day!",
+        "type_info": "Date",
+        "origin": {
+          "Table": {
+            "table": "commit_activity",
+            "name": "day"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "email!",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "commit_activity",
+            "name": "author_email"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "name!",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "commit_activity",
+            "name": "author_name"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Int8Array"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      false
+    ]
+  },
+  "hash": "3ccc231360364575b85a16b67d5863ca98fd119e1f503bf40c3adb51c838c1cf"
+}

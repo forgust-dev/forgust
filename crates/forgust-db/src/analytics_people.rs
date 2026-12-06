@@ -159,7 +159,8 @@ pub struct Contributors {
     pub counted: bool,
     /// The history is longer than the count reads: only its newest commits count.
     pub truncated: bool,
-    /// The day of the default branch's first commit; none when the history is longer than the count reads.
+    /// The day of the default branch's first commit by a person (not a bot, nor dated before 1971);
+    /// none when the history is longer than the count reads.
     pub first_day: Option<NaiveDate>,
     /// Commits of the period on the default branch (merges and bots' left out).
     pub commits: i64,
@@ -211,9 +212,8 @@ pub async fn contributors(db: &sqlx::PgPool, projects: &[i64], since: DateTime<U
         r#"SELECT count(*) AS "n!", COALESCE(bool_or(truncated), false) AS "truncated!" FROM commit_activity_state WHERE project_id = ANY($1)"#,
         projects
     )
-    .fetch_one(db)
-    .await?;
-    let tally = tally(db, projects, since).await?;
+    .fetch_one(db);
+    let (state, tally, first_day) = futures::try_join!(state, tally(db, projects, since), first_human_day(db, projects))?;
     let reviewers = sqlx::query!(
         r#"WITH ev AS (
              -- as the health page's first review: of merge requests people (not bots) opened
@@ -269,7 +269,7 @@ pub async fn contributors(db: &sqlx::PgPool, projects: &[i64], since: DateTime<U
         // nothing to count (a group without readable projects) is counted too
         counted: projects.is_empty() || state.n > 0,
         truncated: state.truncated,
-        first_day: tally.first_day.filter(|_| !state.truncated),
+        first_day: first_day.filter(|_| !state.truncated),
         commits: commit_counts.iter().sum(),
         authors: authors.len() as i64,
         new_authors: authors.iter().filter(|a| a.first_day >= since_day).count() as i64,
@@ -317,14 +317,36 @@ pub async fn author_count(db: &sqlx::PgPool, project_id: i64, since: DateTime<Ut
 
 // ------------------------------------------------------------------ people
 
-/// Names and emails of bots, as the Smart View tells them (`forgust_assay`'s people): their
-/// commits are left out of the people and of their numbers, and listed apart.
+/// A name and email that say bot, as the Smart View tells them (`forgust_assay`'s people, the
+/// same rule): `[bot]` anywhere, or one of the bots' words as a whole word (a person at
+/// renovatebot.com or named Renovatelli is not one). Decided per name and email, so a person
+/// whose address once committed under a bot's name keeps their own commits.
 fn is_bot(name: &str, email: &str) -> bool {
     let s = format!("{name} {email}").to_lowercase();
-    ["[bot]", "dependabot", "renovate", "github-actions", "gitlab-bot", "forgust-bot"].iter().any(|b| s.contains(b))
+    s.contains("[bot]")
+        || s.split(|c: char| !(c.is_alphanumeric() || c == '-'))
+            .any(|w| matches!(w, "dependabot" | "renovate" | "renovate-bot" | "github-actions" | "gitlab-bot" | "forgust-bot"))
 }
 
-/// An email that committed to the default branch, all along.
+/// Names that many unrelated people commit under (git's defaults, system accounts, imports
+/// without an author), lowercased: never a reason to take two addresses for one person.
+const GENERIC_NAMES: &[&str] = &[
+    "root",
+    "admin",
+    "administrator",
+    "user",
+    "unknown",
+    "nobody",
+    "anonymous",
+    "ubuntu",
+    "debian",
+    "git",
+    "you",
+    "your name",
+    "(no author)",
+];
+
+/// An email that committed to the default branch as a person, all along.
 #[derive(Debug, Clone)]
 struct Address {
     email: String,
@@ -332,15 +354,14 @@ struct Address {
     last: NaiveDate,
     /// The name of its latest commit.
     name: String,
-    /// Every name it committed under.
-    names: Vec<String>,
 }
 
 /// Who is behind each address (the `.mailmap` was applied when its commits were counted): the
-/// addresses an account confirmed are one person, and so are addresses sharing a name (as the
-/// Smart View counts people), unless two accounts would become one. Each address' person, the
-/// people numbered from 0 in the order of their first address.
-fn people_of(addresses: &[&Address], accounts: &HashMap<String, String>) -> Vec<usize> {
+/// addresses an account confirmed are one person, and so are addresses whose latest name is
+/// the same (the Smart View's people too, but it also links an address' older names), unless two accounts would become one or the name
+/// is a generic one. Only the latest name: an address never links two names. Each address'
+/// person, the people numbered from 0 in the order of their first address.
+fn people_of(addresses: &[Address], accounts: &HashMap<String, String>) -> Vec<usize> {
     struct Sets<'a> {
         parent: Vec<usize>,
         account: Vec<Option<&'a str>>,
@@ -376,12 +397,10 @@ fn people_of(addresses: &[&Address], accounts: &HashMap<String, String>) -> Vec<
         }
     }
     for (i, a) in addresses.iter().enumerate() {
-        for name in &a.names {
-            let name = name.trim().to_lowercase();
-            if !name.is_empty() {
-                let first = *seen.entry(format!("name:{name}")).or_insert(i);
-                sets.join(first, i);
-            }
+        let name = a.name.trim().to_lowercase();
+        if !name.is_empty() && !GENERIC_NAMES.contains(&name.as_str()) {
+            let first = *seen.entry(format!("name:{name}")).or_insert(i);
+            sets.join(first, i);
         }
     }
     let mut number: HashMap<usize, usize> = HashMap::new();
@@ -405,34 +424,69 @@ struct Tally {
     people: Vec<Contributor>,
     weeks: Vec<ContributorWeek>,
     bots: Vec<Contributor>,
-    /// The first commit counted, of anyone.
-    first_day: Option<NaiveDate>,
 }
 
 async fn tally(db: &sqlx::PgPool, projects: &[i64], since: DateTime<Utc>) -> Result<Tally> {
-    let addresses: Vec<Address> = sqlx::query!(
-        r#"SELECT author_email AS "email!", min(day) AS "first!", max(day) AS "last!",
-                  (array_agg(author_name ORDER BY day DESC))[1] AS "name!", array_agg(DISTINCT author_name) AS "names!"
-             FROM commit_activity WHERE project_id = ANY($1)
-            GROUP BY author_email ORDER BY author_email"#,
-        projects
+    // each name and email that committed: those of the period, and those that can be the same
+    // people (an account's other addresses, the same name but a generic one), not the history's
+    let generic: Vec<String> = GENERIC_NAMES.iter().map(|n| n.to_string()).collect();
+    let pairs = sqlx::query!(
+        r#"WITH ca AS (
+             SELECT author_email AS e, author_name AS n, min(day) AS f, max(day) AS l
+               FROM commit_activity WHERE project_id = ANY($1) GROUP BY 1, 2
+           ), recent AS (
+             SELECT DISTINCT e FROM ca WHERE l >= $2::timestamptz::date
+           ), kin AS (
+             SELECT e FROM recent
+             UNION
+             SELECT m.email FROM confirmed_emails c JOIN confirmed_emails m ON m.user_id = c.user_id WHERE c.email IN (SELECT e FROM recent)
+           ), names AS (
+             SELECT DISTINCT lower(trim(n)) AS n FROM ca JOIN kin USING (e) WHERE lower(trim(n)) <> ALL($3)
+           )
+           SELECT e AS "email!", n AS "name!", f AS "first!", l AS "last!" FROM ca
+            WHERE e IN (SELECT e FROM kin) OR lower(trim(n)) IN (SELECT n FROM names)
+            ORDER BY e, l, n"#,
+        projects,
+        since,
+        &generic
     )
-    .fetch_all(db)
-    .await?
-    .into_iter()
-    .map(|r| Address { email: r.email, first: r.first, last: r.last, name: r.name, names: r.names })
-    .collect();
-    // the period's commits per address and week
+    .fetch_all(db);
+    // the period's commits per name, email and week
     let rows = sqlx::query!(
-        r#"SELECT author_email AS "email!", day - (EXTRACT(ISODOW FROM day)::int - 1) AS "week!", sum(commits)::bigint AS "commits!"
+        r#"SELECT author_email AS "email!", author_name AS "name!", day - (EXTRACT(ISODOW FROM day)::int - 1) AS "week!",
+                  sum(commits)::bigint AS "commits!"
              FROM commit_activity WHERE project_id = ANY($1) AND day >= $2::timestamptz::date
-            GROUP BY 1, 2"#,
+            GROUP BY 1, 2, 3"#,
         projects,
         since
     )
-    .fetch_all(db)
-    .await?;
-    let (bots, humans): (Vec<&Address>, Vec<&Address>) = addresses.iter().partition(|a| a.names.iter().any(|n| is_bot(n, &a.email)));
+    .fetch_all(db);
+    let (pairs, rows) = futures::try_join!(pairs, rows)?;
+    // a person's addresses, from the names and emails that are not a bot's (latest last: ORDER BY);
+    // the bots by name, their commits counted below
+    let mut humans: Vec<Address> = Vec::new();
+    let mut bot_pairs: HashSet<(&str, &str)> = HashSet::new();
+    let mut bot_tally: HashMap<&str, Contributor> = HashMap::new();
+    for r in &pairs {
+        if is_bot(&r.name, &r.email) {
+            bot_pairs.insert((&r.email, &r.name));
+            let b = bot_tally.entry(&r.name).or_insert_with(|| Contributor {
+                name: r.name.clone(),
+                username: None,
+                commits: 0,
+                first_day: r.first,
+            });
+            b.first_day = b.first_day.min(r.first);
+            continue;
+        }
+        match humans.last_mut() {
+            Some(a) if a.email == r.email => {
+                a.first = a.first.min(r.first);
+                (a.last, a.name) = (r.last, r.name.clone());
+            }
+            _ => humans.push(Address { email: r.email.clone(), first: r.first, last: r.last, name: r.name.clone() }),
+        }
+    }
     // their accounts, linked as commit pages link them
     let emails: Vec<String> = humans.iter().map(|a| a.email.clone()).collect();
     let accounts: HashMap<String, String> = crate::people::usernames_by_email(db, &emails).await?.into_iter().collect();
@@ -453,28 +507,21 @@ async fn tally(db: &sqlx::PgPool, projects: &[i64], since: DateTime<Utc>) -> Res
         c.username = c.username.take().or_else(|| accounts.get(&a.email).cloned());
     }
     let person: HashMap<&str, usize> = humans.iter().zip(&person_of).map(|(a, &p)| (a.email.as_str(), p)).collect();
-    let bot_of: HashMap<&str, &Address> = bots.iter().map(|a| (a.email.as_str(), *a)).collect();
     // the weeks, from the one the period starts in to this one (a commit dated later counts in it)
     let first_week = monday(since.date_naive());
     let last_week = monday(Utc::now().date_naive()).max(first_week);
     let mut weeks: Vec<(i64, HashSet<usize>)> = vec![(0, HashSet::new()); ((last_week - first_week).num_days() / 7 + 1) as usize];
-    let mut bot_tally: HashMap<String, Contributor> = HashMap::new();
-    for r in rows {
-        if let Some(&p) = person.get(r.email.as_str()) {
+    for r in &rows {
+        if bot_pairs.contains(&(r.email.as_str(), r.name.as_str())) {
+            if let Some(b) = bot_tally.get_mut(r.name.as_str()) {
+                b.commits += r.commits;
+            }
+        } else if let Some(&p) = person.get(r.email.as_str()) {
             people[p].0.commits += r.commits;
             let i = (((r.week.max(first_week) - first_week).num_days() / 7) as usize).min(weeks.len() - 1);
             let w = &mut weeks[i];
             w.0 += r.commits;
             w.1.insert(p);
-        } else if let Some(a) = bot_of.get(r.email.as_str()) {
-            let b = bot_tally.entry(a.name.clone()).or_insert_with(|| Contributor {
-                name: a.name.clone(),
-                username: None,
-                commits: 0,
-                first_day: a.first,
-            });
-            b.commits += r.commits;
-            b.first_day = b.first_day.min(a.first);
         }
     }
     let since_day = since.date_naive();
@@ -490,47 +537,78 @@ async fn tally(db: &sqlx::PgPool, projects: &[i64], since: DateTime<Utc>) -> Res
         .collect();
     let mut people: Vec<Contributor> = people.into_iter().map(|(c, _)| c).filter(|c| c.commits > 0).collect();
     people.sort_by(|a, b| b.commits.cmp(&a.commits).then_with(|| a.name.cmp(&b.name)));
-    let mut bots: Vec<Contributor> = bot_tally.into_values().collect();
+    let mut bots: Vec<Contributor> = bot_tally.into_values().filter(|b| b.commits > 0).collect();
     bots.sort_by(|a, b| b.commits.cmp(&a.commits).then_with(|| a.name.cmp(&b.name)));
-    Ok(Tally { people, weeks, bots, first_day: addresses.iter().map(|a| a.first).min() })
+    Ok(Tally { people, weeks, bots })
+}
+
+/// The day of the first commit by a person: not a bot's, nor one dated 1970 or before (an
+/// author date of 0, as some imports from other systems give). Each project's first days, from
+/// its index.
+async fn first_human_day(db: &sqlx::PgPool, projects: &[i64]) -> Result<Option<NaiveDate>> {
+    let first = sqlx::query!(
+        r#"SELECT f.day AS "day!", f.author_email AS "email!", f.author_name AS "name!"
+             FROM unnest($1::bigint[]) p(id),
+                  LATERAL (SELECT day, author_email, author_name FROM commit_activity
+                            WHERE project_id = p.id AND day >= DATE '1971-01-01' ORDER BY day LIMIT 100) f
+            ORDER BY 1"#,
+        projects
+    )
+    .fetch_all(db)
+    .await?;
+    Ok(first.into_iter().find(|r| !is_bot(&r.name, &r.email)).map(|r| r.day))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
+    fn addr(email: &str, name: &str) -> Address {
+        let day = NaiveDate::from_ymd_opt(2026, 1, 5).unwrap();
+        Address { email: email.into(), first: day, last: day, name: name.into() }
+    }
+
     #[test]
     fn one_person_per_account_or_name_never_two_accounts_in_one() {
-        let day = NaiveDate::from_ymd_opt(2026, 1, 5).unwrap();
-        let a = |email: &str, names: &[&str]| Address {
-            email: email.into(),
-            first: day,
-            last: day,
-            name: names[0].into(),
-            names: names.iter().map(|n| n.to_string()).collect(),
-        };
         let addresses = [
-            a("ada@home", &["Ada"]),
+            addr("ada@home", "Ada"),
             // the same name, written otherwise
-            a("ada@work", &["ada "]),
+            addr("ada@work", "ada "),
             // two people named Alex, each with an account
-            a("alex@rita", &["Alex"]),
-            a("alex@sam", &["Alex"]),
+            addr("alex@rita", "Alex"),
+            addr("alex@sam", "Alex"),
             // another name, but Rita's account
-            a("old@rita", &["R. Smith"]),
-            a("lone@x", &["Lone"]),
+            addr("old@rita", "R. Smith"),
+            addr("lone@x", "Lone"),
         ];
         let accounts: HashMap<String, String> =
             [("alex@rita", "rita"), ("alex@sam", "sam"), ("old@rita", "rita")].map(|(e, u)| (e.to_string(), u.to_string())).into();
-        let refs: Vec<&Address> = addresses.iter().collect();
-        assert_eq!(people_of(&refs, &accounts), [0, 0, 1, 2, 1, 3]);
+        assert_eq!(people_of(&addresses, &accounts), [0, 0, 1, 2, 1, 3]);
+    }
+
+    #[test]
+    fn generic_names_never_make_one_person() {
+        let addresses = [
+            addr("a@x", "Your Name"),
+            addr("b@y", "your name"),
+            addr("c@z", "root"),
+            addr("d@w", "root"),
+            addr("e@v", "Ada"),
+            addr("f@u", "Ada"),
+        ];
+        assert_eq!(people_of(&addresses, &HashMap::new()), [0, 1, 2, 3, 4, 4]);
     }
 
     #[test]
     fn bots_by_name_or_email() {
         assert!(is_bot("dependabot[bot]", "49699333+dependabot[bot]@users.noreply.github.com"));
         assert!(is_bot("Renovate Bot", "bot@renovateapp.com"));
+        assert!(is_bot("Renovate Bot", "maintainer@corp.example"));
+        assert!(is_bot("github-actions", "41898282+github-actions@users.noreply.github.com"));
         assert!(!is_bot("Ada", "ada@example.com"));
+        // a whole word, not a part of one
+        assert!(!is_bot("Jane", "jane@renovatebot.com"));
+        assert!(!is_bot("Marco Renovatelli", "marco@example.com"));
     }
 
     #[test]

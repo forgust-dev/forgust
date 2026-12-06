@@ -40,6 +40,19 @@ fn secs(t: &Value, key: &str) -> f64 {
     t[key].as_f64().unwrap_or_else(|| panic!("{key} in {t}"))
 }
 
+/// A date `days` ago, as git takes it.
+fn ago(days: i64) -> String {
+    (chrono::Utc::now() - chrono::Duration::days(days)).to_rfc3339()
+}
+
+/// A commit in `work` as someone else, dated `date`.
+async fn commit_as(work: &std::path::Path, name: &str, email: &str, date: &str, file: &str) {
+    std::fs::write(work.join(file), format!("{name} {date}\n")).unwrap();
+    must(git(work, &["add", file]).await);
+    let env = [("GIT_AUTHOR_NAME", name), ("GIT_AUTHOR_EMAIL", email), ("GIT_AUTHOR_DATE", date)];
+    must(git_env(work, &["commit", "-q", "-m", file], &env).await);
+}
+
 #[sqlx::test(migrator = "forgust_db::MIGRATOR")]
 async fn project_health(pool: sqlx::PgPool) {
     let srv = TestServer::start(pool).await;
@@ -491,28 +504,17 @@ async fn contributors(pool: sqlx::PgPool) {
     assert_eq!((empty["counted"].as_bool(), empty["commits"].as_i64()), (Some(true), Some(0)), "{empty}");
     let remote = srv.http_url("olivia", "olivia/people");
     let work = srv.work_dir("people");
-    // as someone else, `days` ago
-    let commit_as = |name: &'static str, email: &'static str, days: i64, file: &'static str| {
-        let work = work.clone();
-        async move {
-            let date = (chrono::Utc::now() - chrono::Duration::days(days)).to_rfc3339();
-            std::fs::write(work.join(file), format!("{name} {days}\n")).unwrap();
-            must(git(&work, &["add", file]).await);
-            let env = [("GIT_AUTHOR_NAME", name), ("GIT_AUTHOR_EMAIL", email), ("GIT_AUTHOR_DATE", date.as_str())];
-            must(git_env(&work, &["commit", "-q", "-m", file], &env).await);
-        }
-    };
     // Ada (the seed's two commits, today): new; Bob 200 days ago and today: returning;
     // Cy three times today, with an address Olivia confirmed
     seed_repo(&work).await;
-    commit_as("Bob", "bob@example.com", 200, "old.txt").await;
-    commit_as("Bob", "bob@example.com", 1, "bob.txt").await;
+    commit_as(&work, "Bob", "bob@example.com", &ago(200), "old.txt").await;
+    commit_as(&work, "Bob", "bob@example.com", &ago(1), "bob.txt").await;
     for f in ["c1", "c2", "c3"] {
-        commit_as("Cy", "OLIVIA@example.com", 2, f).await;
+        commit_as(&work, "Cy", "OLIVIA@example.com", &ago(2), f).await;
     }
     // a merge commit: not counted
     must(git(&work, &["checkout", "-q", "-b", "side"]).await);
-    commit_as("Cy", "olivia@example.com", 2, "side.txt").await;
+    commit_as(&work, "Cy", "olivia@example.com", &ago(2), "side.txt").await;
     must(git(&work, &["checkout", "-q", "main"]).await);
     must(git(&work, &["merge", "-q", "--no-ff", "-m", "merge side", "side"]).await);
     must(git(&work, &["push", "-q", &remote, "main"]).await);
@@ -577,26 +579,16 @@ async fn contributors_are_people(pool: sqlx::PgPool) {
     let base = format!("/api/v1/projects/{proj}");
     let remote = srv.http_url("olivia", "olivia/ids");
     let work = srv.work_dir("ids");
-    let commit_as = |name: &'static str, email: &'static str, days: i64, file: &'static str| {
-        let work = work.clone();
-        async move {
-            let date = (chrono::Utc::now() - chrono::Duration::days(days)).to_rfc3339();
-            std::fs::write(work.join(file), format!("{name} {days}\n")).unwrap();
-            must(git(&work, &["add", file]).await);
-            let env = [("GIT_AUTHOR_NAME", name), ("GIT_AUTHOR_EMAIL", email), ("GIT_AUTHOR_DATE", date.as_str())];
-            must(git_env(&work, &["commit", "-q", "-m", file], &env).await);
-        }
-    };
     // Ada: the seed's two commits, and one from home
     seed_repo(&work).await;
-    commit_as("Ada", "ada@home.example.com", 3, "a.txt").await;
+    commit_as(&work, "Ada", "ada@home.example.com", &ago(3), "a.txt").await;
     // Robert, whom a .mailmap will name Bob
-    commit_as("Robert", "robert@example.com", 3, "r.txt").await;
-    commit_as("Bob", "bob@example.com", 2, "b.txt").await;
+    commit_as(&work, "Robert", "robert@example.com", &ago(3), "r.txt").await;
+    commit_as(&work, "Bob", "bob@example.com", &ago(2), "b.txt").await;
     // two people named Alex, each with an account
-    commit_as("Alex", "rita@example.com", 2, "x1.txt").await;
-    commit_as("Alex", "sam@example.com", 2, "x2.txt").await;
-    commit_as("dependabot[bot]", "49699333+dependabot[bot]@users.noreply.github.com", 1, "dep.txt").await;
+    commit_as(&work, "Alex", "rita@example.com", &ago(2), "x1.txt").await;
+    commit_as(&work, "Alex", "sam@example.com", &ago(2), "x2.txt").await;
+    commit_as(&work, "dependabot[bot]", "49699333+dependabot[bot]@users.noreply.github.com", &ago(1), "dep.txt").await;
     must(git(&work, &["push", "-q", &remote, "main"]).await);
     wait_jobs(&srv.state).await;
 
@@ -626,6 +618,36 @@ async fn contributors_are_people(pool: sqlx::PgPool) {
     let c = owner.ok_get(&format!("{base}/analytics/contributors")).await;
     assert_eq!((c["commits"].as_i64(), c["authors"].as_i64()), (Some(8), Some(4)), "{c}");
     assert_eq!(people(&c), [("Ada".into(), None, 4), ("Bob".into(), None, 2), alex("rita"), alex("sam")]);
+}
+
+/// A generic name (`root`) never makes two people one; a bot's name on a person's address is
+/// the bot's commits, not the person's; a commit dated 1970 is not the project's start.
+#[sqlx::test(migrator = "forgust_db::MIGRATOR")]
+async fn contributors_generic_names_and_bots_on_a_person(pool: sqlx::PgPool) {
+    let srv = TestServer::start(pool).await;
+    let owner = srv.user("olivia", false).await;
+    let proj = owner.ok_post("/api/v1/projects", json!({ "name": "Who", "path": "who" })).await["id"].as_i64().unwrap();
+    let remote = srv.http_url("olivia", "olivia/who");
+    let work = srv.work_dir("who");
+    seed_repo(&work).await;
+    commit_as(&work, "Ada", "ada@old.example.com", "1970-01-01T00:00:00Z", "old.txt").await;
+    commit_as(&work, "root", "root@build-1.example.com", &ago(2), "r1.txt").await;
+    commit_as(&work, "root", "root@build-2.example.com", &ago(2), "r2.txt").await;
+    // a self-hosted Renovate committing with its maintainer's email
+    commit_as(&work, "Maya", "maya@corp.example.com", &ago(3), "m.txt").await;
+    commit_as(&work, "Renovate Bot", "maya@corp.example.com", &ago(1), "dep.txt").await;
+    must(git(&work, &["push", "-q", &remote, "main"]).await);
+    wait_jobs(&srv.state).await;
+
+    let c = owner.ok_get(&format!("/api/v1/projects/{proj}/analytics/contributors")).await;
+    let names = |list: &Value| -> Vec<(String, i64)> {
+        list.as_array().unwrap().iter().map(|p| (p["name"].as_str().unwrap().into(), p["commits"].as_i64().unwrap())).collect()
+    };
+    let n = |name: &str, commits| (name.to_string(), commits);
+    assert_eq!(names(&c["top"]), [n("Ada", 2), n("Maya", 1), n("root", 1), n("root", 1)], "{c}");
+    assert_eq!(names(&c["bots"]), [n("Renovate Bot", 1)], "{c}");
+    let first = (chrono::Utc::now() - chrono::Duration::days(3)).date_naive().to_string();
+    assert_eq!(c["first_day"].as_str(), Some(first.as_str()), "{c}");
 }
 
 /// A group's analytics (FOR-32, FOR-41): its projects and those of its
