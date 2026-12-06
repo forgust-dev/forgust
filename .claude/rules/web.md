@@ -12,7 +12,7 @@ paths:
 - Counter: a small grey number right after what it counts (`.tab-count`, `.section-count`); only unread (`.inbox-count`) is colored
 - People: an `Avatar` each, side by side (`.avatars`); in a small card, overlapping and ringed with the card's color (`.avatars.overlap`), each leading to its profile, the others a counter after them (`+3`)
 - Tones (`Tone` in `components/ui.tsx`, tokens in `src/styles.css` with `-soft` and dark values): `ok` green fine, `danger` red broke, `warn` amber waits or needs care, `info` blue runs, `merged` violet, `neutral` grey nothing to say
-- Something copied: its button's icon or word fades into a green check for a moment (`CopyIcon`, `CopyLabel`, `.copy-swap`; Markdown's code blocks the same), the same everywhere
+- Something copied: its button's icon or word fades into a green check for a moment (`CopyIcon`, `CopyLabel`, `.copy-swap`; Markdown's code blocks the same), the same everywhere; only once the copy went through (`useCopy`, `copyText`: `execCommand` where there is no clipboard API, over plain HTTP); refused, a red cross and "Failed", and the text it held, where the page shows it, selected to copy by hand
 - Taking access away (removing a member, unsharing a group) asks first (`useConfirm`), saying who loses what
 - A select's list takes its box's text size (`useBoxFont`, `components/controls.tsx`)
 - Orange (`--accent`) means interaction only (links, focus, selected, current, unread), never a state, attribute, count, progress or decoration. Exceptions: logo, contribution heatmap, a project tile without a picture, folder icons, the page-loading bar

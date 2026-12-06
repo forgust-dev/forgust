@@ -1,6 +1,6 @@
 import { AlertTriangle, Archive, Ban, Bell, CircleCheck, CircleX, Clock, Copy, GitBranch, GitMerge, Globe, HardDrive, Loader2, Lock, Milestone, Pencil, Plus, Shield, ShieldAlert, Star, Tag, Trash2, UserRound, type LucideIcon } from "lucide-react";
 import { useState } from "react";
-import { Avatar, Badge, Card, Field, ListHead, Section, StateBadge, Stat, type Tone } from "../components/ui";
+import { Avatar, Badge, Card, CopyIcon, CopyLabel, Field, ListHead, Section, StateBadge, Stat, type Copied, type Tone } from "../components/ui";
 import { EmptyRow, ListSection, SaveRow, SettingSwitch, useSaved } from "../components/settings";
 import { FormActions, useJustAdded } from "../components/FormDialog";
 import { StateMark, StateOf, issueLook, mrLook } from "../components/states";
@@ -13,6 +13,9 @@ import { ColumnChart, Distribution, Gantt, LineChart, Timeline, percent, span } 
 import * as charts from "../components/charts";
 import { ActivityCard } from "./project/Overview";
 import { bytes, type S } from "../api/client";
+
+/** something copied, as its button shows it: idle, copied, refused */
+const COPY_STATES: Copied[] = [null, "copied", "failed"];
 
 /** Each tone, what it says, and its usual icon. */
 const TONES: [Tone, string, LucideIcon][] = [
@@ -205,6 +208,19 @@ export function UiKit() {
             <button type="button" className="btn small" disabled>
               Share
             </button>
+          </div>
+          {/* something copied: idle, copied, refused */}
+          <div className="ui-kit-row">
+            {COPY_STATES.map((c) => (
+              <button key={c ?? "idle"} type="button" className="btn small">
+                <CopyLabel copied={c} />
+              </button>
+            ))}
+            {COPY_STATES.map((c) => (
+              <button key={c ?? "idle"} type="button" className="icon-btn" title="Copy" aria-label="Copy">
+                <CopyIcon copied={c} size={14} />
+              </button>
+            ))}
           </div>
           <div className="ui-kit-row">
             <button type="button" className="link-btn small">

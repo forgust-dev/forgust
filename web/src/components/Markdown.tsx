@@ -3,6 +3,7 @@ import { useLocation, useNavigate } from "react-router-dom";
 import { TableOfContents } from "lucide-react";
 import { useToast } from "../shell/toast";
 import { Menu } from "./controls";
+import { COPY_FAILED_MS, copyText, selectText } from "./ui";
 
 /** Markdown the server rendered and sanitized. Math (`$x$`, ```math) and Mermaid
  * diagrams are drawn here, loading KaTeX or Mermaid only on pages that have some. A code block
@@ -50,12 +51,10 @@ export function Markdown({ html, className }: { html: string; className?: string
       e.preventDefault();
       goToSection(el, frag);
       // a heading's own link: its address, to share
-      if (a.classList.contains("anchor") && navigator.clipboard) {
+      // (refused, the address bar holds it)
+      if (a.classList.contains("anchor")) {
         const name = a.parentElement?.textContent?.trim();
-        navigator.clipboard.writeText(location.href).then(
-          () => ok(name ? `Link to “${name}” copied` : "Link copied"),
-          () => {},
-        );
+        void copyText(location.href).then((copied) => copied && ok(name ? `Link to “${name}” copied` : "Link copied"));
       }
     };
     // an address typed or followed to a section of this text (of the first, when several
@@ -146,9 +145,8 @@ function revealHash(root: HTMLElement): (() => void) | undefined {
 }
 
 /** A button to copy each code block (not a diagram, math, or a suggested change, which have their
- * own); where the browser cannot copy (an `http://` address but localhost), none. */
+ * own). */
 function copyButtons(root: HTMLElement) {
-  if (!navigator.clipboard) return;
   for (const code of root.querySelectorAll<HTMLElement>("pre > code")) {
     const pre = code.parentElement!;
     if (pre.parentElement?.classList.contains("code-block")) continue;
@@ -167,23 +165,26 @@ function copyButtons(root: HTMLElement) {
 }
 
 async function copyCode(b: HTMLButtonElement) {
-  const text = b.parentElement?.querySelector("pre")?.textContent ?? "";
-  try {
-    // without the block's last line break: a pasted command waits for Enter
-    await navigator.clipboard.writeText(text.replace(/\n$/, ""));
-  } catch {
-    return;
-  }
-  b.classList.add("copied");
-  b.title = "Copied";
-  b.setAttribute("aria-label", "Copied");
+  const pre = b.parentElement?.querySelector("pre");
+  // without the block's last line break: a pasted command waits for Enter
+  const copied = await copyText((pre?.textContent ?? "").replace(/\n$/, ""));
+  // refused: the code is selected, to copy by hand
+  if (!copied) selectText(pre?.querySelector("code") ?? null);
+  const word = copied ? "Copied" : "Copy failed";
+  b.classList.toggle("copied", copied);
+  b.classList.toggle("failed", !copied);
+  b.title = word;
+  b.setAttribute("aria-label", word);
   clearTimeout(Number(b.dataset.timer));
   b.dataset.timer = String(
-    setTimeout(() => {
-      b.classList.remove("copied");
-      b.title = "Copy";
-      b.setAttribute("aria-label", "Copy the code");
-    }, 1500),
+    setTimeout(
+      () => {
+        b.classList.remove("copied", "failed");
+        b.title = "Copy";
+        b.setAttribute("aria-label", "Copy the code");
+      },
+      copied ? 1500 : COPY_FAILED_MS,
+    ),
   );
 }
 

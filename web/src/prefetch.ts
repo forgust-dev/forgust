@@ -70,6 +70,7 @@ export const keys = {
   resolve: (pid: number, refAndPath: string) => ["resolve-ref", pid, refAndPath] as const,
   tree: (pid: number, commit: string, path: string) => ["tree", pid, commit, path] as const,
   blob: (pid: number, commit: string, path: string, ref: string) => ["blob", pid, commit, path, ref] as const,
+  raw: (pid: number, commit: string, path: string) => ["raw", pid, commit, path] as const,
   mr: (pid: number, iid: number) => ["mr", pid, iid] as const,
   group: (id: number) => ["group", id] as const,
   /** what needs attention in a project: the menu's notes and the Overview's For you */
@@ -82,6 +83,9 @@ export const fetchers = {
   resolve: (pid: number, refAndPath: string) => api.get<S["RefResolved"]>(`${base(pid)}/resolve${qs({ path: refAndPath })}`),
   tree: (pid: number, commit: string, path: string) => api.get<S["TreeResponse"]>(`${base(pid)}/tree${qs({ ref: commit, path })}`),
   blob: (pid: number, ref: string, path: string) => api.get<S["BlobResponse"]>(`${base(pid)}/blob${qs({ ref, path })}`),
+  /** a file as it is, byte for byte (what an edit or a copy takes), as text */
+  raw: (pid: number, ref: string, path: string) =>
+    fetch(`/api/v1${base(pid)}/raw${qs({ ref, path })}`, { credentials: "same-origin" }).then((r) => (r.ok ? r.text() : Promise.reject(new Error(`could not load the file (${r.status})`)))),
   mr: (pid: number, iid: number) => api.get<S["MrDetail"]>(`/projects/${pid}/merge_requests/${iid}`),
   project: (id: number) => api.get<S["ProjectDetail"]>(`/projects/${id}`),
   pathResolve: (path: string) => api.get<S["Resolved"]>(`/resolve${qs({ path })}`),

@@ -9,6 +9,7 @@ import { useResolved } from "./Code";
 import { CommitTarget, useCommit } from "./commitTarget";
 import type { Ctx } from "./Project";
 import { chunk } from "../../lazy";
+import { fetchers } from "../../prefetch";
 import { usePageTitle } from "../../shell/title";
 
 // fetched while the file loads (see `Editor`); deleting a file never needs it
@@ -48,8 +49,8 @@ function Editor({ ctx, res, mode }: { ctx: Ctx; res: S["RefResolved"]; mode: Mod
   // the file as it is now (raw, so it is byte for byte what gets edited)
   useEffect(() => {
     if (mode !== "edit") return;
-    fetch(`/api/v1/projects/${ctx.p.id}/repository/raw${qs({ ref: base, path: res.path })}`, { credentials: "same-origin" })
-      .then((r) => (r.ok ? r.text() : Promise.reject(new Error(`could not load the file (${r.status})`))))
+    fetchers
+      .raw(ctx.p.id, base, res.path)
       .then((t) => {
         setContent(assay ? applyAssayEdit(t, assay) : t);
         setLoaded(true);

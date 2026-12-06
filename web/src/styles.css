@@ -1090,7 +1090,7 @@ a.milestone-chip:hover {
 }
 /* something copied (ui.tsx CopyIcon, CopyLabel; Markdown's code blocks below): what the button
    shows fades into a green check (the copy went well: green is what is fine) for a moment, and
-   back, in one cell, so the button keeps its width */
+   back, in one cell, so the button keeps its width; a red cross when the browser refused */
 .copy-swap {
   display: inline-grid;
   place-items: center;
@@ -1103,20 +1103,35 @@ a.milestone-chip:hover {
     opacity 150ms var(--ease-out),
     visibility 150ms;
 }
-.copy-done {
+.copy-done,
+.copy-fail {
   color: var(--ok);
   opacity: 0;
   visibility: hidden;
+}
+.copy-fail {
+  color: var(--danger);
 }
 .copy-swap[data-copied] > .copy-idle {
   opacity: 0;
   visibility: hidden;
 }
-.copy-swap[data-copied] > .copy-done {
+.copy-swap[data-copied="copied"] > .copy-done,
+.copy-swap[data-copied="failed"] > .copy-fail {
   opacity: 1;
   visibility: visible;
 }
-.copy-label > .copy-done {
+/* the field a copy goes through where the browser has no clipboard API (ui.tsx copyText) */
+.copy-buffer {
+  position: fixed;
+  top: 0;
+  left: -9999px;
+  opacity: 0;
+  /* iOS zooms in on a field under 16px that takes the focus */
+  font-size: 16px;
+}
+.copy-label > .copy-done,
+.copy-label > .copy-fail {
   display: inline-flex;
   align-items: center;
   gap: 4px;
@@ -1189,6 +1204,7 @@ a.milestone-chip:hover {
   /* lucide's copy, check and link, for the buttons and links added to a text */
   --icon-copy: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Crect width='14' height='14' x='8' y='8' rx='2' ry='2'/%3E%3Cpath d='M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2'/%3E%3C/svg%3E");
   --icon-check: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M20 6 9 17l-5-5'/%3E%3C/svg%3E");
+  --icon-x: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M18 6 6 18'/%3E%3Cpath d='m6 6 12 12'/%3E%3C/svg%3E");
   --icon-link: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71'/%3E%3Cpath d='M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71'/%3E%3C/svg%3E");
   line-height: 1.6;
   overflow-wrap: break-word;
@@ -1408,15 +1424,19 @@ a.milestone-chip:hover {
   mask-image: var(--icon-check);
   opacity: 0;
 }
-.markdown .code-copy.copied::before {
+.markdown .code-copy.failed::after {
+  background: var(--danger);
+  mask-image: var(--icon-x);
+}
+.markdown .code-copy:is(.copied, .failed)::before {
   opacity: 0;
 }
-.markdown .code-copy.copied::after {
+.markdown .code-copy:is(.copied, .failed)::after {
   opacity: 1;
 }
 .markdown .code-block:hover > .code-copy,
 .markdown .code-copy:focus-visible,
-.markdown .code-copy.copied {
+.markdown .code-copy:is(.copied, .failed) {
   opacity: 1;
 }
 @media (hover: none) {

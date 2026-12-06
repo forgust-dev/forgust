@@ -1,5 +1,5 @@
-import { Component, createContext, useContext, useEffect, useLayoutEffect, useRef, useState, type FormEvent, type InputHTMLAttributes, type ReactNode } from "react";
-import { Check, Copy, Eye, EyeOff, Loader2, Lock, Search, type LucideIcon } from "lucide-react";
+import { Component, createContext, useContext, useEffect, useLayoutEffect, useRef, useState, type FormEvent, type InputHTMLAttributes, type ReactNode, type RefObject } from "react";
+import { Check, Copy, Eye, EyeOff, Loader2, Lock, Search, X, type LucideIcon } from "lucide-react";
 import { Link, NavLink } from "react-router-dom";
 import { ApiError, LEVELS, bytes } from "../api/client";
 import { AS_TYPED, Select } from "./controls";
@@ -221,15 +221,94 @@ export function Tabs({ items }: { items: { to: string; label: string; end?: bool
   );
 }
 
-/** `[copied, copy]`: copy text (or what a function yields) and say so for a moment. */
-export function useCopy(ms = 1200): [boolean, (text: string | (() => Promise<string>)) => Promise<void>] {
-  const [copied, setCopied] = useState(false);
+/**
+ * Puts `text` on the clipboard; false when the browser would not. Over plain HTTP (but
+ * localhost) there is no `navigator.clipboard`, and it may refuse: then the old way, a
+ * selected hidden field and `execCommand("copy")`.
+ */
+export async function copyText(text: string): Promise<boolean> {
+  if (navigator.clipboard) {
+    try {
+      await navigator.clipboard.writeText(text);
+      return true;
+    } catch {
+      // refused: the old way may still work
+    }
+  }
+  return execCopy(text);
+}
+
+function execCopy(text: string): boolean {
+  const back = document.activeElement instanceof HTMLElement && document.activeElement !== document.body ? document.activeElement : null;
+  const sel = document.getSelection();
+  const ranges = sel ? Array.from({ length: sel.rangeCount }, (_, i) => sel.getRangeAt(i)) : [];
+  const area = document.createElement("textarea");
+  area.value = text;
+  // no keyboard on a phone
+  area.readOnly = true;
+  area.setAttribute("aria-hidden", "true");
+  area.tabIndex = -1;
+  area.className = "copy-buffer";
+  // beside what has the focus, else in the window on top (Safari and Firefox on a Mac do not
+  // focus a clicked button): a window's focus trap keeps it from the rest of the page
+  const windows = document.querySelectorAll('[role="dialog"], [role="alertdialog"]');
+  (back?.parentElement ?? windows[windows.length - 1] ?? document.body).append(area);
+  area.focus({ preventScroll: true });
+  // (what iOS needs: select() is not enough there)
+  area.setSelectionRange(0, text.length);
+  let ok = false;
+  try {
+    ok = document.execCommand("copy");
+  } catch {
+    // refused
+  }
+  area.remove();
+  back?.focus({ preventScroll: true });
+  if (sel) {
+    sel.removeAllRanges();
+    for (const r of ranges) sel.addRange(r);
+  }
+  return ok;
+}
+
+/** Selects what `el` shows (a field's value, else its text), for a copy by hand once copying failed. */
+export function selectText(el: HTMLElement | null) {
+  if (!el) return;
+  if (el instanceof HTMLInputElement || el instanceof HTMLTextAreaElement) {
+    el.focus();
+    el.select();
+    return;
+  }
+  const sel = document.getSelection();
+  sel?.selectAllChildren(el);
+}
+
+/** What a copy button shows: nothing yet, a copy that went through, or one the browser refused. */
+export type Copied = "copied" | "failed" | null;
+
+/** How long a refused copy says so: longer than a done one, it is read, and the text copied by hand. */
+export const COPY_FAILED_MS = 4000;
+
+/**
+ * `[copied, copy, shown]`: copy text (or what a function yields, already at hand: a browser lets
+ * a page copy only just after the click) and say for a moment whether it went through; `copy`
+ * resolves to that too. Refused, what `shown` is on (the field or block showing the text) is
+ * selected, to copy by hand.
+ */
+export function useCopy<E extends HTMLElement = HTMLElement>(ms = 1200): [Copied, (text: string | (() => Promise<string>)) => Promise<boolean>, RefObject<E | null>] {
+  const [copied, setCopied] = useState<Copied>(null);
+  const shown = useRef<E>(null);
+  const timer = useRef<ReturnType<typeof setTimeout>>(undefined);
+  useEffect(() => () => clearTimeout(timer.current), []);
   const copy = async (text: string | (() => Promise<string>)) => {
-    await navigator.clipboard?.writeText(typeof text === "string" ? text : await text());
-    setCopied(true);
-    setTimeout(() => setCopied(false), ms);
+    const ok = await (typeof text === "string" ? copyText(text) : text().then(copyText, () => false));
+    if (!ok) selectText(shown.current);
+    setCopied(ok ? "copied" : "failed");
+    clearTimeout(timer.current);
+    timer.current = setTimeout(() => setCopied(null), ok ? ms : COPY_FAILED_MS);
+    return ok;
   };
-  return [copied, copy];
+  return [copied, copy, shown];
 }
 
 /** `v`, once it has stopped changing for `ms`. */
@@ -243,41 +322,43 @@ export function useDebounced<T>(v: T, ms: number) {
 }
 
 export function CopyField({ value }: { value: string }) {
-  const [copied, copy] = useCopy();
+  const [copied, copy, shown] = useCopy<HTMLInputElement>();
   return (
     <div className="clone">
-      <input readOnly value={value} onFocus={(e) => e.currentTarget.select()} aria-label="Copy value" />
-      <button
-        className="btn"
-        type="button"
-        onClick={() => copy(value)}
-      >
+      <input ref={shown} readOnly value={value} onFocus={(e) => e.currentTarget.select()} aria-label="Copy value" />
+      <button className="btn" type="button" onClick={() => copy(value)}>
         <CopyLabel copied={copied} />
       </button>
     </div>
   );
 }
 
-/** "Copy", or for a moment a green check and "Copied", in one cell: the button keeps its width,
- *  nothing beside it moves, and one fades into the other (`.copy-swap`, as `CopyIcon`). */
-export function CopyLabel({ copied }: { copied: boolean }) {
+/** "Copy", or for a moment a green check and "Copied" (a red cross and "Failed" when the browser
+ *  refused), in one cell: the button keeps its width, nothing beside it moves, and one fades into
+ *  the other (`.copy-swap`, as `CopyIcon`). */
+export function CopyLabel({ copied }: { copied: Copied }) {
   return (
-    <span className="copy-swap copy-label" data-copied={copied || undefined}>
+    <span className="copy-swap copy-label" data-copied={copied ?? undefined}>
       <span className="copy-idle">Copy</span>
       <span className="copy-done">
         <Check size={13} aria-hidden /> Copied
+      </span>
+      <span className="copy-fail">
+        <X size={13} aria-hidden /> Failed<span className="visually-hidden"> to copy</span>
       </span>
     </span>
   );
 }
 
 /** A copy button's icon (`icon`, the copy sign by default), which fades into a green check for a
- *  moment once copied, and back: the same everywhere something is copied. */
-export function CopyIcon({ copied, size, icon: Icon = Copy }: { copied: boolean; size: number; icon?: LucideIcon }) {
+ *  moment once copied (a red cross when the browser refused), and back: the same everywhere
+ *  something is copied. */
+export function CopyIcon({ copied, size, icon: Icon = Copy }: { copied: Copied; size: number; icon?: LucideIcon }) {
   return (
-    <span className="copy-swap" data-copied={copied || undefined}>
+    <span className="copy-swap" data-copied={copied ?? undefined}>
       <Icon size={size} className="copy-idle" aria-hidden />
       <Check size={size} className="copy-done" aria-hidden />
+      <X size={size} className="copy-fail" aria-hidden />
     </span>
   );
 }

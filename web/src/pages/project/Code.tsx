@@ -3,7 +3,7 @@ import { Link, useLocation, useNavigate, useNavigationType } from "react-router-
 import { keepPreviousData, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useWindowVirtualizer } from "@tanstack/react-virtual";
 import { ancestors, api, bytes, parentOf, qs, refLink, refName, shortAgo, timeAgo, type S, filesLink } from "../../api/client";
-import { Avatar, Badge, CopyField, CopyIcon, GitPerson, Q, useCopy } from "../../components/ui";
+import { Avatar, Badge, COPY_FAILED_MS, CopyField, CopyIcon, GitPerson, Q, useCopy, type Copied } from "../../components/ui";
 import { Menu as BMenu } from "@base-ui/react/menu";
 import { Popover, Segmented, Select } from "../../components/controls";
 import { type Ctx } from "./Project";
@@ -768,11 +768,19 @@ function BlameLines({ ctx, res, lines, wrap }: { ctx: Ctx; res: S["RefResolved"]
 
 /** A phone's ⋯ in a file's head: what its icons do on a wider screen. A copy says so in its
  *  entry, the green check, then the menu closes. */
-function BlobMore({ ctx, res, name, text, raw, onCopy, copied, onCopyLink, linkCopied }: { ctx: Ctx; res: S["RefResolved"]; name: string; text: boolean; raw: string; onCopy: () => Promise<void>; copied: boolean; onCopyLink: () => Promise<void>; linkCopied: boolean }) {
+function BlobMore({ ctx, res, name, text, raw, onCopy, onOpen, copied, onCopyLink, linkCopied }: { ctx: Ctx; res: S["RefResolved"]; name: string; text: boolean; raw: string; onCopy: () => Promise<boolean>; onOpen: () => void; copied: Copied; onCopyLink: () => Promise<boolean>; linkCopied: Copied }) {
   const [open, setOpen] = useState(false);
-  const thenClose = (p: Promise<void>) => p.then(() => window.setTimeout(() => setOpen(false), 900));
+  // a refused copy's cross stays longer
+  const thenClose = (p: Promise<boolean>) => p.then((ok) => window.setTimeout(() => setOpen(false), ok ? 900 : COPY_FAILED_MS));
   return (
-    <BMenu.Root open={open} onOpenChange={setOpen} modal={false}>
+    <BMenu.Root
+      open={open}
+      onOpenChange={(o) => {
+        setOpen(o);
+        if (o) onOpen();
+      }}
+      modal={false}
+    >
       <BMenu.Trigger className="icon-btn blob-more" title="More" aria-label="More on this file">
         <MoreHorizontal size={16} />
       </BMenu.Trigger>
@@ -816,6 +824,7 @@ function BlobView({ ctx, res, blame }: { ctx: Ctx; res: S["RefResolved"]; blame:
   const { panel } = useFilesTree();
   const navigate = useNavigate();
   const loc = useLocation();
+  const qc = useQueryClient();
   const b = useQuery({
     queryKey: keys.blob(ctx.p.id, res.commit, res.path, res.ref),
     queryFn: () => fetchers.blob(ctx.p.id, res.ref, res.path),
@@ -827,13 +836,18 @@ function BlobView({ ctx, res, blame }: { ctx: Ctx; res: S["RefResolved"]; blame:
   });
   const [view, setView] = useState<"preview" | "code">("preview");
   const [wrap, setWrap] = usePref("code.wrap", false);
-  const [copied, copyText] = useCopy(1500);
+  const [copied, copyFile] = useCopy(1500);
   const [pathCopied, copyPath] = useCopy(1500);
   const [linkCopied, copyLink] = useCopy(1500);
   const raw = refLink(ctx.web, "raw", res.ref, res.path);
   // a link that keeps showing this, whatever the branch becomes: this commit, and the lines picked
   const permalink = () => `${location.origin}${refLink(ctx.web, "blob", res.commit, res.path)}${/^#L\d/.test(location.hash) ? location.hash : ""}`;
-  const copy = () => copyText(() => fetch(raw, { credentials: "same-origin" }).then((r) => r.text()));
+  // the file's text at this commit, fetched once (from a hover or the focus on its copy button,
+  // or the menu holding it opening): a browser lets a page copy only just after the click, so the
+  // copy itself waits on nothing
+  const rawQuery = { queryKey: keys.raw(ctx.p.id, res.commit, res.path), queryFn: () => fetchers.raw(ctx.p.id, res.commit, res.path), staleTime: Infinity };
+  const prefetchRaw = () => void qc.prefetchQuery(rawQuery);
+  const copy = () => copyFile(() => qc.fetchQuery(rawQuery));
   const lastCommit = last.data?.[0];
   // Code and Blame are one page at two addresses; the lines picked stay picked
   const show = (v: View) => {
@@ -914,7 +928,7 @@ function BlobView({ ctx, res, blame }: { ctx: Ctx; res: S["RefResolved"]; blame:
                     </Link>
                   )}
                   {text && (
-                    <button className="icon-btn" onClick={copy} title="Copy the file's contents" aria-label="Copy the file's contents">
+                    <button className="icon-btn" onClick={copy} onPointerEnter={prefetchRaw} onFocus={prefetchRaw} title="Copy the file's contents" aria-label="Copy the file's contents">
                       <CopyIcon copied={copied} size={16} />
                     </button>
                   )}
@@ -925,7 +939,7 @@ function BlobView({ ctx, res, blame }: { ctx: Ctx; res: S["RefResolved"]; blame:
                     <Download size={16} />
                   </a>
                 </span>
-                <BlobMore ctx={ctx} res={res} name={blob.name} text={text} raw={raw} onCopy={copy} copied={copied} onCopyLink={() => copyLink(permalink())} linkCopied={linkCopied} />
+                <BlobMore ctx={ctx} res={res} name={blob.name} text={text} raw={raw} onCopy={copy} onOpen={prefetchRaw} copied={copied} onCopyLink={() => copyLink(permalink())} linkCopied={linkCopied} />
               </div>
               {lastCommit && <FileCommit ctx={ctx} c={lastCommit} />}
               {preview ? (

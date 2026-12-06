@@ -42,7 +42,7 @@ export function Registry({ ctx }: { ctx: Ctx }) {
 
 function HowTo({ info }: { info: S["RegistryInfo"] }) {
   const lines = [`docker login ${info.host}`, `docker build -t ${info.image} .`, `docker push ${info.image}`];
-  const [copied, copy] = useCopy();
+  const [copied, copy, shown] = useCopy<HTMLPreElement>();
   return (
     <details className="card registry-howto">
       <summary>Push an image</summary>
@@ -50,7 +50,7 @@ function HowTo({ info }: { info: S["RegistryInfo"] }) {
         Sign in with your username and a personal access token (or your password without two-factor authentication). CI jobs use
         $CI_REGISTRY_USER and $CI_REGISTRY_PASSWORD.
       </p>
-      <pre className="mono small">{lines.join("\n")}</pre>
+      <pre ref={shown} className="mono small">{lines.join("\n")}</pre>
       <button className="btn small" onClick={() => copy(lines.join("\n"))}>
         <CopyLabel copied={copied} />
       </button>

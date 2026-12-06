@@ -736,7 +736,7 @@ function CredentialRow({
 
 /** Codes just made: to save now, they are not shown again. */
 function NewRecoveryCodes({ codes, onDone }: { codes: string[]; onDone: () => void }) {
-  const [copied, copy] = useCopy();
+  const [copied, copy, shown] = useCopy<HTMLPreElement>();
   const text = codes.join("\n") + "\n";
   return (
     <div className="alert ok stack">
@@ -744,7 +744,7 @@ function NewRecoveryCodes({ codes, onDone }: { codes: string[]; onDone: () => vo
       <p style={{ margin: 0 }}>
         Each one signs you in once if you lose your authenticator. Keep them somewhere safe, apart from your password: they are not shown again.
       </p>
-      <pre className="recovery-codes">{text}</pre>
+      <pre ref={shown} className="recovery-codes">{text}</pre>
       <div className="row">
         <button type="button" className="btn small" onClick={() => copy(text)}>
           <CopyLabel copied={copied} />
