@@ -298,17 +298,19 @@ pub struct MarkdownExtras<'a> {
 struct FencedCode<'a>(&'a Highlighter);
 
 impl comrak::adapters::SyntaxHighlighterAdapter for FencedCode<'_> {
-    fn write_highlighted(&self, out: &mut dyn std::fmt::Write, lang: Option<&str>, code: &str) -> std::fmt::Result {
-        match lang.and_then(|l| self.0.highlight_block(l, code)) {
+    fn write_highlighted(&self, out: &mut dyn std::fmt::Write, h: &comrak::adapters::SyntaxHighlightMeta<'_>) -> std::fmt::Result {
+        let lang = Some(h.lang).filter(|l| !l.is_empty());
+        match lang.and_then(|l| self.0.highlight_block(l, h.code)) {
             Some(html) => out.write_str(&html),
-            None => out.write_str(&escape_html(code)),
+            None => out.write_str(&escape_html(h.code)),
         }
     }
 
     fn write_pre_tag(
         &self,
         out: &mut dyn std::fmt::Write,
-        attributes: std::collections::HashMap<&'static str, std::borrow::Cow<'_, str>>,
+        _: &comrak::adapters::SyntaxHighlightMeta<'_>,
+        attributes: std::collections::BTreeMap<&str, std::borrow::Cow<'_, str>>,
     ) -> std::fmt::Result {
         write_tag(out, "pre", attributes)
     }
@@ -316,20 +318,19 @@ impl comrak::adapters::SyntaxHighlighterAdapter for FencedCode<'_> {
     fn write_code_tag(
         &self,
         out: &mut dyn std::fmt::Write,
-        attributes: std::collections::HashMap<&'static str, std::borrow::Cow<'_, str>>,
+        _: &comrak::adapters::SyntaxHighlightMeta<'_>,
+        attributes: std::collections::BTreeMap<&str, std::borrow::Cow<'_, str>>,
     ) -> std::fmt::Result {
         write_tag(out, "code", attributes)
     }
 }
 
-/// An opening tag with its attributes, in a steady order.
+/// An opening tag with its attributes, in a steady order (comrak gives them sorted).
 fn write_tag(
     out: &mut dyn std::fmt::Write,
     tag: &str,
-    attributes: std::collections::HashMap<&'static str, std::borrow::Cow<'_, str>>,
+    attributes: std::collections::BTreeMap<&str, std::borrow::Cow<'_, str>>,
 ) -> std::fmt::Result {
-    let mut attributes: Vec<_> = attributes.into_iter().collect();
-    attributes.sort();
     write!(out, "<{tag}")?;
     for (name, value) in attributes {
         write!(out, " {name}=\"{}\"", escape_html(&value))?;
