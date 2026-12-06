@@ -1507,6 +1507,8 @@ async fn import_refuses_too_old_a_server(pool: sqlx::PgPool) {
 }
 
 /// A SHA-256 source becomes a SHA-256 project: git can't fetch between formats.
+/// Its forge doesn't say which format it has (no `object_format_name`), so git
+/// is asked.
 #[sqlx::test(migrator = "forgust_db::MIGRATOR")]
 async fn import_a_sha256_repository(pool: sqlx::PgPool) {
     let srv = TestServer::start_with(pool, |c| c.features.imports_allow_local = true).await;
@@ -1520,9 +1522,36 @@ async fn import_a_sha256_repository(pool: sqlx::PgPool) {
     let head = must(git(&work, &["rev-parse", "HEAD"]).await);
     wait_jobs(&srv.state).await;
 
-    let routes = pub_routes(&srv, vec![]);
-    let (github, _hits) = mock_github(routes, true).await;
-    let id = plan_pub_import(&srv, &owner, &github).await;
+    let repo = json!({
+        "full_name": "octo/pub", "name": "pub", "description": "", "private": false, "default_branch": "main",
+        "clone_url": format!("{}/open/pub.git", srv.base), "html_url": "https://codeberg.example/octo/pub",
+        "empty": false, "size": 1, "has_issues": true, "has_pull_requests": true
+    });
+    let mut routes: HashMap<String, Value> = [
+        ("/api/forgejo/v1/version", json!({ "version": "9.0.1+gitea-1.22.0" })),
+        ("/api/v1/version", json!({ "version": "9.0.1+gitea-1.22.0" })),
+        ("/api/v1/user", json!({ "id": 1, "login": "importer" })),
+        ("/api/v1/repos/octo/pub", repo),
+    ]
+    .into_iter()
+    .map(|(k, v)| (k.to_string(), v))
+    .collect();
+    for list in ["labels", "milestones", "issues", "issues/comments", "pulls", "actions/variables", "branch_protections", "collaborators"] {
+        routes.insert(format!("/api/v1/repos/octo/pub/{list}"), json!([]));
+    }
+    let forgejo = mock_gitea(routes).await;
+    // git clones with the import's token
+    let token = owner.ok_post("/api/v1/user/tokens", json!({ "name": "import", "scopes": ["read_repository"] })).await["token"].clone();
+    let target = owner.ok_post("/api/v1/groups", json!({ "name": "Imported", "path": "imported" })).await;
+    let started = owner
+        .ok_post(
+            "/api/v1/imports",
+            json!({ "source": "forgejo", "url": forgejo, "token": token, "target_namespace_id": target["id"],
+                    "projects": [{ "source_id": "octo/pub", "source_path": "octo/pub", "target_path": "pub" }] }),
+        )
+        .await;
+    let id = started["id"].as_i64().unwrap();
+    wait_jobs(&srv.state).await;
     // the dry run already says it
     let planned = owner.ok_get(&format!("/api/v1/imports/{id}")).await;
     assert_eq!(planned["projects"][0]["report"]["object_format"], "sha256", "{planned}");
