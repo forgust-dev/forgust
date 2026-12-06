@@ -128,6 +128,52 @@ async fn browse_tree_blob_history(pool: sqlx::PgPool) {
 }
 
 #[sqlx::test(migrator = "forgust_db::MIGRATOR")]
+async fn blob_says_which_preview_the_browser_draws(pool: sqlx::PgPool) {
+    let srv = TestServer::start(pool).await;
+    let owner = srv.user("olivia", false).await;
+    let p = owner.ok_post("/api/v1/projects", json!({ "name": "previews" })).await;
+    let work = srv.work_dir("previews");
+    must(git(&work, &["init", "-q", "-b", "main"]).await);
+    let files: &[(&str, &[u8])] = &[
+        ("models/tetra.STL", b"solid t\nendsolid t\n"),
+        ("part.glb", b"glTF\x02\x00\x00\x00\x00\xff"),
+        ("scene.gltf", b"{}"),
+        ("ring.obj", b"v 0 0 0\n"),
+        ("data.csv", b"a,b\n1,2\n"),
+        ("data.tsv", b"a\tb\n"),
+        ("empty.csv", b""),
+        ("obj", b"no extension\n"),
+        (".csv", b"a dotfile\n"),
+        ("notes.txt", b"text\n"),
+        ("binary.csv", b"a\x00b"),
+    ];
+    for (name, data) in files {
+        let f = work.join(name);
+        std::fs::create_dir_all(f.parent().unwrap()).unwrap();
+        std::fs::write(f, data).unwrap();
+    }
+    must(git(&work, &["add", "."]).await);
+    must(git(&work, &["-c", "user.name=O", "-c", "user.email=o@example.com", "commit", "-q", "-m", "files"]).await);
+    must(git(&work, &["push", "-q", &srv.http_url("olivia", p["full_path"].as_str().unwrap()), "main"]).await);
+    let preview = async |path: &str| {
+        owner.ok_get(&format!("/api/v1/projects/{}/repository/blob?ref=main&path={path}", p["id"])).await["preview"].clone()
+    };
+    // a model by its extension, in any case; text or binary
+    assert_eq!(preview("models/tetra.STL").await, json!({ "kind": "model", "format": "stl" }));
+    assert_eq!(preview("part.glb").await, json!({ "kind": "model", "format": "glb" }));
+    assert_eq!(preview("scene.gltf").await, json!({ "kind": "model", "format": "gltf" }));
+    assert_eq!(preview("ring.obj").await, json!({ "kind": "model", "format": "obj" }));
+    // a table of text only
+    assert_eq!(preview("data.csv").await, json!({ "kind": "table", "delimiter": "comma" }));
+    assert_eq!(preview("data.tsv").await, json!({ "kind": "table", "delimiter": "tab" }));
+    assert_eq!(preview("binary.csv").await, json!(null));
+    // nothing to draw, an extension that is a whole name, any other file: none
+    for path in ["empty.csv", "obj", ".csv", "notes.txt"] {
+        assert_eq!(preview(path).await, json!(null), "{path}");
+    }
+}
+
+#[sqlx::test(migrator = "forgust_db::MIGRATOR")]
 async fn reftable_project_browses_through_git_processes(pool: sqlx::PgPool) {
     let srv = TestServer::start(pool).await;
     let owner = srv.user("olivia", false).await;

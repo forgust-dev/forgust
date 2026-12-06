@@ -56,7 +56,7 @@ export async function apiCall(page: Page) {
 
 /** A project of its own (settings other specs must not see), with a first
  * commit on `main` pushed over git; `files` are its content. Delete it after. */
-export async function freshProject(page: Page, prefix: string, files: Record<string, string>) {
+export async function freshProject(page: Page, prefix: string, files: Record<string, string | Uint8Array>) {
   const csrf = await csrfHeaders(page);
   const call = await apiCall(page);
   const group = await call("get", `/resolve?path=${SEED.group}`);

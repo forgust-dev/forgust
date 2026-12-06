@@ -241,7 +241,7 @@ async fn proxied_image(state: &AppState, sig: &str, encoded: &str) -> Response {
 }
 
 /// The web app's CSP: its own scripts (and the inline ones `index.html` carries,
-/// by hash), its own API, images from here (other sites' come through the image
+/// by hash), its own API (and the `data:` and `blob:` bytes it holds), images from here (other sites' come through the image
 /// proxy, unless it is off), and no framing.
 fn app_csp(html: &str, proxied_images: bool) -> String {
     use base64::Engine;
@@ -257,9 +257,11 @@ fn app_csp(html: &str, proxied_images: bool) -> String {
         scripts.push_str(&format!(" 'sha256-{}'", base64::engine::general_purpose::STANDARD.encode(digest)));
     }
     let images = if proxied_images { "'self' data: blob:" } else { "'self' data: blob: https: http:" };
+    // `data:` and `blob:` to fetch too: bytes the page holds or made itself, never the network.
+    // The 3D viewer's loaders read a glTF's embedded buffers and pictures so (web ModelView.tsx)
     format!(
         "default-src 'self'; script-src {scripts}; style-src 'self' 'unsafe-inline'; img-src {images}; font-src 'self' data:; \
-         connect-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'"
+         connect-src 'self' data: blob:; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'"
     )
 }
 

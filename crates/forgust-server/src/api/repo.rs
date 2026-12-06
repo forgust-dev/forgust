@@ -314,6 +314,64 @@ pub struct BlobResponse {
     /// Rendered Markdown, for `.md` files.
     pub markdown_html: Option<String>,
     pub lfs: Option<LfsInfo>,
+    /// What the file's page shows as its Preview besides Markdown, drawn by the browser from the
+    /// raw file: a 3D model, or a table. None when the file has none, or not here (empty, too
+    /// large, its LFS object not uploaded).
+    pub preview: Option<FilePreview>,
+}
+
+/// A file's Preview drawn by the browser.
+#[derive(Serialize, ToSchema, Debug, PartialEq, Eq, Clone, Copy)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum FilePreview {
+    /// A 3D model to turn and zoom.
+    Model { format: ModelFormat },
+    /// Delimited text as a table, its first row the head.
+    Table { delimiter: Delimiter },
+}
+
+#[derive(Serialize, ToSchema, Debug, PartialEq, Eq, Clone, Copy)]
+#[serde(rename_all = "lowercase")]
+pub enum ModelFormat {
+    Stl,
+    Obj,
+    Gltf,
+    Glb,
+}
+
+#[derive(Serialize, ToSchema, Debug, PartialEq, Eq, Clone, Copy)]
+#[serde(rename_all = "lowercase")]
+pub enum Delimiter {
+    /// CSV: quoted fields may hold commas, quotes and line breaks.
+    Comma,
+    /// TSV: no quoting.
+    Tab,
+}
+
+/// The largest model the browser is asked to draw: it holds all of it, and a phone's memory is short.
+const MODEL_PREVIEW_MAX_BYTES: u64 = 50 << 20;
+
+/// The Preview a file may have, by its extension (not a whole name: a file called `obj`).
+fn preview_of(path: &str) -> Option<FilePreview> {
+    let name = path.rsplit('/').next().unwrap_or(path);
+    let (stem, ext) = name.rsplit_once('.')?;
+    if stem.is_empty() {
+        return None;
+    }
+    Some(match ext.to_ascii_lowercase().as_str() {
+        "stl" => FilePreview::Model { format: ModelFormat::Stl },
+        "obj" => FilePreview::Model { format: ModelFormat::Obj },
+        "gltf" => FilePreview::Model { format: ModelFormat::Gltf },
+        "glb" => FilePreview::Model { format: ModelFormat::Glb },
+        "csv" => FilePreview::Table { delimiter: Delimiter::Comma },
+        "tsv" => FilePreview::Table { delimiter: Delimiter::Tab },
+        _ => return None,
+    })
+}
+
+/// The most the raw endpoint serves from the repository (an LFS object is streamed, whatever its size).
+fn raw_limit(state: &AppState) -> u64 {
+    state.cfg.limits.max_raw_bytes.min(256 << 20)
 }
 
 async fn render_blob(state: &AppState, p: &Project, git_ref: &str, commit: &str, path: &str) -> ApiResult<BlobResponse> {
@@ -347,6 +405,19 @@ async fn render_blob(state: &AppState, p: &Project, git_ref: &str, commit: &str,
         language = lang;
         markdown_html = md;
     }
+    // drawn from the raw file: a model the raw endpoint serves (its LFS object uploaded), within
+    // what a browser should hold; a table from text (the render limit)
+    let preview = match preview_of(path) {
+        Some(p @ FilePreview::Model { .. }) if blob.size > 0 && blob.kind != EntryKind::Submodule => {
+            let servable = match &lfs {
+                Some(l) => l.stored && l.size <= MODEL_PREVIEW_MAX_BYTES,
+                None => blob.size <= MODEL_PREVIEW_MAX_BYTES.min(raw_limit(state)),
+            };
+            servable.then_some(p)
+        }
+        Some(p @ FilePreview::Table { .. }) if blob.size > 0 && !binary && !too_large => Some(p),
+        _ => None,
+    };
     Ok(BlobResponse {
         commit: commit.to_string(),
         path: path.to_string(),
@@ -361,6 +432,7 @@ async fn render_blob(state: &AppState, p: &Project, git_ref: &str, commit: &str,
         lines,
         markdown_html,
         lfs,
+        preview,
     })
 }
 
@@ -397,7 +469,7 @@ pub async fn raw(
 }
 
 pub async fn raw_response(state: &AppState, p: &Project, commit: &str, path: &str) -> ApiResult<Response> {
-    let max = state.cfg.limits.max_raw_bytes.min(256 << 20) as usize;
+    let max = raw_limit(state) as usize;
     let blob = state.storage.blob(p.id, commit, path, max).await?;
     if blob.truncated {
         return Err(ApiError::TooLarge("file is too large to serve raw; clone the repository".into()));

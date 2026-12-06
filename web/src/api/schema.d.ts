@@ -6383,6 +6383,7 @@ export interface components {
             markdown_html?: string | null;
             name: string;
             path: string;
+            preview?: components["schemas"]["FilePreview"] | null;
             /** Format: int64 */
             size: number;
             /** @description Larger than the render limit: only the raw download is offered. */
@@ -7191,6 +7192,8 @@ export interface components {
             /** Format: date */
             date: string;
         };
+        /** @enum {string} */
+        Delimiter: "comma" | "tab";
         Delivery: {
             /** Format: int32 */
             attempts: number;
@@ -7433,6 +7436,16 @@ export interface components {
             paths: string[];
             /** @description More files exist than were listed. */
             truncated: boolean;
+        };
+        /** @description A file's Preview drawn by the browser. */
+        FilePreview: {
+            format: components["schemas"]["ModelFormat"];
+            /** @enum {string} */
+            kind: "model";
+        } | {
+            delimiter: components["schemas"]["Delimiter"];
+            /** @enum {string} */
+            kind: "table";
         };
         FileStat: {
             /** Format: int64 */
@@ -8592,6 +8605,8 @@ export interface components {
             stored_at: string;
             tag: string;
         };
+        /** @enum {string} */
+        ModelFormat: "stl" | "obj" | "gltf" | "glb";
         MrBlock: {
             block: components["schemas"]["MapBlock"];
             /** @description Its files the merge request changes. */

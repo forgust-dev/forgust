@@ -134,6 +134,7 @@ FORGUST_HTTP_BIND=127.0.0.1           # plain http only for a proxy on this host
   format); git can't mirror between SHA-1 and SHA-256, so they mirror only to and from
   SHA-256 repositories
 - Fast code browsing: tree, blame, history, compare, syntax highlighting
+- File previews: 3D models (STL, OBJ, glTF, GLB) to turn and zoom, CSV and TSV files as tables
 - Smart View: the code as blocks (packages, images, services, database schemas, Helm
   charts, Kubernetes, Ansible, Terraform and Pulumi, the CI), what each needs and who to ask
   about it, found from the manifests and the history by [assay](crates/forgust-assay):

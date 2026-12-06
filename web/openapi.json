@@ -11584,6 +11584,17 @@
           "path": {
             "type": "string"
           },
+          "preview": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/FilePreview",
+                "description": "What the file's page shows as its Preview besides Markdown, drawn by the browser from the\nraw file: a 3D model, or a table. None when the file has none, or not here (empty, too\nlarge, its LFS object not uploaded)."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "size": {
             "type": "integer",
             "format": "int64",
@@ -13908,6 +13919,13 @@
           }
         }
       },
+      "Delimiter": {
+        "type": "string",
+        "enum": [
+          "comma",
+          "tab"
+        ]
+      },
       "Delivery": {
         "type": "object",
         "required": [
@@ -14754,6 +14772,49 @@
             "description": "More files exist than were listed."
           }
         }
+      },
+      "FilePreview": {
+        "oneOf": [
+          {
+            "type": "object",
+            "description": "A 3D model to turn and zoom.",
+            "required": [
+              "format",
+              "kind"
+            ],
+            "properties": {
+              "format": {
+                "$ref": "#/components/schemas/ModelFormat"
+              },
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "model"
+                ]
+              }
+            }
+          },
+          {
+            "type": "object",
+            "description": "Delimited text as a table, its first row the head.",
+            "required": [
+              "delimiter",
+              "kind"
+            ],
+            "properties": {
+              "delimiter": {
+                "$ref": "#/components/schemas/Delimiter"
+              },
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "table"
+                ]
+              }
+            }
+          }
+        ],
+        "description": "A file's Preview drawn by the browser."
       },
       "FileStat": {
         "type": "object",
@@ -18390,6 +18451,15 @@
             "type": "string"
           }
         }
+      },
+      "ModelFormat": {
+        "type": "string",
+        "enum": [
+          "stl",
+          "obj",
+          "gltf",
+          "glb"
+        ]
       },
       "MrBlock": {
         "type": "object",
