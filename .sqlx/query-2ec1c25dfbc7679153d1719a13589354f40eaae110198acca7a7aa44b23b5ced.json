@@ -1,0 +1,47 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT r.id, r.runner_type,\n                  -- a Forgust runner's machine (`forgust-runner`) still heard from\n                  -- after its runner was reset does not make it a gitlab-runner\n                  EXISTS (SELECT 1 FROM ci_runner_managers m\n                          WHERE m.runner_id = r.id AND m.system_id <> 'forgust-runner') AS \"used!\"\n           FROM ci_runners r WHERE r.token_hash = $1 FOR UPDATE OF r",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "ci_runners",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "runner_type",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "ci_runners",
+            "name": "runner_type"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "used!",
+        "type_info": "Bool",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Bytea"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      null
+    ]
+  },
+  "hash": "2ec1c25dfbc7679153d1719a13589354f40eaae110198acca7a7aa44b23b5ced"
+}

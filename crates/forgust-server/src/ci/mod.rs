@@ -5,6 +5,7 @@ pub mod archive;
 pub mod bridge;
 pub mod coverage;
 pub mod environments;
+pub mod forgust_runner;
 pub mod hooks;
 pub mod keywords;
 pub mod oidc;
@@ -18,6 +19,7 @@ pub mod security;
 pub mod seekable;
 pub mod trace;
 pub mod variables;
+pub mod workflows;
 
 use forgust_db::ci::Pipeline;
 use forgust_db::projects::Project;

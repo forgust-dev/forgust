@@ -1,0 +1,21 @@
+[package]
+name = "forgust-workflows"
+description = "Reads .forgust/workflows, Forgust's own CI format (ADR-0029), and plans the jobs a Forgust runner runs"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+forgust-runner-protocol.workspace = true
+thiserror.workspace = true
+# the versions forgust-ci-config uses
+saphyr = "0.4.1"
+saphyr-parser = "0.4.1"
+indexmap = "2"
+globset = "0.4"
+serde.workspace = true
+
+[dev-dependencies]
+serde_json.workspace = true

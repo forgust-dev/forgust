@@ -197,3 +197,31 @@ pub fn archive_later(state: &AppState, build_id: i64) {
         }
     });
 }
+
+/// Whether a log piece at `offset` would take the log past the size cap.
+pub fn over_cap(state: &AppState, offset: u64, len: usize) -> bool {
+    offset.saturating_add(len as u64) > state.cfg.ci.max_trace_bytes
+}
+
+/// Append `data` at `offset` to a job's log, under its row lock, if `keep`
+/// accepts the locked job; listeners hear the new size. `None`: the job is
+/// gone or `keep` refused it. Gives the job's status too.
+pub async fn append(
+    state: &AppState,
+    job_id: i64,
+    offset: i64,
+    data: &[u8],
+    keep: impl FnOnce(&forgust_db::ci::Build) -> bool,
+) -> anyhow::Result<Option<(forgust_db::ci::Append, String)>> {
+    let mut tx = state.db.begin().await?;
+    let Some(locked) = forgust_db::ci::build_for_update(&mut tx, job_id).await? else { return Ok(None) };
+    if !keep(&locked) {
+        return Ok(None);
+    }
+    let r = forgust_db::ci::append_trace(&mut tx, &locked, offset, data).await?;
+    tx.commit().await?;
+    if let forgust_db::ci::Append::Ok(size) = r {
+        state.events.publish(crate::events::Event::JobTrace { project_id: locked.project_id, job_id, trace_size: size });
+    }
+    Ok(Some((r, locked.status)))
+}

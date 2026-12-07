@@ -4,7 +4,8 @@ name: Release
 # latest) and, under the same version, the AI review job's image
 # ghcr.io/forgust-dev/forgust-reviewer (crates/forgust-reviewer) and assay's,
 # which maps a repository in CI, ghcr.io/forgust-dev/forgust-assay
-# (crates/forgust-assay), each for amd64 and arm64, then opens a draft GitHub
+# (crates/forgust-assay), and Forgust's own CI runner,
+# ghcr.io/forgust-dev/forgust-runner (crates/forgust-runner), each for amd64 and arm64, then opens a draft GitHub
 # release with notes grouped from the commit subjects since the last tag
 # (.github/release-notes.sh).
 # The image carries an SBOM and BuildKit provenance, is scanned for known
@@ -47,7 +48,7 @@ jobs:
     strategy:
       matrix:
         arch: [amd64, arm64]
-        image: [forgust, forgust-reviewer, forgust-assay]
+        image: [forgust, forgust-reviewer, forgust-assay, forgust-runner]
         include:
           - arch: amd64
             runner: ubuntu-latest
@@ -68,6 +69,11 @@ jobs:
             title: Forgust assay
             description: The Smart View's engine of Forgust, to map a repository in CI
             smoke: assay --version
+          - image: forgust-runner
+            dockerfile: crates/forgust-runner/Dockerfile
+            title: Forgust runner
+            description: Forgust's own CI runner
+            smoke: --version
     runs-on: ${{ matrix.runner }}
     permissions:
       contents: read
@@ -132,7 +138,7 @@ jobs:
     strategy:
       matrix:
         arch: [amd64, arm64]
-        image: [forgust, forgust-reviewer, forgust-assay]
+        image: [forgust, forgust-reviewer, forgust-assay, forgust-runner]
     runs-on: ubuntu-latest
     permissions:
       packages: read
@@ -173,6 +179,8 @@ jobs:
             description: The AI review job of Forgust
           - image: forgust-assay
             description: The Smart View's engine of Forgust, to map a repository in CI
+          - image: forgust-runner
+            description: Forgust's own CI runner
     runs-on: ubuntu-latest
     env:
       IMAGE: ${{ format('ghcr.io/{0}/{1}', github.repository_owner, matrix.image) }}
@@ -257,7 +265,7 @@ jobs:
           exclude=$([[ "$GITHUB_REF_NAME" == *-* ]] || echo "--exclude=*-*")
           prev=$(git describe --tags --abbrev=0 --match 'v*' $exclude "$GITHUB_REF_NAME^" 2>/dev/null || true)
           {
-            echo "Images: \`docker pull $REGISTRY/forgust:$version\`, the AI review job's \`$REGISTRY/forgust-reviewer:$version\`, and assay's \`$REGISTRY/forgust-assay:$version\`"
+            echo "Images: \`docker pull $REGISTRY/forgust:$version\`, the AI review job's \`$REGISTRY/forgust-reviewer:$version\`, assay's \`$REGISTRY/forgust-assay:$version\`, and the runner's \`$REGISTRY/forgust-runner:$version\`"
             echo
             .github/release-notes.sh "$prev" "$GITHUB_REF_NAME"
             if [ -n "$prev" ]; then

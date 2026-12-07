@@ -7,7 +7,7 @@ use axum::extract::{Path, Query, State};
 use axum::http::{HeaderValue, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use chrono::{DateTime, Utc};
-use forgust_db::ci::{self as cidb, Artifact, Build, Pipeline, ProjectCiSettings, Runner, RunnerManager};
+use forgust_db::ci::{self as cidb, Artifact, Build, Pipeline, ProjectCiSettings, Runner, RunnerJob, RunnerManager};
 use forgust_db::projects::Project;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
@@ -27,11 +27,24 @@ use crate::state::AppState;
 pub struct RunnerDto {
     #[serde(flatten)]
     pub runner: Runner,
-    pub managers: Vec<RunnerManager>,
+    /// The machines that run it, last heard from first.
+    pub managers: Vec<ManagerDto>,
     /// Whether the viewer may edit or delete it.
     pub can_manage: bool,
-    /// `online` (contact in the last 2 minutes), `offline`, `never_contacted`, `paused`.
+    /// `online`, `offline`, `never_contacted` or `paused`. A gitlab-runner is
+    /// online when it asked for jobs in the last 2 minutes; a Forgust runner
+    /// while one of its machines is connected.
     pub status: String,
+    /// Jobs running on it now.
+    pub running_jobs: i64,
+}
+
+#[derive(Serialize, ToSchema)]
+pub struct ManagerDto {
+    #[serde(flatten)]
+    pub manager: RunnerManager,
+    /// Forgust runners: connected now.
+    pub connected: bool,
 }
 
 #[derive(Serialize, ToSchema)]
@@ -51,8 +64,9 @@ pub struct RunnerBody {
     pub run_untagged: bool,
     #[serde(default)]
     pub protected_only: bool,
+    /// Missing: not paused (a new runner), unchanged (an update).
     #[serde(default)]
-    pub paused: bool,
+    pub paused: Option<bool>,
     #[serde(default)]
     pub maximum_timeout_secs: Option<i32>,
 }
@@ -61,9 +75,19 @@ fn yes() -> bool {
     true
 }
 
-fn runner_status(r: &Runner) -> &'static str {
+fn runner_status(r: &Runner, managers: &[ManagerDto]) -> &'static str {
     if r.paused {
         return "paused";
+    }
+    if r.runner_type == "forgust" {
+        // registering records its machine but does not connect it
+        return if managers.iter().any(|m| m.connected) {
+            "online"
+        } else if managers.iter().any(|m| m.manager.connected_at.is_some()) {
+            "offline"
+        } else {
+            "never_contacted"
+        };
     }
     match r.contacted_at {
         None => "never_contacted",
@@ -92,15 +116,31 @@ async fn runner_dto(state: &AppState, r: Runner, can_manage: bool) -> ApiResult<
     Ok(runner_dtos(state, vec![(r, can_manage)]).await?.pop().expect("one in, one out"))
 }
 
-/// Runners with their managers (one query for all of them).
+/// Whether a Forgust runner's machine is connected: its connection is open,
+/// and it was heard from in the last three heartbeats (a server process that
+/// died can't record the end of its connections).
+fn connected(state: &AppState, runner_type: &str, m: &RunnerManager) -> bool {
+    let window = chrono::Duration::seconds(i64::from(state.cfg.ci.runner_heartbeat_secs.max(10)) * 3);
+    runner_type == "forgust" && m.connected_at.is_some() && m.disconnected_at.is_none() && Utc::now() - m.contacted_at < window
+}
+
+/// Runners with their managers and running jobs (one query each for all of them).
 async fn runner_dtos(state: &AppState, runners: Vec<(Runner, bool)>) -> ApiResult<Vec<RunnerDto>> {
     let ids: Vec<i64> = runners.iter().map(|(r, _)| r.id).collect();
-    let mut managers = forgust_db::group_by_id(cidb::managers_of(&state.db, &ids).await?.into_iter().map(|m| (m.runner_id, m)).collect());
+    let (managers, running) = tokio::try_join!(cidb::managers_of(&state.db, &ids), cidb::running_jobs_of(&state.db, &ids))?;
+    let mut managers = forgust_db::group_by_id(managers.into_iter().map(|m| (m.runner_id, m)).collect());
+    let running: std::collections::HashMap<i64, i64> = running.into_iter().collect();
     Ok(runners
         .into_iter()
         .map(|(r, can_manage)| {
-            let status = runner_status(&r).to_string();
-            RunnerDto { managers: managers.remove(&r.id).unwrap_or_default(), runner: r, can_manage, status }
+            let managers: Vec<ManagerDto> = managers
+                .remove(&r.id)
+                .unwrap_or_default()
+                .into_iter()
+                .map(|m| ManagerDto { connected: connected(state, &r.runner_type, &m), manager: m })
+                .collect();
+            let status = runner_status(&r, &managers).to_string();
+            RunnerDto { running_jobs: running.get(&r.id).copied().unwrap_or(0), managers, runner: r, can_manage, status }
         })
         .collect())
 }
@@ -127,7 +167,7 @@ async fn create_runner(
             tags: &tags,
             run_untagged: b.run_untagged,
             protected_only: b.protected_only,
-            paused: b.paused,
+            paused: b.paused.unwrap_or(false),
             maximum_timeout_secs,
             created_by: Some(user_id),
         },
@@ -273,7 +313,7 @@ pub async fn update_runner(
             tags: &tags,
             run_untagged: b.run_untagged,
             protected_only: b.protected_only,
-            paused: b.paused,
+            paused: b.paused.unwrap_or(r.paused),
             maximum_timeout_secs,
         },
     )
@@ -291,10 +331,36 @@ pub async fn delete_runner(
 ) -> ApiResult<Json<serde_json::Value>> {
     let r = managed_runner(&state, &p, id).await?;
     cidb::delete_runner(&state.db, r.id).await?;
+    // a Forgust runner connected to this server process: its session ends
+    state.forgust_runners.disconnect(r.id);
     Ok(Json(json!({ "deleted": true })))
 }
 
+#[derive(Deserialize)]
+pub struct RunnerJobsQuery {
+    before: Option<i64>,
+}
+
+/// The latest jobs a runner ran, 50 at a time, newest first (who may manage it).
+#[utoipa::path(
+    get,
+    path = "/api/v1/runners/{id}/jobs",
+    params(("before" = Option<i64>, Query, description = "A job id: the page of jobs before it")),
+    responses((status = 200, body = [RunnerJob])),
+    tag = "ci"
+)]
+pub async fn runner_jobs(
+    State(state): State<AppState>,
+    SignedIn(_, p): SignedIn,
+    Path(id): Path<i64>,
+    Query(q): Query<RunnerJobsQuery>,
+) -> ApiResult<Json<Vec<RunnerJob>>> {
+    let r = managed_runner(&state, &p, id).await?;
+    Ok(Json(cidb::runner_jobs(&state.db, r.id, q.before, 50).await?))
+}
+
 /// Replace a runner's token; the new one is shown only in the answer (who may manage it; browser session only).
+/// A Forgust runner loses its key and machine: the new token registers a new one, of either kind.
 #[utoipa::path(post, path = "/api/v1/runners/{id}/reset_token", responses((status = 200, body = NewRunnerToken)), tag = "ci")]
 pub async fn reset_runner_token(
     State(state): State<AppState>,
@@ -306,7 +372,9 @@ pub async fn reset_runner_token(
     p.may_mint_credentials()?;
     super::user::require_confirmed(&state, &me)?;
     let r = managed_runner(&state, &p, id).await?;
+    // a Forgust runner is unregistered: its key no longer connects
     let token = runner_api::rotate_token(&state, r.id).await?;
+    state.forgust_runners.disconnect(r.id);
     Ok(Json(NewRunnerToken { id: r.id, token }))
 }
 
@@ -636,6 +704,8 @@ pub async fn run_pipeline(
     .await?;
     let id = match created {
         pl::Created::Pipeline(id) => id,
+        // several workflows: the page shows the first one's pipeline
+        pl::Created::Pipelines(ids) => *ids.first().ok_or(ApiError::NotFound)?,
         pl::Created::NoConfig => return Err(ApiError::bad("this commit has no CI configuration (.gitlab-ci.yml)")),
         pl::Created::Skipped(why) => return Err(ApiError::bad(format!("no pipeline: {why}"))),
     };

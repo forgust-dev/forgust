@@ -197,6 +197,61 @@ jobs:
           docker build -q -f crates/forgust-reviewer/Dockerfile -t "$FORGUST_TEST_AI_REVIEW_IMAGE" .
           cargo test -p forgust-server --test m20_ai_review a_stock_runner -- --nocapture
 
+  forgust-runner:
+    # Forgust's own runner, Docker executor, end to end (m29): a real engine, the
+    # step agent built static, a service with its health check, checkout, a
+    # non-root image and a cancel. On Docker and on rootless Podman through its
+    # Docker-compatible socket. Jobs use the host network (127.0.0.1 is the test
+    # server); image names are fully qualified, as Podman has no default registry.
+    name: forgust-runner (${{ matrix.engine }})
+    needs: changes
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        engine: [docker, podman]
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_USER: forgust
+          POSTGRES_PASSWORD: forgust
+          POSTGRES_DB: forgust
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U forgust" --health-interval 2s --health-timeout 5s --health-retries 20
+    env:
+      RUN: ${{ needs.changes.outputs.rust != 'false' }}
+      DATABASE_URL: postgres://forgust:forgust@127.0.0.1:5432/forgust
+      FORGUST_TEST_DOCKER: "1"
+      FORGUST_TEST_ENGINE_CLI: ${{ matrix.engine }}
+      FORGUST_TEST_GIT_IMAGE: docker.io/library/buildpack-deps:trixie-scm
+      FORGUST_TEST_SERVICE_IMAGE: docker.io/valkey/valkey:9.2.0-alpine
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        if: env.RUN == 'true'
+      - uses: dtolnay/rust-toolchain@d5e4d57b030548f435d0befec15ff413a2c60eff # 1.100
+        if: env.RUN == 'true'
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        if: env.RUN == 'true'
+        with:
+          shared-key: test
+          save-if: false
+      - name: Rootless Podman's socket
+        if: env.RUN == 'true' && matrix.engine == 'podman'
+        run: |
+          systemctl --user start podman.socket
+          echo "DOCKER_HOST=unix://$XDG_RUNTIME_DIR/podman/podman.sock" >> "$GITHUB_ENV"
+      - name: Images
+        if: env.RUN == 'true'
+        run: |
+          pull() { for i in 1 2 3 4; do "$FORGUST_TEST_ENGINE_CLI" pull -q "$1" && return; sleep 15; done; return 1; }
+          pull "$FORGUST_TEST_GIT_IMAGE" && pull "$FORGUST_TEST_SERVICE_IMAGE"
+      - name: Jobs in ${{ matrix.engine }}
+        if: env.RUN == 'true'
+        run: cargo test -p forgust-server --test m29_docker_executor -- --nocapture
+
   real-tools:
     # the real Renovate (container), glab (binary), skopeo and the security
     # scanners (containers) against a test server (tests/m5_tools.rs,
@@ -315,6 +370,15 @@ jobs:
           # what a Smart View job runs: the report the server reads (the people are not
           # checked: this checkout has one commit, which may be a bot's or a merge)
           docker run --rm -v "$PWD:/repo:ro" "forgust-assay:ci-${GITHUB_RUN_NUMBER}" assay report --out /tmp/assay-report.json
+      - name: Build the runner image
+        run: docker build -f crates/forgust-runner/Dockerfile -t "forgust-runner:ci-${GITHUB_RUN_NUMBER}" .
+      - name: The runner starts, and its step agent runs in an image of another libc
+        run: |
+          docker run --rm "forgust-runner:ci-${GITHUB_RUN_NUMBER}" --version
+          id=$(docker create "forgust-runner:ci-${GITHUB_RUN_NUMBER}")
+          docker cp "$id:/usr/local/bin/forgust-runner-agent" ./agent && docker rm "$id"
+          # no input: the agent reports a canceled job and exits
+          docker run --rm -i -v "$PWD/agent:/agent:ro" debian:trixie-slim /agent < /dev/null | grep -q '"done"'
 
   e2e-run:
     # browser tests against the server built in the job: one machine, with its

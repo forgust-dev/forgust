@@ -1,0 +1,192 @@
+//! Between the runner and its step agent (ADR-0028 amendment 2): the agent
+//! runs inside the job's environment and runs its steps; the runner starts
+//! that environment and relays.
+//!
+//! - Runner → agent: JSON lines on the agent's stdin. First [`ToAgent::Start`],
+//!   then [`ToAgent::Cancel`] if the job is canceled. End of input cancels too
+//!   (the runner is gone).
+//! - Agent → runner: frames on its stdout, `kind u8 | len u32 (BE) | payload`:
+//!   [`KIND_LOG`] carries log bytes (already masked), [`KIND_EVENT`] a JSON
+//!   [`FromAgent`]. Its stderr is for its own diagnostics.
+
+use serde::{Deserialize, Serialize};
+
+use crate::job::{EnvVar, Step};
+use crate::message::{FailureReason, Outcome};
+
+/// Where executors put the agent in the job's environment.
+pub const AGENT_PATH: &str = "/forgust/agent";
+/// The job's workspace, in every executor.
+pub const WORKSPACE: &str = "/workspace";
+
+pub const KIND_LOG: u8 = 0;
+pub const KIND_EVENT: u8 = 1;
+/// Largest payload of one frame.
+pub const FRAME_MAX: usize = 1 << 20;
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum ToAgent {
+    Start(AgentJob),
+    /// Stop the running step; then only `when: always` steps run.
+    Cancel,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AgentJob {
+    /// Absolute; created if missing.
+    pub workspace: String,
+    /// Every step's environment, over the image's (later entries win).
+    pub env: Vec<EnvVar>,
+    /// The job token: checkout authenticates with it, and it's masked.
+    pub token: String,
+    /// Run every step as this user (`name`, `uid`, `name:group`, `uid:gid`),
+    /// the image's own. The agent then starts as root, gives the user the
+    /// workspace, and switches to it for each step.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub user: Option<String>,
+    pub steps: Vec<Step>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum FromAgent {
+    StepStarted {
+        id: String,
+    },
+    StepEnded {
+        id: String,
+        outcome: Outcome,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        exit_code: Option<i32>,
+    },
+    /// The last message: how the job ended.
+    Done {
+        outcome: Outcome,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        failure_reason: Option<FailureReason>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        exit_code: Option<i32>,
+    },
+}
+
+impl FromAgent {
+    pub fn success() -> Self {
+        Self::Done { outcome: Outcome::Success, failure_reason: None, exit_code: None }
+    }
+
+    pub fn failed(reason: FailureReason, exit_code: Option<i32>) -> Self {
+        Self::Done { outcome: Outcome::Failed, failure_reason: Some(reason), exit_code }
+    }
+
+    pub fn canceled() -> Self {
+        Self::Done { outcome: Outcome::Canceled, failure_reason: None, exit_code: None }
+    }
+}
+
+/// One frame from the agent.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum AgentFrame {
+    Log(Vec<u8>),
+    Event(FromAgent),
+}
+
+pub fn encode(kind: u8, payload: &[u8]) -> Vec<u8> {
+    let mut out = Vec::with_capacity(5 + payload.len());
+    out.push(kind);
+    out.extend_from_slice(&(payload.len() as u32).to_be_bytes());
+    out.extend_from_slice(payload);
+    out
+}
+
+pub fn encode_event(ev: &FromAgent) -> Vec<u8> {
+    encode(KIND_EVENT, &serde_json::to_vec(ev).expect("events serialize"))
+}
+
+#[derive(Debug, thiserror::Error, PartialEq, Eq)]
+pub enum AgentFrameError {
+    #[error("frame kind {0} unknown")]
+    Kind(u8),
+    #[error("frame of {0} bytes is too large")]
+    TooLarge(usize),
+    #[error("bad event: {0}")]
+    Event(String),
+}
+
+/// Splits the agent's stdout, read in pieces of any size, into frames.
+#[derive(Default)]
+pub struct Decoder {
+    buf: Vec<u8>,
+}
+
+impl Decoder {
+    pub fn push(&mut self, data: &[u8]) {
+        self.buf.extend_from_slice(data);
+    }
+
+    /// The next whole frame, if there is one.
+    pub fn next_frame(&mut self) -> Result<Option<AgentFrame>, AgentFrameError> {
+        if self.buf.len() < 5 {
+            return Ok(None);
+        }
+        let len = u32::from_be_bytes(self.buf[1..5].try_into().expect("4 bytes")) as usize;
+        if len > FRAME_MAX {
+            return Err(AgentFrameError::TooLarge(len));
+        }
+        if self.buf.len() < 5 + len {
+            return Ok(None);
+        }
+        let kind = self.buf[0];
+        let payload: Vec<u8> = self.buf.drain(..5 + len).skip(5).collect();
+        match kind {
+            KIND_LOG => Ok(Some(AgentFrame::Log(payload))),
+            KIND_EVENT => {
+                serde_json::from_slice(&payload).map(|e| Some(AgentFrame::Event(e))).map_err(|e| AgentFrameError::Event(e.to_string()))
+            }
+            k => Err(AgentFrameError::Kind(k)),
+        }
+    }
+
+    /// Bytes of an unfinished frame left over.
+    pub fn pending(&self) -> usize {
+        self.buf.len()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn frames_split_anywhere() {
+        let mut bytes = encode(KIND_LOG, b"hello\n");
+        bytes.extend(encode_event(&FromAgent::StepStarted { id: "a".into() }));
+        bytes.extend(encode(KIND_LOG, b""));
+        let mut d = Decoder::default();
+        let mut got = Vec::new();
+        for b in &bytes {
+            d.push(std::slice::from_ref(b));
+            while let Some(f) = d.next_frame().unwrap() {
+                got.push(f);
+            }
+        }
+        assert_eq!(
+            got,
+            [AgentFrame::Log(b"hello\n".to_vec()), AgentFrame::Event(FromAgent::StepStarted { id: "a".into() }), AgentFrame::Log(vec![])]
+        );
+        assert_eq!(d.pending(), 0);
+    }
+
+    #[test]
+    fn wire_shape() {
+        assert_eq!(serde_json::to_string(&ToAgent::Cancel).unwrap(), r#"{"type":"cancel"}"#);
+        let done = FromAgent::Done { outcome: Outcome::Failed, failure_reason: Some(FailureReason::ScriptFailure), exit_code: Some(2) };
+        assert_eq!(
+            serde_json::to_value(&done).unwrap(),
+            serde_json::json!({"type":"done","outcome":"failed","failure_reason":"script_failure","exit_code":2})
+        );
+        let mut d = Decoder::default();
+        d.push(&[9, 0, 0, 0, 0]);
+        assert_eq!(d.next_frame(), Err(AgentFrameError::Kind(9)));
+    }
+}

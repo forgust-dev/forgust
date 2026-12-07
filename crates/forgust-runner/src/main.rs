@@ -1,0 +1,86 @@
+//! `forgust-runner`: Forgust's own CI runner (RUN-6).
+
+use std::path::PathBuf;
+use std::sync::Arc;
+
+use anyhow::Result;
+use clap::{Parser, Subcommand};
+use tracing_subscriber::EnvFilter;
+
+use forgust_runner::executor::Executor;
+use forgust_runner::{config, connection, docker, register};
+
+#[derive(Parser)]
+#[command(version, about = "Forgust's CI runner")]
+struct Cli {
+    /// Config file (TOML). FORGUST_RUNNER_* variables override its keys.
+    #[arg(long, env = "FORGUST_RUNNER_CONFIG", default_value = config::DEFAULT_PATH, global = true)]
+    config: PathBuf,
+    #[command(subcommand)]
+    command: Command,
+}
+
+#[derive(Subcommand)]
+enum Command {
+    /// Register with a Forgust instance: makes this runner's key and writes the config.
+    Register {
+        /// The instance, e.g. https://forge.example.com
+        #[arg(long)]
+        url: String,
+        /// The runner token from Admin > Runners (or group/project settings).
+        #[arg(long, env = "FORGUST_RUNNER_TOKEN", hide_env_values = true)]
+        token: String,
+        /// Shown in the runner list; the host name by default.
+        #[arg(long)]
+        name: Option<String>,
+    },
+    /// Connect and run jobs until stopped.
+    Run,
+}
+
+#[tokio::main]
+async fn main() -> Result<()> {
+    tracing_subscriber::fmt()
+        .with_env_filter(EnvFilter::try_from_env("FORGUST_RUNNER_LOG").unwrap_or_else(|_| EnvFilter::new("info")))
+        .init();
+    let cli = Cli::parse();
+    match cli.command {
+        Command::Register { url, token, name } => {
+            let cfg = register::register(&cli.config, &url, &token, name).await?;
+            println!(
+                "Registered as runner {} on {}. Config: {}; key: {}",
+                cfg.runner_id,
+                cfg.url,
+                cli.config.display(),
+                cfg.key_file.display()
+            );
+            Ok(())
+        }
+        Command::Run => {
+            let cfg = config::Config::load(&cli.config)?;
+            let executor: Option<Arc<dyn Executor>> = if cfg.docker.slots > 0 {
+                Some(Arc::new(docker::DockerExecutor::connect(&cfg).await?))
+            } else {
+                tracing::warn!("no executor (docker.slots = 0): every job will be rejected");
+                None
+            };
+            connection::run_with(cfg, executor, shutdown()).await
+        }
+    }
+}
+
+/// Resolves on SIGINT or SIGTERM.
+async fn shutdown() {
+    let term = async {
+        match tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate()) {
+            Ok(mut s) => {
+                s.recv().await;
+            }
+            Err(_) => std::future::pending().await,
+        }
+    };
+    tokio::select! {
+        _ = tokio::signal::ctrl_c() => {}
+        _ = term => {}
+    }
+}

@@ -328,6 +328,7 @@ pub fn router() -> Router<AppState> {
         .route("/projects/{id}/runners", get(ci::project_runners).post(ci::create_project_runner))
         .route("/runners/{id}", get(ci::show_runner).put(ci::update_runner).delete(ci::delete_runner))
         .route("/runners/{id}/reset_token", post(ci::reset_runner_token))
+        .route("/runners/{id}/jobs", get(ci::runner_jobs))
         .route("/projects/{id}/pipelines", get(ci::list_pipelines).post(ci::run_pipeline))
         .route("/projects/{id}/pipelines/{iid}", get(ci::show_pipeline))
         .route("/projects/{id}/pipelines/{iid}/cancel", post(ci::cancel_pipeline))

@@ -61,6 +61,8 @@ pub struct Inner {
     pub audit_throttle: AuditThrottle,
     /// The key CI `id_tokens` are signed with, loaded on first use.
     pub oidc_key: tokio::sync::OnceCell<std::sync::Arc<crate::ci::oidc::SigningKey>>,
+    /// Forgust runners connected to this process (ADR-0027).
+    pub forgust_runners: crate::ci::forgust_runner::Connected,
 }
 
 /// Fixed-window limiter for sign-in attempts, per key (IP + login).

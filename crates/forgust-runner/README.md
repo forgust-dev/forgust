@@ -1,0 +1,84 @@
+# forgust-runner
+
+Forgust's own CI runner. It runs the pipelines of `.forgust/workflows/`;
+`.gitlab-ci.yml` keeps running on stock gitlab-runner.
+
+One connection per runner (a WebSocket the runner opens, so it needs no
+inbound port). Jobs run in Docker or rootless Podman, with the step agent
+(`forgust-runner-agent`) inside each job's container.
+
+## Install
+
+The image ships both binaries, static:
+
+```sh
+# 1. register: makes the runner's key and writes its config into the volume
+docker run --rm -v forgust-runner:/etc/forgust-runner ghcr.io/forgust-dev/forgust-runner \
+  register --url https://git.example.com --token glrt-…
+
+# 2. run: jobs go to the engine whose socket is mounted
+docker run -d --name forgust-runner --restart unless-stopped \
+  -v /var/run/docker.sock:/var/run/docker.sock \
+  -v forgust-runner:/etc/forgust-runner ghcr.io/forgust-dev/forgust-runner
+```
+
+The token comes from Admin > Runners (or a group's or project's runner
+settings). It's spent at registration: from then on the runner proves itself
+with its key.
+
+Outside a container, put `forgust-runner` and `forgust-runner-agent` in the
+same directory, then run `forgust-runner register …` and `forgust-runner run`.
+
+**Mounting the engine's socket gives root on that host.** Run the runner on
+a machine meant for CI, or use rootless Podman.
+
+### Rootless Podman
+
+Start the user's socket and point the runner at it:
+
+```sh
+systemctl --user enable --now podman.socket
+FORGUST_RUNNER_DOCKER__HOST=unix://$XDG_RUNTIME_DIR/podman/podman.sock forgust-runner run
+```
+
+## Configuration
+
+`/etc/forgust-runner/config.toml` (`--config` to change it). Any key can be
+overridden as `FORGUST_RUNNER_<KEY>`, with `__` between levels, e.g.
+`FORGUST_RUNNER_DOCKER__SLOTS=8`.
+
+```toml
+url = "https://git.example.com"   # written by register
+runner_id = 12                     # written by register
+key_file = "runner.key"            # next to the config
+name = "ci-1"
+
+[docker]
+slots = 4                   # jobs at once; 0 turns the executor off
+# host = "unix:///run/user/1000/podman/podman.sock"   # else DOCKER_HOST, else the local socket
+# agent = "/usr/local/bin/forgust-runner-agent"       # else next to forgust-runner
+pull_policy = "if-not-present"   # or "always", "never"
+# network_mode = "host"     # instead of a network per job; services are then on localhost
+# cpus = "2"                # per job container
+# memory_mb = 4096          # per job container
+```
+
+## What a job gets
+
+- **Images:** the job's image and its services' images, pulled by the policy
+  above. Private registries aren't supported yet: images are pulled without
+  credentials, so use public images or ones the host's Docker already has.
+- **Network:** one per job. Services are reachable by their name in
+  `services:`, after their `health:` check passes.
+- **Workspace:** a volume at `/workspace`, the steps' working directory.
+  Checkout uses the image's `git`: use an image with git, or
+  `checkout: false`.
+- **User:** steps run as the image's user, root or not, and that user owns
+  the workspace.
+- **Environment:** the job's variables are given to the steps only; they
+  aren't in the container's config, so `docker inspect` doesn't show them.
+  Masked values and the job token are replaced by `[MASKED]` before the log
+  leaves the container.
+- **Cleanup:** everything the job created is removed when it ends. All of it
+  carries the `dev.forgust.runner` and `dev.forgust.job` labels, so what a
+  crash left behind is removed when the runner starts again.

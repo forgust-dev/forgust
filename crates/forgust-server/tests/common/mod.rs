@@ -4,6 +4,7 @@
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::time::{Duration, Instant};
 
 use forgust_server::app;
 use forgust_server::config::Config;
@@ -329,6 +330,27 @@ pub async fn push_ci(srv: &TestServer, work: &Path, path: &str, ci: &str, object
     wait_jobs(&srv.state).await;
 }
 
+/// A project named `app` and a runner made for it in the UI:
+/// (project id, runner id, its glrt- token).
+pub async fn project_runner(owner: &Client, description: &str) -> (i64, i64, String) {
+    let p = owner.ok_post("/api/v1/projects", json!({ "name": "app" })).await;
+    let project = p["id"].as_i64().unwrap();
+    let r = owner.ok_post(&format!("/api/v1/projects/{project}/runners"), json!({ "description": description })).await;
+    (project, r["id"].as_i64().unwrap(), r["token"].as_str().unwrap().to_owned())
+}
+
+/// Poll `f` until it gives a value; panics after `timeout`.
+pub async fn eventually<T, F: std::future::Future<Output = Option<T>>>(what: &str, timeout: Duration, mut f: impl FnMut() -> F) -> T {
+    let start = Instant::now();
+    loop {
+        if let Some(v) = f().await {
+            return v;
+        }
+        assert!(start.elapsed() < timeout, "timed out waiting for {what}");
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+}
+
 /// Org `acme` → subgroup `platform` → project `api`, created by `owner`.
 pub async fn org_project(owner: &Client) -> (i64, i64, i64) {
     let org = owner.ok_post("/api/v1/groups", json!({ "name": "Acme", "path": "acme" })).await;
@@ -445,4 +467,30 @@ pub fn link_token(body: &str, page: &str) -> String {
 /// The last email sent to `to`.
 pub fn last_mail_to(srv: &TestServer, to: &str) -> Option<forgust_server::services::notify::Email> {
     srv.state.mailer.sent().into_iter().rev().find(|m| m.to.iter().any(|t| t == to))
+}
+
+/// A job log without its per-line timestamp prefixes (`<RFC3339> 00O+`),
+/// continued lines joined, as the log view shows it.
+pub fn plain_log(log: &str) -> String {
+    let mut out = String::new();
+    for line in log.split_inclusive('\n') {
+        let prefixed = line.split_once(' ').filter(|(t, rest)| {
+            t.len() >= 20
+                && t.ends_with('Z')
+                && t.as_bytes()[10] == b'T'
+                && rest.len() >= 4
+                && matches!(&rest.as_bytes()[2..4], [b'O' | b'E', b'+' | b' '])
+        });
+        match prefixed {
+            Some((_, rest)) => {
+                let content = &rest[4..];
+                if rest.as_bytes()[3] == b'+' && out.ends_with('\n') {
+                    out.pop();
+                }
+                out.push_str(content);
+            }
+            None => out.push_str(line),
+        }
+    }
+    out
 }

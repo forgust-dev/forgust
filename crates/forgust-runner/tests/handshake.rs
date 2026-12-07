@@ -1,0 +1,303 @@
+//! The runner against a fake server: handshake, signature, a job it must
+//! reject (no executor yet), heartbeats, drain, a permanent refusal, and
+//! with a fake executor: resuming, cancels, and stopping.
+
+use std::future::Future;
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+use ed25519_dalek::{Signature, Verifier, VerifyingKey};
+use forgust_runner::config::{Config, Docker};
+use forgust_runner::executor::{Cancel, Executor, JobResult, Log};
+use forgust_runner::key::RunnerKey;
+use forgust_runner_protocol::auth::{NONCE_LEN, challenge_payload};
+use forgust_runner_protocol::job::{Image, Job, ProjectRef};
+use forgust_runner_protocol::message::{ExecutorKind, Outcome, RefuseReason, ResumeAction, ResumeJob, ResumedJob, Welcome};
+use forgust_runner_protocol::{JobId, RunnerMsg, ServerMsg};
+use futures::{SinkExt, StreamExt};
+use tokio::net::TcpListener;
+use tokio_tungstenite::tungstenite::Message;
+
+type Ws = tokio_tungstenite::WebSocketStream<tokio::net::TcpStream>;
+
+struct Setup {
+    _dir: tempfile::TempDir,
+    cfg: Config,
+    public_key: [u8; 32],
+    listener: TcpListener,
+}
+
+async fn setup() -> Setup {
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    let key = RunnerKey::generate();
+    key.save(&dir.path().join("runner.key")).unwrap();
+    let public_key = hex::decode(key.public_key().key).unwrap().try_into().unwrap();
+    let cfg = Config {
+        url: format!("http://{}/", listener.local_addr().unwrap()),
+        runner_id: 42,
+        key_file: dir.path().join("runner.key"),
+        name: "test".into(),
+        docker: Docker { slots: 2, ..Docker::default() },
+    };
+    Setup { _dir: dir, cfg, public_key, listener }
+}
+
+async fn send(ws: &mut Ws, m: &ServerMsg) {
+    ws.send(Message::text(serde_json::to_string(m).unwrap())).await.unwrap();
+}
+
+async fn recv(ws: &mut Ws) -> RunnerMsg {
+    loop {
+        match tokio::time::timeout(Duration::from_secs(5), ws.next()).await.expect("runner went quiet") {
+            Some(Ok(Message::Text(t))) => return serde_json::from_str(&t).unwrap(),
+            Some(Ok(_)) => continue,
+            other => panic!("connection ended: {other:?}"),
+        }
+    }
+}
+
+/// Accept the runner, check its hello and its signature; returns the socket.
+// the header callback's error type is tungstenite's, not ours to shrink
+#[allow(clippy::result_large_err)]
+async fn accept(s: &Setup) -> Ws {
+    let (tcp, _) = s.listener.accept().await.unwrap();
+    let mut ws = tokio_tungstenite::accept_hdr_async(tcp, |req: &tokio_tungstenite::tungstenite::handshake::server::Request, resp| {
+        assert_eq!(req.uri().path(), "/api/runner/v1/connect");
+        Ok(resp)
+    })
+    .await
+    .unwrap();
+    let RunnerMsg::Hello(hello) = recv(&mut ws).await else { panic!("expected hello") };
+    assert_eq!((hello.runner_id, hello.protocol), (42, 1));
+    assert_eq!(hello.executors[0].slots_total, 2);
+    let nonce = [7u8; NONCE_LEN];
+    send(&mut ws, &ServerMsg::Challenge { nonce: hex::encode(nonce) }).await;
+    let RunnerMsg::Authenticate { signature } = recv(&mut ws).await else { panic!("expected a signature") };
+    let sig: [u8; 64] = hex::decode(signature).unwrap().try_into().unwrap();
+    // the runner signs with the URL as configured, trailing slash or not
+    let payload = challenge_payload(s.cfg.url.trim_end_matches('/'), 42, &nonce);
+    VerifyingKey::from_bytes(&s.public_key).unwrap().verify(&payload, &Signature::from_bytes(&sig)).expect("valid signature");
+    ws
+}
+
+fn job(id: i64) -> Job {
+    Job {
+        id: JobId(id),
+        name: "test".into(),
+        pipeline_id: 1,
+        project: ProjectRef { id: 1, path: "acme/app".into() },
+        token: "t".into(),
+        timeout_secs: 60,
+        image: Image { name: "alpine".into(), entrypoint: None, credentials: None },
+        services: vec![],
+        env: vec![],
+        steps: vec![],
+    }
+}
+
+#[tokio::test]
+async fn handshake_reject_heartbeat_drain() {
+    let s = setup().await;
+    let runner = tokio::spawn(forgust_runner::connection::run(s.cfg.clone(), std::future::pending()));
+
+    let mut ws = accept(&s).await;
+    let welcome = Welcome { runner_id: 42, server_version: "test".into(), features: vec![], heartbeat_secs: 1, grace_secs: 120 };
+    send(&mut ws, &ServerMsg::Welcome(welcome)).await;
+    send(&mut ws, &ServerMsg::Assign { job: Box::new(job(9)) }).await;
+    assert!(matches!(recv(&mut ws).await, RunnerMsg::Reject { job: JobId(9), .. }));
+    // an unknown message from a newer server is ignored
+    ws.send(Message::text(r#"{"type":"from_the_future"}"#)).await.unwrap();
+    assert_eq!(recv(&mut ws).await, RunnerMsg::Heartbeat);
+    send(&mut ws, &ServerMsg::Drain).await;
+
+    tokio::time::timeout(Duration::from_secs(5), runner).await.unwrap().unwrap().unwrap();
+}
+
+#[tokio::test]
+async fn reconnects_after_a_drop_and_stops_on_a_permanent_refusal() {
+    let s = setup().await;
+    let runner = tokio::spawn(forgust_runner::connection::run(s.cfg.clone(), std::future::pending()));
+
+    // first connection: dropped right after the signature
+    drop(accept(&s).await);
+    // second: refused for good
+    let mut ws = accept(&s).await;
+    let refused = ServerMsg::Refused { reason: RefuseReason::Unauthorized, message: "runner revoked".into() };
+    send(&mut ws, &refused).await;
+
+    let err = tokio::time::timeout(Duration::from_secs(10), runner).await.unwrap().unwrap().unwrap_err();
+    assert!(err.to_string().contains("runner revoked"), "{err}");
+}
+
+/// Runs each job until it is canceled (then cleans up for a moment) or
+/// released; records what it was asked to do.
+#[derive(Default)]
+struct FakeExecutor {
+    release: Arc<tokio::sync::Notify>,
+    canceled: Arc<Mutex<Vec<JobId>>>,
+    cleaned: Arc<Mutex<Vec<JobId>>>,
+}
+
+impl Executor for FakeExecutor {
+    fn kind(&self) -> ExecutorKind {
+        ExecutorKind::Docker
+    }
+
+    fn slots(&self) -> u32 {
+        2
+    }
+
+    fn run(&self, job: Job, log: Log, mut cancel: Cancel) -> std::pin::Pin<Box<dyn Future<Output = JobResult> + Send>> {
+        let (release, canceled, cleaned) = (self.release.clone(), self.canceled.clone(), self.cleaned.clone());
+        Box::pin(async move {
+            log.line("started");
+            let result = tokio::select! {
+                () = release.notified() => JobResult::success(),
+                () = cancel.cancelled() => {
+                    canceled.lock().unwrap().push(job.id);
+                    tokio::time::sleep(Duration::from_millis(300)).await;
+                    JobResult::canceled()
+                }
+            };
+            cleaned.lock().unwrap().push(job.id);
+            result
+        })
+    }
+}
+
+/// The next message but heartbeats and capacity updates.
+async fn recv_next(ws: &mut Ws) -> RunnerMsg {
+    loop {
+        match recv(ws).await {
+            RunnerMsg::Heartbeat | RunnerMsg::Capacity { .. } => continue,
+            m => return m,
+        }
+    }
+}
+
+fn welcome() -> ServerMsg {
+    ServerMsg::Welcome(Welcome { runner_id: 42, server_version: "test".into(), features: vec![], heartbeat_secs: 60, grace_secs: 120 })
+}
+
+async fn until(what: &str, mut f: impl FnMut() -> bool) {
+    for _ in 0..100 {
+        if f() {
+            return;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    panic!("timed out waiting for {what}");
+}
+
+#[tokio::test]
+async fn a_job_assigned_before_resumed_is_not_dropped() {
+    let s = setup().await;
+    let executor = Arc::new(FakeExecutor::default());
+    let canceled = executor.canceled.clone();
+    let runner = tokio::spawn(forgust_runner::connection::run_with(s.cfg.clone(), Some(executor.clone()), std::future::pending()));
+
+    // job 1 runs, then the connection drops
+    let mut ws = accept(&s).await;
+    send(&mut ws, &welcome()).await;
+    send(&mut ws, &ServerMsg::Assign { job: Box::new(job(1)) }).await;
+    assert_eq!(recv_next(&mut ws).await, RunnerMsg::Accept { job: JobId(1) });
+    drop(ws);
+
+    // back: the runner resumes job 1, and the server dispatches job 2 before it answers
+    let mut ws = accept(&s).await;
+    send(&mut ws, &welcome()).await;
+    let RunnerMsg::Resume { jobs } = recv_next(&mut ws).await else { panic!("expected resume") };
+    assert_eq!(jobs.iter().map(|j: &ResumeJob| j.job).collect::<Vec<_>>(), vec![JobId(1)]);
+    send(&mut ws, &ServerMsg::Assign { job: Box::new(job(2)) }).await;
+    assert_eq!(recv_next(&mut ws).await, RunnerMsg::Accept { job: JobId(2) });
+    // the server doesn't know job 1 (any more): it goes; job 2 stays
+    send(&mut ws, &ServerMsg::Resumed { jobs: vec![] }).await;
+    until("job 1 to be canceled", || canceled.lock().unwrap().contains(&JobId(1))).await;
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    assert_eq!(*canceled.lock().unwrap(), vec![JobId(1)]);
+
+    executor.release.notify_one();
+    let RunnerMsg::Finished(f) = recv_next(&mut ws).await else { panic!("expected finished") };
+    assert_eq!((f.job, f.outcome), (JobId(2), Outcome::Success));
+    assert!(f.log_offset > 0, "its log went out too");
+    send(&mut ws, &ServerMsg::Recorded { job: JobId(2) }).await;
+    send(&mut ws, &ServerMsg::Drain).await;
+    tokio::time::timeout(Duration::from_secs(5), runner).await.unwrap().unwrap().unwrap();
+}
+
+#[tokio::test]
+async fn an_abandoned_job_holds_its_id_until_it_has_cleaned_up() {
+    let s = setup().await;
+    let executor = Arc::new(FakeExecutor::default());
+    let cleaned = executor.cleaned.clone();
+    let runner = tokio::spawn(forgust_runner::connection::run_with(s.cfg.clone(), Some(executor.clone()), std::future::pending()));
+
+    let mut ws = accept(&s).await;
+    send(&mut ws, &welcome()).await;
+    send(&mut ws, &ServerMsg::Assign { job: Box::new(job(5)) }).await;
+    assert_eq!(recv_next(&mut ws).await, RunnerMsg::Accept { job: JobId(5) });
+    drop(ws);
+
+    // back too late: the server gave up on job 5 and queued it again
+    let mut ws = accept(&s).await;
+    send(&mut ws, &welcome()).await;
+    let RunnerMsg::Resume { .. } = recv_next(&mut ws).await else { panic!("expected resume") };
+    let abandon = ResumedJob { job: JobId(5), action: ResumeAction::Abandon, log_offset: 0 };
+    send(&mut ws, &ServerMsg::Resumed { jobs: vec![abandon] }).await;
+    // sent again while the old copy still cleans up: refused, so the two can't overlap
+    send(&mut ws, &ServerMsg::Assign { job: Box::new(job(5)) }).await;
+    assert!(matches!(recv_next(&mut ws).await, RunnerMsg::Reject { job: JobId(5), .. }));
+    until("the old copy to clean up", || cleaned.lock().unwrap().contains(&JobId(5))).await;
+    // then it runs, and only the new copy is reported
+    send(&mut ws, &ServerMsg::Assign { job: Box::new(job(5)) }).await;
+    assert_eq!(recv_next(&mut ws).await, RunnerMsg::Accept { job: JobId(5) });
+    executor.release.notify_one();
+    let RunnerMsg::Finished(f) = recv_next(&mut ws).await else { panic!("expected finished") };
+    assert_eq!((f.job, f.outcome), (JobId(5), Outcome::Success));
+    send(&mut ws, &ServerMsg::Recorded { job: JobId(5) }).await;
+    send(&mut ws, &ServerMsg::Drain).await;
+    tokio::time::timeout(Duration::from_secs(5), runner).await.unwrap().unwrap().unwrap();
+}
+
+#[tokio::test]
+async fn a_cancel_stops_a_job_just_accepted_and_one_for_an_unknown_job_is_ignored() {
+    let s = setup().await;
+    let executor = Arc::new(FakeExecutor::default());
+    let canceled = executor.canceled.clone();
+    let runner = tokio::spawn(forgust_runner::connection::run_with(s.cfg.clone(), Some(executor), std::future::pending()));
+
+    let mut ws = accept(&s).await;
+    send(&mut ws, &welcome()).await;
+    send(&mut ws, &ServerMsg::Cancel { job: JobId(77) }).await;
+    send(&mut ws, &ServerMsg::Assign { job: Box::new(job(3)) }).await;
+    assert_eq!(recv_next(&mut ws).await, RunnerMsg::Accept { job: JobId(3) });
+    // the server gave up waiting for that accept
+    send(&mut ws, &ServerMsg::Cancel { job: JobId(3) }).await;
+    let RunnerMsg::Finished(f) = recv_next(&mut ws).await else { panic!("expected finished") };
+    assert_eq!((f.job, f.outcome), (JobId(3), Outcome::Canceled));
+    assert_eq!(*canceled.lock().unwrap(), vec![JobId(3)]);
+    send(&mut ws, &ServerMsg::Recorded { job: JobId(3) }).await;
+    send(&mut ws, &ServerMsg::Drain).await;
+    tokio::time::timeout(Duration::from_secs(5), runner).await.unwrap().unwrap().unwrap();
+}
+
+#[tokio::test]
+async fn stopping_waits_for_jobs_to_clean_up() {
+    let s = setup().await;
+    let executor = Arc::new(FakeExecutor::default());
+    let cleaned = executor.cleaned.clone();
+    let (stop, stopped) = tokio::sync::oneshot::channel::<()>();
+    let runner = tokio::spawn(forgust_runner::connection::run_with(s.cfg.clone(), Some(executor), async {
+        let _ = stopped.await;
+    }));
+
+    let mut ws = accept(&s).await;
+    send(&mut ws, &welcome()).await;
+    send(&mut ws, &ServerMsg::Assign { job: Box::new(job(4)) }).await;
+    assert_eq!(recv_next(&mut ws).await, RunnerMsg::Accept { job: JobId(4) });
+    stop.send(()).unwrap();
+    tokio::time::timeout(Duration::from_secs(5), runner).await.unwrap().unwrap().unwrap();
+    // canceled, and its cleanup over, before the runner returned
+    assert_eq!(*cleaned.lock().unwrap(), vec![JobId(4)]);
+}

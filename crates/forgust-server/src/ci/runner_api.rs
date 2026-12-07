@@ -17,7 +17,7 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 
 use crate::auth::ClientIp;
-use crate::ci::{payload, pipeline, variables};
+use crate::ci::{payload, pipeline, trace, variables};
 use crate::crypto;
 use crate::events::Event;
 use crate::state::AppState;
@@ -58,7 +58,8 @@ pub fn new_runner_token() -> (String, String) {
     (token, last4)
 }
 
-/// Replace a runner's token; returns the new one (shown once).
+/// Replace a runner's token; returns the new one (shown once). A Forgust
+/// runner is unregistered (see [`forgust_db::ci::set_runner_token`]).
 pub async fn rotate_token(state: &AppState, runner_id: i64) -> anyhow::Result<String> {
     let (token, last4) = new_runner_token();
     forgust_db::ci::set_runner_token(&state.db, runner_id, &crypto::token_hash(&token), &last4).await?;
@@ -71,6 +72,9 @@ async fn authed_runner(state: &AppState, token: &str) -> Result<Runner, Response
         return Err(forbidden());
     }
     match forgust_db::ci::runner_by_token(&state.db, &crypto::token_hash(token)).await {
+        // never a Forgust runner's: its jobs go over its own connection (its
+        // token was spent when it registered, and a reset unregisters it)
+        Ok(Some(r)) if r.runner_type == "forgust" => Err(forbidden()),
         Ok(Some(r)) => Ok(r),
         Ok(None) => Err(forbidden()),
         Err(e) => Err(internal(e)),
@@ -247,13 +251,19 @@ enum Claimed {
     Failed,
 }
 
-/// Claim a job in a short transaction (claim + job token), then build its
-/// payload outside it. A job whose payload cannot be built is failed, so it
-/// never sits at the head of the queue making every runner poll fail.
-async fn try_claim(state: &AppState, runner: &Runner, manager_id: i64) -> anyhow::Result<Claimed> {
+/// Claim a job of `runner_type` and give it a job token, in one short
+/// transaction. A job with no user (jobs run as a person) is failed and the
+/// next one looked at. Shared by gitlab-runner's long poll and the Forgust
+/// runners' dispatch.
+pub(crate) async fn claim_with_token(
+    state: &AppState,
+    runner: &Runner,
+    manager_id: i64,
+    runner_type: &str,
+) -> anyhow::Result<Option<(Build, String)>> {
     let (mut tx, mut build) = loop {
         let mut tx = state.db.begin().await?;
-        let Some(build) = forgust_db::ci::claim(&mut tx, runner, manager_id).await? else { return Ok(Claimed::Empty) };
+        let Some(build) = forgust_db::ci::claim(&mut tx, runner, manager_id, runner_type).await? else { return Ok(None) };
         if build.user_id.is_some() {
             break (tx, build);
         }
@@ -273,14 +283,34 @@ async fn try_claim(state: &AppState, runner: &Runner, manager_id: i64) -> anyhow
     let user_id = build.user_id.expect("checked above");
     forgust_db::ci::create_build_token(&mut *tx, &crypto::token_hash(&token), build.project_id, user_id, build.id, expires).await?;
     tx.commit().await?;
+    Ok(Some((build, token)))
+}
 
+/// A claimed job is on its way to a runner: tell whoever listens, and start
+/// the pipeline if it is its first job.
+pub(crate) async fn started(state: &AppState, build: &Build) -> anyhow::Result<()> {
+    match forgust_db::ci::pipeline(&state.db, build.pipeline_id).await? {
+        Some(pipeline) => started_in(state, build, &pipeline).await,
+        None => Ok(()),
+    }
+}
+
+async fn started_in(state: &AppState, build: &Build, pipeline: &forgust_db::ci::Pipeline) -> anyhow::Result<()> {
+    crate::ci::hooks::announce(state, build, "running").await;
+    if pipeline.status != "running" {
+        pipeline::process(state, pipeline.id).await?;
+    }
+    Ok(())
+}
+
+/// Claim a job in a short transaction (claim + job token), then build its
+/// payload outside it. A job whose payload cannot be built is failed, so it
+/// never sits at the head of the queue making every runner poll fail.
+async fn try_claim(state: &AppState, runner: &Runner, manager_id: i64) -> anyhow::Result<Claimed> {
+    let Some((build, token)) = claim_with_token(state, runner, manager_id, "gitlab").await? else { return Ok(Claimed::Empty) };
     match job_payload(state, runner, &build, &token).await {
         Ok((body, pipeline)) => {
-            crate::ci::hooks::announce(state, &build, "running").await;
-            if pipeline.status != "running" {
-                // first job of the pipeline started
-                pipeline::process(state, pipeline.id).await?;
-            }
+            started_in(state, &build, &pipeline).await?;
             Ok(Claimed::Job(body))
         }
         Err(e) => {
@@ -700,23 +730,14 @@ async fn patch_trace(
         return plain(StatusCode::BAD_REQUEST, "400 Bad Content-Range");
     };
     // the cap holds whoever writes: the job's own script has its token too
-    if (start.max(0) as u64).saturating_add(body.len() as u64) > state.cfg.ci.max_trace_bytes {
+    if trace::over_cap(&state, start.max(0) as u64, body.len()) {
         if let Err(e) = pipeline::finish_job(&state, b.id, "failed", Some("trace_size_exceeded"), None).await {
             return internal(e);
         }
         return plain(StatusCode::FORBIDDEN, "403 Forbidden - the job log is over the size limit");
     }
-    let result = async {
-        let mut tx = state.db.begin().await?;
-        let Some(locked) = forgust_db::ci::build_for_update(&mut tx, b.id).await? else { anyhow::bail!("job vanished") };
-        let r = forgust_db::ci::append_trace(&mut tx, &locked, start, &body).await?;
-        tx.commit().await?;
-        Ok::<_, anyhow::Error>((r, locked.status))
-    }
-    .await;
-    match result {
+    match trace::append(&state, b.id, start, &body, |_| true).await.and_then(|r| r.ok_or_else(|| anyhow::anyhow!("job vanished"))) {
         Ok((Append::Ok(size), status)) => {
-            state.events.publish(Event::JobTrace { project_id: b.project_id, job_id: b.id, trace_size: size });
             let mut r = with_status(StatusCode::ACCEPTED.into_response(), &status, Some(update_interval(&state, &status)));
             r.headers_mut().insert("Range", HeaderValue::from_str(&format!("0-{size}")).expect("ascii"));
             r

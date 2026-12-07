@@ -33,12 +33,14 @@ const oauth = chunk(() => import("./pages/OAuthAuthorize"));
 const imports = chunk(() => import("./pages/Import"));
 const admin = chunk(() => import("./pages/Admin"));
 const uiKit = chunk(() => import("./pages/UiKit"));
+const runners = chunk(() => import("./pages/RunnerPage"));
 const Profile = profile.page((m) => m.Profile);
 const OAuthAuthorize = oauth.page((m) => m.OAuthAuthorize);
 const ImportPage = imports.page((m) => m.ImportPage);
 const ImportDetailPage = imports.page((m) => m.ImportDetailPage);
 const Admin = admin.page((m) => m.Admin);
 const UiKit = uiKit.page((m) => m.UiKit);
+const RunnerPage = runners.page((m) => m.RunnerPage);
 import "./styles.css";
 
 const queryClient = new QueryClient({
@@ -101,6 +103,7 @@ const routes = createRoutesFromElements(
     <Route path="/profile/*" handle={mine(profile)} element={<RequireUser><Profile /></RequireUser>} />
     <Route path="/admin/*" handle={mine(admin)} element={<RequireUser><Admin /></RequireUser>} />
     <Route path="/oauth/authorize" handle={mine(oauth)} element={<RequireUser><OAuthAuthorize /></RequireUser>} />
+    <Route path="/-/runners/:id" handle={mine(runners)} element={<RequireUser><RunnerPage /></RequireUser>} />
     <Route path="/-/ui" handle={mine(uiKit)} element={<RequireUser><UiKit /></RequireUser>} />
     <Route path="/*" handle={pathCode} element={<PathRoute />} />
   </>,

@@ -8441,12 +8441,47 @@
         }
       }
     },
+    "/api/v1/runners/{id}/jobs": {
+      "get": {
+        "tags": [
+          "ci"
+        ],
+        "summary": "The latest jobs a runner ran, 50 at a time, newest first (who may manage it).",
+        "operationId": "runner_jobs",
+        "parameters": [
+          {
+            "name": "before",
+            "in": "query",
+            "description": "A job id: the page of jobs before it",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/RunnerJob"
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/runners/{id}/reset_token": {
       "post": {
         "tags": [
           "ci"
         ],
-        "summary": "Replace a runner's token; the new one is shown only in the answer (who may manage it; browser session only).",
+        "summary": "Replace a runner's token; the new one is shown only in the answer (who may manage it; browser session only).\nA Forgust runner loses its key and machine: the new token registers a new one, of either kind.",
         "operationId": "reset_runner_token",
         "responses": {
           "200": {
@@ -17218,6 +17253,25 @@
           }
         }
       },
+      "ManagerDto": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/RunnerManager"
+          },
+          {
+            "type": "object",
+            "required": [
+              "connected"
+            ],
+            "properties": {
+              "connected": {
+                "type": "boolean",
+                "description": "Forgust runners: connected now."
+              }
+            }
+          }
+        ]
+      },
       "MapBlock": {
         "type": "object",
         "description": "A part of the repository built, run or deployed apart.",
@@ -22197,7 +22251,8 @@
           "run_untagged",
           "protected_only",
           "paused",
-          "created_at"
+          "created_at",
+          "runner_type"
         ],
         "properties": {
           "contacted_at": {
@@ -22252,6 +22307,10 @@
           "run_untagged": {
             "type": "boolean"
           },
+          "runner_type": {
+            "type": "string",
+            "description": "`gitlab` (gitlab-runner, also a runner whose token is not used yet) or\n`forgust` (registered with forgust-runner)."
+          },
           "tags": {
             "type": "array",
             "items": {
@@ -22278,7 +22337,11 @@
             "format": "int32"
           },
           "paused": {
-            "type": "boolean"
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "description": "Missing: not paused (a new runner), unchanged (an update)."
           },
           "protected_only": {
             "type": "boolean"
@@ -22304,7 +22367,8 @@
             "required": [
               "managers",
               "can_manage",
-              "status"
+              "status",
+              "running_jobs"
             ],
             "properties": {
               "can_manage": {
@@ -22314,16 +22378,91 @@
               "managers": {
                 "type": "array",
                 "items": {
-                  "$ref": "#/components/schemas/RunnerManager"
-                }
+                  "$ref": "#/components/schemas/ManagerDto"
+                },
+                "description": "The machines that run it, last heard from first."
+              },
+              "running_jobs": {
+                "type": "integer",
+                "format": "int64",
+                "description": "Jobs running on it now."
               },
               "status": {
                 "type": "string",
-                "description": "`online` (contact in the last 2 minutes), `offline`, `never_contacted`, `paused`."
+                "description": "`online`, `offline`, `never_contacted` or `paused`. A gitlab-runner is\nonline when it asked for jobs in the last 2 minutes; a Forgust runner\nwhile one of its machines is connected."
               }
             }
           }
         ]
+      },
+      "RunnerJob": {
+        "type": "object",
+        "description": "A job a runner ran (its page).",
+        "required": [
+          "id",
+          "name",
+          "status",
+          "allow_failure",
+          "project_id",
+          "project_path",
+          "pipeline_iid",
+          "git_ref",
+          "created_at"
+        ],
+        "properties": {
+          "allow_failure": {
+            "type": "boolean"
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "failure_reason": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "finished_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "git_ref": {
+            "type": "string"
+          },
+          "id": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "name": {
+            "type": "string"
+          },
+          "pipeline_iid": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "project_id": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "project_path": {
+            "type": "string",
+            "description": "`group/project`"
+          },
+          "started_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "status": {
+            "type": "string"
+          }
+        }
       },
       "RunnerManager": {
         "type": "object",
@@ -22338,11 +22477,20 @@
           "executor",
           "ip_address",
           "created_at",
-          "contacted_at"
+          "contacted_at",
+          "name"
         ],
         "properties": {
           "architecture": {
             "type": "string"
+          },
+          "connected_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "Forgust runners: when its current (or last) connection started and ended."
           },
           "contacted_at": {
             "type": "string",
@@ -22352,8 +22500,25 @@
             "type": "string",
             "format": "date-time"
           },
+          "disconnected_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
           "executor": {
             "type": "string"
+          },
+          "executors": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "type": "object"
+            },
+            "description": "Forgust runners: its executors and their slots, as it last said\n(`[{\"kind\":\"docker\",\"slots_total\":4,\"slots_free\":3}]`)."
           },
           "id": {
             "type": "integer",
@@ -22361,6 +22526,10 @@
           },
           "ip_address": {
             "type": "string"
+          },
+          "name": {
+            "type": "string",
+            "description": "Forgust runners: the name in its config (the host's by default)."
           },
           "platform": {
             "type": "string"

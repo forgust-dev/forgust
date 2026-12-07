@@ -1,0 +1,22 @@
+[package]
+name = "forgust-runner-agent"
+description = "The step agent: runs a job's steps inside its container, VM or host (ADR-0028 amendment 2)"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+# Built static (musl, or glibc with crt-static) and copied into every job:
+# std only, no async runtime, as few dependencies as possible.
+[[bin]]
+name = "forgust-runner-agent"
+path = "src/main.rs"
+
+[dependencies]
+forgust-runner-protocol.workspace = true
+serde_json.workspace = true
+libc = "0.2"
+
+[dev-dependencies]
+tempfile = "3"

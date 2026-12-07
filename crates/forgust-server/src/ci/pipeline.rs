@@ -126,6 +126,8 @@ impl StoredSpec {
 #[derive(Debug)]
 pub enum Created {
     Pipeline(i64),
+    /// `.forgust/workflows`: one pipeline per workflow the event triggered.
+    Pipelines(Vec<i64>),
     /// No CI config file at this commit.
     NoConfig,
     /// The rules left nothing to run (`workflow:rules`, or no job matched).
@@ -136,6 +138,7 @@ impl Created {
     pub fn id(&self) -> Option<i64> {
         match self {
             Created::Pipeline(id) => Some(*id),
+            Created::Pipelines(ids) => ids.first().copied(),
             _ => None,
         }
     }
@@ -165,7 +168,7 @@ fn uses_exists(cfg: &forgust_ci_config::Config) -> bool {
     cfg.workflow_rules.iter().flatten().any(rule) || cfg.jobs.values().any(|j| j.rules.iter().flatten().any(rule))
 }
 
-async fn changed_paths(
+pub(crate) async fn changed_paths(
     state: &AppState,
     t: &Trigger<'_>,
     mr: Option<&forgust_db::merge_requests::MergeRequest>,
@@ -209,8 +212,14 @@ pub async fn create(state: &AppState, mut t: Trigger<'_>) -> anyhow::Result<Crea
         (None, Some(_)) => "child pipeline".to_string(),
         (None, None) => settings.ci_config_path.clone(),
     };
+    // one source of CI per commit: its workflows when it has any (ADR-0029)
+    let workflow_files = match (&t.config, &child_config, &t.upstream) {
+        (None, None, None) => crate::ci::workflows::files(state, t.project_id, t.sha).await?,
+        _ => Vec::new(),
+    };
     let source = match t.config.clone().or(child_config) {
         Some(c) => Ok(c),
+        None if !workflow_files.is_empty() => Ok(String::new()),
         None => match read_config(state, t.project_id, t.sha, &settings.ci_config_path).await? {
             Some(s) => s,
             None => return Ok(Created::NoConfig),
@@ -252,6 +261,11 @@ pub async fn create(state: &AppState, mut t: Trigger<'_>) -> anyhow::Result<Crea
                 .unwrap_or(false),
                 None => false,
             };
+    }
+
+    if !workflow_files.is_empty() {
+        let setup = crate::ci::workflows::Setup { settings, project, user, mr, protected, commit };
+        return crate::ci::workflows::create(state, &t, workflow_files, setup).await;
     }
 
     let info = crate::ci::variables::PipelineInfo {
@@ -350,6 +364,7 @@ pub async fn create(state: &AppState, mut t: Trigger<'_>) -> anyhow::Result<Crea
             auto_cancel: plan.map(|(cfg, _)| cfg.auto_cancel.as_str()).unwrap_or("conservative"),
             auto_cancel_on_job_failure: plan.map(|(cfg, _)| cfg.auto_cancel_on_job_failure.as_str()).unwrap_or("none"),
             upstream_build_id: t.upstream.as_ref().map(|u| u.build_id),
+            workflow: None,
         },
     )
     .await?;
@@ -441,7 +456,7 @@ pub async fn create(state: &AppState, mut t: Trigger<'_>) -> anyhow::Result<Crea
 ///   `interruptible` has started (jobs not started count as interruptible);
 /// - `interruptible`: only its unfinished `interruptible` jobs;
 /// - `none`: nothing.
-async fn auto_cancel_redundant(state: &AppState, newer_id: i64) -> anyhow::Result<()> {
+pub(crate) async fn auto_cancel_redundant(state: &AppState, newer_id: i64) -> anyhow::Result<()> {
     let Some(newer) = forgust_db::ci::pipeline(&state.db, newer_id).await? else { return Ok(()) };
     for (id, mode) in forgust_db::ci::redundant_pipelines(&state.db, &newer).await? {
         let builds: Vec<Build> = forgust_db::ci::builds_of_pipeline(&state.db, id).await?.into_iter().filter(|b| !b.retried).collect();
@@ -562,7 +577,13 @@ pub async fn process(state: &AppState, pipeline_id: i64) -> anyhow::Result<()> {
             }
             let b = &builds[i];
             if b.status == "scheduled" {
-                let secs = StoredSpec::of(b).ok().and_then(|s| s.job.start_in).as_deref().and_then(parse_duration).unwrap_or(0);
+                let secs = StoredSpec::of(b)
+                    .ok()
+                    .and_then(|s| s.job.start_in)
+                    .as_deref()
+                    .and_then(parse_duration)
+                    .or_else(|| crate::ci::workflows::start_in_secs(b).map(|s| s as i64))
+                    .unwrap_or(0);
                 forgust_db::ci::set_scheduled_at(&mut *tx, b.id, Some(chrono::Utc::now() + chrono::Duration::seconds(secs))).await?;
             }
             forgust_db::ci::set_build_status(&mut *tx, b.id, &b.status, None).await?;
@@ -837,7 +858,8 @@ pub async fn finish_job(state: &AppState, id: i64, status: &str, reason: Option<
     forgust_db::ci::finish_running(&mut *tx, id, status, reason, exit_code).await?;
     if status == "failed"
         && let Some(code) = exit_code
-        && StoredSpec::of(&b).is_ok_and(|s| s.job.allow_failure_exit_codes.contains(&code))
+        && (StoredSpec::of(&b).is_ok_and(|s| s.job.allow_failure_exit_codes.contains(&code))
+            || crate::ci::workflows::allowed_exit_code(&b, code))
     {
         forgust_db::ci::set_allow_failure(&mut *tx, id, true).await?;
     }

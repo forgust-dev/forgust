@@ -4822,6 +4822,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/runners/{id}/jobs": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The latest jobs a runner ran, 50 at a time, newest first (who may manage it). */
+        get: operations["runner_jobs"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/runners/{id}/reset_token": {
         parameters: {
             query?: never;
@@ -4831,7 +4848,10 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Replace a runner's token; the new one is shown only in the answer (who may manage it; browser session only). */
+        /**
+         * Replace a runner's token; the new one is shown only in the answer (who may manage it; browser session only).
+         *     A Forgust runner loses its key and machine: the new token registers a new one, of either kind.
+         */
         post: operations["reset_runner_token"];
         delete?: never;
         options?: never;
@@ -8209,6 +8229,10 @@ export interface components {
             token?: string;
             url: string;
         };
+        ManagerDto: components["schemas"]["RunnerManager"] & {
+            /** @description Forgust runners: connected now. */
+            connected: boolean;
+        };
         /** @description A part of the repository built, run or deployed apart. */
         MapBlock: {
             /** @description How many people made at least a fifth of its recent commits: 1, only one knows it. */
@@ -9908,6 +9932,11 @@ export interface components {
             project_id?: number | null;
             protected_only: boolean;
             run_untagged: boolean;
+            /**
+             * @description `gitlab` (gitlab-runner, also a runner whose token is not used yet) or
+             *     `forgust` (registered with forgust-runner).
+             */
+            runner_type: string;
             tags: string[];
             /** @description Last four characters of the token, to tell tokens apart. */
             token_last4: string;
@@ -9916,7 +9945,8 @@ export interface components {
             description?: string;
             /** Format: int32 */
             maximum_timeout_secs?: number | null;
-            paused?: boolean;
+            /** @description Missing: not paused (a new runner), unchanged (an update). */
+            paused?: boolean | null;
             protected_only?: boolean;
             run_untagged?: boolean;
             tags?: string[];
@@ -9924,20 +9954,66 @@ export interface components {
         RunnerDto: components["schemas"]["Runner"] & {
             /** @description Whether the viewer may edit or delete it. */
             can_manage: boolean;
-            managers: components["schemas"]["RunnerManager"][];
-            /** @description `online` (contact in the last 2 minutes), `offline`, `never_contacted`, `paused`. */
+            /** @description The machines that run it, last heard from first. */
+            managers: components["schemas"]["ManagerDto"][];
+            /**
+             * Format: int64
+             * @description Jobs running on it now.
+             */
+            running_jobs: number;
+            /**
+             * @description `online`, `offline`, `never_contacted` or `paused`. A gitlab-runner is
+             *     online when it asked for jobs in the last 2 minutes; a Forgust runner
+             *     while one of its machines is connected.
+             */
+            status: string;
+        };
+        /** @description A job a runner ran (its page). */
+        RunnerJob: {
+            allow_failure: boolean;
+            /** Format: date-time */
+            created_at: string;
+            failure_reason?: string | null;
+            /** Format: date-time */
+            finished_at?: string | null;
+            git_ref: string;
+            /** Format: int64 */
+            id: number;
+            name: string;
+            /** Format: int64 */
+            pipeline_iid: number;
+            /** Format: int64 */
+            project_id: number;
+            /** @description `group/project` */
+            project_path: string;
+            /** Format: date-time */
+            started_at?: string | null;
             status: string;
         };
         RunnerManager: {
             architecture: string;
+            /**
+             * Format: date-time
+             * @description Forgust runners: when its current (or last) connection started and ended.
+             */
+            connected_at?: string | null;
             /** Format: date-time */
             contacted_at: string;
             /** Format: date-time */
             created_at: string;
+            /** Format: date-time */
+            disconnected_at?: string | null;
             executor: string;
+            /**
+             * @description Forgust runners: its executors and their slots, as it last said
+             *     (`[{"kind":"docker","slots_total":4,"slots_free":3}]`).
+             */
+            executors?: Record<string, never>[] | null;
             /** Format: int64 */
             id: number;
             ip_address: string;
+            /** @description Forgust runners: the name in its config (the host's by default). */
+            name: string;
             platform: string;
             revision: string;
             /** Format: int64 */
@@ -18306,6 +18382,28 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+        };
+    };
+    runner_jobs: {
+        parameters: {
+            query?: {
+                /** @description A job id: the page of jobs before it */
+                before?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RunnerJob"][];
+                };
             };
         };
     };

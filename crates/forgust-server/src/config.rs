@@ -333,6 +333,17 @@ pub struct CiConfig {
     pub stuck_timeout_secs: u64,
     /// A job whose log grows past this fails (GitLab's default limit is 100 MB too).
     pub max_trace_bytes: u64,
+    /// Seconds between heartbeats of a connected Forgust runner; one silent
+    /// for three of them is disconnected.
+    pub runner_heartbeat_secs: u32,
+    /// How long the jobs of a disconnected Forgust runner wait for it to
+    /// come back before they fail (ADR-0027 amendment 2).
+    pub runner_grace_secs: u32,
+    /// Other URLs Forgust runners may use to reach this server, besides
+    /// `server.external_url` (e.g. `http://forgust:8080` inside a Docker
+    /// network). A runner signs the URL it connects to, so a server it was
+    /// tricked into contacting can't pass the signature on.
+    pub runner_urls: Vec<String>,
 }
 
 impl Default for CiConfig {
@@ -345,6 +356,9 @@ impl Default for CiConfig {
             default_artifact_expire_in: "30 days".into(),
             stuck_timeout_secs: 3600,
             max_trace_bytes: 100 << 20,
+            runner_heartbeat_secs: 15,
+            runner_grace_secs: 120,
+            runner_urls: Vec::new(),
         }
     }
 }

@@ -1,0 +1,456 @@
+//! `forgust-runner-agent`: runs a job's steps where the job runs (ADR-0028
+//! amendment 2). The executor starts it as the entrypoint of the job's
+//! container (VM, pod…); it reads the job on stdin and writes frames on
+//! stdout ([`forgust_runner_protocol::agent`]).
+//!
+//! Each step runs in its own process group, with stdin closed and stdout and
+//! stderr in one pipe; a cancel or a step timeout sends SIGTERM to the group,
+//! then SIGKILL 10 s later. Output is masked here, before it leaves the job.
+
+mod mask;
+mod user;
+
+use std::io::{BufRead, BufReader, Read, Write};
+use std::os::unix::process::{CommandExt, ExitStatusExt};
+use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
+use std::sync::mpsc::{self, RecvTimeoutError};
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+
+use forgust_runner_protocol::agent::{self, AgentJob, FromAgent, KIND_LOG, ToAgent};
+use forgust_runner_protocol::job::{Checkout, Shell, Step, StepKind, When};
+use forgust_runner_protocol::message::{FailureReason, Outcome};
+
+use crate::mask::Masker;
+
+/// SIGTERM, then this long before SIGKILL.
+const KILL_GRACE: Duration = Duration::from_secs(10);
+/// After a step's process exits, how long its output may still take to end
+/// (a background process it started can keep the pipe open for ever).
+const DRAIN: Duration = Duration::from_secs(2);
+
+fn main() {
+    let out = Out(Arc::new(Mutex::new(std::io::stdout())));
+    let (tx, rx) = mpsc::channel();
+    {
+        let tx = tx.clone();
+        std::thread::spawn(move || read_input(tx));
+    }
+    let job = match rx.recv() {
+        Ok(Ev::Start(job)) => job,
+        _ => {
+            out.event(&FromAgent::canceled());
+            return;
+        }
+    };
+    let mut agent = Agent::new(*job, out.clone(), rx);
+    let done = agent.run();
+    out.event(&done);
+}
+
+enum Ev {
+    Start(Box<AgentJob>),
+    Cancel,
+}
+
+/// The runner's messages; the end of input cancels.
+fn read_input(tx: mpsc::Sender<Ev>) {
+    for line in BufReader::new(std::io::stdin()).lines() {
+        let Ok(line) = line else { break };
+        if line.trim().is_empty() {
+            continue;
+        }
+        match serde_json::from_str::<ToAgent>(&line) {
+            Ok(ToAgent::Start(job)) => {
+                let _ = tx.send(Ev::Start(Box::new(job)));
+            }
+            Ok(ToAgent::Cancel) => {
+                let _ = tx.send(Ev::Cancel);
+            }
+            Err(e) => eprintln!("forgust agent: ignoring input: {e}"),
+        }
+    }
+    let _ = tx.send(Ev::Cancel);
+}
+
+/// The agent's stdout, shared by the threads that write to it.
+#[derive(Clone)]
+struct Out(Arc<Mutex<std::io::Stdout>>);
+
+impl Out {
+    fn frame(&self, bytes: &[u8]) {
+        let mut o = self.0.lock().unwrap_or_else(|e| e.into_inner());
+        // a closed stdout: the runner is gone, and the end of input stops us
+        let _ = o.write_all(bytes).and_then(|()| o.flush());
+    }
+
+    fn log(&self, data: &[u8]) {
+        for piece in data.chunks(64 * 1024) {
+            self.frame(&agent::encode(KIND_LOG, piece));
+        }
+    }
+
+    fn event(&self, ev: &FromAgent) {
+        self.frame(&agent::encode_event(ev));
+    }
+}
+
+enum Ran {
+    Exit(i32),
+    Signal(i32),
+    /// The program isn't in the image.
+    NotFound,
+    SpawnFailed(std::io::Error),
+    TimedOut,
+}
+
+struct Agent {
+    job: AgentJob,
+    out: Out,
+    rx: mpsc::Receiver<Ev>,
+    secrets: Arc<Vec<Vec<u8>>>,
+    /// Environment of every step (the image's, then the job's).
+    env: Vec<(String, String)>,
+    failed: Option<Option<i32>>,
+    canceled: bool,
+    /// Who the steps run as, when not the agent's own user.
+    user: Option<user::User>,
+}
+
+impl Agent {
+    fn new(job: AgentJob, out: Out, rx: mpsc::Receiver<Ev>) -> Self {
+        let secrets = Masker::secrets(
+            job.env.iter().filter(|e| e.masked).map(|e| e.value.clone()).chain([job.token.clone(), basic_auth(&job.token)]),
+        );
+        let mut env: Vec<(String, String)> = job.env.iter().map(|e| (e.name.clone(), e.value.clone())).collect();
+        env.push(("FORGUST_WORKSPACE".into(), job.workspace.clone()));
+        Self { job, out, rx, secrets, env, failed: None, canceled: false, user: None }
+    }
+
+    fn line(&self, text: &str) {
+        let mut m = Masker::new(self.secrets.clone());
+        let mut bytes = m.push(format!("{text}\n").as_bytes());
+        bytes.extend(m.finish());
+        self.out.log(&bytes);
+    }
+
+    fn run(&mut self) -> FromAgent {
+        if let Err(e) = std::fs::create_dir_all(&self.job.workspace) {
+            self.line(&format!("\x1b[31;1mCan't create the workspace {}: {e}\x1b[0m", self.job.workspace));
+            return FromAgent::failed(FailureReason::RunnerSystemFailure, None);
+        }
+        if let Some(spec) = self.job.user.clone()
+            && let Err(e) = self.switch_user(&spec)
+        {
+            self.line(&format!("\x1b[31;1mCan't run the steps as `{spec}`: {e}\x1b[0m"));
+            return FromAgent::failed(FailureReason::RunnerConfigurationError, None);
+        }
+        let steps = std::mem::take(&mut self.job.steps);
+        for (n, step) in steps.iter().enumerate() {
+            // a cancel that came between steps
+            while let Ok(ev) = self.rx.try_recv() {
+                if matches!(ev, Ev::Cancel) {
+                    self.canceled = true;
+                }
+            }
+            let go = match step.when {
+                When::Success => self.failed.is_none() && !self.canceled,
+                When::Failure => self.failed.is_some() && !self.canceled,
+                When::Always => true,
+            };
+            if !go {
+                continue;
+            }
+            self.step(n, step);
+        }
+        match (self.canceled, self.failed) {
+            (true, _) => FromAgent::canceled(),
+            (false, Some(code)) => FromAgent::failed(FailureReason::ScriptFailure, code),
+            (false, None) => FromAgent::success(),
+        }
+    }
+
+    /// Steps run as `spec` from now on; it gets the workspace.
+    fn switch_user(&mut self, spec: &str) -> Result<(), String> {
+        // SAFETY: geteuid has no preconditions
+        if unsafe { libc::geteuid() } != 0 {
+            // not root: the engine already made us that user, or we can't change
+            return Ok(());
+        }
+        let u = user::resolve(spec, Path::new("/"))?;
+        std::os::unix::fs::chown(&self.job.workspace, Some(u.uid), Some(u.gid)).map_err(|e| format!("giving it the workspace: {e}"))?;
+        // the image's user would have had these (later job variables still win)
+        let mut env = vec![("HOME".to_string(), u.home.clone())];
+        if let Some(n) = &u.name {
+            env.push(("USER".into(), n.clone()));
+            env.push(("LOGNAME".into(), n.clone()));
+        }
+        env.append(&mut self.env);
+        self.env = env;
+        self.user = Some(u);
+        Ok(())
+    }
+
+    fn step(&mut self, n: usize, step: &Step) {
+        let section: String =
+            step.id.chars().map(|c| if c.is_ascii_alphanumeric() || matches!(c, '_' | '.' | '-') { c } else { '_' }).collect();
+        let section = format!("step_{n}_{section}");
+        self.out.event(&FromAgent::StepStarted { id: step.id.clone() });
+        self.out.log(format!("section_start:{}:{section}\r\x1b[0K\x1b[36;1m{}\x1b[0m\n", unix(), step.name).as_bytes());
+        let dir = match &step.working_directory {
+            Some(d) => Path::new(&self.job.workspace).join(d),
+            None => PathBuf::from(&self.job.workspace),
+        };
+        let timeout = step.timeout_secs.map(Duration::from_secs);
+        let mut env = self.env.clone();
+        env.extend(step.env.iter().map(|e| (e.name.clone(), e.value.clone())));
+        let ran = match &step.kind {
+            StepKind::Run { script, shell } => self.script(n, script, shell, &dir, &env, timeout),
+            StepKind::Checkout(c) => self.checkout(c, &env, timeout),
+        };
+        let (outcome, exit_code) = match ran {
+            Ran::Exit(0) => (Outcome::Success, Some(0)),
+            Ran::Exit(code) => {
+                self.line(&format!("\x1b[31;1mStep `{}` exited with code {code}\x1b[0m", step.name));
+                (Outcome::Failed, Some(code))
+            }
+            Ran::Signal(sig) => {
+                if !self.canceled {
+                    self.line(&format!("\x1b[31;1mStep `{}` was killed by signal {sig}\x1b[0m", step.name));
+                }
+                (Outcome::Failed, None)
+            }
+            Ran::TimedOut => {
+                self.line(&format!("\x1b[31;1mStep `{}` timed out\x1b[0m", step.name));
+                (Outcome::Failed, None)
+            }
+            Ran::NotFound => (Outcome::Failed, Some(127)),
+            Ran::SpawnFailed(e) => {
+                self.line(&format!("\x1b[31;1mStep `{}` couldn't start: {e}\x1b[0m", step.name));
+                (Outcome::Failed, None)
+            }
+        };
+        let outcome = if self.canceled && outcome == Outcome::Failed { Outcome::Canceled } else { outcome };
+        if outcome == Outcome::Failed && !step.continue_on_error && self.failed.is_none() {
+            self.failed = Some(exit_code);
+        }
+        self.out.log(format!("section_end:{}:{section}\r\x1b[0K\n", unix()).as_bytes());
+        self.out.event(&FromAgent::StepEnded { id: step.id.clone(), outcome, exit_code });
+    }
+
+    fn script(&mut self, n: usize, script: &str, shell: &Shell, dir: &Path, env: &[(String, String)], timeout: Option<Duration>) -> Ran {
+        let path = std::env::temp_dir().join(format!("forgust-step-{n}"));
+        if let Err(e) = std::fs::write(&path, script) {
+            return Ran::SpawnFailed(e);
+        }
+        let path = path.to_string_lossy().into_owned();
+        let argv: Vec<String> = match shell {
+            Shell::Sh => vec!["sh".into(), "-e".into(), path],
+            Shell::Bash => vec!["bash".into(), "--noprofile".into(), "--norc".into(), "-eo".into(), "pipefail".into(), path],
+            Shell::Python => vec!["python3".into(), path],
+            Shell::Pwsh => vec!["pwsh".into(), "-NoLogo".into(), "-NoProfile".into(), "-NonInteractive".into(), "-File".into(), path],
+            Shell::Custom(line) => line.split_whitespace().map(|w| w.replace("{0}", &path)).collect(),
+        };
+        let Some((program, args)) = argv.split_first() else {
+            return Ran::SpawnFailed(std::io::Error::other("empty shell command"));
+        };
+        let mut cmd = Command::new(program);
+        cmd.args(args).current_dir(dir).envs(env.iter().map(|(k, v)| (k, v)));
+        let ran = self.spawn(cmd, timeout);
+        if matches!(ran, Ran::NotFound) {
+            self.line(&format!("\x1b[31;1m`{program}` isn't in this image: install it, or pick another `shell:`\x1b[0m"));
+        }
+        ran
+    }
+
+    fn checkout(&mut self, c: &Checkout, env: &[(String, String)], timeout: Option<Duration>) -> Ran {
+        let deadline = timeout.map(|t| Instant::now() + t);
+        let left = |d: Option<Instant>| d.map(|d| d.saturating_duration_since(Instant::now()));
+        let ws = self.job.workspace.clone();
+        self.line(&format!("Fetching {} ({}) from {}", c.git_ref, &c.sha[..c.sha.len().min(12)], c.url));
+        let auth: Vec<(String, String)> = vec![
+            ("GIT_TERMINAL_PROMPT".into(), "0".into()),
+            ("GIT_CONFIG_COUNT".into(), "1".into()),
+            ("GIT_CONFIG_KEY_0".into(), "http.extraHeader".into()),
+            ("GIT_CONFIG_VALUE_0".into(), format!("Authorization: Basic {}", basic_auth(&self.job.token))),
+        ];
+        let depth: Vec<String> = c.depth.map(|d| vec![format!("--depth={d}")]).unwrap_or_default();
+        let git = |args: &[&str], with_auth: bool| {
+            let mut cmd = Command::new("git");
+            cmd.args(args).current_dir(&ws).envs(env.iter().map(|(k, v)| (k, v)));
+            if with_auth {
+                cmd.envs(auth.iter().map(|(k, v)| (k, v)));
+            }
+            cmd
+        };
+        let refspec = format!("+{}:refs/forgust/checkout", c.git_ref);
+        let mut fetch: Vec<&str> = vec!["fetch", "--no-tags", "--quiet"];
+        fetch.extend(depth.iter().map(String::as_str));
+        let mut fetch_sha = fetch.clone();
+        fetch.extend(["origin", refspec.as_str()]);
+        fetch_sha.extend(["origin", c.sha.as_str()]);
+        let checkout = ["-c", "advice.detachedHead=false", "checkout", "--quiet", "--force", c.sha.as_str()];
+        let setup: [(&[&str], bool); 3] =
+            [(&["init", "--quiet", "."], false), (&["remote", "add", "origin", c.url.as_str()], false), (&fetch, true)];
+        for (args, with_auth) in setup {
+            match self.spawn(git(args, with_auth), left(deadline)) {
+                Ran::Exit(0) => {}
+                Ran::NotFound => {
+                    self.line("\x1b[31;1m`git` isn't in this image: use an image with git, or `checkout: false`\x1b[0m");
+                    return Ran::NotFound;
+                }
+                other => return other,
+            }
+        }
+        match self.spawn(git(&checkout, false), left(deadline)) {
+            // the ref moved on since the pipeline started: fetch the commit itself
+            Ran::Exit(code) if code != 0 && !self.canceled => match self.spawn(git(&fetch_sha, true), left(deadline)) {
+                Ran::Exit(0) => self.spawn(git(&checkout, false), left(deadline)),
+                other => other,
+            },
+            other => other,
+        }
+    }
+
+    /// Run `cmd` to its end, its output going to the log.
+    fn spawn(&mut self, mut cmd: Command, timeout: Option<Duration>) -> Ran {
+        let (reader, writer) = match std::io::pipe() {
+            Ok(p) => p,
+            Err(e) => return Ran::SpawnFailed(e),
+        };
+        let err_writer = match writer.try_clone() {
+            Ok(w) => w,
+            Err(e) => return Ran::SpawnFailed(e),
+        };
+        cmd.stdin(Stdio::null()).stdout(writer).stderr(err_writer).process_group(0);
+        if let Some(u) = &self.user {
+            let (uid, gid, groups) = (u.uid, u.gid, u.groups.clone());
+            // SAFETY: between fork and exec only async-signal-safe calls, on data prepared before
+            unsafe {
+                cmd.pre_exec(move || {
+                    if libc::setgroups(groups.len(), groups.as_ptr()) != 0 || libc::setgid(gid) != 0 || libc::setuid(uid) != 0 {
+                        return Err(std::io::Error::last_os_error());
+                    }
+                    Ok(())
+                });
+            }
+        }
+        let mut child = match cmd.spawn() {
+            Ok(c) => c,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ran::NotFound,
+            Err(e) => return Ran::SpawnFailed(e),
+        };
+        // our copies of the pipe's write end go, so it ends with the step's processes
+        drop(cmd);
+        let pid = child.id() as libc::pid_t;
+
+        let (drained_tx, drained) = mpsc::channel::<()>();
+        {
+            let out = self.out.clone();
+            let mut masker = Masker::new(self.secrets.clone());
+            let mut reader = reader;
+            std::thread::spawn(move || {
+                let mut buf = vec![0u8; 32 * 1024];
+                loop {
+                    match reader.read(&mut buf) {
+                        Ok(0) | Err(_) => break,
+                        Ok(n) => out.log(&masker.push(&buf[..n])),
+                    }
+                }
+                out.log(&masker.finish());
+                let _ = drained_tx.send(());
+            });
+        }
+        // the waiter reports through the same channel as cancels
+        let exited = {
+            let (tx, rx) = mpsc::channel();
+            std::thread::spawn(move || {
+                let _ = tx.send(child.wait());
+            });
+            rx
+        };
+
+        let deadline = timeout.map(|t| Instant::now() + t);
+        let mut kill_at: Option<Instant> = None;
+        let mut timed_out = false;
+        let status = loop {
+            if let Ok(s) = exited.try_recv() {
+                break s;
+            }
+            let wake = [deadline.filter(|_| !timed_out), kill_at].into_iter().flatten().min();
+            let wait =
+                wake.map_or(Duration::from_millis(50), |w| w.saturating_duration_since(Instant::now()).min(Duration::from_millis(50)));
+            match self.rx.recv_timeout(wait) {
+                Ok(Ev::Cancel) if !self.canceled => {
+                    self.canceled = true;
+                    signal(pid, libc::SIGTERM);
+                    kill_at = Some(Instant::now() + KILL_GRACE);
+                }
+                Ok(_) | Err(RecvTimeoutError::Timeout) => {}
+                Err(RecvTimeoutError::Disconnected) => {}
+            }
+            let now = Instant::now();
+            if !timed_out && deadline.is_some_and(|d| now >= d) {
+                timed_out = true;
+                signal(pid, libc::SIGTERM);
+                kill_at.get_or_insert(now + KILL_GRACE);
+            }
+            if kill_at.is_some_and(|k| now >= k) {
+                signal(pid, libc::SIGKILL);
+                kill_at = None;
+            }
+        };
+        let _ = drained.recv_timeout(DRAIN);
+        match status {
+            _ if timed_out => Ran::TimedOut,
+            Ok(s) => match (s.code(), s.signal()) {
+                (Some(code), _) => Ran::Exit(code),
+                (None, Some(sig)) => Ran::Signal(sig),
+                (None, None) => Ran::Exit(1),
+            },
+            Err(e) => Ran::SpawnFailed(e),
+        }
+    }
+}
+
+/// Signal a step's whole process group.
+fn signal(pgid: libc::pid_t, sig: libc::c_int) {
+    // SAFETY: kill(2) with a negative pid only sends a signal
+    unsafe {
+        libc::kill(-pgid, sig);
+    }
+}
+
+fn unix() -> u64 {
+    SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs())
+}
+
+/// `gitlab-ci-token:<token>` in base64, as git sends it.
+fn basic_auth(token: &str) -> String {
+    const ALPHABET: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let input = format!("gitlab-ci-token:{token}");
+    let mut out = String::new();
+    for chunk in input.as_bytes().chunks(3) {
+        let b = [chunk[0], *chunk.get(1).unwrap_or(&0), *chunk.get(2).unwrap_or(&0)];
+        let n = (u32::from(b[0]) << 16) | (u32::from(b[1]) << 8) | u32::from(b[2]);
+        for i in 0..4 {
+            if i <= chunk.len() {
+                out.push(ALPHABET[(n >> (18 - 6 * i)) as usize & 63] as char);
+            } else {
+                out.push('=');
+            }
+        }
+    }
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn basic_auth_is_base64() {
+        // printf 'gitlab-ci-token:abc' | base64
+        assert_eq!(super::basic_auth("abc"), "Z2l0bGFiLWNpLXRva2VuOmFiYw==");
+        assert_eq!(super::basic_auth("ab"), "Z2l0bGFiLWNpLXRva2VuOmFi");
+    }
+}

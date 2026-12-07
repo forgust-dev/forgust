@@ -1,0 +1,256 @@
+//! A workflow as read from its file: checked, with positions kept so the
+//! planner can point at the line when an expression fails.
+
+use forgust_runner_protocol::job::{HealthCheck, Shell};
+use indexmap::IndexMap;
+use serde::{Deserialize, Serialize};
+
+use crate::error::Pos;
+use crate::expr::Expr;
+use crate::refs::ActionRef;
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct Workflow {
+    /// Its path in the repository, e.g. `.forgust/workflows/ci.yml`.
+    pub file: String,
+    /// `name:`, or the file's name without extension.
+    pub name: String,
+    pub on: Triggers,
+    pub env: Vec<(String, Text)>,
+    pub defaults: Defaults,
+    /// In file order.
+    pub jobs: IndexMap<String, Job>,
+}
+
+/// A string that may hold `${{ }}` expressions, already checked.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Text {
+    pub value: String,
+    pub pos: Pos,
+    /// e.g. `jobs.test.steps[0].run`
+    pub path: String,
+}
+
+/// An `if:`, already parsed.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Condition {
+    pub expr: Expr,
+    pub pos: Pos,
+    pub path: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct Defaults {
+    pub image: Option<ImageSpec>,
+    pub runs_on: Vec<Text>,
+    pub shell: Option<Shell>,
+    pub working_directory: Option<Text>,
+}
+
+// ---- triggers
+
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct Triggers {
+    pub push: Option<RefFilter>,
+    /// `tag:`: a push of a tag, filtered by `tags` / `tags-ignore`.
+    pub tag: Option<RefFilter>,
+    pub merge_request: Option<MergeRequestFilter>,
+    /// Cron lines (5 fields).
+    pub schedule: Vec<String>,
+    pub manual: Option<Manual>,
+    pub workflow: Option<WorkflowFilter>,
+    pub api: bool,
+}
+
+/// Each filter is `None` when absent; `Some(vec![])` matches nothing.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct RefFilter {
+    pub branches: Option<Vec<String>>,
+    pub branches_ignore: Option<Vec<String>>,
+    pub tags: Option<Vec<String>>,
+    pub tags_ignore: Option<Vec<String>>,
+    pub paths: Option<Vec<String>>,
+    pub paths_ignore: Option<Vec<String>>,
+}
+
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct MergeRequestFilter {
+    /// The target branch.
+    pub branches: Option<Vec<String>>,
+    pub branches_ignore: Option<Vec<String>>,
+    pub paths: Option<Vec<String>>,
+    pub paths_ignore: Option<Vec<String>>,
+    /// Empty: opened, updated and reopened.
+    pub types: Vec<MergeRequestAction>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MergeRequestAction {
+    Opened,
+    Updated,
+    Reopened,
+}
+
+impl MergeRequestAction {
+    pub const ALL: &[(&str, MergeRequestAction)] = &[("opened", Self::Opened), ("updated", Self::Updated), ("reopened", Self::Reopened)];
+}
+
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct Manual {
+    pub inputs: IndexMap<String, Input>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct Input {
+    pub kind: InputKind,
+    pub description: Option<String>,
+    pub required: bool,
+    pub default: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum InputKind {
+    String,
+    Boolean,
+    Number,
+    Choice(Vec<String>),
+}
+
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct WorkflowFilter {
+    /// Names of the workflows whose end triggers this one.
+    pub workflows: Vec<String>,
+    /// Empty: any.
+    pub conclusions: Vec<String>,
+}
+
+// ---- jobs
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct Job {
+    pub key: String,
+    pub pos: Pos,
+    pub name: Option<Text>,
+    pub needs: Vec<(String, Pos)>,
+    pub condition: Option<Condition>,
+    pub when: JobWhen,
+    pub allow_failure: AllowFailure,
+    pub timeout_secs: Option<u64>,
+    pub retry: Retry,
+    pub matrix: Option<Matrix>,
+    /// Empty: the workflow's `defaults.runs-on`.
+    pub runs_on: Vec<Text>,
+    /// None: the workflow's `defaults.image` (checked to exist).
+    pub image: Option<ImageSpec>,
+    pub services: Vec<ServiceSpec>,
+    pub env: Vec<(String, Text)>,
+    pub checkout: CheckoutSpec,
+    pub steps: Vec<StepSpec>,
+    /// Steps that run whatever happened (`after_script`).
+    pub after: Vec<StepSpec>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum JobWhen {
+    #[default]
+    OnSuccess,
+    OnFailure,
+    Always,
+    Manual,
+    Delayed {
+        secs: u64,
+    },
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum AllowFailure {
+    #[default]
+    No,
+    Yes,
+    /// Only these exit codes are allowed to fail.
+    ExitCodes(Vec<i32>),
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub struct Retry {
+    /// 0 to 2.
+    pub max: u8,
+    /// Failure reasons (the protocol's names) or `always`; empty: always.
+    pub when: Vec<String>,
+}
+
+pub const RETRY_REASONS: &[&str] = &[
+    "always",
+    "script_failure",
+    "runner_system_failure",
+    "job_execution_timeout",
+    "image_pull_failure",
+    "service_unhealthy",
+    "runner_interrupted",
+    "unknown_failure",
+];
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct Matrix {
+    pub pos: Pos,
+    /// Axis name and its values, in file order.
+    pub axes: Vec<(String, Vec<String>)>,
+    pub include: Vec<Vec<(String, String)>>,
+    pub exclude: Vec<Vec<(String, String)>>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct ImageSpec {
+    pub name: Text,
+    pub entrypoint: Option<Vec<String>>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct ServiceSpec {
+    /// The key in `services:`: the host name the job reaches it by.
+    pub alias: String,
+    pub image: ImageSpec,
+    pub env: Vec<(String, Text)>,
+    pub command: Option<Vec<String>>,
+    pub health: Option<HealthCheck>,
+}
+
+/// Defaults for a service's [`HealthCheck`] when the workflow leaves them out.
+pub const HEALTH_DEFAULT_INTERVAL_MS: u64 = 2_000;
+pub const HEALTH_DEFAULT_TIMEOUT_MS: u64 = 5_000;
+pub const HEALTH_DEFAULT_RETRIES: u32 = 30;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct CheckoutSpec {
+    pub enabled: bool,
+    /// None: the server's default depth.
+    pub depth: Option<u32>,
+}
+
+impl Default for CheckoutSpec {
+    fn default() -> Self {
+        Self { enabled: true, depth: None }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct StepSpec {
+    pub pos: Pos,
+    pub path: String,
+    pub id: Option<String>,
+    pub name: Option<Text>,
+    pub kind: StepSpecKind,
+    pub condition: Option<Condition>,
+    pub env: Vec<(String, Text)>,
+    pub working_directory: Option<Text>,
+    pub timeout_secs: Option<u64>,
+    pub continue_on_error: bool,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum StepSpecKind {
+    Run { script: Text, shell: Option<Shell> },
+    Uses { action: ActionRef, reference: String, with: Vec<(String, Text)> },
+}
