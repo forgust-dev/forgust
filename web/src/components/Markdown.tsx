@@ -171,15 +171,15 @@ async function copyCode(b: HTMLButtonElement) {
   // refused: the code is selected, to copy by hand
   if (!copied) selectText(pre?.querySelector("code") ?? null);
   const word = copied ? "Copied" : "Copy failed";
-  b.classList.toggle("copied", copied);
-  b.classList.toggle("failed", !copied);
+  // the states `.copy-swap` takes too (`Copied`)
+  b.dataset.copied = copied ? "copied" : "failed";
   b.title = word;
   b.setAttribute("aria-label", word);
   clearTimeout(Number(b.dataset.timer));
   b.dataset.timer = String(
     setTimeout(
       () => {
-        b.classList.remove("copied", "failed");
+        delete b.dataset.copied;
         b.title = "Copy";
         b.setAttribute("aria-label", "Copy the code");
       },

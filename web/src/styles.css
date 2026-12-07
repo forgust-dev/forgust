@@ -1424,19 +1424,19 @@ a.milestone-chip:hover {
   mask-image: var(--icon-check);
   opacity: 0;
 }
-.markdown .code-copy.failed::after {
+.markdown .code-copy[data-copied="failed"]::after {
   background: var(--danger);
   mask-image: var(--icon-x);
 }
-.markdown .code-copy:is(.copied, .failed)::before {
+.markdown .code-copy[data-copied]::before {
   opacity: 0;
 }
-.markdown .code-copy:is(.copied, .failed)::after {
+.markdown .code-copy[data-copied]::after {
   opacity: 1;
 }
 .markdown .code-block:hover > .code-copy,
 .markdown .code-copy:focus-visible,
-.markdown .code-copy:is(.copied, .failed) {
+.markdown .code-copy[data-copied] {
   opacity: 1;
 }
 @media (hover: none) {
