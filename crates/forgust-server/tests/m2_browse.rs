@@ -153,7 +153,7 @@ async fn blob_says_which_preview_the_browser_draws(pool: sqlx::PgPool) {
         std::fs::write(f, data).unwrap();
     }
     must(git(&work, &["add", "."]).await);
-    must(git(&work, &["-c", "user.name=O", "-c", "user.email=o@example.com", "commit", "-q", "-m", "files"]).await);
+    must(git(&work, &["commit", "-q", "-m", "files"]).await);
     must(git(&work, &["push", "-q", &srv.http_url("olivia", p["full_path"].as_str().unwrap()), "main"]).await);
     let preview = async |path: &str| {
         owner.ok_get(&format!("/api/v1/projects/{}/repository/blob?ref=main&path={path}", p["id"])).await["preview"].clone()

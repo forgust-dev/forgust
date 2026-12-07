@@ -351,9 +351,8 @@ pub enum Delimiter {
 /// The largest model the browser is asked to draw: it holds all of it, and a phone's memory is short.
 const MODEL_PREVIEW_MAX_BYTES: u64 = 50 << 20;
 
-/// The Preview a file may have, by its extension (not a whole name: a file called `obj`).
-fn preview_of(path: &str) -> Option<FilePreview> {
-    let name = path.rsplit('/').next().unwrap_or(path);
+/// The Preview a file may have, by its name's extension (not a whole name: a file called `obj`).
+fn preview_of(name: &str) -> Option<FilePreview> {
     let (stem, ext) = name.rsplit_once('.')?;
     if stem.is_empty() {
         return None;
@@ -407,17 +406,19 @@ async fn render_blob(state: &AppState, p: &Project, git_ref: &str, commit: &str,
     }
     // drawn from the raw file: a model the raw endpoint serves (its LFS object uploaded), within
     // what a browser should hold; a table from text (the render limit)
-    let preview = match preview_of(path) {
-        Some(p @ FilePreview::Model { .. }) if blob.size > 0 && blob.kind != EntryKind::Submodule => {
-            let servable = match &lfs {
-                Some(l) => l.stored && l.size <= MODEL_PREVIEW_MAX_BYTES,
-                None => blob.size <= MODEL_PREVIEW_MAX_BYTES.min(raw_limit(state)),
-            };
-            servable.then_some(p)
-        }
-        Some(p @ FilePreview::Table { .. }) if blob.size > 0 && !binary && !too_large => Some(p),
-        _ => None,
-    };
+    let preview = preview_of(&name).filter(|preview| {
+        blob.size > 0
+            && match preview {
+                FilePreview::Model { .. } => {
+                    blob.kind != EntryKind::Submodule
+                        && match &lfs {
+                            Some(l) => l.stored && l.size <= MODEL_PREVIEW_MAX_BYTES,
+                            None => blob.size <= MODEL_PREVIEW_MAX_BYTES.min(raw_limit(state)),
+                        }
+                }
+                FilePreview::Table { .. } => !binary && !too_large,
+            }
+    });
     Ok(BlobResponse {
         commit: commit.to_string(),
         path: path.to_string(),
