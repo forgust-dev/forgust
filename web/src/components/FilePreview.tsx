@@ -3,53 +3,54 @@
 // as it renders Markdown's (`markdown_html`). FOR-48.
 import { memo } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { plural, type S } from "../api/client";
+import { nameOf, plural, refLink, type S } from "../api/client";
 import { chunk, useChunk } from "../lazy";
+import { fetchers, rawQuery } from "../prefetch";
 import { Empty, Q, Spinner } from "./ui";
 
-/** A file's bytes at a commit (`url`, its raw address there), fetched once and made into what
- *  `read` makes of them (`as` names it): what the cache keeps, not the bytes. */
-function useRawFile<T>(url: string, as: string, read: (data: ArrayBuffer) => T, keep = true) {
-  return useQuery({
-    queryKey: ["raw-file", as, url],
-    // the page left before it came (another file opened), the download stops
-    queryFn: ({ signal }) =>
-      fetch(url, { credentials: "same-origin", signal })
-        .then((r) => (r.ok ? r.arrayBuffer() : Promise.reject(new Error(`could not load the file (${r.status})`))))
-        .then(read),
-    staleTime: Infinity,
-    // not kept: a model's bytes (up to 50 MB), the viewer's own once it has drawn them
-    ...(keep ? {} : { gcTime: 0 }),
-  });
-}
-
 /** A file's Preview other than Markdown's, as the server says it has one (`preview`): a model or a
- *  table. `url` is the file's raw address at a commit, `root` that commit's (`refLink`). */
-export function FilePreview({ preview, url, root, name }: { preview: S["FilePreview"]; url: string; root: string; name: string }) {
-  return preview.kind === "model" ? <ModelPreview url={url} root={root} format={preview.format} name={name} /> : <TablePreview url={url} sep={preview.delimiter === "tab" ? "\t" : ","} />;
+ *  table, of the file at `path` in a commit of the project (`pid`, its pages under `web`). */
+export function FilePreview({ preview, pid, web, commit, path }: { preview: S["FilePreview"]; pid: number; web: string; commit: string; path: string }) {
+  return preview.kind === "model" ? (
+    <ModelPreview pid={pid} web={web} commit={commit} path={path} format={preview.format} />
+  ) : (
+    <TablePreview pid={pid} commit={commit} path={path} sep={preview.delimiter === "tab" ? "\t" : ","} />
+  );
 }
 
 // three.js is about 600 kB: loaded only once a model is opened
 const modelCode = chunk(() => import("./ModelView"));
 
-/** A 3D model turned and zoomed with the pointer. `url` is its raw address at a commit, which
- *  a glTF's own files (buffers, textures) are looked up beside, under `root`. */
-function ModelPreview({ url, root, format, name }: { url: string; root: string; format: S["ModelFormat"]; name: string }) {
+/** A 3D model turned and zoomed with the pointer. A glTF's own files (buffers, textures) are
+ *  looked up beside it at its raw address, within its commit's. */
+function ModelPreview({ pid, web, commit, path, format }: { pid: number; web: string; commit: string; path: string; format: S["ModelFormat"] }) {
   const viewer = useChunk(modelCode);
-  const bytes = useRawFile(url, "bytes", (data) => data, false);
+  const bytes = useQuery({
+    queryKey: ["raw-bytes", pid, commit, path],
+    // the page left before they came (another file opened), the download stops
+    queryFn: ({ signal }) => fetchers.rawBytes(pid, commit, path, signal),
+    staleTime: Infinity,
+    // not kept: up to 50 MB, the viewer's own once it has drawn them
+    gcTime: 0,
+  });
   if (viewer === null) return <Empty>The 3D viewer could not be loaded. Reload the page to try again.</Empty>;
   if (viewer === undefined) return <Spinner />;
-  return <Q q={bytes}>{(data) => <viewer.ModelView data={data} url={url} root={root} format={format} name={name} />}</Q>;
+  return <Q q={bytes}>{(data) => <viewer.ModelView data={data} url={refLink(web, "raw", commit, path)} root={refLink(web, "raw", commit)} format={format} name={nameOf(path)} />}</Q>;
 }
 
 /** The rows a table shows at most: past them, the code has the rest. */
 const MAX_ROWS = 1000;
 
+/** A file's text as rows, by its separator: the same function each time, so that a table's text
+ *  is parsed once (`select`), not each time the table is drawn. */
+const rowsOf = { ",": (s: string) => parseDelimited(s, ","), "\t": (s: string) => parseDelimited(s, "\t") };
+
 /** A CSV or TSV file as a table, its first row the head. Up to a thousand rows, not drawn again
  *  while the page around it changes (a folder opened in the tree, a copy). */
-const TablePreview = memo(function TablePreview({ url, sep }: { url: string; sep: "," | "\t" }) {
-  // parsed once, and kept so (decoded as UTF-8, a byte order mark dropped)
-  const table = useRawFile(url, `rows${sep}`, (data) => parseDelimited(new TextDecoder().decode(data), sep));
+const TablePreview = memo(function TablePreview({ pid, commit, path, sep }: { pid: number; commit: string; path: string; sep: "," | "\t" }) {
+  // the file's text, which its copy takes too (Code.tsx): fetched once for both (decoded as
+  // UTF-8, a byte order mark dropped)
+  const table = useQuery({ ...rawQuery(pid, commit, path), select: rowsOf[sep] });
   return (
     <Q q={table}>
       {(rows) => {

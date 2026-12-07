@@ -76,6 +76,12 @@ const CSV = `name,note,count\r\nshop,"cart, checkout",3\r\nblog,"says ""hi""\non
 const TSV = `name\tnote\nshop\t"not quoted"\n`;
 
 test("3D models and tables have a preview", async ({ page }) => {
+  // the files read as they are, at the project's raw address or the API's
+  const reads: string[] = [];
+  page.on("request", (r) => {
+    const url = decodeURIComponent(r.url());
+    if (/\/-\/raw\/|\/repository\/raw\?/.test(url)) reads.push(url);
+  });
   const { web, remove } = await freshProject(page, "previews", {
     "tetra.stl": ASCII_STL,
     "part.stl": binaryStl(),
@@ -143,6 +149,16 @@ test("3D models and tables have a preview", async ({ page }) => {
     // a TSV: tabs only, a quote is text
     await page.goto(`${web}/-/blob/main/data.tsv`);
     await expect(page.locator(".table-preview td")).toHaveText(["shop", '"not quoted"']);
+    // its copy takes the text the table was drawn from: the file is read once
+    await page.context().grantPermissions(["clipboard-read", "clipboard-write"]);
+    // among the head's icons, or under ⋯ where there is no room for them (beside the tree, a phone)
+    const more = page.getByRole("button", { name: "More on this file" });
+    if (await more.isVisible()) {
+      await more.click();
+      await page.getByRole("menuitem", { name: "Copy the file's contents" }).click();
+    } else await page.getByRole("button", { name: "Copy the file's contents" }).click();
+    await expect.poll(() => page.evaluate(() => navigator.clipboard.readText())).toBe(TSV);
+    expect(reads.filter((url) => url.endsWith("data.tsv"))).toHaveLength(1);
   } finally {
     await remove();
   }

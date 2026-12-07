@@ -79,14 +79,19 @@ export const keys = {
 
 const base = (pid: number) => `/projects/${pid}/repository`;
 
+/** A file as it is at a ref, byte for byte: the one way the app reads one (its copy, its preview,
+ *  an edit, the IDE). Refused, an `ApiError` as `api`'s, so a 4xx is not tried again. */
+const rawFile = (pid: number, ref: string, path: string, signal?: AbortSignal) =>
+  fetch(`/api/v1${base(pid)}/raw${qs({ ref, path })}`, { credentials: "same-origin", signal }).then((r) => (r.ok ? r : Promise.reject(new ApiError(r.status, "error", `Could not load the file (${r.status})`))));
+
 export const fetchers = {
   resolve: (pid: number, refAndPath: string) => api.get<S["RefResolved"]>(`${base(pid)}/resolve${qs({ path: refAndPath })}`),
   tree: (pid: number, commit: string, path: string) => api.get<S["TreeResponse"]>(`${base(pid)}/tree${qs({ ref: commit, path })}`),
   blob: (pid: number, ref: string, path: string) => api.get<S["BlobResponse"]>(`${base(pid)}/blob${qs({ ref, path })}`),
-  /** a file as it is, byte for byte (what an edit or a copy takes), as text; refused, an
-   *  `ApiError` as `api`'s, so a 4xx is not tried again */
-  raw: (pid: number, ref: string, path: string) =>
-    fetch(`/api/v1${base(pid)}/raw${qs({ ref, path })}`, { credentials: "same-origin" }).then((r) => (r.ok ? r.text() : Promise.reject(new ApiError(r.status, "error", `Could not load the file (${r.status})`)))),
+  /** a file's text (what a copy, a table, an edit take) */
+  raw: (pid: number, ref: string, path: string) => rawFile(pid, ref, path).then((r) => r.text()),
+  /** a file's bytes (a 3D model; the IDE's, which tells text itself) */
+  rawBytes: (pid: number, ref: string, path: string, signal?: AbortSignal) => rawFile(pid, ref, path, signal).then((r) => r.arrayBuffer()),
   mr: (pid: number, iid: number) => api.get<S["MrDetail"]>(`/projects/${pid}/merge_requests/${iid}`),
   project: (id: number) => api.get<S["ProjectDetail"]>(`/projects/${id}`),
   pathResolve: (path: string) => api.get<S["Resolved"]>(`/resolve${qs({ path })}`),
@@ -99,6 +104,12 @@ const STALE = 30_000;
 /** What needs attention in a project, one request for the menu's notes and the Overview's For
  *  you: kept a minute, as the menu asks on every page of the project. */
 export const attentionQuery = (pid: number) => ({ queryKey: keys.attention(pid), queryFn: () => fetchers.attention(pid), staleTime: 60_000 });
+
+/** A file's text at a commit, one cache entry for all that read it there (its copy, its table):
+ *  fetched once, and kept, as a commit's file does not change. A reader leaving does not stop
+ *  the download: another may wait on it (a copy clicked while the table loads). */
+export const rawQuery = (pid: number, commit: string, path: string) =>
+  queryOptions({ queryKey: keys.raw(pid, commit, path), queryFn: () => fetchers.raw(pid, commit, path), staleTime: Infinity });
 
 async function prefetchCode(qc: QueryClient, pid: number, kind: "tree" | "blob", refAndPath: string) {
   const res = await qc.fetchQuery({ queryKey: keys.resolve(pid, refAndPath), queryFn: () => fetchers.resolve(pid, refAndPath), staleTime: 5_000 });

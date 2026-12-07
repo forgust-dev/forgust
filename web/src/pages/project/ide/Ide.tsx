@@ -509,11 +509,11 @@ async function loadBase(projectId: number, commit: string, path: string): Promis
   if (blob.lfs) return { kind: "lfs" };
   if (blob.binary) return { kind: "binary" };
   if (blob.too_large || blob.size > MAX_TEXT) return { kind: "large", size: blob.size };
-  const r = await fetch(`/api/v1/projects/${projectId}/repository/raw${qs({ ref: commit, path })}`, { credentials: "same-origin" });
-  if (!r.ok) throw new ApiError(r.status, "error", `Could not load the file (${r.status})`);
+  // fetched before it is decoded: a file that could not be loaded is an error, not a binary file
+  const data = await fetchers.rawBytes(projectId, commit, path);
   try {
     // byte for byte (a byte order mark stays): what is not UTF-8 text is not edited here
-    const text = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(await r.arrayBuffer());
+    const text = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(data);
     return text.includes("\0") ? { kind: "binary" } : { kind: "text", text };
   } catch {
     return { kind: "binary" };

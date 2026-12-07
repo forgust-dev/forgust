@@ -9,7 +9,7 @@ import { Menu as BMenu } from "@base-ui/react/menu";
 import { Popover, Segmented, Select } from "../../components/controls";
 import { type Ctx } from "./Project";
 import { BookOpen, Box, Boxes, ChevronDown, ChevronRight, Code2, Download, FileCode, FileText, Folder, FolderOpen, History, Link2, MoreHorizontal, Search, WrapText, Pencil, Trash2 } from "lucide-react";
-import { fetchers, keys, prefetch, usePrefetch } from "../../prefetch";
+import { fetchers, keys, prefetch, rawQuery, usePrefetch } from "../../prefetch";
 import { openPalette, useShortcuts } from "../../shell/palette";
 import { usePref } from "../../shell/theme";
 import { columns, HBar, hsVar, htmlText, remeasure, useCharWidth, useHScroll, useWidth } from "../../components/hscroll";
@@ -845,11 +845,11 @@ function BlobView({ ctx, res, blame }: { ctx: Ctx; res: S["RefResolved"]; blame:
   // a link that keeps showing this, whatever the branch becomes: this commit, and the lines picked
   const permalink = () => `${location.origin}${refLink(ctx.web, "blob", res.commit, res.path)}${/^#L\d/.test(location.hash) ? location.hash : ""}`;
   // the file's text at this commit, fetched once (from a hover or the focus on its copy button,
-  // or the menu holding it opening): a browser lets a page copy only just after the click, so the
-  // copy itself waits on nothing
-  const rawQuery = { queryKey: keys.raw(ctx.p.id, res.commit, res.path), queryFn: () => fetchers.raw(ctx.p.id, res.commit, res.path), staleTime: Infinity };
-  const prefetchRaw = () => void qc.prefetchQuery(rawQuery);
-  const copy = () => copyFile(() => qc.fetchQuery(rawQuery));
+  // the menu holding it opening, or its table shown): a browser lets a page copy only just after
+  // the click, so the copy itself waits on nothing
+  const fileText = rawQuery(ctx.p.id, res.commit, res.path);
+  const prefetchRaw = () => void qc.prefetchQuery(fileText);
+  const copy = () => copyFile(() => qc.fetchQuery(fileText));
   const lastCommit = last.data?.[0];
   // Code and Blame are one page at two addresses; the lines picked stay picked
   const show = (v: View) => {
@@ -952,7 +952,7 @@ function BlobView({ ctx, res, blame }: { ctx: Ctx; res: S["RefResolved"]; blame:
               {preview && blob.markdown_html ? (
                 <Markdown className="markdown blob-body" html={blob.markdown_html} />
               ) : preview && blob.preview ? (
-                <FilePreview preview={blob.preview} url={refLink(ctx.web, "raw", res.commit, res.path)} root={refLink(ctx.web, "raw", res.commit)} name={blob.name} />
+                <FilePreview preview={blob.preview} pid={ctx.p.id} web={ctx.web} commit={res.commit} path={res.path} />
               ) : blob.image && (!blob.lfs || blob.lfs.stored) ? (
                 <div className="blob-body" style={{ textAlign: "center" }}>
                   <img src={raw} alt={blob.name} style={{ maxWidth: "100%" }} />
