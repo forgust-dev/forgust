@@ -7,7 +7,6 @@ version = "0.10.0"
 edition = "2024"
 license = "MIT"
 repository = "https://github.com/forgust-dev/forgust"
-rust-version = "1.94"
 publish = false
 
 [workspace.dependencies]

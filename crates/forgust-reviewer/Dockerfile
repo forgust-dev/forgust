@@ -4,7 +4,7 @@
 # Alpine, git (to diff the runner's clone), the system's certificate authorities
 # and a shell: GitLab Runner's Docker executor runs a job's script through one,
 # so the image has no entrypoint of its own.
-FROM rust:1.99-alpine@sha256:44819b27be4c97b0e4d7203bd2e02c4820f97700211b6a37fb4c246a2de59383 AS build
+FROM rust:1.100-alpine@sha256:18f976945a72e7862f00f6aa3b3c96e4abb0db4316dbb098498b0eb1b936c915 AS build
 ARG BUILDKIT_SBOM_SCAN_STAGE=true
 RUN apk add --no-cache musl-dev
 WORKDIR /src

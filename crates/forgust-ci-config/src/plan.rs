@@ -183,10 +183,7 @@ fn filter_matches(f: &Filter, ctx: &Context<'_>, vars: &HashMap<String, String>)
             return Ok(false);
         }
     }
-    if !f.changes.is_empty() && !any_match(&f.changes, ctx.changed, vars) {
-        return Ok(false);
-    }
-    Ok(true)
+    Ok(f.changes.is_empty() || any_match(&f.changes, ctx.changed, vars))
 }
 
 /// A job that is part of the pipeline: its `when`, `allow_failure`, and rule variables.

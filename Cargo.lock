@@ -2537,7 +2537,6 @@ dependencies = [
 name = "forgust-storage"
 version = "0.10.0"
 dependencies = [
- "anyhow",
  "async-trait",
  "bytes",
  "forgust-diff",
@@ -2549,7 +2548,6 @@ dependencies = [
  "tempfile",
  "thiserror 2.0.21",
  "tokio",
- "tokio-util",
  "tracing",
  "utoipa",
 ]

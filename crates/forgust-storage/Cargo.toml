@@ -9,12 +9,10 @@ publish.workspace = true
 
 [dependencies]
 forgust-diff = { workspace = true, features = ["schema"] }
-anyhow.workspace = true
 thiserror.workspace = true
 async-trait.workspace = true
 bytes.workspace = true
 tokio.workspace = true
-tokio-util.workspace = true
 serde.workspace = true
 tracing.workspace = true
 utoipa = { version = "6", features = ["chrono"] }

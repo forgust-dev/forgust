@@ -61,7 +61,7 @@ sentry = { version = "0.49", default-features = false, features = ["backtrace", 
 metrics = "0.25"
 metrics-exporter-prometheus = { version = "0.19", default-features = false }
 utoipa = { version = "6", features = ["chrono"] }
-time = "0.3"
+time.workspace = true
 graphile_worker = "0.15"
 object_store = { version = "0.14", features = ["aws"] }
 argon2 = "0.6"
