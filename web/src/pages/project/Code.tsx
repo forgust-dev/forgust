@@ -871,12 +871,14 @@ function BlobView({ ctx, res, blame }: { ctx: Ctx; res: S["RefResolved"]; blame:
           // a Preview: Markdown's, a model's (within its size, its LFS object uploaded) or a
           // table's (a text file); a binary model has no Code to show
           const previewable = !!blob.markdown_html || !!blob.preview;
-          const shown: View = blame && text ? "blame" : previewable && (view === "preview" || !text) ? "preview" : "code";
           const views: { value: View; label: string }[] = [
             ...(previewable ? [{ value: "preview" as const, label: "Preview" }] : []),
             ...(text || !previewable ? [{ value: "code" as const, label: "Code" }] : []),
             ...(text ? [{ value: "blame" as const, label: "Blame" }] : []),
           ];
+          // the view asked for when the file has it, else its first
+          const wanted: View = blame ? "blame" : view;
+          const shown: View = views.some((v) => v.value === wanted) ? wanted : views[0].value;
           const preview = shown === "preview";
           return (
             <div className="card blob">
@@ -947,12 +949,10 @@ function BlobView({ ctx, res, blame }: { ctx: Ctx; res: S["RefResolved"]; blame:
                 <BlobMore ctx={ctx} res={res} name={blob.name} text={text} raw={raw} onCopy={copy} onOpen={prefetchRaw} copied={copied} onCopyLink={() => copyLink(permalink())} linkCopied={linkCopied} />
               </div>
               {lastCommit && <FileCommit ctx={ctx} c={lastCommit} />}
-              {preview ? (
-                blob.markdown_html ? (
-                  <Markdown className="markdown blob-body" html={blob.markdown_html} />
-                ) : (
-                  blob.preview && <FilePreview preview={blob.preview} url={refLink(ctx.web, "raw", res.commit, res.path)} name={blob.name} />
-                )
+              {preview && blob.markdown_html ? (
+                <Markdown className="markdown blob-body" html={blob.markdown_html} />
+              ) : preview && blob.preview ? (
+                <FilePreview preview={blob.preview} url={refLink(ctx.web, "raw", res.commit, res.path)} root={refLink(ctx.web, "raw", res.commit)} name={blob.name} />
               ) : blob.image && (!blob.lfs || blob.lfs.stored) ? (
                 <div className="blob-body" style={{ textAlign: "center" }}>
                   <img src={raw} alt={blob.name} style={{ maxWidth: "100%" }} />

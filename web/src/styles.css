@@ -6398,9 +6398,6 @@ a.status-badge:hover {
   display: block;
 }
 .model-foot {
-  display: flex;
-  align-items: center;
-  gap: 8px;
   margin-top: 8px;
 }
 .model-foot > p {

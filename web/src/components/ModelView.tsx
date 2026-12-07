@@ -37,12 +37,13 @@ import { Empty } from "./ui";
 const EDGE_ANGLE = 30;
 
 /**
- * The model in `data`, the file at `url` (its raw address at a commit), filling its box. A model
- * without colors of its own (STL, OBJ: their MTL is not read) takes `--model`, the theme's. Its
- * shape shows by its shading (lit from above and from where it is looked at, little light from
- * everywhere) and by its edges, in `--model-edge`, which can be hidden (kept per browser).
+ * The model in `data`, the file at `url` (its raw address at a commit, `root` that commit's),
+ * filling its box. A model without colors of its own (STL, OBJ: their MTL is not read) takes
+ * `--model`, the theme's. Its shape shows by its shading (lit from above and from where it is
+ * looked at, little light from everywhere) and by its edges, in `--model-edge`, which can be
+ * hidden (kept per browser).
  */
-export function ModelView({ data, url, format, name }: { data: ArrayBuffer; url: string; format: S["ModelFormat"]; name: string }) {
+export function ModelView({ data, url, root, format, name }: { data: ArrayBuffer; url: string; root: string; format: S["ModelFormat"]; name: string }) {
   const box = useRef<HTMLDivElement>(null);
   const [failed, setFailed] = useState<string | null>(null);
   const [edges, setEdges] = usePref("model.edges", true);
@@ -112,7 +113,7 @@ export function ModelView({ data, url, format, name }: { data: ArrayBuffer; url:
     const scheme = matchMedia("(prefers-color-scheme: dark)");
     scheme.addEventListener("change", theme);
 
-    parse(data, url, format, ours).then(
+    parse(data, url, root, format, ours).then(
       (m) => {
         if (!alive) return dispose(m);
         model = m;
@@ -137,7 +138,7 @@ export function ModelView({ data, url, format, name }: { data: ArrayBuffer; url:
       renderer.forceContextLoss();
       renderer.domElement.remove();
     };
-  }, [data, url, format, name]);
+  }, [data, url, root, format, name]);
   useEffect(() => {
     redraw.current?.();
   }, [edges]);
@@ -150,7 +151,7 @@ export function ModelView({ data, url, format, name }: { data: ArrayBuffer; url:
   return (
     <div className="model-view">
       <div ref={box} className="model-canvas" />
-      <div className="model-foot">
+      <div className="row model-foot">
         <p className="small muted">
           {/* by what there is to point with: a mouse or a finger */}
           <span className="model-hint-mouse">Drag to turn, scroll to zoom, right-drag to move.</span>
@@ -164,7 +165,7 @@ export function ModelView({ data, url, format, name }: { data: ArrayBuffer; url:
   );
 }
 
-async function parse(data: ArrayBuffer, url: string, format: S["ModelFormat"], ours: Material): Promise<Object3D> {
+async function parse(data: ArrayBuffer, url: string, root: string, format: S["ModelFormat"], ours: Material): Promise<Object3D> {
   if (format === "stl") {
     const geometry = new STLLoader().parse(data);
     // from the triangles, not the file: many tools write `0 0 0` for every facet's normal, which
@@ -182,7 +183,7 @@ async function parse(data: ArrayBuffer, url: string, format: S["ModelFormat"], o
     });
     return group;
   }
-  const scene = (await gltf(data, url)).scene;
+  const scene = (await gltf(data, url, root)).scene;
   // a glTF mesh may come without normals (the format leaves them to the viewer): as STL's
   scene.traverse((o) => {
     if (o instanceof Mesh && !o.geometry.getAttribute("normal")) o.geometry.computeVertexNormals();
@@ -191,24 +192,22 @@ async function parse(data: ArrayBuffer, url: string, format: S["ModelFormat"], o
 }
 
 /**
- * A glTF scene: its own files (`"uri"`: buffers, textures) are read beside it, at the same commit,
- * never elsewhere: not another site (the viewer's address), not the rest of this one (the API,
- * with the viewer's cookies). What the file holds itself (`data:`) or makes (`blob:`) the page's
- * CSP lets it fetch (`connect-src`, web.rs).
+ * A glTF scene: its own files (`"uri"`: buffers, textures) are read beside it, under `root` (its
+ * commit's raw address), never elsewhere: not another site (the viewer's address), not the rest
+ * of this one (the API, with the viewer's cookies). What the file holds itself (`data:`) or makes
+ * (`blob:`) the page's CSP lets it fetch (`connect-src`, web.rs).
  */
-function gltf(data: ArrayBuffer, url: string) {
-  const file = new URL(url, location.href).href;
-  const dir = new URL(".", file).href;
+function gltf(data: ArrayBuffer, url: string, root: string) {
+  const dir = new URL(".", new URL(url, location.href)).href;
   // the commit's files: `<project>/-/raw/<commit>/`
-  const at = file.indexOf("/-/raw/") + "/-/raw/".length;
-  const root = file.slice(0, file.indexOf("/", at) + 1);
+  const files = new URL(`${root}/`, location.href).href;
   const manager = new LoadingManager();
   manager.setURLModifier((u) => {
     if (/^(data|blob):/.test(u)) return u;
     const abs = new URL(u, dir).href;
-    // out of the commit's files (another site, `../` past the root): a path there that no file
-    // can have, so a 404, and the model loads without it or fails
-    return abs.startsWith(root) ? abs : `${root}.outside`;
+    // out of the commit's files (another site, `../` past them): a path the server serves no
+    // file at (storage refuses one starting with `-`), and the model loads without it or fails
+    return abs.startsWith(files) ? abs : `${files}-`;
   });
   return new GLTFLoader(manager).parseAsync(data, dir);
 }
