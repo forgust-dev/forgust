@@ -1,6 +1,6 @@
 import { queryOptions, useQuery, useQueryClient, type QueryClient } from "@tanstack/react-query";
 import { useRef } from "react";
-import { api, qs, type S } from "./api/client";
+import { ApiError, api, qs, type S } from "./api/client";
 
 // Query keys and fetchers shared by pages and hover prefetching, so a prefetch
 // fills exactly the cache entry the next page reads.
@@ -83,9 +83,10 @@ export const fetchers = {
   resolve: (pid: number, refAndPath: string) => api.get<S["RefResolved"]>(`${base(pid)}/resolve${qs({ path: refAndPath })}`),
   tree: (pid: number, commit: string, path: string) => api.get<S["TreeResponse"]>(`${base(pid)}/tree${qs({ ref: commit, path })}`),
   blob: (pid: number, ref: string, path: string) => api.get<S["BlobResponse"]>(`${base(pid)}/blob${qs({ ref, path })}`),
-  /** a file as it is, byte for byte (what an edit or a copy takes), as text */
+  /** a file as it is, byte for byte (what an edit or a copy takes), as text; refused, an
+   *  `ApiError` as `api`'s, so a 4xx is not tried again */
   raw: (pid: number, ref: string, path: string) =>
-    fetch(`/api/v1${base(pid)}/raw${qs({ ref, path })}`, { credentials: "same-origin" }).then((r) => (r.ok ? r.text() : Promise.reject(new Error(`could not load the file (${r.status})`)))),
+    fetch(`/api/v1${base(pid)}/raw${qs({ ref, path })}`, { credentials: "same-origin" }).then((r) => (r.ok ? r.text() : Promise.reject(new ApiError(r.status, "error", `Could not load the file (${r.status})`)))),
   mr: (pid: number, iid: number) => api.get<S["MrDetail"]>(`/projects/${pid}/merge_requests/${iid}`),
   project: (id: number) => api.get<S["ProjectDetail"]>(`/projects/${id}`),
   pathResolve: (path: string) => api.get<S["Resolved"]>(`/resolve${qs({ path })}`),

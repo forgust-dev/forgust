@@ -777,7 +777,8 @@ function BlobMore({ ctx, res, name, text, raw, onCopy, onOpen, copied, onCopyLin
       open={open}
       onOpenChange={(o) => {
         setOpen(o);
-        if (o) onOpen();
+        // the text its copy takes: none for a file it does not copy (a picture, a big one)
+        if (o && text) onOpen();
       }}
       modal={false}
     >
