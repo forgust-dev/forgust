@@ -1,9 +1,7 @@
 name: Linked issue
 
-# A pull request from outside the team closes an issue opened first (CONTRIBUTING.md):
-# "Closes #12" in its description, or an issue linked in its sidebar. Members,
-# collaborators, bots and `docs:` pull requests are skipped, which a required check
-# counts as passed. The title is only compared here, never given to the shell.
+# A pull request from outside the team closes an issue (CONTRIBUTING.md).
+# Bots, `docs:` pull requests and whoever can push are skipped.
 on:
   pull_request:
     types: [opened, edited, reopened, synchronize]
@@ -17,15 +15,23 @@ jobs:
     if: >-
       github.event.pull_request.user.type != 'Bot' &&
       !startsWith(github.event.pull_request.title, 'docs:') &&
-      !startsWith(github.event.pull_request.title, 'docs(') &&
-      !contains(fromJSON('["OWNER","MEMBER","COLLABORATOR"]'), github.event.pull_request.author_association)
+      !startsWith(github.event.pull_request.title, 'docs(')
     runs-on: ubuntu-latest
     steps:
       - env:
           GH_TOKEN: ${{ github.token }}
           REPO: ${{ github.repository }}
           PR: ${{ github.event.pull_request.number }}
+          AUTHOR: ${{ github.event.pull_request.user.login }}
         run: |
+          # not author_association: it says CONTRIBUTOR for private org members
+          permission=$(gh api "repos/$REPO/collaborators/$AUTHOR/permission" --jq .permission)
+          case "$permission" in
+            admin | maintain | write)
+              echo "$AUTHOR can push ($permission): no issue needed."
+              exit 0
+              ;;
+          esac
           count=$(gh api graphql -F owner="${REPO%/*}" -F name="${REPO#*/}" -F pr="$PR" -f query='
             query($owner: String!, $name: String!, $pr: Int!) {
               repository(owner: $owner, name: $name) {
