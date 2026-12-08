@@ -299,6 +299,13 @@ impl PostReceive {
             }) {
                 crate::services::contributors::queue(state, self.project_id).await;
             }
+            // a public project's Install card reads the default branch
+            if let Some(default) = &p.default_branch
+                && p.visibility == forgust_db::visibility::PUBLIC
+                && self.updates.iter().any(|u| u.name.strip_prefix("refs/heads/") == Some(default.as_str()))
+            {
+                crate::services::install::queue_read(state, p.id).await;
+            }
         }
         // push mirrors follow (a pull mirror's updates come through here too)
         if let Err(e) = crate::services::repo_mirrors::after_push(state, self.project_id, &self.updates).await {
@@ -577,6 +584,8 @@ impl TaskHandler for Cleanup {
         }
         // notifications read a month ago leave the inbox
         forgust_db::notifications::prune(&state.db, 30).await.map_err(|e| e.to_string())?;
+        // what registries answered about names no Install card has any more
+        forgust_db::install::forget_answers(&state.db).await.map_err(|e| e.to_string())?;
         // webhook deliveries past the ones their hook's page lists
         let pruned = crate::services::webhooks::prune_deliveries(state).await.map_err(|e| e.to_string())?;
         if pruned > 0 {
@@ -727,6 +736,65 @@ impl TaskHandler for RefreshContributors {
     async fn run(self, ctx: WorkerContext) -> impl IntoTaskHandlerResult {
         let state = ctx.get_ext::<AppState>().ok_or("no app state")?;
         crate::services::contributors::refresh(state, self.project_id).await.map_err(|e| e.to_string())?;
+        Ok::<(), String>(())
+    }
+}
+
+/// Read the commands of a public project's Install card from its default branch, when it
+/// moved; then ask the registries about their names, if they have not answered for a day.
+#[derive(Debug, Serialize, Deserialize)]
+pub struct RefreshInstall {
+    pub project_id: i64,
+}
+
+impl RefreshInstall {
+    pub fn request(self) -> JobRequest {
+        JobRequest {
+            task: Self::IDENTIFIER,
+            job_key: Some(format!("install:{}", self.project_id)),
+            payload: serde_json::to_value(&self).unwrap_or_default(),
+            // one read at a time on the instance: each holds a repository's manifests
+            queue: Some("install".into()),
+            max_attempts: Some(3),
+        }
+    }
+}
+
+impl TaskHandler for RefreshInstall {
+    const IDENTIFIER: &'static str = "refresh_install";
+
+    async fn run(self, ctx: WorkerContext) -> impl IntoTaskHandlerResult {
+        let state = ctx.get_ext::<AppState>().ok_or("no app state")?;
+        crate::services::install::refresh(state, self.project_id).await.map_err(|e| e.to_string())?;
+        Ok::<(), String>(())
+    }
+}
+
+/// Ask the package registries about the names of a public project's Install card. One ask
+/// at a time on the instance, at most one request a second to each registry.
+#[derive(Debug, Serialize, Deserialize)]
+pub struct AskRegistries {
+    pub project_id: i64,
+}
+
+impl AskRegistries {
+    pub fn request(self) -> JobRequest {
+        JobRequest {
+            task: Self::IDENTIFIER,
+            job_key: Some(format!("install-ask:{}", self.project_id)),
+            payload: serde_json::to_value(&self).unwrap_or_default(),
+            queue: Some("registries".into()),
+            max_attempts: Some(3),
+        }
+    }
+}
+
+impl TaskHandler for AskRegistries {
+    const IDENTIFIER: &'static str = "ask_registries";
+
+    async fn run(self, ctx: WorkerContext) -> impl IntoTaskHandlerResult {
+        let state = ctx.get_ext::<AppState>().ok_or("no app state")?;
+        crate::services::install::ask(state, self.project_id).await.map_err(|e| e.to_string())?;
         Ok::<(), String>(())
     }
 }
@@ -1027,6 +1095,8 @@ pub async fn start_worker(state: AppState, concurrency: usize) -> anyhow::Result
         .define_job::<ParseTestReport>()
         .define_job::<ReadCoverageReport>()
         .define_job::<RefreshContributors>()
+        .define_job::<RefreshInstall>()
+        .define_job::<AskRegistries>()
         .define_job::<RefreshProjectMetrics>()
         .define_job::<DeliverWebhook>()
         .define_job::<StartBridge>()

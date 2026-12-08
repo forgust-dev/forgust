@@ -21,6 +21,7 @@ mod config;
 mod detect;
 mod files;
 mod history;
+pub mod install;
 mod lang;
 pub mod model;
 mod people;

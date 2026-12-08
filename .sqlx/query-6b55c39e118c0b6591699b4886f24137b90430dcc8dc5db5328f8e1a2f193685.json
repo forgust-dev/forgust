@@ -1,0 +1,23 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE instance_settings SET signup_enabled = $1, allow_personal_projects = $2, default_branch_name = $3, mcp_enabled = $4, mcp_code_mode = $5, update_check_enabled = $6, auto_confirm_emails = $7,\n             session_idle_timeout_minutes = $8, session_max_lifetime_hours = $9, install_card_enabled = $10, updated_at = now()",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Bool",
+        "Bool",
+        "Text",
+        "Bool",
+        "Bool",
+        "Bool",
+        "Bool",
+        "Int4",
+        "Int4",
+        "Bool"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "6b55c39e118c0b6591699b4886f24137b90430dcc8dc5db5328f8e1a2f193685"
+}

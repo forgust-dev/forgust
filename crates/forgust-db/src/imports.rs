@@ -144,6 +144,19 @@ pub async fn projects(e: impl PgExecutor<'_>, import_id: i64) -> Result<Vec<Impo
     .await
 }
 
+/// The web addresses a project was imported from: the source forge's, then the project's path
+/// there.
+pub async fn sources_of(e: impl PgExecutor<'_>, project_id: i64) -> Result<Vec<String>> {
+    sqlx::query_scalar!(
+        r#"SELECT rtrim(i.base_url, '/') || '/' || ip.source_path AS "url!"
+             FROM import_projects ip JOIN imports i ON i.id = ip.import_id
+            WHERE ip.project_id = $1 ORDER BY ip.id"#,
+        project_id
+    )
+    .fetch_all(e)
+    .await
+}
+
 pub async fn project(e: impl PgExecutor<'_>, id: i64) -> Result<Option<ImportProject>> {
     sqlx::query_as!(
         ImportProject,

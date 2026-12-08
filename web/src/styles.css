@@ -3868,6 +3868,61 @@ kbd {
   width: 160px;
   margin-top: 6px;
 }
+/* how to install it (Overview.tsx, InstallCard): each command in a box with Copy, and under it
+   its registry with the version, which leads to the package's page; a Maintainer's Hide and Show
+   at the end of that line. A hidden one, listed for Maintainers only, has a dashed box */
+.install-card h2 {
+  margin: 0;
+  font-size: 17px;
+  font-weight: 650;
+}
+.install-card ul {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  margin: 12px 0 0;
+  padding: 0;
+  list-style: none;
+}
+.install-command {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 1px 1px 1px 10px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--bg-subtle);
+}
+.install-command code {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+  font-family: var(--mono);
+  font-size: 12.5px;
+}
+.install-source {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+  margin-top: 4px;
+  color: var(--text-muted);
+  font-size: 12.5px;
+}
+.install-source > span {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.install-source .link-btn {
+  flex: none;
+}
+.install-hidden .install-command {
+  border-style: dashed;
+  background: none;
+}
+.install-hidden code {
+  color: var(--text-muted);
+}
 @media (max-width: 900px) {
   .repo-layout {
     grid-template-columns: minmax(0, 1fr);
@@ -3875,9 +3930,10 @@ kbd {
   .repo-about {
     order: -1;
   }
-  /* on a phone, in one column: what waits on you, where the project is, whether it lives and
-     what it is (before a README that can be long), the code and the README, then the
-     languages, which come late, where they push nothing down */
+  /* on a phone, in one column: what waits on you, how to install it (in the order of the page,
+     the first of the side cards), where the project is, whether it lives and what it is (before
+     a README that can be long), the code and the README, then the languages, which come late,
+     where they push nothing down */
   .repo-layout.overview {
     display: flex;
     flex-direction: column;

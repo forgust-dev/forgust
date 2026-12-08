@@ -1,0 +1,15 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO registry_answers (ecosystem, name, tried_at, failing_since) VALUES ($1, $2, now(), now())\n         ON CONFLICT (ecosystem, name) DO UPDATE SET tried_at = now(), failing_since = coalesce(registry_answers.failing_since, now())",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Text",
+        "Text"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "44e52cfa158b61e0a95d320b2f1f7cf5a345b1fe85b548db68e13f89fa6c79b7"
+}

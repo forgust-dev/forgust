@@ -1,0 +1,616 @@
+//! The Install card (the Overview of public projects): the commands that install a project's
+//! packages from their registry (crates.io, npm, PyPI), read from its default branch
+//! (`forgust_assay::install`), each shown while the registry says the package is the project's:
+//! its repository or homepage is this project's address, the one it was imported from, or the
+//! one its pull mirror follows.
+//!
+//! Only public projects are read, and the registries are asked only about their names: by the
+//! worker, one ask at a time on the instance, at most one request a second to each registry. A
+//! name is asked again once its answer is a day old (after a push or a visit), an hour after a
+//! failure; a command whose registry keeps failing shows its last answer for 7 days at most.
+
+use std::collections::HashMap;
+use std::time::Duration;
+
+use chrono::{DateTime, Utc};
+use forgust_assay::install::{self as card, Address, Ecosystem, Unusable, Usage};
+use forgust_db::projects::Project;
+use forgust_storage::TreeBlob;
+use reqwest::StatusCode;
+use reqwest::header::{ACCEPT, ETAG, IF_NONE_MATCH, USER_AGENT};
+use serde::Serialize;
+use serde_json::{Value, json};
+use utoipa::ToSchema;
+
+use crate::config::InstallCardConfig;
+use crate::events::Event;
+use crate::state::AppState;
+
+/// The most files a default branch may have for its commands to be read.
+const MAX_FILES: usize = 200_000;
+/// The largest file read: a manifest, a README, a file the map reads.
+const MAX_FILE_BYTES: u64 = 4 << 20;
+/// The most bytes read for one card.
+const MAX_READ_BYTES: u64 = 32 << 20;
+/// The most commands a card keeps (the first, in the manifests' order): each is a name to ask
+/// a registry about.
+pub const MAX_LINES: usize = 20;
+/// The most symbolic links followed from one to the file it stands for.
+const MAX_LINK_HOPS: usize = 8;
+/// An answer this old is asked again.
+const FRESH: chrono::TimeDelta = chrono::TimeDelta::days(1);
+/// A name whose registry failed waits this long before it is asked again (`stale` in
+/// `forgust_db::install` says the same).
+const RETRY: chrono::TimeDelta = chrono::TimeDelta::hours(1);
+/// A command whose registry has failed for this long is not shown any more.
+const KEPT: chrono::TimeDelta = chrono::TimeDelta::days(7);
+/// The time between two requests to a registry.
+const PACE: Duration = Duration::from_secs(1);
+const TIMEOUT: Duration = Duration::from_secs(15);
+/// The largest answer read from a registry (crates.io lists every version, PyPI every file).
+const MAX_ANSWER_BYTES: usize = 32 << 20;
+/// Who asks: the registries ask clients to say it.
+const AGENT: &str = concat!("Forgust/", env!("CARGO_PKG_VERSION"), " (+https://github.com/forgust-dev/forgust)");
+
+/// A project's Install card.
+#[derive(Debug, Default, Serialize, ToSchema)]
+pub struct InstallCard {
+    /// The commands to show, in the order of the manifests.
+    pub lines: Vec<InstallLine>,
+    /// The commands a Maintainer hid: for Maintainers only (empty for everyone else).
+    pub hidden: Vec<InstallLine>,
+}
+
+/// A command of the Install card, confirmed by its registry.
+#[derive(Debug, Serialize, ToSchema)]
+pub struct InstallLine {
+    /// `cargo`, `npm` or `pypi`.
+    pub ecosystem: String,
+    /// The package's name.
+    pub name: String,
+    /// `command` (a command to run, installed for the user) or `library` (added to a project).
+    pub usage: String,
+    /// What to run.
+    pub command: String,
+    /// The registry's name: crates.io, npm or PyPI.
+    pub registry: String,
+    /// The package's page on its registry.
+    pub url: String,
+    /// The version an install gets.
+    pub version: Option<String>,
+    /// The address the package declares that is this project's.
+    pub via: InstallVia,
+    /// That address (`host/path`), when it is not this project's own.
+    pub address: Option<String>,
+}
+
+/// What makes a package this project's: the address its registry declares.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, ToSchema)]
+#[serde(rename_all = "lowercase")]
+pub enum InstallVia {
+    /// This project's address, or one it had before a rename or a move (they lead here).
+    Project,
+    /// The address it was imported from.
+    Import,
+    /// The address its pull mirror follows.
+    Mirror,
+}
+
+// ------------------------------------------------------------ queueing
+
+/// Read the project's commands again, in the background (best effort: its Overview asks
+/// again when none was read). Only a public project's are read: callers check.
+pub async fn queue_read(state: &AppState, project_id: i64) {
+    let queued = async {
+        let mut conn = state.db.acquire().await?;
+        state.jobs.enqueue(&mut conn, crate::jobs::RefreshInstall { project_id }.request()).await
+    };
+    if let Err(e) = queued.await {
+        tracing::warn!(project_id, error = %e, "install card read not queued");
+    }
+}
+
+/// Ask the registries about the project's names, in the background (best effort).
+async fn queue_ask(state: &AppState, project_id: i64) {
+    let queued = async {
+        let mut conn = state.db.acquire().await?;
+        state.jobs.enqueue(&mut conn, crate::jobs::AskRegistries { project_id }.request()).await
+    };
+    if let Err(e) = queued.await {
+        tracing::warn!(project_id, error = %e, "registry questions not queued");
+    }
+}
+
+/// Whether the card is on for the project now: public, and Admin > Settings has it on.
+async fn on(state: &AppState, p: &Project) -> anyhow::Result<bool> {
+    Ok(p.visibility == forgust_db::visibility::PUBLIC && forgust_db::settings::install_card_enabled(&state.db).await?)
+}
+
+fn ecosystem(name: &str) -> Option<Ecosystem> {
+    match name {
+        "cargo" => Some(Ecosystem::Cargo),
+        "npm" => Some(Ecosystem::Npm),
+        "pypi" => Some(Ecosystem::Pypi),
+        _ => None,
+    }
+}
+
+fn ecosystem_name(e: Ecosystem) -> &'static str {
+    match e {
+        Ecosystem::Cargo => "cargo",
+        Ecosystem::Npm => "npm",
+        Ecosystem::Pypi => "pypi",
+        Ecosystem::Go => "go",
+    }
+}
+
+/// Where a registry is asked; empty: it is not.
+fn registry_url(cfg: &InstallCardConfig, e: Ecosystem) -> &str {
+    match e {
+        Ecosystem::Cargo => &cfg.crates_io_url,
+        Ecosystem::Npm => &cfg.npm_url,
+        Ecosystem::Pypi => &cfg.pypi_url,
+        Ecosystem::Go => "",
+    }
+}
+
+/// A name its registry may have; no other is ever sent to it, nor kept on a card.
+fn valid(e: Ecosystem, name: &str) -> bool {
+    fn word(s: &str, first: fn(char) -> bool, rest: fn(char) -> bool) -> bool {
+        s.chars().next().is_some_and(first) && s.chars().all(rest)
+    }
+    // npm's names: lower case since 2017, capitals in older ones
+    let npm = |s: &str| word(s, |c| c.is_ascii_alphanumeric() || c == '-' || c == '~', |c| c.is_ascii_alphanumeric() || "-._~".contains(c));
+    match e {
+        Ecosystem::Cargo => {
+            name.len() <= 64 && word(name, |c| c.is_ascii_alphabetic(), |c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
+        }
+        Ecosystem::Npm => {
+            name.len() <= 214
+                && match name.strip_prefix('@') {
+                    Some(scoped) => scoped.split_once('/').is_some_and(|(scope, bare)| npm(scope) && npm(bare)),
+                    None => npm(name),
+                }
+        }
+        Ecosystem::Pypi => {
+            word(name, |c| c.is_ascii_alphanumeric(), |c| c.is_ascii_alphanumeric() || ".-_".contains(c))
+                && name.ends_with(|c: char| c.is_ascii_alphanumeric())
+        }
+        Ecosystem::Go => false,
+    }
+}
+
+/// The registry's name, and the package's page there.
+fn page(e: Ecosystem, name: &str) -> (&'static str, String) {
+    match e {
+        Ecosystem::Cargo => ("crates.io", format!("https://crates.io/crates/{name}")),
+        Ecosystem::Npm => ("npm", format!("https://www.npmjs.com/package/{name}")),
+        Ecosystem::Pypi => ("PyPI", format!("https://pypi.org/project/{name}/")),
+        Ecosystem::Go => ("Go", format!("https://pkg.go.dev/{name}")),
+    }
+}
+
+// ------------------------------------------------------------ reading
+
+/// Read the commands of a public project's default branch, when it moved since the last read;
+/// then ask the registries about names they have not answered for a day.
+pub async fn refresh(state: &AppState, project_id: i64) -> anyhow::Result<()> {
+    let Some(p) = forgust_db::projects::find(&state.db, project_id).await? else { return Ok(()) };
+    if p.visibility != forgust_db::visibility::PUBLIC {
+        return Ok(());
+    }
+    // an error reading the repository fails the job (it is tried again)
+    let head = match &p.default_branch {
+        Some(b) => state.storage.resolve(p.id, &format!("refs/heads/{b}")).await?,
+        None => None,
+    }
+    .unwrap_or_default();
+    let last = forgust_db::install::read(&state.db, p.id).await?;
+    if last.is_none_or(|r| r.commit_sha != head) {
+        // no commit: read all the same (with nothing), so the Overview does not ask again
+        let (lines, incomplete) = if head.is_empty() {
+            (Vec::new(), None)
+        } else {
+            match read_lines(state, &p, &head).await? {
+                Ok(lines) => (lines, None),
+                Err(why) => (Vec::new(), Some(why)),
+            }
+        };
+        let lines: Vec<forgust_db::install::NewLine> = lines
+            .into_iter()
+            .map(|l| forgust_db::install::NewLine {
+                ecosystem: ecosystem_name(l.ecosystem).into(),
+                name: l.name,
+                usage: match l.usage {
+                    Usage::Command => "command".into(),
+                    Usage::Library => "library".into(),
+                },
+                command: l.command,
+            })
+            .collect();
+        let mut tx = state.db.begin().await?;
+        forgust_db::install::record(&mut tx, p.id, &head, incomplete, &lines).await?;
+        tx.commit().await?;
+        state.events.publish(Event::Install { project_id: p.id });
+    }
+    if on(state, &p).await? && !forgust_db::install::stale(&state.db, p.id, &asked(&state.cfg.install_card)).await?.is_empty() {
+        queue_ask(state, p.id).await;
+    }
+    Ok(())
+}
+
+/// The registries asked, by the name their commands are kept under.
+fn asked(cfg: &InstallCardConfig) -> Vec<String> {
+    [Ecosystem::Cargo, Ecosystem::Npm, Ecosystem::Pypi]
+        .into_iter()
+        .filter(|e| !registry_url(cfg, *e).is_empty())
+        .map(|e| ecosystem_name(e).to_string())
+        .collect()
+}
+
+/// The commands of the project at `head` (the first [`MAX_LINES`]); `Err` says why none could
+/// be: what is read is read whole, or not at all (a file left out could add a command).
+async fn read_lines(state: &AppState, p: &Project, head: &str) -> anyhow::Result<Result<Vec<card::Line>, &'static str>> {
+    let (blobs, cut) = state.storage.tree_blobs(p.id, head, MAX_FILES).await?;
+    if cut {
+        return Ok(Err("too many files"));
+    }
+    let tree: HashMap<&str, &TreeBlob> = blobs.iter().map(|b| (b.path.as_str(), b)).collect();
+    let files: Vec<String> = blobs.iter().map(|b| b.path.clone()).collect();
+    let mut budget = MAX_READ_BYTES;
+
+    // the texts the map reads: as assay reads a folder, one that is not UTF-8 or leads nowhere
+    // is not read
+    let reads: Vec<&str> = files.iter().map(String::as_str).filter(|f| forgust_assay::reads(f)).collect();
+    let Some(mut held) = contents(state, p.id, &tree, &reads, &mut budget).await? else { return Ok(Err("a file too large")) };
+    let texts = held.iter().filter_map(|(path, b)| Some((path.clone(), String::from_utf8(b.clone()?).ok()?))).collect();
+    let snapshot = forgust_assay::Snapshot { name: p.path.clone(), commit: Some(head.to_string()), files, texts, history: None };
+    let (snapshot, map) = tokio::task::spawn_blocking(move || {
+        let map = forgust_assay::map_snapshot(&snapshot);
+        (snapshot, map)
+    })
+    .await?;
+    let map = match map {
+        Ok(map) => map,
+        Err(e) => {
+            tracing::debug!(project_id = p.id, error = %e, "install card: no map");
+            return Ok(Err("no map"));
+        }
+    };
+
+    // the manifests and the README, every one of them
+    let files = snapshot.files;
+    let wanted = card::wanted(&files, &map);
+    let missing: Vec<&str> = wanted.iter().map(String::as_str).filter(|w| !held.contains_key(*w)).collect();
+    let Some(more) = contents(state, p.id, &tree, &missing, &mut budget).await? else { return Ok(Err("a file too large")) };
+    held.extend(more);
+    let mut bytes = HashMap::new();
+    for w in wanted {
+        match held.remove(&w).flatten() {
+            Some(b) => bytes.insert(w, b),
+            None => return Ok(Err("a link that leads nowhere")),
+        };
+    }
+    let lines = tokio::task::spawn_blocking(move || card::lines(&files, &bytes, &map)).await?;
+    Ok(Ok(lines.into_iter().filter(|l| valid(l.ecosystem, &l.name)).take(MAX_LINES).collect()))
+}
+
+/// What `paths` hold, a symbolic link read as the file of the tree it leads to (`None`: to
+/// none). `None` when one of them is over [`MAX_FILE_BYTES`], or all of them over what is
+/// left of `budget`.
+async fn contents(
+    state: &AppState,
+    repo: i64,
+    tree: &HashMap<&str, &TreeBlob>,
+    paths: &[&str],
+    budget: &mut u64,
+) -> anyhow::Result<Option<HashMap<String, Option<Vec<u8>>>>> {
+    const LINK: u32 = 0o120000;
+    let mut at: Vec<Option<&TreeBlob>> = paths.iter().map(|p| tree.get(p).copied()).collect();
+    for _ in 0..MAX_LINK_HOPS {
+        let links: Vec<(usize, &TreeBlob)> =
+            at.iter().enumerate().filter_map(|(i, b)| b.filter(|b| b.mode == LINK).map(|b| (i, b))).collect();
+        if links.is_empty() {
+            break;
+        }
+        let oids: Vec<String> = links.iter().map(|(_, b)| b.oid.clone()).collect();
+        let targets = state.storage.blobs_by_id(repo, &oids, 4096).await?;
+        for ((i, link), target) in links.into_iter().zip(targets) {
+            at[i] = target
+                .and_then(|(_, t)| String::from_utf8(t).ok())
+                .and_then(|t| follow(&link.path, &t))
+                .and_then(|path| tree.get(path.as_str()).copied());
+        }
+    }
+    // still a link after the hops: a loop, or too long a chain
+    for b in at.iter_mut() {
+        if b.is_some_and(|b| b.mode == LINK) {
+            *b = None;
+        }
+    }
+    let sizes: Vec<u64> = at.iter().flatten().map(|b| b.size).collect();
+    let total: u64 = sizes.iter().sum();
+    if sizes.iter().any(|s| *s > MAX_FILE_BYTES) || total > *budget {
+        return Ok(None);
+    }
+    *budget -= total;
+    let oids: Vec<String> = at.iter().flatten().map(|b| b.oid.clone()).collect();
+    let mut read = state.storage.blobs_by_id(repo, &oids, MAX_FILE_BYTES as usize).await?.into_iter();
+    Ok(Some(
+        paths.iter().zip(at).map(|(path, b)| (path.to_string(), b.and_then(|_| read.next().flatten().map(|(_, data)| data)))).collect(),
+    ))
+}
+
+/// The path of the tree a symbolic link at `link` to `target` leads to; `None` out of the tree.
+fn follow(link: &str, target: &str) -> Option<String> {
+    if target.starts_with('/') {
+        return None;
+    }
+    let mut parts: Vec<&str> = link.split('/').collect();
+    parts.pop();
+    for part in target.split('/') {
+        match part {
+            "" | "." => {}
+            ".." => {
+                parts.pop()?;
+            }
+            p => parts.push(p),
+        }
+    }
+    (!parts.is_empty()).then(|| parts.join("/"))
+}
+
+// ------------------------------------------------------------ asking
+
+/// What a registry answered about a name.
+enum Asked {
+    Found(card::Answer, Option<String>),
+    /// It has no such name.
+    Missing,
+    /// As last time (the ETag matched).
+    Unchanged,
+}
+
+/// Ask the registries about the project's names that are due, while the project is public and
+/// the card on: checked again before each request.
+pub async fn ask(state: &AppState, project_id: i64) -> anyhow::Result<()> {
+    let cfg = &state.cfg.install_card;
+    let due = forgust_db::install::stale(&state.db, project_id, &asked(cfg)).await?;
+    if due.is_empty() {
+        return Ok(());
+    }
+    let client = crate::tls::http_client().timeout(TIMEOUT).redirect(reqwest::redirect::Policy::none()).build()?;
+    let mut answers = 0;
+    for name in due {
+        let Some(p) = forgust_db::projects::find(&state.db, project_id).await? else { break };
+        if !on(state, &p).await? {
+            break;
+        }
+        let Some(e) = ecosystem(&name.ecosystem) else { continue };
+        let base = registry_url(cfg, e).trim_end_matches('/');
+        if base.is_empty() || !valid(e, &name.name) {
+            continue;
+        }
+        pace(state, &name.ecosystem).await?;
+        match fetch(&client, e, base, &name.name, name.etag.as_deref()).await {
+            Ok(Asked::Found(a, etag)) => {
+                let unusable = a.unusable.as_ref().map(|u| serde_json::to_value(u).unwrap_or(Value::Null));
+                let answer = forgust_db::install::Answer {
+                    found: true,
+                    version: a.version.as_deref(),
+                    urls: &a.urls,
+                    unusable,
+                    etag: etag.as_deref(),
+                };
+                forgust_db::install::answered(&state.db, &name.ecosystem, &name.name, &answer).await?;
+            }
+            Ok(Asked::Missing) => {
+                let answer = forgust_db::install::Answer { found: false, version: None, urls: &[], unusable: None, etag: None };
+                forgust_db::install::answered(&state.db, &name.ecosystem, &name.name, &answer).await?;
+            }
+            Ok(Asked::Unchanged) => forgust_db::install::unchanged(&state.db, &name.ecosystem, &name.name).await?,
+            Err(err) => {
+                tracing::info!(registry = %name.ecosystem, package = %name.name, error = %err, "install card: no answer");
+                forgust_db::install::failed(&state.db, &name.ecosystem, &name.name).await?;
+            }
+        }
+        answers += 1;
+    }
+    if answers > 0 {
+        state.events.publish(Event::Install { project_id });
+    }
+    Ok(())
+}
+
+/// Wait for the registry's turn: a second after it was last asked, by anyone on the instance
+/// (asks run one at a time).
+async fn pace(state: &AppState, ecosystem: &str) -> anyhow::Result<()> {
+    if let Some(last) = forgust_db::install::last_asked(&state.db, ecosystem).await? {
+        let since = (Utc::now() - last).to_std().unwrap_or_default();
+        if since < PACE {
+            tokio::time::sleep(PACE - since).await;
+        }
+    }
+    Ok(())
+}
+
+/// Ask a registry (at `base`) about a name.
+async fn fetch(client: &reqwest::Client, e: Ecosystem, base: &str, name: &str, etag: Option<&str>) -> anyhow::Result<Asked> {
+    let url = match e {
+        Ecosystem::Cargo => format!("{base}/api/v1/crates/{name}"),
+        // a scoped name's slash is escaped, as npm's own client does
+        Ecosystem::Npm => format!("{base}/{}/latest", name.replace('/', "%2f")),
+        Ecosystem::Pypi => format!("{base}/pypi/{name}/json"),
+        Ecosystem::Go => anyhow::bail!("Go modules are not asked about"),
+    };
+    let mut req = client.get(&url).header(USER_AGENT, AGENT).header(ACCEPT, "application/json");
+    if let Some(etag) = etag {
+        req = req.header(IF_NONE_MATCH, etag);
+    }
+    let resp = req.send().await?;
+    match resp.status() {
+        StatusCode::NOT_MODIFIED if etag.is_some() => return Ok(Asked::Unchanged),
+        StatusCode::NOT_FOUND | StatusCode::GONE => return Ok(Asked::Missing),
+        s if !s.is_success() => anyhow::bail!("{s}"),
+        _ => {}
+    }
+    let etag = resp.headers().get(ETAG).and_then(|v| v.to_str().ok()).map(str::to_string);
+    let mut body = json_of(resp).await?;
+    let answer = match e {
+        Ecosystem::Cargo => card::crates_answer(&body),
+        Ecosystem::Npm => card::npm_answer(&body),
+        _ => {
+            // PyPI means to drop `releases` (deprecated): the files then come from its Index API
+            if body.get("releases").is_none() {
+                tokio::time::sleep(PACE).await;
+                let index = client
+                    .get(format!("{base}/simple/{name}/"))
+                    .header(USER_AGENT, AGENT)
+                    .header(ACCEPT, "application/vnd.pypi.simple.v1+json")
+                    .send()
+                    .await?
+                    .error_for_status()?;
+                let files = json_of(index).await?.get("files").cloned().unwrap_or(Value::Null);
+                body["releases"] = json!({ "": files });
+            }
+            card::pypi_answer(&body)
+        }
+    };
+    Ok(Asked::Found(answer, etag))
+}
+
+/// A registry's answer: a JSON object of at most [`MAX_ANSWER_BYTES`].
+async fn json_of(mut resp: reqwest::Response) -> anyhow::Result<Value> {
+    if resp.content_length().is_some_and(|n| n > MAX_ANSWER_BYTES as u64) {
+        anyhow::bail!("an answer over {MAX_ANSWER_BYTES} bytes");
+    }
+    let mut bytes = Vec::new();
+    while let Some(chunk) = resp.chunk().await? {
+        if bytes.len() + chunk.len() > MAX_ANSWER_BYTES {
+            anyhow::bail!("an answer over {MAX_ANSWER_BYTES} bytes");
+        }
+        bytes.extend_from_slice(&chunk);
+    }
+    let body: Value = serde_json::from_slice(&bytes)?;
+    anyhow::ensure!(body.is_object(), "not a JSON object");
+    Ok(body)
+}
+
+// ------------------------------------------------------------ the card
+
+/// A project's Install card for a viewer (`maintainer`: one who may hide and show its
+/// commands). Nothing while it is not public or the card is off. Asks for what is missing in
+/// the background: a read never made, answers over a day old.
+pub async fn card(state: &AppState, p: &Project, maintainer: bool) -> anyhow::Result<InstallCard> {
+    let mut out = InstallCard::default();
+    if !on(state, p).await? {
+        return Ok(out);
+    }
+    if forgust_db::install::read(&state.db, p.id).await?.is_none() {
+        // never read (a project from before the card): now, and its event brings it
+        queue_read(state, p.id).await;
+        return Ok(out);
+    }
+    let lines = forgust_db::install::lines(&state.db, p.id).await?;
+    if lines.is_empty() {
+        return Ok(out);
+    }
+    let here = addresses(state, p).await?;
+    let now = Utc::now();
+    let mut due = false;
+    for l in &lines {
+        // a registry not asked confirms nothing
+        let Some(e) = ecosystem(&l.ecosystem).filter(|e| !registry_url(&state.cfg.install_card, *e).is_empty()) else { continue };
+        due |= l.answered_at.is_none_or(|a| now - a > FRESH) && l.tried_at.is_none_or(|t| now - t > RETRY);
+        let Some(line) = confirmed(l, e, &here, now) else { continue };
+        if !l.hidden {
+            out.lines.push(line);
+        } else if maintainer {
+            out.hidden.push(line);
+        }
+    }
+    if due {
+        queue_ask(state, p.id).await;
+    }
+    Ok(out)
+}
+
+/// A command as the card shows it, if its registry's last answer confirms it.
+fn confirmed(l: &forgust_db::install::Line, e: Ecosystem, here: &[(Address, InstallVia)], now: DateTime<Utc>) -> Option<InstallLine> {
+    if l.found != Some(true) || l.failing_since.is_some_and(|f| now - f > KEPT) {
+        return None;
+    }
+    // an answer that cannot be read back says it cannot be installed
+    let unusable = match &l.unusable {
+        Some(u) => Some(serde_json::from_value::<Unusable>(u.clone()).ok()?),
+        None => None,
+    };
+    let answer = card::Answer { version: l.version.clone(), urls: l.urls.clone(), unusable };
+    let addresses: Vec<Address> = here.iter().map(|(a, _)| a.clone()).collect();
+    let (address, via) = here.get(card::confirm(Some(&answer), &addresses).ok()?)?;
+    let (registry, url) = page(e, &l.name);
+    Some(InstallLine {
+        ecosystem: l.ecosystem.clone(),
+        name: l.name.clone(),
+        usage: l.usage.clone(),
+        command: l.command.clone(),
+        registry: registry.into(),
+        url,
+        version: l.version.clone(),
+        via: *via,
+        address: (*via != InstallVia::Project).then(|| format!("{}/{}", address.host, address.path)),
+    })
+}
+
+/// The project's addresses as registries write them: its own and those it had (Forgust leads
+/// them here), the ones it was imported from, the one its pull mirror follows.
+async fn addresses(state: &AppState, p: &Project) -> anyhow::Result<Vec<(Address, InstallVia)>> {
+    let before = forgust_db::routes::redirects_for(&state.db, "project", p.id).await?;
+    let own = std::iter::once(p.full_path.clone()).chain(before).filter_map(|path| card::address(&state.cfg.web_url(&path)));
+    let imported = forgust_db::imports::sources_of(&state.db, p.id).await?.into_iter().filter_map(|u| card::address(&u));
+    let mirrored = forgust_db::project_mirrors::pulled_from(&state.db, p.id).await?.and_then(|u| card::address(&u));
+    Ok(own
+        .map(|a| (a, InstallVia::Project))
+        .chain(imported.map(|a| (a, InstallVia::Import)))
+        .chain(mirrored.map(|a| (a, InstallVia::Mirror)))
+        .collect())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn names_a_registry_may_have() {
+        for (e, name, ok) in [
+            (Ecosystem::Cargo, "ripgrep", true),
+            (Ecosystem::Cargo, "serde_json", true),
+            (Ecosystem::Cargo, "1password", false),
+            (Ecosystem::Cargo, "a/b", false),
+            (Ecosystem::Npm, "@acme/tool", true),
+            (Ecosystem::Npm, "JSONStream", true),
+            (Ecosystem::Npm, "@acme/a/b", false),
+            (Ecosystem::Npm, "..", false),
+            (Ecosystem::Npm, "_private", false),
+            (Ecosystem::Npm, "a?b", false),
+            (Ecosystem::Pypi, "typing_extensions", true),
+            (Ecosystem::Pypi, "zope.interface", true),
+            (Ecosystem::Pypi, "tool-", false),
+            (Ecosystem::Pypi, "a b", false),
+            (Ecosystem::Go, "github.com/acme/tool", false),
+        ] {
+            assert_eq!(valid(e, name), ok, "{e:?} {name}");
+        }
+        assert!(!valid(Ecosystem::Cargo, &"a".repeat(65)));
+    }
+
+    #[test]
+    fn links_in_the_tree() {
+        assert_eq!(follow("README.md", "docs/README.md").as_deref(), Some("docs/README.md"));
+        assert_eq!(follow("packages/tool/README.md", "../../README.md").as_deref(), Some("README.md"));
+        assert_eq!(follow("a/b", "./c/../d").as_deref(), Some("a/d"));
+        assert_eq!(follow("README.md", "../outside"), None);
+        assert_eq!(follow("README.md", "/etc/passwd"), None);
+        assert_eq!(follow("a/b", ".."), None);
+    }
+}

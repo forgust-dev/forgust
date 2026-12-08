@@ -11,8 +11,33 @@ import { StatusBadge, StatusIcon } from "./project/ci/Status";
 import { DecisionRow } from "./project/decisions";
 import { ColumnChart, Distribution, Gantt, LineChart, Timeline, percent, span } from "../components/charts";
 import * as charts from "../components/charts";
-import { ActivityCard } from "./project/Overview";
+import { ActivityCard, InstallCard } from "./project/Overview";
 import { bytes, type S } from "../api/client";
+
+/** The Install card's commands: one confirmed by the project's own address, one by the address
+ *  it was imported from. */
+const INSTALL_TOOL: S["InstallLine"] = {
+  ecosystem: "cargo",
+  name: "shop-cli",
+  usage: "command",
+  command: "cargo install shop-cli",
+  registry: "crates.io",
+  url: "#ui",
+  version: "1.4.2",
+  via: "project",
+  address: null,
+};
+const INSTALL_WIDGET: S["InstallLine"] = {
+  ecosystem: "npm",
+  name: "@acme/shop",
+  usage: "library",
+  command: "npm install @acme/shop",
+  registry: "npm",
+  url: "#ui",
+  version: "2.0.0",
+  via: "import",
+  address: "github.com/acme/shop",
+};
 
 /** something copied, as its button shows it: idle, copied, refused */
 const COPY_STATES: Copied[] = [null, "copied", "failed"];
@@ -233,7 +258,7 @@ export function UiKit() {
         </div>
       </Section>
 
-      <Section title="A project's Overview" description="What a visitor reads first: the facts in one line under the description, each in its words and its number, none in color; beside the README, its activity (its default branch's commits each week of the last 20, in grey, how many people wrote them, the faces of those who wrote most side by side, bots apart; when nobody did, since when it is quiet), and where the project is, a row each for its default branch's pipeline, its latest release and its next milestone, only those it has. In its head, the star: a small button, its count a counter (none yet: the word alone); once given, the star is filled in orange, what the person selected, and the project comes first in their switcher and on their Projects page.">
+      <Section title="A project's Overview" description="What a visitor reads first: the facts in one line under the description, each in its words and its number, none in color; beside the README, how to install it (a public project's: each command its registry confirms, in a box with Copy, and under it the registry, leading to the package's page, with the version an install gets; a Maintainer hides one from visitors, and it stays listed for them, its box dashed), its activity (its default branch's commits each week of the last 20, in grey, how many people wrote them, the faces of those who wrote most side by side, bots apart; when nobody did, since when it is quiet), and where the project is, a row each for its default branch's pipeline, its latest release and its next milestone, only those it has. In its head, the star: a small button, its count a counter (none yet: the word alone); once given, the star is filled in orange, what the person selected, and the project comes first in their switcher and on their Projects page.">
         <div className="ui-kit-rows" style={{ alignItems: "flex-start" }}>
           <div className="ui-kit-row">
             <button type="button" className="btn small star-btn" aria-pressed="false">
@@ -245,6 +270,12 @@ export function UiKit() {
             <button type="button" className="btn small star-btn on" aria-pressed="true">
               <Star size={14} aria-hidden /> Starred <span className="star-count">5</span>
             </button>
+          </div>
+          <div style={{ width: 300 }}>
+            <InstallCard card={{ lines: [INSTALL_TOOL, INSTALL_WIDGET], hidden: [] }} />
+          </div>
+          <div style={{ width: 300 }}>
+            <InstallCard card={{ lines: [INSTALL_TOOL], hidden: [INSTALL_WIDGET] }} onHide={async () => {}} />
           </div>
           <div style={{ width: 300 }}>
             <ActivityCard web="#ui" branch="main" c={ACTIVITY} charts={charts} />

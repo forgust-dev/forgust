@@ -190,3 +190,56 @@ test("a star: its count on the Overview, the project first in the switcher and o
     await remove();
   }
 });
+
+// How to install it: what the registries say is stood in for (the test server asks nobody).
+test("Install: each command its registry confirms, with Copy; a Maintainer hides one", async ({ page }) => {
+  const { project, web, remove } = await freshProject(page, "install", { "README.md": "# Tool\n" }, { visibility: "public" });
+  const tool = {
+    ecosystem: "cargo",
+    name: "tool",
+    usage: "command",
+    command: "cargo install tool",
+    registry: "crates.io",
+    url: "https://crates.io/crates/tool",
+    version: "1.2.0",
+    via: "project",
+    address: null,
+  };
+  const widget = {
+    ecosystem: "npm",
+    name: "@acme/widget",
+    usage: "library",
+    command: "npm install @acme/widget",
+    registry: "npm",
+    url: "https://www.npmjs.com/package/@acme/widget",
+    version: "2.0.0",
+    via: "import",
+    address: "github.com/acme/widget",
+  };
+  let hidden: string[] = [];
+  const card = () => ({ lines: [tool, widget].filter((l) => !hidden.includes(l.name)), hidden: [tool, widget].filter((l) => hidden.includes(l.name)) });
+  await page.route(`**/api/v1/projects/${project.id}/install`, (route) => route.fulfill({ json: card() }));
+  await page.route(`**/api/v1/projects/${project.id}/install/hidden`, (route) => {
+    const body = route.request().postDataJSON();
+    hidden = body.hidden ? [...hidden, body.name] : hidden.filter((n) => n !== body.name);
+    return route.fulfill({ json: card() });
+  });
+  await page.goto(web);
+  const install = page.getByRole("region", { name: "Install" });
+  await expect(install.locator("code")).toHaveText(["cargo install tool", "npm install @acme/widget"]);
+  // its registry's page, the version an install gets; where it was imported from, when it says so
+  await expect(install.getByRole("link", { name: "crates.io · 1.2.0" })).toHaveAttribute("href", "https://crates.io/crates/tool");
+  await expect(install).toContainText("npm · 2.0.0 · for github.com/acme/widget, where this project was imported from");
+  // first of the side cards; on a phone, after For you and before Where it is
+  if (!isMobile(page)) await expect(page.locator(".overview-side > section").first()).toHaveClass(/install-card/);
+  await page.context().grantPermissions(["clipboard-read", "clipboard-write"]);
+  await install.getByRole("button", { name: "Copy cargo install tool" }).click();
+  await expect(install.locator(".copy-swap[data-copied=copied]")).toHaveCount(1);
+  // a Maintainer hides one from visitors: still listed for them, under the others; and back
+  await install.getByRole("button", { name: "Hide npm install @acme/widget from visitors" }).click();
+  await expect(install.locator("li").last()).toHaveClass("install-hidden");
+  await expect(install.locator("li").last()).toContainText("hidden from visitors");
+  await install.getByRole("button", { name: "Show npm install @acme/widget to visitors" }).click();
+  await expect(install.locator(".install-hidden")).toHaveCount(0);
+  await remove();
+});

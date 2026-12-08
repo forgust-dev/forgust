@@ -30,6 +30,7 @@ pub struct Config {
     pub security_scanning: SecurityScanningConfig,
     pub ai_review: AiReviewConfig,
     pub smart_view: SmartViewConfig,
+    pub install_card: InstallCardConfig,
     pub audit: AuditConfig,
     pub bot: BotConfig,
     pub oidc: BTreeMap<String, OidcProvider>,
@@ -272,6 +273,31 @@ impl Default for SmartViewConfig {
             image: format!("ghcr.io/forgust-dev/forgust-assay:{}", env!("CARGO_PKG_VERSION")),
             tags: Vec::new(),
             timeout_secs: 600,
+        }
+    }
+}
+
+/// The Install card (the Overview of public projects): the commands that install a project's
+/// packages, each shown while its registry says the package is the project's. The worker asks
+/// the registries about the names public projects declare: at most one request a second to
+/// each, again after a day. Admin > Settings turns it off.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(default)]
+pub struct InstallCardConfig {
+    /// crates.io's API (`/api/v1/crates/<name>`); empty: never ask it.
+    pub crates_io_url: String,
+    /// The npm registry (`/<name>/latest`); empty: never ask it.
+    pub npm_url: String,
+    /// PyPI's JSON API (`/pypi/<name>/json`); empty: never ask it.
+    pub pypi_url: String,
+}
+
+impl Default for InstallCardConfig {
+    fn default() -> Self {
+        InstallCardConfig {
+            crates_io_url: "https://crates.io".into(),
+            npm_url: "https://registry.npmjs.org".into(),
+            pypi_url: "https://pypi.org".into(),
         }
     }
 }

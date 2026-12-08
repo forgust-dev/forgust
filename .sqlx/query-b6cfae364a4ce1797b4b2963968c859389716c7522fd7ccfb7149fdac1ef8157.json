@@ -1,0 +1,12 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "DELETE FROM registry_answers a WHERE a.tried_at < now() - interval '30 days'\n            AND NOT EXISTS (SELECT 1 FROM install_lines l WHERE l.ecosystem = a.ecosystem AND l.name = a.name)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": []
+    },
+    "nullable": []
+  },
+  "hash": "b6cfae364a4ce1797b4b2963968c859389716c7522fd7ccfb7149fdac1ef8157"
+}

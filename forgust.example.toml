@@ -125,6 +125,17 @@ tags = []                 # runner tags for the job (instance runners only)
 timeout_secs = 600
 # image = "ghcr.io/forgust-dev/forgust-assay:<this version>"   # the default follows each upgrade
 
+[install_card]
+# The Install card of public projects' Overview: the commands that install their packages
+# (cargo install, npm install, pipx install…), read from the default branch, each shown
+# while its registry says the package is the project's. The worker sends these registries
+# the names public projects declare, at most one request a second to each, again after a
+# day; nothing of private or internal projects. An empty address never asks that registry
+# (an instance that cannot reach the Internet: all three). Also off in Admin > Settings.
+crates_io_url = "https://crates.io"
+npm_url = "https://registry.npmjs.org"
+pypi_url = "https://pypi.org"
+
 [bot]
 # the Forgust bot (ADR-0026): projects turn it on, and `forgust-bot` carries out
 # the commands written in comments (/label ~bug, /assign @alice, /merge); it runs

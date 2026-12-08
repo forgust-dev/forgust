@@ -40,6 +40,10 @@ impl TestServer {
         base.email.smtp_url = "memory:".into();
         // never ask GitHub for releases: a test that wants it serves its own
         base.server.release_check_url = String::new();
+        // nor the package registries (a test asks a fake one)
+        base.install_card.crates_io_url = String::new();
+        base.install_card.npm_url = String::new();
+        base.install_card.pypi_url = String::new();
         tweak(&mut base);
         forgust_server::jobs::migrate(&pool).await.unwrap();
         // the free port can be taken by a parallel test before we bind it: try another

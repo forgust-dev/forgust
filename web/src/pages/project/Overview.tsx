@@ -25,7 +25,7 @@ import {
   Users as UsersIcon,
 } from "lucide-react";
 import { api, botName, bytes, encPath, filesLink, listAnd, plural, qs, refLink, refName, timeAgo, type S } from "../../api/client";
-import { Avatar, awaiting, Badge, Spinner, StateBadge, Tile } from "../../components/ui";
+import { Avatar, awaiting, Badge, CopyIcon, Spinner, StateBadge, Tile, useCopy } from "../../components/ui";
 import { day } from "../../components/numbers";
 import { chunk, useChunk } from "../../lazy";
 import { useProjectEvents } from "../../shell/live";
@@ -205,13 +205,14 @@ function CodeOverview({ ctx }: { ctx: Ctx }) {
   const pictures = useFirstPictures(readme.data?.html);
   const forYou = useForYou(ctx, releases.data?.[0]);
   const contributors = useContributors(ctx);
+  const install = useInstall(ctx);
   const charts = useChunk(chartCode);
   // Activity draws a chart once the commits are counted (now or later), unless there are none
   const charted = !!contributors.data && !(contributors.data.counted && contributors.data.commits === 0);
   // asked now and not waited for (slow on a big repository): its rows keep their place
   useRepoStats(p.id, ref);
   if (
-    [pipeline, entries.resolved, entries.root, readme, releases, milestones, environments, pages, branches, open, contributors].some(awaiting) ||
+    [pipeline, entries.resolved, entries.root, readme, releases, milestones, environments, pages, branches, open, contributors, install].some(awaiting) ||
     !pictures ||
     production.pending ||
     forYou.pending ||
@@ -229,6 +230,7 @@ function CodeOverview({ ctx }: { ctx: Ctx }) {
         {readme.data && <ReadmeCard ctx={ctx} gitRef={ref} readme={readme.data} />}
       </div>
       <div className="overview-side">
+        {install.data && <InstallCard card={install.data} onHide={p.can_admin ? install.hide : undefined} />}
         <ActivityCard web={ctx.web} branch={ref} c={contributors.data} charts={charts} last={entries.root.data?.last_commit} />
         <WhereItIs
           ctx={ctx}
@@ -542,6 +544,102 @@ function ActivityPeople({ c, bots }: { c: S["Contributors"]; bots: string }) {
         </span>
       )}
     </div>
+  );
+}
+
+/**
+ * The Install card's commands (a public project's): asked again when they change (read again
+ * after a push, a registry answered, a Maintainer hid one); `hide` hides one from visitors or
+ * shows it again.
+ */
+function useInstall(ctx: Ctx) {
+  const qc = useQueryClient();
+  const toast = useToast();
+  const key = ["install", ctx.p.id];
+  const q = useQuery({
+    queryKey: key,
+    queryFn: () => api.get<S["InstallCard"]>(`/projects/${ctx.p.id}/install`),
+    enabled: ctx.p.visibility === "public",
+  });
+  useProjectEvents(ctx.p.id, (ev) => {
+    if (ev.type === "install") qc.invalidateQueries({ queryKey: key });
+  });
+  const hide = async (l: S["InstallLine"], hidden: boolean) => {
+    try {
+      const card = await api.put<S["InstallCard"]>(`/projects/${ctx.p.id}/install/hidden`, { ecosystem: l.ecosystem, name: l.name, hidden });
+      qc.setQueryData(key, card);
+    } catch (e) {
+      toast.error(e);
+    }
+  };
+  return { ...q, hide };
+}
+
+/**
+ * How to install the project's packages (a public project's): each command its registry says is
+ * this project's, in a box with Copy; under it the registry, which leads to the package's page,
+ * and the version an install gets; and when what the registry names is not the project's own
+ * address, the one it was imported or is mirrored from, which. A Maintainer hides one from
+ * visitors (it stays listed for them, under the others) and shows it again. No card without one.
+ */
+export function InstallCard({ card, onHide }: { card: S["InstallCard"]; onHide?: (l: S["InstallLine"], hidden: boolean) => Promise<void> }) {
+  if (card.lines.length === 0 && card.hidden.length === 0) return null;
+  return (
+    <section className="side-card install-card" aria-label="Install">
+      <h2>Install</h2>
+      <ul>
+        {card.lines.map((l) => (
+          <InstallRow key={`${l.ecosystem}:${l.name}`} l={l} onHide={onHide} />
+        ))}
+        {card.hidden.map((l) => (
+          <InstallRow key={`${l.ecosystem}:${l.name}`} l={l} hidden onHide={onHide} />
+        ))}
+      </ul>
+    </section>
+  );
+}
+
+function InstallRow({ l, hidden = false, onHide }: { l: S["InstallLine"]; hidden?: boolean; onHide?: (l: S["InstallLine"], hidden: boolean) => Promise<void> }) {
+  const [copied, copy, shown] = useCopy<HTMLElement>();
+  const [busy, setBusy] = useState(false);
+  const from = l.address && (l.via === "mirror" ? `for ${l.address}, which this project mirrors` : `for ${l.address}, where this project was imported from`);
+  const toggle = async () => {
+    if (!onHide) return;
+    setBusy(true);
+    await onHide(l, !hidden);
+    setBusy(false);
+  };
+  return (
+    <li className={hidden ? "install-hidden" : undefined}>
+      <div className="install-command">
+        <code ref={shown}>{l.command}</code>
+        <button type="button" className="icon-btn small-icon" title="Copy" aria-label={`Copy ${l.command}`} onClick={() => copy(l.command)}>
+          <CopyIcon copied={copied} size={14} />
+        </button>
+      </div>
+      <div className="install-source">
+        <span>
+          <a href={l.url} target="_blank" rel="noreferrer">
+            {l.registry}
+            {l.version && <> · {l.version}</>}
+          </a>
+          {from && <> · {from}</>}
+          {hidden && <> · hidden from visitors</>}
+        </span>
+        {onHide && (
+          <button
+            type="button"
+            className="link-btn small"
+            aria-label={`${hidden ? "Show" : "Hide"} ${l.command} ${hidden ? "to" : "from"} visitors`}
+            aria-busy={busy || undefined}
+            disabled={busy}
+            onClick={toggle}
+          >
+            {hidden ? "Show" : "Hide"}
+          </button>
+        )}
+      </div>
+    </li>
   );
 }
 

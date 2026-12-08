@@ -1087,6 +1087,7 @@ pub struct UpdateInstanceSettings {
     pub mcp_enabled: Option<bool>,
     pub mcp_code_mode: Option<bool>,
     pub update_check_enabled: Option<bool>,
+    pub install_card_enabled: Option<bool>,
     pub auto_confirm_emails: Option<bool>,
     /// Minutes without a request before a browser session ends: 0 (never) or
     /// 15 to 43,200. Applies to sessions already open.
@@ -1137,6 +1138,7 @@ pub async fn update_settings(
         mcp_enabled: req.mcp_enabled.unwrap_or(before.mcp_enabled),
         mcp_code_mode: req.mcp_code_mode.unwrap_or(before.mcp_code_mode),
         update_check_enabled: req.update_check_enabled.unwrap_or(before.update_check_enabled),
+        install_card_enabled: req.install_card_enabled.unwrap_or(before.install_card_enabled),
         auto_confirm_emails: req.auto_confirm_emails.unwrap_or(before.auto_confirm_emails),
         session_idle_timeout_minutes: req.session_idle_timeout_minutes.unwrap_or(before.session_idle_timeout_minutes),
         session_max_lifetime_hours: req.session_max_lifetime_hours.unwrap_or(before.session_max_lifetime_hours),

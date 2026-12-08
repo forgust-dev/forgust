@@ -146,6 +146,10 @@ FORGUST_HTTP_BIND=127.0.0.1           # plain http only for a proxy on this host
 - Edit files, create branches and tags from the browser
 - Protected branches and tags, push rules, signed-commit verification (GPG and SSH)
 - Releases with notes and attached files
+- How to install a public project's packages on its Overview (`cargo install`, `npm install`,
+  `pipx install`…), read from its default branch, each command shown once crates.io, npm or
+  PyPI says the package is the project's (the server asks them about public projects' names
+  only; Admin > Settings turns it off)
 
 ### 🔍 Code review
 - Merge requests with threaded line and multi-line comments

@@ -1,0 +1,16 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO install_reads (project_id, commit_sha, incomplete) VALUES ($1, $2, $3)\n         ON CONFLICT (project_id) DO UPDATE SET commit_sha = EXCLUDED.commit_sha, incomplete = EXCLUDED.incomplete, read_at = now()",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Int8",
+        "Text",
+        "Text"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "459cc0d5f79d40a70dda3b491b4a323230e11328583fa5ee7e821264527a1de1"
+}

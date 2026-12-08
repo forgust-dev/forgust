@@ -1,0 +1,15 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE registry_answers SET answered_at = now(), tried_at = now(), failing_since = NULL WHERE ecosystem = $1 AND name = $2",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Text",
+        "Text"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "a100ea506b3bb86e8aa843be103db80676df778a3053c9c6e90d9ffa2fda8cb9"
+}

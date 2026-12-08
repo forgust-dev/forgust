@@ -4215,6 +4215,56 @@
         }
       }
     },
+    "/api/v1/projects/{id}/install": {
+      "get": {
+        "tags": [
+          "projects"
+        ],
+        "summary": "How to install the project's packages: the commands read from its default branch (Cargo,\nnpm, PyPI), each while its registry says the package is this project's (its repository or\nhomepage is this project's address, the one it was imported from, or the one its pull\nmirror follows). Public projects only, while Admin > Settings has the card on; empty\notherwise, and while the commands are being read or their registries asked (an `install`\nevent follows). A Maintainer also gets the commands they hid.",
+        "operationId": "show",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InstallCard"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/projects/{id}/install/hidden": {
+      "put": {
+        "tags": [
+          "projects"
+        ],
+        "summary": "Hide one of the Install card's commands from visitors, or show it again (Maintainers). A\nhidden command stays listed for Maintainers, and hidden if it leaves the card and comes back.",
+        "operationId": "hide",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/HideInstallLine"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InstallCard"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/projects/{id}/issues": {
       "get": {
         "tags": [
@@ -15520,6 +15570,28 @@
           }
         }
       },
+      "HideInstallLine": {
+        "type": "object",
+        "description": "A command of the Install card to hide from visitors, or to show again.",
+        "required": [
+          "ecosystem",
+          "name",
+          "hidden"
+        ],
+        "properties": {
+          "ecosystem": {
+            "type": "string",
+            "description": "`cargo`, `npm` or `pypi`."
+          },
+          "hidden": {
+            "type": "boolean"
+          },
+          "name": {
+            "type": "string",
+            "description": "The package's name."
+          }
+        }
+      },
       "HistoryStart": {
         "type": "object",
         "required": [
@@ -15869,6 +15941,96 @@
           }
         }
       },
+      "InstallCard": {
+        "type": "object",
+        "description": "A project's Install card.",
+        "required": [
+          "lines",
+          "hidden"
+        ],
+        "properties": {
+          "hidden": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/InstallLine"
+            },
+            "description": "The commands a Maintainer hid: for Maintainers only (empty for everyone else)."
+          },
+          "lines": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/InstallLine"
+            },
+            "description": "The commands to show, in the order of the manifests."
+          }
+        }
+      },
+      "InstallLine": {
+        "type": "object",
+        "description": "A command of the Install card, confirmed by its registry.",
+        "required": [
+          "ecosystem",
+          "name",
+          "usage",
+          "command",
+          "registry",
+          "url",
+          "via"
+        ],
+        "properties": {
+          "address": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "That address (`host/path`), when it is not this project's own."
+          },
+          "command": {
+            "type": "string",
+            "description": "What to run."
+          },
+          "ecosystem": {
+            "type": "string",
+            "description": "`cargo`, `npm` or `pypi`."
+          },
+          "name": {
+            "type": "string",
+            "description": "The package's name."
+          },
+          "registry": {
+            "type": "string",
+            "description": "The registry's name: crates.io, npm or PyPI."
+          },
+          "url": {
+            "type": "string",
+            "description": "The package's page on its registry."
+          },
+          "usage": {
+            "type": "string",
+            "description": "`command` (a command to run, installed for the user) or `library` (added to a project)."
+          },
+          "version": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The version an install gets."
+          },
+          "via": {
+            "$ref": "#/components/schemas/InstallVia",
+            "description": "The address the package declares that is this project's."
+          }
+        }
+      },
+      "InstallVia": {
+        "type": "string",
+        "description": "What makes a package this project's: the address its registry declares.",
+        "enum": [
+          "project",
+          "import",
+          "mirror"
+        ]
+      },
       "InstanceCounts": {
         "type": "object",
         "required": [
@@ -15943,6 +16105,7 @@
           "mcp_enabled",
           "mcp_code_mode",
           "update_check_enabled",
+          "install_card_enabled",
           "auto_confirm_emails",
           "session_idle_timeout_minutes",
           "session_max_lifetime_hours"
@@ -15957,6 +16120,10 @@
           },
           "default_branch_name": {
             "type": "string"
+          },
+          "install_card_enabled": {
+            "type": "boolean",
+            "description": "Ask the package registries (crates.io, npm, PyPI) about the packages public projects\npublish, for their Install card."
           },
           "mcp_code_mode": {
             "type": "boolean",
@@ -24282,6 +24449,12 @@
           },
           "default_branch_name": {
             "type": "string"
+          },
+          "install_card_enabled": {
+            "type": [
+              "boolean",
+              "null"
+            ]
           },
           "mcp_code_mode": {
             "type": [

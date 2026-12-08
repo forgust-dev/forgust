@@ -125,6 +125,12 @@ pub async fn update(
         crate::services::contributors::queue(state, p.id).await;
     }
     forgust_db::projects::update_details(&state.db, p.id, name, description, visibility).await?;
+    // a public project's Install card reads its default branch: another one, or one it never read
+    if visibility == forgust_db::visibility::PUBLIC
+        && (p.visibility != visibility || default_branch.is_some_and(|b| Some(b) != p.default_branch.as_deref()))
+    {
+        crate::services::install::queue_read(state, p.id).await;
+    }
     audit(
         state,
         principal,

@@ -55,14 +55,16 @@ export async function apiCall(page: Page) {
 }
 
 /** A project of its own (settings other specs must not see), with a first
- * commit on `main` pushed over git; `files` are its content. Delete it after. */
-export async function freshProject(page: Page, prefix: string, files: Record<string, string | Uint8Array>) {
+ * commit on `main` pushed over git; `files` are its content. Delete it after.
+ * A public one is the signed-in user's own: the suite's group is private. */
+export async function freshProject(page: Page, prefix: string, files: Record<string, string | Uint8Array>, opts: { visibility?: "public" } = {}) {
   const csrf = await csrfHeaders(page);
   const call = await apiCall(page);
   const group = await call("get", `/resolve?path=${SEED.group}`);
   const n = Date.now() % 1_000_000;
   const path = `${prefix}-${n}`;
-  const project = await call("post", "/projects", { namespace_id: group.id, name: `${prefix} ${n}`, path });
+  const where = opts.visibility ? { visibility: opts.visibility } : { namespace_id: group.id };
+  const project = await call("post", "/projects", { ...where, name: `${prefix} ${n}`, path });
   // the commits API needs a branch to start from: the first commit goes over git
   const token = (await call("post", "/user/tokens", { name: `e2e-${path}`, scopes: ["write_repository"] })).token as string;
   const dir = mkdtempSync(join(tmpdir(), `forgust-e2e-${prefix}-`));
@@ -81,5 +83,5 @@ export async function freshProject(page: Page, prefix: string, files: Record<str
     await page.goto("about:blank");
     return page.request.delete(`/api/v1/projects/${project.id}`, { headers: csrf });
   };
-  return { project, web: `/${SEED.group}/${path}`, api: call, remove };
+  return { project, web: `/${project.full_path}`, api: call, remove };
 }

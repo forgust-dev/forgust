@@ -1,0 +1,216 @@
+//! The Install card (the Overview): the commands read from a public project's default branch,
+//! what the package registries last answered about their names, and the commands a Maintainer
+//! hid.
+
+use chrono::{DateTime, Utc};
+use serde_json::Value;
+use sqlx::{PgConnection, PgExecutor};
+
+use crate::Result;
+
+/// The commit a project's commands were read from.
+pub struct Read {
+    /// Empty: there was no commit to read.
+    pub commit_sha: String,
+    /// Why nothing was read though there may be commands (too many files, one too large…).
+    pub incomplete: Option<String>,
+    pub read_at: DateTime<Utc>,
+}
+
+pub async fn read(e: impl PgExecutor<'_>, project_id: i64) -> Result<Option<Read>> {
+    sqlx::query_as!(Read, "SELECT commit_sha, incomplete, read_at FROM install_reads WHERE project_id = $1", project_id)
+        .fetch_optional(e)
+        .await
+}
+
+/// A command read from a manifest.
+pub struct NewLine {
+    pub ecosystem: String,
+    pub name: String,
+    pub usage: String,
+    pub command: String,
+}
+
+/// Record what was read at `commit_sha`: its commands replace the project's, in their order.
+pub async fn record(conn: &mut PgConnection, project_id: i64, commit_sha: &str, incomplete: Option<&str>, lines: &[NewLine]) -> Result<()> {
+    sqlx::query!(
+        "INSERT INTO install_reads (project_id, commit_sha, incomplete) VALUES ($1, $2, $3)
+         ON CONFLICT (project_id) DO UPDATE SET commit_sha = EXCLUDED.commit_sha, incomplete = EXCLUDED.incomplete, read_at = now()",
+        project_id,
+        commit_sha,
+        incomplete
+    )
+    .execute(&mut *conn)
+    .await?;
+    sqlx::query!("DELETE FROM install_lines WHERE project_id = $1", project_id).execute(&mut *conn).await?;
+    let column = |f: fn(&NewLine) -> &String| lines.iter().map(|l| f(l).clone()).collect::<Vec<String>>();
+    sqlx::query!(
+        "INSERT INTO install_lines (project_id, position, ecosystem, name, usage, command)
+         SELECT $1, l.position::int, l.ecosystem, l.name, l.usage, l.command
+           FROM UNNEST($2::text[], $3::text[], $4::text[], $5::text[]) WITH ORDINALITY AS l (ecosystem, name, usage, command, position)",
+        project_id,
+        &column(|l| &l.ecosystem),
+        &column(|l| &l.name),
+        &column(|l| &l.usage),
+        &column(|l| &l.command)
+    )
+    .execute(&mut *conn)
+    .await?;
+    Ok(())
+}
+
+/// A command of a project, with what its registry last answered about the name (nothing:
+/// never asked), and whether a Maintainer hid it.
+pub struct Line {
+    pub ecosystem: String,
+    pub name: String,
+    pub usage: String,
+    pub command: String,
+    /// The registry has the name; `None`: it never answered.
+    pub found: Option<bool>,
+    pub version: Option<String>,
+    pub urls: Vec<String>,
+    pub unusable: Option<Value>,
+    pub answered_at: Option<DateTime<Utc>>,
+    pub tried_at: Option<DateTime<Utc>>,
+    pub failing_since: Option<DateTime<Utc>>,
+    pub hidden: bool,
+}
+
+/// A project's commands, in their order.
+pub async fn lines(e: impl PgExecutor<'_>, project_id: i64) -> Result<Vec<Line>> {
+    sqlx::query_as!(
+        Line,
+        r#"SELECT l.ecosystem, l.name, l.usage, l.command, a.found, a.version, coalesce(a.urls, '{}') AS "urls!", a.unusable,
+                  a.answered_at, a.tried_at AS "tried_at?", a.failing_since, (h.name IS NOT NULL) AS "hidden!"
+             FROM install_lines l
+             LEFT JOIN registry_answers a ON a.ecosystem = l.ecosystem AND a.name = l.name
+             LEFT JOIN install_hidden h ON h.project_id = l.project_id AND h.ecosystem = l.ecosystem AND h.name = l.name
+            WHERE l.project_id = $1
+            ORDER BY l.position"#,
+        project_id
+    )
+    .fetch_all(e)
+    .await
+}
+
+/// A name to ask a registry about, with the ETag of its last answer.
+pub struct Stale {
+    pub ecosystem: String,
+    pub name: String,
+    pub etag: Option<String>,
+}
+
+/// The names of a project's commands to ask their registry about (one of `ecosystems`): never
+/// answered, or answered over a day ago, and not tried in the last hour; those never answered
+/// first, then the oldest answers.
+pub async fn stale(e: impl PgExecutor<'_>, project_id: i64, ecosystems: &[String]) -> Result<Vec<Stale>> {
+    sqlx::query_as!(
+        Stale,
+        r#"SELECT l.ecosystem AS "ecosystem!", l.name AS "name!", max(a.etag) AS etag
+             FROM install_lines l
+             LEFT JOIN registry_answers a ON a.ecosystem = l.ecosystem AND a.name = l.name
+            WHERE l.project_id = $1 AND l.ecosystem = ANY($2)
+              AND (a.name IS NULL
+                   OR ((a.answered_at IS NULL OR a.answered_at < now() - interval '1 day') AND a.tried_at < now() - interval '1 hour'))
+            GROUP BY l.ecosystem, l.name
+            ORDER BY max(a.answered_at) NULLS FIRST, min(l.position)"#,
+        project_id,
+        ecosystems
+    )
+    .fetch_all(e)
+    .await
+}
+
+/// When a registry was last asked (answered or not).
+pub async fn last_asked(e: impl PgExecutor<'_>, ecosystem: &str) -> Result<Option<DateTime<Utc>>> {
+    sqlx::query_scalar!("SELECT max(tried_at) FROM registry_answers WHERE ecosystem = $1", ecosystem).fetch_one(e).await
+}
+
+/// What a registry answered about a name.
+pub struct Answer<'a> {
+    /// It has the name.
+    pub found: bool,
+    pub version: Option<&'a str>,
+    pub urls: &'a [String],
+    pub unusable: Option<Value>,
+    pub etag: Option<&'a str>,
+}
+
+/// Keep a registry's answer about a name, in place of the last one.
+pub async fn answered(e: impl PgExecutor<'_>, ecosystem: &str, name: &str, a: &Answer<'_>) -> Result<()> {
+    sqlx::query!(
+        "INSERT INTO registry_answers (ecosystem, name, found, version, urls, unusable, etag, answered_at, tried_at, failing_since)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, now(), now(), NULL)
+         ON CONFLICT (ecosystem, name) DO UPDATE SET found = EXCLUDED.found, version = EXCLUDED.version, urls = EXCLUDED.urls,
+             unusable = EXCLUDED.unusable, etag = EXCLUDED.etag, answered_at = now(), tried_at = now(), failing_since = NULL",
+        ecosystem,
+        name,
+        a.found,
+        a.version,
+        a.urls,
+        a.unusable,
+        a.etag
+    )
+    .execute(e)
+    .await?;
+    Ok(())
+}
+
+/// The registry answered as last time (its ETag matched).
+pub async fn unchanged(e: impl PgExecutor<'_>, ecosystem: &str, name: &str) -> Result<()> {
+    sqlx::query!(
+        "UPDATE registry_answers SET answered_at = now(), tried_at = now(), failing_since = NULL WHERE ecosystem = $1 AND name = $2",
+        ecosystem,
+        name
+    )
+    .execute(e)
+    .await?;
+    Ok(())
+}
+
+/// Asking failed (no answer, or one that could not be read): the last answer stays, and so
+/// does the first failure since.
+pub async fn failed(e: impl PgExecutor<'_>, ecosystem: &str, name: &str) -> Result<()> {
+    sqlx::query!(
+        "INSERT INTO registry_answers (ecosystem, name, tried_at, failing_since) VALUES ($1, $2, now(), now())
+         ON CONFLICT (ecosystem, name) DO UPDATE SET tried_at = now(), failing_since = coalesce(registry_answers.failing_since, now())",
+        ecosystem,
+        name
+    )
+    .execute(e)
+    .await?;
+    Ok(())
+}
+
+/// Hide a project's command of that package, or show it again: whether that changed anything.
+pub async fn set_hidden(e: impl PgExecutor<'_>, project_id: i64, ecosystem: &str, name: &str, by: i64, hidden: bool) -> Result<bool> {
+    let done = if hidden {
+        sqlx::query!(
+            "INSERT INTO install_hidden (project_id, ecosystem, name, hidden_by) VALUES ($1, $2, $3, $4) ON CONFLICT DO NOTHING",
+            project_id,
+            ecosystem,
+            name,
+            by
+        )
+        .execute(e)
+        .await?
+    } else {
+        sqlx::query!("DELETE FROM install_hidden WHERE project_id = $1 AND ecosystem = $2 AND name = $3", project_id, ecosystem, name)
+            .execute(e)
+            .await?
+    };
+    Ok(done.rows_affected() > 0)
+}
+
+/// Forget the answers about names no project's command has any more, last asked over a
+/// month ago.
+pub async fn forget_answers(e: impl PgExecutor<'_>) -> Result<u64> {
+    Ok(sqlx::query!(
+        "DELETE FROM registry_answers a WHERE a.tried_at < now() - interval '30 days'
+            AND NOT EXISTS (SELECT 1 FROM install_lines l WHERE l.ecosystem = a.ecosystem AND l.name = a.name)"
+    )
+    .execute(e)
+    .await?
+    .rows_affected())
+}

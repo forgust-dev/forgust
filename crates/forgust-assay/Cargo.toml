@@ -22,6 +22,7 @@ anyhow.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 globset = "0.4"
+regex = "1"
 saphyr = "0.4.1"
 saphyr-parser = "0.4.1"
 toml = "1"

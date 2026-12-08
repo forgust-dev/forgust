@@ -1,0 +1,23 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT rtrim(i.base_url, '/') || '/' || ip.source_path AS \"url!\"\n             FROM import_projects ip JOIN imports i ON i.id = ip.import_id\n            WHERE ip.project_id = $1 ORDER BY ip.id",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "url!",
+        "type_info": "Text",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Int8"
+      ]
+    },
+    "nullable": [
+      null
+    ]
+  },
+  "hash": "ba1278ca686424e73335c2f49d6fc5d8508d929bc04eef1e2f17668563a5132d"
+}

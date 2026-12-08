@@ -2371,6 +2371,7 @@ dependencies = [
  "anyhow",
  "clap",
  "globset",
+ "regex",
  "saphyr",
  "saphyr-parser",
  "serde",

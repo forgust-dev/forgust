@@ -2369,6 +2369,50 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/projects/{id}/install": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * How to install the project's packages: the commands read from its default branch (Cargo,
+         *     npm, PyPI), each while its registry says the package is this project's (its repository or
+         *     homepage is this project's address, the one it was imported from, or the one its pull
+         *     mirror follows). Public projects only, while Admin > Settings has the card on; empty
+         *     otherwise, and while the commands are being read or their registries asked (an `install`
+         *     event follows). A Maintainer also gets the commands they hid.
+         */
+        get: operations["show"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/projects/{id}/install/hidden": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Hide one of the Install card's commands from visitors, or show it again (Maintainers). A
+         *     hidden command stays listed for Maintainers, and hidden if it leaves the card and comes back.
+         */
+        put: operations["hide"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/projects/{id}/issues": {
         parameters: {
             query?: never;
@@ -7656,6 +7700,14 @@ export interface components {
             /** Format: date */
             week: string;
         };
+        /** @description A command of the Install card to hide from visitors, or to show again. */
+        HideInstallLine: {
+            /** @description `cargo`, `npm` or `pypi`. */
+            ecosystem: string;
+            hidden: boolean;
+            /** @description The package's name. */
+            name: string;
+        };
         HistoryStart: {
             /** Format: date-time */
             at: string;
@@ -7758,6 +7810,39 @@ export interface components {
              */
             unread: number;
         };
+        /** @description A project's Install card. */
+        InstallCard: {
+            /** @description The commands a Maintainer hid: for Maintainers only (empty for everyone else). */
+            hidden: components["schemas"]["InstallLine"][];
+            /** @description The commands to show, in the order of the manifests. */
+            lines: components["schemas"]["InstallLine"][];
+        };
+        /** @description A command of the Install card, confirmed by its registry. */
+        InstallLine: {
+            /** @description That address (`host/path`), when it is not this project's own. */
+            address?: string | null;
+            /** @description What to run. */
+            command: string;
+            /** @description `cargo`, `npm` or `pypi`. */
+            ecosystem: string;
+            /** @description The package's name. */
+            name: string;
+            /** @description The registry's name: crates.io, npm or PyPI. */
+            registry: string;
+            /** @description The package's page on its registry. */
+            url: string;
+            /** @description `command` (a command to run, installed for the user) or `library` (added to a project). */
+            usage: string;
+            /** @description The version an install gets. */
+            version?: string | null;
+            /** @description The address the package declares that is this project's. */
+            via: components["schemas"]["InstallVia"];
+        };
+        /**
+         * @description What makes a package this project's: the address its registry declares.
+         * @enum {string}
+         */
+        InstallVia: "project" | "import" | "mirror";
         InstanceCounts: {
             /**
              * Format: int64
@@ -7799,6 +7884,11 @@ export interface components {
              */
             auto_confirm_emails: boolean;
             default_branch_name: string;
+            /**
+             * @description Ask the package registries (crates.io, npm, PyPI) about the packages public projects
+             *     publish, for their Install card.
+             */
+            install_card_enabled: boolean;
             /** @description The MCP server's code mode: scripts an assistant writes, run in a sandbox. */
             mcp_code_mode: boolean;
             /** @description The MCP server answers. */
@@ -10649,6 +10739,7 @@ export interface components {
             allow_personal_projects: boolean;
             auto_confirm_emails?: boolean | null;
             default_branch_name: string;
+            install_card_enabled?: boolean | null;
             mcp_code_mode?: boolean | null;
             mcp_enabled?: boolean | null;
             /**
@@ -14533,6 +14624,48 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["Environment"];
+                };
+            };
+        };
+    };
+    show: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["InstallCard"];
+                };
+            };
+        };
+    };
+    hide: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["HideInstallLine"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["InstallCard"];
                 };
             };
         };

@@ -14,6 +14,9 @@ pub struct InstanceSettings {
     pub mcp_code_mode: bool,
     /// Ask GitHub for new Forgust releases, to tell administrators.
     pub update_check_enabled: bool,
+    /// Ask the package registries (crates.io, npm, PyPI) about the packages public projects
+    /// publish, for their Install card.
+    pub install_card_enabled: bool,
     /// While the instance sends no email and sign-up is closed, the addresses
     /// people add to their account are confirmed at once.
     pub auto_confirm_emails: bool,
@@ -33,7 +36,7 @@ pub const SESSION_MAX_HOURS: std::ops::RangeInclusive<i32> = 1..=8_760;
 pub async fn get(e: impl PgExecutor<'_>) -> Result<InstanceSettings> {
     sqlx::query_as!(
         InstanceSettings,
-        r#"SELECT signup_enabled, allow_personal_projects, default_branch_name, mcp_enabled, mcp_code_mode, update_check_enabled, auto_confirm_emails, session_idle_timeout_minutes, session_max_lifetime_hours AS "session_max_lifetime_hours!" FROM instance_settings"#
+        r#"SELECT signup_enabled, allow_personal_projects, default_branch_name, mcp_enabled, mcp_code_mode, update_check_enabled, install_card_enabled, auto_confirm_emails, session_idle_timeout_minutes, session_max_lifetime_hours AS "session_max_lifetime_hours!" FROM instance_settings"#
     )
     .fetch_one(e)
     .await
@@ -44,7 +47,7 @@ pub async fn get(e: impl PgExecutor<'_>) -> Result<InstanceSettings> {
 pub async fn get_for_update(e: impl PgExecutor<'_>) -> Result<InstanceSettings> {
     sqlx::query_as!(
         InstanceSettings,
-        r#"SELECT signup_enabled, allow_personal_projects, default_branch_name, mcp_enabled, mcp_code_mode, update_check_enabled, auto_confirm_emails, session_idle_timeout_minutes, session_max_lifetime_hours AS "session_max_lifetime_hours!" FROM instance_settings FOR UPDATE"#
+        r#"SELECT signup_enabled, allow_personal_projects, default_branch_name, mcp_enabled, mcp_code_mode, update_check_enabled, install_card_enabled, auto_confirm_emails, session_idle_timeout_minutes, session_max_lifetime_hours AS "session_max_lifetime_hours!" FROM instance_settings FOR UPDATE"#
     )
     .fetch_one(e)
     .await
@@ -53,7 +56,7 @@ pub async fn get_for_update(e: impl PgExecutor<'_>) -> Result<InstanceSettings> 
 pub async fn update(e: impl PgExecutor<'_>, s: &InstanceSettings) -> Result<()> {
     sqlx::query!(
         "UPDATE instance_settings SET signup_enabled = $1, allow_personal_projects = $2, default_branch_name = $3, mcp_enabled = $4, mcp_code_mode = $5, update_check_enabled = $6, auto_confirm_emails = $7,
-             session_idle_timeout_minutes = $8, session_max_lifetime_hours = $9, updated_at = now()",
+             session_idle_timeout_minutes = $8, session_max_lifetime_hours = $9, install_card_enabled = $10, updated_at = now()",
         s.signup_enabled,
         s.allow_personal_projects,
         s.default_branch_name,
@@ -62,11 +65,17 @@ pub async fn update(e: impl PgExecutor<'_>, s: &InstanceSettings) -> Result<()> 
         s.update_check_enabled,
         s.auto_confirm_emails,
         s.session_idle_timeout_minutes,
-        s.session_max_lifetime_hours
+        s.session_max_lifetime_hours,
+        s.install_card_enabled
     )
     .execute(e)
     .await?;
     Ok(())
+}
+
+/// Whether the registries are asked about public projects' packages (the Install card).
+pub async fn install_card_enabled(e: impl PgExecutor<'_>) -> Result<bool> {
+    sqlx::query_scalar!("SELECT install_card_enabled FROM instance_settings").fetch_one(e).await
 }
 
 /// Whether the MCP server answers.
