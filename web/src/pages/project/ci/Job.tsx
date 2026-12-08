@@ -288,7 +288,9 @@ function Timings({ j }: { j: S["JobDetail"] }) {
           <div key={r.key}>
             <dt className="ellipsis">{r.label}</dt>
             <dd>
-              <span className="timing-bar" style={{ width: `${((r.secs ?? 0) / max) * 100}%` }} />
+              <span className="timing-track">
+                <span className="timing-bar" style={{ width: `${(Math.max(0, r.secs ?? 0) / max) * 100}%` }} />
+              </span>
               <span className="mono">{r.secs != null ? duration(r.secs) : "…"}</span>
             </dd>
           </div>
