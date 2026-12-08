@@ -28,9 +28,10 @@ impl Pattern {
         Self(segs)
     }
 
-    /// Whether it matches `path`, or a directory `path` is under.
+    /// Whether it matches `path`, or a directory `path` is under. An empty
+    /// pattern (`.`) is the workspace: it takes everything.
     pub fn takes(&self, path: &[&str]) -> bool {
-        (0..=path.len()).any(|n| n > 0 && segs_match(&self.0, &path[..n]))
+        (1..=path.len()).any(|n| segs_match(&self.0, &path[..n])) || (self.0.is_empty() && !path.is_empty())
     }
 
     /// Whether something under the directory `dir` could match.
@@ -128,6 +129,7 @@ mod tests {
         assert!(p("**/*.xml", "junit.xml"));
         assert!(p("dist/**/app?", "dist/a/b/app1"));
         assert!(p("./out", "out/x"));
+        assert!(p(".", "out/x") && p("./", "README.md"));
         let under = |s: &str, dir: &str| Pattern::new(s).may_take_under(&dir.split('/').collect::<Vec<_>>());
         assert!(under("target/debug/app", "target"));
         assert!(!under("target/debug/app", "src"));

@@ -588,7 +588,7 @@ async fn a_job_transfers_only_what_it_may(pool: sqlx::PgPool) {
     let data: &[u8] = b"zstd";
     let sha = hex::encode(sha2::Sha256::digest(data));
     let r = http.get(url(&format!("caches/{key}"))).header(JOB_TOKEN_HEADER, &job.token).send().await.unwrap();
-    assert_eq!(r.status(), 404, "none yet");
+    assert_eq!(r.status(), 204, "none yet");
     let short: UploadTicket = start(json!({"kind": "cache", "key": key, "size": 5, "sha256": sha})).await.unwrap().json().await.unwrap();
     assert_eq!(put(&short, data).await.unwrap().status(), 400, "fewer bytes than announced");
     let t: UploadTicket = start(json!({"kind": "cache", "key": key, "size": 4, "sha256": sha})).await.unwrap().json().await.unwrap();
@@ -603,6 +603,20 @@ async fn a_job_transfers_only_what_it_may(pool: sqlx::PgPool) {
     assert_eq!(r.status(), 204);
     let kept: i64 = sqlx::query_scalar("SELECT count(*) FROM ci_caches").fetch_one(&srv.state.db).await.unwrap();
     assert_eq!(kept, 1);
+    // saved again with other bytes: the old blob is queued for deletion
+    let old: String = sqlx::query_scalar("SELECT blob_key FROM ci_caches").fetch_one(&srv.state.db).await.unwrap();
+    let other: &[u8] = b"zst2";
+    let t: UploadTicket = start(json!({"kind": "cache", "key": key, "size": 4, "sha256": hex::encode(sha2::Sha256::digest(other))}))
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(put(&t, other).await.unwrap().status(), 204);
+    assert_eq!(done(&t).await.unwrap().status(), 201);
+    let queued: i64 =
+        sqlx::query_scalar("SELECT count(*) FROM blob_deletions WHERE blob_key = $1").bind(&old).fetch_one(&srv.state.db).await.unwrap();
+    assert_eq!(queued, 1);
 
     // artifacts: zips and gzipped reports only; a job's own needs only
     let r = start(json!({"kind": "artifact", "file_type": "archive", "file_format": "tar", "filename": "a.tar", "size": 1})).await.unwrap();

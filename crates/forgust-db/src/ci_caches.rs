@@ -60,11 +60,16 @@ pub async fn finish_upload(c: &mut PgConnection, id: i64) -> Result<()> {
 }
 
 /// Drop uploads never finished within `older_than_secs`, queueing their blobs
-/// for deletion. How many.
+/// for deletion unless an artifact or a cache holds one (the server stopped
+/// between keeping it and forgetting the upload). How many.
 pub async fn sweep_uploads(e: impl PgExecutor<'_>, older_than_secs: i64) -> Result<u64> {
     let n = sqlx::query_scalar!(
         r#"WITH gone AS (DELETE FROM ci_runner_uploads WHERE created_at < now() - make_interval(secs => $1) RETURNING blob_key),
-                queued AS (INSERT INTO blob_deletions (blob_key) SELECT blob_key FROM gone RETURNING 1)
+                queued AS (INSERT INTO blob_deletions (blob_key)
+                           SELECT g.blob_key FROM gone g
+                            WHERE NOT EXISTS (SELECT 1 FROM ci_job_artifacts a WHERE a.blob_key = g.blob_key)
+                              AND NOT EXISTS (SELECT 1 FROM ci_caches c WHERE c.blob_key = g.blob_key)
+                           RETURNING 1)
            SELECT count(*) AS "n!" FROM queued"#,
         older_than_secs as f64
     )
@@ -99,12 +104,10 @@ pub async fn cache_sha256(e: impl PgExecutor<'_>, project_id: i64, key: &str) ->
 }
 
 /// Keep `blob_key` as the project's cache `key`; a cache it replaces has its
-/// blob queued for deletion.
+/// blob queued for deletion (by a trigger).
 pub async fn put_cache(c: &mut PgConnection, project_id: i64, key: &str, blob_key: &str, size: i64, sha256: &str) -> Result<()> {
     sqlx::query!(
-        r#"WITH old AS (SELECT blob_key FROM ci_caches WHERE project_id = $1 AND key = $2 AND blob_key <> $3 FOR UPDATE),
-                queued AS (INSERT INTO blob_deletions (blob_key) SELECT blob_key FROM old)
-           INSERT INTO ci_caches (project_id, key, blob_key, size, sha256) VALUES ($1, $2, $3, $4, $5)
+        r#"INSERT INTO ci_caches (project_id, key, blob_key, size, sha256) VALUES ($1, $2, $3, $4, $5)
            ON CONFLICT (project_id, key) DO UPDATE
               SET blob_key = excluded.blob_key, size = excluded.size, sha256 = excluded.sha256,
                   created_at = now(), used_at = now()"#,

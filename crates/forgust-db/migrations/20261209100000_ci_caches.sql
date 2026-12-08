@@ -17,10 +17,13 @@ CREATE TABLE ci_caches (
 CREATE INDEX ci_caches_used_idx ON ci_caches (project_id, used_at);
 CREATE INDEX ci_caches_blob_key_idx ON ci_caches (blob_key);
 CREATE TRIGGER ci_caches_blob AFTER DELETE ON ci_caches FOR EACH ROW EXECUTE FUNCTION queue_blob_deletion();
+-- a cache saved again: its old blob goes (also when two jobs saved it at once)
+CREATE TRIGGER ci_caches_blob_replaced AFTER UPDATE OF blob_key ON ci_caches FOR EACH ROW
+    WHEN (OLD.blob_key IS DISTINCT FROM NEW.blob_key) EXECUTE FUNCTION queue_blob_deletion();
 
--- An upload until the runner says it's done; then its blob belongs to an
--- artifact or a cache, so deleting the row doesn't delete the blob (stale
--- ones are swept, blob included, by the server).
+-- An upload until the runner says it's done and its artifact or cache is
+-- kept. Stale ones are swept by the server, with their blob unless an
+-- artifact or a cache holds it.
 CREATE TABLE ci_runner_uploads (
     id          bigserial PRIMARY KEY,
     build_id    bigint NOT NULL REFERENCES ci_builds (id) ON DELETE CASCADE,

@@ -104,7 +104,10 @@ async fn start_upload(State(state): State<AppState>, Path(id): Path<i64>, header
                 Ok(_) => {}
                 Err(e) => return internal(e),
             }
-            let limit = match crate::services::quotas::cap(&state, b.project_id, state.cfg.ci.max_cache_bytes).await {
+            // a cache larger than the project keeps would evict itself (0: no limit)
+            let per_project = state.cfg.ci.max_cache_bytes_per_project;
+            let limit = if per_project > 0 { state.cfg.ci.max_cache_bytes.min(per_project) } else { state.cfg.ci.max_cache_bytes };
+            let limit = match crate::services::quotas::cap(&state, b.project_id, limit).await {
                 Ok(Ok(n)) => n,
                 Ok(Err(msg)) => return plain(StatusCode::PAYLOAD_TOO_LARGE, msg),
                 Err(e) => return internal(e),
@@ -164,20 +167,19 @@ async fn finish_upload(State(state): State<AppState>, Path((id, upload)): Path<(
         Ok(None) => return plain(StatusCode::NOT_FOUND, "no such upload"),
         Err(e) => return internal(e),
     };
+    // The upload row goes once its blob is kept, or deleted here: a sweep of
+    // the row keeps a blob an artifact or a cache holds.
+    let forget = || async {
+        let mut c = state.db.acquire().await?;
+        forgust_db::ci_caches::finish_upload(&mut c, u.id).await
+    };
     let stored = match state.blobs.size(&u.blob_key).await {
         Ok(s) => s,
         Err(e) => return internal(e),
     };
-    // from here the blob is the artifact's or the cache's, not the sweep's
-    let forget = async {
-        let mut c = state.db.acquire().await?;
-        forgust_db::ci_caches::finish_upload(&mut c, u.id).await
-    };
-    if let Err(e) = forget.await {
-        return internal(e);
-    }
     if stored != Some(u.size as u64) {
         let _ = state.blobs.delete(&u.blob_key).await;
+        let _ = forget().await;
         return plain(StatusCode::BAD_REQUEST, format!("the store holds {stored:?} bytes, {} were announced", u.size));
     }
     let Ok(req) = serde_json::from_value::<UploadRequest>(u.meta) else { return internal("an upload with unreadable details") };
@@ -185,7 +187,12 @@ async fn finish_upload(State(state): State<AppState>, Path((id, upload)): Path<(
         UploadRequest::Artifact { file_type, file_format, filename, expire_in, .. } => {
             let kept =
                 NewUpload { file_type: &file_type, file_format: &file_format, filename: &filename, size: u.size, blob_key: &u.blob_key };
-            match runner_api::record_artifact(&state, &b, kept, expire_in.as_deref()).await {
+            // on failure its blob is deleted already
+            let recorded = runner_api::record_artifact(&state, &b, kept, expire_in.as_deref()).await;
+            if let Err(e) = forget().await {
+                tracing::warn!(error = %e, upload = u.id, "a kept upload not forgotten: the sweep will");
+            }
+            match recorded {
                 Ok(()) => StatusCode::CREATED.into_response(),
                 Err(RecordError::Refused(msg)) => plain(StatusCode::BAD_REQUEST, msg),
                 Err(RecordError::Internal(e)) => internal(e),
@@ -195,7 +202,11 @@ async fn finish_upload(State(state): State<AppState>, Path((id, upload)): Path<(
             let kept = async {
                 let mut tx = state.db.begin().await?;
                 forgust_db::ci_caches::put_cache(&mut tx, b.project_id, &key, &u.blob_key, u.size, &sha256).await?;
-                forgust_db::ci_caches::evict(&mut *tx, b.project_id, state.cfg.ci.max_cache_bytes_per_project as i64).await?;
+                forgust_db::ci_caches::finish_upload(&mut tx, u.id).await?;
+                let per_project = state.cfg.ci.max_cache_bytes_per_project;
+                if per_project > 0 {
+                    forgust_db::ci_caches::evict(&mut *tx, b.project_id, per_project.min(i64::MAX as u64) as i64).await?;
+                }
                 tx.commit().await?;
                 Ok::<_, anyhow::Error>(())
             };
@@ -246,7 +257,8 @@ async fn download_artifacts(State(state): State<AppState>, Path((id, dep)): Path
     }
     match forgust_db::ci::artifact(&state.db, d.id, "archive").await {
         Ok(Some(a)) => blob(&state, &a.blob_key, "application/zip").await,
-        Ok(None) => plain(StatusCode::NOT_FOUND, "that job kept no artifacts"),
+        // nothing to download, unlike a 404 (no such job, a lost blob)
+        Ok(None) => StatusCode::NO_CONTENT.into_response(),
         Err(e) => internal(e),
     }
 }
@@ -267,7 +279,7 @@ async fn download_cache(State(state): State<AppState>, Path((id, key)): Path<(i6
             }
             r
         }
-        Ok(None) => plain(StatusCode::NOT_FOUND, "no such cache"),
+        Ok(None) => StatusCode::NO_CONTENT.into_response(),
         Err(e) => internal(e),
     }
 }

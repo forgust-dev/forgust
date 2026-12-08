@@ -77,6 +77,10 @@ pub fn unpack(ws: &Path, input: impl Read, owner: Option<(u32, u32)>) -> io::Res
     for entry in a.entries()? {
         let mut entry = entry?;
         let rel: PathBuf = entry.path()?.into_owned();
+        // the directories it creates on the way would be root's otherwise
+        if let Some(owner) = owner {
+            make_parents(ws, &rel, owner)?;
+        }
         if !entry.unpack_in(ws)? {
             continue;
         }
@@ -86,6 +90,32 @@ pub fn unpack(ws: &Path, input: impl Read, owner: Option<(u32, u32)>) -> io::Res
         }
     }
     Ok(n)
+}
+
+/// Create the missing directories `rel` is in, owned by `owner`. Stops at
+/// anything that isn't a plain directory (a link, a file, `..`): unpacking
+/// then decides, and nothing is created through a link.
+fn make_parents(ws: &Path, rel: &Path, (uid, gid): (u32, u32)) -> io::Result<()> {
+    use std::path::Component;
+    let mut at = ws.to_path_buf();
+    let comps: Vec<Component> = rel.components().collect();
+    for c in &comps[..comps.len().saturating_sub(1)] {
+        match c {
+            Component::CurDir => continue,
+            Component::Normal(name) => at.push(name),
+            _ => return Ok(()),
+        }
+        match std::fs::symlink_metadata(&at) {
+            Ok(m) if m.is_dir() => {}
+            Ok(_) => return Ok(()),
+            Err(e) if e.kind() == io::ErrorKind::NotFound => {
+                std::fs::create_dir(&at)?;
+                std::os::unix::fs::lchown(&at, Some(uid), Some(gid))?;
+            }
+            Err(e) => return Err(e),
+        }
+    }
+    Ok(())
 }
 
 #[cfg(test)]
@@ -125,6 +155,32 @@ mod tests {
         assert!(!o.join("target/tmp").exists() && !o.join("src").exists());
         // the link stays a link: the file it names isn't read
         assert_eq!(std::fs::read_link(o.join("target/debug/link")).unwrap(), Path::new("/etc/passwd"));
+    }
+
+    #[test]
+    fn missing_parents_are_made_for_the_owner_never_through_a_link() {
+        use std::os::unix::fs::MetadataExt;
+        let mut b = tar::Builder::new(Vec::new());
+        let mut h = tar::Header::new_gnu();
+        h.set_entry_type(tar::EntryType::Symlink);
+        h.set_size(0);
+        h.set_mode(0o777);
+        let outside = tempfile::tempdir().unwrap();
+        b.append_link(&mut h, "link", outside.path()).unwrap();
+        for name in ["reports/a/junit.xml", "link/sub/x"] {
+            let mut h = tar::Header::new_gnu();
+            h.set_size(1);
+            h.set_mode(0o644);
+            b.append_data(&mut h, name, &b"x"[..]).unwrap();
+        }
+        let tar = b.into_inner().unwrap();
+        let ws = tempfile::tempdir().unwrap();
+        let m = std::fs::metadata(ws.path()).unwrap();
+        // an entry through the link is refused, by the tar crate too
+        assert!(unpack(ws.path(), &tar[..], Some((m.uid(), m.gid()))).is_err());
+        assert!(ws.path().join("reports/a/junit.xml").is_file());
+        assert_eq!(std::fs::metadata(ws.path().join("reports/a")).unwrap().uid(), m.uid());
+        assert!(!outside.path().join("sub").exists(), "nothing made through the link");
     }
 
     #[test]

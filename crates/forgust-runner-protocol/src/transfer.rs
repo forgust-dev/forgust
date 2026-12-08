@@ -10,10 +10,12 @@
 //!   store; no token) or the server's `/uploads/{id}` (with the token).
 //! - `POST /uploads/{id}/done`: the server checks the stored size and keeps it.
 //! - `GET /artifacts/{job}`: the archive of a job this one needs.
-//! - `GET /caches/{key}`: a shared cache, or 404.
+//! - `GET /caches/{key}`: a shared cache.
 //!
-//! A GET answers 200 with the bytes, or 307 to a presigned URL, which the
-//! runner fetches without the token.
+//! A GET answers 200 with the bytes, 307 to a presigned URL (which the
+//! runner fetches without the token), or 204 when there is nothing: no
+//! such cache, or the job kept no artifacts. Any error, a 404 included, is
+//! one.
 
 use serde::{Deserialize, Serialize};
 

@@ -74,7 +74,7 @@ impl Transfers {
         let base = reqwest::Url::parse(cfg.url.trim_end_matches('/')).with_context(|| format!("the server's url `{}`", cfg.url))?;
         let cache = LocalCache::new(dir, cfg.cache.max_size_mb << 20, Duration::from_secs(u64::from(cfg.cache.max_age_days) * 86400));
         // what aged while the runner was down, and the usage to report
-        cache.evict();
+        cache.evict(None);
         Ok(Self { http, base, cache, shared: cfg.cache.shared, tmp })
     }
 
@@ -128,7 +128,7 @@ impl Transfers {
         drop(tar);
         let kept = self.cache.put(job.project_id, &c.key, out)?;
         log.line(&format!("Saved cache {}: {files} files, {} → {} ({})", c.key, human(bytes), human(size), secs(started.elapsed())));
-        self.cache.evict();
+        self.cache.evict(Some(&kept));
         if self.shared {
             let started = Instant::now();
             let req = UploadRequest::Cache { key: c.key.clone(), size, sha256 };
@@ -223,7 +223,7 @@ impl Transfers {
                         bail!("the server's copy is damaged (sha256 {} instead of {want})", got.computed);
                     }
                     let kept = self.cache.put(job.project_id, &c.key, got.path)?;
-                    self.cache.evict();
+                    self.cache.evict(Some(&kept));
                     (kept, "the server", TransferOutcome::HitShared)
                 }
                 None => {
@@ -312,12 +312,13 @@ impl Transfers {
         Ok(Uploaded::Kept)
     }
 
-    /// GET `rest` of the job into a spooled file; None on 404.
+    /// GET `rest` of the job into a spooled file; None when the server has
+    /// nothing there (204).
     async fn fetch(&self, job: &JobRef, rest: String) -> Result<Option<Fetched>> {
         let r = self.http.get(self.url(job, &rest)?).header(JOB_TOKEN_HEADER, &job.token).send().await?;
         let sha256 = r.headers().get("X-Cache-Sha256").and_then(|v| v.to_str().ok()).map(str::to_owned);
         let r = match r.status() {
-            reqwest::StatusCode::NOT_FOUND => return Ok(None),
+            reqwest::StatusCode::NO_CONTENT => return Ok(None),
             s if s.is_redirection() => {
                 let to = r.headers().get(reqwest::header::LOCATION).and_then(|v| v.to_str().ok()).context("a redirect to nowhere")?;
                 // presigned: no token
@@ -644,8 +645,9 @@ impl LocalCache {
     }
 
     /// Drop caches unused for too long, then the least recently used past
-    /// the size; note what's left.
-    fn evict(&self) {
+    /// the size; note what's left. `keep`, the one a job is about to send or
+    /// unpack, stays even past the size (the next eviction drops it).
+    fn evict(&self, keep: Option<&Path>) {
         let mut all: Vec<(SystemTime, u64, PathBuf)> = Vec::new();
         let Ok(projects) = std::fs::read_dir(&self.dir) else { return };
         for p in projects.flatten() {
@@ -665,7 +667,7 @@ impl LocalCache {
         for (at, size, path) in all {
             let old = now.duration_since(at).unwrap_or_default() > self.max_age;
             seen += size;
-            if (old || seen > self.max_bytes) && std::fs::remove_file(&path).is_ok() {
+            if (old || seen > self.max_bytes) && keep != Some(path.as_path()) && std::fs::remove_file(&path).is_ok() {
                 continue;
             }
             left.bytes += size;
@@ -791,10 +793,18 @@ mod tests {
             let at = SystemTime::now() - Duration::from_secs(60 - i as u64);
             std::fs::File::options().write(true).open(&p).unwrap().set_modified(at).unwrap();
         }
-        cache.evict();
+        cache.evict(None);
         assert!(cache.hit(7, "new").is_some());
         assert!(cache.hit(7, "old").is_none(), "12 bytes is past 10: the least recently used goes");
         assert_eq!(*cache.usage.lock().unwrap(), CacheUsage { bytes: 6, entries: 1, max_bytes: 10 });
+        // one past the size on its own stays while its job sends it
+        let f = tempfile::NamedTempFile::new_in(dir.path()).unwrap();
+        std::fs::write(f.path(), "x".repeat(20)).unwrap();
+        let big = cache.put(7, "big", f.into_temp_path()).unwrap();
+        cache.evict(Some(&big));
+        assert!(big.exists());
+        cache.evict(None);
+        assert!(!big.exists());
         assert_eq!(cache.path(7, "a b/c"), dir.path().join("cache/7/a%20b%2Fc.tar.zst"));
     }
 }

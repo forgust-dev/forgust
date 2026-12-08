@@ -1,0 +1,23 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "WITH gone AS (DELETE FROM ci_runner_uploads WHERE created_at < now() - make_interval(secs => $1) RETURNING blob_key),\n                queued AS (INSERT INTO blob_deletions (blob_key)\n                           SELECT g.blob_key FROM gone g\n                            WHERE NOT EXISTS (SELECT 1 FROM ci_job_artifacts a WHERE a.blob_key = g.blob_key)\n                              AND NOT EXISTS (SELECT 1 FROM ci_caches c WHERE c.blob_key = g.blob_key)\n                           RETURNING 1)\n           SELECT count(*) AS \"n!\" FROM queued",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "n!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Float8"
+      ]
+    },
+    "nullable": [
+      null
+    ]
+  },
+  "hash": "65523e98321d94c3ff7df782ac6c03410b23935d72d2f77d64f66cb346f4f637"
+}

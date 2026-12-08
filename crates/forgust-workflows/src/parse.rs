@@ -1005,8 +1005,9 @@ impl Reader {
         let mut out = Vec::new();
         for (i, item) in items.into_iter().enumerate() {
             let at = format!("{path}[{i}]");
-            let Some(t) = self.text(item, &at, true) else { continue };
-            let v = t.value.trim();
+            let Some(mut t) = self.text(item, &at, true) else { continue };
+            t.value = t.value.trim().to_owned();
+            let v = t.value.as_str();
             if v.is_empty() {
                 self.err(item.pos, &at, "an empty path");
             } else if v.starts_with('/') || v.split('/').any(|c| c == "..") {
