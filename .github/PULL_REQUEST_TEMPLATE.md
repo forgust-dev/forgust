@@ -1,6 +1,10 @@
 ## What and why
 
-<!-- What changes, and the issue it closes (Closes #…). -->
+<!-- What changes, and the issue it closes: "Closes #123". From outside the team, open the issue first (a `docs:` change needs none). -->
+
+## AI assistance
+
+<!-- None, or the tools used and for what (code, tests, the description). -->
 
 ## Checklist
 

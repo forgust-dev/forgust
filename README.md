@@ -290,9 +290,9 @@ Code search covers each project's default branch, not other branches or tags.
 | Storage | Local disk or S3-compatible object storage |
 
 ## Development
-Contributions are welcome: see [CONTRIBUTING.md](CONTRIBUTING.md) (commits are signed
-off under the DCO). Report security problems privately, as [SECURITY.md](SECURITY.md)
-explains.
+Contributions are welcome: open an issue first, then see
+[CONTRIBUTING.md](CONTRIBUTING.md) (commits are signed off under the DCO). Report
+security problems privately, as [SECURITY.md](SECURITY.md) explains.
 
 ### AI transparency disclosure
 AI-assisted contributions are accepted, but must be disclosed on the PR. The same
