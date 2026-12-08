@@ -4,10 +4,21 @@
 //!
 //! - Runner → agent: JSON lines on the agent's stdin. First [`ToAgent::Start`],
 //!   then [`ToAgent::Cancel`] if the job is canceled. End of input cancels too
-//!   (the runner is gone).
+//!   (the runner is gone). A [`ToAgent::Data`] line is followed by that many
+//!   raw bytes.
 //! - Agent → runner: frames on its stdout, `kind u8 | len u32 (BE) | payload`:
 //!   [`KIND_LOG`] carries log bytes (already masked), [`KIND_EVENT`] a JSON
-//!   [`FromAgent`]. Its stderr is for its own diagnostics.
+//!   [`FromAgent`], [`KIND_DATA`] a piece of a tar. Its stderr is for its own
+//!   diagnostics.
+//!
+//! A transfer step ([`crate::job::StepKind::transfer`]), after its
+//! `StepStarted`:
+//! - out of the workspace: the agent sends the tar as data frames, then
+//!   [`FromAgent::Packed`]; the runner stores or uploads it and answers
+//!   [`ToAgent::TransferDone`].
+//! - into it: the runner sends the tar as `Data` lines, then `DataEnd`, and
+//!   the agent unpacks it as it comes; or the runner sends only
+//!   `TransferDone` (nothing to unpack, or it failed).
 
 use serde::{Deserialize, Serialize};
 
@@ -21,6 +32,7 @@ pub const WORKSPACE: &str = "/workspace";
 
 pub const KIND_LOG: u8 = 0;
 pub const KIND_EVENT: u8 = 1;
+pub const KIND_DATA: u8 = 2;
 /// Largest payload of one frame.
 pub const FRAME_MAX: usize = 1 << 20;
 
@@ -30,6 +42,17 @@ pub enum ToAgent {
     Start(AgentJob),
     /// Stop the running step; then only `when: always` steps run.
     Cancel,
+    /// `len` raw bytes of a tar follow this line.
+    Data {
+        len: usize,
+    },
+    /// The tar is whole.
+    DataEnd,
+    /// The runner's side of a transfer step is done: `ok` false fails the
+    /// step (the runner has logged why).
+    TransferDone {
+        ok: bool,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -60,6 +83,13 @@ pub enum FromAgent {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         exit_code: Option<i32>,
     },
+    /// A transfer step's tar is whole: this many files, this many bytes of
+    /// content.
+    Packed {
+        id: String,
+        files: u64,
+        bytes: u64,
+    },
     /// The last message: how the job ended.
     Done {
         outcome: Outcome,
@@ -89,6 +119,7 @@ impl FromAgent {
 pub enum AgentFrame {
     Log(Vec<u8>),
     Event(FromAgent),
+    Data(Vec<u8>),
 }
 
 pub fn encode(kind: u8, payload: &[u8]) -> Vec<u8> {
@@ -140,6 +171,7 @@ impl Decoder {
         let payload: Vec<u8> = self.buf.drain(..5 + len).skip(5).collect();
         match kind {
             KIND_LOG => Ok(Some(AgentFrame::Log(payload))),
+            KIND_DATA => Ok(Some(AgentFrame::Data(payload))),
             KIND_EVENT => {
                 serde_json::from_slice(&payload).map(|e| Some(AgentFrame::Event(e))).map_err(|e| AgentFrameError::Event(e.to_string()))
             }
@@ -180,6 +212,8 @@ mod tests {
     #[test]
     fn wire_shape() {
         assert_eq!(serde_json::to_string(&ToAgent::Cancel).unwrap(), r#"{"type":"cancel"}"#);
+        assert_eq!(serde_json::to_string(&ToAgent::Data { len: 3 }).unwrap(), r#"{"type":"data","len":3}"#);
+        assert_eq!(serde_json::to_string(&ToAgent::TransferDone { ok: true }).unwrap(), r#"{"type":"transfer_done","ok":true}"#);
         let done = FromAgent::Done { outcome: Outcome::Failed, failure_reason: Some(FailureReason::ScriptFailure), exit_code: Some(2) };
         assert_eq!(
             serde_json::to_value(&done).unwrap(),

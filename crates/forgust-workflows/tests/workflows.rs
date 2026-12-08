@@ -269,9 +269,9 @@ concurrency: { group: "ci-${{ ref }}", cancel-in-progress: true }
 defaults: { image: "rust:1.94" }
 jobs:
   test:
-    cache: [{ key: cargo, paths: [target] }]
+    cache: [{ key: cargo, paths: [target], fallback-keys: [main] }]
     steps: [{ run: cargo test }]
-    artifacts: { reports: { junit: report.xml } }
+    artifacts: { reports: { junit: report.xml, sast: gl-sast.json } }
   deploy:
     environment: { name: production }
     steps: [{ run: ./deploy }]
@@ -279,8 +279,8 @@ jobs:
     );
     assert!(e.0.iter().all(|e| e.kind == ErrorKind::Unsupported), "{e}");
     let keys: Vec<&str> = e.0.iter().map(|e| e.path.as_str()).collect();
-    assert_eq!(keys, ["concurrency", "jobs.test.cache", "jobs.test.artifacts", "jobs.deploy.environment"]);
-    assert!(e.to_string().contains(":7:5: jobs.test.cache: not supported yet: `cache`"), "{e}");
+    assert_eq!(keys, ["concurrency", "jobs.test.cache[0].fallback-keys", "jobs.test.artifacts.reports.sast", "jobs.deploy.environment"]);
+    assert!(e.to_string().contains(":7:44: jobs.test.cache[0].fallback-keys: not supported yet: `fallback-keys`"), "{e}");
 
     // valid, but planned only once the runner can run it
     let wf = ok(
@@ -366,4 +366,127 @@ fn yaml_errors_and_limits() {
     assert!(e.to_string().contains(":2:"), "{e}");
     let e = errs("on: push\ndefaults: { image: alpine }\njobs:\n  t: { steps: [{ run: x }], matrix: { a: [1, 2, 1] } }\n");
     assert!(e.to_string().contains("`1` is listed twice"), "{e}");
+}
+
+fn kinds(j: &PlannedJob) -> Vec<(&str, When)> {
+    j.steps.iter().map(|s| (s.id.as_str(), s.when)).collect()
+}
+
+#[test]
+fn artifacts_and_caches_are_transfer_steps() {
+    let wf = ok(r#"on: push
+defaults: { image: rust }
+jobs:
+  build:
+    matrix: { target: [x86, arm] }
+    cache:
+      - { key: "cargo-${{ matrix.target }}", paths: [target/, "~/.cargo"], exclude: [target/tmp] }
+      - { key: { files: [Cargo.lock], prefix: deps }, paths: [vendor], policy: pull }
+    steps: [{ run: cargo build }]
+    after: [{ run: echo done }]
+    artifacts:
+      paths: ["target/${{ matrix.target }}/app"]
+      when: always
+      expire-in: 1 week
+      reports: { junit: [junit.xml], coverage: cobertura.xml }
+  lint:
+    checkout: false
+    steps: [{ run: make lint }]
+    artifacts: { paths: [lint.txt] }
+  test:
+    needs: [build, { job: lint, artifacts: false }]
+    cache: { paths: [.cache], when: always, policy: push }
+    steps: [{ run: make test }]
+"#);
+    let jobs = plan(&wf, &push("main")).unwrap();
+    assert_eq!(names(&jobs), ["build (x86)", "build (arm)", "lint", "test"]);
+
+    let build = &jobs[0];
+    assert_eq!(
+        kinds(build),
+        [
+            ("checkout", When::Success),
+            ("cache-restore-1", When::Success),
+            ("cache-restore-2", When::Success),
+            ("step-1", When::Success),
+            ("step-2", When::Always),
+            ("cache-save-1", When::Success),
+            ("artifacts-upload", When::Always),
+        ]
+    );
+    let StepKind::RestoreCache(c) = &build.steps[1].kind else { panic!() };
+    assert_eq!(c.key, "cargo-x86");
+    assert_eq!(
+        (c.files.paths.as_slice(), c.files.exclude.as_slice()),
+        (&["target/".to_string(), "~/.cargo".into()][..], &["target/tmp".to_string()][..])
+    );
+    let StepKind::RestoreCache(c) = &build.steps[2].kind else { panic!() };
+    assert_eq!(c.key, "deps", "the server adds the files' hash");
+    assert_eq!(build.steps[2].name, "Restore cache deps (Cargo.lock)");
+    assert_eq!(build.cache_files, [("cache-restore-2".to_string(), vec!["Cargo.lock".to_string()])], "policy: pull is never saved");
+    let StepKind::UploadArtifacts(a) = &build.steps[6].kind else { panic!() };
+    assert_eq!(a.archive.as_ref().unwrap().paths, ["target/x86/app"]);
+    assert_eq!(a.expire_in.as_deref(), Some("1 week"));
+    let reports: Vec<(&str, &[String])> = a.reports.iter().map(|r| (r.file_type.as_str(), r.paths.as_slice())).collect();
+    assert_eq!(reports, [("junit", &["junit.xml".to_string()][..]), ("coverage_report", &["cobertura.xml".to_string()][..])]);
+
+    // no checkout: the download comes first; a need without artifacts isn't downloaded
+    assert_eq!(kinds(&jobs[2]), [("step-1", When::Success), ("artifacts-upload", When::Success)]);
+    let test = &jobs[3];
+    assert_eq!(
+        kinds(test),
+        [("checkout", When::Success), ("artifacts-download", When::Success), ("step-1", When::Success), ("cache-save-1", When::Always)]
+    );
+    let StepKind::DownloadArtifacts { from } = &test.steps[1].kind else { panic!() };
+    let from: Vec<(&str, i64)> = from.iter().map(|f| (f.name.as_str(), f.id)).collect();
+    assert_eq!(from, [("build (x86)", 0), ("build (arm)", 0)], "every job of a matrix, ids filled by the server");
+    let StepKind::SaveCache(c) = &test.steps[3].kind else { panic!() };
+    assert_eq!(c.key, "default");
+
+    // what goes over the wire reads back the same
+    let json = serde_json::to_string(&build.steps).unwrap();
+    let back: Vec<forgust_runner_protocol::job::Step> = serde_json::from_str(&json).unwrap();
+    assert_eq!(back, build.steps);
+}
+
+#[test]
+fn artifact_and_cache_mistakes() {
+    let e = errs(
+        r#"on: push
+defaults: { image: alpine }
+jobs:
+  a:
+    steps: [{ run: x }]
+    artifacts: { paths: [/etc/passwd, ../up], expire-in: soon, when: later }
+    cache: { key: { files: [] }, paths: [x], policy: sometimes }
+  b:
+    needs: [{ job: a, artifacts: maybe }]
+    steps: [{ run: x }]
+    artifacts: { exclude: [x] }
+    cache: [{ key: k }]
+"#,
+    );
+    let text = e.to_string();
+    for want in [
+        "jobs.a.artifacts.paths[0]: paths are in the workspace",
+        "jobs.a.artifacts.paths[1]: paths are in the workspace",
+        "jobs.a.artifacts.expire-in: `soon` is not a duration",
+        "jobs.a.artifacts.when: unknown `when: later`",
+        "jobs.a.cache.key: add `files:`",
+        "jobs.a.cache.policy: unknown policy `sometimes`",
+        "jobs.b.needs[0].artifacts: expected true or false",
+        "jobs.b.artifacts: add `paths:`",
+        "jobs.b.artifacts.exclude: `exclude` narrows `paths:`",
+        "jobs.b.cache[0]: add `paths:`",
+    ] {
+        assert!(text.contains(want), "missing {want:?} in\n{text}");
+    }
+
+    // known once planned: a key that names no file, the same key twice
+    let wf = ok(
+        "on: push\ndefaults: { image: alpine }\njobs:\n  t:\n    steps: [{ run: x }]\n    cache: [{ key: \"a/b\", paths: [x] }, { key: k, paths: [x] }, { key: k, paths: [y] }]\n",
+    );
+    let text = plan(&wf, &push("main")).unwrap_err().to_string();
+    assert!(text.contains("jobs.t.cache[0].key: `a/b`: a cache key has no `/`"), "{text}");
+    assert!(text.contains("jobs.t.cache[2]: another cache of this job has the key `k`"), "{text}");
 }

@@ -20,6 +20,8 @@ type Hints<'a> = &'a [(&'a str, &'a str)];
 
 const MAX_JOBS: usize = 256;
 const MAX_STEPS: usize = 256;
+/// GitLab's limit too.
+const MAX_CACHES: usize = 4;
 
 pub fn workflow(source: &str, file: &str) -> Result<Workflow, Errors> {
     let with_file = |mut e: Error| {
@@ -92,7 +94,8 @@ fn valid_env_name(s: &str) -> bool {
     c.next().is_some_and(|f| f.is_ascii_alphabetic() || f == '_') && c.all(|c| c.is_ascii_alphanumeric() || c == '_')
 }
 
-/// `30m`, `1h 30m`, `90s`, `500ms`, `2 days`: milliseconds.
+/// `30m`, `1h 30m`, `90s`, `500ms`, `2 days`, `1 week`: milliseconds. A
+/// month is 30 days and a year 365, as the server counts them.
 pub(crate) fn duration_ms(s: &str) -> Result<u64, String> {
     let bad = || format!("`{s}` is not a duration: write e.g. `30s`, `10m` or `1h 30m`");
     let mut total: u64 = 0;
@@ -114,6 +117,9 @@ pub(crate) fn duration_ms(s: &str) -> Result<u64, String> {
             "m" | "min" | "mins" | "minute" | "minutes" => 60_000,
             "h" | "hr" | "hour" | "hours" => 3_600_000,
             "d" | "day" | "days" => 86_400_000,
+            "w" | "week" | "weeks" => 7 * 86_400_000,
+            "mo" | "month" | "months" => 30 * 86_400_000,
+            "y" | "year" | "years" => 365 * 86_400_000,
             "" => return Err(format!("`{s}`: add a unit, e.g. `{n}m`")),
             _ => return Err(bad()),
         };
@@ -774,13 +780,13 @@ impl Reader {
                 "checkout",
                 "steps",
                 "after",
+                "artifacts",
+                "cache",
             ],
             &[
-                ("cache", "caches come in a later milestone"),
-                ("artifacts", "artifacts come in a later milestone"),
-                ("coverage", "comes with artifacts"),
+                ("coverage", "a coverage regex comes later; `artifacts.reports.coverage` reads Cobertura and JaCoCo files"),
                 ("environment", "environments come in a later milestone"),
-                ("pages", "comes with artifacts"),
+                ("pages", "comes in a later milestone"),
                 ("release", "comes in a later milestone"),
                 ("id-tokens", "comes in a later milestone"),
                 ("resource-group", "comes with `concurrency`"),
@@ -810,11 +816,15 @@ impl Reader {
 
         let name = get(m, "name").and_then(|v| self.text(v, &join(path, "name"), true));
         let mut needs = Vec::new();
+        let mut needs_no_artifacts = Vec::new();
         if let Some(v) = get(m, "needs") {
-            for s in self.strings(v, &join(path, "needs")).unwrap_or_default() {
+            for (s, artifacts) in self.needs(v, &join(path, "needs")) {
                 if needs.iter().any(|(x, _): &(String, Pos)| *x == s) {
                     self.err(v.pos, &join(path, "needs"), format!("`{s}` is listed twice"));
                 } else {
+                    if !artifacts {
+                        needs_no_artifacts.push(s.clone());
+                    }
                     needs.push((s, v.pos));
                 }
             }
@@ -919,11 +929,26 @@ impl Reader {
             }
         }
 
+        let artifacts = get(m, "artifacts").and_then(|v| self.artifacts(v, &join(path, "artifacts")));
+        let caches = match get(m, "cache") {
+            None => vec![],
+            Some(v) => match &v.value {
+                Value::Seq(items) => {
+                    items.iter().enumerate().filter_map(|(i, c)| self.cache(c, &format!("{}[{i}]", join(path, "cache")))).collect()
+                }
+                _ => self.cache(v, &join(path, "cache")).into_iter().collect(),
+            },
+        };
+        if caches.len() > MAX_CACHES {
+            self.err(pos, &join(path, "cache"), format!("at most {MAX_CACHES} caches"));
+        }
+
         Some(Job {
             key: key.to_owned(),
             pos,
             name,
             needs,
+            needs_no_artifacts,
             condition,
             when,
             allow_failure,
@@ -937,7 +962,198 @@ impl Reader {
             checkout,
             steps,
             after,
+            artifacts,
+            caches,
         })
+    }
+
+    /// `needs:` items: a job's key, or `{ job, artifacts }`.
+    fn needs(&mut self, n: &Node, path: &str) -> Vec<(String, bool)> {
+        let items: Vec<&Node> = match &n.value {
+            Value::Seq(s) => s.iter().collect(),
+            _ => vec![n],
+        };
+        let mut out = Vec::with_capacity(items.len());
+        for (i, item) in items.into_iter().enumerate() {
+            let at = format!("{path}[{i}]");
+            match &item.value {
+                Value::Map(m) => {
+                    self.keys(m, &at, &["job", "artifacts"], &[], &[("optional", "every job in `needs` must exist")]);
+                    let Some(job) = get(m, "job").and_then(|j| self.string(j, &join(&at, "job"))) else {
+                        self.err(item.pos, &at, "add `job:`, the job to wait for");
+                        continue;
+                    };
+                    let artifacts = get(m, "artifacts").and_then(|a| self.bool(a, &join(&at, "artifacts"))).unwrap_or(true);
+                    out.push((job, artifacts));
+                }
+                _ => {
+                    if let Some(s) = self.string(item, &at) {
+                        out.push((s, true));
+                    }
+                }
+            }
+        }
+        out
+    }
+
+    /// `paths` or `exclude` of artifacts or a cache: workspace-relative.
+    fn rel_paths(&mut self, n: &Node, path: &str) -> Vec<Text> {
+        let items: Vec<&Node> = match &n.value {
+            Value::Seq(s) => s.iter().collect(),
+            _ => vec![n],
+        };
+        let mut out = Vec::new();
+        for (i, item) in items.into_iter().enumerate() {
+            let at = format!("{path}[{i}]");
+            let Some(t) = self.text(item, &at, true) else { continue };
+            let v = t.value.trim();
+            if v.is_empty() {
+                self.err(item.pos, &at, "an empty path");
+            } else if v.starts_with('/') || v.split('/').any(|c| c == "..") {
+                self.err(item.pos, &at, "paths are in the workspace: no leading `/` and no `..`");
+            } else {
+                out.push(t);
+            }
+        }
+        out
+    }
+
+    fn on_outcome(&mut self, n: &Node, path: &str) -> Option<OnOutcome> {
+        match self.string(n, path)?.as_str() {
+            "on_success" => Some(OnOutcome::Success),
+            "on_failure" => Some(OnOutcome::Failure),
+            "always" => Some(OnOutcome::Always),
+            other => {
+                self.err(n.pos, path, format!("unknown `when: {other}`: use on_success, on_failure or always"));
+                None
+            }
+        }
+    }
+
+    fn artifacts(&mut self, n: &Node, path: &str) -> Option<ArtifactsSpec> {
+        let m = self.map(n, path)?;
+        self.keys(
+            m,
+            path,
+            &["paths", "exclude", "when", "expire-in", "reports"],
+            &[
+                ("untracked", "comes later: list the paths"),
+                ("name", "the archive is named after the job for now"),
+                ("expose-as", "comes later"),
+                ("public", "comes with artifact access rules"),
+                ("access", "comes with artifact access rules"),
+            ],
+            &[("expire_in", "write `expire-in`")],
+        );
+        let paths = get(m, "paths").map(|v| self.rel_paths(v, &join(path, "paths"))).unwrap_or_default();
+        let exclude = get(m, "exclude").map(|v| self.rel_paths(v, &join(path, "exclude"))).unwrap_or_default();
+        let when = get(m, "when").and_then(|v| self.on_outcome(v, &join(path, "when"))).unwrap_or_default();
+        let expire_in = get(m, "expire-in").and_then(|v| {
+            let at = join(path, "expire-in");
+            let s = match &v.value {
+                Value::Int(i) => format!("{i}s"),
+                _ => self.string(v, &at)?,
+            };
+            if s.trim().eq_ignore_ascii_case("never") || duration_ms(&s).is_ok() {
+                Some(s)
+            } else {
+                self.err(v.pos, &at, format!("`{s}` is not a duration: write e.g. `1 week`, `30 days` or `never`"));
+                None
+            }
+        });
+        let mut reports = Vec::new();
+        if let Some(r) = get(m, "reports") {
+            let at = join(path, "reports");
+            if let Some(rm) = self.map(r, &at) {
+                self.keys(
+                    rm,
+                    &at,
+                    &["junit", "coverage", "dotenv"],
+                    &[
+                        ("codequality", "comes later"),
+                        ("sast", "comes later"),
+                        ("dependency-scanning", "comes later"),
+                        ("container-scanning", "comes later"),
+                        ("secret-detection", "comes later"),
+                        ("cyclonedx", "comes later"),
+                        ("metrics", "comes later"),
+                        ("terraform", "comes later"),
+                    ],
+                    &[("coverage_report", "write `coverage:`, a list of Cobertura or JaCoCo files")],
+                );
+                for (key, file_type) in [("junit", "junit"), ("coverage", "coverage_report"), ("dotenv", "dotenv")] {
+                    if let Some(v) = get(rm, key) {
+                        let paths = self.rel_paths(v, &join(&at, key));
+                        if !paths.is_empty() {
+                            reports.push((file_type.to_owned(), paths));
+                        }
+                    }
+                }
+            }
+        }
+        if paths.is_empty() && reports.is_empty() {
+            self.err(n.pos, path, "add `paths:`, the files to keep, or `reports:`");
+        }
+        if paths.is_empty() && !exclude.is_empty() {
+            self.err(n.pos, &join(path, "exclude"), "`exclude` narrows `paths:`, which is missing");
+        }
+        Some(ArtifactsSpec { pos: n.pos, paths, exclude, when, expire_in, reports })
+    }
+
+    fn cache(&mut self, n: &Node, path: &str) -> Option<CacheSpec> {
+        let m = self.map(n, path)?;
+        self.keys(
+            m,
+            path,
+            &["key", "paths", "exclude", "policy", "when"],
+            &[
+                ("fallback-keys", "comes later"),
+                ("untracked", "comes later: list the paths"),
+                ("unprotect", "protected and other refs never share a cache"),
+            ],
+            &[("fallback_keys", "write `fallback-keys`")],
+        );
+        let key = match get(m, "key") {
+            None => CacheKey::Text(Text { value: "default".into(), pos: n.pos, path: join(path, "key") }),
+            Some(k) => match &k.value {
+                Value::Map(km) => {
+                    let at = join(path, "key");
+                    self.keys(km, &at, &["files", "prefix"], &[], &[]);
+                    let files = get(km, "files").map(|f| self.rel_paths(f, &join(&at, "files"))).unwrap_or_default();
+                    if files.is_empty() {
+                        self.err(k.pos, &at, "add `files:`, e.g. `files: [Cargo.lock]`");
+                    }
+                    if files.len() > 2 {
+                        self.err(k.pos, &join(&at, "files"), "at most 2 files");
+                    }
+                    let prefix = get(km, "prefix").and_then(|p| self.text(p, &join(&at, "prefix"), true));
+                    CacheKey::Files { files: files.into_iter().map(|t| t.value).collect(), prefix }
+                }
+                _ => CacheKey::Text(self.text(k, &join(path, "key"), true)?),
+            },
+        };
+        let paths = match get(m, "paths") {
+            Some(v) => self.rel_paths(v, &join(path, "paths")),
+            None => {
+                self.err(n.pos, path, "add `paths:`, the files to keep, e.g. `paths: [target/]`");
+                vec![]
+            }
+        };
+        let exclude = get(m, "exclude").map(|v| self.rel_paths(v, &join(path, "exclude"))).unwrap_or_default();
+        let policy = match get(m, "policy") {
+            None => CachePolicy::PullPush,
+            Some(v) => match self.string(v, &join(path, "policy")).as_deref() {
+                Some("pull-push") | None => CachePolicy::PullPush,
+                Some("pull") => CachePolicy::Pull,
+                Some("push") => CachePolicy::Push,
+                Some(other) => {
+                    self.err(v.pos, &join(path, "policy"), format!("unknown policy `{other}`: use pull-push, pull or push"));
+                    CachePolicy::PullPush
+                }
+            },
+        };
+        let when = get(m, "when").and_then(|v| self.on_outcome(v, &join(path, "when"))).unwrap_or_default();
+        Some(CacheSpec { pos: n.pos, path: path.to_owned(), key, paths, exclude, policy, when })
     }
 
     fn exit_codes(&mut self, n: &Node, path: &str) -> Option<Vec<i32>> {

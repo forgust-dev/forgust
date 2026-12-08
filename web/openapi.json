@@ -23857,6 +23857,7 @@
           "repositories",
           "lfs",
           "artifacts",
+          "ci_caches",
           "job_logs_archived",
           "job_logs_live",
           "registry",
@@ -23866,6 +23867,11 @@
           "artifacts": {
             "type": "integer",
             "format": "int64"
+          },
+          "ci_caches": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Caches of workflow jobs shared between runners."
           },
           "job_logs_archived": {
             "type": "integer",

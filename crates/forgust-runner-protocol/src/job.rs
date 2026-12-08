@@ -2,9 +2,10 @@
 //! evaluated triggers, `if:`, `needs`, expressions known at creation and
 //! variables; the runner only runs what's here.
 //!
-//! First milestone: `image:`, `services:` with `health:`, checkout and `run:`
-//! steps. Actions, cache and artifacts come as new step kinds, sent only to
-//! runners that announce the feature.
+//! `image:`, `services:` with `health:`, and steps: checkout, `run:`, and the
+//! transfer steps (cache and artifacts). For a transfer step the agent does
+//! the file side (packing or unpacking the workspace's files, as the steps'
+//! user) and the runner the rest (storage and the network).
 
 use serde::{Deserialize, Serialize};
 
@@ -162,6 +163,83 @@ pub enum StepKind {
     Checkout(Checkout),
     /// A `run:` script.
     Run { script: String, shell: Shell },
+    /// Unpack the cache `key` into the workspace, if there is one (a miss
+    /// is not a failure).
+    RestoreCache(Cache),
+    /// Pack `paths` and keep them as the cache `key`.
+    SaveCache(Cache),
+    /// Unpack the artifacts of earlier jobs of the pipeline.
+    DownloadArtifacts { from: Vec<ArtifactSource> },
+    /// Pack and upload the job's artifacts and reports.
+    UploadArtifacts(Artifacts),
+}
+
+impl StepKind {
+    /// Which way a transfer step moves files; None for other steps.
+    pub fn transfer(&self) -> Option<Transfer> {
+        match self {
+            StepKind::RestoreCache(_) | StepKind::DownloadArtifacts { .. } => Some(Transfer::In),
+            StepKind::SaveCache(_) | StepKind::UploadArtifacts(_) => Some(Transfer::Out),
+            StepKind::Checkout(_) | StepKind::Run { .. } => None,
+        }
+    }
+}
+
+/// Which way a transfer step's files go.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Transfer {
+    /// Into the workspace: the runner sends a tar, the agent unpacks it.
+    In,
+    /// Out of it: the agent sends a tar of the step's paths.
+    Out,
+}
+
+/// Paths in the workspace, as globs (`*`, `?`, `**`); a directory matches
+/// everything under it.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub struct Paths {
+    pub paths: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub exclude: Vec<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Cache {
+    /// Unique in the project. The server adds whether the ref is
+    /// protected, so the two kinds of ref never share a cache.
+    pub key: String,
+    pub files: Paths,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ArtifactSource {
+    /// The job's id; 0 until the server fills it in.
+    #[serde(default)]
+    pub id: i64,
+    /// Its name in the pipeline.
+    pub name: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub struct Artifacts {
+    /// Kept as the job's archive (a zip), to browse and download.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub archive: Option<Paths>,
+    /// Read by the server: JUnit results, coverage, dotenv variables.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub reports: Vec<Report>,
+    /// How long the server keeps them (`30 days`, `never`); its default otherwise.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub expire_in: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Report {
+    /// The server's artifact type: `junit`, `coverage_report` (Cobertura or
+    /// JaCoCo), `dotenv`.
+    #[serde(rename = "type")]
+    pub file_type: String,
+    pub paths: Vec<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

@@ -612,7 +612,7 @@ fn job_token<'a>(headers: &'a HeaderMap, body_token: Option<&'a str>, query_toke
 
 /// The job a token belongs to, which must be `id` and still running (or the
 /// response to send instead).
-async fn running_job(state: &AppState, id: i64, token: Option<&str>) -> Result<Box<Build>, Response> {
+pub(crate) async fn running_job(state: &AppState, id: i64, token: Option<&str>) -> Result<Box<Build>, Response> {
     let Some(token) = token else { return Err(forbidden()) };
     match forgust_db::ci::build_by_token(&state.db, &crypto::token_hash(token)).await {
         Ok(Some(b)) if b.id != id => Err(forbidden()),
@@ -803,20 +803,7 @@ async fn upload_artifacts(
     if !["zip", "gzip", "raw"].contains(&file_format.as_str()) {
         return plain(StatusCode::BAD_REQUEST, "400 artifact_format is not supported");
     }
-    let mut limit = state.cfg.ci.max_artifact_bytes;
-    let quota = state.cfg.ci.max_artifact_bytes_per_project;
-    if quota > 0 {
-        let used = match forgust_db::ci::artifact_bytes(&state.db, b.project_id).await {
-            Ok(n) => n.max(0) as u64,
-            Err(e) => return internal(e),
-        };
-        if used >= quota {
-            return plain(StatusCode::PAYLOAD_TOO_LARGE, "413 the project's artifact storage is full");
-        }
-        limit = limit.min(quota - used);
-    }
-    // the project's and its namespace's storage quotas
-    limit = match crate::services::quotas::cap(&state, b.project_id, limit).await {
+    let limit = match artifact_limit(&state, b.project_id).await {
         Ok(Ok(n)) => n,
         Ok(Err(msg)) => return plain(StatusCode::PAYLOAD_TOO_LARGE, &format!("413 {msg}")),
         Err(e) => return internal(e),
@@ -841,29 +828,74 @@ async fn upload_artifacts(
         }
     }
     let Some((filename, size)) = stored else { return plain(StatusCode::BAD_REQUEST, "400 missing file") };
+    let kept = NewUpload { file_type: &file_type, file_format: &file_format, filename: &filename, size, blob_key: &key };
+    match record_artifact(&state, &b, kept, q.expire_in.as_deref()).await {
+        Ok(()) => (StatusCode::CREATED, "201").into_response(),
+        Err(RecordError::Refused(msg)) => plain(StatusCode::BAD_REQUEST, &format!("400 {msg}")),
+        Err(RecordError::Internal(e)) => internal(e),
+    }
+}
+
+/// The most an artifact of the project may weigh now: the instance's limit,
+/// less what the project's artifacts and its storage quotas leave; Err with
+/// the message when nothing is left.
+pub(crate) async fn artifact_limit(state: &AppState, project_id: i64) -> anyhow::Result<Result<u64, String>> {
+    let mut limit = state.cfg.ci.max_artifact_bytes;
+    let quota = state.cfg.ci.max_artifact_bytes_per_project;
+    if quota > 0 {
+        let used = forgust_db::ci::artifact_bytes(&state.db, project_id).await?.max(0) as u64;
+        if used >= quota {
+            return Ok(Err("the project's artifact storage is full".into()));
+        }
+        limit = limit.min(quota - used);
+    }
+    // the project's and its namespace's storage quotas
+    crate::services::quotas::cap(state, project_id, limit).await
+}
+
+/// An artifact stored in the blob store, to keep.
+pub(crate) struct NewUpload<'a> {
+    pub file_type: &'a str,
+    pub file_format: &'a str,
+    pub filename: &'a str,
+    pub size: i64,
+    pub blob_key: &'a str,
+}
+
+pub(crate) enum RecordError {
+    /// The artifact is refused (a bad dotenv report): its blob is gone.
+    Refused(String),
+    Internal(anyhow::Error),
+}
+
+/// Keep an artifact the runner stored: check a dotenv report, set its
+/// expiry, and replace the job's artifact of that type. On failure its blob
+/// is deleted.
+pub(crate) async fn record_artifact(state: &AppState, b: &Build, a: NewUpload<'_>, expire_in: Option<&str>) -> Result<(), RecordError> {
+    let (file_type, file_format, filename, size, key) = (a.file_type, a.file_format, a.filename, a.size, a.blob_key);
     // a dotenv report is checked now: GitLab refuses a bad one at upload
     let dotenv = if file_type == "dotenv" {
-        let parsed = crate::ci::reports::read(&state, &key, &file_format, crate::ci::reports::DOTENV_MAX_BYTES)
+        let parsed = crate::ci::reports::read(state, key, file_format, crate::ci::reports::DOTENV_MAX_BYTES)
             .await
             .map_err(|e| format!("dotenv: {e}"))
             .and_then(|d| crate::ci::reports::parse_dotenv(&d));
         match parsed {
             Ok(v) => Some(v),
             Err(e) => {
-                let _ = state.blobs.delete(&key).await;
-                return plain(StatusCode::BAD_REQUEST, &format!("400 {e}"));
+                let _ = state.blobs.delete(key).await;
+                return Err(RecordError::Refused(e));
             }
         }
     } else {
         None
     };
-    let expire_in = q.expire_in.clone().filter(|s| !s.is_empty()).unwrap_or_else(|| state.cfg.ci.default_artifact_expire_in.clone());
+    let expire_in = expire_in.filter(|s| !s.is_empty()).unwrap_or(&state.cfg.ci.default_artifact_expire_in);
     // unreadable values get the default, not "forever"; huge ones are capped
     const MAX_KEEP_SECS: i64 = 100 * 365 * 86400;
     let expire_at = if expire_in.trim().eq_ignore_ascii_case("never") {
         None
     } else {
-        let secs = pipeline::parse_duration(&expire_in)
+        let secs = pipeline::parse_duration(expire_in)
             .or_else(|| pipeline::parse_duration(&state.cfg.ci.default_artifact_expire_in))
             .unwrap_or(30 * 86400)
             .clamp(0, MAX_KEEP_SECS);
@@ -876,11 +908,11 @@ async fn upload_artifacts(
             forgust_db::ci::NewArtifact {
                 build_id: b.id,
                 project_id: b.project_id,
-                file_type: &file_type,
-                file_format: &file_format,
-                filename: &filename,
+                file_type,
+                file_format,
+                filename,
                 size,
-                blob_key: &key,
+                blob_key: key,
                 expire_at,
             },
         )
@@ -898,11 +930,11 @@ async fn upload_artifacts(
                 let _ = state.blobs.delete(&old).await;
             }
             metrics::counter!("forgust_ci_artifact_bytes_total").increment(size as u64);
-            (StatusCode::CREATED, "201").into_response()
+            Ok(())
         }
         Err(e) => {
-            let _ = state.blobs.delete(&key).await;
-            internal(e)
+            let _ = state.blobs.delete(key).await;
+            Err(RecordError::Internal(e))
         }
     }
 }

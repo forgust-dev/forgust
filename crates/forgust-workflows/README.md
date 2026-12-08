@@ -104,7 +104,7 @@ later version.
 | Key | |
 |---|---|
 | `name` | Shown in the pipeline; the job's id by default. |
-| `needs` | Jobs that must end first. |
+| `needs` | Jobs that must end first: ids, or `{ job, artifacts: false }` not to download its artifacts. |
 | `if` | A condition, evaluated when the pipeline is created; false leaves the job out. |
 | `when` | `on_success` (default), `on_failure`, `always`, `manual`, or `delayed` with `start-in: 30m`. |
 | `allow-failure` | `true`, or `{ exit-codes: [4, 137] }`. |
@@ -118,9 +118,43 @@ later version.
 | `checkout` | `true` (default), `false`, or `{ depth: N }` (`0`: the whole history). |
 | `steps` | What the job runs, in order (at most 256). |
 | `after` | Steps run after `steps` whatever happened, even when the job failed or was canceled. |
+| `artifacts` | Files to keep: `{ paths, exclude, when, expire-in, reports }`. |
+| `cache` | Files kept between pipelines: one `{ key, paths, exclude, policy, when }`, or a list of up to 4. |
 
 A service with `health: { cmd, interval, timeout, retries, start-period }`
 must report healthy before the first step; the job fails if it doesn't.
+
+### Artifacts and caches
+
+```yaml
+jobs:
+  build:
+    cache:
+      key: { files: [Cargo.lock], prefix: cargo }   # or a plain key: deps
+      paths: [target]
+    steps: [{ run: cargo build --release }]
+    artifacts:
+      paths: [target/release/app]
+      expire-in: 1 week
+      reports: { junit: "reports/*.xml" }
+  deploy:
+    needs: [build]        # gets target/release/app before its steps
+    steps: [{ run: ./target/release/app --deploy }]
+```
+
+- **Artifacts** are packed after the job's steps (`when`: `on_success`
+  by default, `on_failure`, `always`) and unpacked, in the workspace, into
+  every job that `needs` the job. Paths are relative to the workspace, with
+  `*`, `?` and `**`; a directory takes everything under it. `reports` take
+  `junit`, `coverage` and `dotenv` files; report files are kept apart from
+  `paths`, and don't have to be in it.
+- **Caches** are restored after checkout and saved after `after:` steps
+  (`policy`: `pull-push` by default, `pull`, `push`). A `files:` key (up to
+  two files) changes whenever those files change in the commit. A cache
+  is kept on the runner's host and, unless the runner says otherwise, on
+  the server too, so every runner starts warm. Pipelines of protected
+  branches and tags never share caches with the others. A cache that can't
+  be restored or saved is a warning, never a failure.
 
 ### Steps
 
@@ -140,7 +174,7 @@ version.
 
 ### Expressions
 
-`${{ … }}` in names, `if:`, `image`, `env` and scripts is evaluated when the
+`${{ … }}` in names, `if:`, `image`, `env`, cache keys and scripts is evaluated when the
 pipeline is created, from `github` (`ref`, `ref_name`, `ref_type`, `sha`,
 `event_name`, `repository`, `repository_owner`, `server_url`, `actor`,
 `base_ref`, `head_ref`), `vars`, `inputs` and `matrix`, with the operators

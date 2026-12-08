@@ -70,6 +70,12 @@ pull_policy = "if-not-present"   # or "always", "never"
 # network_mode = "host"     # instead of a network per job; services are then on localhost
 # cpus = "2"                # per job container
 # memory_mb = 4096          # per job container
+
+[cache]                     # jobs' `cache:`; these are the defaults
+# dir = "cache"             # next to the config
+# max_size_mb = 20480       # past this, the least recently used go
+# max_age_days = 14         # unused this long, they go
+# shared = true             # also keep them on the server, for the other runners
 ```
 
 ## What a job gets
@@ -92,6 +98,10 @@ pull_policy = "if-not-present"   # or "always", "never"
   the variable holds that file's path.
   Masked values and the job token are replaced by `[MASKED]` before the log
   leaves the container.
+- **Artifacts and caches:** packed and unpacked inside the container as the
+  steps' user; the runner sends them to the server over HTTP, straight to
+  object storage when the server uses S3. Artifacts are a zip, caches a
+  tar.zst kept in `[cache] dir`.
 - **Cleanup:** everything the job created is removed when it ends. All of it
   carries the `dev.forgust.runner` and `dev.forgust.job` labels, so what a
   crash left behind is removed when the runner starts again.

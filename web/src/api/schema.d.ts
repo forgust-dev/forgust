@@ -10493,6 +10493,11 @@ export interface components {
             artifacts: number;
             /**
              * Format: int64
+             * @description Caches of workflow jobs shared between runners.
+             */
+            ci_caches: number;
+            /**
+             * Format: int64
              * @description Job logs moved to the blob store.
              */
             job_logs_archived: number;

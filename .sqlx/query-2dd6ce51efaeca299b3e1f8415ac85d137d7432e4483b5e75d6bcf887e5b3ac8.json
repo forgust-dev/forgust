@@ -1,0 +1,15 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "DELETE FROM ci_caches WHERE id IN (\n             SELECT id FROM (SELECT id, (sum(size) OVER (ORDER BY used_at DESC, id DESC))::bigint AS kept\n                               FROM ci_caches WHERE project_id = $1) c\n              WHERE kept > $2)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Int8",
+        "Int8"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "2dd6ce51efaeca299b3e1f8415ac85d137d7432e4483b5e75d6bcf887e5b3ac8"
+}

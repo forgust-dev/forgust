@@ -83,6 +83,9 @@ trace_update_interval_secs = 3       # runner log updates (1 s while a cancel is
 max_artifact_bytes = 1073741824
 max_artifact_bytes_per_project = 21474836480   # 20 GiB of artifacts per project (0: no limit)
 default_artifact_expire_in = "30 days"
+max_cache_bytes = 5368709120          # largest cache a Forgust runner may share through the server
+max_cache_bytes_per_project = 10737418240   # past it, a project's least recently used caches go
+cache_unused_days = 14               # shared caches unused this long are dropped
 stuck_timeout_secs = 3600            # fail running jobs whose runner is silent this long
 max_trace_bytes = 104857600          # a job whose log grows past this fails
 # Forgust runners (/api/runner/v1)

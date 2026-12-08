@@ -365,6 +365,7 @@ pub async fn runner_job(
     env.extend(settings_vars.into_iter().map(var));
     env.extend(pipeline_vars.into_iter().map(|(name, value)| EnvVar { name, value, masked: false, file: false }));
 
+    let cache_files = planned.cache_files.clone();
     let mut job =
         planned.into_job(JobId(build.id), pipeline.id, ProjectRef { id: project.id, path: project.full_path.clone() }, token.to_owned());
     // the runner's own limit may have shortened it at claim time
@@ -378,7 +379,64 @@ pub async fn runner_job(
     for s in &mut job.services {
         s.image.credentials = pull_credentials(&s.image.name, own, docker_auth.as_deref());
     }
+    resolve_transfers(state, &mut job, build, &pipeline, &cache_files).await?;
     Ok(job)
+}
+
+/// What only the server knows in transfer steps: the ids of the jobs whose
+/// artifacts come down, and the cache keys (files hashed at the commit, then
+/// scoped to whether the ref is protected).
+async fn resolve_transfers(
+    state: &AppState,
+    job: &mut forgust_runner_protocol::job::Job,
+    build: &Build,
+    pipeline: &forgust_db::ci::Pipeline,
+    cache_files: &[(String, Vec<String>)],
+) -> anyhow::Result<()> {
+    use forgust_runner_protocol::job::StepKind;
+    let needs_ids = job.steps.iter().any(|s| matches!(s.kind, StepKind::DownloadArtifacts { .. }));
+    let builds = if needs_ids { forgust_db::ci::builds_of_pipeline(&state.db, build.pipeline_id).await? } else { vec![] };
+    for step in &mut job.steps {
+        match &mut step.kind {
+            StepKind::DownloadArtifacts { from } => {
+                for f in from.iter_mut() {
+                    // the latest try of that job (a retry replaces it)
+                    f.id = builds.iter().filter(|b| b.name == f.name).map(|b| b.id).max().unwrap_or(0);
+                }
+                from.retain(|f| f.id != 0);
+            }
+            StepKind::RestoreCache(c) | StepKind::SaveCache(c) => {
+                if let Some((_, files)) = cache_files.iter().find(|(id, _)| *id == step.id) {
+                    let hash = files_hash(state, build.project_id, &pipeline.sha, files).await?;
+                    c.key = if c.key.is_empty() { hash } else { format!("{}-{hash}", c.key) };
+                }
+                c.key = forgust_runner_protocol::transfer::scoped_cache_key(&c.key, pipeline.protected);
+            }
+            _ => {}
+        }
+    }
+    Ok(())
+}
+
+/// A short hash of these files' contents at the commit (a missing file
+/// counts as missing), for cache keys that change with them.
+async fn files_hash(state: &AppState, project_id: i64, sha: &str, files: &[String]) -> anyhow::Result<String> {
+    use sha2::{Digest, Sha256};
+    let mut h = Sha256::new();
+    for f in files {
+        let f = f.trim_start_matches("./").trim_end_matches('/');
+        let (dir, name) = f.rsplit_once('/').unwrap_or(("", f));
+        let id = match state.storage.tree(project_id, sha, dir).await {
+            Ok(entries) => entries.into_iter().find(|e| e.name == name).map(|e| e.id),
+            Err(forgust_storage::StorageError::PathNotFound(_) | forgust_storage::StorageError::Invalid(_)) => None,
+            Err(e) => return Err(e.into()),
+        };
+        h.update(f.as_bytes());
+        h.update([0]);
+        h.update(id.as_deref().unwrap_or("missing").as_bytes());
+        h.update([0]);
+    }
+    Ok(hex::encode(&h.finalize()[..8]))
 }
 
 /// The registry an image reference pulls from: its first part when that names

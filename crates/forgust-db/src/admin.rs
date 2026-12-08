@@ -150,6 +150,8 @@ pub struct StorageKinds {
     /// Each LFS object once, however many projects use it.
     pub lfs: i64,
     pub artifacts: i64,
+    /// Caches of workflow jobs shared between runners.
+    pub ci_caches: i64,
     /// Job logs moved to the blob store.
     pub job_logs_archived: i64,
     /// Logs of running (or not yet archived) jobs, in the database.
@@ -194,6 +196,7 @@ pub async fn storage_kinds(e: impl PgExecutor<'_>) -> Result<StorageKinds> {
              (SELECT coalesce(sum(size), 0) FROM ci_job_artifacts WHERE file_type <> 'trace')::bigint AS "artifacts!",
              (SELECT coalesce(sum(size), 0) FROM ci_job_artifacts WHERE file_type = 'trace')::bigint AS "logs_archived!",
              (SELECT coalesce(sum(octet_length(data)), 0) FROM ci_job_trace_chunks)::bigint AS "logs_live!",
+             (SELECT coalesce(sum(size), 0) FROM ci_caches)::bigint AS "ci_caches!",
              (SELECT coalesce(sum(size), 0) FROM registry_blobs)::bigint AS "registry!",
              (SELECT coalesce(sum(size), 0) FROM uploads)::bigint AS "uploads!""#
     )
@@ -203,6 +206,7 @@ pub async fn storage_kinds(e: impl PgExecutor<'_>) -> Result<StorageKinds> {
         repositories: r.repos,
         lfs: r.lfs,
         artifacts: r.artifacts,
+        ci_caches: r.ci_caches,
         job_logs_archived: r.logs_archived,
         job_logs_live: r.logs_live,
         registry: r.registry,
@@ -215,7 +219,8 @@ pub async fn storage_kinds(e: impl PgExecutor<'_>) -> Result<StorageKinds> {
 pub async fn largest_projects(e: impl PgExecutor<'_>, limit: i64) -> Result<Vec<ProjectStorage>> {
     let rows = sqlx::query!(
         r#"WITH lfs AS (SELECT lp.project_id, sum(o.size) AS b FROM lfs_objects_projects lp JOIN lfs_objects o ON o.oid = lp.oid GROUP BY 1),
-                art AS (SELECT project_id, sum(size) AS b FROM ci_job_artifacts GROUP BY 1),
+                art AS (SELECT project_id, sum(size) AS b FROM (SELECT project_id, size FROM ci_job_artifacts
+                                                          UNION ALL SELECT project_id, size FROM ci_caches) a GROUP BY 1),
                 reg AS (SELECT d.project_id, sum(b.size) AS b
                           FROM (SELECT DISTINCT r.project_id, l.digest FROM registry_repository_blobs l
                                   JOIN registry_repositories r ON r.id = l.repository_id) d
@@ -256,7 +261,8 @@ pub async fn largest_projects(e: impl PgExecutor<'_>, limit: i64) -> Result<Vec<
 pub async fn largest_namespaces(e: impl PgExecutor<'_>, limit: i64) -> Result<Vec<GroupStorage>> {
     let rows = sqlx::query!(
         r#"WITH lfs AS (SELECT lp.project_id, sum(o.size) AS b FROM lfs_objects_projects lp JOIN lfs_objects o ON o.oid = lp.oid GROUP BY 1),
-                art AS (SELECT project_id, sum(size) AS b FROM ci_job_artifacts GROUP BY 1),
+                art AS (SELECT project_id, sum(size) AS b FROM (SELECT project_id, size FROM ci_job_artifacts
+                                                          UNION ALL SELECT project_id, size FROM ci_caches) a GROUP BY 1),
                 reg AS (SELECT d.project_id, sum(b.size) AS b
                           FROM (SELECT DISTINCT r.project_id, l.digest FROM registry_repository_blobs l
                                   JOIN registry_repositories r ON r.id = l.repository_id) d
@@ -312,7 +318,8 @@ pub async fn projects(e: impl PgExecutor<'_>, search: &str, sort: &str, limit: i
     sqlx::query_as!(
         AdminProject,
         r#"WITH lfs AS (SELECT lp.project_id, sum(o.size) AS b FROM lfs_objects_projects lp JOIN lfs_objects o ON o.oid = lp.oid GROUP BY 1),
-                art AS (SELECT project_id, sum(size) AS b FROM ci_job_artifacts GROUP BY 1),
+                art AS (SELECT project_id, sum(size) AS b FROM (SELECT project_id, size FROM ci_job_artifacts
+                                                          UNION ALL SELECT project_id, size FROM ci_caches) a GROUP BY 1),
                 reg AS (SELECT d.project_id, sum(b.size) AS b
                           FROM (SELECT DISTINCT r.project_id, l.digest FROM registry_repository_blobs l
                                   JOIN registry_repositories r ON r.id = l.repository_id) d
@@ -491,6 +498,8 @@ pub async fn blob_key_status(e: impl PgExecutor<'_>, keys: &[String]) -> Result<
              FROM unnest($1::text[]) AS k
             WHERE EXISTS (SELECT 1 FROM blob_deletions d WHERE d.blob_key = k)
                OR (k LIKE 'ci/%' AND EXISTS (SELECT 1 FROM ci_job_artifacts a WHERE a.blob_key = k))
+               OR (k LIKE 'ci/caches/%' AND EXISTS (SELECT 1 FROM ci_caches c WHERE c.blob_key = k))
+               OR (k LIKE 'ci/%' AND EXISTS (SELECT 1 FROM ci_runner_uploads u WHERE u.blob_key = k))
                OR (k LIKE 'uploads/%' AND EXISTS (SELECT 1 FROM uploads u WHERE u.blob_key = k))
                OR (k LIKE 'lfs/%' AND EXISTS (SELECT 1 FROM lfs_objects o WHERE o.oid = split_part(k, '/', 4)))
                OR (k LIKE 'registry/blobs/%'

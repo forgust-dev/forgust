@@ -41,7 +41,7 @@ pub async fn register(config_path: &Path, url: &str, token: &str, name: Option<S
         .with_context(|| registered(&format!("its key is in {}: move it to {}", pending.display(), key_path.display())))?;
 
     // saved relative to the config (the pair can move together), returned as the path in use
-    let mut cfg = Config { url, runner_id, key_file, name, docker: Docker::default() };
+    let mut cfg = Config { url, runner_id, key_file, name, docker: Docker::default(), cache: Default::default() };
     cfg.save(config_path)
         .with_context(|| registered(&format!("its config was not written (key in {}, `runner_id = {runner_id}`)", key_path.display())))?;
     cfg.key_file = key_path;

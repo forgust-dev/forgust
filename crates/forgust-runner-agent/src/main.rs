@@ -8,6 +8,7 @@
 //! then SIGKILL 10 s later. Output is masked here, before it leaves the job.
 
 mod mask;
+mod transfer;
 mod user;
 
 use std::io::{BufRead, BufReader, Read, Write};
@@ -18,8 +19,8 @@ use std::sync::mpsc::{self, RecvTimeoutError};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-use forgust_runner_protocol::agent::{self, AgentJob, FromAgent, KIND_LOG, ToAgent};
-use forgust_runner_protocol::job::{Checkout, Shell, Step, StepKind, When};
+use forgust_runner_protocol::agent::{self, AgentJob, FRAME_MAX, FromAgent, KIND_DATA, KIND_LOG, ToAgent};
+use forgust_runner_protocol::job::{Checkout, Paths, Shell, Step, StepKind, Transfer, When};
 use forgust_runner_protocol::message::{FailureReason, Outcome};
 
 use crate::mask::Masker;
@@ -52,26 +53,112 @@ fn main() {
 enum Ev {
     Start(Box<AgentJob>),
     Cancel,
+    Data(Vec<u8>),
+    DataEnd,
+    TransferDone(bool),
 }
 
 /// The runner's messages; the end of input cancels.
 fn read_input(tx: mpsc::Sender<Ev>) {
-    for line in BufReader::new(std::io::stdin()).lines() {
-        let Ok(line) = line else { break };
+    let mut input = BufReader::new(std::io::stdin());
+    let mut line = String::new();
+    loop {
+        line.clear();
+        match input.read_line(&mut line) {
+            Ok(0) | Err(_) => break,
+            Ok(_) => {}
+        }
         if line.trim().is_empty() {
             continue;
         }
-        match serde_json::from_str::<ToAgent>(&line) {
-            Ok(ToAgent::Start(job)) => {
-                let _ = tx.send(Ev::Start(Box::new(job)));
+        let ev = match serde_json::from_str::<ToAgent>(&line) {
+            Ok(ToAgent::Start(job)) => Ev::Start(Box::new(job)),
+            Ok(ToAgent::Cancel) => Ev::Cancel,
+            Ok(ToAgent::Data { len }) => {
+                let mut data = vec![0; len];
+                if input.read_exact(&mut data).is_err() {
+                    break;
+                }
+                Ev::Data(data)
             }
-            Ok(ToAgent::Cancel) => {
-                let _ = tx.send(Ev::Cancel);
+            Ok(ToAgent::DataEnd) => Ev::DataEnd,
+            Ok(ToAgent::TransferDone { ok }) => Ev::TransferDone(ok),
+            Err(e) => {
+                eprintln!("forgust agent: ignoring input: {e}");
+                continue;
             }
-            Err(e) => eprintln!("forgust agent: ignoring input: {e}"),
+        };
+        if tx.send(ev).is_err() {
+            return;
         }
     }
     let _ = tx.send(Ev::Cancel);
+}
+
+/// A transfer's tar, as data frames on stdout.
+struct DataOut {
+    out: Out,
+    buf: Vec<u8>,
+}
+
+impl Write for DataOut {
+    fn write(&mut self, b: &[u8]) -> std::io::Result<usize> {
+        self.buf.extend_from_slice(b);
+        if self.buf.len() >= FRAME_MAX / 2 {
+            self.flush()?;
+        }
+        Ok(b.len())
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        for piece in self.buf.chunks(FRAME_MAX / 2) {
+            self.out.frame(&agent::encode(KIND_DATA, piece));
+        }
+        self.buf.clear();
+        Ok(())
+    }
+}
+
+/// A transfer's tar, from the runner's `Data` lines until `DataEnd`.
+struct DataIn<'a> {
+    rx: &'a mpsc::Receiver<Ev>,
+    chunk: Vec<u8>,
+    at: usize,
+    ended: bool,
+    /// Set when a cancel or a `TransferDone` came instead of data.
+    interrupted: Option<Ev>,
+}
+
+impl Read for DataIn<'_> {
+    fn read(&mut self, out: &mut [u8]) -> std::io::Result<usize> {
+        while self.at == self.chunk.len() {
+            if self.ended {
+                return Ok(0);
+            }
+            match self.rx.recv() {
+                Ok(Ev::Data(d)) => {
+                    self.chunk = d;
+                    self.at = 0;
+                }
+                Ok(Ev::DataEnd) => self.ended = true,
+                Ok(other @ (Ev::Cancel | Ev::TransferDone(_))) => {
+                    self.ended = true;
+                    self.interrupted = Some(other);
+                    return Err(std::io::Error::other("the transfer was interrupted"));
+                }
+                Ok(Ev::Start(_)) => {}
+                Err(_) => {
+                    self.ended = true;
+                    self.interrupted = Some(Ev::Cancel);
+                    return Err(std::io::Error::other("the runner is gone"));
+                }
+            }
+        }
+        let n = out.len().min(self.chunk.len() - self.at);
+        out[..n].copy_from_slice(&self.chunk[self.at..self.at + n]);
+        self.at += n;
+        Ok(n)
+    }
 }
 
 /// The agent's stdout, shared by the threads that write to it.
@@ -103,6 +190,9 @@ enum Ran {
     NotFound,
     SpawnFailed(std::io::Error),
     TimedOut,
+    /// A transfer step: whether it went well (what didn't is logged).
+    Transfer(bool),
+    Canceled,
 }
 
 struct Agent {
@@ -246,6 +336,10 @@ impl Agent {
         let ran = match &step.kind {
             StepKind::Run { script, shell } => self.script(n, script, shell, &dir, &env, timeout),
             StepKind::Checkout(c) => self.checkout(c, &env, timeout),
+            kind @ (StepKind::RestoreCache(_)
+            | StepKind::SaveCache(_)
+            | StepKind::DownloadArtifacts { .. }
+            | StepKind::UploadArtifacts(_)) => self.transfer(&step.id, kind),
         };
         let (outcome, exit_code) = match ran {
             Ran::Exit(0) => (Outcome::Success, Some(0)),
@@ -264,6 +358,12 @@ impl Agent {
                 (Outcome::Failed, None)
             }
             Ran::NotFound => (Outcome::Failed, Some(127)),
+            Ran::Transfer(true) => (Outcome::Success, None),
+            Ran::Transfer(false) => (Outcome::Failed, None),
+            Ran::Canceled => {
+                self.canceled = true;
+                (Outcome::Canceled, None)
+            }
             Ran::SpawnFailed(e) => {
                 self.line(&format!("\x1b[31;1mStep `{}` couldn't start: {e}\x1b[0m", step.name));
                 (Outcome::Failed, None)
@@ -300,6 +400,87 @@ impl Agent {
             self.line(&format!("\x1b[31;1m`{program}` isn't in this image: install it, or pick another `shell:`\x1b[0m"));
         }
         ran
+    }
+
+    /// A transfer step's file side. A cache is a speed-up: a cache that
+    /// can't be packed or unpacked is a warning, never a failure.
+    fn transfer(&mut self, id: &str, kind: &StepKind) -> Ran {
+        let ws = PathBuf::from(&self.job.workspace);
+        let is_cache = matches!(kind, StepKind::RestoreCache(_) | StepKind::SaveCache(_));
+        let warn = |agent: &Self, what: String| {
+            let color = if is_cache { 33 } else { 31 };
+            agent.line(&format!("\x1b[{color};1m{what}\x1b[0m"));
+        };
+        match kind.transfer() {
+            Some(Transfer::Out) => {
+                // an upload's archive and reports: the runner splits them by the same paths
+                let groups: Vec<Paths> = match kind {
+                    StepKind::SaveCache(c) => vec![c.files.clone()],
+                    StepKind::UploadArtifacts(a) => a
+                        .archive
+                        .iter()
+                        .cloned()
+                        .chain(a.reports.iter().map(|r| Paths { paths: r.paths.clone(), exclude: vec![] }))
+                        .collect(),
+                    _ => vec![],
+                };
+                let wanted = groups.iter().flat_map(|g| g.paths.iter().map(String::as_str)).collect::<Vec<_>>().join(", ");
+                let mut data = DataOut { out: self.out.clone(), buf: Vec::new() };
+                match transfer::pack(&ws, &transfer::Selection::union(&groups), &mut data) {
+                    Ok(p) => {
+                        self.out.event(&FromAgent::Packed { id: id.to_owned(), files: p.files, bytes: p.bytes });
+                    }
+                    Err(e) => {
+                        warn(self, format!("Can't pack {wanted}: {e}"));
+                        return Ran::Transfer(is_cache);
+                    }
+                }
+                // the runner keeps or uploads it
+                loop {
+                    match self.rx.recv() {
+                        Ok(Ev::TransferDone(ok)) => return Ran::Transfer(ok || is_cache),
+                        Ok(Ev::Cancel) | Err(_) => return Ran::Canceled,
+                        Ok(_) => {}
+                    }
+                }
+            }
+            Some(Transfer::In) => {
+                let owner = self.user.as_ref().map(|u| (u.uid, u.gid));
+                let mut input = DataIn { rx: &self.rx, chunk: Vec::new(), at: 0, ended: false, interrupted: None };
+                // wait for the first data, or for a transfer with nothing to unpack
+                match self.rx.recv() {
+                    Ok(Ev::Data(d)) => input.chunk = d,
+                    Ok(Ev::DataEnd) => input.ended = true,
+                    Ok(Ev::TransferDone(ok)) => return Ran::Transfer(ok || is_cache),
+                    Ok(_) | Err(_) => return Ran::Canceled,
+                }
+                let unpacked = transfer::unpack(&ws, &mut input, owner);
+                // the rest of the tar (its end padding), then the runner's verdict
+                let mut rest = std::io::sink();
+                let _ = std::io::copy(&mut input, &mut rest);
+                let verdict = match input.interrupted.take() {
+                    Some(Ev::TransferDone(ok)) => Some(ok),
+                    Some(_) => return Ran::Canceled,
+                    None => loop {
+                        match self.rx.recv() {
+                            Ok(Ev::TransferDone(ok)) => break Some(ok),
+                            Ok(Ev::Cancel) | Err(_) => return Ran::Canceled,
+                            Ok(_) => {}
+                        }
+                    },
+                };
+                match (unpacked, verdict) {
+                    (Ok(_), Some(ok)) => Ran::Transfer(ok || is_cache),
+                    (Err(e), Some(true)) => {
+                        warn(self, format!("Can't unpack: {e}"));
+                        Ran::Transfer(is_cache)
+                    }
+                    // the runner said why
+                    (_, _) => Ran::Transfer(is_cache),
+                }
+            }
+            None => Ran::Transfer(false),
+        }
     }
 
     fn checkout(&mut self, c: &Checkout, env: &[(String, String)], timeout: Option<Duration>) -> Ran {

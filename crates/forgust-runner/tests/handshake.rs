@@ -39,6 +39,7 @@ async fn setup() -> Setup {
         key_file: dir.path().join("runner.key"),
         name: "test".into(),
         docker: Docker { slots: 2, ..Docker::default() },
+        cache: Default::default(),
     };
     Setup { _dir: dir, cfg, public_key, listener }
 }

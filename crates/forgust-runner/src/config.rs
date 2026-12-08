@@ -23,6 +23,49 @@ pub struct Config {
     pub name: String,
     #[serde(default)]
     pub docker: Docker,
+    #[serde(default, skip_serializing_if = "Cache::is_default")]
+    pub cache: Cache,
+}
+
+/// Jobs' caches on this host, and shared through the server.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Cache {
+    /// Where they're kept; `cache/` next to the config file when unset.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub dir: Option<PathBuf>,
+    /// Past this, the least recently used go.
+    #[serde(default = "default_cache_max_mb")]
+    pub max_size_mb: u64,
+    /// Unused this long, they go.
+    #[serde(default = "default_cache_max_age_days")]
+    pub max_age_days: u32,
+    /// Also restore from and save to the server, so every host is warm.
+    #[serde(default = "yes")]
+    pub shared: bool,
+}
+
+impl Default for Cache {
+    fn default() -> Self {
+        Self { dir: None, max_size_mb: default_cache_max_mb(), max_age_days: default_cache_max_age_days(), shared: true }
+    }
+}
+
+impl Cache {
+    fn is_default(&self) -> bool {
+        *self == Self::default()
+    }
+}
+
+fn default_cache_max_mb() -> u64 {
+    20 * 1024
+}
+
+fn default_cache_max_age_days() -> u32 {
+    14
+}
+
+fn yes() -> bool {
+    true
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -92,10 +135,15 @@ impl Config {
             .merge(Env::prefixed("FORGUST_RUNNER_").split("__").ignore(&["config", "token", "log"]))
             .extract()
             .with_context(|| format!("reading {}", path.display()))?;
-        if cfg.key_file.is_relative()
-            && let Some(dir) = path.parent()
-        {
-            cfg.key_file = dir.join(&cfg.key_file);
+        if let Some(dir) = path.parent() {
+            if cfg.key_file.is_relative() {
+                cfg.key_file = dir.join(&cfg.key_file);
+            }
+            match &cfg.cache.dir {
+                Some(d) if d.is_relative() => cfg.cache.dir = Some(dir.join(d)),
+                Some(_) => {}
+                None => cfg.cache.dir = Some(dir.join("cache")),
+            }
         }
         Ok(cfg)
     }
@@ -121,10 +169,13 @@ mod tests {
             key_file: "runner.key".into(),
             name: "ci-1".into(),
             docker: Docker { slots: 2, ..Docker::default() },
+            cache: Cache::default(),
         };
         cfg.save(&path).unwrap();
         let loaded = Config::load(&path).unwrap();
         assert_eq!(loaded.key_file, dir.path().join("runner.key"));
+        assert_eq!(loaded.cache.dir, Some(dir.path().join("cache")));
+        assert!(!std::fs::read_to_string(&path).unwrap().contains("[cache]"), "defaults aren't written");
         assert_eq!((loaded.runner_id, loaded.docker.slots), (4, 2));
     }
 

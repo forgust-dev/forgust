@@ -177,6 +177,8 @@ impl forgust_runner::executor::Executor for FakeExecutor {
                             return JobResult::canceled();
                         }
                     }
+                    // the Docker executor's: m29
+                    other => log.line(&format!("transfer {:?}", other.transfer())),
                 }
             }
             log.phase(Phase::Cleanup);
@@ -547,6 +549,72 @@ async fn a_late_accept_is_canceled(pool: sqlx::PgPool) {
     let log = plain_log(trace["content"].as_str().unwrap());
     assert_eq!(log.matches("$ pause").count(), 1, "only the second copy's log: {log}");
 
+    stop.send(()).unwrap();
+    tokio::time::timeout(Duration::from_secs(5), runner).await.unwrap().unwrap().unwrap();
+}
+
+/// What a running job may send and fetch beside its connection.
+#[sqlx::test(migrator = "forgust_db::MIGRATOR")]
+async fn a_job_transfers_only_what_it_may(pool: sqlx::PgPool) {
+    use forgust_runner_protocol::transfer::{JOB_TOKEN_HEADER, UploadTicket, scoped_cache_key};
+    use sha2::Digest;
+    let srv = TestServer::start(pool).await;
+    let owner = srv.user("alice", false).await;
+    let (_, _, executor, stop, runner, _dir) = paused_job(&srv, &owner).await;
+    let job = executor.seen.lock().unwrap()[0].clone();
+    let protected: bool = sqlx::query_scalar("SELECT protected FROM ci_pipelines").fetch_one(&srv.state.db).await.unwrap();
+    let http = reqwest::Client::new();
+    let url = |rest: &str| format!("{}/api/runner/v1/jobs/{}/{rest}", srv.base.trim_end_matches('/'), job.id);
+    let start = |body: serde_json::Value| http.post(url("uploads")).header(JOB_TOKEN_HEADER, &job.token).json(&body).send();
+    let put = |t: &UploadTicket, data: &'static [u8]| {
+        assert!(!t.presigned, "the tests' store is local");
+        http.put(format!("{}{}", srv.base.trim_end_matches('/'), t.url)).header(JOB_TOKEN_HEADER, &job.token).body(data).send()
+    };
+    let done = |t: &UploadTicket| http.post(url(&format!("uploads/{}/done", t.id))).header(JOB_TOKEN_HEADER, &job.token).send();
+
+    // without its token: nothing
+    let r = http.post(url("uploads")).json(&json!({"kind": "cache", "key": "k", "size": 1, "sha256": "00"})).send().await.unwrap();
+    assert!(r.status().is_client_error(), "{}", r.status());
+
+    // the other protection's caches are out of reach, both ways
+    let other = scoped_cache_key("deps", !protected);
+    let r = start(json!({"kind": "cache", "key": other, "size": 4, "sha256": "00"})).await.unwrap();
+    assert_eq!(r.status(), 403);
+    let r = http.get(url(&format!("caches/{other}"))).header(JOB_TOKEN_HEADER, &job.token).send().await.unwrap();
+    assert_eq!(r.status(), 403);
+
+    // a cache: kept once all its bytes came, then served with its hash
+    let key = scoped_cache_key("deps", protected);
+    let data: &[u8] = b"zstd";
+    let sha = hex::encode(sha2::Sha256::digest(data));
+    let r = http.get(url(&format!("caches/{key}"))).header(JOB_TOKEN_HEADER, &job.token).send().await.unwrap();
+    assert_eq!(r.status(), 404, "none yet");
+    let short: UploadTicket = start(json!({"kind": "cache", "key": key, "size": 5, "sha256": sha})).await.unwrap().json().await.unwrap();
+    assert_eq!(put(&short, data).await.unwrap().status(), 400, "fewer bytes than announced");
+    let t: UploadTicket = start(json!({"kind": "cache", "key": key, "size": 4, "sha256": sha})).await.unwrap().json().await.unwrap();
+    assert_eq!(put(&t, data).await.unwrap().status(), 204);
+    assert_eq!(done(&t).await.unwrap().status(), 201);
+    let r = http.get(url(&format!("caches/{key}"))).header(JOB_TOKEN_HEADER, &job.token).send().await.unwrap();
+    assert_eq!(r.status(), 200);
+    assert_eq!(r.headers()["X-Cache-Sha256"].to_str().unwrap(), sha);
+    assert_eq!(&r.bytes().await.unwrap()[..], data);
+    // the same again: nothing to send
+    let r = start(json!({"kind": "cache", "key": key, "size": 4, "sha256": sha})).await.unwrap();
+    assert_eq!(r.status(), 204);
+    let kept: i64 = sqlx::query_scalar("SELECT count(*) FROM ci_caches").fetch_one(&srv.state.db).await.unwrap();
+    assert_eq!(kept, 1);
+
+    // artifacts: zips and gzipped reports only; a job's own needs only
+    let r = start(json!({"kind": "artifact", "file_type": "archive", "file_format": "tar", "filename": "a.tar", "size": 1})).await.unwrap();
+    assert_eq!(r.status(), 400);
+    let r = http.get(url(&format!("artifacts/{}", job.id))).header(JOB_TOKEN_HEADER, &job.token).send().await.unwrap();
+    assert_eq!(r.status(), 403, "it doesn't need itself");
+
+    executor.release.notify_one();
+    eventually("the job to succeed", Duration::from_secs(20), || async { (the_build(&srv).await.status == "success").then_some(()) }).await;
+    // a job that ended can't send any more
+    let r = start(json!({"kind": "cache", "key": key, "size": 4, "sha256": "11"})).await.unwrap();
+    assert!(r.status().is_client_error(), "{}", r.status());
     stop.send(()).unwrap();
     tokio::time::timeout(Duration::from_secs(5), runner).await.unwrap().unwrap().unwrap();
 }

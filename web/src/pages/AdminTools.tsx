@@ -202,6 +202,7 @@ const KINDS: { key: keyof S["StorageKinds"]; label: string; store?: "disk" | "bl
   { key: "repositories", label: "Git repositories", store: "disk" },
   { key: "lfs", label: "Git LFS", store: "blobs" },
   { key: "artifacts", label: "CI artifacts", store: "blobs" },
+  { key: "ci_caches", label: "CI caches", store: "blobs" },
   { key: "job_logs_archived", label: "Job logs (archived)", store: "blobs" },
   { key: "job_logs_live", label: "Job logs (in the database)" },
   { key: "registry", label: "Container registry", store: "blobs" },

@@ -329,6 +329,12 @@ pub struct CiConfig {
     pub max_artifact_bytes_per_project: u64,
     /// When `artifacts:expire_in` is not set (GitLab's default is 30 days).
     pub default_artifact_expire_in: String,
+    /// Largest cache a Forgust runner may share through the server.
+    pub max_cache_bytes: u64,
+    /// Shared caches one project keeps: past it, the least recently used go.
+    pub max_cache_bytes_per_project: u64,
+    /// Shared caches unused this many days are dropped.
+    pub cache_unused_days: u32,
     /// A running job whose runner stays silent this long is failed.
     pub stuck_timeout_secs: u64,
     /// A job whose log grows past this fails (GitLab's default limit is 100 MB too).
@@ -354,6 +360,9 @@ impl Default for CiConfig {
             max_artifact_bytes: 1 << 30,
             max_artifact_bytes_per_project: 20 << 30,
             default_artifact_expire_in: "30 days".into(),
+            max_cache_bytes: 5 << 30,
+            max_cache_bytes_per_project: 10 << 30,
+            cache_unused_days: 14,
             stuck_timeout_secs: 3600,
             max_trace_bytes: 100 << 20,
             runner_heartbeat_secs: 15,

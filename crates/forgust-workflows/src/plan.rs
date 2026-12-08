@@ -62,6 +62,10 @@ pub struct PlannedJob {
     pub services: Vec<proto::Service>,
     pub env: Vec<EnvVar>,
     pub steps: Vec<proto::Step>,
+    /// Cache keys made from files at the commit, which the server hashes:
+    /// (the step's id, the files). The step's key is the prefix until then.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub cache_files: Vec<(String, Vec<String>)>,
 }
 
 impl PlannedJob {
@@ -401,11 +405,49 @@ impl Planner<'_> {
                 continue_on_error: false,
             });
         }
+        let mut cache_files = Vec::new();
+        let mut caches = Vec::new();
+        for (i, c) in job.caches.iter().enumerate() {
+            let Some(cache) = self.cache(c, combo) else { continue };
+            let files = |s: &CacheSpec| match &s.key {
+                CacheKey::Files { files, .. } => Some(files.clone()),
+                CacheKey::Text(_) => None,
+            };
+            if caches.iter().any(|(o, k): &(&CacheSpec, proto::Cache)| k.key == cache.key && files(o) == files(c)) {
+                self.errs.push(Error::invalid(c.pos, &c.path, format!("another cache of this job has the key `{}`", cache.key)));
+                continue;
+            }
+            if c.policy.pulls() {
+                let id = fresh_id(&format!("cache-restore-{}", i + 1), &mut taken);
+                if let CacheKey::Files { files, .. } = &c.key {
+                    cache_files.push((id.clone(), files.clone()));
+                }
+                let name = format!("Restore cache {}", cache_label(c, &cache));
+                steps.push(transfer_step(id, name, StepKind::RestoreCache(cache.clone()), When::Success));
+            }
+            caches.push((c, cache));
+        }
         let all = job.steps.iter().map(|s| (s, false)).chain(job.after.iter().map(|s| (s, true)));
         for (i, (s, after)) in all.enumerate() {
             if let Some(step) = self.step(s, combo, &mut taken, i + 1, after) {
                 steps.push(step);
             }
+        }
+        for (i, (c, cache)) in caches.into_iter().enumerate() {
+            if c.policy.pushes() {
+                let id = fresh_id(&format!("cache-save-{}", i + 1), &mut taken);
+                if let CacheKey::Files { files, .. } = &c.key {
+                    cache_files.push((id.clone(), files.clone()));
+                }
+                let name = format!("Save cache {}", cache_label(c, &cache));
+                steps.push(transfer_step(id, name, StepKind::SaveCache(cache), on_outcome(c.when)));
+            }
+        }
+        if let Some(a) = &job.artifacts
+            && let Some(artifacts) = self.artifacts(a, combo)
+        {
+            let id = fresh_id("artifacts-upload", &mut taken);
+            steps.push(transfer_step(id, "Upload artifacts".into(), StepKind::UploadArtifacts(artifacts), on_outcome(a.when)));
         }
 
         let planned = PlannedJob {
@@ -422,8 +464,41 @@ impl Planner<'_> {
             services,
             env,
             steps,
+            cache_files,
         };
         Some((planned, status_when))
+    }
+
+    fn paths(&mut self, paths: &[Text], exclude: &[Text], combo: Option<&[(String, String)]>) -> Option<proto::Paths> {
+        let paths = paths.iter().map(|t| self.render(t, combo)).collect::<Option<Vec<_>>>()?;
+        let exclude = exclude.iter().map(|t| self.render(t, combo)).collect::<Option<Vec<_>>>()?;
+        Some(proto::Paths { paths, exclude })
+    }
+
+    /// A cache with its key rendered, or the prefix of a key made from files.
+    fn cache(&mut self, c: &CacheSpec, combo: Option<&[(String, String)]>) -> Option<proto::Cache> {
+        let (key, at) = match &c.key {
+            CacheKey::Text(t) => (self.render(t, combo)?, t),
+            CacheKey::Files { prefix: Some(t), .. } => (self.render(t, combo)?, t),
+            CacheKey::Files { prefix: None, .. } => (String::new(), &Text { value: String::new(), pos: c.pos, path: c.path.clone() }),
+        };
+        let key = key.trim().to_owned();
+        let files_key = matches!(c.key, CacheKey::Files { .. });
+        if let Err(e) = check_cache_key(&key, files_key) {
+            self.errs.push(Error::invalid(at.pos, &at.path, e));
+            return None;
+        }
+        Some(proto::Cache { key, files: self.paths(&c.paths, &c.exclude, combo)? })
+    }
+
+    fn artifacts(&mut self, a: &ArtifactsSpec, combo: Option<&[(String, String)]>) -> Option<proto::Artifacts> {
+        let archive = if a.paths.is_empty() { None } else { Some(self.paths(&a.paths, &a.exclude, combo)?) };
+        let mut reports = Vec::new();
+        for (file_type, paths) in &a.reports {
+            let paths = paths.iter().map(|t| self.render(t, combo)).collect::<Option<Vec<_>>>()?;
+            reports.push(proto::Report { file_type: file_type.clone(), paths });
+        }
+        Some(proto::Artifacts { archive, reports, expire_in: a.expire_in.clone() })
     }
 
     fn step(
@@ -572,6 +647,22 @@ pub fn plan(wf: &Workflow, ctx: &Context) -> Result<Vec<PlannedJob>, Errors> {
             if skipped {
                 continue;
             }
+            // the archives of its needs that keep one, after the checkout and the caches
+            let keeps = |need: &str| wf.jobs.get(need).and_then(|j| j.artifacts.as_ref()).is_some_and(|a| !a.paths.is_empty());
+            let from: Vec<proto::ArtifactSource> = job
+                .needs
+                .iter()
+                .filter(|(need, _)| keeps(need) && !job.needs_no_artifacts.contains(need))
+                .flat_map(|(need, _)| planned_names.get(need).into_iter().flatten())
+                .map(|name| proto::ArtifactSource { id: 0, name: name.clone() })
+                .collect();
+            if !from.is_empty() {
+                let at = planned.steps.iter().position(|s| !matches!(s.kind, StepKind::Checkout(_) | StepKind::RestoreCache(_)));
+                let mut taken: Vec<String> = planned.steps.iter().map(|s| s.id.clone()).collect();
+                let id = fresh_id("artifacts-download", &mut taken);
+                let step = transfer_step(id, "Download artifacts".into(), StepKind::DownloadArtifacts { from }, When::Success);
+                planned.steps.insert(at.unwrap_or(planned.steps.len()), step);
+            }
             planned.needs = needs;
             if out.iter().any(|o| o.name == planned.name) {
                 p.errs.push(Error::invalid(
@@ -587,6 +678,43 @@ pub fn plan(wf: &Workflow, ctx: &Context) -> Result<Vec<PlannedJob>, Errors> {
         planned_names.insert(job.key.clone(), names);
     }
     if p.errs.is_empty() { Ok(out) } else { Err(with_file(p.errs)) }
+}
+
+fn transfer_step(id: String, name: String, kind: StepKind, when: When) -> proto::Step {
+    proto::Step { id, name, kind, env: vec![], working_directory: None, timeout_secs: None, when, continue_on_error: false }
+}
+
+/// The key, or for a key made from files, its prefix and the files.
+fn cache_label(c: &CacheSpec, cache: &proto::Cache) -> String {
+    match &c.key {
+        CacheKey::Files { files, .. } if cache.key.is_empty() => format!("({})", files.join(", ")),
+        CacheKey::Files { files, .. } => format!("{} ({})", cache.key, files.join(", ")),
+        CacheKey::Text(_) => cache.key.clone(),
+    }
+}
+
+fn on_outcome(o: OnOutcome) -> When {
+    match o {
+        OnOutcome::Success => When::Success,
+        OnOutcome::Failure => When::Failure,
+        OnOutcome::Always => When::Always,
+    }
+}
+
+/// A cache key names a file on the runner and a blob on the server: no `/`,
+/// nothing hidden, not too long. A key made from files may have an empty
+/// prefix (the server adds the files' hash).
+fn check_cache_key(key: &str, files: bool) -> Result<(), String> {
+    if key.is_empty() && !files {
+        return Err("the cache key is empty".into());
+    }
+    if key.len() > 200 {
+        return Err("a cache key has at most 200 characters".into());
+    }
+    if key.contains(['/', '\\']) || key.starts_with('.') || key.chars().any(char::is_control) {
+        return Err(format!("`{key}`: a cache key has no `/` or `\\`, doesn't start with `.`, and has no control characters"));
+    }
+    Ok(())
 }
 
 #[cfg(test)]

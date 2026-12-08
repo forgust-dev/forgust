@@ -17,6 +17,8 @@ path = "src/main.rs"
 forgust-runner-protocol.workspace = true
 serde_json.workspace = true
 libc = "0.2"
+# transfer steps' tars; no xattrs, nothing beyond plain files and links
+tar = { version = "0.4", default-features = false }
 
 [dev-dependencies]
 tempfile = "3"

@@ -48,7 +48,7 @@ pub const SYSTEM_ID: &str = "forgust-runner";
 const MAX_MESSAGE: usize = 16 << 20;
 
 pub fn router() -> Router<AppState> {
-    Router::new().route("/register", post(register)).route("/connect", get(connect))
+    Router::new().route("/register", post(register)).route("/connect", get(connect)).merge(crate::ci::transfers::router())
 }
 
 // ---------------------------------------------------------------- connected runners

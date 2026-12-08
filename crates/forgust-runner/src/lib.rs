@@ -12,6 +12,7 @@ pub mod docker;
 pub mod executor;
 pub mod key;
 pub mod register;
+pub mod transfer;
 
 /// This runner's version, sent in `Hello` and at registration.
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");

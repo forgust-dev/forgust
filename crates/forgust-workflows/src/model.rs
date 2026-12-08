@@ -132,6 +132,9 @@ pub struct Job {
     pub pos: Pos,
     pub name: Option<Text>,
     pub needs: Vec<(String, Pos)>,
+    /// Jobs of `needs` whose artifacts this one doesn't download
+    /// (`{ job: build, artifacts: false }`).
+    pub needs_no_artifacts: Vec<String>,
     pub condition: Option<Condition>,
     pub when: JobWhen,
     pub allow_failure: AllowFailure,
@@ -148,6 +151,69 @@ pub struct Job {
     pub steps: Vec<StepSpec>,
     /// Steps that run whatever happened (`after_script`).
     pub after: Vec<StepSpec>,
+    pub artifacts: Option<ArtifactsSpec>,
+    pub caches: Vec<CacheSpec>,
+}
+
+/// When a job's artifacts are uploaded or its cache saved, by how it went.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum OnOutcome {
+    #[default]
+    Success,
+    Failure,
+    Always,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct ArtifactsSpec {
+    pub pos: Pos,
+    pub paths: Vec<Text>,
+    pub exclude: Vec<Text>,
+    pub when: OnOutcome,
+    /// As written (`30 days`, `never`), checked.
+    pub expire_in: Option<String>,
+    /// (the server's artifact type, paths)
+    pub reports: Vec<(String, Vec<Text>)>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct CacheSpec {
+    pub pos: Pos,
+    pub path: String,
+    pub key: CacheKey,
+    pub paths: Vec<Text>,
+    pub exclude: Vec<Text>,
+    pub policy: CachePolicy,
+    pub when: OnOutcome,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum CacheKey {
+    Text(Text),
+    /// Changes when any of these files changes at the commit: the server
+    /// hashes them, after `prefix`.
+    Files {
+        files: Vec<String>,
+        prefix: Option<Text>,
+    },
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum CachePolicy {
+    #[default]
+    PullPush,
+    Pull,
+    Push,
+}
+
+impl CachePolicy {
+    pub fn pulls(self) -> bool {
+        self != CachePolicy::Push
+    }
+
+    pub fn pushes(self) -> bool {
+        self != CachePolicy::Pull
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
