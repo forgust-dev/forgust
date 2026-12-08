@@ -301,3 +301,44 @@ async fn stopping_waits_for_jobs_to_clean_up() {
     // canceled, and its cleanup over, before the runner returned
     assert_eq!(*cleaned.lock().unwrap(), vec![JobId(4)]);
 }
+
+#[tokio::test]
+async fn draining_finishes_the_running_jobs_then_stops() {
+    let s = setup().await;
+    let executor = Arc::new(FakeExecutor::default());
+    let (canceled, cleaned) = (executor.canceled.clone(), executor.cleaned.clone());
+    let (drain, drained) = tokio::sync::oneshot::channel::<()>();
+    let runner = tokio::spawn(forgust_runner::connection::run_until(
+        s.cfg.clone(),
+        Some(executor.clone()),
+        async {
+            let _ = drained.await;
+        },
+        std::future::pending(),
+    ));
+
+    let mut ws = accept(&s).await;
+    send(&mut ws, &welcome()).await;
+    send(&mut ws, &ServerMsg::Assign { job: Box::new(job(6)) }).await;
+    assert_eq!(recv_next(&mut ws).await, RunnerMsg::Accept { job: JobId(6) });
+
+    // the first signal: no free slot from now on, the job goes on
+    drain.send(()).unwrap();
+    loop {
+        match recv(&mut ws).await {
+            RunnerMsg::Capacity { executors } if executors.iter().all(|e| e.slots_free == 0) => break,
+            _ => continue,
+        }
+    }
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    assert!(!runner.is_finished(), "still running its job");
+    assert!(canceled.lock().unwrap().is_empty());
+
+    // it ends; once the server has it, the runner stops
+    executor.release.notify_one();
+    let RunnerMsg::Finished(f) = recv_next(&mut ws).await else { panic!("expected finished") };
+    assert_eq!((f.job, f.outcome), (JobId(6), Outcome::Success));
+    send(&mut ws, &ServerMsg::Recorded { job: JobId(6) }).await;
+    tokio::time::timeout(Duration::from_secs(5), runner).await.unwrap().unwrap().unwrap();
+    assert_eq!((canceled.lock().unwrap().len(), cleaned.lock().unwrap().clone()), (0, vec![JobId(6)]));
+}

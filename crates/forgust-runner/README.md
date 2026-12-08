@@ -17,7 +17,7 @@ docker run --rm -v forgust-runner:/etc/forgust-runner ghcr.io/forgust-dev/forgus
   register --url https://git.example.com --token glrt-…
 
 # 2. run: jobs go to the engine whose socket is mounted
-docker run -d --name forgust-runner --restart unless-stopped \
+docker run -d --name forgust-runner --restart unless-stopped --stop-timeout 3600 \
   -v /var/run/docker.sock:/var/run/docker.sock \
   -v forgust-runner:/etc/forgust-runner ghcr.io/forgust-dev/forgust-runner
 ```
@@ -28,6 +28,14 @@ with its key.
 
 Outside a container, put `forgust-runner` and `forgust-runner-agent` in the
 same directory, then run `forgust-runner register …` and `forgust-runner run`.
+
+### Stopping
+
+The first SIGTERM or SIGINT drains the runner: it takes no more jobs, lets
+the running ones finish, reports them, and exits. A second one cancels them,
+waits for their cleanup and exits. `docker stop` kills a container 10 s after
+SIGTERM unless told otherwise, hence `--stop-timeout` above (an hour, the
+default job timeout); under systemd, set `TimeoutStopSec` the same way.
 
 **Mounting the engine's socket gives root on that host.** Run the runner on
 a machine meant for CI, or use rootless Podman.

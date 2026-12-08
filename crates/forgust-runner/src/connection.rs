@@ -16,7 +16,8 @@ use forgust_runner_protocol::message::{
     ExecutorInfo, ExecutorKind, Finished, Hello, Phase, Platform, RefuseReason, ResumeAction, ResumeJob, Welcome,
 };
 use forgust_runner_protocol::{CONNECT_PATH, PROTOCOL_VERSION, RunnerMsg, ServerMsg, frame};
-use futures::{SinkExt, StreamExt};
+use futures::future::FusedFuture;
+use futures::{FutureExt as _, SinkExt, StreamExt};
 use tokio_tungstenite::tungstenite::Message;
 use tracing::{debug, info, warn};
 
@@ -62,11 +63,25 @@ pub async fn run(cfg: Config, shutdown: impl Future<Output = ()>) -> Result<()> 
 
 /// [`run`], with the executor that runs the jobs.
 pub async fn run_with(cfg: Config, executor: Option<Arc<dyn Executor>>, shutdown: impl Future<Output = ()>) -> Result<()> {
+    run_until(cfg, executor, std::future::pending(), shutdown).await
+}
+
+/// [`run_with`], drained when `drain` resolves: no more jobs, and the process
+/// ends once those running have finished and been reported (`shutdown` still
+/// stops them at once).
+pub async fn run_until(
+    cfg: Config,
+    executor: Option<Arc<dyn Executor>>,
+    drain: impl Future<Output = ()>,
+    shutdown: impl Future<Output = ()>,
+) -> Result<()> {
     let key = RunnerKey::load(&cfg.key_file)?;
     let url = ws_url(&cfg.url)?;
     let (tx, events) = mpsc::unbounded_channel();
     let mut jobs = Jobs { executor, running: HashMap::new(), tx, events, draining: false };
-    let result = connect_loop(&cfg, &key, &url, &mut jobs, shutdown).await;
+    let drain = drain.fuse();
+    tokio::pin!(drain);
+    let result = connect_loop(&cfg, &key, &url, &mut jobs, &mut drain, shutdown).await;
     stop_jobs(&mut jobs).await;
     result
 }
@@ -187,13 +202,20 @@ impl Jobs {
     }
 }
 
-async fn connect_loop(cfg: &Config, key: &RunnerKey, url: &str, jobs: &mut Jobs, shutdown: impl Future<Output = ()>) -> Result<()> {
+async fn connect_loop(
+    cfg: &Config,
+    key: &RunnerKey,
+    url: &str,
+    jobs: &mut Jobs,
+    drain: &mut (impl FusedFuture<Output = ()> + Unpin),
+    shutdown: impl Future<Output = ()>,
+) -> Result<()> {
     tokio::pin!(shutdown);
     let mut delay = BACKOFF_MIN;
     loop {
         let mut welcomed = false;
         let result = tokio::select! {
-            r = session(cfg, key, url, &mut welcomed, jobs) => r,
+            r = session(cfg, key, url, &mut welcomed, jobs, drain) => r,
             () = &mut shutdown => {
                 info!("stopping");
                 return Ok(());
@@ -204,7 +226,7 @@ async fn connect_loop(cfg: &Config, key: &RunnerKey, url: &str, jobs: &mut Jobs,
         }
         match result {
             Ok(End::Drained) => {
-                info!("drained by the server: stopping");
+                info!("drained: stopping");
                 return Ok(());
             }
             Ok(End::Closed) => info!("connection closed by the server"),
@@ -217,6 +239,15 @@ async fn connect_loop(cfg: &Config, key: &RunnerKey, url: &str, jobs: &mut Jobs,
         info!("reconnecting in {:.1}s", wait.as_secs_f32());
         tokio::select! {
             () = tokio::time::sleep(wait) => {}
+            () = &mut *drain, if !jobs.draining => {
+                // the jobs still running are reported after the reconnect
+                jobs.draining = true;
+                if jobs.running.is_empty() {
+                    info!("drained: stopping");
+                    return Ok(());
+                }
+                info!(jobs = jobs.running.len(), "no more jobs: stopping once those running are done");
+            }
             () = &mut shutdown => {
                 info!("stopping");
                 return Ok(());
@@ -226,7 +257,14 @@ async fn connect_loop(cfg: &Config, key: &RunnerKey, url: &str, jobs: &mut Jobs,
     }
 }
 
-async fn session(cfg: &Config, key: &RunnerKey, url: &str, welcomed: &mut bool, jobs: &mut Jobs) -> Result<End, SessionError> {
+async fn session(
+    cfg: &Config,
+    key: &RunnerKey,
+    url: &str,
+    welcomed: &mut bool,
+    jobs: &mut Jobs,
+    drain: &mut (impl FusedFuture<Output = ()> + Unpin),
+) -> Result<End, SessionError> {
     let (ws, _) = tokio::time::timeout(HANDSHAKE_TIMEOUT, tokio_tungstenite::connect_async(url))
         .await
         .map_err(|_| SessionError::Protocol(format!("no answer from {url}")))?
@@ -278,6 +316,17 @@ async fn session(cfg: &Config, key: &RunnerKey, url: &str, welcomed: &mut bool, 
         tokio::select! {
             _ = heartbeat.tick() => {
                 tx.send(send(RunnerMsg::Heartbeat)).await.context("sending a heartbeat")?;
+            }
+            () = &mut *drain, if !jobs.draining => {
+                jobs.draining = true;
+                if jobs.running.is_empty() {
+                    return Ok(End::Drained);
+                }
+                info!(jobs = jobs.running.len(), "no more jobs: stopping once those running are done");
+                // no free slot from now on (until resumed, the server hears it then)
+                if resuming.is_empty() {
+                    tx.send(send(RunnerMsg::Capacity { executors: jobs.executors() })).await.context("sending capacity")?;
+                }
             }
             _ = log_batch.tick() => {
                 for (job, r) in jobs.running.iter_mut().filter(|(job, r)| !r.abandoned && !resuming.contains(*job)) {

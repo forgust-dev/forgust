@@ -79,7 +79,7 @@ function RegisterHelp({ token }: { token: string }) {
   const image = "ghcr.io/forgust-dev/forgust-runner";
   const cmd =
     kind === "forgust"
-      ? `docker run --rm -v forgust-runner:/etc/forgust-runner ${image} \\\n  register --url ${url} --token ${token}\n\ndocker run -d --name forgust-runner --restart unless-stopped \\\n  -v /var/run/docker.sock:/var/run/docker.sock \\\n  -v forgust-runner:/etc/forgust-runner ${image}`
+      ? `docker run --rm -v forgust-runner:/etc/forgust-runner ${image} \\\n  register --url ${url} --token ${token}\n\ndocker run -d --name forgust-runner --restart unless-stopped --stop-timeout 3600 \\\n  -v /var/run/docker.sock:/var/run/docker.sock \\\n  -v forgust-runner:/etc/forgust-runner ${image}`
       : `gitlab-runner register --non-interactive \\\n  --url ${url} \\\n  --token ${token} \\\n  --executor docker --docker-image alpine:3.20`;
   return (
     <div className="stack" style={{ gap: 8 }}>

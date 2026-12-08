@@ -64,23 +64,34 @@ async fn main() -> Result<()> {
                 tracing::warn!("no executor (docker.slots = 0): every job will be rejected");
                 None
             };
-            connection::run_with(cfg, executor, shutdown()).await
+            // the first SIGTERM or SIGINT drains, a second one stops the jobs
+            let signals = signals();
+            let at_least = |n: u32| {
+                let mut count = signals.clone();
+                async move {
+                    let _ = count.wait_for(|c| *c >= n).await;
+                }
+            };
+            connection::run_until(cfg, executor, at_least(1), at_least(2)).await
         }
     }
 }
 
-/// Resolves on SIGINT or SIGTERM.
-async fn shutdown() {
-    let term = async {
-        match tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate()) {
-            Ok(mut s) => {
-                s.recv().await;
+/// How many times SIGINT or SIGTERM came, counted by a task of its own.
+fn signals() -> tokio::sync::watch::Receiver<u32> {
+    let (tx, rx) = tokio::sync::watch::channel(0u32);
+    tokio::spawn(async move {
+        let mut term = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate()).ok();
+        loop {
+            tokio::select! {
+                r = tokio::signal::ctrl_c() => if r.is_err() { std::future::pending::<()>().await },
+                Some(()) = async { match term.as_mut() { Some(t) => t.recv().await, None => std::future::pending().await } } => {}
             }
-            Err(_) => std::future::pending().await,
+            tx.send_modify(|c| *c += 1);
+            if *tx.borrow() == 1 {
+                tracing::info!("stopping after the running jobs; send the signal again to cancel them now");
+            }
         }
-    };
-    tokio::select! {
-        _ = tokio::signal::ctrl_c() => {}
-        _ = term => {}
-    }
+    });
+    rx
 }
