@@ -14663,6 +14663,29 @@
           }
         }
       },
+      "ExecutorSlots": {
+        "type": "object",
+        "description": "An executor of a Forgust runner's machine and its slots, as it last said.",
+        "required": [
+          "kind",
+          "slots_total",
+          "slots_free"
+        ],
+        "properties": {
+          "kind": {
+            "type": "string",
+            "description": "`docker`, `micro_vm`, `kubernetes` or `host`."
+          },
+          "slots_free": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "slots_total": {
+            "type": "integer",
+            "format": "int64"
+          }
+        }
+      },
       "ExposedProject": {
         "type": "object",
         "description": "Projects with open critical or high findings on their default branch.",
@@ -22401,8 +22424,7 @@
             "type": "boolean"
           },
           "runner_type": {
-            "type": "string",
-            "description": "`gitlab` (gitlab-runner, also a runner whose token is not used yet) or\n`forgust` (registered with forgust-runner)."
+            "$ref": "#/components/schemas/RunnerType"
           },
           "tags": {
             "type": "array",
@@ -22609,9 +22631,9 @@
               "null"
             ],
             "items": {
-              "type": "object"
+              "$ref": "#/components/schemas/ExecutorSlots"
             },
-            "description": "Forgust runners: its executors and their slots, as it last said\n(`[{\"kind\":\"docker\",\"slots_total\":4,\"slots_free\":3}]`)."
+            "description": "Forgust runners: its executors and their slots, as it last said."
           },
           "id": {
             "type": "integer",
@@ -22641,6 +22663,14 @@
             "type": "string"
           }
         }
+      },
+      "RunnerType": {
+        "type": "string",
+        "description": "Which runner software a runner is, and so which pipelines it takes.",
+        "enum": [
+          "gitlab",
+          "forgust"
+        ]
       },
       "ScanningBody": {
         "type": "object",

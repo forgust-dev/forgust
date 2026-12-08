@@ -74,7 +74,7 @@ async fn authed_runner(state: &AppState, token: &str) -> Result<Runner, Response
     match forgust_db::ci::runner_by_token(&state.db, &crypto::token_hash(token)).await {
         // never a Forgust runner's: its jobs go over its own connection (its
         // token was spent when it registered, and a reset unregisters it)
-        Ok(Some(r)) if r.runner_type == "forgust" => Err(forbidden()),
+        Ok(Some(r)) if r.runner_type == forgust_db::ci::RunnerType::Forgust => Err(forbidden()),
         Ok(Some(r)) => Ok(r),
         Ok(None) => Err(forbidden()),
         Err(e) => Err(internal(e)),
@@ -251,19 +251,14 @@ enum Claimed {
     Failed,
 }
 
-/// Claim a job of `runner_type` and give it a job token, in one short
+/// Claim a job for `runner` and give it a job token, in one short
 /// transaction. A job with no user (jobs run as a person) is failed and the
 /// next one looked at. Shared by gitlab-runner's long poll and the Forgust
 /// runners' dispatch.
-pub(crate) async fn claim_with_token(
-    state: &AppState,
-    runner: &Runner,
-    manager_id: i64,
-    runner_type: &str,
-) -> anyhow::Result<Option<(Build, String)>> {
+pub(crate) async fn claim_with_token(state: &AppState, runner: &Runner, manager_id: i64) -> anyhow::Result<Option<(Build, String)>> {
     let (mut tx, mut build) = loop {
         let mut tx = state.db.begin().await?;
-        let Some(build) = forgust_db::ci::claim(&mut tx, runner, manager_id, runner_type).await? else { return Ok(None) };
+        let Some(build) = forgust_db::ci::claim(&mut tx, runner, manager_id).await? else { return Ok(None) };
         if build.user_id.is_some() {
             break (tx, build);
         }
@@ -307,7 +302,7 @@ async fn started_in(state: &AppState, build: &Build, pipeline: &forgust_db::ci::
 /// payload outside it. A job whose payload cannot be built is failed, so it
 /// never sits at the head of the queue making every runner poll fail.
 async fn try_claim(state: &AppState, runner: &Runner, manager_id: i64) -> anyhow::Result<Claimed> {
-    let Some((build, token)) = claim_with_token(state, runner, manager_id, "gitlab").await? else { return Ok(Claimed::Empty) };
+    let Some((build, token)) = claim_with_token(state, runner, manager_id).await? else { return Ok(Claimed::Empty) };
     match job_payload(state, runner, &build, &token).await {
         Ok((body, pipeline)) => {
             started_in(state, &build, &pipeline).await?;

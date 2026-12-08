@@ -33,12 +33,9 @@ export function runnerIcon(r: S["RunnerDto"]) {
   return r.status === "online" ? "st-success" : r.status === "paused" ? "st-manual" : "st-skipped";
 }
 
-type Executor = { kind: string; slots_total: number; slots_free: number };
-const executorsOf = (m: S["ManagerDto"]) => (m.executors ?? []) as unknown as Executor[];
-
 /** Jobs at once it runs, used of total (a Forgust runner's machine, connected). */
 export function slotsOf(m: S["ManagerDto"]) {
-  const ex = executorsOf(m);
+  const ex = m.executors ?? [];
   if (!ex.length) return null;
   const total = ex.reduce((n, e) => n + e.slots_total, 0);
   const free = ex.reduce((n, e) => n + e.slots_free, 0);

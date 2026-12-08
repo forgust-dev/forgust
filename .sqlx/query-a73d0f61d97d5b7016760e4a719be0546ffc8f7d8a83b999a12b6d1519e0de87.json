@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT r.id, r.kind, r.group_id, r.project_id, r.description, r.token_last4, r.tags, r.run_untagged, r.protected_only,\n                r.paused, r.maximum_timeout_secs, r.created_at, r.contacted_at, r.runner_type\n         FROM ci_runners r, projects p JOIN namespaces n ON n.id = p.namespace_id\n         LEFT JOIN ci_project_settings s ON s.project_id = p.id\n         WHERE p.id = $1\n           AND (r.project_id = p.id\n                OR r.group_id = ANY (n.traversal_ids)\n                OR (r.kind = 'instance' AND coalesce(s.instance_runners_enabled, true)))\n         ORDER BY r.kind = 'project' DESC, r.kind = 'group' DESC, r.id",
+  "query": "SELECT id, kind, group_id, project_id, description, token_last4, tags, run_untagged, protected_only, paused,\n                maximum_timeout_secs, created_at, contacted_at, runner_type AS \"runner_type: RunnerType\"\n         FROM ci_runners WHERE id = $1",
   "describe": {
     "columns": [
       {
@@ -148,7 +148,7 @@
       },
       {
         "ordinal": 13,
-        "name": "runner_type",
+        "name": "runner_type: RunnerType",
         "type_info": "Text",
         "origin": {
           "Table": {
@@ -180,5 +180,5 @@
       false
     ]
   },
-  "hash": "f8a571699e229ed412c8136188ba03adab1052be5d498bebb1a48299eafa54c2"
+  "hash": "a73d0f61d97d5b7016760e4a719be0546ffc8f7d8a83b999a12b6d1519e0de87"
 }

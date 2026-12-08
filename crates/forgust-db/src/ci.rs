@@ -109,9 +109,38 @@ pub struct Runner {
     pub maximum_timeout_secs: Option<i32>,
     pub created_at: DateTime<Utc>,
     pub contacted_at: Option<DateTime<Utc>>,
-    /// `gitlab` (gitlab-runner, also a runner whose token is not used yet) or
-    /// `forgust` (registered with forgust-runner).
-    pub runner_type: String,
+    pub runner_type: RunnerType,
+}
+
+/// Which runner software a runner is, and so which pipelines it takes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, serde::Deserialize, sqlx::Type, utoipa::ToSchema)]
+#[sqlx(type_name = "text", rename_all = "lowercase")]
+#[serde(rename_all = "lowercase")]
+pub enum RunnerType {
+    /// gitlab-runner, for `.gitlab-ci.yml` pipelines; also a runner whose
+    /// token is not used yet.
+    Gitlab,
+    /// Registered with forgust-runner, for `.forgust/workflows` pipelines.
+    Forgust,
+}
+
+impl RunnerType {
+    /// As stored (`ci_runners.runner_type`, `ci_pending_jobs.runner_type`).
+    pub fn as_str(self) -> &'static str {
+        match self {
+            RunnerType::Gitlab => "gitlab",
+            RunnerType::Forgust => "forgust",
+        }
+    }
+}
+
+/// An executor of a Forgust runner's machine and its slots, as it last said.
+#[derive(Debug, Clone, Serialize, serde::Deserialize, utoipa::ToSchema)]
+pub struct ExecutorSlots {
+    /// `docker`, `micro_vm`, `kubernetes` or `host`.
+    pub kind: String,
+    pub slots_total: i64,
+    pub slots_free: i64,
 }
 
 pub struct NewRunner<'a> {
@@ -155,7 +184,7 @@ pub async fn runner_by_token(e: impl PgExecutor<'_>, hash: &[u8]) -> Result<Opti
     sqlx::query_as!(
         Runner,
         "SELECT id, kind, group_id, project_id, description, token_last4, tags, run_untagged, protected_only, paused,
-                maximum_timeout_secs, created_at, contacted_at, runner_type
+                maximum_timeout_secs, created_at, contacted_at, runner_type AS \"runner_type: RunnerType\"
          FROM ci_runners WHERE token_hash = $1",
         hash
     )
@@ -167,7 +196,7 @@ pub async fn runner(e: impl PgExecutor<'_>, id: i64) -> Result<Option<Runner>> {
     sqlx::query_as!(
         Runner,
         "SELECT id, kind, group_id, project_id, description, token_last4, tags, run_untagged, protected_only, paused,
-                maximum_timeout_secs, created_at, contacted_at, runner_type
+                maximum_timeout_secs, created_at, contacted_at, runner_type AS \"runner_type: RunnerType\"
          FROM ci_runners WHERE id = $1",
         id
     )
@@ -181,7 +210,7 @@ pub async fn runners_for_project(e: impl PgExecutor<'_>, project_id: i64) -> Res
     sqlx::query_as!(
         Runner,
         "SELECT r.id, r.kind, r.group_id, r.project_id, r.description, r.token_last4, r.tags, r.run_untagged, r.protected_only,
-                r.paused, r.maximum_timeout_secs, r.created_at, r.contacted_at, r.runner_type
+                r.paused, r.maximum_timeout_secs, r.created_at, r.contacted_at, r.runner_type AS \"runner_type: RunnerType\"
          FROM ci_runners r, projects p JOIN namespaces n ON n.id = p.namespace_id
          LEFT JOIN ci_project_settings s ON s.project_id = p.id
          WHERE p.id = $1
@@ -199,7 +228,7 @@ pub async fn runners_of_group(e: impl PgExecutor<'_>, group_id: i64) -> Result<V
     sqlx::query_as!(
         Runner,
         "SELECT id, kind, group_id, project_id, description, token_last4, tags, run_untagged, protected_only, paused,
-                maximum_timeout_secs, created_at, contacted_at, runner_type
+                maximum_timeout_secs, created_at, contacted_at, runner_type AS \"runner_type: RunnerType\"
          FROM ci_runners WHERE group_id = $1 ORDER BY id",
         group_id
     )
@@ -211,7 +240,7 @@ pub async fn instance_runners(e: impl PgExecutor<'_>) -> Result<Vec<Runner>> {
     sqlx::query_as!(
         Runner,
         "SELECT id, kind, group_id, project_id, description, token_last4, tags, run_untagged, protected_only, paused,
-                maximum_timeout_secs, created_at, contacted_at, runner_type
+                maximum_timeout_secs, created_at, contacted_at, runner_type AS \"runner_type: RunnerType\"
          FROM ci_runners WHERE kind = 'instance' ORDER BY id"
     )
     .fetch_all(e)
@@ -286,10 +315,9 @@ pub struct RunnerManager {
     pub contacted_at: DateTime<Utc>,
     /// Forgust runners: the name in its config (the host's by default).
     pub name: String,
-    /// Forgust runners: its executors and their slots, as it last said
-    /// (`[{"kind":"docker","slots_total":4,"slots_free":3}]`).
-    #[schema(value_type = Option<Vec<Object>>)]
-    pub executors: Option<serde_json::Value>,
+    /// Forgust runners: its executors and their slots, as it last said.
+    #[schema(value_type = Option<Vec<ExecutorSlots>>)]
+    pub executors: Option<sqlx::types::Json<Vec<ExecutorSlots>>>,
     /// Forgust runners: when its current (or last) connection started and ended.
     pub connected_at: Option<DateTime<Utc>>,
     pub disconnected_at: Option<DateTime<Utc>>,
@@ -337,7 +365,7 @@ pub async fn managers(e: impl PgExecutor<'_>, runner_id: i64) -> Result<Vec<Runn
     sqlx::query_as!(
         RunnerManager,
         "SELECT id, runner_id, system_id, version, revision, platform, architecture, executor, ip_address, created_at, contacted_at,
-                name, executors, connected_at, disconnected_at
+                name, executors AS \"executors: sqlx::types::Json<Vec<ExecutorSlots>>\", connected_at, disconnected_at
          FROM ci_runner_managers WHERE runner_id = $1 ORDER BY contacted_at DESC",
         runner_id
     )
@@ -350,7 +378,7 @@ pub async fn managers_of(e: impl PgExecutor<'_>, runner_ids: &[i64]) -> Result<V
     sqlx::query_as!(
         RunnerManager,
         "SELECT id, runner_id, system_id, version, revision, platform, architecture, executor, ip_address, created_at, contacted_at,
-                name, executors, connected_at, disconnected_at
+                name, executors AS \"executors: sqlx::types::Json<Vec<ExecutorSlots>>\", connected_at, disconnected_at
          FROM ci_runner_managers WHERE runner_id = ANY($1) ORDER BY contacted_at DESC",
         runner_ids
     )
@@ -472,7 +500,7 @@ pub async fn register_forgust_runner(
     retired_token_hash: &[u8],
 ) -> Result<Registration> {
     let row = sqlx::query!(
-        r#"SELECT r.id, r.runner_type,
+        r#"SELECT r.id, r.runner_type AS "runner_type: RunnerType",
                   -- a Forgust runner's machine (`forgust-runner`) still heard from
                   -- after its runner was reset does not make it a gitlab-runner
                   EXISTS (SELECT 1 FROM ci_runner_managers m
@@ -483,7 +511,7 @@ pub async fn register_forgust_runner(
     .fetch_optional(&mut *c)
     .await?;
     let Some(row) = row else { return Ok(Registration::UnknownToken) };
-    if row.runner_type != "gitlab" {
+    if row.runner_type != RunnerType::Gitlab {
         return Ok(Registration::UnknownToken);
     }
     if row.used {
@@ -513,9 +541,8 @@ pub async fn forgust_runner_key(e: impl PgExecutor<'_>, id: i64) -> Result<Optio
     .await
 }
 
-/// `gitlab` or `forgust`.
-pub async fn runner_type(e: impl PgExecutor<'_>, id: i64) -> Result<Option<String>> {
-    sqlx::query_scalar!("SELECT runner_type FROM ci_runners WHERE id = $1", id).fetch_optional(e).await
+pub async fn runner_type(e: impl PgExecutor<'_>, id: i64) -> Result<Option<RunnerType>> {
+    sqlx::query_scalar!(r#"SELECT runner_type AS "runner_type: RunnerType" FROM ci_runners WHERE id = $1"#, id).fetch_optional(e).await
 }
 
 // ---------------------------------------------------------------- pipelines
@@ -1407,14 +1434,13 @@ pub async fn dequeue(e: impl PgExecutor<'_>, build_id: i64) -> Result<()> {
     Ok(())
 }
 
-/// Claim the oldest pending job of `runner_type` (`gitlab` or `forgust`:
-/// `.forgust/workflows` jobs are for Forgust runners only) this runner may
-/// run (ADR-0014): scope by
+/// Claim the oldest pending job of the runner's type (`.forgust/workflows`
+/// jobs are for Forgust runners only) this runner may run (ADR-0014): scope by
 /// runner kind, protected refs, and tags (a job's tags must all be on the
 /// runner; untagged jobs need `run_untagged`). Marks it running. A blocked
 /// user's jobs are canceled when they are blocked; one that slipped past
 /// that is handed to no runner, with its variables and tokens.
-pub async fn claim(c: &mut PgConnection, r: &Runner, manager_id: i64, runner_type: &str) -> Result<Option<Build>> {
+pub async fn claim(c: &mut PgConnection, r: &Runner, manager_id: i64) -> Result<Option<Build>> {
     let id = sqlx::query_scalar!(
         "SELECT q.build_id FROM ci_pending_jobs q
          WHERE q.runner_type = $7
@@ -1437,7 +1463,7 @@ pub async fn claim(c: &mut PgConnection, r: &Runner, manager_id: i64, runner_typ
         r.protected_only,
         &r.tags,
         r.run_untagged,
-        runner_type
+        r.runner_type.as_str()
     )
     .fetch_optional(&mut *c)
     .await?;

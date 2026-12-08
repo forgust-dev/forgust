@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT id, runner_id, system_id, version, revision, platform, architecture, executor, ip_address, created_at, contacted_at,\n                name, executors, connected_at, disconnected_at\n         FROM ci_runner_managers WHERE runner_id = $1 ORDER BY contacted_at DESC",
+  "query": "SELECT id, runner_id, system_id, version, revision, platform, architecture, executor, ip_address, created_at, contacted_at,\n                name, executors AS \"executors: sqlx::types::Json<Vec<ExecutorSlots>>\", connected_at, disconnected_at\n         FROM ci_runner_managers WHERE runner_id = $1 ORDER BY contacted_at DESC",
   "describe": {
     "columns": [
       {
@@ -137,7 +137,7 @@
       },
       {
         "ordinal": 12,
-        "name": "executors",
+        "name": "executors: sqlx::types::Json<Vec<ExecutorSlots>>",
         "type_info": "Jsonb",
         "origin": {
           "Table": {
@@ -192,5 +192,5 @@
       true
     ]
   },
-  "hash": "4c98181387e5c207eb1077a121e5f6d8c150d10b9a8e4de6017116bb5b716a84"
+  "hash": "ad1745406db73905d550fe0fad35e9db5adf56c4bba02ce3ce6b8f11cf80774b"
 }

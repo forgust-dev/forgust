@@ -353,7 +353,7 @@ impl Session {
             if runner.paused {
                 return Ok(());
             }
-            let (build, token) = match runner_api::claim_with_token(&self.state, &runner, self.manager_id, "forgust").await {
+            let (build, token) = match runner_api::claim_with_token(&self.state, &runner, self.manager_id).await {
                 Ok(Some(c)) => c,
                 Ok(None) => return Ok(()),
                 Err(e) => {

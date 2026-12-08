@@ -7411,6 +7411,15 @@ export interface components {
              */
             targets: string[];
         };
+        /** @description An executor of a Forgust runner's machine and its slots, as it last said. */
+        ExecutorSlots: {
+            /** @description `docker`, `micro_vm`, `kubernetes` or `host`. */
+            kind: string;
+            /** Format: int64 */
+            slots_free: number;
+            /** Format: int64 */
+            slots_total: number;
+        };
         /** @description Projects with open critical or high findings on their default branch. */
         ExposedProject: {
             /** Format: int64 */
@@ -9978,11 +9987,7 @@ export interface components {
             project_id?: number | null;
             protected_only: boolean;
             run_untagged: boolean;
-            /**
-             * @description `gitlab` (gitlab-runner, also a runner whose token is not used yet) or
-             *     `forgust` (registered with forgust-runner).
-             */
-            runner_type: string;
+            runner_type: components["schemas"]["RunnerType"];
             tags: string[];
             /** @description Last four characters of the token, to tell tokens apart. */
             token_last4: string;
@@ -10050,11 +10055,8 @@ export interface components {
             /** Format: date-time */
             disconnected_at?: string | null;
             executor: string;
-            /**
-             * @description Forgust runners: its executors and their slots, as it last said
-             *     (`[{"kind":"docker","slots_total":4,"slots_free":3}]`).
-             */
-            executors?: Record<string, never>[] | null;
+            /** @description Forgust runners: its executors and their slots, as it last said. */
+            executors?: components["schemas"]["ExecutorSlots"][] | null;
             /** Format: int64 */
             id: number;
             ip_address: string;
@@ -10067,6 +10069,11 @@ export interface components {
             system_id: string;
             version: string;
         };
+        /**
+         * @description Which runner software a runner is, and so which pipelines it takes.
+         * @enum {string}
+         */
+        RunnerType: "gitlab" | "forgust";
         ScanningBody: {
             enabled: boolean;
             /** Format: int32 */

@@ -1,11 +1,11 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT runner_type FROM ci_runners WHERE id = $1",
+  "query": "SELECT runner_type AS \"runner_type: RunnerType\" FROM ci_runners WHERE id = $1",
   "describe": {
     "columns": [
       {
         "ordinal": 0,
-        "name": "runner_type",
+        "name": "runner_type: RunnerType",
         "type_info": "Text",
         "origin": {
           "Table": {
@@ -24,5 +24,5 @@
       false
     ]
   },
-  "hash": "91b2d1a5338a41630053f80cd53db7794f0a55b8e664e1d027c27cbd6270f760"
+  "hash": "eab1d5411ab665e06f842bdc34c7227c5e165a18854322a567fd89faf9899d92"
 }

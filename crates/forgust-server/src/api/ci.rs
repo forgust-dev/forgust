@@ -79,7 +79,7 @@ fn runner_status(r: &Runner, managers: &[ManagerDto]) -> &'static str {
     if r.paused {
         return "paused";
     }
-    if r.runner_type == "forgust" {
+    if r.runner_type == cidb::RunnerType::Forgust {
         // registering records its machine but does not connect it
         return if managers.iter().any(|m| m.connected) {
             "online"
@@ -119,9 +119,12 @@ async fn runner_dto(state: &AppState, r: Runner, can_manage: bool) -> ApiResult<
 /// Whether a Forgust runner's machine is connected: its connection is open,
 /// and it was heard from in the last three heartbeats (a server process that
 /// died can't record the end of its connections).
-fn connected(state: &AppState, runner_type: &str, m: &RunnerManager) -> bool {
+fn connected(state: &AppState, runner_type: cidb::RunnerType, m: &RunnerManager) -> bool {
     let window = chrono::Duration::seconds(i64::from(state.cfg.ci.runner_heartbeat_secs.max(10)) * 3);
-    runner_type == "forgust" && m.connected_at.is_some() && m.disconnected_at.is_none() && Utc::now() - m.contacted_at < window
+    runner_type == cidb::RunnerType::Forgust
+        && m.connected_at.is_some()
+        && m.disconnected_at.is_none()
+        && Utc::now() - m.contacted_at < window
 }
 
 /// Runners with their managers and running jobs (one query each for all of them).
@@ -137,7 +140,7 @@ async fn runner_dtos(state: &AppState, runners: Vec<(Runner, bool)>) -> ApiResul
                 .remove(&r.id)
                 .unwrap_or_default()
                 .into_iter()
-                .map(|m| ManagerDto { connected: connected(state, &r.runner_type, &m), manager: m })
+                .map(|m| ManagerDto { connected: connected(state, r.runner_type, &m), manager: m })
                 .collect();
             let status = runner_status(&r, &managers).to_string();
             RunnerDto { running_jobs: running.get(&r.id).copied().unwrap_or(0), managers, runner: r, can_manage, status }

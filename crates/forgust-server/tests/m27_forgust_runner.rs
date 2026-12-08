@@ -27,7 +27,7 @@ async fn register_then_connect(pool: sqlx::PgPool) {
     assert!(again.unwrap_err().to_string().contains("already used runner token"));
     let (status, _) = Client::new(&srv.base).post("/api/v4/runners/verify", json!({ "token": token })).await;
     assert_eq!(status, 403);
-    assert_eq!(forgust_db::ci::runner_type(&srv.state.db, runner_id).await.unwrap().as_deref(), Some("forgust"));
+    assert_eq!(forgust_db::ci::runner_type(&srv.state.db, runner_id).await.unwrap(), Some(forgust_db::ci::RunnerType::Forgust));
 
     let (stop, stopped) = tokio::sync::oneshot::channel::<()>();
     let runner = tokio::spawn(forgust_runner::connection::run(RunnerConfig::load(&cfg_path).unwrap(), async {
@@ -109,7 +109,7 @@ async fn a_runner_used_by_gitlab_runner_stays_one(pool: sqlx::PgPool) {
     let dir = tempfile::tempdir().unwrap();
     let err = forgust_runner::register::register(&dir.path().join("config.toml"), &srv.base, &token, None).await.unwrap_err();
     assert!(err.to_string().contains("already used by gitlab-runner"), "{err}");
-    assert_eq!(forgust_db::ci::runner_type(&srv.state.db, runner_id).await.unwrap().as_deref(), Some("gitlab"));
+    assert_eq!(forgust_db::ci::runner_type(&srv.state.db, runner_id).await.unwrap(), Some(forgust_db::ci::RunnerType::Gitlab));
     // and it still works as one
     let (status, _) = Client::new(&srv.base).post("/api/v4/runners/verify", json!({ "token": token })).await;
     assert_eq!(status, 200);

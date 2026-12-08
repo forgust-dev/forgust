@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT id, kind, group_id, project_id, description, token_last4, tags, run_untagged, protected_only, paused,\n                maximum_timeout_secs, created_at, contacted_at, runner_type\n         FROM ci_runners WHERE id = $1",
+  "query": "SELECT id, kind, group_id, project_id, description, token_last4, tags, run_untagged, protected_only, paused,\n                maximum_timeout_secs, created_at, contacted_at, runner_type AS \"runner_type: RunnerType\"\n         FROM ci_runners WHERE group_id = $1 ORDER BY id",
   "describe": {
     "columns": [
       {
@@ -148,7 +148,7 @@
       },
       {
         "ordinal": 13,
-        "name": "runner_type",
+        "name": "runner_type: RunnerType",
         "type_info": "Text",
         "origin": {
           "Table": {
@@ -180,5 +180,5 @@
       false
     ]
   },
-  "hash": "26df503b7407c8323bc0839f531c2b2521e44eeca23903dca396deea60a9da4d"
+  "hash": "824fdbe522961b49ce1491ccdad685c940552e07a59dbdc5c5ec0377bca574eb"
 }

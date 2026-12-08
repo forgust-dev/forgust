@@ -110,7 +110,7 @@ async fn the_gitlab_runner_api_refuses_a_forgust_runner(pool: sqlx::PgPool) {
         let (status, v) = anon.post(path, body).await;
         assert_eq!(status, 403, "{path}: {v}");
     }
-    assert_eq!(forgust_db::ci::runner_type(&srv.state.db, runner_id).await.unwrap().as_deref(), Some("forgust"));
+    assert_eq!(forgust_db::ci::runner_type(&srv.state.db, runner_id).await.unwrap(), Some(forgust_db::ci::RunnerType::Forgust));
     assert!(forgust_db::ci::managers(&srv.state.db, runner_id).await.unwrap().iter().all(|m| m.system_id == "forgust-runner"));
 }
 
