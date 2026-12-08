@@ -87,12 +87,12 @@ impl Log {
 
     /// Output of the job (its stdout).
     pub fn write(&self, data: impl Into<Vec<u8>>) {
-        self.stamped(&data.into(), b'O');
+        self.stamped(&data.into(), forgust_runner_protocol::log::STDOUT);
     }
 
     /// Diagnostics (shown as stderr).
     pub fn write_stderr(&self, data: impl Into<Vec<u8>>) {
-        self.stamped(&data.into(), b'E');
+        self.stamped(&data.into(), forgust_runner_protocol::log::STDERR);
     }
 
     fn stamped(&self, data: &[u8], stream: u8) {
@@ -101,7 +101,7 @@ impl Log {
         }
         // held while sending: pieces from clones keep their order
         let mut mid = self.mid_line.lock().unwrap_or_else(|e| e.into_inner());
-        let out = stamp(data, stream, &now_rfc3339(), &mut mid);
+        let out = forgust_runner_protocol::log::encode(data, stream, &now_rfc3339(), &mut mid);
         let _ = self.tx.send(JobEvent::Log(self.job, out));
     }
 
@@ -116,24 +116,6 @@ impl Log {
         let at = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_millis() as u64);
         let _ = self.tx.send(JobEvent::Phase(self.job, phase, at));
     }
-}
-
-/// `data` with a prefix on each line; a piece that ends mid-line is closed
-/// with a newline, and the next piece's prefix says it continues (`+`).
-fn stamp(data: &[u8], stream: u8, time: &str, mid_line: &mut bool) -> Vec<u8> {
-    let mut out = Vec::with_capacity(data.len() + 40);
-    for piece in data.split_inclusive(|b| *b == b'\n') {
-        out.extend_from_slice(time.as_bytes());
-        out.extend_from_slice(b" 00");
-        out.push(stream);
-        out.push(if *mid_line { b'+' } else { b' ' });
-        out.extend_from_slice(piece);
-        *mid_line = !piece.ends_with(b"\n");
-        if *mid_line {
-            out.push(b'\n');
-        }
-    }
-    out
 }
 
 /// Now, as `2026-12-07T19:51:06.163617Z`.
@@ -154,21 +136,5 @@ impl Cancel {
     pub async fn cancelled(&mut self) {
         // a closed channel: the connection is gone for good, which cancels too
         let _ = self.0.wait_for(|c| *c).await;
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn lines_are_stamped_and_continued() {
-        let mut mid = false;
-        let t = "2026-12-07T19:51:06.000000Z";
-        let mut out = stamp(b"one\ntw", b'O', t, &mut mid);
-        out.extend(stamp(b"o\n", b'O', t, &mut mid));
-        out.extend(stamp(b"oops\n", b'E', t, &mut mid));
-        assert_eq!(String::from_utf8(out).unwrap(), format!("{t} 00O one\n{t} 00O tw\n{t} 00O+o\n{t} 00E oops\n"));
-        assert!(!mid);
     }
 }

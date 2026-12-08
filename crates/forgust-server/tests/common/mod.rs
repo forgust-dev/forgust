@@ -469,28 +469,8 @@ pub fn last_mail_to(srv: &TestServer, to: &str) -> Option<forgust_server::servic
     srv.state.mailer.sent().into_iter().rev().find(|m| m.to.iter().any(|t| t == to))
 }
 
-/// A job log without its per-line timestamp prefixes (`<RFC3339> 00O+`),
-/// continued lines joined, as the log view shows it.
+/// A job log without its per-line timestamp prefixes, continued lines
+/// joined, as the log view shows it.
 pub fn plain_log(log: &str) -> String {
-    let mut out = String::new();
-    for line in log.split_inclusive('\n') {
-        let prefixed = line.split_once(' ').filter(|(t, rest)| {
-            t.len() >= 20
-                && t.ends_with('Z')
-                && t.as_bytes()[10] == b'T'
-                && rest.len() >= 4
-                && matches!(&rest.as_bytes()[2..4], [b'O' | b'E', b'+' | b' '])
-        });
-        match prefixed {
-            Some((_, rest)) => {
-                let content = &rest[4..];
-                if rest.as_bytes()[3] == b'+' && out.ends_with('\n') {
-                    out.pop();
-                }
-                out.push_str(content);
-            }
-            None => out.push_str(line),
-        }
-    }
-    out
+    forgust_runner_protocol::log::plain(log)
 }

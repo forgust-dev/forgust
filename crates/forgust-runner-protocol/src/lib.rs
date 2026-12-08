@@ -18,6 +18,7 @@ pub mod agent;
 pub mod auth;
 pub mod frame;
 pub mod job;
+pub mod log;
 pub mod message;
 pub mod register;
 
