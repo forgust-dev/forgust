@@ -191,12 +191,13 @@ FORGUST_HTTP_BIND=127.0.0.1           # plain http only for a proxy on this host
 - Pipelines with stages and `needs` graphs, live logs, artifacts, JUnit test reports,
   line coverage (Cobertura, JaCoCo) on merge request diffs, coverage badges
 - CI analytics per project and per group: pipeline durations and success rates, failing and slow
-  jobs, runner wait by tags, the critical path of a pipeline, coverage history
+  jobs, runner wait by tags, the critical path of a pipeline, coverage history, cache hits
 - Runs on GitLab Runner (any executor; Docker is tested): `.gitlab-ci.yml` files work
   unchanged within a documented subset, and anything outside it fails with a clear
   error
 - Or on Forgust's own runner, with [`.forgust/workflows`](crates/forgust-workflows/README.md):
-  jobs without stages, matrices, service health checks, timestamped logs
+  jobs without stages, matrices, service health checks, timestamped logs, artifacts
+  and caches kept on each runner host and shared through the server (straight to S3)
 - Schedules, manual and delayed jobs, child pipelines, `resource_group`, `id_tokens`
 - Environments and deployments, Pages, a built-in container registry
 - Built-in dependency updates (Renovate), no bot account or token to set up

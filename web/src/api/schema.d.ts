@@ -6513,6 +6513,31 @@ export interface components {
             /** Format: int64 */
             project_id: number;
         };
+        /** @description Caches of Forgust runners' jobs over the period. */
+        CacheTotals: {
+            /**
+             * Format: int64
+             * @description Restores that failed (the job went on without the cache).
+             */
+            failed: number;
+            /** Format: int64 */
+            hits_host: number;
+            /** Format: int64 */
+            hits_shared: number;
+            /** Format: int64 */
+            misses: number;
+            /** Format: int64 */
+            restored_bytes: number;
+            /** Format: int64 */
+            saved_bytes: number;
+            /**
+             * Format: int64
+             * @description What the server keeps now for runners to share, in bytes.
+             */
+            shared_bytes: number;
+            /** Format: int64 */
+            shared_keys: number;
+        };
         Car: {
             base_sha?: string | null;
             /** Format: date-time */
@@ -6644,6 +6669,7 @@ export interface components {
             runners_paused: number;
         };
         CiAnalytics: {
+            caches?: components["schemas"]["CacheTotals"] | null;
             /** @description The jobs that failed most (allowed failures after), at most 10. */
             failing: components["schemas"]["JobStats"][];
             /**
@@ -6686,6 +6712,21 @@ export interface components {
              * @description Artifacts (not job logs) uploaded that week, in bytes.
              */
             artifact_bytes: number;
+            /**
+             * Format: int64
+             * @description Cache restores of Forgust runners' jobs: from the runner's host, from
+             *     the server's shared copy, or none yet.
+             */
+            cache_hits_host: number;
+            /** Format: int64 */
+            cache_hits_shared: number;
+            /** Format: int64 */
+            cache_misses: number;
+            /**
+             * Format: int64
+             * @description Caches saved that week (compressed), in bytes.
+             */
+            cache_saved_bytes: number;
             /** Format: double */
             duration_p50?: number | null;
             /** Format: double */
@@ -7702,6 +7743,18 @@ export interface components {
             format?: string | null;
             secret?: string | null;
             url: string;
+        };
+        /** @description A Forgust runner host's own caches, as its last heartbeat said. */
+        HostCache: {
+            /** Format: int64 */
+            bytes: number;
+            /** Format: int64 */
+            entries: number;
+            /**
+             * Format: int64
+             * @description Past this, the least recently used go.
+             */
+            max_bytes: number;
         };
         HostRule: {
             /** Format: date-time */
@@ -9147,16 +9200,20 @@ export interface components {
              * @description Seconds, until the next phase or the end of the job; none while it lasts.
              */
             duration?: number | null;
-            /** @description `prepare`, `image_pull`, `services`, `step` or `cleanup`. */
+            /**
+             * @description `prepare`, `image_pull`, `services`, `step`, `cleanup`, or a transfer
+             *     step: `cache_restore`, `cache_save`, `artifacts_download`, `artifacts_upload`.
+             */
             kind: string;
             /** Format: date-time */
             started_at: string;
-            /** @description A step's id. */
+            /** @description A step's id (script and transfer steps). */
             step?: string | null;
         };
         /**
          * @description A phase of Forgust runners' jobs (`prepare`, `image_pull`, `services`,
-         *     `step`: all of a job's steps together, `cleanup`), per job.
+         *     `cache_restore`, `artifacts_download`, `step`: all of a job's script
+         *     steps together, `cache_save`, `artifacts_upload`, `cleanup`), per job.
          */
         PhaseStats: {
             duration: components["schemas"]["Spread"];
@@ -10044,6 +10101,7 @@ export interface components {
         };
         RunnerManager: {
             architecture: string;
+            cache?: components["schemas"]["HostCache"] | null;
             /**
              * Format: date-time
              * @description Forgust runners: when its current (or last) connection started and ended.

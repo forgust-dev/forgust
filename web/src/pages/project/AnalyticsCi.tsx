@@ -17,7 +17,17 @@ const KINDS: { value: S["RefKind"]; label: string }[] = [
 ];
 
 
-const PHASE_NAME: Record<string, string> = { prepare: "Prepare", image_pull: "Image pull", services: "Services", step: "Steps", cleanup: "Clean up" };
+const PHASE_NAME: Record<string, string> = {
+  prepare: "Prepare",
+  image_pull: "Image pull",
+  services: "Services",
+  cache_restore: "Restore caches",
+  artifacts_download: "Download artifacts",
+  step: "Steps",
+  cache_save: "Save caches",
+  artifacts_upload: "Upload artifacts",
+  cleanup: "Clean up",
+};
 /** A project's CI over the period: pipelines, jobs, stages, runner wait, artifacts. */
 export function CiTab({ scope, days }: { scope: Scope; days: Period }) {
   const [params, setParams] = useSearchParams();
@@ -154,6 +164,7 @@ export function CiTab({ scope, days }: { scope: Scope; days: Period }) {
                     format={bytes}
                   />
                 </Card>
+                {c.caches && <Caches c={c.caches} weeks={weeks} />}
                 {scope.ctx && <CriticalPath ctx={scope.ctx} iid={c.latest_default_pipeline_iid} />}
               </div>
               <p className="small faint" style={{ margin: 0 }}>
@@ -165,6 +176,39 @@ export function CiTab({ scope, days }: { scope: Scope; days: Period }) {
         }}
       </Q>
     </>
+  );
+}
+
+/** Forgust runners' caches: where restores came from, and what was saved. */
+function Caches({ c, weeks }: { c: S["CacheTotals"]; weeks: (S["CiWeek"] & { label: string })[] }) {
+  const restores = c.hits_host + c.hits_shared + c.misses + c.failed;
+  return (
+    <Card title="Caches">
+      <ColumnChart
+        title="Restores per week"
+        per="week"
+        sub={restores ? `${percent(c.hits_host + c.hits_shared, restores)} hits` : "none"}
+        stacked
+        series={[
+          { label: "From the runner's host", tone: "ok" },
+          { label: "From the server", tone: "info" },
+          { label: "Missed", tone: "neutral" },
+        ]}
+        points={weeks.map((w) => ({ label: w.label, values: [w.cache_hits_host, w.cache_hits_shared, w.cache_misses] }))}
+      />
+      <ColumnChart
+        title="Saved per week"
+        per="week"
+        sub={bytes(c.saved_bytes)}
+        series={[{ label: "Caches", tone: "neutral" }]}
+        points={weeks.map((w) => ({ label: w.label, values: [w.cache_saved_bytes] }))}
+        format={bytes}
+      />
+      <p className="small muted" style={{ margin: 0 }}>
+        {bytes(c.restored_bytes)} restored. The server keeps {c.shared_keys} {c.shared_keys === 1 ? "cache" : "caches"} ({bytes(c.shared_bytes)}) for every runner
+        to share{c.failed ? `; ${c.failed} ${c.failed === 1 ? "restore" : "restores"} failed and the job went on without it` : ""}.
+      </p>
+    </Card>
   );
 }
 

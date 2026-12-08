@@ -2,7 +2,7 @@ import { useState, type FormEvent, type ReactNode } from "react";
 import { Link, useLocation } from "react-router-dom";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Lock, Pencil, Plus, Server, Trash2 } from "lucide-react";
-import { api, timeAgo, type S } from "../../../api/client";
+import { api, bytes, timeAgo, type S } from "../../../api/client";
 import { AS_TYPED, Section, ErrorBox, Field, FilterTabs, NewSecret, Q, StateBadge, levelName } from "../../../components/ui";
 import { EmptyRow } from "../../../components/settings";
 import { FormActions, FormDialog, useJustAdded } from "../../../components/FormDialog";
@@ -60,6 +60,7 @@ export function ManagerLine({ r, m }: { r: S["RunnerDto"]; m: S["ManagerDto"] })
           {" "}
           · connected{m.connected_at && ` ${timeAgo(m.connected_at)}`}
           {slots && ` · ${slots.kinds} ${slots.used}/${slots.total} slots busy`}
+          {m.cache && ` · caches ${bytes(m.cache.bytes)} of ${bytes(m.cache.max_bytes)}`}
         </>
       ) : (
         <> · disconnected{m.disconnected_at ? ` ${timeAgo(m.disconnected_at)}` : `, seen ${timeAgo(m.contacted_at)}`}</>

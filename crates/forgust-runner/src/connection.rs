@@ -13,7 +13,7 @@ use anyhow::{Context, Result};
 use forgust_runner_protocol::auth::{NONCE_LEN, challenge_payload, normalize_url};
 use forgust_runner_protocol::job::JobId;
 use forgust_runner_protocol::message::{
-    ExecutorInfo, ExecutorKind, Finished, Hello, Phase, Platform, RefuseReason, ResumeAction, ResumeJob, Welcome,
+    ExecutorInfo, ExecutorKind, Finished, Hello, Platform, RefuseReason, ResumeAction, ResumeJob, Welcome,
 };
 use forgust_runner_protocol::{CONNECT_PATH, PROTOCOL_VERSION, RunnerMsg, ServerMsg, frame};
 use futures::future::FusedFuture;
@@ -133,12 +133,12 @@ struct Running {
     /// How much of it went to the server on this connection.
     sent: usize,
     result: Option<JobResult>,
-    /// Its phases with their start times, all sent again once the job is
+    /// Its phases and transfer reports, all sent again once the job is
     /// resumed (one sent as the connection dropped may never have arrived; the
     /// server keeps each once).
-    phases: Vec<(Phase, u64)>,
+    reports: Vec<RunnerMsg>,
     /// How many of them went to the server on this connection.
-    phases_sent: usize,
+    reports_sent: usize,
     /// The server gave up on it: stopping, and kept until it has cleaned up,
     /// so that the same job sent again can't run beside it. Nothing more
     /// about it goes to the server.
@@ -190,9 +190,14 @@ impl Jobs {
                     r.log.extend_from_slice(&data);
                 }
             }
-            JobEvent::Phase(job, phase, at) => {
+            JobEvent::Phase(job, phase, at_unix_ms) => {
                 if let Some(r) = self.running.get_mut(&job) {
-                    r.phases.push((phase, at));
+                    r.reports.push(RunnerMsg::Phase { job, phase, at_unix_ms });
+                }
+            }
+            JobEvent::Transfer(job, report) => {
+                if let Some(r) = self.running.get_mut(&job) {
+                    r.reports.push(RunnerMsg::Transfer { job, report });
                 }
             }
             JobEvent::Done(job, result) => {
@@ -315,7 +320,8 @@ async fn session(
     loop {
         tokio::select! {
             _ = heartbeat.tick() => {
-                tx.send(send(RunnerMsg::Heartbeat)).await.context("sending a heartbeat")?;
+                let cache = jobs.executor.as_ref().and_then(|e| e.cache_usage());
+                tx.send(send(RunnerMsg::Heartbeat { cache })).await.context("sending a heartbeat")?;
             }
             () = &mut *drain, if !jobs.draining => {
                 jobs.draining = true;
@@ -357,10 +363,16 @@ async fn session(
                             }
                         }
                     }
-                    JobEvent::Phase(job, phase, at) => {
+                    JobEvent::Phase(job, phase, at_unix_ms) => {
                         if let Some(r) = jobs.running.get_mut(&job) {
-                            r.phases.push((phase, at));
-                            send_phases(&mut tx, job, r).await?;
+                            r.reports.push(RunnerMsg::Phase { job, phase, at_unix_ms });
+                            send_reports(&mut tx, r).await?;
+                        }
+                    }
+                    JobEvent::Transfer(job, report) => {
+                        if let Some(r) = jobs.running.get_mut(&job) {
+                            r.reports.push(RunnerMsg::Transfer { job, report });
+                            send_reports(&mut tx, r).await?;
                         }
                     }
                     JobEvent::Done(job, result) => {
@@ -414,7 +426,7 @@ async fn session(
                                     let result = run.await;
                                     let _ = done.send(JobEvent::Done(id, result));
                                 });
-                                jobs.running.insert(id, Running { cancel, log: Vec::new(), sent: 0, result: None, phases: Vec::new(), phases_sent: 0, abandoned: false });
+                                jobs.running.insert(id, Running { cancel, log: Vec::new(), sent: 0, result: None, reports: Vec::new(), reports_sent: 0, abandoned: false });
                                 tx.send(send(RunnerMsg::Capacity { executors: jobs.executors() })).await.context("sending capacity")?;
                             }
                             (executor, _) => {
@@ -453,8 +465,8 @@ async fn session(
                             }
                             r.sent = (a.log_offset as usize).min(r.log.len());
                             flush(&mut tx, a.job, r).await?;
-                            r.phases_sent = 0;
-                            send_phases(&mut tx, a.job, r).await?;
+                            r.reports_sent = 0;
+                            send_reports(&mut tx, r).await?;
                             if r.result.is_some() {
                                 report(&mut tx, a.job, r).await?;
                             }
@@ -507,12 +519,12 @@ async fn flush(tx: &mut Sink, job: JobId, r: &mut Running) -> Result<(), Session
     Ok(())
 }
 
-/// Send the job's phases not sent on this connection yet.
-async fn send_phases(tx: &mut Sink, job: JobId, r: &mut Running) -> Result<(), SessionError> {
-    while let Some((phase, at_unix_ms)) = r.phases.get(r.phases_sent).cloned() {
-        let text = serde_json::to_string(&RunnerMsg::Phase { job, phase, at_unix_ms }).expect("messages serialize");
-        tx.send(Message::text(text)).await.context("sending a phase")?;
-        r.phases_sent += 1;
+/// Send the job's phases and transfer reports not sent on this connection yet.
+async fn send_reports(tx: &mut Sink, r: &mut Running) -> Result<(), SessionError> {
+    while let Some(m) = r.reports.get(r.reports_sent) {
+        let text = serde_json::to_string(m).expect("messages serialize");
+        tx.send(Message::text(text)).await.context("sending a phase or a transfer")?;
+        r.reports_sent += 1;
     }
     Ok(())
 }

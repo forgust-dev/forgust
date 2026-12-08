@@ -8,7 +8,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use forgust_runner_protocol::job::{Job, JobId};
-use forgust_runner_protocol::message::{ExecutorKind, FailureReason, Outcome, Phase};
+use forgust_runner_protocol::message::{CacheUsage, ExecutorKind, FailureReason, Outcome, Phase, TransferReport};
 use tokio::sync::{mpsc, watch};
 
 /// How a job ended.
@@ -47,6 +47,10 @@ pub trait Executor: Send + Sync + 'static {
     fn stop_grace(&self) -> Duration {
         Duration::from_secs(30)
     }
+    /// The caches it keeps on this host, if any (Admin > Runners).
+    fn cache_usage(&self) -> Option<CacheUsage> {
+        None
+    }
 }
 
 /// What a running job tells the connection.
@@ -54,13 +58,15 @@ pub(crate) enum JobEvent {
     Log(JobId, Vec<u8>),
     /// A phase starts, at this Unix time in milliseconds.
     Phase(JobId, Phase, u64),
+    /// A transfer step ended.
+    Transfer(JobId, TransferReport),
     Done(JobId, JobResult),
 }
 
 impl JobEvent {
     pub(crate) fn job(&self) -> JobId {
         match self {
-            JobEvent::Log(job, _) | JobEvent::Phase(job, ..) | JobEvent::Done(job, _) => *job,
+            JobEvent::Log(job, _) | JobEvent::Phase(job, ..) | JobEvent::Transfer(job, _) | JobEvent::Done(job, _) => *job,
         }
     }
 }
@@ -115,6 +121,11 @@ impl Log {
         // when it starts, not when it is sent (maybe after a reconnect)
         let at = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_millis() as u64);
         let _ = self.tx.send(JobEvent::Phase(self.job, phase, at));
+    }
+
+    /// What a transfer step moved (CI analytics).
+    pub fn transfer(&self, report: TransferReport) {
+        let _ = self.tx.send(JobEvent::Transfer(self.job, report));
     }
 }
 

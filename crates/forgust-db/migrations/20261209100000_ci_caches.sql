@@ -45,3 +45,22 @@ CREATE OR REPLACE FUNCTION project_storage_bytes(pid bigint) RETURNS bigint LANG
                        JOIN registry_blobs b ON b.digest = d.digest), 0)
          + coalesce((SELECT sum(size) FROM uploads WHERE project_id = pid), 0)
 $$;
+
+-- What the cache and artifacts steps of Forgust runners' jobs moved, one row
+-- per step (CI analytics: cache hits, bytes restored and saved).
+CREATE TABLE ci_build_transfers (
+    build_id    bigint NOT NULL REFERENCES ci_builds (id) ON DELETE CASCADE,
+    step        text NOT NULL,
+    project_id  bigint NOT NULL REFERENCES projects (id) ON DELETE CASCADE,
+    kind        text NOT NULL CHECK (kind IN ('cache_restore', 'cache_save', 'artifacts_download', 'artifacts_upload')),
+    cache_key   text,
+    outcome     text NOT NULL CHECK (outcome IN ('hit_host', 'hit_shared', 'miss', 'done', 'empty', 'failed')),
+    bytes       bigint NOT NULL,
+    files       bigint NOT NULL,
+    created_at  timestamptz NOT NULL DEFAULT now(),
+    PRIMARY KEY (build_id, step)
+);
+CREATE INDEX ci_build_transfers_project_idx ON ci_build_transfers (project_id, created_at);
+
+-- A Forgust runner host's own caches, as its last heartbeat said.
+ALTER TABLE ci_runner_managers ADD COLUMN cache jsonb;

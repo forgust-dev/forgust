@@ -11976,6 +11976,56 @@
           }
         }
       },
+      "CacheTotals": {
+        "type": "object",
+        "description": "Caches of Forgust runners' jobs over the period.",
+        "required": [
+          "hits_host",
+          "hits_shared",
+          "misses",
+          "failed",
+          "restored_bytes",
+          "saved_bytes",
+          "shared_bytes",
+          "shared_keys"
+        ],
+        "properties": {
+          "failed": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Restores that failed (the job went on without the cache)."
+          },
+          "hits_host": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "hits_shared": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "misses": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "restored_bytes": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "saved_bytes": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "shared_bytes": {
+            "type": "integer",
+            "format": "int64",
+            "description": "What the server keeps now for runners to share, in bytes."
+          },
+          "shared_keys": {
+            "type": "integer",
+            "format": "int64"
+          }
+        }
+      },
       "Car": {
         "type": "object",
         "required": [
@@ -12380,6 +12430,17 @@
           "queue"
         ],
         "properties": {
+          "caches": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/CacheTotals",
+                "description": "None when no job of the period restored or saved a cache."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "failing": {
             "type": "array",
             "items": {
@@ -12492,13 +12553,35 @@
           "success",
           "failed",
           "other",
-          "artifact_bytes"
+          "artifact_bytes",
+          "cache_hits_host",
+          "cache_hits_shared",
+          "cache_misses",
+          "cache_saved_bytes"
         ],
         "properties": {
           "artifact_bytes": {
             "type": "integer",
             "format": "int64",
             "description": "Artifacts (not job logs) uploaded that week, in bytes."
+          },
+          "cache_hits_host": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Cache restores of Forgust runners' jobs: from the runner's host, from\nthe server's shared copy, or none yet."
+          },
+          "cache_hits_shared": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "cache_misses": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "cache_saved_bytes": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Caches saved that week (compressed), in bytes."
           },
           "duration_p50": {
             "type": [
@@ -15642,6 +15725,30 @@
           },
           "url": {
             "type": "string"
+          }
+        }
+      },
+      "HostCache": {
+        "type": "object",
+        "description": "A Forgust runner host's own caches, as its last heartbeat said.",
+        "required": [
+          "bytes",
+          "entries",
+          "max_bytes"
+        ],
+        "properties": {
+          "bytes": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "entries": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "max_bytes": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Past this, the least recently used go."
           }
         }
       },
@@ -20020,7 +20127,7 @@
           },
           "kind": {
             "type": "string",
-            "description": "`prepare`, `image_pull`, `services`, `step` or `cleanup`."
+            "description": "`prepare`, `image_pull`, `services`, `step`, `cleanup`, or a transfer\nstep: `cache_restore`, `cache_save`, `artifacts_download`, `artifacts_upload`."
           },
           "started_at": {
             "type": "string",
@@ -20031,13 +20138,13 @@
               "string",
               "null"
             ],
-            "description": "A step's id."
+            "description": "A step's id (script and transfer steps)."
           }
         }
       },
       "PhaseStats": {
         "type": "object",
-        "description": "A phase of Forgust runners' jobs (`prepare`, `image_pull`, `services`,\n`step`: all of a job's steps together, `cleanup`), per job.",
+        "description": "A phase of Forgust runners' jobs (`prepare`, `image_pull`, `services`,\n`cache_restore`, `artifacts_download`, `step`: all of a job's script\nsteps together, `cache_save`, `artifacts_upload`, `cleanup`), per job.",
         "required": [
           "phase",
           "duration"
@@ -22613,6 +22720,17 @@
         "properties": {
           "architecture": {
             "type": "string"
+          },
+          "cache": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/HostCache",
+                "description": "Forgust runners: the caches its host keeps for jobs, as it last said."
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "connected_at": {
             "type": [

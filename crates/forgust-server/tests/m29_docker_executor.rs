@@ -260,6 +260,41 @@ jobs:
     assert!(log.contains("Downloaded the artifacts of produce: 1 files"), "{log}");
     assert!(log.contains("built\ncached\nowned by valkey\n"), "{log}");
 
+    // what the transfers moved, each timed as its own phase, and counted in CI analytics
+    let db = &srv.state.db;
+    let moved = |id: i64| async move {
+        sqlx::query_as::<_, (String, String)>("SELECT kind, outcome FROM ci_build_transfers WHERE build_id = $1 ORDER BY kind")
+            .bind(id)
+            .fetch_all(db)
+            .await
+            .unwrap()
+    };
+    let pair = |k: &str, o: &str| (k.to_string(), o.to_string());
+    assert_eq!(moved(produce.id).await, [pair("artifacts_upload", "done"), pair("cache_restore", "miss"), pair("cache_save", "done")]);
+    assert_eq!(moved(consume.id).await, [pair("artifacts_download", "done"), pair("cache_restore", "hit_host")]);
+    let kinds: Vec<String> =
+        sqlx::query_scalar("SELECT DISTINCT e->>'kind' FROM ci_builds, jsonb_array_elements(phases) e WHERE id = $1 ORDER BY 1")
+            .bind(consume.id)
+            .fetch_all(db)
+            .await
+            .unwrap();
+    assert!(kinds.contains(&"cache_restore".into()) && kinds.contains(&"artifacts_download".into()), "{kinds:?}");
+    let a = owner.ok_get(&format!("/api/v1/projects/{project}/analytics/ci?days=30")).await;
+    let c = &a["caches"];
+    assert_eq!((c["hits_host"].as_i64(), c["misses"].as_i64(), c["shared_keys"].as_i64()), (Some(1), Some(1), Some(1)), "{c}");
+    assert!(c["saved_bytes"].as_i64() > Some(0) && c["restored_bytes"].as_i64() > Some(0), "{c}");
+    // the host's own caches, with its next heartbeat
+    let usage = eventually("the host's cache usage", Duration::from_secs(40), || async {
+        sqlx::query_scalar::<_, Option<serde_json::Value>>("SELECT cache FROM ci_runner_managers WHERE runner_id = $1")
+            .bind(runner_id)
+            .fetch_one(db)
+            .await
+            .unwrap()
+            .filter(|c| c["bytes"].as_i64() > Some(0))
+    })
+    .await;
+    assert_eq!(usage["entries"], 1, "{usage}");
+
     // stopped: a cancel ends its sleep quickly
     let stopped_job = eventually("stopped to start", Duration::from_secs(60), || async {
         let b = job("stopped").await;

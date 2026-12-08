@@ -871,9 +871,10 @@ pub struct JobDetail {
 /// A phase of a job on a Forgust runner.
 #[derive(Serialize, ToSchema)]
 pub struct PhaseDto {
-    /// `prepare`, `image_pull`, `services`, `step` or `cleanup`.
+    /// `prepare`, `image_pull`, `services`, `step`, `cleanup`, or a transfer
+    /// step: `cache_restore`, `cache_save`, `artifacts_download`, `artifacts_upload`.
     pub kind: String,
-    /// A step's id.
+    /// A step's id (script and transfer steps).
     pub step: Option<String>,
     pub started_at: DateTime<Utc>,
     /// Seconds, until the next phase or the end of the job; none while it lasts.

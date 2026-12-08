@@ -147,3 +147,35 @@ pub async fn cache_bytes(e: impl PgExecutor<'_>, project_id: i64) -> Result<i64>
         .fetch_one(e)
         .await
 }
+
+/// What a transfer step of a job moved, as its runner reported.
+pub struct NewTransfer<'a> {
+    pub step: &'a str,
+    /// `cache_restore`, `cache_save`, `artifacts_download` or `artifacts_upload`.
+    pub kind: &'a str,
+    pub cache_key: Option<&'a str>,
+    /// `hit_host`, `hit_shared`, `miss`, `done`, `empty` or `failed`.
+    pub outcome: &'a str,
+    pub bytes: i64,
+    pub files: i64,
+}
+
+/// Keep a job's transfer report, once per step (a runner sends them again
+/// after a reconnect).
+pub async fn add_transfer(e: impl PgExecutor<'_>, build_id: i64, t: NewTransfer<'_>) -> Result<()> {
+    sqlx::query!(
+        "INSERT INTO ci_build_transfers (build_id, step, project_id, kind, cache_key, outcome, bytes, files)
+         SELECT id, $2, project_id, $3, $4, $5, $6, $7 FROM ci_builds WHERE id = $1
+         ON CONFLICT (build_id, step) DO NOTHING",
+        build_id,
+        t.step,
+        t.kind,
+        t.cache_key,
+        t.outcome,
+        t.bytes,
+        t.files
+    )
+    .execute(e)
+    .await?;
+    Ok(())
+}

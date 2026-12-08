@@ -101,7 +101,9 @@ pull_policy = "if-not-present"   # or "always", "never"
 - **Artifacts and caches:** packed and unpacked inside the container as the
   steps' user; the runner sends them to the server over HTTP, straight to
   object storage when the server uses S3. Artifacts are a zip, caches a
-  tar.zst kept in `[cache] dir`.
+  tar.zst kept in `[cache] dir`. Each transfer is timed on the job page; cache
+  hits and sizes go to CI analytics, and the host's cache usage to its runner
+  page.
 - **Cleanup:** everything the job created is removed when it ends. All of it
   carries the `dev.forgust.runner` and `dev.forgust.job` labels, so what a
   crash left behind is removed when the runner starts again.

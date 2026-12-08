@@ -267,7 +267,16 @@ export function LogView({ text, live, loading = false }: { text: string; live: b
   );
 }
 
-const PHASE: Record<string, string> = { prepare: "Prepare", image_pull: "Image pull", services: "Services", cleanup: "Clean up" };
+const PHASE: Record<string, string> = {
+  prepare: "Prepare",
+  image_pull: "Image pull",
+  services: "Services",
+  cache_restore: "Restore cache",
+  artifacts_download: "Download artifacts",
+  cache_save: "Save cache",
+  artifacts_upload: "Upload artifacts",
+  cleanup: "Clean up",
+};
 
 /** Where a Forgust runner's job spent its time: the wait, then each phase, with a bar
  *  against the longest (a phase still going has no duration yet). */

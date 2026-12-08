@@ -143,6 +143,15 @@ pub struct ExecutorSlots {
     pub slots_free: i64,
 }
 
+/// A Forgust runner host's own caches, as its last heartbeat said.
+#[derive(Debug, Clone, Copy, Serialize, serde::Deserialize, utoipa::ToSchema)]
+pub struct HostCache {
+    pub bytes: i64,
+    pub entries: i64,
+    /// Past this, the least recently used go.
+    pub max_bytes: i64,
+}
+
 pub struct NewRunner<'a> {
     pub kind: &'a str,
     pub group_id: Option<i64>,
@@ -321,6 +330,9 @@ pub struct RunnerManager {
     /// Forgust runners: when its current (or last) connection started and ended.
     pub connected_at: Option<DateTime<Utc>>,
     pub disconnected_at: Option<DateTime<Utc>>,
+    /// Forgust runners: the caches its host keeps for jobs, as it last said.
+    #[schema(value_type = Option<HostCache>)]
+    pub cache: Option<sqlx::types::Json<HostCache>>,
 }
 
 #[derive(Default)]
@@ -365,7 +377,8 @@ pub async fn managers(e: impl PgExecutor<'_>, runner_id: i64) -> Result<Vec<Runn
     sqlx::query_as!(
         RunnerManager,
         "SELECT id, runner_id, system_id, version, revision, platform, architecture, executor, ip_address, created_at, contacted_at,
-                name, executors AS \"executors: sqlx::types::Json<Vec<ExecutorSlots>>\", connected_at, disconnected_at
+                name, executors AS \"executors: sqlx::types::Json<Vec<ExecutorSlots>>\", connected_at, disconnected_at,
+                cache AS \"cache: sqlx::types::Json<HostCache>\"
          FROM ci_runner_managers WHERE runner_id = $1 ORDER BY contacted_at DESC",
         runner_id
     )
@@ -378,7 +391,8 @@ pub async fn managers_of(e: impl PgExecutor<'_>, runner_ids: &[i64]) -> Result<V
     sqlx::query_as!(
         RunnerManager,
         "SELECT id, runner_id, system_id, version, revision, platform, architecture, executor, ip_address, created_at, contacted_at,
-                name, executors AS \"executors: sqlx::types::Json<Vec<ExecutorSlots>>\", connected_at, disconnected_at
+                name, executors AS \"executors: sqlx::types::Json<Vec<ExecutorSlots>>\", connected_at, disconnected_at,
+                cache AS \"cache: sqlx::types::Json<HostCache>\"
          FROM ci_runner_managers WHERE runner_id = ANY($1) ORDER BY contacted_at DESC",
         runner_ids
     )
@@ -403,6 +417,12 @@ pub async fn manager_connected(
     )
     .fetch_one(e)
     .await
+}
+
+/// Its host's caches, from a heartbeat.
+pub async fn manager_cache(e: impl PgExecutor<'_>, manager_id: i64, cache: &HostCache) -> Result<()> {
+    sqlx::query!("UPDATE ci_runner_managers SET cache = $2 WHERE id = $1", manager_id, sqlx::types::Json(cache) as _).execute(e).await?;
+    Ok(())
 }
 
 /// Its executors' free slots changed.

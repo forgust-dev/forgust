@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT id, runner_id, system_id, version, revision, platform, architecture, executor, ip_address, created_at, contacted_at,\n                name, executors AS \"executors: sqlx::types::Json<Vec<ExecutorSlots>>\", connected_at, disconnected_at\n         FROM ci_runner_managers WHERE runner_id = ANY($1) ORDER BY contacted_at DESC",
+  "query": "SELECT id, runner_id, system_id, version, revision, platform, architecture, executor, ip_address, created_at, contacted_at,\n                name, executors AS \"executors: sqlx::types::Json<Vec<ExecutorSlots>>\", connected_at, disconnected_at,\n                cache AS \"cache: sqlx::types::Json<HostCache>\"\n         FROM ci_runner_managers WHERE runner_id = ANY($1) ORDER BY contacted_at DESC",
   "describe": {
     "columns": [
       {
@@ -167,6 +167,17 @@
             "name": "disconnected_at"
           }
         }
+      },
+      {
+        "ordinal": 15,
+        "name": "cache: sqlx::types::Json<HostCache>",
+        "type_info": "Jsonb",
+        "origin": {
+          "Table": {
+            "table": "ci_runner_managers",
+            "name": "cache"
+          }
+        }
       }
     ],
     "parameters": {
@@ -189,8 +200,9 @@
       false,
       true,
       true,
+      true,
       true
     ]
   },
-  "hash": "b1b969813a861fa91cfd98603e494f5ecf265c71976d4b2bb4c3f7cb3e62df76"
+  "hash": "1b908e619dd2b9dfb47a2c842287c2eb7db428d397471969dcad6465a7ea0d5a"
 }

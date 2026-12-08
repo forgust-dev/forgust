@@ -31,7 +31,7 @@ use bollard::query_parameters::{
     StartContainerOptions, UploadToContainerOptions,
 };
 use forgust_runner_protocol::agent::{self, AgentFrame, AgentJob, Decoder, FromAgent, ToAgent};
-use forgust_runner_protocol::job::{HealthCheck, Image, Job, Service, StepKind, Transfer};
+use forgust_runner_protocol::job::{HealthCheck, Image, Job, Service, Step, Transfer};
 use forgust_runner_protocol::message::{ExecutorKind, FailureReason, Outcome, Phase};
 use futures::StreamExt;
 use tokio::io::AsyncWriteExt;
@@ -178,6 +178,10 @@ impl Executor for DockerExecutor {
     /// network and volume to remove.
     fn stop_grace(&self) -> Duration {
         CANCEL_GRACE + Duration::from_secs(15)
+    }
+
+    fn cache_usage(&self) -> Option<forgust_runner_protocol::message::CacheUsage> {
+        Some(self.inner.transfers.usage())
     }
 
     fn run(&self, job: Job, log: Log, cancel: Cancel) -> Pin<Box<dyn Future<Output = JobResult> + Send>> {
@@ -521,11 +525,11 @@ impl Inner {
                             match decoder.next_frame() {
                                 Ok(Some(AgentFrame::Log(bytes))) => log.write(bytes),
                                 Ok(Some(AgentFrame::Event(FromAgent::StepStarted { id }))) => {
-                                    log.phase(Phase::Step { id: id.clone() });
-                                    let kind = job.steps.iter().find(|s| s.id == id).map(|s| s.kind.clone());
-                                    match kind.as_ref().and_then(|k| k.transfer().map(|t| (k, t))) {
-                                        Some((kind, Transfer::In)) => {
-                                            transfers.push(self.restore(&job_ref, kind.clone(), to_agent.clone(), log.clone()));
+                                    let step = job.steps.iter().find(|s| s.id == id);
+                                    log.phase(step.map_or(Phase::Step { id: id.clone() }, Phase::of_step));
+                                    match step.and_then(|s| s.kind.transfer().map(|t| (s, t))) {
+                                        Some((step, Transfer::In)) => {
+                                            transfers.push(self.restore(&job_ref, step.clone(), to_agent.clone(), log.clone()));
                                         }
                                         Some((_, Transfer::Out)) => match self.transfers.spool() {
                                             Ok(f) => spool = Some((id, f)),
@@ -543,10 +547,10 @@ impl Inner {
                                     }
                                 }
                                 Ok(Some(AgentFrame::Event(FromAgent::Packed { id, files, bytes }))) => {
-                                    let kind = job.steps.iter().find(|s| s.id == id).map(|s| s.kind.clone());
-                                    match (spool.take(), kind) {
-                                        (Some((sid, f)), Some(kind)) if sid == id => {
-                                            transfers.push(self.save(&job_ref, kind, f, files, bytes, to_agent.clone(), log.clone()));
+                                    let step = job.steps.iter().find(|s| s.id == id).cloned();
+                                    match (spool.take(), step) {
+                                        (Some((sid, f)), Some(step)) if sid == id => {
+                                            transfers.push(self.save(&job_ref, step, f, files, bytes, to_agent.clone(), log.clone()));
                                         }
                                         // nothing to keep: the step fails (an artifact) or warns (a cache)
                                         _ => {
@@ -622,7 +626,7 @@ impl Inner {
     }
 
     /// An incoming transfer: its tar to the agent, then the verdict.
-    fn restore(&self, job: &JobRef, kind: StepKind, to_agent: tokio::sync::mpsc::Sender<ToStdin>, log: Log) -> tokio::task::JoinHandle<()> {
+    fn restore(&self, job: &JobRef, step: Step, to_agent: tokio::sync::mpsc::Sender<ToStdin>, log: Log) -> tokio::task::JoinHandle<()> {
         let (transfers, job) = (self.transfers.clone(), job.clone());
         tokio::spawn(async move {
             let (tx, mut chunks) = tokio::sync::mpsc::channel::<bytes::Bytes>(4);
@@ -636,7 +640,7 @@ impl Inner {
                     }
                 }
             };
-            let (ok, ()) = tokio::join!(transfers.restore(&job, &kind, tx, &log), forward);
+            let (ok, ()) = tokio::join!(transfers.restore(&job, &step, tx, &log), forward);
             let _ = to_agent.send(ToStdin::Line(ToAgent::DataEnd)).await;
             let _ = to_agent.send(ToStdin::Line(ToAgent::TransferDone { ok })).await;
         })
@@ -647,7 +651,7 @@ impl Inner {
     fn save(
         &self,
         job: &JobRef,
-        kind: StepKind,
+        step: Step,
         tar: tempfile::NamedTempFile,
         files: u64,
         bytes: u64,
@@ -656,7 +660,7 @@ impl Inner {
     ) -> tokio::task::JoinHandle<()> {
         let (transfers, job) = (self.transfers.clone(), job.clone());
         tokio::spawn(async move {
-            let ok = transfers.save(&job, &kind, tar.into_temp_path(), files, bytes, &log).await;
+            let ok = transfers.save(&job, &step, tar.into_temp_path(), files, bytes, &log).await;
             let _ = to_agent.send(ToStdin::Line(ToAgent::TransferDone { ok })).await;
         })
     }

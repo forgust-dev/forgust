@@ -18,7 +18,8 @@ use std::time::{Duration, Instant, SystemTime};
 
 use anyhow::{Context, Result, bail};
 use bytes::Bytes;
-use forgust_runner_protocol::job::{Artifacts, Cache, JobId, StepKind};
+use forgust_runner_protocol::job::{Artifacts, Cache, JobId, Step, StepKind};
+use forgust_runner_protocol::message::{CacheUsage, TransferKind, TransferOutcome, TransferReport};
 use forgust_runner_protocol::paths::Selection;
 use forgust_runner_protocol::transfer::{JOB_TOKEN_HEADER, UploadRequest, UploadTicket};
 use futures::StreamExt;
@@ -71,12 +72,15 @@ impl Transfers {
             .connect_timeout(Duration::from_secs(30))
             .build()?;
         let base = reqwest::Url::parse(cfg.url.trim_end_matches('/')).with_context(|| format!("the server's url `{}`", cfg.url))?;
-        let cache = LocalCache {
-            dir,
-            max_bytes: cfg.cache.max_size_mb << 20,
-            max_age: Duration::from_secs(u64::from(cfg.cache.max_age_days) * 86400),
-        };
+        let cache = LocalCache::new(dir, cfg.cache.max_size_mb << 20, Duration::from_secs(u64::from(cfg.cache.max_age_days) * 86400));
+        // what aged while the runner was down, and the usage to report
+        cache.evict();
         Ok(Self { http, base, cache, shared: cfg.cache.shared, tmp })
+    }
+
+    /// This host's caches, as of the last eviction.
+    pub fn usage(&self) -> CacheUsage {
+        *self.cache.usage.lock().unwrap_or_else(|e| e.into_inner())
     }
 
     /// A file to spool a tar into, removed when dropped.
@@ -87,30 +91,33 @@ impl Transfers {
     // ------------------------------------------------------------ out of the workspace
 
     /// Keep what the agent packed for an outgoing step (`files` of `bytes`):
-    /// whether the step succeeded.
-    pub async fn save(&self, job: &JobRef, kind: &StepKind, tar: tempfile::TempPath, files: u64, bytes: u64, log: &Log) -> bool {
-        match kind {
-            StepKind::SaveCache(c) => {
-                if let Err(e) = self.save_cache(job, c, tar, files, bytes, log).await {
-                    log.line(&format!("\x1b[33;1mCache {} not saved: {e:#}\x1b[0m", c.key));
-                }
-                true
-            }
-            StepKind::UploadArtifacts(a) => match self.upload_artifacts(job, a, tar, log).await {
-                Ok(()) => true,
+    /// whether the step succeeded. What it kept is reported to the server.
+    pub async fn save(&self, job: &JobRef, step: &Step, tar: tempfile::TempPath, files: u64, bytes: u64, log: &Log) -> bool {
+        let (ok, moved) = match &step.kind {
+            StepKind::SaveCache(c) => match self.save_cache(job, c, tar, files, bytes, log).await {
+                Ok(m) => (true, m),
                 Err(e) => {
-                    log.line(&format!("\x1b[31;1mArtifacts not uploaded: {e:#}\x1b[0m"));
-                    false
+                    log.line(&format!("\x1b[33;1mCache {} not saved: {e:#}\x1b[0m", c.key));
+                    (true, Moved::failed())
                 }
             },
-            _ => false,
-        }
+            StepKind::UploadArtifacts(a) => match self.upload_artifacts(job, a, tar, log).await {
+                Ok(m) => (true, m),
+                Err(e) => {
+                    log.line(&format!("\x1b[31;1mArtifacts not uploaded: {e:#}\x1b[0m"));
+                    (false, Moved::failed())
+                }
+            },
+            _ => return false,
+        };
+        report(step, moved, log);
+        ok
     }
 
-    async fn save_cache(&self, job: &JobRef, c: &Cache, tar: tempfile::TempPath, files: u64, bytes: u64, log: &Log) -> Result<()> {
+    async fn save_cache(&self, job: &JobRef, c: &Cache, tar: tempfile::TempPath, files: u64, bytes: u64, log: &Log) -> Result<Moved> {
         if files == 0 {
             log.line(&format!("No files matched {}: cache {} not saved", c.files.paths.join(", "), c.key));
-            return Ok(());
+            return Ok(Moved { outcome: TransferOutcome::Empty, bytes: 0, files: 0 });
         }
         let started = Instant::now();
         let out = self.spool()?.into_temp_path();
@@ -130,10 +137,10 @@ impl Transfers {
                 Uploaded::Skipped => log.line(&format!("The server already has this cache {}", c.key)),
             }
         }
-        Ok(())
+        Ok(Moved { outcome: TransferOutcome::Done, bytes: size, files })
     }
 
-    async fn upload_artifacts(&self, job: &JobRef, a: &Artifacts, tar: tempfile::TempPath, log: &Log) -> Result<()> {
+    async fn upload_artifacts(&self, job: &JobRef, a: &Artifacts, tar: tempfile::TempPath, log: &Log) -> Result<Moved> {
         let started = Instant::now();
         let outputs = {
             let (src, a, tmp) = (tar.to_path_buf(), a.clone(), self.tmp.clone());
@@ -150,8 +157,12 @@ impl Transfers {
                 log.line(&format!("\x1b[33;1mNo {} report: no file matched {}\x1b[0m", r.file_type, r.paths.join(", ")));
             }
         }
+        let mut moved =
+            Moved { outcome: if outputs.is_empty() { TransferOutcome::Empty } else { TransferOutcome::Done }, bytes: 0, files: 0 };
         for o in outputs {
             let size = std::fs::metadata(&o.path)?.len();
+            moved.bytes += size;
+            moved.files += o.files;
             let req = UploadRequest::Artifact {
                 file_type: o.file_type.clone(),
                 file_format: o.file_format.into(),
@@ -167,39 +178,43 @@ impl Transfers {
             log.line(&format!("{what}: {} files, {}", o.files, human(size)));
         }
         log.line(&format!("Artifacts done in {}", secs(started.elapsed())));
-        Ok(())
+        Ok(moved)
     }
 
     // ------------------------------------------------------------ into the workspace
 
     /// Send the agent the tar of an incoming step, in chunks: whether the
-    /// step succeeded. A missing cache is not a failure.
-    pub async fn restore(&self, job: &JobRef, kind: &StepKind, tx: mpsc::Sender<Bytes>, log: &Log) -> bool {
-        match kind {
-            StepKind::RestoreCache(c) => {
-                if let Err(e) = self.restore_cache(job, c, tx, log).await {
+    /// step succeeded. A missing cache is not a failure. What came is
+    /// reported to the server.
+    pub async fn restore(&self, job: &JobRef, step: &Step, tx: mpsc::Sender<Bytes>, log: &Log) -> bool {
+        let (ok, moved) = match &step.kind {
+            StepKind::RestoreCache(c) => match self.restore_cache(job, c, tx, log).await {
+                Ok(m) => (true, m),
+                Err(e) => {
                     log.line(&format!("\x1b[33;1mCache {} not restored: {e:#}\x1b[0m", c.key));
+                    (true, Moved::failed())
                 }
-                true
-            }
+            },
             StepKind::DownloadArtifacts { from } => {
                 let ids: Vec<(i64, String)> = from.iter().map(|f| (f.id, f.name.clone())).collect();
                 match self.download_artifacts(job, &ids, tx, log).await {
-                    Ok(()) => true,
+                    Ok(m) => (true, m),
                     Err(e) => {
                         log.line(&format!("\x1b[31;1mArtifacts not downloaded: {e:#}\x1b[0m"));
-                        false
+                        (false, Moved::failed())
                     }
                 }
             }
-            _ => false,
-        }
+            _ => return false,
+        };
+        report(step, moved, log);
+        ok
     }
 
-    async fn restore_cache(&self, job: &JobRef, c: &Cache, tx: mpsc::Sender<Bytes>, log: &Log) -> Result<()> {
+    async fn restore_cache(&self, job: &JobRef, c: &Cache, tx: mpsc::Sender<Bytes>, log: &Log) -> Result<Moved> {
         let started = Instant::now();
-        let (path, from) = match self.cache.hit(job.project_id, &c.key) {
-            Some(p) => (p, "this host"),
+        let (path, from, outcome) = match self.cache.hit(job.project_id, &c.key) {
+            Some(p) => (p, "this host", TransferOutcome::HitHost),
             None if self.shared => match self.fetch(job, format!("caches/{}", encode(&c.key))).await? {
                 Some(got) => {
                     if let Some(want) = &got.sha256
@@ -207,16 +222,18 @@ impl Transfers {
                     {
                         bail!("the server's copy is damaged (sha256 {} instead of {want})", got.computed);
                     }
-                    (self.cache.put(job.project_id, &c.key, got.path)?, "the server")
+                    let kept = self.cache.put(job.project_id, &c.key, got.path)?;
+                    self.cache.evict();
+                    (kept, "the server", TransferOutcome::HitShared)
                 }
                 None => {
                     log.line(&format!("No cache {} yet", c.key));
-                    return Ok(());
+                    return Ok(Moved { outcome: TransferOutcome::Miss, bytes: 0, files: 0 });
                 }
             },
             None => {
                 log.line(&format!("No cache {} on this host yet", c.key));
-                return Ok(());
+                return Ok(Moved { outcome: TransferOutcome::Miss, bytes: 0, files: 0 });
             }
         };
         let size = std::fs::metadata(&path).map(|m| m.len()).unwrap_or(0);
@@ -226,17 +243,21 @@ impl Transfers {
         })
         .await??;
         log.line(&format!("Restored cache {} from {from}: {} ({})", c.key, human(size), secs(started.elapsed())));
-        Ok(())
+        Ok(Moved { outcome, bytes: size, files: 0 })
     }
 
-    async fn download_artifacts(&self, job: &JobRef, from: &[(i64, String)], tx: mpsc::Sender<Bytes>, log: &Log) -> Result<()> {
+    async fn download_artifacts(&self, job: &JobRef, from: &[(i64, String)], tx: mpsc::Sender<Bytes>, log: &Log) -> Result<Moved> {
         let started = Instant::now();
         // all at once, then unpacked in order
         let got = futures::future::join_all(from.iter().map(|(id, _)| self.fetch(job, format!("artifacts/{id}")))).await;
         let mut zips = Vec::new();
+        let mut bytes = 0;
         for ((_, name), g) in from.iter().zip(got) {
             match g.with_context(|| format!("from {name}"))? {
-                Some(f) => zips.push((name.clone(), f.path)),
+                Some(f) => {
+                    bytes += std::fs::metadata(&f.path).map_or(0, |m| m.len());
+                    zips.push((name.clone(), f.path));
+                }
                 None => log.line(&format!("{name} kept no artifacts")),
             }
         }
@@ -245,7 +266,8 @@ impl Transfers {
         if !names.is_empty() {
             log.line(&format!("Downloaded the artifacts of {}: {files} files ({})", names.join(", "), secs(started.elapsed())));
         }
-        Ok(())
+        let outcome = if names.is_empty() { TransferOutcome::Empty } else { TransferOutcome::Done };
+        Ok(Moved { outcome, bytes, files })
     }
 
     // ------------------------------------------------------------ HTTP
@@ -318,6 +340,28 @@ impl Transfers {
         file.flush().await?;
         Ok(Some(Fetched { path, sha256, computed: hex::encode(hash.finalize()) }))
     }
+}
+
+/// What a transfer moved, for its report.
+struct Moved {
+    outcome: TransferOutcome,
+    bytes: u64,
+    files: u64,
+}
+
+impl Moved {
+    fn failed() -> Self {
+        Self { outcome: TransferOutcome::Failed, bytes: 0, files: 0 }
+    }
+}
+
+fn report(step: &Step, m: Moved, log: &Log) {
+    let Some(kind) = TransferKind::of(&step.kind) else { return };
+    let key = match &step.kind {
+        StepKind::RestoreCache(c) | StepKind::SaveCache(c) => Some(c.key.clone()),
+        _ => None,
+    };
+    log.transfer(TransferReport { step: step.id.clone(), kind, key, outcome: m.outcome, bytes: m.bytes, files: m.files });
 }
 
 enum Uploaded {
@@ -571,9 +615,15 @@ struct LocalCache {
     dir: PathBuf,
     max_bytes: u64,
     max_age: Duration,
+    /// What's kept, as of the last eviction.
+    usage: std::sync::Mutex<CacheUsage>,
 }
 
 impl LocalCache {
+    fn new(dir: PathBuf, max_bytes: u64, max_age: Duration) -> Self {
+        Self { dir, max_bytes, max_age, usage: Default::default() }
+    }
+
     fn path(&self, project: i64, key: &str) -> PathBuf {
         self.dir.join(project.to_string()).join(format!("{}.tar.zst", encode(key)))
     }
@@ -593,7 +643,8 @@ impl LocalCache {
         Ok(p)
     }
 
-    /// Drop caches unused for too long, then the least recently used past the size.
+    /// Drop caches unused for too long, then the least recently used past
+    /// the size; note what's left.
     fn evict(&self) {
         let mut all: Vec<(SystemTime, u64, PathBuf)> = Vec::new();
         let Ok(projects) = std::fs::read_dir(&self.dir) else { return };
@@ -610,14 +661,17 @@ impl LocalCache {
         }
         all.sort_by_key(|f| std::cmp::Reverse(f.0));
         let now = SystemTime::now();
-        let mut kept = 0u64;
+        let (mut seen, mut left) = (0u64, CacheUsage { max_bytes: self.max_bytes, ..CacheUsage::default() });
         for (at, size, path) in all {
             let old = now.duration_since(at).unwrap_or_default() > self.max_age;
-            kept += size;
-            if old || kept > self.max_bytes {
-                let _ = std::fs::remove_file(path);
+            seen += size;
+            if (old || seen > self.max_bytes) && std::fs::remove_file(&path).is_ok() {
+                continue;
             }
+            left.bytes += size;
+            left.entries += 1;
         }
+        *self.usage.lock().unwrap_or_else(|e| e.into_inner()) = left;
     }
 }
 
@@ -729,7 +783,7 @@ mod tests {
         zstd::Decoder::new(std::fs::File::open(&dst).unwrap()).unwrap().read_to_end(&mut back).unwrap();
         assert_eq!(back, std::fs::read(&src).unwrap());
 
-        let cache = LocalCache { dir: dir.path().join("cache"), max_bytes: 10, max_age: Duration::from_secs(3600) };
+        let cache = LocalCache::new(dir.path().join("cache"), 10, Duration::from_secs(3600));
         for (i, key) in ["old", "new"].iter().enumerate() {
             let f = tempfile::NamedTempFile::new_in(dir.path()).unwrap();
             std::fs::write(f.path(), "123456").unwrap();
@@ -740,6 +794,7 @@ mod tests {
         cache.evict();
         assert!(cache.hit(7, "new").is_some());
         assert!(cache.hit(7, "old").is_none(), "12 bytes is past 10: the least recently used goes");
+        assert_eq!(*cache.usage.lock().unwrap(), CacheUsage { bytes: 6, entries: 1, max_bytes: 10 });
         assert_eq!(cache.path(7, "a b/c"), dir.path().join("cache/7/a%20b%2Fc.tar.zst"));
     }
 }

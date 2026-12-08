@@ -109,7 +109,7 @@ async fn handshake_reject_heartbeat_drain() {
     assert!(matches!(recv(&mut ws).await, RunnerMsg::Reject { job: JobId(9), .. }));
     // an unknown message from a newer server is ignored
     ws.send(Message::text(r#"{"type":"from_the_future"}"#)).await.unwrap();
-    assert_eq!(recv(&mut ws).await, RunnerMsg::Heartbeat);
+    assert_eq!(recv(&mut ws).await, RunnerMsg::Heartbeat { cache: None });
     send(&mut ws, &ServerMsg::Drain).await;
 
     tokio::time::timeout(Duration::from_secs(5), runner).await.unwrap().unwrap().unwrap();
@@ -171,7 +171,7 @@ impl Executor for FakeExecutor {
 async fn recv_next(ws: &mut Ws) -> RunnerMsg {
     loop {
         match recv(ws).await {
-            RunnerMsg::Heartbeat | RunnerMsg::Capacity { .. } => continue,
+            RunnerMsg::Heartbeat { .. } | RunnerMsg::Capacity { .. } => continue,
             m => return m,
         }
     }

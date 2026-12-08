@@ -418,13 +418,23 @@ impl Session {
     async fn handle(&mut self, msg: RunnerMsg) -> Vec<ServerMsg> {
         let db = &self.state.db;
         match msg {
-            RunnerMsg::Heartbeat => {
+            RunnerMsg::Heartbeat { cache } => {
                 let info = forgust_db::ci::ManagerInfo::default();
                 if let Err(e) = forgust_db::ci::touch_manager(db, self.runner, SYSTEM_ID, info).await {
                     tracing::warn!(error = %e, runner = self.runner, "recording a heartbeat");
                 }
                 if let Err(e) = forgust_db::ci::touch_runner_builds(db, self.runner).await {
                     tracing::warn!(error = %e, runner = self.runner, "keeping a runner's jobs alive");
+                }
+                if let Some(c) = cache {
+                    let c = forgust_db::ci::HostCache {
+                        bytes: c.bytes.min(i64::MAX as u64) as i64,
+                        entries: c.entries.min(i64::MAX as u64) as i64,
+                        max_bytes: c.max_bytes.min(i64::MAX as u64) as i64,
+                    };
+                    if let Err(e) = forgust_db::ci::manager_cache(db, self.manager_id, &c).await {
+                        tracing::warn!(error = %e, runner = self.runner, "recording a runner's caches");
+                    }
                 }
                 vec![]
             }
@@ -471,6 +481,25 @@ impl Session {
                     }
                     if let Err(e) = forgust_db::ci::add_build_phase(db, job.0, &v).await {
                         tracing::warn!(job = job.0, "recording a phase: {e}");
+                    }
+                }
+                vec![]
+            }
+            RunnerMsg::Transfer { job, report } => {
+                if self.holds(job).await.is_some() {
+                    // the wire names, which the table's checks list
+                    let wire = |v: serde_json::Value| v.as_str().unwrap_or_default().to_owned();
+                    let (kind, outcome) = (wire(serde_json::json!(report.kind)), wire(serde_json::json!(report.outcome)));
+                    let t = forgust_db::ci_caches::NewTransfer {
+                        step: &report.step,
+                        kind: &kind,
+                        cache_key: report.key.as_deref(),
+                        outcome: &outcome,
+                        bytes: report.bytes.min(i64::MAX as u64) as i64,
+                        files: report.files.min(i64::MAX as u64) as i64,
+                    };
+                    if let Err(e) = forgust_db::ci_caches::add_transfer(db, job.0, t).await {
+                        tracing::warn!(job = job.0, "recording a transfer: {e}");
                     }
                 }
                 vec![]

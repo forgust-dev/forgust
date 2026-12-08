@@ -7,8 +7,9 @@
 //! 4. server → `Welcome`, or `Refused` and the connection closes
 //! 5. runner → `Resume`, if it still runs jobs from an earlier connection
 //!
-//! Then, any time: `Assign`/`Accept`/`Reject`, `Phase`, `Finished`/`Recorded`,
-//! `Cancel`, `LogAck`, `Capacity`, `Heartbeat`, `Drain`, `Hint`.
+//! Then, any time: `Assign`/`Accept`/`Reject`, `Phase`, `Transfer`,
+//! `Finished`/`Recorded`, `Cancel`, `LogAck`, `Capacity`, `Heartbeat`,
+//! `Drain`, `Hint`.
 //!
 //! A runner keeps a finished job until the server answers `Recorded`: a
 //! `Finished` sent as the connection drops is lost, and the runner reports
@@ -51,9 +52,83 @@ pub enum RunnerMsg {
         phase: Phase,
         at_unix_ms: u64,
     },
+    /// A cache or artifacts step ended: what it moved (CI analytics). Sent
+    /// again after a reconnect, like phases; the server keeps one per step.
+    Transfer {
+        job: JobId,
+        report: TransferReport,
+    },
     Finished(Finished),
     /// Sent every `heartbeat_secs` of `Welcome`; feeds Admin > Runners.
-    Heartbeat,
+    Heartbeat {
+        /// This host's caches, when its executor keeps any.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        cache: Option<CacheUsage>,
+    },
+}
+
+/// What a transfer step moved.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TransferReport {
+    /// The step's id.
+    pub step: String,
+    pub kind: TransferKind,
+    /// A cache's key, as the server gave it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub key: Option<String>,
+    pub outcome: TransferOutcome,
+    /// Bytes as stored: a cache's tar.zst, the archives and reports.
+    pub bytes: u64,
+    pub files: u64,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum TransferKind {
+    CacheRestore,
+    CacheSave,
+    ArtifactsDownload,
+    ArtifactsUpload,
+}
+
+impl TransferKind {
+    /// The kind of a transfer step; None for other steps.
+    pub fn of(step: &crate::job::StepKind) -> Option<Self> {
+        use crate::job::StepKind;
+        match step {
+            StepKind::RestoreCache(_) => Some(Self::CacheRestore),
+            StepKind::SaveCache(_) => Some(Self::CacheSave),
+            StepKind::DownloadArtifacts { .. } => Some(Self::ArtifactsDownload),
+            StepKind::UploadArtifacts(_) => Some(Self::ArtifactsUpload),
+            StepKind::Checkout(_) | StepKind::Run { .. } => None,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum TransferOutcome {
+    /// A cache restored from this runner's host.
+    HitHost,
+    /// A cache restored from the server's shared copy.
+    HitShared,
+    /// No such cache yet.
+    Miss,
+    /// Saved, uploaded or downloaded.
+    Done,
+    /// No file matched: nothing kept.
+    Empty,
+    /// It went wrong (for a cache, only a warning in the log).
+    Failed,
+}
+
+/// A runner host's caches.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub struct CacheUsage {
+    pub bytes: u64,
+    pub entries: u64,
+    /// Past this, the least recently used go.
+    pub max_bytes: u64,
 }
 
 /// Server → runner.
@@ -220,8 +295,37 @@ pub enum Phase {
     Prepare,
     ImagePull,
     Services,
-    Step { id: String },
+    Step {
+        id: String,
+    },
+    /// Transfer steps, apart from scripts so their time shows on its own.
+    CacheRestore {
+        id: String,
+    },
+    CacheSave {
+        id: String,
+    },
+    ArtifactsDownload {
+        id: String,
+    },
+    ArtifactsUpload {
+        id: String,
+    },
     Cleanup,
+}
+
+impl Phase {
+    /// The phase of running this step.
+    pub fn of_step(step: &crate::job::Step) -> Self {
+        let id = step.id.clone();
+        match TransferKind::of(&step.kind) {
+            Some(TransferKind::CacheRestore) => Self::CacheRestore { id },
+            Some(TransferKind::CacheSave) => Self::CacheSave { id },
+            Some(TransferKind::ArtifactsDownload) => Self::ArtifactsDownload { id },
+            Some(TransferKind::ArtifactsUpload) => Self::ArtifactsUpload { id },
+            None => Self::Step { id },
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -272,7 +376,9 @@ mod tests {
             serde_json::to_value(&m).unwrap(),
             serde_json::json!({"type":"phase","job":5,"phase":{"kind":"step","id":"test"},"at_unix_ms":9})
         );
-        assert_eq!(serde_json::to_string(&RunnerMsg::Heartbeat).unwrap(), r#"{"type":"heartbeat"}"#);
+        assert_eq!(serde_json::to_string(&RunnerMsg::Heartbeat { cache: None }).unwrap(), r#"{"type":"heartbeat"}"#);
+        let p = Phase::CacheRestore { id: "cache-restore-1".into() };
+        assert_eq!(serde_json::to_value(&p).unwrap(), serde_json::json!({"kind":"cache_restore","id":"cache-restore-1"}));
         assert_eq!(serde_json::to_string(&ServerMsg::Drain).unwrap(), r#"{"type":"drain"}"#);
     }
 
@@ -283,6 +389,8 @@ mod tests {
         )
         .unwrap();
         assert!(matches!(m, ServerMsg::Welcome(Welcome { runner_id: 1, .. })));
+        // a heartbeat without the cache's usage
+        assert_eq!(serde_json::from_str::<RunnerMsg>(r#"{"type":"heartbeat"}"#).unwrap(), RunnerMsg::Heartbeat { cache: None });
     }
 
     #[test]
@@ -305,6 +413,18 @@ mod tests {
                 log_offset: 100,
             }),
             RunnerMsg::Resume { jobs: vec![ResumeJob { job: JobId(1), log_offset: 7, finished: false }] },
+            RunnerMsg::Transfer {
+                job: JobId(1),
+                report: TransferReport {
+                    step: "cache-restore-1".into(),
+                    kind: TransferKind::CacheRestore,
+                    key: Some("deps-protected".into()),
+                    outcome: TransferOutcome::HitShared,
+                    bytes: 1024,
+                    files: 0,
+                },
+            },
+            RunnerMsg::Heartbeat { cache: Some(CacheUsage { bytes: 5, entries: 1, max_bytes: 10 }) },
         ];
         for m in msgs {
             let s = serde_json::to_string(&m).unwrap();
