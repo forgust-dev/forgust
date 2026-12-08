@@ -101,6 +101,12 @@ async fn jobs_run_in_docker(pool: sqlx::PgPool) {
             json!({ "key": "DEPLOY_TOKEN", "value": "s3cr3t-value-123", "masked": true }),
         )
         .await;
+    owner
+        .ok_post(
+            &format!("/api/v1/projects/{project}/variables"),
+            json!({ "key": "CONFIG_FILE", "value": "from a file variable\n", "variable_type": "file" }),
+        )
+        .await;
 
     let dir = tempfile::tempdir().unwrap();
     let cfg_path = dir.path().join("config.toml");
@@ -156,6 +162,7 @@ jobs:
     checkout: false
     steps:
       - run: echo "as $(id -un) in $HOME" && echo hi > file && stat -c 'file of %U' file
+      - run: cat "$CONFIG_FILE" && stat -c 'config %a of %U' "$CONFIG_FILE"
 "#
     );
     let work = srv.work_dir("app");
@@ -210,6 +217,8 @@ jobs:
     let log = plain_log(&trace(nr.id).await);
     assert_eq!(nr.status, "success", "{log}");
     assert!(log.contains("as valkey in /home/valkey\nfile of valkey\n"), "{log}");
+    // a file variable: its content in a file of the steps' user only
+    assert!(log.contains("from a file variable\nconfig 600 of valkey\n"), "{log}");
 
     // stopped: a cancel ends its sleep quickly
     let stopped_job = eventually("stopped to start", Duration::from_secs(60), || async {

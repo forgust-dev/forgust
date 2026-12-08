@@ -116,6 +116,8 @@ struct Agent {
     canceled: bool,
     /// Who the steps run as, when not the agent's own user.
     user: Option<user::User>,
+    /// File variables to write before the first step: (path, content).
+    files: Vec<(PathBuf, String)>,
 }
 
 impl Agent {
@@ -123,9 +125,41 @@ impl Agent {
         let secrets = Masker::secrets(
             job.env.iter().filter(|e| e.masked).map(|e| e.value.clone()).chain([job.token.clone(), basic_auth(&job.token)]),
         );
-        let mut env: Vec<(String, String)> = job.env.iter().map(|e| (e.name.clone(), e.value.clone())).collect();
+        // a file variable's value becomes its file's path (masking still knows the content)
+        let dir = std::env::temp_dir().join("forgust-variables");
+        let mut files = Vec::new();
+        let mut env: Vec<(String, String)> = Vec::with_capacity(job.env.len() + 1);
+        for e in &job.env {
+            if e.file {
+                let path = dir.join(file_name(&e.name));
+                env.push((e.name.clone(), path.display().to_string()));
+                files.push((path, e.value.clone()));
+            } else {
+                env.push((e.name.clone(), e.value.clone()));
+            }
+        }
         env.push(("FORGUST_WORKSPACE".into(), job.workspace.clone()));
-        Self { job, out, rx, secrets, env, failed: None, canceled: false, user: None }
+        Self { job, out, rx, secrets, env, failed: None, canceled: false, user: None, files }
+    }
+
+    /// Write the file variables, readable only by the steps' user.
+    fn write_files(&self) -> std::io::Result<()> {
+        use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
+        let Some(dir) = self.files.first().and_then(|(p, _)| p.parent()) else { return Ok(()) };
+        std::fs::DirBuilder::new().recursive(true).mode(0o700).create(dir)?;
+        let owner = self.user.as_ref().map(|u| (u.uid, u.gid));
+        if let Some((uid, gid)) = owner {
+            std::os::unix::fs::chown(dir, Some(uid), Some(gid))?;
+        }
+        // in order: of two with one name, the later one's content stays
+        for (path, content) in &self.files {
+            let mut f = std::fs::OpenOptions::new().write(true).create(true).truncate(true).mode(0o600).open(path)?;
+            f.write_all(content.as_bytes())?;
+            if let Some((uid, gid)) = owner {
+                std::os::unix::fs::chown(path, Some(uid), Some(gid))?;
+            }
+        }
+        Ok(())
     }
 
     fn line(&self, text: &str) {
@@ -145,6 +179,10 @@ impl Agent {
         {
             self.line(&format!("\x1b[31;1mCan't run the steps as `{spec}`: {e}\x1b[0m"));
             return FromAgent::failed(FailureReason::RunnerConfigurationError, None);
+        }
+        if let Err(e) = self.write_files() {
+            self.line(&format!("\x1b[31;1mCan't write the file variables: {e}\x1b[0m"));
+            return FromAgent::failed(FailureReason::RunnerSystemFailure, None);
         }
         let steps = std::mem::take(&mut self.job.steps);
         for (n, step) in steps.iter().enumerate() {
@@ -422,6 +460,13 @@ fn signal(pgid: libc::pid_t, sig: libc::c_int) {
     }
 }
 
+/// A file variable's file name: its name, with anything but letters, digits
+/// and `_` replaced (CI variable names are those already).
+fn file_name(name: &str) -> String {
+    let n: String = name.chars().map(|c| if c.is_ascii_alphanumeric() || c == '_' { c } else { '_' }).collect();
+    if n.is_empty() { "_".into() } else { n }
+}
+
 fn unix() -> u64 {
     SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs())
 }
@@ -452,5 +497,12 @@ mod tests {
         // printf 'gitlab-ci-token:abc' | base64
         assert_eq!(super::basic_auth("abc"), "Z2l0bGFiLWNpLXRva2VuOmFiYw==");
         assert_eq!(super::basic_auth("ab"), "Z2l0bGFiLWNpLXRva2VuOmFi");
+    }
+
+    #[test]
+    fn file_variables_get_a_plain_file_name() {
+        assert_eq!(super::file_name("KUBECONFIG"), "KUBECONFIG");
+        assert_eq!(super::file_name("../etc/passwd"), "___etc_passwd");
+        assert_eq!(super::file_name(""), "_");
     }
 }

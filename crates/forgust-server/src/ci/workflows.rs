@@ -358,12 +358,12 @@ pub async fn runner_job(
     );
     predefined.extend(crate::ci::variables::job_vars(state, &project, build, runner, token));
 
-    let var = |v: crate::ci::variables::Var| EnvVar { name: v.key, value: v.value, masked: v.masked };
+    let var = |v: crate::ci::variables::Var| EnvVar { name: v.key, value: v.value, masked: v.masked, file: v.file };
     let mut env: Vec<EnvVar> = predefined.into_iter().map(var).collect();
     env.extend(planned.env.iter().cloned());
-    // file variables need the runner to write them out: not yet
-    env.extend(settings_vars.into_iter().filter(|v| !v.file).map(var));
-    env.extend(pipeline_vars.into_iter().map(|(name, value)| EnvVar { name, value, masked: false }));
+    // file variables are written out by the step agent
+    env.extend(settings_vars.into_iter().map(var));
+    env.extend(pipeline_vars.into_iter().map(|(name, value)| EnvVar { name, value, masked: false, file: false }));
 
     let mut job =
         planned.into_job(JobId(build.id), pipeline.id, ProjectRef { id: project.id, path: project.full_path.clone() }, token.to_owned());

@@ -271,7 +271,9 @@ impl Planner<'_> {
     }
 
     fn env(&mut self, vars: &[(String, Text)], matrix: Option<&[(String, String)]>) -> Vec<EnvVar> {
-        vars.iter().filter_map(|(k, t)| self.render(t, matrix).map(|value| EnvVar { name: k.clone(), value, masked: false })).collect()
+        vars.iter()
+            .filter_map(|(k, t)| self.render(t, matrix).map(|value| EnvVar { name: k.clone(), value, masked: false, file: false }))
+            .collect()
     }
 
     /// A creation-time condition: Some(true/false); a lone status call: its `When`.

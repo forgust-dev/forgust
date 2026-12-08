@@ -87,6 +87,8 @@ pull_policy = "if-not-present"   # or "always", "never"
   the workspace.
 - **Environment:** the job's variables are given to the steps only; they
   aren't in the container's config, so `docker inspect` doesn't show them.
+  A file variable is written to a file only the steps' user can read, and
+  the variable holds that file's path.
   Masked values and the job token are replaced by `[MASKED]` before the log
   leaves the container.
 - **Cleanup:** everything the job created is removed when it ends. All of it

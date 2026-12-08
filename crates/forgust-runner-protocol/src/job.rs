@@ -110,12 +110,19 @@ pub struct EnvVar {
     /// Replaced by `[MASKED]` wherever it appears in the log.
     #[serde(default)]
     pub masked: bool,
+    /// A file variable: the agent writes `value` to a file of its own and
+    /// sets the variable to that file's path (as gitlab-runner does).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub file: bool,
 }
 
 impl std::fmt::Debug for EnvVar {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         let mut d = f.debug_struct("EnvVar");
         d.field("name", &self.name);
+        if self.file {
+            d.field("file", &true);
+        }
         if self.masked {
             d.field("value", &"[MASKED]");
         } else {
@@ -212,7 +219,7 @@ mod tests {
                 name: "postgres".into(),
                 image: Image { name: "postgres:17".into(), entrypoint: None, credentials: None },
                 aliases: vec!["db".into()],
-                env: vec![EnvVar { name: "POSTGRES_PASSWORD".into(), value: "pw".into(), masked: false }],
+                env: vec![EnvVar { name: "POSTGRES_PASSWORD".into(), value: "pw".into(), masked: false, file: false }],
                 command: None,
                 health: Some(HealthCheck {
                     command: vec!["pg_isready".into()],
@@ -272,7 +279,7 @@ mod tests {
 
     #[test]
     fn secrets_stay_out_of_debug() {
-        let v = EnvVar { name: "K".into(), value: "s3cret".into(), masked: true };
+        let v = EnvVar { name: "K".into(), value: "s3cret".into(), masked: true, file: false };
         assert!(!format!("{v:?}").contains("s3cret"));
         let c = RegistryCredentials { registry: "r".into(), username: "u".into(), password: "s3cret".into() };
         assert!(!format!("{c:?}").contains("s3cret"));
