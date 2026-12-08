@@ -4,7 +4,7 @@ name: forgust
 
 services:
   forgust:
-    image: ghcr.io/forgust-dev/forgust:0.10
+    image: ghcr.io/forgust-dev/forgust:0.11
     restart: unless-stopped
     read_only: true
     tmpfs: [/tmp]
