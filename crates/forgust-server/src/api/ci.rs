@@ -528,6 +528,9 @@ pub struct PipelineDetail {
     /// The merge request it ran for: its own, the open one from its branch,
     /// or the one whose merge made its commit.
     pub merge_request: Option<forgust_db::merge_requests::MrRef>,
+    /// A workflow's pipeline: the project's `.gitlab-ci.yml` (or its CI config
+    /// path) when the commit has one too, which the workflows replace.
+    pub ignored_config: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -651,8 +654,10 @@ async fn pipeline_detail(state: &AppState, p: &Principal, proj: &Project, pipeli
         &pipeline.sha,
     )
     .await?;
+    let ignored_config = ignored_config(state, &pipeline).await?;
     Ok(PipelineDetail {
         merge_request,
+        ignored_config,
         stages: stage_names(&live).into_iter().map(|(idx, name)| StageDto { idx, name }).collect(),
         jobs,
         duration: secs_between(pipeline.started_at, pipeline.finished_at),
@@ -661,6 +666,20 @@ async fn pipeline_detail(state: &AppState, p: &Principal, proj: &Project, pipeli
         coverage,
         pipeline,
     })
+}
+
+/// For a workflow's pipeline, the `.gitlab-ci.yml` (or the project's CI config
+/// path) its commit also has: one source of CI per commit, so it was ignored.
+async fn ignored_config(state: &AppState, pipeline: &Pipeline) -> ApiResult<Option<String>> {
+    if pipeline.workflow.is_none() {
+        return Ok(None);
+    }
+    let path = cidb::settings(&state.db, pipeline.project_id).await?.ci_config_path;
+    match state.storage.blob(pipeline.project_id, &pipeline.sha, &path, 1).await {
+        Ok(_) => Ok(Some(path)),
+        Err(forgust_storage::StorageError::PathNotFound(_) | forgust_storage::StorageError::Invalid(_)) => Ok(None),
+        Err(e) => Err(anyhow::Error::from(e).into()),
+    }
 }
 
 /// A pipeline with its stages, jobs, coverage and upstream pipeline (anyone who can read the code).
@@ -839,6 +858,9 @@ pub struct JobDetail {
     pub image: Option<String>,
     /// What its coverage report held, once read.
     pub coverage_report: Option<cidb::CoverageReportInfo>,
+    /// The `.forgust/workflows` file the job comes from: only a Forgust runner
+    /// takes it. None: a `.gitlab-ci.yml` job, for gitlab-runner.
+    pub workflow_file: Option<String>,
 }
 
 pub(crate) async fn load_job(state: &AppState, p: &Principal, id: &str, job_id: i64) -> ApiResult<(Project, Build)> {
@@ -870,7 +892,10 @@ pub async fn show_job(
         .filter(|a| a.file_type != "trace" && (downloadable || a.file_type != "archive"))
         .collect();
     let can_run = crate::ci::may_run(&state, &v, &proj, &pipeline.git_ref, pipeline.tag).await?;
-    let image = pl::StoredSpec::of(&b).ok().and_then(|s| s.job.image).map(|i| i.name);
+    let image = match crate::ci::workflows::planned_job(&b) {
+        Some(job) => Some(job.image.name),
+        None => pl::StoredSpec::of(&b).ok().and_then(|s| s.job.image).map(|i| i.name),
+    };
     let mut job = [JobDto::from(&b)];
     enrich(&state, &v, &mut job, proj.id, b.pipeline_id).await?;
     let [job] = job;
@@ -886,6 +911,7 @@ pub async fn show_job(
         can_run,
         image,
         coverage_report,
+        workflow_file: pipeline.workflow_file,
     }))
 }
 

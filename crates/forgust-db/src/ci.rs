@@ -545,6 +545,11 @@ pub struct Pipeline {
     pub started_at: Option<DateTime<Utc>>,
     pub finished_at: Option<DateTime<Utc>>,
     pub updated_at: DateTime<Utc>,
+    /// The `name:` of the `.forgust/workflows` file the pipeline was made from;
+    /// none for a `.gitlab-ci.yml` pipeline (which only gitlab-runner runs).
+    pub workflow: Option<String>,
+    /// That workflow's file, e.g. `.forgust/workflows/ci.yml`.
+    pub workflow_file: Option<String>,
 }
 
 pub struct NewPipeline<'a> {
@@ -687,7 +692,7 @@ pub async fn pipeline(e: impl PgExecutor<'_>, id: i64) -> Result<Option<Pipeline
         Pipeline,
         "SELECT p.id, p.project_id, p.iid, p.ref AS git_ref, p.tag, p.sha, p.before_sha, p.source, p.status, p.protected,
                     p.merge_request_id, p.schedule_id, p.user_id, u.username AS \"username?\", p.commit_title, p.yaml_errors, p.created_at,
-                    p.started_at, p.finished_at, p.updated_at
+                    p.started_at, p.finished_at, p.updated_at, p.workflow, p.workflow_file
              FROM ci_pipelines p LEFT JOIN users u ON u.id = p.user_id WHERE p.id = $1",
         id
     )
@@ -700,7 +705,7 @@ pub async fn pipeline_by_iid(e: impl PgExecutor<'_>, project_id: i64, iid: i64) 
         Pipeline,
         "SELECT p.id, p.project_id, p.iid, p.ref AS git_ref, p.tag, p.sha, p.before_sha, p.source, p.status, p.protected,
                     p.merge_request_id, p.schedule_id, p.user_id, u.username AS \"username?\", p.commit_title, p.yaml_errors, p.created_at,
-                    p.started_at, p.finished_at, p.updated_at
+                    p.started_at, p.finished_at, p.updated_at, p.workflow, p.workflow_file
              FROM ci_pipelines p LEFT JOIN users u ON u.id = p.user_id WHERE p.project_id = $1 AND p.iid = $2",
         project_id,
         iid
@@ -734,7 +739,7 @@ pub async fn list_pipelines(
         Pipeline,
         "SELECT p.id, p.project_id, p.iid, p.ref AS git_ref, p.tag, p.sha, p.before_sha, p.source, p.status, p.protected,
                     p.merge_request_id, p.schedule_id, p.user_id, u.username AS \"username?\", p.commit_title, p.yaml_errors, p.created_at,
-                    p.started_at, p.finished_at, p.updated_at
+                    p.started_at, p.finished_at, p.updated_at, p.workflow, p.workflow_file
              FROM ci_pipelines p LEFT JOIN users u ON u.id = p.user_id WHERE p.project_id = $1 AND ($2::text IS NULL OR p.ref = $2) AND ($3::text IS NULL OR p.status = $3)
                AND ($4::text IS NULL OR p.sha = $4)
                -- built-in Renovate and security runs show in the full list, never as a ref's or commit's pipeline
@@ -765,7 +770,7 @@ pub async fn schedule_pipelines(
         Pipeline,
         "SELECT p.id, p.project_id, p.iid, p.ref AS git_ref, p.tag, p.sha, p.before_sha, p.source, p.status, p.protected,
                 p.merge_request_id, p.schedule_id, p.user_id, u.username AS \"username?\", p.commit_title, p.yaml_errors, p.created_at,
-                p.started_at, p.finished_at, p.updated_at
+                p.started_at, p.finished_at, p.updated_at, p.workflow, p.workflow_file
          FROM ci_pipelines p LEFT JOIN users u ON u.id = p.user_id
          WHERE p.project_id = $1 AND p.schedule_id = $2
          ORDER BY p.id DESC LIMIT $3 OFFSET $4",
@@ -785,7 +790,7 @@ pub async fn newest_pipelines_of(e: impl PgExecutor<'_>, project_id: i64, shas: 
         Pipeline,
         "SELECT DISTINCT ON (p.sha) p.id, p.project_id, p.iid, p.ref AS git_ref, p.tag, p.sha, p.before_sha, p.source, p.status, p.protected,
                 p.merge_request_id, p.schedule_id, p.user_id, u.username AS \"username?\", p.commit_title, p.yaml_errors, p.created_at,
-                p.started_at, p.finished_at, p.updated_at
+                p.started_at, p.finished_at, p.updated_at, p.workflow, p.workflow_file
          FROM ci_pipelines p LEFT JOIN users u ON u.id = p.user_id
          WHERE p.project_id = $1 AND p.sha = ANY($2) AND NOT is_system_source(p.source)
          ORDER BY p.sha, p.id DESC",
@@ -807,7 +812,7 @@ pub async fn pipelines_of_mr(
         Pipeline,
         "SELECT p.id, p.project_id, p.iid, p.ref AS git_ref, p.tag, p.sha, p.before_sha, p.source, p.status, p.protected,
                     p.merge_request_id, p.schedule_id, p.user_id, u.username AS \"username?\", p.commit_title, p.yaml_errors, p.created_at,
-                    p.started_at, p.finished_at, p.updated_at
+                    p.started_at, p.finished_at, p.updated_at, p.workflow, p.workflow_file
              FROM ci_pipelines p LEFT JOIN users u ON u.id = p.user_id WHERE p.merge_request_id = $1 OR (p.project_id = $3 AND p.ref = $2 AND NOT p.tag AND p.source <> 'merge_request_event' AND NOT is_system_source(p.source))
              ORDER BY p.id DESC LIMIT $4",
         mr_id,

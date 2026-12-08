@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT DISTINCT ON (p.sha) p.id, p.project_id, p.iid, p.ref AS git_ref, p.tag, p.sha, p.before_sha, p.source, p.status, p.protected,\n                p.merge_request_id, p.schedule_id, p.user_id, u.username AS \"username?\", p.commit_title, p.yaml_errors, p.created_at,\n                p.started_at, p.finished_at, p.updated_at\n         FROM ci_pipelines p LEFT JOIN users u ON u.id = p.user_id\n         WHERE p.project_id = $1 AND p.sha = ANY($2) AND NOT is_system_source(p.source)\n         ORDER BY p.sha, p.id DESC",
+  "query": "SELECT p.id, p.project_id, p.iid, p.ref AS git_ref, p.tag, p.sha, p.before_sha, p.source, p.status, p.protected,\n                    p.merge_request_id, p.schedule_id, p.user_id, u.username AS \"username?\", p.commit_title, p.yaml_errors, p.created_at,\n                    p.started_at, p.finished_at, p.updated_at, p.workflow, p.workflow_file\n             FROM ci_pipelines p LEFT JOIN users u ON u.id = p.user_id WHERE p.project_id = $1 AND ($2::text IS NULL OR p.ref = $2) AND ($3::text IS NULL OR p.status = $3)\n               AND ($4::text IS NULL OR p.sha = $4)\n               -- built-in Renovate and security runs show in the full list, never as a ref's or commit's pipeline\n               AND (($2::text IS NULL AND $4::text IS NULL) OR NOT is_system_source(p.source))\n               AND ($5 OR p.source <> 'parent_pipeline')\n             ORDER BY p.id DESC LIMIT $6 OFFSET $7",
   "describe": {
     "columns": [
       {
@@ -222,12 +222,39 @@
             "name": "updated_at"
           }
         }
+      },
+      {
+        "ordinal": 20,
+        "name": "workflow",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "ci_pipelines",
+            "name": "workflow"
+          }
+        }
+      },
+      {
+        "ordinal": 21,
+        "name": "workflow_file",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "ci_pipelines",
+            "name": "workflow_file"
+          }
+        }
       }
     ],
     "parameters": {
       "Left": [
         "Int8",
-        "TextArray"
+        "Text",
+        "Text",
+        "Text",
+        "Bool",
+        "Int8",
+        "Int8"
       ]
     },
     "nullable": [
@@ -250,8 +277,10 @@
       false,
       true,
       true,
-      false
+      false,
+      true,
+      true
     ]
   },
-  "hash": "a7b253bc6af15a224d0ce9ca265329455bd57b472e665504e683ad8e93842df8"
+  "hash": "6c833d037684061a7b1bea2b0e2e14b66555b16523a549b9c9188e0aa230efcb"
 }

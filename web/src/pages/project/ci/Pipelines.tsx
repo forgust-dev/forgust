@@ -112,9 +112,17 @@ function NoRunner({ ctx, list }: { ctx: Ctx; list: S["PipelineSummary"][] }) {
     enabled: ctx.p.can_admin,
     retry: false,
   });
-  const waiting = list.filter((p) => WAITING.includes(p.status)).length;
   const rs = runners.data;
-  if (!rs || waiting === 0 || rs.some((r) => r.status === "online")) return null;
+  if (!rs) return null;
+  // workflows run only on Forgust runners, `.gitlab-ci.yml` only on gitlab-runner
+  const kindOf = (p: S["PipelineSummary"]) => (p.workflow ? "forgust" : "gitlab");
+  const stuck = list.filter((p) => WAITING.includes(p.status) && !rs.some((r) => r.status === "online" && r.runner_type === kindOf(p)));
+  const waiting = stuck.length;
+  if (waiting === 0) return null;
+  const kinds = new Set(stuck.map(kindOf));
+  const only = kinds.size === 1 ? [...kinds][0] : null;
+  const ofKind = only ? rs.filter((r) => r.runner_type === only) : rs;
+  const kind = only === "forgust" ? "a Forgust runner" : only === "gitlab" ? "a GitLab Runner" : "a runner";
   return (
     <DecideCard
       label="No runner online"
@@ -124,18 +132,22 @@ function NoRunner({ ctx, list }: { ctx: Ctx; list: S["PipelineSummary"][] }) {
           <ServerOff size={14} aria-hidden /> Nothing runs
         </>
       }
-      title={`${waiting} pipeline${waiting === 1 ? " waits" : "s wait"} for a runner`}
+      title={`${waiting} pipeline${waiting === 1 ? " waits" : "s wait"} for ${kind}`}
       sub={
         rs.length === 0
           ? "This project has no runner: neither its own, nor its groups', nor the instance's. Jobs stay pending until one takes them."
-          : `${rs.length === 1 ? "Its runner is" : `Its ${rs.length} runners are`} offline or paused: jobs stay pending until one is back.`
+          : ofKind.length === 0
+            ? only === "forgust"
+              ? "Pipelines from .forgust/workflows run only on Forgust runners, and this project has none: its runners are GitLab Runners, for .gitlab-ci.yml."
+              : "Pipelines from .gitlab-ci.yml run only on GitLab Runner, and this project has none: its runners are Forgust runners, for .forgust/workflows."
+            : `${ofKind.length === 1 ? "Its runner is" : `Its ${ofKind.length} runners are`} offline or paused: jobs stay pending until one is back.`
       }
       actions={
         <Link className="btn run" to={`${ctx.web}/-/settings/ci_cd`}>
           <Server size={14} /> Set up a runner
         </Link>
       }
-      rows={rs.slice(0, 4).map((r) => ({
+      rows={(ofKind.length ? ofKind : rs).slice(0, 4).map((r) => ({
         key: String(r.id),
         tone: "warn" as const,
         icon: <Server size={15} className="row-ic" />,
@@ -463,6 +475,16 @@ export function PipelineHeader({ ctx, p, tab }: { ctx: Ctx; p: S["PipelineDetail
               {p.username && <span className="muted"> by {p.username}</span>}
             </dd>
           </div>
+          {p.workflow && p.workflow_file && (
+            <div>
+              <dt>Workflow</dt>
+              <dd>
+                <Link to={refLink(ctx.web, "blob", p.sha, p.workflow_file)} title={p.workflow_file}>
+                  {p.workflow}
+                </Link>
+              </dd>
+            </div>
+          )}
           <div>
             <dt>Ref</dt>
             <dd className="row wrap" style={{ gap: 6 }}>
@@ -507,7 +529,7 @@ export function PipelineHeader({ ctx, p, tab }: { ctx: Ctx; p: S["PipelineDetail
             </dd>
           </div>
           <div className="grow">
-            <dt>Stages</dt>
+            <dt>{p.workflow ? "Jobs" : "Stages"}</dt>
             <dd>
               <StageDots p={p} />
             </dd>
@@ -518,6 +540,11 @@ export function PipelineHeader({ ctx, p, tab }: { ctx: Ctx; p: S["PipelineDetail
       {p.yaml_errors && (
         <div className="alert error">
           <strong>This pipeline could not run.</strong> {p.yaml_errors}
+        </div>
+      )}
+      {p.ignored_config && (
+        <div className="alert">
+          <code>{p.ignored_config}</code> is ignored: this commit has workflows in <code>.forgust/workflows/</code>, and a commit runs one or the other.
         </div>
       )}
       <nav className="tabs" style={{ marginBottom: 4 }}>

@@ -253,6 +253,8 @@ async fn runner_protocol_end_to_end(pool: sqlx::PgPool) {
     .await;
     assert_eq!(r.status(), StatusCode::OK);
     let p = f.owner.ok_get(&format!("/api/v1/projects/{}/pipelines/1", f.project)).await;
+    // a .gitlab-ci.yml pipeline: no workflow, nothing ignored
+    assert!(p["workflow"].is_null() && p["ignored_config"].is_null(), "{p}");
     assert_eq!(p["status"], "failed");
     let statuses: Vec<(String, String)> =
         p["jobs"].as_array().unwrap().iter().map(|j| (j["name"].as_str().unwrap().into(), j["status"].as_str().unwrap().into())).collect();

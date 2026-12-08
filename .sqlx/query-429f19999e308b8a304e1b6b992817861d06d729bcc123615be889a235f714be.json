@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT p.id, p.project_id, p.iid, p.ref AS git_ref, p.tag, p.sha, p.before_sha, p.source, p.status, p.protected,\n                    p.merge_request_id, p.schedule_id, p.user_id, u.username AS \"username?\", p.commit_title, p.yaml_errors, p.created_at,\n                    p.started_at, p.finished_at, p.updated_at\n             FROM ci_pipelines p LEFT JOIN users u ON u.id = p.user_id WHERE p.id = $1",
+  "query": "SELECT p.id, p.project_id, p.iid, p.ref AS git_ref, p.tag, p.sha, p.before_sha, p.source, p.status, p.protected,\n                    p.merge_request_id, p.schedule_id, p.user_id, u.username AS \"username?\", p.commit_title, p.yaml_errors, p.created_at,\n                    p.started_at, p.finished_at, p.updated_at, p.workflow, p.workflow_file\n             FROM ci_pipelines p LEFT JOIN users u ON u.id = p.user_id WHERE p.project_id = $1 AND p.iid = $2",
   "describe": {
     "columns": [
       {
@@ -222,10 +222,33 @@
             "name": "updated_at"
           }
         }
+      },
+      {
+        "ordinal": 20,
+        "name": "workflow",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "ci_pipelines",
+            "name": "workflow"
+          }
+        }
+      },
+      {
+        "ordinal": 21,
+        "name": "workflow_file",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "ci_pipelines",
+            "name": "workflow_file"
+          }
+        }
       }
     ],
     "parameters": {
       "Left": [
+        "Int8",
         "Int8"
       ]
     },
@@ -249,8 +272,10 @@
       false,
       true,
       true,
-      false
+      false,
+      true,
+      true
     ]
   },
-  "hash": "f76fd79ffd157054225cecb9475c6052ecfadc40cc92f9cde9ee4e9ea4fef36c"
+  "hash": "429f19999e308b8a304e1b6b992817861d06d729bcc123615be889a235f714be"
 }

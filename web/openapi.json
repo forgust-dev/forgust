@@ -16499,6 +16499,13 @@
               },
               "sha": {
                 "type": "string"
+              },
+              "workflow_file": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "description": "The `.forgust/workflows` file the job comes from: only a Forgust runner\ntakes it. None: a `.gitlab-ci.yml` job, for gitlab-runner."
               }
             }
           }
@@ -20048,6 +20055,20 @@
               "null"
             ]
           },
+          "workflow": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The `name:` of the `.forgust/workflows` file the pipeline was made from;\nnone for a `.gitlab-ci.yml` pipeline (which only gitlab-runner runs)."
+          },
+          "workflow_file": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "That workflow's file, e.g. `.forgust/workflows/ci.yml`."
+          },
           "yaml_errors": {
             "type": [
               "string",
@@ -20114,6 +20135,13 @@
                   "null"
                 ],
                 "format": "double"
+              },
+              "ignored_config": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "description": "A workflow's pipeline: the project's `.gitlab-ci.yml` (or its CI config\npath) when the commit has one too, which the workflows replace."
               },
               "jobs": {
                 "type": "array",

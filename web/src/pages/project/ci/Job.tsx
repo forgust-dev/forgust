@@ -467,7 +467,16 @@ export function JobPage({ ctx, jobId }: { ctx: Ctx; jobId: number }) {
                 )}
                 {j.status === "pending" && !j.bridge && (
                   <div className="alert">
-                    Waiting for a runner. Make sure a runner with tags {j.tags.length ? j.tags.map((t) => `"${t}"`).join(", ") : "(none)"} is online in{" "}
+                    {j.workflow_file ? (
+                      <>
+                        Waiting for a Forgust runner: jobs from <code>{j.workflow_file}</code> run only on Forgust runners.
+                      </>
+                    ) : (
+                      <>
+                        Waiting for a GitLab Runner: jobs from <code>.gitlab-ci.yml</code> run only on gitlab-runner, not on Forgust runners.
+                      </>
+                    )}{" "}
+                    Make sure one with tags {j.tags.length ? j.tags.map((t) => `"${t}"`).join(", ") : "(none)"} is online in{" "}
                     <Link to={`${ctx.web}/-/settings/ci_cd`}>CI/CD settings</Link>.
                   </div>
                 )}

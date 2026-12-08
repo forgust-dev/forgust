@@ -7984,6 +7984,11 @@ export interface components {
             ref: string;
             runner_description?: string | null;
             sha: string;
+            /**
+             * @description The `.forgust/workflows` file the job comes from: only a Forgust runner
+             *     takes it. None: a `.gitlab-ci.yml` job, for gitlab-runner.
+             */
+            workflow_file?: string | null;
         };
         JobDto: {
             allow_failure: boolean;
@@ -9153,6 +9158,13 @@ export interface components {
             /** Format: int64 */
             user_id?: number | null;
             username?: string | null;
+            /**
+             * @description The `name:` of the `.forgust/workflows` file the pipeline was made from;
+             *     none for a `.gitlab-ci.yml` pipeline (which only gitlab-runner runs).
+             */
+            workflow?: string | null;
+            /** @description That workflow's file, e.g. `.forgust/workflows/ci.yml`. */
+            workflow_file?: string | null;
             yaml_errors?: string | null;
         };
         PipelineDay: {
@@ -9177,6 +9189,11 @@ export interface components {
             coverage?: number | null;
             /** Format: double */
             duration?: number | null;
+            /**
+             * @description A workflow's pipeline: the project's `.gitlab-ci.yml` (or its CI config
+             *     path) when the commit has one too, which the workflows replace.
+             */
+            ignored_config?: string | null;
             /** @description Latest attempt of each job, plus older attempts with `retried: true`. */
             jobs: components["schemas"]["JobDto"][];
             merge_request?: components["schemas"]["MrRef"] | null;
