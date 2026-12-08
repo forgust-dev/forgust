@@ -89,6 +89,14 @@ pub struct StageStats {
     pub duration: Spread,
 }
 
+/// A phase of Forgust runners' jobs (`prepare`, `image_pull`, `services`,
+/// `step`: all of a job's steps together, `cleanup`), per job.
+#[derive(Debug, Clone, Serialize, utoipa::ToSchema)]
+pub struct PhaseStats {
+    pub phase: String,
+    pub duration: Spread,
+}
+
 /// How long jobs waited for a runner (from pending to picked up), by the tags they asked for.
 #[derive(Debug, Clone, Serialize, utoipa::ToSchema)]
 pub struct QueueTime {
@@ -109,6 +117,8 @@ pub struct CiAnalytics {
     /// The jobs with the longest median duration, at most 10.
     pub slowest: Vec<JobStats>,
     pub stages: Vec<StageStats>,
+    /// Where Forgust runners' jobs spend their time; empty without them.
+    pub phases: Vec<PhaseStats>,
     pub queue: Vec<QueueTime>,
     /// The newest pipeline of the default branch that passed: its critical path is shown.
     pub latest_default_pipeline_iid: Option<i64>,
@@ -232,6 +242,42 @@ pub async fn job_stats(e: impl PgExecutor<'_>, projects: &[i64], since: DateTime
         .collect())
 }
 
+/// The order phases happen in, for the page.
+const PHASES: [&str; 5] = ["prepare", "image_pull", "services", "step", "cleanup"];
+
+pub async fn phase_stats(e: impl PgExecutor<'_>, projects: &[i64], since: DateTime<Utc>, kind: &str) -> Result<Vec<PhaseStats>> {
+    // a phase ends when the next starts, the last one when the job finishes
+    let rows = sqlx::query!(
+        r#"WITH ph AS (
+             SELECT b.id, e.ph->>'kind' AS kind, (e.ph->>'at')::float8 AS at,
+                    coalesce(lead((e.ph->>'at')::float8) OVER (PARTITION BY b.id ORDER BY (e.ph->>'at')::float8, e.n),
+                             EXTRACT(EPOCH FROM b.finished_at)::float8 * 1000) AS until
+               FROM ci_builds b
+               JOIN ci_pipelines p ON p.id = b.pipeline_id
+               JOIN projects pr ON pr.id = p.project_id
+              CROSS JOIN LATERAL jsonb_array_elements(b.phases) WITH ORDINALITY AS e(ph, n)
+              WHERE b.project_id = ANY($1) AND b.created_at >= $2 AND NOT b.retried
+                AND b.phases IS NOT NULL AND b.finished_at IS NOT NULL
+                AND analytics_pipeline(p.source, p.tag, p.merge_request_id, p.ref, pr.default_branch, $3)
+           ), per_job AS (
+             SELECT id, kind, sum(greatest(until - at, 0)) / 1000 AS secs FROM ph WHERE kind IS NOT NULL GROUP BY id, kind
+           )
+           SELECT kind AS "kind!", count(*) AS "count!",
+                  percentile_cont(0.5) WITHIN GROUP (ORDER BY secs) AS p50,
+                  percentile_cont(0.95) WITHIN GROUP (ORDER BY secs) AS p95
+             FROM per_job GROUP BY kind"#,
+        projects,
+        since,
+        kind
+    )
+    .fetch_all(e)
+    .await?;
+    let mut out: Vec<PhaseStats> =
+        rows.into_iter().map(|r| PhaseStats { phase: r.kind, duration: spread(r.count, r.p50, r.p95) }).collect();
+    out.sort_by_key(|p| PHASES.iter().position(|k| *k == p.phase).unwrap_or(PHASES.len()));
+    Ok(out)
+}
+
 pub async fn stage_stats(e: impl PgExecutor<'_>, projects: &[i64], since: DateTime<Utc>, kind: &str) -> Result<Vec<StageStats>> {
     let rows = sqlx::query!(
         r#"WITH s AS (
@@ -330,6 +376,7 @@ pub async fn ci_analytics(db: &sqlx::PgPool, projects: &[i64], since: DateTime<U
         failing: top(&jobs, |j| (j.failed + j.allowed_failures > 0).then_some((j.failed as f64, j.allowed_failures as f64))),
         slowest: top(&jobs, |j| j.duration.p50.map(|d| (d, 0.0))),
         stages: stage_stats(db, projects, since, kind).await?,
+        phases: phase_stats(db, projects, since, kind).await?,
         queue: queue_times(db, projects, since, kind).await?,
         latest_default_pipeline_iid: match projects {
             [one] => latest_default_pipeline(db, *one).await?,

@@ -179,6 +179,7 @@ impl forgust_runner::executor::Executor for FakeExecutor {
                     }
                 }
             }
+            log.phase(Phase::Cleanup);
             JobResult::success()
         })
     }
@@ -408,6 +409,15 @@ async fn a_job_survives_a_lost_connection(pool: sqlx::PgPool) {
     let log = &plain_log(trace["content"].as_str().unwrap());
     assert!(log.ends_with("$ pause\nafter the pause\n"), "{log}");
     assert_eq!(log.matches("$ pause").count(), 1, "nothing sent twice: {log}");
+    // its phases too, the one that started while the connection was down included
+    let job = owner.ok_get(&format!("/api/v1/projects/{project}/jobs/{}", b.id)).await;
+    let phases: Vec<(&str, Option<&str>, bool)> = job["phases"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|p| (p["kind"].as_str().unwrap(), p["step"].as_str(), p["duration"].is_number()))
+        .collect();
+    assert_eq!(phases, [("step", Some("checkout"), true), ("step", Some("step-1"), true), ("cleanup", None, true)], "{job}");
 
     stop.send(()).unwrap();
     tokio::time::timeout(Duration::from_secs(5), runner).await.unwrap().unwrap().unwrap();

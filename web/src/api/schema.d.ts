@@ -6651,6 +6651,8 @@ export interface components {
              * @description The newest pipeline of the default branch that passed: its critical path is shown.
              */
             latest_default_pipeline_iid?: number | null;
+            /** @description Where Forgust runners' jobs spend their time; empty without them. */
+            phases: components["schemas"]["PhaseStats"][];
             pipelines: components["schemas"]["PipelineTotals"];
             queue: components["schemas"]["QueueTime"][];
             ref_kind: components["schemas"]["RefKind"];
@@ -7979,6 +7981,8 @@ export interface components {
             can_run: boolean;
             coverage_report?: components["schemas"]["CoverageReportInfo"] | null;
             image?: string | null;
+            /** @description Where its time went, as its Forgust runner reported; empty otherwise. */
+            phases: components["schemas"]["PhaseDto"][];
             /** Format: int64 */
             pipeline_iid: number;
             ref: string;
@@ -9125,6 +9129,28 @@ export interface components {
             time: number;
             /** @description The account with this (verified) email, filled in by the server. */
             username?: string | null;
+        };
+        /** @description A phase of a job on a Forgust runner. */
+        PhaseDto: {
+            /**
+             * Format: double
+             * @description Seconds, until the next phase or the end of the job; none while it lasts.
+             */
+            duration?: number | null;
+            /** @description `prepare`, `image_pull`, `services`, `step` or `cleanup`. */
+            kind: string;
+            /** Format: date-time */
+            started_at: string;
+            /** @description A step's id. */
+            step?: string | null;
+        };
+        /**
+         * @description A phase of Forgust runners' jobs (`prepare`, `image_pull`, `services`,
+         *     `step`: all of a job's steps together, `cleanup`), per job.
+         */
+        PhaseStats: {
+            duration: components["schemas"]["Spread"];
+            phase: string;
         };
         Pipeline: {
             before_sha: string;

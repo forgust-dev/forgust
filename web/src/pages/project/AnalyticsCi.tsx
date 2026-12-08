@@ -16,6 +16,8 @@ const KINDS: { value: S["RefKind"]; label: string }[] = [
   { value: "other", label: "Other branches" },
 ];
 
+
+const PHASE_NAME: Record<string, string> = { prepare: "Prepare", image_pull: "Image pull", services: "Services", step: "Steps", cleanup: "Clean up" };
 /** A project's CI over the period: pipelines, jobs, stages, runner wait, artifacts. */
 export function CiTab({ scope, days }: { scope: Scope; days: Period }) {
   const [params, setParams] = useSearchParams();
@@ -124,6 +126,15 @@ export function CiTab({ scope, days }: { scope: Scope; days: Period }) {
                 <Card title="Stages">
                   <Distribution label="Stages, median duration" format={span} rows={c.stages.map((s) => ({ key: s.stage, label: s.stage, value: s.duration.p50 ?? 0 }))} />
                 </Card>
+                {c.phases.length > 0 && (
+                  <Card title="Forgust runner phases">
+                    <Distribution
+                      label="Phases of Forgust runners' jobs, median duration per job"
+                      format={span}
+                      rows={c.phases.map((p) => ({ key: p.phase, label: PHASE_NAME[p.phase] ?? p.phase, value: p.duration.p50 ?? 0 }))}
+                    />
+                  </Card>
+                )}
                 <Card title="Waiting for a runner">
                   {c.queue.length === 0 ? (
                     <p className="small muted" style={{ margin: 0 }}>

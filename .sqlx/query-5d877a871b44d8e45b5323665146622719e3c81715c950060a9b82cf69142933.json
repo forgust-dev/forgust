@@ -1,0 +1,46 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "WITH ph AS (\n             SELECT b.id, e.ph->>'kind' AS kind, (e.ph->>'at')::float8 AS at,\n                    coalesce(lead((e.ph->>'at')::float8) OVER (PARTITION BY b.id ORDER BY (e.ph->>'at')::float8, e.n),\n                             EXTRACT(EPOCH FROM b.finished_at)::float8 * 1000) AS until\n               FROM ci_builds b\n               JOIN ci_pipelines p ON p.id = b.pipeline_id\n               JOIN projects pr ON pr.id = p.project_id\n              CROSS JOIN LATERAL jsonb_array_elements(b.phases) WITH ORDINALITY AS e(ph, n)\n              WHERE b.project_id = ANY($1) AND b.created_at >= $2 AND NOT b.retried\n                AND b.phases IS NOT NULL AND b.finished_at IS NOT NULL\n                AND analytics_pipeline(p.source, p.tag, p.merge_request_id, p.ref, pr.default_branch, $3)\n           ), per_job AS (\n             SELECT id, kind, sum(greatest(until - at, 0)) / 1000 AS secs FROM ph WHERE kind IS NOT NULL GROUP BY id, kind\n           )\n           SELECT kind AS \"kind!\", count(*) AS \"count!\",\n                  percentile_cont(0.5) WITHIN GROUP (ORDER BY secs) AS p50,\n                  percentile_cont(0.95) WITHIN GROUP (ORDER BY secs) AS p95\n             FROM per_job GROUP BY kind",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "kind!",
+        "type_info": "Text",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 1,
+        "name": "count!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 2,
+        "name": "p50",
+        "type_info": "Float8",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 3,
+        "name": "p95",
+        "type_info": "Float8",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Int8Array",
+        "Timestamptz",
+        "Text"
+      ]
+    },
+    "nullable": [
+      null,
+      null,
+      null,
+      null
+    ]
+  },
+  "hash": "5d877a871b44d8e45b5323665146622719e3c81715c950060a9b82cf69142933"
+}

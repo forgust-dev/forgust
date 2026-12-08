@@ -1244,6 +1244,34 @@ pub async fn bump_trace_rewinds(e: impl PgExecutor<'_>, id: i64) -> Result<i16> 
         .await
 }
 
+/// Most phases kept per job: a step is a phase, and a job has at most a few
+/// hundred steps.
+pub const MAX_PHASES: i32 = 500;
+
+/// A phase of a running job started (`phase`: the protocol's, with `at` in
+/// Unix milliseconds); also counts as contact. One the job has already (sent
+/// again after a reconnect) is kept once.
+pub async fn add_build_phase(e: impl PgExecutor<'_>, id: i64, phase: &serde_json::Value) -> Result<()> {
+    sqlx::query!(
+        "UPDATE ci_builds SET contacted_at = now(),
+                phases = CASE WHEN jsonb_array_length(coalesce(phases, '[]')) < $3
+                                   AND NOT coalesce(phases, '[]') @> jsonb_build_array($2::jsonb)
+                              THEN coalesce(phases, '[]') || jsonb_build_array($2::jsonb) ELSE phases END
+          WHERE id = $1",
+        id,
+        phase,
+        MAX_PHASES
+    )
+    .execute(e)
+    .await?;
+    Ok(())
+}
+
+/// The phases a Forgust runner reported for a job (see `add_build_phase`).
+pub async fn build_phases(e: impl PgExecutor<'_>, id: i64) -> Result<Option<serde_json::Value>> {
+    Ok(sqlx::query_scalar!("SELECT phases FROM ci_builds WHERE id = $1", id).fetch_optional(e).await?.flatten())
+}
+
 pub async fn touch_build(e: impl PgExecutor<'_>, id: i64) -> Result<()> {
     sqlx::query!("UPDATE ci_builds SET contacted_at = now() WHERE id = $1", id).execute(e).await?;
     Ok(())

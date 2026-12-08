@@ -463,9 +463,15 @@ impl Session {
                 self.free = 0;
                 vec![]
             }
-            RunnerMsg::Phase { job, .. } => {
+            RunnerMsg::Phase { job, phase, at_unix_ms } => {
                 if self.holds(job).await.is_some() {
-                    let _ = forgust_db::ci::touch_build(db, job.0).await;
+                    let mut v = serde_json::to_value(&phase).unwrap_or_default();
+                    if let Some(o) = v.as_object_mut() {
+                        o.insert("at".into(), at_unix_ms.into());
+                    }
+                    if let Err(e) = forgust_db::ci::add_build_phase(db, job.0, &v).await {
+                        tracing::warn!(job = job.0, "recording a phase: {e}");
+                    }
                 }
                 vec![]
             }

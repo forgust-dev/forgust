@@ -861,6 +861,53 @@ pub struct JobDetail {
     /// The `.forgust/workflows` file the job comes from: only a Forgust runner
     /// takes it. None: a `.gitlab-ci.yml` job, for gitlab-runner.
     pub workflow_file: Option<String>,
+    /// Where its time went, as its Forgust runner reported; empty otherwise.
+    pub phases: Vec<PhaseDto>,
+}
+
+/// A phase of a job on a Forgust runner.
+#[derive(Serialize, ToSchema)]
+pub struct PhaseDto {
+    /// `prepare`, `image_pull`, `services`, `step` or `cleanup`.
+    pub kind: String,
+    /// A step's id.
+    pub step: Option<String>,
+    pub started_at: DateTime<Utc>,
+    /// Seconds, until the next phase or the end of the job; none while it lasts.
+    pub duration: Option<f64>,
+}
+
+/// The phases stored by `add_build_phase`, each ending when the next starts
+/// and the last when the job finished.
+fn phases(stored: Option<serde_json::Value>, finished_at: Option<DateTime<Utc>>) -> Vec<PhaseDto> {
+    let list = match stored {
+        Some(serde_json::Value::Array(list)) => list,
+        _ => return vec![],
+    };
+    let mut parsed: Vec<(String, Option<String>, i64)> = list
+        .iter()
+        .filter_map(|p| {
+            let kind = p.get("kind")?.as_str()?.to_string();
+            let step = p.get("id").and_then(|s| s.as_str()).map(str::to_string);
+            Some((kind, step, p.get("at")?.as_i64()?))
+        })
+        .collect();
+    // in the order they started (as sent, unless a reconnect reordered them)
+    parsed.sort_by_key(|p| p.2);
+    let end = finished_at.map(|f| f.timestamp_millis());
+    parsed
+        .iter()
+        .enumerate()
+        .filter_map(|(i, (kind, step, at))| {
+            let until = parsed.get(i + 1).map(|n| n.2).or(end);
+            Some(PhaseDto {
+                kind: kind.clone(),
+                step: step.clone(),
+                started_at: DateTime::from_timestamp_millis(*at)?,
+                duration: until.map(|u| (u - at).max(0) as f64 / 1000.0),
+            })
+        })
+        .collect()
 }
 
 pub(crate) async fn load_job(state: &AppState, p: &Principal, id: &str, job_id: i64) -> ApiResult<(Project, Build)> {
@@ -900,6 +947,7 @@ pub async fn show_job(
     enrich(&state, &v, &mut job, proj.id, b.pipeline_id).await?;
     let [job] = job;
     let coverage_report = cidb::coverage_report_info(&state.db, b.id).await?;
+    let phases = phases(cidb::build_phases(&state.db, b.id).await?, b.finished_at);
     Ok(Json(JobDetail {
         job,
         pipeline_iid: pipeline.iid,
@@ -912,6 +960,7 @@ pub async fn show_job(
         image,
         coverage_report,
         workflow_file: pipeline.workflow_file,
+        phases,
     }))
 }
 

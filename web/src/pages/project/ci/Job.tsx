@@ -267,6 +267,37 @@ export function LogView({ text, live, loading = false }: { text: string; live: b
   );
 }
 
+const PHASE: Record<string, string> = { prepare: "Prepare", image_pull: "Image pull", services: "Services", cleanup: "Clean up" };
+
+/** Where a Forgust runner's job spent its time: the wait, then each phase, with a bar
+ *  against the longest (a phase still going has no duration yet). */
+function Timings({ j }: { j: S["JobDetail"] }) {
+  const rows = [
+    ...(j.queued_duration != null ? [{ key: "queued", label: "Waiting for a runner", secs: j.queued_duration as number | null | undefined }] : []),
+    ...j.phases.map((p, i) => ({ key: `${i}`, label: p.kind === "step" ? `Step ${p.step ?? ""}` : (PHASE[p.kind] ?? p.kind), secs: p.duration })),
+  ];
+  const max = Math.max(0.001, ...rows.map((r) => r.secs ?? 0));
+  const slowest = rows.reduce((a, r) => ((r.secs ?? 0) > (a.secs ?? 0) ? r : a), rows[0]);
+  return (
+    <details className="artifacts small">
+      <summary>
+        Timings{slowest?.secs ? ` · longest: ${slowest.label.toLowerCase()}, ${duration(slowest.secs)}` : ""}
+      </summary>
+      <dl className="timings">
+        {rows.map((r) => (
+          <div key={r.key}>
+            <dt className="ellipsis">{r.label}</dt>
+            <dd>
+              <span className="timing-bar" style={{ width: `${((r.secs ?? 0) / max) * 100}%` }} />
+              <span className="mono">{r.secs != null ? duration(r.secs) : "…"}</span>
+            </dd>
+          </div>
+        ))}
+      </dl>
+    </details>
+  );
+}
+
 /** The jobs of a pipeline, by stage, beside the open job's log. */
 function JobList({ ctx, p, current }: { ctx: Ctx; p: S["PipelineDetail"]; current: number }) {
   const live = p.jobs.filter((j) => !j.retried);
@@ -444,6 +475,7 @@ export function JobPage({ ctx, jobId }: { ctx: Ctx; jobId: number }) {
                     </div>
                   )}
                 </dl>
+                {j.phases.length > 0 && <Timings j={j} />}
                 {j.retried && j.attempts[0] !== j.id && (
                   <p className="small" style={{ margin: 0 }}>
                     <Link to={`${ctx.web}/-/jobs/${j.attempts[0]}`}>A newer attempt exists</Link>

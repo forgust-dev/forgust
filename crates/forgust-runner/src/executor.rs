@@ -52,14 +52,15 @@ pub trait Executor: Send + Sync + 'static {
 /// What a running job tells the connection.
 pub(crate) enum JobEvent {
     Log(JobId, Vec<u8>),
-    Phase(JobId, Phase),
+    /// A phase starts, at this Unix time in milliseconds.
+    Phase(JobId, Phase, u64),
     Done(JobId, JobResult),
 }
 
 impl JobEvent {
     pub(crate) fn job(&self) -> JobId {
         match self {
-            JobEvent::Log(job, _) | JobEvent::Phase(job, _) | JobEvent::Done(job, _) => *job,
+            JobEvent::Log(job, _) | JobEvent::Phase(job, ..) | JobEvent::Done(job, _) => *job,
         }
     }
 }
@@ -111,7 +112,9 @@ impl Log {
 
     /// A phase of the job starts (timings on the job page).
     pub fn phase(&self, phase: Phase) {
-        let _ = self.tx.send(JobEvent::Phase(self.job, phase));
+        // when it starts, not when it is sent (maybe after a reconnect)
+        let at = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_millis() as u64);
+        let _ = self.tx.send(JobEvent::Phase(self.job, phase, at));
     }
 }
 
