@@ -197,6 +197,20 @@ async fn commands_their_registry_confirms(pool: sqlx::PgPool) {
     assert_eq!(srv.audit_events("install_line_shown").await.len(), 1);
 }
 
+/// The package named like the project comes first, wherever its folder is: a long card shows
+/// it before it is opened.
+#[sqlx::test(migrator = "forgust_db::MIGRATOR")]
+async fn the_package_named_like_the_project_first(pool: sqlx::PgPool) {
+    let (registry, url) = Registry::start().await;
+    let srv = server(pool, &url).await;
+    let owner = srv.user("olivia", false).await;
+    registry.confirm_all(&format!("{}/olivia/widget", srv.base));
+    let id = push_tools(&srv, &owner, "widget", "public").await;
+    wait_jobs(&srv.state).await;
+    let card = Client::new(&srv.base).ok_get(&format!("/api/v1/projects/{id}/install")).await;
+    assert_eq!(commands(&card["lines"]), ["npm install @acme/widget", "cargo install tool", "pip install pytool"], "{card}");
+}
+
 #[sqlx::test(migrator = "forgust_db::MIGRATOR")]
 async fn what_the_registries_say_later(pool: sqlx::PgPool) {
     let (registry, url) = Registry::start().await;

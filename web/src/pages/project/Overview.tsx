@@ -7,6 +7,8 @@ import {
   Bot,
   Building2,
   CalendarDays,
+  ChevronDown,
+  ChevronUp,
   Code2,
   FileText,
   Folder,
@@ -575,34 +577,73 @@ function useInstall(ctx: Ctx) {
   return { ...q, hide };
 }
 
+/** The most commands the Install card shows before the others are asked for (one more is shown
+ *  whole): the cards under it stay in sight. */
+const INSTALL_SHOWN = 3;
+
 /**
  * How to install the project's packages (a public project's): each command its registry says is
- * this project's, in a box with Copy; under it the registry, which leads to the package's page,
- * and the version an install gets; and when what the registry names is not the project's own
- * address, the one it was imported or is mirrored from, which. A Maintainer hides one from
- * visitors (it stays listed for them, under the others) and shows it again. No card without one.
+ * this project's (the package named like the project first), in a box with Copy; under it the
+ * registry, which leads to the package's page, and the version an install gets; and when what
+ * the registry names is not the project's own address, the one it was imported or is mirrored
+ * from, which: under the commands, once, when two or more say the same. Four commands at most
+ * are shown whole, else the first three and the others on asking. A Maintainer hides one from
+ * visitors (it stays listed for them, after the others) and shows it again; what the card says
+ * once and whether it folds are the visitors' card's. No card without one.
  */
 export function InstallCard({ card, onHide }: { card: S["InstallCard"]; onHide?: (l: S["InstallLine"], hidden: boolean) => Promise<void> }) {
+  const [open, setOpen] = useState(false);
   if (card.lines.length === 0 && card.hidden.length === 0) return null;
+  const said = card.lines.length > 1 ? sharedSource(card.lines) : null;
+  const rows = [...card.lines.map((l) => ({ l, hidden: false })), ...card.hidden.map((l) => ({ l, hidden: true }))];
+  const folds = card.lines.length > INSTALL_SHOWN + 1;
   return (
     <section className="side-card install-card" aria-label="Install">
       <h2>Install</h2>
       <ul>
-        {card.lines.map((l) => (
-          <InstallRow key={`${l.ecosystem}:${l.name}:${l.usage}`} l={l} onHide={onHide} />
-        ))}
-        {card.hidden.map((l) => (
-          <InstallRow key={`${l.ecosystem}:${l.name}:${l.usage}`} l={l} hidden onHide={onHide} />
+        {(folds && !open ? rows.slice(0, INSTALL_SHOWN) : rows).map(({ l, hidden }) => (
+          <InstallRow key={`${l.ecosystem}:${l.name}:${l.usage}`} l={l} hidden={hidden} said={said !== null && sourceOf(l) === said} onHide={onHide} />
         ))}
       </ul>
+      {folds && (
+        <button type="button" className="link-btn small install-more" aria-expanded={open} onClick={() => setOpen(!open)}>
+          {open ? <ChevronUp size={14} aria-hidden /> : <ChevronDown size={14} aria-hidden />}
+          {open ? "Show less" : `Show ${plural(rows.length - INSTALL_SHOWN, "more command")}`}
+        </button>
+      )}
+      {said && <p className="install-from">For {said}</p>}
     </section>
   );
 }
 
-function InstallRow({ l, hidden = false, onHide }: { l: S["InstallLine"]; hidden?: boolean; onHide?: (l: S["InstallLine"], hidden: boolean) => Promise<void> }) {
+/** Where a command's registry leads when it is not the project's own address, in words: the
+ *  address the project was imported from, or mirrors. */
+function sourceOf(l: S["InstallLine"]) {
+  if (!l.address) return null;
+  return l.via === "mirror" ? `${l.address}, which this project mirrors` : `${l.address}, where this project was imported from`;
+}
+
+/** What every command says of where it comes from, when they all say the same. */
+function sharedSource(lines: S["InstallLine"][]) {
+  const first = sourceOf(lines[0]);
+  return first && lines.every((l) => sourceOf(l) === first) ? first : null;
+}
+
+/** A command; `said`: the card says once, under the commands, where its registry leads. */
+function InstallRow({
+  l,
+  hidden,
+  said,
+  onHide,
+}: {
+  l: S["InstallLine"];
+  hidden: boolean;
+  said: boolean;
+  onHide?: (l: S["InstallLine"], hidden: boolean) => Promise<void>;
+}) {
   const [copied, copy, shown] = useCopy<HTMLElement>();
   const [busy, setBusy] = useState(false);
-  const from = l.address && (l.via === "mirror" ? `for ${l.address}, which this project mirrors` : `for ${l.address}, where this project was imported from`);
+  const from = !said && sourceOf(l);
   const toggle = async () => {
     if (!onHide) return;
     setBusy(true);
@@ -623,7 +664,7 @@ function InstallRow({ l, hidden = false, onHide }: { l: S["InstallLine"]; hidden
             {l.registry}
             {l.version && <> · {l.version}</>}
           </a>
-          {from && <> · {from}</>}
+          {from && <> · for {from}</>}
           {hidden && <> · hidden from visitors</>}
         </span>
         {onHide && (

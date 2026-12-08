@@ -15961,7 +15961,7 @@
             "items": {
               "$ref": "#/components/schemas/InstallLine"
             },
-            "description": "The commands to show, in the order of the manifests."
+            "description": "The commands to show: the package named like the project first, then in the order of\nthe manifests."
           }
         }
       },

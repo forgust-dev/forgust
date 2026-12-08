@@ -7814,7 +7814,10 @@ export interface components {
         InstallCard: {
             /** @description The commands a Maintainer hid: for Maintainers only (empty for everyone else). */
             hidden: components["schemas"]["InstallLine"][];
-            /** @description The commands to show, in the order of the manifests. */
+            /**
+             * @description The commands to show: the package named like the project first, then in the order of
+             *     the manifests.
+             */
             lines: components["schemas"]["InstallLine"][];
         };
         /** @description A command of the Install card, confirmed by its registry. */

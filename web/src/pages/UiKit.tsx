@@ -39,6 +39,14 @@ const INSTALL_WIDGET: S["InstallLine"] = {
   address: "github.com/acme/shop",
 };
 
+/** A monorepo's packages, each confirmed by the address the project was imported from: said once,
+ *  the card folded after three. */
+const INSTALL_PACKAGES: S["InstallLine"][] = ["shop", "cart", "checkout", "payments", "search"].map((n) => ({
+  ...INSTALL_WIDGET,
+  name: `@acme/${n}`,
+  command: `npm install @acme/${n}`,
+}));
+
 /** something copied, as its button shows it: idle, copied, refused */
 const COPY_STATES: Copied[] = [null, "copied", "failed"];
 
@@ -276,6 +284,9 @@ export function UiKit() {
           </div>
           <div style={{ width: 300 }}>
             <InstallCard card={{ lines: [INSTALL_TOOL], hidden: [INSTALL_WIDGET] }} onHide={async () => {}} />
+          </div>
+          <div style={{ width: 300 }}>
+            <InstallCard card={{ lines: INSTALL_PACKAGES, hidden: [] }} />
           </div>
           <div style={{ width: 300 }}>
             <ActivityCard web="#ui" branch="main" c={ACTIVITY} charts={charts} />

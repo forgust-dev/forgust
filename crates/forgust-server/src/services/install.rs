@@ -32,8 +32,8 @@ const MAX_FILES: usize = 200_000;
 const MAX_FILE_BYTES: u64 = 4 << 20;
 /// The most bytes read for one card.
 const MAX_READ_BYTES: u64 = 32 << 20;
-/// The most commands a card keeps (the first, in the manifests' order): each is a name to ask
-/// a registry about.
+/// The most commands a card keeps (the first: the package named like the project's, then in
+/// the manifests' order): each is a name to ask a registry about.
 pub const MAX_LINES: usize = 20;
 /// The most symbolic links followed from one to the file it stands for.
 const MAX_LINK_HOPS: usize = 8;
@@ -55,7 +55,8 @@ const AGENT: &str = concat!("Forgust/", env!("CARGO_PKG_VERSION"), " (+https://g
 /// A project's Install card.
 #[derive(Debug, Default, Serialize, ToSchema)]
 pub struct InstallCard {
-    /// The commands to show, in the order of the manifests.
+    /// The commands to show: the package named like the project first, then in the order of
+    /// the manifests.
     pub lines: Vec<InstallLine>,
     /// The commands a Maintainer hid: for Maintainers only (empty for everyone else).
     pub hidden: Vec<InstallLine>,
@@ -292,7 +293,21 @@ async fn read_lines(state: &AppState, p: &Project, head: &str) -> anyhow::Result
         };
     }
     let lines = tokio::task::spawn_blocking(move || card::lines(&files, &bytes, &map)).await?;
-    Ok(Ok(lines.into_iter().filter(|l| valid(l.ecosystem, &l.name)).take(MAX_LINES).collect()))
+    let lines = named_first(lines.into_iter().filter(|l| valid(l.ecosystem, &l.name)).collect(), &[&p.path, &p.name]);
+    Ok(Ok(lines.into_iter().take(MAX_LINES).collect()))
+}
+
+/// `lines` with those of the package named like the project first: its name, its scope aside
+/// (`@acme/`), is the project's path or name, case aside and `-`, `_`, `.` and spaces alike.
+/// Each keeps its order otherwise. What a long card shows before it is opened.
+fn named_first(mut lines: Vec<card::Line>, project: &[&str]) -> Vec<card::Line> {
+    fn key(name: &str) -> String {
+        name.to_lowercase().chars().map(|c| if matches!(c, '-' | '_' | '.' | ' ') { '-' } else { c }).collect()
+    }
+    let project: Vec<String> = project.iter().map(|n| key(n)).collect();
+    // a stable sort: false first
+    lines.sort_by_key(|l| !project.contains(&key(l.name.rsplit_once('/').map_or(l.name.as_str(), |(_, n)| n))));
+    lines
 }
 
 /// What `paths` hold, a symbolic link read as the file of the tree it leads to (`None`: to
@@ -602,6 +617,34 @@ mod tests {
             assert_eq!(valid(e, name), ok, "{e:?} {name}");
         }
         assert!(!valid(Ecosystem::Cargo, &"a".repeat(65)));
+    }
+
+    #[test]
+    fn the_package_named_like_the_project_first() {
+        let line =
+            |name: &str, usage| card::Line { ecosystem: Ecosystem::Npm, name: name.into(), usage, command: format!("npm install {name}") };
+        let order = |lines: Vec<card::Line>, project: &[&str]| {
+            named_first(lines, project).into_iter().map(|l| (l.name, l.usage)).collect::<Vec<_>>()
+        };
+        let lib = Usage::Library;
+        let cmd = Usage::Command;
+        // both rows of the package, in their order; the others in the manifests'
+        assert_eq!(
+            order(
+                vec![line("@browserless/ai", lib), line("browserless", lib), line("browserless", cmd), line("@browserless/cli", cmd)],
+                &["browserless", "browserless"]
+            ),
+            [("browserless".into(), lib), ("browserless".into(), cmd), ("@browserless/ai".into(), lib), ("@browserless/cli".into(), cmd)]
+        );
+        // its scope aside, by the project's path or its name, case and separators aside
+        assert_eq!(order(vec![line("@stencil/cli", cmd), line("@stencil/core", lib)], &["core", "Stencil Core"])[0].0, "@stencil/core");
+        assert_eq!(order(vec![line("other", lib), line("my_tool", lib)], &["my-tool", "My Tool"])[0].0, "my_tool");
+        assert_eq!(order(vec![line("other", lib), line("my.tool", lib)], &["shop", "My Tool"])[0].0, "my.tool");
+        // none named so: as they were
+        assert_eq!(
+            order(vec![line("b", lib), line("a", lib), line("pangu", lib)], &["pangu.py", "pangu.py"]),
+            [("b".into(), lib), ("a".into(), lib), ("pangu".into(), lib)]
+        );
     }
 
     #[test]

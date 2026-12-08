@@ -3870,7 +3870,9 @@ kbd {
 }
 /* how to install it (Overview.tsx, InstallCard): each command in a box with Copy, and under it
    its registry with the version, which leads to the package's page; a Maintainer's Hide and Show
-   at the end of that line. A hidden one, listed for Maintainers only, has a dashed box */
+   at the end of that line. A hidden one, listed for Maintainers only, has a dashed box. A long
+   card shows its first commands and the others on asking; the address the commands all name,
+   when it is not the project's own, comes once, under them */
 .install-card h2 {
   margin: 0;
   font-size: 17px;
@@ -3915,6 +3917,18 @@ kbd {
 }
 .install-source .link-btn {
   flex: none;
+}
+.install-more {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  margin-top: 12px;
+}
+.install-from {
+  margin: 12px 0 0;
+  color: var(--text-muted);
+  font-size: 12.5px;
+  overflow-wrap: anywhere;
 }
 .install-hidden .install-command {
   border-style: dashed;

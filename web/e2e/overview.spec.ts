@@ -243,3 +243,35 @@ test("Install: each command its registry confirms, with Copy; a Maintainer hides
   await expect(install.locator(".install-hidden")).toHaveCount(0);
   await remove();
 });
+
+// A long card: the address its commands all name, once under them; three commands, the others on
+// asking, a Maintainer's hidden ones last.
+test("Install: the address once, a long card folds", async ({ page }) => {
+  const { project, web, remove } = await freshProject(page, "install-long", { "README.md": "# Tools\n" }, { visibility: "public" });
+  const line = (n: string) => ({
+    ecosystem: "npm",
+    name: `@acme/${n}`,
+    usage: "library",
+    command: `npm install @acme/${n}`,
+    registry: "npm",
+    url: `https://www.npmjs.com/package/@acme/${n}`,
+    version: "1.0.0",
+    via: "mirror",
+    address: "github.com/acme/tools",
+  });
+  await page.route(`**/api/v1/projects/${project.id}/install`, (route) => route.fulfill({ json: { lines: ["a", "b", "c", "d", "e"].map(line), hidden: [line("f")] } }));
+  await page.goto(web);
+  const install = page.getByRole("region", { name: "Install" });
+  await expect(install.locator("code")).toHaveText(["npm install @acme/a", "npm install @acme/b", "npm install @acme/c"]);
+  await expect(install.locator(".install-source > span").first()).toHaveText("npm · 1.0.0");
+  await expect(install.locator(".install-from")).toHaveText("For github.com/acme/tools, which this project mirrors");
+  const more = install.getByRole("button", { name: "Show 3 more commands" });
+  await expect(more).toHaveAttribute("aria-expanded", "false");
+  await more.click();
+  await expect(install.locator("code")).toHaveCount(6);
+  await expect(install.locator("li").last()).toHaveClass("install-hidden");
+  await expect(install.locator("li").last().locator(".install-source > span")).toHaveText("npm · 1.0.0 · hidden from visitors");
+  await install.getByRole("button", { name: "Show less" }).click();
+  await expect(install.locator("code")).toHaveCount(3);
+  await remove();
+});
