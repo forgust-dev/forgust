@@ -48,4 +48,32 @@ mod tests {
         assert!(!is_workflow_path(".forgust/workflows/.yml"));
         assert!(!is_workflow_path(".forgust/workflowsx/ci.yml"));
     }
+
+    /// The README's example reads and plans as it says.
+    #[test]
+    fn the_readme_example_plans() {
+        let readme = include_str!("../README.md");
+        let yaml = readme.split("```yaml\n").nth(1).and_then(|r| r.split("```").next()).unwrap();
+        let wf = parse(yaml, ".forgust/workflows/ci.yml").unwrap_or_else(|e| panic!("{e}"));
+        let main = GitRef::Branch("main".into());
+        assert!(wf.triggered_by(&Event::Push { git_ref: main.clone(), changed: None }));
+        let ctx = Context {
+            event: Event::Push { git_ref: main.clone(), changed: None },
+            git_ref: main,
+            sha: "abc".into(),
+            repository: "o/r".into(),
+            server_url: "https://f.example".into(),
+            clone_url: "https://f.example/o/r.git".into(),
+            actor: "a".into(),
+            vars: Default::default(),
+            inputs: Default::default(),
+            base_ref: None,
+            head_ref: None,
+        };
+        let jobs = plan(&wf, &ctx).unwrap_or_else(|e| panic!("{e}"));
+        let mut names: Vec<&str> = jobs.iter().map(|j| j.name.as_str()).collect();
+        names.sort();
+        assert_eq!(names.len(), 4, "{names:?}");
+        assert!(jobs.iter().any(|j| j.image.name == "rust:beta"), "{jobs:?}");
+    }
 }

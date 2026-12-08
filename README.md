@@ -115,8 +115,10 @@ FORGUST_HTTP_BIND=127.0.0.1           # plain http only for a proxy on this host
 - **Configuration:** every key in [`forgust.example.toml`](forgust.example.toml) can
   be set as `FORGUST_<SECTION>__<KEY>` in the server's `environment:`; OIDC providers
   go in `[oidc.<name>]`.
-- **CI:** jobs run on stock GitLab runners, registered with a token from
-  Admin > Runners (`gitlab-runner register --url https://git.example.com --token <token>`).
+- **CI:** `.gitlab-ci.yml` jobs run on stock GitLab runners, registered with a token from
+  Admin > Runners (`gitlab-runner register --url https://git.example.com --token <token>`);
+  `.forgust/workflows` jobs run on [Forgust runners](crates/forgust-runner/README.md)
+  (see [which runner for which file](crates/forgust-workflows/README.md#which-runner-for-which-file)).
   Job containers clone from `FORGUST_URL`, so it must not be `localhost`.
 - **Security keys and passkeys** are bound to the host of `server.external_url`, which
   must be served over https (or be `localhost`); they are off otherwise. On a move to
@@ -193,6 +195,8 @@ FORGUST_HTTP_BIND=127.0.0.1           # plain http only for a proxy on this host
 - Runs on GitLab Runner (any executor; Docker is tested): `.gitlab-ci.yml` files work
   unchanged within a documented subset, and anything outside it fails with a clear
   error
+- Or on Forgust's own runner, with [`.forgust/workflows`](crates/forgust-workflows/README.md):
+  jobs without stages, matrices, service health checks, timestamped logs
 - Schedules, manual and delayed jobs, child pipelines, `resource_group`, `id_tokens`
 - Environments and deployments, Pages, a built-in container registry
 - Built-in dependency updates (Renovate), no bot account or token to set up

@@ -1,6 +1,7 @@
 # forgust-runner
 
-Forgust's own CI runner. It runs the pipelines of `.forgust/workflows/`;
+Forgust's own CI runner. It runs the pipelines of `.forgust/workflows/`
+(the format: [forgust-workflows](../forgust-workflows/README.md));
 `.gitlab-ci.yml` keeps running on stock gitlab-runner.
 
 One connection per runner (a WebSocket the runner opens, so it needs no
