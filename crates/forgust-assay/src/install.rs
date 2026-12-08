@@ -4,10 +4,13 @@
 //!
 //! - a package counts when it is at the root of the repository, or anywhere when nothing is,
 //!   but not in a folder of tests, examples, docs or scripts; npm's workspace roots and web
-//!   apps are left out, and so is a package its manifest keeps unpublished;
+//!   apps are left out, and so is a package its manifest keeps unpublished, or a procedural
+//!   macro another crate of the repository depends on (that crate re-exports it);
+//! - an npm package whose manifest declares neither an entry point nor a command (its build
+//!   writes them) counts as a library when the root README installs or imports it as one;
 //! - the root README names it for its registry: an install command, a dependency line with a
-//!   version, a badge or a link to the registry's page; its command says whether people install
-//!   the command or the library;
+//!   version, a badge, a link to the registry's page, or its code importing the package; its
+//!   commands say whether people install the command, the library, or both;
 //! - the registry has the name, it can be installed as is, and one of the addresses the
 //!   package declares is the repository's ([`confirm`]).
 //!
@@ -95,6 +98,9 @@ pub struct Package {
     pub unpublished: bool,
     /// An npm root that gathers packages: `workspaces`, pnpm-workspace.yaml's `packages`, Lerna.
     pub gathers: bool,
+    /// A procedural-macro crate that another crate of the repository depends on (not a test's,
+    /// an example's…): that crate's part, which it re-exports.
+    pub part: bool,
 }
 
 impl Package {
@@ -236,7 +242,58 @@ fn read_packages(tree: &Tree, map: &RepoMap) -> Vec<Package> {
             out.push(p);
         }
     }
+    mark_parts(tree, &mut out);
     out
+}
+
+/// Marks the procedural-macro crates that another crate depends on, one in another folder and
+/// not a test's, an example's…: they are its parts.
+fn mark_parts(tree: &Tree, packages: &mut [Package]) {
+    let links: Vec<Option<CrateLinks>> =
+        packages.iter().map(|p| (p.ecosystem == Ecosystem::Cargo).then(|| crate_links(tree, &p.dir))).collect();
+    let parts: Vec<bool> = packages
+        .iter()
+        .zip(&links)
+        .map(|(p, own)| {
+            own.as_ref().is_some_and(|l| l.proc_macro)
+                && packages
+                    .iter()
+                    .zip(&links)
+                    .any(|(q, l)| q.dir != p.dir && !q.scaffold() && l.as_ref().is_some_and(|l| l.depends_on.contains(&p.name)))
+        })
+        .collect();
+    for (p, part) in packages.iter_mut().zip(parts) {
+        p.part = part;
+    }
+}
+
+/// What a crate's Cargo.toml says of its links to the other crates (a file that does not parse
+/// says nothing).
+struct CrateLinks {
+    /// `[lib] proc-macro = true`.
+    proc_macro: bool,
+    /// The packages it depends on, in `[dependencies]` or a target's: by their name, or the one
+    /// a renamed dependency's `package` gives.
+    depends_on: HashSet<String>,
+}
+
+fn crate_links(tree: &Tree, dir: &str) -> CrateLinks {
+    let t: Table = tree.read(&join(dir, "Cargo.toml")).and_then(|s| toml::from_str(&s).ok()).unwrap_or_default();
+    let lib = t.get("lib").and_then(Value::as_table);
+    let targets =
+        t.get("target").and_then(Value::as_table).into_iter().flat_map(|all| all.values()).filter_map(|target| target.get("dependencies"));
+    CrateLinks {
+        proc_macro: lib.is_some_and(|l| truthy(l.get("proc-macro")) || truthy(l.get("proc_macro"))),
+        depends_on: t
+            .get("dependencies")
+            .into_iter()
+            .chain(targets)
+            .filter_map(Value::as_table)
+            .flatten()
+            .flat_map(|(name, d)| [Some(name.clone()), d.get("package").and_then(Value::as_str).map(str::to_string)])
+            .flatten()
+            .collect(),
+    }
 }
 
 /// The commands the registries are to confirm, in the order of the manifests' paths
@@ -244,26 +301,43 @@ fn read_packages(tree: &Tree, map: &RepoMap) -> Vec<Package> {
 pub fn lines(files: &[String], texts: &HashMap<String, Vec<u8>>, map: &RepoMap) -> Vec<Line> {
     let tree = Tree::new(files, texts);
     let readme = readme(&tree);
-    let packages: Vec<Package> = read_packages(&tree, map)
-        .into_iter()
-        .filter(|p| !(p.scaffold() || p.gathers || p.app) && (p.command || p.library || p.ecosystem == Ecosystem::Pypi))
-        .collect();
-    // a repository with a package at its root: the others are its parts
-    let has_root = packages.iter().any(Package::root);
+    let packages: Vec<Package> = read_packages(&tree, map).into_iter().filter(|p| !(p.scaffold() || p.gathers || p.app)).collect();
+    // a package with something to install: a command, a library, or any of PyPI's
+    let installs = |p: &Package| p.command || p.library || p.ecosystem == Ecosystem::Pypi;
+    // a repository with such a package at its root: the others are its parts
+    let has_root = packages.iter().any(|p| installs(p) && p.root());
     let mut out = Vec::new();
     for p in &packages {
-        if p.ecosystem == Ecosystem::Go || p.unpublished || (has_root && !p.root()) || !readme_names(p.ecosystem, &p.name, &readme).any() {
+        // the README's code importing the package names it too (a crate's, when it has a library)
+        let imported = (p.ecosystem != Ecosystem::Cargo || p.library) && readme_imports(p.ecosystem, &p.name, &readme);
+        let mut said = readme_uses(p.ecosystem, &p.name, &readme);
+        if imported {
+            said.insert(Usage::Library);
+        }
+        // an npm package declaring neither an entry point nor a command: its build writes them
+        let built = p.ecosystem == Ecosystem::Npm && !p.command && !p.library && said.contains(&Usage::Library);
+        if !(installs(p) || built)
+            || p.ecosystem == Ecosystem::Go
+            || p.part
+            || p.unpublished
+            || (has_root && !p.root())
+            || !(imported || readme_names(p.ecosystem, &p.name, &readme).any())
+        {
             continue;
         }
-        let said = readme_uses(p.ecosystem, &p.name, &readme);
-        let usage = if said.contains(&Usage::Command) && p.command {
-            Usage::Command
+        let usages: &[Usage] = if said.contains(&Usage::Command) && said.contains(&Usage::Library) && p.command {
+            // both, the library's only where there is one
+            if p.ecosystem == Ecosystem::Pypi || p.library || imported { &[Usage::Library, Usage::Command] } else { &[Usage::Command] }
+        } else if said.contains(&Usage::Command) && p.command {
+            &[Usage::Command]
         } else if said.contains(&Usage::Library) || !p.command {
-            Usage::Library
+            &[Usage::Library]
         } else {
-            Usage::Command
+            &[Usage::Command]
         };
-        out.push(Line { ecosystem: p.ecosystem, name: p.name.clone(), usage, command: command(p.ecosystem, usage, &p.name) });
+        for &usage in usages {
+            out.push(Line { ecosystem: p.ecosystem, name: p.name.clone(), usage, command: command(p.ecosystem, usage, &p.name) });
+        }
     }
     out
 }
@@ -311,6 +385,7 @@ fn cargo(tree: &Tree, manifest: &str, dir: &str) -> Option<Package> {
         app: false,
         unpublished,
         gathers: false,
+        part: false,
     })
 }
 
@@ -341,6 +416,7 @@ fn npm(tree: &Tree, manifest: &str, dir: &str) -> Option<Package> {
         app,
         unpublished: p.get("private") == Some(&Json::Bool(true)),
         gathers,
+        part: false,
     })
 }
 
@@ -381,6 +457,7 @@ fn python(tree: &Tree, manifest: &str, dir: &str) -> Option<Package> {
         app: false,
         unpublished: false,
         gathers: false,
+        part: false,
     })
 }
 
@@ -396,6 +473,7 @@ fn go(tree: &Tree, manifest: &str, dir: &str) -> Option<Package> {
         app: false,
         unpublished: false,
         gathers: false,
+        part: false,
     })
 }
 
@@ -597,6 +675,31 @@ pub fn readme_uses(ecosystem: Ecosystem, name: &str, readme: &str) -> BTreeSet<U
     out
 }
 
+/// Whether the root README's code imports this exact package: `import … from`, `import(…)` or
+/// `require(…)` for npm; `import` or `from … import` for PyPI (`-` and `.` read as `_`); `use
+/// name::`, `use name;`, `use name as` or `extern crate name` for Cargo (`-` read as `_`).
+pub fn readme_imports(ecosystem: Ecosystem, name: &str, readme: &str) -> bool {
+    let pattern = match ecosystem {
+        _ if name.is_empty() => return false,
+        Ecosystem::Npm => {
+            let n = regex::escape(name);
+            format!(r#"(?m)(?:\brequire\s*\(\s*|\bimport\s*\(\s*|\bfrom\s+|^\s*import\s+)['"`]{n}(?:/[^'"`\s]*)?['"`]"#)
+        }
+        Ecosystem::Pypi => {
+            let n = regex::escape(&name.replace(['-', '.'], "_"));
+            format!(
+                r"(?mi)^\s*(?:>>>\s*|\.\.\.\s*)?(?:import\s+{n}(?:\.\w+)*(?:\s+as\s+\w+)?\s*(?:,|;|#|$)|from\s+{n}(?:\.[\w.]+)?\s+import\s)"
+            )
+        }
+        Ecosystem::Cargo => {
+            let n = regex::escape(&name.replace('-', "_"));
+            format!(r"(?m)^\s*(?:pub\s+)?use\s+(?:::)?{n}(?:::|\s*;|\s+as\s)|\bextern\s+crate\s+{n}\b")
+        }
+        Ecosystem::Go => return false,
+    };
+    found(&pattern, readme)
+}
+
 /// What a registry answers about a name it has.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Answer {
@@ -765,6 +868,8 @@ mod tests {
     /// An ecosystem, a name, a README; whether it names the package by a command and by a link,
     /// and the uses its commands give.
     type ReadmeCase<'a> = (Ecosystem, &'a str, &'a str, (bool, bool), &'a [Usage]);
+    /// A repository's files, and the commands its card gives.
+    type CardCase<'a> = (&'a str, &'a [(&'a str, &'a str)], &'a [&'a str]);
     /// A setup.cfg; its name and whether it has console scripts, `None` for one refused.
     type CfgCase<'a> = (&'a str, Option<(Option<&'a str>, bool)>);
 
@@ -891,6 +996,254 @@ mod tests {
         for (eco, name, text, (command, link), uses) in cases {
             assert_eq!(readme_names(*eco, name, text), Named { command: *command, link: *link }, "{text}");
             assert_eq!(readme_uses(*eco, name, text).into_iter().collect::<Vec<_>>(), *uses, "{text}");
+        }
+    }
+
+    /// The prototype's rule G (g-dev/crafted/build.py's repositories and a few more) gave these:
+    /// an import as the README's word, both commands, an npm package its build completes, the
+    /// macros another crate re-exports.
+    #[test]
+    fn rule_g_on_crafted_repositories() {
+        let cases: &[CardCase] = &[
+            (
+                "prose-use",
+                &[
+                    ("Cargo.toml", "[package]\nname = \"toolx\"\nversion = \"1.0.0\"\n"),
+                    ("src/main.rs", "fn main() {}\n"),
+                    ("README.md", "# toolx\n\nuse toolx to convert files\n"),
+                ],
+                &[],
+            ),
+            (
+                "cargo-import-bin",
+                &[
+                    ("Cargo.toml", "[package]\nname = \"binonly\"\nversion = \"1.0.0\"\n"),
+                    ("src/main.rs", "fn main() {}\n"),
+                    ("README.md", "# binonly\n\n```rust\nuse binonly::run;\n```\n"),
+                ],
+                &[],
+            ),
+            (
+                "cargo-import-lib",
+                &[
+                    ("Cargo.toml", "[package]\nname = \"my-crate\"\nversion = \"1.0.0\"\n"),
+                    ("src/lib.rs", "pub struct Thing;\n"),
+                    ("README.md", "# my-crate\n\n```rust\nuse my_crate::Thing;\n```\n"),
+                ],
+                &["cargo add my-crate"],
+            ),
+            (
+                "npx-only",
+                &[
+                    ("package.json", r#"{"name": "barcli", "version": "1.0.0"}"#),
+                    ("README.md", "# barcli\n\n![npm](https://img.shields.io/npm/v/barcli)\n\n```sh\nnpx barcli init\n```\n"),
+                ],
+                &[],
+            ),
+            (
+                "private-root",
+                &[
+                    ("package.json", r#"{"name": "monoroot", "private": true}"#),
+                    ("packages/core/package.json", r#"{"name": "corelib", "version": "1.0.0", "main": "index.js"}"#),
+                    ("packages/core/index.js", "module.exports = {};\n"),
+                    ("README.md", "# mono\n\n```sh\nnpm install corelib\n```\n\n```js\nimport x from 'monoroot'\n```\n"),
+                ],
+                &["npm install corelib"],
+            ),
+            (
+                "example-dep",
+                &[
+                    ("Cargo.toml", "[package]\nname = \"mymacro\"\nversion = \"1.0.0\"\n\n[lib]\nproc-macro = true\n"),
+                    ("src/lib.rs", "\n"),
+                    (
+                        "examples/demo/Cargo.toml",
+                        "[package]\nname = \"demo\"\nversion = \"0.1.0\"\n\n[dependencies]\nmymacro = { path = \"../..\" }\n",
+                    ),
+                    ("examples/demo/src/main.rs", "fn main() {}\n"),
+                    ("README.md", "# mymacro\n\n```sh\ncargo add mymacro\n```\n"),
+                ],
+                &["cargo add mymacro"],
+            ),
+            (
+                "macro-part",
+                &[
+                    ("Cargo.toml", "[workspace]\nmembers = [\"crates/*\"]\n"),
+                    (
+                        "crates/core/Cargo.toml",
+                        "[package]\nname = \"core-x\"\nversion = \"1.0.0\"\n\n[dependencies]\ncore-x-macros = { path = \"../macros\" }\n",
+                    ),
+                    ("crates/core/src/lib.rs", "\n"),
+                    ("crates/macros/Cargo.toml", "[package]\nname = \"core-x-macros\"\nversion = \"1.0.0\"\n\n[lib]\nproc-macro = true\n"),
+                    ("crates/macros/src/lib.rs", "\n"),
+                    ("README.md", "# core-x\n\n```sh\ncargo add core-x\ncargo add core-x-macros\n```\n"),
+                ],
+                &["cargo add core-x"],
+            ),
+            (
+                "import-npm",
+                &[
+                    ("package.json", r#"{"name": "envx", "version": "1.0.0", "main": "index.js"}"#),
+                    ("index.js", "\n"),
+                    ("README.md", "# envx\n\n```js\nimport { cleanEnv } from 'envx'\n```\n"),
+                ],
+                &["npm install envx"],
+            ),
+            (
+                "require-npm",
+                &[
+                    ("package.json", r#"{"name": "fontx", "version": "1.0.0", "main": "index.js"}"#),
+                    ("index.js", "\n"),
+                    ("README.md", "# fontx\n\n```js\nconst f = require('fontx');\n```\n"),
+                ],
+                &["npm install fontx"],
+            ),
+            (
+                "import-py",
+                &[
+                    ("pyproject.toml", "[project]\nname = \"schem-draw\"\nversion = \"1.0\"\n"),
+                    ("README.md", "# schem\n\n```python\nimport schem_draw\nimport schem_draw.elements as elm\n```\n"),
+                ],
+                &["pip install schem-draw"],
+            ),
+            (
+                "ng-lib",
+                &[
+                    ("package.json", r#"{"name": "ngx-thing-demo", "dependencies": {"@angular/core": "^18.0.0"}}"#),
+                    ("lib/package.json", r#"{"name": "ngx-thing", "version": "1.0.0", "dependencies": {"tslib": "^2.0.0"}}"#),
+                    ("lib/ng-package.json", "{}"),
+                    ("README.md", "# ngx-thing\n\n```sh\nnpm install ngx-thing --save\n```\n"),
+                ],
+                &["npm install ngx-thing"],
+            ),
+            (
+                "both-py",
+                &[
+                    ("pyproject.toml", "[project]\nname = \"pangux\"\nversion = \"1.0\"\n\n[project.scripts]\npangux = \"pangux:main\"\n"),
+                    ("README.md", "# pangux\n\n```\n$ pip install -U pangux\n$ uvx pangux 'text'\n```\n"),
+                ],
+                &["pip install pangux", "pipx install pangux"],
+            ),
+            (
+                "npm-both",
+                &[
+                    ("package.json", r#"{"name": "clix", "version": "1.0.0", "main": "index.js", "bin": {"clix": "bin.js"}}"#),
+                    ("index.js", "\n"),
+                    ("bin.js", "\n"),
+                    ("README.md", "# clix\n\n```sh\nnpm install clix\nnpx clix\n```\n"),
+                ],
+                &["npm install clix", "npm install -g clix"],
+            ),
+            (
+                "npm-both-nolib",
+                &[
+                    ("package.json", r#"{"name": "clio", "version": "1.0.0", "bin": {"clio": "bin.js"}}"#),
+                    ("bin.js", "\n"),
+                    ("README.md", "# clio\n\n```sh\nnpm install clio\nnpx clio\n```\n"),
+                ],
+                &["npm install -g clio"],
+            ),
+            (
+                "bench-dep",
+                &[
+                    ("Cargo.toml", "[package]\nname = \"benchmacro\"\nversion = \"1.0.0\"\n\n[lib]\nproc-macro = true\n"),
+                    ("src/lib.rs", "\n"),
+                    (
+                        "benches/load/Cargo.toml",
+                        "[package]\nname = \"load\"\nversion = \"0.1.0\"\n\n[dependencies]\nbenchmacro = { path = \"../..\" }\n",
+                    ),
+                    ("benches/load/src/main.rs", "fn main() {}\n"),
+                    ("README.md", "# benchmacro\n\n```sh\ncargo add benchmacro\n```\n"),
+                ],
+                &["cargo add benchmacro"],
+            ),
+            (
+                "target-dep",
+                &[
+                    ("Cargo.toml", "[workspace]\nmembers = [\"crates/*\"]\n"),
+                    (
+                        "crates/core/Cargo.toml",
+                        "[package]\nname = \"core-y\"\nversion = \"1.0.0\"\n\n[target.'cfg(unix)'.dependencies]\nm = { package = \"core-y-macros\", path = \"../macros\" }\n",
+                    ),
+                    ("crates/core/src/lib.rs", "\n"),
+                    ("crates/macros/Cargo.toml", "[package]\nname = \"core-y-macros\"\nversion = \"1.0.0\"\n\n[lib]\nproc_macro = true\n"),
+                    ("crates/macros/src/lib.rs", "\n"),
+                    ("README.md", "# core-y\n\n```sh\ncargo add core-y\ncargo add core-y-macros\n```\n"),
+                ],
+                &["cargo add core-y"],
+            ),
+            (
+                "both-cargo",
+                &[
+                    ("Cargo.toml", "[package]\nname = \"tooly\"\nversion = \"1.0.0\"\n"),
+                    ("src/main.rs", "fn main() {}\n"),
+                    ("src/lib.rs", "\n"),
+                    ("README.md", "# tooly\n\n```sh\ncargo install tooly\ncargo add tooly\n```\n"),
+                ],
+                &["cargo add tooly", "cargo install tooly"],
+            ),
+            (
+                "both-cargo-nolib",
+                &[
+                    ("Cargo.toml", "[package]\nname = \"toolz\"\nversion = \"1.0.0\"\n"),
+                    ("src/main.rs", "fn main() {}\n"),
+                    ("README.md", "# toolz\n\n```sh\ncargo install toolz\ncargo add toolz\n```\n"),
+                ],
+                &["cargo install toolz"],
+            ),
+            (
+                "npm-import-bin",
+                &[
+                    ("package.json", r#"{"name": "cliy", "version": "1.0.0", "bin": {"cliy": "bin.js"}}"#),
+                    ("bin.js", "\n"),
+                    ("README.md", "# cliy\n\n```sh\nnpx cliy\n```\n\n```js\nimport cliy from 'cliy'\n```\n"),
+                ],
+                &["npm install cliy", "npm install -g cliy"],
+            ),
+        ];
+        for (case, files, expected) in cases {
+            assert_eq!(commands(&card(files).1), *expected, "{case}");
+        }
+        let (packages, _, _) = card(cases.iter().find(|c| c.0 == "macro-part").unwrap().1);
+        assert_eq!(packages.iter().map(|p| (p.name.as_str(), p.part)).collect::<Vec<_>>(), [("core-x", false), ("core-x-macros", true)]);
+    }
+
+    /// The prototype's imports (rule_g.py) gave these.
+    #[test]
+    fn what_the_readme_imports() {
+        use Ecosystem::*;
+        let cases = [
+            (Npm, "envx", "import { cleanEnv } from 'envx'", true),
+            (Npm, "fontx", "const f = require('fontx');", true),
+            (Npm, "foo", "const m = await import(\"foo/sub\")", true),
+            (Npm, "foo", "import 'foo'\n", true),
+            (Npm, "foo", "import x from 'foo-bar'", false),
+            (Npm, "foo", "import x from 'Foo'", false),
+            (Npm, "@acme/foo", "import { a } from \"@acme/foo/dist\"", true),
+            (Npm, "foo", "export * from 'foo'", true),
+            (Npm, "foo", "Then import foo from your code", false),
+            (Npm, "foo", "require ( `foo` )", true),
+            (Pypi, "schem-draw", "import schem_draw\nimport schem_draw.elements as elm", true),
+            (Pypi, "my-pkg", ">>> from my_pkg.sub import x", true),
+            (Pypi, "my-pkg", "import my_pkg_extra", false),
+            (Pypi, "my-pkg", "# import my_pkg", false),
+            (Pypi, "my.pkg", "import My_Pkg, os", true),
+            (Pypi, "zope.interface", "import zope.interface", false),
+            (Pypi, "foo", "from foo import bar", true),
+            (Pypi, "foo", "    import foo  # comment", true),
+            (Pypi, "foo", "from foobar import x", false),
+            (Pypi, "foo", "pip install foo; then import foo", false),
+            (Cargo, "my-crate", "use my_crate::Thing;", true),
+            (Cargo, "my-crate", "use my_crate;", true),
+            (Cargo, "my-crate", "pub use ::my_crate as mc;", true),
+            (Cargo, "my-crate", "extern crate my_crate;", true),
+            (Cargo, "toolx", "use toolx to convert files", false),
+            (Cargo, "my-crate", "use my_crate_extra::x;", false),
+            (Cargo, "serde", "use Serde::Deserialize;", false),
+            (Cargo, "foo", "use foo::{a, b};", true),
+            (Go, "github.com/a/b", "import \"github.com/a/b\"", false),
+        ];
+        for (eco, name, text, imports) in cases {
+            assert_eq!(readme_imports(eco, name, text), imports, "{eco:?} {name} {text}");
         }
     }
 

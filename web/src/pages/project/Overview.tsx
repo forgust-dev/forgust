@@ -589,10 +589,10 @@ export function InstallCard({ card, onHide }: { card: S["InstallCard"]; onHide?:
       <h2>Install</h2>
       <ul>
         {card.lines.map((l) => (
-          <InstallRow key={`${l.ecosystem}:${l.name}`} l={l} onHide={onHide} />
+          <InstallRow key={`${l.ecosystem}:${l.name}:${l.usage}`} l={l} onHide={onHide} />
         ))}
         {card.hidden.map((l) => (
-          <InstallRow key={`${l.ecosystem}:${l.name}`} l={l} hidden onHide={onHide} />
+          <InstallRow key={`${l.ecosystem}:${l.name}:${l.usage}`} l={l} hidden onHide={onHide} />
         ))}
       </ul>
     </section>
