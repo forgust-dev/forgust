@@ -323,7 +323,7 @@ pub async fn runner_job(
     let planned = planned_job(build).context("not a workflow job")?;
     let pipeline = forgust_db::ci::pipeline(db, build.pipeline_id).await?.context("pipeline missing")?;
     let project = forgust_db::projects::find(db, build.project_id).await?.context("project missing")?;
-    let workflow_file = forgust_db::ci::pipeline_workflow(db, pipeline.id).await?.map(|(_, f)| f).unwrap_or_default();
+    let workflow_file = pipeline.workflow_file.clone().unwrap_or_default();
     let user = match build.user_id {
         Some(u) => forgust_db::users::find(db, u).await?,
         None => None,
@@ -370,11 +370,117 @@ pub async fn runner_job(
     // the runner's own limit may have shortened it at claim time
     job.timeout_secs = u64::try_from(build.timeout_secs).unwrap_or(job.timeout_secs);
     job.env = env;
+    // private images: Forgust's registry with the job token, others from DOCKER_AUTH_CONFIG
+    let docker_auth = job.env.iter().rev().find(|e| e.name == "DOCKER_AUTH_CONFIG").map(|e| e.value.clone());
+    let own_host = state.cfg.registry.enabled.then(|| crate::registry::host(state));
+    let own = own_host.as_deref().map(|h| (h, token));
+    job.image.credentials = pull_credentials(&job.image.name, own, docker_auth.as_deref());
+    for s in &mut job.services {
+        s.image.credentials = pull_credentials(&s.image.name, own, docker_auth.as_deref());
+    }
     Ok(job)
+}
+
+/// The registry an image reference pulls from: its first part when that names
+/// a host, else Docker Hub.
+fn registry_of(image: &str) -> &str {
+    match image.split_once('/') {
+        Some((first, _)) if first.contains(['.', ':']) || first == "localhost" => first,
+        _ => "docker.io",
+    }
+}
+
+/// A registry as `DOCKER_AUTH_CONFIG` may name it (`https://index.docker.io/v1/`,
+/// `registry.example.com`), as `registry_of` does.
+fn registry_key(key: &str) -> &str {
+    let k = key.strip_prefix("https://").or_else(|| key.strip_prefix("http://")).unwrap_or(key);
+    let k = k.split('/').next().unwrap_or(k);
+    match k {
+        "index.docker.io" | "registry-1.docker.io" | "registry.hub.docker.com" => "docker.io",
+        k => k,
+    }
+}
+
+#[derive(serde::Deserialize)]
+struct DockerAuthConfig {
+    #[serde(default)]
+    auths: std::collections::HashMap<String, DockerAuth>,
+}
+
+#[derive(serde::Deserialize)]
+struct DockerAuth {
+    auth: Option<String>,
+    username: Option<String>,
+    password: Option<String>,
+}
+
+/// Credentials to pull `image`: for Forgust's own registry (`own`: its host and
+/// the job token) the job's; else the entry for its registry in
+/// `DOCKER_AUTH_CONFIG`, a CI variable holding Docker's `config.json` (as in
+/// GitLab). None: pulled anonymously.
+fn pull_credentials(
+    image: &str,
+    own: Option<(&str, &str)>,
+    docker_auth: Option<&str>,
+) -> Option<forgust_runner_protocol::job::RegistryCredentials> {
+    use base64::Engine as _;
+    use forgust_runner_protocol::job::RegistryCredentials;
+    let registry = registry_of(image);
+    if let Some((host, token)) = own
+        && registry.eq_ignore_ascii_case(host)
+    {
+        return Some(RegistryCredentials { registry: host.into(), username: "gitlab-ci-token".into(), password: token.into() });
+    }
+    let config: DockerAuthConfig = serde_json::from_str(docker_auth?).ok()?;
+    let (key, entry) = config.auths.iter().find(|(k, _)| registry_key(k).eq_ignore_ascii_case(registry))?;
+    let (username, password) = match (&entry.auth, &entry.username, &entry.password) {
+        (Some(auth), _, _) => {
+            let plain = String::from_utf8(base64::engine::general_purpose::STANDARD.decode(auth.trim()).ok()?).ok()?;
+            let (u, p) = plain.split_once(':')?;
+            (u.to_string(), p.to_string())
+        }
+        (None, Some(u), Some(p)) => (u.clone(), p.clone()),
+        _ => return None,
+    };
+    Some(RegistryCredentials { registry: key.clone(), username, password })
 }
 
 /// Whether a failure with `exit_code` is one the job allows
 /// (`allow-failure: { exit-codes: [...] }`).
 pub fn allowed_exit_code(b: &Build, exit_code: i32) -> bool {
     planned_job(b).is_some_and(|j| matches!(&j.allow_failure, AllowFailure::ExitCodes(codes) if codes.contains(&exit_code)))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn images_find_their_registry() {
+        assert_eq!(registry_of("alpine:3.20"), "docker.io");
+        assert_eq!(registry_of("library/alpine"), "docker.io");
+        assert_eq!(registry_of("ghcr.io/o/i:1@sha256:ab"), "ghcr.io");
+        assert_eq!(registry_of("forge.local:8443/g/p/img"), "forge.local:8443");
+        assert_eq!(registry_of("localhost/img"), "localhost");
+        assert_eq!(registry_key("https://index.docker.io/v1/"), "docker.io");
+        assert_eq!(registry_key("registry.example.com"), "registry.example.com");
+    }
+
+    #[test]
+    fn pull_credentials_come_from_the_job_token_or_docker_auth_config() {
+        let own = Some(("forge.example.com", "fgcbt-job"));
+        let c = pull_credentials("forge.example.com/acme/app/build:1", own, None).unwrap();
+        assert_eq!((c.registry.as_str(), c.username.as_str(), c.password.as_str()), ("forge.example.com", "gitlab-ci-token", "fgcbt-job"));
+        // "bob:s3cret" in base64, and a username/password pair
+        let config = r#"{"auths": {"https://index.docker.io/v1/": {"auth": "Ym9iOnMzY3JldA=="},
+                                   "ghcr.io": {"username": "ann", "password": "tok"}}}"#;
+        let hub = pull_credentials("private/img", own, Some(config)).unwrap();
+        assert_eq!((hub.registry.as_str(), hub.username.as_str(), hub.password.as_str()), ("https://index.docker.io/v1/", "bob", "s3cret"));
+        let gh = pull_credentials("ghcr.io/ann/img", own, Some(config)).unwrap();
+        assert_eq!((gh.username.as_str(), gh.password.as_str()), ("ann", "tok"));
+        // nothing for an unknown registry, broken config, or no registry of ours
+        assert!(pull_credentials("quay.io/x/y", own, Some(config)).is_none());
+        assert!(pull_credentials("ghcr.io/ann/img", own, Some("not json")).is_none());
+        assert!(pull_credentials("forge.example.com/acme/app", None, None).is_none());
+    }
 }

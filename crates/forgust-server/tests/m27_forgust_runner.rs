@@ -211,6 +211,13 @@ async fn runs_workflow_jobs(pool: sqlx::PgPool) {
             json!({ "key": "DEPLOY_TOKEN", "value": "s3cr3t-value-123", "masked": true }),
         )
         .await;
+    // Docker Hub credentials ("bob:hub-pass"), GitLab's way
+    owner
+        .ok_post(
+            &format!("/api/v1/projects/{project}/variables"),
+            json!({ "key": "DOCKER_AUTH_CONFIG", "value": r#"{"auths": {"https://index.docker.io/v1/": {"auth": "Ym9iOmh1Yi1wYXNz"}}}"# }),
+        )
+        .await;
     let dir = tempfile::tempdir().unwrap();
     let cfg_path = dir.path().join("config.toml");
     forgust_runner::register::register(&cfg_path, &srv.base, &token, None).await.unwrap();
@@ -284,6 +291,8 @@ async fn runs_workflow_jobs(pool: sqlx::PgPool) {
         assert!(secret.masked && secret.value == "s3cr3t-value-123");
         assert!(!build.token.is_empty());
         assert_eq!(build.image.name, "alpine:3.20");
+        let pull = build.image.credentials.as_ref().expect("Docker Hub credentials from DOCKER_AUTH_CONFIG");
+        assert_eq!((pull.username.as_str(), pull.password.as_str()), ("bob", "hub-pass"));
     }
 
     // the test job's exit code 3 is allowed; its log came through

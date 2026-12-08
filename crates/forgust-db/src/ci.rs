@@ -635,12 +635,6 @@ pub async fn insert_pipeline(e: impl PgExecutor<'_>, p: NewPipeline<'_>) -> Resu
     .await
 }
 
-/// A `.forgust/workflows` pipeline's workflow: (name, file). None for a `.gitlab-ci.yml` one.
-pub async fn pipeline_workflow(e: impl PgExecutor<'_>, pipeline_id: i64) -> Result<Option<(String, String)>> {
-    let row = sqlx::query!("SELECT workflow, workflow_file FROM ci_pipelines WHERE id = $1", pipeline_id).fetch_optional(e).await?;
-    Ok(row.and_then(|r| r.workflow.zip(r.workflow_file)))
-}
-
 /// Whether the merge request has had a pipeline yet.
 pub async fn mr_has_pipeline(e: impl PgExecutor<'_>, mr_id: i64) -> Result<bool> {
     sqlx::query_scalar!(

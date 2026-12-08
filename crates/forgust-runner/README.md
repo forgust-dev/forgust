@@ -66,8 +66,10 @@ pull_policy = "if-not-present"   # or "always", "never"
 ## What a job gets
 
 - **Images:** the job's image and its services' images, pulled by the policy
-  above. Private registries aren't supported yet: images are pulled without
-  credentials, so use public images or ones the host's Docker already has.
+  above. Images in Forgust's own registry are pulled with the job's token.
+  For another private registry, add a CI variable `DOCKER_AUTH_CONFIG` holding
+  Docker's `config.json` (`{"auths": {"ghcr.io": {"auth": "<base64 of user:password>"}}}`),
+  as with GitLab; the entry for the image's registry is used.
 - **Network:** one per job. Services are reachable by their name in
   `services:`, after their `health:` check passes.
 - **Workspace:** a volume at `/workspace`, the steps' working directory.

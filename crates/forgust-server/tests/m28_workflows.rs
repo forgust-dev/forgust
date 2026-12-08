@@ -67,10 +67,8 @@ async fn workflows_replace_gitlab_ci(pool: sqlx::PgPool) {
     let err = broken.3.as_deref().unwrap();
     assert!(err.contains(".forgust/workflows/broken.yml:5:5: jobs.x.stepz: unknown key `stepz` (did you mean `steps`?)"), "{err}");
     assert_eq!((ci.1.as_deref(), ci.2.as_str(), ci.3.as_deref()), (Some("CI"), "pending", None));
-    assert_eq!(
-        forgust_db::ci::pipeline_workflow(&srv.state.db, ci.0).await.unwrap(),
-        Some(("CI".into(), ".forgust/workflows/ci.yml".into()))
-    );
+    let pipeline = forgust_db::ci::pipeline(&srv.state.db, ci.0).await.unwrap().unwrap();
+    assert_eq!((pipeline.workflow.as_deref(), pipeline.workflow_file.as_deref()), (Some("CI"), Some(".forgust/workflows/ci.yml")));
 
     let builds = forgust_db::ci::builds_of_pipeline(&srv.state.db, ci.0).await.unwrap();
     let shown: Vec<_> =
