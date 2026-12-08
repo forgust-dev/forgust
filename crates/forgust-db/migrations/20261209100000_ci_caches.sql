@@ -27,7 +27,7 @@ CREATE TRIGGER ci_caches_blob_replaced AFTER UPDATE OF blob_key ON ci_caches FOR
 CREATE TABLE ci_runner_uploads (
     id          bigserial PRIMARY KEY,
     build_id    bigint NOT NULL REFERENCES ci_builds (id) ON DELETE CASCADE,
-    kind        text NOT NULL CHECK (kind IN ('artifact', 'cache')),
+    -- what the runner said it is (`UploadRequest`): an artifact or a cache
     meta        jsonb NOT NULL,
     blob_key    text NOT NULL,
     size        bigint NOT NULL,

@@ -92,6 +92,16 @@ pub enum TransferKind {
 }
 
 impl TransferKind {
+    /// Its wire name, as stored.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::CacheRestore => "cache_restore",
+            Self::CacheSave => "cache_save",
+            Self::ArtifactsDownload => "artifacts_download",
+            Self::ArtifactsUpload => "artifacts_upload",
+        }
+    }
+
     /// The kind of a transfer step; None for other steps.
     pub fn of(step: &crate::job::StepKind) -> Option<Self> {
         use crate::job::StepKind;
@@ -120,6 +130,20 @@ pub enum TransferOutcome {
     Empty,
     /// It went wrong (for a cache, only a warning in the log).
     Failed,
+}
+
+impl TransferOutcome {
+    /// Its wire name, as stored.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::HitHost => "hit_host",
+            Self::HitShared => "hit_shared",
+            Self::Miss => "miss",
+            Self::Done => "done",
+            Self::Empty => "empty",
+            Self::Failed => "failed",
+        }
+    }
 }
 
 /// A runner host's caches.
@@ -377,6 +401,14 @@ mod tests {
             serde_json::json!({"type":"phase","job":5,"phase":{"kind":"step","id":"test"},"at_unix_ms":9})
         );
         assert_eq!(serde_json::to_string(&RunnerMsg::Heartbeat { cache: None }).unwrap(), r#"{"type":"heartbeat"}"#);
+        use TransferKind as K;
+        use TransferOutcome as O;
+        for k in [K::CacheRestore, K::CacheSave, K::ArtifactsDownload, K::ArtifactsUpload] {
+            assert_eq!(serde_json::to_value(k).unwrap(), k.as_str());
+        }
+        for o in [O::HitHost, O::HitShared, O::Miss, O::Done, O::Empty, O::Failed] {
+            assert_eq!(serde_json::to_value(o).unwrap(), o.as_str());
+        }
         let p = Phase::CacheRestore { id: "cache-restore-1".into() };
         assert_eq!(serde_json::to_value(&p).unwrap(), serde_json::json!({"kind":"cache_restore","id":"cache-restore-1"}));
         assert_eq!(serde_json::to_string(&ServerMsg::Drain).unwrap(), r#"{"type":"drain"}"#);

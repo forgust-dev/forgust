@@ -1055,8 +1055,11 @@ impl Reader {
                 Value::Int(i) => format!("{i}s"),
                 _ => self.string(v, &at)?,
             };
-            if s.trim().eq_ignore_ascii_case("never") || duration_ms(&s).is_ok() {
-                Some(s)
+            // stored as the server reads it: whole seconds, or `never`
+            if s.trim().eq_ignore_ascii_case("never") {
+                Some("never".into())
+            } else if let Ok(ms) = duration_ms(&s) {
+                Some(format!("{}s", ms / 1000))
             } else {
                 self.err(v.pos, &at, format!("`{s}` is not a duration: write e.g. `1 week`, `30 days` or `never`"));
                 None

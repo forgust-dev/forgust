@@ -426,7 +426,7 @@ jobs:
     assert_eq!(build.cache_files, [("cache-restore-2".to_string(), vec!["Cargo.lock".to_string()])], "policy: pull is never saved");
     let StepKind::UploadArtifacts(a) = &build.steps[6].kind else { panic!() };
     assert_eq!(a.archive.as_ref().unwrap().paths, ["target/x86/app"]);
-    assert_eq!(a.expire_in.as_deref(), Some("1 week"));
+    assert_eq!(a.expire_in.as_deref(), Some("604800s"));
     let reports: Vec<(&str, &[String])> = a.reports.iter().map(|r| (r.file_type.as_str(), r.paths.as_slice())).collect();
     assert_eq!(reports, [("junit", &["junit.xml".to_string()][..]), ("coverage_report", &["cobertura.xml".to_string()][..])]);
 

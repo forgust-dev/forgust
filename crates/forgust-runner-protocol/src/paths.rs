@@ -28,10 +28,10 @@ impl Pattern {
         Self(segs)
     }
 
-    /// Whether it matches `path`, or a directory `path` is under. An empty
-    /// pattern (`.`) is the workspace: it takes everything.
+    /// Whether it matches `path`, or a directory `path` is under (the
+    /// workspace too: `.` takes everything).
     pub fn takes(&self, path: &[&str]) -> bool {
-        (1..=path.len()).any(|n| segs_match(&self.0, &path[..n])) || (self.0.is_empty() && !path.is_empty())
+        !path.is_empty() && (0..=path.len()).any(|n| segs_match(&self.0, &path[..n]))
     }
 
     /// Whether something under the directory `dir` could match.
@@ -40,18 +40,14 @@ impl Pattern {
     }
 }
 
-fn name_match(p: &[char], s: &[char]) -> bool {
+fn seg_match(p: &[char], s: &str) -> bool {
+    let mut chars = s.chars();
     match p.split_first() {
         None => s.is_empty(),
-        Some(('*', rest)) => (0..=s.len()).any(|i| name_match(rest, &s[i..])),
-        Some(('?', rest)) => !s.is_empty() && name_match(rest, &s[1..]),
-        Some((c, rest)) => s.first() == Some(c) && name_match(rest, &s[1..]),
+        Some(('*', rest)) => s.char_indices().map(|(i, _)| i).chain([s.len()]).any(|i| seg_match(rest, &s[i..])),
+        Some(('?', rest)) => chars.next().is_some() && seg_match(rest, chars.as_str()),
+        Some((c, rest)) => chars.next() == Some(*c) && seg_match(rest, chars.as_str()),
     }
-}
-
-fn seg_match(p: &[char], s: &str) -> bool {
-    let s: Vec<char> = s.chars().collect();
-    name_match(p, &s)
 }
 
 fn segs_match(p: &[Seg], path: &[&str]) -> bool {
@@ -100,11 +96,6 @@ impl Selection {
 
     pub fn takes_segs(&self, path: &[&str]) -> bool {
         self.0.iter().any(|g| g.paths.iter().any(|p| p.takes(path)) && !g.exclude.iter().any(|e| e.takes(path)))
-    }
-
-    /// Whether nothing at or under `path` can be taken.
-    pub fn excludes_all_under(&self, path: &[&str]) -> bool {
-        self.0.iter().all(|g| g.exclude.iter().any(|e| e.takes(path)))
     }
 
     /// Whether something under the directory `dir` could be taken.

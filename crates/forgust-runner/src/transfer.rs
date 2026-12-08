@@ -14,6 +14,7 @@
 
 use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use std::time::{Duration, Instant, SystemTime};
 
 use anyhow::{Context, Result, bail};
@@ -53,7 +54,7 @@ pub struct JobRef {
 pub struct Transfers {
     http: reqwest::Client,
     base: reqwest::Url,
-    cache: LocalCache,
+    cache: Arc<LocalCache>,
     shared: bool,
     tmp: PathBuf,
 }
@@ -72,10 +73,17 @@ impl Transfers {
             .connect_timeout(Duration::from_secs(30))
             .build()?;
         let base = reqwest::Url::parse(cfg.url.trim_end_matches('/')).with_context(|| format!("the server's url `{}`", cfg.url))?;
-        let cache = LocalCache::new(dir, cfg.cache.max_size_mb << 20, Duration::from_secs(u64::from(cfg.cache.max_age_days) * 86400));
+        let cache =
+            Arc::new(LocalCache::new(dir, cfg.cache.max_size_mb << 20, Duration::from_secs(u64::from(cfg.cache.max_age_days) * 86400)));
         // what aged while the runner was down, and the usage to report
         cache.evict(None);
         Ok(Self { http, base, cache, shared: cfg.cache.shared, tmp })
+    }
+
+    /// [`LocalCache::evict`], off the async threads: it lists every cache.
+    async fn evict(&self, keep: Option<PathBuf>) {
+        let cache = self.cache.clone();
+        let _ = tokio::task::spawn_blocking(move || cache.evict(keep.as_deref())).await;
     }
 
     /// This host's caches, as of the last eviction.
@@ -83,25 +91,45 @@ impl Transfers {
         *self.cache.usage.lock().unwrap_or_else(|e| e.into_inner())
     }
 
-    /// A file to spool a tar into, removed when dropped.
-    pub fn spool(&self) -> io::Result<tempfile::NamedTempFile> {
-        tempfile::Builder::new().prefix("spool-").tempfile_in(&self.tmp)
+    /// A file to spool into, removed when dropped.
+    fn spool(&self) -> io::Result<tempfile::TempPath> {
+        Ok(tempfile::Builder::new().prefix("spool-").tempfile_in(&self.tmp)?.into_temp_path())
+    }
+
+    /// Where the tar of an outgoing step goes as the agent sends it: written
+    /// on a blocking thread, and a cache compressed on the way.
+    pub fn outgoing(&self, step: &Step) -> io::Result<Outgoing> {
+        let path = self.spool()?;
+        let compress = matches!(step.kind, StepKind::SaveCache(_));
+        let (tx, rx) = mpsc::channel(4);
+        let dst = path.to_path_buf();
+        let writer = tokio::task::spawn_blocking(move || write_spool(rx, &dst, compress));
+        Ok(Outgoing { tx, writer, path, started: Instant::now() })
     }
 
     // ------------------------------------------------------------ out of the workspace
 
     /// Keep what the agent packed for an outgoing step (`files` of `bytes`):
     /// whether the step succeeded. What it kept is reported to the server.
-    pub async fn save(&self, job: &JobRef, step: &Step, tar: tempfile::TempPath, files: u64, bytes: u64, log: &Log) -> bool {
+    pub async fn save(&self, job: &JobRef, step: &Step, out: Outgoing, files: u64, bytes: u64, log: &Log) -> bool {
+        let spooled = match out.finish().await {
+            Ok(s) => s,
+            Err(e) => {
+                log.line(&format!("\x1b[31;1mThe step's files were not kept: {e:#}\x1b[0m"));
+                report(step, Moved::failed(), log);
+                // only artifacts fail the job
+                return !matches!(step.kind, StepKind::UploadArtifacts(_));
+            }
+        };
         let (ok, moved) = match &step.kind {
-            StepKind::SaveCache(c) => match self.save_cache(job, c, tar, files, bytes, log).await {
+            StepKind::SaveCache(c) => match self.save_cache(job, c, spooled, files, bytes, log).await {
                 Ok(m) => (true, m),
                 Err(e) => {
                     log.line(&format!("\x1b[33;1mCache {} not saved: {e:#}\x1b[0m", c.key));
                     (true, Moved::failed())
                 }
             },
-            StepKind::UploadArtifacts(a) => match self.upload_artifacts(job, a, tar, log).await {
+            StepKind::UploadArtifacts(a) => match self.upload_artifacts(job, a, spooled.path, log).await {
                 Ok(m) => (true, m),
                 Err(e) => {
                     log.line(&format!("\x1b[31;1mArtifacts not uploaded: {e:#}\x1b[0m"));
@@ -114,21 +142,16 @@ impl Transfers {
         ok
     }
 
-    async fn save_cache(&self, job: &JobRef, c: &Cache, tar: tempfile::TempPath, files: u64, bytes: u64, log: &Log) -> Result<Moved> {
+    /// `out`: the tar.zst, compressed as it came.
+    async fn save_cache(&self, job: &JobRef, c: &Cache, out: Spooled, files: u64, bytes: u64, log: &Log) -> Result<Moved> {
         if files == 0 {
             log.line(&format!("No files matched {}: cache {} not saved", c.files.paths.join(", "), c.key));
             return Ok(Moved { outcome: TransferOutcome::Empty, bytes: 0, files: 0 });
         }
-        let started = Instant::now();
-        let out = self.spool()?.into_temp_path();
-        let (size, sha256) = {
-            let (src, dst) = (tar.to_path_buf(), out.to_path_buf());
-            tokio::task::spawn_blocking(move || compress_cache(&src, &dst)).await??
-        };
-        drop(tar);
-        let kept = self.cache.put(job.project_id, &c.key, out)?;
-        log.line(&format!("Saved cache {}: {files} files, {} → {} ({})", c.key, human(bytes), human(size), secs(started.elapsed())));
-        self.cache.evict(Some(&kept));
+        let (size, sha256) = (out.size, out.sha256);
+        let kept = self.cache.put(job.project_id, &c.key, out.path)?;
+        log.line(&format!("Saved cache {}: {files} files, {} → {} ({})", c.key, human(bytes), human(size), secs(out.started.elapsed())));
+        self.evict(Some(kept.clone())).await;
         if self.shared {
             let started = Instant::now();
             let req = UploadRequest::Cache { key: c.key.clone(), size, sha256 };
@@ -223,7 +246,7 @@ impl Transfers {
                         bail!("the server's copy is damaged (sha256 {} instead of {want})", got.computed);
                     }
                     let kept = self.cache.put(job.project_id, &c.key, got.path)?;
-                    self.cache.evict(Some(&kept));
+                    self.evict(Some(kept.clone())).await;
                     (kept, "the server", TransferOutcome::HitShared)
                 }
                 None => {
@@ -329,7 +352,7 @@ impl Transfers {
         if !r.status().is_success() {
             bail!("the server answered {}: {}", r.status(), r.text().await.unwrap_or_default().trim());
         }
-        let path = self.spool()?.into_temp_path();
+        let path = self.spool()?;
         let mut file = tokio::fs::File::create(&path).await?;
         let mut hash = Sha256::new();
         let mut body = r.bytes_stream();
@@ -387,8 +410,40 @@ fn encode(key: &str) -> String {
 
 // ---------------------------------------------------------------- formats
 
-/// `src` (a tar) as tar.zst at `dst`, on every core: its size and sha256.
-fn compress_cache(src: &Path, dst: &Path) -> Result<(u64, String)> {
+/// An outgoing step's tar, on its way to a spool file.
+pub struct Outgoing {
+    tx: mpsc::Sender<Bytes>,
+    writer: tokio::task::JoinHandle<io::Result<(u64, String)>>,
+    path: tempfile::TempPath,
+    started: Instant,
+}
+
+impl Outgoing {
+    /// The next piece. Dropped when the writer gave up: its error comes with `finish`.
+    pub async fn write(&self, chunk: Bytes) {
+        let _ = self.tx.send(chunk).await;
+    }
+
+    /// The tar is whole: the file, once written.
+    async fn finish(self) -> Result<Spooled> {
+        drop(self.tx);
+        let (size, sha256) = self.writer.await??;
+        Ok(Spooled { path: self.path, size, sha256, started: self.started })
+    }
+}
+
+/// What an outgoing step's tar became: a tar, or a cache's tar.zst.
+struct Spooled {
+    path: tempfile::TempPath,
+    size: u64,
+    /// Hex.
+    sha256: String,
+    started: Instant,
+}
+
+/// Write what comes on `rx` to `dst`, as tar.zst on every core when
+/// `compress`: its size and sha256. Blocking.
+fn write_spool(mut rx: mpsc::Receiver<Bytes>, dst: &Path, compress: bool) -> io::Result<(u64, String)> {
     struct Hashing<W> {
         inner: W,
         hash: Sha256,
@@ -405,12 +460,19 @@ fn compress_cache(src: &Path, dst: &Path) -> Result<(u64, String)> {
             self.inner.flush()
         }
     }
-    let out = Hashing { inner: io::BufWriter::new(std::fs::File::create(dst)?), hash: Sha256::new(), n: 0 };
-    let mut enc = zstd::Encoder::new(out, 3)?;
-    let threads = std::thread::available_parallelism().map_or(1, |n| n.get()) as u32;
-    enc.multithread(threads)?;
-    io::copy(&mut std::fs::File::open(src)?, &mut enc)?;
-    let mut out = enc.finish()?;
+    let mut out = Hashing { inner: io::BufWriter::new(std::fs::File::create(dst)?), hash: Sha256::new(), n: 0 };
+    if compress {
+        let mut enc = zstd::Encoder::new(&mut out, 3)?;
+        enc.multithread(std::thread::available_parallelism().map_or(1, |n| n.get()) as u32)?;
+        while let Some(chunk) = rx.blocking_recv() {
+            enc.write_all(&chunk)?;
+        }
+        enc.finish()?;
+    } else {
+        while let Some(chunk) = rx.blocking_recv() {
+            out.write_all(&chunk)?;
+        }
+    }
     out.flush()?;
     Ok((out.n, hex::encode(out.hash.finalize())))
 }
@@ -778,7 +840,12 @@ mod tests {
         let src = dir.path().join("in.tar");
         std::fs::write(&src, tar_of(&[("target/a", "aaaa")])).unwrap();
         let dst = dir.path().join("c.tar.zst");
-        let (size, sha) = compress_cache(&src, &dst).unwrap();
+        let (tx, rx) = mpsc::channel(8);
+        for piece in std::fs::read(&src).unwrap().chunks(512) {
+            tx.try_send(Bytes::copy_from_slice(piece)).unwrap();
+        }
+        drop(tx);
+        let (size, sha) = write_spool(rx, &dst, true).unwrap();
         assert_eq!(size, std::fs::metadata(&dst).unwrap().len());
         assert_eq!(sha, hex::encode(Sha256::digest(std::fs::read(&dst).unwrap())));
         let mut back = Vec::new();

@@ -40,24 +40,21 @@ fn walk<W: Write>(dir: &Path, rel: &mut Vec<String>, sel: &Selection, tar: &mut 
         rel.push(name);
         let segs: Vec<&str> = rel.iter().map(String::as_str).collect();
         let path = e.path();
-        let meta = std::fs::symlink_metadata(&path)?;
-        let ty = meta.file_type();
-        if !sel.excludes_all_under(&segs) {
-            let taken = sel.takes_segs(&segs);
-            let name = rel.join("/");
-            if ty.is_dir() {
-                if taken {
-                    tar.append_dir(&name, &path)?;
-                }
-                if taken || sel.worth_entering(&segs) {
-                    walk(&path, rel, sel, tar, packed)?;
-                }
-            } else if taken && (ty.is_file() || ty.is_symlink()) {
-                tar.append_path_with_name(&path, &name)?;
-                packed.files += 1;
-                if ty.is_file() {
-                    packed.bytes += meta.len();
-                }
+        // the entry's own type: a link is not followed
+        let ty = e.file_type()?;
+        let taken = sel.takes_segs(&segs);
+        if ty.is_dir() {
+            if taken {
+                tar.append_dir(rel.join("/"), &path)?;
+            }
+            if taken || sel.worth_entering(&segs) {
+                walk(&path, rel, sel, tar, packed)?;
+            }
+        } else if taken && (ty.is_file() || ty.is_symlink()) {
+            tar.append_path_with_name(&path, rel.join("/"))?;
+            packed.files += 1;
+            if ty.is_file() {
+                packed.bytes += e.metadata()?.len();
             }
         }
         rel.pop();
@@ -74,12 +71,14 @@ pub fn unpack(ws: &Path, input: impl Read, owner: Option<(u32, u32)>) -> io::Res
     a.set_overwrite(true);
     a.set_unpack_xattrs(false);
     let mut n = 0;
+    // directories known to be there, so each is checked once
+    let mut known = std::collections::HashSet::new();
     for entry in a.entries()? {
         let mut entry = entry?;
         let rel: PathBuf = entry.path()?.into_owned();
         // the directories it creates on the way would be root's otherwise
         if let Some(owner) = owner {
-            make_parents(ws, &rel, owner)?;
+            make_parents(ws, &rel, owner, &mut known)?;
         }
         if !entry.unpack_in(ws)? {
             continue;
@@ -95,7 +94,7 @@ pub fn unpack(ws: &Path, input: impl Read, owner: Option<(u32, u32)>) -> io::Res
 /// Create the missing directories `rel` is in, owned by `owner`. Stops at
 /// anything that isn't a plain directory (a link, a file, `..`): unpacking
 /// then decides, and nothing is created through a link.
-fn make_parents(ws: &Path, rel: &Path, (uid, gid): (u32, u32)) -> io::Result<()> {
+fn make_parents(ws: &Path, rel: &Path, (uid, gid): (u32, u32), known: &mut std::collections::HashSet<PathBuf>) -> io::Result<()> {
     use std::path::Component;
     let mut at = ws.to_path_buf();
     let comps: Vec<Component> = rel.components().collect();
@@ -105,12 +104,18 @@ fn make_parents(ws: &Path, rel: &Path, (uid, gid): (u32, u32)) -> io::Result<()>
             Component::Normal(name) => at.push(name),
             _ => return Ok(()),
         }
+        if known.contains(&at) {
+            continue;
+        }
         match std::fs::symlink_metadata(&at) {
-            Ok(m) if m.is_dir() => {}
+            Ok(m) if m.is_dir() => {
+                known.insert(at.clone());
+            }
             Ok(_) => return Ok(()),
             Err(e) if e.kind() == io::ErrorKind::NotFound => {
                 std::fs::create_dir(&at)?;
                 std::os::unix::fs::lchown(&at, Some(uid), Some(gid))?;
+                known.insert(at.clone());
             }
             Err(e) => return Err(e),
         }

@@ -396,6 +396,8 @@ async fn resolve_transfers(
     use forgust_runner_protocol::job::StepKind;
     let needs_ids = job.steps.iter().any(|s| matches!(s.kind, StepKind::DownloadArtifacts { .. }));
     let builds = if needs_ids { forgust_db::ci::builds_of_pipeline(&state.db, build.pipeline_id).await? } else { vec![] };
+    // a cache's restore and save hash the same files: once
+    let mut hashes: std::collections::HashMap<&[String], String> = std::collections::HashMap::new();
     for step in &mut job.steps {
         match &mut step.kind {
             StepKind::DownloadArtifacts { from } => {
@@ -407,7 +409,14 @@ async fn resolve_transfers(
             }
             StepKind::RestoreCache(c) | StepKind::SaveCache(c) => {
                 if let Some((_, files)) = cache_files.iter().find(|(id, _)| *id == step.id) {
-                    let hash = files_hash(state, build.project_id, &pipeline.sha, files).await?;
+                    let hash = match hashes.get(files.as_slice()) {
+                        Some(h) => h.clone(),
+                        None => {
+                            let h = files_hash(state, build.project_id, &pipeline.sha, files).await?;
+                            hashes.insert(files, h.clone());
+                            h
+                        }
+                    };
                     c.key = if c.key.is_empty() { hash } else { format!("{}-{hash}", c.key) };
                 }
                 c.key = forgust_runner_protocol::transfer::scoped_cache_key(&c.key, pipeline.protected);

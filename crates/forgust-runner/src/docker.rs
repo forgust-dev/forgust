@@ -39,7 +39,7 @@ use tracing::{debug, info, warn};
 
 use crate::config::{self, PullPolicy};
 use crate::executor::{Cancel, Executor, JobResult, Log};
-use crate::transfer::{JobRef, Transfers};
+use crate::transfer::{JobRef, Outgoing, Transfers};
 
 const LABEL_RUNNER: &str = "dev.forgust.runner";
 const LABEL_JOB: &str = "dev.forgust.job";
@@ -504,8 +504,8 @@ impl Inner {
         to_agent.send(ToStdin::Line(start)).await.map_err(|_| system("the step agent went away before its job"))?;
 
         let job_ref = JobRef { id: job.id, project_id: job.project.id, token: job.token.clone() };
-        // an outgoing transfer's tar, as it comes: (step id, file)
-        let mut spool: Option<(String, tempfile::NamedTempFile)> = None;
+        // an outgoing transfer's tar, as it comes: (step id, where it goes)
+        let mut spool: Option<(String, Outgoing)> = None;
         let mut transfers: Vec<tokio::task::JoinHandle<()>> = Vec::new();
         let mut decoder = Decoder::default();
         let mut canceled_at: Option<tokio::time::Instant> = None;
@@ -531,19 +531,17 @@ impl Inner {
                                         Some((step, Transfer::In)) => {
                                             transfers.push(self.restore(&job_ref, step.clone(), to_agent.clone(), log.clone()));
                                         }
-                                        Some((_, Transfer::Out)) => match self.transfers.spool() {
-                                            Ok(f) => spool = Some((id, f)),
+                                        Some((step, Transfer::Out)) => match self.transfers.outgoing(step) {
+                                            Ok(out) => spool = Some((id, out)),
                                             Err(e) => warn!(job = %job.id, error = %e, "no spool for a transfer"),
                                         },
                                         None => {}
                                     }
                                 }
                                 Ok(Some(AgentFrame::Data(bytes))) => {
-                                    if let Some((_, f)) = &mut spool
-                                        && let Err(e) = std::io::Write::write_all(f, &bytes)
-                                    {
-                                        warn!(job = %job.id, error = %e, "spooling a transfer");
-                                        spool = None;
+                                    // a writer that gave up says why when the tar is whole
+                                    if let Some((_, out)) = &spool {
+                                        out.write(bytes.into()).await;
                                     }
                                 }
                                 Ok(Some(AgentFrame::Event(FromAgent::Packed { id, files, bytes }))) => {
@@ -652,7 +650,7 @@ impl Inner {
         &self,
         job: &JobRef,
         step: Step,
-        tar: tempfile::NamedTempFile,
+        out: Outgoing,
         files: u64,
         bytes: u64,
         to_agent: tokio::sync::mpsc::Sender<ToStdin>,
@@ -660,7 +658,7 @@ impl Inner {
     ) -> tokio::task::JoinHandle<()> {
         let (transfers, job) = (self.transfers.clone(), job.clone());
         tokio::spawn(async move {
-            let ok = transfers.save(&job, &step, tar.into_temp_path(), files, bytes, &log).await;
+            let ok = transfers.save(&job, &step, out, files, bytes, &log).await;
             let _ = to_agent.send(ToStdin::Line(ToAgent::TransferDone { ok })).await;
         })
     }

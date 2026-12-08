@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "INSERT INTO ci_runner_uploads (build_id, kind, meta, blob_key, size) VALUES ($1, $2, $3, $4, $5) RETURNING id",
+  "query": "INSERT INTO ci_runner_uploads (build_id, meta, blob_key, size) VALUES ($1, $2, $3, $4) RETURNING id",
   "describe": {
     "columns": [
       {
@@ -18,7 +18,6 @@
     "parameters": {
       "Left": [
         "Int8",
-        "Text",
         "Jsonb",
         "Text",
         "Int8"
@@ -28,5 +27,5 @@
       false
     ]
   },
-  "hash": "e35befc395f240c9da976e2ad53f5d29683698b9d05fd2a39a6ab76475b7b9a7"
+  "hash": "d186dd3a854660a051c5c6f69b330b6f7294ccda332b8c8bab5b724b038ccbcf"
 }

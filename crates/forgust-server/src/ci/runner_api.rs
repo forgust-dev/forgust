@@ -36,7 +36,7 @@ pub fn router() -> Router<AppState> {
         .route("/jobs/{id}/artifacts", post(upload_artifacts).get(download_artifacts).layer(DefaultBodyLimit::disable()))
 }
 
-fn plain(status: StatusCode, msg: &str) -> Response {
+pub(crate) fn plain(status: StatusCode, msg: &str) -> Response {
     (status, Json(json!({ "message": msg }))).into_response()
 }
 
@@ -44,7 +44,7 @@ fn forbidden() -> Response {
     plain(StatusCode::FORBIDDEN, "403 Forbidden")
 }
 
-fn internal(e: impl std::fmt::Display) -> Response {
+pub(crate) fn internal(e: impl std::fmt::Display) -> Response {
     tracing::error!(error = %e, "runner API error");
     plain(StatusCode::INTERNAL_SERVER_ERROR, "500 Internal Server Error")
 }

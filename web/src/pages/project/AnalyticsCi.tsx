@@ -1,10 +1,11 @@
 import { Link, useSearchParams } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
-import { api, bytes, timeAgo, type S } from "../../api/client";
+import { api, bytes, plural, timeAgo, type S } from "../../api/client";
 import { Card, Q, Stat } from "../../components/ui";
 import { Select } from "../../components/controls";
 import { ColumnChart, Distribution, Gantt, LineChart, QueueTimes, day, percent, points, span } from "../../components/charts";
 import { criticalPath, pipelineQuery } from "./ci/Pipelines";
+import { PHASE } from "./ci/phases";
 import type { Ctx } from "./Project";
 import type { Period, Scope } from "./Analytics";
 
@@ -17,17 +18,6 @@ const KINDS: { value: S["RefKind"]; label: string }[] = [
 ];
 
 
-const PHASE_NAME: Record<string, string> = {
-  prepare: "Prepare",
-  image_pull: "Image pull",
-  services: "Services",
-  cache_restore: "Restore caches",
-  artifacts_download: "Download artifacts",
-  step: "Steps",
-  cache_save: "Save caches",
-  artifacts_upload: "Upload artifacts",
-  cleanup: "Clean up",
-};
 /** A project's CI over the period: pipelines, jobs, stages, runner wait, artifacts. */
 export function CiTab({ scope, days }: { scope: Scope; days: Period }) {
   const [params, setParams] = useSearchParams();
@@ -141,7 +131,7 @@ export function CiTab({ scope, days }: { scope: Scope; days: Period }) {
                     <Distribution
                       label="Phases of Forgust runners' jobs, median duration per job"
                       format={span}
-                      rows={c.phases.map((p) => ({ key: p.phase, label: PHASE_NAME[p.phase] ?? p.phase, value: p.duration.p50 ?? 0 }))}
+                      rows={c.phases.map((p) => ({ key: p.phase, label: PHASE[p.phase] ?? p.phase, value: p.duration.p50 ?? 0 }))}
                     />
                   </Card>
                 )}
@@ -205,8 +195,8 @@ function Caches({ c, weeks }: { c: S["CacheTotals"]; weeks: (S["CiWeek"] & { lab
         format={bytes}
       />
       <p className="small muted" style={{ margin: 0 }}>
-        {bytes(c.restored_bytes)} restored. The server keeps {c.shared_keys} {c.shared_keys === 1 ? "cache" : "caches"} ({bytes(c.shared_bytes)}) for every runner
-        to share{c.failed ? `; ${c.failed} ${c.failed === 1 ? "restore" : "restores"} failed and the job went on without it` : ""}.
+        {bytes(c.restored_bytes)} restored. The server keeps {plural(c.shared_keys, "cache")} ({bytes(c.shared_bytes)}) for every runner to share
+        {c.failed ? `. ${plural(c.failed, "restore")} failed: those jobs went on without their cache` : ""}.
       </p>
     </Card>
   );

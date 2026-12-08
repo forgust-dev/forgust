@@ -51,10 +51,24 @@ pub struct UploadTicket {
     pub presigned: bool,
 }
 
+const PROTECTED: &str = "-protected";
+const NON_PROTECTED: &str = "-non_protected";
+
 /// A cache key the server may give a job: the key, then whether the
 /// pipeline's ref is protected, so the two never share a cache.
 pub fn scoped_cache_key(key: &str, protected: bool) -> String {
-    format!("{key}-{}", if protected { "protected" } else { "non_protected" })
+    format!("{key}{}", if protected { PROTECTED } else { NON_PROTECTED })
+}
+
+/// Whether a scoped key is a protected ref's; None when it isn't scoped.
+pub fn cache_key_protected(scoped: &str) -> Option<bool> {
+    if scoped.ends_with(NON_PROTECTED) {
+        Some(false)
+    } else if scoped.ends_with(PROTECTED) {
+        Some(true)
+    } else {
+        None
+    }
 }
 
 #[cfg(test)]
@@ -66,5 +80,9 @@ mod tests {
         let r = UploadRequest::Cache { key: "k".into(), size: 3, sha256: "ab".into() };
         assert_eq!(serde_json::to_value(&r).unwrap(), serde_json::json!({"kind": "cache", "key": "k", "size": 3, "sha256": "ab"}));
         assert_eq!(scoped_cache_key("cargo", false), "cargo-non_protected");
+        for p in [true, false] {
+            assert_eq!(cache_key_protected(&scoped_cache_key("cargo", p)), Some(p));
+        }
+        assert_eq!(cache_key_protected("cargo"), None);
     }
 }

@@ -11,6 +11,7 @@ import { usePref } from "../../../shell/theme";
 import type { Ctx } from "../Project";
 import { LogParser, sectionDuration, type LogLine, type Span } from "./log";
 import { RETRYABLE, StatusBadge, StatusIcon, duration, isActive } from "./Status";
+import { PHASE } from "./phases";
 import { PipelineHeader, pipelineHref, pipelineQuery, usePipeline } from "./Pipelines";
 import { useConfirmRun } from "../decisions";
 import { usePageTitle } from "../../../shell/title";
@@ -267,16 +268,6 @@ export function LogView({ text, live, loading = false }: { text: string; live: b
   );
 }
 
-const PHASE: Record<string, string> = {
-  prepare: "Prepare",
-  image_pull: "Image pull",
-  services: "Services",
-  cache_restore: "Restore cache",
-  artifacts_download: "Download artifacts",
-  cache_save: "Save cache",
-  artifacts_upload: "Upload artifacts",
-  cleanup: "Clean up",
-};
 
 /** Where a Forgust runner's job spent its time: the wait, then each phase, with a bar
  *  against the longest (a phase still going has no duration yet). */

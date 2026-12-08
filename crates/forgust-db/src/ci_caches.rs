@@ -11,28 +11,17 @@ use crate::Result;
 #[derive(Debug, Clone)]
 pub struct Upload {
     pub id: i64,
-    pub build_id: i64,
-    /// `artifact` or `cache`.
-    pub kind: String,
-    /// What the runner said it is (type, format, key, hash…).
+    /// What the runner said it is: an artifact (type, format…) or a cache (key, hash).
     pub meta: serde_json::Value,
     pub blob_key: String,
     /// The size the runner announced, and was allowed.
     pub size: i64,
 }
 
-pub async fn create_upload(
-    e: impl PgExecutor<'_>,
-    build_id: i64,
-    kind: &str,
-    meta: &serde_json::Value,
-    blob_key: &str,
-    size: i64,
-) -> Result<i64> {
+pub async fn create_upload(e: impl PgExecutor<'_>, build_id: i64, meta: &serde_json::Value, blob_key: &str, size: i64) -> Result<i64> {
     sqlx::query_scalar!(
-        "INSERT INTO ci_runner_uploads (build_id, kind, meta, blob_key, size) VALUES ($1, $2, $3, $4, $5) RETURNING id",
+        "INSERT INTO ci_runner_uploads (build_id, meta, blob_key, size) VALUES ($1, $2, $3, $4) RETURNING id",
         build_id,
-        kind,
         meta,
         blob_key,
         size
@@ -43,14 +32,9 @@ pub async fn create_upload(
 
 /// The upload `id` of the job, if it's still waiting.
 pub async fn upload(e: impl PgExecutor<'_>, id: i64, build_id: i64) -> Result<Option<Upload>> {
-    sqlx::query_as!(
-        Upload,
-        "SELECT id, build_id, kind, meta, blob_key, size FROM ci_runner_uploads WHERE id = $1 AND build_id = $2",
-        id,
-        build_id
-    )
-    .fetch_optional(e)
-    .await
+    sqlx::query_as!(Upload, "SELECT id, meta, blob_key, size FROM ci_runner_uploads WHERE id = $1 AND build_id = $2", id, build_id)
+        .fetch_optional(e)
+        .await
 }
 
 /// Forget a finished upload: its blob now belongs to an artifact or a cache.
@@ -142,13 +126,6 @@ pub async fn evict(e: impl PgExecutor<'_>, project_id: i64, max_bytes: i64) -> R
 pub async fn drop_unused(e: impl PgExecutor<'_>, days: i32) -> Result<u64> {
     let r = sqlx::query!("DELETE FROM ci_caches WHERE used_at < now() - make_interval(days => $1)", days).execute(e).await?;
     Ok(r.rows_affected())
-}
-
-/// What the project's shared caches keep.
-pub async fn cache_bytes(e: impl PgExecutor<'_>, project_id: i64) -> Result<i64> {
-    sqlx::query_scalar!(r#"SELECT coalesce(sum(size), 0)::bigint AS "b!" FROM ci_caches WHERE project_id = $1"#, project_id)
-        .fetch_one(e)
-        .await
 }
 
 /// What a transfer step of a job moved, as its runner reported.
