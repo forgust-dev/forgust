@@ -273,13 +273,13 @@ function JobList({ ctx, p, current }: { ctx: Ctx; p: S["PipelineDetail"]; curren
   return (
     <nav className="job-list" aria-label="Jobs">
       {p.stages.map((stage) => {
-        const jobs = live.filter((j) => j.stage === stage);
+        const jobs = live.filter((j) => j.stage_idx === stage.idx);
         if (!jobs.length) return null;
         const secs = jobs.reduce((t, j) => t + (j.duration ?? 0), 0);
         return (
-          <div key={stage} className="job-list-stage">
+          <div key={stage.idx} className="job-list-stage">
             <div className="job-list-head">
-              <span>{stage}</span>
+              <span>{stage.name}</span>
               {secs > 0 && <span className="mono">{duration(secs)}</span>}
             </div>
             {jobs.map((j) => (
@@ -386,10 +386,12 @@ export function JobPage({ ctx, jobId }: { ctx: Ctx; jobId: number }) {
                       <StatusBadge status={j.status} />
                     </dd>
                   </div>
-                  <div>
-                    <dt>Stage</dt>
-                    <dd>{j.stage}</dd>
-                  </div>
+                  {j.stage && (
+                    <div>
+                      <dt>Stage</dt>
+                      <dd>{j.stage}</dd>
+                    </div>
+                  )}
                   {j.runner_description && (
                     <div>
                       <dt>Runner</dt>

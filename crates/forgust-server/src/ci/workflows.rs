@@ -255,16 +255,15 @@ async fn insert(
         let depth = depths(jobs);
         for (job, depth) in jobs.iter().zip(depth) {
             let spec = serde_json::json!({ SPEC_KEY: job });
-            // workflows have no stages: a column per depth in `needs`, each with
-            // a name of its own (pages group jobs by stage name)
-            let stage = stage_name(depth);
+            // workflows have no stages: no stage name, and a column per depth in
+            // `needs` (pages group jobs by `stage_idx`)
             forgust_db::ci::insert_build(
                 &mut *tx,
                 NewBuild {
                     pipeline_id,
                     project_id: t.project_id,
                     name: &job.name,
-                    stage: &stage,
+                    stage: "",
                     stage_idx: depth,
                     status: "created",
                     when_: when_str(job.when),
@@ -372,11 +371,6 @@ pub async fn runner_job(
     job.timeout_secs = u64::try_from(build.timeout_secs).unwrap_or(job.timeout_secs);
     job.env = env;
     Ok(job)
-}
-
-/// The stage shown for jobs at `depth` in `needs` (0: needs nothing).
-pub fn stage_name(depth: i32) -> String {
-    format!("stage {}", depth + 1)
 }
 
 /// Whether a failure with `exit_code` is one the job allows

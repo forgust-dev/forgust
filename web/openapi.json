@@ -20136,9 +20136,9 @@
               "stages": {
                 "type": "array",
                 "items": {
-                  "type": "string"
+                  "$ref": "#/components/schemas/StageDto"
                 },
-                "description": "Stage names in order (only stages that have jobs)."
+                "description": "Stages in order (only stages that have jobs); jobs belong to the stage\nwith their `stage_idx`."
               },
               "upstream": {
                 "oneOf": [
@@ -23614,6 +23614,24 @@
           },
           "trunk": {
             "type": "string"
+          }
+        }
+      },
+      "StageDto": {
+        "type": "object",
+        "description": "A column of a pipeline's graph.",
+        "required": [
+          "idx",
+          "name"
+        ],
+        "properties": {
+          "idx": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "name": {
+            "type": "string",
+            "description": "Empty for a workflow's columns: workflows have no stages, only `needs`."
           }
         }
       },

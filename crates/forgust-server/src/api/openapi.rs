@@ -75,7 +75,8 @@ use super::{
         repo::resolve, repo::raw, repo::readme, repo::archive, repo::compare, repo::delete_branch, repo::tags, repo::files, repo::markdown,
     ),
     components(schemas(
-        ci::RunnerDto, ci::ManagerDto, forgust_db::ci::RunnerJob, ci::NewRunnerToken, ci::RunnerBody, ci::JobDto, ci::PipelineDetail, ci::PipelineSummary, ci::KeyValue,
+        ci::RunnerDto, ci::ManagerDto, forgust_db::ci::RunnerJob, ci::NewRunnerToken, ci::RunnerBody, ci::JobDto, ci::PipelineDetail,
+        ci::StageDto, ci::PipelineSummary, ci::KeyValue,
         ci::RunPipeline, ci::CommitStatus, ci::JobDetail, ci::TraceChunk, ci::CiSettingsBody, ci::VariableDto, ci::VariableBody,
         forgust_db::ci::Runner, forgust_db::ci::RunnerManager, forgust_db::ci::Pipeline, forgust_db::ci::Artifact,
         forgust_db::ci::ProjectCiSettings, forgust_db::ci::AllowedProject, ci::AllowProject,

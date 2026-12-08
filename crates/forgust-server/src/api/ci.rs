@@ -514,8 +514,9 @@ async fn enrich(state: &AppState, viewer: &Principal, jobs: &mut [JobDto], proje
 pub struct PipelineDetail {
     #[serde(flatten)]
     pub pipeline: Pipeline,
-    /// Stage names in order (only stages that have jobs).
-    pub stages: Vec<String>,
+    /// Stages in order (only stages that have jobs); jobs belong to the stage
+    /// with their `stage_idx`.
+    pub stages: Vec<StageDto>,
     /// Latest attempt of each job, plus older attempts with `retried: true`.
     pub jobs: Vec<JobDto>,
     pub duration: Option<f64>,
@@ -552,6 +553,14 @@ pub struct PipelineSummary {
     pub duration: Option<f64>,
     /// A child pipeline: the iid of the pipeline of this project that started it.
     pub parent_iid: Option<i64>,
+}
+
+/// A column of a pipeline's graph.
+#[derive(Serialize, ToSchema)]
+pub struct StageDto {
+    pub idx: i32,
+    /// Empty for a workflow's columns: workflows have no stages, only `needs`.
+    pub name: String,
 }
 
 /// Stage names in order (only stages that have jobs).
@@ -644,7 +653,7 @@ async fn pipeline_detail(state: &AppState, p: &Principal, proj: &Project, pipeli
     .await?;
     Ok(PipelineDetail {
         merge_request,
-        stages: stage_names(&live).into_iter().map(|(_, s)| s).collect(),
+        stages: stage_names(&live).into_iter().map(|(idx, name)| StageDto { idx, name }).collect(),
         jobs,
         duration: secs_between(pipeline.started_at, pipeline.finished_at),
         can_run,

@@ -278,6 +278,7 @@ async fn runs_workflow_jobs(pool: sqlx::PgPool) {
         let env = |k: &str| build.env.iter().rev().find(|e| e.name == k).cloned();
         assert_eq!(env("CI_JOB_ID").unwrap().value, build.id.0.to_string());
         assert_eq!(env("CI_PROJECT_PATH").unwrap().value, "alice/app");
+        assert!(env("CI_JOB_STAGE").is_none(), "a workflow job has no stage");
         let secret = env("DEPLOY_TOKEN").unwrap();
         assert!(secret.masked && secret.value == "s3cr3t-value-123");
         assert!(!build.token.is_empty());

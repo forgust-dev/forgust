@@ -78,16 +78,17 @@ async fn workflows_replace_gitlab_ci(pool: sqlx::PgPool) {
     assert_eq!(
         shown,
         [
-            ("lint", "pending", "stage 1", 0, "on_success"),
-            ("test (1)", "created", "stage 2", 1, "on_success"),
-            ("test (2)", "created", "stage 2", 1, "on_success"),
-            ("deploy", "created", "stage 3", 2, "manual"),
+            ("lint", "pending", "", 0, "on_success"),
+            ("test (1)", "created", "", 1, "on_success"),
+            ("test (2)", "created", "", 1, "on_success"),
+            ("deploy", "created", "", 2, "manual"),
         ]
     );
-    // one column per depth, each listed once (the pipeline page groups jobs by stage name)
+    // no stage names (RUN-20): one column per depth in `needs`, each listed once;
+    // the pipeline page groups jobs by `stage_idx`
     let iid: i64 = sqlx::query_scalar("SELECT iid FROM ci_pipelines WHERE id = $1").bind(ci.0).fetch_one(&srv.state.db).await.unwrap();
     let p = owner.ok_get(&format!("/api/v1/projects/{project}/pipelines/{iid}")).await;
-    assert_eq!(p["stages"], json!(["stage 1", "stage 2", "stage 3"]));
+    assert_eq!(p["stages"], json!([{"idx": 0, "name": ""}, {"idx": 1, "name": ""}, {"idx": 2, "name": ""}]));
     assert_eq!(builds[3].needs.as_deref(), Some(["test (1)".to_string(), "test (2)".to_string()].as_slice()));
     let planned = forgust_server::ci::workflows::planned_job(&builds[2]).expect("a workflow job");
     assert!(planned.steps.iter().any(|s| matches!(&s.kind,

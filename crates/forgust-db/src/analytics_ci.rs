@@ -241,7 +241,7 @@ pub async fn stage_stats(e: impl PgExecutor<'_>, projects: &[i64], since: DateTi
                JOIN ci_pipelines p ON p.id = b.pipeline_id
                JOIN projects pr ON pr.id = p.project_id
               WHERE b.project_id = ANY($1) AND b.created_at >= $2 AND NOT b.retried
-                AND b.started_at IS NOT NULL AND b.finished_at IS NOT NULL
+                AND b.started_at IS NOT NULL AND b.finished_at IS NOT NULL AND b.stage <> ''
                 AND analytics_pipeline(p.source, p.tag, p.merge_request_id, p.ref, pr.default_branch, $3)
               GROUP BY b.pipeline_id, b.stage
            )

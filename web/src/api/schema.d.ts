@@ -9180,8 +9180,11 @@ export interface components {
             /** @description Latest attempt of each job, plus older attempts with `retried: true`. */
             jobs: components["schemas"]["JobDto"][];
             merge_request?: components["schemas"]["MrRef"] | null;
-            /** @description Stage names in order (only stages that have jobs). */
-            stages: string[];
+            /**
+             * @description Stages in order (only stages that have jobs); jobs belong to the stage
+             *     with their `stage_idx`.
+             */
+            stages: components["schemas"]["StageDto"][];
             upstream?: components["schemas"]["PipelineLink"] | null;
         };
         PipelineLink: {
@@ -10399,6 +10402,13 @@ export interface components {
             position: number;
             size: number;
             trunk: string;
+        };
+        /** @description A column of a pipeline's graph. */
+        StageDto: {
+            /** Format: int32 */
+            idx: number;
+            /** @description Empty for a workflow's columns: workflows have no stages, only `needs`. */
+            name: string;
         };
         /** @description A stage, by name: from its first job's start to its last job's end, per pipeline. */
         StageStats: {

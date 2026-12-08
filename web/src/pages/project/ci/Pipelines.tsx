@@ -582,11 +582,11 @@ function StageDots({ p }: { p: S["PipelineDetail"] }) {
   return (
     <span className="stage-dots">
       {p.stages.map((stage, i) => (
-        <span key={stage} className="row" style={{ gap: 4 }}>
+        <span key={stage.idx} className="row" style={{ gap: 4 }}>
           {i > 0 && <span className="stage-dots-sep" />}
-          <span className="small">{stage}</span>
+          {stage.name && <span className="small">{stage.name}</span>}
           {live
-            .filter((j) => j.stage === stage)
+            .filter((j) => j.stage_idx === stage.idx)
             .map((j) => (
               <span key={j.id} className={`dot st-${j.status === "failed" && j.allow_failure ? "warn" : j.status}`} title={`${j.name}: ${j.status}`} />
             ))}
@@ -708,13 +708,14 @@ export function PipelinePage({ ctx, iid }: { ctx: Ctx; iid: number }) {
               <div className="pipeline-graph" role="list" aria-label="Stages" ref={setGraph}>
                 <GraphEdges graph={graph} jobs={live} focus={focus?.name} />
                 {p.stages.map((stage, i) => {
-                  const jobs = live.filter((j) => j.stage === stage);
+                  const jobs = live.filter((j) => j.stage_idx === stage.idx);
                   return (
-                    <div className="stage-wrap" key={stage} role="listitem">
+                    <div className="stage-wrap" key={stage.idx} role="listitem">
                       {i > 0 && <span className="stage-link" aria-hidden="true" />}
                       <div className="stage-col">
                         <div className="stage-name">
-                          {stage} <span className="stage-sum">{stageSummary(jobs)}</span>
+                          {stage.name && `${stage.name} `}
+                          <span className="stage-sum">{stageSummary(jobs)}</span>
                         </div>
                         {jobs.map((j) => (
                           <JobCard key={j.id} ctx={ctx} j={j} canRun={p.can_run} rel={rel(j)} onHover={setHover} />
