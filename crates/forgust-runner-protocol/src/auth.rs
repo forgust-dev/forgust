@@ -1,4 +1,4 @@
-//! Runner authentication (ADR-0027, amendment 1).
+//! Runner authentication: a key pair per runner, a signed challenge on each connection.
 //!
 //! At registration the runner sends its Ed25519 public key. On every
 //! connection the server sends a random nonce ([`crate::ServerMsg::Challenge`])

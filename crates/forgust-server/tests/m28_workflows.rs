@@ -1,4 +1,4 @@
-//! `.forgust/workflows` pipelines (ADR-0029): one source of CI per commit,
+//! `.forgust/workflows` pipelines: one source of CI per commit,
 //! one pipeline per triggered workflow, jobs for Forgust runners only.
 
 mod common;
@@ -82,7 +82,7 @@ async fn workflows_replace_gitlab_ci(pool: sqlx::PgPool) {
             ("deploy", "created", "", 2, "manual"),
         ]
     );
-    // no stage names (RUN-20): one column per depth in `needs`, each listed once;
+    // no stage names: one column per depth in `needs`, each listed once;
     // the pipeline page groups jobs by `stage_idx`
     let iid: i64 = sqlx::query_scalar("SELECT iid FROM ci_pipelines WHERE id = $1").bind(ci.0).fetch_one(&srv.state.db).await.unwrap();
     let p = owner.ok_get(&format!("/api/v1/projects/{project}/pipelines/{iid}")).await;

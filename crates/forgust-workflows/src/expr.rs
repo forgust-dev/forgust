@@ -1,4 +1,4 @@
-//! `${{ }}` expressions (ADR-0029 §5), with GitHub's semantics so copied
+//! `${{ }}` expressions, with GitHub's semantics so copied
 //! workflows behave the same: loose equality, case-insensitive string
 //! comparison, `&&` and `||` returning an operand.
 //!

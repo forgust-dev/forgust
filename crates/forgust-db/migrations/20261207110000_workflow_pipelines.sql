@@ -1,4 +1,4 @@
--- Pipelines from .forgust/workflows (ADR-0029): one per workflow, run by
+-- Pipelines from .forgust/workflows: one per workflow, run by
 -- Forgust runners only. A .gitlab-ci.yml pipeline has no workflow.
 ALTER TABLE ci_pipelines
     ADD COLUMN workflow text,

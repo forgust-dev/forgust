@@ -1,4 +1,4 @@
-//! Pipelines from `.forgust/workflows` (ADR-0029), for Forgust runners.
+//! Pipelines from `.forgust/workflows`, for Forgust runners.
 //!
 //! One source of CI per commit: when the commit has a workflow file, its
 //! workflows are the only CI (`.gitlab-ci.yml` is ignored); each workflow the

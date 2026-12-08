@@ -1,4 +1,4 @@
-//! Binary frames: job output, the bulk of the traffic (ADR-0027 §1).
+//! Binary frames: job output, the bulk of the traffic.
 //!
 //! Layout, big-endian: `kind u8 | job u64 | offset u64 | bytes`.
 //! `offset` is where `bytes` start in the job's log, so a resend after a

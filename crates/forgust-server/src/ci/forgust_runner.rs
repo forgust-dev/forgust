@@ -1,4 +1,4 @@
-//! The native protocol of Forgust's own runner (ADR-0027), at `/api/runner/v1`:
+//! The native protocol of Forgust's own runner, at `/api/runner/v1`:
 //!
 //! - `POST /register`: a runner made in Forgust (Admin > Runners, group or
 //!   project settings) becomes a Forgust runner bound to the key the runner
@@ -8,7 +8,7 @@
 //!   and the jobs of `.forgust/workflows` pipelines pushed to it while it
 //!   has free slots, their logs (binary frames) and their results.
 //!
-//! `/api/v4` stays as it is for gitlab-runner (RUN-16).
+//! `/api/v4` stays as it is for gitlab-runner.
 
 use std::collections::{HashMap, HashSet};
 use std::sync::Mutex;
@@ -53,7 +53,7 @@ pub fn router() -> Router<AppState> {
 
 // ---------------------------------------------------------------- connected runners
 
-/// Forgust runners connected to this server process. The dispatcher (RUN-7)
+/// Forgust runners connected to this server process. The dispatcher
 /// sends jobs through it.
 #[derive(Default)]
 pub struct Connected {
@@ -161,7 +161,7 @@ struct Admitted {
     executors: serde_json::Value,
 }
 
-/// A runner's answer to `Assign` must come within this (ADR-0027).
+/// A runner's answer to `Assign` must come within this.
 const ACCEPT_TIMEOUT: Duration = Duration::from_secs(10);
 /// How often a session looks for cancels, unanswered assignments and silence.
 const TICK: Duration = Duration::from_secs(1);
@@ -264,7 +264,7 @@ async fn session(state: AppState, mut socket: WebSocket, ip: String) {
                     None | Some(Err(_)) | Some(Ok(Message::Close(_))) => break "closed",
                     Some(Ok(Message::Text(text))) => match serde_json::from_str::<RunnerMsg>(&text) {
                         Ok(m) => s.handle(m).await,
-                        // a newer runner's message: ignored (ADR-0027 §7)
+                        // a newer runner's message: ignored
                         Err(e) => {
                             tracing::debug!(runner, error = %e, "ignoring a runner message");
                             vec![]
@@ -318,7 +318,7 @@ async fn session(state: AppState, mut socket: WebSocket, ip: String) {
     for (id, o) in std::mem::take(&mut s.offered) {
         s.requeue(id, &o).await;
     }
-    // jobs it runs: the grace period to come back and resume them (ADR-0027 §6)
+    // jobs it runs: the grace period to come back and resume them
     let since = chrono::Utc::now();
     let grace = Duration::from_secs(state.cfg.ci.runner_grace_secs.into());
     tokio::spawn(async move {
@@ -683,7 +683,7 @@ fn verify<'a>(urls: impl Iterator<Item = &'a str>, runner: i64, nonce: &[u8], ke
     { urls }.any(|url| key.verify_strict(&challenge_payload(url, runner, nonce), &sig).is_ok())
 }
 
-/// The support window (ADR-0027 §7): runners of this server's minor release
+/// The support window: runners of this server's minor release
 /// and of the one before.
 fn version_supported(runner: &str, server: &str) -> bool {
     let (Ok(r), Ok(s)) = (semver::Version::parse(runner), semver::Version::parse(server)) else {

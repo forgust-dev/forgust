@@ -1,4 +1,4 @@
-//! `forgust-runner`: Forgust's own CI runner (RUN-6).
+//! `forgust-runner`: Forgust's own CI runner.
 
 use std::path::PathBuf;
 use std::sync::Arc;

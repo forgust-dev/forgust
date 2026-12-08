@@ -212,7 +212,7 @@ pub async fn create(state: &AppState, mut t: Trigger<'_>) -> anyhow::Result<Crea
         (None, Some(_)) => "child pipeline".to_string(),
         (None, None) => settings.ci_config_path.clone(),
     };
-    // one source of CI per commit: its workflows when it has any (ADR-0029)
+    // one source of CI per commit: its workflows when it has any
     let workflow_files = match (&t.config, &child_config, &t.upstream) {
         (None, None, None) => crate::ci::workflows::files(state, t.project_id, t.sha).await?,
         _ => Vec::new(),

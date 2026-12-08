@@ -278,7 +278,7 @@ async fn start_car_pipeline(
     )
     .await?;
     // with several workflows, the train follows the first one's pipeline
-    // until merge checks wait for every pipeline of the commit (RUN-18)
+    // until merge checks wait for every pipeline of the commit
     Ok(created.id())
 }
 

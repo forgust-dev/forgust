@@ -254,7 +254,7 @@ pub fn router(state: AppState) -> Router {
         .nest("/api/v1", api)
         // GitLab Runner API (stock runners, ADR-0003)
         .nest("/api/v4", crate::ci::runner_api::router().merge(crate::v4::router()))
-        // Forgust runners: their own protocol (ADR-0027)
+        // Forgust runners: their own protocol
         .nest("/api/runner/v1", crate::ci::forgust_runner::router())
         // container registry: /v2/ and its token endpoint (ADR-0022)
         .merge(crate::registry::router())

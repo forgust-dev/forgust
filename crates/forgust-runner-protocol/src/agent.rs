@@ -1,4 +1,4 @@
-//! Between the runner and its step agent (ADR-0028 amendment 2): the agent
+//! Between the runner and its step agent: the agent
 //! runs inside the job's environment and runs its steps; the runner starts
 //! that environment and relays.
 //!

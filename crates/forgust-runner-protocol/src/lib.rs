@@ -1,4 +1,4 @@
-//! The protocol between Forgust and its own runner (ADR-0027), shared by the
+//! The protocol between Forgust and its own runner, shared by the
 //! server and `forgust-runner`.
 //!
 //! - One connection per runner process. Control messages ([`RunnerMsg`],

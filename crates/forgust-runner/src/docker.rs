@@ -1,4 +1,4 @@
-//! The Docker executor (RUN-9), for Docker and rootless Podman.
+//! The Docker executor, for Docker and rootless Podman.
 //!
 //! Per job: the images are pulled, the services start on a network of the
 //! job's own and their health checks pass, then the job's container starts

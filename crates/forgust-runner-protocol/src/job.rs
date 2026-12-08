@@ -1,4 +1,4 @@
-//! The resolved job a runner receives (ADR-0028). The server has already
+//! The resolved job a runner receives. The server has already
 //! evaluated triggers, `if:`, `needs`, expressions known at creation and
 //! variables; the runner only runs what's here.
 //!
@@ -29,7 +29,7 @@ pub struct Job {
     /// The job token: git, registry and API access for this job only.
     /// Masked in the log like masked variables.
     pub token: String,
-    /// The runner stops the job after this long (ADR-0027 §5).
+    /// The runner stops the job after this long.
     pub timeout_secs: u64,
     pub image: Image,
     #[serde(default)]
@@ -170,7 +170,7 @@ pub struct Checkout {
     pub depth: Option<u32>,
 }
 
-/// How a `run:` script is started (ADR-0029 amendment 2: `sh -e` by default).
+/// How a `run:` script is started (`sh -e` by default).
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Shell {

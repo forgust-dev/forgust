@@ -1,6 +1,6 @@
 [package]
 name = "forgust-workflows"
-description = "Reads .forgust/workflows, Forgust's own CI format (ADR-0029), and plans the jobs a Forgust runner runs"
+description = "Reads .forgust/workflows, Forgust's own CI format, and plans the jobs a Forgust runner runs"
 version.workspace = true
 edition.workspace = true
 license.workspace = true

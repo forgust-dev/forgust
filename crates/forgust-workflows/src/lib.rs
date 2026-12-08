@@ -1,4 +1,4 @@
-//! `.forgust/workflows`, Forgust's own CI format (ADR-0029), for Forgust
+//! `.forgust/workflows`, Forgust's own CI format, for Forgust
 //! runners. Read a file with [`parse`], ask [`Workflow::triggered_by`]
 //! whether an event starts it, then [`plan`] the pipeline's jobs.
 //!

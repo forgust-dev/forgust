@@ -1,6 +1,6 @@
 [package]
 name = "forgust-runner-protocol"
-description = "The protocol between Forgust and its own runner: messages, log frames, the resolved job (ADR-0027, ADR-0028)"
+description = "The protocol between Forgust and its own runner: messages, log frames, the resolved job"
 version.workspace = true
 edition.workspace = true
 license.workspace = true

@@ -1,4 +1,4 @@
-//! Forgust's own runner against the server (ADR-0027): registration spends
+//! Forgust's own runner against the server: registration spends
 //! the glrt- token and binds the runner's key; the connection proves the key.
 //! The real `forgust-runner` crate plays the runner.
 

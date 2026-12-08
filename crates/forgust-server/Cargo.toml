@@ -22,7 +22,7 @@ forgust-ci-config.workspace = true
 forgust-reviewer.workspace = true
 # the Smart View's engine, without its command
 forgust-assay.workspace = true
-# the native protocol of Forgust runners (ADR-0027)
+# the native protocol of Forgust runners
 forgust-runner-protocol.workspace = true
 forgust-workflows.workspace = true
 anyhow.workspace = true
@@ -83,7 +83,7 @@ russh = "0.65"
 pgp = { version = "0.21", default-features = false }
 # ES256 keys and signatures for CI `id_tokens` (constant-time; already in the tree via rustls)
 ring = "0.17"
-# Forgust runner keys (ADR-0027 amendment 1); the version russh already brings
+# Forgust runner keys; the version russh already brings
 ed25519-dalek = "3"
 async-compression = { version = "0.4", features = ["tokio", "gzip", "deflate"] }
 # archived job logs (ci::seekable); no legacy formats: only ours are read

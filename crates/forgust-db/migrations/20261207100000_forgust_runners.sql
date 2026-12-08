@@ -1,4 +1,4 @@
--- Forgust's own runner (ADR-0027, ADR-0028 amendment 1). A runner is either a
+-- Forgust's own runner. A runner is either a
 -- gitlab-runner (glrt- token on /api/v4) or a Forgust runner (an Ed25519 key,
 -- proved on every connection to /api/runner/v1/connect). Registering a Forgust
 -- runner spends its glrt- token: the hash is replaced by one of a random token.

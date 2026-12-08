@@ -337,7 +337,7 @@ pub struct CiConfig {
     /// for three of them is disconnected.
     pub runner_heartbeat_secs: u32,
     /// How long the jobs of a disconnected Forgust runner wait for it to
-    /// come back before they fail (ADR-0027 amendment 2).
+    /// come back before they fail.
     pub runner_grace_secs: u32,
     /// Other URLs Forgust runners may use to reach this server, besides
     /// `server.external_url` (e.g. `http://forgust:8080` inside a Docker

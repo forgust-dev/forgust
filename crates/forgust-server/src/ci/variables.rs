@@ -195,7 +195,7 @@ pub fn job_vars(state: &AppState, project: &Project, build: &Build, runner: &Run
         // carries the real job token, like GitLab's (the runner masks the token in logs)
         Var::secret("CI_REPOSITORY_URL", crate::ci::payload::repo_url_with_token(state, &project.full_path, token)),
     ];
-    // a workflow job has no stage (RUN-20)
+    // a workflow job has no stage
     if !b.stage.is_empty() {
         v.push(Var::public("CI_JOB_STAGE", b.stage.clone()));
     }

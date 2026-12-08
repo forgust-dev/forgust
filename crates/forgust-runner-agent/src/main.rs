@@ -1,5 +1,5 @@
-//! `forgust-runner-agent`: runs a job's steps where the job runs (ADR-0028
-//! amendment 2). The executor starts it as the entrypoint of the job's
+//! `forgust-runner-agent`: runs a job's steps where the job runs, the same
+//! agent for every executor. The executor starts it as the entrypoint of the job's
 //! container (VM, pod…); it reads the job on stdin and writes frames on
 //! stdout ([`forgust_runner_protocol::agent`]).
 //!

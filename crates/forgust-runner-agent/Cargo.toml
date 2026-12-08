@@ -1,6 +1,6 @@
 [package]
 name = "forgust-runner-agent"
-description = "The step agent: runs a job's steps inside its container, VM or host (ADR-0028 amendment 2)"
+description = "The step agent: runs a job's steps inside its container, VM or host"
 version.workspace = true
 edition.workspace = true
 license.workspace = true

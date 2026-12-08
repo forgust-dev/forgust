@@ -1,6 +1,6 @@
 //! What runs a job. The connection hands each accepted job to an
 //! [`Executor`] with a [`Log`] to write to and a [`Cancel`] to watch; the
-//! executor returns how the job ended. Docker comes first (RUN-9).
+//! executor returns how the job ended. Docker comes first.
 
 use std::future::Future;
 use std::pin::Pin;

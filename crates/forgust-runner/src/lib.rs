@@ -1,10 +1,10 @@
-//! Forgust's own CI runner (RUN-1, RUN-6).
+//! Forgust's own CI runner.
 //!
 //! - [`register`]: one-time registration, which makes the runner's key.
-//! - [`connection`]: the connection to the server (ADR-0027): handshake,
+//! - [`connection`]: the connection to the server: handshake,
 //!   heartbeats, reconnect with backoff.
-//! - [`executor`]: what runs a job. Docker comes first (RUN-9), then the
-//!   step agent (ADR-0028 amendment 2); without one, every job is rejected.
+//! - [`executor`]: what runs a job. Docker comes first, then the
+//!   step agent; without one, every job is rejected.
 
 pub mod config;
 pub mod connection;

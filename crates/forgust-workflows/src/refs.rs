@@ -1,4 +1,4 @@
-//! `uses:` references (ADR-0029 §6), checked from the start; running them
+//! `uses:` references, checked from the start; running them
 //! comes later (`func.yml` actions, then GitHub's).
 
 /// Where an action comes from.

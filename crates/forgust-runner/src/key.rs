@@ -1,4 +1,4 @@
-//! The runner's Ed25519 key (ADR-0027 amendment 1). The private key lives in
+//! The runner's Ed25519 key. The private key lives in
 //! a file only the runner's user can read; it never leaves the host.
 
 use std::io::Write;

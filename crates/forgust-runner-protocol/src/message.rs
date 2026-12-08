@@ -1,4 +1,4 @@
-//! Control messages, JSON text frames tagged by `type` (ADR-0027).
+//! Control messages, JSON text frames tagged by `type`.
 //!
 //! Handshake:
 //! 1. runner → `Hello` (who it is, what it can run)
@@ -44,7 +44,7 @@ pub enum RunnerMsg {
         job: JobId,
         reason: String,
     },
-    /// A phase of the job started (the per-phase timings of RUN-13). A phase
+    /// A phase of the job started (its per-phase timings). A phase
     /// ends when the next one starts or the job finishes.
     Phase {
         job: JobId,
@@ -92,7 +92,7 @@ pub enum ServerMsg {
     },
     /// Stop taking jobs; finish the running ones.
     Drain,
-    /// Jobs coming soon will need these (prefetch, RUN-13).
+    /// Jobs coming soon will need these (to prefetch them).
     Hint {
         images: Vec<String>,
     },
@@ -155,7 +155,7 @@ pub struct Welcome {
     #[serde(default)]
     pub features: Vec<String>,
     pub heartbeat_secs: u32,
-    /// How long running jobs survive a disconnect (ADR-0027 amendment 2).
+    /// How long running jobs survive a disconnect.
     pub grace_secs: u32,
 }
 

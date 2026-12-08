@@ -1,4 +1,4 @@
-//! The Forgust runner's Docker executor (RUN-9) end to end: a real engine,
+//! The Forgust runner's Docker executor end to end: a real engine,
 //! the real step agent, a workflow with a service and its health check,
 //! checkout, masking, a failure with an allowed exit code, and a cancel.
 //!

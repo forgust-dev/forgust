@@ -1,4 +1,4 @@
-//! The connection to the server (ADR-0027): one WebSocket, the handshake,
+//! The connection to the server: one WebSocket, the handshake,
 //! heartbeats, and a reconnect with backoff whenever it drops. Jobs the
 //! server assigns go to the [`Executor`]; their logs go back as binary
 //! frames, their results as `Finished`. Jobs keep running while the
