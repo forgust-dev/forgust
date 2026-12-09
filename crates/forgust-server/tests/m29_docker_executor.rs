@@ -259,7 +259,8 @@ jobs:
     // a job variable the agent evaluates, read by a step's `if:` and `env:`
     assert!(log.contains("auth=Bearer [MASKED]\n"), "{log}");
     // a mask from a step that left a process behind still holds for the next steps
-    assert!(log.contains("later [MASKED]\n") && !log.contains("later bg-secret-1\n"), "{log}");
+    // the step's name too: it shows its script, which holds the value
+    assert!(log.contains("later [MASKED]\n") && !log.contains("later bg-secret-1"), "{log}");
 
     // produce: a cache saved here and on the server, an archive and a JUnit report kept
     let produce = eventually("produce to end", Duration::from_secs(120), || async { Some(job("produce").await).filter(ended) }).await;

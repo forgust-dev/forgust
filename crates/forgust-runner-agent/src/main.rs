@@ -292,8 +292,14 @@ impl Agent {
     }
 
     fn line(&self, text: &str) {
+        self.log(&format!("{text}\n"));
+    }
+
+    /// Log text the agent writes itself, masked: a step's name may hold a
+    /// value an earlier step masked.
+    fn log(&self, text: &str) {
         let mut m = Masker::new(self.secrets.clone());
-        let mut bytes = m.push(format!("{text}\n").as_bytes());
+        let mut bytes = m.push(text.as_bytes());
         bytes.extend(m.finish());
         self.out.log(&bytes);
     }
@@ -447,7 +453,7 @@ impl Agent {
             step.id.chars().map(|c| if c.is_ascii_alphanumeric() || matches!(c, '_' | '.' | '-') { c } else { '_' }).collect();
         let section = format!("step_{n}_{section}");
         self.out.event(&FromAgent::StepStarted { id: step.id.clone() });
-        self.out.log(section_start(&section, &format!("\x1b[36;1m{}\x1b[0m", step.name), false).as_bytes());
+        self.log(&section_start(&section, &format!("\x1b[36;1m{}\x1b[0m", step.name), false));
         let dir = match &step.working_directory {
             Some(d) => Path::new(&self.job.workspace).join(d),
             None => PathBuf::from(&self.job.workspace),
