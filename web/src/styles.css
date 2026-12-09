@@ -3787,12 +3787,15 @@ kbd {
   gap: 12px;
   margin-bottom: 12px;
 }
-.activity-card h2 {
+.activity-card h2,
+.where-card h2,
+.install-card h2 {
   margin: 0;
   font-size: 17px;
   font-weight: 650;
 }
-.activity-more {
+.activity-more,
+.install-more {
   display: inline-flex;
   align-items: center;
   gap: 4px;
@@ -3825,18 +3828,16 @@ kbd {
   min-height: 132px;
 }
 /* where it is: a row for the pipeline, the latest release and the next milestone */
-.where-card h2 {
-  margin: 0;
-  font-size: 17px;
-  font-weight: 650;
-}
-.where-card ul {
+.where-card ul,
+.install-card ul {
   display: flex;
   flex-direction: column;
   gap: 12px;
   margin: 12px 0 0;
   padding: 0;
   list-style: none;
+}
+.where-card ul {
   color: var(--text-muted);
   font-size: 13.5px;
 }
@@ -3873,19 +3874,6 @@ kbd {
    at the end of that line. A hidden one, listed for Maintainers only, has a dashed box. A long
    card shows its first commands and the others on asking; the address the commands all name,
    when it is not the project's own, comes once, under them */
-.install-card h2 {
-  margin: 0;
-  font-size: 17px;
-  font-weight: 650;
-}
-.install-card ul {
-  display: flex;
-  flex-direction: column;
-  gap: 12px;
-  margin: 12px 0 0;
-  padding: 0;
-  list-style: none;
-}
 .install-command {
   display: flex;
   align-items: center;
@@ -3919,9 +3907,6 @@ kbd {
   flex: none;
 }
 .install-more {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
   margin-top: 12px;
 }
 .install-from {

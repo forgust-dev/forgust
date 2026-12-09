@@ -26,6 +26,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value as Json;
 use toml::{Table, Value};
 
+use crate::detect::file_name;
 use crate::model::{Kind, RepoMap};
 
 /// The READMEs read at the root, in this order: the first there is the one.
@@ -179,10 +180,6 @@ impl<'a> Tree<'a> {
 
 fn dir_of(path: &str) -> &str {
     path.rfind('/').map_or("", |i| &path[..i])
-}
-
-fn file_name(path: &str) -> &str {
-    path.rsplit('/').next().unwrap_or(path)
 }
 
 fn join(dir: &str, path: &str) -> String {
@@ -359,11 +356,6 @@ fn command(ecosystem: Ecosystem, usage: Usage, name: &str) -> String {
 /// The root README's text; empty without one.
 fn readme(tree: &Tree) -> String {
     READMES.iter().find_map(|r| tree.read(r)).unwrap_or_default()
-}
-
-/// The root README's text, of the files listed (`texts` as for [`lines`]); empty without one.
-pub fn root_readme(files: &[String], texts: &HashMap<String, Vec<u8>>) -> String {
-    readme(&Tree::new(files, texts))
 }
 
 fn cargo(tree: &Tree, manifest: &str, dir: &str) -> Option<Package> {

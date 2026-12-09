@@ -46,6 +46,8 @@ CREATE TABLE registry_answers (
     failing_since timestamptz,
     PRIMARY KEY (ecosystem, name)
 );
+-- a registry is asked one request at a time: when it last was
+CREATE INDEX registry_answers_tried_idx ON registry_answers (ecosystem, tried_at);
 
 -- The commands a Maintainer hid, by package: hidden again if the package leaves the card and
 -- comes back.
@@ -59,6 +61,8 @@ CREATE TABLE install_hidden (
 );
 
 -- A command is confirmed for an imported project by the address it was imported from too.
+-- and by the addresses it had before a rename (the card looks them up on each view)
+CREATE INDEX redirect_routes_source_idx ON redirect_routes (source_type, source_id);
 CREATE INDEX import_projects_project_idx ON import_projects (project_id) WHERE project_id IS NOT NULL;
 
 -- Asking the registries at all: Admin > Settings turns it off.

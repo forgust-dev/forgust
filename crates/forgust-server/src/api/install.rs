@@ -7,7 +7,7 @@ use serde_json::json;
 use utoipa::ToSchema;
 
 use super::project_for;
-use crate::auth::authz::{ProjectAction, project_role};
+use crate::auth::authz::{ProjectAction, allows, project_role};
 use crate::auth::{SignedIn, Viewer};
 use crate::error::{ApiError, ApiResult};
 use crate::events::Event;
@@ -24,8 +24,7 @@ use crate::state::AppState;
 pub async fn show(State(state): State<AppState>, Viewer(v): Viewer, Path(id): Path<String>) -> ApiResult<Json<InstallCard>> {
     let p = project_for(&state, &v, &id, ProjectAction::ReadCode).await?;
     let role = project_role(&state, &v, &p).await?;
-    let maintainer = v.direct_user().is_some() && role.level >= forgust_db::access::MAINTAINER && !p.archived();
-    Ok(Json(services::install::card(&state, &p, maintainer).await?))
+    Ok(Json(services::install::card(&state, &p, allows(&v, &role, ProjectAction::Admin, &p)).await?))
 }
 
 /// A command of the Install card to hide from visitors, or to show again.

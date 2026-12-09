@@ -102,23 +102,21 @@ pub enum InstallVia {
 /// Read the project's commands again, in the background (best effort: its Overview asks
 /// again when none was read). Only a public project's are read: callers check.
 pub async fn queue_read(state: &AppState, project_id: i64) {
-    let queued = async {
-        let mut conn = state.db.acquire().await?;
-        state.jobs.enqueue(&mut conn, crate::jobs::RefreshInstall { project_id }.request()).await
-    };
-    if let Err(e) = queued.await {
-        tracing::warn!(project_id, error = %e, "install card read not queued");
-    }
+    queue(state, project_id, crate::jobs::RefreshInstall { project_id }.request(), "install card read not queued").await;
 }
 
 /// Ask the registries about the project's names, in the background (best effort).
 async fn queue_ask(state: &AppState, project_id: i64) {
+    queue(state, project_id, crate::jobs::AskRegistries { project_id }.request(), "registry questions not queued").await;
+}
+
+async fn queue(state: &AppState, project_id: i64, job: crate::jobs::JobRequest, failed: &str) {
     let queued = async {
         let mut conn = state.db.acquire().await?;
-        state.jobs.enqueue(&mut conn, crate::jobs::AskRegistries { project_id }.request()).await
+        state.jobs.enqueue(&mut conn, job).await
     };
     if let Err(e) = queued.await {
-        tracing::warn!(project_id, error = %e, "registry questions not queued");
+        tracing::warn!(project_id, error = %e, "{failed}");
     }
 }
 
@@ -263,8 +261,22 @@ async fn read_lines(state: &AppState, p: &Project, head: &str) -> anyhow::Result
     // the texts the map reads: as assay reads a folder, one that is not UTF-8 or leads nowhere
     // is not read
     let reads: Vec<&str> = files.iter().map(String::as_str).filter(|f| forgust_assay::reads(f)).collect();
-    let Some(mut held) = contents(state, p.id, &tree, &reads, &mut budget).await? else { return Ok(Err("a file too large")) };
-    let texts = held.iter().filter_map(|(path, b)| Some((path.clone(), String::from_utf8(b.clone()?).ok()?))).collect();
+    let Some(read) = contents(state, p.id, &tree, &reads, &mut budget).await? else { return Ok(Err("a file too large")) };
+    // the UTF-8 texts move to the map; `held` keeps the rest (not UTF-8, or leading nowhere)
+    let (mut texts, mut held) = (HashMap::new(), HashMap::new());
+    for (path, b) in read {
+        match b.map(String::from_utf8) {
+            Some(Ok(text)) => {
+                texts.insert(path, text);
+            }
+            Some(Err(e)) => {
+                held.insert(path, Some(e.into_bytes()));
+            }
+            None => {
+                held.insert(path, None);
+            }
+        }
+    }
     let snapshot = forgust_assay::Snapshot { name: p.path.clone(), commit: Some(head.to_string()), files, texts, history: None };
     let (snapshot, map) = tokio::task::spawn_blocking(move || {
         let map = forgust_assay::map_snapshot(&snapshot);
@@ -280,14 +292,14 @@ async fn read_lines(state: &AppState, p: &Project, head: &str) -> anyhow::Result
     };
 
     // the manifests and the README, every one of them
-    let files = snapshot.files;
+    let (files, mut texts) = (snapshot.files, snapshot.texts);
     let wanted = card::wanted(&files, &map);
-    let missing: Vec<&str> = wanted.iter().map(String::as_str).filter(|w| !held.contains_key(*w)).collect();
+    let missing: Vec<&str> = wanted.iter().map(String::as_str).filter(|w| !held.contains_key(*w) && !texts.contains_key(*w)).collect();
     let Some(more) = contents(state, p.id, &tree, &missing, &mut budget).await? else { return Ok(Err("a file too large")) };
     held.extend(more);
     let mut bytes = HashMap::new();
     for w in wanted {
-        match held.remove(&w).flatten() {
+        match texts.remove(&w).map(String::into_bytes).or_else(|| held.remove(&w).flatten()) {
             Some(b) => bytes.insert(w, b),
             None => return Ok(Err("a link that leads nowhere")),
         };

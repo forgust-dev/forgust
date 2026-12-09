@@ -291,6 +291,10 @@ impl PostReceive {
                 && self.updates.iter().any(|u| u.name.strip_prefix("refs/heads/") == Some(default.as_str()))
             {
                 crate::code_search::indexer::queue(state, self.project_id).await;
+                // a public project's Install card reads the default branch
+                if p.visibility == forgust_db::visibility::PUBLIC {
+                    crate::services::install::queue_read(state, p.id).await;
+                }
             }
             // contributors count the default branch's commits; a tag can bring a release its merge requests
             if self.updates.iter().any(|u| {
@@ -298,13 +302,6 @@ impl PostReceive {
                     || p.default_branch.as_deref().is_some_and(|d| u.name.strip_prefix("refs/heads/") == Some(d))
             }) {
                 crate::services::contributors::queue(state, self.project_id).await;
-            }
-            // a public project's Install card reads the default branch
-            if let Some(default) = &p.default_branch
-                && p.visibility == forgust_db::visibility::PUBLIC
-                && self.updates.iter().any(|u| u.name.strip_prefix("refs/heads/") == Some(default.as_str()))
-            {
-                crate::services::install::queue_read(state, p.id).await;
             }
         }
         // push mirrors follow (a pull mirror's updates come through here too)

@@ -114,7 +114,8 @@ pub async fn update(
     paths::validate_name(name)?;
     let ns = forgust_db::namespaces::find(&state.db, p.namespace_id).await?.ok_or(ApiError::NotFound)?;
     check_visibility(state, &ns, visibility).await?;
-    if let Some(b) = default_branch.filter(|b| Some(*b) != p.default_branch.as_deref()) {
+    let branch_moved = default_branch.filter(|b| Some(*b) != p.default_branch.as_deref());
+    if let Some(b) = branch_moved {
         if state.storage.resolve(p.id, &format!("refs/heads/{b}")).await?.is_none() {
             return Err(ApiError::bad(format!("branch `{b}` does not exist")));
         }
@@ -126,9 +127,7 @@ pub async fn update(
     }
     forgust_db::projects::update_details(&state.db, p.id, name, description, visibility).await?;
     // a public project's Install card reads its default branch: another one, or one it never read
-    if visibility == forgust_db::visibility::PUBLIC
-        && (p.visibility != visibility || default_branch.is_some_and(|b| Some(b) != p.default_branch.as_deref()))
-    {
+    if visibility == forgust_db::visibility::PUBLIC && (p.visibility != visibility || branch_moved.is_some()) {
         crate::services::install::queue_read(state, p.id).await;
     }
     audit(
