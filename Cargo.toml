@@ -18,6 +18,7 @@ forgust-ci-config = { path = "crates/forgust-ci-config" }
 forgust-assay = { path = "crates/forgust-assay", default-features = false }
 forgust-runner-protocol = { path = "crates/forgust-runner-protocol" }
 forgust-runner = { path = "crates/forgust-runner" }
+forgust-expr = { path = "crates/forgust-expr" }
 forgust-workflows = { path = "crates/forgust-workflows" }
 
 anyhow = "1"

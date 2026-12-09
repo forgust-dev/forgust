@@ -35,6 +35,8 @@ pub struct Text {
 #[derive(Debug, Clone, PartialEq)]
 pub struct Condition {
     pub expr: Expr,
+    /// As written, for the runner to evaluate it.
+    pub src: String,
     pub pos: Pos,
     pub path: String,
 }

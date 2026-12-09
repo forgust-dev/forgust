@@ -9,6 +9,7 @@ publish.workspace = true
 
 [dependencies]
 forgust-runner-protocol.workspace = true
+forgust-expr.workspace = true
 thiserror.workspace = true
 # the versions forgust-ci-config uses
 saphyr = "0.4.1"

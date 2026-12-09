@@ -158,6 +158,8 @@ impl forgust_runner::executor::Executor for FakeExecutor {
                 match &step.kind {
                     StepKind::Checkout(c) => log.line(&format!("checkout {}", c.sha)),
                     StepKind::Run { script, .. } => {
+                        // this fake runner has no agent: scripts here are plain
+                        let script = script.as_plain().unwrap_or_default();
                         log.line(&format!("$ {script}"));
                         if let Some(code) = script.strip_prefix("exit ") {
                             return JobResult::failed(FailureReason::ScriptFailure, code.trim().parse().ok());

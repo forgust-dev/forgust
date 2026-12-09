@@ -163,7 +163,7 @@ jobs:
 | `run` | A script. |
 | `shell` | `sh` (default), `bash`, `pwsh`, `python`, or a command with `{0}` for the script file, e.g. `bash -eo pipefail {0}`. |
 | `id`, `name` | The step's id and its title in the log. |
-| `if` | A creation-time condition, or `success()` (default), `failure()`, `always()`. |
+| `if` | A condition: decided when the pipeline is created, or by the runner when it reads `steps`, `env`, `secrets`, `job`, `runner` or a status function. Without a status function, the step also needs every earlier step to have succeeded. |
 | `env` | Variables for this step. |
 | `working-directory` | Relative to the checkout. |
 | `timeout` / `timeout-minutes` | |
@@ -181,10 +181,51 @@ pipeline is created, from `github` (`ref`, `ref_name`, `ref_type`, `sha`,
 `== != < <= > >= && || !` and the functions `contains`, `startsWith`,
 `endsWith`, `format`, `join`, `toJSON`, `fromJSON`, `hash`, `hashFiles`.
 
-Expressions only the runner can evaluate (`steps`, `env`, `job`, `secrets`,
-`runner`, `needs`, `cancelled()`) are refused for now. CI variables, masked
-ones included, are in every step's environment: write `$DEPLOY_TOKEN` in
-the script rather than `${{ secrets.DEPLOY_TOKEN }}`.
+Some expressions are evaluated by the runner, while the job runs, in a
+step's `run`, `env` and `if:`, and in the workflow's and job's `env`
+(without `steps`: those are evaluated once, before the first step). One
+expression can't mix them with the ones above.
+
+| | |
+|---|---|
+| `steps.<id>.outputs.NAME` | What an earlier step wrote to its output file. The step needs an `id:`. |
+| `steps.<id>.outcome`, `.conclusion` | `success`, `failure`, `cancelled` or `skipped`; the conclusion of a failure allowed by `continue-on-error` is `success`. |
+| `env.NAME` | The job's variables, with those earlier steps added. |
+| `secrets.NAME` | A masked CI variable; `secrets.GITHUB_TOKEN` is the job token. |
+| `job.status` | `success`, `failure` or `cancelled`. |
+| `runner.os`, `runner.arch`, `runner.temp` | `Linux`; `X64` or `ARM64`; a temporary directory. |
+| `success()`, `failure()`, `always()`, `cancelled()` | In `if:`. |
+
+They're checked when the pipeline is created (a `steps.<id>` must be an
+earlier step of the job), and their values never leave the job: a secret
+stays `[MASKED]` in the log. `needs.<job>.outputs` comes in a later
+version.
+
+### Step files and workflow commands
+
+A `run:` step passes values on through files, as on GitHub (`GITHUB_OUTPUT`,
+`GITHUB_ENV` and `GITHUB_PATH` name the same files):
+
+- `$FORGUST_OUTPUT`: `NAME=value` lines, or `NAME<<EOF` … `EOF`, become
+  `steps.<id>.outputs.NAME`;
+- `$FORGUST_ENV`: the same lines become variables of the next steps;
+- `$FORGUST_PATH`: one directory per line, put first in the next steps' `PATH`.
+
+Up to 1 MiB is read from each. Lines a step prints are read as commands:
+`::add-mask::VALUE` masks a value for the rest of the job,
+`::group::TITLE` … `::endgroup::` fold lines into a collapsed section,
+`::error::`, `::warning::` and `::notice::` (with `file=`, `line=`,
+`col=`, `title=`) stand out, `::debug::` is dropped, and
+`::stop-commands::TOKEN` … `::TOKEN::` prints lines as they are.
+
+```yaml
+steps:
+  - id: version
+    run: echo "value=$(cat VERSION)" >> "$FORGUST_OUTPUT"
+  - run: ./release.sh "${{ steps.version.outputs.value }}"
+    if: steps.version.outputs.value != ''
+    env: { TOKEN: "${{ secrets.RELEASE_TOKEN }}" }
+```
 
 ### Variables
 

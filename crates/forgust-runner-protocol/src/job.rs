@@ -38,6 +38,11 @@ pub struct Job {
     /// Environment of every step, in order (later entries win).
     #[serde(default)]
     pub env: Vec<EnvVar>,
+    /// The workflow's and job's variables with runtime expressions
+    /// (`secrets`, `env`…): the agent evaluates them once, before the first
+    /// step, and puts them over `env`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub runtime_env: Vec<StepVar>,
     pub steps: Vec<Step>,
 }
 
@@ -133,6 +138,90 @@ impl std::fmt::Debug for EnvVar {
     }
 }
 
+/// A text the agent finishes while the job runs: the server fills in what it
+/// knows when the pipeline is created and leaves the runtime `${{ }}`
+/// expressions (`steps`, `env`, `secrets`, `job`, `runner`) as their source.
+/// A value that came from a variable is always `Text`, never `Expr`, so it
+/// is never evaluated.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(untagged)]
+pub enum Text {
+    Plain(String),
+    Parts(Vec<Piece>),
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Piece {
+    Text(String),
+    /// An expression's source, without `${{ }}`.
+    Expr(String),
+}
+
+impl Text {
+    /// Plain when there is no expression left.
+    pub fn from_pieces(pieces: Vec<Piece>) -> Self {
+        let mut out: Vec<Piece> = Vec::with_capacity(pieces.len());
+        for p in pieces {
+            match (out.last_mut(), p) {
+                (Some(Piece::Text(a)), Piece::Text(b)) => a.push_str(&b),
+                (_, p) => out.push(p),
+            }
+        }
+        match out.as_mut_slice() {
+            [] => Text::Plain(String::new()),
+            [Piece::Text(t)] => Text::Plain(std::mem::take(t)),
+            _ => Text::Parts(out),
+        }
+    }
+
+    /// The text when it has no expression.
+    pub fn as_plain(&self) -> Option<&str> {
+        match self {
+            Text::Plain(s) => Some(s),
+            Text::Parts(_) => None,
+        }
+    }
+}
+
+/// As written: an expression shows as `${{ src }}`.
+impl std::fmt::Display for Piece {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Piece::Text(s) => f.write_str(s),
+            Piece::Expr(src) => write!(f, "${{{{ {src} }}}}"),
+        }
+    }
+}
+
+impl std::fmt::Display for Text {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Text::Plain(s) => f.write_str(s),
+            Text::Parts(parts) => parts.iter().try_for_each(|p| p.fmt(f)),
+        }
+    }
+}
+
+impl From<String> for Text {
+    fn from(s: String) -> Self {
+        Text::Plain(s)
+    }
+}
+
+impl From<&str> for Text {
+    fn from(s: &str) -> Self {
+        Text::Plain(s.to_owned())
+    }
+}
+
+/// A variable whose value the agent finishes.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct StepVar {
+    pub name: String,
+    pub value: Text,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Step {
     /// Unique in the job: the workflow's `id:`, or one the server made up.
@@ -142,7 +231,7 @@ pub struct Step {
     #[serde(flatten)]
     pub kind: StepKind,
     #[serde(default)]
-    pub env: Vec<EnvVar>,
+    pub env: Vec<StepVar>,
     /// Relative to the workspace.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub working_directory: Option<String>,
@@ -151,6 +240,10 @@ pub struct Step {
     /// When the step runs, given how the earlier steps went.
     #[serde(default)]
     pub when: When,
+    /// An `if:` the agent evaluates (its source, without `${{ }}`). Without
+    /// a status function in it, it runs only when `when` allows it too.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub condition: Option<String>,
     /// A failure of this step doesn't fail the job.
     #[serde(default)]
     pub continue_on_error: bool,
@@ -162,7 +255,7 @@ pub enum StepKind {
     /// Fetch the commit into the workspace.
     Checkout(Checkout),
     /// A `run:` script.
-    Run { script: String, shell: Shell },
+    Run { script: Text, shell: Shell },
     /// Unpack the cache `key` into the workspace, if there is one (a miss
     /// is not a failure).
     RestoreCache(Cache),
@@ -308,6 +401,7 @@ mod tests {
                 }),
             }],
             env: vec![],
+            runtime_env: vec![],
             steps: vec![
                 Step {
                     id: "checkout".into(),
@@ -322,16 +416,21 @@ mod tests {
                     working_directory: None,
                     timeout_secs: None,
                     when: When::Success,
+                    condition: None,
                     continue_on_error: false,
                 },
                 Step {
                     id: "test".into(),
                     name: "cargo test".into(),
-                    kind: StepKind::Run { script: "cargo test".into(), shell: Shell::Sh },
-                    env: vec![],
+                    kind: StepKind::Run {
+                        script: Text::Parts(vec![Piece::Text("cargo test --features ".into()), Piece::Expr("steps.a.outputs.f".into())]),
+                        shell: Shell::Sh,
+                    },
+                    env: vec![StepVar { name: "TOKEN".into(), value: Text::Parts(vec![Piece::Expr("secrets.TOKEN".into())]) }],
                     working_directory: None,
                     timeout_secs: None,
                     when: When::Success,
+                    condition: Some("steps.a.outputs.f != ''".into()),
                     continue_on_error: false,
                 },
             ],
@@ -350,9 +449,26 @@ mod tests {
         let s: Step =
             serde_json::from_str(r#"{"id":"a","name":"A","kind":"run","script":"echo hi","shell":"bash","future_field":1}"#).unwrap();
         assert_eq!(s.kind, StepKind::Run { script: "echo hi".into(), shell: Shell::Bash });
-        assert_eq!((s.when, s.continue_on_error), (When::Success, false));
+        assert_eq!((s.when, s.condition, s.continue_on_error), (When::Success, None, false));
+        // a step's variables from before runtime expressions still read
+        let s: Step = serde_json::from_str(
+            r#"{"id":"a","name":"A","kind":"run","script":"x","shell":"sh","env":[{"name":"K","value":"v","masked":false}]}"#,
+        )
+        .unwrap();
+        assert_eq!(s.env, vec![StepVar { name: "K".into(), value: "v".into() }]);
         let c: Shell = serde_json::from_str(r#"{"custom":"node {0}"}"#).unwrap();
         assert_eq!(c, Shell::Custom("node {0}".into()));
+    }
+
+    #[test]
+    fn texts_are_plain_without_expressions() {
+        let t = Text::from_pieces(vec![Piece::Text("a".into()), Piece::Text("b".into())]);
+        assert_eq!(t, Text::Plain("ab".into()));
+        assert_eq!(serde_json::to_string(&t).unwrap(), r#""ab""#);
+        let t = Text::from_pieces(vec![Piece::Text("a ".into()), Piece::Expr("env.X".into())]);
+        assert_eq!(serde_json::to_string(&t).unwrap(), r#"[{"text":"a "},{"expr":"env.X"}]"#);
+        assert_eq!(t.to_string(), "a ${{ env.X }}");
+        assert_eq!(Text::from_pieces(vec![]), Text::Plain(String::new()));
     }
 
     #[test]

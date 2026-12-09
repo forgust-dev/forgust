@@ -357,12 +357,12 @@ impl Reader {
     }
 
     fn condition(&mut self, n: &Node, path: &str, job: bool) -> Option<Condition> {
-        let expr = match &n.value {
-            Value::Bool(b) => expr::Expr::Lit(expr::Val::Bool(*b)),
+        let (expr, src) = match &n.value {
+            Value::Bool(b) => (expr::Expr::Lit(expr::Val::Bool(*b)), b.to_string()),
             _ => {
                 let s = self.string(n, path)?;
                 match expr::condition(&s) {
-                    Ok(e) => e,
+                    Ok(e) => (e, s),
                     Err(e) => {
                         self.err(n.pos, path, e);
                         return None;
@@ -386,7 +386,7 @@ impl Reader {
             }
             Ok(_) => {}
         }
-        Some(Condition { expr, pos: n.pos, path: path.to_owned() })
+        Some(Condition { expr, src, pos: n.pos, path: path.to_owned() })
     }
 
     // ---- the workflow
@@ -791,7 +791,7 @@ impl Reader {
                 ("id-tokens", "comes in a later milestone"),
                 ("resource-group", "comes with `concurrency`"),
                 ("concurrency", "comes with the scheduler's cancel rules"),
-                ("outputs", "job outputs come with runtime expressions"),
+                ("outputs", "job outputs come in a later milestone"),
                 ("uses", "reusable workflows come after v1"),
                 ("permissions", "the job token's rights are fixed for now"),
                 ("defaults", "set `defaults:` on the workflow"),

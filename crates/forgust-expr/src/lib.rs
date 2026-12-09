@@ -184,6 +184,20 @@ impl Expr {
         found
     }
 
+    /// Whether a status function is called anywhere in it: an `if:` without
+    /// one runs only when every earlier step succeeded (GitHub's rule).
+    pub fn has_status(&self) -> bool {
+        let mut found = false;
+        self.walk(&mut |e| {
+            if let Expr::Call(f, _) = e
+                && STATUS_FUNCTIONS.contains(&f.as_str())
+            {
+                found = true;
+            }
+        });
+        found
+    }
+
     /// A lone status call, e.g. `always()`.
     pub fn as_status(&self) -> Option<&str> {
         match self {
@@ -192,7 +206,8 @@ impl Expr {
         }
     }
 
-    fn walk(&self, f: &mut impl FnMut(&Expr)) {
+    /// Every node, depth first.
+    pub fn walk(&self, f: &mut impl FnMut(&Expr)) {
         f(self);
         match self {
             Expr::Lit(_) | Expr::Ctx(_) => {}
@@ -202,6 +217,67 @@ impl Expr {
                 b.walk(f);
             }
             Expr::Call(_, args) => args.iter().for_each(|a| a.walk(f)),
+        }
+    }
+}
+
+/// A value only the runner knows, as the step agent fills it: the one list
+/// both the server (which checks expressions when the pipeline is created)
+/// and the agent (which evaluates them) go by.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RuntimeRef<'a> {
+    /// `steps.<id>.outputs.NAME`
+    StepOutput { step: &'a str, name: &'a str },
+    /// `steps.<id>.outcome`
+    StepOutcome(&'a str),
+    /// `steps.<id>.conclusion`
+    StepConclusion(&'a str),
+    /// `env.NAME`
+    Env(&'a str),
+    /// `secrets.NAME`
+    Secret(&'a str),
+    /// `job.status`
+    JobStatus,
+    /// `runner.os`
+    RunnerOs,
+    /// `runner.arch`
+    RunnerArch,
+    /// `runner.temp`
+    RunnerTemp,
+    /// `github.token`
+    Token,
+}
+
+impl<'a> RuntimeRef<'a> {
+    /// What a runtime context path (`["steps", "a", "outputs", "b"]`) reads.
+    pub fn of(path: &'a [String]) -> Result<Self, EvalError> {
+        let p: Vec<&str> = path.iter().map(String::as_str).collect();
+        let invalid = |m: String| Err(EvalError::Invalid(m));
+        Ok(match p.as_slice() {
+            ["steps", step, "outputs", name] => RuntimeRef::StepOutput { step, name },
+            ["steps", step, "outcome"] => RuntimeRef::StepOutcome(step),
+            ["steps", step, "conclusion"] => RuntimeRef::StepConclusion(step),
+            ["steps", ..] => return invalid(format!("`{}`: a step has `outputs.NAME`, `outcome` and `conclusion`", p.join("."))),
+            ["env", name] => RuntimeRef::Env(name),
+            ["secrets", name] => RuntimeRef::Secret(name),
+            ["env" | "secrets"] => return invalid(format!("`{0}` alone has no value: write `{0}.NAME`", p[0])),
+            ["job", "status"] => RuntimeRef::JobStatus,
+            ["job", ..] => return invalid("`job` has `status`".into()),
+            ["runner", "os"] => RuntimeRef::RunnerOs,
+            ["runner", "arch"] => RuntimeRef::RunnerArch,
+            ["runner", "temp"] => RuntimeRef::RunnerTemp,
+            ["runner", ..] => return invalid("`runner` has `os`, `arch` and `temp`".into()),
+            ["github", "token"] => RuntimeRef::Token,
+            ["needs", ..] => return Err(EvalError::Unsupported(format!("`{}` (job outputs come in a later milestone)", p.join(".")))),
+            _ => return invalid(format!("`{}` is not known while the job runs", p.join("."))),
+        })
+    }
+
+    /// The step it reads, if any.
+    pub fn step(&self) -> Option<&'a str> {
+        match *self {
+            RuntimeRef::StepOutput { step, .. } | RuntimeRef::StepOutcome(step) | RuntimeRef::StepConclusion(step) => Some(step),
+            _ => None,
         }
     }
 }
@@ -604,6 +680,12 @@ pub fn condition(s: &str) -> Result<Expr, String> {
 pub trait Scope {
     /// The value at `path` (`["vars", "X"]`), or why there is none.
     fn get(&self, path: &[String]) -> Result<Val, EvalError>;
+
+    /// A status function (`success()`, `failure()`, `always()`, `cancelled()`):
+    /// only the runner knows the job's status.
+    fn status(&self, f: &str) -> Result<Val, EvalError> {
+        Err(EvalError::Invalid(format!("`{f}()` is evaluated by the runner, not here")))
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -634,6 +716,7 @@ pub fn eval(e: &Expr, scope: &dyn Scope) -> Result<Val, EvalError> {
             if l.truthy() { l } else { eval(b, scope)? }
         }
         Expr::Cmp(op, a, b) => Val::Bool(compare(*op, &eval(a, scope)?, &eval(b, scope)?)),
+        Expr::Call(f, _) if STATUS_FUNCTIONS.contains(&f.as_str()) => scope.status(f)?,
         Expr::Call(f, args) => {
             let args = args.iter().map(|a| eval(a, scope)).collect::<Result<Vec<_>, _>>()?;
             call(f, &args)?
@@ -772,5 +855,33 @@ mod tests {
         assert_eq!(condition("ref == 'main'").unwrap(), condition("${{ ref == 'main' }}").unwrap());
         assert!(condition("x ${{ ref }}").is_err());
         assert_eq!(condition("${{ always() }}").unwrap().as_status(), Some("always"));
+        assert!(condition("failure() && steps.a.outcome == 'failure'").unwrap().has_status());
+        assert!(!condition("steps.a.outcome == 'failure'").unwrap().has_status());
+    }
+
+    #[test]
+    fn runtime_refs() {
+        let path = |s: &str| s.split('.').map(str::to_owned).collect::<Vec<_>>();
+        let p = path("steps.a.outputs.b");
+        assert_eq!(RuntimeRef::of(&p), Ok(RuntimeRef::StepOutput { step: "a", name: "b" }));
+        assert_eq!(RuntimeRef::of(&p).unwrap().step(), Some("a"));
+        assert_eq!(RuntimeRef::of(&path("github.token")), Ok(RuntimeRef::Token));
+        assert!(matches!(RuntimeRef::of(&path("steps.a.result")), Err(EvalError::Invalid(m)) if m.contains("outputs.NAME")));
+        assert!(matches!(RuntimeRef::of(&path("needs.b.outputs.x")), Err(EvalError::Unsupported(_))));
+    }
+
+    #[test]
+    fn status_functions_ask_the_scope() {
+        struct Failed;
+        impl Scope for Failed {
+            fn get(&self, _: &[String]) -> Result<Val, EvalError> {
+                Ok(Val::Null)
+            }
+            fn status(&self, f: &str) -> Result<Val, EvalError> {
+                Ok(Val::Bool(f == "failure" || f == "always"))
+            }
+        }
+        assert_eq!(eval(&parse("failure() && !success()").unwrap(), &Failed), Ok(Val::Bool(true)));
+        assert!(eval(&parse("always()").unwrap(), &S).is_err());
     }
 }
