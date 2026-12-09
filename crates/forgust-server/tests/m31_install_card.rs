@@ -389,7 +389,13 @@ async fn what_maintainers_are_told(pool: sqlx::PgPool) {
     let owner = srv.user("olivia", false).await;
     registry.confirm_all(&format!("{}/olivia/tools", srv.base));
     // PyPI has the package, but names no address
-    registry.set("/pypi/pytool/json", 200, json!({ "info": { "version": "0.3" } }), "\"p2\"");
+    // (its `project_url` is PyPI's own page of it, as PyPI always says)
+    registry.set(
+        "/pypi/pytool/json",
+        200,
+        json!({ "info": { "version": "0.3", "project_url": "https://pypi.org/project/pytool/" } }),
+        "\"p2\"",
+    );
     let id = push_tools(&srv, &owner, "tools", "public").await;
     wait_jobs(&srv.state).await;
     let path = format!("/api/v1/projects/{id}/install");

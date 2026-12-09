@@ -769,9 +769,9 @@ pub fn pypi_answer(body: &Json) -> Answer {
     let project_urls = info.and_then(|i| i.get("project_urls")).and_then(Json::as_object);
     Answer {
         version: field("version"),
-        urls: [field("home_page"), field("project_url")]
+        // not `project_url`: PyPI's own page of the package, never where it comes from
+        urls: field("home_page")
             .into_iter()
-            .flatten()
             .chain(project_urls.into_iter().flat_map(|m| m.values()).filter_map(|u| text_of(Some(u))))
             .collect(),
         unusable,
@@ -1370,11 +1370,7 @@ mod tests {
         let pypi = json!({"info": {"version": "0.3", "home_page": "", "project_url": "https://pypi.org/project/tool/", "project_urls": {"Source": "https://gitlab.com/acme/tool"}}, "releases": {"0.2": [], "0.3": [{"yanked": false}]}});
         assert_eq!(
             pypi_answer(&pypi),
-            Answer {
-                version: Some("0.3".into()),
-                urls: vec!["https://pypi.org/project/tool/".into(), "https://gitlab.com/acme/tool".into()],
-                unusable: None
-            }
+            Answer { version: Some("0.3".into()), urls: vec!["https://gitlab.com/acme/tool".into()], unusable: None }
         );
         assert_eq!(pypi_answer(&json!({"info": {}, "releases": {"0.1": []}})).unusable, Some(Unusable::NoFiles));
         assert_eq!(pypi_answer(&json!({"info": {}, "releases": {"0.1": [{"yanked": true}]}})).unusable, Some(Unusable::Yanked));
