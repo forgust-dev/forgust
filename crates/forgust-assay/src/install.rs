@@ -305,6 +305,10 @@ pub fn lines(files: &[String], texts: &HashMap<String, Vec<u8>>, map: &RepoMap) 
     let has_root = packages.iter().any(|p| installs(p) && p.root());
     let mut out = Vec::new();
     for p in &packages {
+        // the checks that need no README first: its patterns are compiled per package
+        if p.ecosystem == Ecosystem::Go || p.part || p.unpublished || (has_root && !p.root()) {
+            continue;
+        }
         // the README's code importing the package names it too (a crate's, when it has a library)
         let imported = (p.ecosystem != Ecosystem::Cargo || p.library) && readme_imports(p.ecosystem, &p.name, &readme);
         let mut said = readme_uses(p.ecosystem, &p.name, &readme);
@@ -313,13 +317,7 @@ pub fn lines(files: &[String], texts: &HashMap<String, Vec<u8>>, map: &RepoMap) 
         }
         // an npm package declaring neither an entry point nor a command: its build writes them
         let built = p.ecosystem == Ecosystem::Npm && !p.command && !p.library && said.contains(&Usage::Library);
-        if !(installs(p) || built)
-            || p.ecosystem == Ecosystem::Go
-            || p.part
-            || p.unpublished
-            || (has_root && !p.root())
-            || !(imported || readme_names(p.ecosystem, &p.name, &readme).any())
-        {
+        if !(installs(p) || built) || !(imported || readme_names(p.ecosystem, &p.name, &readme).any()) {
             continue;
         }
         let usages: &[Usage] = if said.contains(&Usage::Command) && said.contains(&Usage::Library) && p.command {
