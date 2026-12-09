@@ -217,7 +217,7 @@ test("Install: each command its registry confirms, with Copy; a Maintainer hides
     address: "github.com/acme/widget",
   };
   let hidden: string[] = [];
-  const card = () => ({ lines: [tool, widget].filter((l) => !hidden.includes(l.name)), hidden: [tool, widget].filter((l) => hidden.includes(l.name)) });
+  const card = () => ({ lines: [tool, widget].filter((l) => !hidden.includes(l.name)), hidden: [tool, widget].filter((l) => hidden.includes(l.name)), unconfirmed: [] });
   await page.route(`**/api/v1/projects/${project.id}/install`, (route) => route.fulfill({ json: card() }));
   await page.route(`**/api/v1/projects/${project.id}/install/hidden`, (route) => {
     const body = route.request().postDataJSON();
@@ -244,6 +244,34 @@ test("Install: each command its registry confirms, with Copy; a Maintainer hides
   await remove();
 });
 
+// What its Maintainers are told: a command its registry does not confirm, and a read cut short.
+test("Install: why a command is not shown", async ({ page }) => {
+  const { project, web, remove } = await freshProject(page, "install-why", { "README.md": "# Tools\n" }, { visibility: "public" });
+  const unconfirmed = {
+    ecosystem: "pypi",
+    name: "tools",
+    usage: "library",
+    command: "pip install tools",
+    registry: "PyPI",
+    url: "https://pypi.org/project/tools/",
+    reason: "no_address",
+    addresses: [],
+  };
+  await page.route(`**/api/v1/projects/${project.id}/install`, (route) =>
+    route.fulfill({ json: { lines: [], hidden: [], unconfirmed: [unconfirmed], incomplete: "a file too large" } }),
+  );
+  await page.goto(web);
+  const install = page.getByRole("region", { name: "Install" });
+  await expect(install.locator(".install-unconfirmed code")).toHaveText("pip install tools");
+  await expect(install.locator(".install-unconfirmed .install-source")).toHaveText(
+    "Not shown: PyPI names no address for it. Add this project's to the [project.urls] in its pyproject.toml",
+  );
+  // nothing to copy or hide: it is not on the card
+  await expect(install.locator(".install-unconfirmed").getByRole("button")).toHaveCount(0);
+  await expect(install.locator(".install-note")).toHaveText("A file the card reads is over 4 MiB, so nothing was read: commands may be missing.");
+  await remove();
+});
+
 // A long card: the address each command names in its tip; three commands, the others on asking, a
 // Maintainer's hidden ones last.
 test("Install: the address in a tip, a long card folds", async ({ page }) => {
@@ -259,7 +287,7 @@ test("Install: the address in a tip, a long card folds", async ({ page }) => {
     via: "mirror",
     address: "github.com/acme/tools",
   });
-  await page.route(`**/api/v1/projects/${project.id}/install`, (route) => route.fulfill({ json: { lines: ["a", "b", "c", "d", "e"].map(line), hidden: [line("f")] } }));
+  await page.route(`**/api/v1/projects/${project.id}/install`, (route) => route.fulfill({ json: { lines: ["a", "b", "c", "d", "e"].map(line), hidden: [line("f")], unconfirmed: [] } }));
   await page.goto(web);
   const install = page.getByRole("region", { name: "Install" });
   await expect(install.locator("code")).toHaveText(["npm install @acme/a", "npm install @acme/b", "npm install @acme/c"]);

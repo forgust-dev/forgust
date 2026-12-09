@@ -15946,7 +15946,8 @@
         "description": "A project's Install card.",
         "required": [
           "lines",
-          "hidden"
+          "hidden",
+          "unconfirmed"
         ],
         "properties": {
           "hidden": {
@@ -15956,12 +15957,26 @@
             },
             "description": "The commands a Maintainer hid: for Maintainers only (empty for everyone else)."
           },
+          "incomplete": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Why the default branch could not be read whole (`too many files`, `a file too large`, `a\nlink that leads nowhere`, `no map`), when it could not: for Maintainers only."
+          },
           "lines": {
             "type": "array",
             "items": {
               "$ref": "#/components/schemas/InstallLine"
             },
             "description": "The commands to show: the package named like the project first, then in the order of\nthe manifests."
+          },
+          "unconfirmed": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/InstallUnconfirmed"
+            },
+            "description": "The commands read that their registry does not confirm, and why: for Maintainers only."
           }
         }
       },
@@ -16019,6 +16034,85 @@
           "via": {
             "$ref": "#/components/schemas/InstallVia",
             "description": "The address the package declares that is this project's."
+          }
+        }
+      },
+      "InstallReason": {
+        "type": "string",
+        "description": "Why a command read is not on the card.",
+        "enum": [
+          "pending",
+          "missing",
+          "no_address",
+          "elsewhere",
+          "yanked",
+          "no_files",
+          "deprecated",
+          "failing"
+        ]
+      },
+      "InstallUnconfirmed": {
+        "type": "object",
+        "description": "A command read from the default branch that the card does not show, and why.",
+        "required": [
+          "ecosystem",
+          "name",
+          "usage",
+          "command",
+          "registry",
+          "url",
+          "reason",
+          "addresses"
+        ],
+        "properties": {
+          "addresses": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "`elsewhere`: the addresses the registry names instead (`host/path`)."
+          },
+          "command": {
+            "type": "string",
+            "description": "What it would run."
+          },
+          "ecosystem": {
+            "type": "string",
+            "description": "`cargo`, `npm` or `pypi`."
+          },
+          "message": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "`deprecated`: the registry's message."
+          },
+          "name": {
+            "type": "string",
+            "description": "The package's name."
+          },
+          "reason": {
+            "$ref": "#/components/schemas/InstallReason"
+          },
+          "registry": {
+            "type": "string",
+            "description": "The registry's name: crates.io, npm or PyPI."
+          },
+          "since": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "`failing`: since when the registry fails."
+          },
+          "url": {
+            "type": "string",
+            "description": "The package's page on its registry."
+          },
+          "usage": {
+            "type": "string",
+            "description": "`command` or `library`."
           }
         }
       },

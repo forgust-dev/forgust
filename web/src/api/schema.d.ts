@@ -7815,10 +7815,17 @@ export interface components {
             /** @description The commands a Maintainer hid: for Maintainers only (empty for everyone else). */
             hidden: components["schemas"]["InstallLine"][];
             /**
+             * @description Why the default branch could not be read whole (`too many files`, `a file too large`, `a
+             *     link that leads nowhere`, `no map`), when it could not: for Maintainers only.
+             */
+            incomplete?: string | null;
+            /**
              * @description The commands to show: the package named like the project first, then in the order of
              *     the manifests.
              */
             lines: components["schemas"]["InstallLine"][];
+            /** @description The commands read that their registry does not confirm, and why: for Maintainers only. */
+            unconfirmed: components["schemas"]["InstallUnconfirmed"][];
         };
         /** @description A command of the Install card, confirmed by its registry. */
         InstallLine: {
@@ -7840,6 +7847,36 @@ export interface components {
             version?: string | null;
             /** @description The address the package declares that is this project's. */
             via: components["schemas"]["InstallVia"];
+        };
+        /**
+         * @description Why a command read is not on the card.
+         * @enum {string}
+         */
+        InstallReason: "pending" | "missing" | "no_address" | "elsewhere" | "yanked" | "no_files" | "deprecated" | "failing";
+        /** @description A command read from the default branch that the card does not show, and why. */
+        InstallUnconfirmed: {
+            /** @description `elsewhere`: the addresses the registry names instead (`host/path`). */
+            addresses: string[];
+            /** @description What it would run. */
+            command: string;
+            /** @description `cargo`, `npm` or `pypi`. */
+            ecosystem: string;
+            /** @description `deprecated`: the registry's message. */
+            message?: string | null;
+            /** @description The package's name. */
+            name: string;
+            reason: components["schemas"]["InstallReason"];
+            /** @description The registry's name: crates.io, npm or PyPI. */
+            registry: string;
+            /**
+             * Format: date-time
+             * @description `failing`: since when the registry fails.
+             */
+            since?: string | null;
+            /** @description The package's page on its registry. */
+            url: string;
+            /** @description `command` or `library`. */
+            usage: string;
         };
         /**
          * @description What makes a package this project's: the address its registry declares.

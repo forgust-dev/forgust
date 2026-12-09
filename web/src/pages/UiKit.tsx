@@ -39,6 +39,18 @@ const INSTALL_WIDGET: S["InstallLine"] = {
   address: "github.com/acme/shop",
 };
 
+/** What its Maintainers see of a command its registry does not confirm: PyPI names no address. */
+const INSTALL_UNCONFIRMED: S["InstallUnconfirmed"] = {
+  ecosystem: "pypi",
+  name: "shop",
+  usage: "library",
+  command: "pip install shop",
+  registry: "PyPI",
+  url: "#ui",
+  reason: "no_address",
+  addresses: [],
+};
+
 /** A monorepo's packages, each confirmed by the address the project was imported from (in the
  *  tip beside each registry), the card folded after three. */
 const INSTALL_PACKAGES: S["InstallLine"][] = ["shop", "cart", "checkout", "payments", "search"].map((n) => ({
@@ -280,13 +292,13 @@ export function UiKit() {
             </button>
           </div>
           <div style={{ width: 300 }}>
-            <InstallCard card={{ lines: [INSTALL_TOOL, INSTALL_WIDGET], hidden: [] }} />
+            <InstallCard card={{ lines: [INSTALL_TOOL, INSTALL_WIDGET], hidden: [], unconfirmed: [] }} />
           </div>
           <div style={{ width: 300 }}>
-            <InstallCard card={{ lines: [INSTALL_TOOL], hidden: [INSTALL_WIDGET] }} onHide={async () => {}} />
+            <InstallCard card={{ lines: [INSTALL_TOOL], hidden: [INSTALL_WIDGET], unconfirmed: [INSTALL_UNCONFIRMED] }} onHide={async () => {}} />
           </div>
           <div style={{ width: 300 }}>
-            <InstallCard card={{ lines: INSTALL_PACKAGES, hidden: [] }} />
+            <InstallCard card={{ lines: INSTALL_PACKAGES, hidden: [], unconfirmed: [] }} />
           </div>
           <div style={{ width: 300 }}>
             <ActivityCard web="#ui" branch="main" c={ACTIVITY} charts={charts} />

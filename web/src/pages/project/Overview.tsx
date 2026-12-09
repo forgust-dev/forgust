@@ -594,24 +594,77 @@ const INSTALL_SHOWN = 3;
  */
 export function InstallCard({ card, onHide }: { card: S["InstallCard"]; onHide?: (l: S["InstallLine"], hidden: boolean) => Promise<void> }) {
   const [open, setOpen] = useState(false);
-  if (card.lines.length === 0 && card.hidden.length === 0) return null;
-  const rows = [...card.lines.map((l) => ({ l, hidden: false })), ...card.hidden.map((l) => ({ l, hidden: true }))];
+  if (card.lines.length === 0 && card.hidden.length === 0 && card.unconfirmed.length === 0 && !card.incomplete) return null;
+  const key = (l: { ecosystem: string; name: string; usage: string }) => `${l.ecosystem}:${l.name}:${l.usage}`;
+  const rows = [
+    ...card.lines.map((l) => <InstallRow key={key(l)} l={l} hidden={false} onHide={onHide} />),
+    ...card.hidden.map((l) => <InstallRow key={key(l)} l={l} hidden onHide={onHide} />),
+    ...card.unconfirmed.map((u) => <UnconfirmedRow key={key(u)} u={u} />),
+  ];
   const folds = card.lines.length > INSTALL_SHOWN + 1;
   return (
     <section className="side-card install-card" aria-label="Install">
       <h2>Install</h2>
-      <ul>
-        {(folds && !open ? rows.slice(0, INSTALL_SHOWN) : rows).map(({ l, hidden }) => (
-          <InstallRow key={`${l.ecosystem}:${l.name}:${l.usage}`} l={l} hidden={hidden} onHide={onHide} />
-        ))}
-      </ul>
+      {rows.length > 0 && <ul>{folds && !open ? rows.slice(0, INSTALL_SHOWN) : rows}</ul>}
       {folds && (
         <button type="button" className="link-btn small install-more" aria-expanded={open} onClick={() => setOpen(!open)}>
           {open ? <ChevronUp size={14} aria-hidden /> : <ChevronDown size={14} aria-hidden />}
           {open ? "Show less" : `Show ${plural(rows.length - INSTALL_SHOWN, "more command")}`}
         </button>
       )}
+      {card.incomplete && <p className="install-note">{incompleteText(card.incomplete)}</p>}
     </section>
+  );
+}
+
+/** Where a registry takes a package's address from, to tell its Maintainers where to write it. */
+const ADDRESS_FIELD: Record<string, string> = {
+  cargo: "repository in its Cargo.toml",
+  npm: "repository in its package.json",
+  pypi: "[project.urls] in its pyproject.toml",
+};
+
+/** Why a command read is not on the card, in words (its Maintainers only see it). */
+function reasonText(u: S["InstallUnconfirmed"]): ReactNode {
+  const registry = <a href={u.url} target="_blank" rel="noreferrer">{u.registry}</a>;
+  switch (u.reason) {
+    case "pending":
+      return <>Not shown yet: waiting for {registry}'s answer</>;
+    case "missing":
+      return <>Not shown: {u.registry} has no package {u.name}</>;
+    case "no_address":
+      return <>Not shown: {registry} names no address for it. Add this project's to the {ADDRESS_FIELD[u.ecosystem]}</>;
+    case "elsewhere":
+      return <>Not shown: {registry} says it lives at {listAnd(u.addresses)}</>;
+    case "yanked":
+      return <>Not shown: {u.ecosystem === "pypi" ? <>every file on {registry} was withdrawn</> : <>every version on {registry} is yanked</>}</>;
+    case "no_files":
+      return <>Not shown: {registry} has no file for it</>;
+    case "deprecated":
+      return <>Not shown: deprecated on {registry}{u.message && <> ("{u.message}")</>}</>;
+    case "failing":
+      return <>Not shown: {registry} has not answered{u.since && <> for {plural(Math.floor((Date.now() - Date.parse(u.since)) / 86_400_000), "day")}</>}</>;
+  }
+}
+
+/** Why the default branch could not be read whole, in words. */
+function incompleteText(why: string) {
+  if (why === "too many files") return "The default branch has too many files to read: commands may be missing.";
+  if (why === "a file too large") return "A file the card reads is over 4 MiB, so nothing was read: commands may be missing.";
+  return `The default branch could not be read whole (${why}): commands may be missing.`;
+}
+
+/** A command read that its registry does not confirm: for its Maintainers, with why. */
+function UnconfirmedRow({ u }: { u: S["InstallUnconfirmed"] }) {
+  return (
+    <li className="install-hidden install-unconfirmed">
+      <div className="install-command">
+        <code>{u.command}</code>
+      </div>
+      <div className="install-source">
+        <span>{reasonText(u)}</span>
+      </div>
+    </li>
   );
 }
 

@@ -250,6 +250,11 @@ async fn what_the_registries_say_later(pool: sqlx::PgPool) {
         .await
         .unwrap();
     assert_eq!(commands(&owner.ok_get(&path).await["lines"]), ["npm install @acme/widget", "pip install pytool"]);
+    // its Maintainers are told why, visitors nothing
+    let card = owner.ok_get(&path).await;
+    assert_eq!((card["unconfirmed"][0]["name"].as_str(), card["unconfirmed"][0]["reason"].as_str()), (Some("tool"), Some("failing")));
+    assert!(card["unconfirmed"][0]["since"].is_string(), "{card}");
+    assert_eq!(Client::new(&srv.base).ok_get(&path).await["unconfirmed"], json!([]));
 
     // the crate now leads to another repository: not this project's, unless it was imported from there
     registry.set(
@@ -269,7 +274,13 @@ async fn what_the_registries_say_later(pool: sqlx::PgPool) {
     age_answers(&srv).await;
     owner.ok_get(&path).await;
     wait_jobs(&srv.state).await;
-    assert_eq!(owner.ok_get(&path).await["lines"], json!([]));
+    let card = owner.ok_get(&path).await;
+    assert_eq!(card["lines"], json!([]));
+    let why: Vec<(&str, &str)> =
+        card["unconfirmed"].as_array().unwrap().iter().map(|u| (u["name"].as_str().unwrap(), u["reason"].as_str().unwrap())).collect();
+    assert_eq!(why, [("tool", "elsewhere"), ("@acme/widget", "deprecated"), ("pytool", "missing")]);
+    assert_eq!(card["unconfirmed"][0]["addresses"], json!(["github.com/someone/else"]));
+    assert_eq!(card["unconfirmed"][1]["message"], "use @acme/widget2");
     let failing: Option<chrono::DateTime<chrono::Utc>> =
         sqlx::query_scalar("SELECT failing_since FROM registry_answers WHERE name = 'tool'").fetch_one(&srv.state.db).await.unwrap();
     assert!(failing.is_none(), "an answer ends the failures");
@@ -367,4 +378,38 @@ async fn nothing_asked_about_what_is_not_public(pool: sqlx::PgPool) {
     wait_jobs(&srv.state).await;
     assert_eq!(registry.asked().len(), asked);
     assert_eq!(owner.ok_get(&path).await["lines"], json!([]));
+}
+
+/// What a Maintainer is told of the commands the card leaves out, and of a read cut short:
+/// visitors are told nothing.
+#[sqlx::test(migrator = "forgust_db::MIGRATOR")]
+async fn what_maintainers_are_told(pool: sqlx::PgPool) {
+    let (registry, url) = Registry::start().await;
+    let srv = server(pool, &url).await;
+    let owner = srv.user("olivia", false).await;
+    registry.confirm_all(&format!("{}/olivia/tools", srv.base));
+    // PyPI has the package, but names no address
+    registry.set("/pypi/pytool/json", 200, json!({ "info": { "version": "0.3" } }), "\"p2\"");
+    let id = push_tools(&srv, &owner, "tools", "public").await;
+    wait_jobs(&srv.state).await;
+    let path = format!("/api/v1/projects/{id}/install");
+    let card = owner.ok_get(&path).await;
+    assert_eq!(commands(&card["lines"]), ["cargo install tool", "npm install @acme/widget"], "{card}");
+    let pytool = &card["unconfirmed"][0];
+    assert_eq!((pytool["command"].as_str(), pytool["reason"].as_str()), (Some("pip install pytool"), Some("no_address")));
+    assert_eq!((pytool["registry"].as_str(), pytool["url"].as_str()), (Some("PyPI"), Some("https://pypi.org/project/pytool/")));
+    assert!(card["incomplete"].is_null(), "{card}");
+    let visitor = Client::new(&srv.base);
+    let seen = visitor.ok_get(&path).await;
+    assert_eq!((seen["unconfirmed"].clone(), seen["incomplete"].clone()), (json!([]), Value::Null));
+
+    // a README over 4 MiB: nothing is read, and the Maintainer is told why
+    let work = srv.work_dir("tools");
+    std::fs::write(work.join("README.md"), format!("# Tools\n\n    cargo install tool\n{}", "x".repeat(5 << 20))).unwrap();
+    must(git(&work, &["commit", "-qam", "a long readme"]).await);
+    must(git(&work, &["push", "-q", &srv.http_url("olivia", "olivia/tools"), "main"]).await);
+    wait_jobs(&srv.state).await;
+    let card = owner.ok_get(&path).await;
+    assert_eq!((card["lines"].clone(), card["incomplete"].as_str()), (json!([]), Some("a file too large")), "{card}");
+    assert!(visitor.ok_get(&path).await["incomplete"].is_null());
 }

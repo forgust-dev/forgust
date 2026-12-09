@@ -13,7 +13,7 @@ use std::collections::HashMap;
 use std::time::Duration;
 
 use chrono::{DateTime, Utc};
-use forgust_assay::install::{self as card, Address, Ecosystem, Unusable, Usage};
+use forgust_assay::install::{self as card, Address, Ecosystem, Refusal, Unusable, Usage};
 use forgust_db::projects::Project;
 use forgust_storage::TreeBlob;
 use reqwest::StatusCode;
@@ -60,6 +60,57 @@ pub struct InstallCard {
     pub lines: Vec<InstallLine>,
     /// The commands a Maintainer hid: for Maintainers only (empty for everyone else).
     pub hidden: Vec<InstallLine>,
+    /// The commands read that their registry does not confirm, and why: for Maintainers only.
+    pub unconfirmed: Vec<InstallUnconfirmed>,
+    /// Why the default branch could not be read whole (`too many files`, `a file too large`, `a
+    /// link that leads nowhere`, `no map`), when it could not: for Maintainers only.
+    pub incomplete: Option<String>,
+}
+
+/// A command read from the default branch that the card does not show, and why.
+#[derive(Debug, Serialize, ToSchema)]
+pub struct InstallUnconfirmed {
+    /// `cargo`, `npm` or `pypi`.
+    pub ecosystem: String,
+    /// The package's name.
+    pub name: String,
+    /// `command` or `library`.
+    pub usage: String,
+    /// What it would run.
+    pub command: String,
+    /// The registry's name: crates.io, npm or PyPI.
+    pub registry: String,
+    /// The package's page on its registry.
+    pub url: String,
+    pub reason: InstallReason,
+    /// `elsewhere`: the addresses the registry names instead (`host/path`).
+    pub addresses: Vec<String>,
+    /// `deprecated`: the registry's message.
+    pub message: Option<String>,
+    /// `failing`: since when the registry fails.
+    pub since: Option<DateTime<Utc>>,
+}
+
+/// Why a command read is not on the card.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum InstallReason {
+    /// Its registry has not answered yet.
+    Pending,
+    /// Its registry has no package of that name.
+    Missing,
+    /// Its registry has it, but names no address: nothing ties it to this project.
+    NoAddress,
+    /// Its registry has it, but names other addresses than this project's.
+    Elsewhere,
+    /// Every version (crates.io) or every file (PyPI) was withdrawn.
+    Yanked,
+    /// PyPI: no file was ever published.
+    NoFiles,
+    /// npm: its latest version is deprecated.
+    Deprecated,
+    /// Its registry has failed for more than 7 days.
+    Failing,
 }
 
 /// A command of the Install card, confirmed by its registry.
@@ -533,10 +584,13 @@ pub async fn card(state: &AppState, p: &Project, maintainer: bool) -> anyhow::Re
     if !on(state, p).await? {
         return Ok(out);
     }
-    if forgust_db::install::read(&state.db, p.id).await?.is_none() {
+    let Some(read) = forgust_db::install::read(&state.db, p.id).await? else {
         // never read (a project from before the card): now, and its event brings it
         queue_read(state, p.id).await;
         return Ok(out);
+    };
+    if maintainer {
+        out.incomplete = read.incomplete;
     }
     let lines = forgust_db::install::lines(&state.db, p.id).await?;
     if lines.is_empty() {
@@ -549,11 +603,11 @@ pub async fn card(state: &AppState, p: &Project, maintainer: bool) -> anyhow::Re
         // a registry not asked confirms nothing
         let Some(e) = ecosystem(&l.ecosystem).filter(|e| !registry_url(&state.cfg.install_card, *e).is_empty()) else { continue };
         due |= l.answered_at.is_none_or(|a| now - a > FRESH) && l.tried_at.is_none_or(|t| now - t > RETRY);
-        let Some(line) = confirmed(l, e, &here, now) else { continue };
-        if !l.hidden {
-            out.lines.push(line);
-        } else if maintainer {
-            out.hidden.push(line);
+        match judge(l, e, &here, now) {
+            Judged::Shown(line) if !l.hidden => out.lines.push(line),
+            Judged::Shown(line) if maintainer => out.hidden.push(line),
+            Judged::Unconfirmed(why) if maintainer => out.unconfirmed.push(why),
+            _ => {}
         }
     }
     if due {
@@ -562,21 +616,58 @@ pub async fn card(state: &AppState, p: &Project, maintainer: bool) -> anyhow::Re
     Ok(out)
 }
 
-/// A command as the card shows it, if its registry's last answer confirms it.
-fn confirmed(l: &forgust_db::install::Line, e: Ecosystem, here: &[Here], now: DateTime<Utc>) -> Option<InstallLine> {
-    if l.found != Some(true) || l.failing_since.is_some_and(|f| now - f > KEPT) {
-        return None;
+/// A command as the card shows it, if its registry's last answer confirms it; else why not.
+fn judge(l: &forgust_db::install::Line, e: Ecosystem, here: &[Here], now: DateTime<Utc>) -> Judged {
+    let (registry, url) = page(e, &l.name);
+    let refused = |reason, addresses, message, since| InstallUnconfirmed {
+        ecosystem: l.ecosystem.clone(),
+        name: l.name.clone(),
+        usage: l.usage.clone(),
+        command: l.command.clone(),
+        registry: registry.into(),
+        url: url.clone(),
+        reason,
+        addresses,
+        message,
+        since,
+    };
+    let failing = l.failing_since.filter(|f| now - *f > KEPT);
+    match l.found {
+        // a registry that fails before it ever answered: pending until it has failed for long
+        None if failing.is_some() => return Judged::Unconfirmed(refused(InstallReason::Failing, Vec::new(), None, failing)),
+        None => return Judged::Unconfirmed(refused(InstallReason::Pending, Vec::new(), None, None)),
+        Some(false) => return Judged::Unconfirmed(refused(InstallReason::Missing, Vec::new(), None, None)),
+        Some(true) if failing.is_some() => return Judged::Unconfirmed(refused(InstallReason::Failing, Vec::new(), None, failing)),
+        Some(true) => {}
     }
-    // an answer that cannot be read back says it cannot be installed
-    let unusable = match &l.unusable {
-        Some(u) => Some(serde_json::from_value::<Unusable>(u.clone()).ok()?),
+    // an answer that cannot be read back (from an older Forgust) waits for the next one
+    let unusable = match l.unusable.clone().map(serde_json::from_value::<Unusable>) {
+        Some(Ok(u)) => Some(u),
+        Some(Err(_)) => return Judged::Unconfirmed(refused(InstallReason::Pending, Vec::new(), None, None)),
         None => None,
     };
     let answer = card::Answer { version: l.version.clone(), urls: l.urls.clone(), unusable };
     let addresses: Vec<Address> = here.iter().map(|h| h.address.clone()).collect();
-    let Here { via, shown, .. } = here.get(card::confirm(Some(&answer), &addresses).ok()?)?;
-    let (registry, url) = page(e, &l.name);
-    Some(InstallLine {
+    let Here { via, shown, .. } = match card::confirm(Some(&answer), &addresses) {
+        Ok(i) => &here[i],
+        Err(Refusal::Unusable(Unusable::Yanked)) => return Judged::Unconfirmed(refused(InstallReason::Yanked, Vec::new(), None, None)),
+        Err(Refusal::Unusable(Unusable::NoFiles)) => return Judged::Unconfirmed(refused(InstallReason::NoFiles, Vec::new(), None, None)),
+        Err(Refusal::Unusable(Unusable::Deprecated(m))) => {
+            return Judged::Unconfirmed(refused(InstallReason::Deprecated, Vec::new(), Some(m), None));
+        }
+        Err(Refusal::Missing) => return Judged::Unconfirmed(refused(InstallReason::Missing, Vec::new(), None, None)),
+        Err(Refusal::Elsewhere(_)) => {
+            let mut named: Vec<String> = Vec::new();
+            for a in l.urls.iter().filter_map(|u| card::shown(u)) {
+                if !named.iter().any(|n| n.eq_ignore_ascii_case(&a)) {
+                    named.push(a);
+                }
+            }
+            let reason = if named.is_empty() { InstallReason::NoAddress } else { InstallReason::Elsewhere };
+            return Judged::Unconfirmed(refused(reason, named, None, None));
+        }
+    };
+    Judged::Shown(InstallLine {
         ecosystem: l.ecosystem.clone(),
         name: l.name.clone(),
         usage: l.usage.clone(),
@@ -587,6 +678,12 @@ fn confirmed(l: &forgust_db::install::Line, e: Ecosystem, here: &[Here], now: Da
         via: *via,
         address: (*via != InstallVia::Project).then(|| shown.clone()),
     })
+}
+
+/// What [`judge`] makes of a command.
+enum Judged {
+    Shown(InstallLine),
+    Unconfirmed(InstallUnconfirmed),
 }
 
 /// The project's addresses as registries write them: its own and those it had (Forgust leads
