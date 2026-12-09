@@ -46,7 +46,7 @@ const INSTALL_UNCONFIRMED: S["InstallUnconfirmed"] = {
   ecosystem: "pypi",
   name: "shop",
   usage: "library",
-  command: "pip install shop",
+  command: "uv add shop",
   registry: "PyPI",
   url: "#ui",
   reason: "no_address",

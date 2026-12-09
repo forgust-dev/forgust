@@ -251,7 +251,7 @@ test("Install: why a command is not shown", async ({ page }) => {
     ecosystem: "pypi",
     name: "tools",
     usage: "library",
-    command: "pip install tools",
+    command: "uv add tools",
     registry: "PyPI",
     url: "https://pypi.org/project/tools/",
     reason: "no_address",
@@ -262,7 +262,7 @@ test("Install: why a command is not shown", async ({ page }) => {
   );
   await page.goto(web);
   const install = page.getByRole("region", { name: "Install" });
-  await expect(install.locator(".install-unconfirmed code")).toHaveText("pip install tools");
+  await expect(install.locator(".install-unconfirmed code")).toHaveText("uv add tools");
   await expect(install.locator(".install-unconfirmed .install-source")).toHaveText(
     "Not shown: PyPI names no address for it. Add this project's to the [project.urls] in its pyproject.toml",
   );

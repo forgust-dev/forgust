@@ -155,7 +155,7 @@ async fn commands_their_registry_confirms(pool: sqlx::PgPool) {
     // a visitor signed out sees them, each with its registry's page and version
     let visitor = Client::new(&srv.base);
     let card = visitor.ok_get(&format!("/api/v1/projects/{id}/install")).await;
-    assert_eq!(commands(&card["lines"]), ["cargo install tool", "npm install @acme/widget", "pip install pytool"], "{card}");
+    assert_eq!(commands(&card["lines"]), ["cargo install tool", "npm install @acme/widget", "uv add pytool"], "{card}");
     let tool = &card["lines"][0];
     assert_eq!((tool["registry"].as_str(), tool["url"].as_str()), (Some("crates.io"), Some("https://crates.io/crates/tool")));
     assert_eq!((tool["version"].as_str(), tool["usage"].as_str(), tool["via"].as_str()), (Some("1.2.0"), Some("command"), Some("project")));
@@ -175,11 +175,11 @@ async fn commands_their_registry_confirms(pool: sqlx::PgPool) {
     let hide = |hidden: bool| json!({ "ecosystem": "npm", "name": "@acme/widget", "hidden": hidden });
     let path = format!("/api/v1/projects/{id}/install");
     let card = owner.ok_put(&format!("{path}/hidden"), hide(true)).await;
-    assert_eq!(commands(&card["lines"]), ["cargo install tool", "pip install pytool"], "{card}");
+    assert_eq!(commands(&card["lines"]), ["cargo install tool", "uv add pytool"], "{card}");
     assert_eq!(commands(&card["hidden"]), ["npm install @acme/widget"]);
     assert_eq!(commands(&owner.ok_get(&path).await["hidden"]), ["npm install @acme/widget"]);
     let card = visitor.ok_get(&path).await;
-    assert_eq!((commands(&card["lines"]), card["hidden"].clone()), (vec!["cargo install tool", "pip install pytool"], json!([])));
+    assert_eq!((commands(&card["lines"]), card["hidden"].clone()), (vec!["cargo install tool", "uv add pytool"], json!([])));
     let rita = srv.user("rita", false).await;
     assert_eq!(rita.ok_get(&path).await["hidden"], json!([]));
     assert_eq!(rita.put(&format!("{path}/hidden"), hide(false)).await.0, 403);
@@ -192,7 +192,7 @@ async fn commands_their_registry_confirms(pool: sqlx::PgPool) {
 
     // shown again
     let card = owner.ok_put(&format!("{path}/hidden"), hide(false)).await;
-    assert_eq!(commands(&card["lines"]), ["cargo install tool", "npm install @acme/widget", "pip install pytool"]);
+    assert_eq!(commands(&card["lines"]), ["cargo install tool", "npm install @acme/widget", "uv add pytool"]);
     assert_eq!(card["hidden"], json!([]));
     assert_eq!(srv.audit_events("install_line_shown").await.len(), 1);
 }
@@ -208,7 +208,7 @@ async fn the_package_named_like_the_project_first(pool: sqlx::PgPool) {
     let id = push_tools(&srv, &owner, "widget", "public").await;
     wait_jobs(&srv.state).await;
     let card = Client::new(&srv.base).ok_get(&format!("/api/v1/projects/{id}/install")).await;
-    assert_eq!(commands(&card["lines"]), ["npm install @acme/widget", "cargo install tool", "pip install pytool"], "{card}");
+    assert_eq!(commands(&card["lines"]), ["npm install @acme/widget", "cargo install tool", "uv add pytool"], "{card}");
 }
 
 #[sqlx::test(migrator = "forgust_db::MIGRATOR")]
@@ -221,7 +221,7 @@ async fn what_the_registries_say_later(pool: sqlx::PgPool) {
     let id = push_tools(&srv, &owner, "tools", "public").await;
     wait_jobs(&srv.state).await;
     let path = format!("/api/v1/projects/{id}/install");
-    let all = ["cargo install tool", "npm install @acme/widget", "pip install pytool"];
+    let all = ["cargo install tool", "npm install @acme/widget", "uv add pytool"];
     assert_eq!(commands(&owner.ok_get(&path).await["lines"]), all);
 
     // a day later a visit asks again, with the answers' ETags: nothing changed
@@ -249,7 +249,7 @@ async fn what_the_registries_say_later(pool: sqlx::PgPool) {
         .execute(&srv.state.db)
         .await
         .unwrap();
-    assert_eq!(commands(&owner.ok_get(&path).await["lines"]), ["npm install @acme/widget", "pip install pytool"]);
+    assert_eq!(commands(&owner.ok_get(&path).await["lines"]), ["npm install @acme/widget", "uv add pytool"]);
     // its Maintainers are told why, visitors nothing
     let card = owner.ok_get(&path).await;
     assert_eq!((card["unconfirmed"][0]["name"].as_str(), card["unconfirmed"][0]["reason"].as_str()), (Some("tool"), Some("failing")));
@@ -402,7 +402,7 @@ async fn what_maintainers_are_told(pool: sqlx::PgPool) {
     let card = owner.ok_get(&path).await;
     assert_eq!(commands(&card["lines"]), ["cargo install tool", "npm install @acme/widget"], "{card}");
     let pytool = &card["unconfirmed"][0];
-    assert_eq!((pytool["command"].as_str(), pytool["reason"].as_str()), (Some("pip install pytool"), Some("no_address")));
+    assert_eq!((pytool["command"].as_str(), pytool["reason"].as_str()), (Some("uv add pytool"), Some("no_address")));
     assert_eq!((pytool["registry"].as_str(), pytool["url"].as_str()), (Some("PyPI"), Some("https://pypi.org/project/pytool/")));
     assert!(card["incomplete"].is_null(), "{card}");
     let visitor = Client::new(&srv.base);
@@ -444,7 +444,7 @@ async fn packages_added_by_hand(pool: sqlx::PgPool) {
     let card = owner.ok_put(&format!("{path}/added"), add("tool-util", true)).await;
     assert!(card["unconfirmed"].as_array().unwrap().iter().any(|u| u["name"] == "tool-util" && u["added"] == true), "{card}");
     wait_jobs(&srv.state).await;
-    let all = ["cargo install tool", "npm install @acme/widget", "pip install pytool", "cargo add tool-util"];
+    let all = ["cargo install tool", "npm install @acme/widget", "uv add pytool", "cargo add tool-util"];
     let card = owner.ok_get(&path).await;
     assert_eq!(commands(&card["lines"]), all, "{card}");
     assert_eq!((card["lines"][3]["added"].as_bool(), card["lines"][0]["added"].as_bool()), (Some(true), Some(false)));
@@ -472,6 +472,15 @@ async fn packages_added_by_hand(pool: sqlx::PgPool) {
     wait_jobs(&srv.state).await;
     assert_eq!(commands(&owner.ok_get(&path).await["lines"]), all);
 
+    // one the README names too: still read from it once taken back
+    let card =
+        owner.ok_put(&format!("{path}/added"), json!({ "ecosystem": "cargo", "name": "tool", "usage": "command", "added": true })).await;
+    assert_eq!((card["lines"][0]["command"].as_str(), card["lines"][0]["added"].as_bool()), (Some("cargo install tool"), Some(true)));
+    let card =
+        owner.ok_put(&format!("{path}/added"), json!({ "ecosystem": "cargo", "name": "tool", "usage": "command", "added": false })).await;
+    assert_eq!(commands(&card["lines"]), all);
+    assert_eq!(card["lines"][0]["added"], false);
+
     // a name no registry can have, someone who is not a Maintainer: refused
     assert_eq!(owner.put(&format!("{path}/added"), add("not a name", true)).await.0, 400);
     let rita = srv.user("rita", false).await;
@@ -480,12 +489,14 @@ async fn packages_added_by_hand(pool: sqlx::PgPool) {
     // taken back, and traced
     let card = owner.ok_put(&format!("{path}/added"), add("tool-util", false)).await;
     assert_eq!(commands(&card["lines"]), &all[..3]);
-    assert_eq!(srv.audit_events("install_package_added").await.len(), 2);
+    assert_eq!(srv.audit_events("install_package_added").await.len(), 3);
     let removed = srv.audit_events("install_package_removed").await;
-    assert_eq!((removed.len(), removed[0].2["name"].as_str()), (1, Some("tool-util")));
+    assert_eq!(removed.len(), 2);
+    assert!(removed.iter().any(|r| r.2["name"] == "tool-util"));
 
     // not on a private project's card
     let private = push_tools(&srv, &owner, "secret", "private").await;
     let (status, _) = owner.put(&format!("/api/v1/projects/{private}/install/added"), add("tool-util", true)).await;
     assert_eq!(status, 400);
+    assert_eq!(owner.ok_get(&format!("/api/v1/projects/{private}/install")).await["editable"], false);
 }

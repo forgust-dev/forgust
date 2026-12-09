@@ -75,9 +75,9 @@ pub enum Ecosystem {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Usage {
-    /// A command to run, installed for the user: `cargo install`, `npm install -g`, `pipx install`.
+    /// A command to run, installed for the user: `cargo install`, `npm install -g`, `uv tool install`.
     Command,
-    /// A library, added to a project: `cargo add`, `npm install`, `pip install`.
+    /// A library, added to a project: `cargo add`, `npm install`, `uv add`.
     Library,
 }
 
@@ -344,8 +344,8 @@ pub fn command(ecosystem: Ecosystem, usage: Usage, name: &str) -> String {
         (Ecosystem::Cargo, Usage::Library) => "cargo add",
         (Ecosystem::Npm, Usage::Command) => "npm install -g",
         (Ecosystem::Npm, Usage::Library) => "npm install",
-        (Ecosystem::Pypi, Usage::Command) => "pipx install",
-        (Ecosystem::Pypi, Usage::Library) => "pip install",
+        (Ecosystem::Pypi, Usage::Command) => "uv tool install",
+        (Ecosystem::Pypi, Usage::Library) => "uv add",
         (Ecosystem::Go, Usage::Command) => "go install",
         (Ecosystem::Go, Usage::Library) => "go get",
     };
@@ -937,20 +937,20 @@ mod tests {
             ("pyproject.toml", "[tool.poetry]\nname = \"my_tool\"\n[tool.poetry.scripts]\nmy-tool = \"my_tool:main\"\n"),
             ("README.md", "pipx install my-tool"),
         ]);
-        assert_eq!(commands(&poetry.1), ["pipx install my_tool"]);
+        assert_eq!(commands(&poetry.1), ["uv tool install my_tool"]);
         let maturin = card(&[
             ("pyproject.toml", "[project]\nname = \"fast\"\n[tool.maturin]\nbindings = \"bin\"\n"),
             ("README.rst", "pip install fast"),
         ]);
         // the README's own command: the library, though there is a command
-        assert_eq!(commands(&maturin.1), ["pip install fast"]);
+        assert_eq!(commands(&maturin.1), ["uv add fast"]);
         let setup = card(&[
             ("pyproject.toml", "[build-system]\nrequires = [\"setuptools\"]\n"),
             ("setup.cfg", "[metadata]\nname = cfgname\n[options.entry_points]\nconsole_scripts =\n  x = y:z\n"),
             ("setup.py", "setup(name='pyname')"),
             ("README", "See https://pypi.org/project/cfgname/"),
         ]);
-        assert_eq!(commands(&setup.1), ["pipx install cfgname"]);
+        assert_eq!(commands(&setup.1), ["uv tool install cfgname"]);
         assert_eq!(setup.2, ["README", "pyproject.toml", "setup.cfg", "setup.py"]);
     }
 
@@ -1113,7 +1113,7 @@ mod tests {
                     ("pyproject.toml", "[project]\nname = \"schem-draw\"\nversion = \"1.0\"\n"),
                     ("README.md", "# schem\n\n```python\nimport schem_draw\nimport schem_draw.elements as elm\n```\n"),
                 ],
-                &["pip install schem-draw"],
+                &["uv add schem-draw"],
             ),
             (
                 "ng-lib",
@@ -1131,7 +1131,7 @@ mod tests {
                     ("pyproject.toml", "[project]\nname = \"pangux\"\nversion = \"1.0\"\n\n[project.scripts]\npangux = \"pangux:main\"\n"),
                     ("README.md", "# pangux\n\n```\n$ pip install -U pangux\n$ uvx pangux 'text'\n```\n"),
                 ],
-                &["pip install pangux", "pipx install pangux"],
+                &["uv add pangux", "uv tool install pangux"],
             ),
             (
                 "npm-both",
