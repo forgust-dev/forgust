@@ -15,11 +15,11 @@ use serde_json::{Value, json};
 use super::{PageQuery, json as j, paged};
 use crate::api::{group_for, project_for};
 use crate::auth::authz::{GroupAction, ProjectAction};
-use crate::auth::{SignedIn, Viewer};
+use crate::auth::{SignedIn, VersionShown, Viewer};
 use crate::error::{ApiError, ApiResult};
 use crate::state::AppState;
 
-pub async fn version() -> Json<Value> {
+pub async fn version(_: VersionShown) -> Json<Value> {
     Json(
         json!({ "version": format!("{}-forgust", super::VERSION), "revision": env!("CARGO_PKG_VERSION"), "kas": { "enabled": false }, "enterprise": false }),
     )

@@ -1094,6 +1094,7 @@ pub struct UpdateInstanceSettings {
     /// Hours from sign-in before a browser session ends: 1 to 8,760. A shorter
     /// one applies to sessions already open; a longer one to new sign-ins.
     pub session_max_lifetime_hours: Option<i32>,
+    pub show_version_signed_out: Option<bool>,
 }
 
 /// Save the instance settings; a switch left out keeps its value.
@@ -1140,6 +1141,7 @@ pub async fn update_settings(
         auto_confirm_emails: req.auto_confirm_emails.unwrap_or(before.auto_confirm_emails),
         session_idle_timeout_minutes: req.session_idle_timeout_minutes.unwrap_or(before.session_idle_timeout_minutes),
         session_max_lifetime_hours: req.session_max_lifetime_hours.unwrap_or(before.session_max_lifetime_hours),
+        show_version_signed_out: req.show_version_signed_out.unwrap_or(before.show_version_signed_out),
     };
     forgust_db::settings::update(&mut *tx, &after).await?;
     tx.commit().await?;

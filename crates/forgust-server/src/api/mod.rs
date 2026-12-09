@@ -526,8 +526,17 @@ async fn highlight_css(State(state): State<AppState>) -> impl axum::response::In
     )
 }
 
+#[derive(serde::Serialize, utoipa::ToSchema)]
+pub struct ServerVersion {
+    pub name: &'static str,
+    pub version: &'static str,
+}
+
 /// The server's name and version.
-#[utoipa::path(get, path = "/api/v1/version", responses((status = 200)), tag = "auth")]
-async fn version() -> Json<serde_json::Value> {
-    Json(serde_json::json!({ "name": "Forgust", "version": env!("CARGO_PKG_VERSION") }))
+#[utoipa::path(get, path = "/api/v1/version", responses(
+    (status = 200, body = ServerVersion),
+    (status = 401, description = "Not signed in, and the instance hides its release"),
+), tag = "auth")]
+async fn version(_: crate::auth::VersionShown) -> Json<ServerVersion> {
+    Json(ServerVersion { name: "Forgust", version: env!("CARGO_PKG_VERSION") })
 }

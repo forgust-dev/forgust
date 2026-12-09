@@ -7,7 +7,7 @@
       "name": "MIT",
       "identifier": "MIT"
     },
-    "version": "0.10.0"
+    "version": "v1"
   },
   "paths": {
     "/api/v1/admin/ai_review": {
@@ -9892,7 +9892,18 @@
         "summary": "The server's name and version.",
         "operationId": "version",
         "responses": {
-          "200": {}
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ServerVersion"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not signed in, and the instance hides its release"
+          }
         }
       }
     },
@@ -16011,7 +16022,8 @@
           "update_check_enabled",
           "auto_confirm_emails",
           "session_idle_timeout_minutes",
-          "session_max_lifetime_hours"
+          "session_max_lifetime_hours",
+          "show_version_signed_out"
         ],
         "properties": {
           "allow_personal_projects": {
@@ -16041,6 +16053,9 @@
             "type": "integer",
             "format": "int32",
             "description": "Hours from sign-in before a browser session ends, however active (1 to\n8,760, a year). Set from the configuration when the server starts (NULL\nin the table only before its first start)."
+          },
+          "show_version_signed_out": {
+            "type": "boolean"
           },
           "signup_enabled": {
             "type": "boolean"
@@ -23180,6 +23195,21 @@
           }
         }
       },
+      "ServerVersion": {
+        "type": "object",
+        "required": [
+          "name",
+          "version"
+        ],
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "version": {
+            "type": "string"
+          }
+        }
+      },
       "SessionInfo": {
         "type": "object",
         "required": [
@@ -23263,6 +23293,12 @@
           },
           "needs_setup": {
             "type": "boolean"
+          },
+          "version": {
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "webauthn": {
             "type": "boolean",
@@ -24620,6 +24656,12 @@
             ],
             "format": "int32",
             "description": "Hours from sign-in before a browser session ends: 1 to 8,760. A shorter\none applies to sessions already open; a longer one to new sign-ins."
+          },
+          "show_version_signed_out": {
+            "type": [
+              "boolean",
+              "null"
+            ]
           },
           "signup_enabled": {
             "type": "boolean"

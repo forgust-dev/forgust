@@ -218,7 +218,7 @@ FORGUST_HTTP_BIND=127.0.0.1           # plain http only for a proxy on this host
 - Storage by kind and by project, quotas per group and project
 - Runners, background jobs, health checks and backups from the UI
 - An instance banner, and a notice to administrators when a new release is out (can
-  be turned off)
+  be turned off); the version hidden from people not signed in unless turned on
 
 ### 🔌 Integrations
 - Import from GitLab, GitHub, Gitea and Forgejo, one project or a whole user or
@@ -278,7 +278,7 @@ against 300 ms).
 
 ## Status
 
-Forgust is young (0.9) and built for private teams first. Not there yet: forks and
+Forgust is young (0.11) and built for private teams first. Not there yet: forks and
 merge requests from forks, wikis, snippets, package registries, issue boards, system
 hooks, and SAML or LDAP sign-in.
 Code search covers each project's default branch, not other branches or tags.
@@ -294,9 +294,9 @@ Code search covers each project's default branch, not other branches or tags.
 | Storage | Local disk or S3-compatible object storage |
 
 ## Development
-Contributions are welcome: see [CONTRIBUTING.md](CONTRIBUTING.md) (commits are signed
-off under the DCO). Report security problems privately, as [SECURITY.md](SECURITY.md)
-explains.
+Contributions are welcome: open an issue first, then see
+[CONTRIBUTING.md](CONTRIBUTING.md) (commits are signed off under the DCO). Report
+security problems privately, as [SECURITY.md](SECURITY.md) explains.
 
 ### AI transparency disclosure
 AI-assisted contributions are accepted, but must be disclosed on the PR. The same

@@ -212,6 +212,35 @@ pub fn is_active(headers: &axum::http::HeaderMap) -> bool {
     headers.contains_key(ACTIVE_HEADER)
 }
 
+fn header_token(headers: &axum::http::HeaderMap) -> Option<&str> {
+    headers
+        .get("private-token")
+        .and_then(|v| v.to_str().ok())
+        .or_else(|| headers.get(axum::http::header::AUTHORIZATION).and_then(|v| v.to_str().ok()).and_then(|v| v.strip_prefix("Bearer ")))
+}
+
+enum Credential {
+    Token(Principal),
+    Session { user: User, csrf: String, impersonator: Option<i64> },
+}
+
+async fn identify(parts: &Parts, state: &AppState) -> Result<Option<Credential>, ApiError> {
+    if let Some(InProcess(p)) = parts.extensions.get::<InProcess>() {
+        return Ok(Some(Credential::Token(p.clone())));
+    }
+    if let Some(token) = header_token(&parts.headers) {
+        let p = principal_from_token(state, token.trim()).await?.ok_or(ApiError::Unauthorized)?;
+        return Ok(Some(Credential::Token(p)));
+    }
+    let jar = CookieJar::from_headers(&parts.headers);
+    if let Some(c) = session_cookie(&state.cfg, &jar)
+        && let Some((user, csrf, impersonator)) = session::lookup(state, c, is_active(&parts.headers)).await?
+    {
+        return Ok(Some(Credential::Session { user, csrf, impersonator }));
+    }
+    Ok(None)
+}
+
 /// Extractor: the request's principal (Anonymous when no credentials).
 /// Sessions must send the CSRF header on unsafe methods; tokens need `api` (or
 /// `read_api` for reads).
@@ -229,62 +258,46 @@ impl FromRequestParts<AppState> for Viewer {
 
     async fn from_request_parts(parts: &mut Parts, state: &AppState) -> Result<Self, Self::Rejection> {
         let read_only = matches!(parts.method, Method::GET | Method::HEAD | Method::OPTIONS);
-        let in_process = parts.extensions.get::<InProcess>().map(|InProcess(p)| p.clone());
-        let header_token = parts.headers.get("private-token").and_then(|v| v.to_str().ok()).map(str::to_string).or_else(|| {
-            parts
-                .headers
-                .get(axum::http::header::AUTHORIZATION)
-                .and_then(|v| v.to_str().ok())
-                .and_then(|v| v.strip_prefix("Bearer "))
-                .map(str::to_string)
-        });
-        let token_principal = match (in_process, header_token) {
-            (Some(p), _) => Some(p),
-            (None, Some(token)) => Some(principal_from_token(state, token.trim()).await?.ok_or(ApiError::Unauthorized)?),
-            (None, None) => None,
-        };
-        if let Some(p) = token_principal {
-            let ok = if read_only { p.has_scope("read_api") || p.has_scope("api") } else { p.has_scope("api") };
-            if !ok || matches!(p, Principal::DeployToken { .. } | Principal::Job { .. }) {
-                refused(state, parts, &p, "token_scope_refused", None).await;
-                return Err(ApiError::forbidden("token scope does not allow this request"));
-            }
-            return Ok(Viewer(p));
-        }
-
-        let jar = CookieJar::from_headers(&parts.headers);
-        if let Some(c) = session_cookie(&state.cfg, &jar)
-            && let Some((user, csrf, impersonator)) = session::lookup(state, c, is_active(&parts.headers)).await?
-        {
-            if !read_only {
-                let sent = parts.headers.get(CSRF_HEADER).and_then(|v| v.to_str().ok()).unwrap_or("");
-                if !crypto::eq_ct(sent, &csrf) {
-                    return Err(ApiError::forbidden("missing or invalid CSRF token"));
+        match identify(parts, state).await? {
+            None => Ok(Viewer(Principal::Anonymous)),
+            Some(Credential::Token(p)) => {
+                let ok = if read_only { p.has_scope("read_api") || p.has_scope("api") } else { p.has_scope("api") };
+                if !ok || matches!(p, Principal::DeployToken { .. } | Principal::Job { .. }) {
+                    refused(state, parts, &p, "token_scope_refused", None).await;
+                    return Err(ApiError::forbidden("token scope does not allow this request"));
                 }
+                Ok(Viewer(p))
             }
-            // an administrator signed in as this user: everything the user may do
-            // through the API, nothing that mints credentials or changes the
-            // account (those need an unscoped session), audited as the admin's
-            let scopes = impersonator.map(|admin| vec!["api".to_string(), format!("{IMPERSONATED_BY}{admin}")]);
-            let principal = Principal::User { user, scopes };
-            // every change made while impersonating is in the audit log
-            if impersonator.is_some() && !read_only {
-                crate::services::audit(
-                    state,
-                    &principal,
-                    "impersonated_request",
-                    None,
-                    serde_json::json!({
-                        "method": parts.method.as_str(),
-                        "path": route_of(parts),
-                    }),
-                    None,
-                )
-                .await;
+            Some(Credential::Session { user, csrf, impersonator }) => {
+                if !read_only {
+                    let sent = parts.headers.get(CSRF_HEADER).and_then(|v| v.to_str().ok()).unwrap_or("");
+                    if !crypto::eq_ct(sent, &csrf) {
+                        return Err(ApiError::forbidden("missing or invalid CSRF token"));
+                    }
+                }
+                // an administrator signed in as this user: everything the user may do
+                // through the API, nothing that mints credentials or changes the
+                // account (those need an unscoped session), audited as the admin's
+                let scopes = impersonator.map(|admin| vec!["api".to_string(), format!("{IMPERSONATED_BY}{admin}")]);
+                let principal = Principal::User { user, scopes };
+                // every change made while impersonating is in the audit log
+                if impersonator.is_some() && !read_only {
+                    crate::services::audit(
+                        state,
+                        &principal,
+                        "impersonated_request",
+                        None,
+                        serde_json::json!({
+                            "method": parts.method.as_str(),
+                            "path": route_of(parts),
+                        }),
+                        None,
+                    )
+                    .await;
+                }
+                Ok(Viewer(principal))
             }
-            return Ok(Viewer(principal));
         }
-        Ok(Viewer(Principal::Anonymous))
     }
 }
 
@@ -303,6 +316,23 @@ impl FromRequestParts<AppState> for JobOrViewer {
             };
         }
         Viewer::from_request_parts(parts, state).await.map(|Viewer(p)| JobOrViewer(p))
+    }
+}
+
+pub struct VersionShown;
+
+impl FromRequestParts<AppState> for VersionShown {
+    type Rejection = ApiError;
+
+    async fn from_request_parts(parts: &mut Parts, state: &AppState) -> Result<Self, Self::Rejection> {
+        if forgust_db::settings::show_version_signed_out(&state.db).await? {
+            return Ok(VersionShown);
+        }
+        let shown = match parts.headers.get("job-token").and_then(|v| v.to_str().ok()) {
+            Some(token) => principal_from_token(state, token.trim()).await?.is_some(),
+            None => identify(parts, state).await?.is_some(),
+        };
+        if shown { Ok(VersionShown) } else { Err(ApiError::Unauthorized) }
     }
 }
 

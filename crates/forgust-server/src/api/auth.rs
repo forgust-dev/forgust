@@ -984,6 +984,7 @@ pub struct SetupStatus {
     /// Security keys and passkeys work here (served over https): the sign-in
     /// page offers passkeys.
     pub webauthn: bool,
+    pub version: Option<String>,
 }
 
 /// Whether the instance still needs its first administrator, and whether email and passkeys work.
@@ -993,6 +994,7 @@ pub async fn setup_status(State(state): State<AppState>) -> ApiResult<Json<Setup
         needs_setup: forgust_db::users::count_humans(&state.db).await? == 0,
         email_enabled: state.cfg.email.enabled(),
         webauthn: state.webauthn.is_some(),
+        version: forgust_db::settings::show_version_signed_out(&state.db).await?.then(|| env!("CARGO_PKG_VERSION").to_string()),
     }))
 }
 

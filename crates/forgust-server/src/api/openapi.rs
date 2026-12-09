@@ -11,7 +11,7 @@ use super::{
 
 #[derive(OpenApi)]
 #[openapi(
-    info(title = "Forgust API", description = "Forgust REST API (v1)"),
+    info(title = "Forgust API", version = "v1", description = "Forgust REST API (v1)"),
     paths(
         auth::login, auth::login_totp, auth::login_recovery, auth::second_factors, auth::security_key_start, auth::login_webauthn, auth::passkey_start, auth::passkey_finish, auth::session, auth::forgot_password, auth::reset_password, auth::confirm_email,
         user::me, user::list_identities, user::list_keys, user::list_emails, user::list_tokens, user::list_sessions, user::revoke_session, user::revoke_other_sessions, crate::oauth::authorize_info, crate::oauth::authorize, user::my_projects, user::starred, user::my_project_states, user::work, user::todos, user::contributions, user::profile,
@@ -75,6 +75,7 @@ use super::{
         repo::resolve, repo::raw, repo::readme, repo::archive, repo::compare, repo::delete_branch, repo::tags, repo::files, repo::markdown,
     ),
     components(schemas(
+        super::ServerVersion,
         ci::RunnerDto, ci::ManagerDto, forgust_db::ci::RunnerJob, ci::NewRunnerToken, ci::RunnerBody, ci::JobDto, ci::PipelineDetail,
         ci::StageDto, ci::PhaseDto, ci::PipelineSummary, ci::KeyValue,
         ci::RunPipeline, ci::CommitStatus, ci::JobDetail, ci::TraceChunk, ci::CiSettingsBody, ci::VariableDto, ci::VariableBody,

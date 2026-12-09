@@ -7847,6 +7847,7 @@ export interface components {
              *     in the table only before its first start).
              */
             session_max_lifetime_hours: number;
+            show_version_signed_out: boolean;
             signup_enabled: boolean;
             /** @description Ask GitHub for new Forgust releases, to tell administrators. */
             update_check_enabled: boolean;
@@ -10263,6 +10264,10 @@ export interface components {
             /** @default ghcr.io/aquasecurity/trivy-java-db:1 */
             trivy_java_db_source: string;
         };
+        ServerVersion: {
+            name: string;
+            version: string;
+        };
         SessionInfo: {
             /** @description Send back as `X-CSRF-Token` on POST/PUT/DELETE. */
             csrf_token: string;
@@ -10296,6 +10301,7 @@ export interface components {
              */
             email_enabled: boolean;
             needs_setup: boolean;
+            version?: string | null;
             /**
              * @description Security keys and passkeys work here (served over https): the sign-in
              *     page offers passkeys.
@@ -10799,6 +10805,7 @@ export interface components {
              *     one applies to sessions already open; a longer one to new sign-ins.
              */
             session_max_lifetime_hours?: number | null;
+            show_version_signed_out?: boolean | null;
             signup_enabled: boolean;
             update_check_enabled?: boolean | null;
         };
@@ -19736,6 +19743,15 @@ export interface operations {
         requestBody?: never;
         responses: {
             200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ServerVersion"];
+                };
+            };
+            /** @description Not signed in, and the instance hides its release */
+            401: {
                 headers: {
                     [name: string]: unknown;
                 };
