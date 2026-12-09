@@ -319,7 +319,8 @@ async fn what_the_registries_say_later(pool: sqlx::PgPool) {
     let tool = &card["lines"][0];
     assert_eq!(
         (tool["via"].as_str(), tool["address"].as_str(), tool["version"].as_str()),
-        (Some("mirror"), Some("git.example.org/team/tool"), Some("2.1.0"))
+        // as the mirror writes it: the registry's lower case still confirms it
+        (Some("mirror"), Some("git.example.org/Team/tool"), Some("2.1.0"))
     );
     assert!(!card.to_string().contains("s3cret"), "{card}");
 }

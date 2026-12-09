@@ -563,7 +563,7 @@ pub async fn card(state: &AppState, p: &Project, maintainer: bool) -> anyhow::Re
 }
 
 /// A command as the card shows it, if its registry's last answer confirms it.
-fn confirmed(l: &forgust_db::install::Line, e: Ecosystem, here: &[(Address, InstallVia)], now: DateTime<Utc>) -> Option<InstallLine> {
+fn confirmed(l: &forgust_db::install::Line, e: Ecosystem, here: &[Here], now: DateTime<Utc>) -> Option<InstallLine> {
     if l.found != Some(true) || l.failing_since.is_some_and(|f| now - f > KEPT) {
         return None;
     }
@@ -573,8 +573,8 @@ fn confirmed(l: &forgust_db::install::Line, e: Ecosystem, here: &[(Address, Inst
         None => None,
     };
     let answer = card::Answer { version: l.version.clone(), urls: l.urls.clone(), unusable };
-    let addresses: Vec<Address> = here.iter().map(|(a, _)| a.clone()).collect();
-    let (address, via) = here.get(card::confirm(Some(&answer), &addresses).ok()?)?;
+    let addresses: Vec<Address> = here.iter().map(|h| h.address.clone()).collect();
+    let Here { via, shown, .. } = here.get(card::confirm(Some(&answer), &addresses).ok()?)?;
     let (registry, url) = page(e, &l.name);
     Some(InstallLine {
         ecosystem: l.ecosystem.clone(),
@@ -585,22 +585,26 @@ fn confirmed(l: &forgust_db::install::Line, e: Ecosystem, here: &[(Address, Inst
         url,
         version: l.version.clone(),
         via: *via,
-        address: (*via != InstallVia::Project).then(|| format!("{}/{}", address.host, address.path)),
+        address: (*via != InstallVia::Project).then(|| shown.clone()),
     })
 }
 
 /// The project's addresses as registries write them: its own and those it had (Forgust leads
 /// them here), the ones it was imported from, the one its pull mirror follows.
-async fn addresses(state: &AppState, p: &Project) -> anyhow::Result<Vec<(Address, InstallVia)>> {
+async fn addresses(state: &AppState, p: &Project) -> anyhow::Result<Vec<Here>> {
+    let here = |url: &str, via| Some(Here { address: card::address(url)?, via, shown: card::shown(url)? });
     let before = forgust_db::routes::redirects_for(&state.db, "project", p.id).await?;
-    let own = std::iter::once(p.full_path.clone()).chain(before).filter_map(|path| card::address(&state.cfg.web_url(&path)));
-    let imported = forgust_db::imports::sources_of(&state.db, p.id).await?.into_iter().filter_map(|u| card::address(&u));
-    let mirrored = forgust_db::project_mirrors::pulled_from(&state.db, p.id).await?.and_then(|u| card::address(&u));
-    Ok(own
-        .map(|a| (a, InstallVia::Project))
-        .chain(imported.map(|a| (a, InstallVia::Import)))
-        .chain(mirrored.map(|a| (a, InstallVia::Mirror)))
-        .collect())
+    let own = std::iter::once(p.full_path.clone()).chain(before).filter_map(|path| here(&state.cfg.web_url(&path), InstallVia::Project));
+    let imported = forgust_db::imports::sources_of(&state.db, p.id).await?.into_iter().filter_map(|u| here(&u, InstallVia::Import));
+    let mirrored = forgust_db::project_mirrors::pulled_from(&state.db, p.id).await?.and_then(|u| here(&u, InstallVia::Mirror));
+    Ok(own.chain(imported).chain(mirrored).collect())
+}
+
+/// One of the project's addresses: as compared, how it leads here, and as the card shows it.
+struct Here {
+    address: Address,
+    via: InstallVia,
+    shown: String,
 }
 
 #[cfg(test)]

@@ -55,7 +55,7 @@ static PNPM_PACKAGES: LazyLock<Regex> = LazyLock::new(|| rx(r"(?m)^packages:"));
 static GLOBAL: LazyLock<Regex> = LazyLock::new(|| rx(r"-g\b|--global"));
 static OWNER_REPO: LazyLock<Regex> = LazyLock::new(|| rx(r"^[\w.-]+/[\w.-]+$"));
 static GITHUB: LazyLock<Regex> =
-    LazyLock::new(|| rx(r"^(?:[a-z+]+://)?(?:[^@/]+@)?(?:www\.)?github\.com[/:]([\w.-]+)/([\w.-]+?)(?:\.git)?(?:[/#?].*)?$"));
+    LazyLock::new(|| rx(r"(?i)^(?:[a-z+]+://)?(?:[^@/]+@)?(?:www\.)?github\.com[/:]([\w.-]+)/([\w.-]+?)(?:\.git)?(?:[/#?].*)?$"));
 
 /// Where a package is published.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
@@ -790,12 +790,26 @@ pub struct Address {
 /// repository: on GitHub the path's first two parts, elsewhere what comes before `/-/` (GitLab's
 /// pages and Forgust's), `#` or `?`. `None` for what leads to no repository.
 pub fn address(url: &str) -> Option<Address> {
-    let mut u = url.trim().to_lowercase();
-    if let Some(rest) = u.strip_prefix("git+") {
+    written(url).map(|a| Address { path: a.path.to_lowercase(), ..a })
+}
+
+/// The address `url` leads to as it writes it, to show: [`address`] with the path's capitals
+/// kept (`github.com/Kludex/pgtask`).
+pub fn shown(url: &str) -> Option<String> {
+    written(url).map(|a| format!("{}/{}", a.host, a.path))
+}
+
+/// [`address`], the path as written (the host in lower case).
+fn written(url: &str) -> Option<Address> {
+    fn strip<'a>(s: &'a str, prefix: &str) -> Option<&'a str> {
+        s.get(..prefix.len()).filter(|p| p.eq_ignore_ascii_case(prefix)).map(|_| &s[prefix.len()..])
+    }
+    let mut u = url.trim().to_string();
+    if let Some(rest) = strip(&u, "git+") {
         u = rest.to_string();
     }
     for (short, host) in [("github:", "github.com"), ("gitlab:", "gitlab.com"), ("bitbucket:", "bitbucket.org")] {
-        if let Some(rest) = u.strip_prefix(short) {
+        if let Some(rest) = strip(&u, short) {
             u = format!("https://{host}/{rest}");
             break;
         }
@@ -815,10 +829,15 @@ pub fn address(url: &str) -> Option<Address> {
         // user@host:path, or host/path
         None => u.split_once('@').map_or(u.as_str(), |(_, rest)| rest).split_once([':', '/'])?,
     };
-    let host = host.strip_prefix("www.").unwrap_or(host);
+    let host = host.to_lowercase();
+    let host = host.strip_prefix("www.").unwrap_or(&host);
     let path = path.split(['#', '?']).next().unwrap_or_default();
     let path = path.split("/-/").next().unwrap_or_default().trim_matches('/');
-    let path = path.strip_suffix(".git").unwrap_or(path);
+    let path = path
+        .len()
+        .checked_sub(4)
+        .and_then(|i| path.get(i..).filter(|e| e.eq_ignore_ascii_case(".git")).map(|_| &path[..i]))
+        .unwrap_or(path);
     // GitHub's that the first pattern refused lead nowhere
     if host.is_empty() || host == "github.com" || path.is_empty() {
         return None;
@@ -1304,6 +1323,10 @@ mod tests {
         for (url, path) in cases {
             assert_eq!(address(url).filter(|a| a.host == "github.com").map(|a| a.path), path.map(str::to_string), "{url}");
         }
+        // compared in lower case, shown as written
+        assert_eq!(shown("git+https://github.com/Kludex/pgtask.git").as_deref(), Some("github.com/Kludex/pgtask"));
+        assert_eq!(shown("ssh://git@Forge.Example.com:2222/Acme/Shop.GIT").as_deref(), Some("forge.example.com/Acme/Shop"));
+        assert_eq!(address("https://github.com/Kludex/pgtask"), address("github:kludex/PGTASK"));
     }
 
     #[test]

@@ -39,8 +39,8 @@ const INSTALL_WIDGET: S["InstallLine"] = {
   address: "github.com/acme/shop",
 };
 
-/** A monorepo's packages, each confirmed by the address the project was imported from: said once,
- *  the card folded after three. */
+/** A monorepo's packages, each confirmed by the address the project was imported from (in the
+ *  tip beside each registry), the card folded after three. */
 const INSTALL_PACKAGES: S["InstallLine"][] = ["shop", "cart", "checkout", "payments", "search"].map((n) => ({
   ...INSTALL_WIDGET,
   name: `@acme/${n}`,

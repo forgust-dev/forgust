@@ -229,7 +229,7 @@ test("Install: each command its registry confirms, with Copy; a Maintainer hides
   await expect(install.locator("code")).toHaveText(["cargo install tool", "npm install @acme/widget"]);
   // its registry's page, the version an install gets; where it was imported from, when it says so
   await expect(install.getByRole("link", { name: "crates.io · 1.2.0" })).toHaveAttribute("href", "https://crates.io/crates/tool");
-  await expect(install).toContainText("npm · 2.0.0 · for github.com/acme/widget, where this project was imported from");
+  await expect(install.locator(".install-via")).toHaveAttribute("title", "For github.com/acme/widget, where this project was imported from");
   // first of the side cards; on a phone, after For you and before Where it is
   if (!isMobile(page)) await expect(page.locator(".overview-side > section").first()).toHaveClass(/install-card/);
   await page.context().grantPermissions(["clipboard-read", "clipboard-write"]);
@@ -244,9 +244,9 @@ test("Install: each command its registry confirms, with Copy; a Maintainer hides
   await remove();
 });
 
-// A long card: the address its commands all name, once under them; three commands, the others on
-// asking, a Maintainer's hidden ones last.
-test("Install: the address once, a long card folds", async ({ page }) => {
+// A long card: the address each command names in its tip; three commands, the others on asking, a
+// Maintainer's hidden ones last.
+test("Install: the address in a tip, a long card folds", async ({ page }) => {
   const { project, web, remove } = await freshProject(page, "install-long", { "README.md": "# Tools\n" }, { visibility: "public" });
   const line = (n: string) => ({
     ecosystem: "npm",
@@ -264,7 +264,7 @@ test("Install: the address once, a long card folds", async ({ page }) => {
   const install = page.getByRole("region", { name: "Install" });
   await expect(install.locator("code")).toHaveText(["npm install @acme/a", "npm install @acme/b", "npm install @acme/c"]);
   await expect(install.locator(".install-source > span").first()).toHaveText("npm · 1.0.0");
-  await expect(install.locator(".install-from")).toHaveText("For github.com/acme/tools, which this project mirrors");
+  await expect(install.locator(".install-via").first()).toHaveAttribute("title", "For github.com/acme/tools, which this project mirrors");
   const more = install.getByRole("button", { name: "Show 3 more commands" });
   await expect(more).toHaveAttribute("aria-expanded", "false");
   await more.click();
