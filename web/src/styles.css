@@ -3931,6 +3931,9 @@ kbd {
   color: var(--text-muted);
   font-size: 12.5px;
 }
+.install-add {
+  margin-top: 12px;
+}
 @media (max-width: 900px) {
   .repo-layout {
     grid-template-columns: minmax(0, 1fr);

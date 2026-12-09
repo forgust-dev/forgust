@@ -31,7 +31,8 @@ pub struct NewLine {
     pub command: String,
 }
 
-/// Record what was read at `commit_sha`: its commands replace the project's, in their order.
+/// Record what was read at `commit_sha`: its commands replace the project's, in their order,
+/// followed by those of the packages a Maintainer added (see [`sync_added`]).
 pub async fn record(conn: &mut PgConnection, project_id: i64, commit_sha: &str, incomplete: Option<&str>, lines: &[NewLine]) -> Result<()> {
     sqlx::query!(
         "INSERT INTO install_reads (project_id, commit_sha, incomplete) VALUES ($1, $2, $3)
@@ -56,7 +57,82 @@ pub async fn record(conn: &mut PgConnection, project_id: i64, commit_sha: &str, 
     )
     .execute(&mut *conn)
     .await?;
+    sync_added(conn, project_id).await
+}
+
+/// The commands of the packages a Maintainer added, after those read: each one no command
+/// read already gives, in the order they were added.
+pub async fn sync_added(conn: &mut PgConnection, project_id: i64) -> Result<()> {
+    sqlx::query!("DELETE FROM install_lines WHERE project_id = $1 AND added", project_id).execute(&mut *conn).await?;
+    sqlx::query!(
+        "INSERT INTO install_lines (project_id, position, ecosystem, name, usage, command, added)
+         SELECT $1, (SELECT coalesce(max(position), 0) FROM install_lines WHERE project_id = $1)
+                    + (row_number() OVER (ORDER BY a.added_at, a.ecosystem, a.name, a.usage))::int,
+                a.ecosystem, a.name, a.usage, a.command, true
+           FROM install_added a
+          WHERE a.project_id = $1
+            AND NOT EXISTS (SELECT 1 FROM install_lines l
+                             WHERE l.project_id = a.project_id AND l.ecosystem = a.ecosystem AND l.name = a.name AND l.usage = a.usage)",
+        project_id
+    )
+    .execute(&mut *conn)
+    .await?;
     Ok(())
+}
+
+/// A package a Maintainer adds to the card.
+pub struct NewAdded<'a> {
+    pub ecosystem: &'a str,
+    pub name: &'a str,
+    pub usage: &'a str,
+    pub command: &'a str,
+    pub added_by: i64,
+}
+
+/// Add a package to the project's card; false: it was already.
+pub async fn add(conn: &mut PgConnection, project_id: i64, a: &NewAdded<'_>) -> Result<bool> {
+    let added = sqlx::query!(
+        "INSERT INTO install_added (project_id, ecosystem, name, usage, command, added_by) VALUES ($1, $2, $3, $4, $5, $6)
+         ON CONFLICT DO NOTHING",
+        project_id,
+        a.ecosystem,
+        a.name,
+        a.usage,
+        a.command,
+        a.added_by
+    )
+    .execute(&mut *conn)
+    .await?
+    .rows_affected()
+        > 0;
+    if added {
+        sync_added(conn, project_id).await?;
+    }
+    Ok(added)
+}
+
+/// Take back a package a Maintainer added; false: it was not.
+pub async fn remove_added(conn: &mut PgConnection, project_id: i64, ecosystem: &str, name: &str, usage: &str) -> Result<bool> {
+    let removed = sqlx::query!(
+        "DELETE FROM install_added WHERE project_id = $1 AND ecosystem = $2 AND name = $3 AND usage = $4",
+        project_id,
+        ecosystem,
+        name,
+        usage
+    )
+    .execute(&mut *conn)
+    .await?
+    .rows_affected()
+        > 0;
+    if removed {
+        sync_added(conn, project_id).await?;
+    }
+    Ok(removed)
+}
+
+/// How many packages Maintainers added to the project's card.
+pub async fn added_count(e: impl PgExecutor<'_>, project_id: i64) -> Result<i64> {
+    sqlx::query_scalar!(r#"SELECT count(*) AS "n!" FROM install_added WHERE project_id = $1"#, project_id).fetch_one(e).await
 }
 
 /// A command of a project, with what its registry last answered about the name (nothing:
@@ -75,6 +151,8 @@ pub struct Line {
     pub tried_at: Option<DateTime<Utc>>,
     pub failing_since: Option<DateTime<Utc>>,
     pub hidden: bool,
+    /// A Maintainer added its package (it may be read from the default branch too).
+    pub added: bool,
 }
 
 /// A project's commands, in their order.
@@ -82,7 +160,9 @@ pub async fn lines(e: impl PgExecutor<'_>, project_id: i64) -> Result<Vec<Line>>
     sqlx::query_as!(
         Line,
         r#"SELECT l.ecosystem, l.name, l.usage, l.command, a.found, a.version, coalesce(a.urls, '{}') AS "urls!", a.unusable,
-                  a.answered_at, a.tried_at AS "tried_at?", a.failing_since, (h.name IS NOT NULL) AS "hidden!"
+                  a.answered_at, a.tried_at AS "tried_at?", a.failing_since, (h.name IS NOT NULL) AS "hidden!",
+                  EXISTS (SELECT 1 FROM install_added d
+                           WHERE d.project_id = l.project_id AND d.ecosystem = l.ecosystem AND d.name = l.name AND d.usage = l.usage) AS "added!"
              FROM install_lines l
              LEFT JOIN registry_answers a ON a.ecosystem = l.ecosystem AND a.name = l.name
              LEFT JOIN install_hidden h ON h.project_id = l.project_id AND h.ecosystem = l.ecosystem AND h.name = l.name

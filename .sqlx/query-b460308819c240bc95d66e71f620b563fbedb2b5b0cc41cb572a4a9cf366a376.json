@@ -1,0 +1,14 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "DELETE FROM install_lines WHERE project_id = $1 AND added",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Int8"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "b460308819c240bc95d66e71f620b563fbedb2b5b0cc41cb572a4a9cf366a376"
+}

@@ -4235,6 +4235,36 @@
         }
       }
     },
+    "/api/v1/projects/{id}/install/added": {
+      "put": {
+        "tags": [
+          "projects"
+        ],
+        "summary": "Add a package to the Install card by hand, one its README does not name, or take it back\n(Maintainers, while the card is on; 10 at most). Its command shows only while its registry\nsays the package is this project's, as a command read from the default branch does.",
+        "operationId": "add",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AddInstallPackage"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InstallCard"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/projects/{id}/install/hidden": {
       "put": {
         "tags": [
@@ -10255,6 +10285,34 @@
           }
         }
       },
+      "AddInstallPackage": {
+        "type": "object",
+        "description": "A package to add to the Install card by hand, or to take back.",
+        "required": [
+          "ecosystem",
+          "name",
+          "usage",
+          "added"
+        ],
+        "properties": {
+          "added": {
+            "type": "boolean",
+            "description": "True adds it, false takes it back."
+          },
+          "ecosystem": {
+            "type": "string",
+            "description": "`cargo`, `npm` or `pypi`."
+          },
+          "name": {
+            "type": "string",
+            "description": "The package's name on its registry."
+          },
+          "usage": {
+            "type": "string",
+            "description": "`command` (a command to run, installed for the user) or `library` (added to a project)."
+          }
+        }
+      },
       "AddKey": {
         "type": "object",
         "required": [
@@ -15947,9 +16005,14 @@
         "required": [
           "lines",
           "hidden",
-          "unconfirmed"
+          "unconfirmed",
+          "editable"
         ],
         "properties": {
+          "editable": {
+            "type": "boolean",
+            "description": "The viewer may hide, add and take back commands: a Maintainer, while the card is on."
+          },
           "hidden": {
             "type": "array",
             "items": {
@@ -15990,9 +16053,14 @@
           "command",
           "registry",
           "url",
-          "via"
+          "via",
+          "added"
         ],
         "properties": {
+          "added": {
+            "type": "boolean",
+            "description": "A Maintainer added its package by hand (they may take it back)."
+          },
           "address": {
             "type": [
               "string",
@@ -16062,9 +16130,14 @@
           "registry",
           "url",
           "reason",
-          "addresses"
+          "addresses",
+          "added"
         ],
         "properties": {
+          "added": {
+            "type": "boolean",
+            "description": "A Maintainer added its package by hand (they may take it back)."
+          },
           "addresses": {
             "type": "array",
             "items": {

@@ -2393,6 +2393,27 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/projects/{id}/install/added": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Add a package to the Install card by hand, one its README does not name, or take it back
+         *     (Maintainers, while the card is on; 10 at most). Its command shows only while its registry
+         *     says the package is this project's, as a command read from the default branch does.
+         */
+        put: operations["add"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/projects/{id}/install/hidden": {
         parameters: {
             query?: never;
@@ -5974,6 +5995,17 @@ export interface components {
             /** @description The armored public key (`gpg --armor --export <id>`). */
             key: string;
         };
+        /** @description A package to add to the Install card by hand, or to take back. */
+        AddInstallPackage: {
+            /** @description True adds it, false takes it back. */
+            added: boolean;
+            /** @description `cargo`, `npm` or `pypi`. */
+            ecosystem: string;
+            /** @description The package's name on its registry. */
+            name: string;
+            /** @description `command` (a command to run, installed for the user) or `library` (added to a project). */
+            usage: string;
+        };
         AddKey: {
             /** Format: date-time */
             expires_at?: string | null;
@@ -7812,6 +7844,8 @@ export interface components {
         };
         /** @description A project's Install card. */
         InstallCard: {
+            /** @description The viewer may hide, add and take back commands: a Maintainer, while the card is on. */
+            editable: boolean;
             /** @description The commands a Maintainer hid: for Maintainers only (empty for everyone else). */
             hidden: components["schemas"]["InstallLine"][];
             /**
@@ -7829,6 +7863,8 @@ export interface components {
         };
         /** @description A command of the Install card, confirmed by its registry. */
         InstallLine: {
+            /** @description A Maintainer added its package by hand (they may take it back). */
+            added: boolean;
             /** @description That address (`host/path`), when it is not this project's own. */
             address?: string | null;
             /** @description What to run. */
@@ -7855,6 +7891,8 @@ export interface components {
         InstallReason: "pending" | "missing" | "no_address" | "elsewhere" | "yanked" | "no_files" | "deprecated" | "failing";
         /** @description A command read from the default branch that the card does not show, and why. */
         InstallUnconfirmed: {
+            /** @description A Maintainer added its package by hand (they may take it back). */
+            added: boolean;
             /** @description `elsewhere`: the addresses the registry names instead (`host/path`). */
             addresses: string[];
             /** @description What it would run. */
@@ -14676,6 +14714,29 @@ export interface operations {
             cookie?: never;
         };
         requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["InstallCard"];
+                };
+            };
+        };
+    };
+    add: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AddInstallPackage"];
+            };
+        };
         responses: {
             200: {
                 headers: {

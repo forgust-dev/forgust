@@ -26,6 +26,7 @@ const INSTALL_TOOL: S["InstallLine"] = {
   version: "1.4.2",
   via: "project",
   address: null,
+  added: false,
 };
 const INSTALL_WIDGET: S["InstallLine"] = {
   ecosystem: "npm",
@@ -37,6 +38,7 @@ const INSTALL_WIDGET: S["InstallLine"] = {
   version: "2.0.0",
   via: "import",
   address: "github.com/acme/shop",
+  added: false,
 };
 
 /** What its Maintainers see of a command its registry does not confirm: PyPI names no address. */
@@ -49,6 +51,7 @@ const INSTALL_UNCONFIRMED: S["InstallUnconfirmed"] = {
   url: "#ui",
   reason: "no_address",
   addresses: [],
+  added: false,
 };
 
 /** A monorepo's packages, each confirmed by the address the project was imported from (in the
@@ -292,13 +295,17 @@ export function UiKit() {
             </button>
           </div>
           <div style={{ width: 300 }}>
-            <InstallCard card={{ lines: [INSTALL_TOOL, INSTALL_WIDGET], hidden: [], unconfirmed: [] }} />
+            <InstallCard card={{ lines: [INSTALL_TOOL, INSTALL_WIDGET], hidden: [], unconfirmed: [], editable: false }} />
           </div>
           <div style={{ width: 300 }}>
-            <InstallCard card={{ lines: [INSTALL_TOOL], hidden: [INSTALL_WIDGET], unconfirmed: [INSTALL_UNCONFIRMED] }} onHide={async () => {}} />
+            <InstallCard
+              card={{ lines: [INSTALL_TOOL, { ...INSTALL_TOOL, name: "shop-util", command: "cargo add shop-util", usage: "library", added: true }], hidden: [INSTALL_WIDGET], unconfirmed: [INSTALL_UNCONFIRMED], editable: true }}
+              onHide={async () => {}}
+              onAdd={async () => {}}
+            />
           </div>
           <div style={{ width: 300 }}>
-            <InstallCard card={{ lines: INSTALL_PACKAGES, hidden: [], unconfirmed: [] }} />
+            <InstallCard card={{ lines: INSTALL_PACKAGES, hidden: [], unconfirmed: [], editable: false }} />
           </div>
           <div style={{ width: 300 }}>
             <ActivityCard web="#ui" branch="main" c={ACTIVITY} charts={charts} />

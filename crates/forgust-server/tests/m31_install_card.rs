@@ -413,3 +413,73 @@ async fn what_maintainers_are_told(pool: sqlx::PgPool) {
     assert_eq!((card["lines"].clone(), card["incomplete"].as_str()), (json!([]), Some("a file too large")), "{card}");
     assert!(visitor.ok_get(&path).await["incomplete"].is_null());
 }
+
+/// A Maintainer adds a package the README does not name: shown once its registry says it is
+/// this project's, kept across pushes, taken back. Not on a private project.
+#[sqlx::test(migrator = "forgust_db::MIGRATOR")]
+async fn packages_added_by_hand(pool: sqlx::PgPool) {
+    let (registry, url) = Registry::start().await;
+    let srv = server(pool, &url).await;
+    let owner = srv.user("olivia", false).await;
+    let at = format!("{}/olivia/tools", srv.base);
+    registry.confirm_all(&at);
+    let crate_at = |repository: &str| json!({ "crate": { "max_stable_version": "1.0.0", "repository": repository }, "versions": [{ "yanked": false }] });
+    registry.set("/api/v1/crates/tool-util", 200, crate_at(&at), "\"u1\"");
+    registry.set("/api/v1/crates/stranger", 200, crate_at("https://github.com/someone/else"), "\"x1\"");
+    let id = push_tools(&srv, &owner, "tools", "public").await;
+    wait_jobs(&srv.state).await;
+    let path = format!("/api/v1/projects/{id}/install");
+    let add = |name: &str, added: bool| json!({ "ecosystem": "cargo", "name": name, "usage": "library", "added": added });
+    let card = owner.ok_get(&path).await;
+    assert_eq!(card["editable"], true);
+    assert_eq!(Client::new(&srv.base).ok_get(&path).await["editable"], false);
+
+    // pending until its registry answers, then on the card for everyone
+    let card = owner.ok_put(&format!("{path}/added"), add("tool-util", true)).await;
+    assert!(card["unconfirmed"].as_array().unwrap().iter().any(|u| u["name"] == "tool-util" && u["added"] == true), "{card}");
+    wait_jobs(&srv.state).await;
+    let all = ["cargo install tool", "npm install @acme/widget", "pip install pytool", "cargo add tool-util"];
+    let card = owner.ok_get(&path).await;
+    assert_eq!(commands(&card["lines"]), all, "{card}");
+    assert_eq!((card["lines"][3]["added"].as_bool(), card["lines"][0]["added"].as_bool()), (Some(true), Some(false)));
+    let visitor = Client::new(&srv.base);
+    assert_eq!(commands(&visitor.ok_get(&path).await["lines"]), all);
+
+    // someone else's package: not shown, and its Maintainers told why
+    owner.ok_put(&format!("{path}/added"), add("stranger", true)).await;
+    wait_jobs(&srv.state).await;
+    let card = owner.ok_get(&path).await;
+    assert_eq!(commands(&card["lines"]), all);
+    let stranger = card["unconfirmed"].as_array().unwrap().iter().find(|u| u["name"] == "stranger").unwrap().clone();
+    assert_eq!((stranger["reason"].as_str(), stranger["added"].as_bool()), (Some("elsewhere"), Some(true)));
+    assert_eq!(commands(&visitor.ok_get(&path).await["lines"]), all);
+
+    // a push reads the default branch again: what was added stays
+    let work = srv.work_dir("tools");
+    std::fs::write(
+        work.join("README.md"),
+        "# Tools\n\n    cargo install tool\n    npm install @acme/widget\n    pip install pytool\n\nMore soon.\n",
+    )
+    .unwrap();
+    must(git(&work, &["commit", "-qam", "more soon"]).await);
+    must(git(&work, &["push", "-q", &srv.http_url("olivia", "olivia/tools"), "main"]).await);
+    wait_jobs(&srv.state).await;
+    assert_eq!(commands(&owner.ok_get(&path).await["lines"]), all);
+
+    // a name no registry can have, someone who is not a Maintainer: refused
+    assert_eq!(owner.put(&format!("{path}/added"), add("not a name", true)).await.0, 400);
+    let rita = srv.user("rita", false).await;
+    assert_eq!(rita.put(&format!("{path}/added"), add("rita-tool", true)).await.0, 403);
+
+    // taken back, and traced
+    let card = owner.ok_put(&format!("{path}/added"), add("tool-util", false)).await;
+    assert_eq!(commands(&card["lines"]), &all[..3]);
+    assert_eq!(srv.audit_events("install_package_added").await.len(), 2);
+    let removed = srv.audit_events("install_package_removed").await;
+    assert_eq!((removed.len(), removed[0].2["name"].as_str()), (1, Some("tool-util")));
+
+    // not on a private project's card
+    let private = push_tools(&srv, &owner, "secret", "private").await;
+    let (status, _) = owner.put(&format!("/api/v1/projects/{private}/install/added"), add("tool-util", true)).await;
+    assert_eq!(status, 400);
+}

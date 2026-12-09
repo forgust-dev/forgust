@@ -217,7 +217,7 @@ test("Install: each command its registry confirms, with Copy; a Maintainer hides
     address: "github.com/acme/widget",
   };
   let hidden: string[] = [];
-  const card = () => ({ lines: [tool, widget].filter((l) => !hidden.includes(l.name)), hidden: [tool, widget].filter((l) => hidden.includes(l.name)), unconfirmed: [] });
+  const card = () => ({ lines: [tool, widget].filter((l) => !hidden.includes(l.name)), hidden: [tool, widget].filter((l) => hidden.includes(l.name)), unconfirmed: [], editable: true });
   await page.route(`**/api/v1/projects/${project.id}/install`, (route) => route.fulfill({ json: card() }));
   await page.route(`**/api/v1/projects/${project.id}/install/hidden`, (route) => {
     const body = route.request().postDataJSON();
@@ -258,7 +258,7 @@ test("Install: why a command is not shown", async ({ page }) => {
     addresses: [],
   };
   await page.route(`**/api/v1/projects/${project.id}/install`, (route) =>
-    route.fulfill({ json: { lines: [], hidden: [], unconfirmed: [unconfirmed], incomplete: "a file too large" } }),
+    route.fulfill({ json: { lines: [], hidden: [], unconfirmed: [unconfirmed], incomplete: "a file too large", editable: true } }),
   );
   await page.goto(web);
   const install = page.getByRole("region", { name: "Install" });
@@ -269,6 +269,47 @@ test("Install: why a command is not shown", async ({ page }) => {
   // nothing to copy or hide: it is not on the card
   await expect(install.locator(".install-unconfirmed").getByRole("button")).toHaveCount(0);
   await expect(install.locator(".install-note")).toHaveText("A file the card reads is over 4 MiB, so nothing was read: commands may be missing.");
+  await remove();
+});
+
+// A Maintainer adds a package its README does not name, and takes it back.
+test("Install: a package added by hand", async ({ page }) => {
+  const { project, web, remove } = await freshProject(page, "install-add", { "README.md": "# Tools\n" }, { visibility: "public" });
+  let lines: unknown[] = [];
+  const card = () => ({ lines, hidden: [], unconfirmed: [], editable: true });
+  await page.route(`**/api/v1/projects/${project.id}/install`, (route) => route.fulfill({ json: card() }));
+  await page.route(`**/api/v1/projects/${project.id}/install/added`, (route) => {
+    const body = route.request().postDataJSON();
+    lines = body.added
+      ? [
+          {
+            ecosystem: body.ecosystem,
+            name: body.name,
+            usage: body.usage,
+            command: `cargo add ${body.name}`,
+            registry: "crates.io",
+            url: `https://crates.io/crates/${body.name}`,
+            version: "1.0.0",
+            via: "project",
+            address: null,
+            added: true,
+          },
+        ]
+      : [];
+    return route.fulfill({ json: card() });
+  });
+  await page.goto(web);
+  const install = page.getByRole("region", { name: "Install" });
+  await expect(install.locator(".install-note")).toHaveText("No package found in the default branch's manifests and README.");
+  await install.getByRole("button", { name: "Add a package" }).click();
+  const dialog = page.getByRole("dialog", { name: "Add a package" });
+  await dialog.getByLabel("Package name").fill("tool-util");
+  await dialog.getByRole("button", { name: "Add package" }).click();
+  await expect(dialog).toBeHidden();
+  await expect(install.locator("code")).toHaveText("cargo add tool-util");
+  await expect(install.locator(".install-source > span")).toContainText("added by hand");
+  await install.getByRole("button", { name: "Remove cargo add tool-util from the card" }).click();
+  await expect(install.locator("code")).toHaveCount(0);
   await remove();
 });
 
@@ -287,7 +328,7 @@ test("Install: the address in a tip, a long card folds", async ({ page }) => {
     via: "mirror",
     address: "github.com/acme/tools",
   });
-  await page.route(`**/api/v1/projects/${project.id}/install`, (route) => route.fulfill({ json: { lines: ["a", "b", "c", "d", "e"].map(line), hidden: [line("f")], unconfirmed: [] } }));
+  await page.route(`**/api/v1/projects/${project.id}/install`, (route) => route.fulfill({ json: { lines: ["a", "b", "c", "d", "e"].map(line), hidden: [line("f")], unconfirmed: [], editable: true } }));
   await page.goto(web);
   const install = page.getByRole("region", { name: "Install" });
   await expect(install.locator("code")).toHaveText(["npm install @acme/a", "npm install @acme/b", "npm install @acme/c"]);

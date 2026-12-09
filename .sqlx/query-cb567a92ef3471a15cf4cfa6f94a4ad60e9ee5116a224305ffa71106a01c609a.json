@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT l.ecosystem, l.name, l.usage, l.command, a.found, a.version, coalesce(a.urls, '{}') AS \"urls!\", a.unusable,\n                  a.answered_at, a.tried_at AS \"tried_at?\", a.failing_since, (h.name IS NOT NULL) AS \"hidden!\"\n             FROM install_lines l\n             LEFT JOIN registry_answers a ON a.ecosystem = l.ecosystem AND a.name = l.name\n             LEFT JOIN install_hidden h ON h.project_id = l.project_id AND h.ecosystem = l.ecosystem AND h.name = l.name\n            WHERE l.project_id = $1\n            ORDER BY l.position",
+  "query": "SELECT l.ecosystem, l.name, l.usage, l.command, a.found, a.version, coalesce(a.urls, '{}') AS \"urls!\", a.unusable,\n                  a.answered_at, a.tried_at AS \"tried_at?\", a.failing_since, (h.name IS NOT NULL) AS \"hidden!\",\n                  EXISTS (SELECT 1 FROM install_added d\n                           WHERE d.project_id = l.project_id AND d.ecosystem = l.ecosystem AND d.name = l.name AND d.usage = l.usage) AS \"added!\"\n             FROM install_lines l\n             LEFT JOIN registry_answers a ON a.ecosystem = l.ecosystem AND a.name = l.name\n             LEFT JOIN install_hidden h ON h.project_id = l.project_id AND h.ecosystem = l.ecosystem AND h.name = l.name\n            WHERE l.project_id = $1\n            ORDER BY l.position",
   "describe": {
     "columns": [
       {
@@ -124,6 +124,12 @@
         "name": "hidden!",
         "type_info": "Bool",
         "origin": "Expression"
+      },
+      {
+        "ordinal": 12,
+        "name": "added!",
+        "type_info": "Bool",
+        "origin": "Expression"
       }
     ],
     "parameters": {
@@ -143,8 +149,9 @@
       true,
       false,
       true,
+      null,
       null
     ]
   },
-  "hash": "bd0429aba7c9b68c519bd5177fc6785f87a25c2626c63cbc83b2afa3a48f3973"
+  "hash": "cb567a92ef3471a15cf4cfa6f94a4ad60e9ee5116a224305ffa71106a01c609a"
 }

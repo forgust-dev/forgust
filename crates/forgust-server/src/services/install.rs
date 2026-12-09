@@ -44,6 +44,8 @@ const FRESH: chrono::TimeDelta = chrono::TimeDelta::days(1);
 const RETRY: chrono::TimeDelta = chrono::TimeDelta::hours(1);
 /// A command whose registry has failed for this long is not shown any more.
 const KEPT: chrono::TimeDelta = chrono::TimeDelta::days(7);
+/// The most packages Maintainers may add to a card by hand.
+pub const MAX_ADDED: i64 = 10;
 /// The time between two requests to a registry.
 const PACE: Duration = Duration::from_secs(1);
 const TIMEOUT: Duration = Duration::from_secs(15);
@@ -65,6 +67,8 @@ pub struct InstallCard {
     /// Why the default branch could not be read whole (`too many files`, `a file too large`, `a
     /// link that leads nowhere`, `no map`), when it could not: for Maintainers only.
     pub incomplete: Option<String>,
+    /// The viewer may hide, add and take back commands: a Maintainer, while the card is on.
+    pub editable: bool,
 }
 
 /// A command read from the default branch that the card does not show, and why.
@@ -89,6 +93,8 @@ pub struct InstallUnconfirmed {
     pub message: Option<String>,
     /// `failing`: since when the registry fails.
     pub since: Option<DateTime<Utc>>,
+    /// A Maintainer added its package by hand (they may take it back).
+    pub added: bool,
 }
 
 /// Why a command read is not on the card.
@@ -134,6 +140,8 @@ pub struct InstallLine {
     pub via: InstallVia,
     /// That address (`host/path`), when it is not this project's own.
     pub address: Option<String>,
+    /// A Maintainer added its package by hand (they may take it back).
+    pub added: bool,
 }
 
 /// What makes a package this project's: the address its registry declares.
@@ -171,8 +179,27 @@ async fn queue(state: &AppState, project_id: i64, job: crate::jobs::JobRequest, 
     }
 }
 
+/// A package a Maintainer names, if its registry may have it: its command.
+pub fn added_command(ecosystem: &str, name: &str, usage: &str) -> Option<String> {
+    let e = self::ecosystem(ecosystem)?;
+    let usage = match usage {
+        "command" => Usage::Command,
+        "library" => Usage::Library,
+        _ => return None,
+    };
+    valid(e, name).then(|| card::command(e, usage, name))
+}
+
+/// Ask the registries about the project's names now, while the card is on (a package added).
+pub async fn ask_now(state: &AppState, p: &Project) -> anyhow::Result<()> {
+    if on(state, p).await? {
+        queue_ask(state, p.id).await;
+    }
+    Ok(())
+}
+
 /// Whether the card is on for the project now: public, and Admin > Settings has it on.
-async fn on(state: &AppState, p: &Project) -> anyhow::Result<bool> {
+pub(crate) async fn on(state: &AppState, p: &Project) -> anyhow::Result<bool> {
     Ok(p.visibility == forgust_db::visibility::PUBLIC && forgust_db::settings::install_card_enabled(&state.db).await?)
 }
 
@@ -584,6 +611,7 @@ pub async fn card(state: &AppState, p: &Project, maintainer: bool) -> anyhow::Re
     if !on(state, p).await? {
         return Ok(out);
     }
+    out.editable = maintainer;
     let Some(read) = forgust_db::install::read(&state.db, p.id).await? else {
         // never read (a project from before the card): now, and its event brings it
         queue_read(state, p.id).await;
@@ -630,6 +658,7 @@ fn judge(l: &forgust_db::install::Line, e: Ecosystem, here: &[Here], now: DateTi
         addresses,
         message,
         since,
+        added: l.added,
     };
     let failing = l.failing_since.filter(|f| now - *f > KEPT);
     match l.found {
@@ -677,6 +706,7 @@ fn judge(l: &forgust_db::install::Line, e: Ecosystem, here: &[Here], now: DateTi
         version: l.version.clone(),
         via: *via,
         address: (*via != InstallVia::Project).then(|| shown.clone()),
+        added: l.added,
     })
 }
 

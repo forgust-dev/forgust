@@ -17,6 +17,7 @@ import {
   HardDrive,
   History as HistoryIcon,
   Info,
+  Plus,
   Lock,
   Milestone as MilestoneIcon,
   RefreshCw,
@@ -28,7 +29,9 @@ import {
   Users as UsersIcon,
 } from "lucide-react";
 import { api, botName, bytes, encPath, filesLink, listAnd, plural, qs, refLink, refName, timeAgo, type S } from "../../api/client";
-import { Avatar, awaiting, Badge, CopyIcon, Spinner, StateBadge, Tile, useCopy } from "../../components/ui";
+import { AS_TYPED, Avatar, awaiting, Badge, CopyIcon, ErrorBox, Field, Spinner, StateBadge, Tile, useCopy } from "../../components/ui";
+import { Select } from "../../components/controls";
+import { FormActions, FormDialog } from "../../components/FormDialog";
 import { day } from "../../components/numbers";
 import { chunk, useChunk } from "../../lazy";
 import { useProjectEvents } from "../../shell/live";
@@ -233,7 +236,13 @@ function CodeOverview({ ctx }: { ctx: Ctx }) {
         {readme.data && <ReadmeCard ctx={ctx} gitRef={ref} readme={readme.data} />}
       </div>
       <div className="overview-side">
-        {install.data && <InstallCard card={install.data} onHide={p.can_admin ? install.hide : undefined} />}
+        {install.data && (
+          <InstallCard
+            card={install.data}
+            onHide={install.data.editable ? install.hide : undefined}
+            onAdd={install.data.editable ? install.setAdded : undefined}
+          />
+        )}
         <ActivityCard web={ctx.web} branch={ref} c={contributors.data} charts={charts} last={entries.root.data?.last_commit} />
         <WhereItIs
           ctx={ctx}
@@ -575,8 +584,17 @@ function useInstall(ctx: Ctx) {
       toast.error(e);
     }
   };
-  return { ...q, hide };
+  /** add a package by hand, or take it back: throws what the server refused */
+  const setAdded = async (pkg: Package, added: boolean) => {
+    const card = await api.put<S["InstallCard"]>(`/projects/${ctx.p.id}/install/added`, { ...pkg, added });
+    qc.setQueryData(key, card);
+  };
+  return { ...q, hide, setAdded };
 }
+
+/** A package a Maintainer adds to the Install card by hand. */
+type Package = { ecosystem: string; name: string; usage: string };
+type SetAdded = (pkg: Package, added: boolean) => Promise<void>;
 
 /** The most commands the Install card shows before the others are asked for (one more is shown
  *  whole): the cards under it stay in sight. */
@@ -590,16 +608,28 @@ const INSTALL_SHOWN = 3;
  * from, in a tip beside the registry. Four commands at most are shown whole, else the first
  * three and the others on asking. A Maintainer hides one from visitors (it stays listed for
  * them, after the others) and shows it again; whether the card folds is the visitors' card's.
- * No card without one.
+ * Its Maintainers also see the commands their registry does not confirm, each with why, and why
+ * the default branch could not be read whole; they add a package by name (confirmed the same
+ * way) and take it back. No card without one, but for them.
  */
-export function InstallCard({ card, onHide }: { card: S["InstallCard"]; onHide?: (l: S["InstallLine"], hidden: boolean) => Promise<void> }) {
+export function InstallCard({
+  card,
+  onHide,
+  onAdd,
+}: {
+  card: S["InstallCard"];
+  onHide?: (l: S["InstallLine"], hidden: boolean) => Promise<void>;
+  onAdd?: SetAdded;
+}) {
   const [open, setOpen] = useState(false);
-  if (card.lines.length === 0 && card.hidden.length === 0 && card.unconfirmed.length === 0 && !card.incomplete) return null;
-  const key = (l: { ecosystem: string; name: string; usage: string }) => `${l.ecosystem}:${l.name}:${l.usage}`;
+  const [adding, setAdding] = useState(false);
+  const empty = card.lines.length === 0 && card.hidden.length === 0 && card.unconfirmed.length === 0;
+  if (empty && !card.incomplete && !onAdd) return null;
+  const key = (l: Package) => `${l.ecosystem}:${l.name}:${l.usage}`;
   const rows = [
-    ...card.lines.map((l) => <InstallRow key={key(l)} l={l} hidden={false} onHide={onHide} />),
-    ...card.hidden.map((l) => <InstallRow key={key(l)} l={l} hidden onHide={onHide} />),
-    ...card.unconfirmed.map((u) => <UnconfirmedRow key={key(u)} u={u} />),
+    ...card.lines.map((l) => <InstallRow key={key(l)} l={l} hidden={false} onHide={onHide} onAdd={onAdd} />),
+    ...card.hidden.map((l) => <InstallRow key={key(l)} l={l} hidden onHide={onHide} onAdd={onAdd} />),
+    ...card.unconfirmed.map((u) => <UnconfirmedRow key={key(u)} u={u} onAdd={onAdd} />),
   ];
   const folds = card.lines.length > INSTALL_SHOWN + 1;
   return (
@@ -613,7 +643,94 @@ export function InstallCard({ card, onHide }: { card: S["InstallCard"]; onHide?:
         </button>
       )}
       {card.incomplete && <p className="install-note">{incompleteText(card.incomplete)}</p>}
+      {onAdd && (
+        <>
+          {empty && !card.incomplete && <p className="install-note">No package found in the default branch's manifests and README.</p>}
+          <button type="button" className="btn ghost small install-add" onClick={() => setAdding(true)}>
+            <Plus size={14} aria-hidden /> Add a package
+          </button>
+          <FormDialog open={adding} onClose={() => setAdding(false)} title="Add a package">
+            {adding && <AddPackage onAdd={onAdd} onCancel={() => setAdding(false)} />}
+          </FormDialog>
+        </>
+      )}
     </section>
+  );
+}
+
+const REGISTRIES = [
+  { value: "cargo", label: "crates.io" },
+  { value: "npm", label: "npm" },
+  { value: "pypi", label: "PyPI" },
+];
+const USAGES = [
+  { value: "library", label: "A library to add to a project" },
+  { value: "command", label: "A command to install" },
+];
+
+/** A package its README does not name, added by name: shown once its registry says it is this project's. */
+function AddPackage({ onAdd, onCancel }: { onAdd: SetAdded; onCancel: () => void }) {
+  const [name, setName] = useState("");
+  const [ecosystem, setEcosystem] = useState("cargo");
+  const [usage, setUsage] = useState("library");
+  const [error, setError] = useState<unknown>(null);
+  const [busy, setBusy] = useState(false);
+  const registry = REGISTRIES.find((r) => r.value === ecosystem)?.label;
+  return (
+    <form
+      className="stack"
+      onSubmit={async (e) => {
+        e.preventDefault();
+        setError(null);
+        setBusy(true);
+        try {
+          await onAdd({ ecosystem, name: name.trim(), usage }, true);
+          onCancel();
+        } catch (err) {
+          setError(err);
+        } finally {
+          setBusy(false);
+        }
+      }}
+    >
+      <ErrorBox error={error} />
+      <Field label="Package name" hint={`Shown once ${registry} says the package is this project's.`}>
+        <input value={name} onChange={(e) => setName(e.target.value)} autoFocus {...AS_TYPED} />
+      </Field>
+      <Field label="Registry">
+        <Select value={ecosystem} onChange={setEcosystem} options={REGISTRIES} label="Registry" />
+      </Field>
+      <Field label="What it is">
+        <Select value={usage} onChange={setUsage} options={USAGES} label="What it is" />
+      </Field>
+      <FormActions label="Add package" disabled={!name.trim()} busy={busy} onCancel={onCancel} />
+    </form>
+  );
+}
+
+/** Take back a package added by hand (its command, confirmed or not). */
+function RemoveButton({ pkg, onAdd }: { pkg: Package & { command: string }; onAdd: SetAdded }) {
+  const toast = useToast();
+  const [busy, setBusy] = useState(false);
+  return (
+    <button
+      type="button"
+      className="link-btn small"
+      aria-label={`Remove ${pkg.command} from the card`}
+      aria-busy={busy || undefined}
+      disabled={busy}
+      onClick={async () => {
+        setBusy(true);
+        try {
+          await onAdd({ ecosystem: pkg.ecosystem, name: pkg.name, usage: pkg.usage }, false);
+        } catch (e) {
+          toast.error(e);
+          setBusy(false);
+        }
+      }}
+    >
+      Remove
+    </button>
   );
 }
 
@@ -654,15 +771,19 @@ function incompleteText(why: string) {
   return `The default branch could not be read whole (${why}): commands may be missing.`;
 }
 
-/** A command read that its registry does not confirm: for its Maintainers, with why. */
-function UnconfirmedRow({ u }: { u: S["InstallUnconfirmed"] }) {
+/** A command its registry does not confirm: for its Maintainers, with why. */
+function UnconfirmedRow({ u, onAdd }: { u: S["InstallUnconfirmed"]; onAdd?: SetAdded }) {
   return (
     <li className="install-hidden install-unconfirmed">
       <div className="install-command">
         <code>{u.command}</code>
       </div>
       <div className="install-source">
-        <span>{reasonText(u)}</span>
+        <span>
+          {reasonText(u)}
+          {u.added && <> · added by hand</>}
+        </span>
+        {u.added && onAdd && <RemoveButton pkg={u} onAdd={onAdd} />}
       </div>
     </li>
   );
@@ -680,10 +801,12 @@ function InstallRow({
   l,
   hidden,
   onHide,
+  onAdd,
 }: {
   l: S["InstallLine"];
   hidden: boolean;
   onHide?: (l: S["InstallLine"], hidden: boolean) => Promise<void>;
+  onAdd?: SetAdded;
 }) {
   const [copied, copy, shown] = useCopy<HTMLElement>();
   const [busy, setBusy] = useState(false);
@@ -714,8 +837,11 @@ function InstallRow({
             </span>
           )}
           {hidden && <> · hidden from visitors</>}
+          {l.added && onAdd && <> · added by hand</>}
         </span>
-        {onHide && (
+        {l.added && onAdd ? (
+          <RemoveButton pkg={l} onAdd={onAdd} />
+        ) : onHide && (
           <button
             type="button"
             className="link-btn small"

@@ -337,7 +337,8 @@ pub fn lines(files: &[String], texts: &HashMap<String, Vec<u8>>, map: &RepoMap) 
     out
 }
 
-fn command(ecosystem: Ecosystem, usage: Usage, name: &str) -> String {
+/// What installs the package `name` of `ecosystem` for `usage`.
+pub fn command(ecosystem: Ecosystem, usage: Usage, name: &str) -> String {
     let verb = match (ecosystem, usage) {
         (Ecosystem::Cargo, Usage::Command) => "cargo install",
         (Ecosystem::Cargo, Usage::Library) => "cargo add",
