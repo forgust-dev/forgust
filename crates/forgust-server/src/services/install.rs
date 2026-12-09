@@ -611,7 +611,6 @@ pub async fn card(state: &AppState, p: &Project, maintainer: bool) -> anyhow::Re
     if !on(state, p).await? {
         return Ok(out);
     }
-    out.editable = maintainer;
     let Some(read) = forgust_db::install::read(&state.db, p.id).await? else {
         // never read (a project from before the card): now, and its event brings it
         queue_read(state, p.id).await;
@@ -619,6 +618,8 @@ pub async fn card(state: &AppState, p: &Project, maintainer: bool) -> anyhow::Re
     };
     if maintainer {
         out.incomplete = read.incomplete;
+        // once read: what is added shows with what was read
+        out.editable = true;
     }
     let lines = forgust_db::install::lines(&state.db, p.id).await?;
     if lines.is_empty() {

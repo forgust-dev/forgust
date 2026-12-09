@@ -839,9 +839,8 @@ function InstallRow({
           {hidden && <> · hidden from visitors</>}
           {l.added && onAdd && <> · added by hand</>}
         </span>
-        {l.added && onAdd ? (
-          <RemoveButton pkg={l} onAdd={onAdd} />
-        ) : onHide && (
+        {l.added && onAdd && <RemoveButton pkg={l} onAdd={onAdd} />}
+        {onHide && (
           <button
             type="button"
             className="link-btn small"
