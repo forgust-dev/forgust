@@ -22,6 +22,9 @@ forgust-ci-config.workspace = true
 forgust-reviewer.workspace = true
 # the Smart View's engine, without its command
 forgust-assay.workspace = true
+# the native protocol of Forgust runners
+forgust-runner-protocol.workspace = true
+forgust-workflows.workspace = true
 anyhow.workspace = true
 thiserror.workspace = true
 async-trait.workspace = true
@@ -42,7 +45,7 @@ sha2.workspace = true
 hex.workspace = true
 base64.workspace = true
 moka.workspace = true
-axum = { version = "0.8", features = ["macros", "multipart"] }
+axum = { version = "0.8", features = ["macros", "multipart", "ws"] }
 axum-extra = { version = "0.12", features = ["cookie", "typed-header"] }
 tower = "0.5"
 tower-http = { version = "0.7", features = ["trace", "fs", "compression-gzip", "cors", "request-id", "set-header", "timeout"] }
@@ -80,6 +83,8 @@ russh = "0.65"
 pgp = { version = "0.21", default-features = false }
 # ES256 keys and signatures for CI `id_tokens` (constant-time; already in the tree via rustls)
 ring = "0.17"
+# Forgust runner keys; the version russh already brings
+ed25519-dalek = "3"
 async-compression = { version = "0.4", features = ["tokio", "gzip", "deflate"] }
 # archived job logs (ci::seekable); no legacy formats: only ours are read
 zstd = { version = "0.14", default-features = false }
@@ -113,6 +118,8 @@ rquickjs = "0.15"
 
 [dev-dependencies]
 tempfile = "3"
+# the real Forgust runner, against the test server
+forgust-runner.workspace = true
 # a software authenticator for the WebAuthn tests (already in the tree)
 p256 = { version = "0.14", features = ["ecdsa"] }
 reqwest = { version = "0.13", default-features = false, features = ["rustls", "json", "stream", "multipart", "query", "form"] }

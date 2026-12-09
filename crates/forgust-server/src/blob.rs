@@ -70,6 +70,9 @@ pub trait BlobStore: Send + Sync + 'static {
     /// A presigned GET URL when the backend supports one (S3); None means the
     /// caller streams the object itself.
     async fn presigned_get(&self, key: &str, ttl: Duration) -> anyhow::Result<Option<url::Url>>;
+    /// A presigned PUT URL when the backend supports one (S3): a runner sends
+    /// an artifact or a cache straight to the store. None: the server takes it.
+    async fn presigned_put(&self, key: &str, ttl: Duration) -> anyhow::Result<Option<url::Url>>;
     /// A presigned GET that makes the backend answer as a download with this
     /// type and `Content-Disposition` (S3's `response-*` parameters); None when
     /// the backend cannot.
@@ -211,6 +214,13 @@ impl BlobStore for ObjectStoreBlobs {
     async fn presigned_get(&self, key: &str, ttl: Duration) -> anyhow::Result<Option<url::Url>> {
         match &self.signer {
             Some(s) => Ok(Some(s.signed_url(axum::http::Method::GET, &ObjPath::from(key), ttl).await?)),
+            None => Ok(None),
+        }
+    }
+
+    async fn presigned_put(&self, key: &str, ttl: Duration) -> anyhow::Result<Option<url::Url>> {
+        match &self.signer {
+            Some(s) => Ok(Some(s.signed_url(axum::http::Method::PUT, &ObjPath::from(key), ttl).await?)),
             None => Ok(None),
         }
     }

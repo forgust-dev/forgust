@@ -1,0 +1,28 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT public_key AS \"public_key!\" FROM ci_runners\n           WHERE id = $1 AND runner_type = 'forgust' AND public_key IS NOT NULL",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "public_key!",
+        "type_info": "Bytea",
+        "origin": {
+          "Table": {
+            "table": "ci_runners",
+            "name": "public_key"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Int8"
+      ]
+    },
+    "nullable": [
+      true
+    ]
+  },
+  "hash": "29f6aaae6039523dc1f034b02cbd9015f241217ef44c7384ace45d9b0a7be1ec"
+}

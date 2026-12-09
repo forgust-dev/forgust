@@ -1,0 +1,14 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE ci_builds SET status = 'pending', runner_id = NULL, runner_manager_id = NULL, started_at = NULL,\n             contacted_at = NULL, updated_at = now()\n         WHERE id = $1 AND status = 'running'",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Int8"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "180bd8878a893567796908a87f4e8b8aeb50b33b66d36c94cf3ce7e938213aff"
+}

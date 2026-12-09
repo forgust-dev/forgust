@@ -332,6 +332,7 @@ pub fn router() -> Router<AppState> {
         .route("/projects/{id}/runners", get(ci::project_runners).post(ci::create_project_runner))
         .route("/runners/{id}", get(ci::show_runner).put(ci::update_runner).delete(ci::delete_runner))
         .route("/runners/{id}/reset_token", post(ci::reset_runner_token))
+        .route("/runners/{id}/jobs", get(ci::runner_jobs))
         .route("/projects/{id}/pipelines", get(ci::list_pipelines).post(ci::run_pipeline))
         .route("/projects/{id}/pipelines/{iid}", get(ci::show_pipeline))
         .route("/projects/{id}/pipelines/{iid}/cancel", post(ci::cancel_pipeline))
@@ -529,8 +530,17 @@ async fn highlight_css(State(state): State<AppState>) -> impl axum::response::In
     )
 }
 
+#[derive(serde::Serialize, utoipa::ToSchema)]
+pub struct ServerVersion {
+    pub name: &'static str,
+    pub version: &'static str,
+}
+
 /// The server's name and version.
-#[utoipa::path(get, path = "/api/v1/version", responses((status = 200)), tag = "auth")]
-async fn version() -> Json<serde_json::Value> {
-    Json(serde_json::json!({ "name": "Forgust", "version": env!("CARGO_PKG_VERSION") }))
+#[utoipa::path(get, path = "/api/v1/version", responses(
+    (status = 200, body = ServerVersion),
+    (status = 401, description = "Not signed in, and the instance hides its release"),
+), tag = "auth")]
+async fn version(_: crate::auth::VersionShown) -> Json<ServerVersion> {
+    Json(ServerVersion { name: "Forgust", version: env!("CARGO_PKG_VERSION") })
 }

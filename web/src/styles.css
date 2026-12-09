@@ -11515,3 +11515,12 @@ a.chart-timeline-mark:focus-visible {
     font-size: 16px;
   }
 }
+
+/* a job's timings (Job.tsx): label, then a bar against the longest and its duration */
+.timings { display: grid; gap: 4px; margin: 8px 0 0; }
+.timings > div { display: grid; grid-template-columns: minmax(8em, 14em) 1fr; gap: 10px; align-items: center; }
+.timings dt { color: var(--text-muted); }
+.timings dd { display: grid; grid-template-columns: 1fr 4.5em; align-items: center; gap: 8px; margin: 0; }
+.timings dd .mono { text-align: right; }
+.timing-track { display: block; height: 6px; }
+.timing-bar { display: block; height: 100%; min-width: 2px; border-radius: 3px; background: var(--border-strong); }

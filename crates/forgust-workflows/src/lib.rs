@@ -1,0 +1,79 @@
+//! `.forgust/workflows`, Forgust's own CI format, for Forgust
+//! runners. Read a file with [`parse`], ask [`Workflow::triggered_by`]
+//! whether an event starts it, then [`plan`] the pipeline's jobs.
+//!
+//! `.gitlab-ci.yml` is a different format with its own reader
+//! (`forgust-ci-config`) and its own runners (gitlab-runner).
+
+pub mod error;
+pub mod expr;
+pub mod model;
+mod parse;
+pub mod plan;
+pub mod refs;
+pub mod trigger;
+mod yaml;
+
+pub use error::{Error, ErrorKind, Errors, Pos};
+pub use model::Workflow;
+pub use plan::{Context, PlannedJob, plan};
+pub use trigger::{Event, GitRef};
+
+/// Where workflows live in a repository.
+pub const DIR: &str = ".forgust/workflows";
+
+/// Whether `path` (from the repository's root) is a workflow file: directly
+/// in [`DIR`], ending in `.yml` or `.yaml`. Anything else there is ignored.
+pub fn is_workflow_path(path: &str) -> bool {
+    path.strip_prefix(DIR)
+        .and_then(|r| r.strip_prefix('/'))
+        .is_some_and(|name| !name.contains('/') && !name.starts_with('.') && (name.ends_with(".yml") || name.ends_with(".yaml")))
+}
+
+/// Read one workflow file; `file` is its path, for messages.
+pub fn parse(source: &str, file: &str) -> Result<Workflow, Errors> {
+    parse::workflow(source, file)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn workflow_paths() {
+        assert!(is_workflow_path(".forgust/workflows/ci.yml"));
+        assert!(is_workflow_path(".forgust/workflows/release.yaml"));
+        assert!(!is_workflow_path(".forgust/workflows/README.md"));
+        assert!(!is_workflow_path(".forgust/workflows/old/ci.yml"));
+        assert!(!is_workflow_path(".forgust/workflows/.yml"));
+        assert!(!is_workflow_path(".forgust/workflowsx/ci.yml"));
+    }
+
+    /// The README's example reads and plans as it says.
+    #[test]
+    fn the_readme_example_plans() {
+        let readme = include_str!("../README.md");
+        let yaml = readme.split("```yaml\n").nth(1).and_then(|r| r.split("```").next()).unwrap();
+        let wf = parse(yaml, ".forgust/workflows/ci.yml").unwrap_or_else(|e| panic!("{e}"));
+        let main = GitRef::Branch("main".into());
+        assert!(wf.triggered_by(&Event::Push { git_ref: main.clone(), changed: None }));
+        let ctx = Context {
+            event: Event::Push { git_ref: main.clone(), changed: None },
+            git_ref: main,
+            sha: "abc".into(),
+            repository: "o/r".into(),
+            server_url: "https://f.example".into(),
+            clone_url: "https://f.example/o/r.git".into(),
+            actor: "a".into(),
+            vars: Default::default(),
+            inputs: Default::default(),
+            base_ref: None,
+            head_ref: None,
+        };
+        let jobs = plan(&wf, &ctx).unwrap_or_else(|e| panic!("{e}"));
+        let mut names: Vec<&str> = jobs.iter().map(|j| j.name.as_str()).collect();
+        names.sort();
+        assert_eq!(names.len(), 4, "{names:?}");
+        assert!(jobs.iter().any(|j| j.image.name == "rust:beta"), "{jobs:?}");
+    }
+}

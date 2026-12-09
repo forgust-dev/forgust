@@ -348,12 +348,12 @@ function CiCard({ t }: { t: Item }) {
         </div>
         <div className="hover-card-stages">
           {p.stages.map((s) => {
-            const jobs = live.filter((j) => j.stage === s);
+            const jobs = live.filter((j) => j.stage_idx === s.idx);
             const failed = jobs.some((j) => j.status === "failed" && !j.allow_failure);
             const st = failed ? "failed" : jobs.every((j) => j.status === "success" || j.status === "skipped") ? "success" : (jobs[0]?.status ?? "created");
             return (
-              <span key={s} className="small">
-                <StatusIcon status={st} size={12} /> {s}
+              <span key={s.idx} className="small">
+                <StatusIcon status={st} size={12} /> {s.name}
               </span>
             );
           })}
@@ -386,7 +386,7 @@ function CiCard({ t }: { t: Item }) {
         <span>{j.name}</span>
       </div>
       <div className="hover-card-refs">
-        <span className="small faint">stage {j.stage} · pipeline #{j.pipeline_iid}</span>
+        <span className="small faint">{j.stage && `stage ${j.stage} · `}pipeline #{j.pipeline_iid}</span>
         <span className="ref-chip small">{j.ref}</span>
       </div>
       <div className="hover-card-meta faint small">

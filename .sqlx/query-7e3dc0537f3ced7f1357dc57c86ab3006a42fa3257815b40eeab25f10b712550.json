@@ -1,0 +1,81 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "WITH t AS (\n             SELECT t.kind, t.outcome, t.bytes\n               FROM ci_build_transfers t\n               JOIN ci_builds b ON b.id = t.build_id\n               JOIN ci_pipelines p ON p.id = b.pipeline_id\n               JOIN projects pr ON pr.id = p.project_id\n              WHERE t.project_id = ANY($1) AND t.created_at >= $2 AND NOT b.retried\n                AND t.kind IN ('cache_restore', 'cache_save')\n                AND analytics_pipeline(p.source, p.tag, p.merge_request_id, p.ref, pr.default_branch, $3)\n           )\n           SELECT count(*) AS \"steps!\",\n                  count(*) FILTER (WHERE kind = 'cache_restore' AND outcome = 'hit_host') AS \"hits_host!\",\n                  count(*) FILTER (WHERE kind = 'cache_restore' AND outcome = 'hit_shared') AS \"hits_shared!\",\n                  count(*) FILTER (WHERE kind = 'cache_restore' AND outcome = 'miss') AS \"misses!\",\n                  count(*) FILTER (WHERE kind = 'cache_restore' AND outcome = 'failed') AS \"failed!\",\n                  coalesce(sum(bytes) FILTER (WHERE kind = 'cache_restore'), 0)::bigint AS \"restored!\",\n                  coalesce(sum(bytes) FILTER (WHERE kind = 'cache_save'), 0)::bigint AS \"saved!\",\n                  (SELECT coalesce(sum(size), 0) FROM ci_caches WHERE project_id = ANY($1))::bigint AS \"shared_bytes!\",\n                  (SELECT count(*) FROM ci_caches WHERE project_id = ANY($1)) AS \"shared_keys!\"\n             FROM t",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "steps!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 1,
+        "name": "hits_host!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 2,
+        "name": "hits_shared!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 3,
+        "name": "misses!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 4,
+        "name": "failed!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 5,
+        "name": "restored!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 6,
+        "name": "saved!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 7,
+        "name": "shared_bytes!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 8,
+        "name": "shared_keys!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Int8Array",
+        "Timestamptz",
+        "Text"
+      ]
+    },
+    "nullable": [
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null
+    ]
+  },
+  "hash": "7e3dc0537f3ced7f1357dc57c86ab3006a42fa3257815b40eeab25f10b712550"
+}

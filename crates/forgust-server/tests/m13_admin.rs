@@ -690,6 +690,51 @@ async fn a_release_check_off_in_the_config_tells_nothing(pool: sqlx::PgPool) {
     assert!(u["url"].is_null(), "{u}");
 }
 
+#[sqlx::test(migrator = "forgust_db::MIGRATOR")]
+async fn the_version_is_hidden_from_people_not_signed_in(pool: sqlx::PgPool) {
+    let srv = TestServer::start(pool).await;
+    let admin = srv.user("root", true).await;
+    let rita = srv.user("rita", false).await;
+    let tok =
+        rita.ok_post("/api/v1/user/tokens", json!({ "name": "cli", "scopes": ["read_api"] })).await["token"].as_str().unwrap().to_string();
+    let token = Client::with_token(&srv.base, &tok);
+    let narrow = rita.ok_post("/api/v1/user/tokens", json!({ "name": "git", "scopes": ["read_repository"] })).await["token"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let narrow = Client::with_token(&srv.base, &narrow);
+    let anon = Client::new(&srv.base);
+    let bogus = Client::with_token(&srv.base, "bogus");
+    let release = env!("CARGO_PKG_VERSION");
+
+    assert_eq!(admin.ok_get("/api/v1/admin/settings").await["show_version_signed_out"], false);
+    for path in ["/api/v1/version", "/api/v4/version", "/api/v4/metadata"] {
+        assert_eq!(anon.get(path).await.0, 401, "{path}");
+        assert_eq!(rita.get(path).await.0, 200, "{path}");
+        assert_eq!(token.get(path).await.0, 200, "{path}");
+        assert_eq!(narrow.get(path).await.0, 200, "{path}");
+        assert_eq!(bogus.get(path).await.0, 401, "{path}");
+    }
+    assert_eq!(rita.ok_get("/api/v1/version").await["version"], release);
+    assert!(anon.ok_get("/api/v1/setup").await["version"].is_null());
+    assert_eq!(anon.ok_get("/api/v1/openapi.json").await["info"]["version"], "v1");
+
+    let mut settings = admin.ok_get("/api/v1/admin/settings").await;
+    settings["show_version_signed_out"] = json!(true);
+    admin.ok_put("/api/v1/admin/settings", settings.clone()).await;
+    assert_eq!(anon.ok_get("/api/v1/version").await["version"], release);
+    assert_eq!(anon.ok_get("/api/v4/version").await["revision"], release);
+    assert_eq!(anon.ok_get("/api/v1/setup").await["version"], release);
+    assert_eq!(bogus.get("/api/v1/version").await.0, 200);
+
+    let older = json!({
+        "signup_enabled": settings["signup_enabled"],
+        "allow_personal_projects": settings["allow_personal_projects"],
+        "default_branch_name": settings["default_branch_name"],
+    });
+    assert_eq!(admin.ok_put("/api/v1/admin/settings", older).await["show_version_signed_out"], true);
+}
+
 /// A GitHub stand-in answering `releases/latest` with `tag`.
 async fn releases(tag: &'static str) -> String {
     let app = axum::Router::new().route(

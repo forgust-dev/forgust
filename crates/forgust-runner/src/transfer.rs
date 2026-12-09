@@ -1,0 +1,877 @@
+//! The runner's side of transfer steps: storage and the network. The step
+//! agent packs and unpacks the workspace's files as tars; here they become
+//! what's kept, and back.
+//!
+//! - Artifacts: a zip (fast deflate; files already compressed are stored),
+//!   and each report gzipped, sent to the server
+//!   ([`forgust_runner_protocol::transfer`]); a needed job's zip comes back
+//!   as a tar.
+//! - Caches: tar.zst on every core, kept on this host and, when shared, on
+//!   the server too. A restore tries this host first.
+//!
+//! A cache is a speed-up: what goes wrong with one is a warning. What goes
+//! wrong with artifacts fails the step.
+
+use std::io::{self, Read, Write};
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::time::{Duration, Instant, SystemTime};
+
+use anyhow::{Context, Result, bail};
+use bytes::Bytes;
+use forgust_runner_protocol::job::{Artifacts, Cache, JobId, Step, StepKind};
+use forgust_runner_protocol::message::{CacheUsage, TransferKind, TransferOutcome, TransferReport};
+use forgust_runner_protocol::paths::Selection;
+use forgust_runner_protocol::transfer::{JOB_TOKEN_HEADER, UploadRequest, UploadTicket};
+use futures::StreamExt;
+use sha2::{Digest, Sha256};
+use tokio::io::AsyncWriteExt;
+use tokio::sync::mpsc;
+
+use crate::config;
+use crate::executor::Log;
+
+/// Pieces of a tar going to the agent.
+pub const CHUNK: usize = 256 * 1024;
+/// Tries of an upload's bytes.
+const PUT_TRIES: u32 = 3;
+/// A report file read whole (it goes in the archive too, maybe).
+const MAX_REPORT_FILE: u64 = 64 << 20;
+/// Kept as they are in a zip: compressing them again gains nothing.
+const COMPRESSED: &[&str] = &[
+    "zip", "gz", "tgz", "xz", "txz", "zst", "bz2", "7z", "rar", "jar", "war", "whl", "apk", "deb", "rpm", "png", "jpg", "jpeg", "gif",
+    "webp", "avif", "mp3", "mp4", "webm", "woff", "woff2", "br",
+];
+
+/// The job a transfer belongs to.
+#[derive(Clone)]
+pub struct JobRef {
+    pub id: JobId,
+    pub project_id: i64,
+    pub token: String,
+}
+
+pub struct Transfers {
+    http: reqwest::Client,
+    base: reqwest::Url,
+    cache: Arc<LocalCache>,
+    shared: bool,
+    tmp: PathBuf,
+}
+
+impl Transfers {
+    pub fn new(cfg: &config::Config) -> Result<Self> {
+        let dir = cfg.cache.dir.clone().unwrap_or_else(|| std::env::temp_dir().join("forgust-runner-cache"));
+        let tmp = dir.join(".tmp");
+        // what a crash left half-written
+        let _ = std::fs::remove_dir_all(&tmp);
+        std::fs::create_dir_all(&tmp).with_context(|| format!("creating {}", tmp.display()))?;
+        let http = reqwest::Client::builder()
+            // a presigned redirect is followed without the job token
+            .redirect(reqwest::redirect::Policy::none())
+            .user_agent(format!("forgust-runner/{}", crate::VERSION))
+            .connect_timeout(Duration::from_secs(30))
+            .build()?;
+        let base = reqwest::Url::parse(cfg.url.trim_end_matches('/')).with_context(|| format!("the server's url `{}`", cfg.url))?;
+        let cache =
+            Arc::new(LocalCache::new(dir, cfg.cache.max_size_mb << 20, Duration::from_secs(u64::from(cfg.cache.max_age_days) * 86400)));
+        // what aged while the runner was down, and the usage to report
+        cache.evict(None);
+        Ok(Self { http, base, cache, shared: cfg.cache.shared, tmp })
+    }
+
+    /// [`LocalCache::evict`], off the async threads: it lists every cache.
+    async fn evict(&self, keep: Option<PathBuf>) {
+        let cache = self.cache.clone();
+        let _ = tokio::task::spawn_blocking(move || cache.evict(keep.as_deref())).await;
+    }
+
+    /// This host's caches, as of the last eviction.
+    pub fn usage(&self) -> CacheUsage {
+        *self.cache.usage.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    /// A file to spool into, removed when dropped.
+    fn spool(&self) -> io::Result<tempfile::TempPath> {
+        Ok(tempfile::Builder::new().prefix("spool-").tempfile_in(&self.tmp)?.into_temp_path())
+    }
+
+    /// Where the tar of an outgoing step goes as the agent sends it: written
+    /// on a blocking thread, and a cache compressed on the way.
+    pub fn outgoing(&self, step: &Step) -> io::Result<Outgoing> {
+        let path = self.spool()?;
+        let compress = matches!(step.kind, StepKind::SaveCache(_));
+        let (tx, rx) = mpsc::channel(4);
+        let dst = path.to_path_buf();
+        let writer = tokio::task::spawn_blocking(move || write_spool(rx, &dst, compress));
+        Ok(Outgoing { tx, writer, path, started: Instant::now() })
+    }
+
+    // ------------------------------------------------------------ out of the workspace
+
+    /// Keep what the agent packed for an outgoing step (`files` of `bytes`):
+    /// whether the step succeeded. What it kept is reported to the server.
+    pub async fn save(&self, job: &JobRef, step: &Step, out: Outgoing, files: u64, bytes: u64, log: &Log) -> bool {
+        let spooled = match out.finish().await {
+            Ok(s) => s,
+            Err(e) => {
+                log.line(&format!("\x1b[31;1mThe step's files were not kept: {e:#}\x1b[0m"));
+                report(step, Moved::failed(), log);
+                // only artifacts fail the job
+                return !matches!(step.kind, StepKind::UploadArtifacts(_));
+            }
+        };
+        let (ok, moved) = match &step.kind {
+            StepKind::SaveCache(c) => match self.save_cache(job, c, spooled, files, bytes, log).await {
+                Ok(m) => (true, m),
+                Err(e) => {
+                    log.line(&format!("\x1b[33;1mCache {} not saved: {e:#}\x1b[0m", c.key));
+                    (true, Moved::failed())
+                }
+            },
+            StepKind::UploadArtifacts(a) => match self.upload_artifacts(job, a, spooled.path, log).await {
+                Ok(m) => (true, m),
+                Err(e) => {
+                    log.line(&format!("\x1b[31;1mArtifacts not uploaded: {e:#}\x1b[0m"));
+                    (false, Moved::failed())
+                }
+            },
+            _ => return false,
+        };
+        report(step, moved, log);
+        ok
+    }
+
+    /// `out`: the tar.zst, compressed as it came.
+    async fn save_cache(&self, job: &JobRef, c: &Cache, out: Spooled, files: u64, bytes: u64, log: &Log) -> Result<Moved> {
+        if files == 0 {
+            log.line(&format!("No files matched {}: cache {} not saved", c.files.paths.join(", "), c.key));
+            return Ok(Moved { outcome: TransferOutcome::Empty, bytes: 0, files: 0 });
+        }
+        let (size, sha256) = (out.size, out.sha256);
+        let kept = self.cache.put(job.project_id, &c.key, out.path)?;
+        log.line(&format!("Saved cache {}: {files} files, {} → {} ({})", c.key, human(bytes), human(size), secs(out.started.elapsed())));
+        self.evict(Some(kept.clone())).await;
+        if self.shared {
+            let started = Instant::now();
+            let req = UploadRequest::Cache { key: c.key.clone(), size, sha256 };
+            match self.upload(job, &req, &kept).await? {
+                Uploaded::Kept => log.line(&format!("Shared cache {} through the server ({})", c.key, secs(started.elapsed()))),
+                Uploaded::Skipped => log.line(&format!("The server already has this cache {}", c.key)),
+            }
+        }
+        Ok(Moved { outcome: TransferOutcome::Done, bytes: size, files })
+    }
+
+    async fn upload_artifacts(&self, job: &JobRef, a: &Artifacts, tar: tempfile::TempPath, log: &Log) -> Result<Moved> {
+        let started = Instant::now();
+        let outputs = {
+            let (src, a, tmp) = (tar.to_path_buf(), a.clone(), self.tmp.clone());
+            tokio::task::spawn_blocking(move || split_artifacts(&src, &a, &tmp)).await??
+        };
+        drop(tar);
+        if let Some(p) = &a.archive
+            && !outputs.iter().any(|o| o.file_type == "archive")
+        {
+            log.line(&format!("\x1b[33;1mNo files matched {}: no archive kept\x1b[0m", p.paths.join(", ")));
+        }
+        for r in &a.reports {
+            if !outputs.iter().any(|o| o.file_type == r.file_type) {
+                log.line(&format!("\x1b[33;1mNo {} report: no file matched {}\x1b[0m", r.file_type, r.paths.join(", ")));
+            }
+        }
+        let mut moved =
+            Moved { outcome: if outputs.is_empty() { TransferOutcome::Empty } else { TransferOutcome::Done }, bytes: 0, files: 0 };
+        for o in outputs {
+            let size = std::fs::metadata(&o.path)?.len();
+            moved.bytes += size;
+            moved.files += o.files;
+            let req = UploadRequest::Artifact {
+                file_type: o.file_type.clone(),
+                file_format: o.file_format.into(),
+                filename: o.filename.into(),
+                size,
+                expire_in: a.expire_in.clone(),
+            };
+            self.upload(job, &req, &o.path)
+                .await
+                .with_context(|| format!("the {}", if o.file_type == "archive" { "archive" } else { &o.file_type }))?;
+            let what =
+                if o.file_type == "archive" { "Uploaded artifacts".to_string() } else { format!("Uploaded the {} report", o.file_type) };
+            log.line(&format!("{what}: {} files, {}", o.files, human(size)));
+        }
+        log.line(&format!("Artifacts done in {}", secs(started.elapsed())));
+        Ok(moved)
+    }
+
+    // ------------------------------------------------------------ into the workspace
+
+    /// Send the agent the tar of an incoming step, in chunks: whether the
+    /// step succeeded. A missing cache is not a failure. What came is
+    /// reported to the server.
+    pub async fn restore(&self, job: &JobRef, step: &Step, tx: mpsc::Sender<Bytes>, log: &Log) -> bool {
+        let (ok, moved) = match &step.kind {
+            StepKind::RestoreCache(c) => match self.restore_cache(job, c, tx, log).await {
+                Ok(m) => (true, m),
+                Err(e) => {
+                    log.line(&format!("\x1b[33;1mCache {} not restored: {e:#}\x1b[0m", c.key));
+                    (true, Moved::failed())
+                }
+            },
+            StepKind::DownloadArtifacts { from } => {
+                let ids: Vec<(i64, String)> = from.iter().map(|f| (f.id, f.name.clone())).collect();
+                match self.download_artifacts(job, &ids, tx, log).await {
+                    Ok(m) => (true, m),
+                    Err(e) => {
+                        log.line(&format!("\x1b[31;1mArtifacts not downloaded: {e:#}\x1b[0m"));
+                        (false, Moved::failed())
+                    }
+                }
+            }
+            _ => return false,
+        };
+        report(step, moved, log);
+        ok
+    }
+
+    async fn restore_cache(&self, job: &JobRef, c: &Cache, tx: mpsc::Sender<Bytes>, log: &Log) -> Result<Moved> {
+        let started = Instant::now();
+        let (path, from, outcome) = match self.cache.hit(job.project_id, &c.key) {
+            Some(p) => (p, "this host", TransferOutcome::HitHost),
+            None if self.shared => match self.fetch(job, format!("caches/{}", encode(&c.key))).await? {
+                Some(got) => {
+                    if let Some(want) = &got.sha256
+                        && !want.eq_ignore_ascii_case(&got.computed)
+                    {
+                        bail!("the server's copy is damaged (sha256 {} instead of {want})", got.computed);
+                    }
+                    let kept = self.cache.put(job.project_id, &c.key, got.path)?;
+                    self.evict(Some(kept.clone())).await;
+                    (kept, "the server", TransferOutcome::HitShared)
+                }
+                None => {
+                    log.line(&format!("No cache {} yet", c.key));
+                    return Ok(Moved { outcome: TransferOutcome::Miss, bytes: 0, files: 0 });
+                }
+            },
+            None => {
+                log.line(&format!("No cache {} on this host yet", c.key));
+                return Ok(Moved { outcome: TransferOutcome::Miss, bytes: 0, files: 0 });
+            }
+        };
+        let size = std::fs::metadata(&path).map(|m| m.len()).unwrap_or(0);
+        tokio::task::spawn_blocking(move || -> io::Result<()> {
+            let mut d = zstd::Decoder::new(std::fs::File::open(&path)?)?;
+            copy_chunks(&mut d, &tx)
+        })
+        .await??;
+        log.line(&format!("Restored cache {} from {from}: {} ({})", c.key, human(size), secs(started.elapsed())));
+        Ok(Moved { outcome, bytes: size, files: 0 })
+    }
+
+    async fn download_artifacts(&self, job: &JobRef, from: &[(i64, String)], tx: mpsc::Sender<Bytes>, log: &Log) -> Result<Moved> {
+        let started = Instant::now();
+        // all at once, then unpacked in order
+        let got = futures::future::join_all(from.iter().map(|(id, _)| self.fetch(job, format!("artifacts/{id}")))).await;
+        let mut zips = Vec::new();
+        let mut bytes = 0;
+        for ((_, name), g) in from.iter().zip(got) {
+            match g.with_context(|| format!("from {name}"))? {
+                Some(f) => {
+                    bytes += std::fs::metadata(&f.path).map_or(0, |m| m.len());
+                    zips.push((name.clone(), f.path));
+                }
+                None => log.line(&format!("{name} kept no artifacts")),
+            }
+        }
+        let names: Vec<String> = zips.iter().map(|(n, _)| n.clone()).collect();
+        let files = tokio::task::spawn_blocking(move || zips_to_tar(&zips, tx)).await??;
+        if !names.is_empty() {
+            log.line(&format!("Downloaded the artifacts of {}: {files} files ({})", names.join(", "), secs(started.elapsed())));
+        }
+        let outcome = if names.is_empty() { TransferOutcome::Empty } else { TransferOutcome::Done };
+        Ok(Moved { outcome, bytes, files })
+    }
+
+    // ------------------------------------------------------------ HTTP
+
+    fn url(&self, job: &JobRef, rest: &str) -> Result<reqwest::Url> {
+        Ok(self.base.join(&format!("/api/runner/v1/jobs/{}/{rest}", job.id))?)
+    }
+
+    async fn upload(&self, job: &JobRef, req: &UploadRequest, file: &Path) -> Result<Uploaded> {
+        let r = self.http.post(self.url(job, "uploads")?).header(JOB_TOKEN_HEADER, &job.token).json(req).send().await?;
+        let ticket: UploadTicket = match r.status() {
+            reqwest::StatusCode::NO_CONTENT => return Ok(Uploaded::Skipped),
+            s if s.is_success() => r.json().await?,
+            s => bail!("the server refused it ({s}): {}", r.text().await.unwrap_or_default().trim()),
+        };
+        let size = std::fs::metadata(file)?.len();
+        let mut tries = 0;
+        loop {
+            tries += 1;
+            let body = tokio::fs::File::open(file).await?;
+            let body = reqwest::Body::wrap_stream(tokio_util::io::ReaderStream::with_capacity(body, CHUNK));
+            let put = if ticket.presigned {
+                self.http.put(&ticket.url)
+            } else {
+                self.http.put(self.base.join(&ticket.url)?).header(JOB_TOKEN_HEADER, &job.token)
+            };
+            let sent = put.header(reqwest::header::CONTENT_LENGTH, size).body(body).send().await;
+            match sent {
+                Ok(r) if r.status().is_success() => break,
+                Ok(r) if r.status().is_client_error() => {
+                    bail!("sending it was refused ({}): {}", r.status(), r.text().await.unwrap_or_default().trim())
+                }
+                Ok(r) if tries >= PUT_TRIES => bail!("sending it failed ({})", r.status()),
+                Err(e) if tries >= PUT_TRIES => return Err(anyhow::Error::from(e).context("sending it failed")),
+                _ => tokio::time::sleep(Duration::from_secs(u64::from(tries))).await,
+            }
+        }
+        let r = self.http.post(self.url(job, &format!("uploads/{}/done", ticket.id))?).header(JOB_TOKEN_HEADER, &job.token).send().await?;
+        if !r.status().is_success() {
+            bail!("the server didn't keep it ({}): {}", r.status(), r.text().await.unwrap_or_default().trim());
+        }
+        Ok(Uploaded::Kept)
+    }
+
+    /// GET `rest` of the job into a spooled file; None when the server has
+    /// nothing there (204).
+    async fn fetch(&self, job: &JobRef, rest: String) -> Result<Option<Fetched>> {
+        let r = self.http.get(self.url(job, &rest)?).header(JOB_TOKEN_HEADER, &job.token).send().await?;
+        let sha256 = r.headers().get("X-Cache-Sha256").and_then(|v| v.to_str().ok()).map(str::to_owned);
+        let r = match r.status() {
+            reqwest::StatusCode::NO_CONTENT => return Ok(None),
+            s if s.is_redirection() => {
+                let to = r.headers().get(reqwest::header::LOCATION).and_then(|v| v.to_str().ok()).context("a redirect to nowhere")?;
+                // presigned: no token
+                self.http.get(to).send().await?
+            }
+            _ => r,
+        };
+        if !r.status().is_success() {
+            bail!("the server answered {}: {}", r.status(), r.text().await.unwrap_or_default().trim());
+        }
+        let path = self.spool()?;
+        let mut file = tokio::fs::File::create(&path).await?;
+        let mut hash = Sha256::new();
+        let mut body = r.bytes_stream();
+        while let Some(chunk) = body.next().await {
+            let chunk = chunk?;
+            hash.update(&chunk);
+            file.write_all(&chunk).await?;
+        }
+        file.flush().await?;
+        Ok(Some(Fetched { path, sha256, computed: hex::encode(hash.finalize()) }))
+    }
+}
+
+/// What a transfer moved, for its report.
+struct Moved {
+    outcome: TransferOutcome,
+    bytes: u64,
+    files: u64,
+}
+
+impl Moved {
+    fn failed() -> Self {
+        Self { outcome: TransferOutcome::Failed, bytes: 0, files: 0 }
+    }
+}
+
+fn report(step: &Step, m: Moved, log: &Log) {
+    let Some(kind) = TransferKind::of(&step.kind) else { return };
+    let key = match &step.kind {
+        StepKind::RestoreCache(c) | StepKind::SaveCache(c) => Some(c.key.clone()),
+        _ => None,
+    };
+    log.transfer(TransferReport { step: step.id.clone(), kind, key, outcome: m.outcome, bytes: m.bytes, files: m.files });
+}
+
+enum Uploaded {
+    Kept,
+    /// The server had exactly this cache already.
+    Skipped,
+}
+
+struct Fetched {
+    path: tempfile::TempPath,
+    /// What the server says it is (caches).
+    sha256: Option<String>,
+    computed: String,
+}
+
+/// `/` would split the path; keys have none, but a key is never trusted.
+fn encode(key: &str) -> String {
+    key.bytes()
+        .map(|b| if b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.') { (b as char).to_string() } else { format!("%{b:02X}") })
+        .collect()
+}
+
+// ---------------------------------------------------------------- formats
+
+/// An outgoing step's tar, on its way to a spool file.
+pub struct Outgoing {
+    tx: mpsc::Sender<Bytes>,
+    writer: tokio::task::JoinHandle<io::Result<(u64, String)>>,
+    path: tempfile::TempPath,
+    started: Instant,
+}
+
+impl Outgoing {
+    /// The next piece. Dropped when the writer gave up: its error comes with `finish`.
+    pub async fn write(&self, chunk: Bytes) {
+        let _ = self.tx.send(chunk).await;
+    }
+
+    /// The tar is whole: the file, once written.
+    async fn finish(self) -> Result<Spooled> {
+        drop(self.tx);
+        let (size, sha256) = self.writer.await??;
+        Ok(Spooled { path: self.path, size, sha256, started: self.started })
+    }
+}
+
+/// What an outgoing step's tar became: a tar, or a cache's tar.zst.
+struct Spooled {
+    path: tempfile::TempPath,
+    size: u64,
+    /// Hex.
+    sha256: String,
+    started: Instant,
+}
+
+/// Write what comes on `rx` to `dst`, as tar.zst on every core when
+/// `compress`: its size and sha256. Blocking.
+fn write_spool(mut rx: mpsc::Receiver<Bytes>, dst: &Path, compress: bool) -> io::Result<(u64, String)> {
+    struct Hashing<W> {
+        inner: W,
+        hash: Sha256,
+        n: u64,
+    }
+    impl<W: Write> Write for Hashing<W> {
+        fn write(&mut self, b: &[u8]) -> io::Result<usize> {
+            let n = self.inner.write(b)?;
+            self.hash.update(&b[..n]);
+            self.n += n as u64;
+            Ok(n)
+        }
+        fn flush(&mut self) -> io::Result<()> {
+            self.inner.flush()
+        }
+    }
+    let mut out = Hashing { inner: io::BufWriter::new(std::fs::File::create(dst)?), hash: Sha256::new(), n: 0 };
+    if compress {
+        let mut enc = zstd::Encoder::new(&mut out, 3)?;
+        enc.multithread(std::thread::available_parallelism().map_or(1, |n| n.get()) as u32)?;
+        while let Some(chunk) = rx.blocking_recv() {
+            enc.write_all(&chunk)?;
+        }
+        enc.finish()?;
+    } else {
+        while let Some(chunk) = rx.blocking_recv() {
+            out.write_all(&chunk)?;
+        }
+    }
+    out.flush()?;
+    Ok((out.n, hex::encode(out.hash.finalize())))
+}
+
+/// What an upload makes of the agent's tar.
+struct Output {
+    file_type: String,
+    file_format: &'static str,
+    filename: &'static str,
+    path: tempfile::TempPath,
+    files: u64,
+}
+
+/// Split the agent's tar into the archive (a zip) and the reports (each
+/// file of a report gzipped, the members one after the other). Outputs
+/// with no file are left out.
+fn split_artifacts(tar_path: &Path, a: &Artifacts, tmp: &Path) -> Result<Vec<Output>> {
+    use zip::write::SimpleFileOptions;
+    let archive_sel = a.archive.as_ref().map(Selection::new);
+    let reports: Vec<(String, Selection)> = a
+        .reports
+        .iter()
+        .map(|r| (r.file_type.clone(), Selection::new(&forgust_runner_protocol::job::Paths { paths: r.paths.clone(), exclude: vec![] })))
+        .collect();
+    let spool = || tempfile::Builder::new().prefix("out-").tempfile_in(tmp).map(|f| f.into_temp_path());
+
+    let mut zip: Option<(zip::ZipWriter<io::BufWriter<std::fs::File>>, tempfile::TempPath, u64)> = None;
+    let mut gz: Vec<Option<(io::BufWriter<std::fs::File>, tempfile::TempPath, u64)>> = reports.iter().map(|_| None).collect();
+
+    let mut t = tar::Archive::new(io::BufReader::new(std::fs::File::open(tar_path)?));
+    for entry in t.entries()? {
+        let mut e = entry?;
+        let name = e.path()?.to_string_lossy().trim_end_matches('/').to_string();
+        let h = e.header().clone();
+        let ty = h.entry_type();
+        let mode = h.mode().unwrap_or(0o644);
+        let regular = ty.is_file() || ty.is_contiguous();
+        let in_archive = archive_sel.as_ref().is_some_and(|s| s.takes(&name));
+        let in_reports: Vec<usize> =
+            if regular { reports.iter().enumerate().filter(|(_, (_, s))| s.takes(&name)).map(|(i, _)| i).collect() } else { vec![] };
+        if !in_archive && in_reports.is_empty() {
+            continue;
+        }
+        // a report's file is read whole: it may go to the archive too
+        let data = if in_reports.is_empty() {
+            None
+        } else {
+            let size = h.size()?;
+            if size > MAX_REPORT_FILE {
+                bail!("the report file {name} weighs {}, more than {}", human(size), human(MAX_REPORT_FILE));
+            }
+            let mut v = Vec::with_capacity(size as usize);
+            e.read_to_end(&mut v)?;
+            Some(v)
+        };
+        if in_archive {
+            if zip.is_none() {
+                let path = spool()?;
+                zip = Some((zip::ZipWriter::new(io::BufWriter::new(std::fs::File::create(&path)?)), path, 0));
+            }
+            let (z, _, files) = zip.as_mut().expect("just made");
+            let mtime = h.mtime().ok().and_then(|t| zip_time(t as i64)).unwrap_or_default();
+            let opts = SimpleFileOptions::default().unix_permissions(mode).last_modified_time(mtime);
+            if ty.is_dir() {
+                z.add_directory(&name, opts)?;
+            } else if ty.is_symlink() {
+                let target = e.link_name()?.map(|t| t.to_string_lossy().into_owned()).unwrap_or_default();
+                z.add_symlink(&name, &target, opts)?;
+                *files += 1;
+            } else if regular {
+                let size = h.size()?;
+                let ext = name.rsplit_once('.').map(|(_, x)| x.to_ascii_lowercase()).unwrap_or_default();
+                let opts = if COMPRESSED.contains(&ext.as_str()) {
+                    opts.compression_method(zip::CompressionMethod::Stored)
+                } else {
+                    opts.compression_method(zip::CompressionMethod::Deflated).compression_level(Some(1))
+                };
+                z.start_file(&name, opts.large_file(size >= u64::from(u32::MAX)))?;
+                match &data {
+                    Some(d) => z.write_all(d)?,
+                    None => {
+                        io::copy(&mut e, z)?;
+                    }
+                }
+                *files += 1;
+            }
+        }
+        for i in in_reports {
+            if gz[i].is_none() {
+                let path = spool()?;
+                gz[i] = Some((io::BufWriter::new(std::fs::File::create(&path)?), path, 0));
+            }
+            let (w, _, files) = gz[i].as_mut().expect("just made");
+            // one gzip member per file: the server reads them one after the other
+            let mut member = flate2::write::GzEncoder::new(w, flate2::Compression::fast());
+            member.write_all(data.as_deref().unwrap_or_default())?;
+            member.finish()?;
+            *files += 1;
+        }
+    }
+
+    let mut out = Vec::new();
+    if let Some((z, path, files)) = zip {
+        z.finish()?.flush()?;
+        out.push(Output { file_type: "archive".into(), file_format: "zip", filename: "artifacts.zip", path, files });
+    }
+    for ((file_type, _), g) in reports.iter().zip(gz) {
+        if let Some((mut w, path, files)) = g {
+            w.flush()?;
+            out.push(Output { file_type: file_type.clone(), file_format: "gzip", filename: report_name(file_type), path, files });
+        }
+    }
+    Ok(out)
+}
+
+fn report_name(file_type: &str) -> &'static str {
+    match file_type {
+        "junit" => "junit.xml.gz",
+        "coverage_report" => "coverage.xml.gz",
+        "dotenv" => ".env.gz",
+        _ => "report.gz",
+    }
+}
+
+fn zip_time(unix: i64) -> Option<zip::DateTime> {
+    use chrono::{Datelike, Timelike};
+    let t = chrono::DateTime::from_timestamp(unix, 0)?;
+    zip::DateTime::from_date_and_time(t.year() as u16, t.month() as u8, t.day() as u8, t.hour() as u8, t.minute() as u8, t.second() as u8)
+        .ok()
+}
+
+/// The zips, one after the other, as one tar sent in chunks. Entries named
+/// outside the workspace (`..`, absolute) are skipped. How many files.
+fn zips_to_tar(zips: &[(String, tempfile::TempPath)], tx: mpsc::Sender<Bytes>) -> Result<u64> {
+    let mut out = tar::Builder::new(ChunkWriter { tx, buf: Vec::with_capacity(CHUNK) });
+    let mut files = 0;
+    for (_, path) in zips {
+        let mut z = zip::ZipArchive::new(io::BufReader::new(std::fs::File::open(path)?))?;
+        for i in 0..z.len() {
+            let mut f = z.by_index(i)?;
+            let Some(name) = f.enclosed_name() else { continue };
+            let mode = f.unix_mode().unwrap_or(if f.is_dir() { 0o755 } else { 0o644 });
+            let mut h = tar::Header::new_gnu();
+            h.set_mode(mode & 0o7777);
+            h.set_mtime(SystemTime::now().duration_since(SystemTime::UNIX_EPOCH).map_or(0, |d| d.as_secs()));
+            if f.is_dir() {
+                h.set_entry_type(tar::EntryType::Directory);
+                h.set_size(0);
+                out.append_data(&mut h, &name, io::empty())?;
+            } else if f.is_symlink() {
+                let mut target = String::new();
+                f.read_to_string(&mut target)?;
+                h.set_entry_type(tar::EntryType::Symlink);
+                h.set_size(0);
+                out.append_link(&mut h, &name, &target)?;
+                files += 1;
+            } else {
+                h.set_entry_type(tar::EntryType::Regular);
+                h.set_size(f.size());
+                out.append_data(&mut h, &name, &mut f)?;
+                files += 1;
+            }
+        }
+    }
+    out.into_inner()?.flush()?;
+    Ok(files)
+}
+
+/// Writes in chunks to the agent's channel (blocking: from a blocking task).
+struct ChunkWriter {
+    tx: mpsc::Sender<Bytes>,
+    buf: Vec<u8>,
+}
+
+impl Write for ChunkWriter {
+    fn write(&mut self, b: &[u8]) -> io::Result<usize> {
+        self.buf.extend_from_slice(b);
+        if self.buf.len() >= CHUNK {
+            self.flush()?;
+        }
+        Ok(b.len())
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        if !self.buf.is_empty() {
+            let chunk = Bytes::from(std::mem::replace(&mut self.buf, Vec::with_capacity(CHUNK)));
+            self.tx.blocking_send(chunk).map_err(|_| io::Error::other("the job ended"))?;
+        }
+        Ok(())
+    }
+}
+
+fn copy_chunks(r: &mut impl Read, tx: &mpsc::Sender<Bytes>) -> io::Result<()> {
+    let mut w = ChunkWriter { tx: tx.clone(), buf: Vec::with_capacity(CHUNK) };
+    io::copy(r, &mut w)?;
+    w.flush()
+}
+
+// ---------------------------------------------------------------- this host's caches
+
+/// Caches on this host: `<dir>/<project>/<key>.tar.zst`, used ones touched.
+struct LocalCache {
+    dir: PathBuf,
+    max_bytes: u64,
+    max_age: Duration,
+    /// What's kept, as of the last eviction.
+    usage: std::sync::Mutex<CacheUsage>,
+}
+
+impl LocalCache {
+    fn new(dir: PathBuf, max_bytes: u64, max_age: Duration) -> Self {
+        Self { dir, max_bytes, max_age, usage: Default::default() }
+    }
+
+    fn path(&self, project: i64, key: &str) -> PathBuf {
+        self.dir.join(project.to_string()).join(format!("{}.tar.zst", encode(key)))
+    }
+
+    fn hit(&self, project: i64, key: &str) -> Option<PathBuf> {
+        let p = self.path(project, key);
+        let f = std::fs::File::options().write(true).open(&p).ok()?;
+        let _ = f.set_modified(SystemTime::now());
+        Some(p)
+    }
+
+    /// Keep `from` as the cache (replacing it at once, for jobs restoring it now).
+    fn put(&self, project: i64, key: &str, from: tempfile::TempPath) -> Result<PathBuf> {
+        let p = self.path(project, key);
+        std::fs::create_dir_all(p.parent().expect("in a project's dir"))?;
+        from.persist(&p).map_err(|e| e.error)?;
+        Ok(p)
+    }
+
+    /// Drop caches unused for too long, then the least recently used past
+    /// the size; note what's left. `keep`, the one a job is about to send or
+    /// unpack, stays even past the size (the next eviction drops it).
+    fn evict(&self, keep: Option<&Path>) {
+        let mut all: Vec<(SystemTime, u64, PathBuf)> = Vec::new();
+        let Ok(projects) = std::fs::read_dir(&self.dir) else { return };
+        for p in projects.flatten() {
+            if p.file_name().to_string_lossy().starts_with('.') {
+                continue;
+            }
+            let Ok(files) = std::fs::read_dir(p.path()) else { continue };
+            for f in files.flatten() {
+                if let Ok(m) = f.metadata() {
+                    all.push((m.modified().unwrap_or(SystemTime::UNIX_EPOCH), m.len(), f.path()));
+                }
+            }
+        }
+        all.sort_by_key(|f| std::cmp::Reverse(f.0));
+        let now = SystemTime::now();
+        let (mut seen, mut left) = (0u64, CacheUsage { max_bytes: self.max_bytes, ..CacheUsage::default() });
+        for (at, size, path) in all {
+            let old = now.duration_since(at).unwrap_or_default() > self.max_age;
+            seen += size;
+            if (old || seen > self.max_bytes) && keep != Some(path.as_path()) && std::fs::remove_file(&path).is_ok() {
+                continue;
+            }
+            left.bytes += size;
+            left.entries += 1;
+        }
+        *self.usage.lock().unwrap_or_else(|e| e.into_inner()) = left;
+    }
+}
+
+fn human(bytes: u64) -> String {
+    const UNITS: &[&str] = &["B", "KiB", "MiB", "GiB", "TiB"];
+    let mut v = bytes as f64;
+    let mut u = 0;
+    while v >= 1024.0 && u < UNITS.len() - 1 {
+        v /= 1024.0;
+        u += 1;
+    }
+    if u == 0 { format!("{bytes} B") } else { format!("{v:.1} {}", UNITS[u]) }
+}
+
+fn secs(d: Duration) -> String {
+    format!("{:.1} s", d.as_secs_f64())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use forgust_runner_protocol::job::{Paths, Report};
+
+    fn tar_of(files: &[(&str, &str)]) -> Vec<u8> {
+        let mut b = tar::Builder::new(Vec::new());
+        for (name, body) in files {
+            let mut h = tar::Header::new_gnu();
+            h.set_size(body.len() as u64);
+            h.set_mode(0o644);
+            h.set_mtime(1_700_000_000);
+            b.append_data(&mut h, name, body.as_bytes()).unwrap();
+        }
+        b.into_inner().unwrap()
+    }
+
+    #[test]
+    fn an_upload_splits_into_the_archive_and_reports() {
+        let dir = tempfile::tempdir().unwrap();
+        let tar = dir.path().join("in.tar");
+        std::fs::write(&tar, tar_of(&[("out/app", "binary"), ("out/logo.png", "png"), ("junit-a.xml", "<a/>"), ("junit-b.xml", "<b/>")]))
+            .unwrap();
+        let a = Artifacts {
+            archive: Some(Paths { paths: vec!["out".into(), "junit-a.xml".into()], exclude: vec![] }),
+            reports: vec![
+                Report { file_type: "junit".into(), paths: vec!["junit-*.xml".into()] },
+                Report { file_type: "dotenv".into(), paths: vec!["none.env".into()] },
+            ],
+            expire_in: None,
+        };
+        let out = split_artifacts(&tar, &a, dir.path()).unwrap();
+        let kinds: Vec<(&str, u64)> = out.iter().map(|o| (o.file_type.as_str(), o.files)).collect();
+        assert_eq!(kinds, [("archive", 3), ("junit", 2)]);
+
+        let mut z = zip::ZipArchive::new(std::fs::File::open(&out[0].path).unwrap()).unwrap();
+        let mut names: Vec<String> = (0..z.len()).map(|i| z.by_index(i).unwrap().name().unwrap().to_string()).collect();
+        names.sort();
+        assert_eq!(names, ["junit-a.xml", "out/app", "out/logo.png"]);
+        assert_eq!(z.by_name("out/logo.png").unwrap().compression(), zip::CompressionMethod::Stored);
+        let mut app = String::new();
+        z.by_name("out/app").unwrap().read_to_string(&mut app).unwrap();
+        assert_eq!(app, "binary");
+
+        let mut reports = String::new();
+        flate2::read::MultiGzDecoder::new(std::fs::File::open(&out[1].path).unwrap()).read_to_string(&mut reports).unwrap();
+        assert_eq!(reports, "<a/><b/>");
+    }
+
+    #[test]
+    fn a_zip_comes_back_as_a_tar() {
+        let dir = tempfile::tempdir().unwrap();
+        let tar = dir.path().join("in.tar");
+        std::fs::write(&tar, tar_of(&[("dist/app", "bin"), ("dist/sub/x.txt", "x")])).unwrap();
+        let a = Artifacts { archive: Some(Paths { paths: vec!["dist".into()], exclude: vec![] }), ..Default::default() };
+        let mut out = split_artifacts(&tar, &a, dir.path()).unwrap();
+        let zip = out.remove(0).path;
+
+        let (tx, mut rx) = mpsc::channel(64);
+        let files = zips_to_tar(&[("build".into(), zip)], tx).unwrap();
+        assert_eq!(files, 2);
+        let mut bytes = Vec::new();
+        while let Ok(c) = rx.try_recv() {
+            bytes.extend_from_slice(&c);
+        }
+        let mut t = tar::Archive::new(&bytes[..]);
+        let got: Vec<(String, String)> = t
+            .entries()
+            .unwrap()
+            .map(|e| {
+                let mut e = e.unwrap();
+                let name = e.path().unwrap().to_string_lossy().into_owned();
+                let mut s = String::new();
+                e.read_to_string(&mut s).unwrap();
+                (name, s)
+            })
+            .collect();
+        assert_eq!(got, [("dist/app".into(), "bin".into()), ("dist/sub/x.txt".into(), "x".into())]);
+    }
+
+    #[test]
+    fn caches_round_trip_and_are_evicted_oldest_first() {
+        let dir = tempfile::tempdir().unwrap();
+        let src = dir.path().join("in.tar");
+        std::fs::write(&src, tar_of(&[("target/a", "aaaa")])).unwrap();
+        let dst = dir.path().join("c.tar.zst");
+        let (tx, rx) = mpsc::channel(8);
+        for piece in std::fs::read(&src).unwrap().chunks(512) {
+            tx.try_send(Bytes::copy_from_slice(piece)).unwrap();
+        }
+        drop(tx);
+        let (size, sha) = write_spool(rx, &dst, true).unwrap();
+        assert_eq!(size, std::fs::metadata(&dst).unwrap().len());
+        assert_eq!(sha, hex::encode(Sha256::digest(std::fs::read(&dst).unwrap())));
+        let mut back = Vec::new();
+        zstd::Decoder::new(std::fs::File::open(&dst).unwrap()).unwrap().read_to_end(&mut back).unwrap();
+        assert_eq!(back, std::fs::read(&src).unwrap());
+
+        let cache = LocalCache::new(dir.path().join("cache"), 10, Duration::from_secs(3600));
+        for (i, key) in ["old", "new"].iter().enumerate() {
+            let f = tempfile::NamedTempFile::new_in(dir.path()).unwrap();
+            std::fs::write(f.path(), "123456").unwrap();
+            let p = cache.put(7, key, f.into_temp_path()).unwrap();
+            let at = SystemTime::now() - Duration::from_secs(60 - i as u64);
+            std::fs::File::options().write(true).open(&p).unwrap().set_modified(at).unwrap();
+        }
+        cache.evict(None);
+        assert!(cache.hit(7, "new").is_some());
+        assert!(cache.hit(7, "old").is_none(), "12 bytes is past 10: the least recently used goes");
+        assert_eq!(*cache.usage.lock().unwrap(), CacheUsage { bytes: 6, entries: 1, max_bytes: 10 });
+        // one past the size on its own stays while its job sends it
+        let f = tempfile::NamedTempFile::new_in(dir.path()).unwrap();
+        std::fs::write(f.path(), "x".repeat(20)).unwrap();
+        let big = cache.put(7, "big", f.into_temp_path()).unwrap();
+        cache.evict(Some(&big));
+        assert!(big.exists());
+        cache.evict(None);
+        assert!(!big.exists());
+        assert_eq!(cache.path(7, "a b/c"), dir.path().join("cache/7/a%20b%2Fc.tar.zst"));
+    }
+}

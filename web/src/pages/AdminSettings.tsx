@@ -228,18 +228,24 @@ function InstanceSections({ s }: { s: S["InstanceSettings"] }) {
           )}
         </div>
       </Section>
-      <Section id="releases" title="New releases" description="The server asks GitHub for the latest release every 6 hours, and tells administrators.">
-        <SettingSwitch
-          checked={s.update_check_enabled}
-          onSave={async (on) => {
-            await put({ update_check_enabled: on });
-            qc.invalidateQueries({ queryKey: ["admin-update"] });
-            // turned on, the check runs in the background: ask again once it has answered
-            if (on) setTimeout(() => qc.invalidateQueries({ queryKey: ["admin-update"] }), 5000);
-          }}
-        >
-          Check for new releases
-        </SettingSwitch>
+      <Section id="releases" title="Releases" description="Who sees the release this server runs, and whether it asks GitHub for the latest every 6 hours, to tell administrators.">
+        <div className="stack">
+          <SettingSwitch checked={s.show_version_signed_out} onSave={(on) => put({ show_version_signed_out: on })}>
+            Show the version to people who are not signed in
+          </SettingSwitch>
+          <Note>On the sign-in pages and through the API. Whoever is signed in sees it either way.</Note>
+          <SettingSwitch
+            checked={s.update_check_enabled}
+            onSave={async (on) => {
+              await put({ update_check_enabled: on });
+              qc.invalidateQueries({ queryKey: ["admin-update"] });
+              // turned on, the check runs in the background: ask again once it has answered
+              if (on) setTimeout(() => qc.invalidateQueries({ queryKey: ["admin-update"] }), 5000);
+            }}
+          >
+            Check for new releases
+          </SettingSwitch>
+        </div>
       </Section>
       <Section
         id="install-card"

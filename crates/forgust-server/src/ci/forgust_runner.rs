@@ -1,0 +1,796 @@
+//! The native protocol of Forgust's own runner, at `/api/runner/v1`:
+//!
+//! - `POST /register`: a runner made in Forgust (Admin > Runners, group or
+//!   project settings) becomes a Forgust runner bound to the key the runner
+//!   sends. Its `glrt-` token is spent: it no longer works anywhere.
+//! - `GET /connect`: one WebSocket per runner process. The runner proves it
+//!   holds its key (a signed challenge), then stays connected: heartbeats,
+//!   and the jobs of `.forgust/workflows` pipelines pushed to it while it
+//!   has free slots, their logs (binary frames) and their results.
+//!
+//! `/api/v4` stays as it is for gitlab-runner.
+
+use std::collections::{HashMap, HashSet};
+use std::sync::Mutex;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::time::{Duration, Instant};
+
+use axum::Router;
+use axum::extract::ws::{CloseFrame, Message, WebSocket, WebSocketUpgrade};
+use axum::extract::{Json, State};
+use axum::http::StatusCode;
+use axum::response::{IntoResponse, Response};
+use axum::routing::{get, post};
+use ed25519_dalek::{Signature, VerifyingKey};
+use forgust_db::ci::{Append, Build, Registration};
+use forgust_runner_protocol::auth::{KeyAlg, NONCE_LEN, challenge_payload};
+use forgust_runner_protocol::job::JobId;
+use forgust_runner_protocol::message::{
+    FailureReason, Finished, LogAck, Outcome, RefuseReason, ResumeAction, ResumeJob, ResumedJob, Welcome,
+};
+use forgust_runner_protocol::register::{RegisterError, RegisterRequest, RegisterResponse};
+use forgust_runner_protocol::{PROTOCOL_VERSION, RunnerMsg, ServerMsg, frame};
+use tokio::sync::mpsc;
+
+use crate::auth::ClientIp;
+use crate::ci::{pipeline, runner_api, trace, workflows};
+use crate::crypto;
+use crate::events::Event;
+use crate::state::AppState;
+
+/// This server's version, as runners see it.
+const VERSION: &str = env!("CARGO_PKG_VERSION");
+/// Each handshake step must come within this.
+const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(10);
+/// `ci_runner_managers.system_id` of a Forgust runner: one key, one machine.
+pub const SYSTEM_ID: &str = "forgust-runner";
+/// Largest message a runner may send (log frames are far smaller).
+const MAX_MESSAGE: usize = 16 << 20;
+
+pub fn router() -> Router<AppState> {
+    Router::new().route("/register", post(register)).route("/connect", get(connect)).merge(crate::ci::transfers::router())
+}
+
+// ---------------------------------------------------------------- connected runners
+
+/// Forgust runners connected to this server process. The dispatcher
+/// sends jobs through it.
+#[derive(Default)]
+pub struct Connected {
+    conns: Mutex<HashMap<i64, Conn>>,
+    next: AtomicU64,
+}
+
+struct Conn {
+    id: u64,
+    tx: mpsc::Sender<ServerMsg>,
+}
+
+impl Connected {
+    /// Register a new connection of `runner`. An older one is closed: its
+    /// sender drops, which ends its session.
+    fn insert(&self, runner: i64, tx: mpsc::Sender<ServerMsg>) -> u64 {
+        let id = self.next.fetch_add(1, Ordering::Relaxed);
+        self.conns.lock().unwrap().insert(runner, Conn { id, tx });
+        id
+    }
+
+    fn remove(&self, runner: i64, id: u64) {
+        let mut conns = self.conns.lock().unwrap();
+        if conns.get(&runner).is_some_and(|c| c.id == id) {
+            conns.remove(&runner);
+        }
+    }
+
+    pub fn is_connected(&self, runner: i64) -> bool {
+        self.conns.lock().unwrap().contains_key(&runner)
+    }
+
+    /// Where to send messages for `runner`, if it is connected.
+    pub fn sender(&self, runner: i64) -> Option<mpsc::Sender<ServerMsg>> {
+        self.conns.lock().unwrap().get(&runner).map(|c| c.tx.clone())
+    }
+
+    /// Close `runner`'s connection, e.g. when it is deleted.
+    pub fn disconnect(&self, runner: i64) {
+        self.conns.lock().unwrap().remove(&runner);
+    }
+}
+
+// ---------------------------------------------------------------- registration
+
+async fn register(State(state): State<AppState>, Json(req): Json<RegisterRequest>) -> Response {
+    let refuse = |status: StatusCode, message: &str| (status, Json(RegisterError { message: message.into() })).into_response();
+    if req.public_key.alg != KeyAlg::Ed25519 {
+        return refuse(StatusCode::BAD_REQUEST, "unsupported key algorithm");
+    }
+    let Some(key) = hex::decode(&req.public_key.key).ok().and_then(|k| <[u8; 32]>::try_from(k).ok()) else {
+        return refuse(StatusCode::BAD_REQUEST, "malformed public key");
+    };
+    if VerifyingKey::from_bytes(&key).is_err() {
+        return refuse(StatusCode::BAD_REQUEST, "malformed public key");
+    }
+    let retired = crypto::token_hash(&crypto::random_token("retired-"));
+    let outcome = async {
+        let mut tx = state.db.begin().await?;
+        let r = forgust_db::ci::register_forgust_runner(&mut tx, &crypto::token_hash(&req.token), &key, &retired).await?;
+        tx.commit().await?;
+        anyhow::Ok(r)
+    }
+    .await;
+    match outcome {
+        Ok(Registration::Registered(id)) => {
+            let info = forgust_db::ci::ManagerInfo {
+                version: &req.runner_version,
+                platform: &req.platform.os,
+                architecture: &req.platform.arch,
+                ..Default::default()
+            };
+            if let Err(e) = forgust_db::ci::touch_manager(&state.db, id, SYSTEM_ID, info).await {
+                tracing::warn!(error = %e, runner = id, "recording the new Forgust runner's details");
+            }
+            tracing::info!(runner = id, name = %req.name, "Forgust runner registered");
+            (StatusCode::CREATED, Json(RegisterResponse { runner_id: id })).into_response()
+        }
+        Ok(Registration::UnknownToken) => refuse(StatusCode::UNAUTHORIZED, "unknown or already used runner token"),
+        Ok(Registration::UsedByGitlabRunner) => {
+            refuse(StatusCode::CONFLICT, "this runner is already used by gitlab-runner: create another runner for the Forgust runner")
+        }
+        Err(e) => {
+            tracing::error!(error = %e, "registering a Forgust runner");
+            refuse(StatusCode::INTERNAL_SERVER_ERROR, "internal error")
+        }
+    }
+}
+
+// ---------------------------------------------------------------- connection
+
+async fn connect(State(state): State<AppState>, ip: ClientIp, ws: WebSocketUpgrade) -> Response {
+    let ip = ip.text().unwrap_or_default();
+    ws.max_message_size(MAX_MESSAGE).on_upgrade(move |socket| session(state, socket, ip))
+}
+
+/// A runner past the handshake.
+struct Admitted {
+    runner: i64,
+    manager_id: i64,
+    /// Free slots its `Hello` announced.
+    free: u32,
+    /// Its name and executors, for the runner pages.
+    name: String,
+    executors: serde_json::Value,
+}
+
+/// A runner's answer to `Assign` must come within this.
+const ACCEPT_TIMEOUT: Duration = Duration::from_secs(10);
+/// How often a session looks for cancels, unanswered assignments and silence.
+const TICK: Duration = Duration::from_secs(1);
+/// Every this many ticks, a session looks for jobs even without a wake-up.
+const LOOK_EVERY_TICKS: u32 = 10;
+
+/// A job sent to the runner, not accepted yet.
+struct Offered {
+    at: Instant,
+    project_id: i64,
+    pipeline_id: i64,
+}
+
+/// One connected runner: what it can take and what it was sent.
+struct Session {
+    state: AppState,
+    runner: i64,
+    manager_id: i64,
+    /// Free slots, as the runner last said, less the jobs sent since.
+    free: u32,
+    offered: HashMap<i64, Offered>,
+    /// Jobs that hold one of the free slots counted above: sent on this
+    /// connection, or resumed while still running. Only their end gives a
+    /// slot back (a job that ended while disconnected was free in the Hello).
+    busy: HashSet<i64>,
+    /// Jobs back in the queue after no answer to their assignment, and
+    /// canceled on the runner, until it says it doesn't run them (`Reject`,
+    /// or `Finished` after a late `Accept`). Nothing more is sent to it
+    /// meanwhile: the same job sent again would be mistaken for the old copy.
+    revoked: HashSet<i64>,
+    /// Jobs whose cancel was sent.
+    cancels: HashSet<i64>,
+    /// Look for jobs to send at the next turn.
+    look: bool,
+    /// Look up the jobs of this runner being canceled at the next tick.
+    check_cancels: bool,
+    /// The host's caches as last recorded: written again only when they change.
+    cache: Option<forgust_runner_protocol::message::CacheUsage>,
+}
+
+/// A count from the runner, as the database stores it.
+fn db_count(n: u64) -> i64 {
+    i64::try_from(n).unwrap_or(i64::MAX)
+}
+
+async fn session(state: AppState, mut socket: WebSocket, ip: String) {
+    let admitted = match handshake(&state, &mut socket, &ip).await {
+        Ok(a) => a,
+        Err((reason, message)) => {
+            tracing::info!(?reason, %message, %ip, "Forgust runner refused");
+            let _ = send(&mut socket, &ServerMsg::Refused { reason, message: message.clone() }).await;
+            let _ = socket.send(close(&message)).await;
+            return;
+        }
+    };
+    let runner = admitted.runner;
+    let (tx, mut rx) = mpsc::channel(64);
+    let conn = state.forgust_runners.insert(runner, tx);
+    tracing::info!(runner, %ip, free = admitted.free, "Forgust runner connected");
+    // what the runner pages show; this connection's start names it for its end
+    let since = match forgust_db::ci::manager_connected(&state.db, admitted.manager_id, &admitted.name, &admitted.executors).await {
+        Ok(t) => Some(t),
+        Err(e) => {
+            tracing::warn!(runner, error = %e, "recording a Forgust runner's connection");
+            None
+        }
+    };
+
+    let mut s = Session {
+        state: state.clone(),
+        runner,
+        manager_id: admitted.manager_id,
+        free: admitted.free,
+        offered: HashMap::new(),
+        busy: HashSet::new(),
+        revoked: HashSet::new(),
+        cancels: HashSet::new(),
+        look: true,
+        check_cancels: true,
+        cache: None,
+    };
+    let mut wake = state.events.subscribe();
+    let mut tick = tokio::time::interval(TICK);
+    let mut ticks = 0u32;
+    let silence = Duration::from_secs(u64::from(state.cfg.ci.runner_heartbeat_secs.max(1)) * 3);
+    let mut heard = Instant::now();
+    let end = loop {
+        if std::mem::take(&mut s.look)
+            && let Err(e) = s.dispatch(&mut socket).await
+        {
+            break e;
+        }
+        tokio::select! {
+            out = rx.recv() => match out {
+                Some(m) => {
+                    if send(&mut socket, &m).await.is_err() {
+                        break "send failed";
+                    }
+                }
+                None => {
+                    let _ = socket.send(close("replaced by a newer connection of this runner")).await;
+                    break "replaced";
+                }
+            },
+            msg = socket.recv() => {
+                heard = Instant::now();
+                let replies = match msg {
+                    None | Some(Err(_)) | Some(Ok(Message::Close(_))) => break "closed",
+                    Some(Ok(Message::Text(text))) => match serde_json::from_str::<RunnerMsg>(&text) {
+                        Ok(m) => s.handle(m).await,
+                        // a newer runner's message: ignored
+                        Err(e) => {
+                            tracing::debug!(runner, error = %e, "ignoring a runner message");
+                            vec![]
+                        }
+                    },
+                    Some(Ok(Message::Binary(data))) => s.log_frame(&data).await.into_iter().collect(),
+                    Some(Ok(_)) => vec![],
+                };
+                if send_all(&mut socket, replies).await.is_err() {
+                    break "send failed";
+                }
+            }
+            ev = wake.recv() => match ev {
+                Ok(Event::JobsQueued { .. }) => s.look = true,
+                // a job was canceled: is it one of ours (looked up at the next tick)
+                Ok(Event::Job { status, .. }) if status == "canceling" => s.check_cancels = true,
+                Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => {
+                    s.look = true;
+                    s.check_cancels = true;
+                }
+                Ok(_) => {}
+                Err(tokio::sync::broadcast::error::RecvError::Closed) => break "server stopping",
+            },
+            _ = tick.tick() => {
+                if heard.elapsed() > silence {
+                    break "silent";
+                }
+                ticks = ticks.wrapping_add(1);
+                if ticks.is_multiple_of(LOOK_EVERY_TICKS) {
+                    s.look = true;
+                }
+                if ticks.is_multiple_of(LOOK_EVERY_TICKS) {
+                    s.check_cancels = true;
+                }
+                let msgs = s.on_tick().await;
+                if send_all(&mut socket, msgs).await.is_err() {
+                    break "send failed";
+                }
+            }
+        }
+    };
+    state.forgust_runners.remove(runner, conn);
+    tracing::info!(runner, reason = end, "Forgust runner disconnected");
+    if let Some(since) = since
+        && let Err(e) = forgust_db::ci::manager_disconnected(&state.db, s.manager_id, since).await
+    {
+        tracing::warn!(runner, error = %e, "recording a Forgust runner's disconnection");
+    }
+
+    // jobs sent but never accepted: back in the queue, for any runner
+    for (id, o) in std::mem::take(&mut s.offered) {
+        s.requeue(id, &o).await;
+    }
+    // jobs it runs: the grace period to come back and resume them
+    let since = chrono::Utc::now();
+    let grace = Duration::from_secs(state.cfg.ci.runner_grace_secs.into());
+    tokio::spawn(async move {
+        tokio::time::sleep(grace).await;
+        match forgust_db::ci::silent_runner_builds(&state.db, runner, since).await {
+            Ok(ids) => {
+                for id in ids {
+                    tracing::info!(runner, job = id, "the runner did not come back: failing its job");
+                    if let Err(e) = pipeline::finish_job(&state, id, "failed", Some("runner_system_failure"), None).await {
+                        tracing::warn!(job = id, error = %e, "a job of a lost runner not failed");
+                    }
+                }
+            }
+            Err(e) => tracing::warn!(runner, error = %e, "the jobs of a lost runner not looked up"),
+        }
+    });
+}
+
+impl Session {
+    /// Send the runner jobs while it has free slots.
+    async fn dispatch(&mut self, socket: &mut WebSocket) -> Result<(), &'static str> {
+        while self.free > 0 && self.revoked.is_empty() {
+            let db = &self.state.db;
+            let runner = match forgust_db::ci::runner(db, self.runner).await {
+                Ok(Some(r)) => r,
+                Ok(None) => return Err("runner deleted"),
+                Err(e) => {
+                    tracing::warn!(runner = self.runner, error = %e, "dispatch: runner not read");
+                    return Ok(());
+                }
+            };
+            if runner.paused {
+                return Ok(());
+            }
+            let (build, token) = match runner_api::claim_with_token(&self.state, &runner, self.manager_id).await {
+                Ok(Some(c)) => c,
+                Ok(None) => return Ok(()),
+                Err(e) => {
+                    tracing::warn!(runner = self.runner, error = %e, "dispatch: no job claimed");
+                    return Ok(());
+                }
+            };
+            let job = match workflows::runner_job(&self.state, &runner, &build, &token).await {
+                Ok(j) => j,
+                Err(e) => {
+                    // never at the head of the queue for good
+                    tracing::error!(job = build.id, error = ?e, "a workflow job could not be prepared; failing it");
+                    if let Err(e) = pipeline::finish_job(&self.state, build.id, "failed", Some("unknown_failure"), None).await {
+                        tracing::warn!(job = build.id, error = %e, "job not failed");
+                    }
+                    continue;
+                }
+            };
+            let offered = Offered { at: Instant::now(), project_id: build.project_id, pipeline_id: build.pipeline_id };
+            if send(socket, &ServerMsg::Assign { job: Box::new(job) }).await.is_err() {
+                self.requeue(build.id, &offered).await;
+                return Err("send failed");
+            }
+            tracing::info!(runner = self.runner, job = build.id, "job assigned");
+            self.free -= 1;
+            self.busy.insert(build.id);
+            self.offered.insert(build.id, offered);
+            if let Err(e) = runner_api::started(&self.state, &build).await {
+                tracing::warn!(job = build.id, error = %e, "job start not announced");
+            }
+        }
+        Ok(())
+    }
+
+    /// A job the runner won't run (or never answered for) goes back to the queue.
+    async fn requeue(&self, id: i64, o: &Offered) {
+        let back = async {
+            let mut tx = self.state.db.begin().await?;
+            let back = forgust_db::ci::requeue(&mut tx, id).await?;
+            tx.commit().await?;
+            anyhow::Ok(back)
+        }
+        .await;
+        match back {
+            Ok(true) => {
+                self.state.events.publish(Event::JobsQueued { project_id: o.project_id });
+                if let Err(e) = pipeline::process(&self.state, o.pipeline_id).await {
+                    tracing::warn!(job = id, error = %e, "pipeline not updated after a requeue");
+                }
+            }
+            Ok(false) => {}
+            Err(e) => tracing::warn!(job = id, error = %e, "job not requeued"),
+        }
+    }
+
+    /// Whether `job` is one this runner holds.
+    async fn holds(&self, job: JobId) -> Option<Build> {
+        forgust_db::ci::build(&self.state.db, job.0).await.ok().flatten().filter(|b| b.runner_id == Some(self.runner))
+    }
+
+    /// A control message after the handshake; returns the answers.
+    async fn handle(&mut self, msg: RunnerMsg) -> Vec<ServerMsg> {
+        let db = &self.state.db;
+        match msg {
+            RunnerMsg::Heartbeat { cache } => {
+                let info = forgust_db::ci::ManagerInfo::default();
+                if let Err(e) = forgust_db::ci::touch_manager(db, self.runner, SYSTEM_ID, info).await {
+                    tracing::warn!(error = %e, runner = self.runner, "recording a heartbeat");
+                }
+                if let Err(e) = forgust_db::ci::touch_runner_builds(db, self.runner).await {
+                    tracing::warn!(error = %e, runner = self.runner, "keeping a runner's jobs alive");
+                }
+                if let Some(c) = cache.filter(|c| self.cache != Some(*c)) {
+                    let host = forgust_db::ci::HostCache {
+                        bytes: db_count(c.bytes),
+                        entries: db_count(c.entries),
+                        max_bytes: db_count(c.max_bytes),
+                    };
+                    match forgust_db::ci::manager_cache(db, self.manager_id, &host).await {
+                        Ok(()) => self.cache = Some(c),
+                        Err(e) => tracing::warn!(error = %e, runner = self.runner, "recording a runner's caches"),
+                    }
+                }
+                vec![]
+            }
+            RunnerMsg::Resume { jobs } => vec![self.resume(jobs).await],
+            RunnerMsg::Capacity { executors } => {
+                if let Ok(v) = serde_json::to_value(&executors)
+                    && let Err(e) = forgust_db::ci::manager_capacity(db, self.manager_id, &v).await
+                {
+                    tracing::warn!(runner = self.runner, error = %e, "recording a Forgust runner's capacity");
+                }
+                let free: u32 = executors.iter().map(|e| e.slots_free).sum();
+                self.free = free.saturating_sub(self.offered.len() as u32);
+                self.look = true;
+                vec![]
+            }
+            RunnerMsg::Accept { job } => {
+                if self.offered.remove(&job.0).is_some() {
+                    let _ = forgust_db::ci::touch_build(db, job.0).await;
+                    vec![]
+                } else {
+                    // too late: back in the queue, maybe on another runner already
+                    tracing::info!(runner = self.runner, job = job.0, "late accept: canceled");
+                    vec![ServerMsg::Cancel { job }]
+                }
+            }
+            RunnerMsg::Reject { job, reason } => {
+                self.busy.remove(&job.0);
+                if self.revoked.remove(&job.0) {
+                    self.look = true;
+                }
+                if let Some(o) = self.offered.remove(&job.0) {
+                    tracing::info!(runner = self.runner, job = job.0, %reason, "job rejected");
+                    self.requeue(job.0, &o).await;
+                }
+                // nothing more until the runner says it has room again
+                self.free = 0;
+                vec![]
+            }
+            RunnerMsg::Phase { job, phase, at_unix_ms } => {
+                if self.holds(job).await.is_some() {
+                    let mut v = serde_json::to_value(&phase).unwrap_or_default();
+                    if let Some(o) = v.as_object_mut() {
+                        o.insert("at".into(), at_unix_ms.into());
+                    }
+                    if let Err(e) = forgust_db::ci::add_build_phase(db, job.0, &v).await {
+                        tracing::warn!(job = job.0, "recording a phase: {e}");
+                    }
+                }
+                vec![]
+            }
+            RunnerMsg::Transfer { job, report } => {
+                if self.holds(job).await.is_some() {
+                    let t = forgust_db::ci_caches::NewTransfer {
+                        step: &report.step,
+                        kind: report.kind.as_str(),
+                        cache_key: report.key.as_deref(),
+                        outcome: report.outcome.as_str(),
+                        bytes: db_count(report.bytes),
+                        files: db_count(report.files),
+                    };
+                    if let Err(e) = forgust_db::ci_caches::add_transfer(db, job.0, t).await {
+                        tracing::warn!(job = job.0, "recording a transfer: {e}");
+                    }
+                }
+                vec![]
+            }
+            RunnerMsg::Finished(f) => {
+                let job = f.job;
+                self.finished(f).await;
+                // also for a job that isn't (or no longer) this runner's: it can drop it
+                vec![ServerMsg::Recorded { job }]
+            }
+            RunnerMsg::Hello(_) | RunnerMsg::Authenticate { .. } => {
+                tracing::debug!(runner = self.runner, "handshake message after the handshake: ignored");
+                vec![]
+            }
+        }
+    }
+
+    async fn resume(&mut self, jobs: Vec<ResumeJob>) -> ServerMsg {
+        let mut out = Vec::with_capacity(jobs.len());
+        for j in jobs {
+            let (action, offset) = match self.holds(j.job).await {
+                Some(b) if b.status == "running" || b.status == "canceling" => {
+                    let _ = forgust_db::ci::touch_build(&self.state.db, b.id).await;
+                    if !j.finished {
+                        // counted busy in the Hello: its end frees a slot
+                        self.busy.insert(b.id);
+                    }
+                    if b.status == "canceling" {
+                        self.cancels.insert(b.id);
+                        (ResumeAction::Cancel, b.trace_size)
+                    } else {
+                        (ResumeAction::Continue, b.trace_size)
+                    }
+                }
+                // finished, or failed after the grace period: the runner drops it
+                _ => (ResumeAction::Abandon, 0),
+            };
+            tracing::info!(runner = self.runner, job = j.job.0, ?action, "job resumed");
+            out.push(ResumedJob { job: j.job, action, log_offset: offset.max(0) as u64 });
+        }
+        ServerMsg::Resumed { jobs: out }
+    }
+
+    async fn finished(&mut self, f: Finished) {
+        if self.revoked.remove(&f.job.0) {
+            self.look = true;
+        }
+        if self.busy.remove(&f.job.0) {
+            self.free += 1;
+            self.look = true;
+        }
+        let Some(b) = self.holds(f.job).await else {
+            tracing::debug!(runner = self.runner, job = f.job.0, "finished: not a job of this runner");
+            return;
+        };
+        self.offered.remove(&b.id);
+        self.cancels.remove(&b.id);
+        if f.log_offset > b.trace_size.max(0) as u64 {
+            tracing::warn!(job = b.id, have = b.trace_size, sent = f.log_offset, "job finished with part of its log missing");
+        }
+        let reason = |r: FailureReason| serde_json::to_value(r).ok().and_then(|v| v.as_str().map(str::to_owned));
+        let (status, why) = match f.outcome {
+            Outcome::Success => ("success", None),
+            Outcome::Failed => ("failed", reason(f.failure_reason.unwrap_or(FailureReason::ScriptFailure))),
+            // canceled on the server's request ends canceled (finish_job); otherwise the runner stopped it
+            Outcome::Canceled => ("failed", Some("runner_interrupted".to_owned())),
+        };
+        match pipeline::finish_job(&self.state, b.id, status, why.as_deref(), f.exit_code).await {
+            Ok(s) => tracing::info!(runner = self.runner, job = b.id, status = %s, "job finished"),
+            // not acknowledged would be better, but the stale-job sweep ends it if this keeps failing
+            Err(e) => tracing::warn!(job = b.id, error = %e, "job end not recorded"),
+        }
+    }
+
+    /// A binary frame: a piece of a job's log. Returns the ack.
+    async fn log_frame(&mut self, data: &[u8]) -> Option<ServerMsg> {
+        let frame = match frame::decode(data) {
+            Ok(f) => f,
+            Err(e) => {
+                tracing::debug!(runner = self.runner, error = %e, "ignoring a binary frame");
+                return None;
+            }
+        };
+        let id = frame.job.0;
+        // the cap holds whoever writes
+        if trace::over_cap(&self.state, frame.offset, frame.data.len()) {
+            if self.holds(frame.job).await.is_some() {
+                if let Err(e) = pipeline::finish_job(&self.state, id, "failed", Some("trace_size_exceeded"), None).await {
+                    tracing::warn!(job = id, error = %e, "job over its log limit not failed");
+                }
+                return Some(ServerMsg::Cancel { job: frame.job });
+            }
+            return None;
+        }
+        let runner = self.runner;
+        let keep = |b: &Build| b.runner_id == Some(runner) && pipeline::holds_runner(&b.status);
+        let size = match trace::append(&self.state, id, frame.offset as i64, frame.data, keep).await {
+            // a gap or a resend: the runner continues from what we have
+            Ok(Some((Append::Ok(size) | Append::RangeMismatch(size), _))) => size,
+            Ok(None) => return None,
+            Err(e) => {
+                tracing::warn!(job = id, error = %e, "log frame not stored");
+                return None;
+            }
+        };
+        Some(ServerMsg::LogAck { acks: vec![LogAck { job: frame.job, offset: size.max(0) as u64 }] })
+    }
+
+    /// Every tick: assignments never answered, and cancels to send (when a
+    /// job was canceled, and now and then in case the event was missed).
+    async fn on_tick(&mut self) -> Vec<ServerMsg> {
+        let mut out = Vec::new();
+        let late: Vec<i64> = self.offered.iter().filter(|(_, o)| o.at.elapsed() > ACCEPT_TIMEOUT).map(|(id, _)| *id).collect();
+        for id in late {
+            if let Some(o) = self.offered.remove(&id) {
+                tracing::info!(runner = self.runner, job = id, "no answer to the assignment: back in the queue");
+                self.requeue(id, &o).await;
+                self.free = 0;
+                self.busy.remove(&id);
+                // should the runner accept it after all, it must not run it
+                self.revoked.insert(id);
+                out.push(ServerMsg::Cancel { job: JobId(id) });
+            }
+        }
+        if !std::mem::take(&mut self.check_cancels) {
+            return out;
+        }
+        match forgust_db::ci::canceling_of_runner(&self.state.db, self.runner).await {
+            Ok(ids) => out.extend(ids.into_iter().filter(|id| self.cancels.insert(*id)).map(|id| ServerMsg::Cancel { job: JobId(id) })),
+            Err(e) => tracing::warn!(runner = self.runner, error = %e, "cancels not looked up"),
+        }
+        out
+    }
+}
+
+/// Hello, challenge, signature, welcome.
+async fn handshake(state: &AppState, socket: &mut WebSocket, ip: &str) -> Result<Admitted, (RefuseReason, String)> {
+    let protocol = |m: &str| (RefuseReason::Protocol, m.to_owned());
+    let hello = match recv(socket).await {
+        Some(RunnerMsg::Hello(h)) => h,
+        _ => return Err(protocol("expected hello")),
+    };
+    if hello.protocol != PROTOCOL_VERSION {
+        return Err((RefuseReason::UnsupportedVersion, format!("this server speaks protocol {PROTOCOL_VERSION}")));
+    }
+    if !version_supported(&hello.runner_version, VERSION) {
+        return Err((
+            RefuseReason::UnsupportedVersion,
+            format!("runner {} is not supported by Forgust {}: use the runner of the same release", hello.runner_version, VERSION),
+        ));
+    }
+    let unauthorized = || (RefuseReason::Unauthorized, "unknown runner or wrong key".to_owned());
+    let key = match forgust_db::ci::forgust_runner_key(&state.db, hello.runner_id).await {
+        Ok(Some(k)) => k,
+        Ok(None) => return Err(unauthorized()),
+        Err(e) => {
+            tracing::error!(error = %e, "reading a Forgust runner's key");
+            return Err((RefuseReason::Unavailable, "internal error".into()));
+        }
+    };
+
+    let nonce: [u8; NONCE_LEN] = rand::random();
+    send(socket, &ServerMsg::Challenge { nonce: hex::encode(nonce) }).await.map_err(|_| protocol("send failed"))?;
+    let signature = match recv(socket).await {
+        Some(RunnerMsg::Authenticate { signature }) => signature,
+        _ => return Err(protocol("expected the challenge's signature")),
+    };
+    let urls = std::iter::once(state.cfg.server.external_url.as_str()).chain(state.cfg.ci.runner_urls.iter().map(String::as_str));
+    if !verify(urls, hello.runner_id, &nonce, &key, &signature) {
+        return Err(unauthorized());
+    }
+
+    let welcome = Welcome {
+        runner_id: hello.runner_id,
+        server_version: VERSION.to_owned(),
+        features: vec![],
+        heartbeat_secs: state.cfg.ci.runner_heartbeat_secs.max(1),
+        grace_secs: state.cfg.ci.runner_grace_secs,
+    };
+
+    let executors = hello.executors.iter().map(|e| executor_name(e.kind)).collect::<Vec<_>>().join(",");
+    let info = forgust_db::ci::ManagerInfo {
+        version: &hello.runner_version,
+        platform: &hello.platform.os,
+        architecture: &hello.platform.arch,
+        executor: &executors,
+        ip_address: ip,
+        ..Default::default()
+    };
+    let manager_id = forgust_db::ci::touch_manager(&state.db, hello.runner_id, SYSTEM_ID, info).await.map_err(|e| {
+        tracing::error!(error = %e, runner = hello.runner_id, "recording a Forgust runner's details");
+        (RefuseReason::Unavailable, "internal error".to_owned())
+    })?;
+    send(socket, &ServerMsg::Welcome(welcome)).await.map_err(|_| protocol("send failed"))?;
+    let free = hello.executors.iter().map(|e| e.slots_free).sum();
+    let executors = serde_json::to_value(&hello.executors).unwrap_or_default();
+    Ok(Admitted { runner: hello.runner_id, manager_id, free, name: hello.name, executors })
+}
+
+/// Whether the signature answers the challenge for one of the URLs this
+/// server is reached at.
+fn verify<'a>(urls: impl Iterator<Item = &'a str>, runner: i64, nonce: &[u8], key: &[u8], signature: &str) -> bool {
+    let Some(key) = <[u8; 32]>::try_from(key).ok().and_then(|k| VerifyingKey::from_bytes(&k).ok()) else {
+        return false;
+    };
+    let Some(sig) = hex::decode(signature).ok().and_then(|s| <[u8; 64]>::try_from(s).ok()) else {
+        return false;
+    };
+    let sig = Signature::from_bytes(&sig);
+    { urls }.any(|url| key.verify_strict(&challenge_payload(url, runner, nonce), &sig).is_ok())
+}
+
+/// The support window: runners of this server's minor release
+/// and of the one before.
+fn version_supported(runner: &str, server: &str) -> bool {
+    let (Ok(r), Ok(s)) = (semver::Version::parse(runner), semver::Version::parse(server)) else {
+        return false;
+    };
+    r.major == s.major && (r.minor == s.minor || r.minor + 1 == s.minor)
+}
+
+fn executor_name(kind: forgust_runner_protocol::message::ExecutorKind) -> &'static str {
+    use forgust_runner_protocol::message::ExecutorKind::*;
+    match kind {
+        Docker => "docker",
+        MicroVm => "micro-vm",
+        Kubernetes => "kubernetes",
+        Host => "host",
+    }
+}
+
+async fn recv(socket: &mut WebSocket) -> Option<RunnerMsg> {
+    loop {
+        match tokio::time::timeout(HANDSHAKE_TIMEOUT, socket.recv()).await {
+            Ok(Some(Ok(Message::Text(t)))) => return serde_json::from_str(&t).ok(),
+            Ok(Some(Ok(Message::Ping(_) | Message::Pong(_)))) => continue,
+            _ => return None,
+        }
+    }
+}
+
+/// Send `msgs` in order, stopping at the first failure.
+async fn send_all(socket: &mut WebSocket, msgs: Vec<ServerMsg>) -> Result<(), axum::Error> {
+    for m in &msgs {
+        send(socket, m).await?;
+    }
+    Ok(())
+}
+
+async fn send(socket: &mut WebSocket, msg: &ServerMsg) -> Result<(), axum::Error> {
+    socket.send(Message::Text(serde_json::to_string(msg).expect("messages serialize").into())).await
+}
+
+fn close(reason: &str) -> Message {
+    // close reasons are limited to 123 bytes
+    let reason: String = reason.chars().take(100).collect();
+    Message::Close(Some(CloseFrame { code: axum::extract::ws::close_code::POLICY, reason: reason.into() }))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn support_window() {
+        assert!(version_supported("0.11.0", "0.11.2"));
+        assert!(version_supported("0.10.4", "0.11.0"));
+        assert!(!version_supported("0.9.0", "0.11.0"));
+        assert!(!version_supported("0.12.0", "0.11.0"));
+        assert!(!version_supported("1.11.0", "0.11.0"));
+        assert!(!version_supported("garbage", "0.11.0"));
+    }
+
+    #[test]
+    fn signature_must_match_a_known_url() {
+        use ed25519_dalek::{Signer, SigningKey};
+        let sk = SigningKey::from_bytes(&[5; 32]);
+        let nonce = [9u8; NONCE_LEN];
+        let sign = |url: &str, runner| hex::encode(sk.sign(&challenge_payload(url, runner, &nonce)).to_bytes());
+        let pk = sk.verifying_key().to_bytes();
+        let urls = ["https://forge.example", "http://forgust:8080"];
+        assert!(verify(urls.into_iter(), 3, &nonce, &pk, &sign("http://forgust:8080/", 3)));
+        assert!(!verify(urls.into_iter(), 3, &nonce, &pk, &sign("https://evil.example", 3)));
+        assert!(!verify(urls.into_iter(), 4, &nonce, &pk, &sign("https://forge.example", 3)));
+        assert!(!verify(urls.into_iter(), 3, &[0; NONCE_LEN], &pk, &sign("https://forge.example", 3)));
+        assert!(!verify(urls.into_iter(), 3, &nonce, &pk, "zz"));
+    }
+}

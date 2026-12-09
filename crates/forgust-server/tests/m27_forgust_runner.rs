@@ -1,0 +1,634 @@
+//! Forgust's own runner against the server: registration spends
+//! the glrt- token and binds the runner's key; the connection proves the key.
+//! The real `forgust-runner` crate plays the runner.
+
+mod common;
+
+use std::time::Duration;
+
+use common::*;
+use forgust_runner::config::Config as RunnerConfig;
+use forgust_runner::key::RunnerKey;
+use serde_json::json;
+
+#[sqlx::test(migrator = "forgust_db::MIGRATOR")]
+async fn register_then_connect(pool: sqlx::PgPool) {
+    let srv = TestServer::start(pool).await;
+    let owner = srv.user("alice", false).await;
+    let (_, runner_id, token) = project_runner(&owner, "forgust").await;
+    let dir = tempfile::tempdir().unwrap();
+
+    let cfg_path = dir.path().join("config.toml");
+    let cfg = forgust_runner::register::register(&cfg_path, &srv.base, &token, Some("ci-1".into())).await.unwrap();
+    assert_eq!(cfg.runner_id, runner_id);
+
+    // the token is spent, here and on the GitLab runner API
+    let again = forgust_runner::register::register(&dir.path().join("other.toml"), &srv.base, &token, None).await;
+    assert!(again.unwrap_err().to_string().contains("already used runner token"));
+    let (status, _) = Client::new(&srv.base).post("/api/v4/runners/verify", json!({ "token": token })).await;
+    assert_eq!(status, 403);
+    assert_eq!(forgust_db::ci::runner_type(&srv.state.db, runner_id).await.unwrap(), Some(forgust_db::ci::RunnerType::Forgust));
+
+    let (stop, stopped) = tokio::sync::oneshot::channel::<()>();
+    let runner = tokio::spawn(forgust_runner::connection::run(RunnerConfig::load(&cfg_path).unwrap(), async {
+        let _ = stopped.await;
+    }));
+    eventually("the runner to connect", Duration::from_secs(5), || async {
+        srv.state.forgust_runners.is_connected(runner_id).then_some(())
+    })
+    .await;
+
+    let managers = forgust_db::ci::managers(&srv.state.db, runner_id).await.unwrap();
+    assert_eq!(managers.len(), 1, "{managers:?}");
+    let m = &managers[0];
+    assert_eq!((m.system_id.as_str(), m.version.as_str()), ("forgust-runner", env!("CARGO_PKG_VERSION")));
+    assert_eq!((m.platform.as_str(), m.executor.as_str()), (std::env::consts::OS, "docker"));
+
+    // what the runner pages show: a Forgust runner, online, its machine and slots
+    let project = forgust_db::ci::runner(&srv.state.db, runner_id).await.unwrap().unwrap().project_id.unwrap();
+    let listed = |owner: &Client| {
+        let owner = owner.clone();
+        async move { owner.ok_get(&format!("/api/v1/projects/{project}/runners")).await[0].clone() }
+    };
+    let r = eventually("the runner to show online", Duration::from_secs(20), || async {
+        Some(listed(&owner).await).filter(|r| r["status"] == "online")
+    })
+    .await;
+    assert_eq!((r["runner_type"].as_str(), r["running_jobs"].as_i64()), (Some("forgust"), Some(0)), "{r}");
+    let m = &r["managers"][0];
+    assert_eq!((m["name"].as_str(), m["connected"].as_bool()), (Some("ci-1"), Some(true)), "{m}");
+    // no executor yet (`run` without one): advertised with no free slot
+    assert_eq!(
+        m["executors"],
+        json!([{ "kind": "docker", "slots_total": RunnerConfig::load(&cfg_path).unwrap().docker.slots, "slots_free": 0 }])
+    );
+
+    stop.send(()).unwrap();
+    tokio::time::timeout(Duration::from_secs(5), runner).await.unwrap().unwrap().unwrap();
+    eventually("the server to see the runner leave", Duration::from_secs(5), || async {
+        (!srv.state.forgust_runners.is_connected(runner_id)).then_some(())
+    })
+    .await;
+    // offline at once, not two minutes later
+    let r = eventually("the runner to show offline", Duration::from_secs(20), || async {
+        Some(listed(&owner).await).filter(|r| r["status"] == "offline")
+    })
+    .await;
+    assert_eq!(r["managers"][0]["connected"], false);
+}
+
+#[sqlx::test(migrator = "forgust_db::MIGRATOR")]
+async fn a_wrong_key_is_refused_for_good(pool: sqlx::PgPool) {
+    let srv = TestServer::start(pool).await;
+    let owner = srv.user("alice", false).await;
+    let (_, runner_id, token) = project_runner(&owner, "forgust").await;
+    let dir = tempfile::tempdir().unwrap();
+    let cfg_path = dir.path().join("config.toml");
+    let cfg = forgust_runner::register::register(&cfg_path, &srv.base, &token, None).await.unwrap();
+
+    // someone copied the config but not the key
+    RunnerKey::generate().save(&cfg.key_file).unwrap();
+    assert!(cfg.key_file.starts_with(dir.path()));
+    let cfg = RunnerConfig::load(&cfg_path).unwrap();
+    let err = tokio::time::timeout(Duration::from_secs(10), forgust_runner::connection::run(cfg, std::future::pending()))
+        .await
+        .expect("a permanent refusal stops the runner")
+        .unwrap_err();
+    assert!(err.to_string().contains("unknown runner or wrong key"), "{err}");
+    assert!(!srv.state.forgust_runners.is_connected(runner_id));
+}
+
+#[sqlx::test(migrator = "forgust_db::MIGRATOR")]
+async fn a_runner_used_by_gitlab_runner_stays_one(pool: sqlx::PgPool) {
+    let srv = TestServer::start(pool).await;
+    let owner = srv.user("alice", false).await;
+    let (_, runner_id, token) = project_runner(&owner, "forgust").await;
+    let (status, _) = Client::new(&srv.base).post("/api/v4/runners/verify", json!({ "token": token, "system_id": "s_1" })).await;
+    assert_eq!(status, 200);
+
+    let dir = tempfile::tempdir().unwrap();
+    let err = forgust_runner::register::register(&dir.path().join("config.toml"), &srv.base, &token, None).await.unwrap_err();
+    assert!(err.to_string().contains("already used by gitlab-runner"), "{err}");
+    assert_eq!(forgust_db::ci::runner_type(&srv.state.db, runner_id).await.unwrap(), Some(forgust_db::ci::RunnerType::Gitlab));
+    // and it still works as one
+    let (status, _) = Client::new(&srv.base).post("/api/v4/runners/verify", json!({ "token": token })).await;
+    assert_eq!(status, 200);
+}
+
+/// Plays an executor: logs each `run:` step; `exit N` fails with N,
+/// `sleep` waits to be canceled, `pause` to be released (or canceled).
+/// Records the jobs it was given, and those canceled.
+struct FakeExecutor {
+    seen: std::sync::Arc<std::sync::Mutex<Vec<forgust_runner_protocol::job::Job>>>,
+    canceled: std::sync::Arc<std::sync::Mutex<Vec<i64>>>,
+    /// `pause` waits for this.
+    release: std::sync::Arc<tokio::sync::Notify>,
+}
+
+impl FakeExecutor {
+    fn new() -> Self {
+        Self { seen: Default::default(), canceled: Default::default(), release: Default::default() }
+    }
+}
+
+impl forgust_runner::executor::Executor for FakeExecutor {
+    fn kind(&self) -> forgust_runner_protocol::message::ExecutorKind {
+        forgust_runner_protocol::message::ExecutorKind::Docker
+    }
+
+    fn slots(&self) -> u32 {
+        2
+    }
+
+    fn run(
+        &self,
+        job: forgust_runner_protocol::job::Job,
+        log: forgust_runner::executor::Log,
+        mut cancel: forgust_runner::executor::Cancel,
+    ) -> std::pin::Pin<Box<dyn std::future::Future<Output = forgust_runner::executor::JobResult> + Send>> {
+        use forgust_runner::executor::JobResult;
+        use forgust_runner_protocol::job::StepKind;
+        use forgust_runner_protocol::message::{FailureReason, Phase};
+        self.seen.lock().unwrap().push(job.clone());
+        let release = self.release.clone();
+        let canceled = self.canceled.clone();
+        Box::pin(async move {
+            for step in &job.steps {
+                log.phase(Phase::Step { id: step.id.clone() });
+                match &step.kind {
+                    StepKind::Checkout(c) => log.line(&format!("checkout {}", c.sha)),
+                    StepKind::Run { script, .. } => {
+                        log.line(&format!("$ {script}"));
+                        if let Some(code) = script.strip_prefix("exit ") {
+                            return JobResult::failed(FailureReason::ScriptFailure, code.trim().parse().ok());
+                        }
+                        if script == "pause" {
+                            tokio::select! {
+                                () = release.notified() => log.line("after the pause"),
+                                () = cancel.cancelled() => {
+                                    canceled.lock().unwrap().push(job.id.0);
+                                    return JobResult::canceled();
+                                }
+                            }
+                        }
+                        if script.starts_with("sleep") {
+                            cancel.cancelled().await;
+                            log.line("stopped");
+                            return JobResult::canceled();
+                        }
+                    }
+                    // the Docker executor's: m29
+                    other => log.line(&format!("transfer {:?}", other.transfer())),
+                }
+            }
+            log.phase(Phase::Cleanup);
+            JobResult::success()
+        })
+    }
+}
+
+const WORKFLOW: &str = r#"on: push
+defaults: { image: "alpine:3.20" }
+jobs:
+  build:
+    steps: [{ run: echo build }]
+  test:
+    needs: [build]
+    allow-failure: { exit-codes: [3] }
+    steps: [{ run: exit 3 }]
+  wait:
+    needs: [build]
+    steps: [{ run: sleep forever }]
+"#;
+
+#[sqlx::test(migrator = "forgust_db::MIGRATOR")]
+async fn runs_workflow_jobs(pool: sqlx::PgPool) {
+    let srv = TestServer::start(pool).await;
+    let owner = srv.user("alice", false).await;
+    let (_, runner_id, token) = project_runner(&owner, "forgust").await;
+    let project = forgust_db::ci::runner(&srv.state.db, runner_id).await.unwrap().unwrap().project_id.unwrap();
+    owner
+        .ok_post(
+            &format!("/api/v1/projects/{project}/variables"),
+            json!({ "key": "DEPLOY_TOKEN", "value": "s3cr3t-value-123", "masked": true }),
+        )
+        .await;
+    // Docker Hub credentials ("bob:hub-pass"), GitLab's way
+    owner
+        .ok_post(
+            &format!("/api/v1/projects/{project}/variables"),
+            json!({ "key": "DOCKER_AUTH_CONFIG", "value": r#"{"auths": {"https://index.docker.io/v1/": {"auth": "Ym9iOmh1Yi1wYXNz"}}}"# }),
+        )
+        .await;
+    let dir = tempfile::tempdir().unwrap();
+    let cfg_path = dir.path().join("config.toml");
+    forgust_runner::register::register(&cfg_path, &srv.base, &token, None).await.unwrap();
+
+    let executor = std::sync::Arc::new(FakeExecutor::new());
+    let seen = executor.seen.clone();
+    let (stop, stopped) = tokio::sync::oneshot::channel::<()>();
+    let runner = tokio::spawn(forgust_runner::connection::run_with(RunnerConfig::load(&cfg_path).unwrap(), Some(executor), async {
+        let _ = stopped.await;
+    }));
+    eventually("the runner to connect", Duration::from_secs(5), || async {
+        srv.state.forgust_runners.is_connected(runner_id).then_some(())
+    })
+    .await;
+
+    // a push: build runs first, then test and wait side by side
+    let work = srv.work_dir("app");
+    must(git(&work, &["init", "-q", "-b", "main"]).await);
+    commit_file(&work, ".forgust/workflows/ci.yml", WORKFLOW, "ci").await;
+    must(git(&work, &["push", "-q", &srv.http_url("alice", "alice/app"), "main"]).await);
+    let pipeline = eventually("the pipeline", Duration::from_secs(20), || async {
+        sqlx::query_scalar::<_, i64>("SELECT id FROM ci_pipelines WHERE project_id = $1")
+            .bind(project)
+            .fetch_optional(&srv.state.db)
+            .await
+            .unwrap()
+    })
+    .await;
+    let status_of = |name: &'static str| {
+        let db = srv.state.db.clone();
+        async move { forgust_db::ci::builds_of_pipeline(&db, pipeline).await.unwrap().into_iter().find(|b| b.name == name).unwrap() }
+    };
+    eventually("build to succeed and test to fail", Duration::from_secs(20), || async {
+        let (b, t) = (status_of("build").await, status_of("test").await);
+        (b.status == "success" && t.status == "failed").then_some(())
+    })
+    .await;
+    let wait = eventually("wait to run", Duration::from_secs(20), || async {
+        let w = status_of("wait").await;
+        (w.status == "running").then_some(w)
+    })
+    .await;
+
+    // the runner's pages: one job running now, its latest jobs newest first
+    let listed = owner.ok_get(&format!("/api/v1/projects/{project}/runners")).await;
+    assert_eq!(listed[0]["running_jobs"], 1, "{listed}");
+    let jobs = owner.ok_get(&format!("/api/v1/runners/{runner_id}/jobs")).await;
+    let names: Vec<&str> = jobs.as_array().unwrap().iter().map(|j| j["name"].as_str().unwrap()).collect();
+    assert_eq!(names.len(), 3, "{jobs}");
+    assert_eq!(names[2], "build", "{jobs}");
+    assert_eq!(
+        (jobs[2]["project_path"].as_str(), jobs[2]["status"].as_str(), jobs[2]["git_ref"].as_str()),
+        (Some("alice/app"), Some("success"), Some("main"))
+    );
+    let older = owner.ok_get(&format!("/api/v1/runners/{runner_id}/jobs?before={}", jobs[1]["id"])).await;
+    assert_eq!(older.as_array().unwrap().len(), 1, "{older}");
+    // someone who can't manage the runner doesn't see them
+    let bob = srv.user("bob", false).await;
+    let (status, _) = bob.get(&format!("/api/v1/runners/{runner_id}/jobs")).await;
+    assert_eq!(status, 404);
+
+    // what the runner received
+    {
+        let seen = seen.lock().unwrap();
+        let build = seen.iter().find(|j| j.name == "build").unwrap();
+        let env = |k: &str| build.env.iter().rev().find(|e| e.name == k).cloned();
+        assert_eq!(env("CI_JOB_ID").unwrap().value, build.id.0.to_string());
+        assert_eq!(env("CI_PROJECT_PATH").unwrap().value, "alice/app");
+        assert!(env("CI_JOB_STAGE").is_none(), "a workflow job has no stage");
+        let secret = env("DEPLOY_TOKEN").unwrap();
+        assert!(secret.masked && secret.value == "s3cr3t-value-123");
+        assert!(!build.token.is_empty());
+        assert_eq!(build.image.name, "alpine:3.20");
+        let pull = build.image.credentials.as_ref().expect("Docker Hub credentials from DOCKER_AUTH_CONFIG");
+        assert_eq!((pull.username.as_str(), pull.password.as_str()), ("bob", "hub-pass"));
+    }
+
+    // the test job's exit code 3 is allowed; its log came through
+    let test = status_of("test").await;
+    assert!(test.allow_failure, "exit code 3 is allowed");
+    assert_eq!(test.exit_code, Some(3));
+    let trace = owner.ok_get(&format!("/api/v1/projects/{project}/jobs/{}/trace", test.id)).await;
+    assert!(plain_log(trace["content"].as_str().unwrap()).ends_with("$ exit 3\n"), "{trace}");
+
+    // canceling a running job reaches the runner
+    owner.ok_post(&format!("/api/v1/projects/{project}/jobs/{}/cancel", wait.id), json!({})).await;
+    eventually("wait to be canceled", Duration::from_secs(20), || async { (status_of("wait").await.status == "canceled").then_some(()) })
+        .await;
+    let trace = owner.ok_get(&format!("/api/v1/projects/{project}/jobs/{}/trace", wait.id)).await;
+    assert!(plain_log(trace["content"].as_str().unwrap()).ends_with("$ sleep forever\nstopped\n"), "{trace}");
+    // the pipeline follows its jobs a moment later
+    eventually("the pipeline to end canceled", Duration::from_secs(20), || async {
+        let p = forgust_db::ci::pipeline(&srv.state.db, pipeline).await.unwrap().unwrap();
+        (p.status == "canceled").then_some(())
+    })
+    .await;
+
+    stop.send(()).unwrap();
+    tokio::time::timeout(Duration::from_secs(5), runner).await.unwrap().unwrap().unwrap();
+}
+
+#[sqlx::test(migrator = "forgust_db::MIGRATOR")]
+async fn a_runner_without_executor_gets_no_job(pool: sqlx::PgPool) {
+    let srv = TestServer::start(pool).await;
+    let owner = srv.user("alice", false).await;
+    let (_, runner_id, token) = project_runner(&owner, "forgust").await;
+    let dir = tempfile::tempdir().unwrap();
+    let cfg_path = dir.path().join("config.toml");
+    forgust_runner::register::register(&cfg_path, &srv.base, &token, None).await.unwrap();
+    let (stop, stopped) = tokio::sync::oneshot::channel::<()>();
+    let runner = tokio::spawn(forgust_runner::connection::run(RunnerConfig::load(&cfg_path).unwrap(), async {
+        let _ = stopped.await;
+    }));
+    eventually("the runner to connect", Duration::from_secs(5), || async {
+        srv.state.forgust_runners.is_connected(runner_id).then_some(())
+    })
+    .await;
+    let work = srv.work_dir("app");
+    must(git(&work, &["init", "-q", "-b", "main"]).await);
+    commit_file(&work, ".forgust/workflows/ci.yml", "on: push\ndefaults: { image: alpine }\njobs:\n  a: { steps: [{ run: x }] }\n", "ci")
+        .await;
+    must(git(&work, &["push", "-q", &srv.http_url("alice", "alice/app"), "main"]).await);
+    wait_jobs(&srv.state).await;
+    tokio::time::sleep(Duration::from_secs(2)).await;
+    // it announced no free slot: the job waits, untouched
+    let (status, runner_of): (String, Option<i64>) =
+        sqlx::query_as("SELECT status, runner_id FROM ci_builds").fetch_one(&srv.state.db).await.unwrap();
+    assert_eq!((status.as_str(), runner_of), ("pending", None));
+    stop.send(()).unwrap();
+    tokio::time::timeout(Duration::from_secs(5), runner).await.unwrap().unwrap().unwrap();
+}
+
+/// A registered runner with the fake executor, and a project with a workflow
+/// whose one job pauses: (runner id, project id, executor, stop, the runner task).
+async fn paused_job(
+    srv: &TestServer,
+    owner: &Client,
+) -> (
+    i64,
+    i64,
+    std::sync::Arc<FakeExecutor>,
+    tokio::sync::oneshot::Sender<()>,
+    tokio::task::JoinHandle<anyhow::Result<()>>,
+    tempfile::TempDir,
+) {
+    let (_, runner_id, token) = project_runner(owner, "forgust").await;
+    let project = forgust_db::ci::runner(&srv.state.db, runner_id).await.unwrap().unwrap().project_id.unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    let cfg_path = dir.path().join("config.toml");
+    forgust_runner::register::register(&cfg_path, &srv.base, &token, None).await.unwrap();
+    let executor = std::sync::Arc::new(FakeExecutor::new());
+    let (stop, stopped) = tokio::sync::oneshot::channel::<()>();
+    let dyn_exec: std::sync::Arc<dyn forgust_runner::executor::Executor> = executor.clone();
+    let runner = tokio::spawn(forgust_runner::connection::run_with(RunnerConfig::load(&cfg_path).unwrap(), Some(dyn_exec), async {
+        let _ = stopped.await;
+    }));
+    eventually("the runner to connect", Duration::from_secs(5), || async {
+        srv.state.forgust_runners.is_connected(runner_id).then_some(())
+    })
+    .await;
+    let work = srv.work_dir("app");
+    must(git(&work, &["init", "-q", "-b", "main"]).await);
+    commit_file(
+        &work,
+        ".forgust/workflows/ci.yml",
+        "on: push\ndefaults: { image: alpine }\njobs:\n  long: { steps: [{ run: pause }] }\n",
+        "ci",
+    )
+    .await;
+    must(git(&work, &["push", "-q", &srv.http_url("alice", "alice/app"), "main"]).await);
+    eventually("the job to run", Duration::from_secs(20), || async {
+        let b: Option<(String, i64)> =
+            sqlx::query_as("SELECT status, trace_size FROM ci_builds").fetch_optional(&srv.state.db).await.unwrap();
+        b.filter(|(s, size)| s == "running" && *size > 0).map(|_| ())
+    })
+    .await;
+    (runner_id, project, executor, stop, runner, dir)
+}
+
+async fn the_build(srv: &TestServer) -> forgust_db::ci::Build {
+    let id: i64 = sqlx::query_scalar("SELECT id FROM ci_builds").fetch_one(&srv.state.db).await.unwrap();
+    forgust_db::ci::build(&srv.state.db, id).await.unwrap().unwrap()
+}
+
+#[sqlx::test(migrator = "forgust_db::MIGRATOR")]
+async fn a_job_survives_a_lost_connection(pool: sqlx::PgPool) {
+    let srv = TestServer::start(pool).await;
+    let owner = srv.user("alice", false).await;
+    let (runner_id, project, executor, stop, runner, _dir) = paused_job(&srv, &owner).await;
+
+    // the connection drops; the job goes on and ends while it's down
+    srv.state.forgust_runners.disconnect(runner_id);
+    executor.release.notify_one();
+    // back within the grace period: resumed, its log completed, reported
+    eventually("the job to succeed", Duration::from_secs(20), || async { (the_build(&srv).await.status == "success").then_some(()) }).await;
+    let b = the_build(&srv).await;
+    let trace = owner.ok_get(&format!("/api/v1/projects/{project}/jobs/{}/trace", b.id)).await;
+    let log = &plain_log(trace["content"].as_str().unwrap());
+    assert!(log.ends_with("$ pause\nafter the pause\n"), "{log}");
+    assert_eq!(log.matches("$ pause").count(), 1, "nothing sent twice: {log}");
+    // its phases too, the one that started while the connection was down included
+    let job = owner.ok_get(&format!("/api/v1/projects/{project}/jobs/{}", b.id)).await;
+    let phases: Vec<(&str, Option<&str>, bool)> = job["phases"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|p| (p["kind"].as_str().unwrap(), p["step"].as_str(), p["duration"].is_number()))
+        .collect();
+    assert_eq!(phases, [("step", Some("checkout"), true), ("step", Some("step-1"), true), ("cleanup", None, true)], "{job}");
+
+    stop.send(()).unwrap();
+    tokio::time::timeout(Duration::from_secs(5), runner).await.unwrap().unwrap().unwrap();
+}
+
+#[sqlx::test(migrator = "forgust_db::MIGRATOR")]
+async fn a_runner_that_never_comes_back_fails_its_jobs(pool: sqlx::PgPool) {
+    let srv = TestServer::start_with(pool, |c| c.ci.runner_grace_secs = 1).await;
+    let owner = srv.user("alice", false).await;
+    let (_runner_id, _project, _executor, stop, runner, _dir) = paused_job(&srv, &owner).await;
+    stop.send(()).unwrap();
+    tokio::time::timeout(Duration::from_secs(5), runner).await.unwrap().unwrap().unwrap();
+    eventually("the job to fail", Duration::from_secs(20), || async {
+        let b = the_build(&srv).await;
+        (b.status == "failed").then_some(b)
+    })
+    .await;
+    assert_eq!(the_build(&srv).await.failure_reason.as_deref(), Some("runner_system_failure"));
+}
+
+/// A TCP proxy to `target` whose server-to-runner direction can be held:
+/// what the server sends then waits in the proxy.
+async fn holding_proxy(listener: tokio::net::TcpListener, target: String, hold: tokio::sync::watch::Receiver<bool>) {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    loop {
+        let Ok((client, _)) = listener.accept().await else { return };
+        let Ok(server) = tokio::net::TcpStream::connect(&target).await else { return };
+        let (mut cr, mut cw) = client.into_split();
+        let (mut sr, mut sw) = server.into_split();
+        tokio::spawn(async move {
+            let _ = tokio::io::copy(&mut cr, &mut sw).await;
+            let _ = sw.shutdown().await;
+        });
+        let mut hold = hold.clone();
+        tokio::spawn(async move {
+            let mut buf = vec![0u8; 64 * 1024];
+            loop {
+                let n = match sr.read(&mut buf).await {
+                    Ok(0) | Err(_) => break,
+                    Ok(n) => n,
+                };
+                if hold.wait_for(|held| !*held).await.is_err() || cw.write_all(&buf[..n]).await.is_err() {
+                    break;
+                }
+            }
+            let _ = cw.shutdown().await;
+        });
+    }
+}
+
+#[sqlx::test(migrator = "forgust_db::MIGRATOR")]
+async fn a_late_accept_is_canceled(pool: sqlx::PgPool) {
+    // the runner reaches the server through a proxy that can hold its messages
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let proxy_url = format!("http://{}", listener.local_addr().unwrap());
+    let srv = TestServer::start_with(pool, |c| c.ci.runner_urls = vec![proxy_url.clone()]).await;
+    let (hold, held) = tokio::sync::watch::channel(false);
+    tokio::spawn(holding_proxy(listener, srv.base.trim_start_matches("http://").to_owned(), held));
+
+    let owner = srv.user("alice", false).await;
+    let (_, runner_id, token) = project_runner(&owner, "forgust").await;
+    let project = forgust_db::ci::runner(&srv.state.db, runner_id).await.unwrap().unwrap().project_id.unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    let cfg_path = dir.path().join("config.toml");
+    forgust_runner::register::register(&cfg_path, &srv.base, &token, None).await.unwrap();
+    let mut cfg = RunnerConfig::load(&cfg_path).unwrap();
+    cfg.url = proxy_url.clone();
+    let executor = std::sync::Arc::new(FakeExecutor::new());
+    let dyn_exec: std::sync::Arc<dyn forgust_runner::executor::Executor> = executor.clone();
+    let (stop, stopped) = tokio::sync::oneshot::channel::<()>();
+    let runner = tokio::spawn(forgust_runner::connection::run_with(cfg, Some(dyn_exec), async {
+        let _ = stopped.await;
+    }));
+    eventually("the runner to connect", Duration::from_secs(5), || async {
+        srv.state.forgust_runners.is_connected(runner_id).then_some(())
+    })
+    .await;
+
+    // the assignment is held past the time to accept it
+    hold.send(true).unwrap();
+    let work = srv.work_dir("app");
+    must(git(&work, &["init", "-q", "-b", "main"]).await);
+    commit_file(
+        &work,
+        ".forgust/workflows/ci.yml",
+        "on: push\ndefaults: { image: alpine }\njobs:\n  long: { steps: [{ run: pause }] }\n",
+        "ci",
+    )
+    .await;
+    must(git(&work, &["push", "-q", &srv.http_url("alice", "alice/app"), "main"]).await);
+    eventually("the job to be assigned", Duration::from_secs(20), || async {
+        sqlx::query_scalar::<_, i64>("SELECT id FROM ci_builds WHERE status = 'running'").fetch_optional(&srv.state.db).await.unwrap()
+    })
+    .await;
+    let id = eventually("the job back in the queue", Duration::from_secs(20), || async {
+        sqlx::query_scalar::<_, i64>("SELECT id FROM ci_builds WHERE status = 'pending' AND runner_id IS NULL")
+            .fetch_optional(&srv.state.db)
+            .await
+            .unwrap()
+    })
+    .await;
+
+    // now the runner gets the assignment, accepts it, and is told to drop it
+    hold.send(false).unwrap();
+    eventually("the late copy to be canceled", Duration::from_secs(10), || async {
+        executor.canceled.lock().unwrap().contains(&id).then_some(())
+    })
+    .await;
+    // then the job, still queued, comes again: one copy runs, to its end
+    eventually("the job sent again", Duration::from_secs(20), || async {
+        (executor.seen.lock().unwrap().iter().filter(|j| j.id.0 == id).count() == 2).then_some(())
+    })
+    .await;
+    executor.release.notify_one();
+    eventually("the job to succeed", Duration::from_secs(20), || async { (the_build(&srv).await.status == "success").then_some(()) }).await;
+    assert_eq!(*executor.canceled.lock().unwrap(), vec![id]);
+    let trace = owner.ok_get(&format!("/api/v1/projects/{project}/jobs/{id}/trace")).await;
+    let log = plain_log(trace["content"].as_str().unwrap());
+    assert_eq!(log.matches("$ pause").count(), 1, "only the second copy's log: {log}");
+
+    stop.send(()).unwrap();
+    tokio::time::timeout(Duration::from_secs(5), runner).await.unwrap().unwrap().unwrap();
+}
+
+/// What a running job may send and fetch beside its connection.
+#[sqlx::test(migrator = "forgust_db::MIGRATOR")]
+async fn a_job_transfers_only_what_it_may(pool: sqlx::PgPool) {
+    use forgust_runner_protocol::transfer::{JOB_TOKEN_HEADER, UploadTicket, scoped_cache_key};
+    use sha2::Digest;
+    let srv = TestServer::start(pool).await;
+    let owner = srv.user("alice", false).await;
+    let (_, _, executor, stop, runner, _dir) = paused_job(&srv, &owner).await;
+    let job = executor.seen.lock().unwrap()[0].clone();
+    let protected: bool = sqlx::query_scalar("SELECT protected FROM ci_pipelines").fetch_one(&srv.state.db).await.unwrap();
+    let http = reqwest::Client::new();
+    let url = |rest: &str| format!("{}/api/runner/v1/jobs/{}/{rest}", srv.base.trim_end_matches('/'), job.id);
+    let start = |body: serde_json::Value| http.post(url("uploads")).header(JOB_TOKEN_HEADER, &job.token).json(&body).send();
+    let put = |t: &UploadTicket, data: &'static [u8]| {
+        assert!(!t.presigned, "the tests' store is local");
+        http.put(format!("{}{}", srv.base.trim_end_matches('/'), t.url)).header(JOB_TOKEN_HEADER, &job.token).body(data).send()
+    };
+    let done = |t: &UploadTicket| http.post(url(&format!("uploads/{}/done", t.id))).header(JOB_TOKEN_HEADER, &job.token).send();
+
+    // without its token: nothing
+    let r = http.post(url("uploads")).json(&json!({"kind": "cache", "key": "k", "size": 1, "sha256": "00"})).send().await.unwrap();
+    assert!(r.status().is_client_error(), "{}", r.status());
+
+    // the other protection's caches are out of reach, both ways
+    let other = scoped_cache_key("deps", !protected);
+    let r = start(json!({"kind": "cache", "key": other, "size": 4, "sha256": "00"})).await.unwrap();
+    assert_eq!(r.status(), 403);
+    let r = http.get(url(&format!("caches/{other}"))).header(JOB_TOKEN_HEADER, &job.token).send().await.unwrap();
+    assert_eq!(r.status(), 403);
+
+    // a cache: kept once all its bytes came, then served with its hash
+    let key = scoped_cache_key("deps", protected);
+    let data: &[u8] = b"zstd";
+    let sha = hex::encode(sha2::Sha256::digest(data));
+    let r = http.get(url(&format!("caches/{key}"))).header(JOB_TOKEN_HEADER, &job.token).send().await.unwrap();
+    assert_eq!(r.status(), 204, "none yet");
+    let short: UploadTicket = start(json!({"kind": "cache", "key": key, "size": 5, "sha256": sha})).await.unwrap().json().await.unwrap();
+    assert_eq!(put(&short, data).await.unwrap().status(), 400, "fewer bytes than announced");
+    let t: UploadTicket = start(json!({"kind": "cache", "key": key, "size": 4, "sha256": sha})).await.unwrap().json().await.unwrap();
+    assert_eq!(put(&t, data).await.unwrap().status(), 204);
+    assert_eq!(done(&t).await.unwrap().status(), 201);
+    let r = http.get(url(&format!("caches/{key}"))).header(JOB_TOKEN_HEADER, &job.token).send().await.unwrap();
+    assert_eq!(r.status(), 200);
+    assert_eq!(r.headers()["X-Cache-Sha256"].to_str().unwrap(), sha);
+    assert_eq!(&r.bytes().await.unwrap()[..], data);
+    // the same again: nothing to send
+    let r = start(json!({"kind": "cache", "key": key, "size": 4, "sha256": sha})).await.unwrap();
+    assert_eq!(r.status(), 204);
+    let kept: i64 = sqlx::query_scalar("SELECT count(*) FROM ci_caches").fetch_one(&srv.state.db).await.unwrap();
+    assert_eq!(kept, 1);
+    // saved again with other bytes: the old blob is queued for deletion
+    let old: String = sqlx::query_scalar("SELECT blob_key FROM ci_caches").fetch_one(&srv.state.db).await.unwrap();
+    let other: &[u8] = b"zst2";
+    let t: UploadTicket = start(json!({"kind": "cache", "key": key, "size": 4, "sha256": hex::encode(sha2::Sha256::digest(other))}))
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(put(&t, other).await.unwrap().status(), 204);
+    assert_eq!(done(&t).await.unwrap().status(), 201);
+    let queued: i64 =
+        sqlx::query_scalar("SELECT count(*) FROM blob_deletions WHERE blob_key = $1").bind(&old).fetch_one(&srv.state.db).await.unwrap();
+    assert_eq!(queued, 1);
+
+    // artifacts: zips and gzipped reports only; a job's own needs only
+    let r = start(json!({"kind": "artifact", "file_type": "archive", "file_format": "tar", "filename": "a.tar", "size": 1})).await.unwrap();
+    assert_eq!(r.status(), 400);
+    let r = http.get(url(&format!("artifacts/{}", job.id))).header(JOB_TOKEN_HEADER, &job.token).send().await.unwrap();
+    assert_eq!(r.status(), 403, "it doesn't need itself");
+
+    executor.release.notify_one();
+    eventually("the job to succeed", Duration::from_secs(20), || async { (the_build(&srv).await.status == "success").then_some(()) }).await;
+    // a job that ended can't send any more
+    let r = start(json!({"kind": "cache", "key": key, "size": 4, "sha256": "11"})).await.unwrap();
+    assert!(r.status().is_client_error(), "{}", r.status());
+    stop.send(()).unwrap();
+    tokio::time::timeout(Duration::from_secs(5), runner).await.unwrap().unwrap().unwrap();
+}

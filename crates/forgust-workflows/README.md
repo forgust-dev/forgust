@@ -1,0 +1,196 @@
+# forgust-workflows
+
+`.forgust/workflows` is Forgust's own CI format. It runs on Forgust runners
+([forgust-runner](../forgust-runner/README.md)).
+
+## Which runner for which file
+
+| The commit has | Its CI runs on | Install |
+|---|---|---|
+| `.forgust/workflows/*.yml` | Forgust runners | `forgust-runner register --url … --token …` |
+| only `.gitlab-ci.yml` (or the project's CI config path) | gitlab-runner, any executor | `gitlab-runner register --url … --token …` |
+
+Both kinds register with a token from Admin > Runners (or a group's or
+project's runner settings), and the dialog there shows both commands. Each
+runner takes only its own kind of job: a gitlab-runner never gets a
+workflow job, and a Forgust runner never gets a `.gitlab-ci.yml` job.
+
+A commit has one source of CI. When it has any workflow file, its workflows
+are the only CI and `.gitlab-ci.yml` is ignored; the pipeline page says so.
+To move a project over, add the workflows and delete `.gitlab-ci.yml` in
+the same commit.
+
+## Files
+
+Each `.yml` or `.yaml` file directly in `.forgust/workflows/` is one
+workflow; anything else there (subfolders, a README) is ignored. Every
+workflow the event triggers becomes a pipeline of its own, named after the
+workflow. A file that doesn't read, or a workflow that doesn't plan, still
+makes a failed pipeline with the error at its line and column. Keys that
+come in a later version, and GitLab or GitHub keys with a Forgust
+equivalent, are errors that say what to write instead; nothing is ignored
+silently.
+
+```yaml
+name: ci
+on:
+  push:
+    branches: [main]
+  merge_request:
+    branches: [main]
+env:
+  CARGO_TERM_COLOR: always
+defaults:
+  image: rust:1.92
+jobs:
+  test:
+    runs-on: [docker]
+    services:
+      db:
+        image: postgres:17
+        env: { POSTGRES_PASSWORD: pw }
+        health: { cmd: pg_isready -U postgres }
+    env:
+      DATABASE_URL: postgres://postgres:pw@db/postgres
+    steps:
+      - run: cargo test --locked
+  lint:
+    matrix:
+      toolchain: [stable, beta]
+    image: rust:${{ matrix.toolchain }}
+    steps:
+      - name: Clippy
+        run: cargo clippy -- -D warnings
+  deploy:
+    needs: [test, lint]
+    if: github.ref == 'refs/heads/main'
+    when: manual
+    checkout: { depth: 1 }
+    steps:
+      - run: ./deploy.sh
+    after:
+      - run: ./notify.sh
+```
+
+### The workflow
+
+| Key | |
+|---|---|
+| `name` | The pipelines' name; the file's name without `.yml` by default. |
+| `on` | The events that start it (below). |
+| `env` | Variables for every job. |
+| `defaults` | `image`, `runs-on`, and `run: { shell, working-directory }` for every job. |
+| `jobs` | The jobs, by id (at most 256). |
+
+There are no stages: a job starts when the jobs in its `needs:` are done,
+and jobs without `needs:` start at once.
+
+### Events (`on:`)
+
+| Event | Starts the workflow on | Filters |
+|---|---|---|
+| `push` | a push to a branch, or of a tag when it has tag filters | `branches`, `branches-ignore`, `tags`, `tags-ignore`, `paths`, `paths-ignore` |
+| `tag` | a pushed tag (any, without filters) | `tags`, `tags-ignore` |
+| `merge_request` | a merge request opened or updated | `branches` (its target), `branches-ignore`, `paths`, `paths-ignore`, `types` (`opened`, `updated`, `reopened`) |
+| `manual` | Run pipeline, in the web | `inputs` (`type`: `string`, `boolean`, `number`, `choice`; `description`, `required`, `default`, `options`) |
+| `api` | a pipeline created through the API or a trigger token | none |
+
+`on: push` alone, or `on: [push, merge_request]`, takes every branch.
+`schedule` and `workflow` are read and checked, then refused: they come in a
+later version.
+
+### Jobs
+
+| Key | |
+|---|---|
+| `name` | Shown in the pipeline; the job's id by default. |
+| `needs` | Jobs that must end first: ids, or `{ job, artifacts: false }` not to download its artifacts. |
+| `if` | A condition, evaluated when the pipeline is created; false leaves the job out. |
+| `when` | `on_success` (default), `on_failure`, `always`, `manual`, or `delayed` with `start-in: 30m`. |
+| `allow-failure` | `true`, or `{ exit-codes: [4, 137] }`. |
+| `timeout` / `timeout-minutes` | `timeout: 1h 30m` (or `90s`, `2 days`), or a number of minutes. |
+| `retry` | A number up to 2, or `{ max, when }` with `when` from `always`, `script_failure`, `runner_system_failure`, `job_execution_timeout`, `image_pull_failure`, `service_unhealthy`, `runner_interrupted`, `unknown_failure`. |
+| `matrix` | Axes of values; one job per combination, with `include` and `exclude`. |
+| `runs-on` | Runner tags: the job goes to a runner that has them all. |
+| `image` | `rust:1.92`, or `{ name, entrypoint }`. Required here or in `defaults`. |
+| `services` | Containers next to the job, keyed by host name: an image, or `{ image, env, command, entrypoint, ports, health, options }`. |
+| `env` | The job's variables. |
+| `checkout` | `true` (default), `false`, or `{ depth: N }` (`0`: the whole history). |
+| `steps` | What the job runs, in order (at most 256). |
+| `after` | Steps run after `steps` whatever happened, even when the job failed or was canceled. |
+| `artifacts` | Files to keep: `{ paths, exclude, when, expire-in, reports }`. |
+| `cache` | Files kept between pipelines: one `{ key, paths, exclude, policy, when }`, or a list of up to 4. |
+
+A service with `health: { cmd, interval, timeout, retries, start-period }`
+must report healthy before the first step; the job fails if it doesn't.
+
+### Artifacts and caches
+
+```yaml
+jobs:
+  build:
+    cache:
+      key: { files: [Cargo.lock], prefix: cargo }   # or a plain key: deps
+      paths: [target]
+    steps: [{ run: cargo build --release }]
+    artifacts:
+      paths: [target/release/app]
+      expire-in: 1 week
+      reports: { junit: "reports/*.xml" }
+  deploy:
+    needs: [build]        # gets target/release/app before its steps
+    steps: [{ run: ./target/release/app --deploy }]
+```
+
+- **Artifacts** are packed after the job's steps (`when`: `on_success`
+  by default, `on_failure`, `always`) and unpacked, in the workspace, into
+  every job that `needs` the job. Paths are relative to the workspace, with
+  `*`, `?` and `**`; a directory takes everything under it. `reports` take
+  `junit`, `coverage` and `dotenv` files; report files are kept apart from
+  `paths`, and don't have to be in it.
+- **Caches** are restored after checkout and saved after `after:` steps
+  (`policy`: `pull-push` by default, `pull`, `push`). A `files:` key (up to
+  two files) changes whenever those files change in the commit. A cache
+  is kept on the runner's host and, unless the runner says otherwise, on
+  the server too, so every runner starts warm. Pipelines of protected
+  branches and tags never share caches with the others. A cache that can't
+  be restored or saved is a warning, never a failure.
+
+### Steps
+
+| Key | |
+|---|---|
+| `run` | A script. |
+| `shell` | `sh` (default), `bash`, `pwsh`, `python`, or a command with `{0}` for the script file, e.g. `bash -eo pipefail {0}`. |
+| `id`, `name` | The step's id and its title in the log. |
+| `if` | A creation-time condition, or `success()` (default), `failure()`, `always()`. |
+| `env` | Variables for this step. |
+| `working-directory` | Relative to the checkout. |
+| `timeout` / `timeout-minutes` | |
+| `continue-on-error` | `true`: a failure doesn't fail the job. |
+
+`uses:` (actions) is read and checked, then refused: actions run in a later
+version.
+
+### Expressions
+
+`${{ … }}` in names, `if:`, `image`, `env`, cache keys and scripts is evaluated when the
+pipeline is created, from `github` (`ref`, `ref_name`, `ref_type`, `sha`,
+`event_name`, `repository`, `repository_owner`, `server_url`, `actor`,
+`base_ref`, `head_ref`), `vars`, `inputs` and `matrix`, with the operators
+`== != < <= > >= && || !` and the functions `contains`, `startsWith`,
+`endsWith`, `format`, `join`, `toJSON`, `fromJSON`, `hash`, `hashFiles`.
+
+Expressions only the runner can evaluate (`steps`, `env`, `job`, `secrets`,
+`runner`, `needs`, `cancelled()`) are refused for now. CI variables, masked
+ones included, are in every step's environment: write `$DEPLOY_TOKEN` in
+the script rather than `${{ secrets.DEPLOY_TOKEN }}`.
+
+### Variables
+
+Every job gets the predefined CI variables a `.gitlab-ci.yml` job gets
+(`CI_COMMIT_SHA`, `CI_JOB_TOKEN`, …, without `CI_JOB_STAGE`), then the
+workflow's and the job's `env`, then the project's CI variables, then the
+pipeline's; a step's `env` comes last and wins. Masked variables read `[MASKED]` in the log. A file
+variable is written to a file only the steps' user can read, and the
+variable holds that file's path.

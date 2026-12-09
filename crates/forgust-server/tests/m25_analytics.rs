@@ -448,6 +448,24 @@ async fn ci_and_coverage(pool: sqlx::PgPool) {
     assert!((secs(&named("test")["duration"], "p50") - 225.0).abs() < 1.0, "{}", named("test"));
     let stages: Vec<&str> = all["stages"].as_array().unwrap().iter().map(|s| s["stage"].as_str().unwrap()).collect();
     assert_eq!(stages, ["build", "test"]);
+    // no Forgust runner's job, no phases; then one: a phase lasts until the next,
+    // the last until the job ends, and a job's steps count together
+    assert_eq!(all["phases"], json!([]));
+    sqlx::query(
+        "UPDATE ci_builds SET phases = jsonb_build_array(
+             jsonb_build_object('kind', 'step', 'id', 'a', 'at', (EXTRACT(EPOCH FROM finished_at) * 1000)::bigint - 20000),
+             jsonb_build_object('kind', 'step', 'id', 'b', 'at', (EXTRACT(EPOCH FROM finished_at) * 1000)::bigint - 5000),
+             jsonb_build_object('kind', 'image_pull', 'at', (EXTRACT(EPOCH FROM finished_at) * 1000)::bigint - 30000))
+         WHERE id = (SELECT min(id) FROM ci_builds WHERE NOT retried AND finished_at IS NOT NULL)",
+    )
+    .execute(db)
+    .await
+    .unwrap();
+    let phases = owner.ok_get(&format!("{base}/analytics/ci")).await["phases"].clone();
+    // whole seconds (the job's end has microseconds, the phases milliseconds)
+    let got: Vec<(&str, f64)> =
+        phases.as_array().unwrap().iter().map(|p| (p["phase"].as_str().unwrap(), secs(&p["duration"], "p50").round())).collect();
+    assert_eq!(got, [("image_pull", 10.0), ("step", 20.0)], "{phases}");
     let queue = all["queue"].as_array().unwrap();
     let docker = queue.iter().find(|q| q["tags"] == json!(["docker"])).unwrap();
     assert!((secs(&docker["wait"], "p50") - 60.0).abs() < 1.0, "{queue:?}");

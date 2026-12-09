@@ -67,6 +67,28 @@ pub struct CiWeek {
     pub duration_p95: Option<f64>,
     /// Artifacts (not job logs) uploaded that week, in bytes.
     pub artifact_bytes: i64,
+    /// Cache restores of Forgust runners' jobs: from the runner's host, from
+    /// the server's shared copy, or none yet.
+    pub cache_hits_host: i64,
+    pub cache_hits_shared: i64,
+    pub cache_misses: i64,
+    /// Caches saved that week (compressed), in bytes.
+    pub cache_saved_bytes: i64,
+}
+
+/// Caches of Forgust runners' jobs over the period.
+#[derive(Debug, Clone, Serialize, utoipa::ToSchema)]
+pub struct CacheTotals {
+    pub hits_host: i64,
+    pub hits_shared: i64,
+    pub misses: i64,
+    /// Restores that failed (the job went on without the cache).
+    pub failed: i64,
+    pub restored_bytes: i64,
+    pub saved_bytes: i64,
+    /// What the server keeps now for runners to share, in bytes.
+    pub shared_bytes: i64,
+    pub shared_keys: i64,
 }
 
 /// A job, by name, over the period.
@@ -86,6 +108,15 @@ pub struct JobStats {
 #[derive(Debug, Clone, Serialize, utoipa::ToSchema)]
 pub struct StageStats {
     pub stage: String,
+    pub duration: Spread,
+}
+
+/// A phase of Forgust runners' jobs (`prepare`, `image_pull`, `services`,
+/// `cache_restore`, `artifacts_download`, `step`: all of a job's script
+/// steps together, `cache_save`, `artifacts_upload`, `cleanup`), per job.
+#[derive(Debug, Clone, Serialize, utoipa::ToSchema)]
+pub struct PhaseStats {
+    pub phase: String,
     pub duration: Spread,
 }
 
@@ -109,6 +140,10 @@ pub struct CiAnalytics {
     /// The jobs with the longest median duration, at most 10.
     pub slowest: Vec<JobStats>,
     pub stages: Vec<StageStats>,
+    /// Where Forgust runners' jobs spend their time; empty without them.
+    pub phases: Vec<PhaseStats>,
+    /// None when no job of the period restored or saved a cache.
+    pub caches: Option<CacheTotals>,
     pub queue: Vec<QueueTime>,
     /// The newest pipeline of the default branch that passed: its critical path is shown.
     pub latest_default_pipeline_iid: Option<i64>,
@@ -174,10 +209,25 @@ pub async fn ci_weeks(e: impl PgExecutor<'_>, projects: &[i64], since: DateTime<
               WHERE a.project_id = ANY($1) AND a.created_at >= $2 AND a.file_type <> 'trace'
                 AND analytics_pipeline(p.source, p.tag, p.merge_request_id, p.ref, pr.default_branch, $3)
               GROUP BY 1
+           ), tr AS (
+             SELECT date_trunc('week', t.created_at) AS w,
+                    count(*) FILTER (WHERE t.kind = 'cache_restore' AND t.outcome = 'hit_host') AS hits_host,
+                    count(*) FILTER (WHERE t.kind = 'cache_restore' AND t.outcome = 'hit_shared') AS hits_shared,
+                    count(*) FILTER (WHERE t.kind = 'cache_restore' AND t.outcome = 'miss') AS misses,
+                    coalesce(sum(t.bytes) FILTER (WHERE t.kind = 'cache_save'), 0)::bigint AS saved
+               FROM ci_build_transfers t
+               JOIN ci_builds b ON b.id = t.build_id
+               JOIN ci_pipelines p ON p.id = b.pipeline_id
+               JOIN projects pr ON pr.id = p.project_id
+              WHERE t.project_id = ANY($1) AND t.created_at >= $2 AND NOT b.retried
+                AND analytics_pipeline(p.source, p.tag, p.merge_request_id, p.ref, pr.default_branch, $3)
+              GROUP BY 1
            )
            SELECT weeks.w::date AS "week!", COALESCE(b.success, 0) AS "success!", COALESCE(b.failed, 0) AS "failed!",
-                  COALESCE(b.other, 0) AS "other!", b.p50, b.p95, COALESCE(art.bytes, 0) AS "bytes!"
-             FROM weeks LEFT JOIN byweek b ON b.w = weeks.w LEFT JOIN art ON art.w = weeks.w
+                  COALESCE(b.other, 0) AS "other!", b.p50, b.p95, COALESCE(art.bytes, 0) AS "bytes!",
+                  COALESCE(tr.hits_host, 0) AS "hits_host!", COALESCE(tr.hits_shared, 0) AS "hits_shared!",
+                  COALESCE(tr.misses, 0) AS "misses!", COALESCE(tr.saved, 0) AS "saved!"
+             FROM weeks LEFT JOIN byweek b ON b.w = weeks.w LEFT JOIN art ON art.w = weeks.w LEFT JOIN tr ON tr.w = weeks.w
             ORDER BY weeks.w"#,
         projects,
         since,
@@ -195,8 +245,54 @@ pub async fn ci_weeks(e: impl PgExecutor<'_>, projects: &[i64], since: DateTime<
             duration_p50: r.p50,
             duration_p95: r.p95,
             artifact_bytes: r.bytes,
+            cache_hits_host: r.hits_host,
+            cache_hits_shared: r.hits_shared,
+            cache_misses: r.misses,
+            cache_saved_bytes: r.saved,
         })
         .collect())
+}
+
+/// Caches over the period, and what the server shares now; None when no
+/// job restored or saved one.
+pub async fn cache_totals(e: impl PgExecutor<'_>, projects: &[i64], since: DateTime<Utc>, kind: &str) -> Result<Option<CacheTotals>> {
+    let r = sqlx::query!(
+        r#"WITH t AS (
+             SELECT t.kind, t.outcome, t.bytes
+               FROM ci_build_transfers t
+               JOIN ci_builds b ON b.id = t.build_id
+               JOIN ci_pipelines p ON p.id = b.pipeline_id
+               JOIN projects pr ON pr.id = p.project_id
+              WHERE t.project_id = ANY($1) AND t.created_at >= $2 AND NOT b.retried
+                AND t.kind IN ('cache_restore', 'cache_save')
+                AND analytics_pipeline(p.source, p.tag, p.merge_request_id, p.ref, pr.default_branch, $3)
+           )
+           SELECT count(*) AS "steps!",
+                  count(*) FILTER (WHERE kind = 'cache_restore' AND outcome = 'hit_host') AS "hits_host!",
+                  count(*) FILTER (WHERE kind = 'cache_restore' AND outcome = 'hit_shared') AS "hits_shared!",
+                  count(*) FILTER (WHERE kind = 'cache_restore' AND outcome = 'miss') AS "misses!",
+                  count(*) FILTER (WHERE kind = 'cache_restore' AND outcome = 'failed') AS "failed!",
+                  coalesce(sum(bytes) FILTER (WHERE kind = 'cache_restore'), 0)::bigint AS "restored!",
+                  coalesce(sum(bytes) FILTER (WHERE kind = 'cache_save'), 0)::bigint AS "saved!",
+                  (SELECT coalesce(sum(size), 0) FROM ci_caches WHERE project_id = ANY($1))::bigint AS "shared_bytes!",
+                  (SELECT count(*) FROM ci_caches WHERE project_id = ANY($1)) AS "shared_keys!"
+             FROM t"#,
+        projects,
+        since,
+        kind
+    )
+    .fetch_one(e)
+    .await?;
+    Ok((r.steps > 0).then_some(CacheTotals {
+        hits_host: r.hits_host,
+        hits_shared: r.hits_shared,
+        misses: r.misses,
+        failed: r.failed,
+        restored_bytes: r.restored,
+        saved_bytes: r.saved,
+        shared_bytes: r.shared_bytes,
+        shared_keys: r.shared_keys,
+    }))
 }
 
 pub async fn job_stats(e: impl PgExecutor<'_>, projects: &[i64], since: DateTime<Utc>, kind: &str) -> Result<Vec<JobStats>> {
@@ -232,6 +328,43 @@ pub async fn job_stats(e: impl PgExecutor<'_>, projects: &[i64], since: DateTime
         .collect())
 }
 
+/// The order phases happen in, for the page.
+const PHASES: [&str; 9] =
+    ["prepare", "image_pull", "services", "cache_restore", "artifacts_download", "step", "cache_save", "artifacts_upload", "cleanup"];
+
+pub async fn phase_stats(e: impl PgExecutor<'_>, projects: &[i64], since: DateTime<Utc>, kind: &str) -> Result<Vec<PhaseStats>> {
+    // a phase ends when the next starts, the last one when the job finishes
+    let rows = sqlx::query!(
+        r#"WITH ph AS (
+             SELECT b.id, e.ph->>'kind' AS kind, (e.ph->>'at')::float8 AS at,
+                    coalesce(lead((e.ph->>'at')::float8) OVER (PARTITION BY b.id ORDER BY (e.ph->>'at')::float8, e.n),
+                             EXTRACT(EPOCH FROM b.finished_at)::float8 * 1000) AS until
+               FROM ci_builds b
+               JOIN ci_pipelines p ON p.id = b.pipeline_id
+               JOIN projects pr ON pr.id = p.project_id
+              CROSS JOIN LATERAL jsonb_array_elements(b.phases) WITH ORDINALITY AS e(ph, n)
+              WHERE b.project_id = ANY($1) AND b.created_at >= $2 AND NOT b.retried
+                AND b.phases IS NOT NULL AND b.finished_at IS NOT NULL
+                AND analytics_pipeline(p.source, p.tag, p.merge_request_id, p.ref, pr.default_branch, $3)
+           ), per_job AS (
+             SELECT id, kind, sum(greatest(until - at, 0)) / 1000 AS secs FROM ph WHERE kind IS NOT NULL GROUP BY id, kind
+           )
+           SELECT kind AS "kind!", count(*) AS "count!",
+                  percentile_cont(0.5) WITHIN GROUP (ORDER BY secs) AS p50,
+                  percentile_cont(0.95) WITHIN GROUP (ORDER BY secs) AS p95
+             FROM per_job GROUP BY kind"#,
+        projects,
+        since,
+        kind
+    )
+    .fetch_all(e)
+    .await?;
+    let mut out: Vec<PhaseStats> =
+        rows.into_iter().map(|r| PhaseStats { phase: r.kind, duration: spread(r.count, r.p50, r.p95) }).collect();
+    out.sort_by_key(|p| PHASES.iter().position(|k| *k == p.phase).unwrap_or(PHASES.len()));
+    Ok(out)
+}
+
 pub async fn stage_stats(e: impl PgExecutor<'_>, projects: &[i64], since: DateTime<Utc>, kind: &str) -> Result<Vec<StageStats>> {
     let rows = sqlx::query!(
         r#"WITH s AS (
@@ -241,7 +374,7 @@ pub async fn stage_stats(e: impl PgExecutor<'_>, projects: &[i64], since: DateTi
                JOIN ci_pipelines p ON p.id = b.pipeline_id
                JOIN projects pr ON pr.id = p.project_id
               WHERE b.project_id = ANY($1) AND b.created_at >= $2 AND NOT b.retried
-                AND b.started_at IS NOT NULL AND b.finished_at IS NOT NULL
+                AND b.started_at IS NOT NULL AND b.finished_at IS NOT NULL AND b.stage <> ''
                 AND analytics_pipeline(p.source, p.tag, p.merge_request_id, p.ref, pr.default_branch, $3)
               GROUP BY b.pipeline_id, b.stage
            )
@@ -330,6 +463,8 @@ pub async fn ci_analytics(db: &sqlx::PgPool, projects: &[i64], since: DateTime<U
         failing: top(&jobs, |j| (j.failed + j.allowed_failures > 0).then_some((j.failed as f64, j.allowed_failures as f64))),
         slowest: top(&jobs, |j| j.duration.p50.map(|d| (d, 0.0))),
         stages: stage_stats(db, projects, since, kind).await?,
+        phases: phase_stats(db, projects, since, kind).await?,
+        caches: cache_totals(db, projects, since, kind).await?,
         queue: queue_times(db, projects, since, kind).await?,
         latest_default_pipeline_iid: match projects {
             [one] => latest_default_pipeline(db, *one).await?,

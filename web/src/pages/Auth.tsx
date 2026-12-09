@@ -22,6 +22,7 @@ export function safeNext(next: string | null): string {
  *  title already says "Forgust". */
 function AuthLayout({ title, tab, lede, children }: { title: string; tab?: string; lede?: ReactNode; children: ReactNode }) {
   const { user } = useSession();
+  const version = useSetup().data?.version;
   usePageTitle(tab ?? title);
   if (user) {
     return (
@@ -47,7 +48,9 @@ function AuthLayout({ title, tab, lede, children }: { title: string; tab?: strin
           {lede && <p className="auth-lede">{lede}</p>}
         </div>
         <div className="auth-card">{children}</div>
-        <p className="auth-foot">{window.location.host} · Forgust</p>
+        <p className="auth-foot">
+          {window.location.host} · Forgust{version && ` ${version}`}
+        </p>
       </div>
     </div>
   );

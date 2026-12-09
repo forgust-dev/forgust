@@ -67,14 +67,14 @@ export function MiniPipeline({ stages, to }: { stages: [string, string][]; to?: 
   return (
     <span className="mini-pipeline">
       {stages.map(([name, st], i) => (
-        <span key={name} className="row" style={{ gap: 2 }}>
+        <span key={i} className="row" style={{ gap: 2 }}>
           {i > 0 && <span className="mini-sep" />}
           {to ? (
-            <Link to={to} className="mini-stage" title={`${name}: ${statusLabel(st)}`}>
+            <Link to={to} className="mini-stage" title={name ? `${name}: ${statusLabel(st)}` : statusLabel(st)}>
               <StatusIcon status={st} size={17} />
             </Link>
           ) : (
-            <span className="mini-stage" title={`${name}: ${statusLabel(st)}`}>
+            <span className="mini-stage" title={name ? `${name}: ${statusLabel(st)}` : statusLabel(st)}>
               <StatusIcon status={st} size={17} />
             </span>
           )}

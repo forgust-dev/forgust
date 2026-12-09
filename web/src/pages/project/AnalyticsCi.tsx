@@ -1,10 +1,11 @@
 import { Link, useSearchParams } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
-import { api, bytes, timeAgo, type S } from "../../api/client";
+import { api, bytes, plural, timeAgo, type S } from "../../api/client";
 import { Card, Q, Stat } from "../../components/ui";
 import { Select } from "../../components/controls";
 import { ColumnChart, Distribution, Gantt, LineChart, QueueTimes, day, percent, points, span } from "../../components/charts";
 import { criticalPath, pipelineQuery } from "./ci/Pipelines";
+import { PHASE } from "./ci/phases";
 import type { Ctx } from "./Project";
 import type { Period, Scope } from "./Analytics";
 
@@ -15,6 +16,7 @@ const KINDS: { value: S["RefKind"]; label: string }[] = [
   { value: "tag", label: "Tags" },
   { value: "other", label: "Other branches" },
 ];
+
 
 /** A project's CI over the period: pipelines, jobs, stages, runner wait, artifacts. */
 export function CiTab({ scope, days }: { scope: Scope; days: Period }) {
@@ -124,6 +126,15 @@ export function CiTab({ scope, days }: { scope: Scope; days: Period }) {
                 <Card title="Stages">
                   <Distribution label="Stages, median duration" format={span} rows={c.stages.map((s) => ({ key: s.stage, label: s.stage, value: s.duration.p50 ?? 0 }))} />
                 </Card>
+                {c.phases.length > 0 && (
+                  <Card title="Forgust runner phases">
+                    <Distribution
+                      label="Phases of Forgust runners' jobs, median duration per job"
+                      format={span}
+                      rows={c.phases.map((p) => ({ key: p.phase, label: PHASE[p.phase] ?? p.phase, value: p.duration.p50 ?? 0 }))}
+                    />
+                  </Card>
+                )}
                 <Card title="Waiting for a runner">
                   {c.queue.length === 0 ? (
                     <p className="small muted" style={{ margin: 0 }}>
@@ -143,6 +154,7 @@ export function CiTab({ scope, days }: { scope: Scope; days: Period }) {
                     format={bytes}
                   />
                 </Card>
+                {c.caches && <Caches c={c.caches} weeks={weeks} />}
                 {scope.ctx && <CriticalPath ctx={scope.ctx} iid={c.latest_default_pipeline_iid} />}
               </div>
               <p className="small faint" style={{ margin: 0 }}>
@@ -154,6 +166,39 @@ export function CiTab({ scope, days }: { scope: Scope; days: Period }) {
         }}
       </Q>
     </>
+  );
+}
+
+/** Forgust runners' caches: where restores came from, and what was saved. */
+function Caches({ c, weeks }: { c: S["CacheTotals"]; weeks: (S["CiWeek"] & { label: string })[] }) {
+  const restores = c.hits_host + c.hits_shared + c.misses + c.failed;
+  return (
+    <Card title="Caches">
+      <ColumnChart
+        title="Restores per week"
+        per="week"
+        sub={restores ? `${percent(c.hits_host + c.hits_shared, restores)} hits` : "none"}
+        stacked
+        series={[
+          { label: "From the runner's host", tone: "ok" },
+          { label: "From the server", tone: "info" },
+          { label: "Missed", tone: "neutral" },
+        ]}
+        points={weeks.map((w) => ({ label: w.label, values: [w.cache_hits_host, w.cache_hits_shared, w.cache_misses] }))}
+      />
+      <ColumnChart
+        title="Saved per week"
+        per="week"
+        sub={bytes(c.saved_bytes)}
+        series={[{ label: "Caches", tone: "neutral" }]}
+        points={weeks.map((w) => ({ label: w.label, values: [w.cache_saved_bytes] }))}
+        format={bytes}
+      />
+      <p className="small muted" style={{ margin: 0 }}>
+        {bytes(c.restored_bytes)} restored. The server keeps {plural(c.shared_keys, "cache")} ({bytes(c.shared_bytes)}) for every runner to share
+        {c.failed ? `. ${plural(c.failed, "restore")} failed: those jobs went on without their cache` : ""}.
+      </p>
+    </Card>
   );
 }
 

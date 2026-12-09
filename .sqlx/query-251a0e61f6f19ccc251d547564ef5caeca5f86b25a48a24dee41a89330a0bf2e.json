@@ -1,0 +1,28 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT phases FROM ci_builds WHERE id = $1",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "phases",
+        "type_info": "Jsonb",
+        "origin": {
+          "Table": {
+            "table": "ci_builds",
+            "name": "phases"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Int8"
+      ]
+    },
+    "nullable": [
+      true
+    ]
+  },
+  "hash": "251a0e61f6f19ccc251d547564ef5caeca5f86b25a48a24dee41a89330a0bf2e"
+}

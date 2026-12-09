@@ -20,6 +20,10 @@ body:
     id: version
     attributes:
       label: Forgust version or commit
+      description: |
+        The Version on an administrator's home page, `forgust --version`, or `/api/v1/version` while signed in.
+        Built from source: the commit (`git rev-parse --short HEAD`). Please check the bug is still there in the latest release.
+      placeholder: "0.9.1"
     validations:
       required: true
   - type: textarea

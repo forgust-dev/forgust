@@ -115,8 +115,10 @@ FORGUST_HTTP_BIND=127.0.0.1           # plain http only for a proxy on this host
 - **Configuration:** every key in [`forgust.example.toml`](forgust.example.toml) can
   be set as `FORGUST_<SECTION>__<KEY>` in the server's `environment:`; OIDC providers
   go in `[oidc.<name>]`.
-- **CI:** jobs run on stock GitLab runners, registered with a token from
-  Admin > Runners (`gitlab-runner register --url https://git.example.com --token <token>`).
+- **CI:** `.gitlab-ci.yml` jobs run on stock GitLab runners, registered with a token from
+  Admin > Runners (`gitlab-runner register --url https://git.example.com --token <token>`);
+  `.forgust/workflows` jobs run on [Forgust runners](crates/forgust-runner/README.md)
+  (see [which runner for which file](crates/forgust-workflows/README.md#which-runner-for-which-file)).
   Job containers clone from `FORGUST_URL`, so it must not be `localhost`.
 - **Security keys and passkeys** are bound to the host of `server.external_url`, which
   must be served over https (or be `localhost`); they are off otherwise. On a move to
@@ -194,10 +196,13 @@ FORGUST_HTTP_BIND=127.0.0.1           # plain http only for a proxy on this host
 - Pipelines with stages and `needs` graphs, live logs, artifacts, JUnit test reports,
   line coverage (Cobertura, JaCoCo) on merge request diffs, coverage badges
 - CI analytics per project and per group: pipeline durations and success rates, failing and slow
-  jobs, runner wait by tags, the critical path of a pipeline, coverage history
+  jobs, runner wait by tags, the critical path of a pipeline, coverage history, cache hits
 - Runs on GitLab Runner (any executor; Docker is tested): `.gitlab-ci.yml` files work
   unchanged within a documented subset, and anything outside it fails with a clear
   error
+- Or on Forgust's own runner, with [`.forgust/workflows`](crates/forgust-workflows/README.md):
+  jobs without stages, matrices, service health checks, timestamped logs, artifacts
+  and caches kept on each runner host and shared through the server (straight to S3)
 - Schedules, manual and delayed jobs, child pipelines, `resource_group`, `id_tokens`
 - Environments and deployments, Pages, a built-in container registry
 - Built-in dependency updates (Renovate), no bot account or token to set up
@@ -219,7 +224,7 @@ FORGUST_HTTP_BIND=127.0.0.1           # plain http only for a proxy on this host
 - Storage by kind and by project, quotas per group and project
 - Runners, background jobs, health checks and backups from the UI
 - An instance banner, and a notice to administrators when a new release is out (can
-  be turned off)
+  be turned off); the version hidden from people not signed in unless turned on
 
 ### 🔌 Integrations
 - Import from GitLab, GitHub, Gitea and Forgejo, one project or a whole user or
@@ -279,7 +284,7 @@ against 300 ms).
 
 ## Status
 
-Forgust is young (0.9) and built for private teams first. Not there yet: forks and
+Forgust is young (0.11) and built for private teams first. Not there yet: forks and
 merge requests from forks, wikis, snippets, package registries, issue boards, system
 hooks, and SAML or LDAP sign-in.
 Code search covers each project's default branch, not other branches or tags.
@@ -295,9 +300,9 @@ Code search covers each project's default branch, not other branches or tags.
 | Storage | Local disk or S3-compatible object storage |
 
 ## Development
-Contributions are welcome: see [CONTRIBUTING.md](CONTRIBUTING.md) (commits are signed
-off under the DCO). Report security problems privately, as [SECURITY.md](SECURITY.md)
-explains.
+Contributions are welcome: open an issue first, then see
+[CONTRIBUTING.md](CONTRIBUTING.md) (commits are signed off under the DCO). Report
+security problems privately, as [SECURITY.md](SECURITY.md) explains.
 
 ### AI transparency disclosure
 AI-assisted contributions are accepted, but must be disclosed on the PR. The same

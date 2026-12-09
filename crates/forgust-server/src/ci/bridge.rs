@@ -8,7 +8,7 @@ use forgust_db::ci::Build;
 use futures::TryStreamExt;
 
 use crate::auth::Principal;
-use crate::ci::pipeline::{self, Created, StoredSpec, Upstream};
+use crate::ci::pipeline::{self, StoredSpec, Upstream};
 use crate::state::AppState;
 
 /// Largest generated child config read from an artifact.
@@ -221,10 +221,8 @@ async fn create_downstream(state: &AppState, b: &Build, spec: &StoredSpec, t: &T
             .await?
         }
     };
-    Ok(match created {
-        Created::Pipeline(id) => Some(id),
-        _ => None,
-    })
+    // a project with several workflows: the bridge follows the first one
+    Ok(created.id())
 }
 
 /// A pipeline's status changed: when a bridge with `strategy: depend` started

@@ -4,6 +4,11 @@ Thanks for helping. Bug reports, fixes, docs and tests are all welcome.
 
 ## Before you start
 
+A pull request from outside the team closes an issue opened first: write
+`Closes #123` in its description (a check fails without it). Agreeing on the change
+in the issue saves writing code that does not fit. A `docs:` pull request (a typo, a
+clearer sentence) needs no issue.
+
 - **Bugs:** open an issue with the steps to reproduce, what you expected and what
   happened. For CI problems, attach the `.gitlab-ci.yml` (or the smallest one that
   shows it).
@@ -45,13 +50,14 @@ And when you changed:
 - **CI behaviour:** a case in [`ci-conformance/cases/`](ci-conformance/README.md), and
   a note in the pull request for the CI compatibility guide.
 
-Keep each pull request to one change, with tests. Commit messages and pull request
-titles follow [Conventional Commits](https://www.conventionalcommits.org/): a type,
-then what the change does, in lower case (`fix: keep reviewed requests apart in your
-work`). Types: `feat`, `fix`, `perf`, `refactor`, `docs`, `test`, `ci`, `chore`,
-`revert`; add `!` for a breaking change (`feat!: …`). Pull requests are squashed, so
-their title becomes the commit on `main` and the line in the release notes: CI checks
-it.
+Keep each pull request to one change, with tests, and say in it whether AI helped
+and how (its "AI assistance" section): AI-assisted changes are welcome, held to the
+same bar. Commit messages and pull request titles follow
+[Conventional Commits](https://www.conventionalcommits.org/): a type, then what the
+change does, in lower case (`fix: keep reviewed requests apart in your work`).
+Types: `feat`, `fix`, `perf`, `refactor`, `docs`, `test`, `ci`, `chore`, `revert`; add
+`!` for a breaking change (`feat!: …`). Pull requests are squashed, so their title
+becomes the commit on `main` and the line in the release notes: CI checks it.
 
 ## Sign your commits (DCO)
 

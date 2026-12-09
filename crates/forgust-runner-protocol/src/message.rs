@@ -1,0 +1,472 @@
+//! Control messages, JSON text frames tagged by `type`.
+//!
+//! Handshake:
+//! 1. runner → `Hello` (who it is, what it can run)
+//! 2. server → `Challenge` (a fresh nonce)
+//! 3. runner → `Authenticate` (signature of [`crate::auth::challenge_payload`])
+//! 4. server → `Welcome`, or `Refused` and the connection closes
+//! 5. runner → `Resume`, if it still runs jobs from an earlier connection
+//!
+//! Then, any time: `Assign`/`Accept`/`Reject`, `Phase`, `Transfer`,
+//! `Finished`/`Recorded`, `Cancel`, `LogAck`, `Capacity`, `Heartbeat`,
+//! `Drain`, `Hint`.
+//!
+//! A runner keeps a finished job until the server answers `Recorded`: a
+//! `Finished` sent as the connection drops is lost, and the runner reports
+//! it again (with `Resume`, `finished: true`) on the next connection.
+
+use serde::{Deserialize, Serialize};
+
+use crate::JobId;
+use crate::job::Job;
+
+/// Runner → server.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum RunnerMsg {
+    Hello(Hello),
+    /// Hex-encoded signature of the challenge payload.
+    Authenticate {
+        signature: String,
+    },
+    /// Jobs still running from before a disconnect, with how much log the
+    /// runner holds for each.
+    Resume {
+        jobs: Vec<ResumeJob>,
+    },
+    /// Free slots changed.
+    Capacity {
+        executors: Vec<ExecutorInfo>,
+    },
+    Accept {
+        job: JobId,
+    },
+    Reject {
+        job: JobId,
+        reason: String,
+    },
+    /// A phase of the job started (its per-phase timings). A phase
+    /// ends when the next one starts or the job finishes.
+    Phase {
+        job: JobId,
+        phase: Phase,
+        at_unix_ms: u64,
+    },
+    /// A cache or artifacts step ended: what it moved (CI analytics). Sent
+    /// again after a reconnect, like phases; the server keeps one per step.
+    Transfer {
+        job: JobId,
+        report: TransferReport,
+    },
+    Finished(Finished),
+    /// Sent every `heartbeat_secs` of `Welcome`; feeds Admin > Runners.
+    Heartbeat {
+        /// This host's caches, when its executor keeps any.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        cache: Option<CacheUsage>,
+    },
+}
+
+/// What a transfer step moved.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TransferReport {
+    /// The step's id.
+    pub step: String,
+    pub kind: TransferKind,
+    /// A cache's key, as the server gave it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub key: Option<String>,
+    pub outcome: TransferOutcome,
+    /// Bytes as stored: a cache's tar.zst, the archives and reports.
+    pub bytes: u64,
+    pub files: u64,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum TransferKind {
+    CacheRestore,
+    CacheSave,
+    ArtifactsDownload,
+    ArtifactsUpload,
+}
+
+impl TransferKind {
+    /// Its wire name, as stored.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::CacheRestore => "cache_restore",
+            Self::CacheSave => "cache_save",
+            Self::ArtifactsDownload => "artifacts_download",
+            Self::ArtifactsUpload => "artifacts_upload",
+        }
+    }
+
+    /// The kind of a transfer step; None for other steps.
+    pub fn of(step: &crate::job::StepKind) -> Option<Self> {
+        use crate::job::StepKind;
+        match step {
+            StepKind::RestoreCache(_) => Some(Self::CacheRestore),
+            StepKind::SaveCache(_) => Some(Self::CacheSave),
+            StepKind::DownloadArtifacts { .. } => Some(Self::ArtifactsDownload),
+            StepKind::UploadArtifacts(_) => Some(Self::ArtifactsUpload),
+            StepKind::Checkout(_) | StepKind::Run { .. } => None,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum TransferOutcome {
+    /// A cache restored from this runner's host.
+    HitHost,
+    /// A cache restored from the server's shared copy.
+    HitShared,
+    /// No such cache yet.
+    Miss,
+    /// Saved, uploaded or downloaded.
+    Done,
+    /// No file matched: nothing kept.
+    Empty,
+    /// It went wrong (for a cache, only a warning in the log).
+    Failed,
+}
+
+impl TransferOutcome {
+    /// Its wire name, as stored.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::HitHost => "hit_host",
+            Self::HitShared => "hit_shared",
+            Self::Miss => "miss",
+            Self::Done => "done",
+            Self::Empty => "empty",
+            Self::Failed => "failed",
+        }
+    }
+}
+
+/// A runner host's caches.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub struct CacheUsage {
+    pub bytes: u64,
+    pub entries: u64,
+    /// Past this, the least recently used go.
+    pub max_bytes: u64,
+}
+
+/// Server → runner.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum ServerMsg {
+    /// Hex-encoded nonce of [`crate::auth::NONCE_LEN`] bytes.
+    Challenge {
+        nonce: String,
+    },
+    Welcome(Welcome),
+    /// The connection is refused and closes; the runner must not retry for
+    /// the reasons marked permanent.
+    Refused {
+        reason: RefuseReason,
+        message: String,
+    },
+    /// Answer to `Resume`, one entry per job the runner listed.
+    Resumed {
+        jobs: Vec<ResumedJob>,
+    },
+    /// Run this job; answer `Accept` or `Reject` within 10 s.
+    Assign {
+        job: Box<Job>,
+    },
+    Cancel {
+        job: JobId,
+    },
+    /// The server recorded the job's end (`Finished`): the runner can forget it.
+    Recorded {
+        job: JobId,
+    },
+    /// The server has stored this job's log up to `offset`.
+    LogAck {
+        acks: Vec<LogAck>,
+    },
+    /// Stop taking jobs; finish the running ones.
+    Drain,
+    /// Jobs coming soon will need these (to prefetch them).
+    Hint {
+        images: Vec<String>,
+    },
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Hello {
+    pub protocol: u32,
+    pub runner_id: i64,
+    pub runner_version: String,
+    /// The runner's name (its config's, the host name by default), shown in
+    /// the runner pages. Missing from older runners.
+    #[serde(default)]
+    pub name: String,
+    pub platform: Platform,
+    pub executors: Vec<ExecutorInfo>,
+    /// Optional features this runner supports (step kinds, frame kinds…).
+    #[serde(default)]
+    pub features: Vec<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Platform {
+    /// `linux`, `macos`…
+    pub os: String,
+    /// `x86_64`, `aarch64`…
+    pub arch: String,
+    /// `/dev/kvm` usable.
+    #[serde(default)]
+    pub kvm: bool,
+}
+
+impl Platform {
+    /// The platform this binary was built for.
+    pub fn current() -> Self {
+        Self { os: std::env::consts::OS.to_owned(), arch: std::env::consts::ARCH.to_owned(), kvm: false }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ExecutorInfo {
+    pub kind: ExecutorKind,
+    pub slots_total: u32,
+    pub slots_free: u32,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ExecutorKind {
+    Docker,
+    MicroVm,
+    Kubernetes,
+    Host,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Welcome {
+    pub runner_id: i64,
+    pub server_version: String,
+    #[serde(default)]
+    pub features: Vec<String>,
+    pub heartbeat_secs: u32,
+    /// How long running jobs survive a disconnect.
+    pub grace_secs: u32,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum RefuseReason {
+    /// Wrong signature, unknown or revoked runner. Permanent.
+    Unauthorized,
+    /// The runner's version is outside the server's support window. Permanent
+    /// until the runner is upgraded.
+    UnsupportedVersion,
+    /// Malformed or out-of-order handshake.
+    Protocol,
+    /// The server is shutting down or overloaded; retry later.
+    Unavailable,
+}
+
+impl RefuseReason {
+    /// Whether reconnecting can help without a change on the runner's side.
+    pub fn is_permanent(self) -> bool {
+        matches!(self, Self::Unauthorized | Self::UnsupportedVersion)
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ResumeJob {
+    pub job: JobId,
+    /// End of the log the runner holds (bytes).
+    pub log_offset: u64,
+    /// The job already finished while disconnected; `Finished` follows.
+    #[serde(default)]
+    pub finished: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ResumedJob {
+    pub job: JobId,
+    pub action: ResumeAction,
+    /// How much log the server has stored; the runner resends from here.
+    pub log_offset: u64,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ResumeAction {
+    Continue,
+    /// A cancel arrived during the disconnect.
+    Cancel,
+    /// The server gave up on the job (grace period over): stop it, don't report it.
+    Abandon,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LogAck {
+    pub job: JobId,
+    pub offset: u64,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum Phase {
+    Prepare,
+    ImagePull,
+    Services,
+    Step {
+        id: String,
+    },
+    /// Transfer steps, apart from scripts so their time shows on its own.
+    CacheRestore {
+        id: String,
+    },
+    CacheSave {
+        id: String,
+    },
+    ArtifactsDownload {
+        id: String,
+    },
+    ArtifactsUpload {
+        id: String,
+    },
+    Cleanup,
+}
+
+impl Phase {
+    /// The phase of running this step.
+    pub fn of_step(step: &crate::job::Step) -> Self {
+        let id = step.id.clone();
+        match TransferKind::of(&step.kind) {
+            Some(TransferKind::CacheRestore) => Self::CacheRestore { id },
+            Some(TransferKind::CacheSave) => Self::CacheSave { id },
+            Some(TransferKind::ArtifactsDownload) => Self::ArtifactsDownload { id },
+            Some(TransferKind::ArtifactsUpload) => Self::ArtifactsUpload { id },
+            None => Self::Step { id },
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Finished {
+    pub job: JobId,
+    pub outcome: Outcome,
+    /// Set when `outcome` is `failed`. Same names as GitLab's, so retry
+    /// rules and the UI treat both runner kinds alike.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub failure_reason: Option<FailureReason>,
+    /// Exit code of the step that failed the job, if it was a script.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub exit_code: Option<i32>,
+    /// End of the job's log: the server has everything once it acked this.
+    pub log_offset: u64,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Outcome {
+    Success,
+    Failed,
+    Canceled,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum FailureReason {
+    ScriptFailure,
+    RunnerSystemFailure,
+    JobExecutionTimeout,
+    ImagePullFailure,
+    /// A service never passed its health check.
+    ServiceUnhealthy,
+    RunnerConfigurationError,
+    RunnerInterrupted,
+    UnknownFailure,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn wire_shape() {
+        let m = RunnerMsg::Phase { job: JobId(5), phase: Phase::Step { id: "test".into() }, at_unix_ms: 9 };
+        assert_eq!(
+            serde_json::to_value(&m).unwrap(),
+            serde_json::json!({"type":"phase","job":5,"phase":{"kind":"step","id":"test"},"at_unix_ms":9})
+        );
+        assert_eq!(serde_json::to_string(&RunnerMsg::Heartbeat { cache: None }).unwrap(), r#"{"type":"heartbeat"}"#);
+        use TransferKind as K;
+        use TransferOutcome as O;
+        for k in [K::CacheRestore, K::CacheSave, K::ArtifactsDownload, K::ArtifactsUpload] {
+            assert_eq!(serde_json::to_value(k).unwrap(), k.as_str());
+        }
+        for o in [O::HitHost, O::HitShared, O::Miss, O::Done, O::Empty, O::Failed] {
+            assert_eq!(serde_json::to_value(o).unwrap(), o.as_str());
+        }
+        let p = Phase::CacheRestore { id: "cache-restore-1".into() };
+        assert_eq!(serde_json::to_value(&p).unwrap(), serde_json::json!({"kind":"cache_restore","id":"cache-restore-1"}));
+        assert_eq!(serde_json::to_string(&ServerMsg::Drain).unwrap(), r#"{"type":"drain"}"#);
+    }
+
+    #[test]
+    fn unknown_fields_are_ignored() {
+        let m: ServerMsg = serde_json::from_str(
+            r#"{"type":"welcome","runner_id":1,"server_version":"0.11.0","heartbeat_secs":15,"grace_secs":120,"later":true}"#,
+        )
+        .unwrap();
+        assert!(matches!(m, ServerMsg::Welcome(Welcome { runner_id: 1, .. })));
+        // a heartbeat without the cache's usage
+        assert_eq!(serde_json::from_str::<RunnerMsg>(r#"{"type":"heartbeat"}"#).unwrap(), RunnerMsg::Heartbeat { cache: None });
+    }
+
+    #[test]
+    fn round_trips() {
+        let msgs = vec![
+            RunnerMsg::Hello(Hello {
+                protocol: crate::PROTOCOL_VERSION,
+                runner_id: 3,
+                runner_version: "0.10.0".into(),
+                name: "ci-1".into(),
+                platform: Platform::current(),
+                executors: vec![ExecutorInfo { kind: ExecutorKind::Docker, slots_total: 4, slots_free: 4 }],
+                features: vec![],
+            }),
+            RunnerMsg::Finished(Finished {
+                job: JobId(1),
+                outcome: Outcome::Failed,
+                failure_reason: Some(FailureReason::ScriptFailure),
+                exit_code: Some(2),
+                log_offset: 100,
+            }),
+            RunnerMsg::Resume { jobs: vec![ResumeJob { job: JobId(1), log_offset: 7, finished: false }] },
+            RunnerMsg::Transfer {
+                job: JobId(1),
+                report: TransferReport {
+                    step: "cache-restore-1".into(),
+                    kind: TransferKind::CacheRestore,
+                    key: Some("deps-protected".into()),
+                    outcome: TransferOutcome::HitShared,
+                    bytes: 1024,
+                    files: 0,
+                },
+            },
+            RunnerMsg::Heartbeat { cache: Some(CacheUsage { bytes: 5, entries: 1, max_bytes: 10 }) },
+        ];
+        for m in msgs {
+            let s = serde_json::to_string(&m).unwrap();
+            assert_eq!(serde_json::from_str::<RunnerMsg>(&s).unwrap(), m, "{s}");
+        }
+    }
+
+    #[test]
+    fn permanent_refusals() {
+        assert!(RefuseReason::Unauthorized.is_permanent());
+        assert!(!RefuseReason::Unavailable.is_permanent());
+    }
+}

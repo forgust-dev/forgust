@@ -139,6 +139,7 @@ pub async fn build_state(
         oidc_key: tokio::sync::OnceCell::new(),
         anon_heavy_reads: RateLimiter::new(cfg.limits.anonymous_heavy_reads_per_minute.max(1), Duration::from_secs(60)),
         audit_throttle: crate::state::AuditThrottle::new(Duration::from_secs(60)),
+        forgust_runners: Default::default(),
         cfg,
     })))
 }
@@ -253,6 +254,8 @@ pub fn router(state: AppState) -> Router {
         .nest("/api/v1", api)
         // GitLab Runner API (stock runners, ADR-0003)
         .nest("/api/v4", crate::ci::runner_api::router().merge(crate::v4::router()))
+        // Forgust runners: their own protocol
+        .nest("/api/runner/v1", crate::ci::forgust_runner::router())
         // container registry: /v2/ and its token endpoint (ADR-0022)
         .merge(crate::registry::router())
         // OIDC discovery for CI id_tokens

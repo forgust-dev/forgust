@@ -277,10 +277,9 @@ async fn start_car_pipeline(
         },
     )
     .await?;
-    Ok(match created {
-        crate::ci::pipeline::Created::Pipeline(id) => Some(id),
-        _ => None,
-    })
+    // with several workflows, the train follows the first one's pipeline
+    // until merge checks wait for every pipeline of the commit
+    Ok(created.id())
 }
 
 /// Merge the first cars whose pipelines passed (or that have none to run).

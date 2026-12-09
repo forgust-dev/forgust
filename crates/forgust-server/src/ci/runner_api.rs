@@ -17,7 +17,7 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 
 use crate::auth::ClientIp;
-use crate::ci::{payload, pipeline, variables};
+use crate::ci::{payload, pipeline, trace, variables};
 use crate::crypto;
 use crate::events::Event;
 use crate::state::AppState;
@@ -36,7 +36,7 @@ pub fn router() -> Router<AppState> {
         .route("/jobs/{id}/artifacts", post(upload_artifacts).get(download_artifacts).layer(DefaultBodyLimit::disable()))
 }
 
-fn plain(status: StatusCode, msg: &str) -> Response {
+pub(crate) fn plain(status: StatusCode, msg: &str) -> Response {
     (status, Json(json!({ "message": msg }))).into_response()
 }
 
@@ -44,7 +44,7 @@ fn forbidden() -> Response {
     plain(StatusCode::FORBIDDEN, "403 Forbidden")
 }
 
-fn internal(e: impl std::fmt::Display) -> Response {
+pub(crate) fn internal(e: impl std::fmt::Display) -> Response {
     tracing::error!(error = %e, "runner API error");
     plain(StatusCode::INTERNAL_SERVER_ERROR, "500 Internal Server Error")
 }
@@ -58,7 +58,8 @@ pub fn new_runner_token() -> (String, String) {
     (token, last4)
 }
 
-/// Replace a runner's token; returns the new one (shown once).
+/// Replace a runner's token; returns the new one (shown once). A Forgust
+/// runner is unregistered (see [`forgust_db::ci::set_runner_token`]).
 pub async fn rotate_token(state: &AppState, runner_id: i64) -> anyhow::Result<String> {
     let (token, last4) = new_runner_token();
     forgust_db::ci::set_runner_token(&state.db, runner_id, &crypto::token_hash(&token), &last4).await?;
@@ -71,6 +72,9 @@ async fn authed_runner(state: &AppState, token: &str) -> Result<Runner, Response
         return Err(forbidden());
     }
     match forgust_db::ci::runner_by_token(&state.db, &crypto::token_hash(token)).await {
+        // never a Forgust runner's: its jobs go over its own connection (its
+        // token was spent when it registered, and a reset unregisters it)
+        Ok(Some(r)) if r.runner_type == forgust_db::ci::RunnerType::Forgust => Err(forbidden()),
         Ok(Some(r)) => Ok(r),
         Ok(None) => Err(forbidden()),
         Err(e) => Err(internal(e)),
@@ -247,13 +251,14 @@ enum Claimed {
     Failed,
 }
 
-/// Claim a job in a short transaction (claim + job token), then build its
-/// payload outside it. A job whose payload cannot be built is failed, so it
-/// never sits at the head of the queue making every runner poll fail.
-async fn try_claim(state: &AppState, runner: &Runner, manager_id: i64) -> anyhow::Result<Claimed> {
+/// Claim a job for `runner` and give it a job token, in one short
+/// transaction. A job with no user (jobs run as a person) is failed and the
+/// next one looked at. Shared by gitlab-runner's long poll and the Forgust
+/// runners' dispatch.
+pub(crate) async fn claim_with_token(state: &AppState, runner: &Runner, manager_id: i64) -> anyhow::Result<Option<(Build, String)>> {
     let (mut tx, mut build) = loop {
         let mut tx = state.db.begin().await?;
-        let Some(build) = forgust_db::ci::claim(&mut tx, runner, manager_id).await? else { return Ok(Claimed::Empty) };
+        let Some(build) = forgust_db::ci::claim(&mut tx, runner, manager_id).await? else { return Ok(None) };
         if build.user_id.is_some() {
             break (tx, build);
         }
@@ -273,14 +278,34 @@ async fn try_claim(state: &AppState, runner: &Runner, manager_id: i64) -> anyhow
     let user_id = build.user_id.expect("checked above");
     forgust_db::ci::create_build_token(&mut *tx, &crypto::token_hash(&token), build.project_id, user_id, build.id, expires).await?;
     tx.commit().await?;
+    Ok(Some((build, token)))
+}
 
+/// A claimed job is on its way to a runner: tell whoever listens, and start
+/// the pipeline if it is its first job.
+pub(crate) async fn started(state: &AppState, build: &Build) -> anyhow::Result<()> {
+    match forgust_db::ci::pipeline(&state.db, build.pipeline_id).await? {
+        Some(pipeline) => started_in(state, build, &pipeline).await,
+        None => Ok(()),
+    }
+}
+
+async fn started_in(state: &AppState, build: &Build, pipeline: &forgust_db::ci::Pipeline) -> anyhow::Result<()> {
+    crate::ci::hooks::announce(state, build, "running").await;
+    if pipeline.status != "running" {
+        pipeline::process(state, pipeline.id).await?;
+    }
+    Ok(())
+}
+
+/// Claim a job in a short transaction (claim + job token), then build its
+/// payload outside it. A job whose payload cannot be built is failed, so it
+/// never sits at the head of the queue making every runner poll fail.
+async fn try_claim(state: &AppState, runner: &Runner, manager_id: i64) -> anyhow::Result<Claimed> {
+    let Some((build, token)) = claim_with_token(state, runner, manager_id).await? else { return Ok(Claimed::Empty) };
     match job_payload(state, runner, &build, &token).await {
         Ok((body, pipeline)) => {
-            crate::ci::hooks::announce(state, &build, "running").await;
-            if pipeline.status != "running" {
-                // first job of the pipeline started
-                pipeline::process(state, pipeline.id).await?;
-            }
+            started_in(state, &build, &pipeline).await?;
             Ok(Claimed::Job(body))
         }
         Err(e) => {
@@ -587,7 +612,7 @@ fn job_token<'a>(headers: &'a HeaderMap, body_token: Option<&'a str>, query_toke
 
 /// The job a token belongs to, which must be `id` and still running (or the
 /// response to send instead).
-async fn running_job(state: &AppState, id: i64, token: Option<&str>) -> Result<Box<Build>, Response> {
+pub(crate) async fn running_job(state: &AppState, id: i64, token: Option<&str>) -> Result<Box<Build>, Response> {
     let Some(token) = token else { return Err(forbidden()) };
     match forgust_db::ci::build_by_token(&state.db, &crypto::token_hash(token)).await {
         Ok(Some(b)) if b.id != id => Err(forbidden()),
@@ -700,23 +725,14 @@ async fn patch_trace(
         return plain(StatusCode::BAD_REQUEST, "400 Bad Content-Range");
     };
     // the cap holds whoever writes: the job's own script has its token too
-    if (start.max(0) as u64).saturating_add(body.len() as u64) > state.cfg.ci.max_trace_bytes {
+    if trace::over_cap(&state, start.max(0) as u64, body.len()) {
         if let Err(e) = pipeline::finish_job(&state, b.id, "failed", Some("trace_size_exceeded"), None).await {
             return internal(e);
         }
         return plain(StatusCode::FORBIDDEN, "403 Forbidden - the job log is over the size limit");
     }
-    let result = async {
-        let mut tx = state.db.begin().await?;
-        let Some(locked) = forgust_db::ci::build_for_update(&mut tx, b.id).await? else { anyhow::bail!("job vanished") };
-        let r = forgust_db::ci::append_trace(&mut tx, &locked, start, &body).await?;
-        tx.commit().await?;
-        Ok::<_, anyhow::Error>((r, locked.status))
-    }
-    .await;
-    match result {
+    match trace::append(&state, b.id, start, &body, |_| true).await.and_then(|r| r.ok_or_else(|| anyhow::anyhow!("job vanished"))) {
         Ok((Append::Ok(size), status)) => {
-            state.events.publish(Event::JobTrace { project_id: b.project_id, job_id: b.id, trace_size: size });
             let mut r = with_status(StatusCode::ACCEPTED.into_response(), &status, Some(update_interval(&state, &status)));
             r.headers_mut().insert("Range", HeaderValue::from_str(&format!("0-{size}")).expect("ascii"));
             r
@@ -787,20 +803,7 @@ async fn upload_artifacts(
     if !["zip", "gzip", "raw"].contains(&file_format.as_str()) {
         return plain(StatusCode::BAD_REQUEST, "400 artifact_format is not supported");
     }
-    let mut limit = state.cfg.ci.max_artifact_bytes;
-    let quota = state.cfg.ci.max_artifact_bytes_per_project;
-    if quota > 0 {
-        let used = match forgust_db::ci::artifact_bytes(&state.db, b.project_id).await {
-            Ok(n) => n.max(0) as u64,
-            Err(e) => return internal(e),
-        };
-        if used >= quota {
-            return plain(StatusCode::PAYLOAD_TOO_LARGE, "413 the project's artifact storage is full");
-        }
-        limit = limit.min(quota - used);
-    }
-    // the project's and its namespace's storage quotas
-    limit = match crate::services::quotas::cap(&state, b.project_id, limit).await {
+    let limit = match artifact_limit(&state, b.project_id).await {
         Ok(Ok(n)) => n,
         Ok(Err(msg)) => return plain(StatusCode::PAYLOAD_TOO_LARGE, &format!("413 {msg}")),
         Err(e) => return internal(e),
@@ -825,29 +828,74 @@ async fn upload_artifacts(
         }
     }
     let Some((filename, size)) = stored else { return plain(StatusCode::BAD_REQUEST, "400 missing file") };
+    let kept = NewUpload { file_type: &file_type, file_format: &file_format, filename: &filename, size, blob_key: &key };
+    match record_artifact(&state, &b, kept, q.expire_in.as_deref()).await {
+        Ok(()) => (StatusCode::CREATED, "201").into_response(),
+        Err(RecordError::Refused(msg)) => plain(StatusCode::BAD_REQUEST, &format!("400 {msg}")),
+        Err(RecordError::Internal(e)) => internal(e),
+    }
+}
+
+/// The most an artifact of the project may weigh now: the instance's limit,
+/// less what the project's artifacts and its storage quotas leave; Err with
+/// the message when nothing is left.
+pub(crate) async fn artifact_limit(state: &AppState, project_id: i64) -> anyhow::Result<Result<u64, String>> {
+    let mut limit = state.cfg.ci.max_artifact_bytes;
+    let quota = state.cfg.ci.max_artifact_bytes_per_project;
+    if quota > 0 {
+        let used = forgust_db::ci::artifact_bytes(&state.db, project_id).await?.max(0) as u64;
+        if used >= quota {
+            return Ok(Err("the project's artifact storage is full".into()));
+        }
+        limit = limit.min(quota - used);
+    }
+    // the project's and its namespace's storage quotas
+    crate::services::quotas::cap(state, project_id, limit).await
+}
+
+/// An artifact stored in the blob store, to keep.
+pub(crate) struct NewUpload<'a> {
+    pub file_type: &'a str,
+    pub file_format: &'a str,
+    pub filename: &'a str,
+    pub size: i64,
+    pub blob_key: &'a str,
+}
+
+pub(crate) enum RecordError {
+    /// The artifact is refused (a bad dotenv report): its blob is gone.
+    Refused(String),
+    Internal(anyhow::Error),
+}
+
+/// Keep an artifact the runner stored: check a dotenv report, set its
+/// expiry, and replace the job's artifact of that type. On failure its blob
+/// is deleted.
+pub(crate) async fn record_artifact(state: &AppState, b: &Build, a: NewUpload<'_>, expire_in: Option<&str>) -> Result<(), RecordError> {
+    let (file_type, file_format, filename, size, key) = (a.file_type, a.file_format, a.filename, a.size, a.blob_key);
     // a dotenv report is checked now: GitLab refuses a bad one at upload
     let dotenv = if file_type == "dotenv" {
-        let parsed = crate::ci::reports::read(&state, &key, &file_format, crate::ci::reports::DOTENV_MAX_BYTES)
+        let parsed = crate::ci::reports::read(state, key, file_format, crate::ci::reports::DOTENV_MAX_BYTES)
             .await
             .map_err(|e| format!("dotenv: {e}"))
             .and_then(|d| crate::ci::reports::parse_dotenv(&d));
         match parsed {
             Ok(v) => Some(v),
             Err(e) => {
-                let _ = state.blobs.delete(&key).await;
-                return plain(StatusCode::BAD_REQUEST, &format!("400 {e}"));
+                let _ = state.blobs.delete(key).await;
+                return Err(RecordError::Refused(e));
             }
         }
     } else {
         None
     };
-    let expire_in = q.expire_in.clone().filter(|s| !s.is_empty()).unwrap_or_else(|| state.cfg.ci.default_artifact_expire_in.clone());
+    let expire_in = expire_in.filter(|s| !s.is_empty()).unwrap_or(&state.cfg.ci.default_artifact_expire_in);
     // unreadable values get the default, not "forever"; huge ones are capped
     const MAX_KEEP_SECS: i64 = 100 * 365 * 86400;
     let expire_at = if expire_in.trim().eq_ignore_ascii_case("never") {
         None
     } else {
-        let secs = pipeline::parse_duration(&expire_in)
+        let secs = pipeline::parse_duration(expire_in)
             .or_else(|| pipeline::parse_duration(&state.cfg.ci.default_artifact_expire_in))
             .unwrap_or(30 * 86400)
             .clamp(0, MAX_KEEP_SECS);
@@ -860,11 +908,11 @@ async fn upload_artifacts(
             forgust_db::ci::NewArtifact {
                 build_id: b.id,
                 project_id: b.project_id,
-                file_type: &file_type,
-                file_format: &file_format,
-                filename: &filename,
+                file_type,
+                file_format,
+                filename,
                 size,
-                blob_key: &key,
+                blob_key: key,
                 expire_at,
             },
         )
@@ -882,11 +930,11 @@ async fn upload_artifacts(
                 let _ = state.blobs.delete(&old).await;
             }
             metrics::counter!("forgust_ci_artifact_bytes_total").increment(size as u64);
-            (StatusCode::CREATED, "201").into_response()
+            Ok(())
         }
         Err(e) => {
-            let _ = state.blobs.delete(&key).await;
-            internal(e)
+            let _ = state.blobs.delete(key).await;
+            Err(RecordError::Internal(e))
         }
     }
 }

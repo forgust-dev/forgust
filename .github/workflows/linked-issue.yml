@@ -1,0 +1,44 @@
+name: Linked issue
+
+# A pull request from outside the team closes an issue (CONTRIBUTING.md).
+# Bots, `docs:` pull requests and whoever can push are skipped.
+on:
+  pull_request:
+    types: [opened, edited, reopened, synchronize]
+
+permissions:
+  pull-requests: read
+  issues: read
+
+jobs:
+  linked:
+    if: >-
+      github.event.pull_request.user.type != 'Bot' &&
+      !startsWith(github.event.pull_request.title, 'docs:') &&
+      !startsWith(github.event.pull_request.title, 'docs(')
+    runs-on: ubuntu-latest
+    steps:
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          PR: ${{ github.event.pull_request.number }}
+          AUTHOR: ${{ github.event.pull_request.user.login }}
+        run: |
+          # not author_association: it says CONTRIBUTOR for private org members
+          permission=$(gh api "repos/$REPO/collaborators/$AUTHOR/permission" --jq .permission)
+          case "$permission" in
+            admin | maintain | write)
+              echo "$AUTHOR can push ($permission): no issue needed."
+              exit 0
+              ;;
+          esac
+          count=$(gh api graphql -F owner="${REPO%/*}" -F name="${REPO#*/}" -F pr="$PR" -f query='
+            query($owner: String!, $name: String!, $pr: Int!) {
+              repository(owner: $owner, name: $name) {
+                pullRequest(number: $pr) { closingIssuesReferences(first: 1) { totalCount } }
+              }
+            }' --jq '.data.repository.pullRequest.closingIssuesReferences.totalCount')
+          if [ "$count" -eq 0 ]; then
+            echo "::error::Link the issue this pull request closes: write \"Closes #123\" in its description. No issue yet? Open one first, so the change is agreed before the code (CONTRIBUTING.md)."
+            exit 1
+          fi

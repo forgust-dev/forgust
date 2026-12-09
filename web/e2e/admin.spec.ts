@@ -1,4 +1,4 @@
-import { test, expect, P, isMobile } from "./fixtures";
+import { test, expect, P, isMobile, apiCall } from "./fixtures";
 import type { Page } from "@playwright/test";
 
 /** An admin page from the sidebar, where the area lists them (on a phone, through its menu). */
@@ -152,6 +152,29 @@ test("admin: the Install card's registries can be turned off", async ({ page }) 
     await page.reload();
     await expect(ask).toBeChecked({ checked: on });
   }
+});
+
+test("admin: the version shows signed out once turned on", async ({ page, browser }) => {
+  const admin = await apiCall(page);
+  const { version } = await admin("get", "/version");
+  const guest = await (await browser.newContext({ storageState: { cookies: [], origins: [] } })).newPage();
+  const foot = guest.locator(".auth-foot");
+  await guest.goto("/login");
+  await expect(foot).toHaveText(/· Forgust$/);
+  await page.goto("/admin/settings#releases");
+  const show = page.getByRole("switch", { name: /Show the version to people who are not signed in/ });
+  await expect(show).not.toBeChecked();
+  const saved = page.waitForResponse((r) => r.url().endsWith("/api/v1/admin/settings") && r.request().method() === "PUT");
+  await show.click();
+  await saved;
+  try {
+    await guest.reload();
+    await expect(foot).toHaveText(`${new URL(guest.url()).host} · Forgust ${version}`);
+  } finally {
+    await admin("put", "/admin/settings", { ...(await admin("get", "/admin/settings")), show_version_signed_out: false });
+  }
+  await guest.reload();
+  await expect(foot).toHaveText(/· Forgust$/);
 });
 
 // The admin area's settings pages are sections, as a project's: each form has its Save, grey

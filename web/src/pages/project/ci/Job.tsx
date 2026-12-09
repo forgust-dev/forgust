@@ -11,6 +11,7 @@ import { usePref } from "../../../shell/theme";
 import type { Ctx } from "../Project";
 import { LogParser, sectionDuration, type LogLine, type Span } from "./log";
 import { RETRYABLE, StatusBadge, StatusIcon, duration, isActive } from "./Status";
+import { PHASE } from "./phases";
 import { PipelineHeader, pipelineHref, pipelineQuery, usePipeline } from "./Pipelines";
 import { useConfirmRun } from "../decisions";
 import { usePageTitle } from "../../../shell/title";
@@ -267,19 +268,51 @@ export function LogView({ text, live, loading = false }: { text: string; live: b
   );
 }
 
+
+/** Where a Forgust runner's job spent its time: the wait, then each phase, with a bar
+ *  against the longest (a phase still going has no duration yet). */
+function Timings({ j }: { j: S["JobDetail"] }) {
+  const rows = [
+    ...(j.queued_duration != null ? [{ key: "queued", label: "Waiting for a runner", secs: j.queued_duration as number | null | undefined }] : []),
+    ...j.phases.map((p, i) => ({ key: `${i}`, label: p.kind === "step" ? `Step ${p.step ?? ""}` : (PHASE[p.kind] ?? p.kind), secs: p.duration })),
+  ];
+  const max = Math.max(0.001, ...rows.map((r) => r.secs ?? 0));
+  const slowest = rows.reduce((a, r) => ((r.secs ?? 0) > (a.secs ?? 0) ? r : a), rows[0]);
+  return (
+    <details className="artifacts small">
+      <summary>
+        Timings{slowest?.secs ? ` · longest: ${slowest.label.toLowerCase()}, ${duration(slowest.secs)}` : ""}
+      </summary>
+      <dl className="timings">
+        {rows.map((r) => (
+          <div key={r.key}>
+            <dt className="ellipsis">{r.label}</dt>
+            <dd>
+              <span className="timing-track">
+                <span className="timing-bar" style={{ width: `${(Math.max(0, r.secs ?? 0) / max) * 100}%` }} />
+              </span>
+              <span className="mono">{r.secs != null ? duration(r.secs) : "…"}</span>
+            </dd>
+          </div>
+        ))}
+      </dl>
+    </details>
+  );
+}
+
 /** The jobs of a pipeline, by stage, beside the open job's log. */
 function JobList({ ctx, p, current }: { ctx: Ctx; p: S["PipelineDetail"]; current: number }) {
   const live = p.jobs.filter((j) => !j.retried);
   return (
     <nav className="job-list" aria-label="Jobs">
       {p.stages.map((stage) => {
-        const jobs = live.filter((j) => j.stage === stage);
+        const jobs = live.filter((j) => j.stage_idx === stage.idx);
         if (!jobs.length) return null;
         const secs = jobs.reduce((t, j) => t + (j.duration ?? 0), 0);
         return (
-          <div key={stage} className="job-list-stage">
+          <div key={stage.idx} className="job-list-stage">
             <div className="job-list-head">
-              <span>{stage}</span>
+              <span>{stage.name}</span>
               {secs > 0 && <span className="mono">{duration(secs)}</span>}
             </div>
             {jobs.map((j) => (
@@ -386,10 +419,12 @@ export function JobPage({ ctx, jobId }: { ctx: Ctx; jobId: number }) {
                       <StatusBadge status={j.status} />
                     </dd>
                   </div>
-                  <div>
-                    <dt>Stage</dt>
-                    <dd>{j.stage}</dd>
-                  </div>
+                  {j.stage && (
+                    <div>
+                      <dt>Stage</dt>
+                      <dd>{j.stage}</dd>
+                    </div>
+                  )}
                   {j.runner_description && (
                     <div>
                       <dt>Runner</dt>
@@ -442,6 +477,7 @@ export function JobPage({ ctx, jobId }: { ctx: Ctx; jobId: number }) {
                     </div>
                   )}
                 </dl>
+                {j.phases.length > 0 && <Timings j={j} />}
                 {j.retried && j.attempts[0] !== j.id && (
                   <p className="small" style={{ margin: 0 }}>
                     <Link to={`${ctx.web}/-/jobs/${j.attempts[0]}`}>A newer attempt exists</Link>
@@ -465,7 +501,16 @@ export function JobPage({ ctx, jobId }: { ctx: Ctx; jobId: number }) {
                 )}
                 {j.status === "pending" && !j.bridge && (
                   <div className="alert">
-                    Waiting for a runner. Make sure a runner with tags {j.tags.length ? j.tags.map((t) => `"${t}"`).join(", ") : "(none)"} is online in{" "}
+                    {j.workflow_file ? (
+                      <>
+                        Waiting for a Forgust runner: jobs from <code>{j.workflow_file}</code> run only on Forgust runners.
+                      </>
+                    ) : (
+                      <>
+                        Waiting for a GitLab Runner: jobs from <code>.gitlab-ci.yml</code> run only on gitlab-runner, not on Forgust runners.
+                      </>
+                    )}{" "}
+                    Make sure one with tags {j.tags.length ? j.tags.map((t) => `"${t}"`).join(", ") : "(none)"} is online in{" "}
                     <Link to={`${ctx.web}/-/settings/ci_cd`}>CI/CD settings</Link>.
                   </div>
                 )}

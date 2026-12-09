@@ -182,7 +182,6 @@ pub fn job_vars(state: &AppState, project: &Project, build: &Build, runner: &Run
         Var::public("CI_JOB_ID", b.id.to_string()),
         Var::public("CI_JOB_NAME", b.name.clone()),
         Var::public("CI_JOB_NAME_SLUG", slugify(&b.name)),
-        Var::public("CI_JOB_STAGE", b.stage.clone()),
         Var::public("CI_JOB_URL", format!("{ext}/{}/-/jobs/{}", project.full_path, b.id)),
         Var::public("CI_JOB_TIMEOUT", b.timeout_secs.to_string()),
         Var::public("CI_JOB_STARTED_AT", rfc3339(b.started_at.unwrap_or_else(chrono::Utc::now))),
@@ -196,6 +195,10 @@ pub fn job_vars(state: &AppState, project: &Project, build: &Build, runner: &Run
         // carries the real job token, like GitLab's (the runner masks the token in logs)
         Var::secret("CI_REPOSITORY_URL", crate::ci::payload::repo_url_with_token(state, &project.full_path, token)),
     ];
+    // a workflow job has no stage
+    if !b.stage.is_empty() {
+        v.push(Var::public("CI_JOB_STAGE", b.stage.clone()));
+    }
     if state.cfg.registry.enabled {
         // the registry (ADR-0022): log in with the job token
         v.extend([

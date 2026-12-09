@@ -1,0 +1,270 @@
+//! `.forgust/workflows` pipelines: one source of CI per commit,
+//! one pipeline per triggered workflow, jobs for Forgust runners only.
+
+mod common;
+
+use common::*;
+use reqwest::StatusCode;
+use serde_json::json;
+
+const GITLAB_CI: &str = "test:\n  image: alpine\n  script: [echo from gitlab-ci]\n";
+
+const CI: &str = r#"name: CI
+on:
+  push: { branches: [main] }
+defaults: { image: "alpine:3.20" }
+jobs:
+  lint:
+    steps:
+      - run: echo lint
+  test:
+    needs: [lint]
+    matrix: { n: [1, 2] }
+    steps:
+      - run: echo test ${{ matrix.n }} on ${{ ref }}
+  deploy:
+    needs: [test]
+    when: manual
+    steps:
+      - run: ./deploy
+"#;
+
+const RELEASE: &str = "on: { push: { tags: ['v*'] } }\ndefaults: { image: alpine }\njobs:\n  publish: { steps: [{ run: make publish }] }\n";
+
+const BROKEN: &str = "on: push\njobs:\n  x:\n    image: alpine\n    stepz: []\n";
+
+/// (id, workflow, status, yaml_errors) of the project's pipelines, oldest first.
+async fn pipelines(srv: &TestServer, project: i64) -> Vec<(i64, Option<String>, String, Option<String>)> {
+    sqlx::query_as("SELECT id, workflow, status, yaml_errors FROM ci_pipelines WHERE project_id = $1 ORDER BY id")
+        .bind(project)
+        .fetch_all(&srv.state.db)
+        .await
+        .unwrap()
+}
+
+#[sqlx::test(migrator = "forgust_db::MIGRATOR")]
+async fn workflows_replace_gitlab_ci(pool: sqlx::PgPool) {
+    let srv = TestServer::start_with(pool, |c| c.ci.long_poll_secs = 1).await;
+    let owner = srv.user("olivia", false).await;
+    let (_org, _sub, project) = org_project(&owner).await;
+    let work = srv.work_dir("wf");
+    must(git(&work, &["init", "-q", "-b", "main"]).await);
+    std::fs::write(work.join(".gitlab-ci.yml"), GITLAB_CI).unwrap();
+    commit_file(&work, ".forgust/workflows/ci.yml", CI, "ci").await;
+    commit_file(&work, ".forgust/workflows/release.yaml", RELEASE, "release").await;
+    commit_file(&work, ".forgust/workflows/broken.yml", BROKEN, "broken").await;
+    commit_file(&work, ".forgust/workflows/README.md", "not a workflow", "readme").await;
+    must(git(&work, &["add", ".gitlab-ci.yml"]).await);
+    must(git(&work, &["commit", "-q", "-m", "gitlab-ci"]).await);
+    must(git(&work, &["push", "-q", &srv.http_url("olivia", "acme/platform/api"), "main"]).await);
+    wait_jobs(&srv.state).await;
+
+    // broken.yml fails, ci.yml runs; release.yaml (tags only) and .gitlab-ci.yml don't
+    let p = pipelines(&srv, project).await;
+    assert_eq!(p.len(), 2, "{p:?}");
+    let (broken, ci) = (&p[0], &p[1]);
+    assert_eq!((broken.1.as_deref(), broken.2.as_str()), (Some("broken"), "failed"));
+    let err = broken.3.as_deref().unwrap();
+    assert!(err.contains(".forgust/workflows/broken.yml:5:5: jobs.x.stepz: unknown key `stepz` (did you mean `steps`?)"), "{err}");
+    assert_eq!((ci.1.as_deref(), ci.2.as_str(), ci.3.as_deref()), (Some("CI"), "pending", None));
+    let pipeline = forgust_db::ci::pipeline(&srv.state.db, ci.0).await.unwrap().unwrap();
+    assert_eq!((pipeline.workflow.as_deref(), pipeline.workflow_file.as_deref()), (Some("CI"), Some(".forgust/workflows/ci.yml")));
+
+    let builds = forgust_db::ci::builds_of_pipeline(&srv.state.db, ci.0).await.unwrap();
+    let shown: Vec<_> =
+        builds.iter().map(|b| (b.name.as_str(), b.status.as_str(), b.stage.as_str(), b.stage_idx, b.when_.as_str())).collect();
+    assert_eq!(
+        shown,
+        [
+            ("lint", "pending", "", 0, "on_success"),
+            ("test (1)", "created", "", 1, "on_success"),
+            ("test (2)", "created", "", 1, "on_success"),
+            ("deploy", "created", "", 2, "manual"),
+        ]
+    );
+    // no stage names: one column per depth in `needs`, each listed once;
+    // the pipeline page groups jobs by `stage_idx`
+    let iid: i64 = sqlx::query_scalar("SELECT iid FROM ci_pipelines WHERE id = $1").bind(ci.0).fetch_one(&srv.state.db).await.unwrap();
+    let p = owner.ok_get(&format!("/api/v1/projects/{project}/pipelines/{iid}")).await;
+    assert_eq!(p["stages"], json!([{"idx": 0, "name": ""}, {"idx": 1, "name": ""}, {"idx": 2, "name": ""}]));
+    // where it comes from, and the .gitlab-ci.yml beside it that it replaces
+    assert_eq!((&p["workflow"], &p["workflow_file"]), (&json!("CI"), &json!(".forgust/workflows/ci.yml")));
+    assert_eq!(p["ignored_config"], ".gitlab-ci.yml");
+    // a pending job says it needs a Forgust runner (the page names the file)
+    let job = owner.ok_get(&format!("/api/v1/projects/{project}/jobs/{}", builds[0].id)).await;
+    assert_eq!((&job["workflow_file"], &job["image"]), (&json!(".forgust/workflows/ci.yml"), &json!("alpine:3.20")));
+    assert_eq!(builds[3].needs.as_deref(), Some(["test (1)".to_string(), "test (2)".to_string()].as_slice()));
+    let planned = forgust_server::ci::workflows::planned_job(&builds[2]).expect("a workflow job");
+    assert!(planned.steps.iter().any(|s| matches!(&s.kind,
+        forgust_runner_protocol::job::StepKind::Run { script, .. } if script == "echo test 2 on main")));
+    assert!(forgust_server::ci::pipeline::StoredSpec::of(&builds[0]).is_err(), "never read as a .gitlab-ci.yml job");
+
+    // queued for a Forgust runner: gitlab-runner gets nothing
+    let queued: Vec<(i64, String)> =
+        sqlx::query_as("SELECT build_id, runner_type FROM ci_pending_jobs").fetch_all(&srv.state.db).await.unwrap();
+    assert_eq!(queued, [(builds[0].id, "forgust".to_string())]);
+    let r = owner.ok_post(&format!("/api/v1/projects/{project}/runners"), json!({ "run_untagged": true })).await;
+    let token = r["token"].as_str().unwrap();
+    let resp = reqwest::Client::new()
+        .post(format!("{}/api/v4/jobs/request", srv.base))
+        .json(&json!({ "token": token, "system_id": "s_1", "info": { "version": "19.5.3", "executor": "docker" } }))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), StatusCode::NO_CONTENT);
+
+    // a tag runs release.yaml (and broken.yml, which runs on every push)
+    must(git(&work, &["tag", "v1.0"]).await);
+    must(git(&work, &["push", "-q", &srv.http_url("olivia", "acme/platform/api"), "v1.0"]).await);
+    wait_jobs(&srv.state).await;
+    let p = pipelines(&srv, project).await;
+    let new: Vec<_> = p[2..].iter().map(|p| (p.1.as_deref().unwrap(), p.2.as_str())).collect();
+    assert_eq!(new, [("broken", "failed"), ("release", "pending")]);
+
+    // without workflow files, .gitlab-ci.yml is back
+    must(git(&work, &["rm", "-q", "-r", ".forgust"]).await);
+    must(git(&work, &["commit", "-q", "-m", "back to gitlab-ci"]).await);
+    must(git(&work, &["push", "-q", &srv.http_url("olivia", "acme/platform/api"), "main"]).await);
+    wait_jobs(&srv.state).await;
+    let last = pipelines(&srv, project).await.pop().unwrap();
+    assert_eq!((last.1, last.2.as_str()), (None, "pending"));
+    let queued: Vec<(String,)> =
+        sqlx::query_as("SELECT q.runner_type FROM ci_pending_jobs q JOIN ci_builds b ON b.id = q.build_id WHERE b.pipeline_id = $1")
+            .bind(last.0)
+            .fetch_all(&srv.state.db)
+            .await
+            .unwrap();
+    assert_eq!(queued, [("gitlab".to_string(),)]);
+}
+
+#[sqlx::test(migrator = "forgust_db::MIGRATOR")]
+async fn a_manual_run_takes_inputs(pool: sqlx::PgPool) {
+    let srv = TestServer::start(pool).await;
+    let owner = srv.user("olivia", false).await;
+    let (_org, _sub, project) = org_project(&owner).await;
+    let work = srv.work_dir("wf");
+    must(git(&work, &["init", "-q", "-b", "main"]).await);
+    let wf = "on:\n  manual:\n    inputs:\n      target: { type: choice, options: [staging, production], required: true }\n\
+              defaults: { image: alpine }\njobs:\n  go: { steps: [{ run: 'deploy ${{ inputs.target }}' }] }\n";
+    commit_file(&work, ".forgust/workflows/deploy.yml", wf, "deploy").await;
+    must(git(&work, &["push", "-q", &srv.http_url("olivia", "acme/platform/api"), "main"]).await);
+    wait_jobs(&srv.state).await;
+    assert!(pipelines(&srv, project).await.is_empty(), "a push doesn't trigger it");
+
+    let run = |vars: serde_json::Value| {
+        let owner = &owner;
+        async move { owner.post(&format!("/api/v1/projects/{project}/pipelines"), json!({ "ref": "main", "variables": vars })).await }
+    };
+    let (status, body) = run(json!([{ "key": "target", "value": "staging" }])).await;
+    assert_eq!(status, 200, "{body}");
+    let p = pipelines(&srv, project).await;
+    assert_eq!((p[0].1.as_deref(), p[0].2.as_str()), (Some("deploy"), "pending"));
+    let b = &forgust_db::ci::builds_of_pipeline(&srv.state.db, p[0].0).await.unwrap()[0];
+    let job = forgust_server::ci::workflows::planned_job(b).unwrap();
+    assert!(job.steps.iter().any(|s| matches!(&s.kind,
+        forgust_runner_protocol::job::StepKind::Run { script, .. } if script == "deploy staging")));
+
+    // a wrong input makes a failed pipeline that says so
+    let (status, _) = run(json!([{ "key": "target", "value": "moon" }])).await;
+    assert_eq!(status, 200);
+    let last = pipelines(&srv, project).await.pop().unwrap();
+    assert_eq!(last.2, "failed");
+    assert!(last.3.unwrap().contains("`moon` is not one of staging, production"));
+}
+
+#[sqlx::test(migrator = "forgust_db::MIGRATOR")]
+async fn a_workflows_file_that_isnt_a_folder_leaves_gitlab_ci(pool: sqlx::PgPool) {
+    let srv = TestServer::start(pool).await;
+    let owner = srv.user("olivia", false).await;
+    let (_org, _sub, project) = org_project(&owner).await;
+    let work = srv.work_dir("wf");
+    must(git(&work, &["init", "-q", "-b", "main"]).await);
+    std::fs::write(work.join(".gitlab-ci.yml"), GITLAB_CI).unwrap();
+    must(git(&work, &["add", ".gitlab-ci.yml"]).await);
+    // `.forgust/workflows` is a file here, not a folder of workflows
+    commit_file(&work, ".forgust/workflows", "not a folder", "odd").await;
+    must(git(&work, &["push", "-q", &srv.http_url("olivia", "acme/platform/api"), "main"]).await);
+    wait_jobs(&srv.state).await;
+    let p = pipelines(&srv, project).await;
+    assert_eq!(p.len(), 1, "{p:?}");
+    assert_eq!((p[0].1.as_deref(), p[0].2.as_str(), p[0].3.as_deref()), (None, "pending", None));
+}
+
+#[sqlx::test(migrator = "forgust_db::MIGRATOR")]
+async fn each_manual_workflow_takes_its_own_inputs(pool: sqlx::PgPool) {
+    let srv = TestServer::start(pool).await;
+    let owner = srv.user("olivia", false).await;
+    let (_org, _sub, project) = org_project(&owner).await;
+    let work = srv.work_dir("wf");
+    must(git(&work, &["init", "-q", "-b", "main"]).await);
+    // also on push: a required input doesn't stop it (inputs are empty there)
+    let deploy = "on:\n  push:\n  manual:\n    inputs:\n      target: { type: choice, options: [staging, production], required: true }\n\
+                  defaults: { image: alpine }\njobs:\n  go: { steps: [{ run: 'deploy [${{ inputs.target }}]' }] }\n";
+    let docs = "on:\n  manual:\n    inputs:\n      lang: { default: en }\n\
+                defaults: { image: alpine }\njobs:\n  build: { steps: [{ run: 'docs ${{ inputs.lang }}' }] }\n";
+    commit_file(&work, ".forgust/workflows/deploy.yml", deploy, "deploy").await;
+    commit_file(&work, ".forgust/workflows/docs.yml", docs, "docs").await;
+    must(git(&work, &["push", "-q", &srv.http_url("olivia", "acme/platform/api"), "main"]).await);
+    wait_jobs(&srv.state).await;
+    let script = |b: &forgust_db::ci::Build| {
+        let job = forgust_server::ci::workflows::planned_job(b).unwrap();
+        job.steps
+            .iter()
+            .find_map(|s| match &s.kind {
+                forgust_runner_protocol::job::StepKind::Run { script, .. } => Some(script.clone()),
+                _ => None,
+            })
+            .unwrap()
+    };
+    let p = pipelines(&srv, project).await;
+    assert_eq!(p.len(), 1, "{p:?}");
+    assert_eq!((p[0].1.as_deref(), p[0].2.as_str()), (Some("deploy"), "pending"), "{:?}", p[0].3);
+    let b = &forgust_db::ci::builds_of_pipeline(&srv.state.db, p[0].0).await.unwrap()[0];
+    assert_eq!(script(b), "deploy []");
+
+    // one run, both workflows: each takes the variables it declares; the
+    // others (and an ordinary CI variable) stay pipeline variables
+    let vars = json!([
+        { "key": "target", "value": "staging" },
+        { "key": "lang", "value": "fr" },
+        { "key": "VERBOSE", "value": "1" },
+    ]);
+    let (status, body) = owner.post(&format!("/api/v1/projects/{project}/pipelines"), json!({ "ref": "main", "variables": vars })).await;
+    assert_eq!(status, 200, "{body}");
+    let p = pipelines(&srv, project).await;
+    let new: Vec<_> = p[1..].iter().map(|p| (p.1.as_deref().unwrap(), p.2.as_str(), p.3.as_deref())).collect();
+    assert_eq!(new, [("deploy", "pending", None), ("docs", "pending", None)]);
+    let deploy_b = &forgust_db::ci::builds_of_pipeline(&srv.state.db, p[1].0).await.unwrap()[0];
+    let docs_b = &forgust_db::ci::builds_of_pipeline(&srv.state.db, p[2].0).await.unwrap()[0];
+    assert_eq!((script(deploy_b), script(docs_b)), ("deploy [staging]".to_string(), "docs fr".to_string()));
+    let enc = forgust_db::ci::pipeline_variables(&srv.state.db, p[2].0).await.unwrap().unwrap();
+    let stored: Vec<(String, String)> = srv.state.secrets.decrypt_json(&enc).unwrap();
+    assert!(stored.contains(&("VERBOSE".into(), "1".into())), "{stored:?}");
+}
+
+#[sqlx::test(migrator = "forgust_db::MIGRATOR")]
+async fn a_failed_insert_leaves_the_pipelines_before_it_running(pool: sqlx::PgPool) {
+    let srv = TestServer::start(pool).await;
+    let owner = srv.user("olivia", false).await;
+    let (_org, _sub, project) = org_project(&owner).await;
+    let work = srv.work_dir("wf");
+    must(git(&work, &["init", "-q", "-b", "main"]).await);
+    commit_file(&work, ".forgust/workflows/a.yml", RELEASE.replace("tags: ['v*']", "branches: [main]").as_str(), "a").await;
+    // the database refuses b's job, so b's insert fails
+    sqlx::raw_sql(
+        "CREATE FUNCTION refuse_boom() RETURNS trigger LANGUAGE plpgsql AS $$
+         BEGIN IF NEW.name = 'boom' THEN RAISE EXCEPTION 'boom'; END IF; RETURN NEW; END $$;
+         CREATE TRIGGER refuse_boom BEFORE INSERT ON ci_builds FOR EACH ROW EXECUTE FUNCTION refuse_boom();",
+    )
+    .execute(&srv.state.db)
+    .await
+    .unwrap();
+    let b = "on: push\ndefaults: { image: alpine }\njobs:\n  boom: { steps: [{ run: x }] }\n";
+    commit_file(&work, ".forgust/workflows/b.yml", b, "b").await;
+    must(git(&work, &["push", "-q", &srv.http_url("olivia", "acme/platform/api"), "main"]).await);
+    wait_jobs(&srv.state).await;
+    let p = pipelines(&srv, project).await;
+    assert_eq!(p.len(), 1, "{p:?}");
+    // a's pipeline was started before b's failed: not left `created`
+    assert_eq!((p[0].1.as_deref(), p[0].2.as_str()), (Some("a"), "pending"));
+}

@@ -1,0 +1,28 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT runner_type AS \"runner_type: RunnerType\" FROM ci_runners WHERE id = $1",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "runner_type: RunnerType",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "ci_runners",
+            "name": "runner_type"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Int8"
+      ]
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "eab1d5411ab665e06f842bdc34c7227c5e165a18854322a567fd89faf9899d92"
+}

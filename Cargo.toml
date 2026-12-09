@@ -3,7 +3,7 @@ resolver = "3"
 members = ["crates/*", "bench"]
 
 [workspace.package]
-version = "0.10.0"
+version = "0.11.0"
 edition = "2024"
 license = "MIT"
 repository = "https://github.com/forgust-dev/forgust"
@@ -16,6 +16,9 @@ forgust-diff = { path = "crates/forgust-diff" }
 forgust-reviewer = { path = "crates/forgust-reviewer", default-features = false }
 forgust-ci-config = { path = "crates/forgust-ci-config" }
 forgust-assay = { path = "crates/forgust-assay", default-features = false }
+forgust-runner-protocol = { path = "crates/forgust-runner-protocol" }
+forgust-runner = { path = "crates/forgust-runner" }
+forgust-workflows = { path = "crates/forgust-workflows" }
 
 anyhow = "1"
 thiserror = "2"

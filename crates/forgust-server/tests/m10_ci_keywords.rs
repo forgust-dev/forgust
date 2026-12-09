@@ -747,8 +747,8 @@ async fn pages_sites(pool: sqlx::PgPool) {
     }
     assert_eq!(http.post(format!("{}/platform/api/", fx.srv.base)).header("host", "acme.pages.test").send().await.unwrap().status(), 405);
     // other hosts are Forgust's own pages
-    let app = get("x.acme.pages.test", "/api/v1/version").await;
-    assert!(app.status() == 200 && app.text().await.unwrap().contains("version"), "not a site: Forgust's API answers");
+    let app = get("x.acme.pages.test", "/api/v1/setup").await;
+    assert!(app.status() == 200 && app.text().await.unwrap().contains("needs_setup"), "not a site: Forgust's API answers");
 
     // a private project's site is not served; removing takes it down
     fx.owner.ok_put(&format!("/api/v1/projects/{project}"), json!({ "name": "api", "description": "", "visibility": "private" })).await;

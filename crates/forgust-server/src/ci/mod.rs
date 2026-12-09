@@ -5,6 +5,7 @@ pub mod archive;
 pub mod bridge;
 pub mod coverage;
 pub mod environments;
+pub mod forgust_runner;
 pub mod hooks;
 pub mod keywords;
 pub mod oidc;
@@ -17,7 +18,9 @@ pub mod schedule;
 pub mod security;
 pub mod seekable;
 pub mod trace;
+pub mod transfers;
 pub mod variables;
+pub mod workflows;
 
 use forgust_db::ci::Pipeline;
 use forgust_db::projects::Project;
@@ -310,6 +313,13 @@ async fn sweep_locked(state: &AppState) {
                 break;
             }
         }
+    }
+    // Forgust runners' uploads never finished, and shared caches no one uses
+    if let Err(e) = forgust_db::ci_caches::sweep_uploads(&state.db, transfers::STALE_UPLOAD_SECS).await {
+        tracing::warn!(error = %e, "stale runner uploads not swept");
+    }
+    if let Err(e) = forgust_db::ci_caches::drop_unused(&state.db, state.cfg.ci.cache_unused_days as i32).await {
+        tracing::warn!(error = %e, "unused caches not dropped");
     }
     // the registry's stale uploads, cleanup policies and garbage
     if let Err(e) = crate::registry::sweep(state).await {

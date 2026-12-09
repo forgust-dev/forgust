@@ -1,0 +1,16 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "WITH gone AS (\n             DELETE FROM ci_runner_managers\n             WHERE runner_id = $1 AND EXISTS (SELECT 1 FROM ci_runners WHERE id = $1 AND runner_type = 'forgust')\n         )\n         UPDATE ci_runners SET token_hash = $2, token_last4 = $3,\n             contacted_at = CASE WHEN runner_type = 'forgust' THEN NULL ELSE contacted_at END,\n             runner_type = 'gitlab', public_key = NULL, key_registered_at = NULL\n         WHERE id = $1",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Int8",
+        "Bytea",
+        "Text"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "43361ebaaae5d3558814a9ab401523f40096e8442ba0fb8559833ec93376a8fb"
+}

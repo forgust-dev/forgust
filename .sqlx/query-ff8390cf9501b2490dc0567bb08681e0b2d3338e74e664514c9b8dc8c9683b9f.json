@@ -1,0 +1,70 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT\n             (SELECT coalesce(sum(repository_bytes), 0) FROM projects)::bigint AS \"repos!\",\n             (SELECT coalesce(sum(size), 0) FROM lfs_objects)::bigint AS \"lfs!\",\n             (SELECT coalesce(sum(size), 0) FROM ci_job_artifacts WHERE file_type <> 'trace')::bigint AS \"artifacts!\",\n             (SELECT coalesce(sum(size), 0) FROM ci_job_artifacts WHERE file_type = 'trace')::bigint AS \"logs_archived!\",\n             (SELECT coalesce(sum(octet_length(data)), 0) FROM ci_job_trace_chunks)::bigint AS \"logs_live!\",\n             (SELECT coalesce(sum(size), 0) FROM ci_caches)::bigint AS \"ci_caches!\",\n             (SELECT coalesce(sum(size), 0) FROM registry_blobs)::bigint AS \"registry!\",\n             (SELECT coalesce(sum(size), 0) FROM uploads)::bigint AS \"uploads!\"",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "repos!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 1,
+        "name": "lfs!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 2,
+        "name": "artifacts!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 3,
+        "name": "logs_archived!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 4,
+        "name": "logs_live!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 5,
+        "name": "ci_caches!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 6,
+        "name": "registry!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 7,
+        "name": "uploads!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": []
+    },
+    "nullable": [
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null
+    ]
+  },
+  "hash": "ff8390cf9501b2490dc0567bb08681e0b2d3338e74e664514c9b8dc8c9683b9f"
+}

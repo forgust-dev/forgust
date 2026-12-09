@@ -1,0 +1,317 @@
+//! The Forgust runner's Docker executor end to end: a real engine,
+//! the real step agent, a workflow with a service and its health check,
+//! checkout, masking, a failure with an allowed exit code, and a cancel.
+//!
+//! Opt in with `FORGUST_TEST_DOCKER=1`. The engine is `DOCKER_HOST`'s (rootless
+//! Podman works through its socket); its CLI, for the checks, is
+//! `FORGUST_TEST_ENGINE_CLI` (`docker` by default). Images are pulled when
+//! missing: `FORGUST_TEST_GIT_IMAGE` (any image with git and sh,
+//! `buildpack-deps:trixie-scm` by default) and `FORGUST_TEST_SERVICE_IMAGE`
+//! (`valkey/valkey:9.2.0-alpine`). The agent is built static here, or taken
+//! from `FORGUST_TEST_AGENT`. Jobs use the host's network, so they reach this
+//! test's server on 127.0.0.1.
+
+mod common;
+
+use std::path::PathBuf;
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+
+use common::*;
+use forgust_runner::config::{Config as RunnerConfig, PullPolicy};
+use serde_json::json;
+
+const LABEL_RUNNER: &str = "dev.forgust.runner";
+
+fn enabled() -> bool {
+    let on = std::env::var_os("FORGUST_TEST_DOCKER").is_some();
+    if !on {
+        eprintln!("skipped: set FORGUST_TEST_DOCKER=1 to run jobs in Docker");
+    }
+    on
+}
+
+/// The step agent, built static so it runs in any image.
+fn agent() -> PathBuf {
+    if let Some(p) = std::env::var_os("FORGUST_TEST_AGENT") {
+        return p.into();
+    }
+    let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..");
+    // a target dir of its own: the one of this `cargo test` is locked
+    let target = root.join("target/agent-test");
+    let triple = format!("{}-unknown-linux-gnu", std::env::consts::ARCH);
+    let status = std::process::Command::new(env!("CARGO"))
+        .current_dir(&root)
+        .args(["rustc", "-q", "-p", "forgust-runner-agent", "--bin", "forgust-runner-agent", "--target", &triple, "--target-dir"])
+        .arg(&target)
+        .args(["--", "-C", "target-feature=+crt-static"])
+        .status()
+        .unwrap();
+    assert!(status.success(), "building the agent");
+    target.join(triple).join("debug/forgust-runner-agent")
+}
+
+fn env_or(name: &str, default: &str) -> String {
+    std::env::var(name).unwrap_or_else(|_| default.to_string())
+}
+
+fn cli() -> String {
+    env_or("FORGUST_TEST_ENGINE_CLI", "docker")
+}
+
+/// `service` with a user that isn't root, as many images have.
+async fn non_root_image(service: &str) -> String {
+    use tokio::io::AsyncWriteExt;
+    let tag = "forgust-test-non-root:latest";
+    let mut child =
+        tokio::process::Command::new(cli()).args(["build", "-q", "-t", tag, "-"]).stdin(std::process::Stdio::piped()).spawn().unwrap();
+    let mut stdin = child.stdin.take().unwrap();
+    stdin.write_all(format!("FROM {service}\nUSER valkey\n").as_bytes()).await.unwrap();
+    drop(stdin);
+    assert!(child.wait().await.unwrap().success(), "building {tag}");
+    tag.to_string()
+}
+
+/// The job is over (`created`, `pending` and `running` aren't).
+fn ended(b: &forgust_db::ci::Build) -> bool {
+    matches!(b.status.as_str(), "success" | "failed" | "canceled" | "skipped")
+}
+
+fn free_port() -> u16 {
+    std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port()
+}
+
+async fn docker_ps(label: &str) -> String {
+    let out = tokio::process::Command::new(cli()).args(["ps", "-a", "--filter", &format!("label={label}"), "-q"]).output().await.unwrap();
+    String::from_utf8_lossy(&out.stdout).trim().to_string()
+}
+
+#[sqlx::test(migrator = "forgust_db::MIGRATOR")]
+async fn jobs_run_in_docker(pool: sqlx::PgPool) {
+    if !enabled() {
+        return;
+    }
+    let agent = tokio::task::spawn_blocking(agent).await.unwrap();
+    let srv = TestServer::start(pool).await;
+    let owner = srv.user("alice", false).await;
+    let (project, runner_id, token) = project_runner(&owner, "docker").await;
+    owner
+        .ok_post(
+            &format!("/api/v1/projects/{project}/variables"),
+            json!({ "key": "DEPLOY_TOKEN", "value": "s3cr3t-value-123", "masked": true }),
+        )
+        .await;
+    owner
+        .ok_post(
+            &format!("/api/v1/projects/{project}/variables"),
+            json!({ "key": "CONFIG_FILE", "value": "from a file variable\n", "variable_type": "file" }),
+        )
+        .await;
+
+    let dir = tempfile::tempdir().unwrap();
+    let cfg_path = dir.path().join("config.toml");
+    let mut cfg = forgust_runner::register::register(&cfg_path, &srv.base, &token, None).await.unwrap();
+    cfg.docker.slots = 4;
+    cfg.docker.agent = Some(agent);
+    cfg.docker.network_mode = Some(std::env::var("FORGUST_TEST_RUNNER_NETWORK").unwrap_or_else(|_| "host".into()));
+    cfg.docker.pull_policy = PullPolicy::IfNotPresent;
+    cfg.save(&cfg_path).unwrap();
+    let cfg = RunnerConfig::load(&cfg_path).unwrap();
+    let executor: Arc<dyn forgust_runner::executor::Executor> =
+        Arc::new(forgust_runner::docker::DockerExecutor::connect(&cfg).await.unwrap());
+    let (stop, stopped) = tokio::sync::oneshot::channel::<()>();
+    let runner = tokio::spawn(forgust_runner::connection::run_with(cfg, Some(executor), async {
+        let _ = stopped.await;
+    }));
+    eventually("the runner to connect", Duration::from_secs(10), || async {
+        srv.state.forgust_runners.is_connected(runner_id).then_some(())
+    })
+    .await;
+
+    let port = free_port();
+    let git_image = env_or("FORGUST_TEST_GIT_IMAGE", "buildpack-deps:trixie-scm");
+    let service_image = env_or("FORGUST_TEST_SERVICE_IMAGE", "valkey/valkey:9.2.0-alpine");
+    let non_root = non_root_image(&service_image).await;
+    let workflow = format!(
+        r#"on: push
+defaults: {{ image: "{git_image}" }}
+jobs:
+  build:
+    services:
+      cache:
+        image: "{service_image}"
+        command: [valkey-server, --port, "{port}"]
+        health: {{ cmd: "valkey-cli -p {port} ping", interval: 200ms, retries: 100 }}
+    steps:
+      - run: cat README && git log -1 --format=%s && pwd
+      - run: echo "secret=$DEPLOY_TOKEN"
+  fails:
+    image: "{service_image}"
+    checkout: false
+    allow-failure: {{ exit-codes: [4] }}
+    steps:
+      - run: echo about to fail; exit 4
+      - run: echo never printed
+  stopped:
+    image: "{service_image}"
+    checkout: false
+    steps:
+      - run: echo started; sleep 600
+  non-root:
+    image: "{non_root}"
+    checkout: false
+    steps:
+      - run: echo "as $(id -un) in $HOME" && echo hi > file && stat -c 'file of %U' file
+      - run: cat "$CONFIG_FILE" && stat -c 'config %a of %U' "$CONFIG_FILE"
+  produce:
+    image: "{git_image}"
+    checkout: false
+    cache: {{ key: deps, paths: [cache-dir] }}
+    steps:
+      - run: mkdir -p out cache-dir && echo built > out/app && echo cached > cache-dir/data && printf '<testsuite name="s" tests="1"><testcase classname="c" name="t"/></testsuite>' > junit.xml
+    artifacts: {{ paths: [out], reports: {{ junit: junit.xml }} }}
+  consume:
+    needs: [produce]
+    image: "{non_root}"
+    checkout: false
+    cache: {{ key: deps, paths: [cache-dir], policy: pull }}
+    steps:
+      - run: cat out/app cache-dir/data && stat -c 'owned by %U' out/app
+"#
+    );
+    let work = srv.work_dir("app");
+    must(git(&work, &["init", "-q", "-b", "main"]).await);
+    std::fs::write(work.join("README"), "hello from the repo\n").unwrap();
+    must(git(&work, &["add", "README"]).await);
+    commit_file(&work, ".forgust/workflows/ci.yml", &workflow, "the commit subject").await;
+    must(git(&work, &["push", "-q", &srv.http_url("alice", "alice/app"), "main"]).await);
+
+    let pipeline = eventually("the pipeline", Duration::from_secs(20), || async {
+        sqlx::query_scalar::<_, i64>("SELECT id FROM ci_pipelines WHERE project_id = $1")
+            .bind(project)
+            .fetch_optional(&srv.state.db)
+            .await
+            .unwrap()
+    })
+    .await;
+    let job = |name: &'static str| {
+        let db = srv.state.db.clone();
+        async move { forgust_db::ci::builds_of_pipeline(&db, pipeline).await.unwrap().into_iter().find(|b| b.name == name).unwrap() }
+    };
+    let trace = |id: i64| {
+        let owner = &owner;
+        async move { owner.ok_get(&format!("/api/v1/projects/{project}/jobs/{id}/trace")).await["content"].as_str().unwrap().to_string() }
+    };
+
+    // build: the service got healthy, the checkout is there, the secret is masked
+    let build = eventually("build to end", Duration::from_secs(180), || async { Some(job("build").await).filter(ended) }).await;
+    let raw = trace(build.id).await;
+    // every line has its time, as the log view's timestamps need
+    assert!(raw.lines().all(|l| l.len() > 32 && l.as_bytes()[10] == b'T' && l[..32].contains("Z 00")), "{raw}");
+    let log = plain_log(&raw);
+    assert_eq!(build.status, "success", "{log}");
+    assert!(log.contains("Service cache is healthy"), "{log}");
+    assert!(log.contains("hello from the repo\nthe commit subject\n/workspace\n"), "{log}");
+    assert!(log.contains("secret=[MASKED]") && !log.contains("s3cr3t-value-123"), "{log}");
+    // each marker on a line of its own, as the log view reads them
+    assert!(
+        log.lines().filter(|l| l.contains("section_")).all(|l| l.starts_with("section_") && l.matches("section_").count() == 1),
+        "{log}"
+    );
+
+    // fails: exit code 4, allowed; the next step didn't run
+    let fails =
+        eventually("fails to end", Duration::from_secs(60), || async { Some(job("fails").await).filter(|b| b.status == "failed") }).await;
+    let log = plain_log(&trace(fails.id).await);
+    assert_eq!((fails.exit_code, fails.allow_failure), (Some(4), true), "{log}");
+    assert!(log.contains("about to fail") && !log.contains("never printed"), "{log}");
+
+    // non-root: steps run as the image's user, who may write the workspace
+    let nr = eventually("non-root to end", Duration::from_secs(60), || async { Some(job("non-root").await).filter(ended) }).await;
+    let log = plain_log(&trace(nr.id).await);
+    assert_eq!(nr.status, "success", "{log}");
+    assert!(log.contains("as valkey in /home/valkey\nfile of valkey\n"), "{log}");
+    // a file variable: its content in a file of the steps' user only
+    assert!(log.contains("from a file variable\nconfig 600 of valkey\n"), "{log}");
+
+    // produce: a cache saved here and on the server, an archive and a JUnit report kept
+    let produce = eventually("produce to end", Duration::from_secs(120), || async { Some(job("produce").await).filter(ended) }).await;
+    let log = plain_log(&trace(produce.id).await);
+    assert_eq!(produce.status, "success", "{log}");
+    assert!(log.contains("Saved cache deps-") && log.contains("Shared cache deps-"), "{log}");
+    assert!(log.contains("Uploaded artifacts: 1 files") && log.contains("Uploaded the junit report: 1 files"), "{log}");
+    let mut kept: Vec<(String, String)> =
+        sqlx::query_as("SELECT file_type, file_format FROM ci_job_artifacts WHERE build_id = $1 ORDER BY 1")
+            .bind(produce.id)
+            .fetch_all(&srv.state.db)
+            .await
+            .unwrap();
+    kept.retain(|(t, _)| t != "trace");
+    assert_eq!(kept, [("archive".into(), "zip".into()), ("junit".into(), "gzip".into())]);
+    let shared: i64 =
+        sqlx::query_scalar("SELECT size FROM ci_caches WHERE project_id = $1").bind(project).fetch_one(&srv.state.db).await.unwrap();
+    assert!(shared > 0);
+
+    // consume: the artifacts it needs and the cache, as the image's own user
+    let consume = eventually("consume to end", Duration::from_secs(120), || async { Some(job("consume").await).filter(ended) }).await;
+    let log = plain_log(&trace(consume.id).await);
+    assert_eq!(consume.status, "success", "{log}");
+    assert!(log.contains("Restored cache deps-") && log.contains("from this host"), "{log}");
+    assert!(log.contains("Downloaded the artifacts of produce: 1 files"), "{log}");
+    assert!(log.contains("built\ncached\nowned by valkey\n"), "{log}");
+
+    // what the transfers moved, each timed as its own phase, and counted in CI analytics
+    let db = &srv.state.db;
+    let moved = |id: i64| async move {
+        sqlx::query_as::<_, (String, String)>("SELECT kind, outcome FROM ci_build_transfers WHERE build_id = $1 ORDER BY kind")
+            .bind(id)
+            .fetch_all(db)
+            .await
+            .unwrap()
+    };
+    let pair = |k: &str, o: &str| (k.to_string(), o.to_string());
+    assert_eq!(moved(produce.id).await, [pair("artifacts_upload", "done"), pair("cache_restore", "miss"), pair("cache_save", "done")]);
+    assert_eq!(moved(consume.id).await, [pair("artifacts_download", "done"), pair("cache_restore", "hit_host")]);
+    let kinds: Vec<String> =
+        sqlx::query_scalar("SELECT DISTINCT e->>'kind' FROM ci_builds, jsonb_array_elements(phases) e WHERE id = $1 ORDER BY 1")
+            .bind(consume.id)
+            .fetch_all(db)
+            .await
+            .unwrap();
+    assert!(kinds.contains(&"cache_restore".into()) && kinds.contains(&"artifacts_download".into()), "{kinds:?}");
+    let a = owner.ok_get(&format!("/api/v1/projects/{project}/analytics/ci?days=30")).await;
+    let c = &a["caches"];
+    assert_eq!((c["hits_host"].as_i64(), c["misses"].as_i64(), c["shared_keys"].as_i64()), (Some(1), Some(1), Some(1)), "{c}");
+    assert!(c["saved_bytes"].as_i64() > Some(0) && c["restored_bytes"].as_i64() > Some(0), "{c}");
+    // the host's own caches, with its next heartbeat
+    let usage = eventually("the host's cache usage", Duration::from_secs(40), || async {
+        sqlx::query_scalar::<_, Option<serde_json::Value>>("SELECT cache FROM ci_runner_managers WHERE runner_id = $1")
+            .bind(runner_id)
+            .fetch_one(db)
+            .await
+            .unwrap()
+            .filter(|c| c["bytes"].as_i64() > Some(0))
+    })
+    .await;
+    assert_eq!(usage["entries"], 1, "{usage}");
+
+    // stopped: a cancel ends its sleep quickly
+    let stopped_job = eventually("stopped to start", Duration::from_secs(60), || async {
+        let b = job("stopped").await;
+        (b.status == "running" && b.trace_size > 0).then_some(b)
+    })
+    .await;
+    eventually("its output", Duration::from_secs(20), || async { trace(stopped_job.id).await.contains("started").then_some(()) }).await;
+    let clicked = Instant::now();
+    owner.ok_post(&format!("/api/v1/projects/{project}/jobs/{}/cancel", stopped_job.id), json!({})).await;
+    eventually("stopped to be canceled", Duration::from_secs(30), || async { (job("stopped").await.status == "canceled").then_some(()) })
+        .await;
+    assert!(clicked.elapsed() < Duration::from_secs(15), "the cancel took {:?}", clicked.elapsed());
+
+    // nothing left behind
+    let label = format!("{LABEL_RUNNER}={runner_id}");
+    eventually("the containers to go", Duration::from_secs(30), || async { docker_ps(&label).await.is_empty().then_some(()) }).await;
+
+    stop.send(()).unwrap();
+    tokio::time::timeout(Duration::from_secs(10), runner).await.unwrap().unwrap().unwrap();
+}
