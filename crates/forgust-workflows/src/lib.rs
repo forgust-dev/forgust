@@ -6,7 +6,7 @@
 //! (`forgust-ci-config`) and its own runners (gitlab-runner).
 
 pub mod error;
-pub mod expr;
+pub use forgust_expr as expr;
 pub mod model;
 mod parse;
 pub mod plan;

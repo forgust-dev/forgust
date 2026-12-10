@@ -93,6 +93,7 @@ fn job(id: i64) -> Job {
         image: Image { name: "alpine".into(), entrypoint: None, credentials: None },
         services: vec![],
         env: vec![],
+        runtime_env: vec![],
         steps: vec![],
     }
 }

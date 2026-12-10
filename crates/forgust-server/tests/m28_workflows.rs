@@ -96,7 +96,7 @@ async fn workflows_replace_gitlab_ci(pool: sqlx::PgPool) {
     assert_eq!(builds[3].needs.as_deref(), Some(["test (1)".to_string(), "test (2)".to_string()].as_slice()));
     let planned = forgust_server::ci::workflows::planned_job(&builds[2]).expect("a workflow job");
     assert!(planned.steps.iter().any(|s| matches!(&s.kind,
-        forgust_runner_protocol::job::StepKind::Run { script, .. } if script == "echo test 2 on main")));
+        forgust_runner_protocol::job::StepKind::Run { script, .. } if script.as_plain() == Some("echo test 2 on main"))));
     assert!(forgust_server::ci::pipeline::StoredSpec::of(&builds[0]).is_err(), "never read as a .gitlab-ci.yml job");
 
     // queued for a Forgust runner: gitlab-runner gets nothing
@@ -162,7 +162,7 @@ async fn a_manual_run_takes_inputs(pool: sqlx::PgPool) {
     let b = &forgust_db::ci::builds_of_pipeline(&srv.state.db, p[0].0).await.unwrap()[0];
     let job = forgust_server::ci::workflows::planned_job(b).unwrap();
     assert!(job.steps.iter().any(|s| matches!(&s.kind,
-        forgust_runner_protocol::job::StepKind::Run { script, .. } if script == "deploy staging")));
+        forgust_runner_protocol::job::StepKind::Run { script, .. } if script.as_plain() == Some("deploy staging"))));
 
     // a wrong input makes a failed pipeline that says so
     let (status, _) = run(json!([{ "key": "target", "value": "moon" }])).await;
@@ -211,7 +211,7 @@ async fn each_manual_workflow_takes_its_own_inputs(pool: sqlx::PgPool) {
         job.steps
             .iter()
             .find_map(|s| match &s.kind {
-                forgust_runner_protocol::job::StepKind::Run { script, .. } => Some(script.clone()),
+                forgust_runner_protocol::job::StepKind::Run { script, .. } => script.as_plain().map(str::to_owned),
                 _ => None,
             })
             .unwrap()

@@ -160,9 +160,27 @@ jobs:
   non-root:
     image: "{non_root}"
     checkout: false
+    env: {{ DEPLOY: "${{{{ secrets.DEPLOY_TOKEN }}}}" }}
     steps:
       - run: echo "as $(id -un) in $HOME" && echo hi > file && stat -c 'file of %U' file
       - run: cat "$CONFIG_FILE" && stat -c 'config %a of %U' "$CONFIG_FILE"
+      - id: v
+        run: |
+          echo "version=1.2" >> "$FORGUST_OUTPUT"
+          printf 'MODE<<EOF\nfast\nEOF\n' >> "$GITHUB_ENV"
+          mkdir -p "$HOME/bin" && printf '#!/bin/sh\necho tool ran\n' > "$HOME/bin/mytool" && chmod +x "$HOME/bin/mytool"
+          echo "$HOME/bin" >> "$FORGUST_PATH"
+          echo "::add-mask::tok-from-step"
+      - run: echo "v=${{{{ steps.v.outputs.version }}}} mode=$MODE env=${{{{ env.MODE }}}} os=${{{{ runner.os }}}} tok-from-step" && mytool && echo "token=${{{{ secrets.DEPLOY_TOKEN }}}}"
+        if: steps.v.outputs.version == '1.2'
+      - run: echo skipped by its if
+        if: steps.v.outcome == 'failure'
+      - run: echo "::group::Details" && echo inside the group && echo "::endgroup::"
+      - run: echo "auth=$AUTH"
+        if: env.DEPLOY != ''
+        env: {{ AUTH: "Bearer ${{{{ env.DEPLOY }}}}" }}
+      - run: echo "::add-mask::bg-secret-1"; sleep 20 &
+      - run: echo "later bg-secret-1"
   produce:
     image: "{git_image}"
     checkout: false
@@ -233,6 +251,16 @@ jobs:
     assert!(log.contains("as valkey in /home/valkey\nfile of valkey\n"), "{log}");
     // a file variable: its content in a file of the steps' user only
     assert!(log.contains("from a file variable\nconfig 600 of valkey\n"), "{log}");
+    // step files written by that user, runtime expressions, masks and groups from its output
+    assert!(log.contains("v=1.2 mode=fast env=fast os=Linux [MASKED]\ntool ran\ntoken=[MASKED]\n"), "{log}");
+    assert!(!log.contains("skipped by its if") && !log.contains("tok-from-step"), "{log}");
+    assert!(!log.lines().any(|l| l.starts_with("::")), "a command's own line reached the log: {log}");
+    assert!(log.contains("[collapsed=true]") && log.contains("Details\ninside the group\n"), "{log}");
+    // a job variable the agent evaluates, read by a step's `if:` and `env:`
+    assert!(log.contains("auth=Bearer [MASKED]\n"), "{log}");
+    // a mask from a step that left a process behind still holds for the next steps
+    // the step's name too: it shows its script, which holds the value
+    assert!(log.contains("later [MASKED]\n") && !log.contains("later bg-secret-1"), "{log}");
 
     // produce: a cache saved here and on the server, an archive and a JUnit report kept
     let produce = eventually("produce to end", Duration::from_secs(120), || async { Some(job("produce").await).filter(ended) }).await;

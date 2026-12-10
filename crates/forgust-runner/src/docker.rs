@@ -495,6 +495,7 @@ impl Inner {
         let start = ToAgent::Start(AgentJob {
             workspace: agent::WORKSPACE.into(),
             env: job.env.clone(),
+            runtime_env: job.runtime_env.clone(),
             token: job.token.clone(),
             user: image_user,
             steps: job.steps.clone(),

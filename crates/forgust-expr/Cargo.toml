@@ -1,0 +1,11 @@
+[package]
+name = "forgust-expr"
+description = "`${{ }}` expressions of .forgust/workflows, shared by the server and the step agent"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+# Built into the static step agent: std only.
+[dependencies]

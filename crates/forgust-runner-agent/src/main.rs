@@ -6,11 +6,19 @@
 //! Each step runs in its own process group, with stdin closed and stdout and
 //! stderr in one pipe; a cancel or a step timeout sends SIGTERM to the group,
 //! then SIGKILL 10 s later. Output is masked here, before it leaves the job.
+//!
+//! Runtime `${{ }}` expressions (`steps`, `env`, `secrets`, `job`,
+//! `runner`, the status functions) are evaluated here too, from what the
+//! earlier steps left: their outcomes, their step files ([`files`]) and
+//! the masks they added ([`commands`]).
 
+mod commands;
+mod files;
 mod mask;
 mod transfer;
 mod user;
 
+use std::collections::HashMap;
 use std::io::{BufRead, BufReader, Read, Write};
 use std::os::unix::process::{CommandExt, ExitStatusExt};
 use std::path::{Path, PathBuf};
@@ -19,11 +27,13 @@ use std::sync::mpsc::{self, RecvTimeoutError};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
+use forgust_expr::{EvalError, RuntimeRef, Scope, Val};
 use forgust_runner_protocol::agent::{self, AgentJob, FRAME_MAX, FromAgent, KIND_DATA, KIND_LOG, ToAgent};
-use forgust_runner_protocol::job::{Checkout, Paths, Shell, Step, StepKind, Transfer, When};
+use forgust_runner_protocol::job::{Checkout, Paths, Piece, Shell, Step, StepKind, Text, Transfer, When};
 use forgust_runner_protocol::message::{FailureReason, Outcome};
 
-use crate::mask::Masker;
+use crate::commands::StepLog;
+use crate::mask::{Masker, Secrets};
 
 /// SIGTERM, then this long before SIGKILL.
 const KILL_GRACE: Duration = Duration::from_secs(10);
@@ -193,15 +203,30 @@ enum Ran {
     /// A transfer step: whether it went well (what didn't is logged).
     Transfer(bool),
     Canceled,
+    /// The step couldn't be set up (an expression that can't be evaluated…).
+    Invalid(String),
+}
+
+/// What later steps can read of an earlier one (`steps.<id>`).
+struct StepState {
+    outcome: &'static str,
+    /// The outcome, except that a failure allowed by `continue-on-error` is a success.
+    conclusion: &'static str,
+    outputs: Vec<(String, String)>,
 }
 
 struct Agent {
     job: AgentJob,
     out: Out,
     rx: mpsc::Receiver<Ev>,
-    secrets: Arc<Vec<Vec<u8>>>,
-    /// Environment of every step (the image's, then the job's).
+    secrets: Secrets,
+    /// Environment of every step (the image's, then the job's, then what
+    /// steps added through their env file).
     env: Vec<(String, String)>,
+    /// Directories steps added through their path file, latest first.
+    path: Vec<String>,
+    /// The steps that ran or were skipped, by id.
+    steps: HashMap<String, StepState>,
     failed: Option<Option<i32>>,
     canceled: bool,
     /// Who the steps run as, when not the agent's own user.
@@ -212,9 +237,8 @@ struct Agent {
 
 impl Agent {
     fn new(job: AgentJob, out: Out, rx: mpsc::Receiver<Ev>) -> Self {
-        let secrets = Masker::secrets(
-            job.env.iter().filter(|e| e.masked).map(|e| e.value.clone()).chain([job.token.clone(), basic_auth(&job.token)]),
-        );
+        let secrets =
+            Secrets::new(job.env.iter().filter(|e| e.masked).map(|e| e.value.clone()).chain([job.token.clone(), basic_auth(&job.token)]));
         // a file variable's value becomes its file's path (masking still knows the content)
         let dir = std::env::temp_dir().join("forgust-variables");
         let mut files = Vec::new();
@@ -229,7 +253,7 @@ impl Agent {
             }
         }
         env.push(("FORGUST_WORKSPACE".into(), job.workspace.clone()));
-        Self { job, out, rx, secrets, env, failed: None, canceled: false, user: None, files }
+        Self { job, out, rx, secrets, env, path: vec![], steps: HashMap::new(), failed: None, canceled: false, user: None, files }
     }
 
     /// Write the file variables, readable only by the steps' user.
@@ -237,7 +261,7 @@ impl Agent {
         use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
         let Some(dir) = self.files.first().and_then(|(p, _)| p.parent()) else { return Ok(()) };
         std::fs::DirBuilder::new().recursive(true).mode(0o700).create(dir)?;
-        let owner = self.user.as_ref().map(|u| (u.uid, u.gid));
+        let owner = self.owner();
         if let Some((uid, gid)) = owner {
             std::os::unix::fs::chown(dir, Some(uid), Some(gid))?;
         }
@@ -252,9 +276,30 @@ impl Agent {
         Ok(())
     }
 
+    /// The steps' user and group, when the agent switches to them.
+    fn owner(&self) -> Option<(u32, u32)> {
+        self.user.as_ref().map(|u| (u.uid, u.gid))
+    }
+
+    /// `success`, `failure` or `cancelled`: what `job.status` and the
+    /// status functions read.
+    fn status(&self) -> &'static str {
+        match (self.canceled, self.failed) {
+            (true, _) => "cancelled",
+            (false, Some(_)) => "failure",
+            (false, None) => "success",
+        }
+    }
+
     fn line(&self, text: &str) {
+        self.log(&format!("{text}\n"));
+    }
+
+    /// Log text the agent writes itself, masked: a step's name may hold a
+    /// value an earlier step masked.
+    fn log(&self, text: &str) {
         let mut m = Masker::new(self.secrets.clone());
-        let mut bytes = m.push(format!("{text}\n").as_bytes());
+        let mut bytes = m.push(text.as_bytes());
         bytes.extend(m.finish());
         self.out.log(&bytes);
     }
@@ -274,6 +319,20 @@ impl Agent {
             self.line(&format!("\x1b[31;1mCan't write the file variables: {e}\x1b[0m"));
             return FromAgent::failed(FailureReason::RunnerSystemFailure, None);
         }
+        // the job's variables with runtime expressions, once, over the others
+        // (as those, a step's env file can change them)
+        for v in std::mem::take(&mut self.job.runtime_env) {
+            match self.render(&v.value, &self.env) {
+                Ok(value) => {
+                    self.env.retain(|(n, _)| *n != v.name);
+                    self.env.push((v.name, value));
+                }
+                Err(e) => {
+                    self.line(&format!("\x1b[31;1mThe job's variable `{}`: {e}\x1b[0m", v.name));
+                    return FromAgent::failed(FailureReason::ScriptFailure, None);
+                }
+            }
+        }
         let steps = std::mem::take(&mut self.job.steps);
         for (n, step) in steps.iter().enumerate() {
             // a cancel that came between steps
@@ -282,15 +341,13 @@ impl Agent {
                     self.canceled = true;
                 }
             }
-            let go = match step.when {
-                When::Success => self.failed.is_none() && !self.canceled,
-                When::Failure => self.failed.is_some() && !self.canceled,
-                When::Always => true,
-            };
-            if !go {
-                continue;
+            match self.decide(step) {
+                Ok(Some(env)) => self.step(n, step, Ok(env)),
+                Ok(None) => {
+                    self.steps.insert(step.id.clone(), StepState { outcome: "skipped", conclusion: "skipped", outputs: vec![] });
+                }
+                Err(e) => self.step(n, step, Err(e)),
             }
-            self.step(n, step);
         }
         match (self.canceled, self.failed) {
             (true, _) => FromAgent::canceled(),
@@ -320,26 +377,109 @@ impl Agent {
         Ok(())
     }
 
-    fn step(&mut self, n: usize, step: &Step) {
+    /// Whether a step runs (its `when`, and its `if:`: without a status
+    /// function in it, both must allow it), and if so its environment, which
+    /// its `if:` reads.
+    fn decide(&self, step: &Step) -> Result<Option<Vec<(String, String)>>, String> {
+        let allowed = match step.when {
+            When::Success => self.status() == "success",
+            When::Failure => self.status() == "failure",
+            When::Always => true,
+        };
+        let expr = match &step.condition {
+            Some(src) => Some(forgust_expr::condition(src).map_err(|e| format!("its `if:`: {e}"))?),
+            None => None,
+        };
+        if !allowed && !expr.as_ref().is_some_and(|e| e.has_status()) {
+            return Ok(None);
+        }
+        let env = self.step_env(step)?;
+        let Some(expr) = expr else { return Ok(Some(env)) };
+        let scope = RunScope { agent: self, env: &env };
+        match forgust_expr::eval(&expr, &scope) {
+            Ok(v) => Ok(v.truthy().then_some(env)),
+            Err(e) => Err(format!("its `if:` can't be evaluated: {e}")),
+        }
+    }
+
+    /// A text with its expressions evaluated against `env`.
+    fn render(&self, t: &Text, env: &[(String, String)]) -> Result<String, String> {
+        let pieces = match t {
+            Text::Plain(s) => return Ok(s.clone()),
+            Text::Parts(p) => p,
+        };
+        let scope = RunScope { agent: self, env };
+        let mut out = String::new();
+        for p in pieces {
+            match p {
+                Piece::Text(s) => out.push_str(s),
+                Piece::Expr(src) => {
+                    let v = forgust_expr::parse(src).map_err(EvalError::Invalid).and_then(|e| forgust_expr::eval(&e, &scope));
+                    match v {
+                        Ok(v) => out.push_str(&v.to_string()),
+                        Err(e) => return Err(format!("in `{p}`: {e}")),
+                    }
+                }
+            }
+        }
+        Ok(out)
+    }
+
+    /// The step's environment: the job's, `PATH` with the steps' directories
+    /// first, then the step's variables, each evaluated against those before
+    /// it.
+    fn step_env(&self, step: &Step) -> Result<Vec<(String, String)>, String> {
+        let mut env = self.env.clone();
+        if !self.path.is_empty() {
+            let base = env
+                .iter()
+                .rev()
+                .find(|(k, _)| k == "PATH")
+                .map(|(_, v)| v.clone())
+                .or_else(|| std::env::var("PATH").ok())
+                .unwrap_or_else(|| "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin".into());
+            env.push(("PATH".into(), format!("{}:{base}", self.path.join(":"))));
+        }
+        for v in &step.env {
+            let value = self.render(&v.value, &env).map_err(|e| format!("`env.{}`: {e}", v.name))?;
+            env.push((v.name.clone(), value));
+        }
+        Ok(env)
+    }
+
+    /// Run a step, with its environment or why it has none.
+    fn step(&mut self, n: usize, step: &Step, env: Result<Vec<(String, String)>, String>) {
         let section: String =
             step.id.chars().map(|c| if c.is_ascii_alphanumeric() || matches!(c, '_' | '.' | '-') { c } else { '_' }).collect();
         let section = format!("step_{n}_{section}");
         self.out.event(&FromAgent::StepStarted { id: step.id.clone() });
-        self.out.log(format!("section_start:{}:{section}\r\x1b[0K\x1b[36;1m{}\x1b[0m\n", unix(), step.name).as_bytes());
+        self.log(&section_start(&section, &format!("\x1b[36;1m{}\x1b[0m", step.name), false));
         let dir = match &step.working_directory {
             Some(d) => Path::new(&self.job.workspace).join(d),
             None => PathBuf::from(&self.job.workspace),
         };
         let timeout = step.timeout_secs.map(Duration::from_secs);
-        let mut env = self.env.clone();
-        env.extend(step.env.iter().map(|e| (e.name.clone(), e.value.clone())));
-        let ran = match &step.kind {
-            StepKind::Run { script, shell } => self.script(n, script, shell, &dir, &env, timeout),
-            StepKind::Checkout(c) => self.checkout(c, &env, timeout),
-            kind @ (StepKind::RestoreCache(_)
-            | StepKind::SaveCache(_)
-            | StepKind::DownloadArtifacts { .. }
-            | StepKind::UploadArtifacts(_)) => self.transfer(&step.id, kind),
+        let (ran, outputs) = match env {
+            Err(e) => (Ran::Invalid(e), vec![]),
+            Ok(mut env) => match &step.kind {
+                StepKind::Run { script, shell } => {
+                    let owner = self.owner();
+                    match (self.render(script, &env), files::StepFiles::create(&files::base_dir(), n, owner)) {
+                        (Err(e), _) => (Ran::Invalid(format!("its script: {e}")), vec![]),
+                        (_, Err(e)) => (Ran::Invalid(format!("can't make its step files: {e}")), vec![]),
+                        (Ok(script), Ok(step_files)) => {
+                            env.extend(step_files.env());
+                            let ran = self.script(n, &section, &script, shell, &dir, &env, timeout);
+                            (ran, self.apply(step_files.read()))
+                        }
+                    }
+                }
+                StepKind::Checkout(c) => (self.checkout(&section, c, &env, timeout), vec![]),
+                kind @ (StepKind::RestoreCache(_)
+                | StepKind::SaveCache(_)
+                | StepKind::DownloadArtifacts { .. }
+                | StepKind::UploadArtifacts(_)) => (self.transfer(&step.id, kind), vec![]),
+            },
         };
         let (outcome, exit_code) = match ran {
             Ran::Exit(0) => (Outcome::Success, Some(0)),
@@ -368,16 +508,55 @@ impl Agent {
                 self.line(&format!("\x1b[31;1mStep `{}` couldn't start: {e}\x1b[0m", step.name));
                 (Outcome::Failed, None)
             }
+            Ran::Invalid(e) => {
+                self.line(&format!("\x1b[31;1mStep `{}`: {e}\x1b[0m", step.name));
+                (Outcome::Failed, None)
+            }
         };
         let outcome = if self.canceled && outcome == Outcome::Failed { Outcome::Canceled } else { outcome };
         if outcome == Outcome::Failed && !step.continue_on_error && self.failed.is_none() {
             self.failed = Some(exit_code);
         }
-        self.out.log(format!("section_end:{}:{section}\r\x1b[0K\n", unix()).as_bytes());
+        let named = match outcome {
+            Outcome::Success => "success",
+            Outcome::Failed => "failure",
+            Outcome::Canceled => "cancelled",
+        };
+        let conclusion = if outcome == Outcome::Failed && step.continue_on_error { "success" } else { named };
+        self.steps.insert(step.id.clone(), StepState { outcome: named, conclusion, outputs });
+        self.out.log(section_end(&section).as_bytes());
         self.out.event(&FromAgent::StepEnded { id: step.id.clone(), outcome, exit_code });
     }
 
-    fn script(&mut self, n: usize, script: &str, shell: &Shell, dir: &Path, env: &[(String, String)], timeout: Option<Duration>) -> Ran {
+    /// What a step left in its step files: its variables and directories
+    /// are kept for the next steps, its outputs returned.
+    fn apply(&mut self, written: files::Written) -> Vec<(String, String)> {
+        for p in &written.problems {
+            self.line(&format!("\x1b[33;1m{p}\x1b[0m"));
+        }
+        for (k, v) in written.env {
+            self.env.retain(|(n, _)| *n != k);
+            self.env.push((k, v));
+        }
+        for d in written.path {
+            self.path.retain(|p| *p != d);
+            self.path.insert(0, d);
+        }
+        written.outputs
+    }
+
+    /// A `run:` step's script, in its shell.
+    #[allow(clippy::too_many_arguments)]
+    fn script(
+        &mut self,
+        n: usize,
+        section: &str,
+        script: &str,
+        shell: &Shell,
+        dir: &Path,
+        env: &[(String, String)],
+        timeout: Option<Duration>,
+    ) -> Ran {
         let path = std::env::temp_dir().join(format!("forgust-step-{n}"));
         if let Err(e) = std::fs::write(&path, script) {
             return Ran::SpawnFailed(e);
@@ -395,7 +574,7 @@ impl Agent {
         };
         let mut cmd = Command::new(program);
         cmd.args(args).current_dir(dir).envs(env.iter().map(|(k, v)| (k, v)));
-        let ran = self.spawn(cmd, timeout);
+        let ran = self.spawn(cmd, timeout, section, true);
         if matches!(ran, Ran::NotFound) {
             self.line(&format!("\x1b[31;1m`{program}` isn't in this image: install it, or pick another `shell:`\x1b[0m"));
         }
@@ -483,7 +662,7 @@ impl Agent {
         }
     }
 
-    fn checkout(&mut self, c: &Checkout, env: &[(String, String)], timeout: Option<Duration>) -> Ran {
+    fn checkout(&mut self, section: &str, c: &Checkout, env: &[(String, String)], timeout: Option<Duration>) -> Ran {
         let deadline = timeout.map(|t| Instant::now() + t);
         let left = |d: Option<Instant>| d.map(|d| d.saturating_duration_since(Instant::now()));
         let ws = self.job.workspace.clone();
@@ -513,7 +692,7 @@ impl Agent {
         let setup: [(&[&str], bool); 3] =
             [(&["init", "--quiet", "."], false), (&["remote", "add", "origin", c.url.as_str()], false), (&fetch, true)];
         for (args, with_auth) in setup {
-            match self.spawn(git(args, with_auth), left(deadline)) {
+            match self.spawn(git(args, with_auth), left(deadline), section, false) {
                 Ran::Exit(0) => {}
                 Ran::NotFound => {
                     self.line("\x1b[31;1m`git` isn't in this image: use an image with git, or `checkout: false`\x1b[0m");
@@ -522,18 +701,21 @@ impl Agent {
                 other => return other,
             }
         }
-        match self.spawn(git(&checkout, false), left(deadline)) {
+        match self.spawn(git(&checkout, false), left(deadline), section, false) {
             // the ref moved on since the pipeline started: fetch the commit itself
-            Ran::Exit(code) if code != 0 && !self.canceled => match self.spawn(git(&fetch_sha, true), left(deadline)) {
-                Ran::Exit(0) => self.spawn(git(&checkout, false), left(deadline)),
+            Ran::Exit(code) if code != 0 && !self.canceled => match self.spawn(git(&fetch_sha, true), left(deadline), section, false) {
+                Ran::Exit(0) => self.spawn(git(&checkout, false), left(deadline), section, false),
                 other => other,
             },
             other => other,
         }
     }
 
-    /// Run `cmd` to its end, its output going to the log.
-    fn spawn(&mut self, mut cmd: Command, timeout: Option<Duration>) -> Ran {
+    /// Run `cmd` to its end, its output going to the log (in the step's
+    /// `section`, workflow commands read when `commands`); the masks it
+    /// added stay for the rest of the job.
+    fn spawn(&mut self, mut cmd: Command, timeout: Option<Duration>, section: &str, commands: bool) -> Ran {
+        let log = StepLog::new(self.secrets.clone(), section.to_owned(), commands);
         let (reader, writer) = match std::io::pipe() {
             Ok(p) => p,
             Err(e) => return Ran::SpawnFailed(e),
@@ -564,20 +746,22 @@ impl Agent {
         drop(cmd);
         let pid = child.id() as libc::pid_t;
 
+        // masks the step adds count as soon as they're read, drained or not
+        let added = log.added();
         let (drained_tx, drained) = mpsc::channel::<()>();
         {
             let out = self.out.clone();
-            let mut masker = Masker::new(self.secrets.clone());
+            let mut log = log;
             let mut reader = reader;
             std::thread::spawn(move || {
                 let mut buf = vec![0u8; 32 * 1024];
                 loop {
                     match reader.read(&mut buf) {
                         Ok(0) | Err(_) => break,
-                        Ok(n) => out.log(&masker.push(&buf[..n])),
+                        Ok(n) => out.log(&log.push(&buf[..n])),
                     }
                 }
-                out.log(&masker.finish());
+                out.log(&log.finish());
                 let _ = drained_tx.send(());
             });
         }
@@ -621,6 +805,9 @@ impl Agent {
             }
         };
         let _ = drained.recv_timeout(DRAIN);
+        for v in added.lock().unwrap_or_else(|e| e.into_inner()).drain(..) {
+            self.secrets.add(v);
+        }
         match status {
             _ if timed_out => Ran::TimedOut,
             Ok(s) => match (s.code(), s.signal()) {
@@ -630,6 +817,58 @@ impl Agent {
             },
             Err(e) => Ran::SpawnFailed(e),
         }
+    }
+}
+
+/// What runtime expressions read, for one step.
+struct RunScope<'a> {
+    agent: &'a Agent,
+    /// What `env.NAME` reads.
+    env: &'a [(String, String)],
+}
+
+impl Scope for RunScope<'_> {
+    fn get(&self, path: &[String]) -> Result<Val, EvalError> {
+        let a = self.agent;
+        let text = |s: &str| Val::Str(s.to_owned());
+        let step = |id: &str| a.steps.get(id);
+        Ok(match RuntimeRef::of(path)? {
+            RuntimeRef::StepOutput { step: id, name } => {
+                step(id).and_then(|s| s.outputs.iter().rev().find(|(k, _)| k == name)).map_or(Val::Null, |(_, v)| text(v))
+            }
+            RuntimeRef::StepOutcome(id) => step(id).map_or(Val::Null, |s| text(s.outcome)),
+            RuntimeRef::StepConclusion(id) => step(id).map_or(Val::Null, |s| text(s.conclusion)),
+            RuntimeRef::Env(name) => self.env.iter().rev().find(|(k, _)| k == name).map_or(Val::Null, |(_, v)| text(v)),
+            RuntimeRef::Secret("GITHUB_TOKEN" | "FORGUST_TOKEN") | RuntimeRef::Token => text(&a.job.token),
+            // the variable as the job got it (a file variable's content), never what a step wrote
+            RuntimeRef::Secret(name) => match a.job.env.iter().rev().find(|e| e.name == name) {
+                Some(e) if e.masked => text(&e.value),
+                Some(_) => {
+                    return Err(EvalError::Invalid(format!("`{name}` isn't a masked variable: read it as `vars.{name}` or `${name}`")));
+                }
+                None => Val::Null,
+            },
+            RuntimeRef::JobStatus => text(a.status()),
+            RuntimeRef::RunnerOs => text("Linux"),
+            RuntimeRef::RunnerArch => text(match std::env::consts::ARCH {
+                "x86_64" => "X64",
+                "aarch64" => "ARM64",
+                "arm" => "ARM",
+                "x86" => "X86",
+                other => other,
+            }),
+            RuntimeRef::RunnerTemp => text(&std::env::temp_dir().display().to_string()),
+        })
+    }
+
+    fn status(&self, f: &str) -> Result<Val, EvalError> {
+        let status = self.agent.status();
+        Ok(Val::Bool(match f {
+            "success" => status == "success",
+            "failure" => status == "failure",
+            "cancelled" => status == "cancelled",
+            _ => true,
+        }))
     }
 }
 
@@ -646,6 +885,16 @@ fn signal(pgid: libc::pid_t, sig: libc::c_int) {
 fn file_name(name: &str) -> String {
     let n: String = name.chars().map(|c| if c.is_ascii_alphanumeric() || c == '_' { c } else { '_' }).collect();
     if n.is_empty() { "_".into() } else { n }
+}
+
+/// A log section's first line: its marker, then its title.
+fn section_start(name: &str, title: &str, collapsed: bool) -> String {
+    let options = if collapsed { "[collapsed=true]" } else { "" };
+    format!("section_start:{}:{name}{options}\r\x1b[0K{title}\n", unix())
+}
+
+fn section_end(name: &str) -> String {
+    format!("section_end:{}:{name}\r\x1b[0K\n", unix())
 }
 
 fn unix() -> u64 {

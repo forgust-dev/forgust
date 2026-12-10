@@ -2,15 +2,17 @@
 //! matrices expanded, `if:` decided, expressions known at creation filled
 //! in, and each job turned into the steps a Forgust runner runs.
 //!
-//! What the runner can't run yet (actions, runtime expressions) is refused
+//! Runtime expressions (`steps`, `env`, `secrets`, `job`, `runner`, the
+//! status functions) are checked here and left for the step agent, as
+//! source. What the runner can't run yet (actions, job outputs) is refused
 //! here with "not supported yet", rather than failing on the runner.
 
-use forgust_runner_protocol::job::{self as proto, EnvVar, Shell, StepKind, When};
+use forgust_runner_protocol::job::{self as proto, EnvVar, Piece, Shell, StepKind, StepVar, When};
 use indexmap::IndexMap;
 use serde::{Deserialize, Serialize};
 
 use crate::error::{Error, Errors, Pos};
-use crate::expr::{self, EvalError, Moment, Part, Scope, Val};
+use crate::expr::{self, EvalError, Expr, Moment, Part, Scope, Val};
 use crate::model::*;
 use crate::trigger::{Event, GitRef};
 
@@ -61,6 +63,9 @@ pub struct PlannedJob {
     pub image: proto::Image,
     pub services: Vec<proto::Service>,
     pub env: Vec<EnvVar>,
+    /// Variables of `env` with runtime expressions, for the step agent.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub runtime_env: Vec<StepVar>,
     pub steps: Vec<proto::Step>,
     /// Cache keys made from files at the commit, which the server hashes:
     /// (the step's id, the files). The step's key is the prefix until then.
@@ -81,6 +86,7 @@ impl PlannedJob {
             image: self.image,
             services: self.services,
             env: self.env,
+            runtime_env: self.runtime_env,
             steps: self.steps,
         }
     }
@@ -233,17 +239,38 @@ impl Planner<'_> {
         PlanScope { ctx: self.ctx, inputs: &self.inputs, matrix }
     }
 
-    /// A text with the expressions known now filled in.
+    /// A text with the expressions known now filled in; one only known
+    /// while the job runs is refused.
     fn render(&mut self, t: &Text, matrix: Option<&[(String, String)]>) -> Option<String> {
-        let parts = match expr::template(&t.value) {
-            Ok(p) => p,
-            Err(e) => {
-                self.fail(EvalError::Invalid(e), t.pos, &t.path);
-                return None;
-            }
-        };
-        match self.render_parts(parts, matrix) {
-            Ok(out) => Some(out),
+        match self.runtime_text(t, matrix, Reads::Nothing)? {
+            proto::Text::Plain(s) => Some(s),
+            // runtime_text refused them
+            proto::Text::Parts(_) => None,
+        }
+    }
+
+    /// A text for the step agent: what is known now filled in, runtime
+    /// expressions checked (against what `reads` allows) and kept as source.
+    fn runtime_text(&mut self, t: &Text, matrix: Option<&[(String, String)]>, reads: Reads) -> Option<proto::Text> {
+        let filled = expr::template(&t.value).map_err(EvalError::Invalid).and_then(|parts| {
+            parts
+                .into_iter()
+                .map(|p| match p {
+                    Part::Text(s) => Ok(Piece::Text(s)),
+                    Part::Expr { src, expr } => match (expr.moment().map_err(EvalError::Invalid)?, reads) {
+                        (Moment::Runtime, Reads::Nothing) => Err(EvalError::Invalid(format!(
+                            "`{}` is only known while the job runs, and this value is decided when the pipeline is created",
+                            expr.runtime_part().unwrap_or(src)
+                        ))),
+                        (Moment::Runtime, Reads::Job) => check_runtime(&expr, None, false).map(|()| Piece::Expr(src)),
+                        (Moment::Runtime, Reads::Steps(ids)) => check_runtime(&expr, Some(ids), false).map(|()| Piece::Expr(src)),
+                        _ => expr::eval(&expr, &self.scope(matrix)).map(|v| Piece::Text(v.to_string())),
+                    },
+                })
+                .collect::<Result<Vec<_>, _>>()
+        });
+        match filled {
+            Ok(pieces) => Some(proto::Text::from_pieces(pieces)),
             Err(e) => {
                 self.fail(e, t.pos, &t.path);
                 None
@@ -251,27 +278,10 @@ impl Planner<'_> {
         }
     }
 
-    fn render_parts(&self, parts: Vec<Part>, matrix: Option<&[(String, String)]>) -> Result<String, EvalError> {
-        let mut out = String::new();
-        for p in parts {
-            match p {
-                Part::Text(s) => out.push_str(&s),
-                Part::Expr { src, expr } => match expr.moment().map_err(EvalError::Invalid)? {
-                    Moment::Runtime => {
-                        let what = expr.runtime_part().unwrap_or(src);
-                        let hint = match what.strip_prefix("secrets.") {
-                            Some(var) => format!(": CI variables are in the job's environment, write `${var}` in the script"),
-                            None => String::new(),
-                        };
-                        return Err(EvalError::Unsupported(format!(
-                            "`{what}`: expressions the runner evaluates come in a later milestone{hint}"
-                        )));
-                    }
-                    _ => out.push_str(&expr::eval(&expr, &self.scope(matrix))?.to_string()),
-                },
-            }
-        }
-        Ok(out)
+    fn step_env(&mut self, vars: &[(String, Text)], matrix: Option<&[(String, String)]>, steps: &[String]) -> Vec<StepVar> {
+        vars.iter()
+            .filter_map(|(k, t)| self.runtime_text(t, matrix, Reads::Steps(steps)).map(|value| StepVar { name: k.clone(), value }))
+            .collect()
     }
 
     fn env(&mut self, vars: &[(String, Text)], matrix: Option<&[(String, String)]>) -> Vec<EnvVar> {
@@ -280,40 +290,27 @@ impl Planner<'_> {
             .collect()
     }
 
-    /// A creation-time condition: Some(true/false); a lone status call: its `When`.
-    fn condition(&mut self, c: &Condition, matrix: Option<&[(String, String)]>) -> Option<Result<bool, When>> {
-        if let Some(status) = c.expr.as_status() {
-            return Some(Err(match status {
-                "success" => When::Success,
-                "failure" => When::Failure,
-                "always" => When::Always,
-                _ => {
-                    self.fail(EvalError::Unsupported("`cancelled()`".into()), c.pos, &c.path);
-                    return None;
-                }
-            }));
-        }
-        match c.expr.moment() {
-            Ok(Moment::Runtime) => {
-                let part = c.expr.runtime_part().unwrap_or_default();
-                self.fail(
-                    EvalError::Unsupported(format!("`{part}` in `if:` (conditions the runner evaluates come in a later milestone)")),
-                    c.pos,
-                    &c.path,
-                );
-                None
-            }
-            Err(e) => {
-                self.fail(EvalError::Invalid(e), c.pos, &c.path);
-                None
-            }
-            Ok(_) => match expr::eval(&c.expr, &self.scope(matrix)) {
-                Ok(v) => Some(Ok(v.truthy())),
-                Err(e) => {
-                    self.fail(e, c.pos, &c.path);
-                    None
-                }
+    /// An `if:`: decided now, a lone status call, or (a step's, `steps`
+    /// being the ids of the earlier ones) left for the step agent.
+    fn condition(&mut self, c: &Condition, matrix: Option<&[(String, String)]>, steps: Option<&[String]>) -> Option<Cond> {
+        let decided = match (c.expr.as_status(), c.expr.moment()) {
+            (Some("success"), _) => Ok(Cond::Status(When::Success)),
+            (Some("failure"), _) => Ok(Cond::Status(When::Failure)),
+            (Some("always"), _) => Ok(Cond::Status(When::Always)),
+            (_, Err(e)) => Err(EvalError::Invalid(e)),
+            (_, Ok(Moment::Runtime)) => match steps {
+                Some(_) => check_runtime(&c.expr, steps, true).map(|()| Cond::Runtime(c.src.clone())),
+                // a job's: the parser lets only the status calls through
+                None => Err(EvalError::Unsupported(format!("`{}` in a job's `if:`", c.expr.runtime_part().unwrap_or_default()))),
             },
+            (_, Ok(_)) => expr::eval(&c.expr, &self.scope(matrix)).map(|v| Cond::Decided(v.truthy())),
+        };
+        match decided {
+            Ok(d) => Some(d),
+            Err(e) => {
+                self.fail(e, c.pos, &c.path);
+                None
+            }
         }
     }
 
@@ -330,10 +327,10 @@ impl Planner<'_> {
         let path = format!("jobs.{}", job.key);
         let mut status_when = None;
         if let Some(c) = &job.condition {
-            match self.condition(c, combo)? {
-                Ok(false) => return None,
-                Ok(true) => {}
-                Err(w) => status_when = Some(w),
+            match self.condition(c, combo, None)? {
+                Cond::Decided(false) => return None,
+                Cond::Decided(true) | Cond::Runtime(_) => {}
+                Cond::Status(w) => status_when = Some(w),
             }
         }
         // a matrix job's name has its values, unless `name:` places them (GitHub's rule)
@@ -382,8 +379,18 @@ impl Planner<'_> {
             });
         }
 
-        let mut env = self.env(&self.wf.env, combo);
-        env.extend(self.env(&job.env, combo));
+        // the job's variables; those with runtime expressions for the agent
+        let mut env: Vec<EnvVar> = Vec::new();
+        let mut runtime_env: Vec<StepVar> = Vec::new();
+        for (k, t) in self.wf.env.iter().chain(&job.env) {
+            let Some(value) = self.runtime_text(t, combo, Reads::Job) else { continue };
+            env.retain(|e| e.name != *k);
+            runtime_env.retain(|e| e.name != *k);
+            match value {
+                proto::Text::Plain(value) => env.push(EnvVar { name: k.clone(), value, masked: false, file: false }),
+                value => runtime_env.push(StepVar { name: k.clone(), value }),
+            }
+        }
 
         let mut steps = Vec::new();
         let mut taken: Vec<String> = job.steps.iter().chain(&job.after).filter_map(|s| s.id.clone()).collect();
@@ -402,6 +409,7 @@ impl Planner<'_> {
                 working_directory: None,
                 timeout_secs: None,
                 when: When::Success,
+                condition: None,
                 continue_on_error: false,
             });
         }
@@ -428,10 +436,13 @@ impl Planner<'_> {
             caches.push((c, cache));
         }
         let all = job.steps.iter().map(|s| (s, false)).chain(job.after.iter().map(|s| (s, true)));
+        // the ids a step's expressions may read: those of the steps before it
+        let mut earlier: Vec<String> = Vec::new();
         for (i, (s, after)) in all.enumerate() {
-            if let Some(step) = self.step(s, combo, &mut taken, i + 1, after) {
+            if let Some(step) = self.step(s, combo, &mut taken, &earlier, i + 1, after) {
                 steps.push(step);
             }
+            earlier.extend(s.id.clone());
         }
         for (i, (c, cache)) in caches.into_iter().enumerate() {
             if c.policy.pushes() {
@@ -463,6 +474,7 @@ impl Planner<'_> {
             image: image?,
             services,
             env,
+            runtime_env,
             steps,
             cache_files,
         };
@@ -506,23 +518,27 @@ impl Planner<'_> {
         s: &StepSpec,
         combo: Option<&[(String, String)]>,
         taken: &mut Vec<String>,
+        earlier: &[String],
         n: usize,
         after: bool,
     ) -> Option<proto::Step> {
         let mut when = if after { When::Always } else { When::Success };
+        let mut condition = None;
         if let Some(c) = &s.condition {
-            match self.condition(c, combo)? {
-                Ok(false) => return None,
-                Ok(true) => {}
-                Err(w) if !after => when = w,
-                Err(_) => {}
+            match self.condition(c, combo, Some(earlier))? {
+                Cond::Decided(false) => return None,
+                Cond::Decided(true) => {}
+                Cond::Status(w) if !after => when = w,
+                Cond::Status(_) => {}
+                Cond::Runtime(src) => condition = Some(src),
             }
         }
         let (kind, default_name) = match &s.kind {
             StepSpecKind::Run { script, shell } => {
-                let script = self.render(script, combo)?;
+                let script = self.runtime_text(script, combo, Reads::Steps(earlier))?;
                 let shell = shell.clone().or_else(|| self.wf.defaults.shell.clone()).unwrap_or(Shell::Sh);
-                let first = script.lines().find(|l| !l.trim().is_empty()).unwrap_or_default().trim();
+                let shown = script.to_string();
+                let first = shown.lines().find(|l| !l.trim().is_empty()).unwrap_or_default().trim();
                 let mut label: String = first.chars().take(60).collect();
                 if label.len() < first.len() {
                     label.push('…');
@@ -554,10 +570,11 @@ impl Planner<'_> {
             id,
             name,
             kind,
-            env: self.env(&s.env, combo),
+            env: self.step_env(&s.env, combo, earlier),
             working_directory,
             timeout_secs: s.timeout_secs,
             when,
+            condition,
             continue_on_error: s.continue_on_error,
         })
     }
@@ -681,7 +698,68 @@ pub fn plan(wf: &Workflow, ctx: &Context) -> Result<Vec<PlannedJob>, Errors> {
 }
 
 fn transfer_step(id: String, name: String, kind: StepKind, when: When) -> proto::Step {
-    proto::Step { id, name, kind, env: vec![], working_directory: None, timeout_secs: None, when, continue_on_error: false }
+    proto::Step {
+        id,
+        name,
+        kind,
+        env: vec![],
+        working_directory: None,
+        timeout_secs: None,
+        when,
+        condition: None,
+        continue_on_error: false,
+    }
+}
+
+/// What runtime expressions of a text may read.
+#[derive(Clone, Copy)]
+enum Reads<'a> {
+    /// None: the value is decided when the pipeline is created.
+    Nothing,
+    /// The job's (no step): a job's `env:`.
+    Job,
+    /// A step's, which may read these earlier steps.
+    Steps(&'a [String]),
+}
+
+/// How an `if:` came out.
+enum Cond {
+    Decided(bool),
+    /// A lone `success()`, `failure()` or `always()`.
+    Status(When),
+    /// For the step agent: the condition as written.
+    Runtime(String),
+}
+
+/// Whether the step agent can evaluate a runtime expression: the contexts
+/// it fills, read the way it fills them. `steps` are the ids of the earlier
+/// steps (None: none can be read here); status calls only in an `if:`.
+fn check_runtime(e: &Expr, steps: Option<&[String]>, in_if: bool) -> Result<(), EvalError> {
+    let mut found = Ok(());
+    e.walk(&mut |x| {
+        if found.is_err() {
+            return;
+        }
+        found = match x {
+            Expr::Call(f, _) if expr::STATUS_FUNCTIONS.contains(&f.as_str()) && !in_if => {
+                Err(EvalError::Invalid(format!("`{f}()` is for `if:`")))
+            }
+            Expr::Ctx(path) => check_runtime_path(path, steps),
+            _ => Ok(()),
+        };
+    });
+    found
+}
+
+fn check_runtime_path(path: &[String], steps: Option<&[String]>) -> Result<(), EvalError> {
+    let Some(step) = expr::RuntimeRef::of(path)?.step() else { return Ok(()) };
+    match steps {
+        None => Err(EvalError::Invalid("`steps` can only be read by a step".into())),
+        Some(ids) if !ids.iter().any(|i| i == step) => {
+            Err(EvalError::Invalid(format!("no earlier step of this job has the id `{step}`: give that step `id: {step}`")))
+        }
+        Some(_) => Ok(()),
+    }
 }
 
 /// The key, or for a key made from files, its prefix and the files.
@@ -757,7 +835,7 @@ mod tests {
     }
 
     fn script(j: &PlannedJob) -> &str {
-        j.steps.iter().find_map(|s| if let StepKind::Run { script, .. } = &s.kind { Some(script.as_str()) } else { None }).unwrap()
+        j.steps.iter().find_map(|s| if let StepKind::Run { script, .. } = &s.kind { script.as_plain() } else { None }).unwrap()
     }
 
     #[test]

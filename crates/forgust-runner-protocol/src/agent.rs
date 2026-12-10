@@ -61,6 +61,9 @@ pub struct AgentJob {
     pub workspace: String,
     /// Every step's environment, over the image's (later entries win).
     pub env: Vec<EnvVar>,
+    /// Variables to evaluate before the first step, over `env`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub runtime_env: Vec<crate::job::StepVar>,
     /// The job token: checkout authenticates with it, and it's masked.
     pub token: String,
     /// Run every step as this user (`name`, `uid`, `name:group`, `uid:gid`),

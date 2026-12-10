@@ -1,6 +1,6 @@
 //! Whole workflow files: what's read, what's refused (and where), what's planned.
 
-use forgust_runner_protocol::job::{Shell, StepKind, When};
+use forgust_runner_protocol::job::{Piece, Shell, StepKind, StepVar, Text, When};
 use forgust_workflows::model::{AllowFailure, JobWhen, MergeRequestAction, WorkflowFilter};
 use forgust_workflows::{Context, ErrorKind, Errors, Event, GitRef, PlannedJob, Workflow, parse, plan};
 use indexmap::IndexMap;
@@ -167,7 +167,7 @@ fn a_workflow_reads_and_plans() {
     assert_eq!(arm.matrix, [("target".to_string(), "aarch64-unknown-linux-musl".to_string())]);
     assert!(matches!(&arm.steps[0].kind, StepKind::Checkout(c) if c.depth == Some(1)));
     assert!(
-        matches!(&arm.steps[1].kind, StepKind::Run { script, shell: Shell::Sh } if script == "cargo build --release --target aarch64-unknown-linux-musl")
+        matches!(&arm.steps[1].kind, StepKind::Run { script, shell: Shell::Sh } if script.as_plain() == Some("cargo build --release --target aarch64-unknown-linux-musl"))
     );
     assert_eq!(job("build (x86_64-unknown-linux-musl)").runs_on, ["amd64"]);
 
@@ -175,7 +175,7 @@ fn a_workflow_reads_and_plans() {
     assert_eq!(deploy.needs, ["build (x86_64-unknown-linux-musl)", "build (aarch64-unknown-linux-musl)"]);
     assert_eq!(deploy.when, JobWhen::Manual);
     assert_eq!(deploy.allow_failure, AllowFailure::ExitCodes(vec![3]));
-    assert!(matches!(&deploy.steps[1].kind, StepKind::Run { script, .. } if script == "./deploy.sh 0123abcd"));
+    assert!(matches!(&deploy.steps[1].kind, StepKind::Run { script, .. } if script.as_plain() == Some("./deploy.sh 0123abcd")));
 
     let report = job("report");
     assert_eq!(report.when, JobWhen::Always);
@@ -284,7 +284,7 @@ jobs:
 
     // valid, but planned only once the runner can run it
     let wf = ok(
-        "on: push\ndefaults: { image: alpine }\njobs:\n  t:\n    steps:\n      - uses: astral-sh/setup-uv@v6\n      - run: echo ${{ secrets.TOKEN }}\n      - run: echo ${{ steps.x.outputs.y }}\n        if: steps.x.outputs.y == 'z'\n",
+        "on: push\ndefaults: { image: alpine }\njobs:\n  t:\n    steps:\n      - uses: astral-sh/setup-uv@v6\n      - run: echo ${{ needs.b.outputs.v }}\n",
     );
     let e = plan(&wf, &push("main")).unwrap_err();
     assert!(e.0.iter().all(|e| e.kind == ErrorKind::Unsupported), "{e}");
@@ -293,8 +293,74 @@ jobs:
         text.contains(":6:9: jobs.t.steps[0].uses: not supported yet: `uses: astral-sh/setup-uv@v6`: actions run in a later milestone"),
         "{text}"
     );
-    assert!(text.contains("`secrets.TOKEN`: expressions the runner evaluates come in a later milestone: CI variables are in the job's environment, write `$TOKEN`"), "{text}");
-    assert!(text.contains("jobs.t.steps[2].if: not supported yet: `steps.x.outputs.y` in `if:`"), "{text}");
+    assert!(text.contains("`needs.b.outputs.v` (job outputs come in a later milestone)"), "{text}");
+}
+
+#[test]
+fn runtime_expressions_are_left_for_the_step_agent() {
+    let wf = ok(r#"
+on: push
+defaults: { image: alpine }
+env: { TOKEN: "${{ secrets.TOKEN }}", WHERE: "${{ ref }}" }
+jobs:
+  t:
+    steps:
+      - id: v
+        run: echo "version=1" >> "$FORGUST_OUTPUT"
+      - run: echo ${{ steps.v.outputs.version }} ${{ ref }}
+        if: steps.v.outputs.version != ''
+        env: { V: "${{ steps.v.outputs.version }}-${{ sha }}" }
+      - run: echo stopped
+        if: ${{ cancelled() }}
+    after:
+      - run: echo ${{ job.status }}
+        if: steps.v.outcome == 'failure'
+"#);
+    let jobs = plan(&wf, &push("main")).unwrap_or_else(|e| panic!("{e}"));
+    let j = &jobs[0];
+    // what the server knows is filled in; a variable with a runtime part is the agent's
+    assert_eq!(j.env.iter().map(|e| (e.name.as_str(), e.value.as_str())).collect::<Vec<_>>(), [("WHERE", "main")]);
+    let [_, v, echo, stopped, after] = j.steps.as_slice() else { panic!("{:?}", j.steps) };
+    let token = StepVar { name: "TOKEN".into(), value: Text::Parts(vec![Piece::Expr("secrets.TOKEN".into())]) };
+    assert_eq!(j.runtime_env, [token]);
+    assert!(v.env.is_empty());
+    assert_eq!(
+        echo.kind,
+        StepKind::Run {
+            script: Text::Parts(vec![
+                Piece::Text("echo ".into()),
+                Piece::Expr("steps.v.outputs.version".into()),
+                Piece::Text(" main".into())
+            ]),
+            shell: Shell::Sh
+        }
+    );
+    assert_eq!(echo.name, "Run echo ${{ steps.v.outputs.version }} main");
+    let version = StepVar {
+        name: "V".into(),
+        value: Text::Parts(vec![Piece::Expr("steps.v.outputs.version".into()), Piece::Text("-0123abcd".into())]),
+    };
+    assert_eq!(echo.env, [version]);
+    assert_eq!((echo.when, echo.condition.as_deref()), (When::Success, Some("steps.v.outputs.version != ''")));
+    assert_eq!(stopped.condition.as_deref(), Some("${{ cancelled() }}"));
+    assert_eq!((after.when, after.condition.as_deref()), (When::Always, Some("steps.v.outcome == 'failure'")));
+
+    // checked when the pipeline is created
+    let bad = |steps: &str| {
+        let wf = ok(&format!("on: push\ndefaults: {{ image: alpine }}\njobs:\n  t:\n    steps:\n{steps}"));
+        plan(&wf, &push("main")).expect_err("should be refused").to_string()
+    };
+    let e = bad("      - run: echo ${{ steps.later.outputs.x }}\n      - id: later\n        run: 'true'\n");
+    assert!(e.contains("no earlier step of this job has the id `later`"), "{e}");
+    assert!(bad("      - id: a\n        run: 'true'\n      - run: echo ${{ steps.a.result }}\n").contains("a step has `outputs.NAME`"));
+    assert!(bad("      - run: echo ${{ failure() }}\n").contains("`failure()` is for `if:`"));
+    assert!(bad("      - run: echo ${{ runner.name }}\n").contains("`runner` has `os`, `arch` and `temp`"));
+    let e = bad("      - id: a\n        run: 'true'\n      - name: ${{ steps.a.outputs.x }}\n        run: 'true'\n");
+    assert!(e.contains("is only known while the job runs, and this value is decided when the pipeline is created"), "{e}");
+    let wf = ok(
+        "on: push\ndefaults: { image: alpine }\nenv: { X: '${{ steps.a.outputs.x }}' }\njobs:\n  t:\n    steps: [{ id: a, run: 'true' }]\n",
+    );
+    assert!(plan(&wf, &push("main")).unwrap_err().to_string().contains("`steps` can only be read by a step"));
 }
 
 #[test]
@@ -354,7 +420,7 @@ fn tags_and_other_triggers() {
         ok("on: [push, tag]\ndefaults: { image: alpine }\njobs:\n  t: { steps: [{ run: 'echo ${{ event }} ${{ github.ref_type }}' }] }\n");
     let r = GitRef::Tag("v2".into());
     let jobs = plan(&wf, &ctx(Event::Push { git_ref: r.clone(), changed: None }, r)).unwrap();
-    assert!(matches!(&jobs[0].steps[1].kind, StepKind::Run { script, .. } if script == "echo tag tag"));
+    assert!(matches!(&jobs[0].steps[1].kind, StepKind::Run { script, .. } if script.as_plain() == Some("echo tag tag")));
 }
 
 #[test]

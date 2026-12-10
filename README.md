@@ -197,7 +197,9 @@ FORGUST_HTTP_BIND=127.0.0.1           # plain http only for a proxy on this host
   error
 - Or on Forgust's own runner, with [`.forgust/workflows`](crates/forgust-workflows/README.md):
   jobs without stages, matrices, service health checks, timestamped logs, artifacts
-  and caches kept on each runner host and shared through the server (straight to S3)
+  and caches kept on each runner host and shared through the server (straight to S3),
+  step outputs and `${{ steps.… }}` / `${{ secrets.… }}` evaluated inside the job, and
+  GitHub's step files and workflow commands (`GITHUB_OUTPUT`, `::add-mask::`, `::group::`)
 - Schedules, manual and delayed jobs, child pipelines, `resource_group`, `id_tokens`
 - Environments and deployments, Pages, a built-in container registry
 - Built-in dependency updates (Renovate), no bot account or token to set up
