@@ -50,10 +50,11 @@ mod tests {
 
     #[test]
     fn payload_binds_url_runner_and_nonce() {
-        let a = challenge_payload("https://forge.example/", 7, &[1; NONCE_LEN]);
-        assert_eq!(a, challenge_payload("https://forge.example", 7, &[1; NONCE_LEN]));
-        assert_ne!(a, challenge_payload("https://other.example", 7, &[1; NONCE_LEN]));
-        assert_ne!(a, challenge_payload("https://forge.example", 8, &[1; NONCE_LEN]));
-        assert_ne!(a, challenge_payload("https://forge.example", 7, &[2; NONCE_LEN]));
+        let (nonce, other): ([u8; NONCE_LEN], [u8; NONCE_LEN]) = (rand::random(), rand::random());
+        let a = challenge_payload("https://forge.example/", 7, &nonce);
+        assert_eq!(a, challenge_payload("https://forge.example", 7, &nonce));
+        assert_ne!(a, challenge_payload("https://other.example", 7, &nonce));
+        assert_ne!(a, challenge_payload("https://forge.example", 8, &nonce));
+        assert_ne!(a, challenge_payload("https://forge.example", 7, &other));
     }
 }

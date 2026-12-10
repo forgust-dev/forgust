@@ -783,14 +783,14 @@ mod tests {
     fn signature_must_match_a_known_url() {
         use ed25519_dalek::{Signer, SigningKey};
         let sk = SigningKey::from_bytes(&[5; 32]);
-        let nonce = [9u8; NONCE_LEN];
+        let (nonce, other): ([u8; NONCE_LEN], [u8; NONCE_LEN]) = (rand::random(), rand::random());
         let sign = |url: &str, runner| hex::encode(sk.sign(&challenge_payload(url, runner, &nonce)).to_bytes());
         let pk = sk.verifying_key().to_bytes();
         let urls = ["https://forge.example", "http://forgust:8080"];
         assert!(verify(urls.into_iter(), 3, &nonce, &pk, &sign("http://forgust:8080/", 3)));
         assert!(!verify(urls.into_iter(), 3, &nonce, &pk, &sign("https://evil.example", 3)));
         assert!(!verify(urls.into_iter(), 4, &nonce, &pk, &sign("https://forge.example", 3)));
-        assert!(!verify(urls.into_iter(), 3, &[0; NONCE_LEN], &pk, &sign("https://forge.example", 3)));
+        assert!(!verify(urls.into_iter(), 3, &other, &pk, &sign("https://forge.example", 3)));
         assert!(!verify(urls.into_iter(), 3, &nonce, &pk, "zz"));
     }
 }
