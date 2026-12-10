@@ -2555,6 +2555,7 @@ name = "forgust-runner-protocol"
 version = "0.11.0"
 dependencies = [
  "hex",
+ "rand 0.10.4",
  "serde",
  "serde_json",
  "thiserror 2.0.21",
