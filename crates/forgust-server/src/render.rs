@@ -381,8 +381,8 @@ pub fn markdown_with(source: &str, project_url: &str, git_ref: &str, dir: &str, 
         project_url: project_url.trim_end_matches('/').to_string(),
         git_ref: git_ref.to_string(),
     };
-    // a `<source>`'s `srcset` is no address ammonia knows: its images are rewritten here alike
-    let sources = rewrite.clone();
+    // a `<source>`'s `srcset`: ammonia resolves its addresses in the repository as an `<img>`'s,
+    // after the filter below, which sends other sites' images through the proxy
     let proxy = extras.images.cloned();
     let headings = ["h1", "h2", "h3", "h4", "h5", "h6"];
     let mut builder = ammonia::Builder::default();
@@ -424,7 +424,7 @@ pub fn markdown_with(source: &str, project_url: &str, git_ref: &str, dir: &str, 
                 return Some(format!("{path}{only}").into());
             }
             if el == "source" && attr == "srcset" {
-                return srcset(value, &sources, proxy.as_ref()).map(Into::into);
+                return srcset(value, proxy.as_ref()).map(Into::into);
             }
             // only the media of a theme (`(prefers-color-scheme: dark)`); a source for any other
             // (a width, print) never applies, rather than always: the `<img>` shows instead
@@ -468,11 +468,10 @@ pub fn markdown_with(source: &str, project_url: &str, git_ref: &str, dir: &str, 
         .to_string()
 }
 
-/// A `<source>`'s `srcset` (`dark.png 1x, dark@2x.png 2x`): each image's address resolved as an
-/// `<img>`'s is (in the repository, or through `images`), its size kept; none when one is not an
-/// image's address (a script's, data).
-fn srcset(value: &str, rewrite: &LinkRewriter, images: Option<&ImageProxy>) -> Option<String> {
-    use ammonia::UrlRelativeEvaluate;
+/// A `<source>`'s `srcset` (`dark.png 1x, dark@2x.png 2x`): other sites' images through `images`,
+/// the repository's kept as written (ammonia resolves them after), each size kept; none when one
+/// is not an image's address (a script's, data).
+fn srcset(value: &str, images: Option<&ImageProxy>) -> Option<String> {
     let mut out = Vec::new();
     let mut rest = value;
     loop {
@@ -498,7 +497,7 @@ fn srcset(value: &str, rewrite: &LinkRewriter, images: Option<&ImageProxy>) -> O
             // `javascript:`, `data:`: no image of the repository's
             return None;
         } else {
-            rewrite.evaluate(url)?.into_owned()
+            url.to_string()
         };
         out.push(if size.is_empty() { resolved } else { format!("{resolved} {size}") });
     }
