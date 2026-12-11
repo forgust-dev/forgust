@@ -21,9 +21,40 @@ The packages pr-agent installs but never runs here are removed at build time: Li
 They come from Forgust only:
 
 - **Never from the repository.** pr-agent's repository settings (`.pr_agent.toml`) are turned off, as are its global and per-directory ones. A merge request could otherwise send the API key to an endpoint of its choosing.
-- **The project's guidelines.** These are `.forgust/review.md`, read from the target branch and never from the merge request's, and passed as pr-agent's `extra_instructions`.
+- **The project's settings.** These are `.forgust/ai.toml` (below), read from the target branch and never from the merge request's. The job reads only Forgust's keys and sets the matching pr-agent settings itself.
 - **Only what Forgust sets.** No variable of the job reaches pr-agent except those `forgust-review` sets.
-- **Never in a variable:** the merge request's title and description, and the guidelines. These are arguments of the command, which pr-agent keeps as text. Its settings library runs the directives it finds in a variable (`@format`, `@jinja`), and those could read the key.
+- **Never in a variable:** the merge request's title and description, and the project's instructions. These are arguments of the command, which pr-agent keeps as text. Its settings library runs the directives it finds in a variable (`@format`, `@jinja`), and those could read the key. The project's language reaches pr-agent as a variable only once checked to be a single word or locale.
+
+## The project's settings: `.forgust/ai.toml`
+
+One file for the AI commands, on the target branch:
+
+```toml
+language = "fr-FR"       # what the AI writes in: a locale or a language's name
+
+[review]
+instructions = """
+Check error handling. Library crates use thiserror, never anyhow.
+"""
+effort = true            # the summary's parts, each pr-agent's default when unset:
+tests = true             #   estimated effort, tests, security concerns (on)
+security = true
+risk = false             #   a risk level (off)
+
+[describe]
+instructions = "Name the ticket when the branch does."
+diagram = true           # a diagram of the changes
+
+[ask]
+instructions = "Answer briefly."
+```
+
+- **Read from the target branch**, at the merge request's base: a merge request can't change the settings it's reviewed with. A change applies to a merge request once it's merged and the merge request is rebased on it (or the target branch is merged into it).
+- **Only these keys.** Others, pr-agent's own sections among them (`[openai]`, `[config]`), are left out, and the job's log names them.
+- **A file that can't be read fails the job**, with the line at fault: the project's instructions are never dropped without a word. So does one larger than 32 kB.
+- **Instructions are clipped** to 20,000 characters each.
+
+This file replaces `.forgust/review.md` of Forgust 0.11, which is no longer read: its text goes in `[review] instructions`.
 
 ## Providers
 
@@ -46,7 +77,7 @@ Set by Forgust:
 | `FORGUST_AI_COMMAND` | `review` (the default), `describe` or `ask`. |
 | `FORGUST_AI_QUESTION` | `ask`'s question, as the person wrote it. It reaches pr-agent as one argument, never as a setting or a variable. |
 | `FORGUST_REVIEW_BASE_SHA`, `FORGUST_REVIEW_HEAD_SHA` | What to review: `git diff base..head`. |
-| `FORGUST_REVIEW_TARGET_SHA` | The target branch side, where `.forgust/review.md` is read. |
+| `FORGUST_REVIEW_TARGET_SHA` | The target branch side, where `.forgust/ai.toml` is read. |
 | `CI_PROJECT_DIR`, `CI_MERGE_REQUEST_TITLE`, `CI_MERGE_REQUEST_DESCRIPTION` | GitLab's predefined variables. |
 
 Options: Forgust's **Reviewer options** (`[ai_review.options]`) become `AI_REVIEW_<NAME>`, and its secret options become masked `AI_REVIEW_<NAME>`. This version reads:

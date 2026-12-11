@@ -321,7 +321,8 @@ function AiReviewForm({ ctx, initial, onSaved }: { ctx: Ctx; initial: S["AiRevie
             (model <code>{initial.model}</code>)
           </>
         )}
-        . A <code>.forgust/review.md</code> on the target branch adds the project&apos;s own guidelines.
+        . A <code>.forgust/ai.toml</code> on the target branch sets the project&apos;s instructions and language for{" "}
+        <code>/review</code>, <code>/describe</code> and <code>/ask</code>.
       </p>
     </div>
   );

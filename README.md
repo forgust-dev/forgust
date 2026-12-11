@@ -161,7 +161,7 @@ FORGUST_HTTP_BIND=127.0.0.1           # plain http only for a proxy on this host
   CI with the [reviewer image](crates/forgust-reviewer), released with Forgust:
   [pr-agent](https://github.com/The-PR-Agent/pr-agent)'s prompts, with no token of the forge.
   In comments, `/review`, `/describe` (a title and description to apply) and
-  `/ask` (an answer in the thread).
+  `/ask` (an answer in the thread), set per project in `.forgust/ai.toml`.
   Off until an administrator sets the endpoint the code is sent to
 
 ### 🗂️ Planning

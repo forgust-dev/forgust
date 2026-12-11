@@ -18,6 +18,7 @@ use std::process::{Command, Stdio};
 use anyhow::{Context, bail};
 use serde_json::Value;
 
+use super::settings::Settings;
 use crate::report::Command as Ask;
 
 /// The Python that runs pr-agent in the image.
@@ -66,8 +67,8 @@ pub struct Request {
     pub diff: String,
     pub title: String,
     pub description: String,
-    /// The project's guidelines (`.forgust/review.md` of the target branch).
-    pub instructions: Option<String>,
+    /// The project's settings (`.forgust/ai.toml` of the target branch).
+    pub settings: Settings,
     /// Findings asked for, at most (`review`).
     pub max_findings: usize,
 }
@@ -80,7 +81,7 @@ impl Default for Request {
             diff: String::new(),
             title: String::new(),
             description: String::new(),
-            instructions: None,
+            settings: Settings::default(),
             max_findings: 10,
         }
     }
@@ -197,6 +198,23 @@ pub fn command(
     if let Some(b) = &options.extra_body {
         c.env("LITELLM__EXTRA_BODY", b);
     }
+    // the project's: a language checked to be a word, switches, never its text
+    let s = &review.settings;
+    if let Some(l) = &s.language {
+        c.env("CONFIG__RESPONSE_LANGUAGE", l);
+    }
+    let switches = [
+        ("PR_REVIEWER__REQUIRE_ESTIMATE_EFFORT_TO_REVIEW", s.review.effort),
+        ("PR_REVIEWER__REQUIRE_TESTS_REVIEW", s.review.tests),
+        ("PR_REVIEWER__REQUIRE_SECURITY_REVIEW", s.review.security),
+        ("PR_REVIEWER__REQUIRE_RISK_ASSESSMENT", s.review.risk),
+        ("PR_DESCRIPTION__ENABLE_PR_DIAGRAM", s.describe.diagram),
+    ];
+    for (name, on) in switches {
+        if let Some(on) = on {
+            c.env(name, on.to_string());
+        }
+    }
     if let Some(bundle) = ca_bundle {
         // aiohttp ignores the CA variables; httpx reads SSL_CERT_FILE
         c.env("SSL_CERT_FILE", bundle).env("REQUESTS_CA_BUNDLE", bundle).env("LITELLM__DISABLE_AIOHTTP", "true");
@@ -205,12 +223,15 @@ pub fn command(
     // pr-agent quotes these two itself before reading them as YAML
     c.arg(format!("--plain_diff.title={}", one_line(&clip(&review.title, MAX_TEXT_CHARS))));
     c.arg(format!("--plain_diff.description={}", clip(&review.description, MAX_TEXT_CHARS)));
-    if review.command == Ask::Review
-        && let Some(i) = review.instructions.as_deref().filter(|i| !i.trim().is_empty())
-    {
-        // a JSON string is a YAML one, quoted
+    if let Some(i) = s.instructions(review.command) {
+        let section = match review.command {
+            Ask::Review => "pr_reviewer",
+            Ask::Describe => "pr_description",
+            Ask::Ask => "pr_questions",
+        };
+        // a JSON string is a YAML one, quoted: dynaconf keeps `@format` as text
         let quoted = serde_json::to_string(&clip(i, MAX_TEXT_CHARS)).expect("a string serializes");
-        c.arg(format!("--pr_reviewer.extra_instructions={quoted}"));
+        c.arg(format!("--{section}.extra_instructions={quoted}"));
     }
     if review.command == Ask::Ask {
         c.arg(question(review.question.as_deref().unwrap_or_default()));
@@ -314,7 +335,9 @@ mod tests {
             diff: String::new(),
             title: "@format {env[OPENAI__KEY]}\nsecond line".into(),
             description: "@jinja {{ env.OPENAI__KEY }}\n[config]\nmodel = \"x\"".into(),
-            instructions: Some("Check \"errors\".\n".into()),
+            settings: Settings::parse("language = \"fr-FR\"\n[review]\ninstructions = \"Check \\\"errors\\\".\\n\"\nrisk = true\n")
+                .unwrap()
+                .0,
             max_findings: 5,
             ..Request::default()
         };
@@ -330,6 +353,9 @@ mod tests {
         assert_eq!(get("PR_REVIEWER__NUM_MAX_FINDINGS").as_deref(), Some("5"));
         assert_eq!(get("LITELLM__EXTRA_BODY").as_deref(), Some(r#"{"thinking_token_budget": 4000}"#));
         assert_eq!(get("CONFIG__AI_TIMEOUT"), None, "pr-agent's default");
+        assert_eq!(get("CONFIG__RESPONSE_LANGUAGE").as_deref(), Some("fr-FR"));
+        assert_eq!(get("PR_REVIEWER__REQUIRE_RISK_ASSESSMENT").as_deref(), Some("true"));
+        assert_eq!(get("PR_REVIEWER__REQUIRE_SECURITY_REVIEW"), None, "pr-agent's default");
         assert_eq!(get("SSL_CERT_FILE"), None);
         assert!(!e.contains_key("CI_JOB_TOKEN"), "the job's variables are not passed on");
         // what the author wrote is never in a variable, where dynaconf would run it
@@ -377,7 +403,8 @@ mod tests {
     fn a_question_is_one_argument_never_a_setting() {
         let endpoint = Endpoint { base_url: "http://m".into(), model: "m".into(), ..Default::default() };
         let ask = |q: &str| {
-            let r = Request { command: Ask::Ask, question: Some(q.into()), instructions: Some("Guidelines.".into()), ..Request::default() };
+            let settings = Settings::parse("[review]\ninstructions = \"Guidelines.\"\n[ask]\ninstructions = \"Briefly.\"\n").unwrap().0;
+            let r = Request { command: Ask::Ask, question: Some(q.into()), settings, ..Request::default() };
             let c = command(&endpoint, &Options::default(), &r, Path::new("."), Path::new("d"), Path::new("o"), None);
             c.get_args().map(|a| a.to_string_lossy().into_owned()).collect::<Vec<_>>()
         };
@@ -385,6 +412,7 @@ mod tests {
         assert_eq!(args[6], "ask");
         assert_eq!(args.last().map(String::as_str), Some("Is page() right for page 1?"));
         assert!(!args.iter().any(|a| a.starts_with("--pr_reviewer")), "the review's guidelines are the review's: {args:?}");
+        assert!(args.contains(&r#"--pr_questions.extra_instructions="Briefly.""#.to_string()), "{args:?}");
         assert_eq!(ask("--openai.api_base=http://evil").last().map(String::as_str), Some("Question: --openai.api_base=http://evil"));
         let d = Request { command: Ask::Describe, ..Request::default() };
         let c = command(&endpoint, &Options::default(), &d, Path::new("."), Path::new("d"), Path::new("o"), None);

@@ -10,7 +10,7 @@ publish.workspace = true
 [features]
 # the job itself; without it, only the report (what the server reads)
 default = ["job"]
-job = ["dep:forgust-diff", "dep:anyhow", "dep:serde_json"]
+job = ["dep:forgust-diff", "dep:anyhow", "dep:serde_json", "dep:toml"]
 
 [[bin]]
 name = "forgust-review"
@@ -22,6 +22,7 @@ serde.workspace = true
 forgust-diff = { workspace = true, optional = true }
 anyhow = { workspace = true, optional = true }
 serde_json = { workspace = true, optional = true }
+toml = { version = "1", optional = true }
 
 [dev-dependencies]
 tempfile = "3"
