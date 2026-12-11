@@ -149,10 +149,11 @@ FORGUST_HTTP_BIND=127.0.0.1           # plain http only for a proxy on this host
 - Protected branches and tags, push rules, signed-commit verification (GPG and SSH)
 - Releases with notes and attached files
 - How to install a public project's packages on its Overview (`cargo install`, `npm install`,
-  `uv add`…), read from its default branch, each command shown once crates.io, npm or
+  `uv add`…), read from its default branch, each command verified once crates.io, npm or
   PyPI says the package is the project's (the server asks them about public projects' names
-  only; Admin > Settings turns it off). Maintainers see why a command is left out, and add a
-  package its README does not name
+  only; Admin > Settings turns it off). Maintainers see why a command is left out, add a
+  package its README does not name, and show one the registry cannot verify (an instance
+  without the Internet, a registry of its own): marked "not verified"
 
 ### 🔍 Code review
 - Merge requests with threaded line and multi-line comments

@@ -142,6 +142,19 @@ timeout_secs = 600
 crates_io_url = "https://crates.io"
 npm_url = "https://registry.npmjs.org"
 pypi_url = "https://pypi.org"
+# A package a Maintainer adds by hand shows even when its registry does not say it is the
+# project's (or is not asked), marked "not verified"; never one its registry says it lacks,
+# withdrew or deprecated.
+# Registries of your own (an instance without the Internet, a mirror): the commands install
+# from them, and the card links to a package's page there (`{name}`: its name). Point the
+# addresses above at their APIs to have them asked too: the public registry is never asked
+# for one of your own (the same name there may be another package). Empty: the public ones.
+# cargo_registry = ""   # its name in the users' .cargo/config.toml: cargo install --registry <it>
+# npm_registry = ""     # e.g. "https://npm.example.com/": npm install --registry <it>
+# pypi_index = ""       # e.g. "https://pypi.example.com/simple/": uv add --default-index <it>
+# cargo_page = ""       # e.g. "https://cargo.example.com/crates/{name}"
+# npm_page = ""
+# pypi_page = ""
 
 [bot]
 # the Forgust bot (ADR-0026): projects turn it on, and `forgust-bot` carries out

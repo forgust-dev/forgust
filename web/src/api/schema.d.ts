@@ -2378,11 +2378,14 @@ export interface paths {
         };
         /**
          * How to install the project's packages: the commands read from its default branch (Cargo,
-         *     npm, PyPI), each while its registry says the package is this project's (its repository or
-         *     homepage is this project's address, the one it was imported from, or the one its pull
-         *     mirror follows). Public projects only, while Admin > Settings has the card on; empty
-         *     otherwise, and while the commands are being read or their registries asked (an `install`
-         *     event follows). A Maintainer also gets the commands they hid.
+         *     npm, PyPI), each while its registry says the package is this project's (`verified`: its
+         *     repository or homepage is this project's address, the one it was imported from, or the one
+         *     its pull mirror follows), and those a Maintainer added or chose to show, unverified while
+         *     their registry says nothing against them (not asked, no answer yet, no address or another
+         *     one). Public projects only, while Admin > Settings has the card on; empty otherwise, and
+         *     while the commands are being read (an `install` event follows). A Maintainer also gets the
+         *     commands hidden from visitors (by them, or unverified and not shown), and those never shown
+         *     with why.
          */
         get: operations["show"];
         put?: never;
@@ -2403,8 +2406,9 @@ export interface paths {
         get?: never;
         /**
          * Add a package to the Install card by hand, one its README does not name, or take it back
-         *     (Maintainers, while the card is on; 10 at most). Its command shows only while its registry
-         *     says the package is this project's, as a command read from the default branch does.
+         *     (Maintainers, while the card is on; 10 at most). Its command shows, verified once its
+         *     registry says the package is this project's, else unverified on their word; never while the
+         *     registry has no such package, withdrew or deprecated it.
          */
         put: operations["add"];
         post?: never;
@@ -2423,8 +2427,10 @@ export interface paths {
         };
         get?: never;
         /**
-         * Hide one of the Install card's commands from visitors, or show it again (Maintainers). A
-         *     hidden command stays listed for Maintainers, and hidden if it leaves the card and comes back.
+         * Hide one of the Install card's commands from visitors, or show it (Maintainers): shown, a
+         *     command its registry does not verify shows "not verified" on their word (not one its
+         *     registry has no such package, withdrew or deprecated). The choice is kept if the command
+         *     leaves the card and comes back.
          */
         put: operations["hide"];
         post?: never;
@@ -7928,9 +7934,12 @@ export interface components {
         };
         /** @description A project's Install card. */
         InstallCard: {
-            /** @description The viewer may hide, add and take back commands: a Maintainer, while the card is on. */
+            /** @description The viewer may hide and show commands, add and remove packages: a Maintainer, while the card is on. */
             editable: boolean;
-            /** @description The commands a Maintainer hid: for Maintainers only (empty for everyone else). */
+            /**
+             * @description The commands hidden from visitors: hidden by a Maintainer, or not verified and not
+             *     shown on their word. For Maintainers only (empty for everyone else).
+             */
             hidden: components["schemas"]["InstallLine"][];
             /**
              * @description Why the default branch could not be read whole (`too many files`, `a file too large`, `a
@@ -7942,40 +7951,49 @@ export interface components {
              *     the manifests.
              */
             lines: components["schemas"]["InstallLine"][];
-            /** @description The commands read that their registry does not confirm, and why: for Maintainers only. */
+            /**
+             * @description The commands never shown (their registry has no such package, withdrew or deprecated
+             *     it), and why: for Maintainers only.
+             */
             unconfirmed: components["schemas"]["InstallUnconfirmed"][];
         };
-        /** @description A command of the Install card, confirmed by its registry. */
+        /** @description A command of the Install card: verified by its registry, or shown on a Maintainer's word. */
         InstallLine: {
-            /** @description A Maintainer added its package by hand (they may take it back). */
+            /** @description A Maintainer added its package by hand. */
             added: boolean;
             /** @description That address (`host/path`), when it is not this project's own. */
             address?: string | null;
+            /** @description `elsewhere`: the addresses the registry names instead (`host/path`). */
+            addresses: string[];
             /** @description What to run. */
             command: string;
             /** @description `cargo`, `npm` or `pypi`. */
             ecosystem: string;
             /** @description The package's name. */
             name: string;
-            /** @description The registry's name: crates.io, npm or PyPI. */
+            /** @description Read from the default branch (else only added by hand: they may remove it). */
+            read: boolean;
+            reason?: components["schemas"]["InstallReason"] | null;
+            /** @description The registry's name: crates.io, npm, PyPI, or the instance's own. */
             registry: string;
-            /** @description The package's page on its registry. */
-            url: string;
+            /** @description The package's page on its registry, when it has one. */
+            url?: string | null;
             /** @description `command` (a command to run, installed for the user) or `library` (added to a project). */
             usage: string;
-            /** @description The version an install gets. */
+            /** @description Its registry says the package is this project's. */
+            verified: boolean;
+            /** @description The version an install gets, as its registry last said. */
             version?: string | null;
-            /** @description The address the package declares that is this project's. */
-            via: components["schemas"]["InstallVia"];
+            via?: components["schemas"]["InstallVia"] | null;
         };
         /**
-         * @description Why a command read is not on the card.
+         * @description Why a command is not verified (and hidden from visitors unless a Maintainer shows it).
          * @enum {string}
          */
-        InstallReason: "pending" | "missing" | "no_address" | "elsewhere" | "yanked" | "no_files" | "deprecated" | "failing";
-        /** @description A command read from the default branch that the card does not show, and why. */
+        InstallReason: "pending" | "not_asked" | "missing" | "no_address" | "elsewhere" | "yanked" | "no_files" | "deprecated" | "failing";
+        /** @description A command the card does not show, and why. */
         InstallUnconfirmed: {
-            /** @description A Maintainer added its package by hand (they may take it back). */
+            /** @description A Maintainer added its package by hand. */
             added: boolean;
             /** @description `elsewhere`: the addresses the registry names instead (`host/path`). */
             addresses: string[];
@@ -7987,16 +8005,18 @@ export interface components {
             message?: string | null;
             /** @description The package's name. */
             name: string;
+            /** @description Read from the default branch (else only added by hand: they may remove it). */
+            read: boolean;
             reason: components["schemas"]["InstallReason"];
-            /** @description The registry's name: crates.io, npm or PyPI. */
+            /** @description The registry's name: crates.io, npm, PyPI, or the instance's own. */
             registry: string;
             /**
              * Format: date-time
              * @description `failing`: since when the registry fails.
              */
             since?: string | null;
-            /** @description The package's page on its registry. */
-            url: string;
+            /** @description The package's page on its registry, when it has one. */
+            url?: string | null;
             /** @description `command` or `library`. */
             usage: string;
         };

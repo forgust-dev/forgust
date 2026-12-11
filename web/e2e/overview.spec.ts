@@ -192,7 +192,7 @@ test("a star: its count on the Overview, the project first in the switcher and o
 });
 
 // How to install it: what the registries say is stood in for (the test server asks nobody).
-test("Install: each command its registry confirms, with Copy; a Maintainer hides one", async ({ page }) => {
+test("Install: each command its registry verifies, with Copy; a Maintainer hides one", async ({ page }) => {
   const { project, web, remove } = await freshProject(page, "install", { "README.md": "# Tool\n" }, { visibility: "public" });
   const tool = {
     ecosystem: "cargo",
@@ -202,8 +202,11 @@ test("Install: each command its registry confirms, with Copy; a Maintainer hides
     registry: "crates.io",
     url: "https://crates.io/crates/tool",
     version: "1.2.0",
+    verified: true,
+    addresses: [],
     via: "project",
     address: null,
+    read: true,
   };
   const widget = {
     ecosystem: "npm",
@@ -213,8 +216,11 @@ test("Install: each command its registry confirms, with Copy; a Maintainer hides
     registry: "npm",
     url: "https://www.npmjs.com/package/@acme/widget",
     version: "2.0.0",
+    verified: true,
+    addresses: [],
     via: "import",
     address: "github.com/acme/widget",
+    read: true,
   };
   let hidden: string[] = [];
   const card = () => ({ lines: [tool, widget].filter((l) => !hidden.includes(l.name)), hidden: [tool, widget].filter((l) => hidden.includes(l.name)), unconfirmed: [], editable: true });
@@ -227,9 +233,12 @@ test("Install: each command its registry confirms, with Copy; a Maintainer hides
   await page.goto(web);
   const install = page.getByRole("region", { name: "Install" });
   await expect(install.locator("code")).toHaveText(["cargo install tool", "npm install @acme/widget"]);
-  // its registry's page, the version an install gets; where it was imported from, when it says so
+  // its registry's page, the version an install gets; what verified it, where it was imported from when it says so
   await expect(install.getByRole("link", { name: "crates.io · 1.2.0" })).toHaveAttribute("href", "https://crates.io/crates/tool");
-  await expect(install.locator(".install-via")).toHaveAttribute("title", "For github.com/acme/widget, where this project was imported from");
+  await expect(install.locator(".install-verified")).toHaveCount(2);
+  await expect(install.locator(".install-verified").first()).toContainText("verified");
+  await expect(install.locator(".install-verified").first()).toHaveAttribute("title", "Verified: crates.io names this project as the package's source");
+  await expect(install.locator(".install-verified").last()).toHaveAttribute("title", "Verified: npm names github.com/acme/widget, where this project was imported from");
   // first of the side cards; on a phone, after For you and before Where it is
   if (!isMobile(page)) await expect(page.locator(".overview-side > section").first()).toHaveClass(/install-card/);
   await page.context().grantPermissions(["clipboard-read", "clipboard-write"]);
@@ -238,41 +247,87 @@ test("Install: each command its registry confirms, with Copy; a Maintainer hides
   // a Maintainer hides one from visitors: still listed for them, under the others; and back
   await install.getByRole("button", { name: "Hide npm install @acme/widget from visitors" }).click();
   await expect(install.locator("li").last()).toHaveClass("install-hidden");
-  await expect(install.locator("li").last()).toContainText("hidden from visitors");
+  await expect(install.getByRole("button", { name: "Show npm install @acme/widget to visitors" })).toBeVisible();
   await install.getByRole("button", { name: "Show npm install @acme/widget to visitors" }).click();
   await expect(install.locator(".install-hidden")).toHaveCount(0);
   await remove();
 });
 
-// What its Maintainers are told: a command its registry does not confirm, and a read cut short.
-test("Install: why a command is not shown", async ({ page }) => {
+// What its Maintainers are told: a command its registry does not verify, hidden until they show it
+// ("not verified" and why in its tip); one never shown, with why; a read cut short.
+test("Install: a command not verified, shown on the maintainers' word; one never shown", async ({ page }) => {
   const { project, web, remove } = await freshProject(page, "install-why", { "README.md": "# Tools\n" }, { visibility: "public" });
-  const unconfirmed = {
+  const tools = {
     ecosystem: "pypi",
     name: "tools",
     usage: "library",
     command: "uv add tools",
     registry: "PyPI",
     url: "https://pypi.org/project/tools/",
+    version: "0.3",
+    verified: false,
     reason: "no_address",
     addresses: [],
+    via: null,
+    address: null,
+    added: false,
+    read: true,
   };
-  await page.route(`**/api/v1/projects/${project.id}/install`, (route) =>
-    route.fulfill({ json: { lines: [], hidden: [], unconfirmed: [unconfirmed], incomplete: "a file too large", editable: true } }),
-  );
+  const legacy = {
+    ecosystem: "npm",
+    name: "tools-legacy",
+    usage: "library",
+    command: "npm install tools-legacy",
+    registry: "npm",
+    url: "https://www.npmjs.com/package/tools-legacy",
+    reason: "deprecated",
+    message: "use tools",
+    addresses: [],
+    added: false,
+    read: true,
+  };
+  let shown = false;
+  const card = () => ({
+    lines: shown ? [tools] : [],
+    hidden: shown ? [] : [tools],
+    unconfirmed: [legacy],
+    incomplete: "a file too large",
+    editable: true,
+  });
+  await page.route(`**/api/v1/projects/${project.id}/install`, (route) => route.fulfill({ json: card() }));
+  await page.route(`**/api/v1/projects/${project.id}/install/hidden`, (route) => {
+    shown = !route.request().postDataJSON().hidden;
+    return route.fulfill({ json: card() });
+  });
   await page.goto(web);
   const install = page.getByRole("region", { name: "Install" });
-  await expect(install.locator(".install-unconfirmed code")).toHaveText("uv add tools");
-  await expect(install.locator(".install-unconfirmed .install-source")).toHaveText(
-    "Not shown: PyPI names no address for it. Add this project's to the [project.urls] in its pyproject.toml",
+  // hidden from visitors until shown: dashed, not verified, why and where to write the address in its tip
+  const row = install.locator("li").filter({ hasText: "uv add tools" });
+  await expect(row).toHaveClass("install-hidden");
+  await expect(row.locator(".install-unverified")).toContainText("not verified");
+  await expect(row.locator(".install-unverified")).toHaveAttribute(
+    "title",
+    "Not verified: PyPI names no address for it. Add this project's address to the [project.urls] in its pyproject.toml.",
   );
-  // nothing to copy or hide: it is not on the card
+  // never shown: why, and nothing to do
+  await expect(install.locator(".install-unconfirmed code")).toHaveText("npm install tools-legacy");
+  await expect(install.locator(".install-unconfirmed .install-source > span")).toHaveText('Not shown: deprecated on npm ("use tools")');
   await expect(install.locator(".install-unconfirmed").getByRole("button")).toHaveCount(0);
   await expect(install.locator(".install-note")).toHaveText("A file the card reads is over 4 MiB, so nothing was read: commands may be missing.");
+  // shown on their word, then hidden again
+  await install.getByRole("button", { name: "Show uv add tools to visitors" }).click();
+  await expect(row).not.toHaveClass("install-hidden");
+  await expect(row.locator(".install-unverified")).toHaveAttribute(
+    "title",
+    "Not verified: PyPI names no address for it. Shown on the word of the project's maintainers. Add this project's address to the [project.urls] in its pyproject.toml.",
+  );
+  await install.getByRole("button", { name: "Hide uv add tools from visitors" }).click();
+  await expect(row).toHaveClass("install-hidden");
   await remove();
 });
 
-// A Maintainer adds a package its README does not name, and takes it back.
+// A Maintainer adds a package its README does not name: shown at once, not verified until its registry
+// answers; and takes it back.
 test("Install: a package added by hand", async ({ page }) => {
   const { project, web, remove } = await freshProject(page, "install-add", { "README.md": "# Tools\n" }, { visibility: "public" });
   let lines: unknown[] = [];
@@ -289,10 +344,14 @@ test("Install: a package added by hand", async ({ page }) => {
             command: `cargo add ${body.name}`,
             registry: "crates.io",
             url: `https://crates.io/crates/${body.name}`,
-            version: "1.0.0",
-            via: "project",
+            version: null,
+            verified: false,
+            reason: "pending",
+            addresses: [],
+            via: null,
             address: null,
             added: true,
+            read: false,
           },
         ]
       : [];
@@ -304,10 +363,16 @@ test("Install: a package added by hand", async ({ page }) => {
   await install.getByRole("button", { name: "Add a package" }).click();
   const dialog = page.getByRole("dialog", { name: "Add a package" });
   await dialog.getByLabel("Package name").fill("tool-util");
+  // what it is, as its registry's tool installs it
+  await expect(dialog.getByRole("combobox", { name: "Installed with" })).toContainText("cargo add: a library, added to a project");
   await dialog.getByRole("button", { name: "Add package" }).click();
   await expect(dialog).toBeHidden();
   await expect(install.locator("code")).toHaveText("cargo add tool-util");
   await expect(install.locator(".install-source > span")).toContainText("added by hand");
+  await expect(install.locator(".install-unverified")).toHaveAttribute(
+    "title",
+    "Not verified: waiting for crates.io's answer. Shown on the word of the project's maintainers.",
+  );
   await install.getByRole("button", { name: "Remove cargo add tool-util from the card" }).click();
   await expect(install.locator("code")).toHaveCount(0);
   await remove();
@@ -325,21 +390,24 @@ test("Install: the address in a tip, a long card folds", async ({ page }) => {
     registry: "npm",
     url: `https://www.npmjs.com/package/@acme/${n}`,
     version: "1.0.0",
+    verified: true,
+    addresses: [],
     via: "mirror",
     address: "github.com/acme/tools",
+    read: true,
   });
   await page.route(`**/api/v1/projects/${project.id}/install`, (route) => route.fulfill({ json: { lines: ["a", "b", "c", "d", "e"].map(line), hidden: [line("f")], unconfirmed: [], editable: true } }));
   await page.goto(web);
   const install = page.getByRole("region", { name: "Install" });
   await expect(install.locator("code")).toHaveText(["npm install @acme/a", "npm install @acme/b", "npm install @acme/c"]);
-  await expect(install.locator(".install-source > span").first()).toHaveText("npm · 1.0.0");
-  await expect(install.locator(".install-via").first()).toHaveAttribute("title", "For github.com/acme/tools, which this project mirrors");
+  await expect(install.locator(".install-source a").first()).toHaveText("npm · 1.0.0");
+  await expect(install.locator(".install-mark").first()).toHaveAttribute("title", "Verified: npm names github.com/acme/tools, which this project mirrors");
   const more = install.getByRole("button", { name: "Show 3 more commands" });
   await expect(more).toHaveAttribute("aria-expanded", "false");
   await more.click();
   await expect(install.locator("code")).toHaveCount(6);
   await expect(install.locator("li").last()).toHaveClass("install-hidden");
-  await expect(install.locator("li").last().locator(".install-source > span")).toHaveText("npm · 1.0.0 · hidden from visitors");
+  await expect(install.getByRole("button", { name: "Show npm install @acme/f to visitors" })).toBeVisible();
   await install.getByRole("button", { name: "Show less" }).click();
   await expect(install.locator("code")).toHaveCount(3);
   await remove();

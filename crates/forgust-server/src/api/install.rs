@@ -15,11 +15,14 @@ use crate::services::{self, install::InstallCard};
 use crate::state::AppState;
 
 /// How to install the project's packages: the commands read from its default branch (Cargo,
-/// npm, PyPI), each while its registry says the package is this project's (its repository or
-/// homepage is this project's address, the one it was imported from, or the one its pull
-/// mirror follows). Public projects only, while Admin > Settings has the card on; empty
-/// otherwise, and while the commands are being read or their registries asked (an `install`
-/// event follows). A Maintainer also gets the commands they hid.
+/// npm, PyPI), each while its registry says the package is this project's (`verified`: its
+/// repository or homepage is this project's address, the one it was imported from, or the one
+/// its pull mirror follows), and those a Maintainer added or chose to show, unverified while
+/// their registry says nothing against them (not asked, no answer yet, no address or another
+/// one). Public projects only, while Admin > Settings has the card on; empty otherwise, and
+/// while the commands are being read (an `install` event follows). A Maintainer also gets the
+/// commands hidden from visitors (by them, or unverified and not shown), and those never shown
+/// with why.
 #[utoipa::path(get, path = "/api/v1/projects/{id}/install", responses((status = 200, body = InstallCard)), tag = "projects")]
 pub async fn show(State(state): State<AppState>, Viewer(v): Viewer, Path(id): Path<String>) -> ApiResult<Json<InstallCard>> {
     let p = project_for(&state, &v, &id, ProjectAction::ReadCode).await?;
@@ -37,8 +40,10 @@ pub struct HideInstallLine {
     pub hidden: bool,
 }
 
-/// Hide one of the Install card's commands from visitors, or show it again (Maintainers). A
-/// hidden command stays listed for Maintainers, and hidden if it leaves the card and comes back.
+/// Hide one of the Install card's commands from visitors, or show it (Maintainers): shown, a
+/// command its registry does not verify shows "not verified" on their word (not one its
+/// registry has no such package, withdrew or deprecated). The choice is kept if the command
+/// leaves the card and comes back.
 #[utoipa::path(put, path = "/api/v1/projects/{id}/install/hidden", request_body = HideInstallLine, responses((status = 200, body = InstallCard)), tag = "projects")]
 pub async fn hide(
     State(state): State<AppState>,
@@ -51,7 +56,7 @@ pub async fn hide(
     if !lines.iter().any(|l| l.ecosystem == body.ecosystem && l.name == body.name) {
         return Err(ApiError::bad(format!("{} is not a command of the project's Install card", body.name)));
     }
-    if forgust_db::install::set_hidden(&state.db, p.id, &body.ecosystem, &body.name, user.id, body.hidden).await? {
+    if forgust_db::install::set_shown(&state.db, p.id, &body.ecosystem, &body.name, user.id, !body.hidden).await? {
         services::audit(
             &state,
             &principal,
@@ -80,8 +85,9 @@ pub struct AddInstallPackage {
 }
 
 /// Add a package to the Install card by hand, one its README does not name, or take it back
-/// (Maintainers, while the card is on; 10 at most). Its command shows only while its registry
-/// says the package is this project's, as a command read from the default branch does.
+/// (Maintainers, while the card is on; 10 at most). Its command shows, verified once its
+/// registry says the package is this project's, else unverified on their word; never while the
+/// registry has no such package, withdrew or deprecated it.
 #[utoipa::path(put, path = "/api/v1/projects/{id}/install/added", request_body = AddInstallPackage, responses((status = 200, body = InstallCard)), tag = "projects")]
 pub async fn add(
     State(state): State<AppState>,
@@ -94,16 +100,15 @@ pub async fn add(
         return Err(ApiError::bad("the Install card is only on a public project's Overview, while Admin > Settings has it on"));
     }
     let name = body.name.trim();
-    let Some(command) = services::install::added_command(&body.ecosystem, name, &body.usage) else {
+    if !services::install::addable(&body.ecosystem, name, &body.usage) {
         return Err(ApiError::bad(format!("`{name}` is not a {} package name", body.ecosystem)));
-    };
+    }
     let mut tx = state.db.begin().await?;
     let changed = if body.added {
         if forgust_db::install::added_count(&mut *tx, p.id).await? >= services::install::MAX_ADDED {
             return Err(ApiError::bad(format!("a card takes {} packages added by hand at most", services::install::MAX_ADDED)));
         }
-        let added =
-            forgust_db::install::NewAdded { ecosystem: &body.ecosystem, name, usage: &body.usage, command: &command, added_by: user.id };
+        let added = forgust_db::install::NewAdded { ecosystem: &body.ecosystem, name, usage: &body.usage, added_by: user.id };
         forgust_db::install::add(&mut tx, p.id, &added).await?
     } else {
         forgust_db::install::remove_added(&mut tx, p.id, &body.ecosystem, name, &body.usage).await?

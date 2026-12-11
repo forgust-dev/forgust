@@ -331,14 +331,15 @@ pub fn lines(files: &[String], texts: &HashMap<String, Vec<u8>>, map: &RepoMap) 
             &[Usage::Command]
         };
         for &usage in usages {
-            out.push(Line { ecosystem: p.ecosystem, name: p.name.clone(), usage, command: command(p.ecosystem, usage, &p.name) });
+            out.push(Line { ecosystem: p.ecosystem, name: p.name.clone(), usage, command: command(p.ecosystem, usage, &p.name, None) });
         }
     }
     out
 }
 
-/// What installs the package `name` of `ecosystem` for `usage`.
-pub fn command(ecosystem: Ecosystem, usage: Usage, name: &str) -> String {
+/// What installs the package `name` of `ecosystem` for `usage`: from `registry` when it is not
+/// the public one (Cargo: its name in `.cargo/config.toml`; npm: its address; PyPI: its index).
+pub fn command(ecosystem: Ecosystem, usage: Usage, name: &str, registry: Option<&str>) -> String {
     let verb = match (ecosystem, usage) {
         (Ecosystem::Cargo, Usage::Command) => "cargo install",
         (Ecosystem::Cargo, Usage::Library) => "cargo add",
@@ -349,7 +350,11 @@ pub fn command(ecosystem: Ecosystem, usage: Usage, name: &str) -> String {
         (Ecosystem::Go, Usage::Command) => "go install",
         (Ecosystem::Go, Usage::Library) => "go get",
     };
-    format!("{verb} {name}")
+    match registry {
+        Some(r) if ecosystem == Ecosystem::Pypi => format!("{verb} --default-index {r} {name}"),
+        Some(r) => format!("{verb} --registry {r} {name}"),
+        None => format!("{verb} {name}"),
+    }
 }
 
 /// The root README's text; empty without one.
@@ -436,7 +441,7 @@ fn python(tree: &Tree, manifest: &str, dir: &str) -> Option<Package> {
     }
     if name.is_none() && tree.exists(&join(dir, "setup.py")) {
         let setup = tree.read(&join(dir, "setup.py")).unwrap_or_default();
-        name = SETUP_NAME.captures(&setup).map(|c| c[1].to_string());
+        name = setup_name(&setup);
         command = command || setup.contains("console_scripts");
     }
     Some(Package {
@@ -730,15 +735,29 @@ fn text_of(v: Option<&Json>) -> Option<String> {
     v.and_then(Json::as_str).filter(|s| !s.is_empty()).map(str::to_string)
 }
 
-/// crates.io's answer about a crate (`/api/v1/crates/<name>`).
+/// crates.io's answer about a crate (`/api/v1/crates/<name>?include=versions`). Without its
+/// versions (an answer that leaves them out) nothing says they were yanked.
 pub fn crates_answer(body: &Json) -> Answer {
     let field = |k: &str| text_of(body.get("crate").and_then(|c| c.get(k)));
-    let versions = body.get("versions").and_then(Json::as_array).map(Vec::as_slice).unwrap_or_default();
+    let yanked = body.get("versions").and_then(Json::as_array).is_some_and(|v| v.iter().all(|v| says(v.get("yanked"))));
     Answer {
         version: field("max_stable_version").or_else(|| field("max_version")),
         urls: ["repository", "homepage", "documentation"].into_iter().filter_map(field).collect(),
-        unusable: (versions.is_empty() || versions.iter().all(|v| says(v.get("yanked")))).then_some(Unusable::Yanked),
+        unusable: yanked.then_some(Unusable::Yanked),
     }
+}
+
+/// The name setup.py gives `setup()`: its own `name=`, not one of what it is given (an
+/// `Extension(name=…)` before or inside it).
+fn setup_name(setup: &str) -> Option<String> {
+    let call = setup.rfind("setup(")? + "setup(".len();
+    let args = &setup[call..];
+    SETUP_NAME.captures_iter(args).find_map(|c| {
+        let at = c.get(0)?.start();
+        let before = &args[..at];
+        let depth = before.matches(['(', '[', '{']).count() as isize - before.matches([')', ']', '}']).count() as isize;
+        (depth == 0).then(|| c[1].to_string())
+    })
 }
 
 /// The npm registry's answer about a package: the document of its latest version
@@ -929,6 +948,15 @@ mod tests {
             ("README.md", "npx acme-cli\nnpm i @acme/lib\nnpm i acme-web\n"),
         ]);
         assert_eq!(commands(&lines), ["npm install -g acme-cli"]);
+    }
+
+    /// setup.py's own name, not an extension's before it or among its arguments.
+    #[test]
+    fn setup_py_names() {
+        assert_eq!(setup_name("setup(name='pyname')").as_deref(), Some("pyname"));
+        let ext = "ext = Extension(name=\"fastlib._core\", sources=[])\nsetuptools.setup(\n    ext_modules=[Extension(name='fastlib._c')],\n    name=\"fastlib\",\n)";
+        assert_eq!(setup_name(ext).as_deref(), Some("fastlib"));
+        assert_eq!(setup_name("name = 'not-a-call'"), None);
     }
 
     #[test]
@@ -1353,6 +1381,9 @@ mod tests {
         );
         assert_eq!(crates_answer(&json!({"crate": {}, "versions": [{"yanked": true}]})).unusable, Some(Unusable::Yanked));
         assert_eq!(crates_answer(&json!({"crate": {}, "versions": []})).unusable, Some(Unusable::Yanked));
+        // versions left out, or null: nothing says they were yanked
+        assert_eq!(crates_answer(&json!({"crate": {}})).unusable, None);
+        assert_eq!(crates_answer(&json!({"crate": {}, "versions": null})).unusable, None);
 
         let npm = json!({"name": "tool", "version": "2.0.0", "homepage": "https://acme.dev", "repository": {"type": "git", "url": "git+https://github.com/acme/tool.git"}});
         assert_eq!(

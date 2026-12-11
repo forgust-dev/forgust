@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT l.ecosystem, l.name, l.usage, l.command, a.found, a.version, coalesce(a.urls, '{}') AS \"urls!\", a.unusable,\n                  a.answered_at, a.tried_at AS \"tried_at?\", a.failing_since, (h.name IS NOT NULL) AS \"hidden!\",\n                  EXISTS (SELECT 1 FROM install_added d\n                           WHERE d.project_id = l.project_id AND d.ecosystem = l.ecosystem AND d.name = l.name AND d.usage = l.usage) AS \"added!\"\n             FROM install_lines l\n             LEFT JOIN registry_answers a ON a.ecosystem = l.ecosystem AND a.name = l.name\n             LEFT JOIN install_hidden h ON h.project_id = l.project_id AND h.ecosystem = l.ecosystem AND h.name = l.name\n            WHERE l.project_id = $1\n            ORDER BY l.position",
+  "query": "SELECT l.ecosystem, l.name, l.usage, a.found, a.version, coalesce(a.urls, '{}') AS \"urls!\", a.unusable,\n                  a.answered_at, a.tried_at AS \"tried_at?\", a.failing_since, v.shown AS \"shown?\",\n                  EXISTS (SELECT 1 FROM install_added d\n                           WHERE d.project_id = l.project_id AND d.ecosystem = l.ecosystem AND d.name = l.name AND d.usage = l.usage) AS \"added!\",\n                  NOT l.added AS \"read!\"\n             FROM install_lines l\n             LEFT JOIN registry_answers a ON a.ecosystem = l.ecosystem AND a.name = l.name\n             LEFT JOIN install_visibility v ON v.project_id = l.project_id AND v.ecosystem = l.ecosystem AND v.name = l.name\n            WHERE l.project_id = $1\n            ORDER BY l.position",
   "describe": {
     "columns": [
       {
@@ -38,17 +38,6 @@
       },
       {
         "ordinal": 3,
-        "name": "command",
-        "type_info": "Text",
-        "origin": {
-          "Table": {
-            "table": "install_lines",
-            "name": "command"
-          }
-        }
-      },
-      {
-        "ordinal": 4,
         "name": "found",
         "type_info": "Bool",
         "origin": {
@@ -59,7 +48,7 @@
         }
       },
       {
-        "ordinal": 5,
+        "ordinal": 4,
         "name": "version",
         "type_info": "Text",
         "origin": {
@@ -70,13 +59,13 @@
         }
       },
       {
-        "ordinal": 6,
+        "ordinal": 5,
         "name": "urls!",
         "type_info": "TextArray",
         "origin": "Expression"
       },
       {
-        "ordinal": 7,
+        "ordinal": 6,
         "name": "unusable",
         "type_info": "Jsonb",
         "origin": {
@@ -87,7 +76,7 @@
         }
       },
       {
-        "ordinal": 8,
+        "ordinal": 7,
         "name": "answered_at",
         "type_info": "Timestamptz",
         "origin": {
@@ -98,7 +87,7 @@
         }
       },
       {
-        "ordinal": 9,
+        "ordinal": 8,
         "name": "tried_at?",
         "type_info": "Timestamptz",
         "origin": {
@@ -109,7 +98,7 @@
         }
       },
       {
-        "ordinal": 10,
+        "ordinal": 9,
         "name": "failing_since",
         "type_info": "Timestamptz",
         "origin": {
@@ -120,14 +109,25 @@
         }
       },
       {
+        "ordinal": 10,
+        "name": "shown?",
+        "type_info": "Bool",
+        "origin": {
+          "Table": {
+            "table": "install_visibility",
+            "name": "shown"
+          }
+        }
+      },
+      {
         "ordinal": 11,
-        "name": "hidden!",
+        "name": "added!",
         "type_info": "Bool",
         "origin": "Expression"
       },
       {
         "ordinal": 12,
-        "name": "added!",
+        "name": "read!",
         "type_info": "Bool",
         "origin": "Expression"
       }
@@ -141,7 +141,6 @@
       false,
       false,
       false,
-      false,
       true,
       true,
       null,
@@ -149,9 +148,10 @@
       true,
       false,
       true,
+      false,
       null,
       null
     ]
   },
-  "hash": "cb567a92ef3471a15cf4cfa6f94a4ad60e9ee5116a224305ffa71106a01c609a"
+  "hash": "ba9ce2e98fc70cad540932df2b6c3087f4b664b2710480db6971a5c41884b527"
 }

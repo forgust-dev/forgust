@@ -1,8 +1,14 @@
 //! The Install card (the Overview of public projects): the commands that install a project's
-//! packages from their registry (crates.io, npm, PyPI), read from its default branch
-//! (`forgust_assay::install`), each shown while the registry says the package is the project's:
-//! its repository or homepage is this project's address, the one it was imported from, or the
-//! one its pull mirror follows.
+//! packages from their registry (crates.io, npm, PyPI, or the instance's own), read from its
+//! default branch (`forgust_assay::install`), each shown while the registry says the package is
+//! the project's: its repository or homepage is this project's address, the one it was imported
+//! from, or the one its pull mirror follows. That command is verified.
+//!
+//! A command the registry does not verify but says nothing against (it was not asked, has not
+//! answered, names no address or another one) shows "not verified" on a Maintainer's word: a
+//! package they added by hand, or one they chose to show; else it is hidden from visitors.
+//! Never once the registry says it has no such package (a name anyone may take), withdrew or
+//! deprecated it.
 //!
 //! Only public projects are read, and the registries are asked only about their names: by the
 //! worker, one ask at a time on the instance, at most one request a second to each registry. A
@@ -22,7 +28,7 @@ use serde::Serialize;
 use serde_json::{Value, json};
 use utoipa::ToSchema;
 
-use crate::config::InstallCardConfig;
+use crate::config::{InstallCardConfig, PUBLIC_CRATES_IO, PUBLIC_NPM, PUBLIC_PYPI};
 use crate::events::Event;
 use crate::state::AppState;
 
@@ -60,18 +66,20 @@ pub struct InstallCard {
     /// The commands to show: the package named like the project first, then in the order of
     /// the manifests.
     pub lines: Vec<InstallLine>,
-    /// The commands a Maintainer hid: for Maintainers only (empty for everyone else).
+    /// The commands hidden from visitors: hidden by a Maintainer, or not verified and not
+    /// shown on their word. For Maintainers only (empty for everyone else).
     pub hidden: Vec<InstallLine>,
-    /// The commands read that their registry does not confirm, and why: for Maintainers only.
+    /// The commands never shown (their registry has no such package, withdrew or deprecated
+    /// it), and why: for Maintainers only.
     pub unconfirmed: Vec<InstallUnconfirmed>,
     /// Why the default branch could not be read whole (`too many files`, `a file too large`, `a
     /// link that leads nowhere`, `no map`), when it could not: for Maintainers only.
     pub incomplete: Option<String>,
-    /// The viewer may hide, add and take back commands: a Maintainer, while the card is on.
+    /// The viewer may hide and show commands, add and remove packages: a Maintainer, while the card is on.
     pub editable: bool,
 }
 
-/// A command read from the default branch that the card does not show, and why.
+/// A command the card does not show, and why.
 #[derive(Debug, Serialize, ToSchema)]
 pub struct InstallUnconfirmed {
     /// `cargo`, `npm` or `pypi`.
@@ -82,10 +90,10 @@ pub struct InstallUnconfirmed {
     pub usage: String,
     /// What it would run.
     pub command: String,
-    /// The registry's name: crates.io, npm or PyPI.
+    /// The registry's name: crates.io, npm, PyPI, or the instance's own.
     pub registry: String,
-    /// The package's page on its registry.
-    pub url: String,
+    /// The package's page on its registry, when it has one.
+    pub url: Option<String>,
     pub reason: InstallReason,
     /// `elsewhere`: the addresses the registry names instead (`host/path`).
     pub addresses: Vec<String>,
@@ -93,16 +101,20 @@ pub struct InstallUnconfirmed {
     pub message: Option<String>,
     /// `failing`: since when the registry fails.
     pub since: Option<DateTime<Utc>>,
-    /// A Maintainer added its package by hand (they may take it back).
+    /// A Maintainer added its package by hand.
     pub added: bool,
+    /// Read from the default branch (else only added by hand: they may remove it).
+    pub read: bool,
 }
 
-/// Why a command read is not on the card.
+/// Why a command is not verified (and hidden from visitors unless a Maintainer shows it).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, ToSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum InstallReason {
     /// Its registry has not answered yet.
     Pending,
+    /// Its registry is not asked (the instance does not reach it).
+    NotAsked,
     /// Its registry has no package of that name.
     Missing,
     /// Its registry has it, but names no address: nothing ties it to this project.
@@ -119,7 +131,7 @@ pub enum InstallReason {
     Failing,
 }
 
-/// A command of the Install card, confirmed by its registry.
+/// A command of the Install card: verified by its registry, or shown on a Maintainer's word.
 #[derive(Debug, Serialize, ToSchema)]
 pub struct InstallLine {
     /// `cargo`, `npm` or `pypi`.
@@ -130,18 +142,26 @@ pub struct InstallLine {
     pub usage: String,
     /// What to run.
     pub command: String,
-    /// The registry's name: crates.io, npm or PyPI.
+    /// The registry's name: crates.io, npm, PyPI, or the instance's own.
     pub registry: String,
-    /// The package's page on its registry.
-    pub url: String,
-    /// The version an install gets.
+    /// The package's page on its registry, when it has one.
+    pub url: Option<String>,
+    /// The version an install gets, as its registry last said.
     pub version: Option<String>,
-    /// The address the package declares that is this project's.
-    pub via: InstallVia,
+    /// Its registry says the package is this project's.
+    pub verified: bool,
+    /// Not verified: why.
+    pub reason: Option<InstallReason>,
+    /// `elsewhere`: the addresses the registry names instead (`host/path`).
+    pub addresses: Vec<String>,
+    /// Verified: the address the package declares that is this project's.
+    pub via: Option<InstallVia>,
     /// That address (`host/path`), when it is not this project's own.
     pub address: Option<String>,
-    /// A Maintainer added its package by hand (they may take it back).
+    /// A Maintainer added its package by hand.
     pub added: bool,
+    /// Read from the default branch (else only added by hand: they may remove it).
+    pub read: bool,
 }
 
 /// What makes a package this project's: the address its registry declares.
@@ -179,15 +199,9 @@ async fn queue(state: &AppState, project_id: i64, job: crate::jobs::JobRequest, 
     }
 }
 
-/// A package a Maintainer names, if its registry may have it: its command.
-pub fn added_command(ecosystem: &str, name: &str, usage: &str) -> Option<String> {
-    let e = self::ecosystem(ecosystem)?;
-    let usage = match usage {
-        "command" => Usage::Command,
-        "library" => Usage::Library,
-        _ => return None,
-    };
-    valid(e, name).then(|| card::command(e, usage, name))
+/// Whether a package a Maintainer names is one its registry may have.
+pub fn addable(ecosystem: &str, name: &str, usage: &str) -> bool {
+    self::ecosystem(ecosystem).is_some_and(|e| valid(e, name)) && self::usage(usage).is_some()
 }
 
 /// Ask the registries about the project's names now, while the card is on (a package added).
@@ -221,14 +235,16 @@ fn ecosystem_name(e: Ecosystem) -> &'static str {
     }
 }
 
-/// Where a registry is asked; empty: it is not.
+/// Where a registry is asked; empty: it is not. Never the public registry while commands
+/// install from one of the instance's own: the same name there may be another package.
 fn registry_url(cfg: &InstallCardConfig, e: Ecosystem) -> &str {
-    match e {
-        Ecosystem::Cargo => &cfg.crates_io_url,
-        Ecosystem::Npm => &cfg.npm_url,
-        Ecosystem::Pypi => &cfg.pypi_url,
-        Ecosystem::Go => "",
-    }
+    let (url, public) = match e {
+        Ecosystem::Cargo => (&cfg.crates_io_url, PUBLIC_CRATES_IO),
+        Ecosystem::Npm => (&cfg.npm_url, PUBLIC_NPM),
+        Ecosystem::Pypi => (&cfg.pypi_url, PUBLIC_PYPI),
+        Ecosystem::Go => return "",
+    };
+    if own_registry(cfg, e).0.is_some() && url.trim_end_matches('/') == public { "" } else { url }
 }
 
 /// A name its registry may have; no other is ever sent to it, nor kept on a card.
@@ -257,14 +273,50 @@ fn valid(e: Ecosystem, name: &str) -> bool {
     }
 }
 
-/// The registry's name, and the package's page there.
-fn page(e: Ecosystem, name: &str) -> (&'static str, String) {
-    match e {
-        Ecosystem::Cargo => ("crates.io", format!("https://crates.io/crates/{name}")),
-        Ecosystem::Npm => ("npm", format!("https://www.npmjs.com/package/{name}")),
-        Ecosystem::Pypi => ("PyPI", format!("https://pypi.org/project/{name}/")),
-        Ecosystem::Go => ("Go", format!("https://pkg.go.dev/{name}")),
+fn usage(name: &str) -> Option<Usage> {
+    match name {
+        "command" => Some(Usage::Command),
+        "library" => Some(Usage::Library),
+        _ => None,
     }
+}
+
+/// The registry of the instance's own that commands install from, and the page of a package
+/// there (`{name}`); `None`: the public registry, its page.
+fn own_registry(cfg: &InstallCardConfig, e: Ecosystem) -> (Option<&str>, Option<&str>) {
+    let (registry, page) = match e {
+        Ecosystem::Cargo => (&cfg.cargo_registry, &cfg.cargo_page),
+        Ecosystem::Npm => (&cfg.npm_registry, &cfg.npm_page),
+        Ecosystem::Pypi => (&cfg.pypi_index, &cfg.pypi_page),
+        Ecosystem::Go => return (None, None),
+    };
+    (set(registry), set(page))
+}
+
+/// A setting, unless empty.
+fn set(s: &str) -> Option<&str> {
+    Some(s).filter(|s| !s.is_empty())
+}
+
+/// The registry's name, and the package's page there: the instance's own registry when it has
+/// one (its name for Cargo, its host otherwise; a page only when one is set).
+fn page(cfg: &InstallCardConfig, e: Ecosystem, name: &str) -> (String, Option<String>) {
+    let (own, own_page) = own_registry(cfg, e);
+    let own_page = own_page.map(|p| p.replace("{name}", name));
+    let Some(own) = own else {
+        let (registry, public) = match e {
+            Ecosystem::Cargo => ("crates.io", format!("https://crates.io/crates/{name}")),
+            Ecosystem::Npm => ("npm", format!("https://www.npmjs.com/package/{name}")),
+            Ecosystem::Pypi => ("PyPI", format!("https://pypi.org/project/{name}/")),
+            Ecosystem::Go => ("Go", format!("https://pkg.go.dev/{name}")),
+        };
+        return (registry.into(), Some(own_page.unwrap_or(public)));
+    };
+    let shown = match e {
+        Ecosystem::Cargo => None,
+        _ => reqwest::Url::parse(own).ok().and_then(|u| u.host_str().map(str::to_string)),
+    };
+    (shown.unwrap_or_else(|| own.to_string()), own_page)
 }
 
 // ------------------------------------------------------------ reading
@@ -302,7 +354,6 @@ pub async fn refresh(state: &AppState, project_id: i64) -> anyhow::Result<()> {
                     Usage::Command => "command".into(),
                     Usage::Library => "library".into(),
                 },
-                command: l.command,
             })
             .collect();
         let mut tx = state.db.begin().await?;
@@ -497,7 +548,10 @@ pub async fn ask(state: &AppState, project_id: i64) -> anyhow::Result<()> {
             continue;
         }
         pace(state, &name.ecosystem).await?;
-        match fetch(&client, e, base, &name.name, name.etag.as_deref()).await {
+        // an answer this server cannot read back is asked for whole, not as unchanged
+        let readable = name.unusable.clone().is_none_or(|u| serde_json::from_value::<Unusable>(u).is_ok());
+        let etag = name.etag.as_deref().filter(|_| readable);
+        match fetch(&client, e, base, &name.name, etag).await {
             Ok(Asked::Found(a, etag)) => {
                 let unusable = a.unusable.as_ref().map(|u| serde_json::to_value(u).unwrap_or(Value::Null));
                 let answer = forgust_db::install::Answer {
@@ -541,11 +595,13 @@ async fn pace(state: &AppState, ecosystem: &str) -> anyhow::Result<()> {
 
 /// Ask a registry (at `base`) about a name.
 async fn fetch(client: &reqwest::Client, e: Ecosystem, base: &str, name: &str, etag: Option<&str>) -> anyhow::Result<Asked> {
+    // PyPI redirects to a project's normalized name (PEP 503): asked by it
+    let pypi = pypi_name(name);
     let url = match e {
-        Ecosystem::Cargo => format!("{base}/api/v1/crates/{name}"),
+        Ecosystem::Cargo => format!("{base}/api/v1/crates/{name}?include=versions"),
         // a scoped name's slash is escaped, as npm's own client does
         Ecosystem::Npm => format!("{base}/{}/latest", name.replace('/', "%2f")),
-        Ecosystem::Pypi => format!("{base}/pypi/{name}/json"),
+        Ecosystem::Pypi => format!("{base}/pypi/{pypi}/json"),
         Ecosystem::Go => anyhow::bail!("Go modules are not asked about"),
     };
     let mut req = client.get(&url).header(USER_AGENT, AGENT).header(ACCEPT, "application/json");
@@ -559,7 +615,7 @@ async fn fetch(client: &reqwest::Client, e: Ecosystem, base: &str, name: &str, e
         s if !s.is_success() => anyhow::bail!("{s}"),
         _ => {}
     }
-    let etag = resp.headers().get(ETAG).and_then(|v| v.to_str().ok()).map(str::to_string);
+    let mut etag = resp.headers().get(ETAG).and_then(|v| v.to_str().ok()).map(str::to_string);
     let mut body = json_of(resp).await?;
     let answer = match e {
         Ecosystem::Cargo => card::crates_answer(&body),
@@ -567,9 +623,11 @@ async fn fetch(client: &reqwest::Client, e: Ecosystem, base: &str, name: &str, e
         _ => {
             // PyPI means to drop `releases` (deprecated): the files then come from its Index API
             if body.get("releases").is_none() {
+                // the files' ETag is not the JSON's: one yanked would come back as unchanged
+                etag = None;
                 tokio::time::sleep(PACE).await;
                 let index = client
-                    .get(format!("{base}/simple/{name}/"))
+                    .get(format!("{base}/simple/{pypi}/"))
                     .header(USER_AGENT, AGENT)
                     .header(ACCEPT, "application/vnd.pypi.simple.v1+json")
                     .send()
@@ -582,6 +640,21 @@ async fn fetch(client: &reqwest::Client, e: Ecosystem, base: &str, name: &str, e
         }
     };
     Ok(Asked::Found(answer, etag))
+}
+
+/// A PyPI project's normalized name (PEP 503): lower case, each run of `-`, `_`, `.` one `-`.
+fn pypi_name(name: &str) -> String {
+    let mut out = String::with_capacity(name.len());
+    for c in name.chars() {
+        if matches!(c, '-' | '_' | '.') {
+            if !out.ends_with('-') {
+                out.push('-');
+            }
+        } else {
+            out.push(c.to_ascii_lowercase());
+        }
+    }
+    out
 }
 
 /// A registry's answer: a JSON object of at most [`MAX_ANSWER_BYTES`].
@@ -625,19 +698,48 @@ pub async fn card(state: &AppState, p: &Project, maintainer: bool) -> anyhow::Re
     if lines.is_empty() {
         return Ok(out);
     }
+    let cfg = &state.cfg.install_card;
     let here = addresses(state, p).await?;
     let now = Utc::now();
     let mut due = false;
     for l in &lines {
-        // a registry not asked confirms nothing
-        let Some(e) = ecosystem(&l.ecosystem).filter(|e| !registry_url(&state.cfg.install_card, *e).is_empty()) else { continue };
-        due |= l.answered_at.is_none_or(|a| now - a > FRESH) && l.tried_at.is_none_or(|t| now - t > RETRY);
-        match judge(l, e, &here, now) {
-            Judged::Shown(line) if !l.hidden => out.lines.push(line),
-            Judged::Shown(line) if maintainer => out.hidden.push(line),
-            Judged::Unconfirmed(why) if maintainer => out.unconfirmed.push(why),
-            _ => {}
+        let (Some(e), Some(u)) = (ecosystem(&l.ecosystem), usage(&l.usage)) else { continue };
+        let asked = !registry_url(cfg, e).is_empty();
+        due |= asked && l.answered_at.is_none_or(|a| now - a > FRESH) && l.tried_at.is_none_or(|t| now - t > RETRY);
+        let (verified, why) = match verify(l, asked, &here, now) {
+            Ok(h) => (Some(h), None),
+            Err(why) if why.reason.vouchable() => (None, Some(why)),
+            Err(why) => {
+                if maintainer {
+                    out.unconfirmed.push(unconfirmed(cfg, l, e, u, why));
+                }
+                continue;
+            }
+        };
+        // a Maintainer's choice; else verified, or their word by adding it
+        let shown = l.shown.unwrap_or(verified.is_some() || l.added);
+        if !shown && !maintainer {
+            continue;
         }
+        let (registry, url) = page(cfg, e, &l.name);
+        let line = InstallLine {
+            ecosystem: l.ecosystem.clone(),
+            name: l.name.clone(),
+            usage: l.usage.clone(),
+            command: command(cfg, e, u, &l.name),
+            registry,
+            url,
+            // an answer kept from when the registry was asked says nothing now
+            version: if asked && l.found == Some(true) { l.version.clone() } else { None },
+            verified: verified.is_some(),
+            reason: why.as_ref().map(|w| w.reason),
+            addresses: why.map(|w| w.addresses).unwrap_or_default(),
+            via: verified.map(|h| h.via),
+            address: verified.filter(|h| h.via != InstallVia::Project).map(|h| h.shown.clone()),
+            added: l.added,
+            read: l.read,
+        };
+        if shown { out.lines.push(line) } else { out.hidden.push(line) }
     }
     if due {
         queue_ask(state, p.id).await;
@@ -645,47 +747,81 @@ pub async fn card(state: &AppState, p: &Project, maintainer: bool) -> anyhow::Re
     Ok(out)
 }
 
-/// A command as the card shows it, if its registry's last answer confirms it; else why not.
-fn judge(l: &forgust_db::install::Line, e: Ecosystem, here: &[Here], now: DateTime<Utc>) -> Judged {
-    let (registry, url) = page(e, &l.name);
-    let refused = |reason, addresses, message, since| InstallUnconfirmed {
+/// What installs the package: from the instance's own registry when it has one.
+fn command(cfg: &InstallCardConfig, e: Ecosystem, u: Usage, name: &str) -> String {
+    card::command(e, u, name, own_registry(cfg, e).0)
+}
+
+/// A command the card does not show, for its Maintainers: with why.
+fn unconfirmed(cfg: &InstallCardConfig, l: &forgust_db::install::Line, e: Ecosystem, u: Usage, why: Why) -> InstallUnconfirmed {
+    let (registry, url) = page(cfg, e, &l.name);
+    InstallUnconfirmed {
         ecosystem: l.ecosystem.clone(),
         name: l.name.clone(),
         usage: l.usage.clone(),
-        command: l.command.clone(),
-        registry: registry.into(),
-        url: url.clone(),
-        reason,
-        addresses,
-        message,
-        since,
+        command: command(cfg, e, u, &l.name),
+        registry,
+        url,
+        reason: why.reason,
+        addresses: why.addresses,
+        message: why.message,
+        since: why.since,
         added: l.added,
-    };
+        read: l.read,
+    }
+}
+
+impl InstallReason {
+    /// The registry says nothing against the package: shown, unverified, on a Maintainer's word.
+    fn vouchable(self) -> bool {
+        matches!(self, Self::Pending | Self::NotAsked | Self::NoAddress | Self::Elsewhere | Self::Failing)
+    }
+}
+
+/// Why a command is not verified, with what goes with it.
+struct Why {
+    reason: InstallReason,
+    addresses: Vec<String>,
+    message: Option<String>,
+    since: Option<DateTime<Utc>>,
+}
+
+impl Why {
+    fn of(reason: InstallReason) -> Why {
+        Why { reason, addresses: Vec::new(), message: None, since: None }
+    }
+}
+
+/// The project's address the registry's last answer (`asked`: it is asked at all) gives for a
+/// command; else why none.
+fn verify<'a>(l: &forgust_db::install::Line, asked: bool, here: &'a [Here], now: DateTime<Utc>) -> Result<&'a Here, Why> {
+    if !asked {
+        return Err(Why::of(InstallReason::NotAsked));
+    }
     let failing = l.failing_since.filter(|f| now - *f > KEPT);
+    let failed = || Why { since: failing, ..Why::of(InstallReason::Failing) };
     match l.found {
         // a registry that fails before it ever answered: pending until it has failed for long
-        None if failing.is_some() => return Judged::Unconfirmed(refused(InstallReason::Failing, Vec::new(), None, failing)),
-        None => return Judged::Unconfirmed(refused(InstallReason::Pending, Vec::new(), None, None)),
-        Some(false) => return Judged::Unconfirmed(refused(InstallReason::Missing, Vec::new(), None, None)),
-        Some(true) if failing.is_some() => return Judged::Unconfirmed(refused(InstallReason::Failing, Vec::new(), None, failing)),
+        None if failing.is_some() => return Err(failed()),
+        None => return Err(Why::of(InstallReason::Pending)),
+        Some(false) => return Err(Why::of(InstallReason::Missing)),
+        Some(true) if failing.is_some() => return Err(failed()),
         Some(true) => {}
     }
     // an answer that cannot be read back (from an older Forgust) waits for the next one
     let unusable = match l.unusable.clone().map(serde_json::from_value::<Unusable>) {
         Some(Ok(u)) => Some(u),
-        Some(Err(_)) => return Judged::Unconfirmed(refused(InstallReason::Pending, Vec::new(), None, None)),
+        Some(Err(_)) => return Err(Why::of(InstallReason::Pending)),
         None => None,
     };
     let answer = card::Answer { version: l.version.clone(), urls: l.urls.clone(), unusable };
     let addresses: Vec<Address> = here.iter().map(|h| h.address.clone()).collect();
-    let Here { via, shown, .. } = match card::confirm(Some(&answer), &addresses) {
-        Ok(i) => &here[i],
-        Err(Refusal::Unusable(Unusable::Yanked)) => return Judged::Unconfirmed(refused(InstallReason::Yanked, Vec::new(), None, None)),
-        Err(Refusal::Unusable(Unusable::NoFiles)) => return Judged::Unconfirmed(refused(InstallReason::NoFiles, Vec::new(), None, None)),
-        Err(Refusal::Unusable(Unusable::Deprecated(m))) => {
-            return Judged::Unconfirmed(refused(InstallReason::Deprecated, Vec::new(), Some(m), None));
-        }
-        Err(Refusal::Missing) => return Judged::Unconfirmed(refused(InstallReason::Missing, Vec::new(), None, None)),
+    match card::confirm(Some(&answer), &addresses) {
+        Ok(i) => Ok(&here[i]),
+        Err(Refusal::Unusable(Unusable::Yanked)) => Err(Why::of(InstallReason::Yanked)),
+        Err(Refusal::Unusable(Unusable::NoFiles)) => Err(Why::of(InstallReason::NoFiles)),
+        Err(Refusal::Unusable(Unusable::Deprecated(m))) => Err(Why { message: Some(m), ..Why::of(InstallReason::Deprecated) }),
+        Err(Refusal::Missing) => Err(Why::of(InstallReason::Missing)),
         Err(Refusal::Elsewhere(_)) => {
             let mut named: Vec<String> = Vec::new();
             for a in l.urls.iter().filter_map(|u| card::shown(u)) {
@@ -694,27 +830,9 @@ fn judge(l: &forgust_db::install::Line, e: Ecosystem, here: &[Here], now: DateTi
                 }
             }
             let reason = if named.is_empty() { InstallReason::NoAddress } else { InstallReason::Elsewhere };
-            return Judged::Unconfirmed(refused(reason, named, None, None));
+            Err(Why { addresses: named, ..Why::of(reason) })
         }
-    };
-    Judged::Shown(InstallLine {
-        ecosystem: l.ecosystem.clone(),
-        name: l.name.clone(),
-        usage: l.usage.clone(),
-        command: l.command.clone(),
-        registry: registry.into(),
-        url,
-        version: l.version.clone(),
-        via: *via,
-        address: (*via != InstallVia::Project).then(|| shown.clone()),
-        added: l.added,
-    })
-}
-
-/// What [`judge`] makes of a command.
-enum Judged {
-    Shown(InstallLine),
-    Unconfirmed(InstallUnconfirmed),
+    }
 }
 
 /// The project's addresses as registries write them: its own and those it had (Forgust leads
@@ -738,6 +856,28 @@ struct Here {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn pypi_names_as_pypi_writes_them() {
+        assert_eq!(pypi_name("typing_extensions"), "typing-extensions");
+        assert_eq!(pypi_name("Zope.Interface"), "zope-interface");
+        assert_eq!(pypi_name("a-_.b"), "a-b");
+    }
+
+    /// A registry of the instance's own is never checked against the public one; its own API is.
+    #[test]
+    fn the_public_registry_not_asked_for_an_own_one() {
+        let mut cfg = InstallCardConfig { cargo_registry: "corp".into(), npm_registry: "https://npm.corp/".into(), ..Default::default() };
+        cfg.npm_url = "https://npm.corp/".into();
+        assert_eq!(registry_url(&cfg, Ecosystem::Cargo), "");
+        assert_eq!(registry_url(&cfg, Ecosystem::Npm), "https://npm.corp/");
+        assert_eq!(registry_url(&cfg, Ecosystem::Pypi), PUBLIC_PYPI);
+        cfg.crates_io_url = format!("{PUBLIC_CRATES_IO}/");
+        assert_eq!(registry_url(&cfg, Ecosystem::Cargo), "");
+        assert_eq!(command(&cfg, Ecosystem::Cargo, Usage::Library, "tool"), "cargo add --registry corp tool");
+        assert_eq!(page(&cfg, Ecosystem::Npm, "@acme/w"), ("npm.corp".to_string(), None));
+        assert_eq!(page(&cfg, Ecosystem::Pypi, "w"), ("PyPI".to_string(), Some("https://pypi.org/project/w/".to_string())));
+    }
 
     #[test]
     fn names_a_registry_may_have() {

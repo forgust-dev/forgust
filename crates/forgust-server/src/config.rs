@@ -290,14 +290,43 @@ pub struct InstallCardConfig {
     pub npm_url: String,
     /// PyPI's JSON API (`/pypi/<name>/json`); empty: never ask it.
     pub pypi_url: String,
+    /// A Cargo registry of the instance's own, by its name in the users' `.cargo/config.toml`:
+    /// the commands install from it (`--registry`); empty: crates.io. While one is set, the
+    /// public registry is not asked (`crates_io_url` should be its API): a name there may be
+    /// another package. The same for npm and PyPI.
+    pub cargo_registry: String,
+    /// An npm registry of the instance's own: the commands install from it (`--registry`);
+    /// empty: npm's.
+    pub npm_registry: String,
+    /// A Python package index of the instance's own (its simple API): the commands install from
+    /// it (`--default-index`); empty: PyPI.
+    pub pypi_index: String,
+    /// A package's page on the instance's own Cargo registry, `{name}` standing for its name;
+    /// empty: crates.io's page, or none when `cargo_registry` is set.
+    pub cargo_page: String,
+    /// The same for npm (`npm_registry`).
+    pub npm_page: String,
+    /// The same for PyPI (`pypi_index`).
+    pub pypi_page: String,
 }
+
+/// The public registries' APIs, asked by default.
+pub const PUBLIC_CRATES_IO: &str = "https://crates.io";
+pub const PUBLIC_NPM: &str = "https://registry.npmjs.org";
+pub const PUBLIC_PYPI: &str = "https://pypi.org";
 
 impl Default for InstallCardConfig {
     fn default() -> Self {
         InstallCardConfig {
-            crates_io_url: "https://crates.io".into(),
-            npm_url: "https://registry.npmjs.org".into(),
-            pypi_url: "https://pypi.org".into(),
+            crates_io_url: PUBLIC_CRATES_IO.into(),
+            npm_url: PUBLIC_NPM.into(),
+            pypi_url: PUBLIC_PYPI.into(),
+            cargo_registry: String::new(),
+            npm_registry: String::new(),
+            pypi_index: String::new(),
+            cargo_page: String::new(),
+            npm_page: String::new(),
+            pypi_page: String::new(),
         }
     }
 }

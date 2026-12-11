@@ -4,6 +4,8 @@ import { Link, useLocation } from "react-router-dom";
 import {
   Archive,
   ArrowRight,
+  BadgeAlert,
+  BadgeCheck,
   Bot,
   Building2,
   CalendarDays,
@@ -16,7 +18,6 @@ import {
   Handshake,
   HardDrive,
   History as HistoryIcon,
-  Info,
   Plus,
   Lock,
   Milestone as MilestoneIcon,
@@ -36,6 +37,7 @@ import { day } from "../../components/numbers";
 import { chunk, useChunk } from "../../lazy";
 import { useProjectEvents } from "../../shell/live";
 import { NotificationBell } from "../../components/Notifications";
+import { TONE_ICON } from "../../components/states";
 import { useSession } from "../../session";
 import { useToast } from "../../shell/toast";
 import { attentionQuery, keys } from "../../prefetch";
@@ -601,16 +603,18 @@ type SetAdded = (pkg: Package, added: boolean) => Promise<void>;
 const INSTALL_SHOWN = 3;
 
 /**
- * How to install the project's packages (a public project's): each command its registry says is
- * this project's (the package named like the project first), in a box with Copy; under it the
- * registry, which leads to the package's page, and the version an install gets; and when what
- * the registry names is not the project's own address, the one it was imported or is mirrored
- * from, in a tip beside the registry. Four commands at most are shown whole, else the first
- * three and the others on asking. A Maintainer hides one from visitors (it stays listed for
- * them, after the others) and shows it again; whether the card folds is the visitors' card's.
- * Its Maintainers also see the commands their registry does not confirm, each with why, and why
- * the default branch could not be read whole; they add a package by name (confirmed the same
- * way) and take it back. No card without one, but for them.
+ * How to install the project's packages (a public project's): each command in a box with Copy
+ * (the package named like the project first); under it the registry, which leads to the
+ * package's page, the version an install gets, and "verified" in green when the registry says
+ * the package is this project's (its tip: the address that says so, when it is not the project's
+ * own: where it was imported or is mirrored from), else "not verified" in amber, on its
+ * Maintainers' word (its tip: why). Four commands at most are shown whole, else the first three
+ * and the others on asking. A Maintainer hides one from visitors and shows one: a command its
+ * registry does not verify is hidden until they show it (one added by hand shows at once); a
+ * hidden one stays listed for them, after the others. Its Maintainers also see the commands
+ * never shown (the registry has no such package, withdrew or deprecated it), with why, and why
+ * the default branch could not be read whole; they add a package by name and remove it. No card
+ * without one, but for them.
  */
 export function InstallCard({
   card,
@@ -663,12 +667,15 @@ const REGISTRIES = [
   { value: "npm", label: "npm" },
   { value: "pypi", label: "PyPI" },
 ];
-const USAGES = [
-  { value: "library", label: "A library to add to a project" },
-  { value: "command", label: "A command to install" },
-];
 
-/** A package its README does not name, added by name: shown once its registry says it is this project's. */
+/** How each registry's tool installs a library into a project, and a command for the user. */
+const INSTALLED_WITH: Record<string, { library: string; command: string }> = {
+  cargo: { library: "cargo add", command: "cargo install" },
+  npm: { library: "npm install", command: "npm install -g" },
+  pypi: { library: "uv add", command: "uv tool install" },
+};
+
+/** A package its README does not name, added by name: shown at once, verified once its registry says it is this project's. */
 function AddPackage({ onAdd, onCancel }: { onAdd: SetAdded; onCancel: () => void }) {
   const [name, setName] = useState("");
   const [ecosystem, setEcosystem] = useState("cargo");
@@ -676,6 +683,11 @@ function AddPackage({ onAdd, onCancel }: { onAdd: SetAdded; onCancel: () => void
   const [error, setError] = useState<unknown>(null);
   const [busy, setBusy] = useState(false);
   const registry = REGISTRIES.find((r) => r.value === ecosystem)?.label;
+  const verbs = INSTALLED_WITH[ecosystem];
+  const usages = [
+    { value: "library", label: `${verbs.library}: a library, added to a project` },
+    { value: "command", label: `${verbs.command}: a command-line tool` },
+  ];
   return (
     <form
       className="stack"
@@ -694,21 +706,21 @@ function AddPackage({ onAdd, onCancel }: { onAdd: SetAdded; onCancel: () => void
       }}
     >
       <ErrorBox error={error} />
-      <Field label="Package name" hint={`Shown once ${registry} says the package is this project's.`}>
+      <Field label="Package name" hint={`Shown at once, and marked verified once ${registry} says the package is this project's.`}>
         <input value={name} onChange={(e) => setName(e.target.value)} autoFocus {...AS_TYPED} />
       </Field>
       <Field label="Registry">
         <Select value={ecosystem} onChange={setEcosystem} options={REGISTRIES} label="Registry" />
       </Field>
-      <Field label="What it is">
-        <Select value={usage} onChange={setUsage} options={USAGES} label="What it is" />
+      <Field label="Installed with">
+        <Select value={usage} onChange={setUsage} options={usages} label="Installed with" />
       </Field>
       <FormActions label="Add package" disabled={!name.trim()} busy={busy} onCancel={onCancel} />
     </form>
   );
 }
 
-/** Take back a package added by hand (its command, confirmed or not). */
+/** Remove a package added by hand from the card. */
 function RemoveButton({ pkg, onAdd }: { pkg: Package & { command: string }; onAdd: SetAdded }) {
   const toast = useToast();
   const [busy, setBusy] = useState(false);
@@ -741,26 +753,31 @@ const ADDRESS_FIELD: Record<string, string> = {
   pypi: "[project.urls] in its pyproject.toml",
 };
 
-/** Why a command read is not on the card, in words (its Maintainers only see it). */
+/** A registry's name, leading to the package's page when it has one. */
+function registryLink(r: { registry: string; url?: string | null }, children: ReactNode = r.registry) {
+  return r.url ? (
+    <a href={r.url} target="_blank" rel="noreferrer">
+      {children}
+    </a>
+  ) : (
+    <>{children}</>
+  );
+}
+
+/** Why a command is never on the card, in words (its Maintainers only see it). */
 function reasonText(u: S["InstallUnconfirmed"]): ReactNode {
-  const registry = <a href={u.url} target="_blank" rel="noreferrer">{u.registry}</a>;
+  const registry = registryLink(u);
   switch (u.reason) {
-    case "pending":
-      return <>Not shown yet: waiting for {registry}'s answer</>;
     case "missing":
       return <>Not shown: {u.registry} has no package {u.name}</>;
-    case "no_address":
-      return <>Not shown: {registry} names no address for it. Add this project's to the {ADDRESS_FIELD[u.ecosystem]}</>;
-    case "elsewhere":
-      return <>Not shown: {registry} says it lives at {listAnd(u.addresses)}</>;
     case "yanked":
       return <>Not shown: {u.ecosystem === "pypi" ? <>every file on {registry} was withdrawn</> : <>every version on {registry} is yanked</>}</>;
     case "no_files":
       return <>Not shown: {registry} has no file for it</>;
     case "deprecated":
       return <>Not shown: deprecated on {registry}{u.message && <> ("{u.message}")</>}</>;
-    case "failing":
-      return <>Not shown: {registry} has not answered{u.since && <> for {plural(Math.floor((Date.now() - Date.parse(u.since)) / 86_400_000), "day")}</>}</>;
+    default:
+      return <>Not shown</>;
   }
 }
 
@@ -771,7 +788,7 @@ function incompleteText(why: string) {
   return `The default branch could not be read whole (${why}): commands may be missing.`;
 }
 
-/** A command its registry does not confirm: for its Maintainers, with why. */
+/** A command never on the card: for its Maintainers, with why. */
 function UnconfirmedRow({ u, onAdd }: { u: S["InstallUnconfirmed"]; onAdd?: SetAdded }) {
   return (
     <li className="install-hidden install-unconfirmed">
@@ -781,22 +798,58 @@ function UnconfirmedRow({ u, onAdd }: { u: S["InstallUnconfirmed"]; onAdd?: SetA
       <div className="install-source">
         <span>
           {reasonText(u)}
-          {u.added && <> · added by hand</>}
+          {!u.read && <> · added by hand</>}
         </span>
-        {u.added && onAdd && <RemoveButton pkg={u} onAdd={onAdd} />}
+        {onAdd && !u.read && <RemoveButton pkg={u} onAdd={onAdd} />}
       </div>
     </li>
   );
 }
 
-/** Where a command's registry leads when it is not the project's own address, in words: the
- *  address the project was imported from, or mirrors. */
-function sourceOf(l: S["InstallLine"]) {
-  if (!l.address) return null;
-  return l.via === "mirror" ? `For ${l.address}, which this project mirrors` : `For ${l.address}, where this project was imported from`;
+/** Why a registry does not verify a package it says nothing against, in words. */
+function unverifiedWhy(l: S["InstallLine"]) {
+  switch (l.reason) {
+    case "pending":
+      return `waiting for ${l.registry}'s answer`;
+    case "not_asked":
+      return `this instance does not ask ${l.registry}`;
+    case "failing":
+      return `${l.registry} has not answered`;
+    case "no_address":
+      return `${l.registry} names no address for it`;
+    case "elsewhere":
+      return `${l.registry} says it lives at ${listAnd(l.addresses)}`;
+  }
 }
 
-/** A command; where its registry leads, when not here, in a tip beside the registry. */
+/** What verified a command, or why it is not, in words: the tip of its mark. A Maintainer is
+ *  told where to write the project's address when the registry names none. */
+function verificationText(l: S["InstallLine"], hidden: boolean, maintainer: boolean) {
+  if (l.verified) {
+    if (l.via === "mirror") return `Verified: ${l.registry} names ${l.address}, which this project mirrors`;
+    if (l.via === "import") return `Verified: ${l.registry} names ${l.address}, where this project was imported from`;
+    return `Verified: ${l.registry} names this project as the package's source`;
+  }
+  const why = unverifiedWhy(l);
+  const word = hidden ? "" : " Shown on the word of the project's maintainers.";
+  const hint = maintainer && l.reason === "no_address" ? ` Add this project's address to the ${ADDRESS_FIELD[l.ecosystem]}.` : "";
+  return `Not verified${why ? `: ${why}` : ""}.${word}${hint}`;
+}
+
+/** A command's mark beside its registry: "verified" in green, else "not verified" in amber; what
+ *  verified it, or why not, in its tip. */
+function VerifiedMark({ l, hidden, maintainer }: { l: S["InstallLine"]; hidden: boolean; maintainer: boolean }) {
+  const tip = verificationText(l, hidden, maintainer);
+  const [Icon, tone, word] = l.verified ? [BadgeCheck, TONE_ICON.ok, "verified"] : [BadgeAlert, TONE_ICON.warn, "not verified"];
+  return (
+    <span className={`install-mark ${l.verified ? "install-verified" : "install-unverified"} ${tone}`} tabIndex={0} title={tip}>
+      <Icon size={13} aria-hidden /> {word}
+      <span className="visually-hidden">: {tip}</span>
+    </span>
+  );
+}
+
+/** A command; what verified it, or why not, in a tip on its mark beside the registry. */
 function InstallRow({
   l,
   hidden,
@@ -810,7 +863,6 @@ function InstallRow({
 }) {
   const [copied, copy, shown] = useCopy<HTMLElement>();
   const [busy, setBusy] = useState(false);
-  const from = sourceOf(l);
   const toggle = async () => {
     if (!onHide) return;
     setBusy(true);
@@ -827,19 +879,17 @@ function InstallRow({
       </div>
       <div className="install-source">
         <span>
-          <a href={l.url} target="_blank" rel="noreferrer">
-            {l.registry}
-            {l.version && <> · {l.version}</>}
-          </a>
-          {from && (
-            <span className="install-via" tabIndex={0} title={from}>
-              <Info size={13} aria-hidden />
-            </span>
+          {registryLink(
+            l,
+            <>
+              {l.registry}
+              {l.version && <> · {l.version}</>}
+            </>,
           )}
-          {hidden && <> · hidden from visitors</>}
-          {l.added && onAdd && <> · added by hand</>}
+          <VerifiedMark l={l} hidden={hidden} maintainer={!!onAdd} />
+          {!l.read && onAdd && <> · added by hand</>}
         </span>
-        {l.added && onAdd && <RemoveButton pkg={l} onAdd={onAdd} />}
+        {!l.read && onAdd && <RemoveButton pkg={l} onAdd={onAdd} />}
         {onHide && (
           <button
             type="button"

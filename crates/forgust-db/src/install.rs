@@ -1,6 +1,6 @@
 //! The Install card (the Overview): the commands read from a public project's default branch,
-//! what the package registries last answered about their names, and the commands a Maintainer
-//! hid.
+//! what the package registries last answered about their names, the packages a Maintainer
+//! added, and what they chose to hide or show.
 
 use chrono::{DateTime, Utc};
 use serde_json::Value;
@@ -28,12 +28,12 @@ pub struct NewLine {
     pub ecosystem: String,
     pub name: String,
     pub usage: String,
-    pub command: String,
 }
 
 /// Record what was read at `commit_sha`: its commands replace the project's, in their order,
 /// followed by those of the packages a Maintainer added (see [`sync_added`]).
 pub async fn record(conn: &mut PgConnection, project_id: i64, commit_sha: &str, incomplete: Option<&str>, lines: &[NewLine]) -> Result<()> {
+    lock(conn, project_id).await?;
     sqlx::query!(
         "INSERT INTO install_reads (project_id, commit_sha, incomplete) VALUES ($1, $2, $3)
          ON CONFLICT (project_id) DO UPDATE SET commit_sha = EXCLUDED.commit_sha, incomplete = EXCLUDED.incomplete, read_at = now()",
@@ -46,18 +46,27 @@ pub async fn record(conn: &mut PgConnection, project_id: i64, commit_sha: &str, 
     sqlx::query!("DELETE FROM install_lines WHERE project_id = $1", project_id).execute(&mut *conn).await?;
     let column = |f: fn(&NewLine) -> &String| lines.iter().map(|l| f(l).clone()).collect::<Vec<String>>();
     sqlx::query!(
-        "INSERT INTO install_lines (project_id, position, ecosystem, name, usage, command)
-         SELECT $1, l.position::int, l.ecosystem, l.name, l.usage, l.command
-           FROM UNNEST($2::text[], $3::text[], $4::text[], $5::text[]) WITH ORDINALITY AS l (ecosystem, name, usage, command, position)",
+        "INSERT INTO install_lines (project_id, position, ecosystem, name, usage)
+         SELECT $1, l.position::int, l.ecosystem, l.name, l.usage
+           FROM UNNEST($2::text[], $3::text[], $4::text[]) WITH ORDINALITY AS l (ecosystem, name, usage, position)",
         project_id,
         &column(|l| &l.ecosystem),
         &column(|l| &l.name),
-        &column(|l| &l.usage),
-        &column(|l| &l.command)
+        &column(|l| &l.usage)
     )
     .execute(&mut *conn)
     .await?;
     sync_added(conn, project_id).await
+}
+
+/// Hold the project's card until the transaction ends: its writes number its lines one after
+/// the other (a read, a package added or taken back).
+async fn lock(conn: &mut PgConnection, project_id: i64) -> Result<()> {
+    sqlx::query("SELECT pg_advisory_xact_lock(hashtextextended($1, 0))")
+        .bind(format!("install-card:{project_id}"))
+        .execute(&mut *conn)
+        .await?;
+    Ok(())
 }
 
 /// The commands of the packages a Maintainer added, after those read: each one no command
@@ -65,10 +74,10 @@ pub async fn record(conn: &mut PgConnection, project_id: i64, commit_sha: &str, 
 pub async fn sync_added(conn: &mut PgConnection, project_id: i64) -> Result<()> {
     sqlx::query!("DELETE FROM install_lines WHERE project_id = $1 AND added", project_id).execute(&mut *conn).await?;
     sqlx::query!(
-        "INSERT INTO install_lines (project_id, position, ecosystem, name, usage, command, added)
+        "INSERT INTO install_lines (project_id, position, ecosystem, name, usage, added)
          SELECT $1, (SELECT coalesce(max(position), 0) FROM install_lines WHERE project_id = $1)
                     + (row_number() OVER (ORDER BY a.added_at, a.ecosystem, a.name, a.usage))::int,
-                a.ecosystem, a.name, a.usage, a.command, true
+                a.ecosystem, a.name, a.usage, true
            FROM install_added a
           WHERE a.project_id = $1
             AND NOT EXISTS (SELECT 1 FROM install_lines l
@@ -85,20 +94,19 @@ pub struct NewAdded<'a> {
     pub ecosystem: &'a str,
     pub name: &'a str,
     pub usage: &'a str,
-    pub command: &'a str,
     pub added_by: i64,
 }
 
 /// Add a package to the project's card; false: it was already.
 pub async fn add(conn: &mut PgConnection, project_id: i64, a: &NewAdded<'_>) -> Result<bool> {
+    lock(conn, project_id).await?;
     let added = sqlx::query!(
-        "INSERT INTO install_added (project_id, ecosystem, name, usage, command, added_by) VALUES ($1, $2, $3, $4, $5, $6)
+        "INSERT INTO install_added (project_id, ecosystem, name, usage, added_by) VALUES ($1, $2, $3, $4, $5)
          ON CONFLICT DO NOTHING",
         project_id,
         a.ecosystem,
         a.name,
         a.usage,
-        a.command,
         a.added_by
     )
     .execute(&mut *conn)
@@ -113,6 +121,7 @@ pub async fn add(conn: &mut PgConnection, project_id: i64, a: &NewAdded<'_>) -> 
 
 /// Take back a package a Maintainer added; false: it was not.
 pub async fn remove_added(conn: &mut PgConnection, project_id: i64, ecosystem: &str, name: &str, usage: &str) -> Result<bool> {
+    lock(conn, project_id).await?;
     let removed = sqlx::query!(
         "DELETE FROM install_added WHERE project_id = $1 AND ecosystem = $2 AND name = $3 AND usage = $4",
         project_id,
@@ -141,7 +150,6 @@ pub struct Line {
     pub ecosystem: String,
     pub name: String,
     pub usage: String,
-    pub command: String,
     /// The registry has the name; `None`: it never answered.
     pub found: Option<bool>,
     pub version: Option<String>,
@@ -150,22 +158,27 @@ pub struct Line {
     pub answered_at: Option<DateTime<Utc>>,
     pub tried_at: Option<DateTime<Utc>>,
     pub failing_since: Option<DateTime<Utc>>,
-    pub hidden: bool,
-    /// A Maintainer added its package (it may be read from the default branch too).
+    /// What a Maintainer chose: shown (their word, verified or not) or hidden; `None`: nothing.
+    pub shown: Option<bool>,
+    /// A Maintainer added its package, or chose to show it (it may be read from the default
+    /// branch too).
     pub added: bool,
+    /// Read from the default branch (else only added by hand).
+    pub read: bool,
 }
 
 /// A project's commands, in their order.
 pub async fn lines(e: impl PgExecutor<'_>, project_id: i64) -> Result<Vec<Line>> {
     sqlx::query_as!(
         Line,
-        r#"SELECT l.ecosystem, l.name, l.usage, l.command, a.found, a.version, coalesce(a.urls, '{}') AS "urls!", a.unusable,
-                  a.answered_at, a.tried_at AS "tried_at?", a.failing_since, (h.name IS NOT NULL) AS "hidden!",
+        r#"SELECT l.ecosystem, l.name, l.usage, a.found, a.version, coalesce(a.urls, '{}') AS "urls!", a.unusable,
+                  a.answered_at, a.tried_at AS "tried_at?", a.failing_since, v.shown AS "shown?",
                   EXISTS (SELECT 1 FROM install_added d
-                           WHERE d.project_id = l.project_id AND d.ecosystem = l.ecosystem AND d.name = l.name AND d.usage = l.usage) AS "added!"
+                           WHERE d.project_id = l.project_id AND d.ecosystem = l.ecosystem AND d.name = l.name AND d.usage = l.usage) AS "added!",
+                  NOT l.added AS "read!"
              FROM install_lines l
              LEFT JOIN registry_answers a ON a.ecosystem = l.ecosystem AND a.name = l.name
-             LEFT JOIN install_hidden h ON h.project_id = l.project_id AND h.ecosystem = l.ecosystem AND h.name = l.name
+             LEFT JOIN install_visibility v ON v.project_id = l.project_id AND v.ecosystem = l.ecosystem AND v.name = l.name
             WHERE l.project_id = $1
             ORDER BY l.position"#,
         project_id
@@ -174,11 +187,13 @@ pub async fn lines(e: impl PgExecutor<'_>, project_id: i64) -> Result<Vec<Line>>
     .await
 }
 
-/// A name to ask a registry about, with the ETag of its last answer.
+/// A name to ask a registry about, with the ETag of its last answer and what it said could
+/// not be installed (an answer the server can no longer read is asked for whole).
 pub struct Stale {
     pub ecosystem: String,
     pub name: String,
     pub etag: Option<String>,
+    pub unusable: Option<Value>,
 }
 
 /// The names of a project's commands to ask their registry about (one of `ecosystems`): never
@@ -187,7 +202,7 @@ pub struct Stale {
 pub async fn stale(e: impl PgExecutor<'_>, project_id: i64, ecosystems: &[String]) -> Result<Vec<Stale>> {
     sqlx::query_as!(
         Stale,
-        r#"SELECT l.ecosystem AS "ecosystem!", l.name AS "name!", max(a.etag) AS etag
+        r#"SELECT l.ecosystem AS "ecosystem!", l.name AS "name!", max(a.etag) AS etag, (array_agg(a.unusable))[1] AS unusable
              FROM install_lines l
              LEFT JOIN registry_answers a ON a.ecosystem = l.ecosystem AND a.name = l.name
             WHERE l.project_id = $1 AND l.ecosystem = ANY($2)
@@ -263,23 +278,21 @@ pub async fn failed(e: impl PgExecutor<'_>, ecosystem: &str, name: &str) -> Resu
     Ok(())
 }
 
-/// Hide a project's command of that package, or show it again: whether that changed anything.
-pub async fn set_hidden(e: impl PgExecutor<'_>, project_id: i64, ecosystem: &str, name: &str, by: i64, hidden: bool) -> Result<bool> {
-    let done = if hidden {
-        sqlx::query!(
-            "INSERT INTO install_hidden (project_id, ecosystem, name, hidden_by) VALUES ($1, $2, $3, $4) ON CONFLICT DO NOTHING",
-            project_id,
-            ecosystem,
-            name,
-            by
-        )
-        .execute(e)
-        .await?
-    } else {
-        sqlx::query!("DELETE FROM install_hidden WHERE project_id = $1 AND ecosystem = $2 AND name = $3", project_id, ecosystem, name)
-            .execute(e)
-            .await?
-    };
+/// Hide a project's command of that package from visitors, or show it (a Maintainer's word,
+/// whatever its registry says): whether that changed anything.
+pub async fn set_shown(e: impl PgExecutor<'_>, project_id: i64, ecosystem: &str, name: &str, by: i64, shown: bool) -> Result<bool> {
+    let done = sqlx::query!(
+        "INSERT INTO install_visibility (project_id, ecosystem, name, shown, set_by) VALUES ($1, $2, $3, $4, $5)
+         ON CONFLICT (project_id, ecosystem, name) DO UPDATE SET shown = EXCLUDED.shown, set_by = EXCLUDED.set_by, set_at = now()
+          WHERE install_visibility.shown IS DISTINCT FROM EXCLUDED.shown",
+        project_id,
+        ecosystem,
+        name,
+        shown,
+        by
+    )
+    .execute(e)
+    .await?;
     Ok(done.rows_affected() > 0)
 }
 

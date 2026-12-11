@@ -158,6 +158,8 @@ async fn commands_their_registry_confirms(pool: sqlx::PgPool) {
     assert_eq!(commands(&card["lines"]), ["cargo install tool", "npm install @acme/widget", "uv add pytool"], "{card}");
     let tool = &card["lines"][0];
     assert_eq!((tool["registry"].as_str(), tool["url"].as_str()), (Some("crates.io"), Some("https://crates.io/crates/tool")));
+    assert_eq!((tool["verified"].as_bool(), tool["read"].as_bool(), tool["added"].as_bool()), (Some(true), Some(true), Some(false)));
+    assert!(tool["reason"].is_null(), "{tool}");
     assert_eq!((tool["version"].as_str(), tool["usage"].as_str(), tool["via"].as_str()), (Some("1.2.0"), Some("command"), Some("project")));
     assert!(tool["address"].is_null(), "{tool}");
     assert_eq!(card["lines"][1]["url"], "https://www.npmjs.com/package/@acme/widget");
@@ -232,7 +234,9 @@ async fn what_the_registries_say_later(pool: sqlx::PgPool) {
     let again: Vec<Asked> = registry.asked().into_iter().skip(before).collect();
     let mut etags: Vec<&str> = again.iter().filter_map(|a| a.etag.as_deref()).collect();
     etags.sort();
-    assert_eq!(etags, ["\"c1\"", "\"n1\"", "\"p1\""], "{again:?}");
+    // PyPI's files come from its Index API, whose changes (a file yanked) its ETag does not
+    // cover: asked whole
+    assert_eq!(etags, ["\"c1\"", "\"n1\""], "{again:?}");
     let fresh: i64 = sqlx::query_scalar("SELECT count(*) FROM registry_answers WHERE answered_at > now() - interval '1 hour'")
         .fetch_one(&srv.state.db)
         .await
@@ -252,9 +256,8 @@ async fn what_the_registries_say_later(pool: sqlx::PgPool) {
     assert_eq!(commands(&owner.ok_get(&path).await["lines"]), ["npm install @acme/widget", "uv add pytool"]);
     // its Maintainers are told why, visitors nothing
     let card = owner.ok_get(&path).await;
-    assert_eq!((card["unconfirmed"][0]["name"].as_str(), card["unconfirmed"][0]["reason"].as_str()), (Some("tool"), Some("failing")));
-    assert!(card["unconfirmed"][0]["since"].is_string(), "{card}");
-    assert_eq!(Client::new(&srv.base).ok_get(&path).await["unconfirmed"], json!([]));
+    assert_eq!((card["hidden"][0]["name"].as_str(), card["hidden"][0]["reason"].as_str()), (Some("tool"), Some("failing")));
+    assert_eq!(Client::new(&srv.base).ok_get(&path).await["hidden"], json!([]));
 
     // the crate now leads to another repository: not this project's, unless it was imported from there
     registry.set(
@@ -276,11 +279,14 @@ async fn what_the_registries_say_later(pool: sqlx::PgPool) {
     wait_jobs(&srv.state).await;
     let card = owner.ok_get(&path).await;
     assert_eq!(card["lines"], json!([]));
+    // someone else's: hidden until a Maintainer shows it; deprecated or missing: never shown
+    let tool = &card["hidden"][0];
+    assert_eq!((tool["name"].as_str(), tool["reason"].as_str()), (Some("tool"), Some("elsewhere")), "{card}");
+    assert_eq!(tool["addresses"], json!(["github.com/someone/else"]));
     let why: Vec<(&str, &str)> =
         card["unconfirmed"].as_array().unwrap().iter().map(|u| (u["name"].as_str().unwrap(), u["reason"].as_str().unwrap())).collect();
-    assert_eq!(why, [("tool", "elsewhere"), ("@acme/widget", "deprecated"), ("pytool", "missing")]);
-    assert_eq!(card["unconfirmed"][0]["addresses"], json!(["github.com/someone/else"]));
-    assert_eq!(card["unconfirmed"][1]["message"], "use @acme/widget2");
+    assert_eq!(why, [("@acme/widget", "deprecated"), ("pytool", "missing")]);
+    assert_eq!(card["unconfirmed"][0]["message"], "use @acme/widget2");
     let failing: Option<chrono::DateTime<chrono::Utc>> =
         sqlx::query_scalar("SELECT failing_since FROM registry_answers WHERE name = 'tool'").fetch_one(&srv.state.db).await.unwrap();
     assert!(failing.is_none(), "an answer ends the failures");
@@ -401,13 +407,15 @@ async fn what_maintainers_are_told(pool: sqlx::PgPool) {
     let path = format!("/api/v1/projects/{id}/install");
     let card = owner.ok_get(&path).await;
     assert_eq!(commands(&card["lines"]), ["cargo install tool", "npm install @acme/widget"], "{card}");
-    let pytool = &card["unconfirmed"][0];
+    // hidden from visitors until a Maintainer shows it
+    let pytool = &card["hidden"][0];
     assert_eq!((pytool["command"].as_str(), pytool["reason"].as_str()), (Some("uv add pytool"), Some("no_address")));
     assert_eq!((pytool["registry"].as_str(), pytool["url"].as_str()), (Some("PyPI"), Some("https://pypi.org/project/pytool/")));
+    assert_eq!((pytool["verified"].as_bool(), pytool["read"].as_bool()), (Some(false), Some(true)));
     assert!(card["incomplete"].is_null(), "{card}");
     let visitor = Client::new(&srv.base);
     let seen = visitor.ok_get(&path).await;
-    assert_eq!((seen["unconfirmed"].clone(), seen["incomplete"].clone()), (json!([]), Value::Null));
+    assert_eq!((seen["unconfirmed"].clone(), seen["hidden"].clone(), seen["incomplete"].clone()), (json!([]), json!([]), Value::Null));
 
     // a README over 4 MiB: nothing is read, and the Maintainer is told why
     let work = srv.work_dir("tools");
@@ -420,8 +428,9 @@ async fn what_maintainers_are_told(pool: sqlx::PgPool) {
     assert!(visitor.ok_get(&path).await["incomplete"].is_null());
 }
 
-/// A Maintainer adds a package the README does not name: shown once its registry says it is
-/// this project's, kept across pushes, taken back. Not on a private project.
+/// A Maintainer adds a package the README does not name: shown at once, unverified, then
+/// verified once its registry says it is this project's; someone else's shown unverified, one
+/// its registry lacks not at all; kept across pushes, taken back. Not on a private project.
 #[sqlx::test(migrator = "forgust_db::MIGRATOR")]
 async fn packages_added_by_hand(pool: sqlx::PgPool) {
     let (registry, url) = Registry::start().await;
@@ -436,29 +445,43 @@ async fn packages_added_by_hand(pool: sqlx::PgPool) {
     wait_jobs(&srv.state).await;
     let path = format!("/api/v1/projects/{id}/install");
     let add = |name: &str, added: bool| json!({ "ecosystem": "cargo", "name": name, "usage": "library", "added": added });
+    let line = |card: &Value, name: &str| card["lines"].as_array().unwrap().iter().find(|l| l["name"] == name).cloned();
     let card = owner.ok_get(&path).await;
     assert_eq!(card["editable"], true);
-    assert_eq!(Client::new(&srv.base).ok_get(&path).await["editable"], false);
+    let visitor = Client::new(&srv.base);
+    assert_eq!(visitor.ok_get(&path).await["editable"], false);
 
-    // pending until its registry answers, then on the card for everyone
+    // on the card at once, unverified while its registry has not answered; then verified
     let card = owner.ok_put(&format!("{path}/added"), add("tool-util", true)).await;
-    assert!(card["unconfirmed"].as_array().unwrap().iter().any(|u| u["name"] == "tool-util" && u["added"] == true), "{card}");
+    let util = line(&card, "tool-util").expect("shown at once");
+    assert_eq!((util["verified"].as_bool(), util["reason"].as_str(), util["read"].as_bool()), (Some(false), Some("pending"), Some(false)));
     wait_jobs(&srv.state).await;
     let all = ["cargo install tool", "npm install @acme/widget", "uv add pytool", "cargo add tool-util"];
     let card = owner.ok_get(&path).await;
     assert_eq!(commands(&card["lines"]), all, "{card}");
     assert_eq!((card["lines"][3]["added"].as_bool(), card["lines"][0]["added"].as_bool()), (Some(true), Some(false)));
-    let visitor = Client::new(&srv.base);
+    assert_eq!((card["lines"][3]["verified"].as_bool(), card["lines"][3]["version"].as_str()), (Some(true), Some("1.0.0")));
     assert_eq!(commands(&visitor.ok_get(&path).await["lines"]), all);
 
-    // someone else's package: not shown, and its Maintainers told why
+    // someone else's package: their word, shown unverified to everyone, saying where it leads
     owner.ok_put(&format!("{path}/added"), add("stranger", true)).await;
     wait_jobs(&srv.state).await;
+    let with_stranger = [&all[..], &["cargo add stranger"]].concat();
+    let card = visitor.ok_get(&path).await;
+    assert_eq!(commands(&card["lines"]), with_stranger, "{card}");
+    let stranger = line(&card, "stranger").unwrap();
+    assert_eq!((stranger["verified"].as_bool(), stranger["reason"].as_str()), (Some(false), Some("elsewhere")));
+    assert_eq!(stranger["addresses"], json!(["github.com/someone/else"]));
+    assert!(stranger["via"].is_null(), "{stranger}");
+
+    // one its registry does not have (anyone could take the name): never shown, its Maintainers told why
+    owner.ok_put(&format!("{path}/added"), add("ghost", true)).await;
+    wait_jobs(&srv.state).await;
     let card = owner.ok_get(&path).await;
-    assert_eq!(commands(&card["lines"]), all);
-    let stranger = card["unconfirmed"].as_array().unwrap().iter().find(|u| u["name"] == "stranger").unwrap().clone();
-    assert_eq!((stranger["reason"].as_str(), stranger["added"].as_bool()), (Some("elsewhere"), Some(true)));
-    assert_eq!(commands(&visitor.ok_get(&path).await["lines"]), all);
+    assert_eq!(commands(&card["lines"]), with_stranger);
+    let ghost = card["unconfirmed"].as_array().unwrap().iter().find(|u| u["name"] == "ghost").unwrap().clone();
+    assert_eq!((ghost["reason"].as_str(), ghost["added"].as_bool()), (Some("missing"), Some(true)));
+    assert_eq!(commands(&visitor.ok_get(&path).await["lines"]), with_stranger);
 
     // a push reads the default branch again: what was added stays
     let work = srv.work_dir("tools");
@@ -470,15 +493,16 @@ async fn packages_added_by_hand(pool: sqlx::PgPool) {
     must(git(&work, &["commit", "-qam", "more soon"]).await);
     must(git(&work, &["push", "-q", &srv.http_url("olivia", "olivia/tools"), "main"]).await);
     wait_jobs(&srv.state).await;
-    assert_eq!(commands(&owner.ok_get(&path).await["lines"]), all);
+    assert_eq!(commands(&owner.ok_get(&path).await["lines"]), with_stranger);
 
     // one the README names too: still read from it once taken back
     let card =
         owner.ok_put(&format!("{path}/added"), json!({ "ecosystem": "cargo", "name": "tool", "usage": "command", "added": true })).await;
     assert_eq!((card["lines"][0]["command"].as_str(), card["lines"][0]["added"].as_bool()), (Some("cargo install tool"), Some(true)));
+    assert_eq!(card["lines"][0]["read"], true);
     let card =
         owner.ok_put(&format!("{path}/added"), json!({ "ecosystem": "cargo", "name": "tool", "usage": "command", "added": false })).await;
-    assert_eq!(commands(&card["lines"]), all);
+    assert_eq!(commands(&card["lines"]), with_stranger);
     assert_eq!(card["lines"][0]["added"], false);
 
     // a name no registry can have, someone who is not a Maintainer: refused
@@ -487,11 +511,12 @@ async fn packages_added_by_hand(pool: sqlx::PgPool) {
     assert_eq!(rita.put(&format!("{path}/added"), add("rita-tool", true)).await.0, 403);
 
     // taken back, and traced
+    owner.ok_put(&format!("{path}/added"), add("stranger", false)).await;
     let card = owner.ok_put(&format!("{path}/added"), add("tool-util", false)).await;
     assert_eq!(commands(&card["lines"]), &all[..3]);
-    assert_eq!(srv.audit_events("install_package_added").await.len(), 3);
+    assert_eq!(srv.audit_events("install_package_added").await.len(), 4);
     let removed = srv.audit_events("install_package_removed").await;
-    assert_eq!(removed.len(), 2);
+    assert_eq!(removed.len(), 3);
     assert!(removed.iter().any(|r| r.2["name"] == "tool-util"));
 
     // not on a private project's card
@@ -499,4 +524,136 @@ async fn packages_added_by_hand(pool: sqlx::PgPool) {
     let (status, _) = owner.put(&format!("/api/v1/projects/{private}/install/added"), add("tool-util", true)).await;
     assert_eq!(status, 400);
     assert_eq!(owner.ok_get(&format!("/api/v1/projects/{private}/install")).await["editable"], false);
+}
+
+/// A command read that its registry does not verify: hidden from visitors until its Maintainers
+/// show it, then "not verified"; hidden again. One its registry deprecated never shows.
+#[sqlx::test(migrator = "forgust_db::MIGRATOR")]
+async fn commands_read_maintainers_show(pool: sqlx::PgPool) {
+    let (registry, url) = Registry::start().await;
+    let srv = server(pool, &url).await;
+    let owner = srv.user("olivia", false).await;
+    registry.confirm_all(&format!("{}/olivia/tools", srv.base));
+    // PyPI names no address, npm's is deprecated
+    registry.set("/pypi/pytool/json", 200, json!({ "info": { "version": "0.3" } }), "\"p2\"");
+    registry.set("/@acme%2fwidget/latest", 200, json!({ "version": "2.0.1", "deprecated": "gone" }), "\"n2\"");
+    let id = push_tools(&srv, &owner, "tools", "public").await;
+    wait_jobs(&srv.state).await;
+    let path = format!("/api/v1/projects/{id}/install");
+    let card = owner.ok_get(&path).await;
+    assert_eq!(commands(&card["lines"]), ["cargo install tool"], "{card}");
+    assert_eq!(commands(&card["hidden"]), ["uv add pytool"]);
+    assert_eq!(commands(&card["unconfirmed"]), ["npm install @acme/widget"]);
+
+    let show = |name: &str, eco: &str, shown: bool| json!({ "ecosystem": eco, "name": name, "hidden": !shown });
+    owner.ok_put(&format!("{path}/hidden"), show("pytool", "pypi", true)).await;
+    let card = Client::new(&srv.base).ok_get(&path).await;
+    assert_eq!(commands(&card["lines"]), ["cargo install tool", "uv add pytool"], "{card}");
+    let pytool = &card["lines"][1];
+    assert_eq!(
+        (pytool["verified"].as_bool(), pytool["reason"].as_str(), pytool["added"].as_bool(), pytool["version"].as_str()),
+        (Some(false), Some("no_address"), Some(false), Some("0.3"))
+    );
+    // their word does not use up what they may add by hand
+    assert_eq!(forgust_db::install::added_count(&srv.state.db, id).await.unwrap(), 0);
+    // the deprecated one: shown on nobody's word
+    owner.ok_put(&format!("{path}/hidden"), show("@acme/widget", "npm", true)).await;
+    assert_eq!(commands(&owner.ok_get(&path).await["unconfirmed"]), ["npm install @acme/widget"]);
+
+    // hidden again
+    let card = owner.ok_put(&format!("{path}/hidden"), show("pytool", "pypi", false)).await;
+    assert_eq!((commands(&card["lines"]), commands(&card["hidden"])), (vec!["cargo install tool"], vec!["uv add pytool"]));
+    assert_eq!(commands(&Client::new(&srv.base).ok_get(&path).await["lines"]), ["cargo install tool"]);
+}
+
+/// An instance that asks no registry, with registries of its own: the commands install from
+/// them, hidden from visitors until a Maintainer shows them, then "not verified".
+#[sqlx::test(migrator = "forgust_db::MIGRATOR")]
+async fn registries_not_asked_and_of_the_instance(pool: sqlx::PgPool) {
+    let srv = TestServer::start_with(pool, |c| {
+        // tests/common asks no registry
+        c.install_card.cargo_registry = "corp".into();
+        c.install_card.cargo_page = "https://cargo.corp.example/crates/{name}".into();
+        c.install_card.npm_registry = "https://npm.corp.example/".into();
+        c.install_card.pypi_index = "https://pypi.corp.example/simple/".into();
+    })
+    .await;
+    let owner = srv.user("olivia", false).await;
+    let id = push_tools(&srv, &owner, "tools", "public").await;
+    wait_jobs(&srv.state).await;
+    let path = format!("/api/v1/projects/{id}/install");
+    let card = owner.ok_get(&path).await;
+    assert_eq!((card["lines"].clone(), card["unconfirmed"].clone()), (json!([]), json!([])), "{card}");
+    assert_eq!(
+        commands(&card["hidden"]),
+        [
+            "cargo install --registry corp tool",
+            "npm install --registry https://npm.corp.example/ @acme/widget",
+            "uv add --default-index https://pypi.corp.example/simple/ pytool"
+        ]
+    );
+    let h = card["hidden"].as_array().unwrap();
+    assert!(h.iter().all(|l| l["reason"] == "not_asked" && l["verified"] == false), "{card}");
+    assert_eq!((h[0]["registry"].as_str(), h[0]["url"].as_str()), (Some("corp"), Some("https://cargo.corp.example/crates/tool")));
+    assert_eq!((h[1]["registry"].as_str(), h[1]["url"].clone()), (Some("npm.corp.example"), Value::Null));
+    assert_eq!(Client::new(&srv.base).ok_get(&path).await["lines"], json!([]));
+
+    // shown: to visitors, unverified, waiting for nothing
+    owner.ok_put(&format!("{path}/hidden"), json!({ "ecosystem": "cargo", "name": "tool", "hidden": false })).await;
+    wait_jobs(&srv.state).await;
+    let card = Client::new(&srv.base).ok_get(&path).await;
+    assert_eq!(commands(&card["lines"]), ["cargo install --registry corp tool"], "{card}");
+    let tool = &card["lines"][0];
+    assert_eq!(
+        (tool["verified"].as_bool(), tool["reason"].as_str(), tool["version"].clone()),
+        (Some(false), Some("not_asked"), Value::Null)
+    );
+    let asked: i64 = sqlx::query_scalar("SELECT count(*) FROM registry_answers").fetch_one(&srv.state.db).await.unwrap();
+    assert_eq!(asked, 0);
+}
+
+/// An answer this server can no longer read is asked for whole (no ETag), and read again.
+#[sqlx::test(migrator = "forgust_db::MIGRATOR")]
+async fn an_answer_no_longer_read_is_asked_again(pool: sqlx::PgPool) {
+    let (registry, url) = Registry::start().await;
+    let srv = server(pool, &url).await;
+    let owner = srv.user("olivia", false).await;
+    registry.confirm_all(&format!("{}/olivia/tools", srv.base));
+    let id = push_tools(&srv, &owner, "tools", "public").await;
+    wait_jobs(&srv.state).await;
+    let path = format!("/api/v1/projects/{id}/install");
+    sqlx::query("UPDATE registry_answers SET unusable = '{\"from\": \"an older Forgust\"}' WHERE name = 'tool'")
+        .execute(&srv.state.db)
+        .await
+        .unwrap();
+    assert!(!commands(&owner.ok_get(&path).await["lines"]).contains(&"cargo install tool"));
+    age_answers(&srv).await;
+    let before = registry.asked().len();
+    owner.ok_get(&path).await;
+    wait_jobs(&srv.state).await;
+    let again: Vec<Asked> = registry.asked().into_iter().skip(before).collect();
+    let tool = again.iter().find(|a| a.path == "/api/v1/crates/tool").unwrap();
+    assert!(tool.etag.is_none(), "{again:?}");
+    assert!(again.iter().any(|a| a.path == "/@acme%2fwidget/latest" && a.etag.is_some()), "{again:?}");
+    assert_eq!(commands(&owner.ok_get(&path).await["lines"])[0], "cargo install tool");
+}
+
+/// Maintainers adding packages at the same moment: each added, none refused.
+#[sqlx::test(migrator = "forgust_db::MIGRATOR")]
+async fn packages_added_at_once(pool: sqlx::PgPool) {
+    let (registry, url) = Registry::start().await;
+    let srv = server(pool, &url).await;
+    let owner = srv.user("olivia", false).await;
+    registry.confirm_all(&format!("{}/olivia/tools", srv.base));
+    let id = push_tools(&srv, &owner, "tools", "public").await;
+    wait_jobs(&srv.state).await;
+    let path = format!("/api/v1/projects/{id}/install/added");
+    let add = |name: &str| json!({ "ecosystem": "cargo", "name": name, "usage": "library", "added": true });
+    let names = ["one", "two", "three", "four", "five", "six"];
+    let puts = names.iter().map(|n| owner.put(&path, add(n)));
+    let done = futures::future::join_all(puts).await;
+    assert!(done.iter().all(|(status, _)| *status == 200), "{done:?}");
+    let card = owner.ok_get(&format!("/api/v1/projects/{id}/install")).await;
+    let shown = card["lines"].as_array().unwrap().iter().filter(|l| l["read"] == false).count();
+    assert_eq!(shown, names.len(), "{card}");
 }

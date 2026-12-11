@@ -1,0 +1,17 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO install_lines (project_id, position, ecosystem, name, usage)\n         SELECT $1, l.position::int, l.ecosystem, l.name, l.usage\n           FROM UNNEST($2::text[], $3::text[], $4::text[]) WITH ORDINALITY AS l (ecosystem, name, usage, position)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Int8",
+        "TextArray",
+        "TextArray",
+        "TextArray"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "86882fa3a390ccb12979ca7a67098b4735f3da1205b2d3b73e6471261f0503f2"
+}

@@ -14,8 +14,8 @@ import * as charts from "../components/charts";
 import { ActivityCard, InstallCard } from "./project/Overview";
 import { bytes, type S } from "../api/client";
 
-/** The Install card's commands: one confirmed by the project's own address, one by the address
- *  it was imported from. */
+/** The Install card's commands: one verified by the project's own address, one by the address
+ *  it was imported from, one its Maintainers vouch for that the registry does not verify. */
 const INSTALL_TOOL: S["InstallLine"] = {
   ecosystem: "cargo",
   name: "shop-cli",
@@ -24,9 +24,12 @@ const INSTALL_TOOL: S["InstallLine"] = {
   registry: "crates.io",
   url: "#ui",
   version: "1.4.2",
+  verified: true,
+  addresses: [],
   via: "project",
   address: null,
   added: false,
+  read: true,
 };
 const INSTALL_WIDGET: S["InstallLine"] = {
   ecosystem: "npm",
@@ -36,22 +39,54 @@ const INSTALL_WIDGET: S["InstallLine"] = {
   registry: "npm",
   url: "#ui",
   version: "2.0.0",
+  verified: true,
+  addresses: [],
   via: "import",
   address: "github.com/acme/shop",
   added: false,
+  read: true,
+};
+const INSTALL_VOUCHED: S["InstallLine"] = {
+  ...INSTALL_TOOL,
+  name: "shop-util",
+  usage: "library",
+  command: "cargo add shop-util",
+  version: "0.9.0",
+  verified: false,
+  reason: "no_address",
+  via: null,
+  added: true,
+  read: false,
 };
 
-/** What its Maintainers see of a command its registry does not confirm: PyPI names no address. */
-const INSTALL_UNCONFIRMED: S["InstallUnconfirmed"] = {
+/** What its Maintainers see of a command its registry does not verify, hidden until they show it:
+ *  PyPI names no address. */
+const INSTALL_UNVERIFIED: S["InstallLine"] = {
+  ...INSTALL_TOOL,
   ecosystem: "pypi",
   name: "shop",
   usage: "library",
   command: "uv add shop",
   registry: "PyPI",
-  url: "#ui",
+  version: "0.3.0",
+  verified: false,
   reason: "no_address",
+  via: null,
+};
+
+/** And of one never shown: deprecated on npm. */
+const INSTALL_UNCONFIRMED: S["InstallUnconfirmed"] = {
+  ecosystem: "npm",
+  name: "shop-legacy",
+  usage: "library",
+  command: "npm install shop-legacy",
+  registry: "npm",
+  url: "#ui",
+  reason: "deprecated",
+  message: "use @acme/shop",
   addresses: [],
   added: false,
+  read: true,
 };
 
 /** A monorepo's packages, each confirmed by the address the project was imported from (in the
@@ -281,7 +316,7 @@ export function UiKit() {
         </div>
       </Section>
 
-      <Section title="A project's Overview" description="What a visitor reads first: the facts in one line under the description, each in its words and its number, none in color; beside the README, how to install it (a public project's: each command its registry confirms, in a box with Copy, and under it the registry, leading to the package's page, with the version an install gets; a Maintainer hides one from visitors, and it stays listed for them, its box dashed), its activity (its default branch's commits each week of the last 20, in grey, how many people wrote them, the faces of those who wrote most side by side, bots apart; when nobody did, since when it is quiet), and where the project is, a row each for its default branch's pipeline, its latest release and its next milestone, only those it has. In its head, the star: a small button, its count a counter (none yet: the word alone); once given, the star is filled in orange, what the person selected, and the project comes first in their switcher and on their Projects page.">
+      <Section title="A project's Overview" description="What a visitor reads first: the facts in one line under the description, each in its words and its number, none in color; beside the README, how to install it (a public project's: each command in a box with Copy, and under it the registry, leading to the package's page, with the version an install gets and “verified” in green when the registry says the package is the project's, else “not verified” in amber, on its Maintainers' word (hidden until they show it, unless they added it); a Maintainer hides one from visitors, and it stays listed for them, its box dashed), its activity (its default branch's commits each week of the last 20, in grey, how many people wrote them, the faces of those who wrote most side by side, bots apart; when nobody did, since when it is quiet), and where the project is, a row each for its default branch's pipeline, its latest release and its next milestone, only those it has. In its head, the star: a small button, its count a counter (none yet: the word alone); once given, the star is filled in orange, what the person selected, and the project comes first in their switcher and on their Projects page.">
         <div className="ui-kit-rows" style={{ alignItems: "flex-start" }}>
           <div className="ui-kit-row">
             <button type="button" className="btn small star-btn" aria-pressed="false">
@@ -295,11 +330,11 @@ export function UiKit() {
             </button>
           </div>
           <div style={{ width: 300 }}>
-            <InstallCard card={{ lines: [INSTALL_TOOL, INSTALL_WIDGET], hidden: [], unconfirmed: [], editable: false }} />
+            <InstallCard card={{ lines: [INSTALL_TOOL, INSTALL_WIDGET, INSTALL_VOUCHED], hidden: [], unconfirmed: [], editable: false }} />
           </div>
           <div style={{ width: 300 }}>
             <InstallCard
-              card={{ lines: [INSTALL_TOOL, { ...INSTALL_TOOL, name: "shop-util", command: "cargo add shop-util", usage: "library", added: true }], hidden: [INSTALL_WIDGET], unconfirmed: [INSTALL_UNCONFIRMED], editable: true }}
+              card={{ lines: [INSTALL_TOOL, INSTALL_VOUCHED], hidden: [INSTALL_WIDGET, INSTALL_UNVERIFIED], unconfirmed: [INSTALL_UNCONFIRMED], editable: true }}
               onHide={async () => {}}
               onAdd={async () => {}}
             />

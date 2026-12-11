@@ -3870,10 +3870,10 @@ kbd {
   margin-top: 6px;
 }
 /* how to install it (Overview.tsx, InstallCard): each command in a box with Copy, and under it
-   its registry with the version, which leads to the package's page; a Maintainer's Hide and Show
-   at the end of that line. A hidden one, listed for Maintainers only, has a dashed box. A long
-   card shows its first commands and the others on asking; the address the commands all name,
-   when it is not the project's own, comes once, under them */
+   its registry with the version, which leads to the package's page, and whether it is
+   verified; a Maintainer's Hide and Show at the end of that line. A hidden one, listed for
+   Maintainers only, has a dashed box. A long card shows its first commands and the others on
+   asking */
 .install-command {
   display: flex;
   align-items: center;
@@ -3909,12 +3909,18 @@ kbd {
 .install-more {
   margin-top: 12px;
 }
-.install-via {
+/* beside the registry: a green check when the registry verifies the command, else "not
+   verified" in amber (a Maintainer's word); what verified it, or why not, in its tip */
+.install-mark {
   display: inline-flex;
+  align-items: center;
+  gap: 3px;
   margin-left: 6px;
   vertical-align: -2px;
-  color: var(--text-muted);
   cursor: help;
+}
+.install-unverified {
+  vertical-align: baseline;
 }
 .install-hidden .install-command {
   border-style: dashed;
