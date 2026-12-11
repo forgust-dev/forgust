@@ -236,7 +236,7 @@ pub fn bot_username(project_id: i64) -> String {
 async fn ensure_bot(state: &AppState, project: &Project, known: Option<i64>) -> ApiResult<User> {
     let kind = super::renovate::ProjectBot {
         username: bot_username(project.id),
-        name: "AI review",
+        name: "AI assistant",
         user_type: BOT_TYPE,
         level: forgust_db::access::REPORTER,
     };

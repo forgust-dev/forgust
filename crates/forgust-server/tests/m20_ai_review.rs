@@ -688,6 +688,7 @@ async fn the_bots_ai_commands(pool: sqlx::PgPool) {
     report_and_finish(&srv, &job, Some(r), "success").await;
     let ns = notes(&owner).await;
     let suggestion = from(&ns, "ai-review-bot").pop().expect("the suggestion is posted");
+    assert_eq!(suggestion["author_name"], "AI assistant", "it reviews, describes and answers");
     let body = suggestion["body"].as_str().unwrap();
     assert!(body.contains("**Title:** Divide by zero") && body.contains("- Divides, ask @rita."), "{body}");
     assert_eq!(owner.ok_get(&mr).await["state"], "opened", "what the model wrote runs no command");
