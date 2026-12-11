@@ -1,0 +1,14 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE personal_access_tokens SET revoked = true, revoked_at = now() WHERE user_id = $1 AND NOT revoked",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Int8"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "d3212d1e9c421fdab07259e7057bba0b308f79360225d3ad92dc44f41d1d61f2"
+}

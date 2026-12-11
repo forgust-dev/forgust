@@ -2046,6 +2046,16 @@ kbd {
 .more-rules[open] > summary {
   margin-bottom: 12px;
 }
+/* a personal access token list's inactive tokens and its archive */
+.token-group {
+  margin-top: 16px;
+}
+.token-group-head {
+  margin: 0 0 8px;
+  color: var(--text-muted);
+  font-size: 13px;
+  font-weight: 600;
+}
 /* a date, typed or picked on a calendar (components/DateField.tsx) */
 .date-field {
   position: relative;

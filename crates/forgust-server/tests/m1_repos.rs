@@ -647,3 +647,82 @@ async fn recover(srv: &TestServer, challenge: &str, code: &str) -> reqwest::Resp
         .await
         .unwrap()
 }
+
+/// Revoked tokens move to the archive of your list 7 days after revocation,
+/// expired ones 45 days after expiry (what the profile page's hint says),
+/// checked each time the list is asked for. Only their owner deletes them,
+/// and the audit log keeps their name and prefix.
+#[sqlx::test(migrator = "forgust_db::MIGRATOR")]
+async fn invalid_tokens_move_to_the_archive(pool: sqlx::PgPool) {
+    let srv = TestServer::start(pool).await;
+    let owner = srv.user("olivia", false).await;
+    assert_eq!((forgust_db::tokens::REVOKED_ARCHIVE_DAYS, forgust_db::tokens::EXPIRED_ARCHIVE_DAYS), (7, 45), "the web's hint names these");
+    let mut ids = std::collections::HashMap::new();
+    let mut prefixes = std::collections::HashMap::new();
+    for name in ["live", "revoked-6d", "revoked-8d", "expired-44d", "expired-46d", "both"] {
+        let t = owner.ok_post("/api/v1/user/tokens", json!({ "name": name, "scopes": ["read_api"] })).await;
+        ids.insert(name, t["id"].as_i64().unwrap());
+        prefixes.insert(name, t["token"].as_str().unwrap()[..14].to_string());
+    }
+    for name in ["revoked-6d", "revoked-8d", "both"] {
+        owner.delete(&format!("/api/v1/user/tokens/{}", ids[name])).await;
+    }
+    // just revoked: listed, with the day it moves, and its prefix
+    let list = owner.ok_get("/api/v1/user/tokens").await;
+    let find = |list: &serde_json::Value, name: &str| list.as_array().unwrap().iter().find(|t| t["name"] == name).unwrap().clone();
+    let revoked = find(&list, "revoked-6d");
+    assert_eq!(revoked["token_prefix"], prefixes["revoked-6d"].as_str());
+    let moves = chrono::DateTime::parse_from_rfc3339(revoked["archives_at"].as_str().unwrap()).unwrap();
+    let in_hours = (moves.with_timezone(&chrono::Utc) - chrono::Utc::now()).num_hours();
+    assert!((7 * 24 - 1..=7 * 24).contains(&in_hours), "{in_hours}");
+    assert!(find(&list, "live")["archives_at"].is_null());
+
+    let at = |name: &str, sql: &'static str| {
+        let (db, id) = (srv.state.db.clone(), ids[name]);
+        async move { sqlx::query(sql).bind(id).execute(&db).await.unwrap() }
+    };
+    at("revoked-6d", "UPDATE personal_access_tokens SET revoked_at = now() - interval '6 days' WHERE id = $1").await;
+    at("revoked-8d", "UPDATE personal_access_tokens SET revoked_at = now() - interval '8 days' WHERE id = $1").await;
+    at("expired-44d", "UPDATE personal_access_tokens SET expires_at = now() - interval '44 days' WHERE id = $1").await;
+    at("expired-46d", "UPDATE personal_access_tokens SET expires_at = now() - interval '46 days' WHERE id = $1").await;
+    // revoked a day ago, but expired long before: the earlier of the two counts
+    at("both", "UPDATE personal_access_tokens SET expires_at = now() - interval '50 days' WHERE id = $1").await;
+
+    let list = owner.ok_get("/api/v1/user/tokens").await;
+    let mut archived: Vec<&str> =
+        list.as_array().unwrap().iter().filter(|t| !t["archived_at"].is_null()).map(|t| t["name"].as_str().unwrap()).collect();
+    archived.sort();
+    assert_eq!(archived, ["both", "expired-46d", "revoked-8d"]);
+    assert_eq!(list.as_array().unwrap().len(), 6, "archived, not deleted");
+    assert!(find(&list, "both")["archives_at"].is_null());
+    let revoked = find(&list, "revoked-8d");
+    let revoked_at = chrono::DateTime::parse_from_rfc3339(revoked["revoked_at"].as_str().unwrap()).unwrap();
+    let archived_at = chrono::DateTime::parse_from_rfc3339(revoked["archived_at"].as_str().unwrap()).unwrap();
+    assert_eq!(archived_at, revoked_at + chrono::Duration::days(7));
+
+    // the owner deletes inactive ones, archived or not; a live one is revoked first
+    assert_eq!(owner.post(&format!("/api/v1/user/tokens/{}/remove", ids["live"]), json!({})).await.0, 404);
+    let remove = format!("/api/v1/user/tokens/{}/remove", ids["revoked-8d"]);
+    let other = srv.user("mallory", false).await;
+    assert_eq!(other.post(&remove, json!({})).await.0, 404);
+    assert!(find(&owner.ok_get("/api/v1/user/tokens").await, "revoked-8d")["revoked"].as_bool().unwrap());
+    let api = owner.ok_post("/api/v1/user/tokens", json!({ "name": "api", "scopes": ["api"] })).await;
+    let with_pat = Client::with_token(&srv.base, api["token"].as_str().unwrap());
+    assert_eq!(with_pat.post(&remove, json!({})).await.0, 403);
+    assert!(find(&owner.ok_get("/api/v1/user/tokens").await, "revoked-8d")["revoked"].as_bool().unwrap());
+    for name in ["revoked-8d", "expired-44d"] {
+        owner.ok_post(&format!("/api/v1/user/tokens/{}/remove", ids[name]), json!({})).await;
+    }
+    let list = owner.ok_get("/api/v1/user/tokens").await;
+    let mut names: Vec<&str> = list.as_array().unwrap().iter().map(|t| t["name"].as_str().unwrap()).collect();
+    names.sort();
+    assert_eq!(names, ["api", "both", "expired-46d", "live", "revoked-6d"]);
+
+    let removed = srv.audit_events("token_removed").await;
+    let mut gone: Vec<(String, String)> =
+        removed.iter().map(|(_, _, d)| (d["name"].as_str().unwrap().to_string(), d["prefix"].as_str().unwrap().to_string())).collect();
+    gone.sort();
+    assert_eq!(gone, [("expired-44d".into(), prefixes["expired-44d"].clone()), ("revoked-8d".into(), prefixes["revoked-8d"].clone())]);
+    let revocations = srv.audit_events("token_revoked").await;
+    assert!(revocations.iter().any(|(_, _, d)| d["name"] == "both" && d["prefix"] == prefixes["both"].as_str()));
+}

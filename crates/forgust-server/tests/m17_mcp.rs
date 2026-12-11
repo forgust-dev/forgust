@@ -252,15 +252,43 @@ async fn oauth_sign_in(pool: sqlx::PgPool) {
     assert!(m.tools().await.contains(&"list_projects".to_string()));
     assert!(!m.tools().await.contains(&"create_issue".to_string()));
 
-    // refresh: a new secret for the same token, the old one stops working
+    // An expired access token can still be refreshed. Removal requires revocation.
+    let list = owner.ok_get("/api/v1/user/tokens").await;
+    let id = list.as_array().unwrap().iter().find(|t| t["name"] == "MCP: Test client").unwrap()["id"].as_i64().unwrap();
+    sqlx::query("UPDATE personal_access_tokens SET expires_at = now() - interval '1 minute' WHERE id = $1")
+        .bind(id)
+        .execute(&srv.state.db)
+        .await
+        .unwrap();
+    let list = owner.ok_get("/api/v1/user/tokens").await;
+    let pat = list.as_array().unwrap().iter().find(|t| t["id"] == id).unwrap();
+    assert_eq!(pat["has_unexpired_refresh_token"], true);
+    let remove = format!("/api/v1/user/tokens/{id}/remove");
+    assert_eq!(owner.post(&remove, json!({})).await.0, 404);
+    // a used refresh token refreshes nothing: alone, it keeps neither the label nor the token
+    let mark_used = |used: bool| {
+        sqlx::query("UPDATE oauth_refresh_tokens SET used_at = CASE WHEN $2 THEN now() END WHERE access_token_id = $1")
+            .bind(id)
+            .bind(used)
+            .execute(&srv.state.db)
+    };
+    mark_used(true).await.unwrap();
+    let list = owner.ok_get("/api/v1/user/tokens").await;
+    assert_eq!(list.as_array().unwrap().iter().find(|t| t["id"] == id).unwrap()["has_unexpired_refresh_token"], false);
+    mark_used(false).await.unwrap();
+
+    // refresh: a refresh that fails part way leaves its refresh token unused
     let refresh = |rt: &str| {
         vec![("grant_type", "refresh_token".to_string()), ("refresh_token", rt.to_string()), ("client_id", client_id.to_string())]
     };
+    let list = owner.ok_get("/api/v1/user/tokens").await;
+    assert_eq!(list.as_array().unwrap().iter().find(|t| t["id"] == id).unwrap()["has_unexpired_refresh_token"], true);
+
+    // refresh: a new secret for the same token, the old one stops working
     let t2: Value = token(refresh(t["refresh_token"].as_str().unwrap())).await.unwrap().json().await.unwrap();
     let access2 = t2["access_token"].as_str().unwrap();
     assert_eq!(Mcp::new(&srv, Some(access)).raw(json!({ "jsonrpc": "2.0", "id": 1, "method": "ping" })).await.status(), 401);
     Mcp::new(&srv, Some(access2)).rpc("ping", json!({})).await;
-    assert_eq!(token(refresh(t["refresh_token"].as_str().unwrap())).await.unwrap().status(), 400, "refresh tokens work once");
     let list = owner.ok_get("/api/v1/user/tokens").await;
     let mine: Vec<&Value> = list.as_array().unwrap().iter().filter(|x| x["name"] == "MCP: Test client").collect();
     assert_eq!(mine.len(), 1, "one entry per sign-in: {list}");
@@ -269,6 +297,7 @@ async fn oauth_sign_in(pool: sqlx::PgPool) {
     assert_eq!(owner.delete(&format!("/api/v1/user/tokens/{}", mine[0]["id"])).await.0, 200);
     let r = token(refresh(t2["refresh_token"].as_str().unwrap())).await.unwrap();
     assert_eq!(r.status(), 400);
+    owner.ok_post(&remove, json!({})).await;
 
     // allowing changes: an MCP-only write scope, never `api` (REST refuses it)
     let mut allow = auth.clone();

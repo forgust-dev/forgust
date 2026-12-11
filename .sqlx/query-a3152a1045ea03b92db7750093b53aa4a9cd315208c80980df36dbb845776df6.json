@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT id, user_id, name, scopes, expires_at, revoked, last_used_at, created_at, mcp_used_at FROM personal_access_tokens\n         WHERE user_id = $1 ORDER BY created_at DESC",
+  "query": "SELECT id, user_id, name, token_prefix, scopes, expires_at, revoked, revoked_at, last_used_at, created_at, mcp_used_at,\n                  CASE WHEN deadline <= now() THEN deadline END AS archived_at,\n                  (NOT revoked AND EXISTS (\n                      SELECT 1 FROM oauth_refresh_tokens r\n                       WHERE r.user_id = t.user_id AND r.access_token_id = t.id AND r.expires_at >= now() AND r.used_at IS NULL\n                  )) AS \"has_unexpired_refresh_token!\",\n                  CASE WHEN deadline > now() THEN deadline END AS archives_at\n             FROM personal_access_tokens t\n             CROSS JOIN LATERAL (\n                 SELECT least(revoked_at + make_interval(days => $2), expires_at + make_interval(days => $3)) AS deadline\n             ) archive\n            WHERE user_id = $1 ORDER BY created_at DESC",
   "describe": {
     "columns": [
       {
@@ -38,6 +38,17 @@
       },
       {
         "ordinal": 3,
+        "name": "token_prefix",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "personal_access_tokens",
+            "name": "token_prefix"
+          }
+        }
+      },
+      {
+        "ordinal": 4,
         "name": "scopes",
         "type_info": "TextArray",
         "origin": {
@@ -48,7 +59,7 @@
         }
       },
       {
-        "ordinal": 4,
+        "ordinal": 5,
         "name": "expires_at",
         "type_info": "Timestamptz",
         "origin": {
@@ -59,7 +70,7 @@
         }
       },
       {
-        "ordinal": 5,
+        "ordinal": 6,
         "name": "revoked",
         "type_info": "Bool",
         "origin": {
@@ -70,7 +81,18 @@
         }
       },
       {
-        "ordinal": 6,
+        "ordinal": 7,
+        "name": "revoked_at",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "personal_access_tokens",
+            "name": "revoked_at"
+          }
+        }
+      },
+      {
+        "ordinal": 8,
         "name": "last_used_at",
         "type_info": "Timestamptz",
         "origin": {
@@ -81,7 +103,7 @@
         }
       },
       {
-        "ordinal": 7,
+        "ordinal": 9,
         "name": "created_at",
         "type_info": "Timestamptz",
         "origin": {
@@ -92,7 +114,7 @@
         }
       },
       {
-        "ordinal": 8,
+        "ordinal": 10,
         "name": "mcp_used_at",
         "type_info": "Timestamptz",
         "origin": {
@@ -101,24 +123,54 @@
             "name": "mcp_used_at"
           }
         }
+      },
+      {
+        "ordinal": 11,
+        "name": "archived_at",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "personal_access_tokens",
+            "name": "archived_at"
+          }
+        }
+      },
+      {
+        "ordinal": 12,
+        "name": "has_unexpired_refresh_token!",
+        "type_info": "Bool",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 13,
+        "name": "archives_at",
+        "type_info": "Timestamptz",
+        "origin": "Expression"
       }
     ],
     "parameters": {
       "Left": [
-        "Int8"
+        "Int8",
+        "Int4",
+        "Int4"
       ]
     },
     "nullable": [
       false,
       false,
       false,
-      false,
       true,
       false,
       true,
       false,
-      true
+      true,
+      true,
+      false,
+      true,
+      true,
+      null,
+      null
     ]
   },
-  "hash": "b11956920a736522d5c90894cb0fca795a0d2ec2a99b6ae2097ccbe72e8cce44"
+  "hash": "a3152a1045ea03b92db7750093b53aa4a9cd315208c80980df36dbb845776df6"
 }

@@ -1,0 +1,14 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE personal_access_tokens SET revoked = true, revoked_at = coalesce(revoked_at, now()) WHERE user_id = $1",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Int8"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "a64aea3706cbe72d63f4351de505f9c033fc2b5d8424cf14d3e60e7e728b0cf7"
+}

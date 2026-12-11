@@ -25,6 +25,14 @@ pub fn random_token(prefix: &str) -> String {
     format!("{prefix}{}", random_chars(ALPHABET, 32))
 }
 
+/// What is kept of a token besides its hash: its type prefix and the first
+/// 8 characters of the secret, to tell tokens apart (the 24 left are still
+/// over 140 bits).
+pub fn token_prefix(token: &str) -> String {
+    let type_len = token.find('-').map_or(0, |i| i + 1);
+    token.chars().take(type_len + 8).collect()
+}
+
 /// `len` characters drawn uniformly from `alphabet`.
 pub fn random_chars(alphabet: &[u8], len: usize) -> String {
     let mut rng = rand::rng();
@@ -178,6 +186,7 @@ mod tests {
         let b = random_token(prefix::PERSONAL);
         assert!(a.starts_with("fgpat-"));
         assert_eq!(a.len(), 6 + 32);
+        assert_eq!(token_prefix(&a), a[..14]);
         assert_ne!(a, b);
         assert_eq!(token_hash(&a), token_hash(&a));
     }

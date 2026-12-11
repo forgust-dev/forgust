@@ -374,7 +374,16 @@ pub async fn job_variables(
     let token = crypto::random_token(crypto::prefix::PERSONAL);
     let expires = Utc::now() + Duration::seconds(timeout_secs + 300);
     let scopes = ["api".to_string(), "write_repository".to_string()];
-    forgust_db::tokens::create_pat(&state.db, bot.id, "Renovate run", &crypto::token_hash(&token), &scopes, Some(expires)).await?;
+    forgust_db::tokens::create_pat(
+        &state.db,
+        bot.id,
+        "Renovate run",
+        &crypto::token_hash(&token),
+        &crypto::token_prefix(&token),
+        &scopes,
+        Some(expires),
+    )
+    .await?;
     let secret = |k: &str, v: String| Var { key: k.into(), value: v, public: false, masked: true, file: false, raw: true };
     let public = |k: &str, v: String| Var { key: k.into(), value: v, public: true, masked: false, file: false, raw: true };
     let mut v = vec![

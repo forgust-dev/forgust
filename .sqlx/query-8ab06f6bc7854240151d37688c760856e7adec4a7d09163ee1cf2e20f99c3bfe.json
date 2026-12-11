@@ -1,0 +1,18 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE personal_access_tokens SET token_hash = $3, token_prefix = $4, expires_at = $5 WHERE id = $1 AND user_id = $2 AND NOT revoked",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Int8",
+        "Int8",
+        "Bytea",
+        "Text",
+        "Timestamptz"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "8ab06f6bc7854240151d37688c760856e7adec4a7d09163ee1cf2e20f99c3bfe"
+}

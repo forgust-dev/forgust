@@ -439,7 +439,9 @@ pub fn check_scopes(scopes: &[String]) -> ApiResult<()> {
     Ok(())
 }
 
-/// Your personal access tokens, newest first, revoked ones included (never the secrets).
+/// Your personal access tokens, newest first (never the secrets), archived ones included. Revoked
+/// ones move to the archive 7 days after revocation, expired ones 45 days after expiry: each call
+/// reports the archive deadline as `archived_at` once it has passed. Owners can delete inactive tokens.
 #[utoipa::path(get, path = "/api/v1/user/tokens", responses((status = 200, body = [AccessToken])), tag = "user")]
 pub async fn list_tokens(State(state): State<AppState>, SignedIn(u, _): SignedIn) -> ApiResult<Json<Vec<AccessToken>>> {
     Ok(Json(forgust_db::tokens::list_pats(&state.db, u.id).await?))
@@ -461,8 +463,11 @@ pub async fn create_token(
         return Err(ApiError::bad("admin_mode is for administrators' tokens"));
     }
     let token = crypto::random_token(crypto::prefix::PERSONAL);
-    let id = forgust_db::tokens::create_pat(&state.db, u.id, &req.name, &crypto::token_hash(&token), &req.scopes, req.expires_at).await?;
-    services::audit(&state, &p, "token_created", Some(("user", u.id)), json!({ "name": req.name, "scopes": req.scopes }), None).await;
+    let prefix = crypto::token_prefix(&token);
+    let id = forgust_db::tokens::create_pat(&state.db, u.id, &req.name, &crypto::token_hash(&token), &prefix, &req.scopes, req.expires_at)
+        .await?;
+    let details = json!({ "token_id": id, "name": req.name, "prefix": prefix, "scopes": req.scopes });
+    services::audit(&state, &p, "token_created", Some(("user", u.id)), details, None).await;
     Ok(Json(NewToken { id, token, username: Some(u.username) }))
 }
 
@@ -470,10 +475,25 @@ pub async fn create_token(
 #[utoipa::path(delete, path = "/api/v1/user/tokens/{id}", responses((status = 200)), tag = "user")]
 pub async fn revoke_token(State(state): State<AppState>, SignedIn(u, p): SignedIn, Path(id): Path<i64>) -> ApiResult<Json<Value>> {
     require_interactive(&u, &p)?;
-    if !forgust_db::tokens::revoke_pat(&state.db, u.id, id).await? {
+    let Some((name, prefix)) = forgust_db::tokens::revoke_pat(&state.db, u.id, id).await? else {
         return Err(ApiError::NotFound);
-    }
-    services::audit(&state, &p, "token_revoked", Some(("user", u.id)), json!({ "token_id": id }), None).await;
+    };
+    let details = json!({ "token_id": id, "name": name, "prefix": prefix });
+    services::audit(&state, &p, "token_revoked", Some(("user", u.id)), details, None).await;
+    Ok(Json(json!({ "ok": true })))
+}
+
+/// Delete one of your revoked or expired personal access tokens, archived or not (needs a signed-in
+/// browser session of the account); the audit log keeps its name and prefix. Live tokens and
+/// expired tokens with an unexpired OAuth refresh token return 404 until revoked.
+#[utoipa::path(post, path = "/api/v1/user/tokens/{id}/remove", responses((status = 200)), tag = "user")]
+pub async fn remove_token(State(state): State<AppState>, SignedIn(u, p): SignedIn, Path(id): Path<i64>) -> ApiResult<Json<Value>> {
+    require_interactive(&u, &p)?;
+    let Some(t) = forgust_db::tokens::delete_inactive_pat(&state.db, u.id, id).await? else {
+        return Err(ApiError::NotFound);
+    };
+    let details = json!({ "token_id": t.id, "name": t.name, "prefix": t.token_prefix });
+    services::audit(&state, &p, "token_removed", Some(("user", u.id)), details, None).await;
     Ok(Json(json!({ "ok": true })))
 }
 

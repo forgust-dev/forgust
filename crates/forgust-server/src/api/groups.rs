@@ -399,7 +399,16 @@ pub async fn create_bot_token(
         return Err(e);
     }
     let token = crypto::random_token(crypto::prefix::PERSONAL);
-    let id = forgust_db::tokens::create_pat(&state.db, bot.id, &req.name, &crypto::token_hash(&token), &req.scopes, req.expires_at).await?;
+    let id = forgust_db::tokens::create_pat(
+        &state.db,
+        bot.id,
+        &req.name,
+        &crypto::token_hash(&token),
+        &crypto::token_prefix(&token),
+        &req.scopes,
+        req.expires_at,
+    )
+    .await?;
     services::audit(
         state,
         principal,

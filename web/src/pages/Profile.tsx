@@ -1,7 +1,7 @@
-import { useState, type FormEvent } from "react";
+import { useState, type FormEvent, type ReactNode } from "react";
 import { Route, Routes, useLocation, useSearchParams } from "react-router-dom";
-import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { api, enc, timeAgo, type S } from "../api/client";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { api, enc, timeAgo, timeUntil, type S } from "../api/client";
 import { useSession } from "../session";
 import { Avatar, Badge, Card, CopyLabel, ErrorBox, Field, ListHead, NewSecret, Q, Section, useCopy, useFormRun, StateBadge } from "../components/ui";
 import { ScopePicker, useCrudList } from "../components/Tokens";
@@ -339,6 +339,13 @@ function Tokens() {
   const fresh = useJustAdded();
   // the new token is shown once: in the window, in place of its form, until Done
   const { list, add: create, remove: revoke, error, setError } = useCrudList<S["AccessToken"], S["NewToken"]>(["pats"], "/user/tokens", setCreated);
+  const qc = useQueryClient();
+  // revoked or expired: deleted by its owner only (the audit log keeps its name and prefix)
+  const del = useMutation({
+    mutationFn: (id: number) => api.post(`/user/tokens/${id}/remove`, {}),
+    onSuccess: () => qc.invalidateQueries({ queryKey: ["pats"] }),
+    onError: setError,
+  });
   const close = () => {
     // the row came in behind the window: highlighted once it is in view
     if (created) fresh.mark(created.id);
@@ -352,7 +359,12 @@ function Tokens() {
     <div className="settings-page">
       <ListSection
         title="Personal access tokens"
-        description="Tokens for scripts, the API and Git over HTTPS, acting as you within their scopes."
+        description={
+          <>
+            Tokens for scripts, the API and Git over HTTPS, acting as you within their scopes. Revoked tokens move to the archive below 7 days after
+            revocation, expired ones 45 days after expiry, checked each time this page loads. Only you delete them.
+          </>
+        }
         add="Create a token"
         adding={adding}
         onAdd={() => setAdding(true)}
@@ -392,35 +404,99 @@ function Tokens() {
       >
           {!adding && <ErrorBox error={error} />}
           <Q q={list}>
-            {(tokens) =>
-              tokens.length === 0 ? (
-                <EmptyRow>No tokens.</EmptyRow>
-              ) : (
-                <div className="list">
-                  {tokens.map((t) => (
-                    <div className={"item" + fresh.fresh(t.id)} key={t.id}>
-                      <div className="grow">
-                        <strong>{t.name}</strong>
-                        <div className="small muted">
-                          {t.scopes.join(", ")}
-                          {t.mcp_used_at && <> · used by an AI assistant (MCP) {timeAgo(t.mcp_used_at)}</>}
-                        </div>
-                      </div>
-                      {t.expires_at && <span className="small faint">expires {new Date(t.expires_at).toLocaleDateString()}</span>}
-                      {t.revoked ? (
-                        <StateBadge tone="neutral" icon={Ban}>
-                          Revoked
-                        </StateBadge>
-                      ) : (
-                        <button className="btn small danger" onClick={() => revoke.mutate(t.id)}>
-                          Revoke
-                        </button>
+            {(tokens) => {
+              const expired = (t: S["AccessToken"]) => !!t.expires_at && Date.parse(t.expires_at) <= Date.now();
+              const isActive = (t: S["AccessToken"]) => !t.revoked && (!expired(t) || t.has_unexpired_refresh_token);
+              const active = tokens.filter((t) => !t.archived_at && isActive(t));
+              const inactive = tokens.filter((t) => !t.archived_at && !isActive(t));
+              const archived = tokens.filter((t) => t.archived_at);
+              const row = (t: S["AccessToken"], extra: ReactNode, action: ReactNode) => (
+                <div className={"item" + fresh.fresh(t.id)} key={t.id}>
+                  <div className="grow">
+                    <strong>{t.name}</strong>
+                    {t.token_prefix && <code className="small faint"> {t.token_prefix}…</code>}
+                    <div className="small muted">
+                      {t.scopes.join(", ")}
+                      {t.mcp_used_at && <> · used by an AI assistant (MCP) {timeAgo(t.mcp_used_at)}</>}
+                    </div>
+                    {extra}
+                  </div>
+                  {t.revoked && t.revoked_at ? (
+                    <span className="small faint">revoked {new Date(t.revoked_at).toLocaleDateString()}</span>
+                  ) : (
+                    t.expires_at && (
+                      <span className="small faint">
+                        {expired(t) && t.has_unexpired_refresh_token
+                          ? "Access token expired · client can refresh"
+                          : `${expired(t) ? "expired" : "expires"} ${new Date(t.expires_at).toLocaleDateString()}`}
+                      </span>
+                    )
+                  )}
+                  {action}
+                </div>
+              );
+              const gone = (t: S["AccessToken"], label: string) => (
+                <>
+                  <StateBadge tone="neutral" icon={Ban}>
+                    {t.revoked ? "Revoked" : "Expired"}
+                  </StateBadge>
+                  <button className="btn small" disabled={del.isPending} onClick={() => del.mutate(t.id)}>
+                    {label}
+                  </button>
+                </>
+              );
+              return (
+                <>
+                  {active.length === 0 ? (
+                    <EmptyRow>No active tokens.</EmptyRow>
+                  ) : (
+                    <div className="list">
+                      {active.map((t) =>
+                        row(
+                          t,
+                          null,
+                          <button className="btn small danger" onClick={() => revoke.mutate(t.id)}>
+                            Revoke
+                          </button>,
+                        ),
                       )}
                     </div>
-                  ))}
-                </div>
-              )
-            }
+                  )}
+                  {inactive.length > 0 && (
+                    <section className="token-group">
+                      <h3 className="token-group-head">Inactive</h3>
+                      <div className="list">
+                        {inactive.map((t) =>
+                          row(
+                            t,
+                            t.archives_at && (
+                              <div className="small faint" title={new Date(t.archives_at).toLocaleString()}>
+                                Moves to the archive {timeUntil(t.archives_at)}
+                              </div>
+                            ),
+                            gone(t, "Delete now"),
+                          ),
+                        )}
+                      </div>
+                    </section>
+                  )}
+                  {archived.length > 0 && (
+                    <details className="more-rules token-group">
+                      <summary>Archive ({archived.length})</summary>
+                      <div className="list">
+                        {archived.map((t) =>
+                          row(
+                            t,
+                            t.archived_at && <div className="small faint">Archived {new Date(t.archived_at).toLocaleDateString()}</div>,
+                            gone(t, "Delete"),
+                          ),
+                        )}
+                      </div>
+                    </details>
+                  )}
+                </>
+              );
+            }}
           </Q>
       </ListSection>
     </div>

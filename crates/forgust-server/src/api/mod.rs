@@ -81,6 +81,7 @@ pub fn router() -> Router<AppState> {
         .route("/user/gpg_keys/{id}", delete(review::delete_gpg_key))
         .route("/user/tokens", get(user::list_tokens).post(user::create_token))
         .route("/user/tokens/{id}", delete(user::revoke_token))
+        .route("/user/tokens/{id}/remove", post(user::remove_token))
         .route("/user/sessions", get(user::list_sessions).delete(user::revoke_other_sessions))
         .route("/user/sessions/{id}", delete(user::revoke_session))
         .route("/oauth/authorize", get(crate::oauth::authorize_info).post(crate::oauth::authorize))

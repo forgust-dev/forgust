@@ -67,7 +67,7 @@ use super::{
         groups::update, groups::delete, groups::set_policy, groups::rename, groups::transfer, groups::add_member, groups::remove_member, groups::shares, groups::share,
         groups::unshare, groups::list_access_tokens, groups::create_access_token, groups::revoke_access_token, groups::list_deploy_tokens, groups::create_deploy_token,
         groups::revoke_deploy_token,
-        user::update_me, user::change_password, user::link_identity, user::unlink_identity, user::add_key, user::delete_key, user::create_token, user::revoke_token,
+        user::update_me, user::change_password, user::link_identity, user::unlink_identity, user::add_key, user::delete_key, user::create_token, user::revoke_token, user::remove_token,
         user::totp_setup, user::totp_enable, user::totp_disable, user::recovery_codes, user::recovery_codes_reset, user::webauthn_list, user::webauthn_register_start,
         user::webauthn_register_finish, user::webauthn_rename, user::webauthn_remove, user::todos_done, user::todo_done, user::search_users, user::resend_confirmation,
         avatars::user_avatar, avatars::set_my_avatar, avatars::delete_my_avatar, avatars::project_avatar, avatars::set_project_avatar, avatars::delete_project_avatar,

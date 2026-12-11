@@ -175,8 +175,15 @@ pub const EVENTS: &[EventType] = &[
     e("ssh_key_removed", ACCOUNT, U, &["key_id"], "An SSH key was removed."),
     e("gpg_key_added", ACCOUNT, U, &["fingerprint"], "A GPG key was added."),
     e("gpg_key_removed", ACCOUNT, U, &["key_id"], "A GPG key was removed."),
-    e("token_created", ACCOUNT, U, &["name", "scopes"], "A personal access token was created."),
-    e("token_revoked", ACCOUNT, U, &["token_id"], "A personal access token was revoked."),
+    e(
+        "token_created",
+        ACCOUNT,
+        U,
+        &["token_id", "name", "prefix", "scopes"],
+        "A personal access token was created (`prefix`: its first characters).",
+    ),
+    e("token_revoked", ACCOUNT, U, &["token_id", "name", "prefix"], "A personal access token was revoked."),
+    e("token_removed", ACCOUNT, U, &["token_id", "name", "prefix"], "A revoked or expired personal access token was deleted by its owner."),
     e("tokens_revoked", ACCOUNT, U, &["count"], "An administrator revoked all of the user's personal access tokens."),
     // administration
     e("user_created", ADMIN, U, &["admin"], "An administrator created an account."),

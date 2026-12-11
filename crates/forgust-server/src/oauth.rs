@@ -463,7 +463,17 @@ async fn token_grant(state: &AppState, f: &HashMap<String, String>) -> Grant {
     let id = match token_id {
         // the same token, a new secret: one entry in the person's list per client
         Some(id) => {
-            if !forgust_db::tokens::rotate_pat(&state.db, id, user.id, &crypto::token_hash(&access), expires).await.map_err(server_error)? {
+            if !forgust_db::tokens::rotate_pat(
+                &state.db,
+                id,
+                user.id,
+                &crypto::token_hash(&access),
+                &crypto::token_prefix(&access),
+                expires,
+            )
+            .await
+            .map_err(server_error)?
+            {
                 return Err(invalid("the access token was revoked"));
             }
             id
@@ -473,6 +483,7 @@ async fn token_grant(state: &AppState, f: &HashMap<String, String>) -> Grant {
             user.id,
             &token_name(&client.name),
             &crypto::token_hash(&access),
+            &crypto::token_prefix(&access),
             &scopes,
             Some(expires),
         )

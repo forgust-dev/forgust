@@ -115,7 +115,7 @@ pub async fn active_runs(e: impl PgExecutor<'_>, project_id: Option<i64>) -> Res
 
 /// Revoke every live token of a user (a Renovate bot's run tokens).
 pub async fn revoke_tokens(e: impl PgExecutor<'_>, user_id: i64) -> Result<u64> {
-    Ok(sqlx::query!("UPDATE personal_access_tokens SET revoked = true WHERE user_id = $1 AND NOT revoked", user_id)
+    Ok(sqlx::query!("UPDATE personal_access_tokens SET revoked = true, revoked_at = now() WHERE user_id = $1 AND NOT revoked", user_id)
         .execute(e)
         .await?
         .rows_affected())

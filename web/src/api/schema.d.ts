@@ -5474,7 +5474,11 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Your personal access tokens, newest first, revoked ones included (never the secrets). */
+        /**
+         * Your personal access tokens, newest first (never the secrets), archived ones included. Revoked
+         *     ones move to the archive 7 days after revocation, expired ones 45 days after expiry: each call
+         *     reports the archive deadline as `archived_at` once it has passed. Owners can delete inactive tokens.
+         */
         get: operations["list_tokens"];
         put?: never;
         /** Create a personal access token, shown this once (needs a signed-in browser session of the account and, with email on, a confirmed address); `admin_mode` is for administrators. */
@@ -5497,6 +5501,27 @@ export interface paths {
         post?: never;
         /** Revoke one of your personal access tokens (needs a signed-in browser session of the account). */
         delete: operations["revoke_token"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/user/tokens/{id}/remove": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Delete one of your revoked or expired personal access tokens, archived or not (needs a signed-in
+         *     browser session of the account); the audit log keeps its name and prefix. Live tokens and
+         *     expired tokens with an unexpired OAuth refresh token return 404 until revoked.
+         */
+        post: operations["remove_token"];
+        delete?: never;
         options?: never;
         head?: never;
         patch?: never;
@@ -5845,10 +5870,24 @@ export type webhooks = Record<string, never>;
 export interface components {
     schemas: {
         AccessToken: {
+            /**
+             * Format: date-time
+             * @description When it moved to the archive of its owner's list.
+             */
+            archived_at?: string | null;
+            /**
+             * Format: date-time
+             * @description When it moves there: [`REVOKED_ARCHIVE_DAYS`] after revocation or
+             *     [`EXPIRED_ARCHIVE_DAYS`] after expiry, whichever is first. None once
+             *     archived, and for a live token without an expiry date.
+             */
+            archives_at?: string | null;
             /** Format: date-time */
             created_at: string;
             /** Format: date-time */
             expires_at?: string | null;
+            /** @description In token lists, whether an unused, unexpired OAuth refresh token is associated with this unrevoked token. */
+            has_unexpired_refresh_token: boolean;
             /** Format: int64 */
             id: number;
             /** Format: date-time */
@@ -5860,7 +5899,14 @@ export interface components {
             mcp_used_at?: string | null;
             name: string;
             revoked: boolean;
+            /** Format: date-time */
+            revoked_at?: string | null;
             scopes: string[];
+            /**
+             * @description The secret's first characters (`fgpat-` and 8 more), to tell tokens
+             *     apart; None for tokens made before it was kept.
+             */
+            token_prefix?: string | null;
             /** Format: int64 */
             user_id: number;
         };
@@ -19444,6 +19490,23 @@ export interface operations {
         };
     };
     revoke_token: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    remove_token: {
         parameters: {
             query?: never;
             header?: never;

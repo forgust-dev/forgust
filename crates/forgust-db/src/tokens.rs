@@ -12,28 +12,49 @@ pub struct AccessToken {
     pub id: i64,
     pub user_id: i64,
     pub name: String,
+    /// The secret's first characters (`fgpat-` and 8 more), to tell tokens
+    /// apart; None for tokens made before it was kept.
+    pub token_prefix: Option<String>,
     pub scopes: Vec<String>,
     pub expires_at: Option<DateTime<Utc>>,
+    /// In token lists, whether an unused, unexpired OAuth refresh token is associated with this unrevoked token.
+    pub has_unexpired_refresh_token: bool,
     pub revoked: bool,
+    pub revoked_at: Option<DateTime<Utc>>,
     pub last_used_at: Option<DateTime<Utc>>,
     pub created_at: DateTime<Utc>,
     /// When an MCP client last used it.
     pub mcp_used_at: Option<DateTime<Utc>>,
+    /// When it moved to the archive of its owner's list.
+    pub archived_at: Option<DateTime<Utc>>,
+    /// When it moves there: [`REVOKED_ARCHIVE_DAYS`] after revocation or
+    /// [`EXPIRED_ARCHIVE_DAYS`] after expiry, whichever is first. None once
+    /// archived, and for a live token without an expiry date.
+    pub archives_at: Option<DateTime<Utc>>,
 }
+
+/// Days a revoked personal access token stays among the inactive ones before
+/// it moves to the archive (the web's hint says so).
+pub const REVOKED_ARCHIVE_DAYS: i32 = 7;
+/// Days an expired personal access token stays among the inactive ones before
+/// it moves to the archive (the web's hint says so).
+pub const EXPIRED_ARCHIVE_DAYS: i32 = 45;
 
 pub async fn create_pat(
     e: impl PgExecutor<'_>,
     user_id: i64,
     name: &str,
     hash: &[u8],
+    token_prefix: &str,
     scopes: &[String],
     expires_at: Option<DateTime<Utc>>,
 ) -> Result<i64> {
     sqlx::query_scalar!(
-        "INSERT INTO personal_access_tokens (user_id, name, token_hash, scopes, expires_at) VALUES ($1, $2, $3, $4, $5) RETURNING id",
+        "INSERT INTO personal_access_tokens (user_id, name, token_hash, token_prefix, scopes, expires_at) VALUES ($1, $2, $3, $4, $5, $6) RETURNING id",
         user_id,
         name,
         hash,
+        token_prefix,
         scopes,
         expires_at
     )
@@ -44,7 +65,7 @@ pub async fn create_pat(
 /// A live token and its owner, in one round trip (every token request).
 pub async fn find_pat_with_user(e: impl PgExecutor<'_>, hash: &[u8]) -> Result<Option<(AccessToken, crate::users::User)>> {
     let r = sqlx::query!(
-        r#"SELECT t.id AS tid, t.user_id, t.name AS token_name, t.scopes, t.expires_at, t.revoked, t.last_used_at, t.created_at AS token_created_at,
+        r#"SELECT t.id AS tid, t.user_id, t.name AS token_name, t.token_prefix, t.scopes, t.expires_at, t.revoked, t.revoked_at, t.last_used_at, t.created_at AS token_created_at,
                   t.mcp_used_at, u.id, u.username, u.email, u.name, u.user_type, u.is_admin, u.is_external, u.state, u.namespace_id,
                   u.totp_enabled, u.security_keys_enabled, u.created_at, u.email_verified_at, u.unconfirmed_email, u.avatar_at
              FROM personal_access_tokens t JOIN users u ON u.id = t.user_id
@@ -59,12 +80,18 @@ pub async fn find_pat_with_user(e: impl PgExecutor<'_>, hash: &[u8]) -> Result<O
                 id: r.tid,
                 user_id: r.user_id,
                 name: r.token_name,
+                token_prefix: r.token_prefix,
                 scopes: r.scopes,
                 expires_at: r.expires_at,
+                has_unexpired_refresh_token: false,
                 revoked: r.revoked,
+                revoked_at: r.revoked_at,
                 last_used_at: r.last_used_at,
                 created_at: r.token_created_at,
                 mcp_used_at: r.mcp_used_at,
+                // live: neither revoked nor expired
+                archived_at: None,
+                archives_at: None,
             },
             crate::users::User {
                 id: r.id,
@@ -103,12 +130,20 @@ pub async fn mark_used_by_mcp(e: impl PgExecutor<'_>, hash: &[u8]) -> Result<Opt
 
 /// OAuth refresh: the same token gets a new secret and expiry, unless
 /// its owner revoked it.
-pub async fn rotate_pat(e: impl PgExecutor<'_>, id: i64, user_id: i64, hash: &[u8], expires_at: DateTime<Utc>) -> Result<bool> {
+pub async fn rotate_pat(
+    e: impl PgExecutor<'_>,
+    id: i64,
+    user_id: i64,
+    hash: &[u8],
+    token_prefix: &str,
+    expires_at: DateTime<Utc>,
+) -> Result<bool> {
     let r = sqlx::query!(
-        "UPDATE personal_access_tokens SET token_hash = $3, expires_at = $4 WHERE id = $1 AND user_id = $2 AND NOT revoked",
+        "UPDATE personal_access_tokens SET token_hash = $3, token_prefix = $4, expires_at = $5 WHERE id = $1 AND user_id = $2 AND NOT revoked",
         id,
         user_id,
         hash,
+        token_prefix,
         expires_at
     )
     .execute(e)
@@ -127,23 +162,68 @@ pub async fn touch_pat(e: impl PgExecutor<'_>, id: i64) -> Result<()> {
     Ok(())
 }
 
+/// A token deleted from its owner's list, for the audit log.
+#[derive(Debug, Clone)]
+pub struct DeletedPat {
+    pub id: i64,
+    pub name: String,
+    pub token_prefix: Option<String>,
+}
+
+/// Delete a revoked token, or an expired token without an unused, unexpired OAuth refresh token.
+/// A refresh marks its token used and stores the next one in one transaction, so until it
+/// commits this still sees the token unused and keeps the access token being rotated.
+pub async fn delete_inactive_pat(e: impl PgExecutor<'_>, user_id: i64, id: i64) -> Result<Option<DeletedPat>> {
+    sqlx::query_as!(
+        DeletedPat,
+        "DELETE FROM personal_access_tokens t
+          WHERE id = $1 AND user_id = $2
+            AND (revoked OR (expires_at <= now() AND NOT EXISTS (
+                SELECT 1 FROM oauth_refresh_tokens r
+                 WHERE r.user_id = t.user_id AND r.access_token_id = t.id AND r.expires_at >= now() AND r.used_at IS NULL
+            )))
+         RETURNING id, name, token_prefix",
+        id,
+        user_id
+    )
+    .fetch_optional(e)
+    .await
+}
+
 pub async fn list_pats(e: impl PgExecutor<'_>, user_id: i64) -> Result<Vec<AccessToken>> {
     sqlx::query_as!(
         AccessToken,
-        "SELECT id, user_id, name, scopes, expires_at, revoked, last_used_at, created_at, mcp_used_at FROM personal_access_tokens
-         WHERE user_id = $1 ORDER BY created_at DESC",
-        user_id
+        r#"SELECT id, user_id, name, token_prefix, scopes, expires_at, revoked, revoked_at, last_used_at, created_at, mcp_used_at,
+                  CASE WHEN deadline <= now() THEN deadline END AS archived_at,
+                  (NOT revoked AND EXISTS (
+                      SELECT 1 FROM oauth_refresh_tokens r
+                       WHERE r.user_id = t.user_id AND r.access_token_id = t.id AND r.expires_at >= now() AND r.used_at IS NULL
+                  )) AS "has_unexpired_refresh_token!",
+                  CASE WHEN deadline > now() THEN deadline END AS archives_at
+             FROM personal_access_tokens t
+             CROSS JOIN LATERAL (
+                 SELECT least(revoked_at + make_interval(days => $2), expires_at + make_interval(days => $3)) AS deadline
+             ) archive
+            WHERE user_id = $1 ORDER BY created_at DESC"#,
+        user_id,
+        REVOKED_ARCHIVE_DAYS,
+        EXPIRED_ARCHIVE_DAYS
     )
     .fetch_all(e)
     .await
 }
 
-pub async fn revoke_pat(e: impl PgExecutor<'_>, user_id: i64, id: i64) -> Result<bool> {
-    Ok(sqlx::query!("UPDATE personal_access_tokens SET revoked = true WHERE id = $1 AND user_id = $2", id, user_id)
-        .execute(e)
-        .await?
-        .rows_affected()
-        > 0)
+/// Revoke a user's token; its name and prefix, None: no such token.
+pub async fn revoke_pat(e: impl PgExecutor<'_>, user_id: i64, id: i64) -> Result<Option<(String, Option<String>)>> {
+    Ok(sqlx::query!(
+        "UPDATE personal_access_tokens SET revoked = true, revoked_at = coalesce(revoked_at, now()) WHERE id = $1 AND user_id = $2
+         RETURNING name, token_prefix",
+        id,
+        user_id
+    )
+    .fetch_optional(e)
+    .await?
+    .map(|r| (r.name, r.token_prefix)))
 }
 
 #[derive(Debug, Clone, Serialize, utoipa::ToSchema)]

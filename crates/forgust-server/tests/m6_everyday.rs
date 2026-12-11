@@ -981,9 +981,17 @@ async fn a_reclaimed_address_keeps_no_way_in(pool: sqlx::PgPool) {
     assert_eq!(squatter.post("/api/v1/user/tokens", json!({ "name": "keep", "scopes": ["api"] })).await.0, 403);
     let sid = squatter.ok_get("/api/v1/user").await["id"].as_i64().unwrap();
     let pat = forgust_server::crypto::random_token(forgust_server::crypto::prefix::PERSONAL);
-    forgust_db::tokens::create_pat(&srv.state.db, sid, "keep", &forgust_server::crypto::token_hash(&pat), &["api".to_string()], None)
-        .await
-        .unwrap();
+    forgust_db::tokens::create_pat(
+        &srv.state.db,
+        sid,
+        "keep",
+        &forgust_server::crypto::token_hash(&pat),
+        &forgust_server::crypto::token_prefix(&pat),
+        &["api".to_string()],
+        None,
+    )
+    .await
+    .unwrap();
     let with_pat = Client::with_token(&srv.base, &pat);
     assert_eq!(with_pat.get("/api/v1/user").await.0, 200);
 
