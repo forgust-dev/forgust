@@ -3,7 +3,7 @@ import { createPortal } from "react-dom";
 import { useQuery } from "@tanstack/react-query";
 import { Paperclip, TerminalSquare } from "lucide-react";
 import { api, qs, type S } from "../api/client";
-import { Avatar, useDebounced } from "./ui";
+import { Avatar, Badge, useDebounced } from "./ui";
 import { Markdown } from "./Markdown";
 import { StateMark, issueLook, mrLook } from "./states";
 import { composing } from "../shell/platform";
@@ -476,11 +476,7 @@ export function MarkdownEditor({
                       <span className="grow md-suggest-command">
                         <span className="md-suggest-name">
                           <span className="mono small">{it.sub}</span>
-                          {it.ai && (
-                            <span className="pill" title="Run by the AI: it sends the changes to the instance's model">
-                              ai
-                            </span>
-                          )}
+                          {it.ai && <Badge>ai</Badge>}
                         </span>
                         <span className="faint small">{it.label}</span>
                       </span>

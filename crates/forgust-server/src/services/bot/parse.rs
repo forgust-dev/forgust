@@ -122,6 +122,11 @@ impl Kind {
         matches!(self, Kind::Review | Kind::Describe | Kind::Ask)
     }
 
+    /// A command of a project whose AI review is on (`ai`) or off.
+    pub fn offered(self, ai: bool) -> bool {
+        ai || !self.ai()
+    }
+
     /// Makes sense on merge requests only.
     pub fn merge_request_only(self) -> bool {
         matches!(self, Kind::Cc | Kind::Hold | Kind::Unhold | Kind::Retest | Kind::Merge | Kind::Rebase) || self.ai()

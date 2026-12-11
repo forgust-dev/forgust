@@ -681,7 +681,6 @@ function AiReviewFact({ ctx, m }: { ctx: Ctx; m: S["MrDetail"] }) {
   };
   if (!s || (!s.available && !s.latest && !s.describe)) return null;
   const r = s.latest;
-  const pending = r?.state === "pending";
   // each line comment opens a thread (the summary is always posted)
   const threads = (n: number) => (n > 0 ? `${n} thread${n === 1 ? "" : "s"}` : r?.incremental ? "No new threads" : "No threads, summary only");
   const label = !r
@@ -703,7 +702,7 @@ function AiReviewFact({ ctx, m }: { ctx: Ctx; m: S["MrDetail"] }) {
         {s.can_request && (
           <button
             className="btn small"
-            disabled={pending || !!s.working_on}
+            disabled={!!s.working_on}
             title={s.endpoint ? `Sends the changes to ${s.endpoint}` : undefined}
             onClick={() => act(() => api.post(path), "AI review requested")}
           >
@@ -716,18 +715,16 @@ function AiReviewFact({ ctx, m }: { ctx: Ctx; m: S["MrDetail"] }) {
 }
 
 /** `/describe`'s latest suggestion: where it stands, and Apply. */
+const AI_DESCRIPTION_STATE: Record<string, string> = {
+  failed: "Description failed",
+  outdated: "Description of an older version",
+};
+
 function AiDescriptionRow({ d, onApply }: { d: S["AiDescription"]; onApply: () => void }) {
+  // while it is written, the panel says so (`working_on`)
+  if (d.state === "pending") return null;
   const said =
-    d.state === "pending"
-      ? null
-      : d.state === "failed"
-        ? "Description failed"
-        : d.state === "outdated"
-          ? "Description of an older version"
-          : d.applied
-            ? "Description applied"
-            : `Description suggested${d.current ? "" : " for an older version"}`;
-  if (!said) return null;
+    AI_DESCRIPTION_STATE[d.state] ?? (d.applied ? "Description applied" : `Description suggested${d.current ? "" : " for an older version"}`);
   return (
     <span className="small muted">
       {said}

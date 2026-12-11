@@ -299,10 +299,9 @@ async fn read_note(
     body: &str,
     internal: bool,
 ) {
-    // people's and tokens' comments; never the bot's own (no loops), nor
-    // what a model wrote
-    let bots = [BOT_TYPE, super::ai_review::BOT_TYPE];
-    let Some(user) = principal.direct_user().filter(|u| !bots.contains(&u.user_type.as_str())) else { return };
+    // people's and tokens' comments; never a bot's (no loops, and no
+    // command from what a model wrote)
+    let Some(user) = principal.direct_user().filter(|u| !u.is_builtin_bot()) else { return };
     let parsed = parse::parse(body);
     // only what looks like one (`/tmp is full`, `/shrug`): no command, no answer
     if parsed.commands.is_empty() {
@@ -350,8 +349,10 @@ async fn run(
     if !is_on(state, p.id).await? {
         return Ok(());
     }
-    // the AI's commands exist only where AI review is on
-    let ai = super::ai_review::is_on(state, p.id).await.map_err(ApiError::Internal)?;
+    // the AI's commands exist only where AI review is on (asked only when
+    // the comment has one, or a reply will list the commands)
+    let asks = parsed.commands.iter().any(|c| c.kind.ai()) || !parsed.unknown.is_empty();
+    let ai = asks && super::ai_review::is_on(state, p.id).await.map_err(ApiError::Internal)?;
     if !ai {
         let (off, kept): (Vec<_>, Vec<_>) = parsed.commands.into_iter().partition(|c| c.kind.ai());
         parsed.commands = kept;
@@ -399,7 +400,7 @@ async fn run(
     let list = problems.iter().map(|l| format!("- {l}")).collect::<Vec<_>>().join("\n");
     let mut reply = format!("@{} I could not do everything you asked:\n\n{list}", user.username);
     if !parsed.unknown.is_empty() {
-        let known = Kind::ALL.iter().filter(|k| ai || !k.ai()).map(|k| format!("`/{}`", k.name())).collect::<Vec<_>>().join(", ");
+        let known = Kind::ALL.iter().filter(|k| k.offered(ai)).map(|k| format!("`/{}`", k.name())).collect::<Vec<_>>().join(", ");
         reply.push_str(&format!("\n\nThe commands are {known}."));
     }
     // an answer to an internal comment is internal: it quotes it

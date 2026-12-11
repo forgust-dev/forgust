@@ -270,17 +270,16 @@ pub async fn set_description(e: impl PgExecutor<'_>, pipeline_id: i64, title: &s
     Ok(())
 }
 
-/// Mark a suggestion applied, once: whether this call did.
-pub async fn set_applied(e: impl PgExecutor<'_>, pipeline_id: i64, user_id: i64) -> Result<bool> {
-    Ok(sqlx::query!(
+/// Mark a suggestion applied, and by whom (the first time).
+pub async fn set_applied(e: impl PgExecutor<'_>, pipeline_id: i64, user_id: i64) -> Result<()> {
+    sqlx::query!(
         "UPDATE ai_review_runs SET applied_by = $2, applied_at = now() WHERE pipeline_id = $1 AND applied_at IS NULL",
         pipeline_id,
         user_id
     )
     .execute(e)
-    .await?
-    .rows_affected()
-        > 0)
+    .await?;
+    Ok(())
 }
 
 /// The command of a merge request's run going on (one at a time), if any.

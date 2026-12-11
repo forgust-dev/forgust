@@ -64,7 +64,7 @@ async fn status_of(state: &AppState, p: &forgust_db::projects::Project) -> ApiRe
         username: svc::USERNAME.into(),
         config_path: svc::config::PATH.into(),
         config_error,
-        commands: svc::parse::Kind::ALL.iter().filter(|k| ai || !k.ai()).map(|k| k.name().to_string()).collect(),
+        commands: svc::parse::Kind::ALL.iter().filter(|k| k.offered(ai)).map(|k| k.name().to_string()).collect(),
         label_rules,
         reviewers: rules.reviewers.is_some(),
     })
@@ -128,7 +128,7 @@ pub async fn commands(
     Ok(Json(
         svc::parse::Kind::ALL
             .into_iter()
-            .filter(|k| rules.command(*k).enabled && (ai || !k.ai()))
+            .filter(|k| rules.command(*k).enabled && k.offered(ai))
             .map(|k| BotCommand {
                 name: k.name().into(),
                 arguments: k.arguments().into(),

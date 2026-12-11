@@ -8602,7 +8602,7 @@ a.item.import-row:hover {
   align-items: center;
   gap: 6px;
 }
-.md-suggest-name .pill {
+.md-suggest-name .badge {
   height: 16px;
   padding: 0 5px;
   font-size: 11px;

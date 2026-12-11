@@ -124,24 +124,32 @@ async fn status_of(state: &AppState, principal: &crate::auth::Principal, p: &Pro
     let Some(settings) = forgust_db::ai_review::get(&state.db, p.id).await? else {
         return Ok(AiReviewStatus { available: false, can_request: false, endpoint: None, latest: None, describe: None, working_on: None });
     };
-    let c = svc::config(state).await.map_err(ApiError::Internal)?;
+    use forgust_db::ai_review as runs;
+    use svc::report::Command;
+    // what does not depend on the rest, at once
+    let (c, pusher, head, review, describe, working_on) = tokio::try_join!(
+        async { svc::config(state).await.map_err(ApiError::Internal) },
+        // where the code goes and why a run failed are for who can push
+        can_project(state, principal, ProjectAction::Push, p),
+        async { Ok(forgust_db::merge_requests::latest_diff(&state.db, mr.id).await?.map(|d| d.head_sha)) },
+        async { Ok(runs::latest(&state.db, mr.id, Command::Review.name()).await?) },
+        async { Ok(runs::latest(&state.db, mr.id, Command::Describe.name()).await?) },
+        async { Ok(runs::going(&state.db, mr.id).await?) },
+    )?;
     let on = svc::usable(&c) && settings.enabled;
-    // where the code goes and why a review failed are for who can push
-    let pusher = can_project(state, principal, ProjectAction::Push, p).await?;
-    let can_request = on && mr.state == "opened" && !p.archived() && pusher;
-    let head = forgust_db::merge_requests::latest_diff(&state.db, mr.id).await?.map(|d| d.head_sha);
-    let latest = match forgust_db::ai_review::latest(&state.db, mr.id, "review").await? {
+    let open = mr.state == "opened" && !p.archived();
+    let can_request = on && open && pusher;
+    let current = |r: &runs::Run| head.as_deref() == Some(r.head_sha.as_str());
+    let latest = match review {
         Some(r) => {
-            let pl = forgust_db::ci::pipeline(&state.db, r.pipeline_id).await?;
-            // a retried job goes on: reviewing again
-            let going = pl.as_ref().is_some_and(|pl| forgust_db::ci::ACTIVE.contains(&pl.status.as_str()));
-            let incremental = forgust_db::ai_review::is_incremental(&state.db, mr.id, r.pipeline_id, &r.base_sha).await?;
+            let (pl, shown) = shown_state(state, &r).await?;
+            let incremental = runs::is_incremental(&state.db, mr.id, r.pipeline_id, &r.base_sha).await?;
             Some(AiReviewRun {
                 incremental,
                 pipeline_iid: pl.as_ref().map_or(0, |pl| pl.iid),
                 pipeline_status: pl.map_or_else(String::new, |pl| pl.status),
-                current: head.as_deref() == Some(r.head_sha.as_str()),
-                state: if going { "pending".into() } else { r.state },
+                current: current(&r),
+                state: shown,
                 base_sha: r.base_sha,
                 head_sha: r.head_sha,
                 comments_posted: r.comments_posted,
@@ -153,19 +161,17 @@ async fn status_of(state: &AppState, principal: &crate::auth::Principal, p: &Pro
         }
         None => None,
     };
-    let describe = match forgust_db::ai_review::latest(&state.db, mr.id, "describe").await? {
+    let describe = match describe {
         Some(r) => {
-            let pl = forgust_db::ci::pipeline(&state.db, r.pipeline_id).await?;
-            let going = pl.as_ref().is_some_and(|pl| forgust_db::ci::ACTIVE.contains(&pl.status.as_str()));
-            let current = head.as_deref() == Some(r.head_sha.as_str());
+            let (_, shown) = shown_state(state, &r).await?;
             let applied = r.applied_at.is_some();
-            let may_edit = svc_mr_may_edit(state, principal, p, mr).await;
+            let can_apply = r.state == "posted" && !applied && open && crate::services::mr::may_edit(state, principal, p, mr).await.is_ok();
             Some(AiDescription {
-                can_apply: r.state == "posted" && !applied && mr.state == "opened" && !p.archived() && may_edit,
-                state: if going { "pending".into() } else { r.state },
+                can_apply,
+                state: shown,
+                current: current(&r),
                 title: r.suggested_title,
                 description: r.suggested_description,
-                current,
                 applied,
                 error: r.error.filter(|_| pusher),
                 finished_at: r.finished_at,
@@ -173,7 +179,6 @@ async fn status_of(state: &AppState, principal: &crate::auth::Principal, p: &Pro
         }
         None => None,
     };
-    let working_on = forgust_db::ai_review::going(&state.db, mr.id).await?;
     Ok(AiReviewStatus {
         available: on,
         can_request,
@@ -184,8 +189,12 @@ async fn status_of(state: &AppState, principal: &crate::auth::Principal, p: &Pro
     })
 }
 
-async fn svc_mr_may_edit(state: &AppState, principal: &crate::auth::Principal, p: &Project, mr: &MergeRequest) -> bool {
-    crate::services::mr::may_edit(state, principal, p, mr).await.is_ok()
+/// A run's pipeline, and its state as shown: pending while its pipeline
+/// goes on (a retried job goes on too).
+async fn shown_state(state: &AppState, r: &forgust_db::ai_review::Run) -> ApiResult<(Option<forgust_db::ci::Pipeline>, String)> {
+    let pl = forgust_db::ci::pipeline(&state.db, r.pipeline_id).await?;
+    let going = pl.as_ref().is_some_and(|pl| forgust_db::ci::ACTIVE.contains(&pl.status.as_str()));
+    Ok((pl, if going { "pending".into() } else { r.state.clone() }))
 }
 
 /// The merge request's latest AI review.

@@ -537,20 +537,22 @@ pub async fn ingest(state: &AppState, build_id: i64) -> anyhow::Result<()> {
     let Some(bot) = own_bot(user.as_ref(), settings.as_ref()) else {
         return fail("AI review was turned off for this project, or the job did not run as its bot".into()).await;
     };
-    if let Some(why) = unusable(command, &rep) {
-        return fail(why.into()).await;
-    }
+    let content = match content(command, &rep) {
+        Ok(c) => c,
+        Err(why) => return fail(why.into()).await,
+    };
     let cfg = config(state).await?;
     // claimed before posting: reading this report again posts nothing twice
     // (a retried job is another report: what it repeats is not posted again)
     if !forgust_db::ai_review::finish(&state.db, pl.id, Some(b.id), "posted", None).await? {
         return Ok(());
     }
-    let posted = match (command, &latest) {
-        (report::Command::Review, Some(latest)) => post(state, &project, &mr, latest, &run, &rep, bot, cfg.max_comments as usize).await,
-        (report::Command::Describe, _) => post_description(state, &project, &mr, &run, &rep, bot).await,
-        (report::Command::Ask, _) => post_answer(state, &project, &mr, &run, &rep, bot).await,
-        (report::Command::Review, None) => Err(anyhow::anyhow!("a review of an older version")),
+    let to = Posting { state, project: &project, mr: &mr, bot };
+    let posted = match (content, &latest) {
+        (Content::Review, Some(latest)) => post(&to, latest, &run, &rep, cfg.max_comments as usize).await,
+        (Content::Description { title, body }, _) => to.description(&run, &rep.model, &title, &body).await,
+        (Content::Answer(answer), _) => to.answer(&run, &rep.model, &answer).await,
+        (Content::Review, None) => Err(anyhow::anyhow!("a review of an older version")),
     };
     match posted {
         Ok(()) => {
@@ -572,103 +574,124 @@ fn short(sha: &str) -> &str {
 }
 
 /// The model's name, as code.
-fn model_of(rep: &Report) -> String {
-    format!("`{}`", clip(&rep.model, 80).replace('`', ""))
+fn model_of(model: &str) -> String {
+    format!("`{}`", clip(model, 80).replace('`', ""))
 }
 
-/// Post one note as the bot, and send it to webhooks: nobody is mentioned
-/// or notified by what a model wrote.
-#[allow(clippy::too_many_arguments)]
-async fn post_note(
-    state: &AppState,
-    project: &Project,
-    mr: &MergeRequest,
-    bot: &User,
-    parent: Option<i64>,
-    body: &str,
-    internal: bool,
-    then: impl AsyncFnOnce(&mut sqlx::PgConnection) -> anyhow::Result<()>,
-) -> anyhow::Result<()> {
-    let mut tx = state.db.begin().await?;
-    let id = mrdb::add_note(&mut *tx, mr.id, Some(bot.id), parent, body, false, internal, mrdb::Position::default()).await?;
-    mrdb::touch(&mut *tx, mr.id).await?;
-    then(&mut tx).await?;
-    tx.commit().await?;
-    match mrdb::note(&state.db, mr.id, id).await {
-        Ok(Some(note)) => super::mr::note_webhook(state, project, mr, &note, &bot.username).await,
-        Ok(None) => {}
-        Err(e) => tracing::warn!(note = id, error = %e, "AI note posted, its webhook not sent"),
-    }
-    Ok(())
+/// What a report gives to post, checked once: a report that gives nothing
+/// fails, and is not tried again.
+enum Content {
+    Review,
+    Description { title: String, body: String },
+    Answer(String),
 }
 
-/// What makes a report of `command` impossible to post: not worth trying again.
-fn unusable(command: report::Command, rep: &Report) -> Option<&'static str> {
+fn content(command: report::Command, rep: &Report) -> Result<Content, &'static str> {
     match command {
-        report::Command::Review => None,
-        report::Command::Describe => match &rep.description {
-            Some(d) if !d.title.trim().is_empty() && !d.body.trim().is_empty() => None,
-            _ => Some("the model wrote no title or description"),
+        report::Command::Review => Ok(Content::Review),
+        report::Command::Describe => {
+            let d = rep.description.as_ref().ok_or("the model wrote no description")?;
+            let title = d.title.lines().map(str::trim).find(|l| !l.is_empty()).map(|t| clip(t, report::MAX_TITLE_CHARS));
+            let body = clip(d.body.trim(), report::MAX_DESCRIPTION_CHARS);
+            match title {
+                Some(title) if !body.is_empty() => Ok(Content::Description { title, body }),
+                _ => Err("the model wrote no title or description"),
+            }
+        }
+        report::Command::Ask => match rep.answer.as_deref().map(str::trim) {
+            Some(a) if !a.is_empty() => Ok(Content::Answer(clip(a, report::MAX_ANSWER_CHARS))),
+            _ => Err("the model gave no answer"),
         },
-        report::Command::Ask => rep.answer.as_deref().is_none_or(|a| a.trim().is_empty()).then_some("the model gave no answer"),
     }
 }
 
-/// `/describe`: the suggestion, kept to apply and posted as a note.
-async fn post_description(
-    state: &AppState,
-    project: &Project,
-    mr: &MergeRequest,
-    run: &forgust_db::ai_review::Run,
-    rep: &Report,
-    bot: &User,
-) -> anyhow::Result<()> {
-    let Some(d) = &rep.description else { anyhow::bail!("the report has no description") };
-    let title = clip(d.title.lines().next().unwrap_or_default().trim(), report::MAX_TITLE_CHARS);
-    let description = clip(d.body.trim(), report::MAX_DESCRIPTION_CHARS);
-    anyhow::ensure!(!title.is_empty(), "the suggested title is empty");
-    let body = format!(
-        "**AI description** of the changes up to `{}`, by {}. Automated: it can be wrong. Whoever may edit the merge request \
-         can apply it from its AI review panel.\n\n**Title:** {}\n\n{description}",
-        short(&run.head_sha),
-        model_of(rep),
-        title.replace('\n', " ")
-    );
-    let pipeline = run.pipeline_id;
-    post_note(state, project, mr, bot, None, &body, false, async |tx| {
-        forgust_db::ai_review::set_description(&mut *tx, pipeline, &title, &description).await?;
-        Ok(())
-    })
-    .await
+/// A note the AI bot posts.
+struct BotNote<'a> {
+    body: String,
+    parent: Option<i64>,
+    internal: bool,
+    pos: mrdb::Position<'a>,
 }
 
-/// `/ask`: the answer, in the thread of the comment that asked (internal
-/// when it was).
-async fn post_answer(
-    state: &AppState,
-    project: &Project,
-    mr: &MergeRequest,
-    run: &forgust_db::ai_review::Run,
-    rep: &Report,
-    bot: &User,
-) -> anyhow::Result<()> {
-    let Some(answer) = rep.answer.as_deref().map(str::trim).filter(|a| !a.is_empty()) else { anyhow::bail!("the report has no answer") };
-    let asked = match run.note_id {
-        Some(id) => mrdb::note(&state.db, mr.id, id).await?,
-        None => None,
-    };
-    // internal as the question was, even once its comment is gone
-    let parent = asked.as_ref().map(|n| n.parent_id.unwrap_or(n.id));
-    let internal = run.internal || asked.as_ref().is_some_and(|n| n.internal);
-    let question = run.question.as_deref().unwrap_or_default();
-    let quoted = clip(&question.split_whitespace().collect::<Vec<_>>().join(" "), 300);
-    let body = format!(
-        "> {quoted}\n\n{}\n\n*AI answer on the changes up to `{}`, by {}. Automated: it can be wrong.*",
-        clip(answer, report::MAX_ANSWER_CHARS),
-        short(&run.head_sha),
-        model_of(rep)
-    );
-    post_note(state, project, mr, bot, parent, &body, internal, async |_| Ok(())).await
+impl BotNote<'_> {
+    fn top(body: String) -> Self {
+        BotNote { body, parent: None, internal: false, pos: mrdb::Position::default() }
+    }
+}
+
+/// Where the AI bot posts: what a model wrote is written to the database
+/// directly, never through the comment path, so it mentions, notifies and
+/// commands nobody.
+struct Posting<'a> {
+    state: &'a AppState,
+    project: &'a Project,
+    mr: &'a MergeRequest,
+    bot: &'a User,
+}
+
+impl Posting<'_> {
+    /// All of `notes` or none (a posting that failed half-way is tried
+    /// again, and would post twice), with `then`'s writes; then to webhooks.
+    async fn notes(
+        &self,
+        notes: Vec<BotNote<'_>>,
+        then: impl AsyncFnOnce(&mut sqlx::PgConnection) -> anyhow::Result<()>,
+    ) -> anyhow::Result<()> {
+        let (state, mr) = (self.state, self.mr);
+        let mut tx = state.db.begin().await?;
+        let mut ids = Vec::with_capacity(notes.len());
+        for n in notes {
+            ids.push(mrdb::add_note(&mut *tx, mr.id, Some(self.bot.id), n.parent, &n.body, false, n.internal, n.pos).await?);
+        }
+        mrdb::touch(&mut *tx, mr.id).await?;
+        then(&mut tx).await?;
+        tx.commit().await?;
+        // posted now: no error past here
+        for id in ids {
+            match mrdb::note(&state.db, mr.id, id).await {
+                Ok(Some(note)) => super::mr::note_webhook(state, self.project, mr, &note, &self.bot.username).await,
+                Ok(None) => {} // deleted since
+                Err(e) => tracing::warn!(note = id, error = %e, "AI note posted, its webhook not sent"),
+            }
+        }
+        Ok(())
+    }
+
+    /// `/describe`: the suggestion, kept to apply and posted as a note.
+    async fn description(&self, run: &forgust_db::ai_review::Run, model: &str, title: &str, description: &str) -> anyhow::Result<()> {
+        let body = format!(
+            "**AI description** of the changes up to `{}`, by {}. Automated: it can be wrong. Whoever may edit the merge request \
+             can apply it from its AI review panel.\n\n**Title:** {title}\n\n{description}",
+            short(&run.head_sha),
+            model_of(model),
+        );
+        let pipeline = run.pipeline_id;
+        self.notes(vec![BotNote::top(body)], async |tx| {
+            forgust_db::ai_review::set_description(&mut *tx, pipeline, title, description).await?;
+            Ok(())
+        })
+        .await
+    }
+
+    /// `/ask`: the answer, in the thread of the comment that asked (internal
+    /// when it was).
+    async fn answer(&self, run: &forgust_db::ai_review::Run, model: &str, answer: &str) -> anyhow::Result<()> {
+        let asked = match run.note_id {
+            Some(id) => mrdb::note(&self.state.db, self.mr.id, id).await?,
+            None => None,
+        };
+        // internal as the question was, even once its comment is gone
+        let parent = asked.as_ref().map(|n| n.parent_id.unwrap_or(n.id));
+        let internal = run.internal || asked.as_ref().is_some_and(|n| n.internal);
+        let question = run.question.as_deref().unwrap_or_default();
+        let quoted = clip(&question.split_whitespace().collect::<Vec<_>>().join(" "), 300);
+        let body = format!(
+            "> {quoted}\n\n{answer}\n\n*AI answer on the changes up to `{}`, by {}. Automated: it can be wrong.*",
+            short(&run.head_sha),
+            model_of(model)
+        );
+        self.notes(vec![BotNote { body, parent, internal, pos: mrdb::Position::default() }], async |_| Ok(())).await
+    }
 }
 
 /// Apply a merge request's latest suggested description (who may edit it):
@@ -679,7 +702,7 @@ pub async fn apply_description(state: &AppState, principal: &Principal, project:
     if mr.state != "opened" {
         return Err(ApiError::conflict(format!("the merge request is {}", mr.state)));
     }
-    let run = forgust_db::ai_review::latest(&state.db, mr.id, "describe")
+    let run = forgust_db::ai_review::latest(&state.db, mr.id, report::Command::Describe.name())
         .await?
         .filter(|r| r.state == "posted" && r.applied_at.is_none())
         .ok_or_else(|| ApiError::conflict("there is no suggested description to apply"))?;
@@ -823,17 +846,14 @@ struct LineNote {
 }
 
 /// Post the summary and the comments that hold up: (posted, dropped).
-#[allow(clippy::too_many_arguments)]
 async fn post(
-    state: &AppState,
-    project: &Project,
-    mr: &MergeRequest,
+    to: &Posting<'_>,
     latest: &MrDiff,
     run: &forgust_db::ai_review::Run,
     rep: &Report,
-    bot: &User,
     max_comments: usize,
 ) -> anyhow::Result<()> {
+    let (state, project, mr, bot) = (to.state, to.project, to.mr, to.bot);
     let paths: HashSet<&str> = rep.comments.iter().map(|c| c.path.as_str()).collect();
     let lines = commentable(state, project.id, latest, &paths).await?;
     let has = |m: &HashMap<String, HashSet<u32>>, path: &str, n: u32| m.get(path).is_some_and(|l| l.contains(&n));
@@ -898,13 +918,9 @@ async fn post(
         }
         notes.push((note, start, ready));
     }
-    let scope =
-        if whole { "the changes".to_string() } else { format!("the changes since `{}`", &run.base_sha[..run.base_sha.len().min(8)]) };
-    let mut summary = format!(
-        "**AI review** of {scope} up to `{}`, by `{}`. Automated: it can be wrong.\n\n",
-        &run.head_sha[..run.head_sha.len().min(8)],
-        clip(&rep.model, 80).replace('`', "")
-    );
+    let scope = if whole { "the changes".to_string() } else { format!("the changes since `{}`", short(&run.base_sha)) };
+    let mut summary =
+        format!("**AI review** of {scope} up to `{}`, by {}. Automated: it can be wrong.\n\n", short(&run.head_sha), model_of(&rep.model));
     let text = clip(rep.summary.trim(), report::MAX_SUMMARY_CHARS);
     if !text.is_empty() {
         summary.push_str(&text);
@@ -937,10 +953,7 @@ async fn post(
             summary.push_str(&format!("- and {} more\n", rep.skipped.len() - 50));
         }
     }
-    // all of it or nothing: a posting that fails half-way is tried again, and
-    // would post the summary twice
-    let mut tx = state.db.begin().await?;
-    let mut ids = vec![mrdb::add_note(&mut *tx, mr.id, Some(bot.id), None, &summary, false, false, mrdb::Position::default()).await?];
+    let mut out = vec![BotNote::top(summary)];
     for (LineNote { path, new_line, old_line, body }, start_new_line, _) in &notes {
         let pos = mrdb::Position {
             diff_id: Some(latest.id),
@@ -954,22 +967,15 @@ async fn post(
             start_old_line: None,
             start_new_line: *start_new_line,
         };
-        ids.push(mrdb::add_note(&mut *tx, mr.id, Some(bot.id), None, body, false, false, pos).await?);
+        out.push(BotNote { body: body.clone(), parent: None, internal: false, pos });
     }
-    mrdb::touch(&mut *tx, mr.id).await?;
     // with the notes: a run is never left posted without its counts
-    forgust_db::ai_review::set_counts(&mut *tx, run.pipeline_id, notes.len() as i32, dropped as i32).await?;
-    tx.commit().await?;
-    // the bot's notes are sent to webhooks like any, but nobody is mentioned
-    // or notified by what a model wrote; posted now, so no error past here
-    for id in ids {
-        match mrdb::note(&state.db, mr.id, id).await {
-            Ok(Some(note)) => super::mr::note_webhook(state, project, mr, &note, &bot.username).await,
-            Ok(None) => {} // deleted since
-            Err(e) => tracing::warn!(note = id, error = %e, "AI review note posted, its webhook not sent"),
-        }
-    }
-    Ok(())
+    let (pipeline, posted) = (run.pipeline_id, notes.len() as i32);
+    to.notes(out, async |tx| {
+        forgust_db::ai_review::set_counts(&mut *tx, pipeline, posted, dropped as i32).await?;
+        Ok(())
+    })
+    .await
 }
 
 #[cfg(test)]
