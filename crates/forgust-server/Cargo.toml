@@ -80,7 +80,7 @@ openidconnect = { version = "4", default-features = false }
 aes-gcm = "0.11"
 russh = "0.66"
 # OpenPGP signatures on commits; no bzip2: signatures are not compressed
-pgp = { version = "0.21", default-features = false }
+pgp = { version = "0.22", default-features = false }
 # ES256 keys and signatures for CI `id_tokens` (constant-time; already in the tree via rustls)
 ring = "0.17"
 # Forgust runner keys; the version russh already brings
