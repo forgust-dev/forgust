@@ -16,6 +16,7 @@ pub mod contributors;
 pub mod edits;
 pub mod emails;
 pub mod groups;
+pub mod install;
 pub mod issues;
 pub mod members;
 pub mod merge_train;

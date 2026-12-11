@@ -4,7 +4,7 @@ use axum::Json;
 use utoipa::OpenApi;
 
 use super::{
-    admin, ai_review, analytics, attention, auth, avatars, awards, bot, ci, coverage, dto, environments, groups, imports, issues,
+    admin, ai_review, analytics, attention, auth, avatars, awards, bot, ci, coverage, dto, environments, groups, imports, install, issues,
     milestones, mirrors, mr, notifications, projects, registry, releases, renovate, repo, review, search, security, smart_view, tests,
     user,
 };
@@ -38,6 +38,7 @@ use super::{
         review::push_rule, review::set_push_rule, review::list_gpg_keys, review::add_gpg_key, review::commit_signature, review::signatures,
         review::code_owners, review::lfs_locks, smart_view::map, smart_view::path_block, smart_view::history, smart_view::mr_blocks,
         smart_view::get, smart_view::set, smart_view::admin_get, smart_view::admin_set,
+        install::show, install::hide, install::add,
         registry::info, registry::tags, registry::cleanup_policy, registry::set_cleanup_policy,
         renovate::get, renovate::set, renovate::run_now, renovate::host_rules, renovate::add_host_rule, renovate::delete_host_rule, renovate::admin_host_rules, renovate::admin_add_host_rule, renovate::admin_delete_host_rule,
         renovate::group_get, renovate::group_set, renovate::admin_get, renovate::admin_set,

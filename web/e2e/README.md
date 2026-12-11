@@ -20,7 +20,10 @@ database: tests change state (they close and reopen the MR).
 
 Start that server with `FORGUST_SERVER__RELEASE_CHECK_URL=""`: what the pages show
 must not depend on GitHub's latest release (a notice would come up for the admin
-account once a newer one is out).
+account once a newer one is out). Blank the package registries too
+(`FORGUST_INSTALL_CARD__CRATES_IO_URL=""`, `FORGUST_INSTALL_CARD__NPM_URL=""`,
+`FORGUST_INSTALL_CARD__PYPI_URL=""`): the Install card's spec answers for them, and
+the names of the public projects the specs push must not go to crates.io, npm or PyPI.
 
 Without a local browser, run the suite in the Playwright image:
 

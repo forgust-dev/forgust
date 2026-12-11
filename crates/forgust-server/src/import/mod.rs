@@ -789,9 +789,13 @@ impl<'a> Runner<'a> {
         {
             self.state.storage.set_default_branch(p.id, b).await.map_err(other)?;
         }
-        // an import runs no post-receive: code search and the contributors (Analytics) are told here
+        // an import runs no post-receive: code search, the contributors (Analytics) and a public
+        // project's Install card are told here
         crate::code_search::indexer::queue(self.state, p.id).await;
         crate::services::contributors::queue(self.state, p.id).await;
+        if p.visibility == forgust_db::visibility::PUBLIC {
+            crate::services::install::queue_read(self.state, p.id).await;
+        }
         Ok(())
     }
 

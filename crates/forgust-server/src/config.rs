@@ -30,6 +30,7 @@ pub struct Config {
     pub security_scanning: SecurityScanningConfig,
     pub ai_review: AiReviewConfig,
     pub smart_view: SmartViewConfig,
+    pub install_card: InstallCardConfig,
     pub audit: AuditConfig,
     pub bot: BotConfig,
     pub oidc: BTreeMap<String, OidcProvider>,
@@ -272,6 +273,60 @@ impl Default for SmartViewConfig {
             image: format!("ghcr.io/forgust-dev/forgust-assay:{}", env!("CARGO_PKG_VERSION")),
             tags: Vec::new(),
             timeout_secs: 600,
+        }
+    }
+}
+
+/// The Install card (the Overview of public projects): the commands that install a project's
+/// packages, each shown while its registry says the package is the project's. The worker asks
+/// the registries about the names public projects declare: at most one request a second to
+/// each, again after a day. Admin > Settings turns it off.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(default)]
+pub struct InstallCardConfig {
+    /// crates.io's API (`/api/v1/crates/<name>`); empty: never ask it.
+    pub crates_io_url: String,
+    /// The npm registry (`/<name>/latest`); empty: never ask it.
+    pub npm_url: String,
+    /// PyPI's JSON API (`/pypi/<name>/json`); empty: never ask it.
+    pub pypi_url: String,
+    /// A Cargo registry of the instance's own, by its name in the users' `.cargo/config.toml`:
+    /// the commands install from it (`--registry`); empty: crates.io. While one is set, the
+    /// public registry is not asked (`crates_io_url` should be its API): a name there may be
+    /// another package. The same for npm and PyPI.
+    pub cargo_registry: String,
+    /// An npm registry of the instance's own: the commands install from it (`--registry`);
+    /// empty: npm's.
+    pub npm_registry: String,
+    /// A Python package index of the instance's own (its simple API): the commands install from
+    /// it (`--default-index`); empty: PyPI.
+    pub pypi_index: String,
+    /// A package's page on the instance's own Cargo registry, `{name}` standing for its name;
+    /// empty: crates.io's page, or none when `cargo_registry` is set.
+    pub cargo_page: String,
+    /// The same for npm (`npm_registry`).
+    pub npm_page: String,
+    /// The same for PyPI (`pypi_index`).
+    pub pypi_page: String,
+}
+
+/// The public registries' APIs, asked by default.
+pub const PUBLIC_CRATES_IO: &str = "https://crates.io";
+pub const PUBLIC_NPM: &str = "https://registry.npmjs.org";
+pub const PUBLIC_PYPI: &str = "https://pypi.org";
+
+impl Default for InstallCardConfig {
+    fn default() -> Self {
+        InstallCardConfig {
+            crates_io_url: PUBLIC_CRATES_IO.into(),
+            npm_url: PUBLIC_NPM.into(),
+            pypi_url: PUBLIC_PYPI.into(),
+            cargo_registry: String::new(),
+            npm_registry: String::new(),
+            pypi_index: String::new(),
+            cargo_page: String::new(),
+            npm_page: String::new(),
+            pypi_page: String::new(),
         }
     }
 }

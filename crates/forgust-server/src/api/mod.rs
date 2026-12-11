@@ -14,6 +14,7 @@ pub mod dto;
 pub mod environments;
 pub mod groups;
 pub mod imports;
+pub mod install;
 pub mod issues;
 pub mod milestones;
 pub mod mirrors;
@@ -260,6 +261,9 @@ pub fn router() -> Router<AppState> {
         .route("/projects/{id}/analytics/ci", get(analytics::project_ci))
         .route("/projects/{id}/analytics/coverage", get(analytics::project_coverage))
         .route("/projects/{id}/analytics/contributors", get(analytics::project_contributors))
+        .route("/projects/{id}/install", get(install::show))
+        .route("/projects/{id}/install/hidden", put(install::hide))
+        .route("/projects/{id}/install/added", put(install::add))
         .route("/projects/{id}/analytics/metrics", get(analytics::metrics_export).put(analytics::set_metrics_export))
         .route("/groups/{id}/analytics/health", get(analytics::group_health))
         .route("/groups/{id}/analytics/ci", get(analytics::group_ci))

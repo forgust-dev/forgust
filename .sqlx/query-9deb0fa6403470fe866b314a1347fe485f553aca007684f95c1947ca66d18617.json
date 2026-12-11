@@ -1,0 +1,18 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO install_added (project_id, ecosystem, name, usage, added_by) VALUES ($1, $2, $3, $4, $5)\n         ON CONFLICT DO NOTHING",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Int8",
+        "Text",
+        "Text",
+        "Text",
+        "Int8"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "9deb0fa6403470fe866b314a1347fe485f553aca007684f95c1947ca66d18617"
+}

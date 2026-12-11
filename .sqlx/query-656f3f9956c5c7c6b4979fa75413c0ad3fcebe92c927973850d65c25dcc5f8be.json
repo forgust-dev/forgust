@@ -1,0 +1,52 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT commit_sha, incomplete, read_at FROM install_reads WHERE project_id = $1",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "commit_sha",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "install_reads",
+            "name": "commit_sha"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "incomplete",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "install_reads",
+            "name": "incomplete"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "read_at",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "install_reads",
+            "name": "read_at"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Int8"
+      ]
+    },
+    "nullable": [
+      false,
+      true,
+      false
+    ]
+  },
+  "hash": "656f3f9956c5c7c6b4979fa75413c0ad3fcebe92c927973850d65c25dcc5f8be"
+}

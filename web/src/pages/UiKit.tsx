@@ -11,8 +11,91 @@ import { StatusBadge, StatusIcon } from "./project/ci/Status";
 import { DecisionRow } from "./project/decisions";
 import { ColumnChart, Distribution, Gantt, LineChart, Timeline, percent, span } from "../components/charts";
 import * as charts from "../components/charts";
-import { ActivityCard } from "./project/Overview";
+import { ActivityCard, InstallCard } from "./project/Overview";
 import { bytes, type S } from "../api/client";
+
+/** The Install card's commands: one verified by the project's own address, one by the address
+ *  it was imported from, one its Maintainers vouch for that the registry does not verify. */
+const INSTALL_TOOL: S["InstallLine"] = {
+  ecosystem: "cargo",
+  name: "shop-cli",
+  usage: "command",
+  command: "cargo install shop-cli",
+  registry: "crates.io",
+  url: "#ui",
+  version: "1.4.2",
+  verified: true,
+  addresses: [],
+  via: "project",
+  address: null,
+  added: false,
+  read: true,
+};
+const INSTALL_WIDGET: S["InstallLine"] = {
+  ecosystem: "npm",
+  name: "@acme/shop",
+  usage: "library",
+  command: "npm install @acme/shop",
+  registry: "npm",
+  url: "#ui",
+  version: "2.0.0",
+  verified: true,
+  addresses: [],
+  via: "import",
+  address: "github.com/acme/shop",
+  added: false,
+  read: true,
+};
+const INSTALL_VOUCHED: S["InstallLine"] = {
+  ...INSTALL_TOOL,
+  name: "shop-util",
+  usage: "library",
+  command: "cargo add shop-util",
+  version: "0.9.0",
+  verified: false,
+  reason: "no_address",
+  via: null,
+  added: true,
+  read: false,
+};
+
+/** What its Maintainers see of a command its registry does not verify, hidden until they show it:
+ *  PyPI names no address. */
+const INSTALL_UNVERIFIED: S["InstallLine"] = {
+  ...INSTALL_TOOL,
+  ecosystem: "pypi",
+  name: "shop",
+  usage: "library",
+  command: "uv add shop",
+  registry: "PyPI",
+  version: "0.3.0",
+  verified: false,
+  reason: "no_address",
+  via: null,
+};
+
+/** And of one never shown: deprecated on npm. */
+const INSTALL_UNCONFIRMED: S["InstallUnconfirmed"] = {
+  ecosystem: "npm",
+  name: "shop-legacy",
+  usage: "library",
+  command: "npm install shop-legacy",
+  registry: "npm",
+  url: "#ui",
+  reason: "deprecated",
+  message: "use @acme/shop",
+  addresses: [],
+  added: false,
+  read: true,
+};
+
+/** A monorepo's packages, each confirmed by the address the project was imported from (in the
+ *  tip beside each registry), the card folded after three. */
+const INSTALL_PACKAGES: S["InstallLine"][] = ["shop", "cart", "checkout", "payments", "search"].map((n) => ({
+  ...INSTALL_WIDGET,
+  name: `@acme/${n}`,
+  command: `npm install @acme/${n}`,
+}));
 
 /** something copied, as its button shows it: idle, copied, refused */
 const COPY_STATES: Copied[] = [null, "copied", "failed"];
@@ -233,7 +316,7 @@ export function UiKit() {
         </div>
       </Section>
 
-      <Section title="A project's Overview" description="What a visitor reads first: the facts in one line under the description, each in its words and its number, none in color; beside the README, its activity (its default branch's commits each week of the last 20, in grey, how many people wrote them, the faces of those who wrote most side by side, bots apart; when nobody did, since when it is quiet), and where the project is, a row each for its default branch's pipeline, its latest release and its next milestone, only those it has. In its head, the star: a small button, its count a counter (none yet: the word alone); once given, the star is filled in orange, what the person selected, and the project comes first in their switcher and on their Projects page.">
+      <Section title="A project's Overview" description="What a visitor reads first: the facts in one line under the description, each in its words and its number, none in color; beside the README, how to install it (a public project's: each command in a box with Copy, and under it the registry, leading to the package's page, with the version an install gets and “verified” in green when the registry says the package is the project's, else “not verified” in amber, on its Maintainers' word (hidden until they show it, unless they added it); a Maintainer hides one from visitors, and it stays listed for them, its box dashed), its activity (its default branch's commits each week of the last 20, in grey, how many people wrote them, the faces of those who wrote most side by side, bots apart; when nobody did, since when it is quiet), and where the project is, a row each for its default branch's pipeline, its latest release and its next milestone, only those it has. In its head, the star: a small button, its count a counter (none yet: the word alone); once given, the star is filled in orange, what the person selected, and the project comes first in their switcher and on their Projects page.">
         <div className="ui-kit-rows" style={{ alignItems: "flex-start" }}>
           <div className="ui-kit-row">
             <button type="button" className="btn small star-btn" aria-pressed="false">
@@ -245,6 +328,19 @@ export function UiKit() {
             <button type="button" className="btn small star-btn on" aria-pressed="true">
               <Star size={14} aria-hidden /> Starred <span className="star-count">5</span>
             </button>
+          </div>
+          <div style={{ width: 300 }}>
+            <InstallCard card={{ lines: [INSTALL_TOOL, INSTALL_WIDGET, INSTALL_VOUCHED], hidden: [], unconfirmed: [], editable: false }} />
+          </div>
+          <div style={{ width: 300 }}>
+            <InstallCard
+              card={{ lines: [INSTALL_TOOL, INSTALL_VOUCHED], hidden: [INSTALL_WIDGET, INSTALL_UNVERIFIED], unconfirmed: [INSTALL_UNCONFIRMED], editable: true }}
+              onHide={async () => {}}
+              onAdd={async () => {}}
+            />
+          </div>
+          <div style={{ width: 300 }}>
+            <InstallCard card={{ lines: INSTALL_PACKAGES, hidden: [], unconfirmed: [], editable: false }} />
           </div>
           <div style={{ width: 300 }}>
             <ActivityCard web="#ui" branch="main" c={ACTIVITY} charts={charts} />

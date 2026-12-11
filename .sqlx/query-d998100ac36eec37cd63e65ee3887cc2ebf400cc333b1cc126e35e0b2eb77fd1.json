@@ -1,0 +1,17 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "DELETE FROM install_added WHERE project_id = $1 AND ecosystem = $2 AND name = $3 AND usage = $4",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Int8",
+        "Text",
+        "Text",
+        "Text"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "d998100ac36eec37cd63e65ee3887cc2ebf400cc333b1cc126e35e0b2eb77fd1"
+}

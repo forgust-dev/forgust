@@ -57,6 +57,11 @@ pub enum Event {
     Contributors {
         project_id: i64,
     },
+    /// A project's Install card changed: its commands were read again, a registry answered, or
+    /// a Maintainer hid or showed one. Its open pages read it again.
+    Install {
+        project_id: i64,
+    },
     /// A notification reached this person's inbox (only their own streams hear
     /// it); `screen`: they want it shown as it arrives.
     Notification {
@@ -89,7 +94,8 @@ impl Event {
             | Event::JobTrace { project_id, .. }
             | Event::JobsQueued { project_id }
             | Event::SmartView { project_id }
-            | Event::Contributors { project_id } => Audience::Project(*project_id),
+            | Event::Contributors { project_id }
+            | Event::Install { project_id } => Audience::Project(*project_id),
         }
     }
 }

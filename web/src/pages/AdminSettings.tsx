@@ -247,6 +247,15 @@ function InstanceSections({ s }: { s: S["InstanceSettings"] }) {
           </SettingSwitch>
         </div>
       </Section>
+      <Section
+        id="install-card"
+        title="Install card"
+        description="The Overview of a public project shows the commands that install its packages, each once crates.io, npm or PyPI says the package is the project's. The server sends them the names public projects declare."
+      >
+        <SettingSwitch checked={s.install_card_enabled} onSave={(on) => put({ install_card_enabled: on })}>
+          Ask the package registries
+        </SettingSwitch>
+      </Section>
       <BannerSection />
     </>
   );

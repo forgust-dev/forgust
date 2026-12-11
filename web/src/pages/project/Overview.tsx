@@ -4,9 +4,13 @@ import { Link, useLocation } from "react-router-dom";
 import {
   Archive,
   ArrowRight,
+  BadgeAlert,
+  BadgeCheck,
   Bot,
   Building2,
   CalendarDays,
+  ChevronDown,
+  ChevronUp,
   Code2,
   FileText,
   Folder,
@@ -14,6 +18,7 @@ import {
   Handshake,
   HardDrive,
   History as HistoryIcon,
+  Plus,
   Lock,
   Milestone as MilestoneIcon,
   RefreshCw,
@@ -25,11 +30,14 @@ import {
   Users as UsersIcon,
 } from "lucide-react";
 import { api, botName, bytes, encPath, filesLink, listAnd, plural, qs, refLink, refName, timeAgo, type S } from "../../api/client";
-import { Avatar, awaiting, Badge, Spinner, StateBadge, Tile } from "../../components/ui";
+import { AS_TYPED, Avatar, awaiting, Badge, CopyIcon, ErrorBox, Field, Spinner, StateBadge, Tile, useCopy } from "../../components/ui";
+import { Select } from "../../components/controls";
+import { FormActions, FormDialog } from "../../components/FormDialog";
 import { day } from "../../components/numbers";
 import { chunk, useChunk } from "../../lazy";
 import { useProjectEvents } from "../../shell/live";
 import { NotificationBell } from "../../components/Notifications";
+import { TONE_ICON } from "../../components/states";
 import { useSession } from "../../session";
 import { useToast } from "../../shell/toast";
 import { attentionQuery, keys } from "../../prefetch";
@@ -205,13 +213,14 @@ function CodeOverview({ ctx }: { ctx: Ctx }) {
   const pictures = useFirstPictures(readme.data?.html);
   const forYou = useForYou(ctx, releases.data?.[0]);
   const contributors = useContributors(ctx);
+  const install = useInstall(ctx);
   const charts = useChunk(chartCode);
   // Activity draws a chart once the commits are counted (now or later), unless there are none
   const charted = !!contributors.data && !(contributors.data.counted && contributors.data.commits === 0);
   // asked now and not waited for (slow on a big repository): its rows keep their place
   useRepoStats(p.id, ref);
   if (
-    [pipeline, entries.resolved, entries.root, readme, releases, milestones, environments, pages, branches, open, contributors].some(awaiting) ||
+    [pipeline, entries.resolved, entries.root, readme, releases, milestones, environments, pages, branches, open, contributors, install].some(awaiting) ||
     !pictures ||
     production.pending ||
     forYou.pending ||
@@ -229,6 +238,13 @@ function CodeOverview({ ctx }: { ctx: Ctx }) {
         {readme.data && <ReadmeCard ctx={ctx} gitRef={ref} readme={readme.data} />}
       </div>
       <div className="overview-side">
+        {install.data && (
+          <InstallCard
+            card={install.data}
+            onHide={install.data.editable ? install.hide : undefined}
+            onAdd={install.data.editable ? install.setAdded : undefined}
+          />
+        )}
         <ActivityCard web={ctx.web} branch={ref} c={contributors.data} charts={charts} last={entries.root.data?.last_commit} />
         <WhereItIs
           ctx={ctx}
@@ -542,6 +558,352 @@ function ActivityPeople({ c, bots }: { c: S["Contributors"]; bots: string }) {
         </span>
       )}
     </div>
+  );
+}
+
+/**
+ * The Install card's commands (a public project's): asked again when they change (read again
+ * after a push, a registry answered, a Maintainer hid one); `hide` hides one from visitors or
+ * shows it again.
+ */
+function useInstall(ctx: Ctx) {
+  const qc = useQueryClient();
+  const toast = useToast();
+  const key = ["install", ctx.p.id];
+  const q = useQuery({
+    queryKey: key,
+    queryFn: () => api.get<S["InstallCard"]>(`/projects/${ctx.p.id}/install`),
+    enabled: ctx.p.visibility === "public",
+  });
+  useProjectEvents(ctx.p.id, (ev) => {
+    if (ev.type === "install") qc.invalidateQueries({ queryKey: key });
+  });
+  const hide = async (l: S["InstallLine"], hidden: boolean) => {
+    try {
+      const card = await api.put<S["InstallCard"]>(`/projects/${ctx.p.id}/install/hidden`, { ecosystem: l.ecosystem, name: l.name, hidden });
+      qc.setQueryData(key, card);
+    } catch (e) {
+      toast.error(e);
+    }
+  };
+  /** add a package by hand, or take it back: throws what the server refused */
+  const setAdded = async (pkg: Package, added: boolean) => {
+    const card = await api.put<S["InstallCard"]>(`/projects/${ctx.p.id}/install/added`, { ...pkg, added });
+    qc.setQueryData(key, card);
+  };
+  return { ...q, hide, setAdded };
+}
+
+/** A package a Maintainer adds to the Install card by hand. */
+type Package = { ecosystem: string; name: string; usage: string };
+type SetAdded = (pkg: Package, added: boolean) => Promise<void>;
+
+/** The most commands the Install card shows before the others are asked for (one more is shown
+ *  whole): the cards under it stay in sight. */
+const INSTALL_SHOWN = 3;
+
+/**
+ * How to install the project's packages (a public project's): each command in a box with Copy
+ * (the package named like the project first); under it the registry, which leads to the
+ * package's page, the version an install gets, and "verified" in green when the registry says
+ * the package is this project's (its tip: the address that says so, when it is not the project's
+ * own: where it was imported or is mirrored from), else "not verified" in amber, on its
+ * Maintainers' word (its tip: why). Four commands at most are shown whole, else the first three
+ * and the others on asking. A Maintainer hides one from visitors and shows one: a command its
+ * registry does not verify is hidden until they show it (one added by hand shows at once); a
+ * hidden one stays listed for them, after the others. Its Maintainers also see the commands
+ * never shown (the registry has no such package, withdrew or deprecated it), with why, and why
+ * the default branch could not be read whole; they add a package by name and remove it. No card
+ * without one, but for them.
+ */
+export function InstallCard({
+  card,
+  onHide,
+  onAdd,
+}: {
+  card: S["InstallCard"];
+  onHide?: (l: S["InstallLine"], hidden: boolean) => Promise<void>;
+  onAdd?: SetAdded;
+}) {
+  const [open, setOpen] = useState(false);
+  const [adding, setAdding] = useState(false);
+  const empty = card.lines.length === 0 && card.hidden.length === 0 && card.unconfirmed.length === 0;
+  if (empty && !card.incomplete && !onAdd) return null;
+  const key = (l: Package) => `${l.ecosystem}:${l.name}:${l.usage}`;
+  const rows = [
+    ...card.lines.map((l) => <InstallRow key={key(l)} l={l} hidden={false} onHide={onHide} onAdd={onAdd} />),
+    ...card.hidden.map((l) => <InstallRow key={key(l)} l={l} hidden onHide={onHide} onAdd={onAdd} />),
+    ...card.unconfirmed.map((u) => <UnconfirmedRow key={key(u)} u={u} onAdd={onAdd} />),
+  ];
+  const folds = card.lines.length > INSTALL_SHOWN + 1;
+  return (
+    <section className="side-card install-card" aria-label="Install">
+      <h2>Install</h2>
+      {rows.length > 0 && <ul>{folds && !open ? rows.slice(0, INSTALL_SHOWN) : rows}</ul>}
+      {folds && (
+        <button type="button" className="link-btn small install-more" aria-expanded={open} onClick={() => setOpen(!open)}>
+          {open ? <ChevronUp size={14} aria-hidden /> : <ChevronDown size={14} aria-hidden />}
+          {open ? "Show less" : `Show ${plural(rows.length - INSTALL_SHOWN, "more command")}`}
+        </button>
+      )}
+      {card.incomplete && <p className="install-note">{incompleteText(card.incomplete)}</p>}
+      {onAdd && (
+        <>
+          {empty && !card.incomplete && <p className="install-note">No package found in the default branch's manifests and README.</p>}
+          <button type="button" className="btn ghost small install-add" onClick={() => setAdding(true)}>
+            <Plus size={14} aria-hidden /> Add a package
+          </button>
+          <FormDialog open={adding} onClose={() => setAdding(false)} title="Add a package">
+            {adding && <AddPackage onAdd={onAdd} onCancel={() => setAdding(false)} />}
+          </FormDialog>
+        </>
+      )}
+    </section>
+  );
+}
+
+const REGISTRIES = [
+  { value: "cargo", label: "crates.io" },
+  { value: "npm", label: "npm" },
+  { value: "pypi", label: "PyPI" },
+];
+
+/** How each registry's tool installs a library into a project, and a command for the user. */
+const INSTALLED_WITH: Record<string, { library: string; command: string }> = {
+  cargo: { library: "cargo add", command: "cargo install" },
+  npm: { library: "npm install", command: "npm install -g" },
+  pypi: { library: "uv add", command: "uv tool install" },
+};
+
+/** A package its README does not name, added by name: shown at once, verified once its registry says it is this project's. */
+function AddPackage({ onAdd, onCancel }: { onAdd: SetAdded; onCancel: () => void }) {
+  const [name, setName] = useState("");
+  const [ecosystem, setEcosystem] = useState("cargo");
+  const [usage, setUsage] = useState("library");
+  const [error, setError] = useState<unknown>(null);
+  const [busy, setBusy] = useState(false);
+  const registry = REGISTRIES.find((r) => r.value === ecosystem)?.label;
+  const verbs = INSTALLED_WITH[ecosystem];
+  const usages = [
+    { value: "library", label: `${verbs.library}: a library, added to a project` },
+    { value: "command", label: `${verbs.command}: a command-line tool` },
+  ];
+  return (
+    <form
+      className="stack"
+      onSubmit={async (e) => {
+        e.preventDefault();
+        setError(null);
+        setBusy(true);
+        try {
+          await onAdd({ ecosystem, name: name.trim(), usage }, true);
+          onCancel();
+        } catch (err) {
+          setError(err);
+        } finally {
+          setBusy(false);
+        }
+      }}
+    >
+      <ErrorBox error={error} />
+      <Field label="Package name" hint={`Shown at once, and marked verified once ${registry} says the package is this project's.`}>
+        <input value={name} onChange={(e) => setName(e.target.value)} autoFocus {...AS_TYPED} />
+      </Field>
+      <Field label="Registry">
+        <Select value={ecosystem} onChange={setEcosystem} options={REGISTRIES} label="Registry" />
+      </Field>
+      <Field label="Installed with">
+        <Select value={usage} onChange={setUsage} options={usages} label="Installed with" />
+      </Field>
+      <FormActions label="Add package" disabled={!name.trim()} busy={busy} onCancel={onCancel} />
+    </form>
+  );
+}
+
+/** Remove a package added by hand from the card. */
+function RemoveButton({ pkg, onAdd }: { pkg: Package & { command: string }; onAdd: SetAdded }) {
+  const toast = useToast();
+  const [busy, setBusy] = useState(false);
+  return (
+    <button
+      type="button"
+      className="link-btn small"
+      aria-label={`Remove ${pkg.command} from the card`}
+      aria-busy={busy || undefined}
+      disabled={busy}
+      onClick={async () => {
+        setBusy(true);
+        try {
+          await onAdd({ ecosystem: pkg.ecosystem, name: pkg.name, usage: pkg.usage }, false);
+        } catch (e) {
+          toast.error(e);
+          setBusy(false);
+        }
+      }}
+    >
+      Remove
+    </button>
+  );
+}
+
+/** Where a registry takes a package's address from, to tell its Maintainers where to write it. */
+const ADDRESS_FIELD: Record<string, string> = {
+  cargo: "repository in its Cargo.toml",
+  npm: "repository in its package.json",
+  pypi: "[project.urls] in its pyproject.toml",
+};
+
+/** A registry's name, leading to the package's page when it has one. */
+function registryLink(r: { registry: string; url?: string | null }, children: ReactNode = r.registry) {
+  return r.url ? (
+    <a href={r.url} target="_blank" rel="noreferrer">
+      {children}
+    </a>
+  ) : (
+    <>{children}</>
+  );
+}
+
+/** Why a command is never on the card, in words (its Maintainers only see it). */
+function reasonText(u: S["InstallUnconfirmed"]): ReactNode {
+  const registry = registryLink(u);
+  switch (u.reason) {
+    case "missing":
+      return <>Not shown: {u.registry} has no package {u.name}</>;
+    case "yanked":
+      return <>Not shown: {u.ecosystem === "pypi" ? <>every file on {registry} was withdrawn</> : <>every version on {registry} is yanked</>}</>;
+    case "no_files":
+      return <>Not shown: {registry} has no file for it</>;
+    case "deprecated":
+      return <>Not shown: deprecated on {registry}{u.message && <> ("{u.message}")</>}</>;
+    default:
+      return <>Not shown</>;
+  }
+}
+
+/** Why the default branch could not be read whole, in words. */
+function incompleteText(why: string) {
+  if (why === "too many files") return "The default branch has too many files to read: commands may be missing.";
+  if (why === "a file too large") return "A file the card reads is over 4 MiB, so nothing was read: commands may be missing.";
+  return `The default branch could not be read whole (${why}): commands may be missing.`;
+}
+
+/** A command never on the card: for its Maintainers, with why. */
+function UnconfirmedRow({ u, onAdd }: { u: S["InstallUnconfirmed"]; onAdd?: SetAdded }) {
+  return (
+    <li className="install-hidden install-unconfirmed">
+      <div className="install-command">
+        <code>{u.command}</code>
+      </div>
+      <div className="install-source">
+        <span>
+          {reasonText(u)}
+          {!u.read && <> · added by hand</>}
+        </span>
+        {onAdd && !u.read && <RemoveButton pkg={u} onAdd={onAdd} />}
+      </div>
+    </li>
+  );
+}
+
+/** Why a registry does not verify a package it says nothing against, in words. */
+function unverifiedWhy(l: S["InstallLine"]) {
+  switch (l.reason) {
+    case "pending":
+      return `waiting for ${l.registry}'s answer`;
+    case "not_asked":
+      return `this instance does not ask ${l.registry}`;
+    case "failing":
+      return `${l.registry} has not answered`;
+    case "no_address":
+      return `${l.registry} names no address for it`;
+    case "elsewhere":
+      return `${l.registry} says it lives at ${listAnd(l.addresses)}`;
+  }
+}
+
+/** What verified a command, or why it is not, in words: the tip of its mark. A Maintainer is
+ *  told where to write the project's address when the registry names none. */
+function verificationText(l: S["InstallLine"], hidden: boolean, maintainer: boolean) {
+  if (l.verified) {
+    if (l.via === "mirror") return `Verified: ${l.registry} names ${l.address}, which this project mirrors`;
+    if (l.via === "import") return `Verified: ${l.registry} names ${l.address}, where this project was imported from`;
+    return `Verified: ${l.registry} names this project as the package's source`;
+  }
+  const why = unverifiedWhy(l);
+  const word = hidden ? "" : " Shown on the word of the project's maintainers.";
+  const hint = maintainer && l.reason === "no_address" ? ` Add this project's address to the ${ADDRESS_FIELD[l.ecosystem]}.` : "";
+  return `Not verified${why ? `: ${why}` : ""}.${word}${hint}`;
+}
+
+/** A command's mark beside its registry: "verified" in green, else "not verified" in amber; what
+ *  verified it, or why not, in its tip. */
+function VerifiedMark({ l, hidden, maintainer }: { l: S["InstallLine"]; hidden: boolean; maintainer: boolean }) {
+  const tip = verificationText(l, hidden, maintainer);
+  const [Icon, tone, word] = l.verified ? [BadgeCheck, TONE_ICON.ok, "verified"] : [BadgeAlert, TONE_ICON.warn, "not verified"];
+  return (
+    <span className={`install-mark ${l.verified ? "install-verified" : "install-unverified"} ${tone}`} tabIndex={0} title={tip}>
+      <Icon size={13} aria-hidden /> {word}
+      <span className="visually-hidden">: {tip}</span>
+    </span>
+  );
+}
+
+/** A command; what verified it, or why not, in a tip on its mark beside the registry. */
+function InstallRow({
+  l,
+  hidden,
+  onHide,
+  onAdd,
+}: {
+  l: S["InstallLine"];
+  hidden: boolean;
+  onHide?: (l: S["InstallLine"], hidden: boolean) => Promise<void>;
+  onAdd?: SetAdded;
+}) {
+  const [copied, copy, shown] = useCopy<HTMLElement>();
+  const [busy, setBusy] = useState(false);
+  const toggle = async () => {
+    if (!onHide) return;
+    setBusy(true);
+    await onHide(l, !hidden);
+    setBusy(false);
+  };
+  return (
+    <li className={hidden ? "install-hidden" : undefined}>
+      <div className="install-command">
+        <code ref={shown}>{l.command}</code>
+        <button type="button" className="icon-btn small-icon" title="Copy" aria-label={`Copy ${l.command}`} onClick={() => copy(l.command)}>
+          <CopyIcon copied={copied} size={14} />
+        </button>
+      </div>
+      <div className="install-source">
+        <span>
+          {registryLink(
+            l,
+            <>
+              {l.registry}
+              {l.version && <> · {l.version}</>}
+            </>,
+          )}
+          <VerifiedMark l={l} hidden={hidden} maintainer={!!onAdd} />
+          {!l.read && onAdd && <> · added by hand</>}
+        </span>
+        {!l.read && onAdd && <RemoveButton pkg={l} onAdd={onAdd} />}
+        {onHide && (
+          <button
+            type="button"
+            className="link-btn small"
+            aria-label={`${hidden ? "Show" : "Hide"} ${l.command} ${hidden ? "to" : "from"} visitors`}
+            aria-busy={busy || undefined}
+            disabled={busy}
+            onClick={toggle}
+          >
+            {hidden ? "Show" : "Hide"}
+          </button>
+        )}
+      </div>
+    </li>
   );
 }
 

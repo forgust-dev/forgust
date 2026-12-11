@@ -1,0 +1,18 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO install_visibility (project_id, ecosystem, name, shown, set_by) VALUES ($1, $2, $3, $4, $5)\n         ON CONFLICT (project_id, ecosystem, name) DO UPDATE SET shown = EXCLUDED.shown, set_by = EXCLUDED.set_by, set_at = now()\n          WHERE install_visibility.shown IS DISTINCT FROM EXCLUDED.shown",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Int8",
+        "Text",
+        "Text",
+        "Bool",
+        "Int8"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "99e1ebb9037e4e1b989931840bd00fe8fc9593e53b5b6ca354ef12df7d6794db"
+}

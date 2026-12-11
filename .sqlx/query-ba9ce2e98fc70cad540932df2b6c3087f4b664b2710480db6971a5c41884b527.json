@@ -1,0 +1,157 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT l.ecosystem, l.name, l.usage, a.found, a.version, coalesce(a.urls, '{}') AS \"urls!\", a.unusable,\n                  a.answered_at, a.tried_at AS \"tried_at?\", a.failing_since, v.shown AS \"shown?\",\n                  EXISTS (SELECT 1 FROM install_added d\n                           WHERE d.project_id = l.project_id AND d.ecosystem = l.ecosystem AND d.name = l.name AND d.usage = l.usage) AS \"added!\",\n                  NOT l.added AS \"read!\"\n             FROM install_lines l\n             LEFT JOIN registry_answers a ON a.ecosystem = l.ecosystem AND a.name = l.name\n             LEFT JOIN install_visibility v ON v.project_id = l.project_id AND v.ecosystem = l.ecosystem AND v.name = l.name\n            WHERE l.project_id = $1\n            ORDER BY l.position",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "ecosystem",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "install_lines",
+            "name": "ecosystem"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "name",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "install_lines",
+            "name": "name"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "usage",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "install_lines",
+            "name": "usage"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "found",
+        "type_info": "Bool",
+        "origin": {
+          "Table": {
+            "table": "registry_answers",
+            "name": "found"
+          }
+        }
+      },
+      {
+        "ordinal": 4,
+        "name": "version",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "registry_answers",
+            "name": "version"
+          }
+        }
+      },
+      {
+        "ordinal": 5,
+        "name": "urls!",
+        "type_info": "TextArray",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 6,
+        "name": "unusable",
+        "type_info": "Jsonb",
+        "origin": {
+          "Table": {
+            "table": "registry_answers",
+            "name": "unusable"
+          }
+        }
+      },
+      {
+        "ordinal": 7,
+        "name": "answered_at",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "registry_answers",
+            "name": "answered_at"
+          }
+        }
+      },
+      {
+        "ordinal": 8,
+        "name": "tried_at?",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "registry_answers",
+            "name": "tried_at"
+          }
+        }
+      },
+      {
+        "ordinal": 9,
+        "name": "failing_since",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "registry_answers",
+            "name": "failing_since"
+          }
+        }
+      },
+      {
+        "ordinal": 10,
+        "name": "shown?",
+        "type_info": "Bool",
+        "origin": {
+          "Table": {
+            "table": "install_visibility",
+            "name": "shown"
+          }
+        }
+      },
+      {
+        "ordinal": 11,
+        "name": "added!",
+        "type_info": "Bool",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 12,
+        "name": "read!",
+        "type_info": "Bool",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Int8"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      true,
+      true,
+      null,
+      true,
+      true,
+      false,
+      true,
+      false,
+      null,
+      null
+    ]
+  },
+  "hash": "ba9ce2e98fc70cad540932df2b6c3087f4b664b2710480db6971a5c41884b527"
+}

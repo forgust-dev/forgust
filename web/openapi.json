@@ -4215,6 +4215,86 @@
         }
       }
     },
+    "/api/v1/projects/{id}/install": {
+      "get": {
+        "tags": [
+          "projects"
+        ],
+        "summary": "How to install the project's packages: the commands read from its default branch (Cargo,\nnpm, PyPI), each while its registry says the package is this project's (`verified`: its\nrepository or homepage is this project's address, the one it was imported from, or the one\nits pull mirror follows), and those a Maintainer added or chose to show, unverified while\ntheir registry says nothing against them (not asked, no answer yet, no address or another\none). Public projects only, while Admin > Settings has the card on; empty otherwise, and\nwhile the commands are being read (an `install` event follows). A Maintainer also gets the\ncommands hidden from visitors (by them, or unverified and not shown), and those never shown\nwith why.",
+        "operationId": "show",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InstallCard"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/projects/{id}/install/added": {
+      "put": {
+        "tags": [
+          "projects"
+        ],
+        "summary": "Add a package to the Install card by hand, one its README does not name, or take it back\n(Maintainers, while the card is on; 10 at most). Its command shows, verified once its\nregistry says the package is this project's, else unverified on their word; never while the\nregistry has no such package, withdrew or deprecated it.",
+        "operationId": "add",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AddInstallPackage"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InstallCard"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/projects/{id}/install/hidden": {
+      "put": {
+        "tags": [
+          "projects"
+        ],
+        "summary": "Hide one of the Install card's commands from visitors, or show it (Maintainers): shown, a\ncommand its registry does not verify shows \"not verified\" on their word (not one its\nregistry has no such package, withdrew or deprecated). The choice is kept if the command\nleaves the card and comes back.",
+        "operationId": "hide",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/HideInstallLine"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InstallCard"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/projects/{id}/issues": {
       "get": {
         "tags": [
@@ -10251,6 +10331,34 @@
           }
         }
       },
+      "AddInstallPackage": {
+        "type": "object",
+        "description": "A package to add to the Install card by hand, or to take back.",
+        "required": [
+          "ecosystem",
+          "name",
+          "usage",
+          "added"
+        ],
+        "properties": {
+          "added": {
+            "type": "boolean",
+            "description": "True adds it, false takes it back."
+          },
+          "ecosystem": {
+            "type": "string",
+            "description": "`cargo`, `npm` or `pypi`."
+          },
+          "name": {
+            "type": "string",
+            "description": "The package's name on its registry."
+          },
+          "usage": {
+            "type": "string",
+            "description": "`command` (a command to run, installed for the user) or `library` (added to a project)."
+          }
+        }
+      },
       "AddKey": {
         "type": "object",
         "required": [
@@ -15680,6 +15788,28 @@
           }
         }
       },
+      "HideInstallLine": {
+        "type": "object",
+        "description": "A command of the Install card to hide from visitors, or to show again.",
+        "required": [
+          "ecosystem",
+          "name",
+          "hidden"
+        ],
+        "properties": {
+          "ecosystem": {
+            "type": "string",
+            "description": "`cargo`, `npm` or `pypi`."
+          },
+          "hidden": {
+            "type": "boolean"
+          },
+          "name": {
+            "type": "string",
+            "description": "The package's name."
+          }
+        }
+      },
       "HistoryStart": {
         "type": "object",
         "required": [
@@ -16053,6 +16183,250 @@
           }
         }
       },
+      "InstallCard": {
+        "type": "object",
+        "description": "A project's Install card.",
+        "required": [
+          "lines",
+          "hidden",
+          "unconfirmed",
+          "editable"
+        ],
+        "properties": {
+          "editable": {
+            "type": "boolean",
+            "description": "The viewer may hide and show commands, add and remove packages: a Maintainer, while the card is on."
+          },
+          "hidden": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/InstallLine"
+            },
+            "description": "The commands hidden from visitors: hidden by a Maintainer, or not verified and not\nshown on their word. For Maintainers only (empty for everyone else)."
+          },
+          "incomplete": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Why the default branch could not be read whole (`too many files`, `a file too large`, `a\nlink that leads nowhere`, `no map`), when it could not: for Maintainers only."
+          },
+          "lines": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/InstallLine"
+            },
+            "description": "The commands to show: the package named like the project first, then in the order of\nthe manifests."
+          },
+          "unconfirmed": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/InstallUnconfirmed"
+            },
+            "description": "The commands never shown (their registry has no such package, withdrew or deprecated\nit), and why: for Maintainers only."
+          }
+        }
+      },
+      "InstallLine": {
+        "type": "object",
+        "description": "A command of the Install card: verified by its registry, or shown on a Maintainer's word.",
+        "required": [
+          "ecosystem",
+          "name",
+          "usage",
+          "command",
+          "registry",
+          "verified",
+          "addresses",
+          "added",
+          "read"
+        ],
+        "properties": {
+          "added": {
+            "type": "boolean",
+            "description": "A Maintainer added its package by hand."
+          },
+          "address": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "That address (`host/path`), when it is not this project's own."
+          },
+          "addresses": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "`elsewhere`: the addresses the registry names instead (`host/path`)."
+          },
+          "command": {
+            "type": "string",
+            "description": "What to run."
+          },
+          "ecosystem": {
+            "type": "string",
+            "description": "`cargo`, `npm` or `pypi`."
+          },
+          "name": {
+            "type": "string",
+            "description": "The package's name."
+          },
+          "read": {
+            "type": "boolean",
+            "description": "Read from the default branch (else only added by hand: they may remove it)."
+          },
+          "reason": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/InstallReason",
+                "description": "Not verified: why."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "registry": {
+            "type": "string",
+            "description": "The registry's name: crates.io, npm, PyPI, or the instance's own."
+          },
+          "url": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The package's page on its registry, when it has one."
+          },
+          "usage": {
+            "type": "string",
+            "description": "`command` (a command to run, installed for the user) or `library` (added to a project)."
+          },
+          "verified": {
+            "type": "boolean",
+            "description": "Its registry says the package is this project's."
+          },
+          "version": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The version an install gets, as its registry last said."
+          },
+          "via": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/InstallVia",
+                "description": "Verified: the address the package declares that is this project's."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        }
+      },
+      "InstallReason": {
+        "type": "string",
+        "description": "Why a command is not verified (and hidden from visitors unless a Maintainer shows it).",
+        "enum": [
+          "pending",
+          "not_asked",
+          "missing",
+          "no_address",
+          "elsewhere",
+          "yanked",
+          "no_files",
+          "deprecated",
+          "failing"
+        ]
+      },
+      "InstallUnconfirmed": {
+        "type": "object",
+        "description": "A command the card does not show, and why.",
+        "required": [
+          "ecosystem",
+          "name",
+          "usage",
+          "command",
+          "registry",
+          "reason",
+          "addresses",
+          "added",
+          "read"
+        ],
+        "properties": {
+          "added": {
+            "type": "boolean",
+            "description": "A Maintainer added its package by hand."
+          },
+          "addresses": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "`elsewhere`: the addresses the registry names instead (`host/path`)."
+          },
+          "command": {
+            "type": "string",
+            "description": "What it would run."
+          },
+          "ecosystem": {
+            "type": "string",
+            "description": "`cargo`, `npm` or `pypi`."
+          },
+          "message": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "`deprecated`: the registry's message."
+          },
+          "name": {
+            "type": "string",
+            "description": "The package's name."
+          },
+          "read": {
+            "type": "boolean",
+            "description": "Read from the default branch (else only added by hand: they may remove it)."
+          },
+          "reason": {
+            "$ref": "#/components/schemas/InstallReason"
+          },
+          "registry": {
+            "type": "string",
+            "description": "The registry's name: crates.io, npm, PyPI, or the instance's own."
+          },
+          "since": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "`failing`: since when the registry fails."
+          },
+          "url": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The package's page on its registry, when it has one."
+          },
+          "usage": {
+            "type": "string",
+            "description": "`command` or `library`."
+          }
+        }
+      },
+      "InstallVia": {
+        "type": "string",
+        "description": "What makes a package this project's: the address its registry declares.",
+        "enum": [
+          "project",
+          "import",
+          "mirror"
+        ]
+      },
       "InstanceCounts": {
         "type": "object",
         "required": [
@@ -16127,6 +16501,7 @@
           "mcp_enabled",
           "mcp_code_mode",
           "update_check_enabled",
+          "install_card_enabled",
           "auto_confirm_emails",
           "session_idle_timeout_minutes",
           "session_max_lifetime_hours",
@@ -16142,6 +16517,10 @@
           },
           "default_branch_name": {
             "type": "string"
+          },
+          "install_card_enabled": {
+            "type": "boolean",
+            "description": "Ask the package registries (crates.io, npm, PyPI) about the packages public projects\npublish, for their Install card."
           },
           "mcp_code_mode": {
             "type": "boolean",
@@ -24752,6 +25131,12 @@
           },
           "default_branch_name": {
             "type": "string"
+          },
+          "install_card_enabled": {
+            "type": [
+              "boolean",
+              "null"
+            ]
           },
           "mcp_code_mode": {
             "type": [

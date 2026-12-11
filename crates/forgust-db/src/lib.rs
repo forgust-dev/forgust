@@ -18,6 +18,7 @@ pub mod contributions;
 pub mod environments;
 pub mod gpg_keys;
 pub mod imports;
+pub mod install;
 pub mod issues;
 pub mod lfs;
 pub mod lfs_locks;

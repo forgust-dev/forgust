@@ -1,0 +1,55 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT l.ecosystem AS \"ecosystem!\", l.name AS \"name!\", max(a.etag) AS etag, (array_agg(a.unusable))[1] AS unusable\n             FROM install_lines l\n             LEFT JOIN registry_answers a ON a.ecosystem = l.ecosystem AND a.name = l.name\n            WHERE l.project_id = $1 AND l.ecosystem = ANY($2)\n              AND (a.name IS NULL\n                   OR ((a.answered_at IS NULL OR a.answered_at < now() - interval '1 day') AND a.tried_at < now() - interval '1 hour'))\n            GROUP BY l.ecosystem, l.name\n            ORDER BY max(a.answered_at) NULLS FIRST, min(l.position)",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "ecosystem!",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "install_lines",
+            "name": "ecosystem"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "name!",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "install_lines",
+            "name": "name"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "etag",
+        "type_info": "Text",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 3,
+        "name": "unusable",
+        "type_info": "Jsonb",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Int8",
+        "TextArray"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      null,
+      null
+    ]
+  },
+  "hash": "df0d942a4d626bdc5d6bc71cdb0b6b2c0ad2c007b87bae56a1a988fcd9c2a2e5"
+}

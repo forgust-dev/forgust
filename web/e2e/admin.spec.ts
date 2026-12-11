@@ -137,6 +137,23 @@ test("admin: a new release is announced until dismissed", async ({ page }) => {
   await expect(page.getByRole("switch", { name: /Check for new releases/ })).toBeVisible();
 });
 
+// The Install card asks crates.io, npm and PyPI unless an administrator turns that off: on by
+// default, off and on again, each held over a reload.
+test("admin: the Install card's registries can be turned off", async ({ page }) => {
+  test.skip(isMobile(page), "instance-wide setting: desktop run only");
+  await page.goto("/admin/settings#install-card");
+  const ask = page.getByRole("switch", { name: "Ask the package registries" });
+  await expect(ask).toBeChecked();
+  for (const on of [false, true]) {
+    await ask.click();
+    await expect(ask).toBeChecked({ checked: on });
+    // saved once it can be flipped again
+    await expect(ask).toBeEnabled();
+    await page.reload();
+    await expect(ask).toBeChecked({ checked: on });
+  }
+});
+
 test("admin: the version shows signed out once turned on", async ({ page, browser }) => {
   const admin = await apiCall(page);
   const { version } = await admin("get", "/version");

@@ -3787,12 +3787,15 @@ kbd {
   gap: 12px;
   margin-bottom: 12px;
 }
-.activity-card h2 {
+.activity-card h2,
+.where-card h2,
+.install-card h2 {
   margin: 0;
   font-size: 17px;
   font-weight: 650;
 }
-.activity-more {
+.activity-more,
+.install-more {
   display: inline-flex;
   align-items: center;
   gap: 4px;
@@ -3825,18 +3828,16 @@ kbd {
   min-height: 132px;
 }
 /* where it is: a row for the pipeline, the latest release and the next milestone */
-.where-card h2 {
-  margin: 0;
-  font-size: 17px;
-  font-weight: 650;
-}
-.where-card ul {
+.where-card ul,
+.install-card ul {
   display: flex;
   flex-direction: column;
   gap: 12px;
   margin: 12px 0 0;
   padding: 0;
   list-style: none;
+}
+.where-card ul {
   color: var(--text-muted);
   font-size: 13.5px;
 }
@@ -3868,6 +3869,77 @@ kbd {
   width: 160px;
   margin-top: 6px;
 }
+/* how to install it (Overview.tsx, InstallCard): each command in a box with Copy, and under it
+   its registry with the version, which leads to the package's page, and whether it is
+   verified; a Maintainer's Hide and Show at the end of that line. A hidden one, listed for
+   Maintainers only, has a dashed box. A long card shows its first commands and the others on
+   asking */
+.install-command {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 1px 1px 1px 10px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--bg-subtle);
+}
+.install-command code {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+  font-family: var(--mono);
+  font-size: 12.5px;
+}
+.install-source {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+  margin-top: 4px;
+  color: var(--text-muted);
+  font-size: 12.5px;
+}
+.install-source > span {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.install-source .link-btn {
+  flex: none;
+}
+.install-more {
+  margin-top: 12px;
+}
+/* beside the registry: a green check when the registry verifies the command, else "not
+   verified" in amber (a Maintainer's word); what verified it, or why not, in its tip */
+.install-mark {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  margin-left: 6px;
+  vertical-align: -2px;
+  cursor: help;
+}
+.install-unverified {
+  vertical-align: baseline;
+}
+.install-hidden .install-command {
+  border-style: dashed;
+  background: none;
+}
+.install-hidden code {
+  color: var(--text-muted);
+}
+.install-unconfirmed .install-command {
+  padding-block: 5px;
+}
+.install-note {
+  margin: 12px 0 0;
+  color: var(--text-muted);
+  font-size: 12.5px;
+}
+.install-add {
+  margin-top: 12px;
+}
 @media (max-width: 900px) {
   .repo-layout {
     grid-template-columns: minmax(0, 1fr);
@@ -3875,9 +3947,10 @@ kbd {
   .repo-about {
     order: -1;
   }
-  /* on a phone, in one column: what waits on you, where the project is, whether it lives and
-     what it is (before a README that can be long), the code and the README, then the
-     languages, which come late, where they push nothing down */
+  /* on a phone, in one column: what waits on you, how to install it (in the order of the page,
+     the first of the side cards), where the project is, whether it lives and what it is (before
+     a README that can be long), the code and the README, then the languages, which come late,
+     where they push nothing down */
   .repo-layout.overview {
     display: flex;
     flex-direction: column;
