@@ -11900,7 +11900,7 @@
             "items": {
               "type": "string"
             },
-            "description": "The commands it knows (`label`: written `/label`)."
+            "description": "The commands it runs here (`label`: written `/label`): the AI's only\nwhere AI review is on."
           },
           "config_error": {
             "type": [

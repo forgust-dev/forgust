@@ -654,6 +654,8 @@ async fn the_bots_ai_commands(pool: sqlx::PgPool) {
 
     // off: no AI command, and one written is none
     assert!(ai_names(&owner.ok_get(&commands).await).is_empty());
+    let listed = owner.ok_get(&format!("/api/v1/projects/{project}/bot")).await["commands"].clone();
+    assert!(!listed.as_array().unwrap().iter().any(|c| c == "ask"), "nor in the settings: {listed}");
     owner.ok_post(&format!("{mr}/notes"), json!({ "body": "/describe" })).await;
     let reply = from(&notes(&owner).await, "forgust-bot").pop().expect("the bot answers");
     assert!(reply["body"].as_str().unwrap().contains("`/describe`: there is no such command"), "{reply}");
@@ -661,6 +663,8 @@ async fn the_bots_ai_commands(pool: sqlx::PgPool) {
 
     owner.ok_put(&format!("/api/v1/projects/{project}/ai_review"), json!({ "enabled": true })).await;
     assert_eq!(ai_names(&owner.ok_get(&commands).await), ["review", "describe", "ask"]);
+    let listed = owner.ok_get(&format!("/api/v1/projects/{project}/bot")).await["commands"].clone();
+    assert!(listed.as_array().unwrap().iter().any(|c| c == "ask"), "the settings list them now: {listed}");
     let admin = srv.user("root", true).await;
     let runner = admin.ok_post("/api/v1/admin/runners", json!({ "description": "shared" })).await["token"].as_str().unwrap().to_string();
 

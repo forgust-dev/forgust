@@ -82,6 +82,7 @@ async fn commands_on_issues(pool: sqlx::PgPool) {
     assert_eq!((s["enabled"].clone(), s["username"].clone(), s["config_error"].clone()), (json!(true), json!(BOT), Value::Null), "{s}");
     assert_eq!(bot_level(&srv, proj).await, Some(forgust_db::access::DEVELOPER));
     assert_eq!(srv.audit_events("bot_enabled").await.len(), 1);
+    assert_eq!(s["commands"].as_array().unwrap().len(), 14, "the settings list no AI command: AI review is off");
 
     // what the composer suggests after a `/` (anyone who can comment asks)
     let offered = rep.ok_get(&format!("{base}/bot/commands")).await;

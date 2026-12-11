@@ -24,7 +24,8 @@ pub struct BotStatus {
     /// What is wrong with the rules on the default branch, when something is:
     /// no command runs until it is fixed.
     pub config_error: Option<String>,
-    /// The commands it knows (`label`: written `/label`).
+    /// The commands it runs here (`label`: written `/label`): the AI's only
+    /// where AI review is on.
     pub commands: Vec<String>,
     /// The labels it puts on merge requests, by the rules on the default branch.
     pub label_rules: BotLabelRules,
@@ -54,6 +55,8 @@ async fn status_of(state: &AppState, p: &forgust_db::projects::Project) -> ApiRe
         Ok(r) => (None, r),
         Err(e) => (Some(e), Default::default()),
     };
+    // the AI's commands only where AI review is on
+    let ai = crate::services::ai_review::is_on(state, p.id).await.map_err(ApiError::Internal)?;
     let label_rules = BotLabelRules { paths: rules.labels.paths.len(), size: rules.labels.size.is_some(), title: rules.labels.title.len() };
     Ok(BotStatus {
         available: state.cfg.bot.enabled,
@@ -61,7 +64,7 @@ async fn status_of(state: &AppState, p: &forgust_db::projects::Project) -> ApiRe
         username: svc::USERNAME.into(),
         config_path: svc::config::PATH.into(),
         config_error,
-        commands: svc::parse::Kind::ALL.iter().map(|k| k.name().to_string()).collect(),
+        commands: svc::parse::Kind::ALL.iter().filter(|k| ai || !k.ai()).map(|k| k.name().to_string()).collect(),
         label_rules,
         reviewers: rules.reviewers.is_some(),
     })

@@ -6498,7 +6498,10 @@ export interface components {
         BotStatus: {
             /** @description The instance offers the bot. */
             available: boolean;
-            /** @description The commands it knows (`label`: written `/label`). */
+            /**
+             * @description The commands it runs here (`label`: written `/label`): the AI's only
+             *     where AI review is on.
+             */
             commands: string[];
             /**
              * @description What is wrong with the rules on the default branch, when something is:
