@@ -9,6 +9,8 @@ ALTER TABLE ai_review_runs
     ADD COLUMN question text,
     -- the comment that asked: `/ask`'s answer goes in its thread
     ADD COLUMN note_id bigint REFERENCES notes(id) ON DELETE SET NULL,
+    -- the question was internal: so is its answer, even once its comment is gone
+    ADD COLUMN internal boolean NOT NULL DEFAULT false,
     -- `/describe`'s suggestion
     ADD COLUMN suggested_title text,
     ADD COLUMN suggested_description text,

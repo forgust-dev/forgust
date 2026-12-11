@@ -1,0 +1,22 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO ai_review_runs (pipeline_id, merge_request_id, base_sha, head_sha, requested_by, command, question, note_id, internal)\n         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Int8",
+        "Int8",
+        "Text",
+        "Text",
+        "Int8",
+        "Text",
+        "Text",
+        "Int8",
+        "Bool"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "7f4233f470ce43f02fcebbb8c7fb8583893c3c81b0aa648b9cb2d1f4a4bd008b"
+}

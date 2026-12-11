@@ -49,7 +49,10 @@ fn review_into(job: &Job, engine: &dyn Engine, report: &mut Report) -> anyhow::R
     let changes = diff::filter(&diff::git_diff(&job.dir, &job.base_sha, &job.head_sha)?);
     report.skipped = changes.skipped;
     if changes.paths.is_empty() {
-        return Ok(());
+        if job.command == Command::Review {
+            return Ok(());
+        }
+        bail!("no changes to read: only binary, deleted, generated or lock files changed");
     }
     let review = pr_agent::Request {
         command: job.command,
@@ -323,6 +326,17 @@ mod tests {
             &Canned::new(Ok(serde_json::json!({}))),
         );
         assert_eq!(r.error.as_deref(), Some("pr-agent gave no answer"));
+
+        // only a lock file changed: a review says so, a description or an answer cannot be had
+        std::fs::write(d.path().join("Cargo.lock"), "c\n").unwrap();
+        git(d.path(), &["commit", "-q", "-am", "lock"]);
+        let lock = git(d.path(), &["rev-parse", "HEAD"]);
+        let engine = Canned::new(Ok(serde_json::json!({ "title": "x", "description": "y" })));
+        let r = review(&Job { command: Command::Describe, ..job(d.path(), &head, &lock) }, &engine);
+        assert_eq!(r.error.as_deref(), Some("no changes to read: only binary, deleted, generated or lock files changed"));
+        assert!(engine.asked.lock().unwrap().is_none(), "the model is not asked");
+        let r = review(&job(d.path(), &head, &lock), &engine);
+        assert_eq!((r.error, r.comments.len()), (None, 0));
     }
 
     #[test]

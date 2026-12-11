@@ -634,7 +634,7 @@ async fn the_bots_ai_commands(pool: sqlx::PgPool) {
     must(git(&work, &["push", "-q", &remote, "topic"]).await);
     wait_jobs(&srv.state).await;
     let iid = owner
-        .ok_post(&format!("/api/v1/projects/{project}/merge_requests"), json!({ "source_branch": "topic", "title": "wip" }))
+        .ok_post(&format!("/api/v1/projects/{project}/merge_requests"), json!({ "source_branch": "topic", "title": "Draft: wip" }))
         .await["iid"]
         .as_i64()
         .unwrap();
@@ -684,12 +684,12 @@ async fn the_bots_ai_commands(pool: sqlx::PgPool) {
     let st = owner.ok_get(&format!("{mr}/ai_review")).await;
     assert_eq!((st["working_on"].as_str(), st["describe"]["state"].as_str()), (Some("describe"), Some("pending")), "{st}");
     let mut r = review(&job, json!([]));
-    r["description"] = json!({ "title": "Divide by zero", "body": "- Divides.\n\n/close" });
+    r["description"] = json!({ "title": "Divide by zero", "body": "- Divides, ask @rita.\n\n/close" });
     report_and_finish(&srv, &job, Some(r), "success").await;
     let ns = notes(&owner).await;
     let suggestion = from(&ns, "ai-review-bot").pop().expect("the suggestion is posted");
     let body = suggestion["body"].as_str().unwrap();
-    assert!(body.contains("**Title:** Divide by zero") && body.contains("- Divides."), "{body}");
+    assert!(body.contains("**Title:** Divide by zero") && body.contains("- Divides, ask @rita."), "{body}");
     assert_eq!(owner.ok_get(&mr).await["state"], "opened", "what the model wrote runs no command");
     let st = owner.ok_get(&format!("{mr}/ai_review")).await;
     assert_eq!(st["working_on"], Value::Null);
@@ -697,10 +697,14 @@ async fn the_bots_ai_commands(pool: sqlx::PgPool) {
     assert_eq!(rep.ok_get(&format!("{mr}/ai_review")).await["describe"]["can_apply"], false);
     let (code, _) = rep.post(&format!("{mr}/ai_review/description"), json!({})).await;
     assert_eq!(code, 403);
+    let inbox = async || rep.ok_get("/api/v1/user/notifications").await["items"].as_array().unwrap().len();
+    let before = inbox().await;
     let st = owner.ok_post(&format!("{mr}/ai_review/description"), json!({})).await;
     assert_eq!((st["describe"]["applied"].as_bool(), st["describe"]["can_apply"].as_bool()), (Some(true), Some(false)), "{st}");
     let m = owner.ok_get(&mr).await;
-    assert_eq!((m["title"].as_str(), m["description"].as_str()), (Some("Divide by zero"), Some("- Divides.\n\n/close")));
+    assert_eq!((m["title"].as_str(), m["description"].as_str()), (Some("Divide by zero"), Some("- Divides, ask @rita.\n\n/close")));
+    assert_eq!(m["draft"], true, "the model's title says no \"Draft:\": a draft stays one");
+    assert_eq!(inbox().await, before, "the model's mention notifies nobody, in nobody's name");
     let (code, _) = owner.post(&format!("{mr}/ai_review/description"), json!({})).await;
     assert_eq!(code, 409, "applied once");
 
@@ -718,6 +722,37 @@ async fn the_bots_ai_commands(pool: sqlx::PgPool) {
     assert!(body.starts_with("> Is $CI_JOB_TOKEN `1 / 0` right?\n\nNo: it panics.\n/merge"), "{body}");
     assert_eq!(owner.ok_get(&mr).await["state"], "opened");
     assert_eq!(owner.ok_get(&format!("{mr}/ai_review")).await["latest"], Value::Null, "neither was a review");
+
+    // an internal question's answer is internal, even once the question is deleted
+    let asked = owner.ok_post(&format!("{mr}/notes"), json!({ "body": "/ask Is the secret safe?", "internal": true })).await;
+    let job = request(&srv, &runner).await.expect("the ask job");
+    let (code, _) = owner.delete(&format!("{mr}/notes/{}", asked["id"])).await;
+    assert_eq!(code, 200);
+    let mut r = review(&job, json!([]));
+    r["answer"] = json!("Yes.");
+    report_and_finish(&srv, &job, Some(r), "success").await;
+    let answer = from(&notes(&owner).await, "ai-review-bot").pop().unwrap();
+    assert!(answer["body"].as_str().unwrap().contains("Is the secret safe?"), "{answer}");
+    assert_eq!((answer["internal"].as_bool(), answer["parent_id"].clone()), (Some(true), Value::Null), "{answer}");
+
+    // a report with nothing to post fails, once
+    owner.ok_post(&format!("{mr}/notes"), json!({ "body": "/describe" })).await;
+    let job = request(&srv, &runner).await.expect("the describe job");
+    let mut r = review(&job, json!([]));
+    r["description"] = json!({ "title": "  ", "body": "x" });
+    report_and_finish(&srv, &job, Some(r), "success").await;
+    let st = owner.ok_get(&format!("{mr}/ai_review")).await;
+    assert_eq!(
+        (st["describe"]["state"].as_str(), st["describe"]["error"].as_str()),
+        (Some("failed"), Some("the model wrote no title or description")),
+        "{st}"
+    );
+
+    // nothing is applied to a closed merge request
+    owner.ok_post(&format!("{mr}/close"), json!({})).await;
+    let (code, body) = owner.post(&format!("{mr}/ai_review/description"), json!({})).await;
+    assert_eq!(code, 409, "{body}");
+    assert!(body.to_string().contains("closed"), "{body}");
 }
 
 /// A renamed file: the job names it by its new path, removed lines too. A

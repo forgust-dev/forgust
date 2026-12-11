@@ -370,6 +370,7 @@ pub async fn update(
             description: req.description.as_deref(),
             draft: req.draft,
             target_branch: req.target_branch.as_deref(),
+            from_model: false,
         };
         mr::update_details(&state, &v, &p, &m, change).await?;
     }

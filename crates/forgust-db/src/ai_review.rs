@@ -114,6 +114,8 @@ pub struct Run {
     pub question: Option<String>,
     /// The comment that asked.
     pub note_id: Option<i64>,
+    /// The question was internal: so is its answer.
+    pub internal: bool,
     pub suggested_title: Option<String>,
     pub suggested_description: Option<String>,
     pub applied_at: Option<DateTime<Utc>>,
@@ -125,6 +127,7 @@ pub struct Asked<'a> {
     pub command: &'a str,
     pub question: Option<&'a str>,
     pub note_id: Option<i64>,
+    pub internal: bool,
 }
 
 pub async fn insert_run(
@@ -137,8 +140,8 @@ pub async fn insert_run(
     asked: Asked<'_>,
 ) -> Result<()> {
     sqlx::query!(
-        "INSERT INTO ai_review_runs (pipeline_id, merge_request_id, base_sha, head_sha, requested_by, command, question, note_id)
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8)",
+        "INSERT INTO ai_review_runs (pipeline_id, merge_request_id, base_sha, head_sha, requested_by, command, question, note_id, internal)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)",
         pipeline_id,
         merge_request_id,
         base_sha,
@@ -146,7 +149,8 @@ pub async fn insert_run(
         requested_by,
         asked.command,
         asked.question,
-        asked.note_id
+        asked.note_id,
+        asked.internal
     )
     .execute(e)
     .await?;
@@ -157,7 +161,7 @@ pub async fn run(e: impl PgExecutor<'_>, pipeline_id: i64) -> Result<Option<Run>
     sqlx::query_as!(
         Run,
         "SELECT pipeline_id, merge_request_id, base_sha, head_sha, requested_by, state, comments_posted, comments_dropped,
-                error, created_at, finished_at, command, question, note_id, suggested_title, suggested_description, applied_at
+                error, created_at, finished_at, command, question, note_id, internal, suggested_title, suggested_description, applied_at
            FROM ai_review_runs WHERE pipeline_id = $1",
         pipeline_id
     )
@@ -170,7 +174,7 @@ pub async fn latest(e: impl PgExecutor<'_>, merge_request_id: i64, command: &str
     sqlx::query_as!(
         Run,
         "SELECT pipeline_id, merge_request_id, base_sha, head_sha, requested_by, state, comments_posted, comments_dropped,
-                error, created_at, finished_at, command, question, note_id, suggested_title, suggested_description, applied_at
+                error, created_at, finished_at, command, question, note_id, internal, suggested_title, suggested_description, applied_at
            FROM ai_review_runs WHERE merge_request_id = $1 AND command = $2 ORDER BY created_at DESC, pipeline_id DESC LIMIT 1",
         merge_request_id,
         command

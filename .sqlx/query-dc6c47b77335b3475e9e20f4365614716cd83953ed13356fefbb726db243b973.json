@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT pipeline_id, merge_request_id, base_sha, head_sha, requested_by, state, comments_posted, comments_dropped,\n                error, created_at, finished_at, command, question, note_id, suggested_title, suggested_description, applied_at\n           FROM ai_review_runs WHERE pipeline_id = $1",
+  "query": "SELECT pipeline_id, merge_request_id, base_sha, head_sha, requested_by, state, comments_posted, comments_dropped,\n                error, created_at, finished_at, command, question, note_id, internal, suggested_title, suggested_description, applied_at\n           FROM ai_review_runs WHERE merge_request_id = $1 AND command = $2 ORDER BY created_at DESC, pipeline_id DESC LIMIT 1",
   "describe": {
     "columns": [
       {
@@ -159,6 +159,17 @@
       },
       {
         "ordinal": 14,
+        "name": "internal",
+        "type_info": "Bool",
+        "origin": {
+          "Table": {
+            "table": "ai_review_runs",
+            "name": "internal"
+          }
+        }
+      },
+      {
+        "ordinal": 15,
         "name": "suggested_title",
         "type_info": "Text",
         "origin": {
@@ -169,7 +180,7 @@
         }
       },
       {
-        "ordinal": 15,
+        "ordinal": 16,
         "name": "suggested_description",
         "type_info": "Text",
         "origin": {
@@ -180,7 +191,7 @@
         }
       },
       {
-        "ordinal": 16,
+        "ordinal": 17,
         "name": "applied_at",
         "type_info": "Timestamptz",
         "origin": {
@@ -193,7 +204,8 @@
     ],
     "parameters": {
       "Left": [
-        "Int8"
+        "Int8",
+        "Text"
       ]
     },
     "nullable": [
@@ -211,10 +223,11 @@
       false,
       true,
       true,
+      false,
       true,
       true,
       true
     ]
   },
-  "hash": "7b2ec61a504aa3b651f37972b394640cea88ee8421e7709338745e3a87220ae6"
+  "hash": "dc6c47b77335b3475e9e20f4365614716cd83953ed13356fefbb726db243b973"
 }

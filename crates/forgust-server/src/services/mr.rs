@@ -161,6 +161,9 @@ pub struct DetailsChange<'a> {
     /// Absent: a new title's draft prefix decides, else unchanged.
     pub draft: Option<bool>,
     pub target_branch: Option<&'a str>,
+    /// Written by a model (an applied AI description): its mentions,
+    /// references and ticked boxes are not acted on, in nobody's name.
+    pub from_model: bool,
 }
 
 /// Edit title, description, draft and target (the author or a Developer): a
@@ -198,6 +201,7 @@ pub async fn update_details(state: &AppState, principal: &Principal, p: &Project
     tx.commit().await?;
     if let Some(user) = principal.direct_user()
         && description != m.description
+        && !c.from_model
     {
         super::refs::on_write(state, p, user, mr_target(m), description, Some(&m.description), false).await;
         // a ticked box (rebase, retry) in a Renovate merge request

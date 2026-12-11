@@ -324,8 +324,9 @@ struct Ctx<'a> {
     bot_id: i64,
     p: &'a Project,
     rules: BotConfig,
-    /// The comment being read.
+    /// The comment being read, and whether it is internal.
     note_id: Option<i64>,
+    internal: bool,
 }
 
 /// A command that was not carried out, and why (shown to the commenter).
@@ -365,7 +366,7 @@ async fn run(
     match rules(state, p, branch).await? {
         Err(e) => problems.push(format!("no command was run: `{}` cannot be used ({e})", config::PATH)),
         Ok(rules) => {
-            let ctx = Ctx { state, principal, user, bot: &bot, bot_id, p, rules, note_id };
+            let ctx = Ctx { state, principal, user, bot: &bot, bot_id, p, rules, note_id, internal };
             for c in &parsed.commands {
                 let outcome = match ctx.command(target, c).await {
                     Ok(o) => o,
@@ -690,7 +691,7 @@ impl Ctx<'_> {
                     Kind::Review => super::ai_review::Ask::Review,
                     Kind::Describe => super::ai_review::Ask::Describe,
                     _ => match c.args.first() {
-                        Some(q) => super::ai_review::Ask::Question { text: q, note_id: self.note_id },
+                        Some(q) => super::ai_review::Ask::Question { text: q, note_id: self.note_id, internal: self.internal },
                         None => return refused("write the question after it: `/ask Why does this change …?`"),
                     },
                 };

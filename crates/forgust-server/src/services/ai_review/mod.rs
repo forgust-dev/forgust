@@ -299,6 +299,7 @@ pub enum Ask<'a> {
     Question {
         text: &'a str,
         note_id: Option<i64>,
+        internal: bool,
     },
 }
 
@@ -386,11 +387,11 @@ pub async fn request(state: &AppState, principal: &Principal, project: &Project,
     .await
     .map_err(ApiError::Internal)?;
     let id = created.id().ok_or_else(|| ApiError::Internal(anyhow::anyhow!("the review pipeline was not created")))?;
-    let (question, note_id) = match ask {
-        Ask::Question { text, note_id } => (Some(text.trim()), note_id),
-        _ => (None, None),
+    let (question, note_id, internal) = match ask {
+        Ask::Question { text, note_id, internal } => (Some(text.trim()), note_id, internal),
+        _ => (None, None, false),
     };
-    let asked = forgust_db::ai_review::Asked { command: ask.command().name(), question, note_id };
+    let asked = forgust_db::ai_review::Asked { command: ask.command().name(), question, note_id, internal };
     // under the lock: a runner that takes the job first waits for it (`job_variables`)
     forgust_db::ai_review::insert_run(&mut *lock, id, mr.id, &base, &latest.head_sha, user.id, asked).await?;
     lock.commit().await?;
@@ -536,6 +537,9 @@ pub async fn ingest(state: &AppState, build_id: i64) -> anyhow::Result<()> {
     let Some(bot) = own_bot(user.as_ref(), settings.as_ref()) else {
         return fail("AI review was turned off for this project, or the job did not run as its bot".into()).await;
     };
+    if let Some(why) = unusable(command, &rep) {
+        return fail(why.into()).await;
+    }
     let cfg = config(state).await?;
     // claimed before posting: reading this report again posts nothing twice
     // (a retried job is another report: what it repeats is not posted again)
@@ -598,6 +602,18 @@ async fn post_note(
     Ok(())
 }
 
+/// What makes a report of `command` impossible to post: not worth trying again.
+fn unusable(command: report::Command, rep: &Report) -> Option<&'static str> {
+    match command {
+        report::Command::Review => None,
+        report::Command::Describe => match &rep.description {
+            Some(d) if !d.title.trim().is_empty() && !d.body.trim().is_empty() => None,
+            _ => Some("the model wrote no title or description"),
+        },
+        report::Command::Ask => rep.answer.as_deref().is_none_or(|a| a.trim().is_empty()).then_some("the model gave no answer"),
+    }
+}
+
 /// `/describe`: the suggestion, kept to apply and posted as a note.
 async fn post_description(
     state: &AppState,
@@ -641,7 +657,9 @@ async fn post_answer(
         Some(id) => mrdb::note(&state.db, mr.id, id).await?,
         None => None,
     };
-    let (parent, internal) = asked.as_ref().map_or((None, false), |n| (Some(n.parent_id.unwrap_or(n.id)), n.internal));
+    // internal as the question was, even once its comment is gone
+    let parent = asked.as_ref().map(|n| n.parent_id.unwrap_or(n.id));
+    let internal = run.internal || asked.as_ref().is_some_and(|n| n.internal);
     let question = run.question.as_deref().unwrap_or_default();
     let quoted = clip(&question.split_whitespace().collect::<Vec<_>>().join(" "), 300);
     let body = format!(
@@ -658,6 +676,9 @@ async fn post_answer(
 pub async fn apply_description(state: &AppState, principal: &Principal, project: &Project, mr: &MergeRequest) -> ApiResult<()> {
     super::mr::may_edit(state, principal, project, mr).await?;
     let user = principal.direct_user().ok_or(ApiError::Unauthorized)?;
+    if mr.state != "opened" {
+        return Err(ApiError::conflict(format!("the merge request is {}", mr.state)));
+    }
     let run = forgust_db::ai_review::latest(&state.db, mr.id, "describe")
         .await?
         .filter(|r| r.state == "posted" && r.applied_at.is_none())
@@ -665,7 +686,14 @@ pub async fn apply_description(state: &AppState, principal: &Principal, project:
     let (Some(title), Some(description)) = (run.suggested_title.as_deref(), run.suggested_description.as_deref()) else {
         return Err(ApiError::conflict("there is no suggested description to apply"));
     };
-    let change = super::mr::DetailsChange { title: Some(title), description: Some(description), ..Default::default() };
+    // the model's title never says "Draft:": a draft stays one
+    let change = super::mr::DetailsChange {
+        title: Some(title),
+        description: Some(description),
+        draft: Some(mr.draft),
+        from_model: true,
+        ..Default::default()
+    };
     super::mr::update_details(state, principal, project, mr, change).await?;
     forgust_db::ai_review::set_applied(&state.db, run.pipeline_id, user.id).await?;
     super::audit(
