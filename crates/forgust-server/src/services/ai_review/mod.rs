@@ -11,6 +11,13 @@
 //! merge request did not move, the line is in its diff, at most
 //! `max_comments`, not posted already) before posting it as the bot. A
 //! review is advice: the bot cannot approve or request changes.
+//!
+//! The same job answers the bot's AI commands (ADR-0032): `/review` (as the
+//! button), `/describe` (a title and description, posted as a note and
+//! applied by someone who may edit the merge request) and `/ask` (an answer
+//! in the asker's thread). What a model wrote is written to the database
+//! directly, as the bot: it never mentions or notifies anyone, and the
+//! Forgust bot never reads it, so it runs no command.
 
 pub use forgust_reviewer::report;
 
@@ -32,6 +39,9 @@ use crate::events::Event;
 use crate::state::AppState;
 
 pub const SOURCE: &str = "ai_review";
+
+/// Held while a run starts: its pipeline, then its row.
+const START_LOCK: &str = "ai-review-start";
 /// The report kind (`artifacts:reports:ai_review`).
 pub const REPORT: &str = "ai_review";
 
@@ -195,6 +205,15 @@ pub fn own_bot<'a>(user: Option<&'a User>, settings: Option<&forgust_db::ai_revi
     user.filter(|u| u.user_type == BOT_TYPE && s.bot_user_id == Some(u.id))
 }
 
+/// AI review is set up on the instance and on in the project: its
+/// commands are offered and run.
+pub async fn is_on(state: &AppState, project_id: i64) -> anyhow::Result<bool> {
+    if !forgust_db::ai_review::get(&state.db, project_id).await?.is_some_and(|s| s.enabled) {
+        return Ok(false);
+    }
+    Ok(usable(&config(state).await?))
+}
+
 /// On, and set up enough to run.
 pub fn usable(c: &AiReviewConfig) -> bool {
     c.enabled && !c.base_url.trim().is_empty() && !c.model.trim().is_empty()
@@ -271,11 +290,36 @@ fn job_config(cfg: &AiReviewConfig, base: &str, head: &str, target: &str) -> Str
     json!({ "ai_review": job }).to_string()
 }
 
-/// Ask for a review of a merge request's latest version: of what changed
-/// since the last posted review when that is still in its history, else of
-/// all of it (a version reviewed already is reviewed whole again). Returns
-/// the pipeline's id.
-pub async fn request(state: &AppState, principal: &Principal, project: &Project, mr: &MergeRequest) -> ApiResult<i64> {
+/// What the job is asked for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Ask<'a> {
+    Review,
+    Describe,
+    /// A question, from a comment (its answer goes in that comment's thread).
+    Question {
+        text: &'a str,
+        note_id: Option<i64>,
+    },
+}
+
+impl Ask<'_> {
+    pub fn command(&self) -> report::Command {
+        match self {
+            Ask::Review => report::Command::Review,
+            Ask::Describe => report::Command::Describe,
+            Ask::Question { .. } => report::Command::Ask,
+        }
+    }
+}
+
+/// The longest question asked.
+pub const MAX_QUESTION_CHARS: usize = 2000;
+
+/// Ask the job for `ask` on a merge request's latest version. A review is
+/// of what changed since the last posted review when that is still in its
+/// history, else of all of it (a version reviewed already is reviewed whole
+/// again); a description or an answer, of all of it. Returns the pipeline's id.
+pub async fn request(state: &AppState, principal: &Principal, project: &Project, mr: &MergeRequest, ask: Ask<'_>) -> ApiResult<i64> {
     require_project(state, principal, ProjectAction::Push, project).await?;
     crate::auth::authz::writable(project)?;
     let user = principal.direct_user().ok_or(ApiError::Unauthorized)?;
@@ -286,10 +330,22 @@ pub async fn request(state: &AppState, principal: &Principal, project: &Project,
     if mr.state != "opened" {
         return Err(ApiError::conflict("only an open merge request is reviewed"));
     }
+    if let Ask::Question { text, .. } = ask {
+        if text.trim().is_empty() {
+            return Err(ApiError::bad("what is the question?"));
+        }
+        if text.chars().count() > MAX_QUESTION_CHARS {
+            return Err(ApiError::bad(format!("a question is at most {MAX_QUESTION_CHARS} characters")));
+        }
+    }
     let latest = mrdb::latest_diff(&state.db, mr.id).await?.ok_or_else(|| ApiError::conflict("the merge request has no changes yet"))?;
     // asked again on a reviewed version (another model, another try): all of
     // it again; what was posted already is not posted twice
-    let base = match forgust_db::ai_review::last_posted_head(&state.db, mr.id).await? {
+    let last_review = match ask {
+        Ask::Review => forgust_db::ai_review::last_posted_head(&state.db, mr.id).await?,
+        _ => None,
+    };
+    let base = match last_review {
         Some(prev)
             if prev != latest.head_sha
                 && prev != latest.base_sha
@@ -311,10 +367,10 @@ pub async fn request(state: &AppState, principal: &Principal, project: &Project,
     // requests at once (two clicks, two merge requests): one review per
     // merge request, and no more than max_concurrent on the instance
     let mut lock = state.db.begin().await?;
-    sqlx::query("SELECT pg_advisory_xact_lock(hashtextextended($1, 0))").bind("ai-review-start").execute(&mut *lock).await?;
+    sqlx::query("SELECT pg_advisory_xact_lock(hashtextextended($1, 0))").bind(START_LOCK).execute(&mut *lock).await?;
     let (this_mr, all) = forgust_db::ai_review::active_counts(&mut *lock, mr.id).await?;
     if this_mr > 0 {
-        return Err(ApiError::conflict("a review of this merge request is already going"));
+        return Err(ApiError::conflict("the AI is already at work on this merge request: try again once it is done"));
     }
     if all >= cfg.max_concurrent as i64 {
         return Err(ApiError::conflict("the instance is reviewing as many merge requests as it may: try again in a few minutes"));
@@ -330,14 +386,20 @@ pub async fn request(state: &AppState, principal: &Principal, project: &Project,
     .await
     .map_err(ApiError::Internal)?;
     let id = created.id().ok_or_else(|| ApiError::Internal(anyhow::anyhow!("the review pipeline was not created")))?;
-    forgust_db::ai_review::insert_run(&state.db, id, mr.id, &base, &latest.head_sha, user.id).await?;
+    let (question, note_id) = match ask {
+        Ask::Question { text, note_id } => (Some(text.trim()), note_id),
+        _ => (None, None),
+    };
+    let asked = forgust_db::ai_review::Asked { command: ask.command().name(), question, note_id };
+    // under the lock: a runner that takes the job first waits for it (`job_variables`)
+    forgust_db::ai_review::insert_run(&mut *lock, id, mr.id, &base, &latest.head_sha, user.id, asked).await?;
     lock.commit().await?;
     super::audit(
         state,
         principal,
         "ai_review_requested",
         Some(("project", project.id)),
-        json!({ "merge_request": mr.iid, "pipeline_id": id }),
+        json!({ "merge_request": mr.iid, "pipeline_id": id, "command": ask.command().name() }),
         None,
     )
     .await;
@@ -345,10 +407,10 @@ pub async fn request(state: &AppState, principal: &Principal, project: &Project,
     Ok(id)
 }
 
-/// The job's variables, given when a runner takes it: where the model is,
-/// and its key (masked). Nothing from the project's, groups' or instance's
-/// CI variables, and no token of the forge.
-pub async fn job_variables(state: &AppState, project: &Project, user: Option<&User>) -> anyhow::Result<Vec<Var>> {
+/// The job's variables, given when a runner takes it: what it is asked,
+/// where the model is, and its key (masked). Nothing from the project's,
+/// groups' or instance's CI variables, and no token of the forge.
+pub async fn job_variables(state: &AppState, project: &Project, pipeline_id: i64, user: Option<&User>) -> anyhow::Result<Vec<Var>> {
     let settings = forgust_db::ai_review::get(&state.db, project.id).await?;
     anyhow::ensure!(
         own_bot(user, settings.as_ref()).is_some(),
@@ -357,12 +419,24 @@ pub async fn job_variables(state: &AppState, project: &Project, user: Option<&Us
     let cfg = config(state).await?;
     anyhow::ensure!(usable(&cfg), "AI review is turned off on this instance");
     let public = |k: &str, v: String| Var { raw: true, ..Var::public(k, v) };
-    let mut v = vec![
+    // a runner can take the job before `request` has written its run: the
+    // lock waits for that
+    let mut tx = state.db.begin().await?;
+    sqlx::query("SELECT pg_advisory_xact_lock(hashtextextended($1, 0))").bind(START_LOCK).execute(&mut *tx).await?;
+    let run = forgust_db::ai_review::run(&mut *tx, pipeline_id).await?;
+    tx.commit().await?;
+    let run = run.ok_or_else(|| anyhow::anyhow!("no AI review run for this pipeline"))?;
+    let mut v = vec![public("FORGUST_AI_COMMAND", run.command.clone())];
+    // raw: what someone wrote is never expanded
+    if let Some(q) = run.question {
+        v.push(public("FORGUST_AI_QUESTION", q));
+    }
+    v.extend([
         public("AI_REVIEW_PROVIDER", cfg.provider.as_str().into()),
         public("AI_REVIEW_BASE_URL", cfg.base_url.trim().into()),
         public("AI_REVIEW_MODEL", cfg.model.trim().into()),
         public("AI_REVIEW_MAX_COMMENTS", cfg.max_comments.to_string()),
-    ];
+    ]);
     // the reviewer's options: passed on, not read; never over what is set above
     let (key, secret_options) = secrets(state).await?;
     for (k, value) in cfg.options.iter().filter(|(k, _)| option_name_ok(k)) {
@@ -439,12 +513,20 @@ pub async fn ingest(state: &AppState, build_id: i64) -> anyhow::Result<()> {
     if rep.version != report::VERSION || rep.head_sha != run.head_sha || rep.base_sha != run.base_sha {
         return fail("the report is not of this review".into()).await;
     }
+    let Some(command) = report::Command::from_name(&run.command) else { return fail(format!("unknown command `{}`", run.command)).await };
     let Some(mr) = mrdb::find_by_id(&state.db, run.merge_request_id).await? else { return Ok(()) };
     let Some(project) = forgust_db::projects::find(&state.db, mr.project_id).await? else { return Ok(()) };
+    let open = mr.state == "opened" && !project.archived();
     let current = mrdb::latest_diff(&state.db, mr.id).await?.filter(|d| d.head_sha == run.head_sha);
-    let Some(latest) = current.filter(|_| mr.state == "opened" && !project.archived()) else {
-        settle(state, pl.id, mr.id, Some(b.id), "outdated", None).await?;
-        return Ok(());
+    // an answer still answers once the merge request moved on (it says of
+    // which version); a review or a description of an older one does not
+    let latest = match current {
+        Some(d) if open => Some(d),
+        _ if open && command == report::Command::Ask => None,
+        _ => {
+            settle(state, pl.id, mr.id, Some(b.id), "outdated", None).await?;
+            return Ok(());
+        }
     };
     let user = match pl.user_id {
         Some(id) => forgust_db::users::find(&state.db, id).await?,
@@ -460,7 +542,13 @@ pub async fn ingest(state: &AppState, build_id: i64) -> anyhow::Result<()> {
     if !forgust_db::ai_review::finish(&state.db, pl.id, Some(b.id), "posted", None).await? {
         return Ok(());
     }
-    match post(state, &project, &mr, &latest, &run, &rep, bot, cfg.max_comments as usize).await {
+    let posted = match (command, &latest) {
+        (report::Command::Review, Some(latest)) => post(state, &project, &mr, latest, &run, &rep, bot, cfg.max_comments as usize).await,
+        (report::Command::Describe, _) => post_description(state, &project, &mr, &run, &rep, bot).await,
+        (report::Command::Ask, _) => post_answer(state, &project, &mr, &run, &rep, bot).await,
+        (report::Command::Review, None) => Err(anyhow::anyhow!("a review of an older version")),
+    };
+    match posted {
         Ok(()) => {
             state.events.publish(Event::MergeRequest { project_id: project.id, iid: mr.iid });
             Ok(())
@@ -472,6 +560,124 @@ pub async fn ingest(state: &AppState, build_id: i64) -> anyhow::Result<()> {
             Err(e)
         }
     }
+}
+
+/// `abcdef12`.
+fn short(sha: &str) -> &str {
+    &sha[..sha.len().min(8)]
+}
+
+/// The model's name, as code.
+fn model_of(rep: &Report) -> String {
+    format!("`{}`", clip(&rep.model, 80).replace('`', ""))
+}
+
+/// Post one note as the bot, and send it to webhooks: nobody is mentioned
+/// or notified by what a model wrote.
+#[allow(clippy::too_many_arguments)]
+async fn post_note(
+    state: &AppState,
+    project: &Project,
+    mr: &MergeRequest,
+    bot: &User,
+    parent: Option<i64>,
+    body: &str,
+    internal: bool,
+    then: impl AsyncFnOnce(&mut sqlx::PgConnection) -> anyhow::Result<()>,
+) -> anyhow::Result<()> {
+    let mut tx = state.db.begin().await?;
+    let id = mrdb::add_note(&mut *tx, mr.id, Some(bot.id), parent, body, false, internal, mrdb::Position::default()).await?;
+    mrdb::touch(&mut *tx, mr.id).await?;
+    then(&mut tx).await?;
+    tx.commit().await?;
+    match mrdb::note(&state.db, mr.id, id).await {
+        Ok(Some(note)) => super::mr::note_webhook(state, project, mr, &note, &bot.username).await,
+        Ok(None) => {}
+        Err(e) => tracing::warn!(note = id, error = %e, "AI note posted, its webhook not sent"),
+    }
+    Ok(())
+}
+
+/// `/describe`: the suggestion, kept to apply and posted as a note.
+async fn post_description(
+    state: &AppState,
+    project: &Project,
+    mr: &MergeRequest,
+    run: &forgust_db::ai_review::Run,
+    rep: &Report,
+    bot: &User,
+) -> anyhow::Result<()> {
+    let Some(d) = &rep.description else { anyhow::bail!("the report has no description") };
+    let title = clip(d.title.lines().next().unwrap_or_default().trim(), report::MAX_TITLE_CHARS);
+    let description = clip(d.body.trim(), report::MAX_DESCRIPTION_CHARS);
+    anyhow::ensure!(!title.is_empty(), "the suggested title is empty");
+    let body = format!(
+        "**AI description** of the changes up to `{}`, by {}. Automated: it can be wrong. Whoever may edit the merge request \
+         can apply it from its AI review panel.\n\n**Title:** {}\n\n{description}",
+        short(&run.head_sha),
+        model_of(rep),
+        title.replace('\n', " ")
+    );
+    let pipeline = run.pipeline_id;
+    post_note(state, project, mr, bot, None, &body, false, async |tx| {
+        forgust_db::ai_review::set_description(&mut *tx, pipeline, &title, &description).await?;
+        Ok(())
+    })
+    .await
+}
+
+/// `/ask`: the answer, in the thread of the comment that asked (internal
+/// when it was).
+async fn post_answer(
+    state: &AppState,
+    project: &Project,
+    mr: &MergeRequest,
+    run: &forgust_db::ai_review::Run,
+    rep: &Report,
+    bot: &User,
+) -> anyhow::Result<()> {
+    let Some(answer) = rep.answer.as_deref().map(str::trim).filter(|a| !a.is_empty()) else { anyhow::bail!("the report has no answer") };
+    let asked = match run.note_id {
+        Some(id) => mrdb::note(&state.db, mr.id, id).await?,
+        None => None,
+    };
+    let (parent, internal) = asked.as_ref().map_or((None, false), |n| (Some(n.parent_id.unwrap_or(n.id)), n.internal));
+    let question = run.question.as_deref().unwrap_or_default();
+    let quoted = clip(&question.split_whitespace().collect::<Vec<_>>().join(" "), 300);
+    let body = format!(
+        "> {quoted}\n\n{}\n\n*AI answer on the changes up to `{}`, by {}. Automated: it can be wrong.*",
+        clip(answer, report::MAX_ANSWER_CHARS),
+        short(&run.head_sha),
+        model_of(rep)
+    );
+    post_note(state, project, mr, bot, parent, &body, internal, async |_| Ok(())).await
+}
+
+/// Apply a merge request's latest suggested description (who may edit it):
+/// its title and description become the suggestion's.
+pub async fn apply_description(state: &AppState, principal: &Principal, project: &Project, mr: &MergeRequest) -> ApiResult<()> {
+    super::mr::may_edit(state, principal, project, mr).await?;
+    let user = principal.direct_user().ok_or(ApiError::Unauthorized)?;
+    let run = forgust_db::ai_review::latest(&state.db, mr.id, "describe")
+        .await?
+        .filter(|r| r.state == "posted" && r.applied_at.is_none())
+        .ok_or_else(|| ApiError::conflict("there is no suggested description to apply"))?;
+    let (Some(title), Some(description)) = (run.suggested_title.as_deref(), run.suggested_description.as_deref()) else {
+        return Err(ApiError::conflict("there is no suggested description to apply"));
+    };
+    let change = super::mr::DetailsChange { title: Some(title), description: Some(description), ..Default::default() };
+    super::mr::update_details(state, principal, project, mr, change).await?;
+    forgust_db::ai_review::set_applied(&state.db, run.pipeline_id, user.id).await?;
+    super::audit(
+        state,
+        principal,
+        "ai_description_applied",
+        Some(("project", project.id)),
+        json!({ "merge_request": mr.iid, "pipeline_id": run.pipeline_id }),
+        None,
+    )
+    .await;
+    Ok(())
 }
 
 /// `1 comment`, `2 comments`.

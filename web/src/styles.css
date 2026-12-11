@@ -8597,6 +8597,16 @@ a.item.import-row:hover {
   flex-direction: column;
   min-width: 0;
 }
+.md-suggest-name {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.md-suggest-name .pill {
+  height: 16px;
+  padding: 0 5px;
+  font-size: 11px;
+}
 
 /* hover cards for references, MRs, issues and people */
 .hover-card {

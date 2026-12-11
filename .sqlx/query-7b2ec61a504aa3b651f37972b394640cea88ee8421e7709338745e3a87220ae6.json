@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT pipeline_id, merge_request_id, base_sha, head_sha, requested_by, state, comments_posted, comments_dropped,\n                error, created_at, finished_at\n           FROM ai_review_runs WHERE pipeline_id = $1",
+  "query": "SELECT pipeline_id, merge_request_id, base_sha, head_sha, requested_by, state, comments_posted, comments_dropped,\n                error, created_at, finished_at, command, question, note_id, suggested_title, suggested_description, applied_at\n           FROM ai_review_runs WHERE pipeline_id = $1",
   "describe": {
     "columns": [
       {
@@ -123,6 +123,72 @@
             "name": "finished_at"
           }
         }
+      },
+      {
+        "ordinal": 11,
+        "name": "command",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "ai_review_runs",
+            "name": "command"
+          }
+        }
+      },
+      {
+        "ordinal": 12,
+        "name": "question",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "ai_review_runs",
+            "name": "question"
+          }
+        }
+      },
+      {
+        "ordinal": 13,
+        "name": "note_id",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "ai_review_runs",
+            "name": "note_id"
+          }
+        }
+      },
+      {
+        "ordinal": 14,
+        "name": "suggested_title",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "ai_review_runs",
+            "name": "suggested_title"
+          }
+        }
+      },
+      {
+        "ordinal": 15,
+        "name": "suggested_description",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "ai_review_runs",
+            "name": "suggested_description"
+          }
+        }
+      },
+      {
+        "ordinal": 16,
+        "name": "applied_at",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "ai_review_runs",
+            "name": "applied_at"
+          }
+        }
       }
     ],
     "parameters": {
@@ -141,8 +207,14 @@
       false,
       true,
       false,
+      true,
+      false,
+      true,
+      true,
+      true,
+      true,
       true
     ]
   },
-  "hash": "46528efb6c99357ffd7f4740ad547db90cc1dd5e88fb24ff539abc4d4c0c96f4"
+  "hash": "7b2ec61a504aa3b651f37972b394640cea88ee8421e7709338745e3a87220ae6"
 }

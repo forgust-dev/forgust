@@ -11,7 +11,7 @@ use std::path::PathBuf;
 
 use anyhow::{Context, bail};
 
-use crate::report::Report;
+use crate::report::{Command, Report};
 use pr_agent::Engine;
 
 /// The project's review guidelines, read from the target branch.
@@ -20,8 +20,11 @@ pub const MAX_INSTRUCTIONS_BYTES: usize = 8_000;
 /// A reviewed file is read up to this size to place a fix on it.
 const MAX_FILE_BYTES: usize = 1 << 20;
 
-/// One review to make.
+/// One job: a review, a description or an answer.
 pub struct Job {
+    pub command: Command,
+    /// `ask`'s question.
+    pub question: Option<String>,
     pub dir: PathBuf,
     pub base_sha: String,
     pub head_sha: String,
@@ -32,7 +35,7 @@ pub struct Job {
     pub max_comments: usize,
 }
 
-/// Review `job` with `engine`. Never fails: what went wrong is in the
+/// Run `job` with `engine`. Never fails: what went wrong is in the
 /// report's `error`.
 pub fn review(job: &Job, engine: &dyn Engine) -> Report {
     let mut report = Report::new(&job.base_sha, &job.head_sha, &job.model);
@@ -48,18 +51,26 @@ fn review_into(job: &Job, engine: &dyn Engine, report: &mut Report) -> anyhow::R
     if changes.paths.is_empty() {
         return Ok(());
     }
-    let review = pr_agent::Review {
+    let review = pr_agent::Request {
+        command: job.command,
+        question: job.question.clone(),
         diff: changes.diff,
         title: job.title.clone(),
         description: job.description.clone(),
         instructions: diff::git_show(&job.dir, &job.target_sha, INSTRUCTIONS_FILE, MAX_INSTRUCTIONS_BYTES),
         max_findings: job.max_comments,
     };
-    let json = engine.review(&review)?;
-    let c = convert::review(&json, &changes.paths, |p| diff::git_show(&job.dir, &job.head_sha, p, MAX_FILE_BYTES));
-    report.summary = c.summary;
-    report.comments = c.comments;
-    report.skipped.extend(c.skipped);
+    let json = engine.run(&review)?;
+    match job.command {
+        Command::Review => {
+            let c = convert::review(&json, &changes.paths, |p| diff::git_show(&job.dir, &job.head_sha, p, MAX_FILE_BYTES));
+            report.summary = c.summary;
+            report.comments = c.comments;
+            report.skipped.extend(c.skipped);
+        }
+        Command::Describe => report.description = Some(convert::describe(&json).context("pr-agent wrote no description")?),
+        Command::Ask => report.answer = Some(convert::answer(&json).context("pr-agent gave no answer")?),
+    }
     Ok(())
 }
 
@@ -90,7 +101,15 @@ fn extra_body() -> anyhow::Result<Option<String>> {
 }
 
 fn from_env() -> anyhow::Result<(Job, pr_agent::PrAgent)> {
+    let command = env_or("FORGUST_AI_COMMAND", "review");
+    let command = Command::from_name(&command).with_context(|| format!("unknown FORGUST_AI_COMMAND `{command}`"))?;
+    let question = std::env::var("FORGUST_AI_QUESTION").ok().filter(|q| !q.trim().is_empty());
+    if command == Command::Ask && question.is_none() {
+        bail!("FORGUST_AI_QUESTION is not set: what is the question?");
+    }
     let job = Job {
+        command,
+        question,
         dir: PathBuf::from(env_or("CI_PROJECT_DIR", ".")),
         base_sha: env("FORGUST_REVIEW_BASE_SHA")?,
         head_sha: env("FORGUST_REVIEW_HEAD_SHA")?,
@@ -128,7 +147,7 @@ fn from_env() -> anyhow::Result<(Job, pr_agent::PrAgent)> {
 pub fn run_from_env() -> i32 {
     let report = match from_env() {
         Ok((job, engine)) => {
-            eprintln!("reviewing {}..{} with {}", short(&job.base_sha), short(&job.head_sha), job.model);
+            eprintln!("{} of {}..{} with {}", job.command.name(), short(&job.base_sha), short(&job.head_sha), job.model);
             review(&job, &engine)
         }
         Err(e) => Report {
@@ -147,7 +166,11 @@ pub fn run_from_env() -> i32 {
             1
         }
         None => {
-            eprintln!("{} comments, {} files not reviewed", report.comments.len(), report.skipped.len());
+            match (&report.description, &report.answer) {
+                (Some(d), _) => eprintln!("suggested title: {}", d.title),
+                (_, Some(a)) => eprintln!("answered ({} characters)", a.chars().count()),
+                _ => eprintln!("{} comments, {} files not reviewed", report.comments.len(), report.skipped.len()),
+            }
             0
         }
     }
@@ -160,13 +183,13 @@ fn short(sha: &str) -> &str {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::process::Command;
+    use std::process::Command as Process;
     use std::sync::Mutex;
 
     /// pr-agent's answers, and what it was asked.
     struct Canned {
         answer: Mutex<Option<anyhow::Result<serde_json::Value>>>,
-        asked: Mutex<Option<pr_agent::Review>>,
+        asked: Mutex<Option<pr_agent::Request>>,
     }
 
     impl Canned {
@@ -176,14 +199,14 @@ mod tests {
     }
 
     impl Engine for Canned {
-        fn review(&self, review: &pr_agent::Review) -> anyhow::Result<serde_json::Value> {
+        fn run(&self, review: &pr_agent::Request) -> anyhow::Result<serde_json::Value> {
             *self.asked.lock().unwrap() = Some(review.clone());
             self.answer.lock().unwrap().take().expect("asked once")
         }
     }
 
     fn git(dir: &std::path::Path, args: &[&str]) -> String {
-        let out = Command::new("git").arg("-C").arg(dir).args(args).output().unwrap();
+        let out = Process::new("git").arg("-C").arg(dir).args(args).output().unwrap();
         assert!(out.status.success(), "git {args:?}: {}", String::from_utf8_lossy(&out.stderr));
         String::from_utf8(out.stdout).unwrap().trim().to_string()
     }
@@ -213,6 +236,8 @@ mod tests {
 
     fn job(dir: &std::path::Path, base: &str, head: &str) -> Job {
         Job {
+            command: Command::Review,
+            question: None,
             dir: dir.to_path_buf(),
             base_sha: base.into(),
             head_sha: head.into(),
@@ -276,6 +301,28 @@ mod tests {
         let r = review(&job(d.path(), &base, &base), &engine);
         assert_eq!((r.error, r.comments.len()), (None, 0));
         assert!(engine.asked.lock().unwrap().is_none());
+    }
+
+    #[test]
+    fn a_description_and_an_answer() {
+        let (d, base, head) = repo();
+        let engine = Canned::new(Ok(serde_json::json!({ "title": "Add b\n", "description": "- Adds `b`.\n" })));
+        let r = review(&Job { command: Command::Describe, ..job(d.path(), &base, &head) }, &engine);
+        assert_eq!(r.description, Some(report::Description { title: "Add b".into(), body: "- Adds `b`.".into() }));
+        assert_eq!((r.error, r.comments.len()), (None, 0));
+        assert_eq!(engine.asked.lock().unwrap().as_ref().unwrap().command, Command::Describe);
+
+        let engine = Canned::new(Ok(serde_json::json!({ "question": "Why?", "answer": "Because.\n" })));
+        let r = review(&Job { command: Command::Ask, question: Some("Why?".into()), ..job(d.path(), &base, &head) }, &engine);
+        assert_eq!(r.answer.as_deref(), Some("Because."));
+        assert_eq!(engine.asked.lock().unwrap().as_ref().unwrap().question.as_deref(), Some("Why?"));
+
+        // nothing usable came back: no report to post
+        let r = review(
+            &Job { command: Command::Ask, question: Some("Why?".into()), ..job(d.path(), &base, &head) },
+            &Canned::new(Ok(serde_json::json!({}))),
+        );
+        assert_eq!(r.error.as_deref(), Some("pr-agent gave no answer"));
     }
 
     #[test]

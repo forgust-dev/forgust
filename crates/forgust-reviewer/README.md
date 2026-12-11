@@ -6,6 +6,10 @@ The AI review job of Forgust, in an image of its own: `ghcr.io/forgust-dev/forgu
 2. has [pr-agent](https://github.com/The-PR-Agent/pr-agent) review them, in its plain-diff mode, against the model endpoint the administrator set;
 3. turns pr-agent's findings into `review.json`. A finding's fix is found again in the file, with the file's indentation, to become a suggested change.
 
+The same job answers the AI commands of the Forgust bot (ADR-0032), each pr-agent's command of the same name: `/review` (as **Request AI review**), `/describe` (a title and a description, which a person applies) and `/ask <question>` (an answer, in the asker's thread).
+
+What the model writes is advice, and whoever writes a merge request can influence it: the model reads the changes, so text in them can steer what it says (prompt injection). That is why its output is only ever text marked as automated: it approves nothing, runs no bot command, notifies nobody, and a suggested description or change is applied only by a person. A clean AI review is no sign that a merge request is safe.
+
 Forgust then checks every comment in that report against the merge request before a bot of the project posts it: the line must be in the diff, the version must still be current, the count is capped, and repeats are skipped. Suggested changes are checked against the file. The job holds no credential of the forge beyond its job token, which can only clone, and pr-agent gets none at all.
 
 The image is Python with pr-agent and its dependencies (pinned by hash in `requirements.txt`), `git`, the system's certificate authorities, and the `forgust-review` binary, running as user 10001. It has no entrypoint, because GitLab Runner's Docker executor runs the job's script through a shell.
@@ -37,6 +41,8 @@ Set by Forgust:
 | `AI_REVIEW_API_KEY` | Masked; absent for an endpoint without a key. |
 | `AI_REVIEW_CA_FILE` | A file of extra certificate authorities (PEM), when set. They are trusted along with the system's. |
 | `AI_REVIEW_MAX_COMMENTS` | The comments Forgust will post at most. pr-agent is asked for at most that many findings. |
+| `FORGUST_AI_COMMAND` | `review` (the default), `describe` or `ask`. |
+| `FORGUST_AI_QUESTION` | `ask`'s question, as the person wrote it. It reaches pr-agent as one argument, never as a setting or a variable. |
 | `FORGUST_REVIEW_BASE_SHA`, `FORGUST_REVIEW_HEAD_SHA` | What to review: `git diff base..head`. |
 | `FORGUST_REVIEW_TARGET_SHA` | The target branch side, where `.forgust/review.md` is read. |
 | `CI_PROJECT_DIR`, `CI_MERGE_REQUEST_TITLE`, `CI_MERGE_REQUEST_DESCRIPTION` | GitLab's predefined variables. |
@@ -72,9 +78,13 @@ The job uploads it as `artifacts:reports:ai_review`, also when the review fails.
     }
   ],
   "skipped": [{ "path": "Cargo.lock", "reason": "generated or a lock file" }],
+  "description": { "title": "describe only", "body": "Markdown" },
+  "answer": "ask only: Markdown",
   "error": "only when no review could be made"
 }
 ```
+
+A `describe` report holds `description`, an `ask` report `answer`; their `summary` is empty and they have no comments.
 
 ## Development
 

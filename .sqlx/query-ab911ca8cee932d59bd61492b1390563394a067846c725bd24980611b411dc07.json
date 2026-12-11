@@ -1,0 +1,29 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT r.command FROM ai_review_runs r JOIN ci_pipelines p ON p.id = r.pipeline_id\n          WHERE r.merge_request_id = $1 AND p.status = ANY($2) ORDER BY r.created_at DESC LIMIT 1",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "command",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "ai_review_runs",
+            "name": "command"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Int8",
+        "TextArray"
+      ]
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "ab911ca8cee932d59bd61492b1390563394a067846c725bd24980611b411dc07"
+}

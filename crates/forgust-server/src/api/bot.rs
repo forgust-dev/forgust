@@ -98,10 +98,12 @@ pub struct BotCommand {
     pub description: String,
     /// Only on merge requests.
     pub merge_request_only: bool,
+    /// Run by the AI (shown with an "ai" tag); listed only where AI review is on.
+    pub ai: bool,
 }
 
 /// The commands a comment can use here, for the composer's suggestions: none
-/// while the bot is off, and not those the default branch's
+/// while the bot is off, the AI's only while AI review is on, and not those the default branch's
 /// `.forgust/bot.toml` turns off (for whoever may read the code: the others
 /// get them all).
 #[utoipa::path(get, path = "/api/v1/projects/{id}/bot/commands", responses((status = 200, body = Vec<BotCommand>)), tag = "bot")]
@@ -119,15 +121,17 @@ pub async fn commands(
         true => svc::rules(&state, &p, None).await?.unwrap_or_default(),
         false => Default::default(),
     };
+    let ai = crate::services::ai_review::is_on(&state, p.id).await.map_err(ApiError::Internal)?;
     Ok(Json(
         svc::parse::Kind::ALL
             .into_iter()
-            .filter(|k| rules.command(*k).enabled)
+            .filter(|k| rules.command(*k).enabled && (ai || !k.ai()))
             .map(|k| BotCommand {
                 name: k.name().into(),
                 arguments: k.arguments().into(),
                 description: k.about().into(),
                 merge_request_only: k.merge_request_only(),
+                ai: k.ai(),
             })
             .collect(),
     ))

@@ -216,6 +216,7 @@ pub fn router() -> Router<AppState> {
         .route("/groups/{id}/bot", get(bot::group_get).put(bot::group_set))
         .route("/projects/{id}/ai_review", get(ai_review::get).put(ai_review::set))
         .route("/projects/{id}/merge_requests/{iid}/ai_review", get(ai_review::mr_status).post(ai_review::mr_request))
+        .route("/projects/{id}/merge_requests/{iid}/ai_review/description", post(ai_review::mr_apply_description))
         .route("/admin/ai_review", get(ai_review::admin_get).put(ai_review::admin_set))
         .route("/admin/ai_review/models", post(ai_review::admin_models))
         .route("/projects/{id}/smart_view", get(smart_view::get).put(smart_view::set))

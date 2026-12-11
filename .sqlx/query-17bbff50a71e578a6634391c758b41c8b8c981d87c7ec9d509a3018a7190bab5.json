@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT head_sha FROM ai_review_runs WHERE merge_request_id = $1 AND state = 'posted'\n          ORDER BY created_at DESC, pipeline_id DESC LIMIT 1",
+  "query": "SELECT head_sha FROM ai_review_runs WHERE merge_request_id = $1 AND state = 'posted' AND command = 'review'\n          ORDER BY created_at DESC, pipeline_id DESC LIMIT 1",
   "describe": {
     "columns": [
       {
@@ -24,5 +24,5 @@
       false
     ]
   },
-  "hash": "cdceb3f1c0dec3bca309e882c50a25aba0e5c5d3cd0c63958877ced303eaf0cd"
+  "hash": "17bbff50a71e578a6634391c758b41c8b8c981d87c7ec9d509a3018a7190bab5"
 }

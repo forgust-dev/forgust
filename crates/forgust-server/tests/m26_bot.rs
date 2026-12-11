@@ -85,8 +85,11 @@ async fn commands_on_issues(pool: sqlx::PgPool) {
 
     // what the composer suggests after a `/` (anyone who can comment asks)
     let offered = rep.ok_get(&format!("{base}/bot/commands")).await;
-    assert_eq!(offered.as_array().unwrap().len(), 14);
-    assert_eq!(offered[2], json!({ "name": "label", "arguments": "~label …", "description": "Add labels", "merge_request_only": false }));
+    assert_eq!(offered.as_array().unwrap().len(), 14, "no AI command: AI review is off");
+    assert_eq!(
+        offered[2],
+        json!({ "name": "label", "arguments": "~label …", "description": "Add labels", "merge_request_only": false, "ai": false })
+    );
 
     // GitLab's way of writing arguments; the comment stays as written
     let body = "Looks real.\n/label ~bug ~\"needs info\"\n/assign @rita me\n/milestone %\"1.0 beta\"";

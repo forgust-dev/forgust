@@ -18,6 +18,8 @@ type Item = {
   sub: string;
   kind: "user" | "issue" | "mr" | "command";
   state?: string;
+  /** A command the AI runs. */
+  ai?: boolean;
 };
 
 /** The command being typed before the caret: a `/` that starts a line, outside a code block. */
@@ -169,6 +171,7 @@ function useSuggestions(projectId: number, t: Trigger | null, commands: S["BotCo
         label: c.description,
         sub: c.arguments ? `/${c.name} ${c.arguments}` : `/${c.name}`,
         kind: "command",
+        ai: c.ai,
       }));
   }
   return kind ? (q.data ?? []) : [];
@@ -471,7 +474,14 @@ export function MarkdownEditor({
                     )}
                     {it.kind === "command" ? (
                       <span className="grow md-suggest-command">
-                        <span className="mono small">{it.sub}</span>
+                        <span className="md-suggest-name">
+                          <span className="mono small">{it.sub}</span>
+                          {it.ai && (
+                            <span className="pill" title="Run by the AI: it sends the changes to the instance's model">
+                              ai
+                            </span>
+                          )}
+                        </span>
                         <span className="faint small">{it.label}</span>
                       </span>
                     ) : (

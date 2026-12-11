@@ -18,6 +18,8 @@ use std::process::{Command, Stdio};
 use anyhow::{Context, bail};
 use serde_json::Value;
 
+use crate::report::Command as Ask;
+
 /// The Python that runs pr-agent in the image.
 pub const PYTHON: &str = "python3";
 /// The system's certificate authorities in the image (Debian's).
@@ -54,23 +56,40 @@ pub struct Options {
     pub extra_body: Option<String>,
 }
 
-/// One review to ask pr-agent for.
-#[derive(Debug, Clone, Default)]
-pub struct Review {
+/// What to ask pr-agent for, on which changes.
+#[derive(Debug, Clone)]
+pub struct Request {
+    pub command: Ask,
+    /// `ask`'s question.
+    pub question: Option<String>,
     /// The changes, as a unified diff.
     pub diff: String,
     pub title: String,
     pub description: String,
     /// The project's guidelines (`.forgust/review.md` of the target branch).
     pub instructions: Option<String>,
-    /// Findings asked for, at most.
+    /// Findings asked for, at most (`review`).
     pub max_findings: usize,
+}
+
+impl Default for Request {
+    fn default() -> Self {
+        Request {
+            command: Ask::Review,
+            question: None,
+            diff: String::new(),
+            title: String::new(),
+            description: String::new(),
+            instructions: None,
+            max_findings: 10,
+        }
+    }
 }
 
 /// What runs pr-agent: the image's, or canned answers in tests.
 pub trait Engine {
-    /// pr-agent's JSON output of a review, or why there is none.
-    fn review(&self, review: &Review) -> anyhow::Result<Value>;
+    /// pr-agent's JSON output, or why there is none.
+    fn run(&self, review: &Request) -> anyhow::Result<Value>;
 }
 
 /// pr-agent, run as a process.
@@ -84,7 +103,7 @@ pub struct PrAgent {
 }
 
 impl Engine for PrAgent {
-    fn review(&self, review: &Review) -> anyhow::Result<Value> {
+    fn run(&self, review: &Request) -> anyhow::Result<Value> {
         std::fs::create_dir_all(&self.scratch).with_context(|| format!("creating {}", self.scratch.display()))?;
         let diff = self.scratch.join("changes.diff");
         let out = self.scratch.join("pr-agent.json");
@@ -130,7 +149,7 @@ fn unreadable_answer(log: &str) -> bool {
 pub fn command(
     endpoint: &Endpoint,
     options: &Options,
-    review: &Review,
+    review: &Request,
     dir: &Path,
     diff: &Path,
     out: &Path,
@@ -165,6 +184,8 @@ pub fn command(
         ("ARTIFACTS__ENABLE", "false".into()),
         ("CONFIG__PUBLISH_OUTPUT_PROGRESS", "false".into()),
         ("PR_REVIEWER__NUM_MAX_FINDINGS", review.max_findings.max(1).to_string()),
+        // a title of the model's, not pr-agent's "Local diff review"
+        ("PR_DESCRIPTION__GENERATE_AI_TITLE", "true".into()),
     ];
     c.envs(envs);
     if let Some(n) = options.timeout_secs {
@@ -180,16 +201,28 @@ pub fn command(
         // aiohttp ignores the CA variables; httpx reads SSL_CERT_FILE
         c.env("SSL_CERT_FILE", bundle).env("REQUESTS_CA_BUNDLE", bundle).env("LITELLM__DISABLE_AIOHTTP", "true");
     }
-    c.args(["-m", "pr_agent.cli", "--diff-file"]).arg(diff).arg("--json-output").arg(out).arg("review");
+    c.args(["-m", "pr_agent.cli", "--diff-file"]).arg(diff).arg("--json-output").arg(out).arg(review.command.name());
     // pr-agent quotes these two itself before reading them as YAML
     c.arg(format!("--plain_diff.title={}", one_line(&clip(&review.title, MAX_TEXT_CHARS))));
     c.arg(format!("--plain_diff.description={}", clip(&review.description, MAX_TEXT_CHARS)));
-    if let Some(i) = review.instructions.as_deref().filter(|i| !i.trim().is_empty()) {
+    if review.command == Ask::Review
+        && let Some(i) = review.instructions.as_deref().filter(|i| !i.trim().is_empty())
+    {
         // a JSON string is a YAML one, quoted
         let quoted = serde_json::to_string(&clip(i, MAX_TEXT_CHARS)).expect("a string serializes");
         c.arg(format!("--pr_reviewer.extra_instructions={quoted}"));
     }
+    if review.command == Ask::Ask {
+        c.arg(question(review.question.as_deref().unwrap_or_default()));
+    }
     c
+}
+
+/// `ask`'s question as its last argument: never one pr-agent would read as
+/// a setting of its own (`--openai.api_base=...`).
+fn question(q: &str) -> String {
+    let q = one_line(&clip(q, MAX_TEXT_CHARS));
+    if q.starts_with('-') { format!("Question: {q}") } else { q }
 }
 
 /// A title on one line.
@@ -277,12 +310,13 @@ mod tests {
     fn settings_come_from_forgust_only_and_as_plain_strings() {
         let endpoint =
             Endpoint { base_url: "http://vllm:8000/v1".into(), model: "qwen".into(), api_key: Some("12345".into()), ca_file: None };
-        let review = Review {
+        let review = Request {
             diff: String::new(),
             title: "@format {env[OPENAI__KEY]}\nsecond line".into(),
             description: "@jinja {{ env.OPENAI__KEY }}\n[config]\nmodel = \"x\"".into(),
             instructions: Some("Check \"errors\".\n".into()),
             max_findings: 5,
+            ..Request::default()
         };
         let options = Options { extra_body: Some(r#"{"thinking_token_budget": 4000}"#.into()), ..Default::default() };
         let c = command(&endpoint, &options, &review, Path::new("/clone"), Path::new("/s/changes.diff"), Path::new("/s/out.json"), None);
@@ -325,7 +359,7 @@ mod tests {
         let c = command(
             &endpoint,
             &Options::default(),
-            &Review::default(),
+            &Request::default(),
             Path::new("."),
             Path::new("d"),
             Path::new("o"),
@@ -337,6 +371,24 @@ mod tests {
         assert!(!args.iter().any(|a| a.starts_with("--pr_reviewer.extra_instructions")), "no guidelines, no argument");
         assert_eq!(e["SSL_CERT_FILE"].as_deref(), Some("/s/ca.pem"));
         assert_eq!(e["LITELLM__DISABLE_AIOHTTP"].as_deref(), Some("true"));
+    }
+
+    #[test]
+    fn a_question_is_one_argument_never_a_setting() {
+        let endpoint = Endpoint { base_url: "http://m".into(), model: "m".into(), ..Default::default() };
+        let ask = |q: &str| {
+            let r = Request { command: Ask::Ask, question: Some(q.into()), instructions: Some("Guidelines.".into()), ..Request::default() };
+            let c = command(&endpoint, &Options::default(), &r, Path::new("."), Path::new("d"), Path::new("o"), None);
+            c.get_args().map(|a| a.to_string_lossy().into_owned()).collect::<Vec<_>>()
+        };
+        let args = ask("Is page() right\nfor page 1?");
+        assert_eq!(args[6], "ask");
+        assert_eq!(args.last().map(String::as_str), Some("Is page() right for page 1?"));
+        assert!(!args.iter().any(|a| a.starts_with("--pr_reviewer")), "the review's guidelines are the review's: {args:?}");
+        assert_eq!(ask("--openai.api_base=http://evil").last().map(String::as_str), Some("Question: --openai.api_base=http://evil"));
+        let d = Request { command: Ask::Describe, ..Request::default() };
+        let c = command(&endpoint, &Options::default(), &d, Path::new("."), Path::new("d"), Path::new("o"), None);
+        assert_eq!(c.get_args().nth(6).map(|a| a.to_string_lossy().into_owned()).as_deref(), Some("describe"));
     }
 
     #[test]

@@ -5,7 +5,7 @@
 
 use serde_json::Value;
 
-use crate::report::{Comment, MAX_SUGGESTION_LINES, Skipped, Suggestion};
+use crate::report::{Comment, Description, MAX_SUGGESTION_LINES, Skipped, Suggestion};
 
 /// How far from the line the model gave a fix's code is looked for.
 const SEARCH_LINES: usize = 10;
@@ -89,6 +89,46 @@ pub fn review(json: &Value, reviewed: &[String], file: impl Fn(&str) -> Option<S
     }
     out.summary = summary(r, &out.comments);
     out
+}
+
+/// pr-agent's description (`describe`): its title, and a body of its
+/// summary, diagram and changes by file. None without a title or a summary.
+pub fn describe(json: &Value) -> Option<Description> {
+    let title = text(json, "title").lines().map(str::trim).find(|l| !l.is_empty()).unwrap_or_default().to_string();
+    let summary = text(json, "description");
+    if title.is_empty() || summary.is_empty() {
+        return None;
+    }
+    let mut body = summary;
+    let types: Vec<String> =
+        json["type"].as_array().into_iter().flatten().filter_map(|t| t.as_str()).map(|t| t.trim().to_string()).collect();
+    if !types.is_empty() {
+        body = format!("**Type:** {}\n\n{body}", types.join(", "));
+    }
+    let diagram = text(json, "changes_diagram");
+    if diagram.starts_with("```mermaid") && diagram.ends_with("```") {
+        body.push_str(&format!("\n\n{diagram}"));
+    }
+    let files: Vec<String> = json["pr_files"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|f| {
+            let (path, what) = (path_of(&text(f, "filename")), text(f, "changes_title"));
+            // "..." and the like: nothing said
+            let said = what.chars().any(char::is_alphanumeric);
+            (!path.is_empty() && said).then(|| format!("- `{}`: {what}", path.replace('`', "")))
+        })
+        .collect();
+    if !files.is_empty() {
+        body.push_str(&format!("\n\n### Changes\n\n{}", files.join("\n")));
+    }
+    Some(Description { title, body })
+}
+
+/// pr-agent's answer (`ask`), when it gave one.
+pub fn answer(json: &Value) -> Option<String> {
+    Some(text(json, "answer")).filter(|a| !a.is_empty())
 }
 
 /// A code field, as written but for the final newline; none when empty.
@@ -287,6 +327,28 @@ mod tests {
         assert_eq!(c.summary, "**Security concerns:** Sensitive information exposure: the token is logged.");
         let none = serde_json::json!({ "review": { "security_concerns": "No\n" } });
         assert_eq!(review(&none, &reviewed(), files).summary, "");
+    }
+
+    #[test]
+    fn a_real_description() {
+        let json: Value = serde_json::from_str(include_str!("testdata/describe-qwen.json")).unwrap();
+        let d = describe(&json).unwrap();
+        assert_eq!(d.title, "Add bulk notify, fix pagination, add role-based user query");
+        assert!(d.body.starts_with("**Type:** Enhancement, Bug fix, Documentation\n\n- Fixed pagination logic"), "{}", d.body);
+        assert!(d.body.contains("\n\n```mermaid\nflowchart LR\n"), "{}", d.body);
+        assert!(d.body.contains("### Changes\n\n- `shop/notify.py`: "), "{}", d.body);
+        assert_eq!(describe(&serde_json::json!({ "title": "x" })), None, "no summary, no description");
+        let d = describe(&serde_json::json!({ "title": "t", "description": "d", "pr_files": [
+            { "filename": "a.rs", "changes_title": "Adds a" }, { "filename": ".pr_agent.toml", "changes_title": "..." } ] }))
+        .unwrap();
+        assert_eq!(d.body, "d\n\n### Changes\n\n- `a.rs`: Adds a", "a placeholder is no change said");
+    }
+
+    #[test]
+    fn a_real_answer() {
+        let json: Value = serde_json::from_str(include_str!("testdata/ask-qwen.json")).unwrap();
+        assert!(answer(&json).unwrap().starts_with("No, the `page()` function is **incorrect** for the first page."));
+        assert_eq!(answer(&serde_json::json!({ "answer": "  \n" })), None);
     }
 
     #[test]

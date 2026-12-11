@@ -1065,7 +1065,7 @@ pub async fn add_note(
     done(state, user.id, p, mr).await;
     super::notify::merge_request_note(state, p, mr, &user, &note, &mentioned).await;
     // `/label ~bug`, `/merge`: the bot's to carry out
-    super::bot::on_note(state, principal, p, super::bot::Target::MergeRequest(mr), body, note.internal).await;
+    super::bot::on_note(state, principal, p, super::bot::Target::MergeRequest(mr), Some(note.id), body, note.internal).await;
     Ok(note)
 }
 

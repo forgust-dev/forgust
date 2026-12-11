@@ -22,10 +22,14 @@ pub enum Kind {
     Retest,
     Merge,
     Rebase,
+    /// AI commands (ADR-0032): run by the AI review job, where it is on.
+    Review,
+    Describe,
+    Ask,
 }
 
 impl Kind {
-    pub const ALL: [Kind; 14] = [
+    pub const ALL: [Kind; 17] = [
         Kind::Assign,
         Kind::Unassign,
         Kind::Label,
@@ -40,6 +44,9 @@ impl Kind {
         Kind::Retest,
         Kind::Merge,
         Kind::Rebase,
+        Kind::Review,
+        Kind::Describe,
+        Kind::Ask,
     ];
 
     pub fn name(self) -> &'static str {
@@ -58,6 +65,9 @@ impl Kind {
             Kind::Retest => "retest",
             Kind::Merge => "merge",
             Kind::Rebase => "rebase",
+            Kind::Review => "review",
+            Kind::Describe => "describe",
+            Kind::Ask => "ask",
         }
     }
 
@@ -73,6 +83,7 @@ impl Kind {
             Kind::Label => "~label …",
             Kind::Unlabel => "[~label …]",
             Kind::Milestone => "%milestone",
+            Kind::Ask => "question",
             _ => "",
         }
     }
@@ -94,18 +105,26 @@ impl Kind {
             Kind::Retest => "Run the failed jobs of the latest pipeline again",
             Kind::Merge => "Merge when every check passes (or add to the merge train)",
             Kind::Rebase => "Rebase the source branch onto the target",
+            Kind::Review => "AI review of the changes, in line comments",
+            Kind::Describe => "AI-suggested title and description, to apply",
+            Kind::Ask => "Ask the AI a question about the changes",
         }
     }
 
     /// Makes commits or pipelines in someone's name: run as the commenter,
     /// with their own rights, which `.forgust/bot.toml` cannot widen.
     pub fn as_commenter(self) -> bool {
-        matches!(self, Kind::Retest | Kind::Merge | Kind::Rebase)
+        matches!(self, Kind::Retest | Kind::Merge | Kind::Rebase) || self.ai()
+    }
+
+    /// Runs the AI review job: offered only where AI review is on.
+    pub fn ai(self) -> bool {
+        matches!(self, Kind::Review | Kind::Describe | Kind::Ask)
     }
 
     /// Makes sense on merge requests only.
     pub fn merge_request_only(self) -> bool {
-        matches!(self, Kind::Cc | Kind::Hold | Kind::Unhold | Kind::Retest | Kind::Merge | Kind::Rebase)
+        matches!(self, Kind::Cc | Kind::Hold | Kind::Unhold | Kind::Retest | Kind::Merge | Kind::Rebase) || self.ai()
     }
 }
 
@@ -158,6 +177,11 @@ pub fn parse(body: &str) -> Parsed {
             continue;
         }
         match Kind::from_name(&name.to_ascii_lowercase()) {
+            // a question is the rest of its line, as written
+            Some(Kind::Ask) if out.commands.len() < MAX_COMMANDS => {
+                let q = args.trim();
+                out.commands.push(Command { kind: Kind::Ask, args: if q.is_empty() { vec![] } else { vec![q.to_string()] } });
+            }
             Some(kind) if out.commands.len() < MAX_COMMANDS => out.commands.push(Command { kind, args: arguments(args) }),
             Some(_) => out.dropped += 1,
             None if out.unknown.len() < MAX_COMMANDS => out.unknown.push(Unknown(name.to_string())),
@@ -246,6 +270,20 @@ mod tests {
         let p = parse("see /label in the docs\n  /HOLD\n> /close\n- /reopen\n/usr/bin/env\n/ merge\n/9lives");
         assert_eq!(p.commands, vec![cmd(Kind::Hold, &[])]);
         assert!(p.unknown.is_empty(), "paths and quotes are no commands: {:?}", p.unknown);
+    }
+
+    #[test]
+    fn a_question_is_its_whole_line() {
+        let p = parse("/ask Is `page()` right, for \"page 1\"?\n/describe\n/review\n/ask");
+        assert_eq!(
+            p.commands,
+            vec![
+                cmd(Kind::Ask, &["Is `page()` right, for \"page 1\"?"]),
+                cmd(Kind::Describe, &[]),
+                cmd(Kind::Review, &[]),
+                cmd(Kind::Ask, &[])
+            ]
+        );
     }
 
     #[test]

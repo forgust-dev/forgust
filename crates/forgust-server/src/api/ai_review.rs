@@ -1,5 +1,6 @@
 //! AI review: the instance's endpoint (administrators), a project's switch
-//! (Maintainers), and a merge request's reviews ("Request AI review").
+//! (Maintainers), and a merge request's reviews ("Request AI review") and
+//! suggested descriptions (`/describe`, applied here).
 
 use axum::Json;
 use axum::extract::{Path, State};
@@ -85,6 +86,22 @@ pub struct AiReviewRun {
     pub finished_at: Option<DateTime<Utc>>,
 }
 
+/// `/describe`'s latest suggestion.
+#[derive(Serialize, ToSchema)]
+pub struct AiDescription {
+    /// pending, posted, outdated or failed
+    pub state: String,
+    pub title: Option<String>,
+    pub description: Option<String>,
+    /// Suggested for the merge request's latest version.
+    pub current: bool,
+    pub applied: bool,
+    /// The viewer may apply it (edits the merge request).
+    pub can_apply: bool,
+    pub error: Option<String>,
+    pub finished_at: Option<DateTime<Utc>>,
+}
+
 #[derive(Serialize, ToSchema)]
 pub struct AiReviewStatus {
     /// AI review is on for the project (and the instance).
@@ -93,22 +110,28 @@ pub struct AiReviewStatus {
     pub can_request: bool,
     /// Where a review sends the code (for who can push).
     pub endpoint: Option<String>,
+    /// The latest review.
     pub latest: Option<AiReviewRun>,
+    /// The latest suggested description.
+    pub describe: Option<AiDescription>,
+    /// The command the AI is at on this merge request (review, describe or
+    /// ask): one at a time.
+    pub working_on: Option<String>,
 }
 
 async fn status_of(state: &AppState, principal: &crate::auth::Principal, p: &Project, mr: &MergeRequest) -> ApiResult<AiReviewStatus> {
     // a project that never turned it on has no reviews: the usual answer, cheap
     let Some(settings) = forgust_db::ai_review::get(&state.db, p.id).await? else {
-        return Ok(AiReviewStatus { available: false, can_request: false, endpoint: None, latest: None });
+        return Ok(AiReviewStatus { available: false, can_request: false, endpoint: None, latest: None, describe: None, working_on: None });
     };
     let c = svc::config(state).await.map_err(ApiError::Internal)?;
     let on = svc::usable(&c) && settings.enabled;
     // where the code goes and why a review failed are for who can push
     let pusher = can_project(state, principal, ProjectAction::Push, p).await?;
     let can_request = on && mr.state == "opened" && !p.archived() && pusher;
-    let latest = match forgust_db::ai_review::latest(&state.db, mr.id).await? {
+    let head = forgust_db::merge_requests::latest_diff(&state.db, mr.id).await?.map(|d| d.head_sha);
+    let latest = match forgust_db::ai_review::latest(&state.db, mr.id, "review").await? {
         Some(r) => {
-            let head = forgust_db::merge_requests::latest_diff(&state.db, mr.id).await?.map(|d| d.head_sha);
             let pl = forgust_db::ci::pipeline(&state.db, r.pipeline_id).await?;
             // a retried job goes on: reviewing again
             let going = pl.as_ref().is_some_and(|pl| forgust_db::ci::ACTIVE.contains(&pl.status.as_str()));
@@ -130,7 +153,39 @@ async fn status_of(state: &AppState, principal: &crate::auth::Principal, p: &Pro
         }
         None => None,
     };
-    Ok(AiReviewStatus { available: on, can_request, endpoint: (on && pusher).then(|| svc::endpoint_host(&c)).flatten(), latest })
+    let describe = match forgust_db::ai_review::latest(&state.db, mr.id, "describe").await? {
+        Some(r) => {
+            let pl = forgust_db::ci::pipeline(&state.db, r.pipeline_id).await?;
+            let going = pl.as_ref().is_some_and(|pl| forgust_db::ci::ACTIVE.contains(&pl.status.as_str()));
+            let current = head.as_deref() == Some(r.head_sha.as_str());
+            let applied = r.applied_at.is_some();
+            let may_edit = svc_mr_may_edit(state, principal, p, mr).await;
+            Some(AiDescription {
+                can_apply: r.state == "posted" && !applied && mr.state == "opened" && !p.archived() && may_edit,
+                state: if going { "pending".into() } else { r.state },
+                title: r.suggested_title,
+                description: r.suggested_description,
+                current,
+                applied,
+                error: r.error.filter(|_| pusher),
+                finished_at: r.finished_at,
+            })
+        }
+        None => None,
+    };
+    let working_on = forgust_db::ai_review::going(&state.db, mr.id).await?;
+    Ok(AiReviewStatus {
+        available: on,
+        can_request,
+        endpoint: (on && pusher).then(|| svc::endpoint_host(&c)).flatten(),
+        latest,
+        describe,
+        working_on,
+    })
+}
+
+async fn svc_mr_may_edit(state: &AppState, principal: &crate::auth::Principal, p: &Project, mr: &MergeRequest) -> bool {
+    crate::services::mr::may_edit(state, principal, p, mr).await.is_ok()
 }
 
 /// The merge request's latest AI review.
@@ -154,7 +209,22 @@ pub async fn mr_request(
 ) -> ApiResult<Json<AiReviewStatus>> {
     let p = project_for(&state, &principal, &id, ProjectAction::ReadCode).await?;
     let mr = forgust_db::merge_requests::find(&state.db, p.id, iid).await?.ok_or(ApiError::NotFound)?;
-    svc::request(&state, &principal, &p, &mr).await?;
+    svc::request(&state, &principal, &p, &mr, svc::Ask::Review).await?;
+    Ok(Json(status_of(&state, &principal, &p, &mr).await?))
+}
+
+/// Apply the latest AI-suggested title and description (`/describe`) to the
+/// merge request (who may edit it).
+#[utoipa::path(post, path = "/api/v1/projects/{id}/merge_requests/{iid}/ai_review/description", responses((status = 200, body = AiReviewStatus)), tag = "ai_review")]
+pub async fn mr_apply_description(
+    State(state): State<AppState>,
+    SignedIn(_, principal): SignedIn,
+    Path((id, iid)): Path<(String, i64)>,
+) -> ApiResult<Json<AiReviewStatus>> {
+    let p = project_for(&state, &principal, &id, ProjectAction::ReadCode).await?;
+    let mr = forgust_db::merge_requests::find(&state.db, p.id, iid).await?.ok_or(ApiError::NotFound)?;
+    svc::apply_description(&state, &principal, &p, &mr).await?;
+    let mr = forgust_db::merge_requests::find(&state.db, p.id, iid).await?.ok_or(ApiError::NotFound)?;
     Ok(Json(status_of(&state, &principal, &p, &mr).await?))
 }
 

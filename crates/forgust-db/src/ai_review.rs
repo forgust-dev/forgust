@@ -109,6 +109,22 @@ pub struct Run {
     pub error: Option<String>,
     pub created_at: DateTime<Utc>,
     pub finished_at: Option<DateTime<Utc>>,
+    /// review, describe or ask
+    pub command: String,
+    pub question: Option<String>,
+    /// The comment that asked.
+    pub note_id: Option<i64>,
+    pub suggested_title: Option<String>,
+    pub suggested_description: Option<String>,
+    pub applied_at: Option<DateTime<Utc>>,
+}
+
+/// What a run is asked: its command, `/ask`'s question, the comment that asked.
+#[derive(Debug, Clone, Copy)]
+pub struct Asked<'a> {
+    pub command: &'a str,
+    pub question: Option<&'a str>,
+    pub note_id: Option<i64>,
 }
 
 pub async fn insert_run(
@@ -118,14 +134,19 @@ pub async fn insert_run(
     base_sha: &str,
     head_sha: &str,
     requested_by: i64,
+    asked: Asked<'_>,
 ) -> Result<()> {
     sqlx::query!(
-        "INSERT INTO ai_review_runs (pipeline_id, merge_request_id, base_sha, head_sha, requested_by) VALUES ($1, $2, $3, $4, $5)",
+        "INSERT INTO ai_review_runs (pipeline_id, merge_request_id, base_sha, head_sha, requested_by, command, question, note_id)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8)",
         pipeline_id,
         merge_request_id,
         base_sha,
         head_sha,
-        requested_by
+        requested_by,
+        asked.command,
+        asked.question,
+        asked.note_id
     )
     .execute(e)
     .await?;
@@ -136,7 +157,7 @@ pub async fn run(e: impl PgExecutor<'_>, pipeline_id: i64) -> Result<Option<Run>
     sqlx::query_as!(
         Run,
         "SELECT pipeline_id, merge_request_id, base_sha, head_sha, requested_by, state, comments_posted, comments_dropped,
-                error, created_at, finished_at
+                error, created_at, finished_at, command, question, note_id, suggested_title, suggested_description, applied_at
            FROM ai_review_runs WHERE pipeline_id = $1",
         pipeline_id
     )
@@ -144,14 +165,15 @@ pub async fn run(e: impl PgExecutor<'_>, pipeline_id: i64) -> Result<Option<Run>
     .await
 }
 
-/// A merge request's newest run.
-pub async fn latest(e: impl PgExecutor<'_>, merge_request_id: i64) -> Result<Option<Run>> {
+/// A merge request's newest run of `command`.
+pub async fn latest(e: impl PgExecutor<'_>, merge_request_id: i64, command: &str) -> Result<Option<Run>> {
     sqlx::query_as!(
         Run,
         "SELECT pipeline_id, merge_request_id, base_sha, head_sha, requested_by, state, comments_posted, comments_dropped,
-                error, created_at, finished_at
-           FROM ai_review_runs WHERE merge_request_id = $1 ORDER BY created_at DESC, pipeline_id DESC LIMIT 1",
-        merge_request_id
+                error, created_at, finished_at, command, question, note_id, suggested_title, suggested_description, applied_at
+           FROM ai_review_runs WHERE merge_request_id = $1 AND command = $2 ORDER BY created_at DESC, pipeline_id DESC LIMIT 1",
+        merge_request_id,
+        command
     )
     .fetch_optional(e)
     .await
@@ -161,7 +183,8 @@ pub async fn latest(e: impl PgExecutor<'_>, merge_request_id: i64) -> Result<Opt
 /// from that review's head (a whole review starts from the merge request's base).
 pub async fn is_incremental(e: impl PgExecutor<'_>, merge_request_id: i64, pipeline_id: i64, base_sha: &str) -> Result<bool> {
     sqlx::query_scalar!(
-        r#"SELECT EXISTS (SELECT 1 FROM ai_review_runs WHERE merge_request_id = $1 AND pipeline_id <> $2 AND head_sha = $3) AS "x!""#,
+        r#"SELECT EXISTS (SELECT 1 FROM ai_review_runs
+                           WHERE merge_request_id = $1 AND pipeline_id <> $2 AND head_sha = $3 AND command = 'review') AS "x!""#,
         merge_request_id,
         pipeline_id,
         base_sha
@@ -174,7 +197,7 @@ pub async fn is_incremental(e: impl PgExecutor<'_>, merge_request_id: i64, pipel
 /// review asked again starts from there.
 pub async fn last_posted_head(e: impl PgExecutor<'_>, merge_request_id: i64) -> Result<Option<String>> {
     sqlx::query_scalar!(
-        "SELECT head_sha FROM ai_review_runs WHERE merge_request_id = $1 AND state = 'posted'
+        "SELECT head_sha FROM ai_review_runs WHERE merge_request_id = $1 AND state = 'posted' AND command = 'review'
           ORDER BY created_at DESC, pipeline_id DESC LIMIT 1",
         merge_request_id
     )
@@ -228,6 +251,44 @@ pub async fn set_counts(e: impl PgExecutor<'_>, pipeline_id: i64, posted: i32, d
     .execute(e)
     .await?;
     Ok(())
+}
+
+/// `/describe`'s suggestion, with the run posted.
+pub async fn set_description(e: impl PgExecutor<'_>, pipeline_id: i64, title: &str, description: &str) -> Result<()> {
+    sqlx::query!(
+        "UPDATE ai_review_runs SET suggested_title = $2, suggested_description = $3 WHERE pipeline_id = $1",
+        pipeline_id,
+        title,
+        description
+    )
+    .execute(e)
+    .await?;
+    Ok(())
+}
+
+/// Mark a suggestion applied, once: whether this call did.
+pub async fn set_applied(e: impl PgExecutor<'_>, pipeline_id: i64, user_id: i64) -> Result<bool> {
+    Ok(sqlx::query!(
+        "UPDATE ai_review_runs SET applied_by = $2, applied_at = now() WHERE pipeline_id = $1 AND applied_at IS NULL",
+        pipeline_id,
+        user_id
+    )
+    .execute(e)
+    .await?
+    .rows_affected()
+        > 0)
+}
+
+/// The command of a merge request's run going on (one at a time), if any.
+pub async fn going(e: impl PgExecutor<'_>, merge_request_id: i64) -> Result<Option<String>> {
+    sqlx::query_scalar!(
+        "SELECT r.command FROM ai_review_runs r JOIN ci_pipelines p ON p.id = r.pipeline_id
+          WHERE r.merge_request_id = $1 AND p.status = ANY($2) ORDER BY r.created_at DESC LIMIT 1",
+        merge_request_id,
+        crate::ci::ACTIVE as &[&str]
+    )
+    .fetch_optional(e)
+    .await
 }
 
 /// Review pipelines not finished yet on the instance.
