@@ -355,6 +355,7 @@ pub async fn update(
         description: req.description.as_deref(),
         draft: req.draft,
         target_branch: req.target_branch.as_deref(),
+        from_model: false,
     };
     mr::update_details(&state, &p0, &p, &m, change).await?;
     Ok(Json(mrdb::find(&state.db, p.id, iid).await?.ok_or(ApiError::NotFound)?))

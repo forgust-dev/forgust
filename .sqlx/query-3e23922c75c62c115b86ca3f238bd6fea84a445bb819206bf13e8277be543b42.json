@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT pipeline_id, merge_request_id, base_sha, head_sha, requested_by, state, comments_posted, comments_dropped,\n                error, created_at, finished_at\n           FROM ai_review_runs WHERE merge_request_id = $1 ORDER BY created_at DESC, pipeline_id DESC LIMIT 1",
+  "query": "SELECT pipeline_id, merge_request_id, base_sha, head_sha, requested_by, state, comments_posted, comments_dropped,\n                error, created_at, finished_at, command, question, note_id, internal, suggested_title, suggested_description, applied_at\n           FROM ai_review_runs WHERE pipeline_id = $1",
   "describe": {
     "columns": [
       {
@@ -123,6 +123,83 @@
             "name": "finished_at"
           }
         }
+      },
+      {
+        "ordinal": 11,
+        "name": "command",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "ai_review_runs",
+            "name": "command"
+          }
+        }
+      },
+      {
+        "ordinal": 12,
+        "name": "question",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "ai_review_runs",
+            "name": "question"
+          }
+        }
+      },
+      {
+        "ordinal": 13,
+        "name": "note_id",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "ai_review_runs",
+            "name": "note_id"
+          }
+        }
+      },
+      {
+        "ordinal": 14,
+        "name": "internal",
+        "type_info": "Bool",
+        "origin": {
+          "Table": {
+            "table": "ai_review_runs",
+            "name": "internal"
+          }
+        }
+      },
+      {
+        "ordinal": 15,
+        "name": "suggested_title",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "ai_review_runs",
+            "name": "suggested_title"
+          }
+        }
+      },
+      {
+        "ordinal": 16,
+        "name": "suggested_description",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "ai_review_runs",
+            "name": "suggested_description"
+          }
+        }
+      },
+      {
+        "ordinal": 17,
+        "name": "applied_at",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "ai_review_runs",
+            "name": "applied_at"
+          }
+        }
       }
     ],
     "parameters": {
@@ -141,8 +218,15 @@
       false,
       true,
       false,
+      true,
+      false,
+      true,
+      true,
+      false,
+      true,
+      true,
       true
     ]
   },
-  "hash": "645a04e57cdb3c42a9d66212f91bda909f5baa8082b9c2930817dd20a3a138e6"
+  "hash": "3e23922c75c62c115b86ca3f238bd6fea84a445bb819206bf13e8277be543b42"
 }

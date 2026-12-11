@@ -217,7 +217,7 @@ pub struct AiReviewConfig {
     /// Line comments one review may post.
     pub max_comments: u32,
     /// The reviewer's own options, given to the job as `AI_REVIEW_<NAME>`
-    /// (`MAX_DIFF_BYTES`, `TEMPERATURE`...: see the reviewer's README). Not
+    /// (`CONTEXT_TOKENS`, `EXTRA_BODY`...: see the reviewer's README). Not
     /// masked: no secrets.
     pub options: BTreeMap<String, String>,
     /// Options that are secrets (a second key, cloud credentials): masked.

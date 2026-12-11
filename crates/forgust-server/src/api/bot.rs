@@ -24,7 +24,8 @@ pub struct BotStatus {
     /// What is wrong with the rules on the default branch, when something is:
     /// no command runs until it is fixed.
     pub config_error: Option<String>,
-    /// The commands it knows (`label`: written `/label`).
+    /// The commands it runs here (`label`: written `/label`): the AI's only
+    /// where AI review is on.
     pub commands: Vec<String>,
     /// The labels it puts on merge requests, by the rules on the default branch.
     pub label_rules: BotLabelRules,
@@ -54,6 +55,8 @@ async fn status_of(state: &AppState, p: &forgust_db::projects::Project) -> ApiRe
         Ok(r) => (None, r),
         Err(e) => (Some(e), Default::default()),
     };
+    // the AI's commands only where AI review is on
+    let ai = crate::services::ai_review::is_on(state, p.id).await.map_err(ApiError::Internal)?;
     let label_rules = BotLabelRules { paths: rules.labels.paths.len(), size: rules.labels.size.is_some(), title: rules.labels.title.len() };
     Ok(BotStatus {
         available: state.cfg.bot.enabled,
@@ -61,7 +64,7 @@ async fn status_of(state: &AppState, p: &forgust_db::projects::Project) -> ApiRe
         username: svc::USERNAME.into(),
         config_path: svc::config::PATH.into(),
         config_error,
-        commands: svc::parse::Kind::ALL.iter().map(|k| k.name().to_string()).collect(),
+        commands: svc::parse::Kind::ALL.iter().filter(|k| k.offered(ai)).map(|k| k.name().to_string()).collect(),
         label_rules,
         reviewers: rules.reviewers.is_some(),
     })
@@ -98,10 +101,12 @@ pub struct BotCommand {
     pub description: String,
     /// Only on merge requests.
     pub merge_request_only: bool,
+    /// Run by the AI (shown with an "ai" tag); listed only where AI review is on.
+    pub ai: bool,
 }
 
 /// The commands a comment can use here, for the composer's suggestions: none
-/// while the bot is off, and not those the default branch's
+/// while the bot is off, the AI's only while AI review is on, and not those the default branch's
 /// `.forgust/bot.toml` turns off (for whoever may read the code: the others
 /// get them all).
 #[utoipa::path(get, path = "/api/v1/projects/{id}/bot/commands", responses((status = 200, body = Vec<BotCommand>)), tag = "bot")]
@@ -119,15 +124,17 @@ pub async fn commands(
         true => svc::rules(&state, &p, None).await?.unwrap_or_default(),
         false => Default::default(),
     };
+    let ai = crate::services::ai_review::is_on(&state, p.id).await.map_err(ApiError::Internal)?;
     Ok(Json(
         svc::parse::Kind::ALL
             .into_iter()
-            .filter(|k| rules.command(*k).enabled)
+            .filter(|k| rules.command(*k).enabled && k.offered(ai))
             .map(|k| BotCommand {
                 name: k.name().into(),
                 arguments: k.arguments().into(),
                 description: k.about().into(),
                 merge_request_only: k.merge_request_only(),
+                ai: k.ai(),
             })
             .collect(),
     ))

@@ -3924,7 +3924,7 @@
         "tags": [
           "bot"
         ],
-        "summary": "The commands a comment can use here, for the composer's suggestions: none\nwhile the bot is off, and not those the default branch's\n`.forgust/bot.toml` turns off (for whoever may read the code: the others\nget them all).",
+        "summary": "The commands a comment can use here, for the composer's suggestions: none\nwhile the bot is off, the AI's only while AI review is on, and not those the default branch's\n`.forgust/bot.toml` turns off (for whoever may read the code: the others\nget them all).",
         "operationId": "commands",
         "responses": {
           "200": {
@@ -5019,6 +5019,26 @@
         ],
         "summary": "Ask for an AI review of the merge request's latest version (who can push).",
         "operationId": "mr_request",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AiReviewStatus"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/projects/{id}/merge_requests/{iid}/ai_review/description": {
+      "post": {
+        "tags": [
+          "ai_review"
+        ],
+        "summary": "Apply the latest AI-suggested title and description (`/describe`) to the\nmerge request (who may edit it).",
+        "operationId": "mr_apply_description",
         "responses": {
           "200": {
             "content": {
@@ -10365,7 +10385,7 @@
           },
           "options": {
             "type": "object",
-            "description": "The reviewer's options (`MAX_DIFF_BYTES`, `TEMPERATURE`...), given to\nthe job as `AI_REVIEW_<NAME>`. Not masked: no secrets.",
+            "description": "The reviewer's options (`CONTEXT_TOKENS`, `EXTRA_BODY`...), given to\nthe job as `AI_REVIEW_<NAME>`. Not masked: no secrets.",
             "additionalProperties": {
               "type": "string"
             },
@@ -10839,6 +10859,58 @@
           }
         }
       },
+      "AiDescription": {
+        "type": "object",
+        "description": "`/describe`'s latest suggestion.",
+        "required": [
+          "state",
+          "current",
+          "applied",
+          "can_apply"
+        ],
+        "properties": {
+          "applied": {
+            "type": "boolean"
+          },
+          "can_apply": {
+            "type": "boolean",
+            "description": "The viewer may apply it (edits the merge request)."
+          },
+          "current": {
+            "type": "boolean",
+            "description": "Suggested for the merge request's latest version."
+          },
+          "description": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "error": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "finished_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "state": {
+            "type": "string",
+            "description": "pending, posted, outdated or failed"
+          },
+          "title": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        }
+      },
       "AiReviewRun": {
         "type": "object",
         "required": [
@@ -10960,6 +11032,17 @@
             "type": "boolean",
             "description": "The viewer may ask for a review."
           },
+          "describe": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/AiDescription",
+                "description": "The latest suggested description."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "endpoint": {
             "type": [
               "string",
@@ -10970,12 +11053,20 @@
           "latest": {
             "oneOf": [
               {
-                "$ref": "#/components/schemas/AiReviewRun"
+                "$ref": "#/components/schemas/AiReviewRun",
+                "description": "The latest review."
               },
               {
                 "type": "null"
               }
             ]
+          },
+          "working_on": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The command the AI is at on this merge request (review, describe or\nask): one at a time."
           }
         }
       },
@@ -11728,9 +11819,14 @@
           "name",
           "arguments",
           "description",
-          "merge_request_only"
+          "merge_request_only",
+          "ai"
         ],
         "properties": {
+          "ai": {
+            "type": "boolean",
+            "description": "Run by the AI (shown with an \"ai\" tag); listed only where AI review is on."
+          },
           "arguments": {
             "type": "string",
             "description": "How its arguments are written (`~label …`; in brackets: optional), or \"\"."
@@ -11804,7 +11900,7 @@
             "items": {
               "type": "string"
             },
-            "description": "The commands it knows (`label`: written `/label`)."
+            "description": "The commands it runs here (`label`: written `/label`): the AI's only\nwhere AI review is on."
           },
           "config_error": {
             "type": [

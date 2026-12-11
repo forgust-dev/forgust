@@ -404,7 +404,7 @@ async fn job_payload(state: &AppState, runner: &Runner, build: &Build, token: &s
     }
     if pipeline.source == crate::services::ai_review::SOURCE {
         // only ever for the project's own AI review bot, with the feature on
-        predefined.extend(crate::services::ai_review::job_variables(state, &project, user.as_ref()).await?);
+        predefined.extend(crate::services::ai_review::job_variables(state, &project, pipeline.id, user.as_ref()).await?);
     }
     // the job's environment
     let mut environment = None;

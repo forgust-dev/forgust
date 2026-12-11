@@ -646,22 +646,41 @@ const AI_REVIEW_STATE: Record<string, string> = {
   failed: "Failed",
 };
 
-/** AI review: the latest review of this merge request, and asking for one. */
+const AI_WORK: Record<string, string> = {
+  review: "Reviewing…",
+  describe: "Writing a description…",
+  ask: "Answering…",
+};
+
+/** AI review: the latest review of this merge request and asking for one,
+ *  what the AI is at, and its suggested description (`/describe`) to apply. */
 function AiReviewFact({ ctx, m }: { ctx: Ctx; m: S["MrDetail"] }) {
   const qc = useQueryClient();
+  const confirm = useConfirm();
   const path = `/projects/${ctx.p.id}/merge_requests/${m.iid}/ai_review`;
   const key = ["mr", ctx.p.id, m.iid, "ai_review"];
   const q = useQuery({
     queryKey: key,
     queryFn: () => api.get<S["AiReviewStatus"]>(path),
     // the run's end also comes as a merge request event; this covers a missed one
-    refetchInterval: (query) => (query.state.data?.latest?.state === "pending" ? 15_000 : false),
+    refetchInterval: (query) => (query.state.data?.working_on ? 15_000 : false),
   });
   const act = useAct(() => qc.invalidateQueries({ queryKey: key }));
+  // the merge request's title and description change too
+  const applied = useAct(() => qc.invalidateQueries({ queryKey: ["mr", ctx.p.id, m.iid] }));
   const s = q.data;
-  if (!s || (!s.available && !s.latest)) return null;
+  const applyDescription = async () => {
+    const d = s?.describe;
+    if (!d?.title) return;
+    const ok = await confirm({
+      title: "Apply the suggested description?",
+      body: <>The title becomes “{d.title}”, and the AI's description replaces the current one. The suggestion stays in its comment.</>,
+      action: "Apply",
+    });
+    if (ok) await applied(() => api.post(`${path}/description`), "Description applied");
+  };
+  if (!s || (!s.available && !s.latest && !s.describe)) return null;
   const r = s.latest;
-  const pending = r?.state === "pending";
   // each line comment opens a thread (the summary is always posted)
   const threads = (n: number) => (n > 0 ? `${n} thread${n === 1 ? "" : "s"}` : r?.incremental ? "No new threads" : "No threads, summary only");
   const label = !r
@@ -678,10 +697,12 @@ function AiReviewFact({ ctx, m }: { ctx: Ctx; m: S["MrDetail"] }) {
           {r?.finished_at && ` · ${timeAgo(r.finished_at)}`}
         </span>
         {r?.state === "failed" && r.error && <span className="small faint">{r.error}</span>}
+        {s.working_on && s.working_on !== "review" && <span className="small muted">{AI_WORK[s.working_on] ?? "At work…"}</span>}
+        {s.describe && <AiDescriptionRow d={s.describe} onApply={applyDescription} />}
         {s.can_request && (
           <button
             className="btn small"
-            disabled={pending}
+            disabled={!!s.working_on}
             title={s.endpoint ? `Sends the changes to ${s.endpoint}` : undefined}
             onClick={() => act(() => api.post(path), "AI review requested")}
           >
@@ -690,6 +711,33 @@ function AiReviewFact({ ctx, m }: { ctx: Ctx; m: S["MrDetail"] }) {
         )}
       </div>
     </div>
+  );
+}
+
+/** `/describe`'s latest suggestion: where it stands, and Apply. */
+const AI_DESCRIPTION_STATE: Record<string, string> = {
+  failed: "Description failed",
+  outdated: "Description of an older version",
+};
+
+function AiDescriptionRow({ d, onApply }: { d: S["AiDescription"]; onApply: () => void }) {
+  // while it is written, the panel says so (`working_on`)
+  if (d.state === "pending") return null;
+  const said =
+    AI_DESCRIPTION_STATE[d.state] ?? (d.applied ? "Description applied" : `Description suggested${d.current ? "" : " for an older version"}`);
+  return (
+    <span className="small muted">
+      {said}
+      {d.finished_at && ` · ${timeAgo(d.finished_at)}`}
+      {d.can_apply && (
+        <>
+          {" · "}
+          <button type="button" className="link-btn" onClick={onApply} title={d.title ?? undefined}>
+            Apply
+          </button>
+        </>
+      )}
+    </span>
   );
 }
 

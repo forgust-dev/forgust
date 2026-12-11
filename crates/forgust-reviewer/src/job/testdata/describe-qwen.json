@@ -1,0 +1,41 @@
+{
+  "title": "Add bulk notify, fix pagination, add role-based user query\n",
+  "type": [
+    "Enhancement",
+    "Bug fix",
+    "Documentation"
+  ],
+  "description": "- Fixed pagination logic to properly calculate page ranges with size validation\n- Added bulk notification function to send messages to multiple users\n- Implemented role-based user query function for database access\n- Updated documentation to clarify page numbering starts from 1\n",
+  "changes_diagram": "\n```mermaid\nflowchart LR\n  A[\"send_all\"] --> B[\"iterate users\"]\n  B --> C[\"send individual\"]\n  D[\"page\"] --> E[\"validate size\"]\n  E --> F[\"calculate range\"]\n  G[\"find_users_by_role\"] --> H[\"query DB\"]\n```",
+  "pr_files": [
+    {
+      "changes_summary": "- Added new `send_all()` function to send notifications to multiple users\n- Iterates through user list and calls `send()` for each user\n- Enables bulk notification functionality\n",
+      "changes_title": "Added bulk notification function for multiple users\n",
+      "filename": "shop/notify.py",
+      "label": "enhancement\n"
+    },
+    {
+      "changes_summary": "- Fixed pagination logic to properly calculate start index based on page number\n- Added validation to ensure size parameter is positive\n- Changed from simple slicing to proper pagination with range calculation\n",
+      "changes_title": "Fixed pagination calculation with size validation\n",
+      "filename": "shop/paging.py",
+      "label": "bug fix\n"
+    },
+    {
+      "changes_summary": "- Added new `find_users_by_role()` function to query users by role\n- Uses SQL query with role parameter for filtering\n- Returns all matching user records from database\n",
+      "changes_title": "Added role-based user query function\n",
+      "filename": "shop/users.py",
+      "label": "enhancement\n"
+    },
+    {
+      "changes_summary": "- Updated shop description to mention page numbering starts from 1\n- Clarified pagination behavior for users\n",
+      "changes_title": "Updated README with page numbering clarification\n",
+      "filename": "README.md",
+      "label": "documentation\n"
+    }
+  ],
+  "usage": {
+    "prompt_tokens": 1303,
+    "completion_tokens": 868,
+    "total_tokens": 2171
+  }
+}

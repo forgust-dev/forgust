@@ -1654,6 +1654,11 @@ a.milestone-chip:hover {
 .thread.plain .note {
   padding: 0 0 4px;
 }
+/* a reply: room on both sides of its rule (the reactions above, the name below) */
+.thread.plain .note + .note {
+  margin-top: 6px;
+  padding-top: 10px;
+}
 .note-meta {
   display: flex;
   align-items: baseline;
@@ -8596,6 +8601,16 @@ a.item.import-row:hover {
   display: flex;
   flex-direction: column;
   min-width: 0;
+}
+.md-suggest-name {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.md-suggest-name .badge {
+  height: 16px;
+  padding: 0 5px;
+  font-size: 11px;
 }
 
 /* hover cards for references, MRs, issues and people */

@@ -2199,7 +2199,7 @@ export interface paths {
         };
         /**
          * The commands a comment can use here, for the composer's suggestions: none
-         *     while the bot is off, and not those the default branch's
+         *     while the bot is off, the AI's only while AI review is on, and not those the default branch's
          *     `.forgust/bot.toml` turns off (for whoever may read the code: the others
          *     get them all).
          */
@@ -2837,6 +2837,26 @@ export interface paths {
         put?: never;
         /** Ask for an AI review of the merge request's latest version (who can push). */
         post: operations["mr_request"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/projects/{id}/merge_requests/{iid}/ai_review/description": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Apply the latest AI-suggested title and description (`/describe`) to the
+         *     merge request (who may edit it).
+         */
+        post: operations["mr_apply_description"];
         delete?: never;
         options?: never;
         head?: never;
@@ -5981,7 +6001,7 @@ export interface components {
             max_concurrent: number;
             model: string;
             /**
-             * @description The reviewer's options (`MAX_DIFF_BYTES`, `TEMPERATURE`...), given to
+             * @description The reviewer's options (`CONTEXT_TOKENS`, `EXTRA_BODY`...), given to
              *     the job as `AI_REVIEW_<NAME>`. Not masked: no secrets.
              */
             options?: {
@@ -6159,6 +6179,21 @@ export interface components {
             user_type: string;
             username: string;
         };
+        /** @description `/describe`'s latest suggestion. */
+        AiDescription: {
+            applied: boolean;
+            /** @description The viewer may apply it (edits the merge request). */
+            can_apply: boolean;
+            /** @description Suggested for the merge request's latest version. */
+            current: boolean;
+            description?: string | null;
+            error?: string | null;
+            /** Format: date-time */
+            finished_at?: string | null;
+            /** @description pending, posted, outdated or failed */
+            state: string;
+            title?: string | null;
+        };
         AiReviewRun: {
             base_sha: string;
             /** Format: int32 */
@@ -6200,9 +6235,15 @@ export interface components {
             available: boolean;
             /** @description The viewer may ask for a review. */
             can_request: boolean;
+            describe?: components["schemas"]["AiDescription"] | null;
             /** @description Where a review sends the code (for who can push). */
             endpoint?: string | null;
             latest?: components["schemas"]["AiReviewRun"] | null;
+            /**
+             * @description The command the AI is at on this merge request (review, describe or
+             *     ask): one at a time.
+             */
+            working_on?: string | null;
         };
         AllowProject: {
             /** @description Path (`group/project`) or numeric id of the project whose job tokens may read this one. */
@@ -6433,6 +6474,8 @@ export interface components {
             role_before?: components["schemas"]["MapRole"] | null;
         };
         BotCommand: {
+            /** @description Run by the AI (shown with an "ai" tag); listed only where AI review is on. */
+            ai: boolean;
             /** @description How its arguments are written (`~label …`; in brackets: optional), or "". */
             arguments: string;
             description: string;
@@ -6455,7 +6498,10 @@ export interface components {
         BotStatus: {
             /** @description The instance offers the bot. */
             available: boolean;
-            /** @description The commands it knows (`label`: written `/label`). */
+            /**
+             * @description The commands it runs here (`label`: written `/label`): the AI's only
+             *     where AI review is on.
+             */
             commands: string[];
             /**
              * @description What is wrong with the rules on the default branch, when something is:
@@ -15496,6 +15542,25 @@ export interface operations {
         };
     };
     mr_request: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AiReviewStatus"];
+                };
+            };
+        };
+    };
+    mr_apply_description: {
         parameters: {
             query?: never;
             header?: never;

@@ -15,6 +15,35 @@ pub const MAX_COMMENT_CHARS: usize = 4000;
 /// A suggested change replaces at most this many lines, with at most this much code.
 pub const MAX_SUGGESTION_LINES: u32 = 20;
 pub const MAX_SUGGESTION_CHARS: usize = 4000;
+/// Longest suggested title, description and answer the server keeps.
+pub const MAX_TITLE_CHARS: usize = 255;
+pub const MAX_DESCRIPTION_CHARS: usize = 20_000;
+pub const MAX_ANSWER_CHARS: usize = 8000;
+
+/// What the job was asked for (`FORGUST_AI_COMMAND`), and what its report holds.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Command {
+    /// `summary`, `comments` and `skipped`.
+    Review,
+    /// `description`.
+    Describe,
+    /// `answer`, to `FORGUST_AI_QUESTION`.
+    Ask,
+}
+
+impl Command {
+    pub fn name(self) -> &'static str {
+        match self {
+            Command::Review => "review",
+            Command::Describe => "describe",
+            Command::Ask => "ask",
+        }
+    }
+
+    pub fn from_name(name: &str) -> Option<Command> {
+        [Command::Review, Command::Describe, Command::Ask].into_iter().find(|c| c.name() == name)
+    }
+}
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct Report {
@@ -30,6 +59,12 @@ pub struct Report {
     /// Files the model was not shown, and why.
     #[serde(default)]
     pub skipped: Vec<Skipped>,
+    /// `describe`: a title and a description for the merge request.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub description: Option<Description>,
+    /// `ask`: the answer (Markdown).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub answer: Option<String>,
     /// The review could not be made (the endpoint failed, nothing usable came back).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub error: Option<String>,
@@ -66,6 +101,13 @@ pub struct Suggestion {
     pub original: String,
     /// The replacement; empty deletes the lines.
     pub code: String,
+}
+
+/// A suggested title and description (Markdown).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Description {
+    pub title: String,
+    pub body: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
