@@ -2495,14 +2495,10 @@ name = "forgust-reviewer"
 version = "0.11.0"
 dependencies = [
  "anyhow",
- "async-trait",
- "axum",
  "forgust-diff",
- "reqwest 0.13.5",
  "serde",
  "serde_json",
  "tempfile",
- "tokio",
 ]
 
 [[package]]

@@ -94,6 +94,22 @@ updates:
         patterns:
           - "*"
 
+  - package-ecosystem: "pip"
+    # pr-agent and its dependencies in the AI review job's image, pinned by hash
+    directory: "/crates/forgust-reviewer"
+    schedule:
+      interval: "weekly"
+    cooldown:
+      default-days: 3
+      semver-major-days: 7
+    commit-message:
+      prefix: "chore"
+      include: "scope"
+    groups:
+      reviewer:
+        patterns:
+          - "*"
+
   - package-ecosystem: "docker"
     # the server's image, the AI review job's, assay's and the runner's
     directories: ["/", "/crates/forgust-reviewer", "/crates/forgust-assay", "/crates/forgust-runner"]

@@ -5981,7 +5981,7 @@ export interface components {
             max_concurrent: number;
             model: string;
             /**
-             * @description The reviewer's options (`MAX_DIFF_BYTES`, `TEMPERATURE`...), given to
+             * @description The reviewer's options (`CONTEXT_TOKENS`, `EXTRA_BODY`...), given to
              *     the job as `AI_REVIEW_<NAME>`. Not masked: no secrets.
              */
             options?: {

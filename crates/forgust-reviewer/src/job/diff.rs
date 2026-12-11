@@ -1,12 +1,10 @@
-//! The changes to review: `git diff` in the job's clone, parsed with the
-//! server's own parser (the line numbers the model sees are the ones the
-//! server checks), cut into requests by file, never inside one.
+//! The changes to review: `git diff` in the job's clone, with the files no
+//! model should read taken out before pr-agent gets it.
 
 use std::path::Path;
 use std::process::Command;
 
 use anyhow::{Context, bail};
-use forgust_diff::{DiffFile, DiffLineKind};
 
 use crate::report::Skipped;
 
@@ -42,7 +40,7 @@ pub fn git_diff(dir: &Path, base: &str, head: &str) -> anyhow::Result<String> {
     Ok(String::from_utf8_lossy(&out.stdout).into_owned())
 }
 
-/// A file at `rev`, when it exists (the project's review instructions).
+/// A file at `rev`, when it exists, cut at `max` bytes.
 pub fn git_show(dir: &Path, rev: &str, path: &str, max: usize) -> Option<String> {
     // an empty rev would read the index: the merge request's own checkout
     if !is_sha(rev) {
@@ -61,13 +59,6 @@ pub fn git_show(dir: &Path, rev: &str, path: &str, max: usize) -> Option<String>
         s.truncate(cut);
     }
     Some(s)
-}
-
-/// One file as the model reads it.
-#[derive(Debug, Clone)]
-pub struct Patch {
-    pub path: String,
-    pub text: String,
 }
 
 /// Files that are never worth a model's time.
@@ -90,11 +81,24 @@ fn generated(path: &str) -> bool {
     LOCKS.contains(&name) || name.ends_with(".min.js") || name.ends_with(".min.css") || name.ends_with(".map") || name.ends_with(".snap")
 }
 
-/// The files to review, written for the model, and those left out.
-pub fn prepare(diff_text: &str) -> (Vec<Patch>, Vec<Skipped>) {
-    let mut patches = Vec::new();
-    let mut skipped = Vec::new();
-    for f in forgust_diff::parse_unified_diff(diff_text, MAX_LINES_PER_FILE) {
+/// The diff the model reads, and what was taken out of it.
+#[derive(Debug, Default, PartialEq)]
+pub struct Filtered {
+    /// The kept files' sections of the diff, as git wrote them.
+    pub diff: String,
+    /// The kept files, by their new path.
+    pub paths: Vec<String>,
+    pub skipped: Vec<Skipped>,
+}
+
+/// Keep the files worth reviewing: not binary, deleted, generated, a lock
+/// file, too long, or without a changed line.
+pub fn filter(diff_text: &str) -> Filtered {
+    let mut out = Filtered::default();
+    for section in sections(diff_text) {
+        let Some(f) = forgust_diff::parse_unified_diff(section, MAX_LINES_PER_FILE).into_iter().next() else {
+            continue;
+        };
         let path = if f.new_path.is_empty() || f.status == "deleted" { f.old_path.clone() } else { f.new_path.clone() };
         let why = if f.binary {
             Some("binary")
@@ -110,63 +114,28 @@ pub fn prepare(diff_text: &str) -> (Vec<Patch>, Vec<Skipped>) {
             None
         };
         match why {
-            Some(reason) => skipped.push(Skipped { path, reason: reason.into() }),
-            None => patches.push(Patch { text: render(&f, &path), path }),
-        }
-    }
-    (patches, skipped)
-}
-
-/// A file's hunks, every line numbered: `L12 +` an added line 12 of the new
-/// file, `L13  ` a kept one, `O7 -` a removed line 7 of the old file.
-fn render(f: &DiffFile, path: &str) -> String {
-    let mut s = format!("=== {path}");
-    if f.status == "renamed" && f.old_path != f.new_path {
-        s.push_str(&format!(" (renamed from {})", f.old_path));
-    }
-    if f.status == "added" {
-        s.push_str(" (new file)");
-    }
-    s.push('\n');
-    for h in &f.hunks {
-        s.push_str(&h.header);
-        s.push('\n');
-        for l in &h.lines {
-            match (l.kind, l.new, l.old) {
-                (DiffLineKind::Add, Some(n), _) => s.push_str(&format!("L{n} + {}\n", l.text)),
-                (DiffLineKind::Context, Some(n), _) => s.push_str(&format!("L{n}   {}\n", l.text)),
-                (DiffLineKind::Del, _, Some(o)) => s.push_str(&format!("O{o} - {}\n", l.text)),
-                _ => {}
+            Some(reason) => out.skipped.push(Skipped { path, reason: reason.into() }),
+            None => {
+                out.diff.push_str(section);
+                out.paths.push(path);
             }
         }
     }
-    s
+    out
 }
 
-/// Files per request, in order, each request at most `max_bytes` (a file
-/// alone larger than that is left out), at most `max_requests` of them.
-pub fn chunk(patches: Vec<Patch>, max_bytes: usize, max_requests: usize) -> (Vec<Vec<Patch>>, Vec<Skipped>) {
-    let mut chunks: Vec<Vec<Patch>> = Vec::new();
-    let mut skipped = Vec::new();
-    let mut size = 0usize;
-    for p in patches {
-        if p.text.len() > max_bytes {
-            skipped.push(Skipped { path: p.path, reason: "too large to review".into() });
-            continue;
+/// Each file's part of a `git diff`, from its `diff --git` line.
+fn sections(diff_text: &str) -> impl Iterator<Item = &str> {
+    let mut starts: Vec<usize> = Vec::new();
+    let mut at = 0;
+    for line in diff_text.split_inclusive('\n') {
+        if line.starts_with("diff --git ") {
+            starts.push(at);
         }
-        let fits = chunks.last().is_some() && size + p.text.len() <= max_bytes;
-        if !fits {
-            if chunks.len() == max_requests {
-                skipped.push(Skipped { path: p.path, reason: "past the review's size limit".into() });
-                continue;
-            }
-            chunks.push(Vec::new());
-            size = 0;
-        }
-        size += p.text.len();
-        chunks.last_mut().expect("pushed").push(p);
+        at += line.len();
     }
-    (chunks, skipped)
+    let ends: Vec<usize> = starts.iter().skip(1).copied().chain(std::iter::once(diff_text.len())).collect();
+    starts.into_iter().zip(ends).map(move |(s, e)| &diff_text[s..e])
 }
 
 #[cfg(test)]
@@ -189,29 +158,42 @@ index 1111111..2222222 100644
 @@ -1 +1 @@
 -a
 +b
+diff --git a/src/b.rs b/src/b.rs
+deleted file mode 100644
+index 3333333..0000000
+--- a/src/b.rs
++++ /dev/null
+@@ -1 +0,0 @@
+-fn b() {}
+diff --git a/src/c.rs b/src/c.rs
+index 1111111..2222222 100644
+--- a/src/c.rs
++++ b/src/c.rs
+@@ -1 +1 @@
+-fn c() {}
++fn c() -> u8 { 0 }
 ";
 
     #[test]
-    fn numbered_lines_and_lock_files_left_out() {
-        let (patches, skipped) = prepare(DIFF);
-        assert_eq!(patches.len(), 1);
-        assert_eq!(patches[0].path, "src/a.rs");
-        let t = &patches[0].text;
-        assert!(t.contains("O2 -     let x = 1;"), "{t}");
-        assert!(t.contains("L2 +     let x = 2;"), "{t}");
-        assert!(t.contains("L1   fn main() {"), "{t}");
-        assert_eq!(skipped, vec![Skipped { path: "Cargo.lock".into(), reason: "generated or a lock file".into() }]);
+    fn lock_files_and_deleted_files_are_taken_out_the_rest_kept_as_written() {
+        let f = filter(DIFF);
+        assert_eq!(f.paths, vec!["src/a.rs", "src/c.rs"]);
+        assert!(f.diff.starts_with("diff --git a/src/a.rs b/src/a.rs\n"), "{}", f.diff);
+        assert!(f.diff.contains("+    let x = 2;\n }\ndiff --git a/src/c.rs b/src/c.rs\n"), "{}", f.diff);
+        assert!(f.diff.ends_with("+fn c() -> u8 { 0 }\n"), "{}", f.diff);
+        assert!(!f.diff.contains("Cargo.lock") && !f.diff.contains("src/b.rs"), "{}", f.diff);
+        assert_eq!(
+            f.skipped,
+            vec![
+                Skipped { path: "Cargo.lock".into(), reason: "generated or a lock file".into() },
+                Skipped { path: "src/b.rs".into(), reason: "deleted".into() }
+            ]
+        );
     }
 
     #[test]
-    fn chunks_by_file_and_nothing_cut() {
-        let p = |n: &str, len: usize| Patch { path: n.into(), text: "x".repeat(len) };
-        let (chunks, skipped) = chunk(vec![p("a", 60), p("b", 30), p("c", 50), p("huge", 500), p("d", 90), p("e", 10)], 100, 2);
-        let names: Vec<Vec<&str>> = chunks.iter().map(|c| c.iter().map(|p| p.path.as_str()).collect()).collect();
-        // "d" needs a third request; "e" still fits in the second
-        assert_eq!(names, vec![vec!["a", "b"], vec!["c", "e"]]);
-        let left: Vec<&str> = skipped.iter().map(|s| s.path.as_str()).collect();
-        assert_eq!(left, vec!["huge", "d"]);
+    fn an_empty_diff_keeps_nothing() {
+        assert_eq!(filter(""), Filtered::default());
     }
 
     #[test]

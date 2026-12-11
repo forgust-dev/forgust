@@ -183,7 +183,7 @@ async fn a_review_runs_as_a_reporter_bot_and_only_what_holds_up_is_posted(pool: 
         c.ai_review.api_key = Some("sk-model-key-123".into());
         c.ai_review.tags = vec!["ai".into()];
         c.ai_review.max_comments = 2;
-        c.ai_review.options.insert("MAX_DIFF_BYTES".into(), "50000".into());
+        c.ai_review.options.insert("CONTEXT_TOKENS".into(), "32768".into());
         // a name Forgust sets itself is never passed over it
         c.ai_review.options.insert("BASE_URL".into(), "http://elsewhere/v1".into());
         c.ai_review.secret_options.insert("AWS_SECRET".into(), "s3cr3t-value-42".into());
@@ -261,7 +261,7 @@ async fn a_review_runs_as_a_reporter_bot_and_only_what_holds_up_is_posted(pool: 
     assert_eq!(var(&job, "AI_REVIEW_API_KEY").as_deref(), Some("sk-model-key-123"));
     assert!(masked(&job, "AI_REVIEW_API_KEY"));
     assert_eq!(var(&job, "AI_REVIEW_PROVIDER").as_deref(), Some("openai"));
-    assert_eq!(var(&job, "AI_REVIEW_MAX_DIFF_BYTES").as_deref(), Some("50000"), "the reviewer's options, passed on");
+    assert_eq!(var(&job, "AI_REVIEW_CONTEXT_TOKENS").as_deref(), Some("32768"), "the reviewer's options, passed on");
     assert_eq!(var(&job, "AI_REVIEW_AWS_SECRET").as_deref(), Some("s3cr3t-value-42"));
     assert!(masked(&job, "AI_REVIEW_AWS_SECRET"));
     assert_eq!(job["image"]["name"], format!("ghcr.io/forgust-dev/forgust-reviewer:{}", env!("CARGO_PKG_VERSION")), "the server's version");
@@ -405,15 +405,21 @@ async fn a_stock_runner_runs_a_review(pool: sqlx::PgPool) {
         eprintln!("skipped: set FORGUST_TEST_RUNNER and FORGUST_TEST_AI_REVIEW_IMAGE to run a review on a real runner");
         return;
     };
-    // the model: answers one comment on the added line
+    // the model, as pr-agent asks it: one finding on the added line, when
+    // the prompt has the merge request's title and the changes
     let model = axum::Router::new().route(
         "/v1/chat/completions",
         axum::routing::post(|axum::Json(b): axum::Json<Value>| async move {
-            let user = b["messages"][1]["content"].as_str().unwrap_or_default().to_string();
-            let line = if user.contains("L3 +     let x = 1 / 0;") { 3 } else { 1 };
-            let answer =
-                json!({ "summary": "Divides by zero.", "comments": [{ "path": "src/main.rs", "line": line, "body": "This panics." }] });
-            axum::Json(json!({ "choices": [{ "message": { "content": answer.to_string() }, "finish_reason": "stop" }] }))
+            let prompt = b["messages"].as_array().into_iter().flatten().filter_map(|m| m["content"].as_str()).collect::<Vec<_>>().join("\n");
+            let line = if prompt.contains("Divide") && prompt.contains("let x = 1 / 0;") { 3 } else { 1 };
+            let answer = format!(
+                "```yaml\nreview:\n  estimated_effort_to_review_[1-5]: |\n    1\n  relevant_tests: |\n    No\n  key_issues_to_review:\n    - relevant_file: |\n        src/main.rs\n      issue_header: |\n        Division by zero\n      issue_content: |\n        This panics.\n      start_line: {line}\n      end_line: {line}\n      existing_code: |\n        let x = 1 / 0;\n      improved_code: |\n        let x = 1;\n  security_concerns: |\n    No\n```"
+            );
+            axum::Json(json!({
+                "id": "stub", "object": "chat.completion", "created": 0, "model": "stub",
+                "choices": [{ "index": 0, "message": { "role": "assistant", "content": answer }, "finish_reason": "stop" }],
+                "usage": { "prompt_tokens": 1, "completion_tokens": 1, "total_tokens": 2 }
+            }))
         }),
     );
     let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -525,8 +531,13 @@ async fn a_stock_runner_runs_a_review(pool: sqlx::PgPool) {
     assert_eq!(st["latest"]["state"], "posted", "{st}\n{}", log["content"].as_str().unwrap_or_default());
     assert_eq!(st["latest"]["comments_posted"], 1, "{st}");
     let notes = owner.ok_get(&format!("/api/v1/projects/{project}/merge_requests/{iid}/notes")).await;
+    // pr-agent's finding, its fix put back on the file's indentation
     assert!(
-        notes.as_array().unwrap().iter().any(|n| n["new_line"] == 3 && n["body"] == "This panics." && n["author_bot"] == true),
+        notes.as_array().unwrap().iter().any(|n| n["new_line"] == 3
+            && n["author_bot"] == true
+            && n["body"].as_str().is_some_and(
+                |b| b.starts_with("**Division by zero**\n\nThis panics.") && b.contains("```suggestion:-0+0\n    let x = 1;\n```")
+            )),
         "{notes}"
     );
 }

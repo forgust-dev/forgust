@@ -158,7 +158,8 @@ FORGUST_HTTP_BIND=127.0.0.1           # plain http only for a proxy on this host
 - AI review on request, with any OpenAI-compatible endpoint (a local model works):
   comments from a bot that never approves, each checked against the diff before
   it is posted, some with a change to apply in one click. The review runs in
-  CI with the [reviewer image](crates/forgust-reviewer), released with Forgust.
+  CI with the [reviewer image](crates/forgust-reviewer), released with Forgust:
+  [pr-agent](https://github.com/The-PR-Agent/pr-agent)'s prompts, with no token of the forge.
   Off until an administrator sets the endpoint the code is sent to
 
 ### 🗂️ Planning

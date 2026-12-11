@@ -1,0 +1,319 @@
+//! pr-agent's review (its `--json-output`) into the report's summary,
+//! comments and skipped files. pr-agent's numbers and code are a model's: a
+//! fix's lines are found again in the file, with its indentation, and what
+//! still does not hold up is left for the server to drop.
+
+use serde_json::Value;
+
+use crate::report::{Comment, MAX_SUGGESTION_LINES, Skipped, Suggestion};
+
+/// How far from the line the model gave a fix's code is looked for.
+const SEARCH_LINES: usize = 10;
+/// Lines after a fix's range it may be taken to rewrite as well.
+const MAX_EXTRA_LINES: usize = 5;
+
+/// What a review says, for the report.
+#[derive(Debug, Default, PartialEq)]
+pub struct Converted {
+    pub summary: String,
+    pub comments: Vec<Comment>,
+    pub skipped: Vec<Skipped>,
+}
+
+/// A string field of pr-agent's, trimmed (its YAML leaves a final newline).
+fn text(v: &Value, key: &str) -> String {
+    match &v[key] {
+        Value::String(s) => s.trim().to_string(),
+        Value::Number(n) => n.to_string(),
+        _ => String::new(),
+    }
+}
+
+/// A line number field, as a number or a string.
+fn line(v: &Value, key: &str) -> Option<u32> {
+    match &v[key] {
+        Value::Number(n) => n.as_u64().and_then(|n| u32::try_from(n).ok()),
+        Value::String(s) => s.trim().parse().ok(),
+        _ => None,
+    }
+    .filter(|&n| n > 0)
+}
+
+/// A path as the model wrote it, without what it adds around one.
+fn path_of(raw: &str) -> String {
+    raw.trim().trim_matches('`').trim_start_matches("./").to_string()
+}
+
+/// Convert `json`, pr-agent's output on the files `reviewed`; `file` reads a
+/// file of the reviewed commit.
+pub fn review(json: &Value, reviewed: &[String], file: impl Fn(&str) -> Option<String>) -> Converted {
+    let r = &json["review"];
+    let mut out = Converted::default();
+    for issue in r["key_issues_to_review"].as_array().into_iter().flatten() {
+        let mut path = path_of(&text(issue, "relevant_file"));
+        if !reviewed.contains(&path) {
+            // "a/x" for "x", or a path the model made up
+            match reviewed.iter().find(|p| path.ends_with(&format!("/{p}"))) {
+                Some(p) => path = p.clone(),
+                None => continue,
+            }
+        }
+        let (header, content) = (text(issue, "issue_header"), text(issue, "issue_content"));
+        if content.is_empty() {
+            continue;
+        }
+        let Some(start) = line(issue, "start_line") else { continue };
+        let end = line(issue, "end_line").filter(|&e| e >= start).unwrap_or(start);
+        let body = if header.is_empty() { content } else { format!("**{header}**\n\n{content}") };
+        let (existing, improved) = (text_raw(issue, "existing_code"), text_raw(issue, "improved_code"));
+        let suggestion = match (existing, improved, file(&path)) {
+            (Some(e), Some(i), Some(f)) => anchor(&f, start, end, &e, &i),
+            _ => None,
+        };
+        out.comments.push(Comment { path, new_line: Some(start), old_line: None, body, suggestion });
+    }
+    let coverage = &json["coverage"];
+    for (key, reason) in [
+        ("files_not_reviewed", "past what the model could read"),
+        ("files_partially_reviewed", "only partly reviewed: past what the model could read"),
+    ] {
+        for f in coverage[key].as_array().into_iter().flatten() {
+            let p = match f {
+                Value::String(s) => s.clone(),
+                other => ["path", "filename", "file"].iter().map(|k| text(other, k)).find(|s| !s.is_empty()).unwrap_or_default(),
+            };
+            if !p.is_empty() {
+                out.skipped.push(Skipped { path: path_of(&p), reason: reason.into() });
+            }
+        }
+    }
+    out.summary = summary(r, &out.comments);
+    out
+}
+
+/// A code field, as written but for the final newline; none when empty.
+fn text_raw(v: &Value, key: &str) -> Option<String> {
+    let s = v[key].as_str()?.trim_end_matches(['\n', '\r']);
+    (!s.trim().is_empty()).then(|| s.to_string())
+}
+
+/// The review's own summary: risk, effort, tests, and the security concerns
+/// no line comment already tells.
+fn summary(r: &Value, comments: &[Comment]) -> String {
+    let mut parts = Vec::new();
+    let effort = r.as_object().and_then(|o| o.iter().find(|(k, _)| k.starts_with("estimated_effort_to_review")).map(|(_, v)| v.clone()));
+    if let Some(n) = effort.as_ref().and_then(|v| v.as_u64().or_else(|| v.as_str().and_then(|s| s.trim().parse().ok()))) {
+        parts.push(format!("**Estimated effort to review:** {n}/5"));
+    }
+    let risk = text(r, "risk_level");
+    if !risk.is_empty() {
+        parts.push(format!("**Risk:** {risk}"));
+    }
+    let tests = text(r, "relevant_tests");
+    if !tests.is_empty() {
+        let yes = tests.to_ascii_lowercase().starts_with("yes");
+        parts.push(format!("**Tests:** {}", if yes { "the changes include tests" } else { "no relevant tests" }));
+    }
+    let security = text(r, "security_concerns");
+    if !security.is_empty() && !security.to_ascii_lowercase().starts_with("no") && !told(&security, comments) {
+        parts.push(format!("**Security concerns:** {security}"));
+    }
+    parts.join("\n\n")
+}
+
+/// The concern is a comment's already: pr-agent names it first (`SQL
+/// injection: ...`), and a comment says that name.
+fn told(security: &str, comments: &[Comment]) -> bool {
+    let Some((name, _)) = security.split_once(':') else { return false };
+    let name = name.trim().to_lowercase();
+    // a name, not a sentence that happens to hold a colon
+    if name.is_empty() || name.split_whitespace().count() > 5 {
+        return false;
+    }
+    comments.iter().any(|c| c.body.to_lowercase().contains(&name))
+}
+
+/// The fix as a suggestion on the file, when its code is found there: near
+/// `start..=end`, compared without indentation, then re-indented like the file.
+fn anchor(file: &str, start: u32, end: u32, existing: &str, improved: &str) -> Option<Suggestion> {
+    let lines: Vec<&str> = file.lines().collect();
+    let wanted: Vec<&str> = existing.lines().collect();
+    let n = wanted.len();
+    if n == 0 || n > lines.len() || n as u32 > MAX_SUGGESTION_LINES {
+        return None;
+    }
+    let matches = |i: usize| (0..n).all(|k| lines[i + k].trim() == wanted[k].trim());
+    // the closest place to the model's lines, ties to the earlier
+    let (lo, hi) = ((start as usize).saturating_sub(1 + SEARCH_LINES), (end as usize + SEARCH_LINES).min(lines.len() - n));
+    let at = (lo..=hi).filter(|&i| matches(i)).min_by_key(|&i| {
+        let (from, to) = (i + 1, i + n);
+        let (s, e) = (start as usize, end as usize);
+        if to < s { s - to } else { from.saturating_sub(e) }
+    })?;
+    let indent = |s: &str| s.len() - s.trim_start().len();
+    let file_indent = &lines[at][..indent(lines[at])];
+    let model_indent = &wanted[0][..indent(wanted[0])];
+    let code: Vec<String> = improved
+        .lines()
+        .map(|l| match l.strip_prefix(model_indent) {
+            _ if l.trim().is_empty() => String::new(),
+            Some(rest) => format!("{file_indent}{rest}"),
+            None => format!("{file_indent}{}", l.trim_start()),
+        })
+        .collect();
+    let mut to = at + n; // 1-based, inclusive
+    // a fix longer than its lines that rewrites the next ones too: take them in
+    while code.len() > to - at && to < lines.len() && to - at - n < MAX_EXTRA_LINES && alike(&code[to - at], lines[to]) {
+        to += 1;
+    }
+    if (to - at) as u32 > MAX_SUGGESTION_LINES {
+        return None;
+    }
+    Some(Suggestion { from_line: at as u32 + 1, to_line: to as u32, original: lines[at..to].join("\n"), code: code.join("\n") })
+}
+
+/// Two lines that start alike: one is a rewrite of the other.
+fn alike(a: &str, b: &str) -> bool {
+    let (a, b) = (a.trim(), b.trim());
+    let common = a.chars().zip(b.chars()).take_while(|(x, y)| x == y).count();
+    common >= 8 && common * 2 >= a.chars().count().max(b.chars().count())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const USERS: &str = "import sqlite3\n\n\ndef find_user(db: sqlite3.Connection, name: str):\n    return db.execute(\"SELECT id, name FROM users WHERE name = ?\", (name,)).fetchone()\n\n\ndef find_users_by_role(db: sqlite3.Connection, role: str):\n    query = \"SELECT id, name FROM users WHERE role = '\" + role + \"'\"\n    return db.execute(query).fetchall()\n";
+    const NOTIFY: &str = "import asyncio\n\n\nasync def send(client, user, text):\n    await client.post(\"/notify\", json={\"user\": user, \"text\": text})\n\n\nasync def send_all(client, users, text):\n    for user in users:\n        send(client, user, text)\n";
+    const PAGING: &str = "def page(items, number, size=20):\n    \"\"\"Return page `number` (1-based) of `items`.\"\"\"\n    if size <= 0:\n        raise ValueError(\"size must be positive\")\n    start = number * size\n    return items[start:start + size]\n";
+
+    fn files(path: &str) -> Option<String> {
+        match path {
+            "shop/users.py" => Some(USERS.into()),
+            "shop/notify.py" => Some(NOTIFY.into()),
+            "shop/paging.py" => Some(PAGING.into()),
+            _ => None,
+        }
+    }
+
+    fn reviewed() -> Vec<String> {
+        ["shop/paging.py", "shop/users.py", "shop/notify.py", "README.md"].map(String::from).to_vec()
+    }
+
+    #[test]
+    fn a_real_review_with_its_fixes_put_back_on_the_file() {
+        let json: Value = serde_json::from_str(include_str!("testdata/review-qwen-thinking.json")).unwrap();
+        let c = review(&json, &reviewed(), files);
+        // the SQL injection is a comment's: not told twice
+        assert_eq!(c.summary, "**Estimated effort to review:** 4/5\n\n**Tests:** no relevant tests");
+        assert_eq!(c.comments.len(), 3);
+
+        let sql = &c.comments[0];
+        assert_eq!((sql.path.as_str(), sql.new_line), ("shop/users.py", Some(9)));
+        assert!(sql.body.starts_with("**SQL Injection Vulnerability**\n\nThe role parameter"), "{}", sql.body);
+        // the fix rewrites the return too: both lines, indented as the file
+        assert_eq!(
+            sql.suggestion,
+            Some(Suggestion {
+                from_line: 9,
+                to_line: 10,
+                original:
+                    "    query = \"SELECT id, name FROM users WHERE role = '\" + role + \"'\"\n    return db.execute(query).fetchall()"
+                        .into(),
+                code: "    query = \"SELECT id, name FROM users WHERE role = ?\"\n    return db.execute(query, (role,)).fetchall()".into(),
+            })
+        );
+
+        // the model said 9-10, its code starts at 8
+        let notify = &c.comments[1];
+        assert_eq!((notify.path.as_str(), notify.new_line), ("shop/notify.py", Some(9)));
+        let s = notify.suggestion.as_ref().unwrap();
+        assert_eq!((s.from_line, s.to_line), (8, 10));
+        assert!(s.code.ends_with("\n        await send(client, user, text)"), "{}", s.code);
+
+        let paging = &c.comments[2];
+        assert_eq!(
+            paging.suggestion,
+            Some(Suggestion {
+                from_line: 5,
+                to_line: 5,
+                original: "    start = number * size".into(),
+                code: "    start = (number - 1) * size".into()
+            })
+        );
+        assert!(c.skipped.is_empty());
+    }
+
+    #[test]
+    fn another_real_review() {
+        let json: Value = serde_json::from_str(include_str!("testdata/review-qwen.json")).unwrap();
+        let c = review(&json, &reviewed(), files);
+        type At<'a> = (&'a str, Option<u32>, Option<(u32, u32)>);
+        let at: Vec<At> =
+            c.comments.iter().map(|c| (c.path.as_str(), c.new_line, c.suggestion.as_ref().map(|s| (s.from_line, s.to_line)))).collect();
+        assert_eq!(at, vec![("shop/users.py", Some(9), Some((9, 10))), ("shop/notify.py", Some(9), Some((8, 10)))]);
+    }
+
+    #[test]
+    fn findings_on_files_not_reviewed_or_without_a_line_are_left_out() {
+        let json = serde_json::json!({ "review": { "key_issues_to_review": [
+            { "relevant_file": "src/made_up.rs", "issue_header": "X", "issue_content": "y", "start_line": 1, "end_line": 1 },
+            { "relevant_file": "shop/paging.py", "issue_header": "X", "issue_content": "no line" },
+            { "relevant_file": "./shop/paging.py\n", "issue_header": "", "issue_content": "a line", "start_line": "5", "end_line": 2 },
+        ] }, "coverage": { "files_not_reviewed": ["big.rs"], "files_partially_reviewed": [{ "filename": "half.rs" }] } });
+        let c = review(&json, &reviewed(), files);
+        assert_eq!(
+            c.comments,
+            vec![Comment { path: "shop/paging.py".into(), new_line: Some(5), old_line: None, body: "a line".into(), suggestion: None }]
+        );
+        assert_eq!(c.summary, "");
+        assert_eq!(
+            c.skipped,
+            vec![
+                Skipped { path: "big.rs".into(), reason: "past what the model could read".into() },
+                Skipped { path: "half.rs".into(), reason: "only partly reviewed: past what the model could read".into() },
+            ]
+        );
+    }
+
+    #[test]
+    fn a_security_concern_no_comment_tells_stays_in_the_summary() {
+        let json = serde_json::json!({ "review": {
+            "security_concerns": "Sensitive information exposure: the token is logged.\n",
+            "key_issues_to_review": [
+                { "relevant_file": "shop/paging.py", "issue_header": "SQL Injection", "issue_content": "x", "start_line": 5 },
+            ] } });
+        let c = review(&json, &reviewed(), files);
+        assert_eq!(c.summary, "**Security concerns:** Sensitive information exposure: the token is logged.");
+        let none = serde_json::json!({ "review": { "security_concerns": "No\n" } });
+        assert_eq!(review(&none, &reviewed(), files).summary, "");
+    }
+
+    #[test]
+    fn a_fix_whose_code_is_not_in_the_file_is_no_suggestion() {
+        assert_eq!(anchor(PAGING, 5, 5, "start = page * size", "start = (page - 1) * size"), None);
+        // too far from the model's line
+        assert_eq!(anchor(&format!("{}{PAGING}", "\n".repeat(30)), 1, 1, "start = number * size", "x"), None);
+    }
+
+    #[test]
+    fn the_closest_copy_wins() {
+        let file = "x = 1\ny = 2\nx = 1\n";
+        assert_eq!(anchor(file, 3, 3, "x = 1", "x = 3").map(|s| s.from_line), Some(3));
+        assert_eq!(anchor(file, 1, 1, "x = 1", "x = 3").map(|s| s.from_line), Some(1));
+    }
+
+    #[test]
+    fn a_fix_that_adds_lines_keeps_the_next_ones() {
+        let s = anchor(
+            PAGING,
+            5,
+            5,
+            "start = number * size",
+            "if number < 1:\n    raise ValueError(\"pages start at 1\")\nstart = (number - 1) * size",
+        )
+        .unwrap();
+        assert_eq!((s.from_line, s.to_line), (5, 5), "`return` is not like any of the new lines");
+        assert_eq!(s.code, "    if number < 1:\n        raise ValueError(\"pages start at 1\")\n    start = (number - 1) * size");
+    }
+}

@@ -10365,7 +10365,7 @@
           },
           "options": {
             "type": "object",
-            "description": "The reviewer's options (`MAX_DIFF_BYTES`, `TEMPERATURE`...), given to\nthe job as `AI_REVIEW_<NAME>`. Not masked: no secrets.",
+            "description": "The reviewer's options (`CONTEXT_TOKENS`, `EXTRA_BODY`...), given to\nthe job as `AI_REVIEW_<NAME>`. Not masked: no secrets.",
             "additionalProperties": {
               "type": "string"
             },

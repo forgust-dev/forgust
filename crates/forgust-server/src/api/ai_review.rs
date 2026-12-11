@@ -176,7 +176,7 @@ pub struct AdminAiReview {
     pub max_concurrent: u32,
     pub timeout_secs: u64,
     pub max_comments: u32,
-    /// The reviewer's options (`MAX_DIFF_BYTES`, `TEMPERATURE`...), given to
+    /// The reviewer's options (`CONTEXT_TOKENS`, `EXTRA_BODY`...), given to
     /// the job as `AI_REVIEW_<NAME>`. Not masked: no secrets.
     #[serde(default)]
     pub options: std::collections::BTreeMap<String, String>,

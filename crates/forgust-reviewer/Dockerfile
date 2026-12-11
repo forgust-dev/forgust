@@ -1,9 +1,11 @@
 # The AI review job's image, released with Forgust under the same version
 # (ghcr.io/forgust-dev/forgust-reviewer). Built from the repository's root:
 #   docker build -f crates/forgust-reviewer/Dockerfile -t forgust-reviewer:local .
-# Alpine, git (to diff the runner's clone), the system's certificate authorities
-# and a shell: GitLab Runner's Docker executor runs a job's script through one,
-# so the image has no entrypoint of its own.
+# Python with pr-agent (pinned with its dependencies, by hash, in requirements.txt:
+# see the README to update it), git (to diff the runner's clone), the system's
+# certificate authorities, the forgust-review binary, and a shell: GitLab
+# Runner's Docker executor runs a job's script through one, so the image has no
+# entrypoint of its own.
 FROM rust:1.100-alpine@sha256:18f976945a72e7862f00f6aa3b3c96e4abb0db4316dbb098498b0eb1b936c915 AS build
 ARG BUILDKIT_SBOM_SCAN_STAGE=true
 RUN apk add --no-cache musl-dev
@@ -18,10 +20,17 @@ RUN --mount=type=cache,target=/usr/local/cargo/registry \
     cargo build --release --locked -p forgust-reviewer \
  && cp target/release/forgust-review /usr/local/bin/forgust-review
 
-FROM alpine:3.25@sha256:69447917796609cfd4bc55d0e4989e311549510ca3c5ee4eb768e25dce5f78bc
-RUN apk upgrade --no-cache \
- && apk add --no-cache git ca-certificates \
- && adduser -D -u 10001 reviewer
+FROM python:3.12-slim@sha256:5b5fe805d367f8f5a359ded6ab2652b7f9a206453ee6ee789c0045ba6ec15016
+ENV PYTHONDONTWRITEBYTECODE=1 PIP_DISABLE_PIP_VERSION_CHECK=1 PIP_NO_CACHE_DIR=1
+COPY crates/forgust-reviewer/requirements.txt /tmp/requirements.txt
+RUN apt-get update \
+ && apt-get upgrade -y \
+ && apt-get install -y --no-install-recommends git ca-certificates \
+ && rm -rf /var/lib/apt/lists/* \
+ && pip install --require-hashes --only-binary=:all: -r /tmp/requirements.txt \
+ && rm /tmp/requirements.txt \
+ && pip uninstall -y pip \
+ && useradd -m -u 10001 reviewer
 COPY --from=build /usr/local/bin/forgust-review /usr/local/bin/forgust-review
 USER reviewer
 CMD ["forgust-review"]
