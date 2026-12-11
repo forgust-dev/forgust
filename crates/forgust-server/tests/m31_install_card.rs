@@ -454,7 +454,11 @@ async fn packages_added_by_hand(pool: sqlx::PgPool) {
     // on the card at once, unverified while its registry has not answered; then verified
     let card = owner.ok_put(&format!("{path}/added"), add("tool-util", true)).await;
     let util = line(&card, "tool-util").expect("shown at once");
-    assert_eq!((util["verified"].as_bool(), util["reason"].as_str(), util["read"].as_bool()), (Some(false), Some("pending"), Some(false)));
+    // unverified while crates.io has not answered (the worker may already have asked)
+    assert_eq!(util["read"], false);
+    if util["verified"] == false {
+        assert_eq!(util["reason"], "pending", "{util}");
+    }
     wait_jobs(&srv.state).await;
     let all = ["cargo install tool", "npm install @acme/widget", "uv add pytool", "cargo add tool-util"];
     let card = owner.ok_get(&path).await;
@@ -644,16 +648,25 @@ async fn packages_added_at_once(pool: sqlx::PgPool) {
     let (registry, url) = Registry::start().await;
     let srv = server(pool, &url).await;
     let owner = srv.user("olivia", false).await;
-    registry.confirm_all(&format!("{}/olivia/tools", srv.base));
+    let at = format!("{}/olivia/tools", srv.base);
+    registry.confirm_all(&at);
+    let names = ["one", "two", "three", "four", "five", "six"];
+    // each the project's on crates.io: the worker answering while they are added shows them all the same
+    for n in names {
+        let answer = json!({ "crate": { "max_stable_version": "1.0.0", "repository": at }, "versions": [{ "yanked": false }] });
+        registry.set(&format!("/api/v1/crates/{n}"), 200, answer, "\"x\"");
+    }
     let id = push_tools(&srv, &owner, "tools", "public").await;
     wait_jobs(&srv.state).await;
     let path = format!("/api/v1/projects/{id}/install/added");
     let add = |name: &str| json!({ "ecosystem": "cargo", "name": name, "usage": "library", "added": true });
-    let names = ["one", "two", "three", "four", "five", "six"];
     let puts = names.iter().map(|n| owner.put(&path, add(n)));
     let done = futures::future::join_all(puts).await;
     assert!(done.iter().all(|(status, _)| *status == 200), "{done:?}");
+    wait_jobs(&srv.state).await;
     let card = owner.ok_get(&format!("/api/v1/projects/{id}/install")).await;
-    let shown = card["lines"].as_array().unwrap().iter().filter(|l| l["read"] == false).count();
-    assert_eq!(shown, names.len(), "{card}");
+    let added: Vec<&str> =
+        card["lines"].as_array().unwrap().iter().filter(|l| l["read"] == false).map(|l| l["name"].as_str().unwrap()).collect();
+    assert_eq!(added.len(), names.len(), "{card}");
+    assert!(names.iter().all(|n| added.contains(n)), "{card}");
 }
