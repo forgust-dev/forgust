@@ -14,6 +14,8 @@ Forgust then checks every comment in that report against the merge request befor
 
 The image is Python with pr-agent and its dependencies (pinned by hash in `requirements.txt`), `git`, the system's certificate authorities, and the `forgust-review` binary, running as user 10001. It has no entrypoint, because GitLab Runner's Docker executor runs the job's script through a shell.
 
+The packages pr-agent installs but never runs here are removed at build time: LiteLLM's web UI, the AWS, Hugging Face, Langfuse and Anthropic libraries (LiteLLM reaches an OpenAI-compatible endpoint over HTTP), gunicorn, and Python's compiled bytecode. That brings the image from about 940 MB to about 615 MB on disk (about 140 MB to download); a job starts about 2 s slower without the bytecode.
+
 ## pr-agent's settings
 
 They come from Forgust only:
@@ -112,6 +114,8 @@ Change its version in `requirements.in`, then pin it and its dependencies again,
 docker run --rm -v "$PWD/crates/forgust-reviewer:/w" -w /w python:3.12-slim sh -c \
   'pip install -q uv && uv pip compile --universal --generate-hashes --python-version 3.12 --no-header -o requirements.txt requirements.in'
 ```
+
+The image's build checks that pr-agent still loads without the packages the Dockerfile removes: when a new version needs one, the build fails, and that package leaves the Dockerfile's list.
 
 ## License
 

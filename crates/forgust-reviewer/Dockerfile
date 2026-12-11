@@ -23,12 +23,23 @@ RUN --mount=type=cache,target=/usr/local/cargo/registry \
 FROM python:3.12-slim@sha256:5b5fe805d367f8f5a359ded6ab2652b7f9a206453ee6ee789c0045ba6ec15016
 ENV PYTHONDONTWRITEBYTECODE=1 PIP_DISABLE_PIP_VERSION_CHECK=1 PIP_NO_CACHE_DIR=1
 COPY crates/forgust-reviewer/requirements.txt /tmp/requirements.txt
+# What pr-agent installs but never runs here is removed in the same layer
+# (about 370 MB on disk): LiteLLM's web UI, the AWS, Hugging Face, Langfuse
+# and Anthropic libraries (LiteLLM calls OpenAI-compatible endpoints over
+# HTTP), gunicorn, and the bytecode (`--no-compile`: a job starts about 2 s
+# slower). The import check fails the build when a new pr-agent needs one.
 RUN apt-get update \
  && apt-get upgrade -y \
  && apt-get install -y --no-install-recommends git ca-certificates \
  && rm -rf /var/lib/apt/lists/* \
- && pip install --require-hashes --only-binary=:all: -r /tmp/requirements.txt \
+ && pip install --no-compile --require-hashes --only-binary=:all: -r /tmp/requirements.txt \
  && rm /tmp/requirements.txt \
+ && site=$(python3 -c 'import sysconfig; print(sysconfig.get_path("purelib"))') \
+ && rm -rf "$site/litellm/proxy/_experimental" \
+ && for p in anthropic boto3 botocore s3transfer gunicorn hf_xet huggingface_hub langfuse tokenizers; do \
+      rm -rf "$site/$p" "$site/$p"-*.dist-info; \
+    done \
+ && LITELLM_LOCAL_MODEL_COST_MAP=True LITELLM_TELEMETRY=False python3 -c 'import pr_agent.cli, pr_agent.agent.pr_agent, litellm' \
  && pip uninstall -y pip \
  && useradd -m -u 10001 reviewer
 COPY --from=build /usr/local/bin/forgust-review /usr/local/bin/forgust-review
