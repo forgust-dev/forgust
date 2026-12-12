@@ -1,11 +1,19 @@
-//! Functions from OCI images, for action steps: pulled by digest, the
-//! variant of this host's platform, kept on the host (`<cache dir>/.functions/<digest>`)
-//! and sent to the agent as a tar. A function called by tag (from another
-//! function) is pinned here, and the pin reported to the server.
+//! What action steps run, kept on the host and sent to the agent as a tar:
+//! - functions from OCI images: pulled by digest, the variant of this
+//!   host's platform, in `<cache dir>/.functions/<digest>`. A function called
+//!   by tag (from another function) is pinned here, and the pin reported to
+//!   the server.
+//! - GitHub-style actions from git repositories: the repository at a commit,
+//!   downloaded from the server (which fetched it), in
+//!   `<cache dir>/.actions/<sha>`. The server pins and records them.
 //!
-//! An image is untrusted: its layers are checked against their digests, the
-//! download and what it unpacks to are bounded, and unpacking stays in its
-//! folder (whiteouts honoured, links never followed out).
+//! Both count toward `[cache] max_size_mb` with the jobs' caches
+//! ([`crate::transfer`] evicts them, least recently used first).
+//!
+//! What comes in is untrusted: layers are checked against their digests,
+//! downloads and what they unpack to are bounded, and unpacking stays in its
+//! folder (links never followed out, no setuid bit, nothing writable but by
+//! its owner).
 
 use std::collections::{HashMap, HashSet};
 use std::io::{self, BufRead, Read};
@@ -16,7 +24,7 @@ use std::time::{Duration, SystemTime};
 use anyhow::{Context, Result, bail};
 use bytes::Bytes;
 use forgust_oci::{Credentials, ImageRef};
-use forgust_runner_protocol::job::{MAX_FUNCTIONS, RegistryCredentials};
+use forgust_runner_protocol::job::{MAX_FUNCTIONS, RegistryCredentials, is_commit};
 use futures::StreamExt;
 use sha2::{Digest, Sha256};
 use tokio::io::AsyncWriteExt;
@@ -24,43 +32,50 @@ use tokio::sync::mpsc;
 
 use crate::config;
 use crate::executor::Log;
-use crate::transfer::ChunkWriter;
+use crate::transfer::{ChunkWriter, JobRef, Transfers};
 
-/// Most bytes downloaded for one function.
-const MAX_DOWNLOAD: u64 = 256 << 20;
+/// Most bytes downloaded for one function or action.
+pub(crate) const MAX_DOWNLOAD: u64 = 256 << 20;
 /// Most bytes a function unpacks to.
 const MAX_UNPACKED: u64 = 1 << 30;
 /// Most files in one function.
 const MAX_ENTRIES: u64 = 100_000;
 /// Layers of one function.
 const MAX_LAYERS: usize = 64;
-/// A function no job used for this long goes at start-up.
-const UNUSED: Duration = Duration::from_secs(30 * 86400);
-/// Marks a function unpacked whole; its time is its last use.
-const DONE: &str = ".forgust-pulled";
+/// Marks a function or action unpacked whole; its time is its last use,
+/// its content the bytes it unpacked to (for the cache's size).
+pub(crate) const DONE: &str = ".forgust-pulled";
+/// Where functions are kept, under the cache dir.
+pub(crate) const FUNCTIONS: &str = ".functions";
+/// Where actions are kept, under the cache dir.
+pub(crate) const ACTIONS: &str = ".actions";
 
 pub struct Functions {
     dir: PathBuf,
+    actions: PathBuf,
     http: reqwest::Client,
     /// Registries reached without TLS: the server's own, when it has none.
     plain_http: Vec<String>,
-    /// A lock per digest being pulled, so jobs wanting the same one pull it
-    /// once; an entry goes when no job holds or waits for it.
+    /// A lock per digest (or commit) being pulled, so jobs wanting the same
+    /// one pull it once; an entry goes when no job holds or waits for it.
     pulling: Mutex<HashMap<String, Arc<tokio::sync::Mutex<()>>>>,
 }
 
 impl Functions {
     pub fn new(cfg: &config::Config) -> Result<Self> {
-        let dir = cfg.cache.dir().join(".functions");
-        std::fs::create_dir_all(&dir).with_context(|| format!("creating {}", dir.display()))?;
-        // what a crash left half-unpacked, and what no job used for long:
-        // listed now (not what jobs pull from now on), removed on a thread of
-        // its own so start-up needn't wait
-        let old: Vec<PathBuf> = std::fs::read_dir(&dir).into_iter().flatten().flatten().map(|e| e.path()).filter(|p| stale(p)).collect();
+        let dir = cfg.cache.dir().join(FUNCTIONS);
+        let actions = cfg.cache.dir().join(ACTIONS);
+        // what a crash left half-unpacked: listed now (not what jobs pull from
+        // now on), removed on a thread of its own so start-up needn't wait.
+        // What no job used for long goes with the caches (`max_age_days`).
+        let mut old = Vec::new();
+        for d in [&dir, &actions] {
+            std::fs::create_dir_all(d).with_context(|| format!("creating {}", d.display()))?;
+            old.extend(std::fs::read_dir(d).into_iter().flatten().flatten().map(|e| e.path()).filter(|p| !p.join(DONE).exists()));
+        }
         if !old.is_empty() {
             std::thread::spawn(move || {
-                // a job may have used one since
-                for p in old.iter().filter(|p| stale(p)) {
+                for p in old {
                     let _ = std::fs::remove_dir_all(p);
                 }
             });
@@ -79,18 +94,19 @@ impl Functions {
             }],
             _ => vec![],
         };
-        Ok(Self { dir, http, plain_http, pulling: Mutex::default() })
+        Ok(Self { dir, actions, http, plain_http, pulling: Mutex::default() })
     }
 
     /// The folder of the function `reference` names, at `digest` (or the
-    /// digest its tag points at now): pulled unless this host has it.
+    /// digest its tag points at now): pulled unless this host has it. Also
+    /// whether it was pulled now.
     pub async fn get(
         &self,
         reference: &str,
         digest: Option<&str>,
         credentials: &[RegistryCredentials],
         log: &Log,
-    ) -> Result<(String, PathBuf)> {
+    ) -> Result<(String, PathBuf, bool)> {
         let image = ImageRef::parse(reference)?;
         let creds = credentials
             .iter()
@@ -111,12 +127,12 @@ impl Functions {
         }
         let dir = self.dir.join(digest.replace(':', "-"));
         if self.have(&dir) {
-            return Ok((digest, dir));
+            return Ok((digest, dir, false));
         }
         let _pull = self.pulling(&digest).await;
         // another job pulled it while this one waited
         if self.have(&dir) {
-            return Ok((digest, dir));
+            return Ok((digest, dir, false));
         }
         log.line(&format!("Pulling the function {reference} ({})", short(&digest)));
         let mut manifest = match fetched.take() {
@@ -149,15 +165,49 @@ impl Functions {
             let (root2, blob2) = (root.clone(), blob.clone());
             budget = tokio::task::spawn_blocking(move || {
                 let mut b = budget;
-                apply_layer(&blob2, &root2, &mut b).map(|()| b)
+                apply_layer(&blob2, &root2, &mut b, true).map(|()| b)
             })
             .await?
             .with_context(|| format!("{reference}: unpacking layer {}", short(&l.digest)))?;
             let _ = std::fs::remove_file(&blob);
         }
-        std::fs::write(root.join(DONE), b"")?;
+        std::fs::write(root.join(DONE), (MAX_UNPACKED - budget.bytes).to_string())?;
         std::fs::rename(&root, &dir).with_context(|| format!("keeping {}", dir.display()))?;
-        Ok((digest, dir))
+        Ok((digest, dir, true))
+    }
+
+    /// The folder of the git action `reference` at commit `sha`: downloaded
+    /// from the server unless this host has it. Also whether it was
+    /// downloaded now.
+    pub async fn get_action(&self, transfers: &Transfers, job: &JobRef, reference: &str, sha: &str, log: &Log) -> Result<(PathBuf, bool)> {
+        if !is_commit(sha) {
+            bail!("`{sha}` is not a commit");
+        }
+        let dir = self.actions.join(sha);
+        if self.have(&dir) {
+            return Ok((dir, false));
+        }
+        let _pull = self.pulling(&format!("git:{sha}")).await;
+        if self.have(&dir) {
+            return Ok((dir, false));
+        }
+        log.line(&format!("Fetching the action {reference} ({})", &sha[..12]));
+        let tarball = transfers.download_action(job, sha).await?;
+        let incoming = tempfile::Builder::new().prefix(".incoming-").tempdir_in(&self.actions)?;
+        let root = incoming.path().join("fs");
+        std::fs::create_dir(&root)?;
+        let root2 = root.clone();
+        tokio::task::spawn_blocking(move || -> Result<()> {
+            let mut budget = Budget { bytes: MAX_UNPACKED, entries: MAX_ENTRIES };
+            // a repository, not an image layer: `.wh.` files are just files
+            apply_layer(&tarball, &root2, &mut budget, false)?;
+            std::fs::write(root2.join(DONE), (MAX_UNPACKED - budget.bytes).to_string())?;
+            Ok(())
+        })
+        .await?
+        .with_context(|| format!("unpacking {reference}"))?;
+        std::fs::rename(&root, &dir).with_context(|| format!("keeping {}", dir.display()))?;
+        Ok((dir, true))
     }
 
     /// Whether this host has the function at `dir`; it then counts as used,
@@ -171,14 +221,14 @@ impl Functions {
         have
     }
 
-    /// The pull of `digest`, once any other job's is over.
+    /// The pull of `digest` (or `git:<sha>`), once any other job's is over.
     async fn pulling(&self, digest: &str) -> Pulling<'_> {
         let lock = self.pulling.lock().unwrap_or_else(|e| e.into_inner()).entry(digest.to_owned()).or_default().clone();
         Pulling { locks: &self.pulling, digest: digest.to_owned(), _held: lock.lock_owned().await }
     }
 
-    /// A function's folder as a tar, in pieces, from a blocking thread. The
-    /// pull marker stays here.
+    /// A function's or action's folder as a tar, in pieces, from a blocking
+    /// thread. The pull marker stays here.
     pub fn send(dir: PathBuf, tx: mpsc::Sender<Bytes>) -> tokio::task::JoinHandle<io::Result<()>> {
         tokio::task::spawn_blocking(move || {
             let mut b = tar::Builder::new(ChunkWriter::new(tx));
@@ -218,14 +268,21 @@ impl Drop for Pulling<'_> {
     }
 }
 
-/// A function half-unpacked, or that no job used for long.
-fn stale(p: &Path) -> bool {
-    let used = std::fs::metadata(p.join(DONE)).and_then(|m| m.modified()).ok();
-    used.is_none_or(|t| SystemTime::now().duration_since(t).unwrap_or_default() > UNUSED)
+/// The bytes a kept function or action takes, as its marker says (what it
+/// unpacked to), and when it was last used. None: not whole. A marker that
+/// doesn't say its size (written before markers held one) counts as unused
+/// since ever, so it goes first.
+pub(crate) fn kept(dir: &Path) -> Option<(SystemTime, u64)> {
+    let done = dir.join(DONE);
+    let used = std::fs::metadata(&done).and_then(|m| m.modified()).ok()?;
+    match std::fs::read_to_string(&done).ok().and_then(|s| s.trim().parse().ok()) {
+        Some(size) => Some((used, size)),
+        None => Some((SystemTime::UNIX_EPOCH, 0)),
+    }
 }
 
-/// The functions one job asked for: at most [`MAX_FUNCTIONS`] distinct
-/// references (asking again for one is free).
+/// The functions and actions one job asked for: at most [`MAX_FUNCTIONS`]
+/// distinct references (asking again for one is free).
 #[derive(Default)]
 pub struct JobPulls(HashSet<String>);
 
@@ -270,8 +327,9 @@ struct Budget {
     entries: u64,
 }
 
-/// Unpack a layer (a tar, gzipped, zstd or plain) over `root`.
-fn apply_layer(blob: &Path, root: &Path, budget: &mut Budget) -> Result<()> {
+/// Unpack a layer (a tar, gzipped, zstd or plain) over `root`; with
+/// `whiteouts`, `.wh.` entries remove what earlier layers put (an image's).
+fn apply_layer(blob: &Path, root: &Path, budget: &mut Budget, whiteouts: bool) -> Result<()> {
     let mut f = io::BufReader::new(std::fs::File::open(blob)?);
     let magic = f.fill_buf()?;
     let magic = &magic[..magic.len().min(4)];
@@ -293,7 +351,7 @@ fn apply_layer(blob: &Path, root: &Path, budget: &mut Budget) -> Result<()> {
         budget.entries = budget.entries.checked_sub(1).context("too many files")?;
         budget.bytes = budget.bytes.checked_sub(entry.size()).context("larger than a function may be unpacked")?;
         let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
-        if let Some(hidden) = name.strip_prefix(".wh.") {
+        if let Some(hidden) = name.strip_prefix(".wh.").filter(|_| whiteouts) {
             let parent = path.parent().unwrap_or(Path::new(""));
             if !inside(root, parent) {
                 continue;
@@ -378,13 +436,13 @@ mod tests {
         let blob = dir.path().join("blob");
         let mut budget = Budget { bytes: MAX_UNPACKED, entries: MAX_ENTRIES };
         std::fs::write(&blob, gz(&layer(&[("func.yml", b"one"), ("old/a", b"a"), ("keep/b", b"b"), ("gone", b"x")]))).unwrap();
-        apply_layer(&blob, &root, &mut budget).unwrap();
+        apply_layer(&blob, &root, &mut budget, true).unwrap();
         std::fs::write(
             &blob,
             zstd::encode_all(&layer(&[("func.yml", b"two"), (".wh.gone", b""), ("old/.wh..wh..opq", b"")])[..], 1).unwrap(),
         )
         .unwrap();
-        apply_layer(&blob, &root, &mut budget).unwrap();
+        apply_layer(&blob, &root, &mut budget, true).unwrap();
         assert_eq!(std::fs::read_to_string(root.join("func.yml")).unwrap(), "two");
         assert!(!root.join("gone").exists());
         assert!(root.join("old").is_dir() && !root.join("old/a").exists());
@@ -392,7 +450,7 @@ mod tests {
         // a whiteout can't reach outside
         std::fs::write(dir.path().join("outside"), b"").unwrap();
         std::fs::write(&blob, layer(&[("../.wh.outside", b"")])).unwrap();
-        let _ = apply_layer(&blob, &root, &mut budget);
+        let _ = apply_layer(&blob, &root, &mut budget, true);
         assert!(dir.path().join("outside").exists());
     }
 
@@ -413,7 +471,7 @@ mod tests {
         let blob = dir.path().join("blob");
         std::fs::write(&blob, b.into_inner().unwrap()).unwrap();
         let mut budget = Budget { bytes: MAX_UNPACKED, entries: MAX_ENTRIES };
-        apply_layer(&blob, &root, &mut budget).unwrap();
+        apply_layer(&blob, &root, &mut budget, true).unwrap();
         let mode = |p: &str| std::fs::metadata(root.join(p)).unwrap().permissions().mode() & 0o7777;
         assert_eq!((mode("tool"), mode("script.sh"), mode("func.yml")), (0o755, 0o755, 0o644));
     }
@@ -427,14 +485,179 @@ mod tests {
         assert!(pulls.admit("r.example/f0:1"), "asking again for one it has is free");
     }
 
+    const SHA: &str = "1a2b3c4d5e6f7a8b9c0d1a2b3c4d5e6f7a8b9c0d";
+    const SHA2: &str = "2222222222222222222222222222222222222222";
+
+    /// A repository's tar.zst, as the server sends it.
+    fn repository() -> Vec<u8> {
+        let mut b = tar::Builder::new(Vec::new());
+        for (path, mode, data) in [
+            ("action.yml", 0o644, &b"runs: { using: composite, steps: [] }"[..]),
+            ("bin/tool", 0o4775, b"#!/bin/sh"),
+            ("docs/.wh.notes", 0o644, b"a file of the repository"),
+        ] {
+            let mut h = tar::Header::new_gnu();
+            h.set_size(data.len() as u64);
+            h.set_mode(mode);
+            h.set_cksum();
+            b.append_data(&mut h, path, data).unwrap();
+        }
+        zstd::encode_all(&b.into_inner().unwrap()[..], 1).unwrap()
+    }
+
+    /// The server's two action endpoints for job 7 (token `tok`), over plain
+    /// HTTP/1.1: a pin of `actions/x@v1` to [`SHA`], `no/such@v1` refused;
+    /// [`SHA`] and [`SHA2`] downloadable, each download counted (and slow,
+    /// so jobs asking at once overlap).
+    async fn fake_server(downloads: Arc<std::sync::atomic::AtomicUsize>) -> String {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let base = format!("http://{}", listener.local_addr().unwrap());
+        tokio::spawn(async move {
+            loop {
+                let (mut s, _) = listener.accept().await.unwrap();
+                let downloads = downloads.clone();
+                tokio::spawn(async move {
+                    let mut buf = Vec::new();
+                    let mut piece = [0u8; 4096];
+                    let head_end = loop {
+                        let n = s.read(&mut piece).await.unwrap();
+                        if n == 0 {
+                            return;
+                        }
+                        buf.extend_from_slice(&piece[..n]);
+                        if let Some(i) = buf.windows(4).position(|w| w == b"\r\n\r\n") {
+                            break i + 4;
+                        }
+                    };
+                    let head = String::from_utf8_lossy(&buf[..head_end]).to_ascii_lowercase();
+                    let len: usize = head.lines().find_map(|l| l.strip_prefix("content-length:")).map_or(0, |v| v.trim().parse().unwrap());
+                    while buf.len() < head_end + len {
+                        let n = s.read(&mut piece).await.unwrap();
+                        buf.extend_from_slice(&piece[..n]);
+                    }
+                    let body = String::from_utf8_lossy(&buf[head_end..head_end + len]).into_owned();
+                    let line = head.lines().next().unwrap_or_default().to_owned();
+                    let (status, payload): (&str, Vec<u8>) = if !head.contains("job-token: tok") {
+                        ("401 Unauthorized", b"no token".to_vec())
+                    } else if line.starts_with("post /api/runner/v1/jobs/7/actions ") {
+                        if body.contains("no/such") {
+                            ("404 Not Found", b"no tag or branch `v1` in github.com/no/such".to_vec())
+                        } else {
+                            ("200 OK", format!(r#"{{"sha":"{SHA}"}}"#).into_bytes())
+                        }
+                    } else if [SHA, SHA2].iter().any(|sha| line.starts_with(&format!("get /api/runner/v1/jobs/7/actions/{sha} "))) {
+                        downloads.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                        tokio::time::sleep(Duration::from_millis(150)).await;
+                        ("200 OK", repository())
+                    } else {
+                        ("404 Not Found", b"no such action".to_vec())
+                    };
+                    let head = format!("HTTP/1.1 {status}\r\ncontent-length: {}\r\nconnection: close\r\n\r\n", payload.len());
+                    let _ = s.write_all(head.as_bytes()).await;
+                    let _ = s.write_all(&payload).await;
+                });
+            }
+        });
+        base
+    }
+
+    #[tokio::test]
+    async fn an_action_is_downloaded_once_and_kept() {
+        use std::os::unix::fs::PermissionsExt as _;
+        use std::sync::atomic::Ordering;
+        let downloads = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let base = fake_server(downloads.clone()).await;
+        let dir = tempfile::tempdir().unwrap();
+        let cfg = config::Config {
+            url: base,
+            runner_id: 1,
+            key_file: "k".into(),
+            name: "r".into(),
+            docker: config::Docker::default(),
+            cache: config::Cache { dir: Some(dir.path().join("cache")), ..config::Cache::default() },
+        };
+        let transfers = Transfers::new(&cfg).unwrap();
+        let functions = Functions::new(&cfg).unwrap();
+        let job = JobRef { id: forgust_runner_protocol::job::JobId(7), project_id: 1, token: "tok".into() };
+        let (tx, mut events) = mpsc::unbounded_channel();
+        let log = Log::new(job.id, tx);
+
+        // the server pins it, or says why not
+        assert_eq!(transfers.resolve_action(&job, "actions/x@v1").await.unwrap(), SHA);
+        let refused = transfers.resolve_action(&job, "no/such@v1").await.unwrap_err();
+        assert_eq!(refused.to_string(), "no tag or branch `v1` in github.com/no/such");
+
+        // downloaded once, then this host's
+        let (got, downloaded) = functions.get_action(&transfers, &job, "actions/x@v1", SHA, &log).await.unwrap();
+        assert!(downloaded);
+        assert_eq!(got, dir.path().join("cache/.actions").join(SHA));
+        assert!(std::fs::read_to_string(got.join("action.yml")).unwrap().contains("composite"));
+        assert_eq!(std::fs::metadata(got.join("bin/tool")).unwrap().permissions().mode() & 0o7777, 0o755, "no setuid, no shared write");
+        assert!(got.join("docs/.wh.notes").exists(), "a repository's file, not a whiteout");
+        let again = functions.get_action(&transfers, &job, "actions/x@v1", SHA, &log).await.unwrap();
+        assert_eq!((again, downloads.load(Ordering::SeqCst)), ((got.clone(), false), 1));
+        let (used, size) = kept(&got).unwrap();
+        assert!(size > 0 && used.elapsed().unwrap() < Duration::from_secs(60));
+
+        // two jobs wanting a new commit at once: one download
+        let (a, b) = tokio::join!(
+            functions.get_action(&transfers, &job, "actions/y@v2", SHA2, &log),
+            functions.get_action(&transfers, &job, "actions/y@v2", SHA2, &log),
+        );
+        let (a, b) = (a.unwrap(), b.unwrap());
+        assert_eq!(a.0, b.0);
+        assert!(a.1 != b.1, "one of the two downloaded it");
+        assert_eq!(downloads.load(Ordering::SeqCst), 2);
+        let mut said = String::new();
+        while let Ok(e) = events.try_recv() {
+            if let crate::executor::JobEvent::Log(_, bytes) = e {
+                said.push_str(&String::from_utf8_lossy(&bytes));
+            }
+        }
+        assert_eq!(said.matches("Fetching the action").count(), 2, "only when downloaded: {said}");
+        assert!(said.contains("Fetching the action actions/x@v1 (1a2b3c4d5e6f)"), "{said}");
+
+        // not a commit: refused before asking
+        let bad = functions.get_action(&transfers, &job, "actions/x@v1", "main", &log).await.unwrap_err();
+        assert!(bad.to_string().contains("not a commit"));
+        assert_eq!(downloads.load(Ordering::SeqCst), 2);
+
+        // sent without its marker
+        let (tx, mut pieces) = mpsc::channel(64);
+        let packing = Functions::send(got, tx);
+        let mut tarball = Vec::new();
+        while let Some(p) = pieces.recv().await {
+            tarball.extend_from_slice(&p);
+        }
+        packing.await.unwrap().unwrap();
+        let mut names: Vec<String> = tar::Archive::new(&tarball[..])
+            .entries()
+            .unwrap()
+            .map(|e| e.unwrap().path().unwrap().to_string_lossy().into_owned())
+            .filter(|n| !n.ends_with('/'))
+            .collect();
+        names.sort();
+        assert_eq!(names, ["action.yml", "bin/tool", "docs/.wh.notes"]);
+    }
+
+    #[test]
+    fn commits_are_hex() {
+        assert!(is_commit(SHA));
+        assert!(is_commit(&"a".repeat(64)));
+        assert!(!is_commit(&SHA.to_uppercase()));
+        assert!(!is_commit("../../etc"));
+        assert!(!is_commit(&SHA[..39]));
+    }
+
     #[test]
     fn layers_are_bounded() {
         let dir = tempfile::tempdir().unwrap();
         let blob = dir.path().join("blob");
         std::fs::write(&blob, layer(&[("a", &[0u8; 100][..]), ("b", b"x")])).unwrap();
         let mut budget = Budget { bytes: 50, entries: 10 };
-        assert!(apply_layer(&blob, dir.path(), &mut budget).unwrap_err().to_string().contains("larger"));
+        assert!(apply_layer(&blob, dir.path(), &mut budget, true).unwrap_err().to_string().contains("larger"));
         let mut budget = Budget { bytes: 1000, entries: 1 };
-        assert!(apply_layer(&blob, dir.path(), &mut budget).unwrap_err().to_string().contains("too many"));
+        assert!(apply_layer(&blob, dir.path(), &mut budget, true).unwrap_err().to_string().contains("too many"));
     }
 }

@@ -412,6 +412,17 @@ pub struct CiConfig {
     /// Let pipelines pin functions from registries on private and loopback
     /// addresses (an in-house registry). Off: SSRF, as for webhooks.
     pub action_sources_allow_local: bool,
+    /// Where a bare `uses: owner/repo@ref` comes from: a forge's URL
+    /// (`https://github.com`: `<url>/owner/repo`), `self:<group>` (the
+    /// repository `<group>/<owner>-<repo>` of this instance, e.g. mirrors),
+    /// or empty (full URLs only). One place, never a fallback.
+    pub actions_default: String,
+    /// `runs-on:` labels that set a job's image when it has none (GitHub's
+    /// hosted runners, e.g. `ubuntu-latest`).
+    pub runs_on_images: std::collections::BTreeMap<String, String>,
+    /// Space the server's copies of actions' repositories may take (MB):
+    /// past it, the least recently used go (they are fetched again).
+    pub actions_store_max_mb: u64,
 }
 
 impl Default for CiConfig {
@@ -432,6 +443,16 @@ impl Default for CiConfig {
             runner_urls: Vec::new(),
             action_sources: Vec::new(),
             action_sources_allow_local: false,
+            actions_default: "https://github.com".into(),
+            runs_on_images: [
+                ("ubuntu-latest", "buildpack-deps:noble"),
+                ("ubuntu-24.04", "buildpack-deps:noble"),
+                ("ubuntu-22.04", "buildpack-deps:jammy"),
+            ]
+            .into_iter()
+            .map(|(k, v)| (k.to_owned(), v.to_owned()))
+            .collect(),
+            actions_store_max_mb: 2048,
         }
     }
 }

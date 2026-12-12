@@ -2719,6 +2719,7 @@ name = "forgust-workflows"
 version = "0.12.0"
 dependencies = [
  "forgust-expr",
+ "forgust-func",
  "forgust-runner-protocol",
  "globset",
  "indexmap 2.14.2",

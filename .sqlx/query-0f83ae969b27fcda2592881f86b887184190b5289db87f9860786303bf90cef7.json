@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT reference, digest FROM ci_build_actions WHERE build_id = $1 ORDER BY created_at, reference",
+  "query": "SELECT reference, digest, url FROM ci_build_actions WHERE build_id = $1 ORDER BY created_at, reference",
   "describe": {
     "columns": [
       {
@@ -24,6 +24,17 @@
             "name": "digest"
           }
         }
+      },
+      {
+        "ordinal": 2,
+        "name": "url",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "ci_build_actions",
+            "name": "url"
+          }
+        }
       }
     ],
     "parameters": {
@@ -33,8 +44,9 @@
     },
     "nullable": [
       false,
-      false
+      false,
+      true
     ]
   },
-  "hash": "15fc53eaf06e5bea000e8b190fe4539a87d14fe35749cd85b35262dea5772858"
+  "hash": "0f83ae969b27fcda2592881f86b887184190b5289db87f9860786303bf90cef7"
 }

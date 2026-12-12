@@ -506,17 +506,7 @@ impl Reader {
 
     fn shell(&mut self, n: &Node, path: &str) -> Option<Shell> {
         let s = self.string(n, path)?;
-        Some(match s.as_str() {
-            "sh" => Shell::Sh,
-            "bash" => Shell::Bash,
-            "pwsh" => Shell::Pwsh,
-            "python" => Shell::Python,
-            s if s.contains("{0}") => Shell::Custom(s.to_owned()),
-            s => {
-                self.err(n.pos, path, format!("unknown shell `{s}`: use sh, bash, pwsh, python, or a command with `{{0}}` for the script, e.g. `bash -eo pipefail {{0}}`"));
-                return None;
-            }
-        })
+        Shell::from_name(&s).map_err(|e| self.err(n.pos, path, e)).ok()
     }
 
     // ---- triggers
@@ -904,7 +894,8 @@ impl Reader {
         let matrix = get(m, "matrix").and_then(|v| self.matrix(v, &join(path, "matrix")));
         let runs_on = get(m, "runs-on").map(|v| self.runs_on(v, &join(path, "runs-on"))).unwrap_or_default();
         let image = get(m, "image").and_then(|v| self.image(v, &join(path, "image")));
-        if get(m, "image").is_none() && defaults.image.is_none() {
+        // a `runs-on` label may stand for an image: the planner knows the instance's
+        if get(m, "image").is_none() && defaults.image.is_none() && runs_on.is_empty() && defaults.runs_on.is_empty() {
             self.err(pos, path, "no image: set `image:` on the job, or `defaults.image` for the workflow");
         }
         let services = get(m, "services").map(|v| self.services(v, &join(path, "services"))).unwrap_or_default();
@@ -1109,12 +1100,8 @@ impl Reader {
         self.keys(
             m,
             path,
-            &["key", "paths", "exclude", "policy", "when"],
-            &[
-                ("fallback-keys", "comes later"),
-                ("untracked", "comes later: list the paths"),
-                ("unprotect", "protected and other refs never share a cache"),
-            ],
+            &["key", "paths", "exclude", "fallback-keys", "policy", "when"],
+            &[("untracked", "comes later: list the paths"), ("unprotect", "protected and other refs never share a cache")],
             &[("fallback_keys", "write `fallback-keys`")],
         );
         let key = match get(m, "key") {
@@ -1124,11 +1111,16 @@ impl Reader {
                     let at = join(path, "key");
                     self.keys(km, &at, &["files", "prefix"], &[], &[]);
                     let files = get(km, "files").map(|f| self.rel_paths(f, &join(&at, "files"))).unwrap_or_default();
+                    for f in &files {
+                        if let Err(e) = crate::plan::check_hash_pattern(&f.value) {
+                            self.err(f.pos, &f.path, e);
+                        }
+                    }
                     if files.is_empty() {
                         self.err(k.pos, &at, "add `files:`, e.g. `files: [Cargo.lock]`");
                     }
-                    if files.len() > 2 {
-                        self.err(k.pos, &join(&at, "files"), "at most 2 files");
+                    if files.len() > crate::plan::MAX_HASH_PATTERNS {
+                        self.err(k.pos, &join(&at, "files"), format!("at most {} files or patterns", crate::plan::MAX_HASH_PATTERNS));
                     }
                     let prefix = get(km, "prefix").and_then(|p| self.text(p, &join(&at, "prefix"), true));
                     CacheKey::Files { files: files.into_iter().map(|t| t.value).collect(), prefix }
@@ -1157,7 +1149,18 @@ impl Reader {
             },
         };
         let when = get(m, "when").and_then(|v| self.on_outcome(v, &join(path, "when"))).unwrap_or_default();
-        Some(CacheSpec { pos: n.pos, path: path.to_owned(), key, paths, exclude, policy, when })
+        let fallback_keys = match get(m, "fallback-keys") {
+            None => vec![],
+            Some(v) => {
+                let at = join(path, "fallback-keys");
+                let items: Vec<&Node> = match &v.value {
+                    Value::Seq(s) => s.iter().collect(),
+                    _ => vec![v],
+                };
+                items.into_iter().enumerate().filter_map(|(i, item)| self.text(item, &format!("{at}[{i}]"), true)).collect()
+            }
+        };
+        Some(CacheSpec { pos: n.pos, path: path.to_owned(), key, paths, exclude, fallback_keys, policy, when })
     }
 
     fn exit_codes(&mut self, n: &Node, path: &str) -> Option<Vec<i32>> {

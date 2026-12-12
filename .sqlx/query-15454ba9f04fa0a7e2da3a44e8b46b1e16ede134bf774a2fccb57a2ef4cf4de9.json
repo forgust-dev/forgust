@@ -1,0 +1,15 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE ci_action_repos SET last_used_at = now() WHERE url = $1 AND sha = $2",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Text",
+        "Text"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "15454ba9f04fa0a7e2da3a44e8b46b1e16ede134bf774a2fccb57a2ef4cf4de9"
+}

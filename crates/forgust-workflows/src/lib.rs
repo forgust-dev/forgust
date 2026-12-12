@@ -7,16 +7,18 @@
 
 pub mod error;
 pub use forgust_expr as expr;
+pub mod hash_files;
 pub mod model;
 mod parse;
 pub mod plan;
 pub mod refs;
+mod shims;
 pub mod trigger;
 mod yaml;
 
 pub use error::{Error, ErrorKind, Errors, Pos};
 pub use model::Workflow;
-pub use plan::{Context, PlannedJob, plan};
+pub use plan::{Context, GitHub, PlannedJob, plan};
 pub use trigger::{Event, GitRef};
 
 /// Where workflows live in a repository.
@@ -69,6 +71,7 @@ mod tests {
             inputs: Default::default(),
             base_ref: None,
             head_ref: None,
+            runs_on_images: Default::default(),
         };
         let jobs = plan(&wf, &ctx).unwrap_or_else(|e| panic!("{e}"));
         let mut names: Vec<&str> = jobs.iter().map(|j| j.name.as_str()).collect();

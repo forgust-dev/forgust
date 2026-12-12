@@ -58,6 +58,10 @@ pub enum ToAgent {
     /// step (the runner has logged why).
     TransferDone {
         ok: bool,
+        /// A cache restored: the key it was kept under, without its scope
+        /// (the step's own key on an exact hit, else the fallback that matched).
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        matched_key: Option<String>,
     },
     /// Answer to `Fetch`: the function's files came before it as a tar;
     /// None if it couldn't be fetched.
@@ -65,6 +69,25 @@ pub enum ToAgent {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         digest: Option<String>,
     },
+}
+
+/// What a [`FromAgent::Fetch`] asks for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum FetchKind {
+    /// A function in an OCI image: the runner pulls it from its registry.
+    #[default]
+    Oci,
+    /// An action in a git repository: the runner downloads the commit from
+    /// the server (asking the server to pin the reference first when it
+    /// has no commit). `Fetched` answers with the commit.
+    Git,
+}
+
+impl FetchKind {
+    pub fn is_oci(&self) -> bool {
+        matches!(self, FetchKind::Oci)
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -98,12 +121,15 @@ pub enum FromAgent {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         exit_code: Option<i32>,
     },
-    /// The files of a function in an OCI image: `reference` as written,
-    /// and its digest when the server pinned it.
+    /// The files of a function in an OCI image, or of an action in a git
+    /// repository: `reference` as written, and its digest (the commit of
+    /// a git action) when the server pinned it.
     Fetch {
         reference: String,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         digest: Option<String>,
+        #[serde(default, skip_serializing_if = "FetchKind::is_oci")]
+        kind: FetchKind,
     },
     /// A transfer step's tar is whole: this many files, this many bytes of
     /// content.
@@ -235,7 +261,14 @@ mod tests {
     fn wire_shape() {
         assert_eq!(serde_json::to_string(&ToAgent::Cancel).unwrap(), r#"{"type":"cancel"}"#);
         assert_eq!(serde_json::to_string(&ToAgent::Data { len: 3 }).unwrap(), r#"{"type":"data","len":3}"#);
-        assert_eq!(serde_json::to_string(&ToAgent::TransferDone { ok: true }).unwrap(), r#"{"type":"transfer_done","ok":true}"#);
+        assert_eq!(
+            serde_json::to_string(&ToAgent::TransferDone { ok: true, matched_key: None }).unwrap(),
+            r#"{"type":"transfer_done","ok":true}"#
+        );
+        assert_eq!(
+            serde_json::to_string(&ToAgent::TransferDone { ok: true, matched_key: Some("deps-".into()) }).unwrap(),
+            r#"{"type":"transfer_done","ok":true,"matched_key":"deps-"}"#
+        );
         let done = FromAgent::Done { outcome: Outcome::Failed, failure_reason: Some(FailureReason::ScriptFailure), exit_code: Some(2) };
         assert_eq!(
             serde_json::to_value(&done).unwrap(),

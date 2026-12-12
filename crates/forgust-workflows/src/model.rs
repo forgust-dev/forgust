@@ -185,6 +185,8 @@ pub struct CacheSpec {
     pub key: CacheKey,
     pub paths: Vec<Text>,
     pub exclude: Vec<Text>,
+    /// Restoring: prefixes of older keys to take when `key` has none.
+    pub fallback_keys: Vec<Text>,
     pub policy: CachePolicy,
     pub when: OnOutcome,
 }
@@ -193,7 +195,8 @@ pub struct CacheSpec {
 pub enum CacheKey {
     Text(Text),
     /// Changes when any of these files changes at the commit: the server
-    /// hashes them, after `prefix`.
+    /// hashes them, after `prefix`. Paths or patterns (`**/Cargo.lock`, and
+    /// `!` to leave some out), as `hashFiles` takes them.
     Files {
         files: Vec<String>,
         prefix: Option<Text>,

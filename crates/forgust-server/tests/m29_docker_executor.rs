@@ -441,8 +441,158 @@ jobs:
     assert!(log.contains("func_dir read-only"), "{log}");
     assert!(log.contains("loud=WORLD!"), "{log}");
     let job = owner.ok_get(&format!("/api/v1/projects/{project}/jobs/{}", build.id)).await;
-    assert_eq!(job["actions"], json!([{ "reference": format!("{host}/alice/app/greet:1"), "digest": digest, "nested": false }]));
+    assert_eq!(
+        job["actions"],
+        json!([{ "reference": format!("{host}/alice/app/greet:1"), "digest": digest, "kind": "function", "url": null, "nested": false }])
+    );
     eprintln!("a function job in {:?}", started.elapsed());
+
+    stop.send(()).unwrap();
+    tokio::time::timeout(Duration::from_secs(30), runner).await.unwrap().unwrap().unwrap();
+}
+
+/// GitHub-style composite actions from this instance's repositories
+/// (`ci.actions_default = "self:alice"`): pinned with the pipeline, fetched
+/// by the server, downloaded once by the runner for two jobs, run by the
+/// agent as the image's non-root user, with inputs, outputs, a nested
+/// action whose env and step summary come back.
+#[sqlx::test(migrator = "forgust_db::MIGRATOR")]
+async fn composite_actions_run_in_docker(pool: sqlx::PgPool) {
+    if !enabled() {
+        return;
+    }
+    let _turn = ENGINE.lock().await;
+    let agent = tokio::task::spawn_blocking(agent).await.unwrap();
+    let srv = TestServer::start_with(pool, |c| c.ci.actions_default = "self:alice".into()).await;
+    let owner = srv.user("alice", false).await;
+    let (project, runner_id, token) = project_runner(&owner, "docker").await;
+
+    // two actions in alice's group: `actions/greet` calls `actions/setenv`
+    let greet = r#"name: greet
+inputs:
+  who: { description: who to greet, default: world }
+outputs:
+  loud: { description: the greeting, value: "${{ steps.shout.outputs.loud }}" }
+runs:
+  using: composite
+  steps:
+    - id: shout
+      shell: sh
+      run: |
+        echo "hello $INPUT_WHO in ${{ github.repository }} as $(id -un)"
+        echo "loud=$(echo '${{ inputs.who }}' | tr a-z A-Z)!" >> "$GITHUB_OUTPUT"
+    - uses: actions/setenv@v1
+"#;
+    let setenv = r####"name: setenv
+runs:
+  using: composite
+  steps:
+    - shell: sh
+      run: |
+        echo "TOOL_HOME=/opt/tool" >> "$GITHUB_ENV"
+        echo "### built fine" >> "$GITHUB_STEP_SUMMARY"
+"####;
+    let mut commits = vec![];
+    for (name, yml) in [("actions-greet", greet), ("actions-setenv", setenv)] {
+        owner.ok_post("/api/v1/projects", json!({ "name": name })).await;
+        let work = srv.work_dir(name);
+        must(git(&work, &["init", "-q", "-b", "main"]).await);
+        commit_file(&work, "action.yml", yml, "v1").await;
+        must(git(&work, &["tag", "v1"]).await);
+        must(git(&work, &["push", "-q", &srv.http_url("alice", &format!("alice/{name}")), "main", "v1"]).await);
+        commits.push(git(&work, &["rev-parse", "HEAD"]).await.stdout.trim().to_owned());
+    }
+
+    let dir = tempfile::tempdir().unwrap();
+    let cfg_path = dir.path().join("config.toml");
+    let mut cfg = forgust_runner::register::register(&cfg_path, &srv.base, &token, None).await.unwrap();
+    cfg.docker.slots = 2;
+    cfg.docker.agent = Some(agent);
+    cfg.docker.network_mode = Some(std::env::var("FORGUST_TEST_RUNNER_NETWORK").unwrap_or_else(|_| "host".into()));
+    cfg.docker.pull_policy = PullPolicy::IfNotPresent;
+    cfg.cache.dir = Some(dir.path().join("cache"));
+    cfg.save(&cfg_path).unwrap();
+    let cfg = RunnerConfig::load(&cfg_path).unwrap();
+    let executor: Arc<dyn forgust_runner::executor::Executor> =
+        Arc::new(forgust_runner::docker::DockerExecutor::connect(&cfg).await.unwrap());
+    let (stop, stopped) = tokio::sync::oneshot::channel::<()>();
+    let runner = tokio::spawn(forgust_runner::connection::run_with(cfg, Some(executor), async {
+        let _ = stopped.await;
+    }));
+    eventually("the runner to connect", Duration::from_secs(10), || async {
+        srv.state.forgust_runners.is_connected(runner_id).then_some(())
+    })
+    .await;
+
+    // two jobs side by side, the same action
+    let non_root = non_root_image(&env_or("FORGUST_TEST_SERVICE_IMAGE", "valkey/valkey:9.2.0-alpine")).await;
+    let workflow = format!(
+        r#"on: push
+jobs:
+  one:
+    image: "{non_root}"
+    checkout: false
+    steps:
+      - id: g
+        uses: actions/greet@v1
+        with: {{ who: alice }}
+      - run: echo "loud=${{{{ steps.g.outputs.loud }}}} tool=$TOOL_HOME"
+  two:
+    image: "{non_root}"
+    checkout: false
+    steps:
+      - id: g
+        uses: actions/greet@v1
+      - run: echo "loud=${{{{ steps.g.outputs.loud }}}} tool=$TOOL_HOME"
+"#
+    );
+    let work = srv.work_dir("app");
+    must(git(&work, &["init", "-q", "-b", "main"]).await);
+    commit_file(&work, ".forgust/workflows/ci.yml", &workflow, "ci").await;
+    must(git(&work, &["push", "-q", &srv.http_url("alice", "alice/app"), "main"]).await);
+    let builds = eventually("both jobs to end", Duration::from_secs(180), || async {
+        let pipeline: Option<i64> = sqlx::query_scalar("SELECT id FROM ci_pipelines WHERE project_id = $1")
+            .bind(project)
+            .fetch_optional(&srv.state.db)
+            .await
+            .unwrap();
+        let builds = forgust_db::ci::builds_of_pipeline(&srv.state.db, pipeline?).await.unwrap();
+        (builds.len() == 2 && builds.iter().all(ended)).then_some(builds)
+    })
+    .await;
+
+    let mut logs = String::new();
+    for (b, who) in builds.iter().map(|b| (b, if b.name == "one" { "alice" } else { "world" })) {
+        let trace = owner.ok_get(&format!("/api/v1/projects/{project}/jobs/{}/trace", b.id)).await;
+        let log = plain_log(trace["content"].as_str().unwrap());
+        assert_eq!(b.status, "success", "{}: {log}", b.name);
+        // the input (or its default), `github` inside the action, the image's user
+        assert!(log.contains(&format!("hello {who} in alice/app as valkey")), "{log}");
+        // the action's output and the nested action's env, after it
+        let loud = who.to_uppercase();
+        assert!(log.contains(&format!("loud={loud}! tool=/opt/tool")), "{log}");
+        // the nested action's step summary, in the log
+        assert!(log.contains("Summary") && log.contains("### built fine"), "{log}");
+        // the job page: the step's action, then the one it called
+        let job = owner.ok_get(&format!("/api/v1/projects/{project}/jobs/{}", b.id)).await;
+        let pins: Vec<(String, String, bool)> = job["actions"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|a| {
+                (a["reference"].as_str().unwrap().to_owned(), a["digest"].as_str().unwrap().to_owned(), a["nested"].as_bool().unwrap())
+            })
+            .collect();
+        assert_eq!(
+            pins,
+            [("actions/greet@v1".to_owned(), commits[0].clone(), false), ("actions/setenv@v1".to_owned(), commits[1].clone(), true)],
+            "{job}"
+        );
+        logs.push_str(&log);
+    }
+    // the runner downloaded each commit once for the two jobs
+    assert_eq!(logs.matches("Fetching the action actions/greet@v1").count(), 1, "{logs}");
+    assert_eq!(logs.matches("Fetching the action actions/setenv@v1").count(), 1, "{logs}");
 
     stop.send(()).unwrap();
     tokio::time::timeout(Duration::from_secs(30), runner).await.unwrap().unwrap().unwrap();

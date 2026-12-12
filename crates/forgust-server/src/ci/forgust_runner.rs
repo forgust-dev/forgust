@@ -48,7 +48,11 @@ pub const SYSTEM_ID: &str = "forgust-runner";
 const MAX_MESSAGE: usize = 16 << 20;
 
 pub fn router() -> Router<AppState> {
-    Router::new().route("/register", post(register)).route("/connect", get(connect)).merge(crate::ci::transfers::router())
+    Router::new()
+        .route("/register", post(register))
+        .route("/connect", get(connect))
+        .merge(crate::ci::transfers::router())
+        .merge(crate::ci::actions::router())
 }
 
 // ---------------------------------------------------------------- connected runners
@@ -373,7 +377,15 @@ impl Session {
                 Ok(j) => j,
                 Err(e) => {
                     // never at the head of the queue for good
-                    tracing::error!(job = build.id, error = ?e, "a workflow job could not be prepared; failing it");
+                    match e.downcast_ref::<workflows::JobProblem>() {
+                        Some(problem) => {
+                            let line = format!("\x1b[31;1mERROR: {problem}\x1b[0m\n");
+                            if let Err(e) = crate::ci::trace::append(&self.state, build.id, 0, line.as_bytes(), |_| true).await {
+                                tracing::warn!(job = build.id, error = %e, "why the job failed not logged");
+                            }
+                        }
+                        None => tracing::error!(job = build.id, error = ?e, "a workflow job could not be prepared; failing it"),
+                    }
                     if let Err(e) = pipeline::finish_job(&self.state, build.id, "failed", Some("unknown_failure"), None).await {
                         tracing::warn!(job = build.id, error = %e, "job not failed");
                     }
@@ -515,9 +527,15 @@ impl Session {
                 let sane = reference.len() <= 1024 && !reference.contains(char::is_control) && forgust_oci::valid_digest(&digest);
                 if sane
                     && self.holds(job).await.is_some()
-                    && let Err(e) =
-                        forgust_db::ci_actions::add(db, job.0, &reference, &digest, forgust_runner_protocol::job::MAX_FUNCTIONS as i64)
-                            .await
+                    && let Err(e) = forgust_db::ci_actions::add(
+                        db,
+                        job.0,
+                        &reference,
+                        &digest,
+                        None,
+                        forgust_runner_protocol::job::MAX_FUNCTIONS as i64,
+                    )
+                    .await
                 {
                     tracing::warn!(job = job.0, "recording a function's pin: {e}");
                 }

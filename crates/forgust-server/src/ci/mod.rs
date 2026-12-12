@@ -1,6 +1,7 @@
 //! CI compatible with GitLab Runner (M4): pipelines, the runner API, job logs
 //! and artifacts. See the architecture (CI) and CI compatibility guides.
 
+pub mod actions;
 pub mod archive;
 pub mod bridge;
 pub mod coverage;

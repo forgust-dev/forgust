@@ -1,6 +1,8 @@
-//! Action steps: a function (GitLab's `func.yml`, [`forgust_func`]) run in
-//! the job's environment, from the checkout or from an OCI image the runner
-//! fetches (unpacked under the temporary folder, one folder per digest).
+//! Action steps: a function (GitLab's `func.yml`, [`forgust_func`]) or a
+//! GitHub action (`action.yml`, run by [`crate::composite`]) in the job's
+//! environment, from the checkout, from an OCI image or a git repository
+//! the runner fetches (unpacked under the temporary folder, one folder per
+//! digest or commit).
 //!
 //! A function either starts a program (`exec`, no shell) or runs steps
 //! (`run`): scripts, and other functions, called by reference. Its strings
@@ -21,7 +23,7 @@ use std::time::{Duration, Instant};
 
 use forgust_expr::{EvalError, Expr, Part, Scope, Val};
 use forgust_func::{Body, Call, FuncRef, Function, Outputs};
-use forgust_runner_protocol::agent::FromAgent;
+use forgust_runner_protocol::agent::{FetchKind, FromAgent};
 use forgust_runner_protocol::job::{Action, ActionSource, Shell};
 use serde_json::Value;
 
@@ -30,17 +32,31 @@ use crate::{Agent, DataIn, Ev, Ran, RunScope, files};
 /// Functions calling functions: deeper than this is a loop.
 const MAX_DEPTH: usize = 8;
 
-/// A function found and read: where it is and what it says.
-struct Found {
-    /// `func_dir`: the folder of its definition.
-    dir: PathBuf,
+/// A function or an action found and read: where it is and what it says.
+pub(crate) struct Found {
+    /// `func_dir` (`github.action_path`): the folder of its definition.
+    pub(crate) dir: PathBuf,
     /// What it can name by path, as `./other`: the checkout, or its image's files.
     root: PathBuf,
-    function: Function,
+    pub(crate) def: Def,
+}
+
+pub(crate) enum Def {
+    Function(Function),
+    Action(forgust_func::action::Action),
+}
+
+/// Which definition a folder with both is read for.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Prefer {
+    /// `func.yml`: a `uses:` of the workflow, a function's `func:`.
+    Function,
+    /// `action.yml`: a git repository's action, an action's `uses:`.
+    Action,
 }
 
 /// What a call gives back: its outputs, and the variables it exported.
-type Called = (Vec<(String, Value)>, Vec<(String, String)>);
+pub(crate) type Called = (Vec<(String, Value)>, Vec<(String, String)>);
 
 /// What one function call has while it runs.
 #[derive(Clone, Copy)]
@@ -56,10 +72,10 @@ struct Frame<'a> {
 
 /// The step's deadline, shared by everything the function starts.
 #[derive(Clone, Copy)]
-struct Deadline(Option<Instant>);
+pub(crate) struct Deadline(pub(crate) Option<Instant>);
 
 impl Deadline {
-    fn left(self) -> Option<Duration> {
+    pub(crate) fn left(self) -> Option<Duration> {
         self.0.map(|d| d.saturating_duration_since(Instant::now()))
     }
 }
@@ -70,6 +86,7 @@ impl Agent {
         &mut self,
         n: usize,
         section: &str,
+        id: &str,
         a: &Action,
         env: Vec<(String, String)>,
         timeout: Option<Duration>,
@@ -84,17 +101,44 @@ impl Agent {
         }
         let ws = PathBuf::from(&self.job.workspace);
         let found = match &a.source {
-            ActionSource::Local { path } => self.local(&ws, &ws, &format!("./{path}")),
+            ActionSource::Local { path } => self.local(&ws, &ws, &format!("./{path}"), Prefer::Function),
             ActionSource::Oci { reference, digest, file } => self.oci(reference, Some(digest), file.as_deref(), deadline),
+            ActionSource::Git { reference, sha, path } => self.git(reference, Some(sha), path.as_deref(), deadline),
         };
         let found = match found {
             Ok(f) => f,
             Err(ran) => return (ran, vec![]),
         };
         // what it exported is in the job's variables already
-        match self.call(n, section, &found, given, env, deadline, 0) {
+        match self.invoke(n, section, id, &found, given, env, deadline, 0) {
             Ok((outputs, _)) => (Ran::Exit(0), outputs.into_iter().map(|(k, v)| (k, text_of(&v))).collect()),
             Err(ran) => (ran, vec![]),
+        }
+    }
+
+    /// Run a function or an action with the inputs its caller gave: its
+    /// outputs, and what it exported. `id`: the step that runs it.
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn invoke(
+        &mut self,
+        n: usize,
+        section: &str,
+        id: &str,
+        found: &Found,
+        given: Vec<(String, Value)>,
+        env: Vec<(String, String)>,
+        deadline: Deadline,
+        depth: usize,
+    ) -> Result<Called, Ran> {
+        if depth >= MAX_DEPTH {
+            return Err(Ran::Invalid(format!("functions and actions call each other more than {MAX_DEPTH} deep: a loop?")));
+        }
+        match &found.def {
+            Def::Function(f) => self.call(n, section, found, f, given, env, deadline, depth),
+            Def::Action(a) => {
+                let given = given.into_iter().map(|(k, v)| (k, text_of(&v))).collect();
+                self.composite(n, section, id, found, a, given, env, deadline, depth)
+            }
         }
     }
 
@@ -105,12 +149,12 @@ impl Agent {
         n: usize,
         section: &str,
         found: &Found,
+        f: &Function,
         given: Vec<(String, Value)>,
         mut env: Vec<(String, String)>,
         deadline: Deadline,
         depth: usize,
     ) -> Result<Called, Ran> {
-        let f = &found.function;
         let inputs = forgust_func::inputs(&f.inputs, given).map_err(Ran::Invalid)?;
         let step_files = files::StepFiles::create(&files::base_dir(), self.next_files(n), self.owner())
             .map_err(|e| Ran::Invalid(format!("can't make its output files: {e}")))?;
@@ -189,20 +233,15 @@ impl Agent {
                             }
                         }
                         Call::Func(reference) => {
-                            if depth + 1 >= MAX_DEPTH {
-                                return Err(Ran::Invalid(format!("functions call each other more than {MAX_DEPTH} deep: a loop?")));
-                            }
                             let given = s
                                 .inputs
                                 .iter()
                                 .map(|(k, v)| self.value(v, &fr, &step_env).map(|v| (k.clone(), v)))
                                 .collect::<Result<Vec<_>, _>>()
                                 .map_err(|e| Ran::Invalid(format!("`{}.inputs`: {e}", s.name)))?;
-                            let inner = self.resolve(found, reference, deadline).map_err(|ran| match ran {
-                                Ran::Invalid(e) => Ran::Invalid(format!("`{}`: {e}", s.name)),
-                                other => other,
-                            })?;
-                            let (outs, inner_exported) = self.call(n, section, &inner, given, step_env, deadline, depth + 1)?;
+                            let inner = self.resolve(found, reference, deadline);
+                            let (outs, inner_exported) =
+                                self.run_uses(n, section, &s.name, &s.name, inner, given, step_env, deadline, depth + 1)?;
                             // what the function it called exported, this one's next steps see too
                             env.extend(inner_exported.iter().cloned());
                             exported.extend(inner_exported);
@@ -232,7 +271,7 @@ impl Agent {
     }
 
     /// Step-files numbers for functions' files, apart from the steps' own.
-    fn next_files(&mut self, n: usize) -> usize {
+    pub(crate) fn next_files(&mut self, n: usize) -> usize {
         self.files_seq += 1;
         (n + 1) * 1_000_000 + self.files_seq
     }
@@ -289,23 +328,42 @@ impl Agent {
     /// The function a `func:` of `caller` names.
     fn resolve(&mut self, caller: &Found, reference: &str, deadline: Deadline) -> Result<Found, Ran> {
         match FuncRef::parse(reference).map_err(Ran::Invalid)? {
-            FuncRef::Local { path } => self.local(&caller.root, &caller.dir, &path),
-            FuncRef::Oci { image, file } => {
-                let digest = image.split_once('@').map(|(_, d)| d.to_owned());
-                self.oci(&image, digest.as_deref(), file.as_deref(), deadline)
-            }
+            FuncRef::Local { path } => self.local(&caller.root, &caller.dir, &path, Prefer::Function),
+            FuncRef::Oci { image, file } => self.oci_ref(&image, file.as_deref(), deadline),
         }
+    }
+
+    /// A function of an OCI image named by a reference (pinned when it has a digest).
+    pub(crate) fn oci_ref(&mut self, image: &str, file: Option<&str>, deadline: Deadline) -> Result<Found, Ran> {
+        let digest = image.split_once('@').map(|(_, d)| d.to_owned());
+        self.oci(image, digest.as_deref(), file, deadline)
     }
 
     /// A function of an OCI image: `file` in it, or its `func.yml`.
     fn oci(&mut self, reference: &str, digest: Option<&str>, file: Option<&str>, deadline: Deadline) -> Result<Found, Ran> {
-        let dir = self.fetch(reference, digest, deadline)?;
-        self.read_function(&dir, &dir, file)
+        let dir = self.fetch(reference, digest, deadline, FetchKind::Oci)?;
+        self.read_def(&dir, &dir, file, Prefer::Function)
     }
 
-    /// A function on this file system, inside `root`: a folder with a
-    /// `func.yml`, or the definition file itself.
-    fn local(&self, root: &Path, from: &Path, path: &str) -> Result<Found, Ran> {
+    /// An action of a git repository at a commit (asked of the runner, which
+    /// has the server pin it when `sha` is None): `path` in it, or its root.
+    pub(crate) fn git(&mut self, reference: &str, sha: Option<&str>, path: Option<&str>, deadline: Deadline) -> Result<Found, Ran> {
+        if let Some(p) = path
+            && (p.starts_with('/') || p.split('/').any(|seg| seg.is_empty() || seg == "." || seg == ".."))
+        {
+            return Err(Ran::Invalid(format!("`{reference}`: `{p}` isn't a folder of the repository")));
+        }
+        let repo = self.fetch(reference, sha.filter(|s| !s.is_empty()), deadline, FetchKind::Git)?;
+        let dir = path.map_or_else(|| repo.clone(), |p| repo.join(p));
+        if !dir.is_dir() {
+            return Err(Ran::Invalid(format!("`{reference}`: no folder `{}` in the repository", path.unwrap_or("."))));
+        }
+        self.read_def(&repo, &dir, None, Prefer::Action)
+    }
+
+    /// A function or an action on this file system, inside `root`: a folder
+    /// with a `func.yml` or an `action.yml`, or the definition file itself.
+    pub(crate) fn local(&self, root: &Path, from: &Path, path: &str, prefer: Prefer) -> Result<Found, Ran> {
         let no_such = || Ran::Invalid(format!("`{path}`: no such folder"));
         let p = if path.starts_with('/') { PathBuf::from(path) } else { from.join(path) };
         // links followed, it must still be inside: nothing else is read for a step
@@ -317,34 +375,35 @@ impl Agent {
         if is_file {
             let dir = p.parent().map_or_else(|| PathBuf::from("/"), Path::to_path_buf);
             let name = p.file_name().map(|n| n.to_string_lossy().into_owned());
-            return self.read_function(root, &dir, name.as_deref());
+            return self.read_def(root, &dir, name.as_deref(), prefer);
         }
         if !p.is_dir() {
             return Err(no_such());
         }
-        if ["action.yml", "action.yaml"].iter().any(|f| p.join(f).is_file())
-            && ![forgust_func::FILE, forgust_func::OLD_FILE].iter().any(|f| p.join(f).is_file())
-        {
-            return Err(Ran::Invalid(format!(
-                "`{path}` is a GitHub action (`action.yml`): those don't run yet, only functions (`func.yml`)"
-            )));
-        }
-        self.read_function(root, &p, None)
+        self.read_def(root, &p, None, prefer)
     }
 
     /// Read the definition in `dir` (inside `root`): `file`, or `func.yml`
-    /// (`step.yml`). A plain file, not a link, inside `root`: the agent may
-    /// read more than the steps' user.
-    fn read_function(&self, root: &Path, dir: &Path, file: Option<&str>) -> Result<Found, Ran> {
+    /// (`step.yml`) or `action.yml` (`action.yaml`), the one `prefer` names
+    /// first. A plain file, not a link, inside `root`: the agent may read
+    /// more than the steps' user.
+    fn read_def(&self, root: &Path, dir: &Path, file: Option<&str>, prefer: Prefer) -> Result<Found, Ran> {
         use std::os::unix::fs::OpenOptionsExt;
+        let functions = [forgust_func::FILE, forgust_func::OLD_FILE];
+        let actions = forgust_func::action::FILES;
+        let names: Vec<&str> = match prefer {
+            Prefer::Function => functions.iter().chain(actions.iter()).copied().collect(),
+            Prefer::Action => actions.iter().chain(functions.iter()).copied().collect(),
+        };
         let path = match file {
             Some(f) => dir.join(f),
-            None => [forgust_func::FILE, forgust_func::OLD_FILE]
+            None => names
                 .iter()
                 .map(|f| dir.join(f))
                 .find(|p| std::fs::symlink_metadata(p).is_ok())
-                .ok_or_else(|| Ran::Invalid(format!("no `{}` in {}", forgust_func::FILE, dir.display())))?,
+                .ok_or_else(|| Ran::Invalid(format!("no `{}` or `{}` in {}", forgust_func::FILE, actions[0], dir.display())))?,
         };
+        let is_action = path.file_name().is_some_and(|n| actions.iter().any(|a| n == *a));
         let cant = |e: String| Ran::Invalid(format!("can't read {}: {e}", path.display()));
         // its folder may be a link (inside `root`); the file itself may not
         let inside = path
@@ -370,19 +429,29 @@ impl Agent {
             use std::io::Read as _;
             f.take(forgust_func::MAX_BYTES as u64 + 1).read_to_string(&mut source).map_err(|e| cant(e.to_string()))?;
         }
-        let function = forgust_func::parse(&source).map_err(|e| Ran::Invalid(format!("{}: {e}", path.display())))?;
+        let def = if is_action {
+            Def::Action(forgust_func::action::parse(&source).map_err(|e| Ran::Invalid(format!("{}: {e}", path.display())))?)
+        } else {
+            Def::Function(forgust_func::parse(&source).map_err(|e| Ran::Invalid(format!("{}: {e}", path.display())))?)
+        };
         let dir = path.parent().map_or_else(|| dir.to_path_buf(), Path::to_path_buf);
-        Ok(Found { dir, root: root.to_path_buf(), function })
+        Ok(Found { dir, root: root.to_path_buf(), def })
     }
 
-    /// A function's folder from an OCI image: asked of the runner, unpacked
-    /// once per digest, read-only for the steps' user. A reference pinned
-    /// earlier in the job (by the pipeline or the runner) stays on that digest.
-    fn fetch(&mut self, reference: &str, digest: Option<&str>, deadline: Deadline) -> Result<PathBuf, Ran> {
+    /// A function's folder from an OCI image, or an action's repository at a
+    /// commit: asked of the runner, unpacked once per digest or commit,
+    /// read-only for the steps' user. A reference pinned earlier in the job
+    /// (by the pipeline or the runner) stays on that digest.
+    fn fetch(&mut self, reference: &str, digest: Option<&str>, deadline: Deadline, kind: FetchKind) -> Result<PathBuf, Ran> {
         let base = functions_base().map_err(|e| Ran::Invalid(format!("can't keep `{reference}`: {e}")))?;
-        let known = digest.map(str::to_owned).or_else(|| self.pinned.get(reference).cloned());
+        let (key, prefix) = match kind {
+            FetchKind::Oci => (reference.to_owned(), ""),
+            FetchKind::Git => (git_key(reference), "git-"),
+        };
+        let folder = |d: &str| format!("{prefix}{}", dir_name(d));
+        let known = digest.map(str::to_owned).or_else(|| self.pinned.get(&key).cloned());
         if let Some(d) = &known {
-            let dir = base.join(dir_name(d));
+            let dir = base.join(folder(d));
             if dir.join(DONE).exists() {
                 return Ok(dir);
             }
@@ -394,9 +463,9 @@ impl Agent {
         let incoming = base.join(format!(".incoming-{}", self.next_files(0)));
         let _ = std::fs::remove_dir_all(&incoming);
         private_dir(&incoming).map_err(|e| Ran::Invalid(format!("can't make a folder for `{reference}`: {e}")))?;
-        self.out.event(&FromAgent::Fetch { reference: reference.to_owned(), digest: known.clone() });
+        self.out.event(&FromAgent::Fetch { reference: reference.to_owned(), digest: known.clone(), kind });
         let kept = self.receive(reference, &incoming, deadline).and_then(|pinned| {
-            let dir = base.join(dir_name(&pinned));
+            let dir = base.join(folder(&pinned));
             if !dir.join(DONE).exists() {
                 let _ = std::fs::remove_dir_all(&dir);
                 std::fs::write(incoming.join(DONE), b"")
@@ -410,7 +479,7 @@ impl Agent {
         let (pinned, dir) = kept?;
         if known.is_none() {
             self.line(&format!("{reference} → {pinned}"));
-            self.pinned.insert(reference.to_owned(), pinned);
+            self.pinned.insert(key, pinned);
         }
         Ok(dir)
     }
@@ -460,18 +529,7 @@ impl Agent {
 
     /// A string of a function with its expressions evaluated, as text.
     fn text(&self, s: &str, fr: &Frame<'_>, env: &[(String, String)]) -> Result<String, String> {
-        let scope = FuncScope { run: RunScope { agent: self, env }, fr };
-        let mut out = String::new();
-        for p in forgust_expr::function_template(s)? {
-            match p {
-                Part::Text(t) => out.push_str(&t),
-                Part::Expr { src, expr } => match forgust_expr::eval(&expr, &scope) {
-                    Ok(v) => out.push_str(&v.to_string()),
-                    Err(e) => return Err(format!("in `${{{{ {src} }}}}`: {e}")),
-                },
-            }
-        }
-        Ok(out)
+        crate::step::render(forgust_expr::function_template(s), &FuncScope { run: RunScope { agent: self, env }, fr })
     }
 
     /// A value of a function (an input it gives, an output) with its
@@ -516,15 +574,6 @@ impl FuncScope<'_> {
     fn json(&self, path: &[String]) -> Option<Value> {
         let p: Vec<&str> = path.iter().map(String::as_str).collect();
         let fr = self.fr;
-        let at = |v: Option<&Value>, rest: &[&str]| -> Value {
-            rest.iter()
-                .try_fold(v.cloned().unwrap_or(Value::Null), |v, k| match v {
-                    Value::Object(mut m) => Some(m.remove(*k).unwrap_or(Value::Null)),
-                    Value::Array(a) => k.parse::<usize>().ok().map(|i| a.get(i).cloned().unwrap_or(Value::Null)),
-                    _ => None,
-                })
-                .unwrap_or(Value::Null)
-        };
         let path_text = |p: &Path| Value::String(p.display().to_string());
         Some(match p.as_slice() {
             ["inputs", name, rest @ ..] => at(fr.inputs.iter().find(|(k, _)| k == name).map(|(_, v)| v), rest),
@@ -555,6 +604,11 @@ impl Scope for FuncScope<'_> {
     fn status(&self, f: &str) -> Result<Val, EvalError> {
         self.run.status(f)
     }
+}
+
+/// The key of a git action in [`Agent::pinned`], apart from OCI references.
+pub(crate) fn git_key(reference: &str) -> String {
+    format!("git {reference}")
 }
 
 /// The marker of a function folder that was unpacked whole.
@@ -593,7 +647,24 @@ fn dir_name(digest: &str) -> String {
     digest.chars().map(|c| if c.is_ascii_alphanumeric() { c } else { '-' }).collect()
 }
 
-fn val_of(v: Value) -> Val {
+/// What `rest` names inside `v` (keys of objects, indexes of arrays); Null
+/// for what isn't there.
+pub(crate) fn at(v: Option<&Value>, rest: &[&str]) -> Value {
+    let mut v = v.unwrap_or(&Value::Null);
+    for k in rest {
+        v = match v {
+            Value::Object(m) => m.get(*k).unwrap_or(&Value::Null),
+            Value::Array(a) => match k.parse::<usize>() {
+                Ok(i) => a.get(i).unwrap_or(&Value::Null),
+                Err(_) => return Value::Null,
+            },
+            _ => return Value::Null,
+        };
+    }
+    v.clone()
+}
+
+pub(crate) fn val_of(v: Value) -> Val {
     match v {
         Value::Null => Val::Null,
         Value::Bool(b) => Val::Bool(b),
@@ -614,7 +685,7 @@ fn json_of(v: Val) -> Value {
 }
 
 /// An output as `steps.<id>.outputs` reads it: text, JSON for a list or a struct.
-fn text_of(v: &Value) -> String {
+pub(crate) fn text_of(v: &Value) -> String {
     match v {
         Value::String(s) => s.clone(),
         Value::Null => String::new(),
@@ -641,5 +712,9 @@ mod tests {
         assert_eq!(text_of(&json!([1, 2])), "[1,2]");
         assert_eq!(text_of(&json!("x")), "x");
         assert_eq!(dir_name("sha256:ab12"), "sha256-ab12");
+        let v = json!({"a": [{"b": 1}]});
+        assert_eq!(at(Some(&v), &["a", "0", "b"]), json!(1));
+        assert_eq!(at(Some(&v), &["a", "x"]), Value::Null);
+        assert_eq!(at(None, &["a"]), Value::Null);
     }
 }

@@ -97,6 +97,16 @@ runner_urls = []                     # other URLs runners reach this server at, 
 # registry.example.com/functions-x); empty: anywhere (./path functions always run)
 action_sources = []
 action_sources_allow_local = false  # true lets them come from registries on private/loopback addresses (SSRF risk)
+# a bare `uses: owner/repo@ref` (GitHub actions) comes from this one place, never a fallback:
+# a forge's URL ("https://github.com"), "self:<group>" (the repository <group>/<owner>-<repo>
+# of this instance, e.g. pull mirrors) or "" (full URLs only: `uses: https://host/owner/repo@ref`)
+# actions_default = "https://github.com"
+# actions_store_max_mb = 2048  # the server's copies of actions' repositories; least recently used go past it
+# `runs-on:` labels that give a job its image when it has none
+# [ci.runs_on_images]
+# ubuntu-latest = "buildpack-deps:noble"
+# "ubuntu-24.04" = "buildpack-deps:noble"
+# "ubuntu-22.04" = "buildpack-deps:jammy"
 
 [registry]
 # the container registry at /v2/ on external_url's host (ADR-0022); Docker talks

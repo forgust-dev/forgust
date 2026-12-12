@@ -11,7 +11,7 @@ mod local;
 mod types;
 
 pub use forgust_diff::{Diff, DiffFile, DiffHunk, DiffLine, DiffLineKind, DiffOptions, FileStat, map_old_line_to_new, parse_unified_diff};
-pub use local::{LocalStorage, LocalStorageConfig, REBASE_PREFIX, replay_rebases};
+pub use local::{LocalStorage, LocalStorageConfig, REBASE_PREFIX, git_slot, outside_git, remote_git, replay_rebases};
 pub use types::*;
 
 use async_trait::async_trait;

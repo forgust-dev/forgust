@@ -111,8 +111,8 @@ later version.
 | `timeout` / `timeout-minutes` | `timeout: 1h 30m` (or `90s`, `2 days`), or a number of minutes. |
 | `retry` | A number up to 2, or `{ max, when }` with `when` from `always`, `script_failure`, `runner_system_failure`, `job_execution_timeout`, `image_pull_failure`, `service_unhealthy`, `runner_interrupted`, `unknown_failure`. |
 | `matrix` | Axes of values; one job per combination, with `include` and `exclude`. |
-| `runs-on` | Runner tags: the job goes to a runner that has them all. |
-| `image` | `rust:1.92`, or `{ name, entrypoint }`. Required here or in `defaults`. |
+| `runs-on` | Runner tags: the job goes to a runner that has them all. A label the instance maps to an image (`ci.runs_on_images`, e.g. `ubuntu-latest`) is no tag: it gives the image of a job that sets none. |
+| `image` | `rust:1.92`, or `{ name, entrypoint }`. Required here or in `defaults`, unless a `runs-on` label stands for one. |
 | `services` | Containers next to the job, keyed by host name: an image, or `{ image, env, command, entrypoint, ports, health, options }`. |
 | `env` | The job's variables. |
 | `checkout` | `true` (default), `false`, or `{ depth: N }` (`0`: the whole history). |
@@ -130,8 +130,9 @@ must report healthy before the first step; the job fails if it doesn't.
 jobs:
   build:
     cache:
-      key: { files: [Cargo.lock], prefix: cargo }   # or a plain key: deps
+      key: { files: ["**/Cargo.lock"], prefix: cargo }   # or a plain key: deps
       paths: [target]
+      fallback-keys: [cargo-]   # else the newest cache whose key starts so
     steps: [{ run: cargo build --release }]
     artifacts:
       paths: [target/release/app]
@@ -151,7 +152,10 @@ jobs:
   `paths`, and don't have to be in it.
 - **Caches** are restored after checkout and saved after `after:` steps
   (`policy`: `pull-push` by default, `pull`, `push`). A `files:` key (up to
-  two files) changes whenever those files change in the commit. A cache
+  32 paths or patterns: `**/Cargo.lock`, `!` to leave some out; at most
+  1,000 matching files) changes whenever those files change in the commit.
+  When the key has no cache yet, `fallback-keys` (up to 10, tried in order)
+  restore the newest cache whose key starts with one of them. A cache
   is kept on the runner's host and, unless the runner says otherwise, on
   the server too, so every runner starts warm. Pipelines of protected
   branches and tags never share caches with the others. A cache that can't
@@ -170,15 +174,18 @@ jobs:
 | `timeout` / `timeout-minutes` | |
 | `continue-on-error` | `true`: a failure doesn't fail the job. |
 
-A step can instead call a function: `uses:` with `with:` for its inputs
-(and `id`, `name`, `if`, `env`, `timeout`, `continue-on-error` as above).
+A step can instead call a function or an action: `uses:` with `with:` for
+its inputs (and `id`, `name`, `if`, `env`, `timeout`, `continue-on-error`
+as above).
 
 ```yaml
 steps:
+  - uses: actions/checkout@v4                     # the runner's own checkout
   - id: lint
-    uses: registry.example.com/functions/ruff:1   # func.yml at the image's root
+    uses: registry.example.com/functions/ruff:1   # a function: func.yml at the image's root
     with: { args: check --output-format=github }
-  - uses: ./ci/notify                             # func.yml in this folder of the checkout
+  - uses: astral-sh/setup-uv@v6                   # a GitHub action, from the instance's source
+  - uses: ./ci/notify                             # func.yml or action.yml in this folder of the checkout
     with: { message: "lint said ${{ steps.lint.outputs.summary }}" }
 ```
 
@@ -215,8 +222,37 @@ variables of the steps after. A struct or array used inside text is written
 as JSON. This is the expression language above, not GitLab's: its other
 functions and operators aren't there.
 
-Git references, `builtin://` functions, GitHub actions (`action.yml`) and
-container actions are refused with a message: they come in a later version.
+Git references of functions and `builtin://` functions are refused with
+a message.
+
+### Actions
+
+A GitHub-style action is a folder of a git repository with an
+`action.yml`. Composite actions (`runs.using: composite`) run now;
+container actions (`runs.using: docker`, `uses: docker://…`) come next,
+JavaScript actions after them: both are refused with a message.
+
+| `uses:` | |
+|---|---|
+| `owner/repo@ref`, `owner/repo/path@ref` | From the instance's default source, `ci.actions_default`: github.com unless the administrator chose a group of this instance (`self:<group>`, e.g. mirrors), or no default at all (then write a full URL). It is one place, never a search: a repository of the same name elsewhere is never used instead. |
+| `https://host/group/repo@ref` | Exactly that repository, on any forge. When the action is in a folder, put it after `//`: `https://host/group/repo//path/to/action@v1` (forges nest groups: only you know where the repository ends). |
+
+The version is pinned to its commit when the pipeline is created, so a
+retry runs the same action; a commit (`@` and 40 hex) is used as is. The
+server fetches the repository once and the runners download it from the
+server; the job page lists each action with its commit. An action an
+action uses is pinned when the job reaches it, and listed too.
+`ci.action_sources` applies to actions as to functions.
+
+These actions are the runner's own steps, whatever the source; an input
+the table doesn't name is refused, never ignored:
+
+| Action | Becomes | Inputs |
+|---|---|---|
+| `actions/checkout` | The job's checkout, at that place (the job then has no other). | `fetch-depth` (1 by default, `0`: the whole history); `persist-credentials`, `clean`, `show-progress`, `set-safe-directory` change nothing. |
+| `actions/cache`, `actions/cache/restore`, `actions/cache/save` | A cache restored there and, for `actions/cache`, saved after the job's steps when they succeeded. | `key`: text, values known when the pipeline is created, `runner.os`, and at its end one `hashFiles(…)` of up to 32 workspace paths or patterns (`**/Cargo.lock`, `!` to leave some out); `restore-keys`: one start of an older key a line, as `key` but without `hashFiles`; `path`: workspace paths, `!` to leave one out. Outputs `cache-hit` (the key itself was there) and `cache-matched-key`. |
+| `actions/upload-artifact` | The paths join the job's artifacts, uploaded when the job ends: a job's uploads share one `if:` (`success()`, `failure()`, `always()`). | `name` (`artifact` by default), `path`, `retention-days`; `compression-level` changes nothing. |
+| `actions/download-artifact` | The artifacts of the jobs it `needs`: those that uploaded `name`, or all. They are unpacked where they were, in the workspace. | `name`, `path` (`.` only). |
 
 ### Expressions
 

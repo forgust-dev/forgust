@@ -1,13 +1,16 @@
-//! The agent running action steps (`func.yml` functions), as a process fed
+//! The agent running action steps (`func.yml` functions, composite GitHub
+//! actions), as a process fed
 //! by a stand-in runner: no container, the workspace and the functions in a
 //! temporary folder.
 
+use std::collections::HashMap;
 use std::io::{Read, Write};
 use std::path::Path;
 use std::process::{Command, Stdio};
+use std::time::Duration;
 
-use forgust_runner_protocol::agent::{AgentFrame, AgentJob, Decoder, FromAgent, ToAgent};
-use forgust_runner_protocol::job::{Action, ActionSource, Shell, Step, StepKind, StepVar, Text, When};
+use forgust_runner_protocol::agent::{AgentFrame, AgentJob, Decoder, FetchKind, FromAgent, ToAgent};
+use forgust_runner_protocol::job::{Action, ActionSource, EnvVar, Shell, Step, StepKind, StepVar, Text, When};
 use forgust_runner_protocol::message::Outcome;
 
 /// What the agent said: its log, its events, and the fetches it asked for.
@@ -68,9 +71,58 @@ fn action(id: &str, source: ActionSource, with: &[(&str, &str)]) -> Step {
     step(id, StepKind::Action(Action { source, with }))
 }
 
+/// The stand-in runner's answer to a `Fetch`.
+enum Reply {
+    /// The files and the digest (or commit), at once.
+    Now(Vec<u8>, String),
+    /// It can't.
+    Nothing,
+    /// The files and the digest, this long after.
+    Late(Duration, Vec<u8>, String),
+    /// A cancel at once, then the files and the digest this long after.
+    CancelThenLate(Duration, Vec<u8>, String),
+}
+
+/// How the stand-in runner answers a `Fetch`: reference, digest, kind.
+type Fetcher<'a> = dyn FnMut(&str, Option<&str>, FetchKind) -> Reply + 'a;
+
+/// What the stand-in runner does: answers fetches, and sends a restore
+/// step's cache (None: a miss) when the step starts.
+struct Setup<'a> {
+    steps: Vec<Step>,
+    env: Vec<EnvVar>,
+    fetch: Box<Fetcher<'a>>,
+    caches: HashMap<String, Option<Vec<u8>>>,
+    /// The key the runner names for a restore step's cache (a fallback's).
+    cache_keys: HashMap<String, String>,
+}
+
+impl<'a> Setup<'a> {
+    fn new(steps: Vec<Step>) -> Self {
+        Self { steps, env: vec![], fetch: Box::new(|_, _, _| Reply::Nothing), caches: HashMap::new(), cache_keys: HashMap::new() }
+    }
+}
+
 /// Run `steps` in `dir/ws`; `fetch` answers each `Fetch` with a tar and a
 /// digest (or None: it can't).
 fn run(dir: &Path, steps: Vec<Step>, mut fetch: impl FnMut(&str, Option<&str>) -> Option<(Vec<u8>, String)>) -> Ran {
+    let mut setup = Setup::new(steps);
+    setup.fetch = Box::new(move |r, d, _| match fetch(r, d) {
+        Some((tar, digest)) => Reply::Now(tar, digest),
+        None => Reply::Nothing,
+    });
+    run_with(dir, setup)
+}
+
+/// What the writer thread sends the agent, in order: a message, raw bytes,
+/// or a pause.
+enum Out {
+    Line(ToAgent),
+    Bytes(Vec<u8>),
+    Wait(Duration),
+}
+
+fn run_with(dir: &Path, mut setup: Setup<'_>) -> Ran {
     let ws = dir.join("ws");
     std::fs::create_dir_all(&ws).unwrap();
     let tmp = dir.join("tmp");
@@ -84,25 +136,44 @@ fn run(dir: &Path, steps: Vec<Step>, mut fetch: impl FnMut(&str, Option<&str>) -
         .unwrap();
     let mut stdin = child.stdin.take().unwrap();
     let mut stdout = child.stdout.take().unwrap();
+    let mut env = vec![EnvVar { name: "PATH".into(), value: std::env::var("PATH").unwrap(), masked: false, file: false }];
+    env.append(&mut setup.env);
+    let restores: HashMap<String, bool> = setup.steps.iter().map(|s| (s.id.clone(), matches!(s.kind, StepKind::RestoreCache(_)))).collect();
     let job = AgentJob {
         workspace: ws.display().to_string(),
-        env: vec![forgust_runner_protocol::job::EnvVar {
-            name: "PATH".into(),
-            value: std::env::var("PATH").unwrap(),
-            masked: false,
-            file: false,
-        }],
+        env,
         runtime_env: vec![],
         token: "fgjt-test-token".into(),
         user: None,
-        steps,
+        steps: setup.steps,
     };
-    let line = |stdin: &mut std::process::ChildStdin, m: &ToAgent| {
-        let mut s = serde_json::to_string(m).unwrap();
-        s.push('\n');
-        stdin.write_all(s.as_bytes()).unwrap();
+    // one writer, in order: a late answer holds back what comes after it, as one runner's pipe does
+    let (tx, rx) = std::sync::mpsc::channel::<Out>();
+    let writer = std::thread::spawn(move || {
+        for o in rx {
+            let ok = match o {
+                Out::Line(m) => {
+                    let mut s = serde_json::to_string(&m).unwrap();
+                    s.push('\n');
+                    stdin.write_all(s.as_bytes())
+                }
+                Out::Bytes(b) => stdin.write_all(&b),
+                Out::Wait(d) => {
+                    std::thread::sleep(d);
+                    Ok(())
+                }
+            };
+            if ok.is_err() {
+                break;
+            }
+        }
+    });
+    let send_tar = |tx: &std::sync::mpsc::Sender<Out>, tar: Vec<u8>| {
+        tx.send(Out::Line(ToAgent::Data { len: tar.len() })).unwrap();
+        tx.send(Out::Bytes(tar)).unwrap();
+        tx.send(Out::Line(ToAgent::DataEnd)).unwrap();
     };
-    line(&mut stdin, &ToAgent::Start(job));
+    tx.send(Out::Line(ToAgent::Start(job))).unwrap();
     let mut decoder = Decoder::default();
     let mut ran = Ran { log: String::new(), events: vec![] };
     let mut buf = vec![0; 64 * 1024];
@@ -117,16 +188,34 @@ fn run(dir: &Path, steps: Vec<Step>, mut fetch: impl FnMut(&str, Option<&str>) -
                 AgentFrame::Log(b) => ran.log.push_str(&String::from_utf8_lossy(&b)),
                 AgentFrame::Data(_) => {}
                 AgentFrame::Event(e) => {
-                    if let FromAgent::Fetch { reference, digest } = &e {
-                        match fetch(reference, digest.as_deref()) {
-                            Some((tar, d)) => {
-                                line(&mut stdin, &ToAgent::Data { len: tar.len() });
-                                stdin.write_all(&tar).unwrap();
-                                line(&mut stdin, &ToAgent::DataEnd);
-                                line(&mut stdin, &ToAgent::Fetched { digest: Some(d) });
+                    match &e {
+                        FromAgent::Fetch { reference, digest, kind } => match (setup.fetch)(reference, digest.as_deref(), *kind) {
+                            Reply::Now(tar, d) => {
+                                send_tar(&tx, tar);
+                                tx.send(Out::Line(ToAgent::Fetched { digest: Some(d) })).unwrap();
                             }
-                            None => line(&mut stdin, &ToAgent::Fetched { digest: None }),
+                            Reply::Nothing => tx.send(Out::Line(ToAgent::Fetched { digest: None })).unwrap(),
+                            Reply::Late(after, tar, d) => {
+                                tx.send(Out::Wait(after)).unwrap();
+                                send_tar(&tx, tar);
+                                tx.send(Out::Line(ToAgent::Fetched { digest: Some(d) })).unwrap();
+                            }
+                            Reply::CancelThenLate(after, tar, d) => {
+                                tx.send(Out::Line(ToAgent::Cancel)).unwrap();
+                                tx.send(Out::Wait(after)).unwrap();
+                                send_tar(&tx, tar);
+                                tx.send(Out::Line(ToAgent::Fetched { digest: Some(d) })).unwrap();
+                            }
+                        },
+                        FromAgent::StepStarted { id } if restores.get(id).copied().unwrap_or(false) => {
+                            match setup.caches.get(id).cloned().flatten() {
+                                Some(tar) => send_tar(&tx, tar),
+                                None => tx.send(Out::Line(ToAgent::DataEnd)).unwrap(),
+                            }
+                            let matched_key = setup.cache_keys.get(id).cloned();
+                            tx.send(Out::Line(ToAgent::TransferDone { ok: true, matched_key })).unwrap();
                         }
+                        _ => {}
                     }
                     let last = matches!(e, FromAgent::Done { .. });
                     ran.events.push(e);
@@ -137,7 +226,8 @@ fn run(dir: &Path, steps: Vec<Step>, mut fetch: impl FnMut(&str, Option<&str>) -
             }
         }
     }
-    drop(stdin);
+    drop(tx);
+    let _ = writer.join();
     child.wait().unwrap();
     ran
 }
@@ -268,7 +358,7 @@ fn a_tag_is_fetched_once_per_job() {
 fn what_goes_wrong_is_said() {
     let dir = tempfile::tempdir().unwrap();
     write(&dir.path().join("ws/greet/func.yml"), GREET);
-    write(&dir.path().join("ws/gh/action.yml"), "runs: {using: composite, steps: []}\n");
+    write(&dir.path().join("ws/gh/action.yml"), "runs: {using: node24, main: index.js}\n");
     let ran = run(
         dir.path(),
         vec![
@@ -290,7 +380,7 @@ fn what_goes_wrong_is_said() {
     }
     assert!(ran.log.contains("input `who` is required"), "{}", ran.log);
     assert!(ran.log.contains("input `nope`: this function takes times, who"), "{}", ran.log);
-    assert!(ran.log.contains("is a GitHub action"), "{}", ran.log);
+    assert!(ran.log.contains("JavaScript actions (`runs.using: node24`) run in a later version"), "{}", ran.log);
     assert!(ran.log.contains("`r.example/f/x:1` couldn't be fetched"), "{}", ran.log);
 }
 
@@ -415,4 +505,283 @@ fn a_definition_outside_or_behind_a_link_is_not_read() {
     assert!(ran.log.contains("it is a link"), "{}", ran.log);
     assert!(ran.log.contains("`./../outside` is outside"), "{}", ran.log);
     assert!(!ran.log.contains("-ran"), "{}", ran.log);
+}
+
+// ---------------------------------------------------------------- GitHub actions
+
+const SHA: &str = "0123456789abcdef0123456789abcdef01234567";
+
+fn git(reference: &str, path: Option<&str>) -> ActionSource {
+    ActionSource::Git { reference: reference.into(), sha: SHA.into(), path: path.map(Into::into) }
+}
+
+fn var(name: &str, value: &str) -> EnvVar {
+    EnvVar { name: name.into(), value: value.into(), masked: false, file: false }
+}
+
+#[test]
+fn a_composite_action_from_git_runs_its_steps_and_the_actions_they_use() {
+    let dir = tempfile::tempdir().unwrap();
+    let repo = tar(&[(
+        "greet/action.yml",
+        r#"
+name: Greet
+inputs:
+  who: { required: true }
+  greeting: { default: "hello from ${{ github.actor }}" }
+outputs:
+  said: { value: "${{ steps.say.outputs.text }}" }
+  inner: { value: "${{ steps.inner.outputs.twice }}" }
+runs:
+  using: composite
+  steps:
+    - id: say
+      shell: sh
+      run: |
+        echo "${{ inputs.greeting }}, ${{ inputs.who }} ($INPUT_WHO) in $(basename "$GITHUB_ACTION_PATH") as $GITHUB_ACTION"
+        echo "text=${{ inputs.greeting }} ${{ inputs.who }}" >> "$GITHUB_OUTPUT"
+        echo "SET_BY_ACTION=yes" >> "$GITHUB_ENV"
+    - id: inner
+      uses: acme/inner@v2
+      with: { n: 21 }
+    - name: after inner
+      shell: sh
+      run: echo "inner said ${{ steps.inner.outputs.twice }} and env $SET_BY_ACTION"
+"#,
+        false,
+    )]);
+    let inner = tar(&[(
+        "action.yml",
+        "inputs: {n: {}}\noutputs:\n  twice: {value: '${{ steps.t.outputs.v }}'}\nruns:\n  using: composite\n  steps:\n    - id: t\n      shell: sh\n      run: echo \"v=$((${{ inputs.n }} * 2))\" >> \"$GITHUB_OUTPUT\"\n",
+        false,
+    )]);
+    let mut fetches = Vec::new();
+    let mut setup = Setup::new(vec![
+        action("g", git("acme/tools/greet@v1", Some("greet")), &[("who", "world")]),
+        run_step("after", "echo \"said ${{ steps.g.outputs.said }} / ${{ steps.g.outputs.inner }} / $SET_BY_ACTION\""),
+    ]);
+    setup.env = vec![var("GITHUB_ACTOR", "alice")];
+    setup.fetch = Box::new(|r, d, k| {
+        fetches.push((r.to_owned(), d.map(str::to_owned), k));
+        match r {
+            "acme/tools/greet@v1" => Reply::Now(repo.clone(), SHA.into()),
+            "acme/inner@v2" => Reply::Now(inner.clone(), "b".repeat(40)),
+            _ => Reply::Nothing,
+        }
+    });
+    let ran = run_with(dir.path(), setup);
+    assert_eq!(ran.done(), &FromAgent::success(), "{}", ran.log);
+    assert_eq!(
+        fetches,
+        [("acme/tools/greet@v1".to_owned(), Some(SHA.to_owned()), FetchKind::Git), ("acme/inner@v2".to_owned(), None, FetchKind::Git),]
+    );
+    assert!(ran.log.contains("hello from alice, world (world) in greet as g"), "{}", ran.log);
+    assert!(ran.log.contains(&format!("acme/inner@v2 → {}", "b".repeat(40))), "{}", ran.log);
+    assert!(ran.log.contains("inner said 42 and env yes"), "{}", ran.log);
+    assert!(ran.log.contains("said hello from alice world / 42 / yes"), "{}", ran.log);
+}
+
+#[test]
+fn an_action_names_a_folder_of_a_repository_by_its_url() {
+    let dir = tempfile::tempdir().unwrap();
+    let outer =
+        tar(&[("action.yml", "runs:\n  using: composite\n  steps:\n    - uses: https://code.example.com/g/sub/r//lint/rust@v1\n", false)]);
+    let inner = tar(&[
+        ("action.yml", "runs:\n  using: composite\n  steps:\n    - {shell: sh, run: echo at the root}\n", false),
+        ("lint/rust/action.yml", "runs:\n  using: composite\n  steps:\n    - {shell: sh, run: echo in the folder}\n", false),
+    ]);
+    let mut setup = Setup::new(vec![action("o", git("acme/outer@v1", None), &[])]);
+    setup.fetch = Box::new(|r, _, _| match r {
+        "acme/outer@v1" => Reply::Now(outer.clone(), SHA.into()),
+        "https://code.example.com/g/sub/r//lint/rust@v1" => Reply::Now(inner.clone(), "c".repeat(40)),
+        _ => Reply::Nothing,
+    });
+    let ran = run_with(dir.path(), setup);
+    assert_eq!(ran.done(), &FromAgent::success(), "{}", ran.log);
+    assert!(ran.log.contains("in the folder"), "{}", ran.log);
+    assert!(!ran.log.contains("at the root"), "{}", ran.log);
+}
+
+#[test]
+fn a_local_action_reads_the_github_context_and_writes_a_summary() {
+    let dir = tempfile::tempdir().unwrap();
+    write(
+        &dir.path().join("ws/.github/actions/info/action.yml"),
+        "runs:\n  using: composite\n  steps:\n    - shell: sh\n      run: |\n        echo \"repo=${{ github.repository }} pr=${{ github.event.pull_request.number }} ws=${{ github.workspace == env.GITHUB_WORKSPACE }} os=${{ runner.os }}\"\n        echo '## From the action' >> \"$GITHUB_STEP_SUMMARY\"\n",
+    );
+    let mut setup = Setup::new(vec![
+        action("info", ActionSource::Local { path: ".github/actions/info".into() }, &[]),
+        run_step("sum", "echo '| a | b |' >> \"$GITHUB_STEP_SUMMARY\"; echo \"tools in $RUNNER_TOOL_CACHE\""),
+    ]);
+    setup.env = vec![
+        var("GITHUB_REPOSITORY", "acme/app"),
+        EnvVar { name: "GITHUB_EVENT_PATH".into(), value: r#"{"pull_request": {"number": 7}}"#.into(), masked: false, file: true },
+    ];
+    let ran = run_with(dir.path(), setup);
+    assert_eq!(ran.done(), &FromAgent::success(), "{}", ran.log);
+    assert!(ran.log.contains("repo=acme/app pr=7 ws=true os=Linux"), "{}", ran.log);
+    assert_eq!(ran.log.matches("Summary").count(), 2, "{}", ran.log);
+    assert!(ran.log.contains("_summary[collapsed=true]"), "{}", ran.log);
+    assert!(ran.log.contains("## From the action") && ran.log.contains("| a | b |"), "{}", ran.log);
+    assert!(ran.log.contains("tools in ") && ran.log.contains("forgust-tool-cache"), "{}", ran.log);
+}
+
+#[test]
+fn a_failed_step_of_an_action_skips_the_next_unless_they_ask() {
+    let dir = tempfile::tempdir().unwrap();
+    write(
+        &dir.path().join("ws/a/action.yml"),
+        r#"runs:
+  using: composite
+  steps:
+    - id: soft
+      shell: sh
+      run: exit 2
+      continue-on-error: true
+    - shell: sh
+      run: echo "soft was ${{ steps.soft.outcome }}/${{ steps.soft.conclusion }}"
+    - id: hard
+      shell: sh
+      run: exit 3
+    - shell: sh
+      run: echo never-printed
+    - if: failure()
+      shell: sh
+      run: echo cleanup-ran
+"#,
+    );
+    let ran = run_with(dir.path(), Setup::new(vec![action("a", ActionSource::Local { path: "a".into() }, &[])]));
+    assert_eq!(ran.ended("a"), Outcome::Failed);
+    assert!(ran.log.contains("soft was failure/success"), "{}", ran.log);
+    assert!(!ran.log.contains("never-printed"), "{}", ran.log);
+    assert!(ran.log.contains("cleanup-ran"), "{}", ran.log);
+    assert!(ran.log.contains("exited with code 3"), "{}", ran.log);
+}
+
+#[test]
+fn what_an_action_cant_do_is_said() {
+    let dir = tempfile::tempdir().unwrap();
+    let composite = |step: &str| format!("runs:\n  using: composite\n  steps:\n    - {step}\n");
+    write(&dir.path().join("ws/docker/action.yml"), "runs: {using: docker, image: Dockerfile}\n");
+    write(&dir.path().join("ws/needs/action.yml"), "inputs: {token: {required: true}}\nruns: {using: composite, steps: []}\n");
+    write(&dir.path().join("ws/secret/action.yml"), &composite("{shell: sh, run: 'echo ${{ secrets.X }}'}"));
+    write(&dir.path().join("ws/container/action.yml"), &composite("{uses: 'docker://alpine'}"));
+    write(&dir.path().join("ws/shim/action.yml"), &composite("{uses: actions/checkout@v4}"));
+    let ids = ["docker", "needs", "secret", "container", "shim"];
+    let steps = ids
+        .iter()
+        .map(|id| {
+            let mut s = action(id, ActionSource::Local { path: (*id).into() }, &[]);
+            s.continue_on_error = true;
+            s
+        })
+        .collect();
+    let ran = run_with(dir.path(), Setup::new(steps));
+    for id in ids {
+        assert_eq!(ran.ended(id), Outcome::Failed, "{id}: {}", ran.log);
+    }
+    for said in [
+        "Docker actions (`runs.using: docker`) run in a later version",
+        "input `token` is required",
+        "`secrets` isn't available in an action",
+        "`docker://alpine`: Docker actions run in a later version",
+        "`actions/checkout@v4` isn't supported inside an action yet",
+    ] {
+        assert!(ran.log.contains(said), "{said}: {}", ran.log);
+    }
+}
+
+fn restore(id: &str) -> Step {
+    use forgust_runner_protocol::job::{Cache, Paths};
+    step(
+        id,
+        StepKind::RestoreCache(Cache {
+            key: "deps-non_protected".into(),
+            files: Paths { paths: vec!["deps".into()], exclude: vec![] },
+            fallback_keys: vec!["de".into()],
+        }),
+    )
+}
+
+#[test]
+fn a_restored_cache_says_whether_it_was_there() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut setup = Setup::new(vec![
+        restore("hit"),
+        restore("miss"),
+        run_step("after", "echo \"hit=${{ steps.hit.outputs.cache-hit }} miss=${{ steps.miss.outputs.cache-hit }}\"; cat deps/x"),
+    ]);
+    setup.caches.insert("hit".into(), Some(tar(&[("deps/x", "cached\n", false)])));
+    // the runner names what it restored, without its scope
+    setup.cache_keys.insert("hit".into(), "deps".into());
+    setup.caches.insert("miss".into(), None);
+    let ran = run_with(dir.path(), setup);
+    assert_eq!(ran.done(), &FromAgent::success(), "{}", ran.log);
+    assert!(ran.log.contains("hit=true miss=false"), "{}", ran.log);
+    assert!(ran.log.contains("cached"), "{}", ran.log);
+}
+
+#[test]
+fn a_cache_restored_from_a_fallback_is_no_hit() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut setup = Setup::new(vec![
+        restore("exact"),
+        restore("fallback"),
+        restore("miss"),
+        run_step(
+            "after",
+            "echo \"exact=${{ steps.exact.outputs.cache-hit }}/${{ steps.exact.outputs.cache-matched-key }} \
+             fallback=${{ steps.fallback.outputs.cache-hit }}/${{ steps.fallback.outputs.cache-matched-key }} \
+             miss=${{ steps.miss.outputs.cache-hit }}/${{ steps.miss.outputs.cache-matched-key }}\"",
+        ),
+    ]);
+    setup.caches.insert("exact".into(), Some(tar(&[("deps/x", "1\n", false)])));
+    setup.cache_keys.insert("exact".into(), "deps".into());
+    setup.caches.insert("fallback".into(), Some(tar(&[("deps/y", "2\n", false)])));
+    setup.cache_keys.insert("fallback".into(), "deps-older".into());
+    setup.caches.insert("miss".into(), None);
+    let ran = run_with(dir.path(), setup);
+    assert_eq!(ran.done(), &FromAgent::success(), "{}", ran.log);
+    assert!(ran.log.contains("exact=true/deps fallback=false/deps-older miss=false/"), "{}", ran.log);
+}
+
+#[test]
+fn a_fetch_takes_no_longer_than_its_step_and_what_comes_late_is_dropped() {
+    let dir = tempfile::tempdir().unwrap();
+    let slow = tar(&[("func.yml", "spec: {}\n---\nrun:\n  - name: s\n    script: echo slow-ran\n", false), ("stray", "x", false)]);
+    let mut fetching =
+        action("slow", ActionSource::Oci { reference: "r.example/f/slow:1".into(), digest: "sha256:51".into(), file: None }, &[]);
+    fetching.timeout_secs = Some(1);
+    fetching.continue_on_error = true;
+    let mut setup = Setup::new(vec![fetching, restore("cache"), run_step("after", "cat deps/x; ls")]);
+    setup.fetch = Box::new(move |_, _, _| Reply::Late(Duration::from_secs(3), slow.clone(), "sha256:51".into()));
+    setup.caches.insert("cache".into(), Some(tar(&[("deps/x", "from-the-cache\n", false)])));
+    let ran = run_with(dir.path(), setup);
+    assert_eq!(ran.ended("slow"), Outcome::Failed, "{}", ran.log);
+    assert!(ran.log.contains("Step `slow` timed out"), "{}", ran.log);
+    assert!(!ran.log.contains("slow-ran"), "{}", ran.log);
+    // the late function's files went nowhere; the cache came whole
+    assert_eq!(ran.done(), &FromAgent::success(), "{}", ran.log);
+    assert!(ran.log.contains("from-the-cache"), "{}", ran.log);
+    assert!(!dir.path().join("ws/stray").exists() && !dir.path().join("ws/func.yml").exists());
+}
+
+#[test]
+fn a_cancel_during_a_fetch_leaves_nothing_for_a_later_transfer() {
+    let dir = tempfile::tempdir().unwrap();
+    let late = tar(&[("func.yml", "spec: {}\n---\nrun:\n  - name: s\n    script: echo late-ran\n", false), ("stray", "x", false)]);
+    let mut always = restore("cache");
+    always.when = When::Always;
+    let mut setup = Setup::new(vec![
+        action("f", ActionSource::Oci { reference: "r.example/f/late:1".into(), digest: "sha256:1a".into(), file: None }, &[]),
+        always,
+    ]);
+    setup.fetch = Box::new(move |_, _, _| Reply::CancelThenLate(Duration::from_secs(1), late.clone(), "sha256:1a".into()));
+    setup.caches.insert("cache".into(), Some(tar(&[("deps/x", "from-the-cache\n", false)])));
+    let ran = run_with(dir.path(), setup);
+    assert_eq!(ran.done(), &FromAgent::canceled(), "{}", ran.log);
+    assert_eq!(ran.ended("f"), Outcome::Canceled);
+    assert_eq!(ran.ended("cache"), Outcome::Success, "{}", ran.log);
+    assert_eq!(std::fs::read_to_string(dir.path().join("ws/deps/x")).unwrap(), "from-the-cache\n");
+    assert!(!dir.path().join("ws/stray").exists() && !ran.log.contains("late-ran"), "{}", ran.log);
 }

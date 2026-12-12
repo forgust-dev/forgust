@@ -1,0 +1,40 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "WITH sized AS (\n             SELECT url, sha, (sum(bytes) OVER (ORDER BY last_used_at DESC, url, sha))::bigint AS running\n               FROM ci_action_repos WHERE bytes IS NOT NULL\n           )\n           UPDATE ci_action_repos r SET bytes = NULL\n             FROM sized o\n            WHERE r.url = o.url AND r.sha = o.sha AND o.running > $1::bigint\n         RETURNING r.url, r.sha",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "url",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "ci_action_repos",
+            "name": "url"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "sha",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "ci_action_repos",
+            "name": "sha"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Int8"
+      ]
+    },
+    "nullable": [
+      false,
+      false
+    ]
+  },
+  "hash": "60bcf5b4f8a563ff74a57cc1a44ec68fdd78635530d33884b60ba0f2450ff9fc"
+}

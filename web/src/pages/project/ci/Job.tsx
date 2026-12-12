@@ -300,28 +300,36 @@ function Timings({ j }: { j: S["JobDetail"] }) {
   );
 }
 
-/** The functions (`uses:`) a workflow job runs from registries, with the digest each was
- *  pinned to: when the pipeline was created, or by the runner for one a function called by tag. */
+/** What a workflow job's `uses:` run, pinned: functions from registries to their digest, actions
+ *  from git repositories to their commit; when the pipeline was created, or as the job ran for
+ *  one a function or an action called by tag. */
 function Functions({ j }: { j: S["JobDetail"] }) {
   const nested = j.actions.filter((a) => a.nested).length;
+  const actions = j.actions.filter((a) => a.kind === "action").length;
+  const title = actions === 0 ? "Functions" : actions === j.actions.length ? "Actions" : "Actions and functions";
   return (
     <details className="artifacts small">
       <summary>
-        Functions · {plural(j.actions.length, "pinned", "pinned")}
-        {nested > 0 ? `, ${nested} by the runner` : ""}
+        {title} · {plural(j.actions.length, "pinned", "pinned")}
+        {nested > 0 ? `, ${nested} as the job ran` : ""}
       </summary>
       <dl className="pins">
-        {j.actions.map((a) => (
-          <div key={`${a.nested}-${a.reference}`}>
-            <dt className="ellipsis mono" title={a.reference}>
-              {a.reference}
-            </dt>
-            <dd className="mono" title={a.nested ? `${a.digest}: called by another function, pinned as the job ran` : a.digest}>
-              {a.digest.slice(0, 19)}
-              {a.nested && <span className="muted"> · nested</span>}
-            </dd>
-          </div>
-        ))}
+        {j.actions.map((a) => {
+          // a commit reads best short, a digest after its `sha256:`
+          const short = a.kind === "action" ? a.digest.slice(0, 12) : a.digest.slice(0, 19);
+          const from = a.url ? ` from ${a.url}` : "";
+          return (
+            <div key={`${a.nested}-${a.reference}`}>
+              <dt className="ellipsis mono" title={`${a.reference}${from}`}>
+                {a.reference}
+              </dt>
+              <dd className="mono" title={a.nested ? `${a.digest}${from}: called by another one, pinned as the job ran` : `${a.digest}${from}`}>
+                {short}
+                {a.nested && <span className="muted"> · nested</span>}
+              </dd>
+            </div>
+          );
+        })}
       </dl>
     </details>
   );

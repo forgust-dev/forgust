@@ -28,6 +28,7 @@ fn ctx(event: Event, git_ref: GitRef) -> Context {
         inputs: IndexMap::new(),
         base_ref: None,
         head_ref: None,
+        runs_on_images: Default::default(),
     }
 }
 
@@ -269,7 +270,7 @@ concurrency: { group: "ci-${{ ref }}", cancel-in-progress: true }
 defaults: { image: "rust:1.94" }
 jobs:
   test:
-    cache: [{ key: cargo, paths: [target], fallback-keys: [main] }]
+    cache: [{ key: cargo, paths: [target] }]
     steps: [{ run: cargo test }]
     artifacts: { reports: { junit: report.xml, sast: gl-sast.json } }
   deploy:
@@ -279,18 +280,17 @@ jobs:
     );
     assert!(e.0.iter().all(|e| e.kind == ErrorKind::Unsupported), "{e}");
     let keys: Vec<&str> = e.0.iter().map(|e| e.path.as_str()).collect();
-    assert_eq!(keys, ["concurrency", "jobs.test.cache[0].fallback-keys", "jobs.test.artifacts.reports.sast", "jobs.deploy.environment"]);
-    assert!(e.to_string().contains(":7:44: jobs.test.cache[0].fallback-keys: not supported yet: `fallback-keys`"), "{e}");
+    assert_eq!(keys, ["concurrency", "jobs.test.artifacts.reports.sast", "jobs.deploy.environment"]);
 
     // valid, but planned only once the runner can run it
     let wf = ok(
-        "on: push\ndefaults: { image: alpine }\njobs:\n  t:\n    steps:\n      - uses: astral-sh/setup-uv@v6\n      - run: echo ${{ needs.b.outputs.v }}\n",
+        "on: push\ndefaults: { image: alpine }\njobs:\n  t:\n    steps:\n      - uses: docker://alpine:3\n      - run: echo ${{ needs.b.outputs.v }}\n",
     );
     let e = plan(&wf, &push("main")).unwrap_err();
     assert!(e.0.iter().all(|e| e.kind == ErrorKind::Unsupported), "{e}");
     let text = e.to_string();
     assert!(
-        text.contains(":6:9: jobs.t.steps[0].uses: not supported yet: `uses: astral-sh/setup-uv@v6`: GitHub and container actions run in a later version"),
+        text.contains(":6:9: jobs.t.steps[0].uses: not supported yet: `uses: docker://alpine:3`: container actions run in a later version"),
         "{text}"
     );
     assert!(text.contains("`needs.b.outputs.v` (job outputs come in a later milestone)"), "{text}");
@@ -608,4 +608,313 @@ jobs:
     let text = plan(&wf, &push("main")).unwrap_err().to_string();
     assert!(text.contains("jobs.t.cache[0].key: `a/b`: a cache key has no `/`"), "{text}");
     assert!(text.contains("jobs.t.cache[2]: another cache of this job has the key `k`"), "{text}");
+}
+
+fn steps_of(job: &PlannedJob) -> Vec<(&str, &StepKind)> {
+    job.steps.iter().map(|s| (s.id.as_str(), &s.kind)).collect()
+}
+
+#[test]
+fn github_actions_are_git_action_steps() {
+    use forgust_runner_protocol::job::{Action, ActionSource};
+    let sha = "0123456789abcdef0123456789abcdef01234567";
+    let wf = ok(&format!(
+        r#"
+on: push
+defaults: {{ image: alpine }}
+jobs:
+  t:
+    steps:
+      - id: uv
+        uses: astral-sh/setup-uv@v6
+        with: {{ version: "${{{{ vars.DEPLOY }}}}" }}
+      - uses: aws-actions/configure/ec2@{sha}
+      - uses: https://code.example.com/group/sub/tools//lint/rust@v1
+"#
+    ));
+    let jobs = plan(&wf, &push("main")).unwrap();
+    let sources: Vec<&ActionSource> = jobs[0]
+        .steps
+        .iter()
+        .filter_map(|s| match &s.kind {
+            StepKind::Action(Action { source, .. }) => Some(source),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(
+        sources,
+        [
+            &ActionSource::Git { reference: "astral-sh/setup-uv@v6".into(), sha: String::new(), path: None },
+            // a commit is already pinned
+            &ActionSource::Git { reference: format!("aws-actions/configure/ec2@{sha}"), sha: sha.into(), path: Some("ec2".into()) },
+            &ActionSource::Git {
+                reference: "https://code.example.com/group/sub/tools//lint/rust@v1".into(),
+                sha: String::new(),
+                path: Some("lint/rust".into())
+            },
+        ]
+    );
+    let uv = jobs[0].steps.iter().find(|s| s.id == "uv").unwrap();
+    let StepKind::Action(a) = &uv.kind else { panic!() };
+    assert_eq!((a.with[0].name.as_str(), a.with[0].value.as_plain()), ("version", Some("yes")));
+    assert_eq!(uv.name, "Run astral-sh/setup-uv@v6");
+}
+
+#[test]
+fn checkout_and_cache_are_the_runner_s_own_steps() {
+    let wf = ok(r#"
+on: push
+defaults: { image: rust }
+jobs:
+  t:
+    steps:
+      - uses: actions/checkout@v4
+        with: { fetch-depth: 0, persist-credentials: false }
+      - id: deps
+        uses: actions/cache@v4
+        with:
+          key: ${{ runner.os }}-cargo-${{ hashFiles('**/Cargo.lock', '!vendor/**') }}
+          restore-keys: |
+            ${{ runner.os }}-cargo-
+            ${{ runner.os }}-
+          path: |
+            target
+            !target/tmp
+      - run: cargo test
+      - uses: actions/cache/save@v4
+        with: { key: "tools-${{ vars.DEPLOY }}", path: tools }
+"#);
+    let jobs = plan(&wf, &push("main")).unwrap();
+    let steps = steps_of(&jobs[0]);
+    let ids: Vec<&str> = steps.iter().map(|(id, _)| *id).collect();
+    // no implicit checkout: the step is where the workflow put it; the save after every step
+    assert_eq!(ids, ["step-1", "deps", "step-3", "step-4", "deps-save"]);
+    let StepKind::Checkout(c) = steps[0].1 else { panic!("{:?}", steps[0]) };
+    assert_eq!((c.depth, c.sha.as_str()), (None, "0123abcd"));
+    let (StepKind::RestoreCache(r), StepKind::SaveCache(s)) = (steps[1].1, steps[4].1) else { panic!() };
+    // the save takes no fallbacks
+    assert_eq!((&r.key, &r.files), (&s.key, &s.files));
+    assert_eq!(r.key, "Linux-cargo");
+    assert_eq!(r.fallback_keys, ["Linux-cargo-", "Linux-"]);
+    assert!(s.fallback_keys.is_empty());
+    assert_eq!((r.files.paths.as_slice(), r.files.exclude.as_slice()), (&["target".to_string()][..], &["target/tmp".to_string()][..]));
+    // the server adds the hash of Cargo.lock to both
+    assert_eq!(
+        jobs[0].cache_files,
+        [
+            ("deps".to_string(), vec!["**/Cargo.lock".to_string(), "!vendor/**".to_string()]),
+            ("deps-save".to_string(), vec!["**/Cargo.lock".to_string(), "!vendor/**".to_string()])
+        ]
+    );
+    let StepKind::SaveCache(tools) = steps[3].1 else { panic!() };
+    assert_eq!(tools.key, "tools-yes");
+    assert_eq!(jobs[0].steps[4].when, When::Success);
+
+    // the default depth is GitHub's: 1
+    let wf = ok("on: push\ndefaults: { image: alpine }\njobs:\n  t:\n    steps: [{ uses: actions/checkout@v4 }]\n");
+    let jobs = plan(&wf, &push("main")).unwrap();
+    assert!(matches!(&jobs[0].steps[0].kind, StepKind::Checkout(c) if c.depth == Some(1)));
+}
+
+#[test]
+fn artifacts_go_by_name_from_the_needed_jobs() {
+    let wf = ok(r#"
+on: push
+defaults: { image: alpine }
+jobs:
+  build:
+    matrix: { target: [x86, arm] }
+    steps:
+      - run: make
+      - uses: actions/upload-artifact@v4
+        with: { name: "bin-${{ matrix.target }}", path: "out/${{ matrix.target }}", retention-days: 3 }
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: logs, path: logs }
+  docs:
+    steps:
+      - run: make docs
+      - uses: actions/upload-artifact@v4
+        with: { path: site }
+  test:
+    needs: [build, docs]
+    steps:
+      - uses: actions/download-artifact@v4
+        with: { name: bin-arm }
+      - uses: actions/download-artifact@v4
+"#);
+    let e = plan(&wf, &push("main")).unwrap_err();
+    // one archive a job: its uploads go when the job ends, with one `if:`
+    assert!(e.to_string().contains("its uploads need the same `if:`"), "{e}");
+
+    let wf = ok(&wf_src_without_logs());
+    let jobs = plan(&wf, &push("main")).unwrap();
+    let build_arm = jobs.iter().find(|j| j.name == "build (arm)").unwrap();
+    let up = build_arm.steps.iter().find_map(|s| match &s.kind {
+        StepKind::UploadArtifacts(a) => Some(a),
+        _ => None,
+    });
+    let up = up.expect("an upload when the job ends");
+    assert_eq!(up.archive.as_ref().unwrap().paths, ["out/arm"]);
+    assert_eq!(up.expire_in.as_deref(), Some("3 days"));
+    let test = jobs.iter().find(|j| j.name == "test").unwrap();
+    let froms: Vec<Vec<&str>> = test
+        .steps
+        .iter()
+        .filter_map(|s| match &s.kind {
+            StepKind::DownloadArtifacts { from } => Some(from.iter().map(|f| f.name.as_str()).collect()),
+            _ => None,
+        })
+        .collect();
+    // by name: the one leg that uploaded it; without: every needed job's
+    assert_eq!(froms, [vec!["build (arm)"], vec!["build (x86)", "build (arm)", "docs"]]);
+
+    // a name no needed job uploads
+    let wf = ok(
+        "on: push\ndefaults: { image: alpine }\njobs:\n  a:\n    steps: [{ uses: actions/upload-artifact@v4, with: { name: x, path: x } }]\n  b:\n    needs: [a]\n    steps: [{ uses: actions/download-artifact@v4, with: { name: y } }]\n",
+    );
+    let e = plan(&wf, &push("main")).unwrap_err();
+    assert!(e.to_string().contains("no job this one needs uploads an artifact named `y`"), "{e}");
+}
+
+fn wf_src_without_logs() -> String {
+    r#"
+on: push
+defaults: { image: alpine }
+jobs:
+  build:
+    matrix: { target: [x86, arm] }
+    steps:
+      - run: make
+      - uses: actions/upload-artifact@v4
+        with: { name: "bin-${{ matrix.target }}", path: "out/${{ matrix.target }}", retention-days: 3 }
+  docs:
+    steps:
+      - run: make docs
+      - uses: actions/upload-artifact@v4
+        with: { path: site }
+  test:
+    needs: [build, docs]
+    steps:
+      - uses: actions/download-artifact@v4
+        with: { name: bin-arm }
+      - uses: actions/download-artifact@v4
+"#
+    .into()
+}
+
+#[test]
+fn what_a_shim_can_t_do_is_refused_by_name() {
+    let wf = ok(r#"
+on: push
+defaults: { image: alpine }
+jobs:
+  t:
+    steps:
+      - uses: actions/checkout@v4
+        with: { ref: main, submodules: true }
+      - uses: actions/cache@v4
+        with: { key: k, path: "~/.cargo" }
+      - uses: actions/cache@v4
+        with: { key: "${{ hashFiles('../Cargo.lock') }}", path: target, restore-keys: "${{ hashFiles('Cargo.lock') }}" }
+      - uses: actions/checkout@v4
+        env: { X: "1" }
+      - uses: actions/upload-artifact@v4
+        if: env.X == 'z'
+        with: { path: x }
+      - uses: actions/download-artifact@v4
+        with: { path: elsewhere, merge-multiple: true }
+"#);
+    let e = plan(&wf, &push("main")).unwrap_err().to_string();
+    for want in [
+        "input `ref` of `actions/checkout` isn't supported yet",
+        "input `submodules` of `actions/checkout` isn't supported yet",
+        "workspace paths or patterns written out, e.g. `hashFiles('**/Cargo.lock')`",
+        "`env:` changes nothing for `actions/checkout`",
+        "its `if:` may be `success()`, `failure()` or `always()` only",
+        "input `merge-multiple` of `actions/download-artifact` isn't supported yet",
+    ] {
+        assert!(e.contains(want), "{want}\n{e}");
+    }
+    let wf = ok(
+        "on: push\ndefaults: { image: alpine }\njobs:\n  t:\n    steps: [{ uses: actions/cache@v4, with: { key: k, path: \"~/.cargo\" } }]\n",
+    );
+    let e = plan(&wf, &push("main")).unwrap_err().to_string();
+    assert!(e.contains("`~/.cargo` in `path` of `actions/cache`: only files of the workspace are kept"), "{e}");
+    let wf = ok(
+        "on: push\ndefaults: { image: alpine }\njobs:\n  t:\n    steps: [{ uses: actions/download-artifact@v4, with: { path: out } }]\n",
+    );
+    let e = plan(&wf, &push("main")).unwrap_err().to_string();
+    assert!(e.contains("artifacts are unpacked where they were"), "{e}");
+}
+
+#[test]
+fn runs_on_labels_can_stand_for_an_image() {
+    let src = "on: push\njobs:\n  t:\n    runs-on: [ubuntu-latest, gpu]\n    steps: [{ run: make }]\n  u:\n    runs-on: ubuntu-latest\n    image: rust\n    steps: [{ run: make }]\n";
+    let wf = ok(src);
+    let mut c = push("main");
+    c.runs_on_images.insert("ubuntu-latest".into(), "buildpack-deps:noble".into());
+    let jobs = plan(&wf, &c).unwrap();
+    // the alias picks the image and is no runner tag; other labels stay tags
+    assert_eq!((jobs[0].image.name.as_str(), jobs[0].runs_on.as_slice()), ("buildpack-deps:noble", &["gpu".to_string()][..]));
+    // with `image:` the alias supplies nothing: it stays a tag, so only a
+    // runner that carries it takes the job
+    assert_eq!((jobs[1].image.name.as_str(), jobs[1].runs_on.as_slice()), ("rust", &["ubuntu-latest".to_string()][..]));
+    // only the alias that supplies the image is dropped
+    let two = ok("on: push\njobs:\n  t:\n    runs-on: [ubuntu-latest, ubuntu-22.04]\n    steps: [{ run: make }]\n");
+    c.runs_on_images.insert("ubuntu-22.04".into(), "buildpack-deps:jammy".into());
+    let jobs = plan(&two, &c).unwrap();
+    assert_eq!((jobs[0].image.name.as_str(), jobs[0].runs_on.as_slice()), ("buildpack-deps:noble", &["ubuntu-22.04".to_string()][..]));
+    // without the alias the job has no image
+    let e = plan(&wf, &push("main")).unwrap_err().to_string();
+    assert!(e.contains("no image: set `image:` (this instance maps no `runs-on` label to an image)"), "{e}");
+    let mut c = push("main");
+    c.runs_on_images.insert("ubuntu-24.04".into(), "buildpack-deps:noble".into());
+    let e = plan(&wf, &c).unwrap_err().to_string();
+    assert!(e.contains("or a `runs-on` label this instance maps to one: `ubuntu-24.04`"), "{e}");
+    // nothing at all is still a parse error
+    assert!(errs("on: push\njobs:\n  t:\n    steps: [{ run: make }]\n").to_string().contains("no image"));
+}
+
+#[test]
+fn a_cache_falls_back_to_older_keys() {
+    let wf = ok(r#"
+on: push
+defaults: { image: rust }
+jobs:
+  t:
+    cache:
+      - key: { files: ["**/Cargo.lock", "!fuzz/**"], prefix: "cargo-${{ github.ref_name }}" }
+        paths: [target]
+        fallback-keys: ["cargo-${{ github.ref_name }}-", cargo-main-]
+    steps: [{ run: cargo test }]
+"#);
+    let jobs = plan(&wf, &push("main")).unwrap();
+    let steps = steps_of(&jobs[0]);
+    let restore = steps.iter().find_map(|(_, k)| match k {
+        StepKind::RestoreCache(c) => Some(c),
+        _ => None,
+    });
+    let save = steps.iter().find_map(|(_, k)| match k {
+        StepKind::SaveCache(c) => Some(c),
+        _ => None,
+    });
+    let (restore, save) = (restore.unwrap(), save.unwrap());
+    assert_eq!(restore.key, "cargo-main");
+    assert_eq!(restore.fallback_keys, ["cargo-main-", "cargo-main-"]);
+    assert!(save.fallback_keys.is_empty());
+    assert!(jobs[0].cache_files.iter().all(|(_, f)| f == &["**/Cargo.lock".to_string(), "!fuzz/**".to_string()]));
+
+    // a fallback is a start of a key: never empty, never a path
+    for (bad, said) in [("\"\"", "a fallback key is empty"), ("a/b", "a cache key has no `/`")] {
+        let wf = ok(&format!(
+            "on: push\ndefaults: {{ image: alpine }}\njobs:\n  t:\n    cache: [{{ key: k, paths: [t], fallback-keys: [{bad}] }}]\n    steps: [{{ run: x }}]\n"
+        ));
+        let e = plan(&wf, &push("main")).unwrap_err();
+        assert!(e.to_string().contains(said), "{said}: {e}");
+    }
+    let e = errs(
+        "on: push\ndefaults: { image: alpine }\njobs:\n  t:\n    cache: [{ key: { files: [\"!/etc/x\"] }, paths: [t] }]\n    steps: [{ run: x }]\n",
+    );
+    assert!(e.to_string().contains("files to hash are in the workspace"), "{e}");
 }

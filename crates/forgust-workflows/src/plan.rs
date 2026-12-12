@@ -4,8 +4,12 @@
 //!
 //! Runtime expressions (`steps`, `env`, `secrets`, `job`, `runner`, the
 //! status functions) are checked here and left for the step agent, as
-//! source. What the runner can't run yet (actions, job outputs) is refused
-//! here with "not supported yet", rather than failing on the runner.
+//! source. What the runner can't run yet (container actions, job outputs)
+//! is refused here with "not supported yet", rather than failing on the
+//! runner. `actions/checkout`, `actions/cache` and the artifact actions
+//! become the runner's own steps (`shims`).
+
+use std::collections::BTreeMap;
 
 use forgust_runner_protocol::job::{self as proto, EnvVar, Piece, Shell, StepKind, StepVar, When};
 use indexmap::IndexMap;
@@ -14,6 +18,7 @@ use serde::{Deserialize, Serialize};
 use crate::error::{Error, Errors, Pos};
 use crate::expr::{self, EvalError, Expr, Moment, Part, Scope, Val};
 use crate::model::*;
+use crate::shims::{self, JobShims};
 use crate::trigger::{Event, GitRef};
 
 /// Most jobs one matrix may expand into.
@@ -41,6 +46,68 @@ pub struct Context {
     /// For a merge request: its target and source branches.
     pub base_ref: Option<String>,
     pub head_ref: Option<String>,
+    /// `runs-on` labels the instance maps to an image (`ci.runs_on_images`),
+    /// e.g. `ubuntu-latest`: the image of a job that names none. They are
+    /// aliases, never runner tags.
+    pub runs_on_images: BTreeMap<String, String>,
+}
+
+impl Context {
+    /// Its `github` context.
+    pub fn github(&self) -> GitHub<'_> {
+        GitHub {
+            event_name: self.event.name(),
+            git_ref: &self.git_ref,
+            sha: &self.sha,
+            repository: &self.repository,
+            server_url: &self.server_url,
+            actor: &self.actor,
+            base_ref: self.base_ref.as_deref(),
+            head_ref: self.head_ref.as_deref(),
+        }
+    }
+}
+
+/// What a pipeline's `github` context holds from its creation on: what a
+/// workflow reads as `${{ github.NAME }}`, and what the server gives each
+/// of its jobs as `GITHUB_<NAME>` (with what only a job has: its run, its
+/// attempt…).
+pub struct GitHub<'a> {
+    /// [`Event::name`].
+    pub event_name: &'a str,
+    pub git_ref: &'a GitRef,
+    pub sha: &'a str,
+    pub repository: &'a str,
+    pub server_url: &'a str,
+    pub actor: &'a str,
+    pub base_ref: Option<&'a str>,
+    pub head_ref: Option<&'a str>,
+}
+
+impl GitHub<'_> {
+    /// Its fields, by name.
+    pub fn fields(&self) -> [(&'static str, String); 12] {
+        let r = self.git_ref;
+        [
+            ("ref", r.full()),
+            ("ref_name", r.short().to_owned()),
+            ("ref_type", (if matches!(r, GitRef::Tag(_)) { "tag" } else { "branch" }).to_owned()),
+            ("sha", self.sha.to_owned()),
+            ("event_name", self.event_name.to_owned()),
+            ("repository", self.repository.to_owned()),
+            ("repository_owner", self.repository.rsplit_once('/').map_or("", |(o, _)| o).to_owned()),
+            ("server_url", self.server_url.to_owned()),
+            ("actor", self.actor.to_owned()),
+            ("triggering_actor", self.actor.to_owned()),
+            ("base_ref", self.base_ref.unwrap_or_default().to_owned()),
+            ("head_ref", self.head_ref.unwrap_or_default().to_owned()),
+        ]
+    }
+
+    /// One field; None for one it doesn't hold.
+    pub fn get(&self, name: &str) -> Option<String> {
+        self.fields().into_iter().find(|(k, _)| *k == name).map(|(_, v)| v)
+    }
 }
 
 /// One job of the pipeline, ready to be stored and, later, sent to a runner.
@@ -201,33 +268,21 @@ impl Scope for PlanScope<'_> {
                     None => invalid(format!("`{name}`: no `{k}` in this job's matrix")),
                 },
             },
-            ("github", Some(k)) => leaf(match k {
-                "ref" => ctx.git_ref.full(),
-                "ref_name" => ctx.git_ref.short().to_owned(),
-                "ref_type" => (if matches!(ctx.git_ref, GitRef::Tag(_)) { "tag" } else { "branch" }).to_owned(),
-                "sha" => ctx.sha.clone(),
-                "event_name" => ctx.event.name().to_owned(),
-                "repository" => ctx.repository.clone(),
-                "repository_owner" => ctx.repository.rsplit_once('/').map_or("", |(o, _)| o).to_owned(),
-                "server_url" => ctx.server_url.clone(),
-                "actor" | "triggering_actor" => ctx.actor.clone(),
-                "base_ref" => ctx.base_ref.clone().unwrap_or_default(),
-                "head_ref" => ctx.head_ref.clone().unwrap_or_default(),
-                _ => {
-                    return Err(EvalError::Unsupported(format!("`{name}` (this part of the `github` context isn't filled yet)")));
-                }
-            }),
+            ("github", Some(k)) => match ctx.github().get(k) {
+                Some(v) => leaf(v),
+                None => Err(EvalError::Unsupported(format!("`{name}` (this part of the `github` context isn't filled yet)"))),
+            },
             (ctx_name, None) => invalid(format!("`{ctx_name}` alone has no value: write `{ctx_name}.NAME`")),
             _ => invalid(format!("unknown `{name}`")),
         }
     }
 }
 
-struct Planner<'a> {
-    wf: &'a Workflow,
-    ctx: &'a Context,
-    inputs: IndexMap<String, String>,
-    errs: Vec<Error>,
+pub(crate) struct Planner<'a> {
+    pub(crate) wf: &'a Workflow,
+    pub(crate) ctx: &'a Context,
+    pub(crate) inputs: IndexMap<String, String>,
+    pub(crate) errs: Vec<Error>,
 }
 
 impl Planner<'_> {
@@ -244,7 +299,7 @@ impl Planner<'_> {
 
     /// A text with the expressions known now filled in; one only known
     /// while the job runs is refused.
-    fn render(&mut self, t: &Text, matrix: Option<&[(String, String)]>) -> Option<String> {
+    pub(crate) fn render(&mut self, t: &Text, matrix: Option<&[(String, String)]>) -> Option<String> {
         match self.runtime_text(t, matrix, Reads::Nothing)? {
             proto::Text::Plain(s) => Some(s),
             // runtime_text refused them
@@ -326,7 +381,7 @@ impl Planner<'_> {
         Some(proto::Image { name, entrypoint: spec.entrypoint.clone(), credentials: None })
     }
 
-    fn job(&mut self, job: &Job, combo: Option<&[(String, String)]>) -> Option<(PlannedJob, Option<When>)> {
+    fn job(&mut self, job: &Job, combo: Option<&[(String, String)]>) -> Option<(PlannedJob, Option<When>, Shimmed)> {
         let path = format!("jobs.{}", job.key);
         let mut status_when = None;
         if let Some(c) = &job.condition {
@@ -350,24 +405,38 @@ impl Planner<'_> {
             _ => job.when,
         };
 
-        let spec = job.image.as_ref().or(self.wf.defaults.image.as_ref());
-        let image = match spec {
-            Some(s) => self.image(s, combo),
-            None => {
-                self.errs.push(Error::invalid(job.pos, &path, "no image"));
-                None
-            }
-        };
         let runs_on_src = if job.runs_on.is_empty() { &self.wf.defaults.runs_on } else { &job.runs_on };
-        let mut runs_on = Vec::new();
+        let mut labels = Vec::new();
         for t in runs_on_src {
             if let Some(tag) = self.render(t, combo) {
                 let tag = tag.trim().to_owned();
-                if !tag.is_empty() && !runs_on.contains(&tag) {
-                    runs_on.push(tag);
+                if !tag.is_empty() && !labels.contains(&tag) {
+                    labels.push(tag);
                 }
             }
         }
+        // the alias that supplies the image is no runner tag; with `image:`,
+        // every label stays one (a runner must carry it)
+        let spec = job.image.as_ref().or(self.wf.defaults.image.as_ref());
+        let alias = if spec.is_none() { labels.iter().position(|l| self.ctx.runs_on_images.contains_key(l)) } else { None };
+        let alias = alias.map(|i| labels.remove(i));
+        let runs_on = labels;
+        let image = match (spec, alias) {
+            (Some(s), _) => self.image(s, combo),
+            (None, Some(alias)) => {
+                Some(proto::Image { name: self.ctx.runs_on_images[&alias].clone(), entrypoint: None, credentials: None })
+            }
+            (None, None) => {
+                let known: Vec<&str> = self.ctx.runs_on_images.keys().map(String::as_str).collect();
+                let msg = if known.is_empty() {
+                    "no image: set `image:` (this instance maps no `runs-on` label to an image)".to_owned()
+                } else {
+                    format!("no image: set `image:`, or a `runs-on` label this instance maps to one: `{}`", known.join("`, `"))
+                };
+                self.errs.push(Error::invalid(job.pos, &path, msg));
+                None
+            }
+        };
 
         let mut services = Vec::new();
         for s in &job.services {
@@ -397,24 +466,14 @@ impl Planner<'_> {
 
         let mut steps = Vec::new();
         let mut taken: Vec<String> = job.steps.iter().chain(&job.after).filter_map(|s| s.id.clone()).collect();
-        if job.checkout.enabled {
+        let checks_out = job
+            .steps
+            .iter()
+            .chain(&job.after)
+            .any(|s| matches!(&s.kind, StepSpecKind::Uses { action, .. } if shims::find(action) == Some(shims::Shim::Checkout)));
+        if job.checkout.enabled && !checks_out {
             let id = fresh_id("checkout", &mut taken);
-            steps.push(proto::Step {
-                id,
-                name: "Checkout".into(),
-                kind: StepKind::Checkout(proto::Checkout {
-                    url: self.ctx.clone_url.clone(),
-                    sha: self.ctx.sha.clone(),
-                    git_ref: self.ctx.git_ref.full(),
-                    depth: job.checkout.depth,
-                }),
-                env: vec![],
-                working_directory: None,
-                timeout_secs: None,
-                when: When::Success,
-                condition: None,
-                continue_on_error: false,
-            });
+            steps.push(transfer_step(id, "Checkout".into(), StepKind::Checkout(self.checkout(job.checkout.depth)), When::Success));
         }
         let mut cache_files = Vec::new();
         let mut caches = Vec::new();
@@ -441,12 +500,16 @@ impl Planner<'_> {
         let all = job.steps.iter().map(|s| (s, false)).chain(job.after.iter().map(|s| (s, true)));
         // the ids a step's expressions may read: those of the steps before it
         let mut earlier: Vec<String> = Vec::new();
+        let mut shimmed = JobShims::default();
         for (i, (s, after)) in all.enumerate() {
-            if let Some(step) = self.step(s, combo, &mut taken, &earlier, i + 1, after) {
+            if let Some(step) = self.step(s, combo, &mut taken, &earlier, i + 1, after, &mut shimmed) {
                 steps.push(step);
             }
             earlier.extend(s.id.clone());
         }
+        // `actions/cache`'s post steps, in reverse order as GitHub runs them
+        steps.extend(std::mem::take(&mut shimmed.saves).into_iter().rev());
+        cache_files.append(&mut shimmed.cache_files);
         for (i, (c, cache)) in caches.into_iter().enumerate() {
             if c.policy.pushes() {
                 let id = fresh_id(&format!("cache-save-{}", i + 1), &mut taken);
@@ -454,14 +517,38 @@ impl Planner<'_> {
                     cache_files.push((id.clone(), files.clone()));
                 }
                 let name = format!("Save cache {}", cache_label(c, &cache));
+                // saving takes no fallbacks
+                let cache = proto::Cache { fallback_keys: vec![], ..cache };
                 steps.push(transfer_step(id, name, StepKind::SaveCache(cache), on_outcome(c.when)));
             }
         }
-        if let Some(a) = &job.artifacts
-            && let Some(artifacts) = self.artifacts(a, combo)
-        {
+        let mut artifacts = match &job.artifacts {
+            Some(a) => self.artifacts(a, combo).map(|art| (art, a.when)),
+            None => None,
+        };
+        let uploaded: Vec<String> = shimmed.uploads.iter().map(|u| u.name.clone()).collect();
+        for u in std::mem::take(&mut shimmed.uploads) {
+            let (art, when) =
+                artifacts.get_or_insert_with(|| (proto::Artifacts { archive: None, reports: vec![], expire_in: None }, u.when));
+            let clash = if *when != u.when {
+                Some("the job's artifacts are uploaded once, when it ends: its uploads need the same `if:`")
+            } else if u.expire_in.is_some() && art.expire_in.is_some() && art.expire_in != u.expire_in {
+                Some("the job's artifacts are kept as one archive: its uploads need the same `retention-days`")
+            } else {
+                None
+            };
+            if let Some(m) = clash {
+                self.errs.push(Error::unsupported(u.pos, &format!("{}.uses", u.path), m));
+                continue;
+            }
+            art.expire_in = art.expire_in.take().or(u.expire_in);
+            let archive = art.archive.get_or_insert_with(proto::Paths::default);
+            archive.paths.extend(u.paths.paths);
+            archive.exclude.extend(u.paths.exclude);
+        }
+        if let Some((art, when)) = artifacts {
             let id = fresh_id("artifacts-upload", &mut taken);
-            steps.push(transfer_step(id, "Upload artifacts".into(), StepKind::UploadArtifacts(artifacts), on_outcome(a.when)));
+            steps.push(transfer_step(id, "Upload artifacts".into(), StepKind::UploadArtifacts(art), on_outcome(when)));
         }
 
         let planned = PlannedJob {
@@ -481,7 +568,7 @@ impl Planner<'_> {
             steps,
             cache_files,
         };
-        Some((planned, status_when))
+        Some((planned, status_when, Shimmed { downloads: shimmed.downloads, uploaded }))
     }
 
     fn paths(&mut self, paths: &[Text], exclude: &[Text], combo: Option<&[(String, String)]>) -> Option<proto::Paths> {
@@ -503,7 +590,24 @@ impl Planner<'_> {
             self.errs.push(Error::invalid(at.pos, &at.path, e));
             return None;
         }
-        Some(proto::Cache { key, files: self.paths(&c.paths, &c.exclude, combo)? })
+        let mut fallback_keys = Vec::new();
+        for t in &c.fallback_keys {
+            let k = self.render(t, combo)?.trim().to_owned();
+            if let Err(e) = check_fallback_key(&k) {
+                self.errs.push(Error::invalid(t.pos, &t.path, e));
+                return None;
+            }
+            fallback_keys.push(k);
+        }
+        if fallback_keys.len() > MAX_FALLBACK_KEYS {
+            self.errs.push(Error::invalid(
+                c.pos,
+                &format!("{}.fallback-keys", c.path),
+                format!("at most {MAX_FALLBACK_KEYS} fallback keys"),
+            ));
+            return None;
+        }
+        Some(proto::Cache { key, files: self.paths(&c.paths, &c.exclude, combo)?, fallback_keys })
     }
 
     fn artifacts(&mut self, a: &ArtifactsSpec, combo: Option<&[(String, String)]>) -> Option<proto::Artifacts> {
@@ -516,6 +620,7 @@ impl Planner<'_> {
         Some(proto::Artifacts { archive, reports, expire_in: a.expire_in.clone() })
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn step(
         &mut self,
         s: &StepSpec,
@@ -524,6 +629,7 @@ impl Planner<'_> {
         earlier: &[String],
         n: usize,
         after: bool,
+        shimmed: &mut JobShims,
     ) -> Option<proto::Step> {
         let mut when = if after { When::Always } else { When::Success };
         let mut condition = None;
@@ -536,6 +642,10 @@ impl Planner<'_> {
                 Cond::Runtime(src) => condition = Some(src),
             }
         }
+        let id = match &s.id {
+            Some(id) => id.clone(),
+            None => fresh_id(&format!("step-{n}"), taken),
+        };
         let (kind, default_name) = match &s.kind {
             StepSpecKind::Run { script, shell } => {
                 let script = self.runtime_text(script, combo, Reads::Steps(earlier))?;
@@ -548,21 +658,37 @@ impl Planner<'_> {
                 }
                 (StepKind::Run { script, shell }, format!("Run {label}"))
             }
+            StepSpecKind::Uses { action, with, .. } if let Some(shim) = shims::find(action) => {
+                match self.shim(shim, s, with, combo, &id, taken, when, condition.as_deref(), shimmed)? {
+                    shims::Planned::Step(kind, name) => (kind, name),
+                    shims::Planned::Elsewhere => return None,
+                }
+            }
             StepSpecKind::Uses { action, reference, with } => {
                 use crate::refs::ActionRef;
+                // a commit already is pinned; else the server pins it when it creates the pipeline
+                let commit = |r: &str| {
+                    if r.len() == 40 && r.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b)) {
+                        r.to_owned()
+                    } else {
+                        String::new()
+                    }
+                };
                 let source = match action {
                     ActionRef::Local { path } => proto::ActionSource::Local { path: path.clone() },
-                    // the server pins it when it creates the pipeline
                     ActionRef::Oci { reference, file } => {
                         proto::ActionSource::Oci { reference: reference.clone(), digest: String::new(), file: file.clone() }
                     }
-                    ActionRef::GitHub { .. } | ActionRef::Git { .. } | ActionRef::Docker { .. } => {
+                    ActionRef::GitHub { path, git_ref, .. } | ActionRef::Git { path, git_ref, .. } => {
+                        proto::ActionSource::Git { reference: reference.clone(), sha: commit(git_ref), path: path.clone() }
+                    }
+                    ActionRef::Docker { .. } => {
                         self.errs.push(Error::unsupported(
                             s.pos,
                             &format!("{}.uses", s.path),
                             format!(
-                                "`uses: {reference}`: GitHub and container actions run in a later version; \
-                                 functions (`func.yml`) run now, from `./path` or `registry.host/path:tag`"
+                                "`uses: {reference}`: container actions run in a later version; \
+                                 composite actions (`action.yml`) and functions (`func.yml`) run now"
                             ),
                         ));
                         return None;
@@ -578,10 +704,6 @@ impl Planner<'_> {
         let name = match &s.name {
             Some(t) => self.render(t, combo)?,
             None => default_name,
-        };
-        let id = match &s.id {
-            Some(id) => id.clone(),
-            None => fresh_id(&format!("step-{n}"), taken),
         };
         let working_directory = match s.working_directory.as_ref().or(self.wf.defaults.working_directory.as_ref()) {
             Some(t) => Some(self.render(t, combo)?),
@@ -606,7 +728,7 @@ fn uses_matrix(text: &str) -> bool {
     expr::template(text).is_ok_and(|parts| parts.iter().any(|p| matches!(p, Part::Expr { expr, .. } if expr.uses("matrix"))))
 }
 
-fn fresh_id(base: &str, taken: &mut Vec<String>) -> String {
+pub(crate) fn fresh_id(base: &str, taken: &mut Vec<String>) -> String {
     let mut id = base.to_owned();
     let mut n = 2;
     while taken.contains(&id) {
@@ -656,6 +778,8 @@ pub fn plan(wf: &Workflow, ctx: &Context) -> Result<Vec<PlannedJob>, Errors> {
 
     // key → names of its planned jobs
     let mut planned_names: IndexMap<String, Vec<String>> = IndexMap::new();
+    // planned job → the artifact names its `actions/upload-artifact` steps gave
+    let mut uploads: std::collections::HashMap<String, Vec<String>> = std::collections::HashMap::new();
     let mut out: Vec<PlannedJob> = Vec::new();
     for job in order {
         let combos: Vec<Option<Vec<(String, String)>>> = match &job.matrix {
@@ -670,7 +794,7 @@ pub fn plan(wf: &Workflow, ctx: &Context) -> Result<Vec<PlannedJob>, Errors> {
         };
         let mut names = Vec::new();
         for combo in combos {
-            let Some((mut planned, status)) = p.job(job, combo.as_deref()) else { continue };
+            let Some((mut planned, status, shimmed)) = p.job(job, combo.as_deref()) else { continue };
             // a need with no planned job (its `if:` was false) skips this
             // job too, unless it runs whatever happened
             let mut needs = Vec::new();
@@ -701,6 +825,37 @@ pub fn plan(wf: &Workflow, ctx: &Context) -> Result<Vec<PlannedJob>, Errors> {
                 let step = transfer_step(id, "Download artifacts".into(), StepKind::DownloadArtifacts { from }, When::Success);
                 planned.steps.insert(at.unwrap_or(planned.steps.len()), step);
             }
+            // `actions/download-artifact`: the needed jobs that uploaded that name, or all
+            for d in &shimmed.downloads {
+                let from: Vec<proto::ArtifactSource> = job
+                    .needs
+                    .iter()
+                    .flat_map(|(need, _)| planned_names.get(need).into_iter().flatten())
+                    .filter(|name| {
+                        let up = uploads.get(name.as_str());
+                        let keeps_archive = out.iter().any(|o| {
+                            o.name == **name
+                                && o.steps.iter().any(|s| matches!(&s.kind, StepKind::UploadArtifacts(a) if a.archive.is_some()))
+                        });
+                        match &d.name {
+                            Some(n) => up.is_some_and(|u| u.contains(n)),
+                            None => keeps_archive,
+                        }
+                    })
+                    .map(|name| proto::ArtifactSource { id: 0, name: name.clone() })
+                    .collect();
+                if from.is_empty() {
+                    let msg = match &d.name {
+                        Some(n) => format!("no job this one needs uploads an artifact named `{n}` (`actions/upload-artifact`)"),
+                        None => "no job this one needs keeps artifacts".to_owned(),
+                    };
+                    p.errs.push(Error::invalid(d.pos, &d.path, msg));
+                    continue;
+                }
+                if let Some(step) = planned.steps.iter_mut().find(|s| s.id == d.step_id) {
+                    step.kind = StepKind::DownloadArtifacts { from };
+                }
+            }
             planned.needs = needs;
             if out.iter().any(|o| o.name == planned.name) {
                 p.errs.push(Error::invalid(
@@ -711,6 +866,7 @@ pub fn plan(wf: &Workflow, ctx: &Context) -> Result<Vec<PlannedJob>, Errors> {
                 continue;
             }
             names.push(planned.name.clone());
+            uploads.insert(planned.name.clone(), shimmed.uploaded);
             out.push(planned);
         }
         planned_names.insert(job.key.clone(), names);
@@ -718,7 +874,23 @@ pub fn plan(wf: &Workflow, ctx: &Context) -> Result<Vec<PlannedJob>, Errors> {
     if p.errs.is_empty() { Ok(out) } else { Err(with_file(p.errs)) }
 }
 
-fn transfer_step(id: String, name: String, kind: StepKind, when: When) -> proto::Step {
+/// What a planned job's shims leave for [`plan`]: its downloads, whose jobs
+/// are known once its needs are planned, and the names it uploads.
+pub(crate) struct Shimmed {
+    downloads: Vec<shims::Download>,
+    uploaded: Vec<String>,
+}
+
+impl Planner<'_> {
+    /// A checkout of the pipeline's commit, `depth` commits deep (None: all).
+    pub(crate) fn checkout(&self, depth: Option<u32>) -> proto::Checkout {
+        proto::Checkout { url: self.ctx.clone_url.clone(), sha: self.ctx.sha.clone(), git_ref: self.ctx.git_ref.full(), depth }
+    }
+}
+
+/// A step the runner does itself (a checkout, a transfer): no variables of
+/// its own, no `if:`.
+pub(crate) fn transfer_step(id: String, name: String, kind: StepKind, when: When) -> proto::Step {
     proto::Step {
         id,
         name,
@@ -803,7 +975,29 @@ fn on_outcome(o: OnOutcome) -> When {
 /// A cache key names a file on the runner and a blob on the server: no `/`,
 /// nothing hidden, not too long. A key made from files may have an empty
 /// prefix (the server adds the files' hash).
-fn check_cache_key(key: &str, files: bool) -> Result<(), String> {
+/// Most files or patterns a cache key hashes.
+pub const MAX_HASH_PATTERNS: usize = 32;
+pub(crate) use forgust_runner_protocol::transfer::MAX_FALLBACK_KEYS;
+
+/// A restore's fallback: a non-empty prefix of a key.
+pub(crate) fn check_fallback_key(key: &str) -> Result<(), String> {
+    if key.is_empty() {
+        return Err("a fallback key is empty: it is the start of an older cache's key".into());
+    }
+    check_cache_key(key, false)
+}
+
+/// A file or pattern a cache key hashes (`hashFiles`): in the workspace,
+/// and a pattern the server can match.
+pub(crate) fn check_hash_pattern(p: &str) -> Result<(), String> {
+    let path = p.strip_prefix('!').unwrap_or(p);
+    if path.is_empty() || path.starts_with('/') || path.split('/').any(|c| c == "..") || path.contains('\\') {
+        return Err(format!("`{p}`: files to hash are in the workspace: no leading `/`, no `..` or `\\`"));
+    }
+    crate::hash_files::HashFiles::new(&[p]).map(|_| ())
+}
+
+pub(crate) fn check_cache_key(key: &str, files: bool) -> Result<(), String> {
     if key.is_empty() && !files {
         return Err("the cache key is empty".into());
     }
@@ -852,6 +1046,7 @@ mod tests {
             inputs: IndexMap::new(),
             base_ref: None,
             head_ref: None,
+            runs_on_images: Default::default(),
         }
     }
 

@@ -10,6 +10,9 @@
 //! when the function runs, with `inputs`, `vars`, `env`, `steps`,
 //! `func_dir`, `work_dir`, `output_file` and `export_file` in scope.
 
+pub mod action;
+pub mod refs;
+
 use saphyr::{ScalarOwned, YamlOwned};
 use serde_json::{Map, Value};
 
@@ -262,8 +265,8 @@ fn describe(v: &Value) -> String {
     if s.chars().count() > 40 { format!("{}…", s.chars().take(40).collect::<String>()) } else { s }
 }
 
-/// Reads a `func.yml`.
-pub fn parse(source: &str) -> Result<Function, String> {
+/// The YAML documents of a definition, as JSON, bounded.
+fn documents(source: &str) -> Result<Vec<Value>, String> {
     if source.len() > MAX_BYTES {
         return Err(format!("larger than {} KiB", MAX_BYTES / 1024));
     }
@@ -275,7 +278,12 @@ pub fn parse(source: &str) -> Result<Function, String> {
         return Err(yaml_error(e));
     }
     scan.map_err(|e| yaml_error(&e))?;
-    let docs: Vec<Value> = loader.into_documents().iter().map(|d| json(d, 0)).collect::<Result<_, _>>()?;
+    loader.into_documents().iter().map(|d| json(d, 0)).collect()
+}
+
+/// Reads a `func.yml`.
+pub fn parse(source: &str) -> Result<Function, String> {
+    let docs = documents(source)?;
     let (spec, def) = match docs.as_slice() {
         [spec, def] => (spec, def),
         _ => return Err("a function has two YAML documents: `spec:`, then `---` and its definition (`exec:` or `run:`)".into()),

@@ -78,6 +78,24 @@ fn remote_options(mut c: tokio::process::Command, url: &str, config: &[(String, 
     Ok(c)
 }
 
+/// git for another server, outside any repository: the isolated environment
+/// of the storage's own git, with the settings of [`remote_options`] (http(s)
+/// only, no stored credentials, no redirects, `config` as variables).
+pub fn remote_git(git: &std::path::Path, url: &str, config: &[(String, String)]) -> Result<tokio::process::Command> {
+    remote_options(cli::outside(git), url, config)
+}
+
+/// git outside any repository, in the storage's isolated environment.
+pub fn outside_git(git: &std::path::Path) -> tokio::process::Command {
+    cli::outside(git)
+}
+
+/// A slot for one git process among those the server runs at once, waiting
+/// at most `wait` for it.
+pub async fn git_slot(wait: Duration) -> Result<tokio::sync::OwnedSemaphorePermit> {
+    cli::permit(wait).await
+}
+
 fn kind_from_mode(mode: u32) -> EntryKind {
     match mode {
         0o040000 => EntryKind::Tree,

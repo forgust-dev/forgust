@@ -1,0 +1,15 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO ci_action_repos (url, sha) VALUES ($1, $2)\n         ON CONFLICT (url, sha) DO UPDATE SET last_used_at = now()",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Text",
+        "Text"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "eff7f11eba7c75d00153e917e6e524949ab11c07d60018d2322dd6b44daae9f6"
+}

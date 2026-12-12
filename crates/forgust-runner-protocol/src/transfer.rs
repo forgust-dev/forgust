@@ -10,7 +10,18 @@
 //!   store; no token) or the server's `/uploads/{id}` (with the token).
 //! - `POST /uploads/{id}/done`: the server checks the stored size and keeps it.
 //! - `GET /artifacts/{job}`: the archive of a job this one needs.
-//! - `GET /caches/{key}`: a shared cache.
+//! - `GET /caches/{key}`: a shared cache. With `?fallback=<prefix>`
+//!   (repeated, in order, at most [`MAX_FALLBACK_KEYS`]): when `key` has
+//!   none, the newest cache of the same scope whose key starts with the
+//!   first prefix that has one. The answer names the key it sent in
+//!   [`CACHE_KEY_HEADER`].
+//! - `POST /actions` with a [`ResolveAction`]: an action a composite action
+//!   uses (`owner/repo@ref` or a full URL), pinned now by the server, which
+//!   records the pin for the job page: a [`ResolvedAction`], or an error
+//!   whose text says why (not allowed, no such ref, too many actions).
+//! - `GET /actions/{sha}`: the repository of one of the job's actions at
+//!   that commit (one the job's steps or an earlier `POST /actions` pinned),
+//!   as a tar.zst of its files. The server fetches it once and keeps it.
 //!
 //! A GET answers 200 with the bytes, 307 to a presigned URL (which the
 //! runner fetches without the token), or 204 when there is nothing: no
@@ -20,6 +31,19 @@
 use serde::{Deserialize, Serialize};
 
 pub const JOB_TOKEN_HEADER: &str = "JOB-TOKEN";
+
+/// `POST /actions`: pin an action a composite action uses.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ResolveAction {
+    /// As written in the `action.yml`, e.g. `actions/setup-node@v4`.
+    pub reference: String,
+}
+
+/// The commit `POST /actions` pinned the reference to: `GET /actions/{sha}`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ResolvedAction {
+    pub sha: String,
+}
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
@@ -60,6 +84,31 @@ pub fn scoped_cache_key(key: &str, protected: bool) -> String {
     format!("{key}{}", if protected { PROTECTED } else { NON_PROTECTED })
 }
 
+/// The answer's header naming the (scoped) key of the cache it sends.
+pub const CACHE_KEY_HEADER: &str = "X-Cache-Key";
+/// Most fallback prefixes a restore tries.
+pub const MAX_FALLBACK_KEYS: usize = 10;
+/// Longest fallback prefix.
+pub const MAX_FALLBACK_KEY_LEN: usize = 512;
+
+/// The scope's ending of a scoped key (`-protected` or `-non_protected`).
+pub fn cache_key_scope(scoped: &str) -> Option<&'static str> {
+    cache_key_protected(scoped).map(|p| if p { PROTECTED } else { NON_PROTECTED })
+}
+
+/// A scoped key without its scope; unchanged when it isn't scoped.
+pub fn unscoped_cache_key(scoped: &str) -> &str {
+    match cache_key_scope(scoped) {
+        Some(end) => &scoped[..scoped.len() - end.len()],
+        None => scoped,
+    }
+}
+
+/// Whether the scoped key `key` is `prefix` (unscoped) and more, in `scope`.
+pub fn cache_key_falls_back(key: &str, prefix: &str, scope: &str) -> bool {
+    cache_key_scope(key) == Some(scope) && unscoped_cache_key(key).starts_with(prefix)
+}
+
 /// Whether a scoped key is a protected ref's; None when it isn't scoped.
 pub fn cache_key_protected(scoped: &str) -> Option<bool> {
     if scoped.ends_with(NON_PROTECTED) {
@@ -73,6 +122,21 @@ pub fn cache_key_protected(scoped: &str) -> Option<bool> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn fallbacks_keep_to_their_scope() {
+        use super::*;
+        let p = scoped_cache_key("linux-cargo-abc", true);
+        assert_eq!(unscoped_cache_key(&p), "linux-cargo-abc");
+        assert_eq!(cache_key_scope(&p), Some("-protected"));
+        assert!(cache_key_falls_back(&p, "linux-cargo-", "-protected"));
+        assert!(!cache_key_falls_back(&p, "linux-cargo-", "-non_protected"));
+        assert!(!cache_key_falls_back(&p, "linux-cargo-abc-prot", "-protected"), "a prefix never reaches into the scope");
+        let n = scoped_cache_key("linux-cargo-abc", false);
+        assert_eq!(cache_key_scope(&n), Some("-non_protected"));
+        assert!(cache_key_falls_back(&n, "linux-", "-non_protected"));
+        assert_eq!(unscoped_cache_key("plain"), "plain");
+    }
+
     use super::*;
 
     #[test]

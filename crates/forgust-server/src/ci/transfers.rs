@@ -10,12 +10,15 @@ use std::time::Duration;
 use axum::Json;
 use axum::Router;
 use axum::body::Body;
-use axum::extract::{DefaultBodyLimit, Path, State};
+use axum::extract::{DefaultBodyLimit, Path, Query, State};
 use axum::http::{HeaderMap, HeaderValue, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post, put};
 use forgust_db::ci::Build;
-use forgust_runner_protocol::transfer::{JOB_TOKEN_HEADER, UploadRequest, UploadTicket, cache_key_protected};
+use forgust_runner_protocol::transfer::{
+    CACHE_KEY_HEADER, JOB_TOKEN_HEADER, MAX_FALLBACK_KEY_LEN, MAX_FALLBACK_KEYS, UploadRequest, UploadTicket, cache_key_protected,
+    cache_key_scope,
+};
 use futures::StreamExt;
 
 use crate::ci::runner_api::{self, NewUpload, RecordError, internal, plain};
@@ -193,7 +196,7 @@ async fn finish_upload(State(state): State<AppState>, Path((id, upload)): Path<(
 }
 
 /// The blob as the answer: a redirect to a presigned URL, or its bytes.
-async fn blob(state: &AppState, key: &str, content_type: &'static str) -> Answer {
+pub(crate) async fn blob(state: &AppState, key: &str, content_type: &'static str) -> Answer {
     match state.blobs.presigned_get(key, PRESIGN_TTL).await.map_err(internal)? {
         Some(url) => {
             let to = HeaderValue::from_str(url.as_str()).map_err(internal)?;
@@ -221,16 +224,42 @@ async fn download_artifacts(State(state): State<AppState>, Path((id, dep)): Path
     }
 }
 
-/// A shared cache, with its sha256; 204 when there is none yet.
-async fn download_cache(State(state): State<AppState>, Path((id, key)): Path<(i64, String)>, headers: HeaderMap) -> Answer {
+/// A shared cache, with its sha256 and key; 204 when there is none yet.
+/// `?fallback=<prefix>` (repeated): when `key` has none, the newest cache of
+/// the same scope starting with the first prefix that has one.
+async fn download_cache(
+    State(state): State<AppState>,
+    Path((id, key)): Path<(i64, String)>,
+    Query(query): Query<Vec<(String, String)>>,
+    headers: HeaderMap,
+) -> Answer {
     let b = job(&state, id, &headers).await?;
     check_cache_key(&state, &b, &key).await?;
-    let Some(c) = forgust_db::ci_caches::use_cache(&state.db, b.project_id, &key).await.map_err(internal)? else {
+    let fallbacks: Vec<&str> = query.iter().filter(|(k, _)| k == "fallback").map(|(_, v)| v.as_str()).collect();
+    if fallbacks.len() > MAX_FALLBACK_KEYS {
+        return Err(bad(StatusCode::BAD_REQUEST, format!("at most {MAX_FALLBACK_KEYS} fallback keys")));
+    }
+    if fallbacks.iter().any(|f| f.is_empty() || f.len() > MAX_FALLBACK_KEY_LEN || f.contains('/')) {
+        return Err(bad(StatusCode::BAD_REQUEST, "a fallback key is a non-empty prefix of a key, without `/`"));
+    }
+    let mut found = forgust_db::ci_caches::use_cache(&state.db, b.project_id, &key).await.map_err(internal)?.map(|c| (key.clone(), c));
+    if found.is_none() {
+        // checked above: the key is scoped, and the fallbacks keep to its scope
+        let scope = cache_key_scope(&key).ok_or_else(|| bad(StatusCode::BAD_REQUEST, "an unscoped cache key"))?;
+        if !fallbacks.is_empty() {
+            let prefixes: Vec<String> = fallbacks.iter().map(|f| (*f).to_owned()).collect();
+            found = forgust_db::ci_caches::use_cache_by_prefix(&state.db, b.project_id, &prefixes, scope).await.map_err(internal)?;
+        }
+    }
+    let Some((matched, c)) = found else {
         return Ok(StatusCode::NO_CONTENT.into_response());
     };
     let mut r = blob(&state, &c.blob_key, "application/zstd").await?;
     if let Ok(v) = HeaderValue::from_str(&c.sha256) {
         r.headers_mut().insert("X-Cache-Sha256", v);
+    }
+    if let Ok(v) = HeaderValue::from_str(&matched) {
+        r.headers_mut().insert(CACHE_KEY_HEADER, v);
     }
     Ok(r)
 }

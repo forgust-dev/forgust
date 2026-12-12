@@ -8,6 +8,11 @@
 //!   as a tar.
 //! - Caches: tar.zst on every core, kept on this host and, when shared, on
 //!   the server too. A restore tries this host first.
+//! - Actions (git): pinned by the server, downloaded from it as a tar.zst
+//!   ([`crate::functions`] keeps them).
+//!
+//! The caches of this host, its functions and its actions share
+//! `[cache] max_size_mb` and `max_age_days`.
 //!
 //! A cache is a speed-up: what goes wrong with one is a warning. What goes
 //! wrong with artifacts fails the step.
@@ -22,7 +27,10 @@ use bytes::Bytes;
 use forgust_runner_protocol::job::{Artifacts, Cache, JobId, Step, StepKind};
 use forgust_runner_protocol::message::{CacheUsage, TransferKind, TransferOutcome, TransferReport};
 use forgust_runner_protocol::paths::Selection;
-use forgust_runner_protocol::transfer::{JOB_TOKEN_HEADER, UploadRequest, UploadTicket};
+use forgust_runner_protocol::transfer::{
+    CACHE_KEY_HEADER, JOB_TOKEN_HEADER, MAX_FALLBACK_KEYS, ResolveAction, ResolvedAction, UploadRequest, UploadTicket,
+    cache_key_falls_back, cache_key_scope, unscoped_cache_key,
+};
 use futures::StreamExt;
 use sha2::{Digest, Sha256};
 use tokio::io::AsyncWriteExt;
@@ -79,7 +87,7 @@ impl Transfers {
     }
 
     /// [`LocalCache::evict`], off the async threads: it lists every cache.
-    async fn evict(&self, keep: Option<PathBuf>) {
+    pub(crate) async fn evict(&self, keep: Option<PathBuf>) {
         let cache = self.cache.clone();
         let _ = tokio::task::spawn_blocking(move || cache.evict(keep.as_deref())).await;
     }
@@ -207,55 +215,43 @@ impl Transfers {
     /// Send the agent the tar of an incoming step, in chunks: whether the
     /// step succeeded. A missing cache is not a failure. What came is
     /// reported to the server.
-    pub async fn restore(&self, job: &JobRef, step: &Step, tx: mpsc::Sender<Bytes>, log: &Log) -> bool {
-        let (ok, moved) = match &step.kind {
+    ///
+    /// For a cache, also the key it restored, without its scope: its own,
+    /// or the fallback's that matched; None when nothing came.
+    pub async fn restore(&self, job: &JobRef, step: &Step, tx: mpsc::Sender<Bytes>, log: &Log) -> (bool, Option<String>) {
+        let (ok, moved, matched) = match &step.kind {
             StepKind::RestoreCache(c) => match self.restore_cache(job, c, tx, log).await {
-                Ok(m) => (true, m),
+                Ok((m, key)) => (true, m, key.map(|k| unscoped_cache_key(&k).to_owned())),
                 Err(e) => {
                     log.line(&format!("\x1b[33;1mCache {} not restored: {e:#}\x1b[0m", c.key));
-                    (true, Moved::failed())
+                    (true, Moved::failed(), None)
                 }
             },
             StepKind::DownloadArtifacts { from } => {
                 let ids: Vec<(i64, String)> = from.iter().map(|f| (f.id, f.name.clone())).collect();
                 match self.download_artifacts(job, &ids, tx, log).await {
-                    Ok(m) => (true, m),
+                    Ok(m) => (true, m, None),
                     Err(e) => {
                         log.line(&format!("\x1b[31;1mArtifacts not downloaded: {e:#}\x1b[0m"));
-                        (false, Moved::failed())
+                        (false, Moved::failed(), None)
                     }
                 }
             }
-            _ => return false,
+            _ => return (false, None),
         };
         report(step, moved, log);
-        ok
+        (ok, matched)
     }
 
-    async fn restore_cache(&self, job: &JobRef, c: &Cache, tx: mpsc::Sender<Bytes>, log: &Log) -> Result<Moved> {
+    /// A cache from, in turn: this host's copy of its key, the server's (the
+    /// key or a fallback), this host's newest of a fallback. The key that
+    /// came (scoped), or None for a miss.
+    async fn restore_cache(&self, job: &JobRef, c: &Cache, tx: mpsc::Sender<Bytes>, log: &Log) -> Result<(Moved, Option<String>)> {
         let started = Instant::now();
-        let (path, from, outcome) = match self.cache.hit(job.project_id, &c.key) {
-            Some(p) => (p, "this host", TransferOutcome::HitHost),
-            None if self.shared => match self.fetch(job, format!("caches/{}", encode(&c.key))).await? {
-                Some(got) => {
-                    if let Some(want) = &got.sha256
-                        && !want.eq_ignore_ascii_case(&got.computed)
-                    {
-                        bail!("the server's copy is damaged (sha256 {} instead of {want})", got.computed);
-                    }
-                    let kept = self.cache.put(job.project_id, &c.key, got.path)?;
-                    self.evict(Some(kept.clone())).await;
-                    (kept, "the server", TransferOutcome::HitShared)
-                }
-                None => {
-                    log.line(&format!("No cache {} yet", c.key));
-                    return Ok(Moved { outcome: TransferOutcome::Miss, bytes: 0, files: 0 });
-                }
-            },
-            None => {
-                log.line(&format!("No cache {} on this host yet", c.key));
-                return Ok(Moved { outcome: TransferOutcome::Miss, bytes: 0, files: 0 });
-            }
+        let Some((key, path, from, outcome)) = self.find_cache(job, c).await? else {
+            let place = if self.shared { "" } else { " on this host" };
+            log.line(&format!("No cache {}{place} yet", c.key));
+            return Ok((Moved { outcome: TransferOutcome::Miss, bytes: 0, files: 0 }, None));
         };
         let size = std::fs::metadata(&path).map(|m| m.len()).unwrap_or(0);
         tokio::task::spawn_blocking(move || -> io::Result<()> {
@@ -263,14 +259,48 @@ impl Transfers {
             copy_chunks(&mut d, &tx)
         })
         .await??;
-        log.line(&format!("Restored cache {} from {from}: {} ({})", c.key, human(size), secs(started.elapsed())));
-        Ok(Moved { outcome, bytes: size, files: 0 })
+        let what = if key == c.key { String::new() } else { format!(" (its fallback {})", unscoped_cache_key(&key)) };
+        log.line(&format!("Restored cache {}{what} from {from}: {} ({})", c.key, human(size), secs(started.elapsed())));
+        Ok((Moved { outcome, bytes: size, files: 0 }, Some(key)))
+    }
+
+    /// Where the cache `c` restores from: (the key that matched, its file,
+    /// where it came from, the outcome); None: nowhere has it.
+    async fn find_cache(&self, job: &JobRef, c: &Cache) -> Result<Option<(String, PathBuf, &'static str, TransferOutcome)>> {
+        if let Some(p) = self.cache.hit(job.project_id, &c.key) {
+            return Ok(Some((c.key.clone(), p, "this host", TransferOutcome::HitHost)));
+        }
+        let scope = cache_key_scope(&c.key);
+        if self.shared {
+            let mut rest = format!("caches/{}", encode(&c.key));
+            for (i, f) in c.fallback_keys.iter().take(MAX_FALLBACK_KEYS).enumerate() {
+                rest.push(if i == 0 { '?' } else { '&' });
+                rest.push_str("fallback=");
+                rest.push_str(&encode(f));
+            }
+            if let Some(got) = self.fetch(job, rest, None).await? {
+                if let Some(want) = &got.sha256
+                    && !want.eq_ignore_ascii_case(&got.computed)
+                {
+                    bail!("the server's copy is damaged (sha256 {} instead of {want})", got.computed);
+                }
+                // the server names a key of this scope; any other is the step's own
+                let key = got.key.filter(|k| scope.is_some() && cache_key_scope(k) == scope).unwrap_or_else(|| c.key.clone());
+                let kept = self.cache.put(job.project_id, &key, got.path)?;
+                self.evict(Some(kept.clone())).await;
+                return Ok(Some((key, kept, "the server", TransferOutcome::HitShared)));
+            }
+        }
+        let (Some(scope), false) = (scope, c.fallback_keys.is_empty()) else { return Ok(None) };
+        let (cache, project, prefixes) = (self.cache.clone(), job.project_id, c.fallback_keys.clone());
+        let found = tokio::task::spawn_blocking(move || cache.fallback(project, &prefixes, scope)).await?;
+        Ok(found.map(|(key, p)| (key, p, "this host", TransferOutcome::HitHost)))
     }
 
     async fn download_artifacts(&self, job: &JobRef, from: &[(i64, String)], tx: mpsc::Sender<Bytes>, log: &Log) -> Result<Moved> {
         let started = Instant::now();
         // all at once, then unpacked in order
-        let got = futures::future::join_all(from.iter().map(|(id, _)| self.fetch(job, format!("artifacts/{id}")))).await;
+        let got = futures::future::join_all(from.iter().map(|(id, _)| self.fetch(job, format!("artifacts/{id}"), None))).await;
         let mut zips = Vec::new();
         let mut bytes = 0;
         for ((_, name), g) in from.iter().zip(got) {
@@ -333,11 +363,33 @@ impl Transfers {
         Ok(Uploaded::Kept)
     }
 
-    /// GET `rest` of the job into a spooled file; None when the server has
-    /// nothing there (204).
-    async fn fetch(&self, job: &JobRef, rest: String) -> Result<Option<Fetched>> {
+    // ------------------------------------------------------------ actions
+
+    /// Pin `reference` (an action a composite action uses) for the job: the
+    /// commit, or why the server refused (its words).
+    pub async fn resolve_action(&self, job: &JobRef, reference: &str) -> Result<String> {
+        let body = ResolveAction { reference: reference.to_owned() };
+        let r = self.http.post(self.url(job, "actions")?).header(JOB_TOKEN_HEADER, &job.token).json(&body).send().await?;
+        if !r.status().is_success() {
+            let why = r.text().await.unwrap_or_default();
+            bail!("{}", why.trim());
+        }
+        let got: ResolvedAction = r.json().await?;
+        Ok(got.sha)
+    }
+
+    /// The tar.zst of the job's action at commit `sha`, spooled.
+    pub async fn download_action(&self, job: &JobRef, sha: &str) -> Result<tempfile::TempPath> {
+        let got = self.fetch(job, format!("actions/{sha}"), Some(crate::functions::MAX_DOWNLOAD)).await?;
+        Ok(got.context("the server has no such action")?.path)
+    }
+
+    /// GET `rest` of the job into a spooled file, of at most `limit` bytes;
+    /// None when the server has nothing there (204).
+    async fn fetch(&self, job: &JobRef, rest: String, limit: Option<u64>) -> Result<Option<Fetched>> {
         let r = self.http.get(self.url(job, &rest)?).header(JOB_TOKEN_HEADER, &job.token).send().await?;
         let sha256 = r.headers().get("X-Cache-Sha256").and_then(|v| v.to_str().ok()).map(str::to_owned);
+        let key = r.headers().get(CACHE_KEY_HEADER).and_then(|v| v.to_str().ok()).map(str::to_owned);
         let r = match r.status() {
             reqwest::StatusCode::NO_CONTENT => return Ok(None),
             s if s.is_redirection() => {
@@ -354,13 +406,20 @@ impl Transfers {
         let mut file = tokio::fs::File::create(&path).await?;
         let mut hash = Sha256::new();
         let mut body = r.bytes_stream();
+        let mut n = 0u64;
         while let Some(chunk) = body.next().await {
             let chunk = chunk?;
+            n += chunk.len() as u64;
+            if let Some(max) = limit
+                && n > max
+            {
+                bail!("larger than {}", human(max));
+            }
             hash.update(&chunk);
             file.write_all(&chunk).await?;
         }
         file.flush().await?;
-        Ok(Some(Fetched { path, sha256, computed: hex::encode(hash.finalize()) }))
+        Ok(Some(Fetched { path, sha256, key, computed: hex::encode(hash.finalize()) }))
     }
 }
 
@@ -396,6 +455,8 @@ struct Fetched {
     path: tempfile::TempPath,
     /// What the server says it is (caches).
     sha256: Option<String>,
+    /// The key of the cache it sent (a fallback's, or the one asked for).
+    key: Option<String>,
     computed: String,
 }
 
@@ -404,6 +465,24 @@ fn encode(key: &str) -> String {
     key.bytes()
         .map(|b| if b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.') { (b as char).to_string() } else { format!("%{b:02X}") })
         .collect()
+}
+
+/// [`encode`] undone; None for a name it can't have made.
+fn decode(name: &str) -> Option<String> {
+    let b = name.as_bytes();
+    let mut out = Vec::with_capacity(b.len());
+    let mut i = 0;
+    while i < b.len() {
+        if b[i] == b'%' {
+            let hex = std::str::from_utf8(b.get(i + 1..i + 3)?).ok()?;
+            out.push(u8::from_str_radix(hex, 16).ok()?);
+            i += 3;
+        } else {
+            out.push(b[i]);
+            i += 1;
+        }
+    }
+    String::from_utf8(out).ok()
 }
 
 // ---------------------------------------------------------------- formats
@@ -670,7 +749,13 @@ fn copy_chunks(r: &mut impl Read, tx: &mpsc::Sender<Bytes>) -> io::Result<()> {
 
 // ---------------------------------------------------------------- this host's caches
 
-/// Caches on this host: `<dir>/<project>/<key>.tar.zst`, used ones touched.
+/// A function or action a job used this recently is never evicted: a job
+/// may be sending it to its container.
+const IN_USE: Duration = Duration::from_secs(600);
+
+/// Caches on this host: `<dir>/<project>/<key>.tar.zst`, used ones touched;
+/// with the functions and actions kept under `<dir>/.functions` and
+/// `<dir>/.actions`, which share their size and age limits.
 struct LocalCache {
     dir: PathBuf,
     max_bytes: u64,
@@ -695,6 +780,30 @@ impl LocalCache {
         Some(p)
     }
 
+    /// For a restore's fallbacks: the cache of `project`, in `scope`, whose
+    /// key starts with the earliest of `prefixes` that any key does, the
+    /// most recently used of those; marked as used. Its key and file. One
+    /// pass over the project's folder.
+    fn fallback(&self, project: i64, prefixes: &[String], scope: &str) -> Option<(String, PathBuf)> {
+        let dir = self.dir.join(project.to_string());
+        // (the first prefix it matches, last use, key, file): the earliest
+        // prefix wins, then the newest
+        let mut best: Option<(std::cmp::Reverse<usize>, SystemTime, String, PathBuf)> = None;
+        for e in std::fs::read_dir(&dir).ok()?.flatten() {
+            let name = e.file_name();
+            let Some(key) = name.to_str().and_then(|n| n.strip_suffix(".tar.zst")).and_then(decode) else { continue };
+            let Some(i) = prefixes.iter().position(|p| cache_key_falls_back(&key, p, scope)) else { continue };
+            let Ok(meta) = e.metadata() else { continue };
+            let at = meta.modified().unwrap_or(SystemTime::UNIX_EPOCH);
+            let rank = (std::cmp::Reverse(i), at, key);
+            if meta.is_file() && best.as_ref().is_none_or(|(r, t, k, _)| (&rank.0, &rank.1, &rank.2) > (r, t, k)) {
+                best = Some((rank.0, rank.1, rank.2, e.path()));
+            }
+        }
+        let (_, _, key, path) = best?;
+        self.hit(project, &key).map(|_| (key, path))
+    }
+
     /// Keep `from` as the cache (replacing it at once, for jobs restoring it now).
     fn put(&self, project: i64, key: &str, from: tempfile::TempPath) -> Result<PathBuf> {
         let p = self.path(project, key);
@@ -703,31 +812,49 @@ impl LocalCache {
         Ok(p)
     }
 
-    /// Drop caches unused for too long, then the least recently used past
-    /// the size; note what's left. `keep`, the one a job is about to send or
-    /// unpack, stays even past the size (the next eviction drops it).
+    /// Drop caches, functions and actions unused for too long, then the
+    /// least recently used past the size; note what's left. `keep`, the one a
+    /// job is about to send or unpack, stays even past the size (the next
+    /// eviction drops it), and so do functions and actions used in the last
+    /// [`IN_USE`].
     fn evict(&self, keep: Option<&Path>) {
-        let mut all: Vec<(SystemTime, u64, PathBuf)> = Vec::new();
+        // (last use, bytes, path, a function's or action's folder)
+        let mut all: Vec<(SystemTime, u64, PathBuf, bool)> = Vec::new();
         let Ok(projects) = std::fs::read_dir(&self.dir) else { return };
         for p in projects.flatten() {
-            if p.file_name().to_string_lossy().starts_with('.') {
+            let name = p.file_name().to_string_lossy().into_owned();
+            if [crate::functions::FUNCTIONS, crate::functions::ACTIONS].contains(&name.as_str()) {
+                let Ok(kept) = std::fs::read_dir(p.path()) else { continue };
+                // what's still unpacking has no marker yet: not counted
+                all.extend(kept.flatten().filter_map(|d| {
+                    let (used, size) = crate::functions::kept(&d.path())?;
+                    Some((used, size, d.path(), true))
+                }));
+                continue;
+            }
+            if name.starts_with('.') {
                 continue;
             }
             let Ok(files) = std::fs::read_dir(p.path()) else { continue };
             for f in files.flatten() {
                 if let Ok(m) = f.metadata() {
-                    all.push((m.modified().unwrap_or(SystemTime::UNIX_EPOCH), m.len(), f.path()));
+                    all.push((m.modified().unwrap_or(SystemTime::UNIX_EPOCH), m.len(), f.path(), false));
                 }
             }
         }
         all.sort_by_key(|f| std::cmp::Reverse(f.0));
         let now = SystemTime::now();
         let (mut seen, mut left) = (0u64, CacheUsage { max_bytes: self.max_bytes, ..CacheUsage::default() });
-        for (at, size, path) in all {
-            let old = now.duration_since(at).unwrap_or_default() > self.max_age;
+        for (at, size, path, folder) in all {
+            let unused = now.duration_since(at).unwrap_or_default();
+            let old = unused > self.max_age;
             seen += size;
-            if (old || seen > self.max_bytes) && keep != Some(path.as_path()) && std::fs::remove_file(&path).is_ok() {
-                continue;
+            let removable = keep != Some(path.as_path()) && !(folder && unused < IN_USE);
+            if (old || seen > self.max_bytes) && removable {
+                let removed = if folder { std::fs::remove_dir_all(&path) } else { std::fs::remove_file(&path) };
+                if removed.is_ok() {
+                    continue;
+                }
             }
             left.bytes += size;
             left.entries += 1;
@@ -870,5 +997,80 @@ mod tests {
         cache.evict(None);
         assert!(!big.exists());
         assert_eq!(cache.path(7, "a b/c"), dir.path().join("cache/7/a%20b%2Fc.tar.zst"));
+    }
+
+    #[test]
+    fn a_restore_falls_back_to_the_newest_of_a_prefix_in_its_scope() {
+        use forgust_runner_protocol::transfer::scoped_cache_key;
+        let dir = tempfile::tempdir().unwrap();
+        let cache = LocalCache::new(dir.path().join("cache"), 1 << 30, Duration::from_secs(3600));
+        let now = SystemTime::now();
+        let keep = |key: &str, ago: u64| {
+            let f = tempfile::NamedTempFile::new_in(dir.path()).unwrap().into_temp_path();
+            let p = cache.put(7, &scoped_cache_key(key, false), f).unwrap();
+            std::fs::File::options().write(true).open(&p).unwrap().set_modified(now - Duration::from_secs(ago)).unwrap();
+        };
+        keep("linux-cargo-old", 600);
+        keep("linux-cargo-new", 60);
+        keep("linux-npm/x y", 10);
+        let protected = tempfile::NamedTempFile::new_in(dir.path()).unwrap().into_temp_path();
+        cache.put(7, &scoped_cache_key("linux-cargo-newest", true), protected).unwrap();
+        let (key, path) = cache.fallback(7, &["linux-cargo-".into()], "-non_protected").unwrap();
+        assert_eq!(key, scoped_cache_key("linux-cargo-new", false), "the newest of its scope; never the protected one");
+        assert!(path.exists());
+        // a key with characters `encode` escapes comes back whole
+        assert_eq!(cache.fallback(7, &["linux-npm/".into()], "-non_protected").unwrap().0, scoped_cache_key("linux-npm/x y", false));
+        assert!(cache.fallback(7, &["macos-".into()], "-non_protected").is_none());
+        // the first prefix that matches anything wins over a newer match of a later one
+        let (key, _) = cache.fallback(7, &["macos-".into(), "linux-cargo-".into(), "linux-npm/".into()], "-non_protected").unwrap();
+        assert_eq!(key, scoped_cache_key("linux-cargo-new", false));
+        assert!(cache.fallback(8, &["linux-".into()], "-non_protected").is_none(), "another project's");
+        assert_eq!(decode(&encode("a/b %c")).as_deref(), Some("a/b %c"));
+        assert_eq!(decode("%zz"), None);
+    }
+
+    #[test]
+    fn functions_and_actions_share_the_cache_size() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().join("cache");
+        let cache = LocalCache::new(root.clone(), 100, Duration::from_secs(30 * 86400));
+        let now = SystemTime::now();
+        // (folder, bytes its marker says, used this long ago)
+        let kept = |path: &str, bytes: u64, ago: u64| {
+            let d = root.join(path);
+            std::fs::create_dir_all(&d).unwrap();
+            let done = d.join(crate::functions::DONE);
+            std::fs::write(&done, bytes.to_string()).unwrap();
+            std::fs::File::options().write(true).open(&done).unwrap().set_modified(now - Duration::from_secs(ago)).unwrap();
+            d
+        };
+        let old_action = kept(".actions/aaaa", 40, 7200);
+        let function = kept(".functions/sha256-bbbb", 40, 3600);
+        let busy_action = kept(".actions/cccc", 50, 60);
+        let unpacking = root.join(".actions/.incoming-x/fs");
+        std::fs::create_dir_all(&unpacking).unwrap();
+        std::fs::write(unpacking.join("big"), vec![0u8; 500]).unwrap();
+        let f = tempfile::NamedTempFile::new_in(dir.path()).unwrap();
+        std::fs::write(f.path(), "x".repeat(30)).unwrap();
+        let c = cache.put(7, "deps", f.into_temp_path()).unwrap();
+        std::fs::File::options().write(true).open(&c).unwrap().set_modified(now - Duration::from_secs(1800)).unwrap();
+
+        // newest first: the busy action (50), the cache (80), then past 100: the
+        // function and the old action go; what's unpacking isn't counted
+        cache.evict(None);
+        assert!(busy_action.exists() && c.exists() && unpacking.exists());
+        assert!(!function.exists() && !old_action.exists());
+        assert_eq!(*cache.usage.lock().unwrap(), CacheUsage { bytes: 80, entries: 2, max_bytes: 100 });
+
+        // used moments ago, an action stays even past the size (a job may be
+        // sending it); a cache doesn't
+        let cache = LocalCache::new(root.clone(), 10, Duration::from_secs(30 * 86400));
+        cache.evict(None);
+        assert!(busy_action.exists() && !c.exists());
+        // unused for longer than `max_age_days`, it goes like a cache
+        let cache = LocalCache::new(root.clone(), 1000, Duration::from_secs(1));
+        kept(".actions/cccc", 50, 3600);
+        cache.evict(None);
+        assert!(!busy_action.exists());
     }
 }

@@ -73,7 +73,7 @@ pull_policy = "if-not-present"   # or "always", "never"
 
 [cache]                     # jobs' `cache:`; these are the defaults
 # dir = "cache"             # next to the config
-# max_size_mb = 20480       # past this, the least recently used go
+# max_size_mb = 20480       # with functions and actions; past this, the least recently used go
 # max_age_days = 14         # unused this long, they go
 # shared = true             # also keep them on the server, for the other runners
 ```
@@ -108,7 +108,15 @@ pull_policy = "if-not-present"   # or "always", "never"
   digest the server pinned, with the same credentials as images (`ci.action_sources`
   of the server also bounds the functions they call). It is kept in
   `[cache] dir`'s `.functions`, sent to the agent, and read-only for the steps.
-  Unused for 30 days, it goes when the runner starts.
+- **Actions:** a GitHub-style `uses:` (`owner/repo@ref` or a repository's
+  URL) is pinned to a commit by the server, which fetches it; the runner
+  downloads that commit from the server once and keeps it in `.actions`,
+  for every later job. An action a composite action uses is pinned by the
+  server when the job reaches it.
+- **Cache size:** jobs' caches, functions and actions share `max_size_mb`
+  and `max_age_days`: past the size, the least recently used go (a function
+  or action used in the last 10 minutes stays, a job may be sending it).
+  A job uses at most 32 functions and actions.
 - **Cleanup:** everything the job created is removed when it ends. All of it
   carries the `dev.forgust.runner` and `dev.forgust.job` labels, so what a
   crash left behind is removed when the runner starts again.

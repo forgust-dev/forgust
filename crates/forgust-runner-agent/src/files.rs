@@ -17,8 +17,13 @@ use std::path::{Path, PathBuf};
 /// Most read of each file; the rest is ignored, with a warning.
 const MAX_BYTES: u64 = 1 << 20;
 
-/// (file, the end of the variables that name it)
-const FILES: [(&str, &str); 3] = [("output", "OUTPUT"), ("env", "ENV"), ("path", "PATH")];
+/// Most of the step summary shown in the log.
+const MAX_SUMMARY: usize = 64 * 1024;
+
+/// (file, the end of the variables that name it): outputs, variables and
+/// directories for the next steps, and the step's summary
+/// (`$GITHUB_STEP_SUMMARY`, shown in the log).
+const FILES: [(&str, &str); 4] = [("output", "OUTPUT"), ("env", "ENV"), ("path", "PATH"), ("summary", "STEP_SUMMARY")];
 
 /// Where steps' files go.
 pub fn base_dir() -> PathBuf {
@@ -31,6 +36,8 @@ pub struct Written {
     pub outputs: Vec<(String, String)>,
     pub env: Vec<(String, String)>,
     pub path: Vec<String>,
+    /// Its summary, when not empty (bounded), and whether it was cut.
+    pub summary: Option<(String, bool)>,
     /// What couldn't be read, to show as warnings.
     pub problems: Vec<String>,
 }
@@ -70,8 +77,8 @@ impl StepFiles {
 
     /// What the step wrote; the files are gone after.
     pub fn read(self) -> Written {
-        let mut w = Written::default();
-        let [output, env, path] = FILES.map(|(file, var)| match self.read_file(file) {
+        let mut w = Written { summary: self.read_summary(), ..Written::default() };
+        let [output, env, path] = [FILES[0], FILES[1], FILES[2]].map(|(file, var)| match self.read_file(file) {
             Ok((t, cut)) => {
                 if cut {
                     w.problems.push(format!("$FORGUST_{var} is larger than {} MiB: the rest is ignored", MAX_BYTES >> 20));
@@ -107,6 +114,23 @@ impl StepFiles {
             }
         }
         w
+    }
+
+    /// What the step wrote to its summary file, if anything (bounded, and
+    /// whether it was cut).
+    fn read_summary(&self) -> Option<(String, bool)> {
+        let (text, cut) = self.read_file(FILES[3].0).ok()?;
+        if text.trim().is_empty() {
+            return None;
+        }
+        if text.len() > MAX_SUMMARY {
+            let mut end = MAX_SUMMARY;
+            while !text.is_char_boundary(end) {
+                end -= 1;
+            }
+            return Some((text[..end].to_owned(), true));
+        }
+        Some((text, cut))
     }
 
     /// One more empty file of the step's user, beside the others (a

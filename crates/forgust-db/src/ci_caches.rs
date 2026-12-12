@@ -82,6 +82,45 @@ pub async fn use_cache(e: impl PgExecutor<'_>, project_id: i64, key: &str) -> Re
     .await
 }
 
+/// A restore's fallback: for the first of `prefixes` (in order) that has
+/// one, the newest of the project's caches whose key ends with `scope` and,
+/// before it, starts with that prefix; marked as used now. Its key and the
+/// cache.
+pub async fn use_cache_by_prefix(
+    e: impl PgExecutor<'_>,
+    project_id: i64,
+    prefixes: &[String],
+    scope: &str,
+) -> Result<Option<(String, Cache)>> {
+    // a byte-wise range over the keys (`ci_caches_key_prefix_idx`), then the
+    // exact test: the prefix never reaches into the scope's ending
+    let row = sqlx::query!(
+        r#"WITH pick AS (
+             SELECT c.key FROM unnest($2::text[]) WITH ORDINALITY AS f(prefix, n)
+             CROSS JOIN LATERAL (
+               SELECT key FROM ci_caches
+                WHERE project_id = $1
+                  AND key COLLATE "C" >= f.prefix COLLATE "C"
+                  AND key COLLATE "C" < (f.prefix || chr(1114111)) COLLATE "C"
+                  AND length(key) >= length(f.prefix) + length($3)
+                  AND right(key, length($3)) = $3
+                  AND starts_with(left(key, length(key) - length($3)), f.prefix)
+                ORDER BY created_at DESC, key
+                LIMIT 1) c
+             ORDER BY f.n
+             LIMIT 1)
+           UPDATE ci_caches SET used_at = now()
+            WHERE project_id = $1 AND key = (SELECT key FROM pick)
+        RETURNING key, blob_key, size, sha256, used_at"#,
+        project_id,
+        prefixes,
+        scope
+    )
+    .fetch_optional(e)
+    .await?;
+    Ok(row.map(|r| (r.key, Cache { blob_key: r.blob_key, size: r.size, sha256: r.sha256, used_at: r.used_at })))
+}
+
 /// The cache's hash, without marking it used (a runner about to save the same one).
 pub async fn cache_sha256(e: impl PgExecutor<'_>, project_id: i64, key: &str) -> Result<Option<String>> {
     sqlx::query_scalar!("SELECT sha256 FROM ci_caches WHERE project_id = $1 AND key = $2", project_id, key).fetch_optional(e).await

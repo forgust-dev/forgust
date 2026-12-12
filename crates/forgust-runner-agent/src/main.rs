@@ -14,8 +14,10 @@
 
 mod action;
 mod commands;
+mod composite;
 mod files;
 mod mask;
+mod step;
 mod transfer;
 mod user;
 
@@ -35,6 +37,7 @@ use forgust_runner_protocol::message::{FailureReason, Outcome};
 
 use crate::commands::StepLog;
 use crate::mask::{Masker, Secrets};
+use crate::step::{Gate, StepState};
 
 /// SIGTERM, then this long before SIGKILL.
 const KILL_GRACE: Duration = Duration::from_secs(10);
@@ -68,7 +71,8 @@ enum Ev {
     Cancel,
     Data(Vec<u8>),
     DataEnd,
-    TransferDone(bool),
+    /// The runner's verdict, and the key of the cache it restored.
+    TransferDone(bool, Option<String>),
     /// The runner's answer to a function's fetch: the digest it pulled.
     Fetched(Option<String>),
 }
@@ -97,7 +101,7 @@ fn read_input(tx: mpsc::Sender<Ev>) {
                 Ev::Data(data)
             }
             Ok(ToAgent::DataEnd) => Ev::DataEnd,
-            Ok(ToAgent::TransferDone { ok }) => Ev::TransferDone(ok),
+            Ok(ToAgent::TransferDone { ok, matched_key }) => Ev::TransferDone(ok, matched_key),
             Ok(ToAgent::Fetched { digest }) => Ev::Fetched(digest),
             Err(e) => {
                 eprintln!("forgust agent: ignoring input: {e}");
@@ -184,7 +188,7 @@ impl Read for DataIn<'_> {
                     self.at = 0;
                 }
                 Ok(Ev::DataEnd) => self.ended = true,
-                Ok(other @ (Ev::Cancel | Ev::TransferDone(_) | Ev::Fetched(_))) => {
+                Ok(other @ (Ev::Cancel | Ev::TransferDone(..) | Ev::Fetched(_))) => {
                     self.ended = true;
                     self.interrupted = Some(other);
                     return Err(std::io::Error::other("the transfer was interrupted"));
@@ -240,14 +244,6 @@ enum Ran {
     Invalid(String),
 }
 
-/// What later steps can read of an earlier one (`steps.<id>`).
-struct StepState {
-    outcome: &'static str,
-    /// The outcome, except that a failure allowed by `continue-on-error` is a success.
-    conclusion: &'static str,
-    outputs: Vec<(String, String)>,
-}
-
 struct Agent {
     job: AgentJob,
     out: Out,
@@ -273,6 +269,8 @@ struct Agent {
     /// Fetches given up on (a cancel, a timeout) whose files and answer the
     /// runner may still send: read and dropped before the next transfer.
     stray_fetches: usize,
+    /// `github.event`: the event's JSON, read once.
+    event: std::cell::OnceCell<serde_json::Value>,
 }
 
 impl Agent {
@@ -292,13 +290,24 @@ impl Agent {
             }
         }
         env.push(("FORGUST_WORKSPACE".into(), job.workspace.clone()));
-        // a function the job's steps name, called again by another, runs as pinned
+        // what GitHub's runner sets, unless the job set them
+        for (k, v) in runner_vars(&job.workspace) {
+            if !env.iter().any(|(n, _)| *n == k) {
+                env.push((k, v));
+            }
+        }
+        // a function or an action the job's steps name, called again by another, runs as pinned
         let pinned = job
             .steps
             .iter()
-            .filter_map(|s| s.kind.oci_pin())
+            .filter_map(|s| {
+                s.kind.pin().map(|(r, d, kind)| match kind {
+                    forgust_runner_protocol::agent::FetchKind::Oci => (r.to_owned(), d),
+                    forgust_runner_protocol::agent::FetchKind::Git => (action::git_key(r), d),
+                })
+            })
             .filter(|(_, d)| !d.is_empty())
-            .map(|(r, d)| (r.to_owned(), d.to_owned()))
+            .map(|(r, d)| (r, d.to_owned()))
             .collect();
         Self {
             job,
@@ -315,6 +324,7 @@ impl Agent {
             files_seq: 0,
             pinned,
             stray_fetches: 0,
+            event: std::cell::OnceCell::new(),
         }
     }
 
@@ -381,6 +391,13 @@ impl Agent {
             self.line(&format!("\x1b[31;1mCan't write the file variables: {e}\x1b[0m"));
             return FromAgent::failed(FailureReason::RunnerSystemFailure, None);
         }
+        // where setup actions keep their tools, the steps' user's
+        let tools = tool_cache();
+        if std::fs::create_dir_all(&tools).is_ok()
+            && let Some((uid, gid)) = self.owner()
+        {
+            let _ = std::os::unix::fs::chown(&tools, Some(uid), Some(gid));
+        }
         // the job's variables with runtime expressions, once, over the others
         // (as those, a step's env file can change them)
         for v in std::mem::take(&mut self.job.runtime_env) {
@@ -408,7 +425,7 @@ impl Agent {
             match self.decide(step) {
                 Ok(Some(env)) => self.step(n, step, Ok(env)),
                 Ok(None) => {
-                    self.steps.insert(step.id.clone(), StepState { outcome: "skipped", conclusion: "skipped", outputs: vec![] });
+                    self.steps.insert(step.id.clone(), StepState::skipped());
                 }
                 Err(e) => self.step(n, step, Err(e)),
             }
@@ -450,20 +467,12 @@ impl Agent {
             When::Failure => self.status() == "failure",
             When::Always => true,
         };
-        let expr = match &step.condition {
-            Some(src) => Some(forgust_expr::condition(src).map_err(|e| format!("its `if:`: {e}"))?),
-            None => None,
-        };
-        if !allowed && !expr.as_ref().is_some_and(|e| e.has_status()) {
+        let gate = Gate::of(step.condition.as_deref(), allowed)?;
+        if matches!(gate, Gate::Skip) {
             return Ok(None);
         }
         let env = self.step_env(step)?;
-        let Some(expr) = expr else { return Ok(Some(env)) };
-        let scope = RunScope { agent: self, env: &env };
-        match forgust_expr::eval(&expr, &scope) {
-            Ok(v) => Ok(v.truthy().then_some(env)),
-            Err(e) => Err(format!("its `if:` can't be evaluated: {e}")),
-        }
+        Ok(gate.runs(&RunScope { agent: self, env: &env })?.then_some(env))
     }
 
     /// A text with its expressions evaluated against `env`.
@@ -525,25 +534,20 @@ impl Agent {
         let timeout = step.timeout_secs.map(Duration::from_secs);
         let (ran, outputs) = match env {
             Err(e) => (Ran::Invalid(e), vec![]),
-            Ok(mut env) => match &step.kind {
-                StepKind::Run { script, shell } => {
-                    let owner = self.owner();
-                    match (self.render(script, &env), files::StepFiles::create(&files::base_dir(), n, owner)) {
-                        (Err(e), _) => (Ran::Invalid(format!("its script: {e}")), vec![]),
-                        (_, Err(e)) => (Ran::Invalid(format!("can't make its step files: {e}")), vec![]),
-                        (Ok(script), Ok(step_files)) => {
-                            env.extend(step_files.env());
-                            let ran = self.script(n, &section, &script, shell, &dir, &env, timeout);
-                            (ran, self.apply(step_files.read()))
-                        }
+            Ok(env) => match &step.kind {
+                StepKind::Run { script, shell } => match self.render(script, &env) {
+                    Err(e) => (Ran::Invalid(format!("its script: {e}")), vec![]),
+                    Ok(script) => {
+                        let (ran, written) = self.run_script(n, n, &section, &script, shell, &dir, &env, timeout);
+                        (ran, self.apply(written).outputs)
                     }
-                }
+                },
                 StepKind::Checkout(c) => (self.checkout(&section, c, &env, timeout), vec![]),
-                StepKind::Action(a) => self.action(n, &section, a, env, timeout),
+                StepKind::Action(a) => self.action(n, &section, &step.id, a, env, timeout),
                 kind @ (StepKind::RestoreCache(_)
                 | StepKind::SaveCache(_)
                 | StepKind::DownloadArtifacts { .. }
-                | StepKind::UploadArtifacts(_)) => (self.transfer(&step.id, kind), vec![]),
+                | StepKind::UploadArtifacts(_)) => self.transfer(&step.id, kind),
             },
         };
         let (outcome, exit_code) = match ran {
@@ -582,31 +586,9 @@ impl Agent {
         if outcome == Outcome::Failed && !step.continue_on_error && self.failed.is_none() {
             self.failed = Some(exit_code);
         }
-        let named = match outcome {
-            Outcome::Success => "success",
-            Outcome::Failed => "failure",
-            Outcome::Canceled => "cancelled",
-        };
-        let conclusion = if outcome == Outcome::Failed && step.continue_on_error { "success" } else { named };
-        self.steps.insert(step.id.clone(), StepState { outcome: named, conclusion, outputs });
+        self.steps.insert(step.id.clone(), StepState::ran(outcome, step.continue_on_error, outputs));
         self.out.log(section_end(&section).as_bytes());
         self.out.event(&FromAgent::StepEnded { id: step.id.clone(), outcome, exit_code });
-    }
-
-    /// What a step left in its step files: its variables and directories
-    /// are kept for the next steps, its outputs returned.
-    fn apply(&mut self, written: files::Written) -> Vec<(String, String)> {
-        for p in &written.problems {
-            self.line(&format!("\x1b[33;1m{p}\x1b[0m"));
-        }
-        for (k, v) in written.env {
-            self.set_env(k, v);
-        }
-        for d in written.path {
-            self.path.retain(|p| *p != d);
-            self.path.insert(0, d);
-        }
-        written.outputs
     }
 
     /// A variable for every later step.
@@ -673,9 +655,30 @@ impl Agent {
         true
     }
 
-    /// A transfer step's file side. A cache is a speed-up: a cache that
-    /// can't be packed or unpacked is a warning, never a failure.
-    fn transfer(&mut self, id: &str, kind: &StepKind) -> Ran {
+    /// A transfer step's file side, and its outputs: a cache restore's
+    /// `cache-hit` (`true` when its own key's cache was there and unpacked)
+    /// and `cache-matched-key` (the key of the one unpacked, a fallback's
+    /// included), as `actions/cache` has them.
+    fn transfer(&mut self, id: &str, kind: &StepKind) -> (Ran, Vec<(String, String)>) {
+        let (ran, came) = self.move_files(id, kind);
+        let outputs = match kind {
+            StepKind::RestoreCache(c) => {
+                // the runner names it without its scope
+                let own = forgust_runner_protocol::transfer::unscoped_cache_key(&c.key);
+                let mut out = vec![("cache-hit".to_owned(), (came.as_deref() == Some(own)).to_string())];
+                out.extend(came.map(|m| ("cache-matched-key".to_owned(), m)));
+                out
+            }
+            _ => vec![],
+        };
+        (ran, outputs)
+    }
+
+    /// The files of a transfer step and, when some came in and were
+    /// unpacked, the key the runner named for them (a cache's). A cache is a
+    /// speed-up: a cache that can't be packed or unpacked is a warning,
+    /// never a failure.
+    fn move_files(&mut self, id: &str, kind: &StepKind) -> (Ran, Option<String>) {
         let ws = PathBuf::from(&self.job.workspace);
         let is_cache = matches!(kind, StepKind::RestoreCache(_) | StepKind::SaveCache(_));
         let warn = |agent: &Self, what: String| {
@@ -684,7 +687,7 @@ impl Agent {
         };
         if !self.settle() {
             warn(self, "A function the job gave up on is still being sent: the transfer can't start".into());
-            return Ran::Transfer(is_cache);
+            return (Ran::Transfer(is_cache), None);
         }
         match kind.transfer() {
             Some(Transfer::Out) => {
@@ -707,14 +710,14 @@ impl Agent {
                     }
                     Err(e) => {
                         warn(self, format!("Can't pack {wanted}: {e}"));
-                        return Ran::Transfer(is_cache);
+                        return (Ran::Transfer(is_cache), None);
                     }
                 }
                 // the runner keeps or uploads it
                 loop {
                     match self.rx.recv() {
-                        Ok(Ev::TransferDone(ok)) => return Ran::Transfer(ok || is_cache),
-                        Ok(Ev::Cancel) | Err(_) => return Ran::Canceled,
+                        Ok(Ev::TransferDone(ok, _)) => return (Ran::Transfer(ok || is_cache), None),
+                        Ok(Ev::Cancel) | Err(_) => return (Ran::Canceled, None),
                         Ok(_) => {}
                     }
                 }
@@ -723,38 +726,45 @@ impl Agent {
                 let owner = self.user.as_ref().map(|u| (u.uid, u.gid));
                 let mut input = DataIn::new(&self.rx, None);
                 // wait for the first data, or for a transfer with nothing to unpack
-                match self.rx.recv() {
-                    Ok(Ev::Data(d)) => input.chunk = d,
-                    Ok(Ev::DataEnd) => input.ended = true,
-                    Ok(Ev::TransferDone(ok)) => return Ran::Transfer(ok || is_cache),
-                    Ok(_) | Err(_) => return Ran::Canceled,
-                }
+                // data: there is something (a cache: a hit)
+                let came = match self.rx.recv() {
+                    Ok(Ev::Data(d)) => {
+                        input.chunk = d;
+                        true
+                    }
+                    Ok(Ev::DataEnd) => {
+                        input.ended = true;
+                        false
+                    }
+                    Ok(Ev::TransferDone(ok, _)) => return (Ran::Transfer(ok || is_cache), None),
+                    Ok(_) | Err(_) => return (Ran::Canceled, None),
+                };
                 let unpacked = transfer::unpack(&ws, &mut input, owner);
                 // the rest of the tar (its end padding), then the runner's verdict
                 let mut rest = std::io::sink();
                 let _ = std::io::copy(&mut input, &mut rest);
                 let verdict = match input.interrupted.take() {
-                    Some(Ev::TransferDone(ok)) => Some(ok),
-                    Some(_) => return Ran::Canceled,
+                    Some(Ev::TransferDone(ok, key)) => Some((ok, key)),
+                    Some(_) => return (Ran::Canceled, None),
                     None => loop {
                         match self.rx.recv() {
-                            Ok(Ev::TransferDone(ok)) => break Some(ok),
-                            Ok(Ev::Cancel) | Err(_) => return Ran::Canceled,
+                            Ok(Ev::TransferDone(ok, key)) => break Some((ok, key)),
+                            Ok(Ev::Cancel) | Err(_) => return (Ran::Canceled, None),
                             Ok(_) => {}
                         }
                     },
                 };
                 match (unpacked, verdict) {
-                    (Ok(_), Some(ok)) => Ran::Transfer(ok || is_cache),
-                    (Err(e), Some(true)) => {
+                    (Ok(_), Some((ok, key))) => (Ran::Transfer(ok || is_cache), key.filter(|_| came && ok)),
+                    (Err(e), Some((true, _))) => {
                         warn(self, format!("Can't unpack: {e}"));
-                        Ran::Transfer(is_cache)
+                        (Ran::Transfer(is_cache), None)
                     }
                     // the runner said why
-                    (_, _) => Ran::Transfer(is_cache),
+                    (_, _) => (Ran::Transfer(is_cache), None),
                 }
             }
-            None => Ran::Transfer(false),
+            None => (Ran::Transfer(false), None),
         }
     }
 
@@ -947,13 +957,7 @@ impl Scope for RunScope<'_> {
             },
             RuntimeRef::JobStatus => text(a.status()),
             RuntimeRef::RunnerOs => text("Linux"),
-            RuntimeRef::RunnerArch => text(match std::env::consts::ARCH {
-                "x86_64" => "X64",
-                "aarch64" => "ARM64",
-                "arm" => "ARM",
-                "x86" => "X86",
-                other => other,
-            }),
+            RuntimeRef::RunnerArch => text(runner_arch()),
             RuntimeRef::RunnerTemp => text(&std::env::temp_dir().display().to_string()),
         })
     }
@@ -967,6 +971,34 @@ impl Scope for RunScope<'_> {
             _ => true,
         }))
     }
+}
+
+/// What GitHub's runner sets for every step: the workspace, and the runner's.
+fn runner_vars(workspace: &str) -> Vec<(String, String)> {
+    let temp = std::env::temp_dir().display().to_string();
+    vec![
+        ("GITHUB_WORKSPACE".into(), workspace.to_owned()),
+        ("RUNNER_OS".into(), "Linux".into()),
+        ("RUNNER_ARCH".into(), runner_arch().into()),
+        ("RUNNER_TEMP".into(), temp),
+        ("RUNNER_TOOL_CACHE".into(), tool_cache().display().to_string()),
+    ]
+}
+
+/// `runner.arch`, as GitHub names it.
+fn runner_arch() -> &'static str {
+    match std::env::consts::ARCH {
+        "x86_64" => "X64",
+        "aarch64" => "ARM64",
+        "arm" => "ARM",
+        "x86" => "X86",
+        other => other,
+    }
+}
+
+/// Where setup actions keep the tools they install.
+fn tool_cache() -> PathBuf {
+    std::env::temp_dir().join("forgust-tool-cache")
 }
 
 /// Signal a step's whole process group.

@@ -30,7 +30,7 @@ use bollard::query_parameters::{
     ListContainersOptions, ListNetworksOptions, ListVolumesOptions, LogsOptions, RemoveContainerOptions, RemoveVolumeOptions,
     StartContainerOptions, UploadToContainerOptions,
 };
-use forgust_runner_protocol::agent::{self, AgentFrame, AgentJob, Decoder, FromAgent, ToAgent};
+use forgust_runner_protocol::agent::{self, AgentFrame, AgentJob, Decoder, FetchKind, FromAgent, ToAgent};
 use forgust_runner_protocol::job::{HealthCheck, Image, Job, Service, Step, Transfer};
 use forgust_runner_protocol::message::{ExecutorKind, FailureReason, Outcome, Phase};
 use futures::StreamExt;
@@ -558,12 +558,13 @@ impl Inner {
                                         }
                                         // nothing to keep: the step fails (an artifact) or warns (a cache)
                                         _ => {
-                                            let _ = to_agent.send(ToStdin::Line(ToAgent::TransferDone { ok: false })).await;
+                                            let _ = to_agent.send(ToStdin::Line(ToAgent::TransferDone { ok: false, matched_key: None })).await;
                                         }
                                     }
                                 }
-                                Ok(Some(AgentFrame::Event(FromAgent::Fetch { reference, digest }))) => {
-                                    transfers.push(self.fetch(job, &mut pulls, reference, digest, to_agent.clone(), log.clone()));
+                                Ok(Some(AgentFrame::Event(FromAgent::Fetch { reference, digest, kind }))) => {
+                                    let want = (reference, digest, kind);
+                                    transfers.push(self.fetch(job, &job_ref, &mut pulls, want, to_agent.clone(), log.clone()));
                                 }
                                 // a transfer the agent couldn't pack: what it sent is dropped
                                 Ok(Some(AgentFrame::Event(FromAgent::StepEnded { .. }))) => spool = None,
@@ -647,43 +648,72 @@ impl Inner {
                     }
                 }
             };
-            let (ok, ()) = tokio::join!(transfers.restore(&job, &step, tx, &log), forward);
+            let ((ok, matched_key), ()) = tokio::join!(transfers.restore(&job, &step, tx, &log), forward);
             let _ = to_agent.send(ToStdin::Line(ToAgent::DataEnd)).await;
-            let _ = to_agent.send(ToStdin::Line(ToAgent::TransferDone { ok })).await;
+            let _ = to_agent.send(ToStdin::Line(ToAgent::TransferDone { ok, matched_key })).await;
         })
     }
 
-    /// A function the agent asked for: its files, then the digest pulled (or
-    /// none: why is in the log). One the runner pinned itself is reported.
+    /// A function or action the agent asked for (reference, digest or
+    /// commit, kind): its files, then the digest pulled (or none: why is in
+    /// the log). A function the runner pinned itself is reported.
     fn fetch(
         &self,
         job: &Job,
+        job_ref: &JobRef,
         pulls: &mut crate::functions::JobPulls,
-        reference: String,
-        digest: Option<String>,
+        (reference, digest, kind): (String, Option<String>, FetchKind),
         to_agent: tokio::sync::mpsc::Sender<ToStdin>,
         log: Log,
     ) -> tokio::task::JoinHandle<()> {
+        let what = if kind == FetchKind::Git { "action" } else { "function" };
         let refused = if !pulls.admit(&reference) {
-            Some(format!("The function {reference} is one too many: a job pulls at most {MAX_FUNCTIONS} functions"))
-        } else if !forgust_runner_protocol::job::action_allowed(&job.action_sources, &reference) {
+            Some(format!("The {what} {reference} is one too many: a job uses at most {MAX_FUNCTIONS} functions and actions"))
+        } else if kind == FetchKind::Oci && !forgust_runner_protocol::job::action_allowed(&job.action_sources, &reference) {
+            // a git action's source the server checks, when it pins it
             Some(format!("The function {reference} isn't from a source this instance allows (`ci.action_sources`)"))
         } else {
             None
         };
         let functions = self.functions.clone();
+        let transfers = self.transfers.clone();
+        let job_ref = job_ref.clone();
         let credentials = job.registry_credentials.clone();
         tokio::spawn(async move {
             let sent: Result<String, String> = async {
                 if let Some(why) = refused {
                     return Err(why);
                 }
-                let (pinned, dir) = functions
-                    .get(&reference, digest.as_deref(), &credentials, &log)
-                    .await
-                    .map_err(|e| format!("The function {reference} can't be pulled: {e:#}"))?;
-                if digest.is_none() {
-                    log.pinned(&reference, &pinned);
+                let (pinned, dir, downloaded) = match kind {
+                    FetchKind::Oci => {
+                        let (pinned, dir, downloaded) = functions
+                            .get(&reference, digest.as_deref(), &credentials, &log)
+                            .await
+                            .map_err(|e| format!("The function {reference} can't be pulled: {e:#}"))?;
+                        if digest.is_none() {
+                            log.pinned(&reference, &pinned);
+                        }
+                        (pinned, dir, downloaded)
+                    }
+                    // the server records the pin it makes: no `ActionPinned`
+                    FetchKind::Git => {
+                        let sha = match digest {
+                            Some(sha) => sha,
+                            None => transfers
+                                .resolve_action(&job_ref, &reference)
+                                .await
+                                .map_err(|e| format!("The action {reference} can't be used: {e:#}"))?,
+                        };
+                        let (dir, downloaded) = functions
+                            .get_action(&transfers, &job_ref, &reference, &sha, &log)
+                            .await
+                            .map_err(|e| format!("The action {reference} can't be fetched: {e:#}"))?;
+                        (sha, dir, downloaded)
+                    }
+                };
+                // past the cache's size now, maybe: this one stays while it's sent
+                if downloaded {
+                    transfers.evict(Some(dir.clone())).await;
                 }
                 let (tx, mut pieces) = tokio::sync::mpsc::channel::<bytes::Bytes>(4);
                 let packing = Functions::send(dir, tx);
@@ -695,7 +725,7 @@ impl Inner {
                 }
                 let ok = matches!(packing.await, Ok(Ok(())));
                 let _ = to_agent.send(ToStdin::Line(ToAgent::DataEnd)).await;
-                ok.then_some(pinned).ok_or_else(|| format!("The function {reference} can't be sent to the job"))
+                ok.then_some(pinned).ok_or_else(|| format!("The {what} {reference} can't be sent to the job"))
             }
             .await;
             let digest = sent.map_err(|why| log.line(&format!("\x1b[31;1m{why}\x1b[0m"))).ok();
@@ -718,7 +748,7 @@ impl Inner {
         let (transfers, job) = (self.transfers.clone(), job.clone());
         tokio::spawn(async move {
             let ok = transfers.save(&job, &step, out, files, bytes, &log).await;
-            let _ = to_agent.send(ToStdin::Line(ToAgent::TransferDone { ok })).await;
+            let _ = to_agent.send(ToStdin::Line(ToAgent::TransferDone { ok, matched_key: None })).await;
         })
     }
 

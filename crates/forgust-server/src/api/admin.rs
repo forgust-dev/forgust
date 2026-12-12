@@ -556,20 +556,6 @@ pub struct Backups {
     pub backups: Vec<BackupEntry>,
 }
 
-fn dir_size(path: &std::path::Path) -> u64 {
-    std::fs::read_dir(path)
-        .map(|rd| {
-            rd.flatten()
-                .map(|e| match e.metadata() {
-                    Ok(m) if m.is_dir() => dir_size(&e.path()),
-                    Ok(m) => m.len(),
-                    Err(_) => 0,
-                })
-                .sum()
-        })
-        .unwrap_or(0)
-}
-
 fn valid_backup_name(name: &str) -> bool {
     name.starts_with("forgust-") && name.len() < 64 && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '-')
 }
@@ -589,7 +575,7 @@ pub async fn backups(State(state): State<AppState>, Admin(..): Admin) -> ApiResu
             let manifest: Option<crate::backup::Manifest> =
                 std::fs::read(e.path().join("manifest.json")).ok().and_then(|b| serde_json::from_slice(&b).ok());
             out.push(BackupEntry {
-                bytes: dir_size(&e.path()),
+                bytes: crate::services::quotas::dir_bytes(&e.path()),
                 created_at: manifest.as_ref().map(|m| m.created_at),
                 complete: manifest.is_some(),
                 repositories: manifest.map(|m| m.projects.len()),

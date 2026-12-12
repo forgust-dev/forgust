@@ -9,6 +9,13 @@
 
 use serde::{Deserialize, Serialize};
 
+use crate::agent::FetchKind;
+
+/// A full commit id: 40 hex digits (SHA-1), or 64 (SHA-256 repositories).
+pub fn is_commit(s: &str) -> bool {
+    matches!(s.len(), 40 | 64) && s.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
+}
+
 /// A job's id: the server's `ci_builds.id`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(transparent)]
@@ -328,6 +335,20 @@ pub enum ActionSource {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         file: Option<String>,
     },
+    /// A GitHub-style action (`action.yml`) from a git repository, pinned to
+    /// a commit by the server when the pipeline was created. The server
+    /// fetches it; the runner downloads it from the server.
+    Git {
+        /// As written: `owner/repo@ref`, `owner/repo/path@ref` (from the
+        /// instance's default source, `ci.actions_default`), or a full URL.
+        reference: String,
+        /// The commit (40 hex): what the runner downloads. Empty until the
+        /// server pins it.
+        sha: String,
+        /// The action's folder in the repository; None: its root.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        path: Option<String>,
+    },
 }
 
 impl StepKind {
@@ -340,19 +361,27 @@ impl StepKind {
         }
     }
 
-    /// A function from a registry: its reference and the digest it's pinned
-    /// to (empty until the server pins it); None for other steps.
-    pub fn oci_pin(&self) -> Option<(&str, &str)> {
+    /// A function from a registry or an action from a git repository: its
+    /// reference as written, what it is pinned to (a digest, or a commit;
+    /// empty until the server pins it), and which of the two it is. None for
+    /// other steps.
+    pub fn pin(&self) -> Option<(&str, &str, FetchKind)> {
         match self {
-            StepKind::Action(Action { source: ActionSource::Oci { reference, digest, .. }, .. }) => Some((reference, digest)),
+            StepKind::Action(Action { source: ActionSource::Oci { reference, digest, .. }, .. }) => {
+                Some((reference, digest, FetchKind::Oci))
+            }
+            StepKind::Action(Action { source: ActionSource::Git { reference, sha, .. }, .. }) => Some((reference, sha, FetchKind::Git)),
             _ => None,
         }
     }
 
-    /// A function from a registry: its reference and the digest it's pinned to.
-    pub fn oci_pin_mut(&mut self) -> Option<(&str, &mut String)> {
+    /// [`StepKind::pin`], to fill in the digest or commit.
+    pub fn pin_mut(&mut self) -> Option<(&str, &mut String, FetchKind)> {
         match self {
-            StepKind::Action(Action { source: ActionSource::Oci { reference, digest, .. }, .. }) => Some((reference, digest)),
+            StepKind::Action(Action { source: ActionSource::Oci { reference, digest, .. }, .. }) => {
+                Some((reference, digest, FetchKind::Oci))
+            }
+            StepKind::Action(Action { source: ActionSource::Git { reference, sha, .. }, .. }) => Some((reference, sha, FetchKind::Git)),
             _ => None,
         }
     }
@@ -382,6 +411,11 @@ pub struct Cache {
     /// protected, so the two kinds of ref never share a cache.
     pub key: String,
     pub files: Paths,
+    /// Restoring only: when `key` has no cache, the newest whose key starts
+    /// with one of these, tried in order (GitHub's `restore-keys`). Not
+    /// scoped: the runner and the server keep to `key`'s scope.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub fallback_keys: Vec<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -450,6 +484,25 @@ pub enum Shell {
     Python,
     /// A command line where `{0}` is replaced by the script's path.
     Custom(String),
+}
+
+impl Shell {
+    /// A `shell:` as workflows and actions write it: `sh`, `bash`, `pwsh`,
+    /// `python`, or a command with `{0}` for the script. Err: what to write.
+    pub fn from_name(s: &str) -> Result<Self, String> {
+        Ok(match s {
+            "sh" => Shell::Sh,
+            "bash" => Shell::Bash,
+            "pwsh" => Shell::Pwsh,
+            "python" => Shell::Python,
+            s if s.contains("{0}") => Shell::Custom(s.to_owned()),
+            s => {
+                return Err(format!(
+                    "unknown shell `{s}`: use sh, bash, pwsh, python, or a command with `{{0}}` for the script, e.g. `bash -eo pipefail {{0}}`"
+                ));
+            }
+        })
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]

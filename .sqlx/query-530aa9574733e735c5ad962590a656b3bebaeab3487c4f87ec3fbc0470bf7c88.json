@@ -1,0 +1,15 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE ci_action_repos SET bytes = NULL WHERE url = $1 AND sha = $2",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Text",
+        "Text"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "530aa9574733e735c5ad962590a656b3bebaeab3487c4f87ec3fbc0470bf7c88"
+}

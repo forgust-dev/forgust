@@ -5997,17 +5997,27 @@ export interface components {
         };
         /** @enum {string} */
         ActionKind: "create" | "update" | "delete" | "move";
-        /** @description A function from a registry, pinned to the digest that runs. */
+        /**
+         * @description A function from a registry, or an action from a git repository, pinned to
+         *     what runs.
+         */
         ActionPin: {
-            /** @description `sha256:…` */
+            /** @description What runs: a function's `sha256:…`, an action's commit. */
             digest: string;
             /**
-             * @description Called by another function, and pinned by the runner as the job ran;
+             * @description `function` (`func.yml`, from a registry) or `action` (`action.yml`,
+             *     from a git repository).
+             */
+            kind: string;
+            /**
+             * @description Called by another function or action, and pinned as the job ran;
              *     else pinned with the pipeline (a retry runs the same).
              */
             nested: boolean;
-            /** @description As written, e.g. `registry.example.com/functions/ruff:1`. */
+            /** @description As written, e.g. `registry.example.com/functions/ruff:1` or `actions/setup-node@v4`. */
             reference: string;
+            /** @description An action's repository, where its commit was pinned. */
+            url?: string | null;
         };
         /** @description A live session, as its user (or an administrator) sees it in a list. */
         ActiveSession: {

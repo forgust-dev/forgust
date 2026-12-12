@@ -84,9 +84,9 @@ fn git_ref(t: &Trigger<'_>) -> GitRef {
 
 /// The event a trigger is, for `on:`; or why workflows don't run for it.
 async fn event(state: &AppState, t: &Trigger<'_>, mr: Option<&MergeRequest>) -> anyhow::Result<Result<Event, String>> {
-    Ok(Ok(match t.source {
-        "push" => Event::Push { git_ref: git_ref(t), changed: None },
-        "merge_request_event" => {
+    Ok(Ok(match event_name(t.source, t.tag) {
+        Some("push" | "tag") => Event::Push { git_ref: git_ref(t), changed: None },
+        Some("merge_request") => {
             let Some(mr) = mr else { return Ok(Err("the merge request is gone".into())) };
             let action = if forgust_db::ci::mr_has_pipeline(&state.db, mr.id).await? {
                 MergeRequestAction::Updated
@@ -95,13 +95,27 @@ async fn event(state: &AppState, t: &Trigger<'_>, mr: Option<&MergeRequest>) -> 
             };
             Event::MergeRequest { target_branch: mr.target_branch.clone(), action, changed: None }
         }
-        "web" => Event::Manual,
-        "api" | "trigger" => Event::Api,
-        "schedule" => {
+        Some("manual") => Event::Manual,
+        Some("api") => Event::Api,
+        Some("schedule") => {
             return Ok(Err(format!("pipeline schedules don't run the workflows of {} yet", forgust_workflows::DIR)));
         }
-        other => return Ok(Err(format!("`{other}` pipelines don't run workflows"))),
+        _ => return Ok(Err(format!("`{}` pipelines don't run workflows", t.source))),
     }))
+}
+
+/// The event (by [`Event::name`], `on:`'s name) a pipeline of `source` runs
+/// for; None for a source workflows don't run for.
+fn event_name(source: &str, tag: bool) -> Option<&'static str> {
+    Some(match source {
+        "push" if tag => "tag",
+        "push" => "push",
+        "merge_request_event" => "merge_request",
+        "web" => "manual",
+        "api" | "trigger" => "api",
+        "schedule" => "schedule",
+        _ => return None,
+    })
 }
 
 fn uses_paths(wf: &Workflow, event: &Event) -> bool {
@@ -158,6 +172,7 @@ pub async fn create(state: &AppState, t: &Trigger<'_>, files: Vec<File>, s: Setu
         inputs: Default::default(),
         base_ref: s.mr.as_ref().map(|m| m.target_branch.clone()),
         head_ref: s.mr.as_ref().map(|m| m.source_branch.clone()),
+        runs_on_images: state.cfg.ci.runs_on_images.clone(),
     };
 
     let mut ids = Vec::new();
@@ -219,23 +234,32 @@ impl<'a> Pinner<'a> {
     async fn pin(&mut self, jobs: &mut [PlannedJob]) -> anyhow::Result<Result<(), String>> {
         use forgust_runner_protocol::job::MAX_FUNCTIONS;
         use futures::StreamExt as _;
-        let mut refs: Vec<String> = vec![];
+        // (reference, from a git repository)
+        let mut refs: Vec<(String, bool)> = vec![];
         for j in jobs.iter() {
-            let mut own: Vec<&str> = j.steps.iter().filter_map(|s| s.kind.oci_pin().map(|(r, _)| r)).collect();
+            let mut own: Vec<(&str, bool)> = j
+                .steps
+                .iter()
+                .filter_map(|s| s.kind.pin().map(|(r, _, kind)| (r, kind == forgust_runner_protocol::agent::FetchKind::Git)))
+                .collect();
             own.sort_unstable();
             own.dedup();
             if own.len() > MAX_FUNCTIONS {
-                return Ok(Err(format!("job `{}` uses {} functions from registries: at most {MAX_FUNCTIONS}", j.name, own.len())));
+                return Ok(Err(format!(
+                    "job `{}` uses {} functions from registries and actions from repositories: at most {MAX_FUNCTIONS}",
+                    j.name,
+                    own.len()
+                )));
             }
-            refs.extend(own.into_iter().map(str::to_owned));
+            refs.extend(own.into_iter().map(|(r, git)| (r.to_owned(), git)));
         }
         refs.sort_unstable();
         refs.dedup();
         if refs.is_empty() {
             return Ok(Ok(()));
         }
-        let new: Vec<&String> = refs.iter().filter(|r| !self.pinned.contains_key(*r)).collect();
-        if !new.is_empty() && self.http.is_none() {
+        let new: Vec<&(String, bool)> = refs.iter().filter(|(r, _)| !self.pinned.contains_key(r)).collect();
+        if new.iter().any(|(_, git)| !git) && self.http.is_none() {
             self.http = Some(
                 {
                     let b = crate::tls::http_client()
@@ -248,17 +272,17 @@ impl<'a> Pinner<'a> {
                 .build()?,
             );
         }
-        let lookups: Vec<_> = new.into_iter().map(|r| self.lookup(r)).collect();
+        let lookups: Vec<_> = new.into_iter().map(|(r, git)| self.lookup(r, *git)).collect();
         let resolved: Vec<(String, anyhow::Result<Result<String, String>>)> =
             futures::stream::iter(lookups).buffer_unordered(4).collect().await;
         for (r, got) in resolved {
             self.pinned.insert(r, got?);
         }
-        if let Some(Err(e)) = refs.iter().map(|r| &self.pinned[r]).find(|p| p.is_err()) {
+        if let Some(Err(e)) = refs.iter().map(|(r, _)| &self.pinned[r]).find(|p| p.is_err()) {
             return Ok(Err(e.clone()));
         }
         for step in jobs.iter_mut().flat_map(|j| &mut j.steps) {
-            if let Some((reference, digest)) = step.kind.oci_pin_mut()
+            if let Some((reference, digest, _)) = step.kind.pin_mut()
                 && let Some(Ok(d)) = self.pinned.get(reference)
             {
                 digest.clone_from(d);
@@ -267,8 +291,13 @@ impl<'a> Pinner<'a> {
         Ok(Ok(()))
     }
 
-    /// `r` and its digest now, or why it has none (an allowed source first).
-    async fn lookup(&self, r: &String) -> (String, anyhow::Result<Result<String, String>>) {
+    /// `r` and its digest (a git action: its commit) now, or why it has none
+    /// (an allowed source first).
+    async fn lookup(&self, r: &String, git: bool) -> (String, anyhow::Result<Result<String, String>>) {
+        if git {
+            let got = crate::ci::actions::pin(self.state, self.user, r).await;
+            return (r.clone(), got.map(|p| p.map(|p| p.sha).map_err(|why| format!("`uses: {r}`: {why}"))));
+        }
         let sources = &self.state.cfg.ci.action_sources;
         let got = if forgust_runner_protocol::job::action_allowed(sources, r) {
             self.resolve(r).await
@@ -439,6 +468,19 @@ pub fn start_in_secs(b: &Build) -> Option<u64> {
 /// job, its token, and its environment, lowest precedence first (GitLab's
 /// order): predefined variables, the workflow's `env:`, the instance's,
 /// groups' and project's CI/CD variables, then the pipeline's own.
+/// Why a job can't be prepared that its workflow can fix: the job fails
+/// with it in its log, not only in the server's.
+#[derive(Debug)]
+pub struct JobProblem(pub String);
+
+impl std::fmt::Display for JobProblem {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+impl std::error::Error for JobProblem {}
+
 pub async fn runner_job(
     state: &AppState,
     runner: &forgust_db::ci::Runner,
@@ -487,6 +529,19 @@ pub async fn runner_job(
 
     let var = |v: crate::ci::variables::Var| EnvVar { name: v.key, value: v.value, masked: v.masked, file: v.file };
     let mut env: Vec<EnvVar> = predefined.into_iter().map(var).collect();
+    let github = GitHubVars {
+        project: &project,
+        pipeline: &pipeline,
+        build,
+        user: user.as_ref(),
+        mr: mr.as_ref(),
+        inputs: if pipeline.source == "web" { &pipeline_vars } else { &[] },
+    };
+    for v in github.vars(state) {
+        if !env.iter().any(|e| e.name == v.name) {
+            env.push(v);
+        }
+    }
     env.extend(planned.env.iter().cloned());
     // file variables are written out by the step agent
     env.extend(settings_vars.into_iter().map(var));
@@ -512,6 +567,85 @@ pub async fn runner_job(
     Ok(job)
 }
 
+/// The variables GitHub's actions read (`GITHUB_*`), with Forgust's values:
+/// the `github` context the pipeline was planned with, and what only its
+/// build has.
+struct GitHubVars<'a> {
+    project: &'a Project,
+    pipeline: &'a forgust_db::ci::Pipeline,
+    build: &'a Build,
+    user: Option<&'a User>,
+    mr: Option<&'a MergeRequest>,
+    /// A manual run's variables: its inputs.
+    inputs: &'a [(String, String)],
+}
+
+impl GitHubVars<'_> {
+    fn vars(&self, state: &AppState) -> Vec<forgust_runner_protocol::job::EnvVar> {
+        let (p, pl) = (self.project, self.pipeline);
+        let git_ref = if pl.tag { GitRef::Tag(pl.git_ref.clone()) } else { GitRef::Branch(pl.git_ref.clone()) };
+        let server = state.cfg.server.external_url.trim_end_matches('/');
+        let owner = p.full_path.rsplit_once('/').map_or("", |(o, _)| o);
+        let actor = self.user.map(|u| u.username.as_str()).unwrap_or_default();
+        let github = forgust_workflows::GitHub {
+            event_name: event_name(&pl.source, pl.tag).unwrap_or_default(),
+            git_ref: &git_ref,
+            sha: &pl.sha,
+            repository: &p.full_path,
+            server_url: server,
+            actor,
+            base_ref: self.mr.map(|m| m.target_branch.as_str()),
+            head_ref: self.mr.map(|m| m.source_branch.as_str()),
+        };
+        let mut ev = serde_json::json!({
+            "ref": git_ref.full(),
+            "after": pl.sha,
+            "repository": {
+                "full_name": p.full_path,
+                "name": p.full_path.rsplit('/').next().unwrap_or(&p.full_path),
+                "owner": { "login": owner },
+                "html_url": format!("{server}/{}", p.full_path),
+                "default_branch": p.default_branch.clone().unwrap_or_default(),
+            },
+            "sender": { "login": actor },
+        });
+        if !pl.before_sha.is_empty() && pl.before_sha.bytes().any(|b| b != b'0') {
+            ev["before"] = pl.before_sha.clone().into();
+        }
+        if let Some(mr) = self.mr {
+            ev["pull_request"] = serde_json::json!({
+                "number": mr.iid,
+                "head": { "ref": mr.source_branch, "sha": pl.sha },
+                "base": { "ref": mr.target_branch },
+            });
+            ev["number"] = mr.iid.into();
+        }
+        if !self.inputs.is_empty() {
+            ev["inputs"] = self.inputs.iter().map(|(k, v)| (k.clone(), serde_json::Value::from(v.as_str()))).collect();
+        }
+        let plain =
+            |name: &str, value: String| forgust_runner_protocol::job::EnvVar { name: name.into(), value, masked: false, file: false };
+        let mut out = vec![plain("GITHUB_ACTIONS", "true".into()), plain("CI", "true".into())];
+        out.extend(github.fields().into_iter().map(|(k, v)| plain(&format!("GITHUB_{}", k.to_ascii_uppercase()), v)));
+        out.extend([
+            plain("GITHUB_API_URL", format!("{server}/api/v1")),
+            plain("GITHUB_RUN_ID", pl.id.to_string()),
+            plain("GITHUB_RUN_NUMBER", pl.iid.to_string()),
+            plain("GITHUB_RUN_ATTEMPT", self.build.attempt.to_string()),
+            plain("GITHUB_JOB", self.build.name.clone()),
+            plain("GITHUB_WORKFLOW", pl.workflow.clone().unwrap_or_default()),
+            plain("GITHUB_WORKFLOW_REF", format!("{}/{}@{}", p.full_path, pl.workflow_file.clone().unwrap_or_default(), git_ref.full())),
+        ]);
+        out.push(forgust_runner_protocol::job::EnvVar {
+            name: "GITHUB_EVENT_PATH".into(),
+            value: ev.to_string(),
+            masked: false,
+            file: true,
+        });
+        out
+    }
+}
+
 /// What only the server knows in transfer steps: the ids of the jobs whose
 /// artifacts come down, and the cache keys (files hashed at the commit, then
 /// scoped to whether the ref is protected).
@@ -525,8 +659,10 @@ async fn resolve_transfers(
     use forgust_runner_protocol::job::StepKind;
     let needs_ids = job.steps.iter().any(|s| matches!(s.kind, StepKind::DownloadArtifacts { .. }));
     let builds = if needs_ids { forgust_db::ci::builds_of_pipeline(&state.db, build.pipeline_id).await? } else { vec![] };
-    // a cache's restore and save hash the same files: once
+    // a cache's restore and save hash the same files: once; the commit's
+    // files are listed once, for every cache's patterns
     let mut hashes: std::collections::HashMap<&[String], String> = std::collections::HashMap::new();
+    let mut listed: Option<Vec<forgust_storage::TreeBlob>> = None;
     for step in &mut job.steps {
         match &mut step.kind {
             StepKind::DownloadArtifacts { from } => {
@@ -541,7 +677,7 @@ async fn resolve_transfers(
                     let hash = match hashes.get(files.as_slice()) {
                         Some(h) => h.clone(),
                         None => {
-                            let h = files_hash(state, build.project_id, &pipeline.sha, files).await?;
+                            let h = files_hash(state, build.project_id, &pipeline.sha, files, &mut listed).await?;
                             hashes.insert(files, h.clone());
                             h
                         }
@@ -556,11 +692,56 @@ async fn resolve_transfers(
     Ok(())
 }
 
+/// Most files of a commit `hashFiles` patterns look through.
+const HASH_FILES_MAX_LISTED: usize = 50_000;
+/// Most files they may match.
+const HASH_FILES_MAX_MATCHED: usize = 1_000;
+
 /// A short hash of these files' contents at the commit (a missing file
-/// counts as missing), for cache keys that change with them.
-async fn files_hash(state: &AppState, project_id: i64, sha: &str, files: &[String]) -> anyhow::Result<String> {
+/// counts as missing), for cache keys that change with them. With patterns
+/// ([`forgust_workflows::hash_files`]), the files they match, by path,
+/// from the commit's files (`listed`: listed once per job).
+async fn files_hash(
+    state: &AppState,
+    project_id: i64,
+    sha: &str,
+    files: &[String],
+    listed: &mut Option<Vec<forgust_storage::TreeBlob>>,
+) -> anyhow::Result<String> {
     use sha2::{Digest, Sha256};
     let mut h = Sha256::new();
+    if files.iter().any(|f| forgust_workflows::hash_files::is_pattern(f)) {
+        // checked when the pipeline was planned
+        let patterns = forgust_workflows::hash_files::HashFiles::new(files).map_err(anyhow::Error::msg)?;
+        let blobs = match listed {
+            Some(b) => b,
+            None => {
+                let (blobs, truncated) = state.storage.tree_blobs(project_id, sha, HASH_FILES_MAX_LISTED).await?;
+                if truncated {
+                    return Err(JobProblem(format!(
+                        "the commit has more than {HASH_FILES_MAX_LISTED} files: name the files a cache key hashes instead of patterns"
+                    ))
+                    .into());
+                }
+                listed.insert(blobs)
+            }
+        };
+        let mut matched: Vec<(&str, &str)> =
+            blobs.iter().filter(|b| patterns.is_match(&b.path)).map(|b| (b.path.as_str(), b.oid.as_str())).collect();
+        if matched.len() > HASH_FILES_MAX_MATCHED {
+            return Err(
+                JobProblem(format!("the patterns of a cache key match more than {HASH_FILES_MAX_MATCHED} files: narrow them")).into()
+            );
+        }
+        matched.sort_unstable();
+        for (path, oid) in matched {
+            h.update(path.as_bytes());
+            h.update([0]);
+            h.update(oid.as_bytes());
+            h.update([0]);
+        }
+        return Ok(hex::encode(&h.finalize()[..8]));
+    }
     for f in files {
         let f = f.trim_start_matches("./").trim_end_matches('/');
         let (dir, name) = f.rsplit_once('/').unwrap_or(("", f));

@@ -633,6 +633,48 @@ async fn a_job_transfers_only_what_it_may(pool: sqlx::PgPool) {
         sqlx::query_scalar("SELECT count(*) FROM blob_deletions WHERE blob_key = $1").bind(&old).fetch_one(&srv.state.db).await.unwrap();
     assert_eq!(queued, 1);
 
+    // a restore's fallbacks: the newest cache starting with the first
+    // prefix that has one, of the job's own scope only; its key named
+    for (k, data) in [("deps-a", &b"aaaa"[..]), ("deps-b", &b"bbbb"[..])] {
+        let sha = hex::encode(sha2::Sha256::digest(data));
+        let t: UploadTicket = start(json!({"kind": "cache", "key": scoped_cache_key(k, protected), "size": 4, "sha256": sha}))
+            .await
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        let body = if k == "deps-a" { &b"aaaa"[..] } else { &b"bbbb"[..] };
+        assert_eq!(put(&t, body).await.unwrap().status(), 204);
+        assert_eq!(done(&t).await.unwrap().status(), 201);
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    // newer still, but the other protection's: never given
+    sqlx::query("INSERT INTO ci_caches (project_id, key, blob_key, size, sha256) VALUES ($1, $2, 'elsewhere', 4, '00')")
+        .bind(the_build(&srv).await.project_id)
+        .bind(scoped_cache_key("deps-z", !protected))
+        .execute(&srv.state.db)
+        .await
+        .unwrap();
+    let restore = |key: String, fallbacks: &[&str]| {
+        let q: Vec<(&str, &str)> = fallbacks.iter().map(|f| ("fallback", *f)).collect();
+        http.get(url(&format!("caches/{key}"))).query(&q).header(JOB_TOKEN_HEADER, &job.token).send()
+    };
+    let lint = scoped_cache_key("lint", protected);
+    let r = restore(lint.clone(), &["nothing-", "deps-", "d"]).await.unwrap();
+    assert_eq!(r.status(), 200);
+    assert_eq!(r.headers()["X-Cache-Key"].to_str().unwrap(), scoped_cache_key("deps-b", protected));
+    assert_eq!(&r.bytes().await.unwrap()[..], b"bbbb");
+    // the key itself first
+    let r = restore(key.clone(), &["deps-"]).await.unwrap();
+    assert_eq!(r.headers()["X-Cache-Key"].to_str().unwrap(), key);
+    // a prefix never reaches into the scope's ending
+    let r = restore(lint.clone(), &["deps-b-"]).await.unwrap();
+    assert_eq!(r.status(), 204);
+    let r = restore(lint.clone(), &["deps/"]).await.unwrap();
+    assert_eq!(r.status(), 400);
+    let many: Vec<&str> = std::iter::repeat_n("d", forgust_runner_protocol::transfer::MAX_FALLBACK_KEYS + 1).collect();
+    assert_eq!(restore(lint, &many).await.unwrap().status(), 400);
+
     // artifacts: zips and gzipped reports only; a job's own needs only
     let r = start(json!({"kind": "artifact", "file_type": "archive", "file_format": "tar", "filename": "a.tar", "size": 1})).await.unwrap();
     assert_eq!(r.status(), 400);
@@ -763,8 +805,8 @@ async fn functions_are_pinned_with_their_pipeline(pool: sqlx::PgPool) {
     assert_eq!(
         nested,
         json!([
-            { "reference": greet, "digest": v1, "nested": false },
-            { "reference": NESTED, "digest": NESTED_DIGEST, "nested": true },
+            { "reference": greet, "digest": v1, "kind": "function", "url": null, "nested": false },
+            { "reference": NESTED, "digest": NESTED_DIGEST, "kind": "function", "url": null, "nested": true },
         ])
     );
 
@@ -783,7 +825,7 @@ async fn functions_are_pinned_with_their_pipeline(pool: sqlx::PgPool) {
         (!a.as_array().unwrap().is_empty()).then_some(a)
     })
     .await;
-    assert_eq!(nested_only, json!([{ "reference": NESTED, "digest": NESTED_DIGEST, "nested": true }]));
+    assert_eq!(nested_only, json!([{ "reference": NESTED, "digest": NESTED_DIGEST, "kind": "function", "url": null, "nested": true }]));
 
     // the tag moves on; a retry still runs what the pipeline pinned
     let v2 = push_image(&srv.base, "alice", "alice/app/greet", "1", &[tar_layer(&[("func.yml", func, 0o644), ("x", "", 0o644)])]).await;
@@ -841,7 +883,10 @@ async fn functions_come_only_from_allowed_sources(pool: sqlx::PgPool) {
         .fetch_one(&srv.state.db)
         .await
         .unwrap();
-    let want = format!(".forgust/workflows/ci.yml: job `many` uses {} functions from registries: at most {max}", max + 1);
+    let want = format!(
+        ".forgust/workflows/ci.yml: job `many` uses {} functions from registries and actions from repositories: at most {max}",
+        max + 1
+    );
     assert_eq!(err.as_deref(), Some(want.as_str()));
 }
 
@@ -877,4 +922,233 @@ async fn functions_are_never_pinned_from_internal_addresses(pool: sqlx::PgPool) 
     );
     let contacted = tokio::time::timeout(Duration::from_millis(200), inside.accept()).await;
     assert!(contacted.is_err(), "the internal service was contacted");
+}
+
+/// GitHub-style actions from this instance's repositories (`ci.actions_default
+/// = "self:<group>"`): pinned to a commit with the pipeline, served to the
+/// job's runner, and the actions those call pinned as the job runs.
+#[sqlx::test(migrator = "forgust_db::MIGRATOR")]
+async fn actions_are_pinned_to_a_commit_and_served(pool: sqlx::PgPool) {
+    let srv = TestServer::start_with(pool, |c| {
+        c.ci.actions_default = "self:alice".into();
+    })
+    .await;
+    let owner = srv.user("alice", false).await;
+    let (_, runner_id, token) = project_runner(&owner, "forgust").await;
+    let project = forgust_db::ci::runner(&srv.state.db, runner_id).await.unwrap().unwrap().project_id.unwrap();
+
+    // the action: a repository of alice's, `actions/hello` from `self:alice`
+    owner.ok_post("/api/v1/projects", json!({ "name": "actions-hello" })).await;
+    let action = srv.work_dir("action");
+    must(git(&action, &["init", "-q", "-b", "main"]).await);
+    commit_file(&action, "action.yml", "name: hello\nruns:\n  using: composite\n  steps: [{ run: echo hi, shell: sh }]\n", "v1").await;
+    must(git(&action, &["tag", "v1"]).await);
+    must(git(&action, &["push", "-q", &srv.http_url("alice", "alice/actions-hello"), "main", "v1"]).await);
+    let v1 = git(&action, &["rev-parse", "HEAD"]).await.stdout.trim().to_owned();
+
+    let dir = tempfile::tempdir().unwrap();
+    let cfg_path = dir.path().join("config.toml");
+    forgust_runner::register::register(&cfg_path, &srv.base, &token, None).await.unwrap();
+    let executor = std::sync::Arc::new(FakeExecutor::new());
+    let seen = executor.seen.clone();
+    let release = executor.release.clone();
+    let (stop, stopped) = tokio::sync::oneshot::channel::<()>();
+    let dyn_exec: std::sync::Arc<dyn forgust_runner::executor::Executor> = executor.clone();
+    let runner = tokio::spawn(forgust_runner::connection::run_with(RunnerConfig::load(&cfg_path).unwrap(), Some(dyn_exec), async {
+        let _ = stopped.await;
+    }));
+    eventually("the runner to connect", Duration::from_secs(5), || async {
+        srv.state.forgust_runners.is_connected(runner_id).then_some(())
+    })
+    .await;
+
+    let work = srv.work_dir("app");
+    must(git(&work, &["init", "-q", "-b", "main"]).await);
+    let ci = "on: push\njobs:\n  greet:\n    runs-on: ubuntu-latest\n    steps:\n      - uses: actions/hello@v1\n      - run: pause\n";
+    commit_file(&work, ".forgust/workflows/ci.yml", ci, "ci").await;
+    must(git(&work, &["push", "-q", &srv.http_url("alice", "alice/app"), "main"]).await);
+    let job = eventually("the job to run", Duration::from_secs(20), || async {
+        let seen = seen.lock().unwrap();
+        seen.iter().find(|j| j.name == "greet").cloned()
+    })
+    .await;
+
+    // pinned in the spec, with the commit of the tag
+    let source = job.steps.iter().find_map(|s| s.kind.pin().map(|(r, sha, _)| (r.to_owned(), sha.to_owned())));
+    assert_eq!(source, Some(("actions/hello@v1".to_owned(), v1.clone())));
+    // `runs-on: ubuntu-latest` gave the job its image
+    assert_eq!(job.image.name, "buildpack-deps:noble");
+    // GitHub's variables, with Forgust's values
+    let env = |k: &str| job.env.iter().rev().find(|e| e.name == k).map(|e| (e.value.clone(), e.file));
+    assert_eq!(env("GITHUB_ACTIONS"), Some(("true".into(), false)));
+    assert_eq!(env("GITHUB_REPOSITORY"), Some(("alice/app".into(), false)));
+    assert_eq!(env("GITHUB_REF"), Some(("refs/heads/main".into(), false)));
+    assert_eq!(env("GITHUB_EVENT_NAME"), Some(("push".into(), false)));
+    assert_eq!(env("GITHUB_JOB"), Some(("greet".into(), false)));
+    assert_eq!(env("GITHUB_SERVER_URL"), Some((srv.base.clone(), false)));
+    let (event, file) = env("GITHUB_EVENT_PATH").unwrap();
+    assert!(file, "the event is a file");
+    let event: serde_json::Value = serde_json::from_str(&event).unwrap();
+    assert_eq!(
+        (&event["ref"], &event["repository"]["full_name"], &event["sender"]["login"]),
+        (&json!("refs/heads/main"), &json!("alice/app"), &json!("alice"))
+    );
+
+    // the runner downloads it with the job token: the repository's files at the root
+    let http = reqwest::Client::new();
+    let base = format!("{}/api/runner/v1/jobs/{}", srv.base, job.id.0);
+    let get = |sha: &str| http.get(format!("{base}/actions/{sha}")).header("JOB-TOKEN", &job.token).send();
+    let r = get(&v1).await.unwrap();
+    assert_eq!(r.status(), 200);
+    let body = r.bytes().await.unwrap();
+    let mut tar = tar::Archive::new(zstd::stream::Decoder::new(&body[..]).unwrap());
+    let names: Vec<String> = tar.entries().unwrap().map(|e| e.unwrap().path().unwrap().display().to_string()).collect();
+    assert_eq!(names, ["action.yml"]);
+    // only what the job pinned
+    assert_eq!(get(&"0".repeat(40)).await.unwrap().status(), 404);
+    assert_eq!(http.get(format!("{base}/actions/{v1}")).send().await.unwrap().status(), 403, "the job token");
+
+    // an action an action uses: pinned now, once, and listed on the job page
+    let post = |reference: String| {
+        http.post(format!("{base}/actions")).header("JOB-TOKEN", &job.token).json(&json!({ "reference": reference })).send()
+    };
+    let full = format!("{}/alice/actions-hello@main", srv.base);
+    let r = post(full.clone()).await.unwrap();
+    assert_eq!(r.status(), 200);
+    assert_eq!(r.json::<serde_json::Value>().await.unwrap(), json!({ "sha": v1 }));
+    let r = post("actions/hello@v1".into()).await.unwrap();
+    assert_eq!(r.json::<serde_json::Value>().await.unwrap(), json!({ "sha": v1 }), "the job's own pin");
+    // refused: a sentence the runner logs
+    let r = post("http://127.0.0.1:1/x/y@v1".into()).await.unwrap();
+    assert_eq!(r.status(), 422);
+    assert_eq!(r.text().await.unwrap(), "The repository at http://127.0.0.1:1/x/y is on an internal address.");
+    // a function isn't asked for here
+    assert_eq!(post("registry.example.com/f/x:1".into()).await.unwrap().status(), 400);
+
+    let pins = owner.ok_get(&format!("/api/v1/projects/{project}/jobs/{}", job.id.0)).await["actions"].clone();
+    let url = format!("{}/alice/actions-hello", srv.base);
+    assert_eq!(
+        pins,
+        json!([
+            { "reference": "actions/hello@v1", "digest": v1, "kind": "action", "url": url, "nested": false },
+            { "reference": full, "digest": v1, "kind": "action", "url": url, "nested": true },
+        ])
+    );
+
+    // a commit of a repository alice can't read, which the server knows
+    // (another job pinned it): naming it with another URL gets that URL's
+    // files, never the other repository's copy
+    let bob = srv.user("bob", false).await;
+    bob.ok_post("/api/v1/projects", json!({ "name": "secret", "visibility": "private" })).await;
+    let secret = srv.work_dir("secret");
+    must(git(&secret, &["init", "-q", "-b", "main"]).await);
+    commit_file(&secret, "action.yml", "name: secret\n", "s").await;
+    must(git(&secret, &["push", "-q", &srv.http_url("bob", "bob/secret"), "main"]).await);
+    let s = git(&secret, &["rev-parse", "HEAD"]).await.stdout.trim().to_owned();
+    forgust_db::ci_actions::repo_fetched(&srv.state.db, &format!("{}/bob/secret", srv.base), &s, 10).await.unwrap();
+    let r = post(format!("http://127.0.0.1:1/x/y@{s}")).await.unwrap();
+    assert_eq!(r.json::<serde_json::Value>().await.unwrap(), json!({ "sha": s }));
+    let r = get(&s).await.unwrap();
+    assert_eq!(r.status(), 502);
+    assert!(r.text().await.unwrap().contains("http://127.0.0.1:1/x/y is on an internal address"));
+
+    release.notify_one();
+    stop.send(()).unwrap();
+    tokio::time::timeout(Duration::from_secs(5), runner).await.unwrap().unwrap().unwrap();
+}
+
+/// Where actions can't come from fails the pipeline at once, saying why.
+#[sqlx::test(migrator = "forgust_db::MIGRATOR")]
+async fn actions_from_nowhere_fail_the_pipeline(pool: sqlx::PgPool) {
+    let srv = TestServer::start_with(pool, |c| c.ci.actions_default = String::new()).await;
+    let owner = srv.user("alice", false).await;
+    let p = owner.ok_post("/api/v1/projects", json!({ "name": "app" })).await;
+    let project = p["id"].as_i64().unwrap();
+    let work = srv.work_dir("app");
+    must(git(&work, &["init", "-q", "-b", "main"]).await);
+    let db = srv.state.db.clone();
+    let err = |n: usize| {
+        let db = db.clone();
+        async move {
+            let rows: Vec<Option<String>> = sqlx::query_scalar("SELECT yaml_errors FROM ci_pipelines WHERE project_id = $1 ORDER BY id")
+                .bind(project)
+                .fetch_all(&db)
+                .await
+                .unwrap();
+            assert_eq!(rows.len(), n, "{rows:?}");
+            rows[n - 1].clone().unwrap_or_default()
+        }
+    };
+    // full URLs only: the error gives the one to write
+    let ci = "on: push\ndefaults: { image: alpine }\njobs:\n  x:\n    steps: [{ uses: \"astral-sh/setup-uv@v6\" }]\n";
+    commit_file(&work, ".forgust/workflows/ci.yml", ci, "bare").await;
+    must(git(&work, &["push", "-q", &srv.http_url("alice", "alice/app"), "main"]).await);
+    wait_jobs(&srv.state).await;
+    assert_eq!(
+        err(1).await,
+        ".forgust/workflows/ci.yml: `uses: astral-sh/setup-uv@v6`: this instance takes actions by their full URL, \
+         e.g. `uses: https://github.com/astral-sh/setup-uv@v6`"
+    );
+    // an internal address, never contacted
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let ci = format!("on: push\ndefaults: {{ image: alpine }}\njobs:\n  x:\n    steps: [{{ uses: \"http://127.0.0.1:{port}/x/y@v1\" }}]\n");
+    commit_file(&work, ".forgust/workflows/ci.yml", &ci, "internal").await;
+    must(git(&work, &["push", "-q", &srv.http_url("alice", "alice/app"), "main"]).await);
+    wait_jobs(&srv.state).await;
+    assert_eq!(
+        err(2).await,
+        format!(
+            ".forgust/workflows/ci.yml: `uses: http://127.0.0.1:{port}/x/y@v1`: the repository at http://127.0.0.1:{port}/x/y is on an internal address"
+        )
+    );
+    let accepted = tokio::time::timeout(Duration::from_millis(200), listener.accept()).await;
+    assert!(accepted.is_err(), "nothing connected to it");
+}
+
+#[sqlx::test(migrator = "forgust_db::MIGRATOR")]
+async fn a_job_that_cant_be_prepared_says_why_in_its_log(pool: sqlx::PgPool) {
+    let srv = TestServer::start(pool).await;
+    let owner = srv.user("alice", false).await;
+    let (project, runner_id, token) = project_runner(&owner, "forgust").await;
+    let dir = tempfile::tempdir().unwrap();
+    let cfg_path = dir.path().join("config.toml");
+    forgust_runner::register::register(&cfg_path, &srv.base, &token, None).await.unwrap();
+    let executor = std::sync::Arc::new(FakeExecutor::new());
+    let (stop, stopped) = tokio::sync::oneshot::channel::<()>();
+    let runner = tokio::spawn(forgust_runner::connection::run_with(RunnerConfig::load(&cfg_path).unwrap(), Some(executor), async {
+        let _ = stopped.await;
+    }));
+    eventually("the runner to connect", Duration::from_secs(5), || async {
+        srv.state.forgust_runners.is_connected(runner_id).then_some(())
+    })
+    .await;
+
+    // a cache key hashing more files than it may: known only when the job is prepared
+    let work = srv.work_dir("app");
+    must(git(&work, &["init", "-q", "-b", "main"]).await);
+    std::fs::create_dir_all(work.join("many")).unwrap();
+    for i in 0..1001 {
+        std::fs::write(work.join(format!("many/{i}.lock")), i.to_string()).unwrap();
+    }
+    must(git(&work, &["add", "many"]).await);
+    let ci = "on: push\ndefaults: { image: alpine }\njobs:\n  build:\n    cache: { key: { files: ['many/*.lock'] }, paths: [out] }\n    steps: [{ run: echo hi }]\n";
+    commit_file(&work, ".forgust/workflows/ci.yml", ci, "ci").await;
+    must(git(&work, &["push", "-q", &srv.http_url("alice", "alice/app"), "main"]).await);
+
+    let build = eventually("the job to fail", Duration::from_secs(20), || async {
+        let b: Option<(i64, String)> = sqlx::query_as("SELECT id, status FROM ci_builds WHERE project_id = $1")
+            .bind(project)
+            .fetch_optional(&srv.state.db)
+            .await
+            .unwrap();
+        b.filter(|b| b.1 == "failed").map(|b| b.0)
+    })
+    .await;
+    let trace = owner.ok_get(&format!("/api/v1/projects/{project}/jobs/{build}/trace")).await;
+    let log = plain_log(trace["content"].as_str().unwrap());
+    assert!(log.contains("ERROR: the patterns of a cache key match more than 1000 files: narrow them"), "{log}");
+
+    stop.send(()).unwrap();
+    tokio::time::timeout(Duration::from_secs(5), runner).await.unwrap().unwrap().unwrap();
 }

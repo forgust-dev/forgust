@@ -1,0 +1,304 @@
+//! Composite GitHub actions (`action.yml` with `runs.using: composite`): their
+//! steps run here, one after another, in the job's environment, with
+//! GitHub's contexts: `inputs` (text, also as `INPUT_<NAME>`), `steps` (the
+//! action's own), `env`, `github` (from the job's `GITHUB_*` variables, with
+//! `github.action_path`), `runner` and `job`. `secrets` isn't there, as on
+//! GitHub: a secret an action needs is one of its inputs.
+//!
+//! A step's `uses:` names another action: `./path` in the workspace,
+//! `owner/repo@ref` or a URL (pinned by the server through the runner), or
+//! an OCI function. What steps write to `$GITHUB_ENV` and `$GITHUB_PATH`
+//! counts for the next steps, the action's and the job's.
+
+use std::collections::HashMap;
+use std::path::{Path, PathBuf};
+
+use forgust_expr::{EvalError, Scope, Val};
+use forgust_func::action::{Action, StepCall};
+use forgust_func::refs::ActionRef;
+use forgust_runner_protocol::job::Shell;
+use forgust_runner_protocol::message::Outcome;
+use serde_json::Value;
+
+use crate::action::{Called, Deadline, Found, Prefer, at, text_of, val_of};
+use crate::step::{Gate, StepState};
+use crate::{Agent, Ran, RunScope, files, step};
+
+/// What one run of an action has while its steps run.
+struct Frame<'a> {
+    /// `github.action_path`.
+    dir: &'a Path,
+    /// `github.action`: the step that runs it.
+    id: &'a str,
+    inputs: Vec<(String, String)>,
+    /// Its steps, by id.
+    steps: HashMap<String, StepState>,
+    /// A step of the action failed (and didn't continue on error).
+    failed: bool,
+}
+
+impl Agent {
+    /// Run a composite action with the inputs its caller gave: its outputs,
+    /// and the variables its steps set for the next ones.
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn composite(
+        &mut self,
+        n: usize,
+        section: &str,
+        id: &str,
+        found: &Found,
+        a: &Action,
+        given: Vec<(String, String)>,
+        mut env: Vec<(String, String)>,
+        deadline: Deadline,
+        depth: usize,
+    ) -> Result<Called, Ran> {
+        let mut fr = Frame { dir: &found.dir, id, inputs: Vec::with_capacity(a.inputs.len()), steps: HashMap::new(), failed: false };
+
+        // its inputs: given, or their defaults (which may read `github`)
+        for (k, _) in &given {
+            if !a.inputs.iter().any(|i| i.name.eq_ignore_ascii_case(k)) {
+                let takes = a.inputs.iter().map(|i| i.name.as_str()).collect::<Vec<_>>().join(", ");
+                self.line(&format!("\x1b[33;1mUnexpected input `{k}`: the action takes {takes}\x1b[0m"));
+            }
+        }
+        for i in &a.inputs {
+            let value = match (given.iter().rev().find(|(k, _)| k.eq_ignore_ascii_case(&i.name)), &i.default) {
+                (Some((_, v)), _) => v.clone(),
+                (None, Some(d)) => {
+                    self.action_text(d, &fr, &env).map_err(|e| Ran::Invalid(format!("the default of input `{}`: {e}", i.name)))?
+                }
+                (None, None) if i.required => return Err(Ran::Invalid(format!("input `{}` is required", i.name))),
+                (None, None) => String::new(),
+            };
+            fr.inputs.push((i.name.clone(), value));
+        }
+        for (k, v) in &fr.inputs {
+            env.push((format!("INPUT_{}", k.to_uppercase().replace(' ', "_")), v.clone()));
+        }
+        env.push(("GITHUB_ACTION_PATH".into(), found.dir.display().to_string()));
+        env.push(("GITHUB_ACTION".into(), id.to_owned()));
+
+        let ws = PathBuf::from(&self.job.workspace);
+        let mut failure: Option<Ran> = None;
+        let mut exported = vec![];
+        for (i, s) in a.runs.iter().enumerate() {
+            if self.canceled {
+                return Err(Ran::Canceled);
+            }
+            let key = s.id.clone().unwrap_or_else(|| format!("__{i}"));
+            let title = s.name.clone().unwrap_or_else(|| match &s.call {
+                StepCall::Run { script, .. } => format!("Run {}", script.lines().find(|l| !l.trim().is_empty()).unwrap_or("").trim()),
+                StepCall::Uses { reference, .. } => format!("Run {reference}"),
+            });
+            let invalid = |e: String| Ran::Invalid(format!("`{title}`: {e}"));
+            fr.failed = failure.is_some();
+            let gate = Gate::of(s.condition.as_deref(), failure.is_none()).map_err(invalid)?;
+            if !gate.runs(&self.scope(&fr, &env)).map_err(invalid)? {
+                fr.steps.insert(key, StepState::skipped());
+                continue;
+            }
+            self.line(&format!("\x1b[36m▸ {title}\x1b[0m"));
+            let continue_on_error = step::continue_on_error(s.continue_on_error.as_deref(), &self.scope(&fr, &env)).map_err(invalid)?;
+            let mut step_env = env.clone();
+            for (k, v) in &s.env {
+                let v = self.action_text(v, &fr, &step_env).map_err(|e| invalid(format!("`env.{k}`: {e}")))?;
+                step_env.push((k.clone(), v));
+            }
+            let result: Result<Vec<(String, String)>, Ran> = match &s.call {
+                StepCall::Run { script, shell } => {
+                    let script = self.action_text(script, &fr, &step_env).map_err(invalid)?;
+                    let shell = Shell::from_name(shell).map_err(invalid)?;
+                    let dir = match &s.working_directory {
+                        Some(w) => ws.join(self.action_text(w, &fr, &step_env).map_err(invalid)?),
+                        None => ws.clone(),
+                    };
+                    let files = self.next_files(n);
+                    let (ran, written) = self.run_script(n, files, section, &script, &shell, &dir, &step_env, deadline.left());
+                    let outputs = self.absorb(written, &mut env, &mut exported);
+                    match ran {
+                        Ran::Exit(0) => Ok(outputs),
+                        other => Err(other),
+                    }
+                }
+                StepCall::Uses { reference, with } => {
+                    let given = with
+                        .iter()
+                        .map(|(k, v)| self.action_text(v, &fr, &step_env).map(|v| (k.clone(), Value::String(v))))
+                        .collect::<Result<Vec<_>, _>>()
+                        .map_err(|e| invalid(format!("`with`: {e}")))?;
+                    let found = self.uses(reference, deadline);
+                    self.run_uses(n, section, &key, &title, found, given, step_env, deadline, depth + 1).map(|(outs, inner_exported)| {
+                        env.extend(inner_exported.iter().cloned());
+                        exported.extend(inner_exported);
+                        outs.into_iter().map(|(k, v)| (k, text_of(&v))).collect()
+                    })
+                }
+            };
+            let state = match result {
+                Ok(outputs) => StepState::ran(Outcome::Success, continue_on_error, outputs),
+                Err(Ran::Canceled) => return Err(Ran::Canceled),
+                Err(ran) => {
+                    if continue_on_error {
+                        if let Ran::Invalid(e) = &ran {
+                            self.line(&format!("\x1b[33;1m{e} (continuing)\x1b[0m"));
+                        }
+                    } else if failure.is_none() {
+                        failure = Some(ran);
+                    }
+                    StepState::ran(Outcome::Failed, continue_on_error, vec![])
+                }
+            };
+            fr.steps.insert(key, state);
+        }
+        if let Some(ran) = failure {
+            return Err(ran);
+        }
+        fr.failed = false;
+        let outputs = a
+            .outputs
+            .iter()
+            .map(|(k, v)| self.action_text(v, &fr, &env).map(|v| (k.clone(), Value::String(v))))
+            .collect::<Result<Vec<_>, _>>()
+            .map_err(|e| Ran::Invalid(format!("the action's `outputs`: {e}")))?;
+        Ok((outputs, exported))
+    }
+
+    /// What a step's files said, applied for the job's next steps and
+    /// mirrored into `env`, the action's, and `exported`, for its callers:
+    /// its outputs.
+    fn absorb(
+        &mut self,
+        written: files::Written,
+        env: &mut Vec<(String, String)>,
+        exported: &mut Vec<(String, String)>,
+    ) -> Vec<(String, String)> {
+        let applied = self.apply(written);
+        let mut set = applied.env;
+        for d in applied.path {
+            let current = env.iter().chain(&set).rev().find(|(k, _)| k == "PATH").map_or_else(String::new, |(_, v)| v.clone());
+            let path = if current.is_empty() { d } else { format!("{d}:{current}") };
+            set.push(("PATH".into(), path));
+        }
+        env.extend(set.iter().cloned());
+        exported.extend(set);
+        applied.outputs
+    }
+
+    /// The action or function a step of an action names.
+    fn uses(&mut self, reference: &str, deadline: Deadline) -> Result<Found, Ran> {
+        let parsed = ActionRef::parse(reference).map_err(Ran::Invalid)?;
+        if parsed.shim().is_some() {
+            return Err(Ran::Invalid(format!(
+                "`{reference}` isn't supported inside an action yet: Forgust runs it as its own step, from a workflow"
+            )));
+        }
+        match parsed {
+            ActionRef::Docker { .. } => Err(Ran::Invalid(format!("`{reference}`: Docker actions run in a later version"))),
+            ActionRef::Local { path } => {
+                // the workspace's, as on GitHub
+                let ws = PathBuf::from(&self.job.workspace);
+                self.local(&ws, &ws, &path, Prefer::Action)
+            }
+            ActionRef::GitHub { path, .. } | ActionRef::Git { path, .. } => self.git(reference, None, path.as_deref(), deadline),
+            ActionRef::Oci { reference, file } => self.oci_ref(&reference, file.as_deref(), deadline),
+        }
+    }
+
+    fn scope<'a>(&'a self, fr: &'a Frame<'a>, env: &'a [(String, String)]) -> ActionScope<'a> {
+        ActionScope { run: RunScope { agent: self, env }, fr }
+    }
+
+    /// A string of an action with its expressions evaluated, as text.
+    fn action_text(&self, s: &str, fr: &Frame<'_>, env: &[(String, String)]) -> Result<String, String> {
+        step::render(forgust_expr::template(s), &self.scope(fr, env))
+    }
+}
+
+/// What an action's expressions read: its own context, `github` from the
+/// job's variables, then what a workflow step reads.
+struct ActionScope<'a> {
+    run: RunScope<'a>,
+    fr: &'a Frame<'a>,
+}
+
+impl ActionScope<'_> {
+    /// `github.NAME`: the job's `GITHUB_NAME` variable, and what the agent knows.
+    fn github(&self, rest: &[&str]) -> Val {
+        let agent = self.run.agent;
+        let text = |s: &str| Val::Str(s.to_owned());
+        match rest {
+            ["token"] => text(&agent.job.token),
+            ["action_path"] => text(&self.fr.dir.display().to_string()),
+            ["action"] => text(self.fr.id),
+            ["workspace"] => text(&agent.job.workspace),
+            ["event", more @ ..] => {
+                // the event's JSON, the file variable's content
+                let event = agent.event.get_or_init(|| {
+                    agent
+                        .job
+                        .env
+                        .iter()
+                        .rev()
+                        .find(|e| e.name == "GITHUB_EVENT_PATH")
+                        .and_then(|e| serde_json::from_str::<Value>(&e.value).ok())
+                        .unwrap_or(Value::Null)
+                });
+                val_of(at(Some(event), more))
+            }
+            [name] => {
+                let var = format!("GITHUB_{}", name.to_ascii_uppercase());
+                self.run.env.iter().rev().find(|(k, _)| *k == var).map_or(Val::Null, |(_, v)| text(v))
+            }
+            _ => Val::Null,
+        }
+    }
+}
+
+impl Scope for ActionScope<'_> {
+    fn get(&self, path: &[String]) -> Result<Val, EvalError> {
+        let p: Vec<&str> = path.iter().map(String::as_str).collect();
+        let fr = self.fr;
+        let text = |s: &str| Val::Str(s.to_owned());
+        Ok(match p.as_slice() {
+            ["inputs", name] => fr.inputs.iter().find(|(k, _)| k.eq_ignore_ascii_case(name)).map_or(Val::Null, |(_, v)| text(v)),
+            ["inputs", ..] => return Err(EvalError::Invalid("write `inputs.NAME`".into())),
+            ["steps", step, "outputs", name] => {
+                fr.steps.get(*step).and_then(|d| d.outputs.iter().rev().find(|(k, _)| k == name)).map_or(Val::Null, |(_, v)| text(v))
+            }
+            ["steps", step, "outcome"] => fr.steps.get(*step).map_or(Val::Null, |d| text(d.outcome)),
+            ["steps", step, "conclusion"] => fr.steps.get(*step).map_or(Val::Null, |d| text(d.conclusion)),
+            ["github", rest @ ..] => self.github(rest),
+            ["secrets", ..] => {
+                return Err(EvalError::Invalid(
+                    "`secrets` isn't available in an action, as on GitHub: pass what it needs as an input".into(),
+                ));
+            }
+            ["vars", name] => self.run.agent.job_var(name).map_or(Val::Null, Val::Str),
+            ["matrix" | "strategy", ..] => Val::Null,
+            _ => return self.run.get(path),
+        })
+    }
+
+    fn status(&self, f: &str) -> Result<Val, EvalError> {
+        let canceled = self.run.agent.canceled;
+        Ok(Val::Bool(match f {
+            "success" => !self.fr.failed && !canceled,
+            "failure" => self.fr.failed && !canceled,
+            "cancelled" => canceled,
+            _ => true,
+        }))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn shells_are_read_as_workflows_read_them() {
+        assert_eq!(Shell::from_name("bash"), Ok(Shell::Bash));
+        assert_eq!(Shell::from_name("bash -e {0}"), Ok(Shell::Custom("bash -e {0}".into())));
+        assert!(Shell::from_name("node").unwrap_err().contains("`{0}`"));
+    }
+}
