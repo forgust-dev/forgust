@@ -78,7 +78,22 @@ impl ImageRef {
             Some((r, t)) if !t.contains('/') => (r, Some(t.to_owned())),
             _ => (rest, None),
         };
-        if repository.is_empty() || repository.split('/').any(|p| p.is_empty() || p == "..") || tag.as_deref() == Some("") {
+        // the distribution spec's grammar, so what is checked (`ci.action_sources`)
+        // is what is requested: no `%`, `.` or `..` a URL parser would rewrite
+        let component = |p: &str| {
+            let edge = |c: Option<u8>| c.is_some_and(|c| c.is_ascii_lowercase() || c.is_ascii_digit());
+            edge(p.bytes().next())
+                && edge(p.bytes().last())
+                && p.bytes().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || matches!(c, b'.' | b'_' | b'-'))
+                && !p.contains("..")
+        };
+        let tag_ok = |t: &str| {
+            t.len() <= 128
+                && t.bytes().next().is_some_and(|c| c.is_ascii_alphanumeric() || c == b'_')
+                && t.bytes().all(|c| c.is_ascii_alphanumeric() || matches!(c, b'.' | b'_' | b'-'))
+        };
+        let host_ok = registry.bytes().all(|c| c.is_ascii_alphanumeric() || matches!(c, b'.' | b'-' | b':'));
+        if repository.is_empty() || !repository.split('/').all(component) || !tag.as_deref().is_none_or(tag_ok) || !host_ok {
             return Err(bad());
         }
         let repository =
@@ -383,6 +398,25 @@ pub fn parse_challenge(h: &str) -> Option<(String, Vec<(String, String)>)> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn references_follow_the_name_grammar() {
+        for bad in [
+            "registry.example.com/functions-x/%2e%2e/other/f:1",
+            "registry.example.com/functions-x/../other/f:1",
+            "registry.example.com/functions-x/./f:1",
+            "registry.example.com/Functions/f:1",
+            "registry.example.com/f/-x:1",
+            "registry.example.com/f/x.:1",
+            "registry.example.com/f/x:%31",
+            "registry.example.com/f/x:.1",
+            "regi%73try.example.com/f/x:1",
+        ] {
+            assert!(ImageRef::parse(bad).is_err(), "{bad}");
+        }
+        assert!(ImageRef::parse("registry.example.com:5000/f/ruff_x.y-z:1.2_rc-1").is_ok());
+        assert!(ImageRef::parse("alpine:3.20").is_ok());
+    }
 
     const D: &str = "sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
 
