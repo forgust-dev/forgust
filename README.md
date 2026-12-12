@@ -81,12 +81,8 @@ Then open **http://localhost:8080**. To run it on a server:
 
 - [Quick start](https://forgust.dev/docs/getting-started/quick-start)
 - [First steps](https://forgust.dev/docs/getting-started/first-steps)
-- [Requirements](https://forgust.dev/docs/deployment/requirements)
-- [Docker](https://forgust.dev/docs/deployment/docker)
-- [Reverse proxy and TLS](https://forgust.dev/docs/deployment/reverse-proxy)
-- [Upgrading](https://forgust.dev/docs/deployment/upgrading)
 - [Configuration options](https://forgust.dev/docs/configuration/options)
-- [Verifying a release](SECURITY.md#verifying-a-release)
+- [Upgrading](https://forgust.dev/docs/deployment/upgrading)
 
 ## Features
 
