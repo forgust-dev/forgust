@@ -1,11 +1,17 @@
 use axum::Json;
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
-use serde_json::json;
+use serde::Serialize;
 
 use forgust_storage::StorageError;
 
 pub type ApiResult<T> = Result<T, ApiError>;
+
+#[derive(Serialize, utoipa::ToSchema)]
+pub struct ErrorBody {
+    error: &'static str,
+    message: String,
+}
 
 #[derive(Debug, thiserror::Error)]
 pub enum ApiError {
@@ -13,6 +19,10 @@ pub enum ApiError {
     BadRequest(String),
     #[error("authentication required")]
     Unauthorized,
+    /// a personal access token that was real but no longer works: the caller
+    /// holds it already, so saying why costs nothing and saves the guessing
+    #[error("{0}")]
+    TokenRefused(&'static str),
     /// a sign-in's second step, after its challenge expired or was used up:
     /// the password is asked again
     #[error("this sign-in has expired: enter your password again")]
@@ -49,6 +59,7 @@ impl ApiError {
         match self {
             ApiError::BadRequest(_) => (StatusCode::BAD_REQUEST, "bad_request"),
             ApiError::Unauthorized => (StatusCode::UNAUTHORIZED, "unauthorized"),
+            ApiError::TokenRefused(_) => (StatusCode::UNAUTHORIZED, "invalid_token"),
             ApiError::ChallengeExpired => (StatusCode::UNAUTHORIZED, "challenge_expired"),
             ApiError::Forbidden(_) => (StatusCode::FORBIDDEN, "forbidden"),
             ApiError::TwoFactorRequired => (StatusCode::FORBIDDEN, "two_factor_required"),
@@ -71,7 +82,15 @@ impl IntoResponse for ApiError {
             let error: &(dyn std::error::Error + 'static) = e.as_ref();
             tracing::error!(error, "internal error");
         }
-        (status, Json(json!({ "error": code, "message": self.to_string() }))).into_response()
+        let mut resp = (status, Json(ErrorBody { error: code, message: self.to_string() })).into_response();
+        if let ApiError::TokenRefused(why) = &self {
+            // RFC 6750, 3.1: the reason in the challenge, for clients that read headers only
+            let challenge = format!("Bearer error=\"invalid_token\", error_description=\"{why}\"");
+            if let Ok(v) = axum::http::HeaderValue::from_str(&challenge) {
+                resp.headers_mut().insert(axum::http::header::WWW_AUTHENTICATE, v);
+            }
+        }
+        resp
     }
 }
 

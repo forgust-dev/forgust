@@ -9546,6 +9546,47 @@
         }
       }
     },
+    "/api/v1/user/tokens/self": {
+      "get": {
+        "tags": [
+          "user"
+        ],
+        "summary": "The personal access token this request is made with: its name, scopes,\nexpiry and last use before this request (GitLab's `personal_access_tokens/self`). Any scope\nmay ask, so a CI script with a `read_repository` token can warn before it\nexpires; a browser session has no token to describe.",
+        "operationId": "token_self",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AccessToken"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The request was made without a personal access token"
+          },
+          "401": {
+            "description": "Authentication required. A revoked or expired personal access token returns invalid_token.",
+            "headers": {
+              "WWW-Authenticate": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "Bearer challenge for a revoked or expired token"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/user/tokens/{id}": {
       "delete": {
         "tags": [
@@ -14828,6 +14869,21 @@
             }
           }
         ]
+      },
+      "ErrorBody": {
+        "type": "object",
+        "required": [
+          "error",
+          "message"
+        ],
+        "properties": {
+          "error": {
+            "type": "string"
+          },
+          "message": {
+            "type": "string"
+          }
+        }
       },
       "EventType": {
         "type": "object",

@@ -462,3 +462,66 @@ async fn session_policy_ends_idle_and_old_sessions_and_lists_them(pool: sqlx::Pg
     admin.ok_post(&format!("/api/v1/admin/users/{ann_id}/sign_out"), json!({})).await;
     assert_eq!(srv.audit_events("sessions_revoked").await[1].2["count"], 2, "the stale one too");
 }
+
+/// A personal access token describes itself, whatever its scopes, and one that
+/// stopped working says why (revoked, expired) in the 401 and its challenge.
+#[sqlx::test(migrator = "forgust_db::MIGRATOR")]
+async fn a_token_describes_itself_and_says_why_it_was_refused(pool: sqlx::PgPool) {
+    let srv = TestServer::start(pool).await;
+    let tess = srv.user("tess", false).await;
+    let tok = |scopes: serde_json::Value| {
+        let tess = tess.clone();
+        async move {
+            tess.ok_post("/api/v1/user/tokens", json!({ "name": "ci", "scopes": scopes })).await["token"].as_str().unwrap().to_string()
+        }
+    };
+    let repo_token = tok(json!(["read_repository"])).await;
+    let repo = Client::with_token(&srv.base, &repo_token);
+    assert_eq!(repo.get("/api/v1/user").await.0, 403, "read_repository alone reads no API");
+    let previous_use: chrono::DateTime<chrono::Utc> = sqlx::query_scalar(
+        "UPDATE personal_access_tokens SET last_used_at = now() - interval '30 days' WHERE token_hash = $1 RETURNING last_used_at",
+    )
+    .bind(forgust_server::crypto::token_hash(&repo_token))
+    .fetch_one(&srv.state.db)
+    .await
+    .unwrap();
+    let me = repo.ok_get("/api/v1/user/tokens/self").await;
+    assert_eq!(
+        (me["name"].as_str(), me["scopes"].clone(), me["revoked"].as_bool()),
+        (Some("ci"), json!(["read_repository"]), Some(false)),
+        "{me}"
+    );
+    assert!(me.get("token_hash").is_none());
+    assert_eq!(me["last_used_at"], json!(previous_use));
+    let tracked = repo.ok_get("/api/v1/user/tokens/self").await;
+    assert!(serde_json::from_value::<chrono::DateTime<chrono::Utc>>(tracked["last_used_at"].clone()).unwrap() > previous_use);
+    let (status, body) = tess.get("/api/v1/user/tokens/self").await;
+    assert_eq!(status, 400, "a browser session has no token to describe: {body}");
+
+    // revoked: the 401 says so, in the body and in the challenge
+    tess.delete(&format!("/api/v1/user/tokens/{}", me["id"])).await;
+    let resp = repo.req(reqwest::Method::GET, "/api/v1/user/tokens/self").send().await.unwrap();
+    assert_eq!(resp.status(), 401);
+    let challenge = resp.headers()["www-authenticate"].to_str().unwrap().to_string();
+    assert_eq!(challenge, r#"Bearer error="invalid_token", error_description="token revoked""#);
+    let body: serde_json::Value = resp.json().await.unwrap();
+    assert_eq!((body["error"].as_str(), body["message"].as_str()), (Some("invalid_token"), Some("token revoked")));
+
+    // expired
+    let api_token = tok(json!(["api"])).await;
+    let api = Client::with_token(&srv.base, &api_token);
+    let id = api.ok_get("/api/v1/user/tokens/self").await["id"].as_i64().unwrap();
+    sqlx::query("UPDATE personal_access_tokens SET expires_at = now() - interval '1 day' WHERE id = $1")
+        .bind(id)
+        .execute(&srv.state.db)
+        .await
+        .unwrap();
+    let (status, body) = api.get("/api/v1/user").await;
+    assert_eq!((status, body["message"].as_str()), (401, Some("token expired")));
+
+    // a token never issued is only unauthorized, without a reason
+    let stranger = Client::with_token(&srv.base, &format!("{}zzzz", &api_token[..api_token.len() - 4]));
+    let resp = stranger.req(reqwest::Method::GET, "/api/v1/user").send().await.unwrap();
+    assert_eq!(resp.status(), 401);
+    assert!(resp.headers().get("www-authenticate").is_none());
+}

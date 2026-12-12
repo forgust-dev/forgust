@@ -81,6 +81,7 @@ pub fn router() -> Router<AppState> {
         .route("/user/gpg_keys", get(review::list_gpg_keys).post(review::add_gpg_key))
         .route("/user/gpg_keys/{id}", delete(review::delete_gpg_key))
         .route("/user/tokens", get(user::list_tokens).post(user::create_token))
+        .route("/user/tokens/self", get(user::token_self))
         .route("/user/tokens/{id}", delete(user::revoke_token))
         .route("/user/sessions", get(user::list_sessions).delete(user::revoke_other_sessions))
         .route("/user/sessions/{id}", delete(user::revoke_session))
