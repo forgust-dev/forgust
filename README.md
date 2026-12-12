@@ -77,68 +77,91 @@ docker compose up -d                       # Forgust and Postgres
 docker compose logs forgust | grep setup   # the one-time link that creates the first administrator
 ```
 
-Then open **http://localhost:8080**. That is a trial on your machine: for a server with its
-domain and https, follow the [quick start](https://forgust.dev/docs/getting-started/quick-start)
-and the [first steps](https://forgust.dev/docs/getting-started/first-steps). The documentation also
-covers [requirements](https://forgust.dev/docs/deployment/requirements),
-[Docker](https://forgust.dev/docs/deployment/docker) (settings, backups),
-[reverse proxy and TLS](https://forgust.dev/docs/deployment/reverse-proxy),
-[upgrading](https://forgust.dev/docs/deployment/upgrading) and
-[every configuration option](https://forgust.dev/docs/configuration/options). Releases are signed
-and carry an SBOM: see [SECURITY.md](SECURITY.md#verifying-a-release).
+Then open **http://localhost:8080**. To run it on a server:
+
+- [Quick start](https://forgust.dev/docs/getting-started/quick-start)
+- [First steps](https://forgust.dev/docs/getting-started/first-steps)
+- [Requirements](https://forgust.dev/docs/deployment/requirements)
+- [Docker](https://forgust.dev/docs/deployment/docker)
+- [Reverse proxy and TLS](https://forgust.dev/docs/deployment/reverse-proxy)
+- [Upgrading](https://forgust.dev/docs/deployment/upgrading)
+- [Configuration options](https://forgust.dev/docs/configuration/options)
+- [Verifying a release](SECURITY.md#verifying-a-release)
 
 ## Features
 
-- **📦 Code:** Git over HTTP and SSH, LFS with locking, SHA-256 repositories; fast browsing,
-  blame and compare; previews of 3D models and CSV; Markdown as GitHub renders it; code search
-  across projects; go to definition and find references, exact from a CI-uploaded SCIP index or
-  search-based with tree-sitter; the [Smart View](crates/forgust-assay) of a repository's blocks;
-  protected branches, push rules, signed-commit verification; releases; install commands for
-  public projects, verified with crates.io, npm and PyPI
-- **🔍 Code review:** threaded comments, suggestions, approvals and `CODEOWNERS`, merge checks,
-  stacked merge requests, merge trains, auto-merge, keyboard-driven review, and opt-in AI review
-  with any OpenAI-compatible endpoint
-- **🗂️ Planning:** issues with labels, milestones and templates, confidential issues and internal
-  comments, mentions and to-dos, a live inbox, analytics per project and group, and a bot for
-  `/label`, `/assign`, `/merge`… that also labels merge requests and asks for reviews
-- **⚙️ CI/CD:** `.gitlab-ci.yml` on stock GitLab runners, or [`.forgust/workflows`](crates/forgust-workflows/README.md)
-  on [Forgust's runner](crates/forgust-runner/README.md); live logs, artifacts and caches, JUnit and
-  coverage reports, CI analytics, schedules, environments and deployments, Pages, a container
-  registry, and built-in dependency updates (Renovate)
-- **🔐 Security:** built-in scanners (code, secrets, dependencies, containers, IaC) with merge
-  request checks, an SBOM per tag, OIDC, passkeys and two-factor authentication, session policy,
-  a strict CSP
-- **🛠️ Administration:** users, storage and quotas, runners, background jobs, health checks and
-  backups from the UI
-- **🔌 Integrations:** import from GitLab, GitHub, Gitea and Forgejo (one project or a whole
-  organization, kept in sync if you like), repository mirrors, webhooks (Slack, Discord, Matrix,
-  Mattermost, Teams), a GitLab-compatible `/api/v4` subset for Renovate and `glab`, and an MCP
-  server for AI assistants
+### 📦 Code
+- Git over HTTP and SSH, Git LFS with locking
+- SHA-256 repositories
+- Fast browsing: tree, blame, history, compare
+- Code search across projects
+- Go to definition and find references (exact with SCIP, else tree-sitter)
+- Previews of 3D models and CSV files
+- Markdown as GitHub renders it, with Mermaid and math
+- [Smart View](crates/forgust-assay): the code as blocks
+- Protected branches, push rules, signed commits
+- Releases, and install commands for public projects
 
-| Import from | Self-hosted, oldest version | Access token |
-| --- | --- | --- |
-| GitLab (gitlab.com or self-managed) | 12.10 | `read_api`, `read_repository` |
-| GitHub (github.com or Enterprise Server) | Enterprise Server 3.9 | classic `repo`, or fine-grained read access to contents, issues, pull requests and metadata |
-| Gitea (gitea.com or self-hosted) | 1.22 | `read:repository`, `read:issue`, `read:user`, `read:organization` |
-| Forgejo (Codeberg or self-hosted) | 8.0 | the same as Gitea |
+### 🔍 Code review
+- Threaded line comments and one-click suggestions
+- Approvals, `CODEOWNERS` and merge checks
+- Stacked merge requests, merge trains, auto-merge
+- Keyboard-driven review
+- AI review with any OpenAI-compatible endpoint
+
+### 🗂️ Planning
+- Issues with labels, milestones and templates
+- Confidential issues and internal comments
+- Mentions, to-dos and a live inbox
+- Analytics per project and group
+- A bot for `/label`, `/assign`, `/merge`…
+
+### ⚙️ CI/CD
+- `.gitlab-ci.yml` on stock GitLab runners
+- [`.forgust/workflows`](crates/forgust-workflows/README.md) on [Forgust's runner](crates/forgust-runner/README.md)
+- Live logs, artifacts, caches, test and coverage reports
+- Schedules, environments and deployments
+- Pages and a container registry
+- Built-in dependency updates (Renovate)
+
+### 🔐 Security
+- Built-in scanners: code, secrets, dependencies, containers, IaC
+- An SBOM for each tag
+- OIDC, passkeys and two-factor authentication
+- Session policy, strict CSP, rate limits
+
+### 🛠️ Administration
+- Users, storage and quotas
+- Runners, background jobs and health checks
+- Backups from the UI
+
+### 🔌 Integrations
+- Import from GitLab, GitHub, Gitea and Forgejo
+- Repository mirrors, pulled or pushed
+- Webhooks for Slack, Discord, Matrix, Mattermost and Teams
+- A GitLab-compatible `/api/v4` for Renovate and `glab`
+- An MCP server for AI assistants
 
 ## Performance
 
-Measured on a 12-vCPU development machine, p95 with one client, release build:
+The same pages in four forges, on one machine with a repository of 2,000 files, a merge
+request of 1,000 files and 2,000 issues: the time from a click until a real browser,
+signed in, shows the page.
 
-| | |
-| --- | --- |
-| Repository tree, highlighted 2,000-line file, commit diff, blame | 1–4 ms |
-| Merge request page and first diff page of a 1,000-file merge request | 1–5 ms |
-| Issue list and issue page in a project with 2,000 issues | 3–8 ms |
-| Search of projects, issues and merge requests by title, 2,000 issues | 12–24 ms |
-| `ls-refs` with a prefix on a repository with 1M refs | 3 ms |
-| Code search in a 2,000-file repository (text one file has, text every file has) | 9–20 ms |
-| Code search in the Linux kernel, 97,000 files (plain text, a regular expression) | 30–150 ms |
-| Pipeline created → job picked up by a runner | 24–40 ms |
+| | Forgust | Gitea | Forgejo | GitLab CE |
+| --- | --- | --- | --- | --- |
+| Repository home, with its README | **43 ms** | 84 ms | 94 ms | 399 ms |
+| A 2,000-line file, highlighted | **67 ms** | 585 ms | 578 ms | 409 ms |
+| Blame of that file | **74 ms** | 638 ms | 710 ms | 397 ms |
+| Commit history | **48 ms** | 109 ms | 135 ms | 442 ms |
+| A commit and its diff | **44 ms** | 126 ms | 122 ms | 326 ms |
+| Diff of a 1,000-file merge request | **120 ms** | 310 ms | 250 ms | 376 ms |
+| Issue list of 2,000 issues | **44 ms** | 94 ms | 90 ms | 522 ms |
+| An issue | **42 ms** | 123 ms | 126 ms | 445 ms |
+| Code search in the project | **37 ms** | 130 ms | 135 ms | 182 ms |
+| Memory held after the run | **257 MB** | 331 MB | 339 MB | 10.4 GB |
 
-Pushing one branch to a 1M-ref repository is the one speed target still missed (3.1 s
-against 300 ms).
+Forgust 0.8.0, Gitea 28.4.0, Forgejo 17.0.2, GitLab CE 19.6.2.
 
 ## Status
 
