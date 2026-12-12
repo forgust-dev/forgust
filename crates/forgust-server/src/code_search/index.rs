@@ -23,14 +23,18 @@ use tantivy::{Index, IndexReader, IndexWriter, ReloadPolicy, Term};
 
 use super::query::{Need, fold, grams};
 
-/// Bumped when the fields or the way trigrams are cut change: older indexes
+/// Bumped when the fields, the way trigrams are cut or the names a file
+/// defines (`code_nav`) change: older indexes
 /// are thrown away and rebuilt.
-const FORMAT: &str = "2";
+const FORMAT: &str = "3";
 const GENERATION_FILE: &str = "GENERATION";
 /// Memory the writer may use before it flushes a segment.
 const WRITER_BYTES: usize = 64 << 20;
 /// Files one query may ask to be checked.
 pub const MAX_CANDIDATES: usize = 20_000;
+/// Files one project may give for a name it defines (paths only: the caller
+/// ranks them, then reads a few).
+pub const MAX_DEFINERS: usize = 5_000;
 
 #[derive(Clone, Copy)]
 struct Fields {
@@ -45,6 +49,8 @@ struct Fields {
     lang: Field,
     path_grams: Field,
     content_grams: Field,
+    /// The names the file defines (`code_nav`), as written.
+    defs: Field,
 }
 
 fn schema() -> (Schema, Fields) {
@@ -63,6 +69,7 @@ fn schema() -> (Schema, Fields) {
         lang: b.add_text_field("lang", STRING),
         path_grams: b.add_text_field("path_grams", grams()),
         content_grams: b.add_text_field("content_grams", grams()),
+        defs: b.add_text_field("defs", STRING),
     };
     (b.build(), fields)
 }
@@ -234,6 +241,31 @@ impl CodeIndex {
         out.sort_unstable();
         Ok((out, capped))
     }
+
+    /// The files of a project, in one of `languages`, that define `name`, and
+    /// whether there were more than `MAX_DEFINERS` (the rest is left out).
+    pub fn definers(&self, project_id: i64, name: &str, languages: &[&str]) -> anyhow::Result<(Vec<Candidate>, bool)> {
+        let f = self.fields;
+        let query = BooleanQuery::intersection(vec![
+            self.text_term(f.defs, name),
+            Box::new(TermQuery::new(Term::from_field_u64(f.project_id, project_id as u64), IndexRecordOption::Basic)),
+            Box::new(TermSetQuery::new(languages.iter().map(|l| Term::from_field_text(f.lang, &fold(l))))),
+        ]);
+        self.reader.reload()?;
+        let searcher = self.reader.searcher();
+        let mut found: Vec<_> = searcher.search(&query, &DocSetCollector)?.into_iter().collect();
+        found.sort_unstable();
+        let capped = found.len() > MAX_DEFINERS;
+        found.truncate(MAX_DEFINERS);
+        let mut out = Vec::with_capacity(found.len());
+        for address in found {
+            let doc: TantivyDocument = searcher.doc(address)?;
+            let text = |field: Field| doc.get_first(field).and_then(|v| v.as_str().map(str::to_string)).unwrap_or_default();
+            out.push(Candidate { project_id, path: text(f.path), oid: text(f.oid) });
+        }
+        out.sort_unstable();
+        Ok((out, capped))
+    }
 }
 
 pub struct Writer {
@@ -254,8 +286,8 @@ impl Writer {
         self.inner.delete_term(self.key(project_id, path));
     }
 
-    /// Add a file, replacing what the index had at this path.
-    pub fn put_file(&self, project_id: i64, path: &str, oid: &str, lang: Option<&str>, text: &str) -> anyhow::Result<()> {
+    /// Add a file, replacing what the index had at this path. `defs`: the names it defines.
+    pub fn put_file(&self, project_id: i64, path: &str, oid: &str, lang: Option<&str>, text: &str, defs: &[String]) -> anyhow::Result<()> {
         let f = self.fields;
         self.delete_file(project_id, path);
         let mut doc = TantivyDocument::default();
@@ -269,6 +301,9 @@ impl Writer {
         }
         doc.add_pre_tokenized_text(f.path_grams, pre_tokenized(grams(&fold(path))));
         doc.add_pre_tokenized_text(f.content_grams, pre_tokenized(grams(&fold(text))));
+        for name in defs {
+            doc.add_text(f.defs, name);
+        }
         self.inner.add_document(doc)?;
         Ok(())
     }
@@ -297,9 +332,9 @@ mod tests {
     fn seeded(dir: &Path) -> CodeIndex {
         let index = CodeIndex::open(dir).unwrap();
         let w = index.writer().unwrap();
-        w.put_file(1, "src/main.rs", "a1", Some("Rust"), "fn main() {\n    println!(\"Hello\");\n}\n").unwrap();
-        w.put_file(1, "README.md", "a2", Some("Markdown"), "# Hello world\n").unwrap();
-        w.put_file(2, "lib/Main.py", "a3", Some("Python"), "def main():\n    print('hello')\n").unwrap();
+        w.put_file(1, "src/main.rs", "a1", Some("Rust"), "fn main() {\n    println!(\"Hello\");\n}\n", &["main".into()]).unwrap();
+        w.put_file(1, "README.md", "a2", Some("Markdown"), "# Hello world\n", &[]).unwrap();
+        w.put_file(2, "lib/Main.py", "a3", Some("Python"), "def main():\n    print('hello')\n", &["main".into()]).unwrap();
         w.commit().unwrap();
         index
     }
@@ -339,7 +374,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let index = seeded(dir.path());
         let w = index.writer().unwrap();
-        w.put_file(1, "src/main.rs", "b1", Some("Rust"), "fn start() {}\n").unwrap();
+        w.put_file(1, "src/main.rs", "b1", Some("Rust"), "fn start() {}\n", &["start".into()]).unwrap();
         w.delete_file(1, "README.md");
         w.commit().unwrap();
         assert_eq!(paths(&index, &filter("hello")), vec![(2, "lib/Main.py".into())]);
@@ -349,6 +384,26 @@ mod tests {
         w.commit().unwrap();
         assert!(paths(&index, &filter("hello")).is_empty());
         assert_eq!(index.files().unwrap(), 1);
+    }
+
+    #[test]
+    fn files_that_define_a_name() {
+        let dir = tempfile::tempdir().unwrap();
+        let index = seeded(dir.path());
+        let definers =
+            |project, name| index.definers(project, name, &["Rust", "Python"]).unwrap().0.into_iter().map(|c| c.path).collect::<Vec<_>>();
+        assert_eq!(definers(1, "main"), ["src/main.rs"]);
+        assert_eq!(definers(2, "main"), ["lib/Main.py"]);
+        // only in the languages asked for
+        assert!(index.definers(2, "main", &["Rust"]).unwrap().0.is_empty());
+        // as written: no folding, and only what is defined (README.md says "Hello")
+        assert!(definers(1, "Main").is_empty());
+        assert!(definers(1, "Hello").is_empty());
+        let w = index.writer().unwrap();
+        w.put_file(1, "src/main.rs", "b1", Some("Rust"), "fn start() {}\n", &["start".into()]).unwrap();
+        w.commit().unwrap();
+        assert!(definers(1, "main").is_empty());
+        assert_eq!(definers(1, "start"), ["src/main.rs"]);
     }
 
     #[test]

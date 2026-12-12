@@ -113,6 +113,9 @@ export const refName = (ref: string) => (isFullSha(ref) ? ref.slice(0, 8) : ref)
  *  way there leads to; the project's own address is its Overview. */
 export const filesLink = (web: string, ref: string, path?: string) => refLink(web, "tree", ref, path);
 
+/** Text as a regular expression that matches it literally. */
+export const escapeRe = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+
 export function qs(params: Record<string, string | number | boolean | undefined | null>): string {
   const u = new URLSearchParams();
   for (const [k, v] of Object.entries(params)) {

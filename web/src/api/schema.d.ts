@@ -2230,6 +2230,27 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/projects/{id}/code_nav/definitions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Where the name at a place of a file is defined, in the project, at the same commit. Search-based: found by name with a
+         *     parser, closest to the file first; a name that is not one (a keyword, a string, a comment) or a language that is not
+         *     supported gives no name.
+         */
+        get: operations["definitions"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/projects/{id}/commit_statuses": {
         parameters: {
             query?: never;
@@ -7337,6 +7358,39 @@ export interface components {
             /** Format: date */
             date: string;
         };
+        Definition: {
+            /** @description `function`, `class`, `method`, `module`…, as the language's grammar names it. */
+            kind: string;
+            /** @description From 1. */
+            line: number;
+            path: string;
+            place: components["schemas"]["Place"];
+            /** @description The definition's line, trimmed. */
+            text: string;
+        };
+        /**
+         * @description Search-based: found by name, with a parser. A name defined in several
+         *     places gives them all, and what a language resolves otherwise (imports,
+         *     types) is not followed.
+         */
+        Definitions: {
+            /** @description Closest first: the file, its directory, then the rest of the project. */
+            definitions: components["schemas"]["Definition"][];
+            /** @description The file's language (`Rust`), as code search filters by it. */
+            language?: string | null;
+            /**
+             * @description The name at that place; none when it is not one (a keyword, a string, a
+             *     comment) or the file's language is not supported.
+             */
+            name?: string | null;
+            /** @description Some files that may define the name were not looked at. */
+            partial: boolean;
+            /**
+             * @description Only the file itself was looked at: code search is off, or the
+             *     project is not indexed yet.
+             */
+            this_file_only: boolean;
+        };
         /** @enum {string} */
         Delimiter: "comma" | "tab";
         Delivery: {
@@ -9529,6 +9583,11 @@ export interface components {
             /** Format: int64 */
             total: number;
         };
+        /**
+         * @description How close a definition is to the file the name is in.
+         * @enum {string}
+         */
+        Place: "file" | "directory" | "project";
         PolicyRequest: {
             max_visibility?: string | null;
             project_creation_level: string;
@@ -14717,6 +14776,34 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ProjectCiSettings"];
+                };
+            };
+        };
+    };
+    definitions: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Branch, tag or commit; the default branch without one. */
+                ref: string | null;
+                /** @description The file the name is in. */
+                path: string;
+                /** @description The name's line, from 1. */
+                line: number;
+                /** @description A character of the name in its line, from 0, in UTF-16 units (as a browser counts). */
+                column: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Definitions"];
                 };
             };
         };

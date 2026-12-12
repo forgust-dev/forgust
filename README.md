@@ -144,6 +144,9 @@ FORGUST_HTTP_BIND=127.0.0.1           # plain http only for a proxy on this host
   branch and of open merge requests with the assay image, which maps any repository in CI
 - Code search across projects: exact text or regular expressions, filters by path,
   file name and language, only in code you can read
+- Go to definition and find references in files and merge request diffs (both sides):
+  search-based, with tree-sitter, for Rust, TypeScript, JavaScript, Python, Go, Java, C,
+  C++, C#, Ruby and PHP; Ctrl/⌘-click goes straight to a single definition
 - Markdown as GitHub renders it: the HTML a README holds (sanitized), highlighted code, links to its sections, diagrams (Mermaid), math, alerts and emoji shortcodes
 - Edit files, create branches and tags from the browser
 - Protected branches and tags, push rules, signed-commit verification (GPG and SSH)
@@ -290,7 +293,8 @@ against 300 ms).
 Forgust is young (0.11) and built for private teams first. Not there yet: forks and
 merge requests from forks, wikis, snippets, package registries, issue boards, system
 hooks, and SAML or LDAP sign-in.
-Code search covers each project's default branch, not other branches or tags.
+Code search covers each project's default branch, not other branches or tags; go to
+definition finds the files to look in by that branch's index, and reads them at the commit shown.
 
 ## Tech stack
 | Layer | Technology |

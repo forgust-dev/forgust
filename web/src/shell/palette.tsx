@@ -4,13 +4,13 @@ import { useNavigate } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
 import { CircleDot, FileSearch, FileText, FolderGit2, GitMerge, Search, Users, CornerDownLeft } from "lucide-react";
 import { AS_TYPED, useDebounced } from "../components/ui";
-import { api, qs, refLink, type S } from "../api/client";
+import { api, escapeRe, qs, refLink, type S } from "../api/client";
 import { useSession } from "../session";
 import { useNav } from "./nav";
 import { fetchers, keys, useGroups, useMyProjects } from "../prefetch";
 import { useRecentProjects } from "./recent";
 import { globalPages, groupItems, newItems, projectPages, type Item } from "./navItems";
-import { MOD, composing } from "./platform";
+import { IS_MAC, MOD, composing } from "./platform";
 
 // ---------------------------------------------------------------- shortcuts
 
@@ -61,6 +61,10 @@ export const SHORTCUTS: { keys: string[]; join?: "or"; what: string; where: stri
   { keys: ["j", "k"], join: "or", what: "Move the line cursor (Shift: select lines)", where: "Merge request changes" },
   { keys: ["c"], what: "Comment on the selected lines", where: "Merge request changes" },
   { keys: ["Shift", "click"], what: "Select a line range (or drag over line numbers)", where: "File view, changes" },
+  { keys: ["click"], what: "Where a name is defined, and its references", where: "File view, changes" },
+  { keys: [MOD, "click"], what: "Go to a name's definition", where: "File view, changes" },
+  { keys: ["↓", "↑"], join: "or", what: "Move through the definitions (Enter: go, r: references)", where: "Definitions" },
+  { keys: IS_MAC ? ["⌘", "["] : ["Alt", "←"], what: "Back to where you were (the browser's Back)", where: "After going to a definition" },
   { keys: [MOD, "Enter"], what: "Send or save what you are writing", where: "Comments, descriptions" },
 ];
 
@@ -131,7 +135,6 @@ function ranked<T>(items: readonly T[], term: string, hay: (t: T) => string, cap
   return best(items, (it) => (term.length < 3 && !hay(it).toLowerCase().includes(lc) ? -1 : fuzzy(term, hay(it))), cap);
 }
 
-const escapeRe = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 
 /** How well `term` (lower case) names a page: at the start of a word of its name, the
  *  earlier the better ("re" finds Releases, not Explore), else one of its other names
