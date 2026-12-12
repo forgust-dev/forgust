@@ -21,6 +21,10 @@ const MAX_FILES: usize = 40;
 const MAX_DEFINITIONS: usize = 50;
 /// Time a lookup may spend parsing, its own file included.
 const LOOKUP_TIME: Duration = Duration::from_secs(3);
+/// Time a lookup may spend reading the files the index names, at a commit it
+/// does not hold (one read at a time); apart from `LOOKUP_TIME`, so slow reads
+/// leave the parsing its time.
+const READ_TIME: Duration = Duration::from_secs(2);
 /// Lookups running at once on this server: each parses for up to `LOOKUP_TIME`,
 /// on the blocking threads.
 const MAX_LOOKUPS: usize = 8;
@@ -114,25 +118,37 @@ async fn text_at(state: &AppState, project_id: i64, commit: &str, path: &str) ->
     Ok(readable_text(state, blob.size, &blob.data))
 }
 
-/// The texts of the files at `commit` (`None`: not there, or not text). At
-/// the commit the index holds, they are its blobs, read in one go.
-async fn texts_at(state: &AppState, project_id: i64, commit: &str, indexed: bool, files: &[Candidate]) -> ApiResult<Vec<Option<Vec<u8>>>> {
+/// The texts of the files at `commit` (`None`: not there, or not text), and
+/// whether `until` came first: then the files after the last read are left out.
+/// At the commit the index holds, they are its blobs, read in one go.
+async fn texts_at(
+    state: &AppState,
+    project_id: i64,
+    commit: &str,
+    indexed: bool,
+    files: &[Candidate],
+    until: Instant,
+) -> ApiResult<(Vec<Option<Vec<u8>>>, bool)> {
     if indexed {
         let oids: Vec<String> = files.iter().map(|c| c.oid.clone()).collect();
         let max = state.cfg.code_search.max_file_bytes as usize + 1;
         let blobs = state.storage.blobs_by_id(project_id, &oids, max).await?;
-        return Ok(blobs.into_iter().map(|b| b.and_then(|(size, data)| readable_text(state, size, &data))).collect());
+        return Ok((blobs.into_iter().map(|b| b.and_then(|(size, data)| readable_text(state, size, &data))).collect(), false));
     }
-    // another commit: the files may have changed or gone
+    // another commit: the files may have changed or gone. The time is checked
+    // between reads, never by dropping one: the repo's cat-file process is shared
     let mut out = Vec::with_capacity(files.len());
     for c in files {
+        if Instant::now() >= until {
+            return Ok((out, true));
+        }
         out.push(match text_at(state, project_id, commit, &c.path).await {
             Ok(text) => text,
             Err(ApiError::NotFound) => None,
             Err(e) => return Err(e),
         });
     }
-    Ok(out)
+    Ok((out, false))
 }
 
 /// The definitions of the name at `line` (from 1) and `utf16_column` (from 0)
@@ -165,6 +181,8 @@ pub async fn definitions(
     })
     .await
     .map_err(|e| ApiError::Internal(e.into()))?;
+    // what the other files may still parse for, once they are read
+    let parse_left = deadline.saturating_duration_since(Instant::now());
     let Some((name, family, here)) = found else { return Ok(out) };
     out.name = Some(name.clone());
     out.definitions = here;
@@ -190,7 +208,8 @@ pub async fn definitions(
         out.partial = true;
     }
     let files: Vec<Candidate> = ranked.iter().map(|(_, c)| c.clone()).collect();
-    let texts = texts_at(state, p.id, commit, commit == indexed_commit, &files).await?;
+    let (texts, read_short) = texts_at(state, p.id, commit, commit == indexed_commit, &files, Instant::now() + READ_TIME).await?;
+    let deadline = Instant::now() + parse_left;
     let (found, cut_short) = tokio::task::spawn_blocking(move || {
         let mut found = Vec::new();
         for ((place, file), text) in ranked.into_iter().zip(texts) {
@@ -207,7 +226,7 @@ pub async fn definitions(
     .await
     .map_err(|e| ApiError::Internal(e.into()))?;
     out.definitions.extend(found);
-    out.partial |= cut_short || out.definitions.len() > MAX_DEFINITIONS;
+    out.partial |= read_short || cut_short || out.definitions.len() > MAX_DEFINITIONS;
     out.definitions.truncate(MAX_DEFINITIONS);
     Ok(out)
 }
