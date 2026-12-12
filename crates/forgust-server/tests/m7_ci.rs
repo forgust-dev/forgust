@@ -880,6 +880,14 @@ async fn exact_code_navigation_from_a_scip_report(pool: sqlx::PgPool) {
     finish(&f, &job, "success").await;
     wait_jobs(&f.srv.state).await;
     assert_eq!(f.owner.ok_get(&at("definitions", "src/main.rs", 3, 20)).await["precision"], "exact");
+    // again, with an index read whole but of none of the repository's files: the same
+    f.owner.ok_post(&format!("/api/v1/projects/{}/jobs/{}/retry", f.project, job["id"]), json!({})).await;
+    let (_, job) = request_job(&f, &token).await;
+    let elsewhere = scip_index("file:///builds/acme/platform/api", &[("nowhere/x.rs", &[(HELPER, [0, 0, 6], true)], &[])]);
+    assert_eq!(upload_report(&f, &job, "scip", "index.scip.gz", gzip(&elsewhere)).await.0, StatusCode::CREATED);
+    finish(&f, &job, "success").await;
+    wait_jobs(&f.srv.state).await;
+    assert_eq!(f.owner.ok_get(&at("definitions", "src/main.rs", 3, 20)).await["precision"], "exact");
 
     // a later commit changes util.rs only: main.rs is still the index's, and the
     // definition opens where its line is right
@@ -888,11 +896,18 @@ async fn exact_code_navigation_from_a_scip_report(pool: sqlx::PgPool) {
     must(git(&f.work, &["commit", "-q", "-am", "more"]).await);
     must(git(&f.work, &["push", "-q", &f.srv.http_url("olivia", "acme/platform/api"), "HEAD:main"]).await);
     wait_jobs(&f.srv.state).await;
-    // its own index cannot be read: recorded, and the older one still answers
+    // one of its indexes cannot be read: recorded; the other holds other.rs only: the
+    // older index, which holds main.rs, still answers for it
     let (_, job) = request_job(&f, &token).await;
     assert_eq!(upload_report(&f, &job, "scip", "index.scip.gz", gzip(b"\xff\xff\xff not an index")).await.0, StatusCode::CREATED);
     finish(&f, &job, "success").await;
+    let (_, job) = request_job(&f, &token).await;
+    assert_eq!(upload_report(&f, &job, "scip", "index.scip.gz", gzip(&other_index)).await.0, StatusCode::CREATED);
+    finish(&f, &job, "success").await;
     wait_jobs(&f.srv.state).await;
+    let second = must(git(&f.work, &["rev-parse", "HEAD"]).await).trim().to_string();
+    let d = f.owner.ok_get(&at("definitions", "src/other.rs", 2, 14)).await;
+    assert_eq!((d["precision"].as_str(), d["index"]["commit"].as_str()), (Some("exact"), Some(second.as_str())), "{d}");
     let d = f.owner.ok_get(&at("definitions", "src/main.rs", 3, 20)).await;
     assert_eq!(d["precision"], "exact", "{d}");
     assert_eq!(d["index"]["commit"], first.as_str());

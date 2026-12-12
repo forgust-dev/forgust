@@ -220,41 +220,87 @@ fn skip(r: &mut impl std::io::Read, len: u64) -> std::io::Result<()> {
     Ok(())
 }
 
+/// Documents held at most while where their paths start is not known yet.
+const PATH_EVIDENCE: usize = 32;
+
 /// Where the documents' paths start in the repository: the indexer's project
 /// root may be a directory of it (`file:///builds/acme/shop/web` → `web/`).
+/// While two of the prefixes fit the documents read (a `shop/` directory in
+/// the repository `shop`), they are held, then the prefix most of them fit is
+/// kept (the deepest of those that fit as many).
 struct Paths<'a> {
     repo: &'a HashSet<String>,
     /// Prefixes to try, the deepest first (where the indexer ran, before any
-    /// directory above it); the one that worked first is kept.
+    /// directory above it).
     prefixes: Vec<String>,
+    /// Documents held, each fitting how many prefixes.
+    hits: Vec<usize>,
+    pending: Vec<Document>,
     found: Option<String>,
 }
 
 impl<'a> Paths<'a> {
-    fn new(repo: &'a HashSet<String>, project_root: &str) -> Self {
-        let root = project_root.strip_prefix("file://").unwrap_or(project_root);
-        let dirs: Vec<&str> = root.split('/').filter(|s| !s.is_empty()).collect();
-        let mut prefixes: Vec<String> =
-            (1..=MAX_ROOT_DEPTH.min(dirs.len())).rev().map(|depth| format!("{}/", dirs[dirs.len() - depth..].join("/"))).collect();
-        prefixes.push(String::new());
-        Paths { repo, prefixes, found: None }
+    fn new(repo: &'a HashSet<String>) -> Self {
+        let mut paths = Paths { repo, prefixes: Vec::new(), hits: Vec::new(), pending: Vec::new(), found: None };
+        paths.root("");
+        paths
     }
 
-    fn resolve(&mut self, relative: &str) -> Option<String> {
-        let relative = relative.trim_start_matches("./");
-        if let Some(prefix) = &self.found {
-            let path = format!("{prefix}{relative}");
-            return self.repo.contains(&path).then_some(path);
-        }
-        for prefix in &self.prefixes {
-            let path = format!("{prefix}{relative}");
-            if self.repo.contains(&path) {
-                self.found = Some(prefix.clone());
-                return Some(path);
+    /// The indexer's project root (from the index's metadata, before its documents).
+    fn root(&mut self, project_root: &str) {
+        let root = project_root.strip_prefix("file://").unwrap_or(project_root);
+        let dirs: Vec<&str> = root.split('/').filter(|s| !s.is_empty()).collect();
+        self.prefixes =
+            (1..=MAX_ROOT_DEPTH.min(dirs.len())).rev().map(|depth| format!("{}/", dirs[dirs.len() - depth..].join("/"))).collect();
+        self.prefixes.push(String::new());
+        self.hits = vec![0; self.prefixes.len()];
+        for d in &self.pending {
+            for (i, prefix) in self.prefixes.iter().enumerate() {
+                self.hits[i] += usize::from(self.repo.contains(&format!("{prefix}{}", relative(d))));
             }
         }
-        None
     }
+
+    /// A document read: the documents whose paths are known by now, each with its path.
+    fn push(&mut self, d: Document) -> Vec<(String, Document)> {
+        if self.found.is_none() {
+            for (i, prefix) in self.prefixes.iter().enumerate() {
+                self.hits[i] += usize::from(self.repo.contains(&format!("{prefix}{}", relative(&d))));
+            }
+        }
+        self.pending.push(d);
+        if self.found.is_none() && self.hits.iter().filter(|h| **h > 0).count() != 1 && self.pending.len() < PATH_EVIDENCE {
+            return Vec::new();
+        }
+        self.settle()
+    }
+
+    /// Where paths start, from the documents held (at the end, however few),
+    /// once one fits: those documents, each with its path.
+    fn settle(&mut self) -> Vec<(String, Document)> {
+        if self.found.is_none() {
+            let most = self.hits.iter().copied().max().unwrap_or(0);
+            if most == 0 {
+                // none fits any: nothing to keep of them, nothing learnt
+                self.pending.clear();
+                return Vec::new();
+            }
+            let best = self.hits.iter().position(|h| *h == most).unwrap_or(0);
+            self.found = Some(self.prefixes[best].clone());
+        }
+        let prefix = self.found.clone().unwrap_or_default();
+        std::mem::take(&mut self.pending)
+            .into_iter()
+            .filter_map(|d| {
+                let path = format!("{prefix}{}", relative(&d));
+                self.repo.contains(&path).then_some((path, d))
+            })
+            .collect()
+    }
+}
+
+fn relative(d: &Document) -> &str {
+    d.relative_path.trim_start_matches("./")
 }
 
 /// Symbols as they are met, by their SCIP name.
@@ -313,7 +359,7 @@ fn place(o: &Occurrence) -> Option<(u32, u32, u32)> {
 pub fn read(input: impl std::io::Read, repo: &HashSet<String>) -> Result<Read, String> {
     let mut r = std::io::BufReader::new(input).take(MAX_BYTES);
     let mut out = Read::default();
-    let mut paths = Paths::new(repo, "");
+    let mut paths = Paths::new(repo);
     let mut symbols = Symbols::default();
     let mut occurrences = 0usize;
     let mut damaged: Option<String> = None;
@@ -342,13 +388,16 @@ pub fn read(input: impl std::io::Read, repo: &HashSet<String>) -> Result<Read, S
                             if let Some(t) = m.tool_info {
                                 out.tool = capped(format!("{} {}", t.name, t.version).trim(), 200);
                             }
-                            paths = Paths::new(repo, &m.project_root);
+                            paths.root(&m.project_root);
                         }
-                        2 if len <= MAX_DOCUMENT_BYTES && out.documents.len() < MAX_DOCUMENTS && occurrences < MAX_OCCURRENCES => {
+                        2 if len <= MAX_DOCUMENT_BYTES
+                            && out.documents.len() + paths.pending.len() < MAX_DOCUMENTS
+                            && occurrences < MAX_OCCURRENCES =>
+                        {
                             let d = Document::decode(read_exact_vec(&mut r, len)?.as_slice())?;
                             occurrences += d.occurrences.len();
                             // a path not in the repository (generated, or the indexer's own) is left out
-                            if let Some(path) = paths.resolve(&d.relative_path) {
+                            for (path, d) in paths.push(d) {
                                 add_document(&mut out, &mut symbols, path, d);
                             }
                         }
@@ -367,6 +416,9 @@ pub fn read(input: impl std::io::Read, repo: &HashSet<String>) -> Result<Read, S
             damaged = Some(e.to_string());
             break;
         }
+    }
+    for (path, d) in paths.settle() {
+        add_document(&mut out, &mut symbols, path, d);
     }
     if let Some(e) = damaged {
         if out.documents.is_empty() {
@@ -424,10 +476,15 @@ fn add_document(out: &mut Read, symbols: &mut Symbols, path: String, d: Document
             continue;
         }
         let Some(&id) = symbols.ids.get(&s.symbol) else { continue };
+        // another file naming it without saying more takes nothing from what one said
         let row = &mut symbols.rows[id as usize];
-        row.kind = s.kind;
-        row.documentation = capped(&s.documentation.join("\n\n"), MAX_DOC_CHARS);
-        if let Some(sig) = s.signature_documentation {
+        if s.kind != 0 {
+            row.kind = s.kind;
+        }
+        if s.documentation.iter().any(|d| !d.trim().is_empty()) {
+            row.documentation = capped(&s.documentation.join("\n\n"), MAX_DOC_CHARS);
+        }
+        if let Some(sig) = s.signature_documentation.filter(|sig| !sig.text.trim().is_empty()) {
             row.signature = capped(&sig.text, MAX_SIGNATURE_CHARS);
         }
     }
@@ -469,6 +526,15 @@ pub async fn store(state: &crate::state::AppState, build_id: i64) -> anyhow::Res
             .await?
         }
     };
+    // none of its files at the commit (another repository's index, or paths
+    // relative to a directory not found): as useless as one that cannot be read
+    let read = read.and_then(|r| {
+        if r.documents.is_empty() {
+            Err("none of the index's files is a file of the repository at the pipeline's commit".to_string())
+        } else {
+            Ok(r)
+        }
+    });
     let mut tx = state.db.begin().await?;
     // an index that cannot be read is recorded, and replaces no good one
     let tool = read.as_ref().map(|r| r.tool.as_str()).unwrap_or("");
@@ -629,6 +695,44 @@ pub(crate) mod tests {
         // a file of that name at the top too: the indexer's own directory comes first
         let read = read(data.as_slice(), &repo(&["web/src/app.ts", "src/app.ts"])).unwrap();
         assert_eq!(read.documents[0].path, "web/src/app.ts");
+    }
+
+    #[test]
+    fn the_prefix_most_files_fit() {
+        // the indexer ran at the top of `shop`, which has a `shop/` directory too, where
+        // the first file is also found: the top fits both files, `shop/` one
+        let data = index(
+            "file:///builds/acme/shop",
+            &[("src/main.rs", &[(HELPER, [3, 18, 24], false)], &[]), ("src/util.rs", &[(HELPER, [1, 7, 13], true)], &[])],
+        );
+        let got = read(data.as_slice(), &repo(&["src/main.rs", "src/util.rs", "shop/src/main.rs"])).unwrap();
+        assert_eq!(got.documents.iter().map(|d| d.path.as_str()).collect::<Vec<_>>(), ["src/main.rs", "src/util.rs"]);
+        assert_eq!(got.symbols[0].files, ["src/main.rs", "src/util.rs"]);
+        // one only the deeper prefix fits is decided at once, files not found before it left out
+        let data = index(
+            "file:///builds/acme/shop/web",
+            &[
+                ("gen/out.ts", &[(HELPER, [0, 0, 6], false)], &[]),
+                ("src/a.ts", &[(HELPER, [0, 0, 6], false)], &[]),
+                ("src/b.ts", &[(HELPER, [0, 0, 6], false)], &[]),
+            ],
+        );
+        let got = read(data.as_slice(), &repo(&["web/src/a.ts", "web/src/b.ts", "src/b.ts"])).unwrap();
+        assert_eq!(got.documents.iter().map(|d| d.path.as_str()).collect::<Vec<_>>(), ["web/src/a.ts", "web/src/b.ts"]);
+    }
+
+    #[test]
+    fn what_a_file_says_of_a_symbol_is_not_lost() {
+        // the defining file says what it is; another names it, saying nothing
+        let data = index(
+            "",
+            &[
+                ("a.rs", &[(HELPER, [0, 3, 9], true)], &[(HELPER, "Seven.", 17)]),
+                ("b.rs", &[(HELPER, [1, 0, 6], false)], &[(HELPER, "", 0)]),
+            ],
+        );
+        let read = read(data.as_slice(), &repo(&["a.rs", "b.rs"])).unwrap();
+        assert_eq!((read.symbols[0].kind, read.symbols[0].documentation.as_str()), (17, "Seven."));
     }
 
     #[test]

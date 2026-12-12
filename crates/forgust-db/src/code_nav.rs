@@ -5,7 +5,9 @@ use sqlx::{PgConnection, PgExecutor};
 
 use crate::Result;
 
-/// Commits whose indexes a project keeps, newest first; older ones are deleted when a new one comes.
+/// Commits whose readable indexes a project keeps, newest first (and its default
+/// branch's newest), and indexes that could not be read; older ones are deleted
+/// when a new one comes.
 pub const KEPT_PER_PROJECT: i64 = 20;
 
 #[derive(Debug, Clone)]
@@ -40,7 +42,8 @@ pub struct CodeNavSymbol {
     pub files: Vec<String>,
 }
 
-/// The project's readable indexes (`KEPT_PER_PROJECT` at most), newest first.
+/// The project's readable indexes (of `KEPT_PER_PROJECT` commits, and its
+/// default branch's newest), newest first.
 pub async fn indexes(e: impl PgExecutor<'_>, project_id: i64) -> Result<Vec<CodeNavIndex>> {
     sqlx::query_as!(
         CodeNavIndex,
@@ -139,12 +142,27 @@ pub async fn finish(conn: &mut PgConnection, index_id: i64, partial: bool, error
     Ok(())
 }
 
-/// Keep the indexes of the project's newest indexed commits only.
+/// Keep the readable indexes of the project's newest indexed commits, and of
+/// its default branch's newest one (many merge requests indexed since must not
+/// take it), and the newest that could not be read, apart: those never push a
+/// good one out.
 pub async fn prune(conn: &mut PgConnection, project_id: i64) -> Result<u64> {
     Ok(sqlx::query!(
-        "DELETE FROM code_nav_indexes WHERE project_id = $1 AND commit_sha NOT IN (
-             SELECT commit_sha FROM code_nav_indexes WHERE project_id = $1
-              GROUP BY commit_sha ORDER BY max(created_at) DESC LIMIT $2)",
+        r#"DELETE FROM code_nav_indexes i WHERE i.project_id = $1 AND CASE
+             WHEN i.error IS NULL THEN i.commit_sha NOT IN (
+                 (SELECT commit_sha FROM code_nav_indexes WHERE project_id = $1 AND error IS NULL
+                   GROUP BY commit_sha ORDER BY max(created_at) DESC LIMIT $2)
+                 UNION ALL
+                 (SELECT k.commit_sha FROM code_nav_indexes k
+                    JOIN ci_builds b ON b.id = k.build_id
+                    JOIN ci_pipelines p ON p.id = b.pipeline_id
+                    JOIN projects pr ON pr.id = k.project_id
+                   WHERE k.project_id = $1 AND k.error IS NULL AND NOT p.tag AND p.merge_request_id IS NULL
+                     AND p.ref = pr.default_branch
+                   ORDER BY k.created_at DESC, k.id DESC LIMIT 1))
+             ELSE i.id NOT IN (SELECT id FROM code_nav_indexes WHERE project_id = $1 AND error IS NOT NULL
+                                ORDER BY created_at DESC, id DESC LIMIT $2)
+           END"#,
         project_id,
         KEPT_PER_PROJECT
     )

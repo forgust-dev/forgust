@@ -6,7 +6,7 @@ use std::collections::{BTreeMap, HashSet};
 use std::sync::{Arc, OnceLock};
 use std::time::{Duration, Instant};
 
-use forgust_db::code_nav::{CodeNavIndex, CodeNavSymbol};
+use forgust_db::code_nav::{CodeNavDocument, CodeNavIndex, CodeNavSymbol};
 use forgust_db::projects::Project;
 use futures::{StreamExt, TryStreamExt};
 use moka::future::Cache;
@@ -93,44 +93,59 @@ fn changed_cache() -> &'static ChangedCache {
     })
 }
 
-/// The indexes of `commit` or of its nearest ancestor that has some (newest
-/// first), and the paths changed since, when `path` is the same there.
-async fn covering(
-    state: &AppState,
-    project_id: i64,
-    commit: &str,
-    path: &str,
-) -> ApiResult<Option<(Vec<CodeNavIndex>, Arc<HashSet<String>>)>> {
+/// The index of `commit`, or of its nearest ancestor, that holds `path`, its
+/// document of it, and the paths changed since; `None` when the file changed
+/// since the nearest index that holds it (an older one would hold an older
+/// file still). A commit indexed by jobs of other languages only is passed.
+async fn covering(state: &AppState, project_id: i64, commit: &str, path: &str) -> ApiResult<Option<(Covering, CodeNavDocument)>> {
     let indexes = forgust_db::code_nav::indexes(&state.db, project_id).await?;
     if indexes.is_empty() {
         return Ok(None);
     }
-    let indexed = if indexes.iter().any(|i| i.commit_sha == commit) {
-        commit.to_string()
-    } else {
-        let ancestors = state.storage.log(project_id, commit, None, 0, MAX_ANCESTORS).await?;
-        let Some(c) = ancestors.into_iter().find(|c| indexes.iter().any(|i| i.commit_sha == c.id)) else { return Ok(None) };
-        c.id
-    };
-    let changed = if indexed == commit {
-        Arc::new(HashSet::new())
-    } else {
-        // clicks at once wait for the one asking git
-        let key = (project_id, indexed.clone(), commit.to_string());
-        let ask = async {
-            let changes = state.storage.changed_blobs(project_id, &indexed, commit).await?;
-            Ok::<_, forgust_storage::StorageError>(Arc::new(changes.into_iter().map(|c| c.path).collect::<HashSet<_>>()))
-        };
-        match changed_cache().try_get_with(key, ask).await {
-            Ok(changed) => changed,
-            // too far apart to tell: search instead
-            Err(_) => return Ok(None),
+    // the commit viewed, then its ancestors, asked of git only when needed
+    let mut commits = vec![commit.to_string()];
+    let mut walked = false;
+    let mut next = 0;
+    loop {
+        if next == commits.len() {
+            if walked {
+                return Ok(None);
+            }
+            walked = true;
+            let ancestors = state.storage.log(project_id, commit, None, 0, MAX_ANCESTORS).await?;
+            commits.extend(ancestors.into_iter().map(|c| c.id).filter(|c| c != commit));
+            continue;
         }
-    };
-    if changed.contains(path) {
-        return Ok(None);
+        let indexed = commits[next].clone();
+        next += 1;
+        let ids: Vec<i64> = indexes.iter().filter(|i| i.commit_sha == indexed).map(|i| i.id).collect();
+        if ids.is_empty() {
+            continue;
+        }
+        let Some(changed) = changed_since(state, project_id, &indexed, commit).await else { return Ok(None) };
+        if changed.contains(path) {
+            return Ok(None);
+        }
+        if let Some((id, doc)) = forgust_db::code_nav::document(&state.db, &ids, path).await? {
+            let Some(index) = indexes.into_iter().find(|i| i.id == id) else { return Ok(None) };
+            return Ok(Some((Covering { index, changed }, doc)));
+        }
     }
-    Ok(Some((indexes.into_iter().filter(|i| i.commit_sha == indexed).collect(), changed)))
+}
+
+/// The paths changed from an index's commit to the one viewed; `None` when
+/// they are too far apart to tell.
+async fn changed_since(state: &AppState, project_id: i64, indexed: &str, commit: &str) -> Option<Arc<HashSet<String>>> {
+    if indexed == commit {
+        return Some(Arc::new(HashSet::new()));
+    }
+    // clicks at once wait for the one asking git
+    let key = (project_id, indexed.to_string(), commit.to_string());
+    let ask = async {
+        let changes = state.storage.changed_blobs(project_id, indexed, commit).await?;
+        Ok::<_, forgust_storage::StorageError>(Arc::new(changes.into_iter().map(|c| c.path).collect::<HashSet<_>>()))
+    };
+    changed_cache().try_get_with(key, ask).await.ok()
 }
 
 /// A character's width in a document's units (1 UTF-8 bytes, 2 UTF-16 units, 3 characters).
@@ -190,11 +205,7 @@ async fn clicked(
     line: usize,
     utf16_column: usize,
 ) -> ApiResult<Option<Clicked>> {
-    let Some((indexes, changed)) = covering(state, p.id, commit, path).await? else { return Ok(None) };
-    let ids: Vec<i64> = indexes.iter().map(|i| i.id).collect();
-    let Some((id, doc)) = forgust_db::code_nav::document(&state.db, &ids, path).await? else { return Ok(None) };
-    let Some(index) = indexes.into_iter().find(|i| i.id == id) else { return Ok(None) };
-    let covering = Covering { index, changed };
+    let Some((covering, doc)) = covering(state, p.id, commit, path).await? else { return Ok(None) };
     let Some(occs) = scip::decode(&doc.occurrences) else { return Ok(None) };
     let Some(line_text) = text.lines().nth(line) else { return Ok(None) };
     let col = to_units(line_text, utf16_column, doc.encoding);

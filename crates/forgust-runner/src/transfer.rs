@@ -35,8 +35,6 @@ use crate::executor::Log;
 pub const CHUNK: usize = 256 * 1024;
 /// Tries of an upload's bytes.
 const PUT_TRIES: u32 = 3;
-/// A report file read whole (it goes in the archive too, maybe).
-const MAX_REPORT_FILE: u64 = 64 << 20;
 /// Kept as they are in a zip: compressing them again gains nothing.
 const COMPRESSED: &[&str] = &[
     "zip", "gz", "tgz", "xz", "txz", "zst", "bz2", "7z", "rar", "jar", "war", "whl", "apk", "deb", "rpm", "png", "jpg", "jpeg", "gif",
@@ -516,18 +514,16 @@ fn split_artifacts(tar_path: &Path, a: &Artifacts, tmp: &Path) -> Result<Vec<Out
         if !in_archive && in_reports.is_empty() {
             continue;
         }
-        // a report's file is read whole: it may go to the archive too
-        let data = if in_reports.is_empty() {
+        // a report's file is spooled to disk, not held (a SCIP index can weigh
+        // gigabytes): it may go to the archive and to more than one report
+        let spooled = if in_reports.is_empty() {
             None
         } else {
-            let size = h.size()?;
-            if size > MAX_REPORT_FILE {
-                bail!("the report file {name} weighs {}, more than {}", human(size), human(MAX_REPORT_FILE));
-            }
-            let mut v = Vec::with_capacity(size as usize);
-            e.read_to_end(&mut v)?;
-            Some(v)
+            let path = spool()?;
+            io::copy(&mut e, &mut io::BufWriter::new(std::fs::File::create(&path)?))?;
+            Some(path)
         };
+        let reopen = |p: &tempfile::TempPath| std::fs::File::open(p).map(io::BufReader::new);
         if in_archive {
             if zip.is_none() {
                 let path = spool()?;
@@ -551,12 +547,10 @@ fn split_artifacts(tar_path: &Path, a: &Artifacts, tmp: &Path) -> Result<Vec<Out
                     opts.compression_method(zip::CompressionMethod::Deflated).compression_level(Some(1))
                 };
                 z.start_file(&name, opts.large_file(size >= u64::from(u32::MAX)))?;
-                match &data {
-                    Some(d) => z.write_all(d)?,
-                    None => {
-                        io::copy(&mut e, z)?;
-                    }
-                }
+                match &spooled {
+                    Some(p) => io::copy(&mut reopen(p)?, z)?,
+                    None => io::copy(&mut e, z)?,
+                };
                 *files += 1;
             }
         }
@@ -568,7 +562,9 @@ fn split_artifacts(tar_path: &Path, a: &Artifacts, tmp: &Path) -> Result<Vec<Out
             let (w, _, files) = gz[i].as_mut().expect("just made");
             // one gzip member per file: the server reads them one after the other
             let mut member = flate2::write::GzEncoder::new(w, flate2::Compression::fast());
-            member.write_all(data.as_deref().unwrap_or_default())?;
+            if let Some(p) = &spooled {
+                io::copy(&mut reopen(p)?, &mut member)?;
+            }
             member.finish()?;
             *files += 1;
         }
