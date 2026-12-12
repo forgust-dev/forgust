@@ -8,6 +8,7 @@ export const PROFILE_PAGES = [
   { path: "security", label: "Password & 2FA" },
   { path: "sessions", label: "Sessions" },
   { path: "notifications", label: "Notifications" },
+  { path: "appearance", label: "Appearance" },
 ] as const satisfies readonly { path: string; label: string }[];
 
 /** A page's `path`: each has its icon in the sidebar (Shell). */

@@ -12,7 +12,6 @@ import {
   ChevronDown,
   ChevronUp,
   Code2,
-  FileText,
   Folder,
   Globe,
   Handshake,
@@ -29,6 +28,7 @@ import {
   UserCheck,
   Users as UsersIcon,
 } from "lucide-react";
+import { FileIcon } from "../../components/FileIcon";
 import { api, botName, bytes, encPath, filesLink, listAnd, plural, qs, refLink, refName, timeAgo, type S } from "../../api/client";
 import { AS_TYPED, Avatar, awaiting, Badge, CopyIcon, ErrorBox, Field, Spinner, StateBadge, Tile, useCopy } from "../../components/ui";
 import { Select } from "../../components/controls";
@@ -304,7 +304,7 @@ function CodeGlance({ ctx, gitRef, tree }: { ctx: Ctx; gitRef: string; tree: S["
               </span>
             ) : (
               <Link to={e.kind === "tree" ? filesLink(ctx.web, gitRef, e.path) : refLink(ctx.web, "blob", gitRef, e.path)}>
-                {e.kind === "tree" ? <Folder size={14} className="ic-folder" aria-hidden /> : <FileText size={14} aria-hidden />}
+                {e.kind === "tree" ? <Folder size={14} className="ic-folder" aria-hidden /> : <FileIcon name={e.name} size={14} />}
                 <span className="ellipsis">{e.name}</span>
               </Link>
             )}

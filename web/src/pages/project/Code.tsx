@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState, type CSSProperties, type ReactElement } from "react";
+import { useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 import { Link, useLocation, useNavigate, useNavigationType } from "react-router-dom";
 import { keepPreviousData, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useWindowVirtualizer } from "@tanstack/react-virtual";
@@ -9,7 +9,8 @@ import { Menu as BMenu } from "@base-ui/react/menu";
 import { Popover, Segmented, Select } from "../../components/controls";
 import { type Ctx } from "./Project";
 import { navAttrs } from "./CodeNav";
-import { BookOpen, Box, Boxes, ChevronDown, ChevronRight, Code2, Download, FileCode, FileText, Folder, FolderOpen, History, Link2, MoreHorizontal, Search, WrapText, Pencil, Trash2 } from "lucide-react";
+import { BookOpen, Boxes, ChevronDown, ChevronRight, Code2, Download, Folder, FolderOpen, History, Link2, MoreHorizontal, Search, WrapText, Pencil, Trash2 } from "lucide-react";
+import { FileIcon } from "../../components/FileIcon";
 import { fetchers, keys, prefetch, rawQuery, usePrefetch } from "../../prefetch";
 import { openPalette, useShortcuts } from "../../shell/palette";
 import { usePref } from "../../shell/theme";
@@ -187,13 +188,6 @@ export function PathCrumbs({ ctx, gitRef, path }: { ctx: Ctx; gitRef: string; pa
   );
 }
 
-const ICONS: Record<string, ReactElement> = {
-  tree: <Folder size={16} className="ic-folder" />,
-  blob: <FileText size={16} />,
-  executable: <FileCode size={16} />,
-  symlink: <Link2 size={16} />,
-  submodule: <Box size={16} />,
-};
 
 function TreeLink({ ctx, e, gitRef, selected }: { ctx: Ctx; e: S["TreeEntry"]; gitRef: string; selected: boolean }) {
   const kind = e.kind === "tree" ? "tree" : "blob";
@@ -513,7 +507,7 @@ export function FolderView({ ctx, res, settled }: { ctx: Ctx; res: S["RefResolve
         ) : (
           <span className="tree-chev" aria-hidden />
         )}
-        <span className="icon">{ICONS[e.kind] ?? ICONS.blob}</span>
+        <span className="icon">{e.kind === "tree" ? <Folder size={16} className="ic-folder" /> : <FileIcon name={e.name} kind={e.kind} size={16} />}</span>
         {e.kind === "submodule" ? <span className="tree-name">{e.name}</span> : <TreeLink ctx={ctx} e={e} gitRef={res.ref} selected={i === sel} />}
         <EntryCommit ctx={ctx} c={last.commits.get(e.path)} loading={commitPending(last, e.path)} />
       </div>

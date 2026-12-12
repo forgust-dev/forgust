@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useWindowVirtualizer } from "@tanstack/react-virtual";
 import { ChevronDown, ChevronRight, ChevronsDownUp, ChevronsUpDown, Columns2, FileDiff, FolderTree, Rows2, WrapText } from "lucide-react";
+import { FileIcon } from "../../components/FileIcon";
 import { api, ApiError, plural, type S } from "../../api/client";
 import { ErrorBox, Spinner } from "../../components/ui";
 import { columns, HBar, hsVar, remeasure, useCharWidth, useHScroll, useWidth } from "../../components/hscroll";
@@ -173,7 +174,7 @@ function FileTree({ diff, current, go }: { diff: S["Diff"]; current: number; go:
         const slash = path.lastIndexOf("/");
         return (
           <button key={i} className={`diff-tree-item ${i === current ? "active" : ""}`} onClick={() => go(i)} title={path}>
-            <FileDiff size={14} className="faint" />
+            <FileIcon name={path} size={14} plain={<FileDiff size={14} className="faint" />} />
             <span className="grow ellipsis">
               <span>{path.slice(slash + 1)}</span>
               {slash > 0 && <span className="faint small"> {path.slice(0, slash)}</span>}

@@ -1,4 +1,4 @@
-import { createContext, useCallback, useContext, useEffect, useState, type ReactNode } from "react";
+import { createContext, useCallback, useContext, useEffect, useState, useSyncExternalStore, type ReactNode } from "react";
 import { flushSync } from "react-dom";
 
 export type Theme = "light" | "dark" | "system";
@@ -56,23 +56,52 @@ export function ThemeProvider({ children }: { children: ReactNode }) {
 
 export const useTheme = () => useContext(Ctx);
 
-/** A per-browser preference (sidebar collapsed, split diff…). */
-export function usePref<T>(key: string, initial: T): [T, (v: T) => void] {
-  const [v, setV] = useState<T>(() => {
+/** Each preference read so far, parsed once: every reader of a key gets the same value. */
+const prefs = new Map<string, unknown>();
+const prefListeners = new Set<() => void>();
+
+function readPref<T>(key: string, initial: T): T {
+  if (!prefs.has(key)) {
     try {
       const raw = localStorage.getItem(`forgust.${key}`);
-      return raw == null ? initial : (JSON.parse(raw) as T);
+      prefs.set(key, raw == null ? initial : JSON.parse(raw));
     } catch {
-      return initial;
+      prefs.set(key, initial);
     }
-  });
-  const set = (nv: T) => {
-    setV(nv);
-    try {
-      localStorage.setItem(`forgust.${key}`, JSON.stringify(nv));
-    } catch {
-      /* private mode */
-    }
+  }
+  return prefs.get(key) as T;
+}
+
+function subscribePrefs(fn: () => void) {
+  if (prefListeners.size === 0) window.addEventListener("storage", onStorage);
+  prefListeners.add(fn);
+  return () => {
+    prefListeners.delete(fn);
+    if (prefListeners.size === 0) window.removeEventListener("storage", onStorage);
   };
+}
+
+// another tab changed one: read it again
+function onStorage(e: StorageEvent) {
+  if (e.key == null || !e.key.startsWith("forgust.")) return;
+  prefs.delete(e.key.slice("forgust.".length));
+  prefListeners.forEach((fn) => fn());
+}
+
+function writePref<T>(key: string, v: T) {
+  prefs.set(key, v);
+  try {
+    localStorage.setItem(`forgust.${key}`, JSON.stringify(v));
+  } catch {
+    /* private mode */
+  }
+  prefListeners.forEach((fn) => fn());
+}
+
+/** A per-browser preference (sidebar collapsed, split diff…), the same for every component
+ *  that reads it, a change showing in all of them at once. */
+export function usePref<T>(key: string, initial: T): [T, (v: T) => void] {
+  const v = useSyncExternalStore(subscribePrefs, () => readPref(key, initial), () => initial);
+  const set = useCallback((nv: T) => writePref(key, nv), [key]);
   return [v, set];
 }

@@ -65,6 +65,17 @@
   --group-tile-bg: #e9e2d8;
   --group-tile-fg: #554e46;
   --folder-fill: #ffd9bf;
+  /* a file's icon by its type (components/FileIcon.tsx, set inline over the grey of files in
+     lists): orange is copper, not the accent */
+  --fi-red: #c4314b;
+  --fi-orange: #9c5a2e;
+  --fi-yellow: #9a7400;
+  --fi-green: #2f8a4a;
+  --fi-teal: #0f7f80;
+  --fi-blue: #2f6fd0;
+  --fi-purple: #7a3fc4;
+  --fi-pink: #b8367f;
+  --fi-grey: #6a625a;
   /* the one emphasized card of a page (what to decide or act on) */
   --emph-bg: #1c1915;
   --emph-border: #1c1915;
@@ -147,6 +158,15 @@
     --group-tile-bg: #22252d;
     --group-tile-fg: #9ca3af;
     --folder-fill: #391e0f;
+    --fi-red: #f0738a;
+    --fi-orange: #dea584;
+    --fi-yellow: #e8c547;
+    --fi-green: #5fcf98;
+    --fi-teal: #4fd1c5;
+    --fi-blue: #6aa7ff;
+    --fi-purple: #b48cf2;
+    --fi-pink: #f17cc0;
+    --fi-grey: #9ca3af;
     --emph-bg: #22252d;
     --emph-border: #30343d;
     --emph-text: #f5f5f6;
@@ -218,6 +238,15 @@
   --group-tile-bg: #22252d;
   --group-tile-fg: #9ca3af;
   --folder-fill: #391e0f;
+  --fi-red: #f0738a;
+  --fi-orange: #dea584;
+  --fi-yellow: #e8c547;
+  --fi-green: #5fcf98;
+  --fi-teal: #4fd1c5;
+  --fi-blue: #6aa7ff;
+  --fi-purple: #b48cf2;
+  --fi-pink: #f17cc0;
+  --fi-grey: #9ca3af;
   --emph-bg: #22252d;
   --emph-border: #30343d;
   --emph-text: #f5f5f6;

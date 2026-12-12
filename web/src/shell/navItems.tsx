@@ -26,6 +26,7 @@ import {
   ListChecks,
   LockKeyhole,
   MonitorSmartphone,
+  Palette,
   Plus,
   RefreshCw,
   Rocket,
@@ -302,6 +303,7 @@ export const PROFILE_ICONS: Record<ProfilePath, ReactNode> = {
   security: <LockKeyhole size={16} />,
   sessions: <MonitorSmartphone size={16} />,
   notifications: <Bell size={16} />,
+  appearance: <Palette size={16} />,
 };
 
 /** Other names of the admin area's and your settings' pages, for the palette. */

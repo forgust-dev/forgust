@@ -1,6 +1,7 @@
 import { memo, useMemo, type KeyboardEvent } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { Box, ChevronDown, ChevronRight, FileCode, FilePlus2, FileText, Link2, Pencil, Trash2, Undo2 } from "lucide-react";
+import { ChevronDown, ChevronRight, FilePlus2, Pencil, Trash2, Undo2 } from "lucide-react";
+import { FileIcon } from "../../../components/FileIcon";
 import { fetchers, keys } from "../../../prefetch";
 import { isDir, listing, touches, type Drafts, type Row, type Status } from "./changes";
 
@@ -41,11 +42,6 @@ export function StatusMark({ status }: { status: Status }) {
   );
 }
 
-const FILE_ICONS: Record<string, React.ReactElement> = {
-  executable: <FileCode size={15} />,
-  symlink: <Link2 size={15} />,
-  submodule: <Box size={15} />,
-};
 
 /** Only regular files open in the editor: a link or a submodule is not text to edit. */
 const opens = (row: Row) => !isDir(row) && row.kind !== "symlink" && row.kind !== "submodule";
@@ -144,7 +140,7 @@ function TreeRow({ ops, row, depth, tabbable }: { ops: TreeOps; row: Row; depth:
         onFocus={(e) => e.target === e.currentTarget && ops.setCursor(row.path)}
         onKeyDown={onKeyDown}
       >
-        <span className="ide-row-icon">{dir ? open ? <ChevronDown size={15} /> : <ChevronRight size={15} /> : (FILE_ICONS[row.kind] ?? <FileText size={15} />)}</span>
+        <span className="ide-row-icon">{dir ? open ? <ChevronDown size={15} /> : <ChevronRight size={15} /> : <FileIcon name={row.path} kind={row.kind} size={15} />}</span>
         <span className="ide-row-name ellipsis">{row.name}</span>
         {changed && <span className="dot ic-warn" title="Has changes" />}
         {/* the keyboard has F2 and Delete: the buttons are the mouse's */}

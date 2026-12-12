@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent, type ReactNode } from "react";
 import { Link, useNavigate, useNavigationType, useLocation } from "react-router-dom";
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
-import { ChevronDown, ChevronRight, FileText, Folder, PanelLeftClose, PanelLeftOpen } from "lucide-react";
+import { ChevronDown, ChevronRight, Folder, PanelLeftClose, PanelLeftOpen } from "lucide-react";
+import { FileIcon } from "../../components/FileIcon";
 import { filesLink, refLink, refName, type S } from "../../api/client";
 import { fetchers, keys, usePrefetch } from "../../prefetch";
 import { useShortcuts } from "../../shell/palette";
@@ -260,7 +261,7 @@ function Entry({ ctx, gitRef, e, depth, open, toggle, current, focus }: { ctx: C
         <span className="ft-toggle" />
       )}
       <Link tabIndex={-1} className="ft-name" to={to} {...pf}>
-        {dir ? <Folder size={15} className="ic-folder" aria-hidden /> : <FileText size={15} aria-hidden />}
+        {dir ? <Folder size={15} className="ic-folder" aria-hidden /> : <FileIcon name={e.name} size={15} />}
         <span className="ellipsis">{e.name}</span>
       </Link>
     </div>

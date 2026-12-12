@@ -5,13 +5,14 @@ import { api, enc, timeAgo, type S } from "../api/client";
 import { useSession } from "../session";
 import { Avatar, Badge, Card, CopyLabel, ErrorBox, Field, ListHead, NewSecret, Q, Section, useCopy, useFormRun, StateBadge } from "../components/ui";
 import { ScopePicker, useCrudList } from "../components/Tokens";
-import { EmptyRow, ListSection } from "../components/settings";
+import { EmptyRow, ListSection, SettingSwitch } from "../components/settings";
 import { FormActions, useJustAdded } from "../components/FormDialog";
 import { ResendLink } from "../components/ResendLink";
 import { OtherEmails } from "../components/UserEmails";
 import { AvatarUpload } from "../components/AvatarUpload";
 import { DateField } from "../components/DateField";
 import { NotificationDefaults } from "../components/Notifications";
+import { useFileIcons } from "../components/FileIcon";
 import { MySessions } from "../components/Sessions";
 import { cancelled, createCredential, webauthnSupported } from "../api/webauthn";
 import { profilePage } from "./profilePages";
@@ -34,6 +35,20 @@ function Sessions() {
   );
 }
 
+/** How pages look in this browser. */
+function Appearance() {
+  const [icons, setIcons] = useFileIcons();
+  return (
+    <div className="settings-page">
+      <Section id="file-icons" title="File icons" description="Each file in the trees and lists of code with an icon of its type, in its color; off, every file the same plain icon. Kept in this browser.">
+        <SettingSwitch checked={icons} onSave={async (on) => setIcons(on)}>
+          Show an icon per file type
+        </SettingSwitch>
+      </Section>
+    </div>
+  );
+}
+
 export function Profile() {
   const loc = useLocation();
   useTopOnSwitch(loc.pathname);
@@ -51,6 +66,7 @@ export function Profile() {
         <Route path="security" element={<Security />} />
         <Route path="sessions" element={<Sessions />} />
         <Route path="notifications" element={<NotificationDefaults />} />
+        <Route path="appearance" element={<Appearance />} />
       </Routes>
     </div>
   );
