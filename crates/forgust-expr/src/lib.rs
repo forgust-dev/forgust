@@ -100,6 +100,8 @@ pub enum Moment {
 pub const CREATION_CONTEXTS: &[&str] = &["ref", "sha", "event", "vars", "inputs", "matrix", "github"];
 /// Contexts only the runner knows.
 pub const RUNTIME_CONTEXTS: &[&str] = &["steps", "env", "job", "secrets", "runner", "needs"];
+/// Contexts of a function's `func.yml` only (GitLab's), beside the runtime ones.
+pub const FUNCTION_CONTEXTS: &[&str] = &["func_dir", "work_dir", "output_file", "export_file"];
 /// Status functions, for `if:` (the runner's, or a job's against its needs).
 pub const STATUS_FUNCTIONS: &[&str] = &["success", "failure", "always", "cancelled"];
 
@@ -437,6 +439,8 @@ struct Parser {
     toks: Vec<Tok>,
     at: usize,
     depth: usize,
+    /// Read in a function's `func.yml`: [`FUNCTION_CONTEXTS`] are known too.
+    function: bool,
 }
 
 impl Parser {
@@ -582,6 +586,7 @@ impl Parser {
                     Ok(Expr::Call(canonical.to_owned(), args))
                 }
                 _ if CREATION_CONTEXTS.contains(&name.as_str()) || RUNTIME_CONTEXTS.contains(&name.as_str()) => Ok(Expr::Ctx(vec![name])),
+                _ if self.function && FUNCTION_CONTEXTS.contains(&name.as_str()) => Ok(Expr::Ctx(vec![name])),
                 _ => Err(format!("unknown name `{name}`: contexts are {}, {}", CREATION_CONTEXTS.join(", "), RUNTIME_CONTEXTS.join(", "))),
             },
             t => Err(format!("unexpected {}", describe(&t))),
@@ -605,6 +610,10 @@ fn describe(t: &Tok) -> &'static str {
 
 /// Parse the inside of `${{ }}`.
 pub fn parse(src: &str) -> Result<Expr, String> {
+    parse_in(src, false)
+}
+
+fn parse_in(src: &str, function: bool) -> Result<Expr, String> {
     if src.len() > MAX_LEN {
         return Err(format!("the expression is longer than {MAX_LEN} characters"));
     }
@@ -612,7 +621,7 @@ pub fn parse(src: &str) -> Result<Expr, String> {
     if toks.is_empty() {
         return Err("the expression is empty".into());
     }
-    let mut p = Parser { toks, at: 0, depth: 0 };
+    let mut p = Parser { toks, at: 0, depth: 0, function };
     let e = p.or()?;
     match p.peek() {
         None => Ok(e),
@@ -629,6 +638,16 @@ pub enum Part {
 
 /// Split a string into text and expressions.
 pub fn template(s: &str) -> Result<Vec<Part>, String> {
+    template_in(s, false)
+}
+
+/// [`template`] for a string of a function's `func.yml`, where
+/// [`FUNCTION_CONTEXTS`] are known too.
+pub fn function_template(s: &str) -> Result<Vec<Part>, String> {
+    template_in(s, true)
+}
+
+fn template_in(s: &str, function: bool) -> Result<Vec<Part>, String> {
     let mut parts = Vec::new();
     let mut rest = s;
     while let Some(start) = rest.find("${{") {
@@ -638,7 +657,7 @@ pub fn template(s: &str) -> Result<Vec<Part>, String> {
         let inner = &rest[start + 3..];
         let end = closing(inner).ok_or("`${{` is missing its `}}`")?;
         let src = inner[..end].trim();
-        let expr = parse(src).map_err(|e| format!("in `${{{{ {src} }}}}`: {e}"))?;
+        let expr = parse_in(src, function).map_err(|e| format!("in `${{{{ {src} }}}}`: {e}"))?;
         parts.push(Part::Expr { src: src.to_owned(), expr });
         rest = &inner[end + 2..];
     }
@@ -840,6 +859,8 @@ mod tests {
         assert!(parse("ref = 'main'").unwrap_err().contains("=="));
         assert!(parse("\"x\"").unwrap_err().contains("single quotes"));
         assert!(parse("foo.bar").unwrap_err().contains("unknown name"));
+        assert!(parse("func_dir").unwrap_err().contains("unknown name"));
+        assert!(matches!(function_template("${{ func_dir }}/x").unwrap().as_slice(), [Part::Expr { .. }, Part::Text(_)]));
         assert!(parse("contains('a')").unwrap_err().contains("takes 2"));
         assert!(parse("nope()").unwrap_err().contains("unknown function"));
         assert!(parse("(ref").unwrap_err().contains("`)`"));

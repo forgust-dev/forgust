@@ -1,0 +1,17 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO ci_build_actions (build_id, reference, digest)\n         SELECT $1, $2, $3 WHERE (SELECT count(*) FROM ci_build_actions WHERE build_id = $1) < $4\n         ON CONFLICT (build_id, reference) DO NOTHING",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Int8",
+        "Text",
+        "Text",
+        "Int8"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "e40d0946c7bb3a0101b4cf688a53e813e88607dbded769ec187af9a134515e21"
+}

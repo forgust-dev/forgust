@@ -179,6 +179,16 @@ impl forgust_runner::executor::Executor for FakeExecutor {
                             return JobResult::canceled();
                         }
                     }
+                    // the agent fetches it; as if it called another function by tag
+                    StepKind::Action(a) => {
+                        log.line(&format!("action {:?}", a.source));
+                        // what `./nested` calls, as the runner pins it
+                        if matches!(&a.source, forgust_runner_protocol::job::ActionSource::Oci { .. })
+                            || matches!(&a.source, forgust_runner_protocol::job::ActionSource::Local { path } if path == "nested")
+                        {
+                            log.pinned(NESTED, NESTED_DIGEST);
+                        }
+                    }
                     // the Docker executor's: m29
                     other => log.line(&format!("transfer {:?}", other.transfer())),
                 }
@@ -188,6 +198,9 @@ impl forgust_runner::executor::Executor for FakeExecutor {
         })
     }
 }
+
+const NESTED: &str = "registry.example.com/f/inner:2";
+const NESTED_DIGEST: &str = "sha256:1111111111111111111111111111111111111111111111111111111111111111";
 
 const WORKFLOW: &str = r#"on: push
 defaults: { image: "alpine:3.20" }
@@ -638,4 +651,230 @@ async fn a_job_transfers_only_what_it_may(pool: sqlx::PgPool) {
     assert!(r.status().is_client_error(), "{}", r.status());
     stop.send(()).unwrap();
     tokio::time::timeout(Duration::from_secs(5), runner).await.unwrap().unwrap().unwrap();
+}
+
+#[sqlx::test(migrator = "forgust_db::MIGRATOR")]
+async fn functions_are_pinned_with_their_pipeline(pool: sqlx::PgPool) {
+    let srv = TestServer::start(pool).await;
+    let owner = srv.user("alice", false).await;
+    let (project, runner_id, token) = project_runner(&owner, "forgust").await;
+    let host = srv.base.trim_start_matches("http://").to_owned();
+    let greet = format!("{host}/alice/app/greet:1");
+    let func = "spec:\n  inputs:\n    who: { type: string }\n---\nexec:\n  command: [echo, \"${{ inputs.who }}\"]\n";
+    let v1 = push_image(&srv.base, "alice", "alice/app/greet", "1", &[tar_layer(&[("func.yml", func, 0o644)])]).await;
+    // someone else's private image
+    let bob = srv.user("bob", false).await;
+    bob.ok_post("/api/v1/projects", json!({ "name": "secret", "path": "secret", "visibility": "private" })).await;
+    push_image(&srv.base, "bob", "bob/secret/f", "1", &[tar_layer(&[("func.yml", func, 0o644)])]).await;
+
+    let dir = tempfile::tempdir().unwrap();
+    let cfg_path = dir.path().join("config.toml");
+    forgust_runner::register::register(&cfg_path, &srv.base, &token, None).await.unwrap();
+    let executor = std::sync::Arc::new(FakeExecutor::new());
+    let seen = executor.seen.clone();
+    let (stop, stopped) = tokio::sync::oneshot::channel::<()>();
+    let runner = tokio::spawn(forgust_runner::connection::run_with(RunnerConfig::load(&cfg_path).unwrap(), Some(executor), async {
+        let _ = stopped.await;
+    }));
+    eventually("the runner to connect", Duration::from_secs(5), || async {
+        srv.state.forgust_runners.is_connected(runner_id).then_some(())
+    })
+    .await;
+
+    let work = srv.work_dir("app");
+    must(git(&work, &["init", "-q", "-b", "main"]).await);
+    let ci = format!(
+        "on: push\ndefaults: {{ image: alpine }}\njobs:\n  greet:\n    steps:\n      - uses: {greet}\n        with: {{ who: world }}\n      - uses: ./local\n  local-only:\n    steps: [{{ uses: ./nested }}]\n"
+    );
+    commit_file(&work, ".forgust/workflows/ci.yml", &ci, "ci").await;
+    commit_file(
+        &work,
+        ".forgust/workflows/missing.yml",
+        &format!("on: push\ndefaults: {{ image: alpine }}\njobs:\n  m:\n    steps: [{{ uses: \"{host}/alice/app/missing:1\" }}]\n"),
+        "missing",
+    )
+    .await;
+    commit_file(
+        &work,
+        ".forgust/workflows/private.yml",
+        &format!("on: push\ndefaults: {{ image: alpine }}\njobs:\n  p:\n    steps: [{{ uses: \"{host}/bob/secret/f:1\" }}]\n"),
+        "private",
+    )
+    .await;
+    must(git(&work, &["push", "-q", &srv.http_url("alice", "alice/app"), "main"]).await);
+    wait_jobs(&srv.state).await;
+
+    // an image that isn't there and one the user can't pull read the same: nothing leaks
+    let rows: Vec<(String, String, Option<String>)> =
+        sqlx::query_as("SELECT workflow_file, status, yaml_errors FROM ci_pipelines WHERE project_id = $1 ORDER BY workflow_file")
+            .bind(project)
+            .fetch_all(&srv.state.db)
+            .await
+            .unwrap();
+    let failed: Vec<_> = rows.iter().filter(|r| r.1 == "failed").collect();
+    assert_eq!(failed.len(), 2, "{rows:?}");
+    for (file, _, err) in failed {
+        let err = err.as_deref().unwrap();
+        assert!(err.starts_with(&format!("{file}: `uses: {host}/")), "{err}");
+        assert!(err.ends_with("no such image in this instance's registry, or the pipeline's user can't pull it"), "{err}");
+    }
+
+    let build = eventually("greet to succeed", Duration::from_secs(20), || async {
+        let b = sqlx::query_as::<_, (i64, String)>("SELECT id, status FROM ci_builds WHERE project_id = $1 AND name = 'greet'")
+            .bind(project)
+            .fetch_one(&srv.state.db)
+            .await
+            .unwrap();
+        (b.1 == "success").then_some(b.0)
+    })
+    .await;
+    {
+        use forgust_runner_protocol::job::{Action, ActionSource, StepKind};
+        let seen = seen.lock().unwrap();
+        let job = seen.iter().find(|j| j.name == "greet").unwrap();
+        let sources: Vec<&ActionSource> = job
+            .steps
+            .iter()
+            .filter_map(|s| match &s.kind {
+                StepKind::Action(Action { source, .. }) => Some(source),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(
+            sources,
+            [
+                &ActionSource::Oci { reference: greet.clone(), digest: v1.clone(), file: None },
+                &ActionSource::Local { path: "local".into() }
+            ]
+        );
+        // our registry with the job token, for nested functions too
+        let ours = job.registry_credentials.iter().find(|c| c.registry == host).expect("our registry");
+        assert_eq!((ours.username.as_str(), ours.password.as_str()), ("gitlab-ci-token", job.token.as_str()));
+    }
+    let pins = |id: i64| {
+        let owner = &owner;
+        async move { owner.ok_get(&format!("/api/v1/projects/{project}/jobs/{id}")).await["actions"].clone() }
+    };
+    let nested = eventually("the runner's pin", Duration::from_secs(10), || async {
+        let a = pins(build).await;
+        (a.as_array().unwrap().len() == 2).then_some(a)
+    })
+    .await;
+    assert_eq!(
+        nested,
+        json!([
+            { "reference": greet, "digest": v1, "nested": false },
+            { "reference": NESTED, "digest": NESTED_DIGEST, "nested": true },
+        ])
+    );
+
+    // a job of local functions lists what they called from registries
+    let local_only = eventually("local-only to succeed", Duration::from_secs(20), || async {
+        let b = sqlx::query_as::<_, (i64, String)>("SELECT id, status FROM ci_builds WHERE project_id = $1 AND name = 'local-only'")
+            .bind(project)
+            .fetch_one(&srv.state.db)
+            .await
+            .unwrap();
+        (b.1 == "success").then_some(b.0)
+    })
+    .await;
+    let nested_only = eventually("its runner's pin", Duration::from_secs(10), || async {
+        let a = pins(local_only).await;
+        (!a.as_array().unwrap().is_empty()).then_some(a)
+    })
+    .await;
+    assert_eq!(nested_only, json!([{ "reference": NESTED, "digest": NESTED_DIGEST, "nested": true }]));
+
+    // the tag moves on; a retry still runs what the pipeline pinned
+    let v2 = push_image(&srv.base, "alice", "alice/app/greet", "1", &[tar_layer(&[("func.yml", func, 0o644), ("x", "", 0o644)])]).await;
+    assert_ne!(v1, v2);
+    let retried = owner.ok_post(&format!("/api/v1/projects/{project}/jobs/{build}/retry"), json!({})).await;
+    let retried = retried["id"].as_i64().unwrap();
+    eventually("the retry to run", Duration::from_secs(20), || async {
+        let seen = seen.lock().unwrap();
+        seen.iter().any(|j| j.id.0 == retried).then_some(())
+    })
+    .await;
+    {
+        let seen = seen.lock().unwrap();
+        let job = seen.iter().find(|j| j.id.0 == retried).unwrap();
+        assert!(format!("{:?}", job.steps).contains(&v1), "{:?}", job.steps);
+    }
+
+    stop.send(()).unwrap();
+    tokio::time::timeout(Duration::from_secs(5), runner).await.unwrap().unwrap().unwrap();
+}
+
+#[sqlx::test(migrator = "forgust_db::MIGRATOR")]
+async fn functions_come_only_from_allowed_sources(pool: sqlx::PgPool) {
+    let srv = TestServer::start_with(pool, |c| c.ci.action_sources = vec!["registry.example.com/functions/".into()]).await;
+    let owner = srv.user("alice", false).await;
+    let p = owner.ok_post("/api/v1/projects", json!({ "name": "app" })).await;
+    let project = p["id"].as_i64().unwrap();
+    let work = srv.work_dir("app");
+    must(git(&work, &["init", "-q", "-b", "main"]).await);
+    let ci = "on: push\ndefaults: { image: alpine }\njobs:\n  x:\n    steps: [{ uses: \"ghcr.io/someone/f:1\" }, { uses: ./ours }]\n";
+    commit_file(&work, ".forgust/workflows/ci.yml", ci, "ci").await;
+    must(git(&work, &["push", "-q", &srv.http_url("alice", "alice/app"), "main"]).await);
+    wait_jobs(&srv.state).await;
+    let err: Option<String> = sqlx::query_scalar("SELECT yaml_errors FROM ci_pipelines WHERE project_id = $1")
+        .bind(project)
+        .fetch_one(&srv.state.db)
+        .await
+        .unwrap();
+    assert_eq!(
+        err.as_deref(),
+        Some(
+            ".forgust/workflows/ci.yml: `uses: ghcr.io/someone/f:1`: functions may only come from `registry.example.com/functions/` on this instance"
+        )
+    );
+
+    // a job naming more functions than a runner pulls fails up front
+    let max = forgust_runner_protocol::job::MAX_FUNCTIONS;
+    let steps: Vec<String> = (0..=max).map(|i| format!("{{ uses: \"registry.example.com/functions/f{i}:1\" }}")).collect();
+    let ci = format!("on: push\ndefaults: {{ image: alpine }}\njobs:\n  many:\n    steps: [{}]\n", steps.join(", "));
+    commit_file(&work, ".forgust/workflows/ci.yml", &ci, "many").await;
+    must(git(&work, &["push", "-q", &srv.http_url("alice", "alice/app"), "main"]).await);
+    wait_jobs(&srv.state).await;
+    let err: Option<String> = sqlx::query_scalar("SELECT yaml_errors FROM ci_pipelines WHERE project_id = $1 ORDER BY id DESC LIMIT 1")
+        .bind(project)
+        .fetch_one(&srv.state.db)
+        .await
+        .unwrap();
+    let want = format!(".forgust/workflows/ci.yml: job `many` uses {} functions from registries: at most {max}", max + 1);
+    assert_eq!(err.as_deref(), Some(want.as_str()));
+}
+
+#[sqlx::test(migrator = "forgust_db::MIGRATOR")]
+async fn functions_are_never_pinned_from_internal_addresses(pool: sqlx::PgPool) {
+    let srv = TestServer::start(pool).await;
+    let owner = srv.user("alice", false).await;
+    let p = owner.ok_post("/api/v1/projects", json!({ "name": "app" })).await;
+    let project = p["id"].as_i64().unwrap();
+    // an internal service, by address and by name: never contacted
+    let inside = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = inside.local_addr().unwrap().port();
+    let work = srv.work_dir("app");
+    must(git(&work, &["init", "-q", "-b", "main"]).await);
+    for (file, host) in [("ip", format!("127.0.0.1:{port}")), ("name", format!("localhost:{port}"))] {
+        let ci = format!("on: push\ndefaults: {{ image: alpine }}\njobs:\n  x:\n    steps: [{{ uses: \"{host}/x/f:1\" }}]\n");
+        commit_file(&work, &format!(".forgust/workflows/{file}.yml"), &ci, file).await;
+    }
+    must(git(&work, &["push", "-q", &srv.http_url("alice", "alice/app"), "main"]).await);
+    wait_jobs(&srv.state).await;
+    let errs: Vec<(Option<String>,)> = sqlx::query_as("SELECT yaml_errors FROM ci_pipelines WHERE project_id = $1 ORDER BY workflow_file")
+        .bind(project)
+        .fetch_all(&srv.state.db)
+        .await
+        .unwrap();
+    let errs: Vec<String> = errs.into_iter().map(|e| e.0.unwrap()).collect();
+    assert_eq!(
+        errs,
+        [
+            format!(".forgust/workflows/ip.yml: `uses: 127.0.0.1:{port}/x/f:1` can't be pinned: its registry is on an internal address"),
+            format!(".forgust/workflows/name.yml: `uses: localhost:{port}/x/f:1` can't be pinned: its registry is on an internal address"),
+        ]
+    );
+    let contacted = tokio::time::timeout(Duration::from_millis(200), inside.accept()).await;
+    assert!(contacted.is_err(), "the internal service was contacted");
 }

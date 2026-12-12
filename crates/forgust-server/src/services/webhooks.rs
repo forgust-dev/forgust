@@ -136,6 +136,50 @@ pub(crate) async fn safe_addrs(u: &url::Url, allow_local: bool) -> Result<Vec<So
     Ok(addrs)
 }
 
+/// Whether `u` may be requested without connecting inside: a host that's an
+/// IP address must be a public one (names go through [`PublicResolver`]).
+pub(crate) fn public_literal(u: &url::Url) -> bool {
+    match u.host() {
+        Some(url::Host::Ipv4(ip)) => !is_internal(IpAddr::V4(ip)),
+        Some(url::Host::Ipv6(ip)) => !is_internal(IpAddr::V6(ip)),
+        Some(url::Host::Domain(_)) => true,
+        None => false,
+    }
+}
+
+/// A DNS resolver for clients that may only reach public addresses: a name
+/// that resolves to an internal one is refused, as by [`safe_addrs`]. It
+/// covers every connection of the client (redirects, token realms); IP
+/// addresses don't go through it: check them with [`public_literal`].
+pub(crate) struct PublicResolver;
+
+impl reqwest::dns::Resolve for PublicResolver {
+    fn resolve(&self, name: reqwest::dns::Name) -> reqwest::dns::Resolving {
+        let host = name.as_str().to_owned();
+        Box::pin(async move {
+            let addrs: Vec<SocketAddr> = tokio::net::lookup_host((host.as_str(), 0)).await?.collect();
+            if addrs.is_empty() || addrs.iter().any(|a| is_internal(a.ip())) {
+                return Err(forgust_oci::REFUSED.into());
+            }
+            Ok(Box::new(addrs.into_iter()) as reqwest::dns::Addrs)
+        })
+    }
+}
+
+/// `b` reaching public addresses only: names through [`PublicResolver`],
+/// redirects to an internal address refused.
+pub(crate) fn public_only(b: reqwest::ClientBuilder) -> reqwest::ClientBuilder {
+    b.dns_resolver(std::sync::Arc::new(PublicResolver)).redirect(reqwest::redirect::Policy::custom(|attempt| {
+        if attempt.previous().len() >= 10 {
+            attempt.error("too many redirects")
+        } else if !public_literal(attempt.url()) {
+            attempt.error(forgust_oci::REFUSED)
+        } else {
+            attempt.follow()
+        }
+    }))
+}
+
 /// GET a public http(s) URL with the same SSRF guards as webhooks (no internal
 /// addresses, pinned DNS, no redirects), reading at most `max_bytes`.
 pub async fn safe_get(state: &AppState, raw: &str, max_bytes: usize) -> Result<String, String> {

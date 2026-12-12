@@ -11,6 +11,7 @@ use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use forgust_db::projects::Project;
 use forgust_db::registry::{self as rdb, Tag};
+use forgust_oci::valid_digest;
 use futures::{StreamExt, TryStreamExt};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -343,10 +344,6 @@ fn parse(rest: &str) -> Option<(String, Route)> {
         return Some((name.into(), Route::Referrers(d.into())));
     }
     None
-}
-
-pub(crate) fn valid_digest(d: &str) -> bool {
-    d.strip_prefix("sha256:").is_some_and(|h| h.len() == 64 && h.bytes().all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase()))
 }
 
 fn blob_key(digest: &str) -> String {
@@ -987,6 +984,32 @@ pub fn host(state: &AppState) -> String {
 /// `CI_REGISTRY_IMAGE` of a project.
 pub fn image_of(state: &AppState, full_path: &str) -> String {
     format!("{}/{}", host(state), full_path.to_ascii_lowercase())
+}
+
+/// The digest `repository:tag` (or `@digest`) of this registry points at,
+/// for a pipeline `user` runs: None when there is no such image, or the user
+/// can't pull it (which says nothing about a private project).
+pub async fn pinned_digest(
+    state: &AppState,
+    user: Option<&forgust_db::users::User>,
+    image: &forgust_oci::ImageRef,
+) -> anyhow::Result<Option<String>> {
+    let Some((project, name)) = resolve(state, &image.repository).await.map_err(|e| anyhow::anyhow!("{}", e.message))? else {
+        return Ok(None);
+    };
+    let principal = match user {
+        Some(u) => Principal::member(u.clone()),
+        None => Principal::Anonymous,
+    };
+    if !can_project(state, &principal, ProjectAction::ReadCode, &project).await? {
+        return Ok(None);
+    }
+    let Some(repo) = rdb::repository(&state.db, project.id, &name).await? else { return Ok(None) };
+    let m = match &image.digest {
+        Some(d) => rdb::manifest(&state.db, repo.id, d).await?,
+        None => rdb::manifest_by_tag(&state.db, repo.id, image.reference()).await?,
+    };
+    Ok(m.map(|m| m.digest))
 }
 
 /// The registry's periodic work (with the CI sweep): stale uploads, cleanup

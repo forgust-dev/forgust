@@ -20,6 +20,8 @@ forgust-runner-protocol = { path = "crates/forgust-runner-protocol" }
 forgust-runner = { path = "crates/forgust-runner" }
 forgust-expr = { path = "crates/forgust-expr" }
 forgust-workflows = { path = "crates/forgust-workflows" }
+forgust-func = { path = "crates/forgust-func" }
+forgust-oci = { path = "crates/forgust-oci" }
 
 anyhow = "1"
 thiserror = "2"

@@ -290,10 +290,56 @@ jobs:
     assert!(e.0.iter().all(|e| e.kind == ErrorKind::Unsupported), "{e}");
     let text = e.to_string();
     assert!(
-        text.contains(":6:9: jobs.t.steps[0].uses: not supported yet: `uses: astral-sh/setup-uv@v6`: actions run in a later milestone"),
+        text.contains(":6:9: jobs.t.steps[0].uses: not supported yet: `uses: astral-sh/setup-uv@v6`: GitHub and container actions run in a later version"),
         "{text}"
     );
     assert!(text.contains("`needs.b.outputs.v` (job outputs come in a later milestone)"), "{text}");
+}
+
+#[test]
+fn functions_are_action_steps() {
+    use forgust_runner_protocol::job::{Action, ActionSource, StepKind};
+    let wf = ok(r#"
+on: push
+defaults: { image: alpine }
+jobs:
+  lint:
+    steps:
+      - id: x
+        run: echo "y=1" >> $FORGUST_OUTPUT
+      - id: uv
+        uses: registry.example.com/functions/setup-uv:1
+        with: { version: "${{ vars.UV }}", args: "${{ steps.x.outputs.y }}" }
+      - uses: ./.forgust/deploy
+      - uses: registry.example.com/functions/tools:2 lint/func.yml
+"#);
+    let jobs = plan(&wf, &push("main")).unwrap();
+    let actions: Vec<&Action> = jobs[0]
+        .steps
+        .iter()
+        .filter_map(|s| match &s.kind {
+            StepKind::Action(a) => Some(a),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(
+        actions[0].source,
+        ActionSource::Oci { reference: "registry.example.com/functions/setup-uv:1".into(), digest: String::new(), file: None }
+    );
+    // creation-time values are filled in, runtime ones left for the agent
+    assert_eq!(actions[0].with[0].name, "version");
+    assert_eq!(actions[0].with[1].value.to_string(), "${{ steps.x.outputs.y }}");
+    assert_eq!(actions[1].source, ActionSource::Local { path: ".forgust/deploy".into() });
+    // another definition in the image: the reference alone is what gets pinned
+    assert_eq!(
+        actions[2].source,
+        ActionSource::Oci {
+            reference: "registry.example.com/functions/tools:2".into(),
+            digest: String::new(),
+            file: Some("lint/func.yml".into())
+        }
+    );
+    assert!(jobs[0].steps.iter().any(|s| s.name == "Run registry.example.com/functions/setup-uv:1"));
 }
 
 #[test]

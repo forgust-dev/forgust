@@ -2491,6 +2491,30 @@ name = "forgust-expr"
 version = "0.12.0"
 
 [[package]]
+name = "forgust-func"
+version = "0.12.0"
+dependencies = [
+ "saphyr",
+ "saphyr-parser",
+ "serde_json",
+]
+
+[[package]]
+name = "forgust-oci"
+version = "0.12.0"
+dependencies = [
+ "anyhow",
+ "base64 0.23.1",
+ "futures",
+ "hex",
+ "reqwest 0.13.5",
+ "serde_json",
+ "sha2 0.11.3",
+ "tokio",
+ "url",
+]
+
+[[package]]
 name = "forgust-reviewer"
 version = "0.12.0"
 dependencies = [
@@ -2517,6 +2541,7 @@ dependencies = [
  "ed25519-dalek 3.0.0",
  "figment",
  "flate2",
+ "forgust-oci",
  "forgust-runner-protocol",
  "futures",
  "hex",
@@ -2543,6 +2568,7 @@ name = "forgust-runner-agent"
 version = "0.12.0"
 dependencies = [
  "forgust-expr",
+ "forgust-func",
  "forgust-runner-protocol",
  "libc",
  "serde_json",
@@ -2586,6 +2612,7 @@ dependencies = [
  "forgust-assay",
  "forgust-ci-config",
  "forgust-db",
+ "forgust-oci",
  "forgust-reviewer",
  "forgust-runner",
  "forgust-runner-protocol",
@@ -2634,6 +2661,7 @@ dependencies = [
  "streaming-iterator",
  "syntect",
  "tantivy",
+ "tar",
  "tempfile",
  "thiserror 2.0.21",
  "time",

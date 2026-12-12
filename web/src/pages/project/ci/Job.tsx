@@ -300,6 +300,33 @@ function Timings({ j }: { j: S["JobDetail"] }) {
   );
 }
 
+/** The functions (`uses:`) a workflow job runs from registries, with the digest each was
+ *  pinned to: when the pipeline was created, or by the runner for one a function called by tag. */
+function Functions({ j }: { j: S["JobDetail"] }) {
+  const nested = j.actions.filter((a) => a.nested).length;
+  return (
+    <details className="artifacts small">
+      <summary>
+        Functions · {plural(j.actions.length, "pinned", "pinned")}
+        {nested > 0 ? `, ${nested} by the runner` : ""}
+      </summary>
+      <dl className="pins">
+        {j.actions.map((a) => (
+          <div key={`${a.nested}-${a.reference}`}>
+            <dt className="ellipsis mono" title={a.reference}>
+              {a.reference}
+            </dt>
+            <dd className="mono" title={a.nested ? `${a.digest}: called by another function, pinned as the job ran` : a.digest}>
+              {a.digest.slice(0, 19)}
+              {a.nested && <span className="muted"> · nested</span>}
+            </dd>
+          </div>
+        ))}
+      </dl>
+    </details>
+  );
+}
+
 /** The jobs of a pipeline, by stage, beside the open job's log. */
 function JobList({ ctx, p, current }: { ctx: Ctx; p: S["PipelineDetail"]; current: number }) {
   const live = p.jobs.filter((j) => !j.retried);
@@ -478,6 +505,7 @@ export function JobPage({ ctx, jobId }: { ctx: Ctx; jobId: number }) {
                   )}
                 </dl>
                 {j.phases.length > 0 && <Timings j={j} />}
+                {j.actions.length > 0 && <Functions j={j} />}
                 {j.retried && j.attempts[0] !== j.id && (
                   <p className="small" style={{ margin: 0 }}>
                     <Link to={`${ctx.web}/-/jobs/${j.attempts[0]}`}>A newer attempt exists</Link>

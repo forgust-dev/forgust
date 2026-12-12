@@ -95,6 +95,8 @@ fn job(id: i64) -> Job {
         env: vec![],
         runtime_env: vec![],
         steps: vec![],
+        registry_credentials: vec![],
+        action_sources: vec![],
     }
 }
 

@@ -866,6 +866,39 @@ pub struct JobDetail {
     pub workflow_file: Option<String>,
     /// Where its time went, as its Forgust runner reported; empty otherwise.
     pub phases: Vec<PhaseDto>,
+    /// The functions (`uses:`) it runs from registries, as they were pinned.
+    pub actions: Vec<ActionPin>,
+}
+
+/// A function from a registry, pinned to the digest that runs.
+#[derive(Serialize, ToSchema)]
+pub struct ActionPin {
+    /// As written, e.g. `registry.example.com/functions/ruff:1`.
+    pub reference: String,
+    /// `sha256:…`
+    pub digest: String,
+    /// Called by another function, and pinned by the runner as the job ran;
+    /// else pinned with the pipeline (a retry runs the same).
+    pub nested: bool,
+}
+
+/// A workflow job's pinned functions: those its steps name (pinned in its
+/// spec), then those they called (pinned by its runner).
+async fn action_pins(state: &AppState, b: &Build, planned: Option<&forgust_workflows::PlannedJob>) -> ApiResult<Vec<ActionPin>> {
+    let Some(planned) = planned else { return Ok(vec![]) };
+    let mut out: Vec<ActionPin> = vec![];
+    for (reference, digest) in planned.steps.iter().filter_map(|s| s.kind.oci_pin()) {
+        if !out.iter().any(|p| p.reference == reference) {
+            out.push(ActionPin { reference: reference.to_owned(), digest: digest.to_owned(), nested: false });
+        }
+    }
+    // a local function may call registry ones too: only a job without functions has none
+    if !planned.steps.iter().any(|s| matches!(s.kind, forgust_runner_protocol::job::StepKind::Action(_))) {
+        return Ok(out);
+    }
+    let nested = forgust_db::ci_actions::of_build(&state.db, b.id).await?;
+    out.extend(nested.into_iter().map(|p| ActionPin { reference: p.reference, digest: p.digest, nested: true }));
+    Ok(out)
 }
 
 /// A phase of a job on a Forgust runner.
@@ -943,8 +976,9 @@ pub async fn show_job(
         .filter(|a| a.file_type != "trace" && (downloadable || a.file_type != "archive"))
         .collect();
     let can_run = crate::ci::may_run(&state, &v, &proj, &pipeline.git_ref, pipeline.tag).await?;
-    let image = match crate::ci::workflows::planned_job(&b) {
-        Some(job) => Some(job.image.name),
+    let planned = crate::ci::workflows::planned_job(&b);
+    let image = match &planned {
+        Some(job) => Some(job.image.name.clone()),
         None => pl::StoredSpec::of(&b).ok().and_then(|s| s.job.image).map(|i| i.name),
     };
     let mut job = [JobDto::from(&b)];
@@ -952,6 +986,7 @@ pub async fn show_job(
     let [job] = job;
     let coverage_report = cidb::coverage_report_info(&state.db, b.id).await?;
     let phases = phases(cidb::build_phases(&state.db, b.id).await?, b.finished_at);
+    let actions = action_pins(&state, &b, planned.as_ref()).await?;
     Ok(Json(JobDetail {
         job,
         pipeline_iid: pipeline.iid,
@@ -965,6 +1000,7 @@ pub async fn show_job(
         coverage_report,
         workflow_file: pipeline.workflow_file,
         phases,
+        actions,
     }))
 }
 

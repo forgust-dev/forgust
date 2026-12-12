@@ -39,7 +39,9 @@ use tracing::{debug, info, warn};
 
 use crate::config::{self, PullPolicy};
 use crate::executor::{Cancel, Executor, JobResult, Log};
+use crate::functions::Functions;
 use crate::transfer::{JobRef, Outgoing, Transfers};
+use forgust_runner_protocol::job::MAX_FUNCTIONS;
 
 const LABEL_RUNNER: &str = "dev.forgust.runner";
 const LABEL_JOB: &str = "dev.forgust.job";
@@ -59,6 +61,7 @@ struct Inner {
     agent_tar: bytes::Bytes,
     nano_cpus: Option<i64>,
     transfers: Arc<Transfers>,
+    functions: Arc<Functions>,
 }
 
 impl DockerExecutor {
@@ -94,7 +97,8 @@ impl DockerExecutor {
         );
         let agent_tar = agent_tar(&agent).context("archiving the step agent")?.into();
         let transfers = Arc::new(Transfers::new(cfg).context("preparing the cache directory")?);
-        let inner = Inner { docker, cfg: d.clone(), runner_id: cfg.runner_id, agent_tar, nano_cpus, transfers };
+        let functions = Arc::new(Functions::new(cfg).context("preparing the functions' directory")?);
+        let inner = Inner { docker, cfg: d.clone(), runner_id: cfg.runner_id, agent_tar, nano_cpus, transfers, functions };
         inner.remove_labelled(&format!("{LABEL_RUNNER}={}", cfg.runner_id)).await;
         Ok(Self { inner: Arc::new(inner) })
     }
@@ -508,6 +512,7 @@ impl Inner {
         // an outgoing transfer's tar, as it comes: (step id, where it goes)
         let mut spool: Option<(String, Outgoing)> = None;
         let mut transfers: Vec<tokio::task::JoinHandle<()>> = Vec::new();
+        let mut pulls = crate::functions::JobPulls::default();
         let mut decoder = Decoder::default();
         let mut canceled_at: Option<tokio::time::Instant> = None;
         let mut done: Option<FromAgent> = None;
@@ -556,6 +561,9 @@ impl Inner {
                                             let _ = to_agent.send(ToStdin::Line(ToAgent::TransferDone { ok: false })).await;
                                         }
                                     }
+                                }
+                                Ok(Some(AgentFrame::Event(FromAgent::Fetch { reference, digest }))) => {
+                                    transfers.push(self.fetch(job, &mut pulls, reference, digest, to_agent.clone(), log.clone()));
                                 }
                                 // a transfer the agent couldn't pack: what it sent is dropped
                                 Ok(Some(AgentFrame::Event(FromAgent::StepEnded { .. }))) => spool = None,
@@ -642,6 +650,56 @@ impl Inner {
             let (ok, ()) = tokio::join!(transfers.restore(&job, &step, tx, &log), forward);
             let _ = to_agent.send(ToStdin::Line(ToAgent::DataEnd)).await;
             let _ = to_agent.send(ToStdin::Line(ToAgent::TransferDone { ok })).await;
+        })
+    }
+
+    /// A function the agent asked for: its files, then the digest pulled (or
+    /// none: why is in the log). One the runner pinned itself is reported.
+    fn fetch(
+        &self,
+        job: &Job,
+        pulls: &mut crate::functions::JobPulls,
+        reference: String,
+        digest: Option<String>,
+        to_agent: tokio::sync::mpsc::Sender<ToStdin>,
+        log: Log,
+    ) -> tokio::task::JoinHandle<()> {
+        let refused = if !pulls.admit(&reference) {
+            Some(format!("The function {reference} is one too many: a job pulls at most {MAX_FUNCTIONS} functions"))
+        } else if !forgust_runner_protocol::job::action_allowed(&job.action_sources, &reference) {
+            Some(format!("The function {reference} isn't from a source this instance allows (`ci.action_sources`)"))
+        } else {
+            None
+        };
+        let functions = self.functions.clone();
+        let credentials = job.registry_credentials.clone();
+        tokio::spawn(async move {
+            let sent: Result<String, String> = async {
+                if let Some(why) = refused {
+                    return Err(why);
+                }
+                let (pinned, dir) = functions
+                    .get(&reference, digest.as_deref(), &credentials, &log)
+                    .await
+                    .map_err(|e| format!("The function {reference} can't be pulled: {e:#}"))?;
+                if digest.is_none() {
+                    log.pinned(&reference, &pinned);
+                }
+                let (tx, mut pieces) = tokio::sync::mpsc::channel::<bytes::Bytes>(4);
+                let packing = Functions::send(dir, tx);
+                while let Some(p) = pieces.recv().await {
+                    // the job is gone: packing stops with the channel
+                    if to_agent.send(ToStdin::Data(p)).await.is_err() {
+                        break;
+                    }
+                }
+                let ok = matches!(packing.await, Ok(Ok(())));
+                let _ = to_agent.send(ToStdin::Line(ToAgent::DataEnd)).await;
+                ok.then_some(pinned).ok_or_else(|| format!("The function {reference} can't be sent to the job"))
+            }
+            .await;
+            let digest = sent.map_err(|why| log.line(&format!("\x1b[31;1m{why}\x1b[0m"))).ok();
+            let _ = to_agent.send(ToStdin::Line(ToAgent::Fetched { digest })).await;
         })
     }
 

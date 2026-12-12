@@ -5997,6 +5997,18 @@ export interface components {
         };
         /** @enum {string} */
         ActionKind: "create" | "update" | "delete" | "move";
+        /** @description A function from a registry, pinned to the digest that runs. */
+        ActionPin: {
+            /** @description `sha256:…` */
+            digest: string;
+            /**
+             * @description Called by another function, and pinned by the runner as the job ran;
+             *     else pinned with the pipeline (a retry runs the same).
+             */
+            nested: boolean;
+            /** @description As written, e.g. `registry.example.com/functions/ruff:1`. */
+            reference: string;
+        };
         /** @description A live session, as its user (or an administrator) sees it in a list. */
         ActiveSession: {
             /**
@@ -8333,6 +8345,8 @@ export interface components {
             day: string;
         };
         JobDetail: components["schemas"]["JobDto"] & {
+            /** @description The functions (`uses:`) it runs from registries, as they were pinned. */
+            actions: components["schemas"]["ActionPin"][];
             artifacts: components["schemas"]["Artifact"][];
             /** @description Attempts of this job, newest first (ids). */
             attempts: number[];

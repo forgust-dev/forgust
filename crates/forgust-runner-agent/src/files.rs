@@ -109,7 +109,20 @@ impl StepFiles {
         w
     }
 
-    fn read_file(&self, file: &str) -> std::io::Result<(String, bool)> {
+    /// One more empty file of the step's user, beside the others (a
+    /// function's `output_file` and `export_file`).
+    pub fn add(&self, file: &str) -> std::io::Result<PathBuf> {
+        let path = self.dir.join(file);
+        let _ = std::fs::remove_file(&path);
+        std::fs::OpenOptions::new().write(true).create_new(true).mode(0o600).open(&path)?;
+        if let Some((uid, gid)) = self.owner {
+            std::os::unix::fs::chown(&path, Some(uid), Some(gid))?;
+        }
+        Ok(path)
+    }
+
+    /// What the step wrote to a file of [`Self::add`], and whether it was cut.
+    pub fn read_file(&self, file: &str) -> std::io::Result<(String, bool)> {
         let mut f = std::fs::OpenOptions::new().read(true).custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK).open(self.dir.join(file))?;
         let meta = f.metadata()?;
         if !meta.is_file() || self.owner.is_some_and(|(uid, _)| meta.uid() != uid) {
@@ -130,7 +143,7 @@ impl Drop for StepFiles {
 }
 
 /// `[A-Za-z_][A-Za-z0-9_]*`
-fn is_var_name(name: &str) -> bool {
+pub(crate) fn is_var_name(name: &str) -> bool {
     let mut chars = name.chars();
     chars.next().is_some_and(|c| c.is_ascii_alphabetic() || c == '_') && chars.all(|c| c.is_ascii_alphanumeric() || c == '_')
 }

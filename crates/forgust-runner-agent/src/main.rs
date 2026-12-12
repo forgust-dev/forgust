@@ -12,6 +12,7 @@
 //! earlier steps left: their outcomes, their step files ([`files`]) and
 //! the masks they added ([`commands`]).
 
+mod action;
 mod commands;
 mod files;
 mod mask;
@@ -40,6 +41,8 @@ const KILL_GRACE: Duration = Duration::from_secs(10);
 /// After a step's process exits, how long its output may still take to end
 /// (a background process it started can keep the pipe open for ever).
 const DRAIN: Duration = Duration::from_secs(2);
+/// How long a transfer waits for the rest of a function given up on.
+const SETTLE: Duration = Duration::from_secs(60);
 
 fn main() {
     let out = Out(Arc::new(Mutex::new(std::io::stdout())));
@@ -66,6 +69,8 @@ enum Ev {
     Data(Vec<u8>),
     DataEnd,
     TransferDone(bool),
+    /// The runner's answer to a function's fetch: the digest it pulled.
+    Fetched(Option<String>),
 }
 
 /// The runner's messages; the end of input cancels.
@@ -93,6 +98,7 @@ fn read_input(tx: mpsc::Sender<Ev>) {
             }
             Ok(ToAgent::DataEnd) => Ev::DataEnd,
             Ok(ToAgent::TransferDone { ok }) => Ev::TransferDone(ok),
+            Ok(ToAgent::Fetched { digest }) => Ev::Fetched(digest),
             Err(e) => {
                 eprintln!("forgust agent: ignoring input: {e}");
                 continue;
@@ -135,8 +141,31 @@ struct DataIn<'a> {
     chunk: Vec<u8>,
     at: usize,
     ended: bool,
-    /// Set when a cancel or a `TransferDone` came instead of data.
+    /// Set when a cancel, a `TransferDone` or a `Fetched` came instead of data.
     interrupted: Option<Ev>,
+    /// None: waits as long as it takes.
+    deadline: Option<Instant>,
+    /// The deadline passed first.
+    timed_out: bool,
+}
+
+impl<'a> DataIn<'a> {
+    fn new(rx: &'a mpsc::Receiver<Ev>, deadline: Option<Instant>) -> Self {
+        Self { rx, chunk: Vec::new(), at: 0, ended: false, interrupted: None, deadline, timed_out: false }
+    }
+
+    /// The next event, by the deadline: None once it passed.
+    fn next(&mut self) -> Option<Result<Ev, mpsc::RecvError>> {
+        let Some(d) = self.deadline else { return Some(self.rx.recv()) };
+        match self.rx.recv_timeout(d.saturating_duration_since(Instant::now())) {
+            Ok(ev) => Some(Ok(ev)),
+            Err(RecvTimeoutError::Timeout) => {
+                self.timed_out = true;
+                None
+            }
+            Err(RecvTimeoutError::Disconnected) => Some(Err(mpsc::RecvError)),
+        }
+    }
 }
 
 impl Read for DataIn<'_> {
@@ -145,13 +174,17 @@ impl Read for DataIn<'_> {
             if self.ended {
                 return Ok(0);
             }
-            match self.rx.recv() {
+            let Some(next) = self.next() else {
+                self.ended = true;
+                return Err(std::io::Error::other("the transfer took longer than the step may"));
+            };
+            match next {
                 Ok(Ev::Data(d)) => {
                     self.chunk = d;
                     self.at = 0;
                 }
                 Ok(Ev::DataEnd) => self.ended = true,
-                Ok(other @ (Ev::Cancel | Ev::TransferDone(_))) => {
+                Ok(other @ (Ev::Cancel | Ev::TransferDone(_) | Ev::Fetched(_))) => {
                     self.ended = true;
                     self.interrupted = Some(other);
                     return Err(std::io::Error::other("the transfer was interrupted"));
@@ -233,6 +266,13 @@ struct Agent {
     user: Option<user::User>,
     /// File variables to write before the first step: (path, content).
     files: Vec<(PathBuf, String)>,
+    /// Functions' output files made so far.
+    files_seq: usize,
+    /// Functions by reference, as the pipeline or the runner pinned them in this job.
+    pinned: HashMap<String, String>,
+    /// Fetches given up on (a cancel, a timeout) whose files and answer the
+    /// runner may still send: read and dropped before the next transfer.
+    stray_fetches: usize,
 }
 
 impl Agent {
@@ -240,12 +280,11 @@ impl Agent {
         let secrets =
             Secrets::new(job.env.iter().filter(|e| e.masked).map(|e| e.value.clone()).chain([job.token.clone(), basic_auth(&job.token)]));
         // a file variable's value becomes its file's path (masking still knows the content)
-        let dir = std::env::temp_dir().join("forgust-variables");
         let mut files = Vec::new();
         let mut env: Vec<(String, String)> = Vec::with_capacity(job.env.len() + 1);
         for e in &job.env {
             if e.file {
-                let path = dir.join(file_name(&e.name));
+                let path = variable_file(&e.name);
                 env.push((e.name.clone(), path.display().to_string()));
                 files.push((path, e.value.clone()));
             } else {
@@ -253,7 +292,30 @@ impl Agent {
             }
         }
         env.push(("FORGUST_WORKSPACE".into(), job.workspace.clone()));
-        Self { job, out, rx, secrets, env, path: vec![], steps: HashMap::new(), failed: None, canceled: false, user: None, files }
+        // a function the job's steps name, called again by another, runs as pinned
+        let pinned = job
+            .steps
+            .iter()
+            .filter_map(|s| s.kind.oci_pin())
+            .filter(|(_, d)| !d.is_empty())
+            .map(|(r, d)| (r.to_owned(), d.to_owned()))
+            .collect();
+        Self {
+            job,
+            out,
+            rx,
+            secrets,
+            env,
+            path: vec![],
+            steps: HashMap::new(),
+            failed: None,
+            canceled: false,
+            user: None,
+            files,
+            files_seq: 0,
+            pinned,
+            stray_fetches: 0,
+        }
     }
 
     /// Write the file variables, readable only by the steps' user.
@@ -337,8 +399,10 @@ impl Agent {
         for (n, step) in steps.iter().enumerate() {
             // a cancel that came between steps
             while let Ok(ev) = self.rx.try_recv() {
-                if matches!(ev, Ev::Cancel) {
-                    self.canceled = true;
+                match ev {
+                    Ev::Cancel => self.canceled = true,
+                    Ev::Fetched(_) => self.stray_fetches = self.stray_fetches.saturating_sub(1),
+                    _ => {}
                 }
             }
             match self.decide(step) {
@@ -475,6 +539,7 @@ impl Agent {
                     }
                 }
                 StepKind::Checkout(c) => (self.checkout(&section, c, &env, timeout), vec![]),
+                StepKind::Action(a) => self.action(n, &section, a, env, timeout),
                 kind @ (StepKind::RestoreCache(_)
                 | StepKind::SaveCache(_)
                 | StepKind::DownloadArtifacts { .. }
@@ -535,14 +600,25 @@ impl Agent {
             self.line(&format!("\x1b[33;1m{p}\x1b[0m"));
         }
         for (k, v) in written.env {
-            self.env.retain(|(n, _)| *n != k);
-            self.env.push((k, v));
+            self.set_env(k, v);
         }
         for d in written.path {
             self.path.retain(|p| *p != d);
             self.path.insert(0, d);
         }
         written.outputs
+    }
+
+    /// A variable for every later step.
+    fn set_env(&mut self, k: String, v: String) {
+        self.env.retain(|(n, _)| *n != k);
+        self.env.push((k, v));
+    }
+
+    /// A variable as the job gave it (a file variable: its file's path).
+    fn job_var(&self, name: &str) -> Option<String> {
+        let e = self.job.env.iter().rev().find(|e| e.name == name)?;
+        Some(if e.file { variable_file(&e.name).display().to_string() } else { e.value.clone() })
     }
 
     /// A `run:` step's script, in its shell.
@@ -581,6 +657,22 @@ impl Agent {
         ran
     }
 
+    /// Read and drop what the runner still sends of fetches given up on,
+    /// for a while: whether it's all in (or the runner is gone).
+    fn settle(&mut self) -> bool {
+        let until = Instant::now() + SETTLE;
+        while self.stray_fetches > 0 {
+            match self.rx.recv_timeout(until.saturating_duration_since(Instant::now())) {
+                Ok(Ev::Fetched(_)) => self.stray_fetches -= 1,
+                Ok(Ev::Cancel) => self.canceled = true,
+                Ok(_) => {}
+                Err(RecvTimeoutError::Timeout) => return false,
+                Err(RecvTimeoutError::Disconnected) => self.stray_fetches = 0,
+            }
+        }
+        true
+    }
+
     /// A transfer step's file side. A cache is a speed-up: a cache that
     /// can't be packed or unpacked is a warning, never a failure.
     fn transfer(&mut self, id: &str, kind: &StepKind) -> Ran {
@@ -590,6 +682,10 @@ impl Agent {
             let color = if is_cache { 33 } else { 31 };
             agent.line(&format!("\x1b[{color};1m{what}\x1b[0m"));
         };
+        if !self.settle() {
+            warn(self, "A function the job gave up on is still being sent: the transfer can't start".into());
+            return Ran::Transfer(is_cache);
+        }
         match kind.transfer() {
             Some(Transfer::Out) => {
                 // an upload's archive and reports: the runner splits them by the same paths
@@ -625,7 +721,7 @@ impl Agent {
             }
             Some(Transfer::In) => {
                 let owner = self.user.as_ref().map(|u| (u.uid, u.gid));
-                let mut input = DataIn { rx: &self.rx, chunk: Vec::new(), at: 0, ended: false, interrupted: None };
+                let mut input = DataIn::new(&self.rx, None);
                 // wait for the first data, or for a transfer with nothing to unpack
                 match self.rx.recv() {
                     Ok(Ev::Data(d)) => input.chunk = d,
@@ -790,6 +886,7 @@ impl Agent {
                     signal(pid, libc::SIGTERM);
                     kill_at = Some(Instant::now() + KILL_GRACE);
                 }
+                Ok(Ev::Fetched(_)) => self.stray_fetches = self.stray_fetches.saturating_sub(1),
                 Ok(_) | Err(RecvTimeoutError::Timeout) => {}
                 Err(RecvTimeoutError::Disconnected) => {}
             }
@@ -882,6 +979,11 @@ fn signal(pgid: libc::pid_t, sig: libc::c_int) {
 
 /// A file variable's file name: its name, with anything but letters, digits
 /// and `_` replaced (CI variable names are those already).
+/// Where a file variable's content is written.
+fn variable_file(name: &str) -> PathBuf {
+    std::env::temp_dir().join("forgust-variables").join(file_name(name))
+}
+
 fn file_name(name: &str) -> String {
     let n: String = name.chars().map(|c| if c.is_ascii_alphanumeric() || c == '_' { c } else { '_' }).collect();
     if n.is_empty() { "_".into() } else { n }

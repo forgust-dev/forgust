@@ -135,12 +135,17 @@ pub async fn create(state: &AppState, t: &Trigger<'_>, files: Vec<File>, s: Setu
         }
     }
 
-    let vars = crate::ci::settings_variables(state, &s.project, s.protected)
-        .await?
-        .into_iter()
-        .filter(|v| !v.masked && !v.file)
-        .map(|v| (v.key, v.value))
-        .collect();
+    let settings_vars = crate::ci::settings_variables(state, &s.project, s.protected).await?;
+    // to pin functions from private registries (the run's own variables win)
+    let docker_auth = t
+        .variables
+        .iter()
+        .rev()
+        .find(|(k, _)| k == "DOCKER_AUTH_CONFIG")
+        .map(|(_, v)| v.clone())
+        .or_else(|| settings_vars.iter().rev().find(|v| v.key == "DOCKER_AUTH_CONFIG").map(|v| v.value.clone()));
+    let mut pinner = Pinner::new(state, s.user.as_ref(), docker_auth.as_deref());
+    let vars = settings_vars.into_iter().filter(|v| !v.masked && !v.file).map(|v| (v.key, v.value)).collect();
     let ctx = forgust_workflows::Context {
         event: event.clone(),
         git_ref: git_ref(t),
@@ -170,6 +175,13 @@ pub async fn create(state: &AppState, t: &Trigger<'_>, files: Vec<File>, s: Setu
                     // every job's `if:` was false: nothing to run
                     continue;
                 }
+                let planned = match planned {
+                    Ok(mut jobs) => match pinner.pin(&mut jobs).await? {
+                        Ok(()) => Ok(jobs),
+                        Err(e) => Err(format!("{path}: {e}")),
+                    },
+                    Err(e) => Err(e),
+                };
                 (wf.name.clone(), planned)
             }
         };
@@ -182,6 +194,121 @@ pub async fn create(state: &AppState, t: &Trigger<'_>, files: Vec<File>, s: Setu
         return Ok(Created::Skipped(format!("no workflow in {} runs for this {}", forgust_workflows::DIR, event.name())));
     }
     Ok(Created::Pipelines(ids))
+}
+
+/// Pins the functions planned jobs pull from registries to digests, in
+/// their steps (so a retry runs the same code), for the workflows of one
+/// push: each reference is asked once. Ours is read from its database, for
+/// what the pipeline's user may pull; another registry is asked (a HEAD of
+/// the manifest).
+struct Pinner<'a> {
+    state: &'a AppState,
+    user: Option<&'a User>,
+    credentials: Vec<forgust_runner_protocol::job::RegistryCredentials>,
+    http: Option<reqwest::Client>,
+    /// reference → its digest, or why it can't be pinned
+    pinned: std::collections::HashMap<String, Result<String, String>>,
+}
+
+impl<'a> Pinner<'a> {
+    fn new(state: &'a AppState, user: Option<&'a User>, docker_auth: Option<&str>) -> Self {
+        Pinner { state, user, credentials: registry_credentials(None, docker_auth), http: None, pinned: Default::default() }
+    }
+
+    /// Err: why the pipeline can't run (the first reference, in order, that can't be pinned).
+    async fn pin(&mut self, jobs: &mut [PlannedJob]) -> anyhow::Result<Result<(), String>> {
+        use forgust_runner_protocol::job::MAX_FUNCTIONS;
+        use futures::StreamExt as _;
+        let mut refs: Vec<String> = vec![];
+        for j in jobs.iter() {
+            let mut own: Vec<&str> = j.steps.iter().filter_map(|s| s.kind.oci_pin().map(|(r, _)| r)).collect();
+            own.sort_unstable();
+            own.dedup();
+            if own.len() > MAX_FUNCTIONS {
+                return Ok(Err(format!("job `{}` uses {} functions from registries: at most {MAX_FUNCTIONS}", j.name, own.len())));
+            }
+            refs.extend(own.into_iter().map(str::to_owned));
+        }
+        refs.sort_unstable();
+        refs.dedup();
+        if refs.is_empty() {
+            return Ok(Ok(()));
+        }
+        let new: Vec<&String> = refs.iter().filter(|r| !self.pinned.contains_key(*r)).collect();
+        if !new.is_empty() && self.http.is_none() {
+            self.http = Some(
+                {
+                    let b = crate::tls::http_client()
+                        .connect_timeout(std::time::Duration::from_secs(10))
+                        .timeout(std::time::Duration::from_secs(20))
+                        .user_agent(concat!("forgust/", env!("CARGO_PKG_VERSION")));
+                    // whoever pushes names the host: only public ones, as for webhooks
+                    if self.state.cfg.ci.action_sources_allow_local { b } else { crate::services::webhooks::public_only(b) }
+                }
+                .build()?,
+            );
+        }
+        let lookups: Vec<_> = new.into_iter().map(|r| self.lookup(r)).collect();
+        let resolved: Vec<(String, anyhow::Result<Result<String, String>>)> =
+            futures::stream::iter(lookups).buffer_unordered(4).collect().await;
+        for (r, got) in resolved {
+            self.pinned.insert(r, got?);
+        }
+        if let Some(Err(e)) = refs.iter().map(|r| &self.pinned[r]).find(|p| p.is_err()) {
+            return Ok(Err(e.clone()));
+        }
+        for step in jobs.iter_mut().flat_map(|j| &mut j.steps) {
+            if let Some((reference, digest)) = step.kind.oci_pin_mut()
+                && let Some(Ok(d)) = self.pinned.get(reference)
+            {
+                digest.clone_from(d);
+            }
+        }
+        Ok(Ok(()))
+    }
+
+    /// `r` and its digest now, or why it has none (an allowed source first).
+    async fn lookup(&self, r: &String) -> (String, anyhow::Result<Result<String, String>>) {
+        let sources = &self.state.cfg.ci.action_sources;
+        let got = if forgust_runner_protocol::job::action_allowed(sources, r) {
+            self.resolve(r).await
+        } else {
+            let list = sources.iter().map(|p| format!("`{p}`")).collect::<Vec<_>>().join(", ");
+            Ok(Err(format!("`uses: {r}`: functions may only come from {list} on this instance")))
+        };
+        (r.clone(), got)
+    }
+
+    /// `r`'s digest now, or why it has none.
+    async fn resolve(&self, r: &str) -> anyhow::Result<Result<String, String>> {
+        let image = match forgust_oci::ImageRef::parse(r) {
+            Ok(i) => i,
+            Err(e) => return Ok(Err(format!("`uses: {r}`: {e}"))),
+        };
+        let ours = self.state.cfg.registry.enabled && crate::registry::host(self.state).eq_ignore_ascii_case(&image.registry);
+        if ours {
+            return Ok(crate::registry::pinned_digest(self.state, self.user, &image)
+                .await?
+                .ok_or_else(|| format!("`uses: {r}`: no such image in this instance's registry, or the pipeline's user can't pull it")));
+        }
+        if let Some(d) = &image.digest {
+            return Ok(Ok(d.clone()));
+        }
+        let http = self.http.clone().context("no HTTP client")?;
+        let c = credentials_for(&self.credentials, r).map(|c| forgust_oci::Credentials { username: c.username, password: c.password });
+        let mut client = forgust_oci::Client::for_image(http, &image, false, c);
+        if !self.state.cfg.ci.action_sources_allow_local {
+            client = client.with_guard(std::sync::Arc::new(crate::services::webhooks::public_literal));
+        }
+        Ok(client.resolve(image.reference()).await.map_err(|e| {
+            // nothing about what answers inside
+            if e.chain().any(|c| c.to_string().contains(forgust_oci::REFUSED)) {
+                format!("`uses: {r}` can't be pinned: its registry is on an internal address")
+            } else {
+                format!("`uses: {r}` can't be pinned: {e:#}")
+            }
+        }))
+    }
 }
 
 /// `ctx` for `wf`: on a manual run, the run's variables that `wf` declares
@@ -371,14 +498,16 @@ pub async fn runner_job(
     // the runner's own limit may have shortened it at claim time
     job.timeout_secs = u64::try_from(build.timeout_secs).unwrap_or(job.timeout_secs);
     job.env = env;
-    // private images: Forgust's registry with the job token, others from DOCKER_AUTH_CONFIG
+    // private images and functions: Forgust's registry with the job token, others from DOCKER_AUTH_CONFIG
     let docker_auth = job.env.iter().rev().find(|e| e.name == "DOCKER_AUTH_CONFIG").map(|e| e.value.clone());
     let own_host = state.cfg.registry.enabled.then(|| crate::registry::host(state));
     let own = own_host.as_deref().map(|h| (h, token));
-    job.image.credentials = pull_credentials(&job.image.name, own, docker_auth.as_deref());
+    job.registry_credentials = registry_credentials(own, docker_auth.as_deref());
+    job.image.credentials = credentials_for(&job.registry_credentials, &job.image.name);
     for s in &mut job.services {
-        s.image.credentials = pull_credentials(&s.image.name, own, docker_auth.as_deref());
+        s.image.credentials = credentials_for(&job.registry_credentials, &s.image.name);
     }
+    job.action_sources = state.cfg.ci.action_sources.clone();
     resolve_transfers(state, &mut job, build, &pipeline, &cache_files).await?;
     Ok(job)
 }
@@ -448,25 +577,7 @@ async fn files_hash(state: &AppState, project_id: i64, sha: &str, files: &[Strin
     Ok(hex::encode(&h.finalize()[..8]))
 }
 
-/// The registry an image reference pulls from: its first part when that names
-/// a host, else Docker Hub.
-fn registry_of(image: &str) -> &str {
-    match image.split_once('/') {
-        Some((first, _)) if first.contains(['.', ':']) || first == "localhost" => first,
-        _ => "docker.io",
-    }
-}
-
-/// A registry as `DOCKER_AUTH_CONFIG` may name it (`https://index.docker.io/v1/`,
-/// `registry.example.com`), as `registry_of` does.
-fn registry_key(key: &str) -> &str {
-    let k = key.strip_prefix("https://").or_else(|| key.strip_prefix("http://")).unwrap_or(key);
-    let k = k.split('/').next().unwrap_or(k);
-    match k {
-        "index.docker.io" | "registry-1.docker.io" | "registry.hub.docker.com" => "docker.io",
-        k => k,
-    }
-}
+use forgust_oci::{registry_key, registry_of};
 
 #[derive(serde::Deserialize)]
 struct DockerAuthConfig {
@@ -481,35 +592,47 @@ struct DockerAuth {
     password: Option<String>,
 }
 
-/// Credentials to pull `image`: for Forgust's own registry (`own`: its host and
-/// the job token) the job's; else the entry for its registry in
+/// The credentials a job pulls with: for Forgust's own registry (`own`: its
+/// host and the job token) the job's, then each entry of
 /// `DOCKER_AUTH_CONFIG`, a CI variable holding Docker's `config.json` (as in
-/// GitLab). None: pulled anonymously.
-fn pull_credentials(
-    image: &str,
-    own: Option<(&str, &str)>,
-    docker_auth: Option<&str>,
-) -> Option<forgust_runner_protocol::job::RegistryCredentials> {
+/// GitLab). An entry that can't be read is left out.
+fn registry_credentials(own: Option<(&str, &str)>, docker_auth: Option<&str>) -> Vec<forgust_runner_protocol::job::RegistryCredentials> {
     use base64::Engine as _;
     use forgust_runner_protocol::job::RegistryCredentials;
-    let registry = registry_of(image);
-    if let Some((host, token)) = own
-        && registry.eq_ignore_ascii_case(host)
-    {
-        return Some(RegistryCredentials { registry: host.into(), username: "gitlab-ci-token".into(), password: token.into() });
+    let mut out = Vec::new();
+    if let Some((host, token)) = own {
+        out.push(RegistryCredentials { registry: host.into(), username: "gitlab-ci-token".into(), password: token.into() });
     }
-    let config: DockerAuthConfig = serde_json::from_str(docker_auth?).ok()?;
-    let (key, entry) = config.auths.iter().find(|(k, _)| registry_key(k).eq_ignore_ascii_case(registry))?;
-    let (username, password) = match (&entry.auth, &entry.username, &entry.password) {
-        (Some(auth), _, _) => {
-            let plain = String::from_utf8(base64::engine::general_purpose::STANDARD.decode(auth.trim()).ok()?).ok()?;
-            let (u, p) = plain.split_once(':')?;
-            (u.to_string(), p.to_string())
+    let config: Option<DockerAuthConfig> = docker_auth.and_then(|c| serde_json::from_str(c).ok());
+    let mut auths: Vec<(String, DockerAuth)> = config.map(|c| c.auths.into_iter().collect()).unwrap_or_default();
+    auths.sort_by(|a, b| a.0.cmp(&b.0));
+    for (key, entry) in auths {
+        let pair = match (&entry.auth, entry.username, entry.password) {
+            (Some(auth), _, _) => base64::engine::general_purpose::STANDARD
+                .decode(auth.trim())
+                .ok()
+                .and_then(|b| String::from_utf8(b).ok())
+                .and_then(|plain| plain.split_once(':').map(|(u, p)| (u.to_owned(), p.to_owned()))),
+            (None, Some(u), Some(p)) => Some((u, p)),
+            _ => None,
+        };
+        // ours stays the job token's
+        if let Some((username, password)) = pair
+            && !out.iter().any(|c| registry_key(&c.registry).eq_ignore_ascii_case(registry_key(&key)))
+        {
+            out.push(RegistryCredentials { registry: key, username, password });
         }
-        (None, Some(u), Some(p)) => (u.clone(), p.clone()),
-        _ => return None,
-    };
-    Some(RegistryCredentials { registry: key.clone(), username, password })
+    }
+    out
+}
+
+/// Of `list`, the credentials for `image`'s registry. None: pulled anonymously.
+fn credentials_for(
+    list: &[forgust_runner_protocol::job::RegistryCredentials],
+    image: &str,
+) -> Option<forgust_runner_protocol::job::RegistryCredentials> {
+    let registry = registry_of(image);
+    list.iter().find(|c| registry_key(&c.registry).eq_ignore_ascii_case(registry)).cloned()
 }
 
 /// Whether a failure with `exit_code` is one the job allows
@@ -533,6 +656,14 @@ mod tests {
         assert_eq!(registry_key("registry.example.com"), "registry.example.com");
     }
 
+    fn pull_credentials(
+        image: &str,
+        own: Option<(&str, &str)>,
+        docker_auth: Option<&str>,
+    ) -> Option<forgust_runner_protocol::job::RegistryCredentials> {
+        credentials_for(&registry_credentials(own, docker_auth), image)
+    }
+
     #[test]
     fn pull_credentials_come_from_the_job_token_or_docker_auth_config() {
         let own = Some(("forge.example.com", "fgcbt-job"));
@@ -549,5 +680,9 @@ mod tests {
         assert!(pull_credentials("quay.io/x/y", own, Some(config)).is_none());
         assert!(pull_credentials("ghcr.io/ann/img", own, Some("not json")).is_none());
         assert!(pull_credentials("forge.example.com/acme/app", None, None).is_none());
+        // the job token wins for our own registry, whatever DOCKER_AUTH_CONFIG says
+        let mine = r#"{"auths": {"forge.example.com": {"username": "x", "password": "y"}}}"#;
+        assert_eq!(pull_credentials("forge.example.com/a/b", own, Some(mine)).unwrap().password, "fgcbt-job");
+        assert_eq!(registry_credentials(own, Some(config)).len(), 3);
     }
 }

@@ -170,8 +170,53 @@ jobs:
 | `timeout` / `timeout-minutes` | |
 | `continue-on-error` | `true`: a failure doesn't fail the job. |
 
-`uses:` (actions) is read and checked, then refused: actions run in a later
-version.
+A step can instead call a function: `uses:` with `with:` for its inputs
+(and `id`, `name`, `if`, `env`, `timeout`, `continue-on-error` as above).
+
+```yaml
+steps:
+  - id: lint
+    uses: registry.example.com/functions/ruff:1   # func.yml at the image's root
+    with: { args: check --output-format=github }
+  - uses: ./ci/notify                             # func.yml in this folder of the checkout
+    with: { message: "lint said ${{ steps.lint.outputs.summary }}" }
+```
+
+### Functions
+
+A function is a folder with a `func.yml`, in GitLab's format: a `spec:`
+with typed `inputs` (`string`, `number`, `boolean`, `array`, `struct`,
+with `default`s) and `outputs` (or `outputs: delegate`), then `exec:` (one
+`command`, its `work_dir`) or `run:` (steps of their own: `name`, `script`
+or `func`, `inputs`, `env`, and `delegate:` to take one step's outputs).
+
+| `uses:` | |
+|---|---|
+| `./path` | A folder of the checkout with a `func.yml`, or a definition file (`./ci/dry-run.yml`), read when the step runs. |
+| `host/path:tag` or `host/path@sha256:…` | An image: its layers are the function's files, `func.yml` at the root. `host/path:tag sub/func.yml` takes another definition of the image. |
+
+An image is pinned to its digest when the pipeline is created: retrying a
+job runs the same function, and the job page lists each one with its
+digest. Images of Forgust's registry are read with the rights of who made
+the pipeline; another registry is read with the credentials of
+`DOCKER_AUTH_CONFIG`. A function a function calls by tag is pinned by the
+runner when the job reaches it, and listed too. An administrator can allow
+only some registries (`ci.action_sources`); a reference from elsewhere
+fails the pipeline. A job pulls at most 32 functions from registries,
+those its functions call included. A registry on an internal address is refused
+(`ci.action_sources_allow_local` allows it).
+
+The runner keeps the images it pulled (`[cache] dir`); the files are
+read-only for the steps. Inside `func.yml`, `${{ … }}` reads `inputs` (`inputs.cfg.level`
+in a struct), `steps.<name>.outputs`, `env`, `vars` (the job's variables)
+and `func_dir`, `work_dir`, `output_file`, `export_file`; outputs and exports
+are written as JSON lines, `{"name": "x", "value": …}`, and exports become
+variables of the steps after. A struct or array used inside text is written
+as JSON. This is the expression language above, not GitLab's: its other
+functions and operators aren't there.
+
+Git references, `builtin://` functions, GitHub actions (`action.yml`) and
+container actions are refused with a message: they come in a later version.
 
 ### Expressions
 

@@ -59,7 +59,7 @@ pub struct Transfers {
 
 impl Transfers {
     pub fn new(cfg: &config::Config) -> Result<Self> {
-        let dir = cfg.cache.dir.clone().unwrap_or_else(|| std::env::temp_dir().join("forgust-runner-cache"));
+        let dir = cfg.cache.dir();
         let tmp = dir.join(".tmp");
         // what a crash left half-written
         let _ = std::fs::remove_dir_all(&tmp);
@@ -598,7 +598,7 @@ fn zip_time(unix: i64) -> Option<zip::DateTime> {
 /// The zips, one after the other, as one tar sent in chunks. Entries named
 /// outside the workspace (`..`, absolute) are skipped. How many files.
 fn zips_to_tar(zips: &[(String, tempfile::TempPath)], tx: mpsc::Sender<Bytes>) -> Result<u64> {
-    let mut out = tar::Builder::new(ChunkWriter { tx, buf: Vec::with_capacity(CHUNK) });
+    let mut out = tar::Builder::new(ChunkWriter::new(tx));
     let mut files = 0;
     for (_, path) in zips {
         let mut z = zip::ZipArchive::new(io::BufReader::new(std::fs::File::open(path)?))?;
@@ -633,9 +633,15 @@ fn zips_to_tar(zips: &[(String, tempfile::TempPath)], tx: mpsc::Sender<Bytes>) -
 }
 
 /// Writes in chunks to the agent's channel (blocking: from a blocking task).
-struct ChunkWriter {
+pub(crate) struct ChunkWriter {
     tx: mpsc::Sender<Bytes>,
     buf: Vec<u8>,
+}
+
+impl ChunkWriter {
+    pub(crate) fn new(tx: mpsc::Sender<Bytes>) -> Self {
+        Self { tx, buf: Vec::with_capacity(CHUNK) }
+    }
 }
 
 impl Write for ChunkWriter {
@@ -657,7 +663,7 @@ impl Write for ChunkWriter {
 }
 
 fn copy_chunks(r: &mut impl Read, tx: &mpsc::Sender<Bytes>) -> io::Result<()> {
-    let mut w = ChunkWriter { tx: tx.clone(), buf: Vec::with_capacity(CHUNK) };
+    let mut w = ChunkWriter::new(tx.clone());
     io::copy(r, &mut w)?;
     w.flush()
 }

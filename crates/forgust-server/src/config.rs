@@ -405,6 +405,13 @@ pub struct CiConfig {
     /// network). A runner signs the URL it connects to, so a server it was
     /// tricked into contacting can't pass the signature on.
     pub runner_urls: Vec<String>,
+    /// Where `uses:` functions of `.forgust/workflows` may come from:
+    /// reference prefixes such as `registry.example.com/functions/`. Empty:
+    /// anywhere. Functions in the repository (`./path`) always run.
+    pub action_sources: Vec<String>,
+    /// Let pipelines pin functions from registries on private and loopback
+    /// addresses (an in-house registry). Off: SSRF, as for webhooks.
+    pub action_sources_allow_local: bool,
 }
 
 impl Default for CiConfig {
@@ -423,6 +430,8 @@ impl Default for CiConfig {
             runner_heartbeat_secs: 15,
             runner_grace_secs: 120,
             runner_urls: Vec::new(),
+            action_sources: Vec::new(),
+            action_sources_allow_local: false,
         }
     }
 }

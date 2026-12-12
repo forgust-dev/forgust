@@ -200,6 +200,11 @@ impl Jobs {
                     r.reports.push(RunnerMsg::Transfer { job, report });
                 }
             }
+            JobEvent::Pinned(job, reference, digest) => {
+                if let Some(r) = self.running.get_mut(&job) {
+                    r.reports.push(RunnerMsg::ActionPinned { job, reference, digest });
+                }
+            }
             JobEvent::Done(job, result) => {
                 self.ended(job, result);
             }
@@ -372,6 +377,12 @@ async fn session(
                     JobEvent::Transfer(job, report) => {
                         if let Some(r) = jobs.running.get_mut(&job) {
                             r.reports.push(RunnerMsg::Transfer { job, report });
+                            send_reports(&mut tx, r).await?;
+                        }
+                    }
+                    JobEvent::Pinned(job, reference, digest) => {
+                        if let Some(r) = jobs.running.get_mut(&job) {
+                            r.reports.push(RunnerMsg::ActionPinned { job, reference, digest });
                             send_reports(&mut tx, r).await?;
                         }
                     }

@@ -478,3 +478,72 @@ pub fn last_mail_to(srv: &TestServer, to: &str) -> Option<forgust_server::servic
 pub fn plain_log(log: &str) -> String {
     forgust_runner_protocol::log::plain(log)
 }
+
+/// A gzipped tar layer of `files`: (path, content, mode).
+#[allow(dead_code)]
+pub fn tar_layer(files: &[(&str, &str, u32)]) -> Vec<u8> {
+    use std::io::Write as _;
+    let mut b = tar::Builder::new(Vec::new());
+    for (path, content, mode) in files {
+        let mut h = tar::Header::new_gnu();
+        h.set_size(content.len() as u64);
+        h.set_mode(*mode);
+        h.set_cksum();
+        b.append_data(&mut h, path, content.as_bytes()).unwrap();
+    }
+    let mut gz = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::fast());
+    gz.write_all(&b.into_inner().unwrap()).unwrap();
+    gz.finish().unwrap()
+}
+
+/// Push an image of `layers` to the test server's registry as `user`, at
+/// `name:tag`: its manifest's digest.
+#[allow(dead_code)]
+pub async fn push_image(base: &str, user: &str, name: &str, tag: &str, layers: &[Vec<u8>]) -> String {
+    use sha2::{Digest, Sha256};
+    let digest = |b: &[u8]| format!("sha256:{}", hex::encode(Sha256::digest(b)));
+    let http = reqwest::Client::new();
+    let t: Value = http
+        .get(format!("{base}/jwt/auth"))
+        .query(&[("service", "container_registry"), ("scope", &format!("repository:{name}:pull,push"))])
+        .basic_auth(user, Some(password(user)))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    let token = t["token"].as_str().unwrap().to_owned();
+    let config = br#"{"architecture":"amd64","os":"linux","rootfs":{"type":"layers","diff_ids":[]}}"#.to_vec();
+    let mut blobs = vec![config.clone()];
+    blobs.extend(layers.iter().cloned());
+    for b in &blobs {
+        let r = http
+            .post(format!("{base}/v2/{name}/blobs/uploads/?digest={}", digest(b)))
+            .bearer_auth(&token)
+            .body(b.clone())
+            .send()
+            .await
+            .unwrap();
+        assert!(r.status().is_success(), "blob: {}", r.status());
+    }
+    let manifest = serde_json::to_vec(&json!({
+        "schemaVersion": 2,
+        "mediaType": "application/vnd.oci.image.manifest.v1+json",
+        "config": { "mediaType": "application/vnd.oci.image.config.v1+json", "digest": digest(&config), "size": config.len() },
+        "layers": layers.iter().map(|l| json!({
+            "mediaType": "application/vnd.oci.image.layer.v1.tar+gzip", "digest": digest(l), "size": l.len()
+        })).collect::<Vec<_>>(),
+    }))
+    .unwrap();
+    let r = http
+        .put(format!("{base}/v2/{name}/manifests/{tag}"))
+        .bearer_auth(&token)
+        .header("content-type", "application/vnd.oci.image.manifest.v1+json")
+        .body(manifest.clone())
+        .send()
+        .await
+        .unwrap();
+    assert!(r.status().is_success(), "manifest: {}", r.status());
+    digest(&manifest)
+}

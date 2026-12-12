@@ -11664,5 +11664,8 @@ a.chart-timeline-mark:focus-visible {
 .timings dt { color: var(--text-muted); }
 .timings dd { display: grid; grid-template-columns: 1fr 4.5em; align-items: center; gap: 8px; margin: 0; }
 .timings dd .mono { text-align: right; }
+.pins { display: grid; gap: 4px; margin: 8px 0 0; }
+.pins > div { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 10px; align-items: baseline; }
+.pins dd { margin: 0; color: var(--text-muted); }
 .timing-track { display: block; height: 6px; }
 .timing-bar { display: block; height: 100%; min-width: 2px; border-radius: 3px; background: var(--border-strong); }

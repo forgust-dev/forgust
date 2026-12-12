@@ -115,6 +115,7 @@ Then open **http://localhost:8080**. To run it on a server:
 ### ⚙️ CI/CD
 - `.gitlab-ci.yml` on stock GitLab runners
 - [`.forgust/workflows`](crates/forgust-workflows/README.md) on [Forgust's runner](crates/forgust-runner/README.md)
+- Reusable functions (`func.yml`) from the repository or a registry, pinned to their digest
 - Live logs, artifacts, caches, test and coverage reports
 - Schedules, environments and deployments
 - Pages and a container registry

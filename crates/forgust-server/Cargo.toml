@@ -25,6 +25,7 @@ forgust-assay.workspace = true
 # the native protocol of Forgust runners
 forgust-runner-protocol.workspace = true
 forgust-workflows.workspace = true
+forgust-oci.workspace = true
 anyhow.workspace = true
 thiserror.workspace = true
 async-trait.workspace = true
@@ -136,6 +137,8 @@ rquickjs = "0.15"
 tempfile = "3"
 # the real Forgust runner, against the test server
 forgust-runner.workspace = true
+# function images pushed to the test registry (already in the tree)
+tar = "0.4"
 # a software authenticator for the WebAuthn tests (already in the tree)
 p256 = { version = "0.14", features = ["ecdsa"] }
 reqwest = { version = "0.13", default-features = false, features = ["rustls", "json", "stream", "multipart", "query", "form"] }

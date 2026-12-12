@@ -78,7 +78,7 @@ use super::{
     components(schemas(
         super::ServerVersion,
         ci::RunnerDto, ci::ManagerDto, forgust_db::ci::RunnerJob, ci::NewRunnerToken, ci::RunnerBody, ci::JobDto, ci::PipelineDetail,
-        ci::StageDto, ci::PhaseDto, ci::PipelineSummary, ci::KeyValue,
+        ci::StageDto, ci::PhaseDto, ci::ActionPin, ci::PipelineSummary, ci::KeyValue,
         ci::RunPipeline, ci::CommitStatus, ci::JobDetail, ci::TraceChunk, ci::CiSettingsBody, ci::VariableDto, ci::VariableBody,
         forgust_db::ci::Runner, forgust_db::ci::RunnerManager, forgust_db::ci::Pipeline, forgust_db::ci::Artifact,
         forgust_db::ci::ProjectCiSettings, forgust_db::ci::AllowedProject, ci::AllowProject,

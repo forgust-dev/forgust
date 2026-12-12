@@ -19,6 +19,12 @@
 //! - into it: the runner sends the tar as `Data` lines, then `DataEnd`, and
 //!   the agent unpacks it as it comes; or the runner sends only
 //!   `TransferDone` (nothing to unpack, or it failed).
+//!
+//! A function from an OCI image (an action step, or a function a function
+//! calls): the agent asks with [`FromAgent::Fetch`]; the runner pulls it and
+//! sends its files as a tar (`Data` lines, then `DataEnd`), then
+//! [`ToAgent::Fetched`] with the digest it pulled, or only `Fetched`
+//! without one when it couldn't (it has logged why). One fetch at a time.
 
 use serde::{Deserialize, Serialize};
 
@@ -53,6 +59,12 @@ pub enum ToAgent {
     TransferDone {
         ok: bool,
     },
+    /// Answer to `Fetch`: the function's files came before it as a tar;
+    /// None if it couldn't be fetched.
+    Fetched {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        digest: Option<String>,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -85,6 +97,13 @@ pub enum FromAgent {
         outcome: Outcome,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         exit_code: Option<i32>,
+    },
+    /// The files of a function in an OCI image: `reference` as written,
+    /// and its digest when the server pinned it.
+    Fetch {
+        reference: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        digest: Option<String>,
     },
     /// A transfer step's tar is whole: this many files, this many bytes of
     /// content.

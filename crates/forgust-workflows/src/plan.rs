@@ -88,6 +88,9 @@ impl PlannedJob {
             env: self.env,
             runtime_env: self.runtime_env,
             steps: self.steps,
+            // the server adds them
+            registry_credentials: vec![],
+            action_sources: vec![],
         }
     }
 }
@@ -545,13 +548,31 @@ impl Planner<'_> {
                 }
                 (StepKind::Run { script, shell }, format!("Run {label}"))
             }
-            StepSpecKind::Uses { reference, .. } => {
-                self.errs.push(Error::unsupported(
-                    s.pos,
-                    &format!("{}.uses", s.path),
-                    format!("`uses: {reference}`: actions run in a later milestone"),
-                ));
-                return None;
+            StepSpecKind::Uses { action, reference, with } => {
+                use crate::refs::ActionRef;
+                let source = match action {
+                    ActionRef::Local { path } => proto::ActionSource::Local { path: path.clone() },
+                    // the server pins it when it creates the pipeline
+                    ActionRef::Oci { reference, file } => {
+                        proto::ActionSource::Oci { reference: reference.clone(), digest: String::new(), file: file.clone() }
+                    }
+                    ActionRef::GitHub { .. } | ActionRef::Git { .. } | ActionRef::Docker { .. } => {
+                        self.errs.push(Error::unsupported(
+                            s.pos,
+                            &format!("{}.uses", s.path),
+                            format!(
+                                "`uses: {reference}`: GitHub and container actions run in a later version; \
+                                 functions (`func.yml`) run now, from `./path` or `registry.host/path:tag`"
+                            ),
+                        ));
+                        return None;
+                    }
+                };
+                let mut inputs = Vec::with_capacity(with.len());
+                for (name, t) in with {
+                    inputs.push(StepVar { name: name.clone(), value: self.runtime_text(t, combo, Reads::Steps(earlier))? });
+                }
+                (StepKind::Action(proto::Action { source, with: inputs }), format!("Run {reference}"))
             }
         };
         let name = match &s.name {

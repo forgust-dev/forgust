@@ -7,7 +7,7 @@
 //! 4. server → `Welcome`, or `Refused` and the connection closes
 //! 5. runner → `Resume`, if it still runs jobs from an earlier connection
 //!
-//! Then, any time: `Assign`/`Accept`/`Reject`, `Phase`, `Transfer`,
+//! Then, any time: `Assign`/`Accept`/`Reject`, `Phase`, `Transfer`, `ActionPinned`,
 //! `Finished`/`Recorded`, `Cancel`, `LogAck`, `Capacity`, `Heartbeat`,
 //! `Drain`, `Hint`.
 //!
@@ -57,6 +57,14 @@ pub enum RunnerMsg {
     Transfer {
         job: JobId,
         report: TransferReport,
+    },
+    /// A function a running function called by tag, pinned by the runner
+    /// (the server pins only the job's own `uses:`). Sent again after a
+    /// reconnect; the server keeps one per job and reference.
+    ActionPinned {
+        job: JobId,
+        reference: String,
+        digest: String,
     },
     Finished(Finished),
     /// Sent every `heartbeat_secs` of `Welcome`; feeds Admin > Runners.
@@ -110,7 +118,7 @@ impl TransferKind {
             StepKind::SaveCache(_) => Some(Self::CacheSave),
             StepKind::DownloadArtifacts { .. } => Some(Self::ArtifactsDownload),
             StepKind::UploadArtifacts(_) => Some(Self::ArtifactsUpload),
-            StepKind::Checkout(_) | StepKind::Run { .. } => None,
+            StepKind::Checkout(_) | StepKind::Run { .. } | StepKind::Action(_) => None,
         }
     }
 }

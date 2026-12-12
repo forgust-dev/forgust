@@ -1,0 +1,21 @@
+[package]
+name = "forgust-oci"
+description = "A small OCI registry client: references, tokens, manifests; shared by the server and the runner"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+anyhow.workspace = true
+base64.workspace = true
+futures.workspace = true
+serde_json.workspace = true
+sha2.workspace = true
+hex.workspace = true
+url = "2"
+reqwest = { version = "0.13", default-features = false, features = ["rustls", "json", "stream"] }
+
+[dev-dependencies]
+tokio.workspace = true

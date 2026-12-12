@@ -104,6 +104,11 @@ pull_policy = "if-not-present"   # or "always", "never"
   tar.zst kept in `[cache] dir`. Each transfer is timed on the job page; cache
   hits and sizes go to CI analytics, and the host's cache usage to its runner
   page.
+- **Functions:** a `uses:` from a registry is pulled by the runner, by the
+  digest the server pinned, with the same credentials as images (`ci.action_sources`
+  of the server also bounds the functions they call). It is kept in
+  `[cache] dir`'s `.functions`, sent to the agent, and read-only for the steps.
+  Unused for 30 days, it goes when the runner starts.
 - **Cleanup:** everything the job created is removed when it ends. All of it
   carries the `dev.forgust.runner` and `dev.forgust.job` labels, so what a
   crash left behind is removed when the runner starts again.

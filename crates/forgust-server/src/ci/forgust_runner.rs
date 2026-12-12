@@ -510,6 +510,19 @@ impl Session {
                 }
                 vec![]
             }
+            RunnerMsg::ActionPinned { job, reference, digest } => {
+                // what a runner says is shown on the job page: kept within reason
+                let sane = reference.len() <= 1024 && !reference.contains(char::is_control) && forgust_oci::valid_digest(&digest);
+                if sane
+                    && self.holds(job).await.is_some()
+                    && let Err(e) =
+                        forgust_db::ci_actions::add(db, job.0, &reference, &digest, forgust_runner_protocol::job::MAX_FUNCTIONS as i64)
+                            .await
+                {
+                    tracing::warn!(job = job.0, "recording a function's pin: {e}");
+                }
+                vec![]
+            }
             RunnerMsg::Finished(f) => {
                 let job = f.job;
                 self.finished(f).await;

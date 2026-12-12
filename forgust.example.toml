@@ -92,6 +92,11 @@ max_trace_bytes = 104857600          # a job whose log grows past this fails
 runner_heartbeat_secs = 15           # a runner silent for three of these is disconnected
 runner_grace_secs = 120              # jobs of a disconnected runner wait this long for it
 runner_urls = []                     # other URLs runners reach this server at, e.g. ["http://forgust:8080"]
+# `uses:` functions of .forgust/workflows may come only from these registries or paths in
+# them, matched by whole segments, e.g. ["registry.example.com/functions"] (not
+# registry.example.com/functions-x); empty: anywhere (./path functions always run)
+action_sources = []
+action_sources_allow_local = false  # true lets them come from registries on private/loopback addresses (SSRF risk)
 
 [registry]
 # the container registry at /v2/ on external_url's host (ADR-0022); Docker talks

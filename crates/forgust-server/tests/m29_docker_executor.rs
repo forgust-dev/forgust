@@ -23,6 +23,11 @@ use serde_json::json;
 
 const LABEL_RUNNER: &str = "dev.forgust.runner";
 
+/// The tests here take turns: each database starts its jobs at id 1, so
+/// their containers would share names, and a starting runner removes what
+/// it takes for a crashed runner's leftovers.
+static ENGINE: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
 fn enabled() -> bool {
     let on = std::env::var_os("FORGUST_TEST_DOCKER").is_some();
     if !on {
@@ -91,6 +96,7 @@ async fn jobs_run_in_docker(pool: sqlx::PgPool) {
     if !enabled() {
         return;
     }
+    let _turn = ENGINE.lock().await;
     let agent = tokio::task::spawn_blocking(agent).await.unwrap();
     let srv = TestServer::start(pool).await;
     let owner = srv.user("alice", false).await;
@@ -342,4 +348,102 @@ jobs:
 
     stop.send(()).unwrap();
     tokio::time::timeout(Duration::from_secs(10), runner).await.unwrap().unwrap().unwrap();
+}
+
+/// A function from this server's registry: pulled by the runner, run by the
+/// agent in the job's container (a nested function and a script inside),
+/// read-only for the steps' user, its outputs to the next step.
+#[sqlx::test(migrator = "forgust_db::MIGRATOR")]
+async fn functions_run_in_docker(pool: sqlx::PgPool) {
+    if !enabled() {
+        return;
+    }
+    let _turn = ENGINE.lock().await;
+    let agent = tokio::task::spawn_blocking(agent).await.unwrap();
+    let srv = TestServer::start(pool).await;
+    let owner = srv.user("alice", false).await;
+    let (project, runner_id, token) = project_runner(&owner, "docker").await;
+    let host = srv.base.trim_start_matches("http://").to_owned();
+    let greet = r#"spec:
+  inputs:
+    who: { type: string }
+  outputs: delegate
+---
+run:
+  - name: hello
+    script: |
+      echo "hello ${{ inputs.who }} as $(id -un)"
+      touch "${{ func_dir }}/x" 2>/dev/null && echo func_dir writable || echo func_dir read-only
+  - name: shout
+    func: ./shout
+    inputs: { text: "${{ inputs.who }}" }
+delegate: shout
+"#;
+    let shout = "spec:\n  inputs:\n    text: { type: string }\n  outputs:\n    loud: { type: string }\n---\nexec:\n  command: [\"${{ func_dir }}/shout.sh\", \"${{ inputs.text }}\", \"${{ output_file }}\"]\n";
+    let script = "#!/bin/sh\nprintf '{\"name\":\"loud\",\"value\":\"%s!\"}\\n' \"$(echo \"$1\" | tr a-z A-Z)\" >> \"$2\"\n";
+    let layer = tar_layer(&[("func.yml", greet, 0o644), ("shout/func.yml", shout, 0o644), ("shout/shout.sh", script, 0o755)]);
+    let digest = push_image(&srv.base, "alice", "alice/app/greet", "1", &[layer]).await;
+
+    let dir = tempfile::tempdir().unwrap();
+    let cfg_path = dir.path().join("config.toml");
+    let mut cfg = forgust_runner::register::register(&cfg_path, &srv.base, &token, None).await.unwrap();
+    cfg.docker.agent = Some(agent);
+    cfg.docker.network_mode = Some(std::env::var("FORGUST_TEST_RUNNER_NETWORK").unwrap_or_else(|_| "host".into()));
+    cfg.docker.pull_policy = PullPolicy::IfNotPresent;
+    cfg.cache.dir = Some(dir.path().join("cache"));
+    cfg.save(&cfg_path).unwrap();
+    let cfg = RunnerConfig::load(&cfg_path).unwrap();
+    let executor: Arc<dyn forgust_runner::executor::Executor> =
+        Arc::new(forgust_runner::docker::DockerExecutor::connect(&cfg).await.unwrap());
+    let (stop, stopped) = tokio::sync::oneshot::channel::<()>();
+    let runner = tokio::spawn(forgust_runner::connection::run_with(cfg, Some(executor), async {
+        let _ = stopped.await;
+    }));
+    eventually("the runner to connect", Duration::from_secs(10), || async {
+        srv.state.forgust_runners.is_connected(runner_id).then_some(())
+    })
+    .await;
+
+    let non_root = non_root_image(&env_or("FORGUST_TEST_SERVICE_IMAGE", "valkey/valkey:9.2.0-alpine")).await;
+    let workflow = format!(
+        r#"on: push
+jobs:
+  fn:
+    image: "{non_root}"
+    checkout: false
+    steps:
+      - id: greet
+        uses: {host}/alice/app/greet:1
+        with: {{ who: world }}
+      - run: echo "loud=${{{{ steps.greet.outputs.loud }}}}"
+"#
+    );
+    let work = srv.work_dir("app");
+    must(git(&work, &["init", "-q", "-b", "main"]).await);
+    commit_file(&work, ".forgust/workflows/ci.yml", &workflow, "ci").await;
+    must(git(&work, &["push", "-q", &srv.http_url("alice", "alice/app"), "main"]).await);
+    let started = Instant::now();
+    let build = eventually("the job to end", Duration::from_secs(180), || async {
+        let b = sqlx::query_scalar::<_, i64>("SELECT id FROM ci_builds WHERE project_id = $1")
+            .bind(project)
+            .fetch_optional(&srv.state.db)
+            .await
+            .unwrap()?;
+        let b = forgust_db::ci::build(&srv.state.db, b).await.unwrap()?;
+        ended(&b).then_some(b)
+    })
+    .await;
+    let trace = owner.ok_get(&format!("/api/v1/projects/{project}/jobs/{}/trace", build.id)).await;
+    let log = plain_log(trace["content"].as_str().unwrap());
+    assert_eq!(build.status, "success", "{log}");
+    assert!(log.contains(&format!("Pulling the function {host}/alice/app/greet:1 ({})", &digest[..19])), "{log}");
+    assert!(log.contains("hello world as valkey"), "{log}");
+    assert!(log.contains("func_dir read-only"), "{log}");
+    assert!(log.contains("loud=WORLD!"), "{log}");
+    let job = owner.ok_get(&format!("/api/v1/projects/{project}/jobs/{}", build.id)).await;
+    assert_eq!(job["actions"], json!([{ "reference": format!("{host}/alice/app/greet:1"), "digest": digest, "nested": false }]));
+    eprintln!("a function job in {:?}", started.elapsed());
+
+    stop.send(()).unwrap();
+    tokio::time::timeout(Duration::from_secs(30), runner).await.unwrap().unwrap().unwrap();
 }

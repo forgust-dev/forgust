@@ -91,6 +91,35 @@ pub fn unpack(ws: &Path, input: impl Read, owner: Option<(u32, u32)>) -> io::Res
     Ok(n)
 }
 
+/// Unpack a function's files into `dir`, the agent's own: modes keep at
+/// most `rwxr-xr-x`, so no setuid or setgid file and nothing the steps' user
+/// can change. Entries that would land outside `dir` are skipped.
+pub fn unpack_function(dir: &Path, input: impl Read) -> io::Result<u64> {
+    use std::os::unix::fs::PermissionsExt;
+    let mut a = tar::Archive::new(input);
+    a.set_preserve_permissions(false);
+    a.set_preserve_mtime(true);
+    a.set_overwrite(true);
+    a.set_unpack_xattrs(false);
+    let mut n = 0;
+    for entry in a.entries()? {
+        let mut entry = entry?;
+        let rel: PathBuf = entry.path()?.into_owned();
+        let mode = entry.header().mode()?;
+        if !entry.unpack_in(dir)? {
+            continue;
+        }
+        n += 1;
+        let path = dir.join(&rel);
+        // a link has no mode of its own (and isn't followed)
+        if std::fs::symlink_metadata(&path)?.file_type().is_symlink() {
+            continue;
+        }
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(mode & 0o755))?;
+    }
+    Ok(n)
+}
+
 /// Create the missing directories `rel` is in, owned by `owner`. Stops at
 /// anything that isn't a plain directory (a link, a file, `..`): unpacking
 /// then decides, and nothing is created through a link.

@@ -12,15 +12,32 @@ pub enum ActionRef {
     GitHub { owner: String, repo: String, path: Option<String>, git_ref: String },
     /// `https://host/owner/repo@ref`: a repository on any forge.
     Git { url: String, git_ref: String },
-    /// `registry.example.com/path:tag` (or `@sha256:…`): an OCI function (`func.yml`).
-    Oci { reference: String },
+    /// `registry.example.com/path:tag` (or `@sha256:…`): an OCI function,
+    /// its `func.yml` or, after a space, another definition in the image
+    /// (`… lint/func.yml`).
+    Oci { reference: String, file: Option<String> },
 }
+
+/// Longest definition path after an image.
+const MAX_FILE: usize = 256;
 
 const FORMS: &str = "`owner/repo@ref`, `./path`, `docker://image`, `https://host/owner/repo@ref`, or `registry.host/path:tag`";
 
 impl ActionRef {
     pub fn parse(s: &str) -> Result<Self, String> {
         let bad = || format!("`{s}` is not an action reference: use {FORMS}");
+        if let Some((image, file)) = s.split_once(' ') {
+            let Ok(Self::Oci { reference, file: None }) = Self::parse(image) else { return Err(bad()) };
+            let fine = file.len() <= MAX_FILE
+                && !file.starts_with('/')
+                && !file.contains(char::is_whitespace)
+                && (file.ends_with(".yml") || file.ends_with(".yaml"))
+                && file.split('/').all(|p| !p.is_empty() && p != "." && p != "..");
+            if !fine {
+                return Err(format!("`{s}`: after the image comes a definition file inside it, e.g. `lint/func.yml`, without `..`"));
+            }
+            return Ok(Self::Oci { reference, file: Some(file.to_owned()) });
+        }
         if s.trim() != s || s.is_empty() || s.contains(char::is_whitespace) {
             return Err(bad());
         }
@@ -42,7 +59,7 @@ impl ActionRef {
             return Ok(Self::Git { url: url.to_owned(), git_ref: git_ref.to_owned() });
         }
         if s.contains("@sha256:") {
-            return Ok(Self::Oci { reference: s.to_owned() });
+            return Ok(Self::Oci { reference: s.to_owned(), file: None });
         }
         let first = s.split('/').next().unwrap_or_default();
         let registry_host = first.contains('.') || first.contains(':') || first == "localhost";
@@ -66,7 +83,7 @@ impl ActionRef {
             });
         }
         if registry_host && s.contains('/') && s.rsplit('/').next().is_some_and(|last| last.contains(':')) {
-            return Ok(Self::Oci { reference: s.to_owned() });
+            return Ok(Self::Oci { reference: s.to_owned(), file: None });
         }
         if !s.contains('/') || !registry_host {
             return Err(format!("`{s}`: add the version, e.g. `{s}@v1`, or use {FORMS}"));
@@ -97,6 +114,10 @@ mod tests {
         );
         assert!(matches!(ActionRef::parse("registry.gitlab.com/ci/script:1").unwrap(), ActionRef::Oci { .. }));
         assert!(matches!(ActionRef::parse("ghcr.io/o/f@sha256:abc").unwrap(), ActionRef::Oci { .. }));
+        assert_eq!(
+            ActionRef::parse("registry.example.com/f/tools:1 lint/func.yml").unwrap(),
+            ActionRef::Oci { reference: "registry.example.com/f/tools:1".into(), file: Some("lint/func.yml".into()) }
+        );
     }
 
     #[test]
@@ -113,5 +134,17 @@ mod tests {
         assert!(ActionRef::parse("ghcr.io/o/r@v1").is_err());
         assert!(ActionRef::parse("o/r@").is_err());
         assert!(ActionRef::parse("").is_err());
+        for bad in [
+            "r.example/f:1 ../x/func.yml",
+            "r.example/f:1 /etc/func.yml",
+            "r.example/f:1 lint/",
+            "r.example/f:1 lint/run.sh",
+            "r.example/f:1  func.yml",
+            "r.example/f:1 a b.yml",
+        ] {
+            assert!(ActionRef::parse(bad).unwrap_err().contains("definition file inside it"), "{bad}");
+        }
+        assert!(ActionRef::parse("./x lint/func.yml").is_err(), "only after an image");
+        assert!(ActionRef::parse("o/r@v1 func.yml").is_err());
     }
 }

@@ -16,6 +16,7 @@ path = "src/main.rs"
 [dependencies]
 forgust-runner-protocol.workspace = true
 forgust-expr.workspace = true
+forgust-func.workspace = true
 serde_json.workspace = true
 libc = "0.2"
 # transfer steps' tars; no xattrs, nothing beyond plain files and links

@@ -60,13 +60,19 @@ pub(crate) enum JobEvent {
     Phase(JobId, Phase, u64),
     /// A transfer step ended.
     Transfer(JobId, TransferReport),
+    /// A function called by tag was pinned: (reference, digest).
+    Pinned(JobId, String, String),
     Done(JobId, JobResult),
 }
 
 impl JobEvent {
     pub(crate) fn job(&self) -> JobId {
         match self {
-            JobEvent::Log(job, _) | JobEvent::Phase(job, ..) | JobEvent::Transfer(job, _) | JobEvent::Done(job, _) => *job,
+            JobEvent::Log(job, _)
+            | JobEvent::Phase(job, ..)
+            | JobEvent::Transfer(job, _)
+            | JobEvent::Pinned(job, ..)
+            | JobEvent::Done(job, _) => *job,
         }
     }
 }
@@ -121,6 +127,11 @@ impl Log {
         // when it starts, not when it is sent (maybe after a reconnect)
         let at = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_millis() as u64);
         let _ = self.tx.send(JobEvent::Phase(self.job, phase, at));
+    }
+
+    /// A function the job's functions called by tag, as this runner pinned it.
+    pub fn pinned(&self, reference: &str, digest: &str) {
+        let _ = self.tx.send(JobEvent::Pinned(self.job, reference.to_owned(), digest.to_owned()));
     }
 
     /// What a transfer step moved (CI analytics).

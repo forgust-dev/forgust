@@ -10,6 +10,7 @@ pub mod config;
 pub mod connection;
 pub mod docker;
 pub mod executor;
+pub mod functions;
 pub mod key;
 pub mod register;
 pub mod transfer;

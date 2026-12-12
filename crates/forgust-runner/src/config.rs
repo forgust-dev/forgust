@@ -44,6 +44,13 @@ pub struct Cache {
     pub shared: bool,
 }
 
+impl Cache {
+    /// Where they're kept: `dir`, else a folder of the temporary directory.
+    pub fn dir(&self) -> PathBuf {
+        self.dir.clone().unwrap_or_else(|| std::env::temp_dir().join("forgust-runner-cache"))
+    }
+}
+
 impl Default for Cache {
     fn default() -> Self {
         Self { dir: None, max_size_mb: default_cache_max_mb(), max_age_days: default_cache_max_age_days(), shared: true }

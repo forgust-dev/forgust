@@ -44,6 +44,37 @@ pub struct Job {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub runtime_env: Vec<StepVar>,
     pub steps: Vec<Step>,
+    /// Credentials for the registries functions come from (Forgust's own
+    /// with the job token, and `DOCKER_AUTH_CONFIG`'s): the runner pulls
+    /// them, nested ones included.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub registry_credentials: Vec<RegistryCredentials>,
+    /// Where functions may come from (reference prefixes); empty: anywhere.
+    /// The server checks the job's own; the runner, those they call.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub action_sources: Vec<String>,
+}
+
+/// Most functions a job pulls from registries (distinct references, nested
+/// ones included); the runner refuses more, the server records no more pins.
+pub const MAX_FUNCTIONS: usize = 32;
+
+/// Whether `reference` comes from one of `sources` (none: any). A source is
+/// a registry host (`registry.example.com`, `localhost:5000`) or a path in
+/// one (`ghcr.io/acme`, `ghcr.io/acme/`), matched by whole segments: `ghcr.io/acme`
+/// takes `ghcr.io/acme/lint:1` and `ghcr.io/acme:1`, not `ghcr.io/acme-evil/f:1`;
+/// a host takes neither `host.evil.io/…` nor another port of it.
+pub fn action_allowed(sources: &[String], reference: &str) -> bool {
+    sources.is_empty()
+        || sources.iter().any(|p| {
+            let Some(rest) = reference.strip_prefix(p.as_str()).filter(|_| !p.is_empty()) else { return false };
+            if p.ends_with('/') {
+                return true;
+            }
+            // after a host, `:` would be a port, `@` nothing
+            let boundary: &[char] = if p.contains('/') { &['/', ':', '@'] } else { &['/'] };
+            rest.starts_with(boundary)
+        })
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -265,6 +296,38 @@ pub enum StepKind {
     DownloadArtifacts { from: Vec<ArtifactSource> },
     /// Pack and upload the job's artifacts and reports.
     UploadArtifacts(Artifacts),
+    /// A `uses:` action: a function (`func.yml`), run in the job's
+    /// environment by the agent.
+    Action(Action),
+}
+
+/// A `uses:` action and its inputs.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Action {
+    #[serde(flatten)]
+    pub source: ActionSource,
+    /// `with:`, the function's inputs, as text the agent finishes.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub with: Vec<StepVar>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "from", rename_all = "snake_case")]
+pub enum ActionSource {
+    /// A folder of the checkout (relative to the workspace), or its
+    /// definition file: the commit pins it.
+    Local { path: String },
+    /// An OCI image holding the function, pinned by the server when the
+    /// pipeline was created.
+    Oci {
+        /// As written in the workflow, e.g. `registry.example.com/f/ruff:1`.
+        reference: String,
+        /// `sha256:…`: what the runner pulls.
+        digest: String,
+        /// The definition's path in the image, when not `func.yml`.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        file: Option<String>,
+    },
 }
 
 impl StepKind {
@@ -273,7 +336,24 @@ impl StepKind {
         match self {
             StepKind::RestoreCache(_) | StepKind::DownloadArtifacts { .. } => Some(Transfer::In),
             StepKind::SaveCache(_) | StepKind::UploadArtifacts(_) => Some(Transfer::Out),
-            StepKind::Checkout(_) | StepKind::Run { .. } => None,
+            StepKind::Checkout(_) | StepKind::Run { .. } | StepKind::Action(_) => None,
+        }
+    }
+
+    /// A function from a registry: its reference and the digest it's pinned
+    /// to (empty until the server pins it); None for other steps.
+    pub fn oci_pin(&self) -> Option<(&str, &str)> {
+        match self {
+            StepKind::Action(Action { source: ActionSource::Oci { reference, digest, .. }, .. }) => Some((reference, digest)),
+            _ => None,
+        }
+    }
+
+    /// A function from a registry: its reference and the digest it's pinned to.
+    pub fn oci_pin_mut(&mut self) -> Option<(&str, &mut String)> {
+        match self {
+            StepKind::Action(Action { source: ActionSource::Oci { reference, digest, .. }, .. }) => Some((reference, digest)),
+            _ => None,
         }
     }
 }
@@ -445,6 +525,8 @@ mod tests {
                     continue_on_error: false,
                 },
             ],
+            registry_credentials: vec![],
+            action_sources: vec![],
         }
     }
 
@@ -472,6 +554,31 @@ mod tests {
     }
 
     #[test]
+    fn actions_on_the_wire() {
+        let s = Step {
+            id: "lint".into(),
+            name: "ruff".into(),
+            kind: StepKind::Action(Action {
+                source: ActionSource::Oci { reference: "r.example/f/ruff:1".into(), digest: "sha256:ab".into(), file: None },
+                with: vec![StepVar { name: "args".into(), value: "check .".into() }],
+            }),
+            env: vec![],
+            working_directory: None,
+            timeout_secs: None,
+            when: When::Success,
+            condition: None,
+            continue_on_error: false,
+        };
+        let v = serde_json::to_value(&s).unwrap();
+        assert_eq!(v["kind"], "action");
+        assert_eq!(v["from"], "oci");
+        assert_eq!(v["digest"], "sha256:ab");
+        assert_eq!(serde_json::from_value::<Step>(v).unwrap(), s);
+        let local: Step = serde_json::from_str(r#"{"id":"a","name":"A","kind":"action","from":"local","path":"deploy"}"#).unwrap();
+        assert_eq!(local.kind, StepKind::Action(Action { source: ActionSource::Local { path: "deploy".into() }, with: vec![] }));
+    }
+
+    #[test]
     fn texts_are_plain_without_expressions() {
         let t = Text::from_pieces(vec![Piece::Text("a".into()), Piece::Text("b".into())]);
         assert_eq!(t, Text::Plain("ab".into()));
@@ -488,5 +595,23 @@ mod tests {
         assert!(!format!("{v:?}").contains("s3cret"));
         let c = RegistryCredentials { registry: "r".into(), username: "u".into(), password: "s3cret".into() };
         assert!(!format!("{c:?}").contains("s3cret"));
+    }
+
+    #[test]
+    fn sources_match_whole_segments() {
+        let allowed = |source: &str, r: &str| action_allowed(&[source.to_string()], r);
+        assert!(action_allowed(&[], "anything.example/f:1"));
+        assert!(allowed("registry.example.com", "registry.example.com/f/lint:1"));
+        assert!(!allowed("registry.example.com", "registry.example.com.evil.io/f:1"));
+        assert!(!allowed("registry.example.com", "registry.example.com:5000/f:1"));
+        assert!(allowed("localhost:5000", "localhost:5000/f:1"));
+        assert!(!allowed("localhost:5000", "localhost:50001/f:1"));
+        assert!(allowed("ghcr.io/acme", "ghcr.io/acme/lint:1"));
+        assert!(allowed("ghcr.io/acme", "ghcr.io/acme:1"));
+        assert!(allowed("ghcr.io/acme", "ghcr.io/acme@sha256:00"));
+        assert!(!allowed("ghcr.io/acme", "ghcr.io/acme-evil/f:1"));
+        assert!(allowed("ghcr.io/acme/", "ghcr.io/acme/f:1"));
+        assert!(!allowed("ghcr.io/acme/", "ghcr.io/acme:1"));
+        assert!(!allowed("", "ghcr.io/acme/f:1"), "an empty source takes nothing");
     }
 }

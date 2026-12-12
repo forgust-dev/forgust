@@ -10323,6 +10323,29 @@
           "move"
         ]
       },
+      "ActionPin": {
+        "type": "object",
+        "description": "A function from a registry, pinned to the digest that runs.",
+        "required": [
+          "reference",
+          "digest",
+          "nested"
+        ],
+        "properties": {
+          "digest": {
+            "type": "string",
+            "description": "`sha256:…`"
+          },
+          "nested": {
+            "type": "boolean",
+            "description": "Called by another function, and pinned by the runner as the job ran;\nelse pinned with the pipeline (a retry runs the same)."
+          },
+          "reference": {
+            "type": "string",
+            "description": "As written, e.g. `registry.example.com/functions/ruff:1`."
+          }
+        }
+      },
       "ActiveSession": {
         "type": "object",
         "description": "A live session, as its user (or an administrator) sees it in a list.",
@@ -17256,9 +17279,17 @@
               "artifacts",
               "attempts",
               "can_run",
-              "phases"
+              "phases",
+              "actions"
             ],
             "properties": {
+              "actions": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/ActionPin"
+                },
+                "description": "The functions (`uses:`) it runs from registries, as they were pinned."
+              },
               "artifacts": {
                 "type": "array",
                 "items": {
