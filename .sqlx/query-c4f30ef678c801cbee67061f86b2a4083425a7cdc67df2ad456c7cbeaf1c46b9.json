@@ -1,0 +1,113 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT id, symbol, kind, signature, documentation, def_path, def_line, files\n           FROM code_nav_symbols WHERE index_id = $1 AND id = $2",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "code_nav_symbols",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "symbol",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "code_nav_symbols",
+            "name": "symbol"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "kind",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "code_nav_symbols",
+            "name": "kind"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "signature",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "code_nav_symbols",
+            "name": "signature"
+          }
+        }
+      },
+      {
+        "ordinal": 4,
+        "name": "documentation",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "code_nav_symbols",
+            "name": "documentation"
+          }
+        }
+      },
+      {
+        "ordinal": 5,
+        "name": "def_path",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "code_nav_symbols",
+            "name": "def_path"
+          }
+        }
+      },
+      {
+        "ordinal": 6,
+        "name": "def_line",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "code_nav_symbols",
+            "name": "def_line"
+          }
+        }
+      },
+      {
+        "ordinal": 7,
+        "name": "files",
+        "type_info": "TextArray",
+        "origin": {
+          "Table": {
+            "table": "code_nav_symbols",
+            "name": "files"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Int8",
+        "Int4"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      false,
+      false,
+      true,
+      true,
+      false
+    ]
+  },
+  "hash": "c4f30ef678c801cbee67061f86b2a4083425a7cdc67df2ad456c7cbeaf1c46b9"
+}

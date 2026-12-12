@@ -391,7 +391,8 @@ pub async fn store_test_report(state: &AppState, build_id: i64) -> anyhow::Resul
 }
 
 /// A finished job's reports to read later: test results, line coverage,
-/// security findings (its artifacts listed once, all queued in one transaction).
+/// security findings, a code navigation index (its artifacts listed once, all
+/// queued in one transaction).
 pub async fn after_job(state: &AppState, build_id: i64, project_id: i64) {
     let r: anyhow::Result<()> = async {
         let arts = forgust_db::ci::artifacts_of_build(&state.db, build_id).await?;
@@ -402,7 +403,8 @@ pub async fn after_job(state: &AppState, build_id: i64, project_id: i64) {
         let review = arts.iter().any(|a| a.file_type == crate::services::ai_review::REPORT);
         // read only for the Smart View's own pipelines (checked when read)
         let map = arts.iter().any(|a| a.file_type == crate::services::smart_view::REPORT);
-        if tests || coverage || security || review || map {
+        let scip = arts.iter().any(|a| a.file_type == crate::code_nav::scip::REPORT);
+        if tests || coverage || security || review || map || scip {
             let mut tx = state.db.begin().await?;
             if tests {
                 state.jobs.enqueue(&mut tx, crate::jobs::ParseTestReport { build_id }.request()).await?;
@@ -418,6 +420,9 @@ pub async fn after_job(state: &AppState, build_id: i64, project_id: i64) {
             }
             if map {
                 state.jobs.enqueue(&mut tx, crate::jobs::ReadSmartView { build_id }.request()).await?;
+            }
+            if scip {
+                state.jobs.enqueue(&mut tx, crate::jobs::ReadScipIndex { build_id }.request()).await?;
             }
             tx.commit().await?;
         }

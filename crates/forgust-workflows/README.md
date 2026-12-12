@@ -146,7 +146,8 @@ jobs:
   by default, `on_failure`, `always`) and unpacked, in the workspace, into
   every job that `needs` the job. Paths are relative to the workspace, with
   `*`, `?` and `**`; a directory takes everything under it. `reports` take
-  `junit`, `coverage` and `dotenv` files; report files are kept apart from
+  `junit`, `coverage`, `dotenv` and `scip` files (a SCIP index, for exact
+  code navigation); report files are kept apart from
   `paths`, and don't have to be in it.
 - **Caches** are restored after checkout and saved after `after:` steps
   (`policy`: `pull-push` by default, `pull`, `push`). A `files:` key (up to

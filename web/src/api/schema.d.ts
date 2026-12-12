@@ -2238,11 +2238,34 @@ export interface paths {
             cookie?: never;
         };
         /**
-         * Where the name at a place of a file is defined, in the project, at the same commit. Search-based: found by name with a
-         *     parser, closest to the file first; a name that is not one (a keyword, a string, a comment) or a language that is not
+         * Where the name at a place of a file is defined, in the project, at the same commit. Exact when a SCIP index uploaded by
+         *     CI (`artifacts:reports:scip`) covers the file as it is at that commit (the commit's index, or that of an ancestor the
+         *     file has not changed since), with the symbol's signature and documentation. Otherwise search-based: found by name with
+         *     a parser, closest to the file first; a name that is not one (a keyword, a string, a comment) or a language that is not
          *     supported gives no name.
          */
         get: operations["definitions"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/projects/{id}/code_nav/references": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Where the symbol at a place of a file is used, from the SCIP index that covers the file (as for its definitions): the
+         *     file first, then by path and line; 500 at most. Without such an index, the answer is `search` and lists nothing: code
+         *     search finds the name instead.
+         */
+        get: operations["references"];
         put?: never;
         post?: never;
         delete?: never;
@@ -7359,7 +7382,17 @@ export interface components {
             date: string;
         };
         Definition: {
-            /** @description `function`, `class`, `method`, `module`…, as the language's grammar names it. */
+            /**
+             * @description The commit to open it at, when not the one viewed: its file changed
+             *     since the index's commit, where the line is right.
+             */
+            commit?: string | null;
+            /** @description `text` as HTML, highlighted as its file is. */
+            html: string;
+            /**
+             * @description `function`, `class`, `method`, `module`…, as the language's grammar
+             *     (or the indexer) names it.
+             */
             kind: string;
             /** @description From 1. */
             line: number;
@@ -7368,14 +7401,11 @@ export interface components {
             /** @description The definition's line, trimmed. */
             text: string;
         };
-        /**
-         * @description Search-based: found by name, with a parser. A name defined in several
-         *     places gives them all, and what a language resolves otherwise (imports,
-         *     types) is not followed.
-         */
         Definitions: {
             /** @description Closest first: the file, its directory, then the rest of the project. */
             definitions: components["schemas"]["Definition"][];
+            hover?: components["schemas"]["Hover"] | null;
+            index?: components["schemas"]["IndexSource"] | null;
             /** @description The file's language (`Rust`), as code search filters by it. */
             language?: string | null;
             /**
@@ -7385,6 +7415,7 @@ export interface components {
             name?: string | null;
             /** @description Some files that may define the name were not looked at. */
             partial: boolean;
+            precision: components["schemas"]["Precision"];
             /**
              * @description Only the file itself was looked at: code search is off, or the
              *     project is not indexed yet.
@@ -7909,6 +7940,16 @@ export interface components {
             match_host: string;
             username: string;
         };
+        /** @description What the index says of a symbol: its signature and documentation. */
+        Hover: {
+            /** @description Its documentation, rendered as sanitized HTML. */
+            documentation_html: string;
+            /**
+             * @description The declaration, as the indexer writes it (`fn helper(x: u32) -> u32`),
+             *     as HTML highlighted as the file that defines it is.
+             */
+            signature_html: string;
+        };
         ImageRepository: components["schemas"]["RepositorySummary"] & {
             /** @description What to pull: `host/group/project[/name]`. */
             location: string;
@@ -7985,6 +8026,18 @@ export interface components {
              * @description How many are unread (of everything, not only `items`).
              */
             unread: number;
+        };
+        /** @description The SCIP index an exact answer comes from. */
+        IndexSource: {
+            /** @description The commit it indexed: the one viewed, or one of its ancestors. */
+            commit: string;
+            /**
+             * Format: int64
+             * @description The pipeline that made it.
+             */
+            pipeline_iid: number;
+            /** @description The indexer (`rust-analyzer 1.85.0`). */
+            tool: string;
         };
         /** @description A project's Install card. */
         InstallCard: {
@@ -9594,6 +9647,11 @@ export interface components {
             require_two_factor: boolean;
             subgroup_creation_level: string;
         };
+        /**
+         * @description How an answer was found.
+         * @enum {string}
+         */
+        Precision: "exact" | "search";
         PrefixUsage: {
             /** Format: int64 */
             bytes: number;
@@ -9981,6 +10039,35 @@ export interface components {
             commit: string;
             path: string;
             ref: string;
+        };
+        Reference: {
+            /**
+             * @description The commit to open it at, when not the one viewed (its file changed
+             *     since the index's commit).
+             */
+            commit?: string | null;
+            /** @description It defines the symbol. */
+            definition: boolean;
+            /** @description `text` as HTML, highlighted as its file is, the name inside `<mark>`. */
+            html: string;
+            /** @description From 1. */
+            line: number;
+            path: string;
+            /** @description The line, trimmed. */
+            text: string;
+        };
+        /** @description Where a symbol is used, from a SCIP index. */
+        References: {
+            index?: components["schemas"]["IndexSource"] | null;
+            /** @description Some were left out (too many, or no time to read them). */
+            partial: boolean;
+            /**
+             * @description `search` when no index covers the file as it is viewed: nothing is
+             *     listed then (code search finds the name instead).
+             */
+            precision: components["schemas"]["Precision"];
+            /** @description The clicked file first, then by path and line. */
+            references: components["schemas"]["Reference"][];
         };
         RegisterRequest: {
             email: string;
@@ -14804,6 +14891,34 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["Definitions"];
+                };
+            };
+        };
+    };
+    references: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Branch, tag or commit; the default branch without one. */
+                ref: string | null;
+                /** @description The file the name is in. */
+                path: string;
+                /** @description The name's line, from 1. */
+                line: number;
+                /** @description A character of the name in its line, from 0, in UTF-16 units (as a browser counts). */
+                column: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["References"];
                 };
             };
         };

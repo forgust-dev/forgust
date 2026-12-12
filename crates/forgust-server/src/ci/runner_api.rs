@@ -782,6 +782,7 @@ const ARTIFACT_TYPES: &[&str] = &[
     "cyclonedx",
     crate::services::ai_review::REPORT,
     crate::services::smart_view::REPORT,
+    crate::code_nav::scip::REPORT,
 ];
 
 async fn upload_artifacts(

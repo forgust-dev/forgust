@@ -26,8 +26,6 @@ use crate::state::AppState;
 const PRESIGN_TTL: Duration = Duration::from_secs(3600);
 /// Uploads never finished after this are swept, blob included.
 pub const STALE_UPLOAD_SECS: i64 = 24 * 3600;
-/// The report types a workflow job may upload (`artifacts.reports`).
-const REPORT_TYPES: &[&str] = &["junit", "coverage_report", "dotenv"];
 
 pub fn router() -> Router<AppState> {
     Router::new()
@@ -86,8 +84,8 @@ async fn start_upload(State(state): State<AppState>, Path(id): Path<i64>, header
     let b = job(&state, id, &headers).await?;
     let (size, blob_key) = match &req {
         UploadRequest::Artifact { file_type, file_format, size, .. } => {
-            let ok =
-                (file_type == "archive" && file_format == "zip") || (REPORT_TYPES.contains(&file_type.as_str()) && file_format == "gzip");
+            let ok = (file_type == "archive" && file_format == "zip")
+                || (forgust_runner_protocol::job::WORKFLOW_REPORTS.iter().any(|(_, t, _)| *t == file_type) && file_format == "gzip");
             if !ok {
                 return Err(bad(StatusCode::BAD_REQUEST, format!("can't keep a {file_format} artifact of type {file_type}")));
             }

@@ -454,7 +454,7 @@ jobs:
       paths: ["target/${{ matrix.target }}/app"]
       when: always
       expire-in: 1 week
-      reports: { junit: [junit.xml], coverage: cobertura.xml }
+      reports: { junit: [junit.xml], coverage: cobertura.xml, scip: index.scip }
   lint:
     checkout: false
     steps: [{ run: make lint }]
@@ -494,7 +494,14 @@ jobs:
     assert_eq!(a.archive.as_ref().unwrap().paths, ["target/x86/app"]);
     assert_eq!(a.expire_in.as_deref(), Some("604800s"));
     let reports: Vec<(&str, &[String])> = a.reports.iter().map(|r| (r.file_type.as_str(), r.paths.as_slice())).collect();
-    assert_eq!(reports, [("junit", &["junit.xml".to_string()][..]), ("coverage_report", &["cobertura.xml".to_string()][..])]);
+    assert_eq!(
+        reports,
+        [
+            ("junit", &["junit.xml".to_string()][..]),
+            ("coverage_report", &["cobertura.xml".to_string()][..]),
+            ("scip", &["index.scip".to_string()][..])
+        ]
+    );
 
     // no checkout: the download comes first; a need without artifacts isn't downloaded
     assert_eq!(kinds(&jobs[2]), [("step-1", When::Success), ("artifacts-upload", When::Success)]);

@@ -1,5 +1,6 @@
-//! Where a name is defined: in its own file first, then in the files the code
-//! index says define it, read at the commit being viewed.
+//! Where a name is defined. Exact when a SCIP index from CI covers the file
+//! (`exact`); otherwise search-based: in its own file first, then in the files
+//! the code index says define it, read at the commit being viewed.
 
 use std::time::{Duration, Instant};
 
@@ -26,12 +27,20 @@ const LOOKUP_TIME: Duration = Duration::from_secs(3);
 /// leave the parsing its time.
 const READ_TIME: Duration = Duration::from_secs(2);
 /// Lookups running at once on this server: each parses for up to `LOOKUP_TIME`,
-/// on the blocking threads.
+/// on the blocking threads, or asks git what changed since an index.
 const MAX_LOOKUPS: usize = 8;
 /// Time a lookup waits for its turn before the server says it is busy.
 const QUEUE_TIME: Duration = Duration::from_secs(2);
 
 static LOOKUPS: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(MAX_LOOKUPS);
+
+/// A lookup's turn, held while it runs (definitions, exact or not, and references).
+pub(super) async fn turn() -> ApiResult<tokio::sync::SemaphorePermit<'static>> {
+    tokio::time::timeout(QUEUE_TIME, LOOKUPS.acquire())
+        .await
+        .map_err(|_| ApiError::Unavailable("too many code navigation lookups are running; try again".into()))?
+        .map_err(|e| ApiError::Internal(e.into()))
+}
 
 /// How close a definition is to the file the name is in.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, ToSchema)]
@@ -47,16 +56,51 @@ pub struct Definition {
     pub path: String,
     /// From 1.
     pub line: usize,
-    /// `function`, `class`, `method`, `module`…, as the language's grammar names it.
+    /// `function`, `class`, `method`, `module`…, as the language's grammar
+    /// (or the indexer) names it.
     pub kind: String,
     /// The definition's line, trimmed.
     pub text: String,
+    /// `text` as HTML, highlighted as its file is.
+    pub html: String,
     pub place: Place,
+    /// The commit to open it at, when not the one viewed: its file changed
+    /// since the index's commit, where the line is right.
+    pub commit: Option<String>,
 }
 
-/// Search-based: found by name, with a parser. A name defined in several
-/// places gives them all, and what a language resolves otherwise (imports,
-/// types) is not followed.
+/// How an answer was found.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum Precision {
+    /// From a SCIP index a CI job uploaded: what the compiler resolved.
+    Exact,
+    /// By name, with a parser: a name defined in several places gives them
+    /// all, and what a language resolves otherwise (imports, types) is not followed.
+    Search,
+}
+
+/// What the index says of a symbol: its signature and documentation.
+#[derive(Debug, Clone, Serialize, ToSchema)]
+pub struct Hover {
+    /// The declaration, as the indexer writes it (`fn helper(x: u32) -> u32`),
+    /// as HTML highlighted as the file that defines it is.
+    pub signature_html: String,
+    /// Its documentation, rendered as sanitized HTML.
+    pub documentation_html: String,
+}
+
+/// The SCIP index an exact answer comes from.
+#[derive(Debug, Clone, Serialize, ToSchema)]
+pub struct IndexSource {
+    /// The commit it indexed: the one viewed, or one of its ancestors.
+    pub commit: String,
+    /// The pipeline that made it.
+    pub pipeline_iid: i64,
+    /// The indexer (`rust-analyzer 1.85.0`).
+    pub tool: String,
+}
+
 #[derive(Debug, Clone, Serialize, ToSchema)]
 pub struct Definitions {
     /// The name at that place; none when it is not one (a keyword, a string, a
@@ -71,6 +115,26 @@ pub struct Definitions {
     pub this_file_only: bool,
     /// Some files that may define the name were not looked at.
     pub partial: bool,
+    pub precision: Precision,
+    /// Exact answers only, when the index documents the symbol.
+    pub hover: Option<Hover>,
+    /// Exact answers only.
+    pub index: Option<IndexSource>,
+}
+
+impl Definitions {
+    pub(super) fn search(name: Option<String>, language: Option<String>) -> Self {
+        Definitions {
+            name,
+            language,
+            definitions: Vec::new(),
+            this_file_only: false,
+            partial: false,
+            precision: Precision::Search,
+            hover: None,
+            index: None,
+        }
+    }
 }
 
 /// Directories two paths share from the top.
@@ -78,14 +142,25 @@ fn shared_dirs(a: &str, b: &str) -> usize {
     dir_of(a).split('/').zip(dir_of(b).split('/')).take_while(|(x, y)| !x.is_empty() && x == y).count()
 }
 
-fn dir_of(path: &str) -> &str {
+pub(super) fn dir_of(path: &str) -> &str {
     path.rsplit_once('/').map_or("", |(d, _)| d)
 }
 
 /// The files to read, closest to `from` first.
 fn rank(from: &str, mut files: Vec<Candidate>) -> Vec<(Place, Candidate)> {
     files.sort_by_cached_key(|c| (dir_of(&c.path) != dir_of(from), std::cmp::Reverse(shared_dirs(from, &c.path)), c.path.clone()));
-    files.into_iter().map(|c| (if dir_of(&c.path) == dir_of(from) { Place::Directory } else { Place::Project }, c)).collect()
+    files.into_iter().map(|c| (place_of(from, &c.path), c)).collect()
+}
+
+/// Where `path` is from `from`: the same file, its directory, or elsewhere.
+pub(super) fn place_of(from: &str, path: &str) -> Place {
+    if path == from {
+        Place::File
+    } else if dir_of(path) == dir_of(from) {
+        Place::Directory
+    } else {
+        Place::Project
+    }
 }
 
 /// The definitions of `name` in a parsed file.
@@ -98,7 +173,9 @@ fn defined_in(parsed: &Parsed<'_>, path: &str, name: &str, place: Place) -> Vec<
             line: d.line + 1,
             text: parsed.line(d.line).map(|l| cut(l.trim()).to_string()).unwrap_or_default(),
             kind: d.kind,
+            html: String::new(),
             place,
+            commit: None,
         })
         .collect()
 }
@@ -109,7 +186,7 @@ fn readable_text(state: &AppState, size: u64, data: &[u8]) -> Option<Vec<u8>> {
 }
 
 /// The text of a file at a commit, when it is one we can read (not found: `ApiError::NotFound`).
-async fn text_at(state: &AppState, project_id: i64, commit: &str, path: &str) -> ApiResult<Option<Vec<u8>>> {
+pub(super) async fn text_at(state: &AppState, project_id: i64, commit: &str, path: &str) -> ApiResult<Option<Vec<u8>>> {
     let max = state.cfg.code_search.max_file_bytes as usize + 1;
     let blob = state.storage.blob(project_id, commit, path, max).await?;
     if !matches!(blob.kind, EntryKind::Blob | EntryKind::Executable) || blob.truncated {
@@ -151,8 +228,26 @@ async fn texts_at(
     Ok((out, false))
 }
 
-/// The definitions of the name at `line` (from 1) and `utf16_column` (from 0)
-/// of `path` at `commit`, which the caller may read.
+/// Lines of files as HTML, highlighted as each file is: (path, line) → HTML.
+/// A file's lines are highlighted together.
+pub(super) fn highlighted(hl: &crate::render::Highlighter, lines: &[(String, String)]) -> Vec<String> {
+    let mut by_path: std::collections::BTreeMap<&str, Vec<usize>> = std::collections::BTreeMap::new();
+    for (i, (path, _)) in lines.iter().enumerate() {
+        by_path.entry(path).or_default().push(i);
+    }
+    let mut out = vec![String::new(); lines.len()];
+    for (path, at) in by_path {
+        let text = at.iter().map(|&i| lines[i].1.as_str()).collect::<Vec<_>>().join("\n");
+        let html = hl.highlight_lines(path, &text);
+        for (k, &i) in at.iter().enumerate() {
+            out[i] = html.get(k).cloned().unwrap_or_else(|| crate::render::escape_html(&lines[i].1));
+        }
+    }
+    out
+}
+
+/// The definitions of the name at `line` and `utf16_column` (both from 0) of
+/// `path` at `commit`, which the caller may read; their lines highlighted.
 pub async fn definitions(
     state: &AppState,
     p: &Project,
@@ -161,18 +256,27 @@ pub async fn definitions(
     line: usize,
     utf16_column: usize,
 ) -> ApiResult<Definitions> {
-    let language = crate::languages::file_type_of(path).map(str::to_string);
-    let mut out = Definitions { name: None, language, definitions: Vec::new(), this_file_only: false, partial: false };
-    if line == 0 {
-        return Err(ApiError::bad("line counts from 1"));
+    let mut out = find(state, p, commit, path, line, utf16_column).await?;
+    let lines: Vec<(String, String)> = out.definitions.iter().map(|d| (d.path.clone(), d.text.clone())).collect();
+    for (d, html) in out.definitions.iter_mut().zip(highlighted(&state.highlighter, &lines)) {
+        d.html = html;
     }
-    let Some(source) = text_at(state, p.id, commit, path).await? else { return Ok(out) };
-    let _turn = tokio::time::timeout(QUEUE_TIME, LOOKUPS.acquire())
-        .await
-        .map_err(|_| ApiError::Unavailable("too many code navigation lookups are running; try again".into()))?
-        .map_err(|e| ApiError::Internal(e.into()))?;
+    Ok(out)
+}
+
+async fn find(state: &AppState, p: &Project, commit: &str, path: &str, line: usize, utf16_column: usize) -> ApiResult<Definitions> {
+    let language = crate::languages::file_type_of(path).map(str::to_string);
+    let _turn = turn().await?;
+    let Some(source) = text_at(state, p.id, commit, path).await? else {
+        return Ok(Definitions::search(None, language));
+    };
+    let text = String::from_utf8_lossy(&source);
+    if let Some(exact) = super::exact::definitions(state, p, commit, path, &text, (line, utf16_column), language.clone()).await? {
+        return Ok(exact);
+    }
+    let mut out = Definitions::search(None, language);
     let deadline = Instant::now() + LOOKUP_TIME;
-    let (from, at) = (path.to_string(), line - 1);
+    let (from, at) = (path.to_string(), line);
     let found = tokio::task::spawn_blocking(move || {
         let parsed = parse(&from, &source, deadline)?;
         let name = parsed.name_at(at, utf16_column)?;

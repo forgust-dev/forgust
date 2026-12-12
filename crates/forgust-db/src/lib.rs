@@ -13,6 +13,7 @@ pub mod bot;
 pub mod ci;
 pub mod ci_caches;
 pub mod ci_variables;
+pub mod code_nav;
 pub mod code_search;
 pub mod contributions;
 pub mod environments;

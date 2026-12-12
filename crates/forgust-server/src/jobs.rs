@@ -707,6 +707,34 @@ impl TaskHandler for ReadCoverageReport {
     }
 }
 
+/// Read a finished job's SCIP index (code navigation).
+#[derive(Debug, Serialize, Deserialize)]
+pub struct ReadScipIndex {
+    pub build_id: i64,
+}
+
+impl ReadScipIndex {
+    pub fn request(self) -> JobRequest {
+        JobRequest {
+            task: Self::IDENTIFIER,
+            job_key: Some(format!("scip-index:{}", self.build_id)),
+            payload: serde_json::to_value(&self).unwrap_or_default(),
+            queue: None,
+            max_attempts: Some(3),
+        }
+    }
+}
+
+impl TaskHandler for ReadScipIndex {
+    const IDENTIFIER: &'static str = "read_scip_index";
+
+    async fn run(self, ctx: WorkerContext) -> impl IntoTaskHandlerResult {
+        let state = ctx.get_ext::<AppState>().ok_or("no app state")?;
+        crate::code_nav::scip::store(state, self.build_id).await.map_err(|e| e.to_string())?;
+        Ok::<(), String>(())
+    }
+}
+
 /// Count a project's new commits for its contributors (Analytics), and link
 /// merged merge requests to the releases that have them.
 #[derive(Debug, Serialize, Deserialize)]
@@ -1091,6 +1119,7 @@ pub async fn start_worker(state: AppState, concurrency: usize) -> anyhow::Result
         .define_job::<Ping>()
         .define_job::<ParseTestReport>()
         .define_job::<ReadCoverageReport>()
+        .define_job::<ReadScipIndex>()
         .define_job::<RefreshContributors>()
         .define_job::<RefreshInstall>()
         .define_job::<AskRegistries>()

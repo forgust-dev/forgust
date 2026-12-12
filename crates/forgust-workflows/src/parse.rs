@@ -1072,7 +1072,7 @@ impl Reader {
                 self.keys(
                     rm,
                     &at,
-                    &["junit", "coverage", "dotenv"],
+                    &forgust_runner_protocol::job::WORKFLOW_REPORTS.iter().map(|(key, _, _)| *key).collect::<Vec<_>>(),
                     &[
                         ("codequality", "comes later"),
                         ("sast", "comes later"),
@@ -1085,11 +1085,11 @@ impl Reader {
                     ],
                     &[("coverage_report", "write `coverage:`, a list of Cobertura or JaCoCo files")],
                 );
-                for (key, file_type) in [("junit", "junit"), ("coverage", "coverage_report"), ("dotenv", "dotenv")] {
+                for (key, file_type, _) in forgust_runner_protocol::job::WORKFLOW_REPORTS {
                     if let Some(v) = get(rm, key) {
                         let paths = self.rel_paths(v, &join(&at, key));
                         if !paths.is_empty() {
-                            reports.push((file_type.to_owned(), paths));
+                            reports.push((file_type.to_string(), paths));
                         }
                     }
                 }

@@ -145,6 +145,9 @@ FORGUST_HTTP_BIND=127.0.0.1           # plain http only for a proxy on this host
 - Code search across projects: exact text or regular expressions, filters by path,
   file name and language, only in code you can read
 - Go to definition and find references in files and merge request diffs (both sides):
+  exact, with each symbol's documentation, from a SCIP index a CI job uploads
+  (`artifacts:reports:scip`: rust-analyzer, scip-typescript, scip-python, scip-java,
+  scip-go), used for later commits on the files they did not change; otherwise
   search-based, with tree-sitter, for Rust, TypeScript, JavaScript, Python, Go, Java, C,
   C++, C#, Ruby and PHP; Ctrl/⌘-click goes straight to a single definition
 - Markdown as GitHub renders it: the HTML a README holds (sanitized), highlighted code, links to its sections, diagrams (Mermaid), math, alerts and emoji shortcodes
@@ -293,8 +296,9 @@ against 300 ms).
 Forgust is young (0.11) and built for private teams first. Not there yet: forks and
 merge requests from forks, wikis, snippets, package registries, issue boards, system
 hooks, and SAML or LDAP sign-in.
-Code search covers each project's default branch, not other branches or tags; go to
-definition finds the files to look in by that branch's index, and reads them at the commit shown.
+Code search covers each project's default branch, not other branches or tags; search-based go
+to definition finds the files to look in by that branch's index, and reads them at the commit
+shown. Exact navigation needs a CI job that uploads a SCIP index; a project keeps its 20 newest.
 
 ## Tech stack
 | Layer | Technology |

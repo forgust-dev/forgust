@@ -9,7 +9,9 @@
 //! It is a heuristic: a name defined in several places gives several
 //! answers, ranked by how close they are to the file the name was clicked in.
 
+pub mod exact;
 pub mod lookup;
+pub mod scip;
 
 use std::cell::RefCell;
 use std::ops::ControlFlow;

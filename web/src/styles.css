@@ -8687,6 +8687,15 @@ a.item.import-row:hover {
   display: flex;
   flex-direction: column;
   padding: 6px 0;
+  overflow: hidden;
+}
+/* in the room the window has: only the list gives way, and scrolls */
+.code-nav > * {
+  flex-shrink: 0;
+}
+.code-nav > .code-nav-list {
+  flex-shrink: 1;
+  min-height: 64px;
 }
 .code-nav-head {
   display: flex;
@@ -8740,8 +8749,43 @@ a.item.import-row:hover {
   padding: 8px 12px;
 }
 .code-nav-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
   padding: 6px 8px 0;
   border-top: 1px solid var(--border);
+}
+/* an exact answer: the symbol's signature and documentation, from the index */
+.code-nav-hover {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 8px 12px;
+  border-bottom: 1px solid var(--border);
+  max-height: min(220px, 35vh);
+  overflow-y: auto;
+}
+.code-nav-signature {
+  margin: 0;
+  font-size: 12px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.code-nav-doc {
+  font-size: 13px;
+}
+/* the name clicked, in the code, while its card shows */
+::highlight(code-nav) {
+  background-color: var(--accent-soft);
+  text-decoration: underline 2px var(--accent);
+  text-underline-offset: 3px;
+}
+.code-nav-doc > :first-child {
+  margin-top: 0;
+}
+.code-nav-doc > :last-child {
+  margin-bottom: 0;
 }
 @keyframes hover-card-in {
   from {
@@ -10249,9 +10293,10 @@ a.chart-timeline-mark:focus-visible {
 .code-hit-chunk + .code-hit-chunk {
   border-top: 1px dashed var(--border);
 }
-/* what was searched for, in the code found and in the titles found */
+/* what was searched for, in the code found and in the titles found; a name in the lines that use it */
 .code-hit mark,
-.search-results mark {
+.search-results mark,
+.code-nav-text mark {
   border-radius: 2px;
   background: var(--warn-soft);
   color: inherit;
