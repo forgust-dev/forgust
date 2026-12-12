@@ -416,7 +416,7 @@ async fn token_grant(state: &AppState, f: &HashMap<String, String>) -> Grant {
         .await
         .map_err(server_error)?
         .ok_or(("invalid_client", "unknown client_id".to_string()))?;
-    let (user_id, scopes, token_id) = match arg("grant_type") {
+    let (user_id, scopes, token_id, mut tx) = match arg("grant_type") {
         "authorization_code" => {
             let code = forgust_db::oauth::take_code(&state.db, &crypto::token_hash(arg("code")))
                 .await
@@ -428,24 +428,37 @@ async fn token_grant(state: &AppState, f: &HashMap<String, String>) -> Grant {
             if !pkce_ok(arg("code_verifier"), &code.code_challenge) {
                 return Err(invalid("code_verifier does not match the code_challenge"));
             }
-            (code.user_id, code.scopes, None)
+            // the transaction opens only once the code is used up: the exchange
+            // holds no pooled connection in an open transaction while it takes a
+            // second one, and a check that failed above cannot be retried against
+            // the same code
+            let tx = state.db.begin().await.map_err(server_error)?;
+            (code.user_id, code.scopes, None, tx)
         }
         "refresh_token" => {
-            let mut conn = state.db.acquire().await.map_err(server_error)?;
-            match forgust_db::oauth::use_refresh(&mut conn, &crypto::token_hash(arg("refresh_token"))).await.map_err(server_error)? {
+            // one transaction from the refresh token's use to its successor: a step
+            // that fails leaves the used one unused, so the client can try again and
+            // the grant is never left with nothing but used refresh tokens
+            let mut tx = state.db.begin().await.map_err(server_error)?;
+            match forgust_db::oauth::use_refresh(&mut tx, &crypto::token_hash(arg("refresh_token"))).await.map_err(server_error)? {
                 forgust_db::oauth::RefreshUse::Fresh(r) => {
                     if r.client_id != client.client_id {
                         return Err(invalid("the refresh token was issued to another client"));
                     }
-                    (r.user_id, r.scopes, Some(r.access_token_id.ok_or_else(|| invalid("the access token was revoked"))?))
+                    (r.user_id, r.scopes, Some(r.access_token_id.ok_or_else(|| invalid("the access token was revoked"))?), tx)
                 }
                 // used twice: a copy is out there, so nobody keeps this grant
                 forgust_db::oauth::RefreshUse::Reused { user_id, access_token_id } => {
                     if let Some(id) = access_token_id {
-                        forgust_db::tokens::revoke_pat(&mut *conn, user_id, id).await.map_err(server_error)?;
-                        forgust_db::oauth::delete_family(&mut *conn, id).await.map_err(server_error)?;
+                        // the family goes before the access token: the refresh racing
+                        // this replay locks its token's row first and then the access
+                        // token's, so both paths take their locks in the same order
+                        // and the replay waits for the refresh instead of deadlocking
+                        forgust_db::oauth::delete_family(&mut *tx, id).await.map_err(server_error)?;
+                        forgust_db::tokens::revoke_pat(&mut *tx, user_id, id).await.map_err(server_error)?;
                         tracing::warn!(user_id, token_id = id, "OAuth refresh token used twice: access revoked");
                     }
+                    tx.commit().await.map_err(server_error)?;
                     return Err(invalid("refresh token already used: access revoked, sign in again"));
                 }
                 forgust_db::oauth::RefreshUse::Unknown => return Err(invalid("unknown or expired refresh token")),
@@ -453,7 +466,7 @@ async fn token_grant(state: &AppState, f: &HashMap<String, String>) -> Grant {
         }
         _ => return Err(("unsupported_grant_type", "authorization_code or refresh_token".into())),
     };
-    let user = forgust_db::users::find(&state.db, user_id)
+    let user = forgust_db::users::find(&mut *tx, user_id)
         .await
         .map_err(server_error)?
         .filter(|u| u.is_active())
@@ -463,13 +476,13 @@ async fn token_grant(state: &AppState, f: &HashMap<String, String>) -> Grant {
     let id = match token_id {
         // the same token, a new secret: one entry in the person's list per client
         Some(id) => {
-            if !forgust_db::tokens::rotate_pat(&state.db, id, user.id, &crypto::token_hash(&access), expires).await.map_err(server_error)? {
+            if !forgust_db::tokens::rotate_pat(&mut *tx, id, user.id, &crypto::token_hash(&access), expires).await.map_err(server_error)? {
                 return Err(invalid("the access token was revoked"));
             }
             id
         }
         None => forgust_db::tokens::create_pat(
-            &state.db,
+            &mut *tx,
             user.id,
             &token_name(&client.name),
             &crypto::token_hash(&access),
@@ -479,12 +492,13 @@ async fn token_grant(state: &AppState, f: &HashMap<String, String>) -> Grant {
         .await
         .map_err(server_error)?,
     };
-    forgust_db::oauth::granted(&state.db, &client.client_id).await.map_err(server_error)?;
+    forgust_db::oauth::granted(&mut *tx, &client.client_id).await.map_err(server_error)?;
     let refresh = crypto::random_urlsafe(32);
     let refresh_expires = Utc::now() + chrono::Duration::days(REFRESH_DAYS);
-    forgust_db::oauth::create_refresh(&state.db, &crypto::token_hash(&refresh), &client.client_id, user.id, &scopes, id, refresh_expires)
+    forgust_db::oauth::create_refresh(&mut *tx, &crypto::token_hash(&refresh), &client.client_id, user.id, &scopes, id, refresh_expires)
         .await
         .map_err(server_error)?;
+    tx.commit().await.map_err(server_error)?;
     Ok(
         json!({ "access_token": access, "token_type": "Bearer", "expires_in": ACCESS_TTL, "refresh_token": refresh, "scope": scopes.join(" ") }),
     )
