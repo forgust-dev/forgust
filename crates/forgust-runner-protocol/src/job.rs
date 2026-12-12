@@ -318,7 +318,8 @@ pub struct Artifacts {
     /// Kept as the job's archive (a zip), to browse and download.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub archive: Option<Paths>,
-    /// Read by the server: JUnit results, coverage, dotenv variables.
+    /// Read by the server: JUnit results, coverage, dotenv variables, a SCIP
+    /// index for code navigation.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub reports: Vec<Report>,
     /// How long the server keeps them (`30 days`, `never`); its default otherwise.
@@ -326,10 +327,20 @@ pub struct Artifacts {
     pub expire_in: Option<String>,
 }
 
+/// The reports a workflow job may upload, each once: its key under
+/// `artifacts.reports`, the server's artifact type, and the name the runner
+/// uploads it under (gzipped). The parser, the runner and the server all read this.
+pub const WORKFLOW_REPORTS: &[(&str, &str, &str)] = &[
+    ("junit", "junit", "junit.xml.gz"),
+    ("coverage", "coverage_report", "coverage.xml.gz"),
+    ("dotenv", "dotenv", ".env.gz"),
+    ("scip", "scip", "index.scip.gz"),
+];
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Report {
     /// The server's artifact type: `junit`, `coverage_report` (Cobertura or
-    /// JaCoCo), `dotenv`.
+    /// JaCoCo), `dotenv`, `scip`.
     #[serde(rename = "type")]
     pub file_type: String,
     pub paths: Vec<String>,

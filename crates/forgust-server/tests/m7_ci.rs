@@ -709,3 +709,200 @@ async fn a_sha256_project_runs_jobs(pool: sqlx::PgPool) {
     let st = f.owner.ok_get(&format!("/api/v1/projects/{project}/commit_statuses?shas={sha}")).await;
     assert_eq!(st[0]["status"], "success", "{st}");
 }
+
+// ------------------------------------------------------------ SCIP, by hand
+
+fn pb_varint(out: &mut Vec<u8>, mut v: u64) {
+    while v >= 0x80 {
+        out.push((v as u8) | 0x80);
+        v >>= 7;
+    }
+    out.push(v as u8);
+}
+
+fn pb_bytes(out: &mut Vec<u8>, tag: u64, bytes: &[u8]) {
+    pb_varint(out, (tag << 3) | 2);
+    pb_varint(out, bytes.len() as u64);
+    out.extend_from_slice(bytes);
+}
+
+fn pb_int(out: &mut Vec<u8>, tag: u64, v: u64) {
+    pb_varint(out, tag << 3);
+    pb_varint(out, v);
+}
+
+/// A document of a SCIP index: (path, occurrences (symbol, [line, start, end],
+/// defines it), symbols (symbol, documentation, kind)).
+type ScipDoc<'a> = (&'a str, &'a [(&'a str, [u64; 3], bool)], &'a [(&'a str, &'a str, u64)]);
+
+/// A SCIP index, as an indexer writes one (UTF-8 columns).
+fn scip_index(project_root: &str, docs: &[ScipDoc]) -> Vec<u8> {
+    let mut tool = Vec::new();
+    pb_bytes(&mut tool, 1, b"scip-test");
+    pb_bytes(&mut tool, 2, b"1.0");
+    let mut meta = Vec::new();
+    pb_bytes(&mut meta, 2, &tool);
+    pb_bytes(&mut meta, 3, project_root.as_bytes());
+    let mut out = Vec::new();
+    pb_bytes(&mut out, 1, &meta);
+    for (path, occs, syms) in docs {
+        let mut d = Vec::new();
+        pb_bytes(&mut d, 1, path.as_bytes());
+        for (symbol, range, def) in *occs {
+            let mut packed = Vec::new();
+            range.iter().for_each(|n| pb_varint(&mut packed, *n));
+            let mut o = Vec::new();
+            pb_bytes(&mut o, 1, &packed);
+            pb_bytes(&mut o, 2, symbol.as_bytes());
+            if *def {
+                pb_int(&mut o, 3, 1);
+            }
+            pb_bytes(&mut d, 2, &o);
+        }
+        for (symbol, doc, kind) in *syms {
+            let mut sig = Vec::new();
+            pb_bytes(&mut sig, 4, b"rust");
+            pb_bytes(&mut sig, 5, b"pub fn helper(x: u32) -> u32");
+            let mut s = Vec::new();
+            pb_bytes(&mut s, 1, symbol.as_bytes());
+            pb_bytes(&mut s, 3, doc.as_bytes());
+            pb_int(&mut s, 5, *kind);
+            pb_bytes(&mut s, 7, &sig);
+            pb_bytes(&mut d, 3, &s);
+        }
+        pb_bytes(&mut d, 4, b"rust");
+        pb_int(&mut d, 6, 1);
+        pb_bytes(&mut out, 2, &d);
+    }
+    out
+}
+
+#[sqlx::test(migrator = "forgust_db::MIGRATOR")]
+async fn exact_code_navigation_from_a_scip_report(pool: sqlx::PgPool) {
+    // a job per language, each with its index
+    let ci = "index:\n  script: [scip]\n  artifacts:\n    reports:\n      scip: index.scip\nindex-other:\n  script: [scip]\n  artifacts:\n    reports:\n      scip: index.scip\n";
+    let f = fixture(pool, ci, |_, _| async {}).await;
+    let token = runner(&f).await;
+    for _ in 0..2 {
+        let (_, job) = request_job(&f, &token).await;
+        finish(&f, &job, "success").await;
+    }
+
+    std::fs::create_dir_all(f.work.join("src")).unwrap();
+    std::fs::write(f.work.join("src/util.rs"), "// helpers\npub fn helper(x: u32) -> u32 {\n    let y = x + 1;\n    y\n}\n").unwrap();
+    std::fs::write(f.work.join("src/main.rs"), "mod util;\nfn main() {\n    let n = util::helper(2);\n}\n").unwrap();
+    std::fs::write(f.work.join("src/other.rs"), "fn other() {}\nfn more() { other() }\n").unwrap();
+    must(git(&f.work, &["add", "."]).await);
+    must(git(&f.work, &["commit", "-q", "-m", "helper"]).await);
+    must(git(&f.work, &["push", "-q", &f.srv.http_url("olivia", "acme/platform/api"), "HEAD:main"]).await);
+    wait_jobs(&f.srv.state).await;
+    let first = must(git(&f.work, &["rev-parse", "HEAD"]).await).trim().to_string();
+
+    // the runner checked out under /builds: the index's paths are relative to it
+    const HELPER: &str = "rust-analyzer cargo api 0.1.0 util/helper().";
+    let index = scip_index(
+        "file:///builds/acme/platform/api",
+        &[
+            (
+                "src/util.rs",
+                &[(HELPER, [1, 7, 13], true), ("local 0", [2, 8, 9], true), ("local 0", [3, 4, 5], false)],
+                &[(HELPER, "Adds one.", 17)],
+            ),
+            ("src/main.rs", &[(HELPER, [2, 18, 24], false)], &[]),
+        ],
+    );
+    const OTHER: &str = "rust-analyzer cargo api 0.1.0 other/other().";
+    let other_index =
+        scip_index("file:///builds/acme/platform/api", &[("src/other.rs", &[(OTHER, [0, 3, 8], true), (OTHER, [1, 12, 17], false)], &[])]);
+    let mut index_job = Value::Null;
+    for _ in 0..2 {
+        let (_, job) = request_job(&f, &token).await;
+        let data = if job["job_info"]["name"] == "index" { &index } else { &other_index };
+        assert_eq!(upload_report(&f, &job, "scip", "index.scip.gz", gzip(data)).await.0, StatusCode::CREATED);
+        finish(&f, &job, "success").await;
+        if job["job_info"]["name"] == "index" {
+            index_job = job;
+        }
+    }
+    wait_jobs(&f.srv.state).await;
+
+    let base = format!("/api/v1/projects/{}/code_nav", f.project);
+    let at = |what: &str, path: &str, line: u32, column: u32| format!("{base}/{what}?ref=main&path={path}&line={line}&column={column}");
+
+    // exact: the definition the index names, with what it says of it
+    let d = f.owner.ok_get(&at("definitions", "src/main.rs", 3, 20)).await;
+    assert_eq!(d["precision"], "exact", "{d}");
+    assert_eq!(d["name"], "helper");
+    assert_eq!(d["index"], json!({ "commit": first, "pipeline_iid": 2, "tool": "scip-test 1.0" }));
+    let mut def = d["definitions"][0].clone();
+    let html = def.as_object_mut().unwrap().remove("html").unwrap();
+    assert_eq!(
+        def,
+        json!({ "path": "src/util.rs", "line": 2, "kind": "function", "text": "pub fn helper(x: u32) -> u32 {", "place": "directory", "commit": null }),
+        "{d}"
+    );
+    assert!(html.as_str().unwrap().contains("<span class=\"hl-"), "highlighted: {html}");
+    let signature = d["hover"]["signature_html"].as_str().unwrap_or_default();
+    assert!(signature.contains("<span class=\"hl-") && signature.contains("helper"), "highlighted: {d}");
+    assert_eq!(d["hover"]["documentation_html"].as_str().map(str::trim), Some("<p>Adds one.</p>"));
+    let refs = f.owner.ok_get(&at("references", "src/main.rs", 3, 20)).await;
+    assert_eq!(refs["precision"], "exact", "{refs}");
+    // each line highlighted, the name in it marked
+    for r in refs["references"].as_array().unwrap() {
+        assert!(r["html"].as_str().unwrap().contains("helper</mark>"), "{r}");
+    }
+    let listed: Vec<String> = refs["references"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|r| format!("{}:{}:{}", r["path"].as_str().unwrap(), r["line"], r["definition"]))
+        .collect();
+    assert_eq!(listed, ["src/main.rs:3:false", "src/util.rs:2:true"]);
+
+    // a local: defined in its file
+    let d = f.owner.ok_get(&at("definitions", "src/util.rs", 4, 4)).await;
+    assert_eq!((d["precision"].as_str(), d["name"].as_str()), (Some("exact"), Some("y")), "{d}");
+    assert_eq!(d["definitions"][0]["line"], 3);
+    assert_eq!(d["definitions"][0]["kind"], "local");
+    // what the index does not name: search-based
+    let d = f.owner.ok_get(&at("definitions", "src/main.rs", 2, 4)).await;
+    assert_eq!((d["precision"].as_str(), d["name"].as_str()), (Some("search"), Some("main")), "{d}");
+    assert_eq!(f.owner.ok_get(&at("references", "src/main.rs", 2, 4)).await["precision"], "search");
+    // the other job's index answers for its own files
+    let d = f.owner.ok_get(&at("definitions", "src/other.rs", 2, 14)).await;
+    assert_eq!((d["precision"].as_str(), d["definitions"][0]["line"].as_i64()), (Some("exact"), Some(1)), "{d}");
+
+    // the job again, with an index that cannot be read: the good one stays
+    f.owner.ok_post(&format!("/api/v1/projects/{}/jobs/{}/retry", f.project, index_job["id"]), json!({})).await;
+    let (_, job) = request_job(&f, &token).await;
+    assert_eq!(job["job_info"]["name"], "index");
+    assert_eq!(upload_report(&f, &job, "scip", "index.scip.gz", gzip(b"\xff\xff\xff not an index")).await.0, StatusCode::CREATED);
+    finish(&f, &job, "success").await;
+    wait_jobs(&f.srv.state).await;
+    assert_eq!(f.owner.ok_get(&at("definitions", "src/main.rs", 3, 20)).await["precision"], "exact");
+
+    // a later commit changes util.rs only: main.rs is still the index's, and the
+    // definition opens where its line is right
+    std::fs::write(f.work.join("src/util.rs"), "// helpers\n// more\npub fn helper(x: u32) -> u32 {\n    let y = x + 1;\n    y\n}\n")
+        .unwrap();
+    must(git(&f.work, &["commit", "-q", "-am", "more"]).await);
+    must(git(&f.work, &["push", "-q", &f.srv.http_url("olivia", "acme/platform/api"), "HEAD:main"]).await);
+    wait_jobs(&f.srv.state).await;
+    // its own index cannot be read: recorded, and the older one still answers
+    let (_, job) = request_job(&f, &token).await;
+    assert_eq!(upload_report(&f, &job, "scip", "index.scip.gz", gzip(b"\xff\xff\xff not an index")).await.0, StatusCode::CREATED);
+    finish(&f, &job, "success").await;
+    wait_jobs(&f.srv.state).await;
+    let d = f.owner.ok_get(&at("definitions", "src/main.rs", 3, 20)).await;
+    assert_eq!(d["precision"], "exact", "{d}");
+    assert_eq!(d["index"]["commit"], first.as_str());
+    assert_eq!((d["definitions"][0]["line"].clone(), d["definitions"][0]["commit"].clone()), (json!(2), json!(first)));
+    let refs = f.owner.ok_get(&at("references", "src/main.rs", 3, 20)).await;
+    assert_eq!(refs["references"][1]["commit"], first.as_str(), "{refs}");
+    // util.rs changed since the index: search-based there
+    assert_eq!(f.owner.ok_get(&at("definitions", "src/util.rs", 3, 9)).await["precision"], "search");
+
+    // only for those who read the code
+    assert!(matches!(Client::new(&f.srv.base).get(&at("references", "src/main.rs", 3, 20)).await.0, 401 | 404));
+    assert_eq!(f.owner.get(&at("references", "src/main.rs", 0, 20)).await.0, 400);
+}

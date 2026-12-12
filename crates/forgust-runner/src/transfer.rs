@@ -589,12 +589,7 @@ fn split_artifacts(tar_path: &Path, a: &Artifacts, tmp: &Path) -> Result<Vec<Out
 }
 
 fn report_name(file_type: &str) -> &'static str {
-    match file_type {
-        "junit" => "junit.xml.gz",
-        "coverage_report" => "coverage.xml.gz",
-        "dotenv" => ".env.gz",
-        _ => "report.gz",
-    }
+    forgust_runner_protocol::job::WORKFLOW_REPORTS.iter().find(|(_, t, _)| *t == file_type).map_or("report.gz", |(_, _, name)| name)
 }
 
 fn zip_time(unix: i64) -> Option<zip::DateTime> {

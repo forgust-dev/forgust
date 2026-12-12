@@ -1,0 +1,17 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "DELETE FROM code_nav_indexes i WHERE i.build_id = $3\n             OR ($4 AND i.project_id = $1 AND i.commit_sha = $2\n                 AND EXISTS (SELECT 1 FROM ci_builds old, ci_builds new\n                              WHERE old.id = i.build_id AND new.id = $3 AND old.name = new.name))",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Int8",
+        "Text",
+        "Int8",
+        "Bool"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "d1f8b9a9133e20098056d27b24a6697bad45b9250268e8f340aaa2a1e54635ed"
+}

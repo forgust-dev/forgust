@@ -623,6 +623,11 @@ async fn a_job_transfers_only_what_it_may(pool: sqlx::PgPool) {
     // artifacts: zips and gzipped reports only; a job's own needs only
     let r = start(json!({"kind": "artifact", "file_type": "archive", "file_format": "tar", "filename": "a.tar", "size": 1})).await.unwrap();
     assert_eq!(r.status(), 400);
+    // every report a workflow can declare
+    for (_, kind, _) in forgust_runner_protocol::job::WORKFLOW_REPORTS {
+        let r = start(json!({"kind": "artifact", "file_type": kind, "file_format": "gzip", "filename": "r.gz", "size": 1})).await.unwrap();
+        assert!(r.status().is_success(), "{kind}: {}", r.status());
+    }
     let r = http.get(url(&format!("artifacts/{}", job.id))).header(JOB_TOKEN_HEADER, &job.token).send().await.unwrap();
     assert_eq!(r.status(), 403, "it doesn't need itself");
 

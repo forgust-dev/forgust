@@ -1,0 +1,65 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT index_id, path, encoding, occurrences FROM code_nav_documents\n          WHERE index_id = ANY($1) AND path = $2 ORDER BY array_position($1, index_id) LIMIT 1",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "index_id",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "code_nav_documents",
+            "name": "index_id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "path",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "code_nav_documents",
+            "name": "path"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "encoding",
+        "type_info": "Int2",
+        "origin": {
+          "Table": {
+            "table": "code_nav_documents",
+            "name": "encoding"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "occurrences",
+        "type_info": "Bytea",
+        "origin": {
+          "Table": {
+            "table": "code_nav_documents",
+            "name": "occurrences"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Int8Array",
+        "Text"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      false
+    ]
+  },
+  "hash": "67adf5f6c302a44653cf081cb460de07666401599ab9909fdc0d72d64a34ab3a"
+}

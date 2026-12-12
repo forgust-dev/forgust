@@ -124,7 +124,8 @@ fn report_format(kind: &str) -> &'static str {
         | "cyclonedx"
         | "coverage_report"
         | crate::services::ai_review::REPORT
-        | crate::services::smart_view::REPORT => "gzip",
+        | crate::services::smart_view::REPORT
+        | crate::code_nav::scip::REPORT => "gzip",
         _ => "zip",
     }
 }

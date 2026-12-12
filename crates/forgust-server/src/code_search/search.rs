@@ -314,7 +314,7 @@ pub fn chunk_html(state: &AppState, path: &str, chunk: &Chunk) -> Vec<String> {
 /// with tags and entities. A mark is closed before a tag and opened again at
 /// the next character of the match, so the result nests properly and no mark
 /// is empty. `None` when `html` is not `plain`.
-fn mark_html(html: &str, plain: &str, ranges: &[(usize, usize)]) -> Option<String> {
+pub(crate) fn mark_html(html: &str, plain: &str, ranges: &[(usize, usize)]) -> Option<String> {
     let mut out = String::with_capacity(html.len() + ranges.len() * 13);
     let mut plain_chars = plain.char_indices();
     let mut ranges = ranges.iter().peekable();

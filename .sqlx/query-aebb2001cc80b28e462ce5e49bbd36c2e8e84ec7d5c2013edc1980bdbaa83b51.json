@@ -1,0 +1,15 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "DELETE FROM code_nav_indexes WHERE project_id = $1 AND commit_sha NOT IN (\n             SELECT commit_sha FROM code_nav_indexes WHERE project_id = $1\n              GROUP BY commit_sha ORDER BY max(created_at) DESC LIMIT $2)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Int8",
+        "Int8"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "aebb2001cc80b28e462ce5e49bbd36c2e8e84ec7d5c2013edc1980bdbaa83b51"
+}
