@@ -8,6 +8,7 @@ import { FilePreview } from "../../components/FilePreview";
 import { Menu as BMenu } from "@base-ui/react/menu";
 import { Popover, Segmented, Select } from "../../components/controls";
 import { type Ctx } from "./Project";
+import { navAttrs } from "./CodeNav";
 import { BookOpen, Box, Boxes, ChevronDown, ChevronRight, Code2, Download, FileCode, FileText, Folder, FolderOpen, History, Link2, MoreHorizontal, Search, WrapText, Pencil, Trash2 } from "lucide-react";
 import { fetchers, keys, prefetch, rawQuery, usePrefetch } from "../../prefetch";
 import { openPalette, useShortcuts } from "../../shell/palette";
@@ -604,7 +605,21 @@ export function parseLineHash(hash: string): [number, number] | null {
  * Lines of highlighted HTML, virtualized when long. `#L12` highlights a line,
  * `#L12-20` a range (drag over line numbers, or shift-click a second one).
  */
-export function CodeLines({ lines, gutter, gutterWidth = 0, wrap = false }: { lines: string[]; gutter?: (i: number) => React.ReactNode; gutterWidth?: number; wrap?: boolean }) {
+export function CodeLines({
+  lines,
+  gutter,
+  gutterWidth = 0,
+  wrap = false,
+  nav,
+}: {
+  lines: string[];
+  gutter?: (i: number) => React.ReactNode;
+  gutterWidth?: number;
+  wrap?: boolean;
+  /** Names lead to their definitions (`CodeNav`): the file, the commit it is shown at, and the
+   *  ref its links name (a branch stays one). */
+  nav?: { commit: string; ref: string; path: string };
+}) {
   const loc = useLocation();
   const navigate = useNavigate();
   const range = parseLineHash(loc.hash);
@@ -669,7 +684,7 @@ export function CodeLines({ lines, gutter, gutterWidth = 0, wrap = false }: { li
           </a>
         </span>
         <span className="src">
-          <span className="hs-x" dangerouslySetInnerHTML={{ __html: lines[i] || " " }} />
+          <span className="hs-x" {...(nav ? navAttrs(nav.commit, nav.path, i + 1, nav.ref) : {})} dangerouslySetInnerHTML={{ __html: lines[i] || " " }} />
         </span>
       </div>
     );
@@ -743,6 +758,7 @@ function BlameLines({ ctx, res, lines, wrap }: { ctx: Ctx; res: S["RefResolved"]
     <CodeLines
       lines={q.data?.lines ?? lines}
       wrap={wrap}
+      nav={{ commit: res.commit, ref: res.ref, path: res.path }}
       gutterWidth={width}
       gutter={(i) => {
         const h = starts.get(i);
@@ -972,7 +988,7 @@ function BlobView({ ctx, res, blame }: { ctx: Ctx; res: S["RefResolved"]; blame:
               ) : shown === "blame" ? (
                 <BlameLines ctx={ctx} res={res} lines={blob.lines} wrap={wrap} />
               ) : (
-                <CodeLines lines={blob.lines} wrap={wrap} />
+                <CodeLines lines={blob.lines} wrap={wrap} nav={{ commit: res.commit, ref: res.ref, path: res.path }} />
               )}
             </div>
           );

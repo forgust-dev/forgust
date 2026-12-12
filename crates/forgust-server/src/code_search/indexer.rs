@@ -106,7 +106,8 @@ pub async fn index_project(state: &AppState, project_id: i64) -> anyhow::Result<
                 }
             }
             for (path, oid, text) in &put {
-                w.put_file(project_id, path, oid, crate::languages::file_type_of(path), text)?;
+                let defs = crate::code_nav::defined_names(path, text);
+                w.put_file(project_id, path, oid, crate::languages::file_type_of(path), text, &defs)?;
             }
             Ok(())
         })

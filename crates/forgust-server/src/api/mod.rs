@@ -9,6 +9,7 @@ pub mod avatars;
 pub mod awards;
 pub mod bot;
 pub mod ci;
+pub mod code_nav;
 pub mod coverage;
 pub mod dto;
 pub mod environments;
@@ -195,6 +196,7 @@ pub fn router() -> Router<AppState> {
         .route("/projects/{id}/repository/resolve", get(repo::resolve))
         .route("/projects/{id}/repository/tree", get(repo::tree))
         .route("/projects/{id}/repository/blob", get(repo::blob))
+        .route("/projects/{id}/code_nav/definitions", get(code_nav::definitions))
         .route("/projects/{id}/repository/raw", get(repo::raw))
         .route("/projects/{id}/repository/readme", get(repo::readme))
         .route("/projects/{id}/repository/last_commits", get(repo::last_commits))

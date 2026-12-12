@@ -372,6 +372,11 @@ async fn code_search_can_be_turned_off(pool: sqlx::PgPool) {
     push(&srv, &work, "olivia", "acme/platform/api", &["main"]).await;
     assert!(!srv.state.cfg.code_index_dir().exists());
     assert_eq!(owner.get("/api/v1/search/code?q=hello").await.0, 503);
+    // code navigation looks in the file only, and says so
+    let r = owner.ok_get(&format!("/api/v1/projects/{_p}/code_nav/definitions?path=src/main.rs&line=1&column=3")).await;
+    assert_eq!(r["name"], "main");
+    assert_eq!(r["this_file_only"], true);
+    assert_eq!(definitions(&r), ["src/main.rs:1:file"]);
     // the rest of search still answers
     assert_eq!(owner.ok_get("/api/v1/search?q=api").await["counts"]["projects"], 1);
 }
@@ -450,4 +455,82 @@ async fn a_sha256_project_is_indexed(pool: sqlx::PgPool) {
     push(&srv, &work, "olivia", &path, &["main"]).await;
     assert!(indexed(&srv, "hello, world").is_empty());
     assert_eq!(indexed(&srv, "goodbye"), vec![format!("{id}:src/main.rs")]);
+}
+
+// ------------------------------------------------------------ code navigation
+
+/// `path:line:place` of each definition found.
+fn definitions(v: &serde_json::Value) -> Vec<String> {
+    v["definitions"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|d| format!("{}:{}:{}", d["path"].as_str().unwrap(), d["line"], d["place"].as_str().unwrap()))
+        .collect()
+}
+
+#[sqlx::test(migrator = "forgust_db::MIGRATOR")]
+async fn definitions_by_name_at_the_commit_viewed(pool: sqlx::PgPool) {
+    let srv = TestServer::start(pool).await;
+    let owner = srv.user("olivia", false).await;
+    let (_org, _sub, p) = org_project(&owner).await;
+    let work = srv.work_dir("nav");
+    must(git(&work, &["init", "-q", "-b", "main"]).await);
+    commit_file(&work, "src/lib.rs", "pub mod net;\npub fn launch() -> u8 { helper() }\nfn helper() -> u8 { 1 }\n", "lib").await;
+    commit_file(&work, "src/net/client.rs", "pub fn helper() -> u8 { 2 }\n", "client").await;
+    commit_file(&work, "tests/it.rs", "fn helper() {}\n", "tests").await;
+    // another language defines it too: not an answer for Rust
+    commit_file(&work, "scripts/tool.py", "def helper():\n    pass\n", "tool").await;
+    commit_file(&work, "README.md", "Call helper.\n", "readme").await;
+    push(&srv, &work, "olivia", "acme/platform/api", &["main"]).await;
+    let at = |r: &str, path: &str, line: usize, column: usize| {
+        format!("/api/v1/projects/{p}/code_nav/definitions?ref={r}&path={path}&line={line}&column={column}")
+    };
+
+    // the call to helper: this file, then the closest files first
+    let r = owner.ok_get(&at("main", "src/lib.rs", 2, 24)).await;
+    assert_eq!(r["name"], "helper");
+    assert_eq!(r["language"], "Rust");
+    assert_eq!(r["this_file_only"], false);
+    assert_eq!(definitions(&r), ["src/lib.rs:3:file", "src/net/client.rs:1:project", "tests/it.rs:1:project"]);
+    assert_eq!(r["definitions"][0]["kind"], "function");
+    assert_eq!(r["definitions"][0]["text"], "fn helper() -> u8 { 1 }");
+    // any character of the name, and the default branch without a ref
+    let r = owner.ok_get(&format!("/api/v1/projects/{p}/code_nav/definitions?path=src/lib.rs&line=2&column=29")).await;
+    assert_eq!(r["name"], "helper");
+    // from Python, only Python
+    assert_eq!(definitions(&owner.ok_get(&at("main", "scripts/tool.py", 1, 5)).await), ["scripts/tool.py:1:file"]);
+
+    // what is not a name, a file of no language we parse, a missing file
+    for (path, line, column) in [("src/lib.rs", 2, 0), ("src/lib.rs", 2, 22), ("src/lib.rs", 9, 0), ("README.md", 1, 6)] {
+        let r = owner.ok_get(&at("main", path, line, column)).await;
+        assert_eq!(r["name"], json!(null), "{path}:{line}:{column} {r}");
+        assert!(definitions(&r).is_empty());
+    }
+    assert_eq!(owner.get(&at("main", "src/gone.rs", 1, 0)).await.0, 404);
+    assert_eq!(owner.get(&at("nobranch", "src/lib.rs", 1, 0)).await.0, 404);
+    assert_eq!(owner.get(&at("main", "src/lib.rs", 0, 0)).await.0, 400);
+
+    // on another branch: its files as they are there (the index only says where to look)
+    must(git(&work, &["checkout", "-q", "-b", "feature"]).await);
+    commit_file(&work, "src/net/client.rs", "pub fn connect() {}\n", "no helper").await;
+    commit_file(&work, "src/extra.rs", "pub fn helper() {}\n", "extra").await;
+    push(&srv, &work, "olivia", "acme/platform/api", &["feature"]).await;
+    assert_eq!(definitions(&owner.ok_get(&at("feature", "src/lib.rs", 2, 24)).await), ["src/lib.rs:3:file", "tests/it.rs:1:project"]);
+    // a commit works as a ref, as a diff's sides use them
+    let head = git(&work, &["rev-parse", "HEAD"]).await.stdout;
+    assert_eq!(owner.ok_get(&at(head.trim(), "src/extra.rs", 1, 8)).await["name"], "helper");
+
+    // only for whoever reads the code: not a Guest of a private project, nor a stranger
+    let guest = srv.user("gus", false).await;
+    owner.ok_post(&format!("/api/v1/projects/{p}/members"), json!({ "username": "gus", "access_level": "guest" })).await;
+    let reporter = srv.user("rita", false).await;
+    owner.ok_post(&format!("/api/v1/projects/{p}/members"), json!({ "username": "rita", "access_level": "reporter" })).await;
+    assert_eq!(reporter.ok_get(&at("main", "src/lib.rs", 2, 24)).await["name"], "helper");
+    // (a Guest knows the project: refused; the others do not learn it exists)
+    assert_eq!(guest.get(&at("main", "src/lib.rs", 2, 24)).await.0, 403);
+    for c in [srv.user("sam", false).await, Client::new(&srv.base)] {
+        let (code, body) = c.get(&at("main", "src/lib.rs", 2, 24)).await;
+        assert!(matches!(code, 401 | 404), "{code} {body}");
+    }
 }

@@ -137,7 +137,8 @@ pub fn decode_cursor(s: &str) -> ApiResult<(i64, String)> {
         .ok_or_else(|| ApiError::bad("`after` must be the `next` of an earlier answer"))
 }
 
-fn cut(line: &str) -> &str {
+/// A line cut to what is sent of it (a minified file has very long ones).
+pub(crate) fn cut(line: &str) -> &str {
     match line.char_indices().nth(MAX_LINE_CHARS) {
         Some((at, _)) => &line[..at],
         None => line,

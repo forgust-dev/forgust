@@ -5,6 +5,7 @@ import { Archive, HardDrive } from "lucide-react";
 import { api, type S, filesLink, refLink } from "../../api/client";
 import { fetchers, keys } from "../../prefetch";
 import { awaiting, CopyField, NotFound, Q, Spinner } from "../../components/ui";
+import { CodeNav } from "./CodeNav";
 import { KeepNav, useSetNav } from "../../shell/nav";
 import { useCiLive } from "../../shell/live";
 import { READ_WITHOUT_CODE } from "../../shell/navItems";
@@ -223,59 +224,62 @@ export function ProjectPage({ id, fullPath, rest }: { id: number; fullPath: stri
                 <EmptyRepo p={p} />
               ) : (
                 // a section still loading: a spinner here, the header and sidebar stay
-                <Suspense fallback={<Spinner page />}>
-                  {section === "" && <Overview ctx={ctx} instead={p.can_read_code ? <EmptyRepo p={p} /> : <NoCode />} />}
-                  {/* one layout for a folder, a file and its blame: the files beside them stay as you go */}
-                  {(section === "tree" || section === "blob" || section === "blame") && (
-                    <CodeLayout ctx={ctx} kind={section === "tree" ? "tree" : "blob"} blame={section === "blame"} refAndPath={tail}>
-                      {section === "tree" && <TreeRoute ctx={ctx} refAndPath={tail} />}
-                      {/* a file and its blame are one page: it stays mounted from one to the other */}
-                      {section !== "tree" && <Blob ctx={ctx} refAndPath={tail} blame={section === "blame"} />}
-                    </CodeLayout>
-                  )}
-                  {section === "smart_view" && <SmartView ctx={ctx} />}
-                  {section === "analytics" &&
-                    (more.length <= 1 && ["", "ci", "coverage"].includes(more[0] ?? "") ? (
-                      <Analytics scope={{ api: `/projects/${ctx.p.id}`, web: ctx.web, ctx }} tab={(more[0] || "health") as AnalyticsTab} />
-                    ) : (
-                      <NotFound />
-                    ))}
-                  {section === "ide" && (p.can_write_repository ? <Ide ctx={ctx} refAndPath={tail || ref} /> : <NotFound />)}
-                  {(section === "edit" || section === "new" || section === "delete") && (p.can_write_repository ? <EditFile ctx={ctx} refAndPath={tail} mode={section} /> : <NotFound />)}
-                  {section === "commits" && <Commits ctx={ctx} refAndPath={tail || ref} />}
-                  {section === "commit" && <Commit ctx={ctx} sha={tail} />}
-                  {section === "branches" && <Branches ctx={ctx} />}
-                  {section === "tags" && <Tags ctx={ctx} />}
-                  {section === "releases" && <ReleaseRoute ctx={ctx} more={more} />}
-                  {section === "container_registry" && <Registry ctx={ctx} />}
-                  {section === "security" && <SecurityPage ctx={ctx} />}
-                  {section === "audit" && (p.can_admin && more.length === 0 ? <ProjectAuditLog ctx={ctx} /> : <NotFound />)}
-                  {section === "compare" && <Compare ctx={ctx} spec={tail} />}
-                  {section === "members" && <Members base={`/projects/${id}`} canManage={p.can_admin} kind="project" />}
-                  {section === "issues" && more.length === 0 && <IssueList ctx={ctx} />}
-                  {section === "issues" && more[0] === "new" && <NewIssue ctx={ctx} />}
-                  {section === "issues" && /^\d+$/.test(more[0] ?? "") && <IssuePage ctx={ctx} iid={Number(more[0])} />}
-                  {section === "labels" && <LabelsPage ctx={ctx} />}
-                  {section === "milestones" && more.length === 0 && <MilestonesPage ctx={ctx} />}
-                  {section === "milestones" && more[0] === "new" && (p.can_push ? <MilestoneForm ctx={ctx} /> : <NotFound />)}
-                  {section === "milestones" && /^\d+$/.test(more[0] ?? "") && more[1] === "edit" && (p.can_push ? <MilestoneForm ctx={ctx} id={Number(more[0])} /> : <NotFound />)}
-                  {section === "milestones" && /^\d+$/.test(more[0] ?? "") && !more[1] && <MilestonePage ctx={ctx} id={Number(more[0])} />}
-                  {section === "merge_requests" && more.length === 0 && <MergeRequestList ctx={ctx} />}
-                  {section === "merge_requests" && more[0] === "new" && <NewMergeRequest ctx={ctx} />}
-                  {section === "merge_requests" && /^\d+$/.test(more[0] ?? "") && (
-                    <MergeRequestPage key={more[0]} ctx={ctx} iid={Number(more[0])} tab={more[1] === "commits" ? "commits" : more[1] === "diffs" ? "diffs" : "overview"} />
-                  )}
-                  {section === "settings" && (canOpenSettings(p, more) ? <ProjectSettings ctx={ctx} page={more[0] ?? ""} /> : <NotFound />)}
-                  {section === "pipelines" && more.length === 0 && <PipelineList ctx={ctx} />}
-                  {section === "pipelines" && more[0] === "new" && <RunPipeline ctx={ctx} />}
-                  {section === "pipelines" && /^\d+$/.test(more[0] ?? "") && <PipelinePage ctx={ctx} iid={Number(more[0])} />}
-                  {section === "jobs" && /^\d+$/.test(more[0] ?? "") && !more[1] && <JobPage ctx={ctx} jobId={Number(more[0])} />}
-                  {section === "jobs" && /^\d+$/.test(more[0] ?? "") && more[1] === "artifacts" && <ArtifactBrowser ctx={ctx} jobId={Number(more[0])} />}
-                  {section === "pipeline_schedules" && (p.can_push ? <Schedules ctx={ctx} /> : <NotFound />)}
-                  {section === "environments" && (more.length === 0 || more[0] === "stopped") && <Environments ctx={ctx} stopped={more[0] === "stopped"} />}
-                  {section === "environments" && /^\d+$/.test(more[0] ?? "") && <EnvironmentPage ctx={ctx} id={Number(more[0])} />}
-                  {!knownSection(section) && <NotFound />}
-                </Suspense>
+                // a name in the code leads to its definition, in every code view
+                <CodeNav ctx={ctx}>
+                  <Suspense fallback={<Spinner page />}>
+                    {section === "" && <Overview ctx={ctx} instead={p.can_read_code ? <EmptyRepo p={p} /> : <NoCode />} />}
+                    {/* one layout for a folder, a file and its blame: the files beside them stay as you go */}
+                    {(section === "tree" || section === "blob" || section === "blame") && (
+                      <CodeLayout ctx={ctx} kind={section === "tree" ? "tree" : "blob"} blame={section === "blame"} refAndPath={tail}>
+                        {section === "tree" && <TreeRoute ctx={ctx} refAndPath={tail} />}
+                        {/* a file and its blame are one page: it stays mounted from one to the other */}
+                        {section !== "tree" && <Blob ctx={ctx} refAndPath={tail} blame={section === "blame"} />}
+                      </CodeLayout>
+                    )}
+                    {section === "smart_view" && <SmartView ctx={ctx} />}
+                    {section === "analytics" &&
+                      (more.length <= 1 && ["", "ci", "coverage"].includes(more[0] ?? "") ? (
+                        <Analytics scope={{ api: `/projects/${ctx.p.id}`, web: ctx.web, ctx }} tab={(more[0] || "health") as AnalyticsTab} />
+                      ) : (
+                        <NotFound />
+                      ))}
+                    {section === "ide" && (p.can_write_repository ? <Ide ctx={ctx} refAndPath={tail || ref} /> : <NotFound />)}
+                    {(section === "edit" || section === "new" || section === "delete") && (p.can_write_repository ? <EditFile ctx={ctx} refAndPath={tail} mode={section} /> : <NotFound />)}
+                    {section === "commits" && <Commits ctx={ctx} refAndPath={tail || ref} />}
+                    {section === "commit" && <Commit ctx={ctx} sha={tail} />}
+                    {section === "branches" && <Branches ctx={ctx} />}
+                    {section === "tags" && <Tags ctx={ctx} />}
+                    {section === "releases" && <ReleaseRoute ctx={ctx} more={more} />}
+                    {section === "container_registry" && <Registry ctx={ctx} />}
+                    {section === "security" && <SecurityPage ctx={ctx} />}
+                    {section === "audit" && (p.can_admin && more.length === 0 ? <ProjectAuditLog ctx={ctx} /> : <NotFound />)}
+                    {section === "compare" && <Compare ctx={ctx} spec={tail} />}
+                    {section === "members" && <Members base={`/projects/${id}`} canManage={p.can_admin} kind="project" />}
+                    {section === "issues" && more.length === 0 && <IssueList ctx={ctx} />}
+                    {section === "issues" && more[0] === "new" && <NewIssue ctx={ctx} />}
+                    {section === "issues" && /^\d+$/.test(more[0] ?? "") && <IssuePage ctx={ctx} iid={Number(more[0])} />}
+                    {section === "labels" && <LabelsPage ctx={ctx} />}
+                    {section === "milestones" && more.length === 0 && <MilestonesPage ctx={ctx} />}
+                    {section === "milestones" && more[0] === "new" && (p.can_push ? <MilestoneForm ctx={ctx} /> : <NotFound />)}
+                    {section === "milestones" && /^\d+$/.test(more[0] ?? "") && more[1] === "edit" && (p.can_push ? <MilestoneForm ctx={ctx} id={Number(more[0])} /> : <NotFound />)}
+                    {section === "milestones" && /^\d+$/.test(more[0] ?? "") && !more[1] && <MilestonePage ctx={ctx} id={Number(more[0])} />}
+                    {section === "merge_requests" && more.length === 0 && <MergeRequestList ctx={ctx} />}
+                    {section === "merge_requests" && more[0] === "new" && <NewMergeRequest ctx={ctx} />}
+                    {section === "merge_requests" && /^\d+$/.test(more[0] ?? "") && (
+                      <MergeRequestPage key={more[0]} ctx={ctx} iid={Number(more[0])} tab={more[1] === "commits" ? "commits" : more[1] === "diffs" ? "diffs" : "overview"} />
+                    )}
+                    {section === "settings" && (canOpenSettings(p, more) ? <ProjectSettings ctx={ctx} page={more[0] ?? ""} /> : <NotFound />)}
+                    {section === "pipelines" && more.length === 0 && <PipelineList ctx={ctx} />}
+                    {section === "pipelines" && more[0] === "new" && <RunPipeline ctx={ctx} />}
+                    {section === "pipelines" && /^\d+$/.test(more[0] ?? "") && <PipelinePage ctx={ctx} iid={Number(more[0])} />}
+                    {section === "jobs" && /^\d+$/.test(more[0] ?? "") && !more[1] && <JobPage ctx={ctx} jobId={Number(more[0])} />}
+                    {section === "jobs" && /^\d+$/.test(more[0] ?? "") && more[1] === "artifacts" && <ArtifactBrowser ctx={ctx} jobId={Number(more[0])} />}
+                    {section === "pipeline_schedules" && (p.can_push ? <Schedules ctx={ctx} /> : <NotFound />)}
+                    {section === "environments" && (more.length === 0 || more[0] === "stopped") && <Environments ctx={ctx} stopped={more[0] === "stopped"} />}
+                    {section === "environments" && /^\d+$/.test(more[0] ?? "") && <EnvironmentPage ctx={ctx} id={Number(more[0])} />}
+                    {!knownSection(section) && <NotFound />}
+                  </Suspense>
+                </CodeNav>
               )}
             </>
           );

@@ -6,6 +6,7 @@ import { ErrorBox, Spinner } from "../../components/ui";
 import { columns, HBar, hsVar, remeasure, useCharWidth, useHScroll, useWidth } from "../../components/hscroll";
 import { usePref } from "../../shell/theme";
 import { useShortcuts } from "../../shell/palette";
+import { navAttrs } from "./CodeNav";
 
 /** Where a comment sits: new-side lines use `n`, removed lines use `o`. */
 export type LineKey = string;
@@ -146,8 +147,10 @@ function covered(coverage: Coverage | undefined, f: F, l: L): { className: strin
   return hits > 0 ? { className: "n cov-hit", title: `Covered: ran ${plural(hits, "time")}` } : { className: "n cov-miss", title: "Not covered by tests" };
 }
 
-function Code({ l }: { l: L }) {
-  return l.html != null ? <span className="code-text hs-x" dangerouslySetInnerHTML={{ __html: l.html || " " }} /> : <span className="code-text hs-x">{l.text}</span>;
+/** A line's code, marked for `CodeNav` with its side's commit (`from`, `to`). */
+function Code({ l, f, side, d }: { l: L; f: F; side: "old" | "new"; d: S["Diff"] }) {
+  const attrs = side === "old" ? navAttrs(d.from, f.old_path, l.old) : navAttrs(d.to, f.new_path, l.new);
+  return l.html != null ? <span className="code-text hs-x" {...attrs} dangerouslySetInnerHTML={{ __html: l.html || " " }} /> : <span className="code-text hs-x" {...attrs}>{l.text}</span>;
 }
 
 const sign = (l: L) => (l.kind === "add" ? "+" : l.kind === "del" ? "−" : "");
@@ -594,7 +597,7 @@ export function DiffView({
                       </span>
                       <span className="s">{sign(s.line)}</span>
                       <span className="t">
-                        <Code l={s.line} />
+                        <Code l={s.line} f={r.file} side={side} d={diff} />
                       </span>
                     </div>
                   );
@@ -617,7 +620,7 @@ export function DiffView({
                   </span>
                   <span className="s">{sign(l)}</span>
                   <span className="t">
-                    <Code l={l} />
+                    <Code l={l} f={r.file} side={l.kind === "del" ? "old" : "new"} d={diff} />
                   </span>
                 </div>
               );

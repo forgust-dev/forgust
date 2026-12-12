@@ -76,12 +76,17 @@ const OTHER: &[(&[&str], &str)] = &[
     (&["diff", "patch"], "Diff"),
 ];
 
+/// The last segment of a path, and its extension (what follows its last dot).
+pub fn name_and_extension(path: &str) -> (&str, Option<&str>) {
+    let name = path.rsplit('/').next().unwrap_or(path);
+    (name, name.rsplit_once('.').map(|(_, e)| e))
+}
+
 /// What a file is, from its name: a programming language, or a kind of data,
 /// markup or prose. Code search filters on it.
 pub fn file_type_of(path: &str) -> Option<&'static str> {
     language_of(path).map(|(name, _)| name).or_else(|| {
-        let name = path.rsplit('/').next().unwrap_or(path);
-        let ext = name.rsplit_once('.').map(|(_, e)| e);
+        let (name, ext) = name_and_extension(path);
         OTHER.iter().find(|(keys, _)| keys.iter().any(|k| *k == name || Some(*k) == ext)).map(|(_, kind)| *kind)
     })
 }
@@ -106,8 +111,7 @@ pub fn is_binary(data: &[u8]) -> bool {
 
 /// The programming language of a file, from its name: (name, colour).
 fn language_of(path: &str) -> Option<(&'static str, &'static str)> {
-    let name = path.rsplit('/').next().unwrap_or(path);
-    let ext = name.rsplit_once('.').map(|(_, e)| e);
+    let (name, ext) = name_and_extension(path);
     TABLE.iter().find(|(keys, _, _)| keys.iter().any(|k| *k == name || Some(*k) == ext)).map(|(_, l, c)| (*l, *c))
 }
 

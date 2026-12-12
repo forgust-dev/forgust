@@ -3990,6 +3990,69 @@
         }
       }
     },
+    "/api/v1/projects/{id}/code_nav/definitions": {
+      "get": {
+        "tags": [
+          "repository"
+        ],
+        "summary": "Where the name at a place of a file is defined, in the project, at the same commit. Search-based: found by name with a\nparser, closest to the file first; a name that is not one (a keyword, a string, a comment) or a language that is not\nsupported gives no name.",
+        "operationId": "definitions",
+        "parameters": [
+          {
+            "name": "ref",
+            "in": "path",
+            "description": "Branch, tag or commit; the default branch without one.",
+            "required": true,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          {
+            "name": "path",
+            "in": "path",
+            "description": "The file the name is in.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "line",
+            "in": "path",
+            "description": "The name's line, from 1.",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "minimum": 0
+            }
+          },
+          {
+            "name": "column",
+            "in": "path",
+            "description": "A character of the name in its line, from 0, in UTF-16 units (as a browser counts).",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "minimum": 0
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Definitions"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/projects/{id}/commit_statuses": {
       "get": {
         "tags": [
@@ -14164,6 +14227,77 @@
           }
         }
       },
+      "Definition": {
+        "type": "object",
+        "required": [
+          "path",
+          "line",
+          "kind",
+          "text",
+          "place"
+        ],
+        "properties": {
+          "kind": {
+            "type": "string",
+            "description": "`function`, `class`, `method`, `module`…, as the language's grammar names it."
+          },
+          "line": {
+            "type": "integer",
+            "description": "From 1.",
+            "minimum": 0
+          },
+          "path": {
+            "type": "string"
+          },
+          "place": {
+            "$ref": "#/components/schemas/Place"
+          },
+          "text": {
+            "type": "string",
+            "description": "The definition's line, trimmed."
+          }
+        }
+      },
+      "Definitions": {
+        "type": "object",
+        "description": "Search-based: found by name, with a parser. A name defined in several\nplaces gives them all, and what a language resolves otherwise (imports,\ntypes) is not followed.",
+        "required": [
+          "definitions",
+          "this_file_only",
+          "partial"
+        ],
+        "properties": {
+          "definitions": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Definition"
+            },
+            "description": "Closest first: the file, its directory, then the rest of the project."
+          },
+          "language": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The file's language (`Rust`), as code search filters by it."
+          },
+          "name": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The name at that place; none when it is not one (a keyword, a string, a\ncomment) or the file's language is not supported."
+          },
+          "partial": {
+            "type": "boolean",
+            "description": "Some files that may define the name were not looked at."
+          },
+          "this_file_only": {
+            "type": "boolean",
+            "description": "Only the file itself was looked at: code search is off, or the\nproject is not indexed yet."
+          }
+        }
+      },
       "Delimiter": {
         "type": "string",
         "enum": [
@@ -20906,6 +21040,15 @@
             "format": "int64"
           }
         }
+      },
+      "Place": {
+        "type": "string",
+        "description": "How close a definition is to the file the name is in.",
+        "enum": [
+          "file",
+          "directory",
+          "project"
+        ]
       },
       "PolicyRequest": {
         "type": "object",

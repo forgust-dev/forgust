@@ -8681,6 +8681,68 @@ a.item.import-row:hover {
   box-shadow: var(--shadow-pop);
   animation: hover-card-in 150ms var(--ease-out);
 }
+/* where a name in the code is defined (pages/project/CodeNav.tsx) */
+.code-nav {
+  width: min(460px, calc(100vw - 16px));
+  display: flex;
+  flex-direction: column;
+  padding: 6px 0;
+}
+.code-nav-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 4px 12px 8px;
+  border-bottom: 1px solid var(--border);
+}
+.code-nav-name {
+  font-weight: 600;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.code-nav-list {
+  list-style: none;
+  margin: 0;
+  padding: 4px 0;
+  max-height: min(320px, 50vh);
+  overflow-y: auto;
+}
+.code-nav-item {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 6px 12px;
+  color: inherit;
+  text-decoration: none;
+  min-width: 0;
+}
+.code-nav-item:hover,
+.code-nav-item:focus-visible {
+  background: var(--row-hover);
+  outline: none;
+}
+.code-nav-item:focus-visible {
+  box-shadow: inset 2px 0 0 var(--accent);
+}
+.code-nav-where {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+  min-width: 0;
+}
+.code-nav-text {
+  font-size: 12px;
+  color: var(--text-muted);
+}
+.code-nav-note {
+  padding: 8px 12px;
+}
+.code-nav-foot {
+  padding: 6px 8px 0;
+  border-top: 1px solid var(--border);
+}
 @keyframes hover-card-in {
   from {
     opacity: 0;
