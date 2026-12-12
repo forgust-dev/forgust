@@ -2420,7 +2420,7 @@ checksum = "77ce24cb58228fbb8aa041425bb1050850ac19177686ea6e0f41a70416f56fdb"
 
 [[package]]
 name = "forgust-assay"
-version = "0.11.0"
+version = "0.12.0"
 dependencies = [
  "anyhow",
  "clap",
@@ -2435,7 +2435,7 @@ dependencies = [
 
 [[package]]
 name = "forgust-bench"
-version = "0.11.0"
+version = "0.12.0"
 dependencies = [
  "anyhow",
  "clap",
@@ -2448,7 +2448,7 @@ dependencies = [
 
 [[package]]
 name = "forgust-ci-config"
-version = "0.11.0"
+version = "0.12.0"
 dependencies = [
  "async-trait",
  "globset",
@@ -2464,7 +2464,7 @@ dependencies = [
 
 [[package]]
 name = "forgust-db"
-version = "0.11.0"
+version = "0.12.0"
 dependencies = [
  "chrono",
  "futures",
@@ -2480,7 +2480,7 @@ dependencies = [
 
 [[package]]
 name = "forgust-diff"
-version = "0.11.0"
+version = "0.12.0"
 dependencies = [
  "serde",
  "utoipa",
@@ -2488,11 +2488,11 @@ dependencies = [
 
 [[package]]
 name = "forgust-expr"
-version = "0.11.0"
+version = "0.12.0"
 
 [[package]]
 name = "forgust-reviewer"
-version = "0.11.0"
+version = "0.12.0"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -2507,7 +2507,7 @@ dependencies = [
 
 [[package]]
 name = "forgust-runner"
-version = "0.11.0"
+version = "0.12.0"
 dependencies = [
  "anyhow",
  "bollard",
@@ -2540,7 +2540,7 @@ dependencies = [
 
 [[package]]
 name = "forgust-runner-agent"
-version = "0.11.0"
+version = "0.12.0"
 dependencies = [
  "forgust-expr",
  "forgust-runner-protocol",
@@ -2552,7 +2552,7 @@ dependencies = [
 
 [[package]]
 name = "forgust-runner-protocol"
-version = "0.11.0"
+version = "0.12.0"
 dependencies = [
  "hex",
  "rand 0.10.4",
@@ -2563,7 +2563,7 @@ dependencies = [
 
 [[package]]
 name = "forgust-server"
-version = "0.11.0"
+version = "0.12.0"
 dependencies = [
  "aes-gcm 0.11.1",
  "ammonia",
@@ -2669,7 +2669,7 @@ dependencies = [
 
 [[package]]
 name = "forgust-storage"
-version = "0.11.0"
+version = "0.12.0"
 dependencies = [
  "async-trait",
  "bytes",
@@ -2688,7 +2688,7 @@ dependencies = [
 
 [[package]]
 name = "forgust-workflows"
-version = "0.11.0"
+version = "0.12.0"
 dependencies = [
  "forgust-expr",
  "forgust-runner-protocol",
