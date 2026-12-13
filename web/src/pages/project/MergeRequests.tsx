@@ -1,9 +1,9 @@
 import { useEffect, useMemo, useState, type FormEvent, type ReactNode } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { api, ApiError, qs, refLink, timeAgo, type S } from "../../api/client";
+import { api, ApiError, plural, qs, refLink, timeAgo, type S } from "../../api/client";
 import { useSession } from "../../session";
-import { awaiting, AuthorLink, Avatar, Badge, Empty, ErrorBox, Field, FilterTabs, ImportedMark, InternalMark, InternalToggle, ListHead, Q, SearchField, Spinner, UserLink, authorOf, noteAuthor, useDebounced, useNamed } from "../../components/ui";
+import { awaiting, AuthorLink, Avatar, Badge, Empty, ErrorBox, Field, FilterTabs, ImportedMark, InternalMark, InternalToggle, ListHead, PathCode, Q, SearchField, Spinner, UserLink, authorOf, noteAuthor, useDebounced, useNamed } from "../../components/ui";
 import { MarkdownEditor } from "../../components/MarkdownEditor";
 import { TemplatePicker } from "../../components/templates";
 import { StateMark, StateOf, issueLook, mrLook } from "../../components/states";
@@ -1456,11 +1456,13 @@ function BlocksFact({ ctx, m, canEdit, onAsk }: { ctx: Ctx; m: S["MrDetail"]; ca
   );
 }
 
-/** What the merge request changes to the Smart View's map: blocks and links that come or go
- *  through the files it changes. Nothing when its architecture stays as it is. */
+/** What the merge request changes to the Smart View's map: the contracts it changes (an API's
+ *  description) and who reads them, then blocks and links that come or go through the files it
+ *  changes. Nothing when its architecture stays as it is. */
 function MapChangesFact({ ctx, m, c }: { ctx: Ctx; m: S["MrDetail"]; c: S["MapChanges"] }) {
   const lines: ReactNode[] = [];
   const at = (id: string) => <Link to={`${ctx.web}/-/smart_view${qs({ mr: m.iid, block: id })}`}>{id}</Link>;
+  for (const k of c.contracts) lines.push(<ContractLine key={`k${k.path}`} k={k} at={at} />);
   for (const b of c.blocks_added) lines.push(<div key={`a${b.id}`} className="small">Adds the block {at(b.id)}</div>);
   for (const b of c.blocks_removed) lines.push(<div key={`r${b.id}`} className="small">Removes the block <b>{b.id}</b></div>);
   for (const r of c.blocks_renamed) lines.push(<div key={`n${r.to.id}`} className="small">Renames the block <b>{chapterTitle(r.from)}</b> to {at(r.to.id)}</div>);
@@ -1480,6 +1482,69 @@ function MapChangesFact({ ctx, m, c }: { ctx: Ctx; m: S["MrDetail"]; c: S["MapCh
         {shown}
         {lines.length > shown.length && <span className="small faint">and {lines.length - shown.length} more</span>}
       </div>
+    </div>
+  );
+}
+
+/** An element of a contract, named: `GET /pets`, the schema `Pet`, the field `Pet.name`. */
+function contractElement(e: S["MapContractElement"]): ReactNode {
+  if (e.kind === "operation") return <PathCode text={e.name} />;
+  return (
+    <>
+      the {e.kind} <code>{e.schema ? `${e.schema}.${e.name}` : e.name}</code>
+    </>
+  );
+}
+
+/** Words as a sentence lists them: "a, b and c". */
+const andList = (items: ReactNode[]) =>
+  items.map((n, i) => (
+    <span key={i}>
+      {i > 0 && (i === items.length - 1 ? " and " : ", ")}
+      {n}
+    </span>
+  ));
+
+/** What a merge request changes to a contract, in a line: what it removes, each named (a reader
+ *  may count on it), then what it adds, its operations named and the rest counted; and the blocks
+ *  that read it. */
+function ContractLine({ k, at }: { k: S["MapContractChange"]; at: (id: string) => ReactNode }) {
+  const SHOWN = 3;
+  const parts: ReactNode[] = [];
+  if (k.how === "changed" && k.removed.length > 0) {
+    const named = k.removed.slice(0, SHOWN).map(contractElement);
+    const more = k.removed.length - named.length + k.more_removed;
+    if (more > 0) named.push(`${more} more`);
+    parts.push(<>removes {andList(named)}</>);
+  }
+  if (k.how === "changed" && k.added.length > 0) {
+    const ops = k.added.filter((e) => e.kind === "operation");
+    const named = ops.slice(0, SHOWN).map(contractElement);
+    if (ops.length > SHOWN) named.push(plural(ops.length - SHOWN, "more operation"));
+    for (const kind of ["schema", "field", "value"] as const) {
+      const of = k.added.filter((e) => e.kind === kind);
+      if (of.length === 1) named.push(contractElement(of[0]));
+      else if (of.length > 1) named.push(plural(of.length, kind));
+    }
+    if (k.more_added > 0) named.push(`${k.more_added} more`);
+    parts.push(<>adds {andList(named)}</>);
+  }
+  const verb = { added: "Adds", removed: "Removes", changed: "Changes" }[k.how];
+  return (
+    <div className="small contract-line">
+      {verb} the API <PathCode text={k.path} />
+      {parts.length > 0 && (
+        <>
+          :{" "}
+          {parts.map((p, i) => (
+            <span key={i}>
+              {i > 0 && "; "}
+              {p}
+            </span>
+          ))}
+        </>
+      )}
+      {k.readers.length > 0 && <> · read by {andList(k.readers.map(at))}</>}
     </div>
   );
 }

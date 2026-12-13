@@ -18319,14 +18319,15 @@
       },
       "MapChanges": {
         "type": "object",
-        "description": "What a merge request changes to the map: its head's against the default branch's, only what\nthe files it changes tell (a manifest, the file a link is read in, assay.toml). What the\ndefault branch changed since the merge request left it is not the merge request's.",
+        "description": "What a merge request changes to the map: its head's against the default branch's, only what\nthe files it changes tell (a manifest, the file a link is read in, assay.toml). What the\ndefault branch changed since the merge request left it is not the merge request's. And what\nit changes to the contracts, against its base.",
         "required": [
           "blocks_added",
           "blocks_removed",
           "blocks_changed",
           "blocks_renamed",
           "links_added",
-          "links_removed"
+          "links_removed",
+          "contracts"
         ],
         "properties": {
           "blocks_added": {
@@ -18354,6 +18355,13 @@
               "$ref": "#/components/schemas/ChapterRename"
             },
             "description": "A block found again under another id: once merged, as the history tells it."
+          },
+          "contracts": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/MapContractChange"
+            },
+            "description": "The contracts it adds, removes or changes (an API's OpenAPI description): since its base,\nas its diff is read; once merged, as the history tells it."
           },
           "links_added": {
             "type": "array",
@@ -18418,6 +18426,109 @@
             "description": "The first line of the commit's message."
           }
         }
+      },
+      "MapContractChange": {
+        "type": "object",
+        "description": "What a merge request changes to a contract the repository keeps in a file: the description of\nan API, which blocks other than the one serving it are written against.",
+        "required": [
+          "path",
+          "kind",
+          "how",
+          "readers",
+          "removed",
+          "added",
+          "more_removed",
+          "more_added"
+        ],
+        "properties": {
+          "added": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/MapContractElement"
+            }
+          },
+          "how": {
+            "$ref": "#/components/schemas/MapContractHow"
+          },
+          "kind": {
+            "$ref": "#/components/schemas/MapContractKind"
+          },
+          "more_added": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "more_removed": {
+            "type": "integer",
+            "description": "How many more it removes than listed.",
+            "minimum": 0
+          },
+          "path": {
+            "type": "string",
+            "description": "Its file."
+          },
+          "readers": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "The blocks that read it: whose manifest names its file (a package.json script that\ngenerates a client from it). For one removed, those that read it before."
+          },
+          "removed": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/MapContractElement"
+            },
+            "description": "Of one changed, the elements it removes, by kind (operations first): at most 100 of each."
+          }
+        }
+      },
+      "MapContractElement": {
+        "type": "object",
+        "description": "A part of a contract its readers may count on.",
+        "required": [
+          "kind",
+          "name"
+        ],
+        "properties": {
+          "kind": {
+            "$ref": "#/components/schemas/MapContractElementKind"
+          },
+          "name": {
+            "type": "string",
+            "description": "An operation's method and path (`GET /pets/{id}`), a schema's name, a field's, a value's."
+          },
+          "schema": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The schema of a field or a value."
+          }
+        }
+      },
+      "MapContractElementKind": {
+        "type": "string",
+        "enum": [
+          "operation",
+          "schema",
+          "field",
+          "value"
+        ]
+      },
+      "MapContractHow": {
+        "type": "string",
+        "description": "Added or removed whole (its file), or changed.",
+        "enum": [
+          "added",
+          "removed",
+          "changed"
+        ]
+      },
+      "MapContractKind": {
+        "type": "string",
+        "enum": [
+          "openapi"
+        ]
       },
       "MapHistory": {
         "type": "object",

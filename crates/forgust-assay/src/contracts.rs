@@ -1,0 +1,362 @@
+//! The contracts a repository keeps in files: the OpenAPI description of an API, which other
+//! blocks than the one serving it are written against. Nothing is declared: a contract is told by
+//! its file's name (`openapi`, `swagger`) and confirmed by its text. It is read for its elements
+//! (its operations, its schemas, their fields and values) so that two commits' can be compared,
+//! and the blocks that read it are found by the files naming it: a package.json whose script
+//! generates a client from it, a Dockerfile that copies it.
+
+use std::collections::{BTreeSet, HashMap, HashSet};
+
+use serde_json::Value;
+
+use crate::detect::{dir_of, file_name, join};
+use crate::{Block, Contract, ContractKind, Element, ElementKind};
+
+/// A contract's file past this size is not read: comparing it would take too long.
+pub const MAX_BYTES: usize = 8 << 20;
+/// An OpenAPI path item's operations; its other keys (`parameters`, `servers`…) are none.
+const METHODS: &[&str] = &["get", "put", "post", "delete", "options", "head", "patch", "trace"];
+/// How deep the schemas composing another (`allOf`…) are followed for its fields.
+const MAX_DEPTH: usize = 8;
+
+/// Whether a file may be a contract, by its name: an OpenAPI or Swagger description in JSON or
+/// YAML, out of the folders left out of every map. Its text is read where assay reads a clone
+/// (a folder, the history), not among what a forge hands over ([`crate::reads`]).
+pub fn named(path: &str) -> bool {
+    let name = file_name(path).to_ascii_lowercase();
+    (name.contains("openapi") || name.contains("swagger"))
+        && [".json", ".yaml", ".yml"].iter().any(|e| name.ends_with(e))
+        && !crate::files::excluded_by_default(path)
+}
+
+/// The contracts among `listed` (the files not left out), and the files named as contracts that
+/// could not be read: too large, a text that does not parse, or none at hand (a link, which git
+/// keeps as no text while a folder's reader follows it; a forge's own map). Those are compared
+/// with nothing, rather than told gone or new.
+pub(crate) fn find(
+    listed: &[String],
+    texts: &HashMap<String, String>,
+    blocks: &[Block],
+    of: impl Fn(&str) -> Option<usize>,
+    warnings: &mut Vec<String>,
+    cache: &mut Cache,
+) -> (Vec<Contract>, Vec<String>) {
+    let files: HashSet<&str> = listed.iter().map(String::as_str).collect();
+    let mut found = Vec::new();
+    let mut unread = Vec::new();
+    cache.0.retain(|path, _| files.contains(path.as_str()));
+    for path in listed.iter().filter(|p| named(p)) {
+        let Some(text) = texts.get(path) else {
+            unread.push(path.clone());
+            continue;
+        };
+        if text.len() > MAX_BYTES {
+            warnings.push(format!(
+                "{path}: too large to compare as an API description ({} MiB, at most {})",
+                text.len() >> 20,
+                MAX_BYTES >> 20
+            ));
+            unread.push(path.clone());
+            continue;
+        }
+        let elements = match cache.read(path, text) {
+            Ok(Some(elements)) => elements.clone(),
+            Ok(None) => continue,
+            Err(e) => {
+                warnings.push(format!("{path}: does not parse: {e}"));
+                unread.push(path.clone());
+                continue;
+            }
+        };
+        let count = |k: ElementKind| elements.iter().filter(|e| e.kind == k).count();
+        found.push(Contract {
+            readers: readers(path, &files, texts, blocks, &of),
+            path: path.clone(),
+            kind: ContractKind::Openapi,
+            operations: count(ElementKind::Operation),
+            schemas: count(ElementKind::Schema),
+            elements,
+        });
+    }
+    (found, unread)
+}
+
+/// What each description's text was read as, kept while the text stays the same: the history maps
+/// one commit after the other, and most leave the descriptions as they were.
+#[derive(Default)]
+pub(crate) struct Cache(HashMap<String, (String, Read)>);
+
+/// A description's text, read: its elements, none when it is no OpenAPI description, or why it
+/// does not parse.
+type Read = Result<Option<BTreeSet<Element>>, String>;
+
+impl Cache {
+    fn read(&mut self, path: &str, text: &str) -> &Read {
+        if !self.0.get(path).is_some_and(|(kept, _)| kept == text) {
+            let parsed = if path.to_ascii_lowercase().ends_with(".json") {
+                serde_json::from_str(text).map_err(|e| e.to_string())
+            } else {
+                crate::yaml::parse(text)
+            };
+            self.0.insert(path.to_string(), (text.to_string(), parsed.map(|v| openapi(&v))));
+        }
+        &self.0[path].1
+    }
+}
+
+/// The elements of an OpenAPI description (version 3, or Swagger 2); none when `v` is no such
+/// description. Their descriptions, examples and the API's version are none.
+pub(crate) fn openapi(v: &Value) -> Option<BTreeSet<Element>> {
+    let top = v.as_object()?;
+    let versioned = top.get("openapi").or_else(|| top.get("swagger")).is_some_and(|v| v.is_string() || v.is_number());
+    if !versioned || !top.get("info").is_some_and(Value::is_object) {
+        return None;
+    }
+    let mut out = BTreeSet::new();
+    for (path, item) in top.get("paths").and_then(Value::as_object).into_iter().flatten() {
+        let Some(item) = item.as_object() else { continue };
+        for m in METHODS.iter().filter(|m| item.contains_key(**m)) {
+            out.insert(Element { kind: ElementKind::Operation, schema: None, name: format!("{} {path}", m.to_ascii_uppercase()) });
+        }
+    }
+    let schemas = top.get("components").and_then(|c| c.get("schemas")).or_else(|| top.get("definitions")).and_then(Value::as_object);
+    for (name, s) in schemas.into_iter().flatten() {
+        out.insert(Element { kind: ElementKind::Schema, schema: None, name: name.clone() });
+        let mut fields = BTreeSet::new();
+        let mut values = BTreeSet::new();
+        parts(s, &mut fields, &mut values, 0);
+        for f in fields {
+            out.insert(Element { kind: ElementKind::Field, schema: Some(name.clone()), name: f });
+        }
+        for v in values {
+            out.insert(Element { kind: ElementKind::Value, schema: Some(name.clone()), name: v });
+        }
+    }
+    Some(out)
+}
+
+/// A schema's fields (its properties) and values (an enum's), and those of the schemas written
+/// in it that compose it (`allOf`, `oneOf`, `anyOf`); not those of the schemas it refers to,
+/// which are theirs.
+fn parts(s: &Value, fields: &mut BTreeSet<String>, values: &mut BTreeSet<String>, depth: usize) {
+    let Some(s) = s.as_object() else { return };
+    if depth > MAX_DEPTH || s.contains_key("$ref") {
+        return;
+    }
+    for name in s.get("properties").and_then(Value::as_object).into_iter().flatten().map(|(k, _)| k) {
+        fields.insert(name.clone());
+    }
+    for v in s.get("enum").and_then(Value::as_array).into_iter().flatten() {
+        values.insert(match v {
+            Value::String(s) => s.clone(),
+            other => other.to_string(),
+        });
+    }
+    for key in ["allOf", "oneOf", "anyOf"] {
+        for member in s.get(key).and_then(Value::as_array).into_iter().flatten() {
+            parts(member, fields, values, depth + 1);
+        }
+    }
+}
+
+/// The blocks that read the contract at `path`: those whose manifest names it. A file that is no
+/// block's manifest speaks for the block holding it; one several blocks share (a compose file)
+/// for none, since it does not say which. CI configurations are left out: a job that checks the
+/// description reads none of it for a block.
+fn readers(
+    path: &str,
+    files: &HashSet<&str>,
+    texts: &HashMap<String, String>,
+    blocks: &[Block],
+    of: &impl Fn(&str) -> Option<usize>,
+) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    // the files in the map only: not one assay.toml leaves out
+    let mut citing: Vec<&String> =
+        texts.keys().filter(|f| *f != path && files.contains(f.as_str()) && crate::detect::cites_contracts(f)).collect();
+    citing.sort();
+    for f in citing {
+        if !cites(&texts[f], &dir_of(f), path, files) {
+            continue;
+        }
+        let owners: Vec<&Block> = blocks.iter().filter(|b| b.manifests.iter().any(|m| m == f)).collect();
+        let reader = match owners[..] {
+            [b] => Some(b.id.clone()),
+            [] => of(f).map(|i| blocks[i].id.clone()),
+            _ => None,
+        };
+        if let Some(id) = reader.filter(|id| !out.contains(id)) {
+            out.push(id);
+        }
+    }
+    out.sort();
+    out
+}
+
+/// Whether `text`, of a file in `dir`, names `target`: a path in it, from that folder (else from
+/// the top), comments left out.
+fn cites(text: &str, dir: &str, target: &str, files: &HashSet<&str>) -> bool {
+    // a word naming it ends with its name: the text holds it, or nothing names it (a lock file
+    // does not need to be read word by word)
+    if !text.contains(file_name(target)) {
+        return false;
+    }
+    text.lines().map(uncommented).flat_map(tokens).any(|t| resolve(t, dir, files).is_some_and(|p| p == target))
+}
+
+/// A line without its comment: from a `#` that starts it or follows a blank (YAML's, TOML's, a
+/// shell's, a Dockerfile's).
+fn uncommented(line: &str) -> &str {
+    let b = line.as_bytes();
+    match (0..b.len()).find(|&i| b[i] == b'#' && (i == 0 || b[i - 1].is_ascii_whitespace())) {
+        Some(i) => &line[..i],
+        None => line,
+    }
+}
+
+/// The words of a line that may be paths: between blanks, quotes and the marks around values.
+fn tokens(line: &str) -> impl Iterator<Item = &str> {
+    line.split(|c: char| c.is_whitespace() || "\"'`,;=()[]{}<>|&:".contains(c)).filter(|t| !t.is_empty())
+}
+
+/// The repository's path a word names: from `dir` when a file is there, else from the top (but a
+/// word that goes up, `../`, means its folder's). None for what is no path of the repository:
+/// absolute, out of it, a variable's, a glob.
+fn resolve(word: &str, dir: &str, files: &HashSet<&str>) -> Option<String> {
+    if word.starts_with(['/', '~', '-']) || word.contains(['$', '*', '?']) {
+        return None;
+    }
+    let here = inside(dir, word)?;
+    if files.contains(here.as_str()) || word.starts_with("..") { Some(here) } else { inside(".", word) }
+}
+
+/// `rel` from the folder `dir`, as [`join`] gives it; none when it goes up out of the repository.
+fn inside(dir: &str, rel: &str) -> Option<String> {
+    let mut level = if dir == "." || dir.is_empty() { 0 } else { dir.split('/').count() };
+    for seg in rel.split('/') {
+        match seg {
+            "" | "." => {}
+            ".." => level = level.checked_sub(1)?,
+            _ => level += 1,
+        }
+    }
+    Some(join(dir, rel))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    fn names(set: &BTreeSet<Element>, kind: ElementKind) -> Vec<String> {
+        set.iter()
+            .filter(|e| e.kind == kind)
+            .map(|e| match &e.schema {
+                Some(s) => format!("{s}.{}", e.name),
+                None => e.name.clone(),
+            })
+            .collect()
+    }
+
+    #[test]
+    fn reads_the_operations_schemas_fields_and_values_of_an_openapi_description() {
+        let v = json!({
+            "openapi": "3.1.0",
+            "info": { "title": "Shop", "version": "1.2.0" },
+            "paths": {
+                "/pets": { "get": {}, "post": {}, "parameters": [], "summary": "Pets" },
+                "/pets/{id}": { "delete": {}, "$ref": "#/x" }
+            },
+            "components": { "schemas": {
+                "Pet": { "type": "object", "properties": { "id": {}, "name": {} } },
+                "Kind": { "type": "string", "enum": ["cat", "dog", 3] },
+                // utoipa flattens a struct so: its own fields beside the other schema's
+                "Puppy": { "allOf": [{ "$ref": "#/components/schemas/Pet" }, { "type": "object", "properties": { "age": {} } }] },
+                "Either": { "oneOf": [{ "type": "string", "enum": ["none"] }, { "type": "object", "properties": { "some": {} } }] }
+            }}
+        });
+        let e = openapi(&v).unwrap();
+        assert_eq!(names(&e, ElementKind::Operation), ["DELETE /pets/{id}", "GET /pets", "POST /pets"]);
+        assert_eq!(names(&e, ElementKind::Schema), ["Either", "Kind", "Pet", "Puppy"]);
+        assert_eq!(names(&e, ElementKind::Field), ["Either.some", "Pet.id", "Pet.name", "Puppy.age"]);
+        assert_eq!(names(&e, ElementKind::Value), ["Either.none", "Kind.3", "Kind.cat", "Kind.dog"]);
+    }
+
+    #[test]
+    fn reads_swagger_2_and_yaml() {
+        let v = crate::yaml::parse(
+            "swagger: 2.0\ninfo: { title: Old, version: '1' }\npaths:\n  /a:\n    get: {}\ndefinitions:\n  A:\n    properties:\n      x: { type: string }\n",
+        )
+        .unwrap();
+        let e = openapi(&v).unwrap();
+        assert_eq!(names(&e, ElementKind::Operation), ["GET /a"]);
+        assert_eq!(names(&e, ElementKind::Field), ["A.x"]);
+    }
+
+    #[test]
+    fn what_is_no_openapi_description_is_none() {
+        // openapi-generator's own configuration, a package's manifest
+        assert!(openapi(&json!({ "generator-cli": { "version": "7.0.0" } })).is_none());
+        assert!(openapi(&json!({ "openapi": "3.0.0" })).is_none(), "no info");
+        assert!(openapi(&json!(["openapi"])).is_none());
+    }
+
+    #[test]
+    fn contracts_are_named_so() {
+        for yes in ["openapi.json", "api/openapi.yaml", "docs/swagger.yml", "spec/public-openapi.v2.json", "Swagger.JSON"] {
+            assert!(named(yes), "{yes}");
+        }
+        for no in ["openapi.ts", "api.yaml", "web/node_modules/x/openapi.json", "fixtures/openapi.json"] {
+            assert!(!named(no), "{no}");
+        }
+    }
+
+    /// The readers, on a whole map: a package's script and an image's Dockerfile read it; a compose
+    /// file two services share does not say which, a CI job checks it for none, and a manifest
+    /// assay.toml leaves out is none.
+    #[test]
+    fn the_blocks_that_read_a_contract() {
+        let texts: HashMap<String, String> = [
+            ("api/openapi.yaml", "openapi: 3.0.3\ninfo: { title: Shop, version: '1' }\npaths:\n  /pets:\n    get: {}\n"),
+            ("web/package.json", r#"{ "name": "web", "scripts": { "gen": "orval --input ../api/openapi.yaml" } }"#),
+            ("old/package.json", r#"{ "name": "old", "scripts": { "gen": "orval --input ../api/openapi.yaml" } }"#),
+            ("docs/Dockerfile", "FROM swaggerapi/swagger-ui\nCOPY api/openapi.yaml /usr/share/spec.yaml\n"),
+            ("compose.yml", "services:\n  ui:\n    image: swaggerapi/swagger-ui\n    volumes: [./api/openapi.yaml:/spec.yaml]\n  db:\n    image: postgres\n"),
+            (".gitlab-ci.yml", "lint:\n  script: spectral lint api/openapi.yaml\n"),
+            ("assay.toml", "exclude = [\"old/\"]\n"),
+        ]
+        .into_iter()
+        .map(|(p, t)| (p.to_string(), t.to_string()))
+        .collect();
+        let mut files: Vec<String> = texts.keys().cloned().collect();
+        files.sort();
+        let map = crate::map_snapshot(&crate::Snapshot { name: "shop".into(), files, texts, ..Default::default() }).unwrap();
+        let [c] = &map.contracts[..] else { panic!("{:?}", map.contracts) };
+        assert_eq!((c.path.as_str(), c.operations, c.schemas), ("api/openapi.yaml", 1, 0));
+        let docs = map.blocks.iter().find(|b| b.manifests.iter().any(|m| m == "docs/Dockerfile")).unwrap();
+        assert_eq!(c.readers, [docs.id.clone(), "web".to_string()], "{:?}", map.blocks.iter().map(|b| &b.id).collect::<Vec<_>>());
+    }
+
+    fn files<'a>(list: &[&'a str]) -> HashSet<&'a str> {
+        list.iter().copied().collect()
+    }
+
+    #[test]
+    fn a_file_names_a_contract_from_its_folder_or_the_top() {
+        let fs = files(&["web/openapi.json", "openapi.json", "api/spec/openapi.yaml"]);
+        // Forgust's: the web app generates its types from the description beside it
+        let script = r#"{ "scripts": { "gen:api": "openapi-typescript openapi.json -o src/api/schema.d.ts" } }"#;
+        assert!(cites(script, "web", "web/openapi.json", &fs));
+        assert!(!cites(script, "web", "openapi.json", &fs), "the one beside it, not the top's");
+        assert!(cites("COPY ./api/spec/openapi.yaml /srv/", ".", "api/spec/openapi.yaml", &fs));
+        assert!(cites("generate --input=../../api/spec/openapi.yaml", "clients/ts", "api/spec/openapi.yaml", &fs));
+        // up from its folder, it means that folder's: not the top's, nor out of the repository
+        assert!(!cites("generate --input=../api/spec/openapi.yaml", "clients/ts", "api/spec/openapi.yaml", &fs));
+        assert!(!cites("cat ../openapi.json", ".", "openapi.json", &fs));
+        assert!(cites("  - ./openapi.json:/usr/share/nginx/html/openapi.json", ".", "openapi.json", &fs));
+        // Forgust's CI says so in a comment
+        assert!(!cites("        # web/openapi.json) in the same command", ".", "web/openapi.json", &fs));
+        assert!(!cites("cp openapi.json.bak x", ".", "openapi.json", &fs), "another file");
+        assert!(!cites("ADD /openapi.json /srv/", ".", "openapi.json", &fs), "the image's");
+    }
+}

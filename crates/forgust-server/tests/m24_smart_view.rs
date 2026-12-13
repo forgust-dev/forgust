@@ -52,7 +52,8 @@ async fn report_and_finish(srv: &TestServer, job: &Value, report: Option<Value>,
 }
 
 /// What the assay image writes for `work`, a clone at the job's commit: with the history when the
-/// job asks for it (`--history`), after the commit it names.
+/// job asks for it (`--history`), after the commit it names; with what it changes to the
+/// contracts since the base it gives (`ASSAY_BASE`).
 async fn assay_report(job: &Value, work: &Path) -> Value {
     assert_eq!(
         must(git(work, &["rev-parse", "HEAD"]).await).trim(),
@@ -64,6 +65,9 @@ async fn assay_report(job: &Value, work: &Path) -> Value {
     if job.to_string().contains("--history") {
         let asked = forgust_assay::HistoryOptions { since: var(job, "FORGUST_SMART_VIEW_SINCE"), ..Default::default() };
         report.history = Some(forgust_assay::history(work, &opts, &asked).unwrap());
+    }
+    if let Some(base) = var(job, "ASSAY_BASE") {
+        report.compare_with(work, &opts, &base).unwrap();
     }
     serde_json::to_value(report).unwrap()
 }
@@ -572,4 +576,99 @@ async fn the_default_branch_keeps_its_history(pool: sqlx::PgPool) {
     assert_eq!(owner.ok_get(&history).await["chapters"], json!([]));
     let left: (i64,) = sqlx::query_as("SELECT count(*) FROM smart_view_chapters").fetch_one(&srv.state.db).await.unwrap();
     assert_eq!(left.0, 0);
+}
+
+/// A merge request that changes an API's description says what it changes to it, against its
+/// base: not what the default branch changed since. Merged, the history tells it, while the map's
+/// history leaves out the commits that changed no block nor link.
+#[sqlx::test(migrator = "forgust_db::MIGRATOR")]
+async fn a_merge_request_tells_what_it_changes_to_an_api(pool: sqlx::PgPool) {
+    let srv = TestServer::start_with(pool, |c| c.ci.long_poll_secs = 1).await;
+    let owner = srv.user("olivia", false).await;
+    let dev = srv.user("dave", false).await;
+    let (org, _sub, p) = org_project(&owner).await;
+    owner.ok_post(&format!("/api/v1/groups/{org}/members"), json!({ "username": "dave", "access_level": "developer" })).await;
+    let admin = srv.user("root", true).await;
+    let runner = admin.ok_post("/api/v1/admin/runners", json!({ "description": "shared" })).await["token"].as_str().unwrap().to_string();
+    let work = srv.work_dir("map-contracts");
+    must(git(&work, &["init", "-q", "-b", "main"]).await);
+    // the paths and the schemas far apart in the file: the branch's change and main's merge
+    let spec = |paths: &Value, schemas: &Value| {
+        let doc = json!({ "openapi": "3.1.0", "info": { "title": "Pets", "version": "1" }, "paths": paths, "components": { "schemas": schemas } });
+        serde_json::to_string_pretty(&doc).unwrap()
+    };
+    let pets = json!({ "/pets": { "get": {} }, "/pets/{id}": { "get": {}, "delete": {} } });
+    let pet = json!({ "Pet": { "type": "object", "properties": { "id": {} } } });
+    for (path, text) in [
+        ("crates/api/Cargo.toml", "[package]\nname = \"api\"\n".to_string()),
+        ("crates/api/src/main.rs", "fn main() {}\n".to_string()),
+        ("crates/api/openapi.json", spec(&pets, &pet)),
+        (
+            "web/package.json",
+            "{\"name\": \"web\", \"scripts\": {\"gen\": \"openapi-typescript ../crates/api/openapi.json -o src/api.d.ts\"}}\n".to_string(),
+        ),
+    ] {
+        std::fs::create_dir_all(work.join(path).parent().unwrap()).unwrap();
+        std::fs::write(work.join(path), text).unwrap();
+    }
+    must(git(&work, &["add", "."]).await);
+    let olivia = [("GIT_AUTHOR_NAME", "Olivia"), ("GIT_AUTHOR_EMAIL", "olivia@example.com")];
+    must(git_env(&work, &["commit", "-q", "-m", "an api and its web app"], &olivia).await);
+    let first = must(git(&work, &["rev-parse", "HEAD"]).await).trim().to_string();
+    let url = srv.http_url("olivia", "acme/platform/api");
+    must(git(&work, &["push", "-q", &url, "main"]).await);
+    wait_jobs(&srv.state).await;
+    owner.ok_put(&format!("/api/v1/projects/{p}/smart_view"), json!({ "enabled": true })).await;
+    run_map_job(&srv, &runner, &work).await;
+
+    // Dave adds owners and stops pets being deleted; then main gets a health schema
+    must(git(&work, &["checkout", "-q", "-b", "feature/owners"]).await);
+    let mut owned = pets.clone();
+    owned["/owners"] = json!({ "get": {} });
+    owned["/pets/{id}"] = json!({ "get": {} });
+    std::fs::write(work.join("crates/api/openapi.json"), spec(&owned, &pet)).unwrap();
+    let dave = [("GIT_AUTHOR_NAME", "Dave"), ("GIT_AUTHOR_EMAIL", "dave@example.com")];
+    must(git_env(&work, &["commit", "-q", "-am", "owners, and pets stay"], &dave).await);
+    must(git(&work, &["push", "-q", &srv.http_url("dave", "acme/platform/api"), "feature/owners"]).await);
+    must(git(&work, &["checkout", "-q", "main"]).await);
+    let mut health = pet.clone();
+    health["Health"] = json!({ "type": "object", "properties": { "ok": {} } });
+    std::fs::write(work.join("crates/api/openapi.json"), spec(&pets, &health)).unwrap();
+    must(git_env(&work, &["commit", "-q", "-am", "a health schema"], &olivia).await);
+    must(git(&work, &["push", "-q", &url, "main"]).await);
+    wait_jobs(&srv.state).await;
+    run_map_job(&srv, &runner, &work).await;
+
+    // its job compares it with where it left main, as its diff does: main's schema is not its
+    must(git(&work, &["checkout", "-q", "feature/owners"]).await);
+    dev.ok_post(&format!("/api/v1/projects/{p}/merge_requests"), json!({ "source_branch": "feature/owners", "title": "Owners" })).await;
+    wait_jobs(&srv.state).await;
+    let job = run_map_job(&srv, &runner, &work).await;
+    assert_eq!(var(&job, "ASSAY_BASE").as_deref(), Some(first.as_str()));
+    let mr = format!("/api/v1/projects/{p}/merge_requests/1");
+    let told = json!([{
+        "path": "crates/api/openapi.json", "kind": "openapi", "how": "changed", "readers": ["web"],
+        "removed": [{ "kind": "operation", "name": "DELETE /pets/{id}", "schema": null }],
+        "added": [{ "kind": "operation", "name": "GET /owners", "schema": null }],
+        "more_removed": 0, "more_added": 0,
+    }]);
+    let changes = dev.ok_get(&format!("{mr}/blocks")).await["changes"].clone();
+    assert_eq!(changes["contracts"], told, "{changes}");
+    assert_eq!(changes["blocks_added"], json!([]), "its map changes no block");
+
+    // merged: the history tells the same, its commits as one; the map's history shows only what
+    // changed a block or a link
+    let st = owner.ok_get(&format!("{mr}/merge_status")).await;
+    owner.ok_post(&format!("{mr}/merge"), json!({ "method": "merge", "sha": st["head_sha"] })).await;
+    wait_jobs(&srv.state).await;
+    must(git(&work, &["checkout", "-q", "main"]).await);
+    must(git(&work, &["pull", "-q", "--ff-only", &url, "main"]).await);
+    run_map_job(&srv, &runner, &work).await;
+    forgust_server::services::smart_view::sweep(&srv.state).await.unwrap();
+    let changes = owner.ok_get(&format!("{mr}/blocks")).await["changes"].clone();
+    assert_eq!(changes["contracts"], told, "{changes}");
+    let h = owner.ok_get(&format!("/api/v1/projects/{p}/repository/map/history")).await;
+    assert_eq!(titles(&h), ["an api and its web app"], "{h}");
+    let kept: (i64,) = sqlx::query_as("SELECT count(*) FROM smart_view_chapters").fetch_one(&srv.state.db).await.unwrap();
+    assert_eq!(kept.0, 3, "the schema's and the owners' kept, for the merge requests");
 }

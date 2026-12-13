@@ -255,12 +255,44 @@ test("the Smart View maps the code into blocks and tells what each needs", async
         actions: [{ action: "create", file_path: "core/src/more.rs", content: "pub fn g() {}\n" }],
       });
       const mr = await api("post", `/projects/${project.id}/merge_requests`, { source_branch: "more-core", title: "More core" });
+      // its head's job carries its base, which assay compares the API's description with: the
+      // runner uploads what assay writes, an operation removed and some added, read by the app
+      const job = await takeJob();
+      expect(JSON.stringify(job.steps)).not.toContain("--history");
+      const base = job.variables.find((v: any) => v.key === "ASSAY_BASE")?.value;
+      expect(base, "its base").toBe((await api("get", `/projects/${project.id}/repository/commits?ref_name=main`))[0].id);
+      const head: string = job.git_info.sha;
+      const field = (name: string) => ({ kind: "field", schema: "Pet", name });
+      const contracts = [
+        {
+          path: "api/openapi.json",
+          kind: "openapi",
+          how: "changed",
+          readers: ["app"],
+          removed: [{ kind: "operation", name: "DELETE /pets/{id}" }],
+          added: [{ kind: "operation", name: "GET /owners" }, { kind: "schema", name: "Owner" }, field("born"), field("owner")],
+        },
+      ];
+      const report = { ...REPORT, commit: head, map: { ...REPORT.map, commit: head }, base: { commit: base, contracts } };
+      const up = await page.request.post(`/api/v4/jobs/${job.id}/artifacts?artifact_type=smart_view&artifact_format=raw`, {
+        headers: { "JOB-TOKEN": job.token },
+        multipart: { file: { name: "assay-report.json", mimeType: "application/json", buffer: Buffer.from(JSON.stringify(report)) } },
+      });
+      expect(up.status()).toBe(201);
+      expect((await page.request.put(`/api/v4/jobs/${job.id}`, { data: { token: job.token, state: "success", exit_code: 0 } })).status()).toBe(200);
       await page.goto(`${web}/-/merge_requests/${mr.iid}`);
       const blocks = page.locator(".fact").filter({ has: page.locator(".fact-label", { hasText: /^Blocks$/ }) });
       await expect(blocks.getByRole("link", { name: "core", exact: true })).toBeVisible();
       await expect(blocks).toContainText("1 file");
+      // what it changes to the API, removals first, and who reads it
+      const changes = page.locator(".fact").filter({ has: page.locator(".fact-label", { hasText: /^Map changes$/ }) });
+      await expect(changes).toContainText("Changes the API api/openapi.json: removes DELETE /pets/{id}; adds GET /owners, the schema Owner and 2 fields · read by app");
       await blocks.getByRole("link", { name: "See them in the Smart View" }).click();
-      await expect(page.locator(".smart-mr")).toContainText("changes 1 block: core");
+      await expect(page.locator(".smart-mr")).toContainText("changes 1 block: core · changes the API api/openapi.json, read by app");
+      // the app reads it: lit up beside core, though unchanged
+      await expect(card("app")).not.toHaveClass(/\bdim\b/);
+      await expect(card("core")).not.toHaveClass(/\bdim\b/);
+      await expect(card("db")).toHaveClass(/\bdim\b/);
     }
   } finally {
     if (before) await api("put", "/admin/smart_view", before);

@@ -226,6 +226,13 @@ pub(crate) fn detect<'a>(name: &'a str, files: &'a [String], texts: &'a HashMap<
     cx
 }
 
+/// Whether a file read may name a contract a block reads: a manifest, a Dockerfile, a
+/// deployment's file. Not a CI configuration: a job that checks a description reads it for no
+/// block.
+pub(crate) fn cites_contracts(path: &str) -> bool {
+    reads(path) && !ci::reads(path)
+}
+
 /// The folder of a path: "." at the top.
 pub(crate) fn dir_of(path: &str) -> String {
     match path.rsplit_once('/') {

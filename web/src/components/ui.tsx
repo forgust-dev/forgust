@@ -1,4 +1,4 @@
-import { Component, createContext, useContext, useEffect, useLayoutEffect, useRef, useState, type FormEvent, type InputHTMLAttributes, type ReactNode, type RefObject } from "react";
+import { Component, createContext, Fragment, useContext, useEffect, useLayoutEffect, useRef, useState, type FormEvent, type InputHTMLAttributes, type ReactNode, type RefObject } from "react";
 import { Check, Copy, Eye, EyeOff, Loader2, Lock, Search, X, type LucideIcon } from "lucide-react";
 import { Link, NavLink } from "react-router-dom";
 import { ApiError, LEVELS, bytes } from "../api/client";
@@ -23,6 +23,25 @@ let pageWait = false;
  *  and so is a loader that goes on with its wait (the page's data): the page builds up beneath it
  *  without moving it, where a spinner would go down with each layer. A loader that starts a wait of
  *  its own, in a page already there, is a spinner where its content will be. */
+/** A path in code (a file, an API's operation): a narrow column breaks it after a slash rather
+ * than inside a name, unless a name is too long for the line. */
+export function PathCode({ text }: { text: string }) {
+  return (
+    <code className="path-code">
+      {text.split("/").map((part, i) => (
+        <Fragment key={i}>
+          {i > 0 && (
+            <>
+              /<wbr />
+            </>
+          )}
+          {part}
+        </Fragment>
+      ))}
+    </code>
+  );
+}
+
 export function Spinner({ label = "Loading…", page = false }: { label?: string; page?: boolean }) {
   const ref = useRef<HTMLDivElement>(null);
   // read once, as it first renders: whether a page's wait is going on

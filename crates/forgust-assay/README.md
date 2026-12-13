@@ -14,7 +14,7 @@ cargo run -p forgust-assay -- map ../some-repo --pretty   # the JSON (schema 1)
 assay view [PATH] [-o FILE] [--open] [--no-people] [--days N]
 assay map [PATH] [--text | --pretty] [--no-people] [--days N]
 assay history [PATH] [--since COMMIT] [--max N] [--json]
-assay report [PATH] [-o FILE] [--name NAME] [--history [--since COMMIT] [--history-max N]]
+assay report [PATH] [-o FILE] [--name NAME] [--history [--since COMMIT] [--history-max N]] [--base COMMIT]
 ```
 
 `assay view` writes one HTML file (`<repository>.assay.html` by default), its map inside and nothing to fetch: the blocks as cards, from what needs to what is needed, left to right; a block clicked shows its links, its languages and the people to ask.
@@ -75,6 +75,18 @@ Links go from the block that needs to the one needed:
 | `calls` | declared in assay.toml |
 
 People: who changed each block within the last year of git history (`.mailmap` applied, bots left out, one person per name or address), its CODEOWNERS owners and assay.toml's referents; someone `[people] exclude` names, by one of their names or addresses, is left out under all of them. `bus_factor` is how many people made at least a fifth of its recent commits: 1, one person knows it; 0, no one did, so six people or more share it. CI jobs come with the blocks their `rules:changes` (GitLab, forgust; `extends` followed) or workflow `paths` filters (GitHub, Forgejo) name; a folder of charts or modules (`deploy/helm/**`) gives a job to each.
+
+## Contracts
+
+A contract is a file that blocks other than the one serving it are written against: for now, an API's OpenAPI description (Swagger, for its version 2) in one JSON or YAML file. It is found by its name (`openapi` or `swagger` in it, out of the folders left out of every map) and confirmed by its text (an `openapi` or `swagger` version, an `info`). Nothing to declare.
+
+- Its elements: its operations (a method on a path), its schemas, their fields (their properties, and those of the schemas written in them with `allOf`, `oneOf` or `anyOf`) and the values of their enums. Descriptions, examples and the API's version are none, nor yet a field's type.
+- Its readers: the blocks whose manifest names its file (a `package.json` script that generates a client from it, a Dockerfile that copies it), from that file's folder or else the top (a path going up, `../`, from its folder only). A file that is no block's manifest speaks for the block holding it; one that several blocks share (a compose file) for none, nor a CI configuration; comments are left out. A contract is shown by its file and its readers, and tied to no block: a web app may keep the description of the API it calls.
+- `assay report --base COMMIT` (or `ASSAY_BASE`, which an older assay leaves aside) adds what the commit changes to them since that earlier one, a merge request's base: a contract added or removed whole, and the elements the others lost and gained. Forgust's Smart View sets it for a merge request's head, which then says so under "Map changes".
+- The history tells their changes too (`~`), though the map draws no contract: Forgust's keeps them for each merged merge request. A merge that changes only contracts is told by itself, its branch not mapped again; each version of a description is read once.
+- A description past 8 MiB, or one that does not parse, is compared with nothing (a warning says why), and so is one git keeps as a link: its file is not told gone, nor new.
+
+Their texts are read where assay reads the clone itself (a folder, the history), not among the files `forgust_assay::reads` picks out for a forge.
 
 ## assay.toml
 

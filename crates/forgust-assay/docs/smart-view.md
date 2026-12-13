@@ -180,6 +180,7 @@ Un extrait de la carte de Forgust (adresses masquées) :
 ```
 
 - Les champs vides (`jobs`, `owners`, `people`, `warnings`…) sont omis. `warnings` liste ce qui n'a pas pu être lu, par exemple un manifeste invalide, laissé de côté.
+- `contracts` liste les contrats et leurs lecteurs (`{ "path": "web/openapi.json", "kind": "openapi", "readers": ["forgust-web"], "operations": 435, "schemas": 474 }`), sans leurs éléments : ils ne servent qu'à comparer deux commits, dans le job.
 - `schema` augmente quand un champ change de sens ou disparaît ; un nouveau champ optionnel le garde.
 - La bibliothèque donne aussi `block_of(chemin)`, le bloc d'un fichier : c'est la base de l'impact sur les MR.
 
@@ -288,6 +289,16 @@ Les deux cartes existent déjà : c'est une différence d'ensembles d'identifian
 
 **Fait** : `GET /merge_requests/{iid}/blocks` donne `changes`, et la MR l'affiche sous ses blocs (« Map changes »). Un changement n'est compté à la MR que si un fichier qu'elle change le dit : le manifeste du bloc, le fichier où le lien est lu (`via`), ou `assay.toml`. Ce que la branche par défaut a changé depuis que la MR l'a quittée n'apparaît donc pas à l'envers. Il n'y a rien tant que la tête de la MR n'a pas sa carte.
 
+### Les contrats déjà dans des fichiers
+
+Beaucoup de contrats sont déjà des fichiers du dépôt : une description OpenAPI, des `.proto`, un schéma GraphQL, des migrations SQL. Sans rien configurer, assay les lit comme il lit les manifestes, et une MR qui en change un dit ce qu'elle change au contrat, et qui le lit.
+
+**Fait pour OpenAPI** : un fichier dont le nom porte `openapi` ou `swagger` (JSON ou YAML), confirmé par son texte, est un contrat. Ses éléments sont ses opérations (méthode et chemin), ses schémas, leurs champs et les valeurs de leurs enums ; les descriptions, les exemples et la version de l'API n'en sont pas, ni pour l'instant le type d'un champ. Ses lecteurs sont les blocs dont un manifeste le cite : le script `gen:api` de `web/package.json` lance `openapi-typescript openapi.json`, donc `forgust-web` lit `web/openapi.json`. La CI et les commentaires ne comptent pas, et le contrat n'est rattaché de force à aucun bloc. Ses fichiers sont lus là où assay lit le clone lui-même (le job, l'histoire), pas parmi ce que `reads()` choisit pour la forge : la carte Install n'a pas à les lire.
+
+Le job d'une MR compare ses contrats à ceux de sa base (`ASSAY_BASE`, que le serveur calcule comme pour le diff de la MR) : seul ce qu'elle change compte, pas ce que la branche cible a changé depuis. « Map changes » le dit en premier, par exemple « Changes the API `web/openapi.json`: adds `GET /api/v1/projects/{id}/code_nav/definitions` and 3 schemas · read by forgust-web » pour #172. La Smart View de la MR allume aussi les lecteurs, puis, sur demande, ce qui dépend d'eux. L'histoire garde ces changements pour les MR fusionnées, mais la frise n'en montre pas : la carte ne dessine pas les contrats. Une fusion qui ne change que des contrats est racontée par elle-même, sans refaire la carte de chaque commit de sa branche, et chaque version d'une description n'est lue qu'une fois : sur l'histoire entière de Forgust (182 commits, 60 versions de `web/openapi.json`), l'histoire passe de 0,37 s à 0,97 s. Sur Forgust, les cinq PR de la 0.12 qui ont changé `web/openapi.json` (#144, #149, #151, #172, #173), et #145 depuis, donnent ce qu'elles y ont changé, et le commit de la release rien.
+
+Pas encore : les `.proto`, GraphQL et les migrations SQL ; une description en plusieurs fichiers (un `$ref` vers un autre fichier) ; le type d'un champ.
+
 ### Le savoir à partager
 
 Une vue « à partager » liste les blocs connus d'une seule personne (bus factor 1, au moins cinq commits) pour lesquels aucune *autre* personne n'est déclarée : un CODEOWNERS qui nomme la même personne laisse le savoir dans une seule tête. Ils sont triés par ce qui en dépend : un bloc dont dix autres dépendent passe avant une page de doc. Chaque ligne propose « I know it » (se déclarer référent) ou d'ouvrir une issue « Share what we know of <bloc> » qui nomme la personne. Elle reste présentée comme une liste de choses à transmettre, jamais comme un classement des personnes.
@@ -319,7 +330,7 @@ Le seed ouvre sur le monorepo une MR où le storefront lit le stock avec un nouv
 
 Forte valeur, mais coûteux ou dépendants d'autres briques : à lancer une fois le socle solide.
 
-- **Contrats entre blocs** : les interfaces (schéma d'API, schéma de BDD, événements) sont détectées et versionnées. Une PR qui casse un contrat montre les consommateurs touchés, même dans d'autres repos de l'org, et ouvre les PR d'adaptation chez eux. Énorme valeur, mais détecter les schémas dans tous les langages est difficile.
+- **Contrats entre blocs** : les interfaces (schéma d'API, schéma de BDD, événements) sont détectées et versionnées. Une PR qui casse un contrat montre les consommateurs touchés, même dans d'autres repos de l'org, et ouvre les PR d'adaptation chez eux. Énorme valeur, mais détecter les schémas dans tous les langages est difficile. Premier pas fait : les contrats qui sont déjà des fichiers, à commencer par OpenAPI (voir « Les contrats déjà dans des fichiers »).
 - **Relier le code à la prod** : chaque bloc affiche ce qui se passe réellement en production (erreurs, latence, logs), et même les lignes de code les plus exécutées. À faire via un outil de logs, qui fournirait les logs filtrés par bloc : presque un projet à part.
 - **Agent IA par bloc** : il connaît le code, l'historique, les décisions et les règles du bloc. Il relit les PR qui le touchent, répond aux questions dans un chat limité au bloc et signale les écarts. Pour un changement multi-blocs, les agents concernés comparent leurs contraintes avant la revue humaine. La revue IA générique devient banale : la différence viendra du contexte par bloc, fourni par le socle.
 - **Blocs partagés entre repos** : un bloc peut être une lib utilisée par d'autres repos de l'org. La vue montre qui en dépend ailleurs.
