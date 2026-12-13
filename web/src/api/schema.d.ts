@@ -8714,7 +8714,8 @@ export interface components {
         /**
          * @description What a merge request changes to the map: its head's against the default branch's, only what
          *     the files it changes tell (a manifest, the file a link is read in, assay.toml). What the
-         *     default branch changed since the merge request left it is not the merge request's.
+         *     default branch changed since the merge request left it is not the merge request's. And what
+         *     it changes to the contracts, against its base.
          */
         MapChanges: {
             blocks_added: components["schemas"]["MapBlock"][];
@@ -8723,6 +8724,11 @@ export interface components {
             blocks_removed: components["schemas"]["MapBlock"][];
             /** @description A block found again under another id: once merged, as the history tells it. */
             blocks_renamed: components["schemas"]["ChapterRename"][];
+            /**
+             * @description The contracts it adds, removes or changes (an API's OpenAPI description): since its base,
+             *     as its diff is read; once merged, as the history tells it.
+             */
+            contracts: components["schemas"]["MapContractChange"][];
             links_added: components["schemas"]["MapLink"][];
             links_removed: components["schemas"]["MapLink"][];
         };
@@ -8743,6 +8749,44 @@ export interface components {
             /** @description The first line of the commit's message. */
             title: string;
         };
+        /**
+         * @description What a merge request changes to a contract the repository keeps in a file: the description of
+         *     an API, which blocks other than the one serving it are written against.
+         */
+        MapContractChange: {
+            added: components["schemas"]["MapContractElement"][];
+            how: components["schemas"]["MapContractHow"];
+            kind: components["schemas"]["MapContractKind"];
+            more_added: number;
+            /** @description How many more it removes than listed. */
+            more_removed: number;
+            /** @description Its file. */
+            path: string;
+            /**
+             * @description The blocks that read it: whose manifest names its file (a package.json script that
+             *     generates a client from it). For one removed, those that read it before.
+             */
+            readers: string[];
+            /** @description Of one changed, the elements it removes, by kind (operations first): at most 100 of each. */
+            removed: components["schemas"]["MapContractElement"][];
+        };
+        /** @description A part of a contract its readers may count on. */
+        MapContractElement: {
+            kind: components["schemas"]["MapContractElementKind"];
+            /** @description An operation's method and path (`GET /pets/{id}`), a schema's name, a field's, a value's. */
+            name: string;
+            /** @description The schema of a field or a value. */
+            schema?: string | null;
+        };
+        /** @enum {string} */
+        MapContractElementKind: "operation" | "schema" | "field" | "value";
+        /**
+         * @description Added or removed whole (its file), or changed.
+         * @enum {string}
+         */
+        MapContractHow: "added" | "removed" | "changed";
+        /** @enum {string} */
+        MapContractKind: "openapi";
         /**
          * @description What the commits of the default branch changed to the map, as the map jobs read it. Empty
          *     until one has (the Smart View off, or no job of the default branch since it came).

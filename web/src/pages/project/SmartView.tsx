@@ -60,7 +60,7 @@ import "@xyflow/react/dist/base.css";
 import ELK from "elkjs/lib/elk.bundled.js";
 import type { ElkExtendedEdge, ElkNode } from "elkjs/lib/elk-api";
 import { api, listAnd, qs, refLink, timeAgo, type S } from "../../api/client";
-import { AS_TYPED, Avatar, Empty, ListHead, Q, UserLink, type Tone } from "../../components/ui";
+import { AS_TYPED, Avatar, Empty, ListHead, PathCode, Q, UserLink, type Tone } from "../../components/ui";
 import { Select } from "../../components/controls";
 import { useProjectEvents } from "../../shell/live";
 import { useSession } from "../../session";
@@ -526,6 +526,13 @@ function MapView({ ctx, gitRef, map, lay, found, words }: { ctx: Ctx; gitRef: st
     staleTime: 60_000,
   });
   const changed = useMemo(() => (touched.data ? touched.data.blocks.map((t) => t.block.id).filter((id) => byId.has(id)) : null), [touched.data, byId]);
+  // the contracts it changes (an API's description), and the blocks reading them: reached, changed
+  // or not
+  const apis = touched.data?.changes?.contracts ?? [];
+  const readers = useMemo(
+    () => [...new Set((touched.data?.changes?.contracts ?? []).flatMap((k) => k.readers).filter((id) => byId.has(id)))],
+    [touched.data, byId],
+  );
   // what each commit of the default branch changed to the map: since when each link is there,
   // what each block went through, and the map as it was (`?history=<commit>`)
   const history = useQuery({
@@ -564,14 +571,14 @@ function MapView({ ctx, gitRef, map, lay, found, words }: { ctx: Ctx; gitRef: st
     [byId, patch],
   );
   // what stays bright, the rest stepping back: the chosen block and what is near it (or, asked,
-  // all that depends on it); else the blocks found; else those the merge request changes (and,
-  // asked, what depends on them)
+  // all that depends on it); else the blocks found; else those the merge request changes and
+  // those reading a contract it changes (and, asked, what depends on them)
   const lit = useMemo(() => {
     if (!chosen) {
       if (found) return new Set(found);
       if (!changed) return null;
-      const s = new Set(changed);
-      if (chain) for (const id of dependents(lay.edges, changed).keys()) s.add(id);
+      const s = new Set([...changed, ...readers]);
+      if (chain) for (const id of dependents(lay.edges, [...s]).keys()) s.add(id);
       return s;
     }
     const s = new Set([chosen]);
@@ -582,7 +589,7 @@ function MapView({ ctx, gitRef, map, lay, found, words }: { ctx: Ctx; gitRef: st
         if (e.to === chosen) s.add(e.from);
       }
     return s;
-  }, [chosen, chain, found, changed, lay]);
+  }, [chosen, chain, found, changed, readers, lay]);
   // the lines between the bright blocks light up too: a chain's, a merge request's
   const joined = (!!chosen && chain) || (!chosen && !found && !!changed);
   // what the canvas brings into view: the chain, or what the merge request changes
@@ -758,8 +765,30 @@ function MapView({ ctx, gitRef, map, lay, found, words }: { ctx: Ctx; gitRef: st
                   </span>
                 ))}
                 {touched.data.blocks.length > 8 && `, and ${touched.data.blocks.length - 8} more`}
+                {apis.map((k) => (
+                  <span key={k.path}>
+                    {" · "}
+                    {{ added: "adds", removed: "removes", changed: "changes" }[k.how]} the API <PathCode text={k.path} />
+                    {k.readers.length > 0 && ", read by "}
+                    {k.readers.map((id, i) => {
+                      const b = byId.get(id);
+                      return (
+                        <span key={id}>
+                          {i > 0 && ", "}
+                          {b ? (
+                            <button type="button" className="smart-go" onClick={() => select(id)}>
+                              {title(b)}
+                            </button>
+                          ) : (
+                            id
+                          )}
+                        </span>
+                      );
+                    })}
+                  </span>
+                ))}
               </span>
-              {touched.data.blocks.length > 0 && (
+              {(touched.data.blocks.length > 0 || readers.length > 0) && (
                 <button type="button" className={`btn small${chain ? " on" : ""}`} aria-pressed={chain} onClick={() => setChain(!chain)}>
                   With what depends on them
                 </button>
