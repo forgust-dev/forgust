@@ -9568,8 +9568,9 @@ export interface components {
              */
             duration?: number | null;
             /**
-             * @description `prepare`, `image_pull`, `services`, `step`, `cleanup`, or a transfer
-             *     step: `cache_restore`, `cache_save`, `artifacts_download`, `artifacts_upload`.
+             * @description `prepare`, `image_pull`, `services`, `container_start`, `step`, or a
+             *     transfer step: `cache_restore`, `cache_save`, `artifacts_download`, `artifacts_upload`;
+             *     `cleanup` from runners before 0.13 (later ones remove a job's environment after it).
              */
             kind: string;
             /** Format: date-time */
@@ -9578,9 +9579,10 @@ export interface components {
             step?: string | null;
         };
         /**
-         * @description A phase of Forgust runners' jobs (`prepare`, `image_pull`, `services`,
+         * @description A phase of Forgust runners' jobs (`prepare`, `image_pull`, `services`, `container_start`,
          *     `cache_restore`, `artifacts_download`, `step`: all of a job's script
-         *     steps together, `cache_save`, `artifacts_upload`, `cleanup`), per job.
+         *     steps together, `cache_save`, `artifacts_upload`; `cleanup` from runners
+         *     before 0.13), per job.
          */
         PhaseStats: {
             duration: components["schemas"]["Spread"];

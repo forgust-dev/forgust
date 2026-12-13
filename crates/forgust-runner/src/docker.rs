@@ -333,6 +333,7 @@ impl Inner {
             }
         }
 
+        log.phase(Phase::ContainerStart);
         self.run_agent(job, &prefix, &network, &volume, log, &mut cancel).await
     }
 

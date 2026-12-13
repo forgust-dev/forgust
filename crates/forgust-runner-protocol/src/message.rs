@@ -326,6 +326,10 @@ pub struct LogAck {
 pub enum Phase {
     Prepare,
     ImagePull,
+    /// Making and starting the job's container, up to its first step. A
+    /// server before 0.13 drops it (a message it can't read): the time then
+    /// counts in the phase before.
+    ContainerStart,
     Services,
     Step {
         id: String,
