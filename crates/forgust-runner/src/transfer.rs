@@ -501,6 +501,11 @@ impl Outgoing {
         let _ = self.tx.send(chunk).await;
     }
 
+    /// Where the pieces go, for a blocking reader ([`copy_chunks`]).
+    pub(crate) fn sender(&self) -> mpsc::Sender<Bytes> {
+        self.tx.clone()
+    }
+
     /// The tar is whole: the file, once written.
     async fn finish(self) -> Result<Spooled> {
         drop(self.tx);
@@ -746,7 +751,7 @@ impl Write for ChunkWriter {
     }
 }
 
-fn copy_chunks(r: &mut impl Read, tx: &mpsc::Sender<Bytes>) -> io::Result<()> {
+pub(crate) fn copy_chunks(r: &mut impl Read, tx: &mpsc::Sender<Bytes>) -> io::Result<()> {
     let mut w = ChunkWriter::new(tx.clone());
     io::copy(r, &mut w)?;
     w.flush()

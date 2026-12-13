@@ -164,6 +164,29 @@ fn agent_tar(agent: &[u8]) -> std::io::Result<Vec<u8>> {
     b.into_inner()
 }
 
+/// Copy the agent's [`agent::OUT_FILE`] of `container` into `out`, through
+/// the archive API (twenty times what the container's stdout moves): it
+/// comes as a tar holding that one file.
+async fn read_out_file(docker: &Docker, container: &str, out: &Outgoing) -> Result<()> {
+    use bollard::query_parameters::DownloadFromContainerOptions;
+    let stream = docker
+        .download_from_container(container, Some(DownloadFromContainerOptions { path: agent::OUT_FILE.to_string() }))
+        .map(|r| r.map_err(std::io::Error::other));
+    let reader = tokio_util::io::SyncIoBridge::new(tokio_util::io::StreamReader::new(stream));
+    let tx = out.sender();
+    tokio::task::spawn_blocking(move || unwrap_one_file(reader, &tx)).await.context("reading the archive")?
+}
+
+/// The content of the one regular file of the tar `r`, in chunks to `tx`.
+/// An archive of anything else is refused. Blocking.
+fn unwrap_one_file(r: impl std::io::Read, tx: &tokio::sync::mpsc::Sender<bytes::Bytes>) -> Result<()> {
+    let mut archive = tar::Archive::new(r);
+    let mut entry = archive.entries()?.next().context("the archive is empty")??;
+    anyhow::ensure!(entry.header().entry_type().is_file(), "the archive holds no file");
+    crate::transfer::copy_chunks(&mut entry, tx)?;
+    Ok(())
+}
+
 fn default_agent_path() -> Result<PathBuf> {
     let exe = std::env::current_exe().context("finding this binary")?;
     Ok(exe.with_file_name("forgust-runner-agent"))
@@ -509,8 +532,9 @@ impl Inner {
         to_agent.send(ToStdin::Line(start)).await.map_err(|_| system("the step agent went away before its job"))?;
 
         let job_ref = JobRef { id: job.id, project_id: job.project.id, token: job.token.clone() };
-        // an outgoing transfer's tar, as it comes: (step id, where it goes)
-        let mut spool: Option<(String, Outgoing)> = None;
+        // an outgoing transfer: its step, and where its tar goes, opened when
+        // the tar comes (data frames, or the agent's file once packed)
+        let mut outgoing: Option<(Step, Option<Outgoing>)> = None;
         let mut transfers: Vec<tokio::task::JoinHandle<()>> = Vec::new();
         let mut pulls = crate::functions::JobPulls::default();
         let mut decoder = Decoder::default();
@@ -537,24 +561,26 @@ impl Inner {
                                         Some((step, Transfer::In)) => {
                                             transfers.push(self.restore(&job_ref, step.clone(), to_agent.clone(), log.clone()));
                                         }
-                                        Some((step, Transfer::Out)) => match self.transfers.outgoing(step) {
-                                            Ok(out) => spool = Some((id, out)),
-                                            Err(e) => warn!(job = %job.id, error = %e, "no spool for a transfer"),
-                                        },
+                                        Some((step, Transfer::Out)) => outgoing = Some((step.clone(), None)),
                                         None => {}
                                     }
                                 }
                                 Ok(Some(AgentFrame::Data(bytes))) => {
                                     // a writer that gave up says why when the tar is whole
-                                    if let Some((_, out)) = &spool {
+                                    if let Some(out) = outgoing.as_mut().and_then(|(step, out)| self.spool(job, step, out)) {
                                         out.write(bytes.into()).await;
                                     }
                                 }
-                                Ok(Some(AgentFrame::Event(FromAgent::Packed { id, files, bytes }))) => {
-                                    let step = job.steps.iter().find(|s| s.id == id).cloned();
-                                    match (spool.take(), step) {
-                                        (Some((sid, f)), Some(step)) if sid == id => {
-                                            transfers.push(self.save(&job_ref, step, f, files, bytes, to_agent.clone(), log.clone()));
+                                Ok(Some(AgentFrame::Event(FromAgent::Packed { id, files, bytes, in_file }))) => {
+                                    let spooled = outgoing.take().filter(|(step, _)| step.id == id).and_then(|(step, mut out)| {
+                                        self.spool(job, &step, &mut out)?;
+                                        Some((step, out?))
+                                    });
+                                    match spooled {
+                                        Some((step, out)) => {
+                                            // the agent's file: read out of its container first
+                                            let from = in_file.then(|| name.clone());
+                                            transfers.push(self.save(&job_ref, step, out, from, files, bytes, to_agent.clone(), log.clone()));
                                         }
                                         // nothing to keep: the step fails (an artifact) or warns (a cache)
                                         _ => {
@@ -567,7 +593,7 @@ impl Inner {
                                     transfers.push(self.fetch(job, &job_ref, &mut pulls, want, to_agent.clone(), log.clone()));
                                 }
                                 // a transfer the agent couldn't pack: what it sent is dropped
-                                Ok(Some(AgentFrame::Event(FromAgent::StepEnded { .. }))) => spool = None,
+                                Ok(Some(AgentFrame::Event(FromAgent::StepEnded { .. }))) => outgoing = None,
                                 Ok(Some(AgentFrame::Event(d @ FromAgent::Done { .. }))) => done = Some(d),
                                 Ok(None) => break,
                                 Err(e) => return Err(system(format!("the step agent sent something unreadable: {e}"))),
@@ -733,21 +759,48 @@ impl Inner {
         })
     }
 
+    /// Open where an outgoing step's tar goes, once: None when it can't be
+    /// (the step then ends with nothing kept, as a broken tar would).
+    fn spool<'a>(&self, job: &Job, step: &Step, out: &'a mut Option<Outgoing>) -> Option<&'a Outgoing> {
+        if out.is_none() {
+            match self.transfers.outgoing(step) {
+                Ok(o) => *out = Some(o),
+                Err(e) => warn!(job = %job.id, error = %e, "no spool for a transfer"),
+            }
+        }
+        out.as_ref()
+    }
+
     /// An outgoing transfer's tar, kept or uploaded; then the verdict.
+    /// `from`: the container whose [`agent::OUT_FILE`] holds the tar, else
+    /// it came as data frames.
     #[allow(clippy::too_many_arguments)]
     fn save(
         &self,
         job: &JobRef,
         step: Step,
         out: Outgoing,
+        from: Option<String>,
         files: u64,
         bytes: u64,
         to_agent: tokio::sync::mpsc::Sender<ToStdin>,
         log: Log,
     ) -> tokio::task::JoinHandle<()> {
-        let (transfers, job) = (self.transfers.clone(), job.clone());
+        let (transfers, job, docker) = (self.transfers.clone(), job.clone(), self.docker.clone());
         tokio::spawn(async move {
-            let ok = transfers.save(&job, &step, out, files, bytes, &log).await;
+            let read = match &from {
+                None => Ok(()),
+                Some(container) => read_out_file(&docker, container, &out).await,
+            };
+            let ok = match read {
+                Ok(()) => transfers.save(&job, &step, out, files, bytes, &log).await,
+                Err(e) => {
+                    log.line(&format!("\x1b[31;1mThe step's files were not read out of the container: {e:#}\x1b[0m"));
+                    drop(out);
+                    // only artifacts fail the job, as a broken stream would
+                    !matches!(step.kind, forgust_runner_protocol::job::StepKind::UploadArtifacts(_))
+                }
+            };
             let _ = to_agent.send(ToStdin::Line(ToAgent::TransferDone { ok, matched_key: None })).await;
         })
     }
@@ -824,5 +877,34 @@ mod tests {
         assert_eq!(with_tag("rust@sha256:abc"), "rust@sha256:abc");
         assert_eq!(sanitize("my db"), "my-db");
         assert_eq!(human(Duration::from_secs(3725)), "1h 2m");
+    }
+
+    #[test]
+    fn the_archive_api_tar_gives_its_file() {
+        let mut b = tar::Builder::new(Vec::new());
+        let body = vec![7u8; 600 * 1024];
+        let mut h = tar::Header::new_gnu();
+        h.set_size(body.len() as u64);
+        h.set_mode(0o600);
+        h.set_cksum();
+        b.append_data(&mut h, "transfer.tar", &body[..]).unwrap();
+        let tar = b.into_inner().unwrap();
+        let (tx, mut rx) = tokio::sync::mpsc::channel(16);
+        unwrap_one_file(&tar[..], &tx).unwrap();
+        drop(tx);
+        let mut got = Vec::new();
+        while let Some(c) = rx.blocking_recv() {
+            got.extend_from_slice(&c);
+        }
+        assert_eq!(got, body);
+
+        let mut d = tar::Builder::new(Vec::new());
+        let mut h = tar::Header::new_gnu();
+        h.set_entry_type(tar::EntryType::Directory);
+        h.set_size(0);
+        h.set_cksum();
+        d.append_data(&mut h, "out/", std::io::empty()).unwrap();
+        let (tx, _rx) = tokio::sync::mpsc::channel(16);
+        assert!(unwrap_one_file(&d.into_inner().unwrap()[..], &tx).is_err());
     }
 }
