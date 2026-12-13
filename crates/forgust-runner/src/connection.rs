@@ -78,7 +78,7 @@ pub async fn run_until(
     let key = RunnerKey::load(&cfg.key_file)?;
     let url = ws_url(&cfg.url)?;
     let (tx, events) = mpsc::unbounded_channel();
-    let mut jobs = Jobs { executor, running: HashMap::new(), tx, events, draining: false };
+    let mut jobs = Jobs { executor, running: HashMap::new(), holding: HashSet::new(), tx, events, draining: false };
     let drain = drain.fuse();
     tokio::pin!(drain);
     let result = connect_loop(&cfg, &key, &url, &mut jobs, &mut drain, shutdown).await;
@@ -89,7 +89,7 @@ pub async fn run_until(
 /// Stopping: jobs still running are canceled, and given the time to clean
 /// up (containers, networks, volumes) before the process exits.
 async fn stop_jobs(jobs: &mut Jobs) {
-    let mut left: HashSet<JobId> = jobs.running.iter().filter(|(_, r)| r.result.is_none()).map(|(job, _)| *job).collect();
+    let mut left = jobs.holding.clone();
     if left.is_empty() {
         return;
     }
@@ -97,12 +97,12 @@ async fn stop_jobs(jobs: &mut Jobs) {
         let _ = r.cancel.send(true);
     }
     let grace = jobs.executor.as_ref().map_or(Duration::ZERO, |e| e.stop_grace());
-    info!(jobs = left.len(), "stopping: waiting up to {}s for the canceled jobs to clean up", grace.as_secs());
+    info!(jobs = left.len(), "stopping: waiting up to {}s for the jobs to end and clean up", grace.as_secs());
     let events = &mut jobs.events;
     let done = async {
         while !left.is_empty() {
             match events.recv().await {
-                Some(JobEvent::Done(job, _)) => {
+                Some(JobEvent::Freed(job, _)) => {
                     left.remove(&job);
                 }
                 Some(_) => {}
@@ -112,7 +112,7 @@ async fn stop_jobs(jobs: &mut Jobs) {
     };
     if tokio::time::timeout(grace, done).await.is_err() {
         let left: Vec<String> = left.iter().map(ToString::to_string).collect();
-        warn!("stopping without the end of jobs {}: what they left behind may remain", left.join(", "));
+        warn!("stopping before jobs {} ended and were cleaned up: what they left behind may remain", left.join(", "));
     }
 }
 
@@ -120,6 +120,9 @@ async fn stop_jobs(jobs: &mut Jobs) {
 struct Jobs {
     executor: Option<Arc<dyn Executor>>,
     running: HashMap<JobId, Running>,
+    /// Jobs holding a slot: accepted, their `run` not resolved yet (one may
+    /// be reported and still removing its environment).
+    holding: HashSet<JobId>,
     tx: mpsc::UnboundedSender<JobEvent>,
     events: mpsc::UnboundedReceiver<JobEvent>,
     /// The server asked for no more jobs: stop once these are done.
@@ -170,11 +173,24 @@ impl Jobs {
         }
     }
 
+    /// Nothing to report, nothing holding a slot: a draining runner may stop.
+    fn idle(&self) -> bool {
+        self.running.is_empty() && self.holding.is_empty()
+    }
+
+    /// A job's `run` resolved: its result, if it didn't come before; whether
+    /// it is to be reported now.
+    fn freed(&mut self, job: JobId, result: JobResult) -> bool {
+        self.holding.remove(&job);
+        self.running.get(&job).is_some_and(|r| r.result.is_none()) && self.ended(job, result)
+    }
+
     fn executors(&self) -> Vec<ExecutorInfo> {
         match &self.executor {
             Some(e) => {
-                // a finished job waiting for `Recorded` holds no slot
-                let busy = self.running.values().filter(|r| r.result.is_none()).count() as u32;
+                // a finished job waiting for `Recorded` holds no slot, one
+                // whose environment is still being removed does
+                let busy = self.holding.len() as u32;
                 let free = if self.draining { 0 } else { e.slots().saturating_sub(busy) };
                 vec![ExecutorInfo { kind: e.kind(), slots_total: e.slots(), slots_free: free }]
             }
@@ -207,6 +223,9 @@ impl Jobs {
             }
             JobEvent::Done(job, result) => {
                 self.ended(job, result);
+            }
+            JobEvent::Freed(job, result) => {
+                self.freed(job, result);
             }
         }
     }
@@ -247,19 +266,26 @@ async fn connect_loop(
         }
         let wait = jitter(delay);
         info!("reconnecting in {:.1}s", wait.as_secs_f32());
-        tokio::select! {
-            () = tokio::time::sleep(wait) => {}
-            () = &mut *drain, if !jobs.draining => {
-                // the jobs still running are reported after the reconnect
-                jobs.draining = true;
-                if jobs.running.is_empty() {
-                    info!("drained: stopping");
+        let sleep = tokio::time::sleep(wait);
+        tokio::pin!(sleep);
+        loop {
+            tokio::select! {
+                () = &mut sleep => break,
+                () = &mut *drain, if !jobs.draining => {
+                    // the jobs still running are reported after the reconnect
+                    jobs.draining = true;
+                    info!(jobs = jobs.running.len(), "no more jobs: stopping once those running are done");
+                }
+                // a job may end or free its slot meanwhile: a draining runner
+                // with nothing left stops without waiting for the server
+                Some(ev) = jobs.events.recv() => jobs.apply(ev),
+                () = &mut shutdown => {
+                    info!("stopping");
                     return Ok(());
                 }
-                info!(jobs = jobs.running.len(), "no more jobs: stopping once those running are done");
             }
-            () = &mut shutdown => {
-                info!("stopping");
+            if jobs.draining && jobs.idle() {
+                info!("drained: stopping");
                 return Ok(());
             }
         }
@@ -319,7 +345,7 @@ async fn session(
             .collect();
         tx.send(send(RunnerMsg::Resume { jobs: resume })).await.context("resuming jobs")?;
     }
-    if jobs.draining && jobs.running.is_empty() {
+    if jobs.draining && jobs.idle() {
         return Ok(End::Drained);
     }
     loop {
@@ -330,7 +356,7 @@ async fn session(
             }
             () = &mut *drain, if !jobs.draining => {
                 jobs.draining = true;
-                if jobs.running.is_empty() {
+                if jobs.idle() {
                     return Ok(End::Drained);
                 }
                 info!(jobs = jobs.running.len(), "no more jobs: stopping once those running are done");
@@ -347,14 +373,10 @@ async fn session(
             Some(ev) = jobs.events.recv() => {
                 let abandoned = jobs.running.get(&ev.job()).is_some_and(|r| r.abandoned);
                 if abandoned || resuming.contains(&ev.job()) {
-                    let was_busy = abandoned && matches!(ev, JobEvent::Done(..));
+                    let freed = matches!(ev, JobEvent::Freed(..));
                     jobs.apply(ev);
-                    if was_busy {
-                        // its cleanup was what a drain waited for
-                        if jobs.draining && jobs.running.is_empty() {
-                            return Ok(End::Drained);
-                        }
-                        tx.send(send(RunnerMsg::Capacity { executors: jobs.executors() })).await.context("sending capacity")?;
+                    if freed && let Some(end) = slot_freed(&mut tx, jobs, &resuming).await? {
+                        return Ok(end);
                     }
                     continue;
                 }
@@ -393,7 +415,18 @@ async fn session(
                             flush(&mut tx, job, r).await?;
                             // kept until the server answers `Recorded`
                             report(&mut tx, job, r).await?;
-                            tx.send(send(RunnerMsg::Capacity { executors: jobs.executors() })).await.context("sending capacity")?;
+                        }
+                    }
+                    JobEvent::Freed(job, result) => {
+                        // an executor that sent no result before: it's this one
+                        if jobs.freed(job, result)
+                            && let Some(r) = jobs.running.get_mut(&job)
+                        {
+                            flush(&mut tx, job, r).await?;
+                            report(&mut tx, job, r).await?;
+                        }
+                        if let Some(end) = slot_freed(&mut tx, jobs, &resuming).await? {
+                            return Ok(end);
                         }
                     }
                 }
@@ -416,8 +449,10 @@ async fn session(
                 match msg {
                     ServerMsg::Assign { job } => {
                         let id = job.id;
-                        if jobs.running.contains_key(&id) {
-                            // e.g. a late copy the server canceled, not over yet
+                        if jobs.running.contains_key(&id) || jobs.holding.contains(&id) {
+                            // e.g. a late copy the server canceled, not over yet, or
+                            // one still removing what it left behind: its containers
+                            // and volumes are named and labelled after the job
                             info!(job = %id, "rejecting job: still running it");
                             tx.send(send(RunnerMsg::Reject { job: id, reason: "already running this job".into() }))
                                 .await
@@ -435,8 +470,9 @@ async fn session(
                                 let done = jobs.tx.clone();
                                 tokio::spawn(async move {
                                     let result = run.await;
-                                    let _ = done.send(JobEvent::Done(id, result));
+                                    let _ = done.send(JobEvent::Freed(id, result));
                                 });
+                                jobs.holding.insert(id);
                                 jobs.running.insert(id, Running { cancel, log: Vec::new(), sent: 0, result: None, reports: Vec::new(), reports_sent: 0, abandoned: false });
                                 tx.send(send(RunnerMsg::Capacity { executors: jobs.executors() })).await.context("sending capacity")?;
                             }
@@ -496,14 +532,14 @@ async fn session(
                     }
                     ServerMsg::Recorded { job } => {
                         jobs.running.remove(&job);
-                        if jobs.draining && jobs.running.is_empty() {
+                        if jobs.draining && jobs.idle() {
                             return Ok(End::Drained);
                         }
                     }
                     ServerMsg::Drain => {
                         info!("the server asked for no more jobs");
                         jobs.draining = true;
-                        if jobs.running.is_empty() {
+                        if jobs.idle() {
                             return Ok(End::Drained);
                         }
                     }
@@ -554,6 +590,19 @@ async fn report(tx: &mut Sink, job: JobId, r: &Running) -> Result<(), SessionErr
     tx.send(Message::text(text)).await.context("reporting a finished job")?;
     info!(%job, outcome = ?result.outcome, "job finished");
     Ok(())
+}
+
+/// A slot is free again: a draining runner with nothing left stops, any
+/// other tells the server (once resumed: it hears it then otherwise).
+async fn slot_freed(tx: &mut Sink, jobs: &Jobs, resuming: &HashSet<JobId>) -> Result<Option<End>, SessionError> {
+    if jobs.draining && jobs.idle() {
+        return Ok(Some(End::Drained));
+    }
+    if resuming.is_empty() {
+        let text = serde_json::to_string(&RunnerMsg::Capacity { executors: jobs.executors() }).expect("messages serialize");
+        tx.send(Message::text(text)).await.context("sending capacity")?;
+    }
+    Ok(None)
 }
 
 /// The next control message, skipping pings and the like.

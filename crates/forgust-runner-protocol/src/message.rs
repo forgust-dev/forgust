@@ -343,6 +343,9 @@ pub enum Phase {
     ArtifactsUpload {
         id: String,
     },
+    /// Removing the job's environment. Legacy: runners before 0.13 counted it
+    /// in the job; now it comes after the job's result, outside its time.
+    /// Kept to read their phases.
     Cleanup,
 }
 

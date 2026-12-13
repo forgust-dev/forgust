@@ -227,7 +227,9 @@ impl Executor for DockerExecutor {
                     JobResult::failed(FailureReason::JobExecutionTimeout, None)
                 }
             };
-            log.phase(Phase::Cleanup);
+            // the result goes out now: removing a big workspace takes seconds,
+            // and the slot stays taken until it is gone
+            log.finished(result.clone());
             inner.remove_labelled(&label).await;
             result
         })
