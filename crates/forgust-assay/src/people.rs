@@ -138,7 +138,8 @@ fn named(exclude: &[String], c: &Commit) -> bool {
 }
 
 /// Each block's people, from the commits touching its files (`block_of` finds a path's
-/// block), and its bus factor: how many of them made at least a fifth of those commits.
+/// block), and its bus factor: how many of them made at least a fifth of those commits, 0 when
+/// no one did (six people or more share them).
 /// Someone `exclude` names, by one of their names or addresses, is left out under all of them.
 pub fn attach(blocks: &mut [Block], commits: &[Commit], block_of: impl Fn(&str) -> Option<usize>, exclude: &[String]) {
     let commits: Vec<&Commit> = commits.iter().filter(|c| !is_bot(&c.name, &c.email)).collect();
@@ -167,7 +168,7 @@ pub fn attach(blocks: &mut [Block], commits: &[Commit], block_of: impl Fn(&str) 
             .collect();
         list.sort_by(|a, b| b.commits.cmp(&a.commits).then_with(|| b.last.cmp(&a.last)).then_with(|| a.name.cmp(&b.name)));
         let total: usize = list.iter().map(|p| p.commits).sum();
-        b.bus_factor = (total > 0).then(|| list.iter().filter(|p| p.commits * 5 >= total).count().max(1));
+        b.bus_factor = (total > 0).then(|| list.iter().filter(|p| p.commits * 5 >= total).count());
         list.truncate(SHOWN);
         b.people = list;
     }
@@ -213,9 +214,8 @@ mod tests {
         );
     }
 
-    #[test]
-    fn opting_out_takes_every_address() {
-        let block = |id: &str| Block {
+    fn block(id: &str) -> Block {
+        Block {
             id: id.to_string(),
             name: id.to_string(),
             description: None,
@@ -232,13 +232,36 @@ mod tests {
             people: Vec::new(),
             bus_factor: None,
             source: crate::model::Source::Detected,
-        };
+        }
+    }
+
+    #[test]
+    fn opting_out_takes_every_address() {
         let change = |name: &str, email: &str| Commit { name: name.into(), email: email.into(), time: 0, files: vec!["a/x.rs".into()] };
         let commits = [change("Eve", "eve@work.example"), change("Eve", "eve@home.example"), change("Ada", "ada@example.com")];
         let mut blocks = [block("a")];
         attach(&mut blocks, &commits, |_| Some(0), &["eve@work.example".to_string()]);
         assert_eq!(blocks[0].people.iter().map(|p| p.name.as_str()).collect::<Vec<_>>(), ["Ada"]);
         assert_eq!(blocks[0].bus_factor, Some(1));
+    }
+
+    #[test]
+    fn a_block_six_people_share_evenly_is_known_by_more_than_one() {
+        // two commits each, under their own name and address
+        let commits: Vec<Commit> = ["Ada", "Bob", "Cyd", "Dee", "Eve", "Flo"]
+            .iter()
+            .flat_map(|name| {
+                let email = format!("{}@example.com", name.to_lowercase());
+                (0..2).map(move |t| Commit { name: name.to_string(), email: email.clone(), time: t, files: vec!["a/x.rs".into()] })
+            })
+            .collect();
+        let mut blocks = [block("a")];
+        attach(&mut blocks, &commits, |_| Some(0), &[]);
+        assert_eq!(blocks[0].people.len(), SHOWN);
+        assert_eq!(blocks[0].bus_factor, Some(0), "none of the six made a fifth of the twelve commits");
+        // five of them: each made a fifth
+        attach(&mut blocks, &commits[..10], |_| Some(0), &[]);
+        assert_eq!(blocks[0].bus_factor, Some(5));
     }
 
     #[test]

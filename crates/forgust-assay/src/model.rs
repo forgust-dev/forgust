@@ -122,7 +122,8 @@ pub struct Block {
     /// The people who changed it lately, the most active first: people to ask, not a ranking.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub people: Vec<Person>,
-    /// How many of them made at least a fifth of its recent changes: 1, one person knows it.
+    /// How many of them made at least a fifth of its recent changes: 1, one person knows it; 0,
+    /// no one did, so six people or more share it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub bus_factor: Option<usize>,
     pub source: Source,

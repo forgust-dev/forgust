@@ -87,7 +87,7 @@ Les appels à l'exécution (Web → API, API → file de messages) ne se lisent 
 
 - **Historique git** : les commits de l'année écoulée qui touchent le bloc, `.mailmap` appliqué, robots écartés (Dependabot, Renovate…). Deux adresses sous le même nom, ou deux noms sur la même adresse, sont une seule personne. Deux identités sans rien en commun ne se réunissent que par `.mailmap`.
 - **Personnes déclarées** (`owners`) : les propriétaires CODEOWNERS d'au moins la moitié des fichiers du bloc, puis les référents d'`assay.toml`.
-- **Bus factor** : le nombre de personnes qui ont fait au moins un cinquième des commits récents du bloc. À 1, une seule personne le connaît.
+- **Bus factor** : le nombre de personnes qui ont fait au moins un cinquième des commits récents du bloc. À 1, une seule personne le connaît ; à 0, personne n'en a fait un cinquième : six personnes ou plus se le partagent.
 - Chacun peut se retirer (`[people] exclude`, par un de ses noms ou une de ses adresses : il disparaît sous toutes ses identités) ou se déclarer référent.
 - Le nombre de commits ordonne les contacts. Il s'affiche à côté de chacun, avec sa dernière modification, pour dire d'où vient le contact : jamais comme un score ou un rang.
 

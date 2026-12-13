@@ -94,7 +94,8 @@ pub struct MapBlock {
     pub people: Vec<MapPerson>,
     /// Who reviewed its changes in the merge requests merged lately, most reviews first.
     pub reviewers: Vec<MapReviewer>,
-    /// How many people made at least a fifth of its recent commits: 1, only one knows it.
+    /// How many people made at least a fifth of its recent commits: 1, only one knows it; 0, none
+    /// did, so six or more share it.
     pub bus_factor: Option<usize>,
     /// Declared by assay.toml rather than found.
     pub configured: bool,

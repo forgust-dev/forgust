@@ -8650,7 +8650,10 @@ export interface components {
         };
         /** @description A part of the repository built, run or deployed apart. */
         MapBlock: {
-            /** @description How many people made at least a fifth of its recent commits: 1, only one knows it. */
+            /**
+             * @description How many people made at least a fifth of its recent commits: 1, only one knows it; 0, none
+             *     did, so six or more share it.
+             */
             bus_factor?: number | null;
             /** @description Declared by assay.toml rather than found. */
             configured: boolean;

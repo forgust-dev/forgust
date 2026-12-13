@@ -18170,7 +18170,7 @@
               "integer",
               "null"
             ],
-            "description": "How many people made at least a fifth of its recent commits: 1, only one knows it.",
+            "description": "How many people made at least a fifth of its recent commits: 1, only one knows it; 0, none\ndid, so six or more share it.",
             "minimum": 0
           },
           "configured": {

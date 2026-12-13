@@ -34,7 +34,7 @@
           {
             "name": "Root",
             "email": "root@example.com",
-            "commits": 1,
+            "commits": 6,
             "last": "2026-11-23"
           }
         ],
@@ -65,13 +65,37 @@
         ],
         "people": [
           {
-            "name": "Root",
-            "email": "root@example.com",
-            "commits": 1,
+            "name": "Ada",
+            "email": "ada@example.com",
+            "commits": 2,
+            "last": "2026-11-23"
+          },
+          {
+            "name": "Bob",
+            "email": "bob@example.com",
+            "commits": 2,
+            "last": "2026-11-23"
+          },
+          {
+            "name": "Cyd",
+            "email": "cyd@example.com",
+            "commits": 2,
+            "last": "2026-11-23"
+          },
+          {
+            "name": "Dee",
+            "email": "dee@example.com",
+            "commits": 2,
+            "last": "2026-11-23"
+          },
+          {
+            "name": "Eve",
+            "email": "eve@example.com",
+            "commits": 2,
             "last": "2026-11-23"
           }
         ],
-        "bus_factor": 1,
+        "bus_factor": 0,
         "source": "detected"
       },
       {

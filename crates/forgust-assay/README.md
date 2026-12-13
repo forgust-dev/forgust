@@ -74,7 +74,7 @@ Links go from the block that needs to the one needed:
 | `connects` | a guess (`certainty: inferred`): a service's environment names another as a host (`postgres://app@db:5432`); assay.toml confirms it by declaring it with `kind = "connects"` |
 | `calls` | declared in assay.toml |
 
-People: who changed each block within the last year of git history (`.mailmap` applied, bots left out, one person per name or address), its CODEOWNERS owners and assay.toml's referents; someone `[people] exclude` names, by one of their names or addresses, is left out under all of them. `bus_factor` is how many people made at least a fifth of its recent commits: 1, one person knows it. CI jobs come with the blocks their `rules:changes` (GitLab, forgust; `extends` followed) or workflow `paths` filters (GitHub, Forgejo) name; a folder of charts or modules (`deploy/helm/**`) gives a job to each.
+People: who changed each block within the last year of git history (`.mailmap` applied, bots left out, one person per name or address), its CODEOWNERS owners and assay.toml's referents; someone `[people] exclude` names, by one of their names or addresses, is left out under all of them. `bus_factor` is how many people made at least a fifth of its recent commits: 1, one person knows it; 0, no one did, so six people or more share it. CI jobs come with the blocks their `rules:changes` (GitLab, forgust; `extends` followed) or workflow `paths` filters (GitHub, Forgejo) name; a folder of charts or modules (`deploy/helm/**`) gives a job to each.
 
 ## assay.toml
 

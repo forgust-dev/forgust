@@ -172,6 +172,17 @@ test("the Smart View maps the code into blocks and tells what each needs", async
     await find.press("Enter");
     await expect(page).toHaveURL(/[?&]block=core\b/);
 
+    // the blocks only one person knows, to share: one person made api's six commits; core's
+    // twelve come from six people (the report shows five), none with a fifth of them
+    await page.goto(`${web}/-/smart_view`);
+    await expect(card("api").locator(".smart-solo")).toHaveText("1 person");
+    await expect(card("core").locator(".smart-solo")).toHaveCount(0);
+    await page.getByRole("button", { name: "1 block known by one person" }).click();
+    await expect(page).toHaveURL(/[?&]share=1\b/);
+    const share = page.getByRole("region", { name: "To share" });
+    await expect(share.getByRole("button", { name: "api", exact: true })).toBeVisible();
+    await expect(share.getByRole("button", { name: "core", exact: true })).toHaveCount(0);
+
     // the map through its history, a commit at a time, then back to now
     await page.goto(`${web}/-/smart_view`);
     await page.getByRole("button", { name: /^2 changes since / }).click();
