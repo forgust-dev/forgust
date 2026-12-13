@@ -4,8 +4,9 @@
 //! Under `/api/runner/v1/jobs/{job}`, authenticated by the job token in the
 //! [`JOB_TOKEN_HEADER`] header:
 //! - `POST /uploads` with an [`UploadRequest`]: the server checks sizes and
-//!   quotas and answers an [`UploadTicket`]; or 204 when the shared cache
-//!   already holds exactly this.
+//!   quotas and answers an [`UploadTicket`]; or, for a cache, 204 when it
+//!   already holds exactly this, or 204 with [`CACHE_LOCAL_HEADER`] when no
+//!   other runner could take the project's jobs: the runner keeps it alone.
 //! - `PUT` the bytes to the ticket's URL: presigned (straight to the blob
 //!   store; no token) or the server's `/uploads/{id}` (with the token).
 //! - `POST /uploads/{id}/done`: the server checks the stored size and keeps it.
@@ -86,6 +87,9 @@ pub fn scoped_cache_key(key: &str, protected: bool) -> String {
 
 /// The answer's header naming the (scoped) key of the cache it sends.
 pub const CACHE_KEY_HEADER: &str = "X-Cache-Key";
+/// On a 204 to a cache upload: keep it on your host, no other runner could
+/// use it (any value).
+pub const CACHE_LOCAL_HEADER: &str = "X-Cache-Local";
 /// Most fallback prefixes a restore tries.
 pub const MAX_FALLBACK_KEYS: usize = 10;
 /// Longest fallback prefix.

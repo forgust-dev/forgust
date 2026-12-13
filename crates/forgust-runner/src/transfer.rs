@@ -28,7 +28,7 @@ use forgust_runner_protocol::job::{Artifacts, Cache, JobId, Step, StepKind};
 use forgust_runner_protocol::message::{CacheUsage, TransferKind, TransferOutcome, TransferReport};
 use forgust_runner_protocol::paths::Selection;
 use forgust_runner_protocol::transfer::{
-    CACHE_KEY_HEADER, JOB_TOKEN_HEADER, MAX_FALLBACK_KEYS, ResolveAction, ResolvedAction, UploadRequest, UploadTicket,
+    CACHE_KEY_HEADER, CACHE_LOCAL_HEADER, JOB_TOKEN_HEADER, MAX_FALLBACK_KEYS, ResolveAction, ResolvedAction, UploadRequest, UploadTicket,
     cache_key_falls_back, cache_key_scope, unscoped_cache_key,
 };
 use futures::StreamExt;
@@ -164,6 +164,7 @@ impl Transfers {
             match self.upload(job, &req, &kept).await? {
                 Uploaded::Kept => log.line(&format!("Shared cache {} through the server ({})", c.key, secs(started.elapsed()))),
                 Uploaded::Skipped => log.line(&format!("The server already has this cache {}", c.key)),
+                Uploaded::Local => log.line(&format!("Kept cache {} on this host: no other runner takes this project's jobs", c.key)),
             }
         }
         Ok(Moved { outcome: TransferOutcome::Done, bytes: size, files })
@@ -330,6 +331,7 @@ impl Transfers {
     async fn upload(&self, job: &JobRef, req: &UploadRequest, file: &Path) -> Result<Uploaded> {
         let r = self.http.post(self.url(job, "uploads")?).header(JOB_TOKEN_HEADER, &job.token).json(req).send().await?;
         let ticket: UploadTicket = match r.status() {
+            reqwest::StatusCode::NO_CONTENT if r.headers().contains_key(CACHE_LOCAL_HEADER) => return Ok(Uploaded::Local),
             reqwest::StatusCode::NO_CONTENT => return Ok(Uploaded::Skipped),
             s if s.is_success() => r.json().await?,
             s => bail!("the server refused it ({s}): {}", r.text().await.unwrap_or_default().trim()),
@@ -449,6 +451,8 @@ enum Uploaded {
     Kept,
     /// The server had exactly this cache already.
     Skipped,
+    /// No other runner could use it: kept on this host only.
+    Local,
 }
 
 struct Fetched {

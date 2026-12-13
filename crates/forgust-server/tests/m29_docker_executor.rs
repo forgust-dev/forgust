@@ -117,6 +117,12 @@ async fn jobs_run_in_docker(pool: sqlx::PgPool) {
     let dir = tempfile::tempdir().unwrap();
     let cfg_path = dir.path().join("config.toml");
     let mut cfg = forgust_runner::register::register(&cfg_path, &srv.base, &token, None).await.unwrap();
+    // a second runner of the project, never started: the caches are worth sharing
+    let standby = owner.ok_post(&format!("/api/v1/projects/{project}/runners"), json!({ "description": "standby" })).await;
+    let standby_token = standby["token"].as_str().unwrap();
+    // its own folder: registering writes the key next to the config
+    let standby_dir = tempfile::tempdir().unwrap();
+    forgust_runner::register::register(&standby_dir.path().join("config.toml"), &srv.base, standby_token, None).await.unwrap();
     cfg.docker.slots = 4;
     cfg.docker.agent = Some(agent);
     cfg.docker.network_mode = Some(std::env::var("FORGUST_TEST_RUNNER_NETWORK").unwrap_or_else(|_| "host".into()));

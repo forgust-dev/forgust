@@ -16,8 +16,8 @@ use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post, put};
 use forgust_db::ci::Build;
 use forgust_runner_protocol::transfer::{
-    CACHE_KEY_HEADER, JOB_TOKEN_HEADER, MAX_FALLBACK_KEY_LEN, MAX_FALLBACK_KEYS, UploadRequest, UploadTicket, cache_key_protected,
-    cache_key_scope,
+    CACHE_KEY_HEADER, CACHE_LOCAL_HEADER, JOB_TOKEN_HEADER, MAX_FALLBACK_KEY_LEN, MAX_FALLBACK_KEYS, UploadRequest, UploadTicket,
+    cache_key_protected, cache_key_scope,
 };
 use futures::StreamExt;
 
@@ -100,6 +100,14 @@ async fn start_upload(State(state): State<AppState>, Path(id): Path<i64>, header
         }
         UploadRequest::Cache { key, size, sha256 } => {
             check_cache_key(&state, &b, key).await?;
+            // worth keeping here only if another runner could take the project's jobs
+            if let Some(runner) = b.runner_id
+                && !forgust_db::ci::other_runner_could_take(&state.db, b.id, runner).await.map_err(internal)?
+            {
+                let mut r = StatusCode::NO_CONTENT.into_response();
+                r.headers_mut().insert(CACHE_LOCAL_HEADER, HeaderValue::from_static("1"));
+                return Ok(r);
+            }
             let have = forgust_db::ci_caches::cache_sha256(&state.db, b.project_id, key).await.map_err(internal)?;
             if have.is_some_and(|h| h.eq_ignore_ascii_case(sha256)) {
                 return Ok(StatusCode::NO_CONTENT.into_response());

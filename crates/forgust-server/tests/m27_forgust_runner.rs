@@ -367,6 +367,16 @@ async fn a_runner_without_executor_gets_no_job(pool: sqlx::PgPool) {
     tokio::time::timeout(Duration::from_secs(5), runner).await.unwrap().unwrap().unwrap();
 }
 
+/// Another runner of `project`, registered and never started: one that could
+/// take its jobs, so their caches go to the server. Its own folder, since
+/// registering writes the key next to the config.
+async fn standby_runner(srv: &TestServer, owner: &Client, project: i64) -> i64 {
+    let r = owner.ok_post(&format!("/api/v1/projects/{project}/runners"), json!({ "description": "standby" })).await;
+    let dir = tempfile::tempdir().unwrap();
+    forgust_runner::register::register(&dir.path().join("config.toml"), &srv.base, r["token"].as_str().unwrap(), None).await.unwrap();
+    r["id"].as_i64().unwrap()
+}
+
 /// A registered runner with the fake executor, and a project with a workflow
 /// whose one job pauses: (runner id, project id, executor, stop, the runner task).
 async fn paused_job(
@@ -575,7 +585,9 @@ async fn a_job_transfers_only_what_it_may(pool: sqlx::PgPool) {
     use sha2::Digest;
     let srv = TestServer::start(pool).await;
     let owner = srv.user("alice", false).await;
-    let (_, _, executor, stop, runner, _dir) = paused_job(&srv, &owner).await;
+    let (_, project, executor, stop, runner, _dir) = paused_job(&srv, &owner).await;
+    // a second runner could take the project's jobs: its caches are kept here
+    standby_runner(&srv, &owner, project).await;
     let job = executor.seen.lock().unwrap()[0].clone();
     let protected: bool = sqlx::query_scalar("SELECT protected FROM ci_pipelines").fetch_one(&srv.state.db).await.unwrap();
     let http = reqwest::Client::new();
@@ -1151,4 +1163,40 @@ async fn a_job_that_cant_be_prepared_says_why_in_its_log(pool: sqlx::PgPool) {
 
     stop.send(()).unwrap();
     tokio::time::timeout(Duration::from_secs(5), runner).await.unwrap().unwrap().unwrap();
+}
+
+#[sqlx::test(migrator = "forgust_db::MIGRATOR")]
+async fn a_cache_is_shared_only_when_another_runner_could_use_it(pool: sqlx::PgPool) {
+    use forgust_runner_protocol::transfer::{CACHE_LOCAL_HEADER, JOB_TOKEN_HEADER, scoped_cache_key};
+    let srv = TestServer::start(pool).await;
+    let owner = srv.user("alice", false).await;
+    let (_, project, executor, stop, runner, _dir) = paused_job(&srv, &owner).await;
+    let job = executor.seen.lock().unwrap()[0].clone();
+    let protected: bool = sqlx::query_scalar("SELECT protected FROM ci_pipelines").fetch_one(&srv.state.db).await.unwrap();
+    let http = reqwest::Client::new();
+    let upload = || {
+        http.post(format!("{}/api/runner/v1/jobs/{}/uploads", srv.base.trim_end_matches('/'), job.id))
+            .header(JOB_TOKEN_HEADER, &job.token)
+            .json(&json!({"kind": "cache", "key": scoped_cache_key("deps", protected), "size": 4, "sha256": "00"}))
+            .send()
+    };
+    let kept_here = |r: &reqwest::Response| r.status() == 204 && r.headers().contains_key(CACHE_LOCAL_HEADER);
+
+    // the project's only runner: its caches stay on its host
+    assert!(kept_here(&upload().await.unwrap()));
+
+    // another project's runner, or a paused one of this project, couldn't take its jobs
+    let other = owner.ok_post("/api/v1/projects", json!({ "name": "other" })).await["id"].as_i64().unwrap();
+    standby_runner(&srv, &owner, other).await;
+    let standby = standby_runner(&srv, &owner, project).await;
+    owner.ok_put(&format!("/api/v1/runners/{standby}"), json!({ "paused": true })).await;
+    assert!(kept_here(&upload().await.unwrap()));
+
+    // one that could, connected or not: the server takes it
+    owner.ok_put(&format!("/api/v1/runners/{standby}"), json!({ "paused": false })).await;
+    assert_eq!(upload().await.unwrap().status(), 201);
+
+    executor.release.notify_one();
+    stop.send(()).unwrap();
+    tokio::time::timeout(Duration::from_secs(10), runner).await.unwrap().unwrap().unwrap();
 }
