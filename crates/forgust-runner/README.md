@@ -67,7 +67,7 @@ slots = 4                   # jobs at once; 0 turns the executor off
 # host = "unix:///run/user/1000/podman/podman.sock"   # else DOCKER_HOST, else the local socket
 # agent = "/usr/local/bin/forgust-runner-agent"       # else next to forgust-runner
 pull_policy = "if-not-present"   # or "always", "never"
-# network_mode = "host"     # instead of a network per job; services are then on localhost
+# network_mode = "host"     # instead of the runner's networks; services are then on localhost
 # cpus = "2"                # per job container
 # memory_mb = 4096          # per job container
 
@@ -77,6 +77,11 @@ pull_policy = "if-not-present"   # or "always", "never"
 # max_age_days = 14         # unused this long, they go
 # shared = true             # also keep them on the server, when another runner could take the project's jobs
 ```
+
+Jobs without services share one network per runner, made with traffic
+between its containers turned off: they reach the outside, not each other.
+A job with services gets a network of its own, where they answer to their
+names. On Podman, which can't turn that traffic off, every job gets its own.
 
 ## What a job gets
 

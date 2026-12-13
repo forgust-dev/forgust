@@ -2,13 +2,17 @@
 //!
 //! Per job: the images are pulled, the services start on a network of the
 //! job's own and their health checks pass, then the job's container starts
+//! (a job without services runs on the runner's network for such jobs, where
+//! containers can't reach each other; on Podman, which can't keep them apart,
+//! it gets a network of its own too)
 //! with the step agent as its entrypoint. The agent is copied in through the
 //! engine's API and spoken to over the container's attached stdin and stdout,
 //! so nothing on this machine is bind-mounted: it works the same when the
 //! runner itself runs in a container. The workspace is a volume of the job's.
 //!
 //! Everything a job creates is labelled with the runner and the job, and
-//! removed by label when the job ends (and at start-up, for what a crash left).
+//! removed by label when the job ends (and at start-up, for what a crash left,
+//! the shared network included).
 
 use std::collections::HashMap;
 use std::future::Future;
@@ -43,6 +47,8 @@ use crate::functions::Functions;
 use crate::transfer::{JobRef, Outgoing, Transfers};
 use forgust_runner_protocol::job::MAX_FUNCTIONS;
 
+/// The bridge option that turns off traffic between a network's containers.
+const ICC: &str = "com.docker.network.bridge.enable_icc";
 const LABEL_RUNNER: &str = "dev.forgust.runner";
 const LABEL_JOB: &str = "dev.forgust.job";
 /// After a cancel, how long the agent has to run `when: always` steps.
@@ -54,6 +60,12 @@ pub struct DockerExecutor {
 
 struct Inner {
     docker: Docker,
+    /// The engine can turn off traffic between a network's containers
+    /// (Docker; not Podman), so jobs without services can share one.
+    isolates: bool,
+    /// The jobs' shared network: None until a job needed it, then whether it
+    /// is this runner's own, with traffic between its containers off.
+    shared_net: tokio::sync::Mutex<Option<bool>>,
     cfg: config::Docker,
     runner_id: i64,
     /// The agent's binary, copied into every job.
@@ -76,6 +88,11 @@ impl DockerExecutor {
         }
         .context("connecting to Docker")?;
         let version = docker.version().await.context("Docker isn't reachable (is it running, and may this user use its socket?)")?;
+        // netavark's bridges have no switch for traffic between their containers
+        let podman = version.components.iter().flatten().any(|c| c.name.contains("Podman"));
+        if podman && d.network_mode.is_none() {
+            info!("Podman can't keep a network's containers apart: every job gets a network of its own");
+        }
         let agent_path = match &d.agent {
             Some(p) => p.clone(),
             None => default_agent_path()?,
@@ -98,7 +115,17 @@ impl DockerExecutor {
         let agent_tar = agent_tar(&agent).context("archiving the step agent")?.into();
         let transfers = Arc::new(Transfers::new(cfg).context("preparing the cache directory")?);
         let functions = Arc::new(Functions::new(cfg).context("preparing the functions' directory")?);
-        let inner = Inner { docker, cfg: d.clone(), runner_id: cfg.runner_id, agent_tar, nano_cpus, transfers, functions };
+        let inner = Inner {
+            docker,
+            isolates: !podman,
+            shared_net: Default::default(),
+            cfg: d.clone(),
+            runner_id: cfg.runner_id,
+            agent_tar,
+            nano_cpus,
+            transfers,
+            functions,
+        };
         inner.remove_labelled(&format!("{LABEL_RUNNER}={}", cfg.runner_id)).await;
         Ok(Self { inner: Arc::new(inner) })
     }
@@ -268,9 +295,16 @@ impl Inner {
         }
 
         let prefix = format!("forgust-job-{}", job.id);
-        let (network, own_network) = match &self.cfg.network_mode {
-            Some(mode) => (mode.clone(), false),
-            None => {
+        // no service to reach by alias: the shared network spares creating and
+        // removing one
+        let shared = match &self.cfg.network_mode {
+            None if job.services.is_empty() && self.isolates => self.shared_network().await?,
+            _ => None,
+        };
+        let (network, own_network) = match (&self.cfg.network_mode, shared) {
+            (Some(mode), _) => (mode.clone(), false),
+            (None, Some(name)) => (name, false),
+            (None, None) => {
                 let name = format!("{prefix}-net");
                 self.docker
                     .create_network(NetworkCreateRequest { name: name.clone(), labels: Some(self.labels(job)), ..Default::default() })
@@ -300,6 +334,46 @@ impl Inner {
         }
 
         self.run_agent(job, &prefix, &network, &volume, log, &mut cancel).await
+    }
+
+    /// The network of jobs without services: traffic between its containers
+    /// is off, so they reach the outside, not each other. Made by the first
+    /// job that needs it, then kept; None when a network of that name isn't
+    /// this runner's or lets containers talk (made by hand, or left over):
+    /// each job then gets its own.
+    async fn shared_network(&self) -> Result<Option<String>, Failure> {
+        let name = self.shared_network_name();
+        let mut state = self.shared_net.lock().await;
+        if let Some(usable) = *state {
+            return Ok(usable.then_some(name));
+        }
+        let label = (LABEL_RUNNER.to_string(), self.runner_id.to_string());
+        let request = NetworkCreateRequest {
+            name: name.clone(),
+            // the runner's label only: a job's removal leaves it, the start-up sweep doesn't
+            labels: Some(HashMap::from([label.clone()])),
+            options: Some(HashMap::from([(ICC.to_string(), "false".to_string())])),
+            ..Default::default()
+        };
+        let usable = match self.docker.create_network(request).await {
+            Ok(_) => true,
+            Err(bollard::errors::Error::DockerResponseServerError { status_code: 409, .. }) => {
+                let n = self.docker.inspect_network(&name, None).await.map_err(|e| system(format!("inspecting the jobs' network: {e}")))?;
+                let ours = n.labels.unwrap_or_default().get(&label.0) == Some(&label.1)
+                    && n.options.unwrap_or_default().get(ICC).map(String::as_str) == Some("false");
+                if !ours {
+                    warn!(network = %name, "a network of that name isn't this runner's, or lets its containers talk: each job gets its own");
+                }
+                ours
+            }
+            Err(e) => return Err(system(format!("creating the jobs' network: {e}"))),
+        };
+        *state = Some(usable);
+        Ok(usable.then_some(name))
+    }
+
+    fn shared_network_name(&self) -> String {
+        format!("forgust-runner-{}-jobs", self.runner_id)
     }
 
     async fn pull(&self, image: &Image, log: &Log) -> Result<(), Failure> {
@@ -501,7 +575,15 @@ impl Inner {
             ..Default::default()
         };
         let options = CreateContainerOptions { name: Some(name.clone()), ..Default::default() };
-        self.docker.create_container(Some(options), body).await.map_err(|e| system(format!("creating the job's container: {e}")))?;
+        if let Err(e) = self.docker.create_container(Some(options.clone()), body.clone()).await {
+            // the shared network was removed meanwhile (`docker network prune`): made again, once
+            if !(network == self.shared_network_name() && e.to_string().contains("not found")) {
+                return Err(system(format!("creating the job's container: {e}")));
+            }
+            *self.shared_net.lock().await = None;
+            self.shared_network().await?;
+            self.docker.create_container(Some(options), body).await.map_err(|e| system(format!("creating the job's container: {e}")))?;
+        }
         self.docker
             .upload_to_container(
                 &name,

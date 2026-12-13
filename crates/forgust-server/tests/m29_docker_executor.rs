@@ -603,3 +603,131 @@ jobs:
     stop.send(()).unwrap();
     tokio::time::timeout(Duration::from_secs(30), runner).await.unwrap().unwrap().unwrap();
 }
+
+/// The engine's command line: whether it succeeded, and its output.
+async fn engine(args: &[&str]) -> (bool, String) {
+    let out = tokio::process::Command::new(cli()).args(args).output().await.unwrap();
+    (out.status.success(), format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr)).trim().to_string())
+}
+
+#[sqlx::test(migrator = "forgust_db::MIGRATOR")]
+async fn jobs_without_services_share_a_network_where_they_cant_reach_each_other(pool: sqlx::PgPool) {
+    if !enabled() {
+        return;
+    }
+    let _turn = ENGINE.lock().await;
+    let agent = tokio::task::spawn_blocking(agent).await.unwrap();
+    let srv = TestServer::start(pool).await;
+    let owner = srv.user("alice", false).await;
+    let (project, runner_id, token) = project_runner(&owner, "docker").await;
+
+    // the engine's own networks this time, not the host's
+    let dir = tempfile::tempdir().unwrap();
+    let cfg_path = dir.path().join("config.toml");
+    let mut cfg = forgust_runner::register::register(&cfg_path, &srv.base, &token, None).await.unwrap();
+    cfg.docker.slots = 3;
+    cfg.docker.agent = Some(agent);
+    cfg.docker.pull_policy = PullPolicy::IfNotPresent;
+    cfg.cache.dir = Some(dir.path().join("cache"));
+    cfg.save(&cfg_path).unwrap();
+    let cfg = RunnerConfig::load(&cfg_path).unwrap();
+    let executor: Arc<dyn forgust_runner::executor::Executor> =
+        Arc::new(forgust_runner::docker::DockerExecutor::connect(&cfg).await.unwrap());
+    let (stop, stopped) = tokio::sync::oneshot::channel::<()>();
+    let runner = tokio::spawn(forgust_runner::connection::run_with(cfg, Some(executor), async {
+        let _ = stopped.await;
+    }));
+    eventually("the runner to connect", Duration::from_secs(10), || async {
+        srv.state.forgust_runners.is_connected(runner_id).then_some(())
+    })
+    .await;
+
+    let image = env_or("FORGUST_TEST_SERVICE_IMAGE", "valkey/valkey:9.2.0-alpine");
+    let workflow = format!(
+        r#"on: push
+defaults: {{ image: "{image}" }}
+jobs:
+  listen:
+    checkout: false
+    steps: [{{ run: "timeout 30 nc -l -p 9000 -e echo hi || true" }}]
+  probe:
+    checkout: false
+    steps: [{{ run: sleep 30 }}]
+  with-service:
+    checkout: false
+    services:
+      db:
+        image: "{image}"
+        health: {{ cmd: valkey-cli ping, interval: 200ms, retries: 100 }}
+    steps: [{{ run: valkey-cli -h db ping }}]
+"#
+    );
+    let work = srv.work_dir("app");
+    must(git(&work, &["init", "-q", "-b", "main"]).await);
+    commit_file(&work, ".forgust/workflows/ci.yml", &workflow, "ci").await;
+    must(git(&work, &["push", "-q", &srv.http_url("alice", "alice/app"), "main"]).await);
+
+    // both service-less jobs running: on which network, at which address
+    let builds = || async {
+        let pipeline: Option<i64> = sqlx::query_scalar("SELECT id FROM ci_pipelines WHERE project_id = $1")
+            .bind(project)
+            .fetch_optional(&srv.state.db)
+            .await
+            .unwrap();
+        forgust_db::ci::builds_of_pipeline(&srv.state.db, pipeline?).await.ok()
+    };
+    let id = |bs: &[forgust_db::ci::Build], name: &str| bs.iter().find(|b| b.name == name).unwrap().id;
+    let bs = eventually("the jobs", Duration::from_secs(60), || async { builds().await.filter(|b| b.len() == 3) }).await;
+    let (listen, probe) = (format!("forgust-job-{}-main", id(&bs, "listen")), format!("forgust-job-{}-main", id(&bs, "probe")));
+    let nets = "{{range $k, $v := .NetworkSettings.Networks}}{{$k}} {{$v.IPAddress}}{{end}}";
+    let ((listen_net, listen_ip), (probe_net, _)) = eventually("both jobs to run", Duration::from_secs(120), || async {
+        let mut found = vec![];
+        for c in [&listen, &probe] {
+            let (ok, out) = engine(&["inspect", "-f", nets, c]).await;
+            let (net, ip) = out.split_once(' ')?;
+            if !ok || ip.is_empty() {
+                return None;
+            }
+            found.push((net.to_owned(), ip.to_owned()));
+        }
+        let probe = found.pop()?;
+        Some((found.pop()?, probe))
+    })
+    .await;
+
+    if cli() == "podman" {
+        // Podman can't keep a network's containers apart: a network each
+        assert_ne!(listen_net, probe_net);
+    } else {
+        let shared = format!("forgust-runner-{runner_id}-jobs");
+        assert_eq!((listen_net.as_str(), probe_net.as_str()), (shared.as_str(), shared.as_str()));
+        // one job can't reach the other, which listens (as it shows itself after)
+        let reach = |c: String, host: String| async move {
+            eventually("nc in the job", Duration::from_secs(20), || async {
+                let (_, out) = engine(&["exec", &c, "nc", "-w", "3", &host, "9000"]).await;
+                (!out.contains("No such container") && !out.contains("is not running")).then_some(out)
+            })
+            .await
+        };
+        let across = reach(probe.clone(), listen_ip.clone()).await;
+        assert!(!across.contains("hi"), "the probe reached the listener: {across}");
+        let itself = reach(listen.clone(), "127.0.0.1".into()).await;
+        assert!(itself.contains("hi"), "the listener wasn't listening: {itself}");
+    }
+
+    let bs = eventually("the jobs to end", Duration::from_secs(120), || async { builds().await.filter(|b| b.iter().all(ended)) }).await;
+    for b in &bs {
+        let trace = owner.ok_get(&format!("/api/v1/projects/{project}/jobs/{}/trace", b.id)).await;
+        let log = plain_log(trace["content"].as_str().unwrap());
+        assert_eq!(b.status, "success", "{}: {log}", b.name);
+        // a service still answers to its name, on the job's own network
+        if b.name == "with-service" {
+            assert!(log.contains("PONG"), "{log}");
+        }
+    }
+
+    stop.send(()).unwrap();
+    tokio::time::timeout(Duration::from_secs(30), runner).await.unwrap().unwrap().unwrap();
+    // kept between jobs; a runner's next start removes it, the test does now
+    let _ = engine(&["network", "rm", &format!("forgust-runner-{runner_id}-jobs")]).await;
+}
