@@ -765,7 +765,7 @@ function MapView({ ctx, gitRef, map, lay, found, words }: { ctx: Ctx; gitRef: st
                   </span>
                 ))}
                 {touched.data.blocks.length > 8 && `, and ${touched.data.blocks.length - 8} more`}
-                {apis.map((k) => (
+                {apis.slice(0, 8).map((k) => (
                   <span key={k.path}>
                     {" · "}
                     {{ added: "adds", removed: "removes", changed: "changes" }[k.how]} the API <PathCode text={k.path} />
@@ -787,6 +787,7 @@ function MapView({ ctx, gitRef, map, lay, found, words }: { ctx: Ctx; gitRef: st
                     })}
                   </span>
                 ))}
+                {apis.length > 8 && ` · and ${plural(apis.length - 8, "more API")}`}
               </span>
               {(touched.data.blocks.length > 0 || readers.length > 0) && (
                 <button type="button" className={`btn small${chain ? " on" : ""}`} aria-pressed={chain} onClick={() => setChain(!chain)}>

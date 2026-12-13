@@ -8750,8 +8750,9 @@ export interface components {
             title: string;
         };
         /**
-         * @description What a merge request changes to a contract the repository keeps in a file: the description of
-         *     an API, which blocks other than the one serving it are written against.
+         * @description What a merge request changes to a contract the repository keeps in a file, which blocks other
+         *     than the one serving it are written against: an API's OpenAPI description, a `.proto`, a
+         *     GraphQL schema.
          */
         MapContractChange: {
             added: components["schemas"]["MapContractElement"][];
@@ -8764,7 +8765,8 @@ export interface components {
             path: string;
             /**
              * @description The blocks that read it: whose manifest names its file (a package.json script that
-             *     generates a client from it). For one removed, those that read it before.
+             *     generates a client from it), or a generator's configuration (a build.rs, a codegen.yml).
+             *     For one removed, those that read it before.
              */
             readers: string[];
             /** @description Of one changed, the elements it removes, by kind (operations first): at most 100 of each. */
@@ -8773,9 +8775,14 @@ export interface components {
         /** @description A part of a contract its readers may count on. */
         MapContractElement: {
             kind: components["schemas"]["MapContractElementKind"];
-            /** @description An operation's method and path (`GET /pets/{id}`), a schema's name, a field's, a value's. */
+            /**
+             * @description An operation's method and path (`GET /pets/{id}`), or its kind and name (`rpc
+             *     Payments.Charge`, `query orders`); a schema's name (a type's: `Order.Line`, nested in
+             *     `Order`), a field's, a value's; a `.proto`'s fields and values with their number (`amount =
+             *     2`).
+             */
             name: string;
-            /** @description The schema of a field or a value. */
+            /** @description The schema (the type) of a field or a value. */
             schema?: string | null;
         };
         /** @enum {string} */
@@ -8786,7 +8793,7 @@ export interface components {
          */
         MapContractHow: "added" | "removed" | "changed";
         /** @enum {string} */
-        MapContractKind: "openapi";
+        MapContractKind: "openapi" | "proto" | "graphql";
         /**
          * @description What the commits of the default branch changed to the map, as the map jobs read it. Empty
          *     until one has (the Smart View off, or no job of the default branch since it came).

@@ -377,8 +377,9 @@ pub struct MapChanges {
     pub contracts: Vec<MapContractChange>,
 }
 
-/// What a merge request changes to a contract the repository keeps in a file: the description of
-/// an API, which blocks other than the one serving it are written against.
+/// What a merge request changes to a contract the repository keeps in a file, which blocks other
+/// than the one serving it are written against: an API's OpenAPI description, a `.proto`, a
+/// GraphQL schema.
 #[derive(Serialize, ToSchema)]
 pub struct MapContractChange {
     /// Its file.
@@ -386,7 +387,8 @@ pub struct MapContractChange {
     pub kind: MapContractKind,
     pub how: MapContractHow,
     /// The blocks that read it: whose manifest names its file (a package.json script that
-    /// generates a client from it). For one removed, those that read it before.
+    /// generates a client from it), or a generator's configuration (a build.rs, a codegen.yml).
+    /// For one removed, those that read it before.
     pub readers: Vec<String>,
     /// Of one changed, the elements it removes, by kind (operations first): at most 100 of each.
     pub removed: Vec<MapContractElement>,
@@ -401,6 +403,11 @@ pub struct MapContractChange {
 pub enum MapContractKind {
     /// An OpenAPI description (Swagger, for its version 2).
     Openapi,
+    /// A Protocol Buffers file (`.proto`): gRPC's services, and the messages they exchange. Its
+    /// messages and enums are its types (`schema` elements).
+    Proto,
+    /// A GraphQL schema: its root types' fields are its operations (`query orders`).
+    Graphql,
 }
 
 /// Added or removed whole (its file), or changed.
@@ -416,9 +423,12 @@ pub enum MapContractHow {
 #[derive(Serialize, ToSchema)]
 pub struct MapContractElement {
     pub kind: MapContractElementKind,
-    /// An operation's method and path (`GET /pets/{id}`), a schema's name, a field's, a value's.
+    /// An operation's method and path (`GET /pets/{id}`), or its kind and name (`rpc
+    /// Payments.Charge`, `query orders`); a schema's name (a type's: `Order.Line`, nested in
+    /// `Order`), a field's, a value's; a `.proto`'s fields and values with their number (`amount =
+    /// 2`).
     pub name: String,
-    /// The schema of a field or a value.
+    /// The schema (the type) of a field or a value.
     pub schema: Option<String>,
 }
 
@@ -452,6 +462,8 @@ fn contract_change(c: forgust_assay::ContractChange) -> MapContractChange {
         path: c.path,
         kind: match c.kind {
             forgust_assay::ContractKind::Openapi => MapContractKind::Openapi,
+            forgust_assay::ContractKind::Proto => MapContractKind::Proto,
+            forgust_assay::ContractKind::Graphql => MapContractKind::Graphql,
         },
         how: match c.how {
             forgust_assay::ContractHow::Added => MapContractHow::Added,

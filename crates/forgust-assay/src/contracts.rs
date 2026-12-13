@@ -1,9 +1,10 @@
-//! The contracts a repository keeps in files: the OpenAPI description of an API, which other
-//! blocks than the one serving it are written against. Nothing is declared: a contract is told by
-//! its file's name (`openapi`, `swagger`) and confirmed by its text. It is read for its elements
-//! (its operations, its schemas, their fields and values) so that two commits' can be compared,
-//! and the blocks that read it are found by the files naming it: a package.json whose script
-//! generates a client from it, a Dockerfile that copies it.
+//! The contracts a repository keeps in files, which other blocks than the one serving them are
+//! written against: an API's OpenAPI description, the Protocol Buffers files of gRPC services, a
+//! GraphQL schema. Nothing is declared: a contract is told by its file's name (`openapi`,
+//! `swagger`, `.proto`, `.graphql`) and confirmed by its text. It is read for its elements (its
+//! operations, its types, their fields and values) so that two commits' can be compared, and the
+//! blocks that read it are found by the files naming it: a package.json whose script generates a
+//! client from it, a Dockerfile that copies it, a build.rs that compiles it.
 
 use std::collections::{BTreeSet, HashMap, HashSet};
 
@@ -12,6 +13,11 @@ use serde_json::Value;
 use crate::detect::{dir_of, file_name, join};
 use crate::{Block, Contract, ContractKind, Element, ElementKind};
 
+#[cfg(feature = "contracts")]
+mod graphql;
+#[cfg(feature = "contracts")]
+mod proto;
+
 /// A contract's file past this size is not read: comparing it would take too long.
 pub const MAX_BYTES: usize = 8 << 20;
 /// An OpenAPI path item's operations; its other keys (`parameters`, `servers`…) are none.
@@ -19,20 +25,51 @@ const METHODS: &[&str] = &["get", "put", "post", "delete", "options", "head", "p
 /// How deep the schemas composing another (`allOf`…) are followed for its fields.
 const MAX_DEPTH: usize = 8;
 
-/// Whether a file may be a contract, by its name: an OpenAPI or Swagger description in JSON or
-/// YAML, out of the folders left out of every map. Its text is read where assay reads a clone
-/// (a folder, the history), not among what a forge hands over ([`crate::reads`]).
+/// Whether a file may be a contract, by its name: see [`kind_named`].
 pub fn named(path: &str) -> bool {
+    kind_named(path).is_some()
+}
+
+/// What a file may be the contract of, by its name: an OpenAPI or Swagger description in JSON or
+/// YAML, a Protocol Buffers file, a GraphQL document (a schema, or a client's operations, which
+/// its text tells apart); out of the folders left out of every map. Its text is read where assay
+/// reads a clone (a folder, the history), not among what a forge hands over ([`crate::reads`]).
+pub(crate) fn kind_named(path: &str) -> Option<ContractKind> {
     let name = file_name(path).to_ascii_lowercase();
-    (name.contains("openapi") || name.contains("swagger"))
-        && [".json", ".yaml", ".yml"].iter().any(|e| name.ends_with(e))
-        && !crate::files::excluded_by_default(path)
+    let kind = if (name.contains("openapi") || name.contains("swagger")) && [".json", ".yaml", ".yml"].iter().any(|e| name.ends_with(e)) {
+        ContractKind::Openapi
+    } else if name.ends_with(".proto") {
+        ContractKind::Proto
+    } else if [".graphql", ".graphqls", ".gql"].iter().any(|e| name.ends_with(e)) {
+        ContractKind::Graphql
+    } else {
+        return None;
+    };
+    (!crate::files::excluded_by_default(path)).then_some(kind)
+}
+
+/// Whether a file configures a generator, which may name the contract it generates code from:
+/// Rust's build script (tonic and prost compile the `.proto` files it names), GraphQL Code
+/// Generator's configuration (one of several too: `codegen-staging.ts`), the GraphQL config's,
+/// genqlient's (Go), Apollo's and Relay's. Not buf's, which names a folder, nor gqlgen's, whose
+/// schema is a pattern (`graph/*.graphqls`). A manifest says so too ([`crate::detect::reads`]).
+pub(crate) fn configures_generator(path: &str) -> bool {
+    const NAMED: &[&str] =
+        &["codegen", ".codegenrc", ".graphqlrc", "graphql.config", ".graphqlconfig", "genqlient", "apollo.config", "relay.config"];
+    const WRITTEN: &[&str] = &["yml", "yaml", "json", "js", "cjs", "mjs", "ts", "cts", "mts"];
+    let name = file_name(path);
+    let written = |rest: &str| rest.rsplit_once('.').is_some_and(|(_, e)| WRITTEN.contains(&e));
+    let named = name == "build.rs"
+        || [".codegenrc", ".graphqlrc", ".graphqlconfig"].contains(&name)
+        || NAMED.iter().any(|n| name.strip_prefix(n).and_then(|e| e.strip_prefix('.')).is_some_and(|e| WRITTEN.contains(&e)))
+        || name.strip_prefix("codegen").is_some_and(|rest| rest.starts_with(['-', '_', '.']) && written(rest));
+    named && !crate::files::excluded_by_default(path)
 }
 
 /// The contracts among `listed` (the files not left out), and the files named as contracts that
 /// could not be read: too large, a text that does not parse, or none at hand (a link, which git
-/// keeps as no text while a folder's reader follows it; a forge's own map). Those are compared
-/// with nothing, rather than told gone or new.
+/// keeps as no text while a folder's reader follows it; a forge's own map, whose assay reads no
+/// `.proto` nor GraphQL either). Those are compared with nothing, rather than told gone or new.
 pub(crate) fn find(
     listed: &[String],
     texts: &HashMap<String, String>,
@@ -42,37 +79,41 @@ pub(crate) fn find(
     cache: &mut Cache,
 ) -> (Vec<Contract>, Vec<String>) {
     let files: HashSet<&str> = listed.iter().map(String::as_str).collect();
+    // the files that may name a contract, sorted once for them all: the files in the map only, not
+    // one assay.toml leaves out (a repository may hold thousands of `.proto` files)
+    let mut citing: Vec<&str> =
+        texts.keys().map(String::as_str).filter(|f| files.contains(f) && crate::detect::cites_contracts(f)).collect();
+    citing.sort_unstable();
     let mut found = Vec::new();
     let mut unread = Vec::new();
     cache.0.retain(|path, _| files.contains(path.as_str()));
-    for path in listed.iter().filter(|p| named(p)) {
-        let Some(text) = texts.get(path) else {
+    for path in listed {
+        let Some(kind) = kind_named(path) else { continue };
+        // a forge's own build reads no `.proto` nor GraphQL: unread, as a file without text
+        let readable = kind == ContractKind::Openapi || cfg!(feature = "contracts");
+        let Some(text) = texts.get(path).filter(|_| readable) else {
             unread.push(path.clone());
             continue;
         };
         if text.len() > MAX_BYTES {
-            warnings.push(format!(
-                "{path}: too large to compare as an API description ({} MiB, at most {})",
-                text.len() >> 20,
-                MAX_BYTES >> 20
-            ));
+            warnings.push(format!("{path}: too large to compare as a contract ({} MiB, at most {})", text.len() >> 20, MAX_BYTES >> 20));
             unread.push(path.clone());
             continue;
         }
-        let elements = match cache.read(path, text) {
+        let elements = match cache.read(path, kind, text) {
             Ok(Some(elements)) => elements.clone(),
             Ok(None) => continue,
-            Err(e) => {
-                warnings.push(format!("{path}: does not parse: {e}"));
+            Err(why) => {
+                warnings.push(format!("{path}: {why}"));
                 unread.push(path.clone());
                 continue;
             }
         };
         let count = |k: ElementKind| elements.iter().filter(|e| e.kind == k).count();
         found.push(Contract {
-            readers: readers(path, &files, texts, blocks, &of),
+            readers: readers(path, &citing, &files, texts, blocks, &of),
             path: path.clone(),
-            kind: ContractKind::Openapi,
+            kind,
             operations: count(ElementKind::Operation),
             schemas: count(ElementKind::Schema),
             elements,
@@ -81,27 +122,46 @@ pub(crate) fn find(
     (found, unread)
 }
 
-/// What each description's text was read as, kept while the text stays the same: the history maps
-/// one commit after the other, and most leave the descriptions as they were.
+/// What each contract's text was read as, kept while the text stays the same: the history maps
+/// one commit after the other, and most leave the contracts as they were.
 #[derive(Default)]
 pub(crate) struct Cache(HashMap<String, (String, Read)>);
 
-/// A description's text, read: its elements, none when it is no OpenAPI description, or why it
-/// does not parse.
+/// A contract's text, read: its elements; none when it is no contract (a JSON file that is no
+/// OpenAPI description, a client's GraphQL operations, a `.proto` that declares nothing); or why
+/// it could not be read, as a warning says it after the file's path.
 type Read = Result<Option<BTreeSet<Element>>, String>;
 
 impl Cache {
-    fn read(&mut self, path: &str, text: &str) -> &Read {
+    fn read(&mut self, path: &str, kind: ContractKind, text: &str) -> &Read {
         if !self.0.get(path).is_some_and(|(kept, _)| kept == text) {
-            let parsed = if path.to_ascii_lowercase().ends_with(".json") {
-                serde_json::from_str(text).map_err(|e| e.to_string())
-            } else {
-                crate::yaml::parse(text)
+            let read = match kind {
+                ContractKind::Openapi => {
+                    let parsed = if path.to_ascii_lowercase().ends_with(".json") {
+                        serde_json::from_str(text).map_err(|e| e.to_string())
+                    } else {
+                        crate::yaml::parse(text)
+                    };
+                    parsed.map(|v| openapi(&v)).map_err(|e| format!("does not parse: {e}"))
+                }
+                #[cfg(feature = "contracts")]
+                ContractKind::Proto => proto::read(path, text),
+                #[cfg(feature = "contracts")]
+                ContractKind::Graphql => graphql::read(text),
+                // [`find`] leaves them unread
+                #[cfg(not(feature = "contracts"))]
+                ContractKind::Proto | ContractKind::Graphql => Ok(None),
             };
-            self.0.insert(path.to_string(), (text.to_string(), parsed.map(|v| openapi(&v))));
+            self.0.insert(path.to_string(), (text.to_string(), read));
         }
         &self.0[path].1
     }
+}
+
+/// The line of `text` its byte `at` is on, from 1.
+#[cfg(feature = "contracts")]
+fn line_of(text: &str, at: usize) -> usize {
+    text.as_bytes()[..at.min(text.len())].iter().filter(|b| **b == b'\n').count() + 1
 }
 
 /// The elements of an OpenAPI description (version 3, or Swagger 2); none when `v` is no such
@@ -159,23 +219,21 @@ fn parts(s: &Value, fields: &mut BTreeSet<String>, values: &mut BTreeSet<String>
     }
 }
 
-/// The blocks that read the contract at `path`: those whose manifest names it. A file that is no
-/// block's manifest speaks for the block holding it; one several blocks share (a compose file)
-/// for none, since it does not say which. CI configurations are left out: a job that checks the
-/// description reads none of it for a block.
+/// The blocks that read the contract at `path`: those whose manifest names it, or a generator's
+/// configuration ([`configures_generator`]). A file that is no block's manifest speaks for the
+/// block holding it; one several blocks share (a compose file) for none, since it does not say
+/// which. CI configurations are left out: a job that checks the contract reads none of it for a
+/// block.
 fn readers(
     path: &str,
+    citing: &[&str],
     files: &HashSet<&str>,
     texts: &HashMap<String, String>,
     blocks: &[Block],
     of: &impl Fn(&str) -> Option<usize>,
 ) -> Vec<String> {
     let mut out: Vec<String> = Vec::new();
-    // the files in the map only: not one assay.toml leaves out
-    let mut citing: Vec<&String> =
-        texts.keys().filter(|f| *f != path && files.contains(f.as_str()) && crate::detect::cites_contracts(f)).collect();
-    citing.sort();
-    for f in citing {
+    for &f in citing.iter().filter(|f| **f != path) {
         if !cites(&texts[f], &dir_of(f), path, files) {
             continue;
         }
@@ -304,10 +362,56 @@ mod tests {
     #[test]
     fn contracts_are_named_so() {
         for yes in ["openapi.json", "api/openapi.yaml", "docs/swagger.yml", "spec/public-openapi.v2.json", "Swagger.JSON"] {
-            assert!(named(yes), "{yes}");
+            assert_eq!(kind_named(yes), Some(ContractKind::Openapi), "{yes}");
         }
-        for no in ["openapi.ts", "api.yaml", "web/node_modules/x/openapi.json", "fixtures/openapi.json"] {
+        for yes in ["protos/demo.proto", "Cart.PROTO"] {
+            assert_eq!(kind_named(yes), Some(ContractKind::Proto), "{yes}");
+        }
+        for yes in ["schema.graphql", "graph/schema.graphqls", "web/src/queries.gql"] {
+            assert_eq!(kind_named(yes), Some(ContractKind::Graphql), "{yes}");
+        }
+        for no in [
+            "openapi.ts",
+            "api.yaml",
+            "web/node_modules/x/openapi.json",
+            "fixtures/openapi.json",
+            "third_party/googleapis/google/api/http.proto",
+            "schema.graphql.ts",
+        ] {
             assert!(!named(no), "{no}");
+        }
+    }
+
+    #[test]
+    fn generators_are_configured_so() {
+        for yes in [
+            "build.rs",
+            "crates/api/build.rs",
+            "codegen.yml",
+            "web/codegen.ts",
+            "codegen-staging.ts",
+            "codegen.main.yml",
+            ".graphqlrc",
+            ".graphqlrc.yaml",
+            "graphql.config.json",
+            "genqlient.yaml",
+            "apollo.config.js",
+            "relay.config.mjs",
+        ] {
+            assert!(configures_generator(yes), "{yes}");
+        }
+        for no in [
+            "codegen.go",
+            "src/codegen.rs",
+            "codegen",
+            "codegen-main",
+            "codegenerator.ts",
+            "buf.gen.yaml",
+            "gqlgen.yml",
+            "build.rs.bak",
+            "vendor/x/build.rs",
+        ] {
+            assert!(!configures_generator(no), "{no}");
         }
     }
 
@@ -335,6 +439,58 @@ mod tests {
         assert_eq!((c.path.as_str(), c.operations, c.schemas), ("api/openapi.yaml", 1, 0));
         let docs = map.blocks.iter().find(|b| b.manifests.iter().any(|m| m == "docs/Dockerfile")).unwrap();
         assert_eq!(c.readers, [docs.id.clone(), "web".to_string()], "{:?}", map.blocks.iter().map(|b| &b.id).collect::<Vec<_>>());
+    }
+
+    /// A `.proto` a crate's build.rs compiles and a GraphQL schema a web app's codegen.yml generates
+    /// its types from: each read by the block holding the file that names it. A client's queries
+    /// are no contract, and nothing is said of them.
+    #[cfg(feature = "contracts")]
+    #[test]
+    fn the_blocks_that_read_a_proto_file_or_a_graphql_schema() {
+        let texts: HashMap<String, String> = [
+            ("proto/shop.proto", "syntax = \"proto3\";\nservice Shop { rpc Pay(Req) returns (Req); }\nmessage Req { string id = 1; }\n"),
+            ("crates/api/Cargo.toml", "[package]\nname = \"api\"\n"),
+            ("crates/api/build.rs", "fn main() {\n    tonic_build::compile_protos(\"../../proto/shop.proto\").unwrap();\n}\n"),
+            ("schema.graphql", "type Query { orders: [Order] }\ntype Order { id: ID! }\n"),
+            ("web/package.json", r#"{ "name": "web" }"#),
+            ("web/codegen.yml", "schema: ../schema.graphql\ndocuments: src/**/*.graphql\n"),
+            ("web/src/orders.graphql", "query Orders { orders { id } }\n"),
+            ("web/src/broken.graphql", "query Broken { orders {\n"),
+        ]
+        .into_iter()
+        .map(|(p, t)| (p.to_string(), t.to_string()))
+        .collect();
+        let mut files: Vec<String> = texts.keys().cloned().collect();
+        files.sort();
+        let map = crate::map_snapshot(&crate::Snapshot { name: "shop".into(), files, texts, ..Default::default() }).unwrap();
+        let found: Vec<(&str, ContractKind, usize, usize, Vec<String>)> =
+            map.contracts.iter().map(|c| (c.path.as_str(), c.kind, c.operations, c.schemas, c.readers.clone())).collect();
+        assert_eq!(
+            found,
+            [
+                ("proto/shop.proto", ContractKind::Proto, 1, 1, vec!["api".to_string()]),
+                ("schema.graphql", ContractKind::Graphql, 1, 1, vec!["web".to_string()]),
+            ]
+        );
+        assert!(map.unread_contracts.is_empty(), "{:?}", map.unread_contracts);
+        assert!(map.warnings.is_empty(), "{:?}", map.warnings);
+    }
+
+    /// The forge's own assay reads no `.proto` nor GraphQL: they are compared with nothing, without
+    /// a word, as files whose text it does not have.
+    #[cfg(not(feature = "contracts"))]
+    #[test]
+    fn without_the_feature_a_proto_file_is_not_read() {
+        let texts: HashMap<String, String> =
+            [("shop.proto", "syntax = \"proto3\";\nmessage A { string a = 1; }\n"), ("schema.graphql", "type Query { a: Int }\n")]
+                .into_iter()
+                .map(|(p, t)| (p.to_string(), t.to_string()))
+                .collect();
+        let files: Vec<String> = vec!["schema.graphql".into(), "shop.proto".into()];
+        let map = crate::map_snapshot(&crate::Snapshot { name: "shop".into(), files, texts, ..Default::default() }).unwrap();
+        assert!(map.contracts.is_empty());
+        assert_eq!(map.unread_contracts, ["schema.graphql", "shop.proto"]);
+        assert!(map.warnings.is_empty(), "{:?}", map.warnings);
     }
 
     fn files<'a>(list: &[&'a str]) -> HashSet<&'a str> {

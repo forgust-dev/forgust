@@ -18429,7 +18429,7 @@
       },
       "MapContractChange": {
         "type": "object",
-        "description": "What a merge request changes to a contract the repository keeps in a file: the description of\nan API, which blocks other than the one serving it are written against.",
+        "description": "What a merge request changes to a contract the repository keeps in a file, which blocks other\nthan the one serving it are written against: an API's OpenAPI description, a `.proto`, a\nGraphQL schema.",
         "required": [
           "path",
           "kind",
@@ -18471,7 +18471,7 @@
             "items": {
               "type": "string"
             },
-            "description": "The blocks that read it: whose manifest names its file (a package.json script that\ngenerates a client from it). For one removed, those that read it before."
+            "description": "The blocks that read it: whose manifest names its file (a package.json script that\ngenerates a client from it), or a generator's configuration (a build.rs, a codegen.yml).\nFor one removed, those that read it before."
           },
           "removed": {
             "type": "array",
@@ -18495,14 +18495,14 @@
           },
           "name": {
             "type": "string",
-            "description": "An operation's method and path (`GET /pets/{id}`), a schema's name, a field's, a value's."
+            "description": "An operation's method and path (`GET /pets/{id}`), or its kind and name (`rpc\nPayments.Charge`, `query orders`); a schema's name (a type's: `Order.Line`, nested in\n`Order`), a field's, a value's; a `.proto`'s fields and values with their number (`amount =\n2`)."
           },
           "schema": {
             "type": [
               "string",
               "null"
             ],
-            "description": "The schema of a field or a value."
+            "description": "The schema (the type) of a field or a value."
           }
         }
       },
@@ -18527,7 +18527,9 @@
       "MapContractKind": {
         "type": "string",
         "enum": [
-          "openapi"
+          "openapi",
+          "proto",
+          "graphql"
         ]
       },
       "MapHistory": {

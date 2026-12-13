@@ -345,13 +345,15 @@ impl ContractChange {
     /// the rest counted; then who reads it.
     pub fn summary(&self) -> String {
         const NAMED: usize = 5;
+        let types = self.kind.types_word();
+        let text = |e: &Element| element_text(e, types);
         let what = match self.how {
             ContractHow::Added => format!("adds the API {}", self.path),
             ContractHow::Removed => format!("removes the API {}", self.path),
             ContractHow::Changed => {
                 let mut parts = Vec::new();
                 if !self.removed.is_empty() {
-                    let mut names: Vec<String> = self.removed.iter().take(NAMED).map(element_text).collect();
+                    let mut names: Vec<String> = self.removed.iter().take(NAMED).map(text).collect();
                     let more = self.removed.len().saturating_sub(NAMED) + self.more_removed;
                     if more > 0 {
                         names.push(format!("{more} more"));
@@ -360,12 +362,12 @@ impl ContractChange {
                 }
                 if !self.added.is_empty() {
                     let ops: Vec<&Element> = self.added.iter().filter(|e| e.kind == ElementKind::Operation).collect();
-                    let mut names: Vec<String> = ops.iter().take(NAMED).map(|e| element_text(e)).collect();
+                    let mut names: Vec<String> = ops.iter().take(NAMED).map(|e| text(e)).collect();
                     let mut counted = ops.len().saturating_sub(NAMED);
-                    for (kind, word) in [(ElementKind::Schema, "schema"), (ElementKind::Field, "field"), (ElementKind::Value, "value")] {
+                    for (kind, word) in [(ElementKind::Schema, types), (ElementKind::Field, "field"), (ElementKind::Value, "value")] {
                         match self.added.iter().filter(|e| e.kind == kind).count() {
                             0 => {}
-                            1 => names.push(self.added.iter().find(|e| e.kind == kind).map(element_text).unwrap_or_default()),
+                            1 => names.push(self.added.iter().find(|e| e.kind == kind).map(text).unwrap_or_default()),
                             n => names.push(format!("{n} {word}s")),
                         }
                     }
@@ -385,15 +387,16 @@ impl ContractChange {
     }
 }
 
-/// An element as a change names it: `GET /pets`, `schema Pet`, `field Pet.name`, `value Kind.cat`.
-fn element_text(e: &Element) -> String {
+/// An element as a change names it: `GET /pets`, `schema Pet`, `field Pet.name`, `value Kind.cat`;
+/// a `.proto`'s or a GraphQL schema's types are `type Order` (`types`).
+fn element_text(e: &Element, types: &str) -> String {
     let of = |s: &Option<String>, n: &str| match s {
         Some(s) => format!("{s}.{n}"),
         None => n.to_string(),
     };
     match e.kind {
         ElementKind::Operation => e.name.clone(),
-        ElementKind::Schema => format!("schema {}", e.name),
+        ElementKind::Schema => format!("{types} {}", e.name),
         ElementKind::Field => format!("field {}", of(&e.schema, &e.name)),
         ElementKind::Value => format!("value {}", of(&e.schema, &e.name)),
     }
@@ -442,8 +445,9 @@ fn contract_changes(before: &RepoMap, after: &RepoMap) -> Vec<ContractChange> {
     for a in &after.contracts {
         match before.contracts.iter().find(|b| b.path == a.path) {
             Some(b) => {
-                let removed = lacked(&b.elements, &a.elements);
-                let added = lacked(&a.elements, &b.elements);
+                let nests = a.kind == ContractKind::Proto;
+                let removed = lacked(&b.elements, &a.elements, nests);
+                let added = lacked(&a.elements, &b.elements, nests);
                 if !removed.is_empty() || !added.is_empty() {
                     out.push(ContractChange::of(a, ContractHow::Changed, removed, added));
                 }
@@ -461,11 +465,20 @@ fn contract_changes(before: &RepoMap, after: &RepoMap) -> Vec<ContractChange> {
 }
 
 /// The elements of `from` that `to` lacks, but a schema's fields and values when `to` lacks the
-/// schema: they go with it.
-fn lacked(from: &BTreeSet<Element>, to: &BTreeSet<Element>) -> Vec<Element> {
+/// schema: they go with it; and, where types `nest` (a `.proto`'s messages), the types in it.
+fn lacked(from: &BTreeSet<Element>, to: &BTreeSet<Element>, nests: bool) -> Vec<Element> {
     let schemas: HashSet<&str> =
         from.iter().filter(|e| e.kind == ElementKind::Schema && !to.contains(*e)).map(|e| e.name.as_str()).collect();
-    from.iter().filter(|e| !to.contains(*e) && e.schema.as_deref().is_none_or(|s| !schemas.contains(s))).cloned().collect()
+    // a type in one that goes too: `Order.Line` in `Order`
+    let within = |name: &str| name.rmatch_indices('.').any(|(i, _)| schemas.contains(&name[..i]));
+    from.iter()
+        .filter(|e| !to.contains(*e))
+        .filter(|e| match &e.schema {
+            Some(s) => !schemas.contains(s.as_str()),
+            None => !(nests && e.kind == ElementKind::Schema && within(&e.name)),
+        })
+        .cloned()
+        .collect()
 }
 
 /// Whether `after` is `before` under another id: of the same kind, and found in the same manifest
