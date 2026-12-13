@@ -30,6 +30,7 @@ import {
   Play,
   Search,
   Server,
+  ShieldAlert,
   SquareTerminal,
   Table2,
   Users,
@@ -62,6 +63,7 @@ import type { ElkExtendedEdge, ElkNode } from "elkjs/lib/elk-api";
 import { api, listAnd, qs, refLink, timeAgo, type S } from "../../api/client";
 import { AS_TYPED, Avatar, Empty, ListHead, Q, UserLink, type Tone } from "../../components/ui";
 import { Select } from "../../components/controls";
+import { percent } from "../../components/numbers";
 import { useProjectEvents } from "../../shell/live";
 import { useSession } from "../../session";
 import { composing } from "../../shell/platform";
@@ -70,6 +72,7 @@ import { LINK_VERB, blockTitle } from "./blocks";
 import { useTags } from "./Code";
 import { StatusIcon, duration, statusLabel } from "./ci/Status";
 import { LOGOS, type Brand, type Logo } from "./logos";
+import { SeverityBadge } from "./severity";
 import { chapterTitle, linkKey, replay, size, stories, storyOf, type Chapter, type Event, type Step, type Told } from "./mapHistory";
 import type { Ctx } from "./Project";
 
@@ -317,6 +320,7 @@ export function SmartView({ ctx }: { ctx: Ctx }) {
   useProjectEvents(ctx.p.id, (ev) => {
     if (ev.type !== "smart_view") return;
     void qc.invalidateQueries({ queryKey: ["map", ctx.p.id] });
+    void qc.invalidateQueries({ queryKey: ["map-ci", ctx.p.id] });
     void qc.invalidateQueries({ predicate: (q) => q.queryKey[0] === "mr" && q.queryKey[1] === ctx.p.id && q.queryKey[3] === "blocks" });
   });
   const [words, setWords] = useState("");
@@ -526,6 +530,13 @@ function MapView({ ctx, gitRef, map, lay, found, words }: { ctx: Ctx; gitRef: st
     staleTime: 60_000,
   });
   const changed = useMemo(() => (touched.data ? touched.data.blocks.map((t) => t.block.id).filter((id) => byId.has(id)) : null), [touched.data, byId]);
+  // what the CI says of each block, by the files its reports name: the coverage, and the open
+  // findings (for Developers and above)
+  const checks = useQuery({
+    queryKey: ["map-ci", ctx.p.id, mr ?? "", map.commit],
+    queryFn: () => api.get<S["MapCi"]>(`${ctx.base}/map/ci${qs({ merge_request: mr && /^\d+$/.test(mr) ? mr : undefined })}`),
+    staleTime: 30_000,
+  });
   // what each commit of the default branch changed to the map: since when each link is there,
   // what each block went through, and the map as it was (`?history=<commit>`)
   const history = useQuery({
@@ -653,6 +664,8 @@ function MapView({ ctx, gitRef, map, lay, found, words }: { ctx: Ctx; gitRef: st
       b={byId.get(chosen)!}
       jobs={jobs}
       pipeline={pipeline}
+      coverage={checks.data?.coverage ?? undefined}
+      findings={checks.data?.findings ?? undefined}
       waits={waiting.get(chosen)}
       chain={chain}
       setChain={setChain}
@@ -809,7 +822,7 @@ function MapView({ ctx, gitRef, map, lay, found, words }: { ctx: Ctx; gitRef: st
                       <div className="smart-grid">{lay.loose.map((id) => card(byId.get(id)!))}</div>
                     </section>
                   )}
-              <Notes ctx={ctx} gitRef={gitRef} map={map} />
+              <Notes ctx={ctx} gitRef={gitRef} map={map} checks={checks.data} />
             </div>
             {!framed && details}
           </div>
@@ -1208,6 +1221,10 @@ type DetailsProps = {
   b: Block;
   jobs: Map<string, Job>;
   pipeline?: S["PipelineDetail"];
+  /** What coverage reports say of each block, each from the newest pipeline naming its files. */
+  coverage?: S["MapCoverage"];
+  /** The default branch's open findings in each block; none for who may not see them. */
+  findings?: S["MapFindings"];
   /** The block whose failed jobs hold this one up. */
   waits?: string;
   chain: boolean;
@@ -1222,7 +1239,7 @@ type DetailsProps = {
   history?: { told: Told[]; since?: Map<string, Chapter>; start?: S["HistoryStart"] | null; open: (commit: string) => void };
 };
 
-function Details({ ctx, gitRef, map, lay, b, jobs, pipeline, waits, chain, setChain, select, me, fix, history }: DetailsProps) {
+function Details({ ctx, gitRef, map, lay, b, jobs, pipeline, coverage, findings, waits, chain, setChain, select, me, fix, history }: DetailsProps) {
   const byId = new Map(map.blocks.map((x) => [x.id, x]));
   const [kind, color] = [kindName(b), KIND[b.kind][1]];
   // once it scrolls, a line parts the name, which stays, from what goes under it
@@ -1281,6 +1298,15 @@ function Details({ ctx, gitRef, map, lay, b, jobs, pipeline, waits, chain, setCh
       }),
   ];
   const own = blockStatus(b, jobs);
+  // what its tests run of its files, and what the security scans found in them
+  const covered = coverage?.blocks.find((c) => c.block === b.id && c.lines > 0);
+  const found = findings?.blocks.find((f) => f.block === b.id);
+  const open = found ? found.severities.reduce((n, x) => n + x.count, 0) : 0;
+  // a file by its path in the block
+  const inBlock = (path: string) => {
+    const r = b.roots.find((r) => r.dir && r.path !== "." && path.startsWith(`${r.path}/`));
+    return r ? path.slice(r.path.length + 1) : path;
+  };
   // the people to ask: those named for it first, on the line of their commits or reviews when they made some
   const reviews = new Map(b.reviewers.map((r) => [r.username, r]));
   const committers = new Set(b.people.flatMap((p) => (p.username ? [p.username] : [])));
@@ -1447,28 +1473,67 @@ function Details({ ctx, gitRef, map, lay, b, jobs, pipeline, waits, chain, setCh
           )}
         </Part>
       )}
-      {b.jobs.length > 0 && (
-        <Part icon={Workflow} title="CI" count={b.jobs.length} at={ci}>
-          <ul>
-            {b.jobs.map((name) => {
-              const j = jobs.get(name);
-              // its stage, and how long it took once done
-              const done = j && j.duration != null && !["running", "pending", "created", "manual", "scheduled"].includes(j.status);
-              return (
-                <li key={name}>
-                  {j && <StatusIcon status={j.status} size={14} allowFailure={j.allow_failure} />}
-                  <span className="grow">{j ? <Link to={`${ctx.web}/-/jobs/${j.id}`}>{name}</Link> : <code>{name}</code>}</span>
-                  <span className="meta">{j ? `${j.stage ? `${j.stage} · ` : ""}${done ? duration(j.duration!) : statusLabel(j.status, j.allow_failure)}` : pipeline && "not in this pipeline"}</span>
-                </li>
-              );
-            })}
-          </ul>
-          {pipeline && (
+      {(b.jobs.length > 0 || covered) && (
+        <Part icon={Workflow} title="CI" count={b.jobs.length || undefined} at={ci}>
+          {covered && (
+            <p className="smart-coverage">
+              <strong>{percent(covered.covered, covered.lines)}</strong> of its lines covered
+              <span className="smart-sub">
+                In {plural(covered.files, "file")} · <Link to={`${ctx.web}/-/pipelines/${covered.pipeline_iid}`}>pipeline #{covered.pipeline_iid}</Link>
+                {covered.commit !== map.commit && ", of an earlier commit"}
+              </span>
+            </p>
+          )}
+          {b.jobs.length > 0 && (
+            <ul>
+              {b.jobs.map((name) => {
+                const j = jobs.get(name);
+                // its stage, and how long it took once done
+                const done = j && j.duration != null && !["running", "pending", "created", "manual", "scheduled"].includes(j.status);
+                return (
+                  <li key={name}>
+                    {j && <StatusIcon status={j.status} size={14} allowFailure={j.allow_failure} />}
+                    <span className="grow">{j ? <Link to={`${ctx.web}/-/jobs/${j.id}`}>{name}</Link> : <code>{name}</code>}</span>
+                    <span className="meta">{j ? `${j.stage ? `${j.stage} · ` : ""}${done ? duration(j.duration!) : statusLabel(j.status, j.allow_failure)}` : pipeline && "not in this pipeline"}</span>
+                  </li>
+                );
+              })}
+            </ul>
+          )}
+          {pipeline && b.jobs.length > 0 && (
             <p className="muted small">
               From <Link to={`${ctx.web}/-/pipelines/${pipeline.iid}`}>pipeline #{pipeline.iid}</Link>
               {` · ${statusLabel(pipeline.status)}${pipeline.status === "failed" && own !== "failed" ? " on other jobs" : ""} · ${timeAgo(pipeline.created_at)}`}
             </p>
           )}
+        </Part>
+      )}
+      {found && (
+        <Part icon={ShieldAlert} title="Findings" count={open}>
+          <ul>
+            {found.first.map((f) => (
+              <li key={f.id}>
+                <SeverityBadge severity={f.severity} />
+                <span className="grow">
+                  <span className="smart-line">
+                    <Link to={`${ctx.web}/-/security?finding=${f.id}`}>{f.title}</Link>
+                  </span>
+                  <span className="smart-sub" title={f.file}>
+                    {inBlock(f.file)}
+                  </span>
+                </span>
+              </li>
+            ))}
+          </ul>
+          <p className="muted small">
+            {open > found.first.length && (
+              <>
+                <Link to={`${ctx.web}/-/security`}>{(open - found.first.length).toLocaleString()} more</Link>
+                {" · "}
+              </>
+            )}
+            {found.severities.map((x) => `${x.count.toLocaleString()} ${x.severity}`).join(", ")}, open on the default branch
+          </p>
         </Part>
       )}
       {needs.length > 0 && (
@@ -2327,8 +2392,11 @@ function ToShare({
   );
 }
 
-/** The files in no block, what could not be read, and how to correct the map. */
-function Notes({ ctx, gitRef, map }: { ctx: Ctx; gitRef: string; map: S["RepoMap"] }) {
+/** The files in no block, what the CI's reports name out of them, what could not be read, and
+ *  how to correct the map. */
+function Notes({ ctx, gitRef, map, checks }: { ctx: Ctx; gitRef: string; map: S["RepoMap"]; checks?: S["MapCi"] }) {
+  const coverage = checks?.coverage;
+  const findings = checks?.findings;
   return (
     <div className="smart-notes">
       {map.unassigned > 0 && (
@@ -2346,6 +2414,16 @@ function Notes({ ctx, gitRef, map }: { ctx: Ctx; gitRef: string; map: S["RepoMap
             {map.unassigned > map.unassigned_sample.length && ", …"}
           </p>
         </details>
+      )}
+      {coverage?.elsewhere && (
+        <p>
+          The coverage report of <Link to={`${ctx.web}/-/pipelines/${coverage.elsewhere.pipeline_iid}`}>pipeline #{coverage.elsewhere.pipeline_iid}</Link> also names {plural(coverage.elsewhere.files, "file")} in no block.
+        </p>
+      )}
+      {findings && findings.elsewhere > 0 && (
+        <p>
+          <Link to={`${ctx.web}/-/security`}>{plural(findings.elsewhere, "open finding")}</Link> {findings.elsewhere === 1 ? "is" : "are"} in no block: in a file out of them, or in an image.
+        </p>
       )}
       {map.warnings.length > 0 && (
         <div>

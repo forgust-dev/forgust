@@ -20,6 +20,43 @@ test("the Smart View maps the code into blocks and tells what each needs", async
     "compose.yml": "services:\n  app:\n    build: .\n    depends_on: [db]\n  db:\n    image: postgres:17\n",
     "README.md": "# Map\n",
   });
+  // what the CI says of each block: the server's answer, with coverage and findings put in (the
+  // server's reading of real reports is the integration tests'), for the map shown: api's from a
+  // pipeline of its commit, core's from an earlier one
+  await page.route("**/repository/map/ci**", async (route) => {
+    const real = await (await route.fetch()).json();
+    const finding = (id: number, severity: string, title: string, file: string) => ({ id, severity, title, file });
+    await route.fulfill({
+      json: {
+        ...real,
+        coverage: real.commit
+          ? {
+              blocks: [
+                { block: "api", pipeline_iid: 7, commit: real.commit, files: 2, lines: 40, covered: 29 },
+                { block: "core", pipeline_iid: 5, commit: "e".repeat(40), files: 1, lines: 8, covered: 2 },
+              ],
+              elsewhere: { pipeline_iid: 7, files: 1 },
+            }
+          : null,
+        findings: real.findings
+          ? {
+              blocks: [
+                {
+                  block: "api",
+                  severities: [
+                    { severity: "critical", count: 1 },
+                    { severity: "high", count: 1 },
+                    { severity: "medium", count: 2 },
+                  ],
+                  first: [finding(41, "critical", "Command injection", "api/src/main.rs"), finding(42, "high", "Weak hash", "api/src/auth.rs"), finding(43, "medium", "Open redirect", "api/src/main.rs")],
+                },
+              ],
+              elsewhere: 2,
+            }
+          : null,
+      },
+    });
+  });
   try {
     // the crates, in folders: by the commits API
     const crate = (name: string, deps = "") => `[package]\nname = "${name}"\nversion = "0.1.0"\n${deps}`;
@@ -162,6 +199,21 @@ test("the Smart View maps the code into blocks and tells what each needs", async
     await expect(row(panel, "image").getByRole("link", { name: "From Dockerfile" })).toBeVisible();
     // where it is, and the manifest it was found in
     await expect(panel.getByRole("link", { name: "Cargo.toml", exact: true })).toHaveAttribute("href", `${web}/-/blob/main/api/Cargo.toml`);
+    // what its tests cover, from a pipeline's coverage report: its CI part, though no job names it
+    const checks = panel.locator("section").filter({ has: page.getByRole("heading", { name: /^CI/ }) });
+    await expect(checks).toContainText("72.5 % of its lines covered");
+    await expect(checks).toContainText("In 2 files · pipeline #7");
+    await expect(checks.getByRole("link", { name: "pipeline #7" })).toHaveAttribute("href", `${web}/-/pipelines/7`);
+    // the open findings in its files, the most severe first, each opening on the Security page
+    const findings = panel.locator("section").filter({ has: page.getByRole("heading", { name: /^Findings/ }) });
+    await expect(findings.locator(".smart-count")).toHaveText("4");
+    await expect(findings.locator(".sev")).toHaveText(["Critical", "High", "Medium"]);
+    await expect(findings.getByRole("link", { name: "Command injection" })).toHaveAttribute("href", `${web}/-/security?finding=41`);
+    await expect(findings.locator("li").first()).toContainText("src/main.rs");
+    await expect(findings).toContainText("1 more · 1 critical, 1 high, 2 medium, open on the default branch");
+    // and what the reports name out of every block
+    await expect(page.locator(".smart-notes")).toContainText("The coverage report of pipeline #7 also names 1 file in no block.");
+    await expect(page.locator(".smart-notes")).toContainText("2 open findings are in no block: in a file out of them, or in an image.");
     // since when each link is there, and what the history tells of the block
     await expect(row(panel, "core")).toContainText(`since ${sha.slice(0, 7)}`);
     const told = panel.locator("section").filter({ has: page.getByRole("heading", { name: /^History/ }) });
@@ -189,6 +241,10 @@ test("the Smart View maps the code into blocks and tells what each needs", async
     await expect(page.locator(".smart-find-count")).toHaveText("1 block");
     await find.press("Enter");
     await expect(page).toHaveURL(/[?&]block=core\b/);
+    // its coverage from the newest pipeline whose reports name its files, one of an earlier commit
+    const coreCi = page.getByRole("complementary", { name: "core, details" }).locator("section").filter({ has: page.getByRole("heading", { name: /^CI/ }) });
+    await expect(coreCi).toContainText("25 % of its lines covered");
+    await expect(coreCi).toContainText("In 1 file · pipeline #5, of an earlier commit");
 
     // the blocks only one person knows, to share: one person made api's six commits; core's
     // twelve come from six people (the report shows five), none with a fifth of them

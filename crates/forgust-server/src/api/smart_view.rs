@@ -20,11 +20,13 @@ use utoipa::ToSchema;
 
 use super::project_for;
 use super::repo::readable;
-use crate::auth::authz::ProjectAction;
+use crate::auth::authz::{ProjectAction, project_role};
 use crate::auth::{Admin, SignedIn, Viewer};
 use crate::error::{ApiError, ApiResult};
 use crate::services::smart_view as svc;
 use crate::state::AppState;
+use forgust_db::ci as cidb;
+use forgust_db::security as sdb;
 use forgust_db::smart_view as db;
 
 /// The merged merge requests whose reviewers count, at most: the latest; their changes are read
@@ -571,6 +573,213 @@ pub async fn path_block(
     let Some(map) = kept_if_on(&state, &p, None).await? else { return Ok(Json(PathBlock { block: None })) };
     let path = q.path.trim_matches('/');
     Ok(Json(PathBlock { block: map.block_of(if path.is_empty() { "." } else { path }).cloned() }))
+}
+
+/// What the CI says of each block of a map: how much of its code the tests run, and what the
+/// security scans found in it, by the files the reports name.
+#[derive(Serialize, ToSchema, Default)]
+pub struct MapCi {
+    /// The commit of the map the blocks are read from (empty without a map).
+    pub commit: String,
+    /// Each block's from the newest pipeline whose coverage reports name its files (of that
+    /// commit first, else of its branch before it); none without such a pipeline.
+    pub coverage: Option<MapCoverage>,
+    /// The default branch's open findings; none for who may not see findings (below Developer).
+    pub findings: Option<MapFindings>,
+}
+
+/// What coverage reports say of each block, each from the newest pipeline whose reports name its
+/// files: so a block whose tests run only when its files change keeps the coverage they gave.
+#[derive(Serialize, ToSchema)]
+pub struct MapCoverage {
+    /// The blocks reports name files of, in the map's order.
+    pub blocks: Vec<BlockCoverage>,
+    /// The files reports name in no block, the same way; none when they name none.
+    pub elsewhere: Option<CoverageElsewhere>,
+}
+
+#[derive(Serialize, ToSchema)]
+pub struct BlockCoverage {
+    pub block: String,
+    /// The pipeline its coverage is read from.
+    pub pipeline_iid: i64,
+    /// The pipeline's commit: the map's, or an earlier one of its branch.
+    pub commit: String,
+    /// Its files that pipeline's reports name.
+    pub files: usize,
+    /// The lines of those files the reports tell (those its tests can run), and those they ran.
+    pub lines: i64,
+    pub covered: i64,
+}
+
+#[derive(Serialize, ToSchema)]
+pub struct CoverageElsewhere {
+    /// The newest pipeline whose reports name files in no block.
+    pub pipeline_iid: i64,
+    /// How many it names.
+    pub files: usize,
+}
+
+/// The default branch's open findings, by the block of the file each names.
+#[derive(Serialize, ToSchema)]
+pub struct MapFindings {
+    /// The blocks with some, in the map's order.
+    pub blocks: Vec<BlockFindings>,
+    /// How many are in no block: in a file out of them, or in an image.
+    pub elsewhere: i64,
+}
+
+#[derive(Serialize, ToSchema)]
+pub struct BlockFindings {
+    pub block: String,
+    /// How many of each severity, the most severe first; none of those it has none of.
+    pub severities: Vec<SeverityCount>,
+    /// The most severe, three at most.
+    pub first: Vec<MapFinding>,
+}
+
+#[derive(Serialize, ToSchema)]
+pub struct SeverityCount {
+    /// `critical`, `high`, `medium`, `low`, `info` or `unknown`.
+    pub severity: String,
+    pub count: i64,
+}
+
+#[derive(Serialize, ToSchema)]
+pub struct MapFinding {
+    pub id: i64,
+    pub severity: String,
+    pub title: String,
+    pub file: String,
+}
+
+/// The pipelines with coverage a map's blocks are read from, at most: the newest.
+const COVERAGE_PIPELINES: i64 = 50;
+/// The files their reports may name in all, at most: past it, the older pipelines are left out.
+const COVERAGE_FILES: i64 = 100_000;
+/// The severities of findings, the most severe first.
+const SEVERITIES: [&str; 6] = ["critical", "high", "medium", "low", "info", "unknown"];
+/// The findings a block names.
+const FIRST_FINDINGS: usize = 3;
+
+/// What the CI says of each block of the Smart View's map (the default branch's, or a merge request's): the coverage the newest pipeline whose reports name its files gives them, and, for Developers and above, the default branch's open findings in them.
+#[utoipa::path(get, path = "/api/v1/projects/{id}/repository/map/ci", params(("merge_request" = Option<i64>, Query, description = "A merge request's iid: its head's map, when it has one")), responses((status = 200, body = MapCi)), tag = "repository")]
+pub async fn map_ci(
+    State(state): State<AppState>,
+    Viewer(v): Viewer,
+    Path(id): Path<String>,
+    Query(q): Query<MapQuery>,
+) -> ApiResult<Json<MapCi>> {
+    let p = readable(&state, &v, &id).await?;
+    let mr_id = match q.merge_request {
+        Some(iid) => mrdb::find(&state.db, p.id, iid).await?.map(|mr| mr.id),
+        None => None,
+    };
+    let Some(shown) = kept_if_on(&state, &p, mr_id).await? else { return Ok(Json(MapCi::default())) };
+    let coverage = coverage_by_block(&state, &p, &shown).await?;
+    let role = project_role(&state, &v, &p).await?;
+    let findings = if role.bypass || role.level >= forgust_db::access::DEVELOPER {
+        Some(findings_by_block(&shown, sdb::open_counts(&state.db, p.id).await?, sdb::open_first(&state.db, p.id).await?))
+    } else {
+        None
+    };
+    Ok(Json(MapCi { commit: shown.map.commit.clone(), coverage, findings }))
+}
+
+/// Each block's coverage, from the newest pipeline whose reports name its files, and the files
+/// they name in no block alike.
+async fn coverage_by_block(state: &AppState, p: &Project, shown: &ShownMap) -> ApiResult<Option<MapCoverage>> {
+    let mut sources = cidb::coverage_sources(&state.db, p.id, &shown.map.commit, &shown.map.git_ref, COVERAGE_PIPELINES).await?;
+    if sources.is_empty() {
+        return Ok(None);
+    }
+    // the newest, while their reports name few enough files (the newest one whatever it names)
+    let mut named = 0;
+    let kept = sources.iter().take_while(|s| {
+        named += s.files;
+        named <= COVERAGE_FILES
+    });
+    sources.truncate(kept.count().max(1));
+    let ids: Vec<i64> = sources.iter().map(|s| s.id).collect();
+    // each file they name, its block (none: in no block), and the first of them to name it
+    let files: Vec<(String, Option<&str>, usize)> = cidb::coverage_first_named(&state.db, &ids)
+        .await?
+        .into_iter()
+        .map(|(path, n)| {
+            let b = shown.block_of(&path).map(|b| b.id.as_str());
+            (path, b, n)
+        })
+        .collect();
+    // a block's pipeline: the first to name any of its files; then only the files it names count
+    let mut from: HashMap<Option<&str>, usize> = HashMap::new();
+    for (_, b, n) in &files {
+        let at = from.entry(*b).or_insert(*n);
+        *at = (*at).min(*n);
+    }
+    let (pipelines, paths): (Vec<i64>, Vec<String>) =
+        files.iter().filter(|(_, b, n)| from.get(b) == Some(n)).filter_map(|(path, _, n)| Some((*ids.get(*n)?, path.clone()))).unzip();
+    let block: HashMap<&str, Option<&str>> = files.iter().map(|(path, b, _)| (path.as_str(), *b)).collect();
+    let mut by: HashMap<Option<&str>, (usize, i64, i64)> = HashMap::new();
+    for c in cidb::coverage_counts(&state.db, &pipelines, &paths).await? {
+        let Some(b) = block.get(c.path.as_str()) else { continue };
+        let n = by.entry(*b).or_default();
+        n.0 += 1;
+        n.1 += c.lines;
+        n.2 += c.covered;
+    }
+    let source = |b: Option<&str>| from.get(&b).and_then(|n| sources.get(*n));
+    let blocks = shown
+        .map
+        .blocks
+        .iter()
+        .filter_map(|b| {
+            let (files, lines, covered) = by.remove(&Some(b.id.as_str()))?;
+            let src = source(Some(b.id.as_str()))?;
+            Some(BlockCoverage { block: b.id.clone(), pipeline_iid: src.iid, commit: src.sha.clone(), files, lines, covered })
+        })
+        .collect();
+    let elsewhere = by.remove(&None).and_then(|(files, ..)| Some(CoverageElsewhere { pipeline_iid: source(None)?.iid, files }));
+    Ok(Some(MapCoverage { blocks, elsewhere }))
+}
+
+/// The open findings, added up by the block of the file each names.
+fn findings_by_block(shown: &ShownMap, counts: Vec<(Option<String>, String, i64)>, first: Vec<sdb::OpenFinding>) -> MapFindings {
+    let mut by: HashMap<&str, ([i64; SEVERITIES.len()], Vec<MapFinding>)> = HashMap::new();
+    let mut elsewhere = 0;
+    for (file, severity, n) in counts {
+        match file.as_deref().and_then(|f| shown.block_of(f)) {
+            Some(b) => {
+                let rank = SEVERITIES.iter().position(|s| *s == severity).unwrap_or(SEVERITIES.len() - 1);
+                by.entry(b.id.as_str()).or_default().0[rank] += n;
+            }
+            None => elsewhere += n,
+        }
+    }
+    // most severe first, whatever the file: a block's first are the first of its files'
+    for f in first {
+        if let Some(b) = shown.block_of(&f.file)
+            && let Some((_, named)) = by.get_mut(b.id.as_str())
+            && named.len() < FIRST_FINDINGS
+        {
+            named.push(MapFinding { id: f.id, severity: f.severity, title: f.title, file: f.file });
+        }
+    }
+    let blocks = shown
+        .map
+        .blocks
+        .iter()
+        .filter_map(|b| {
+            let (counts, first) = by.remove(b.id.as_str())?;
+            let severities = SEVERITIES
+                .iter()
+                .zip(counts)
+                .filter(|(_, n)| *n > 0)
+                .map(|(s, count)| SeverityCount { severity: s.to_string(), count })
+                .collect();
+            Some(BlockFindings { block: b.id.clone(), severities, first })
+        })
+        .collect();
+    MapFindings { blocks, elsewhere }
 }
 
 /// What the commits of the default branch changed to the map, as the map jobs read it. Empty

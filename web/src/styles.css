@@ -10979,6 +10979,15 @@ a.chart-timeline-mark:focus-visible {
   font-size: 12px;
   color: var(--text-muted);
 }
+/* a block's coverage, at the top of its CI part: the share, then where it comes from */
+.smart-panel section > p.smart-coverage {
+  margin: 0 0 4px;
+  font-size: 13.5px;
+}
+.smart-coverage .smart-sub {
+  display: block;
+  margin-top: 2px;
+}
 .smart-panel .meta {
   flex: none;
   font-size: 12.5px;

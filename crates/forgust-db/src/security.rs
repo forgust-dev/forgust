@@ -419,6 +419,50 @@ pub async fn latest_scanned(e: impl PgExecutor<'_>, pipeline_ids: &[i64]) -> Res
     sqlx::query_scalar!("SELECT max(pipeline_id) FROM security_scans WHERE pipeline_id = ANY($1)", pipeline_ids).fetch_one(e).await
 }
 
+/// How many open findings of the default branch each file holds, by severity (`file` none: an
+/// image's, or a package's without its lockfile).
+pub async fn open_counts(e: impl PgExecutor<'_>, project_id: i64) -> Result<Vec<(Option<String>, String, i64)>> {
+    Ok(sqlx::query!(
+        r#"SELECT file, severity, count(*) AS "n!" FROM security_findings
+            WHERE project_id = $1 AND on_default AND state = 'detected'
+            GROUP BY file, severity"#,
+        project_id
+    )
+    .fetch_all(e)
+    .await?
+    .into_iter()
+    .map(|r| (r.file, r.severity, r.n))
+    .collect())
+}
+
+/// An open finding, named in a file.
+#[derive(Debug, Clone)]
+pub struct OpenFinding {
+    pub id: i64,
+    pub severity: String,
+    pub title: String,
+    pub file: String,
+}
+
+/// The most severe open findings of the default branch in each file, three at most per file:
+/// most severe first, then the latest seen.
+pub async fn open_first(e: impl PgExecutor<'_>, project_id: i64) -> Result<Vec<OpenFinding>> {
+    sqlx::query_as!(
+        OpenFinding,
+        r#"SELECT id AS "id!", severity AS "severity!", title AS "title!", file AS "file!" FROM (
+             SELECT id, severity, title, file, last_seen_at,
+                    row_number() OVER (PARTITION BY file ORDER BY array_position(ARRAY['critical', 'high', 'medium', 'low', 'info', 'unknown'], severity),
+                                                                 last_seen_at DESC, id) AS n
+               FROM security_findings
+              WHERE project_id = $1 AND on_default AND state = 'detected' AND file IS NOT NULL) f
+            WHERE n <= 3
+            ORDER BY array_position(ARRAY['critical', 'high', 'medium', 'low', 'info', 'unknown'], severity), last_seen_at DESC, id"#,
+        project_id
+    )
+    .fetch_all(e)
+    .await
+}
+
 /// The newest default-branch pipeline that read security reports.
 pub async fn latest_default_scan(e: impl PgExecutor<'_>, project_id: i64, default_branch: &str) -> Result<Option<i64>> {
     sqlx::query_scalar!(
