@@ -216,6 +216,8 @@ fn run_with(dir: &Path, mut setup: Setup<'_>) -> Ran {
                             let matched_key = setup.cache_keys.get(id).cloned();
                             tx.send(Out::Line(ToAgent::TransferDone { ok: true, matched_key })).unwrap();
                         }
+                        // an outgoing tar: kept
+                        FromAgent::Packed { .. } => tx.send(Out::Line(ToAgent::TransferDone { ok: true, matched_key: None })).unwrap(),
                         _ => {}
                     }
                     let last = matches!(e, FromAgent::Done { .. });
@@ -720,6 +722,46 @@ fn a_restored_cache_says_whether_it_was_there() {
     assert_eq!(ran.done(), &FromAgent::success(), "{}", ran.log);
     assert!(ran.log.contains("hit=true miss=false"), "{}", ran.log);
     assert!(ran.log.contains("cached"), "{}", ran.log);
+}
+
+/// `actions/cache`'s save of what [`restore`] restores, under the condition
+/// its planner gives it: not after a hit on the step `deps`'s own key.
+fn save_after_hit(id: &str) -> Step {
+    use forgust_runner_protocol::job::{Cache, Paths};
+    Step {
+        condition: Some("steps.deps.outputs.cache-hit != 'true'".into()),
+        ..step(
+            id,
+            StepKind::SaveCache(Cache {
+                key: "deps-non_protected".into(),
+                files: Paths { paths: vec!["deps".into()], exclude: vec![] },
+                fallback_keys: vec![],
+            }),
+        )
+    }
+}
+
+#[test]
+fn a_cache_found_under_its_own_key_is_not_saved_again() {
+    // (what the runner restored, None: a miss; whether the save packs)
+    for (came, packs) in [(Some("deps"), false), (Some("deps-older"), true), (None, true)] {
+        let dir = tempfile::tempdir().unwrap();
+        let mut setup =
+            Setup::new(vec![restore("deps"), run_step("build", "mkdir -p deps && echo new > deps/y"), save_after_hit("deps-save")]);
+        match came {
+            Some(key) => {
+                setup.caches.insert("deps".into(), Some(tar(&[("deps/x", "old\n", false)])));
+                setup.cache_keys.insert("deps".into(), key.into());
+            }
+            None => {
+                setup.caches.insert("deps".into(), None);
+            }
+        }
+        let ran = run_with(dir.path(), setup);
+        assert_eq!(ran.done(), &FromAgent::success(), "{came:?}: {}", ran.log);
+        let packed = ran.events.iter().any(|e| matches!(e, FromAgent::Packed { id, .. } if id == "deps-save"));
+        assert_eq!(packed, packs, "{came:?}: {}", ran.log);
+    }
 }
 
 #[test]
