@@ -30,6 +30,10 @@ pub struct RepoMap {
     /// parse): compared with nothing, rather than told gone. Not written.
     #[serde(skip)]
     pub unread_contracts: Vec<String>,
+    /// Its migrations folders, each SQL migration read: compared with another commit's. Not
+    /// written.
+    #[serde(skip)]
+    pub(crate) migrations: Vec<crate::migrations::Folder>,
 }
 
 /// What a block is, by what tells it.

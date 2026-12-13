@@ -7,16 +7,10 @@ use crate::model::{Kind, Role};
 pub(super) fn detect(cx: &mut Ctx) {
     let mut dirs: Vec<String> = Vec::new();
     for f in cx.files {
-        let segs: Vec<&str> = f.split('/').collect();
-        // folders only: the last segment is the file
-        for i in 0..segs.len().saturating_sub(1) {
-            if segs[i] == "migrations" || (segs[i] == "migrate" && i > 0 && segs[i - 1] == "db") {
-                let dir = segs[..=i].join("/");
-                if !dirs.contains(&dir) {
-                    dirs.push(dir);
-                }
-                break;
-            }
+        if let Some(dir) = folder(f)
+            && !dirs.iter().any(|d| d == dir)
+        {
+            dirs.push(dir.to_string());
         }
     }
     for dir in dirs {
@@ -26,5 +20,101 @@ pub(super) fn detect(cx: &mut Ctx) {
         d.role = Some(Role::Database);
         d.roots.push(dir);
         cx.add(d);
+    }
+}
+
+/// The migrations folder a file is in: the first `migrations` folder of its path (Rails:
+/// `db/migrate`).
+pub(crate) fn folder(path: &str) -> Option<&str> {
+    let mut end = 0;
+    let mut prev = "";
+    let mut segs = path.split('/').peekable();
+    while let Some(seg) = segs.next() {
+        // folders only: the last segment is the file
+        segs.peek()?;
+        end += seg.len();
+        if seg == "migrations" || (seg == "migrate" && prev == "db") {
+            return Some(&path[..end]);
+        }
+        end += 1;
+        prev = seg;
+    }
+    None
+}
+
+/// Whether a file is a SQL migration, by its path: a `.sql` file in a migrations folder whose
+/// name, or its folder's in there, starts with its version (`20261208200000_x.sql`, Prisma's
+/// `20230420222915_x/migration.sql`, Diesel's `2021-08-16-004209_x/up.sql`, Flyway's `V2__x.sql`);
+/// not one that undoes another (`down.sql`, `0002_x.down.sql`, Flyway's `U2__x.sql`), nor
+/// Flyway's repeatable ones (`R__x.sql`), run again whenever they change.
+pub(crate) fn sql_file(path: &str) -> bool {
+    let Some(dir) = folder(path) else { return false };
+    let rel = &path[dir.len() + 1..];
+    // read for every file of a map: nothing allocated
+    let ends = |s: &str, end: &str| {
+        s.len() >= end.len() && s.is_char_boundary(s.len() - end.len()) && s[s.len() - end.len()..].eq_ignore_ascii_case(end)
+    };
+    let name = super::file_name(rel);
+    if !ends(name, ".sql") {
+        return false;
+    }
+    let stem = &name[..name.len() - 4];
+    if stem.eq_ignore_ascii_case("down") || ends(stem, ".down") || ends(stem, "_down") {
+        return false;
+    }
+    let undoes = |s: &str| s.starts_with(['U', 'u']) && s[1..].starts_with(|c: char| c.is_ascii_digit());
+    // the file's own name, else the folder it is in (Prisma's, Diesel's): mattermost keeps them
+    // per database, `postgres/000214_x.up.sql`
+    let folder_name = rel.rsplit('/').nth(1).unwrap_or("");
+    !undoes(name) && (versioned(name) || versioned(folder_name)) && !crate::files::excluded_by_default(path)
+}
+
+/// Whether a name starts with a migration's version: `0001_`, `20230420222915_`, Flyway's `V2__`.
+fn versioned(name: &str) -> bool {
+    name.strip_prefix(['V', 'v']).unwrap_or(name).starts_with(|c: char| c.is_ascii_digit())
+}
+
+/// A migration's name, the one that carries its version: its file's (`0001_init.sql`), else its
+/// folder's with it (Diesel's `2021-08-16-004209_fix/up.sql`, Prisma's `…/migration.sql`). A
+/// migration moved keeps it; one numbered again does not.
+pub(crate) fn version_name(path: &str) -> &str {
+    let name = super::file_name(path);
+    if versioned(name) {
+        return name;
+    }
+    let dir = path[..path.len() - name.len()].trim_end_matches('/');
+    dir.rfind('/').map_or(path, |i| &path[i + 1..])
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_migration_is_told_by_its_folder_and_its_version() {
+        assert_eq!(folder("crates/forgust-db/migrations/2026_x.sql"), Some("crates/forgust-db/migrations"));
+        assert_eq!(folder("db/migrate/2023_create_users.rb"), Some("db/migrate"));
+        assert_eq!(folder("migrate/x.sql"), None);
+        assert_eq!(folder("migrations"), None);
+        for (path, is) in [
+            ("crates/forgust-db/migrations/20261208200000_version_signed_out.sql", true),
+            ("packages/prisma/migrations/20230420222915_add_x/migration.sql", true),
+            ("migrations/2021-08-16-004209_fix/up.sql", true),
+            ("migrations/2021-08-16-004209_fix/down.sql", false),
+            ("server/channels/db/migrations/postgres/000214_drop.up.sql", true),
+            ("server/channels/db/migrations/postgres/000214_drop.down.sql", false),
+            ("db/migrations/V2__add_users.sql", true),
+            ("db/migrations/U2__add_users.sql", false),
+            ("db/migrations/R__views.sql", false),
+            ("migrations/seed.sql", false),
+            ("migrations/0001_initial.py", false),
+            ("src/schema.sql", false),
+            ("node_modules/x/migrations/0001_x.sql", false),
+        ] {
+            assert_eq!(sql_file(path), is, "{path}");
+        }
+        assert_eq!(version_name("db/migrations/V2__add_users.sql"), "V2__add_users.sql");
+        assert_eq!(version_name("migrations/2021-08-16-004209_fix/up.sql"), "2021-08-16-004209_fix/up.sql");
+        assert_eq!(version_name("2021-08-16-004209_fix/up.sql"), "2021-08-16-004209_fix/up.sql");
     }
 }

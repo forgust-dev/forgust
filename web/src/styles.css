@@ -4848,6 +4848,12 @@ kbd {
 .contract-line {
   overflow-wrap: anywhere;
 }
+/* a migration already there changed: it needs care, its icon says so */
+.migrations-alert > svg {
+  color: var(--warn);
+  vertical-align: -2px;
+  margin-right: 4px;
+}
 .fact-value .label-chip {
   flex: 0 1 auto;
   min-width: 0;

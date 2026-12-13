@@ -33,6 +33,7 @@ mod tests {
             warnings: Vec::new(),
             contracts: Vec::new(),
             unread_contracts: Vec::new(),
+            migrations: Vec::new(),
         };
         let html = page(&map, "a <b> & c");
         assert!(html.contains("<title>a &lt;b&gt; &amp; c · assay</title>"));

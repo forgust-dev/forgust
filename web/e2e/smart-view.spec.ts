@@ -299,9 +299,31 @@ test("the Smart View maps the code into blocks and tells what each needs", async
       ];
       // and six more files: the Smart View's banner names eight, then counts the others
       for (let i = 1; i <= 6; i++) contracts.push({ path: `proto/more${i}.proto`, kind: "proto", how: "added", readers: [], removed: [], added: [] });
+      // what its migrations do to the database, net: a column dropped, a table created and one more
+      // column; a statement assay does not read; and a migration already there it changes
+      const migrations = [
+        {
+          path: "db/migrations",
+          how: "changed",
+          readers: ["db"],
+          done: [
+            { what: "create_table", name: "owners" },
+            { what: "drop_column", name: "pets", column: "tag" },
+            { what: "add_column", name: "pets", column: "owner_id" },
+          ],
+          unread: 1,
+          added: ["db/migrations/0003_owners.sql"],
+          edited: ["db/migrations/0001_init.sql"],
+        },
+      ];
       // its Cargo.toml now names the database: a link that comes with it
       const connects = { from: "core", to: "db", kind: "connects", certainty: "declared", via: "core/Cargo.toml" };
-      const report = { ...REPORT, commit: head, map: { ...REPORT.map, commit: head, links: [...REPORT.map.links, connects] }, base: { commit: base, contracts } };
+      const report = {
+        ...REPORT,
+        commit: head,
+        map: { ...REPORT.map, commit: head, links: [...REPORT.map.links, connects] },
+        base: { commit: base, contracts, migrations },
+      };
       const up = await page.request.post(`/api/v4/jobs/${job.id}/artifacts?artifact_type=smart_view&artifact_format=raw`, {
         headers: { "JOB-TOKEN": job.token },
         multipart: { file: { name: "assay-report.json", mimeType: "application/json", buffer: Buffer.from(JSON.stringify(report)) } },
@@ -315,6 +337,13 @@ test("the Smart View maps the code into blocks and tells what each needs", async
       const changes = page.locator(".fact").filter({ has: page.locator(".fact-label", { hasText: /^Map changes$/ }) });
       // the link first: the contracts, however many, come after the blocks and links
       await expect(changes.locator(".fact-value > div").first()).toHaveText("core now connects to db");
+      // then the database, what goes first, before the contracts
+      await expect(changes.locator(".fact-value > div").nth(1)).toHaveText(
+        "Changes the database in db/migrations: drops the column pets.tag; creates the table owners and adds the column pets.owner_id · 1 statement not read · run by db",
+      );
+      // eleven lines, eight shown: the migration changed is told all the same
+      await expect(changes).toContainText("and 3 more");
+      await expect(changes.locator(".migrations-alert")).toHaveText("Changes the migration 0001_init.sql already there: a database that ran it does not run it again");
       // what it changes to the API, removals first, and who reads it
       await expect(changes).toContainText("Changes the API api/openapi.json: removes DELETE /pets/{id}; adds GET /owners, the schema Owner and 2 fields · read by app");
       // a .proto's messages and a GraphQL schema's types are types

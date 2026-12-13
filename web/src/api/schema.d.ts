@@ -8715,7 +8715,7 @@ export interface components {
          * @description What a merge request changes to the map: its head's against the default branch's, only what
          *     the files it changes tell (a manifest, the file a link is read in, assay.toml). What the
          *     default branch changed since the merge request left it is not the merge request's. And what
-         *     it changes to the contracts, against its base.
+         *     it changes to the contracts and the databases, against its base.
          */
         MapChanges: {
             blocks_added: components["schemas"]["MapBlock"][];
@@ -8731,6 +8731,11 @@ export interface components {
             contracts: components["schemas"]["MapContractChange"][];
             links_added: components["schemas"]["MapLink"][];
             links_removed: components["schemas"]["MapLink"][];
+            /**
+             * @description What it does to the databases, by the SQL migrations of each migrations folder: since its
+             *     base, as its diff is read; once merged, as the history tells it.
+             */
+            migrations: components["schemas"]["MapMigrationsChange"][];
         };
         /** @description A commit that changed the map, and what it changed. */
         MapChapter: {
@@ -8794,6 +8799,23 @@ export interface components {
         MapContractHow: "added" | "removed" | "changed";
         /** @enum {string} */
         MapContractKind: "openapi" | "proto" | "graphql";
+        /** @description One thing migrations do to a database. */
+        MapDbChange: {
+            /** @description The column; the value of a type renamed. */
+            column?: string | null;
+            /** @description The table or the view; the type of a value. */
+            name: string;
+            /** @description Whether code reading the database as it was may break: what goes, is renamed or changes. */
+            takes_away: boolean;
+            /**
+             * @description A table's or a column's new name, a column's new type, a type's value added or its new
+             *     name.
+             */
+            to?: string | null;
+            what: components["schemas"]["MapDbWhat"];
+        };
+        /** @enum {string} */
+        MapDbWhat: "create_table" | "drop_table" | "recreate_table" | "rename_table" | "create_view" | "drop_view" | "change_view" | "add_column" | "drop_column" | "rename_column" | "change_column" | "require_column" | "add_value" | "rename_value" | "delete_rows" | "update_rows" | "insert_rows";
         /**
          * @description What the commits of the default branch changed to the map, as the map jobs read it. Empty
          *     until one has (the Smart View off, or no job of the default branch since it came).
@@ -8828,6 +8850,39 @@ export interface components {
         };
         /** @enum {string} */
         MapLinkKind: "uses" | "builds" | "runs" | "depends_on" | "connects" | "calls";
+        /**
+         * @description What a merge request does to a database by a folder's SQL migrations: what the migrations it
+         *     adds do, net (a table it creates and then changes is created so), and those already there it
+         *     changes or removes, which a database that ran them does not run again.
+         */
+        MapMigrationsChange: {
+            /** @description The migrations it adds, in the order they run. */
+            added: string[];
+            /**
+             * @description What its new migrations do, in their order: at most 100, what takes something away kept
+             *     first when cut.
+             */
+            done: components["schemas"]["MapDbChange"][];
+            /** @description The migrations already there it changes, beyond spaces, comments and capitals. */
+            edited: string[];
+            /** @description Added: the folder is new. Never removed: a folder gone is its block gone. */
+            how: components["schemas"]["MapContractHow"];
+            /** @description How many more than listed. */
+            more: number;
+            more_edited: number;
+            more_removed: number;
+            /** @description The migrations' folder. */
+            path: string;
+            /** @description The block that runs them: the package their folder is in. */
+            readers: string[];
+            /** @description The migrations already there it removes. */
+            removed: string[];
+            /**
+             * @description How many of their statements assay does not read (a `DO` block, a procedure called): what
+             *     those do is not told.
+             */
+            unread: number;
+        };
         /** @description A path of the repository: `.` is its top. */
         MapPath: {
             /** @description A folder, not a file. */

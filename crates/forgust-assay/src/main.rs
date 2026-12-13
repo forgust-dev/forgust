@@ -55,8 +55,9 @@ enum Command {
         #[arg(long, requires = "history", default_value_t = forgust_assay::MAX_MAPS)]
         history_max: usize,
         /// Add what the commit changes to the contracts (OpenAPI descriptions, `.proto` files,
-        /// GraphQL schemas) since this earlier commit, a merge request's base: a forge sets it in
-        /// the environment, which an older assay leaves aside
+        /// GraphQL schemas) and what its SQL migrations do to the databases since this earlier
+        /// commit, a merge request's base: a forge sets it in the environment, which an older
+        /// assay leaves aside
         #[arg(long, env = "ASSAY_BASE")]
         base: Option<String>,
     },

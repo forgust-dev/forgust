@@ -12,8 +12,10 @@ use std::process::{Child, ChildStdin, ChildStdout, Command, Stdio};
 
 use serde::{Deserialize, Serialize};
 
+use crate::report::BaseChanges;
 use crate::{
-    Block, Contract, ContractKind, Element, ElementKind, Kind, Link, LinkKind, Options, RepoMap, Role, SCHEMA, Snapshot, Unassigned,
+    Block, Contract, ContractKind, Element, ElementKind, Kind, Link, LinkKind, MigrationsChange, Options, RepoMap, Role, SCHEMA, Snapshot,
+    Unassigned,
 };
 
 /// The most maps a history makes by default: the latest commits that could change the map, so
@@ -100,6 +102,9 @@ pub struct Changes {
     pub links_removed: Vec<Link>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub contracts: Vec<ContractChange>,
+    /// What it did to the databases, by their migrations: neither drawn on the map.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub migrations: Vec<MigrationsChange>,
 }
 
 /// What changed to a contract: added or removed whole, or the elements it lost and gained. A
@@ -161,9 +166,15 @@ pub struct KindChanged {
 }
 
 impl Changes {
-    /// Whether nothing changed: on the map, nor to a contract.
+    /// Whether nothing changed: on the map, to a contract, nor to a database.
     pub fn is_empty(&self) -> bool {
-        !self.changes_the_map() && self.contracts.is_empty()
+        !self.changes_the_map() && self.contracts.is_empty() && self.migrations.is_empty()
+    }
+
+    /// Whether what is left would be told by itself: a database's changes alone stay with the
+    /// merge that brought them, its branch's migrations folded as one ([`merged`]).
+    fn told_alone(&self) -> bool {
+        self.changes_the_map() || !self.contracts.is_empty()
     }
 
     /// Whether the map changed: a block or a link that came or went, a block renamed or now of
@@ -219,12 +230,15 @@ impl Changes {
             links_added: take(&mut self.links_added, |l| made.links_added.iter().any(|m| same_link(m, l))),
             links_removed: take(&mut self.links_removed, |l| made.links_removed.iter().any(|m| same_link(m, l))),
             contracts: take_contracts(&mut self.contracts, &made.contracts),
+            // a merge's migrations are told as one, as its merge request's are
+            migrations: Vec::new(),
         }
     }
 
     /// With at most [`MAX_LISTED`] elements of each kind listed in each contract's change.
     fn capped(mut self) -> Self {
         self.contracts = self.contracts.into_iter().map(ContractChange::capped).collect();
+        self.migrations = self.migrations.into_iter().map(MigrationsChange::capped).collect();
         self
     }
 }
@@ -435,6 +449,7 @@ pub fn changes(before: &RepoMap, after: &RepoMap) -> Changes {
     out.links_removed =
         before.links.iter().filter(|l| !are.contains(&(now(&l.from).as_str(), now(&l.to).as_str(), l.kind))).cloned().collect();
     out.contracts = contract_changes(before, after);
+    out.migrations = crate::migrations::changes(&before.migrations, &after.migrations);
     out
 }
 
@@ -560,10 +575,10 @@ pub fn history(root: &Path, opts: &Options, h: &HistoryOptions) -> anyhow::Resul
     Ok(History { since: since.filter(|_| !cut).map(str::to_string), start, chapters })
 }
 
-/// What `head`, the map of the clone's commit, changes to the contracts since `base`, an earlier
-/// commit of the clone at `root` (a merge request's base, where its branch left its target); and
-/// that commit, in full.
-pub fn contracts_since(root: &Path, opts: &Options, base: &str, head: &RepoMap) -> anyhow::Result<(String, Vec<ContractChange>)> {
+/// What `head`, the map of the clone's commit, changes to the contracts and the databases since
+/// `base`, an earlier commit of the clone at `root` (a merge request's base, where its branch left
+/// its target); and that commit, in full.
+pub fn changes_since(root: &Path, opts: &Options, base: &str, head: &RepoMap) -> anyhow::Result<BaseChanges> {
     let root = root.canonicalize()?;
     let git = Git(&root);
     let commit = format!("{base}^{{commit}}");
@@ -572,7 +587,11 @@ pub fn contracts_since(root: &Path, opts: &Options, base: &str, head: &RepoMap) 
     let Some(before) = Tree::at(&git, &mut blobs, &repo_name(&root, opts), &sha)?.map(&sha) else {
         anyhow::bail!("its {} does not read", crate::CONFIG_FILE)
     };
-    Ok((sha, contract_changes(&before, head).into_iter().map(ContractChange::capped).collect()))
+    Ok(BaseChanges {
+        commit: sha,
+        contracts: contract_changes(&before, head).into_iter().map(ContractChange::capped).collect(),
+        migrations: crate::migrations::changes(&before.migrations, &head.migrations).into_iter().map(MigrationsChange::capped).collect(),
+    })
 }
 
 /// The name of the block of the top folder: the one asked, else the folder's.
@@ -584,6 +603,10 @@ fn repo_name(root: &Path, opts: &Options) -> String {
 /// branch that made it first, and those none made by the merge itself.
 fn merged(git: &Git, blobs: &mut Blobs, name: &str, merge: &Commit, net: Changes) -> anyhow::Result<Vec<Chapter>> {
     let alone = |net: Changes| -> anyhow::Result<Vec<Chapter>> { Ok(vec![chapter(merge, None, merge.at, net)]) };
+    // what it did to the databases alone stays its own: no branch to read
+    if !net.told_alone() {
+        return alone(net);
+    }
     let (Some(first), Some(other)) = (merge.parents.first(), merge.parents.get(1)) else { return alone(net) };
     let not_first = format!("^{first}");
     let mut log = Log::new(git, &[other.as_str(), not_first.as_str()])?;
@@ -610,7 +633,7 @@ fn merged(git: &Git, blobs: &mut Blobs, name: &str, merge: &Commit, net: Changes
     let mut left = net;
     let mut out = Vec::new();
     for c in &branch {
-        if left.is_empty() {
+        if !left.told_alone() {
             break;
         }
         tree.apply(blobs, &c.files)?;
@@ -651,6 +674,7 @@ fn empty() -> RepoMap {
         warnings: Vec::new(),
         contracts: Vec::new(),
         unread_contracts: Vec::new(),
+        migrations: Vec::new(),
     }
 }
 
@@ -688,6 +712,9 @@ impl History {
             }
             for k in &ch.contracts {
                 out.push_str(&format!("  ~ {}\n", k.summary()));
+            }
+            for m in &ch.migrations {
+                out.push_str(&format!("  ~ {}\n", m.summary()));
             }
             out.push('\n');
         }
@@ -755,8 +782,8 @@ struct Tree {
     snapshot: Snapshot,
     /// `files` changed since `snapshot.files` was made from them.
     stale: bool,
-    /// What its contracts' texts were read as.
-    cache: crate::contracts::Cache,
+    /// What its contracts' and migrations' texts were read as.
+    cache: crate::Caches,
 }
 
 impl Tree {
@@ -784,7 +811,7 @@ impl Tree {
             let path = String::from_utf8_lossy(&entry[tab + 1..]).into_owned();
             if mode != SYMLINK
                 && crate::gathers(&path)
-                && let Some(text) = blobs.text(object)?
+                && let Some(text) = blobs.text(object, &path)?
             {
                 tree.snapshot.texts.insert(path.clone(), text);
             }
@@ -797,6 +824,7 @@ impl Tree {
     /// A commit's changes to the files.
     fn apply(&mut self, blobs: &mut Blobs, changes: &[FileChange]) -> anyhow::Result<()> {
         for c in changes {
+            self.cache.migrations.forget(&c.path);
             // a submodule is no file of the repository's
             if c.status == b'D' || c.mode == GITLINK {
                 self.stale |= self.files.remove(&c.path);
@@ -804,7 +832,7 @@ impl Tree {
                 continue;
             }
             self.stale |= self.files.insert(c.path.clone());
-            let text = if c.mode != SYMLINK && crate::gathers(&c.path) { blobs.text(&c.blob)? } else { None };
+            let text = if c.mode != SYMLINK && crate::gathers(&c.path) { blobs.text(&c.blob, &c.path)? } else { None };
             match text {
                 Some(t) => self.snapshot.texts.insert(c.path.clone(), t),
                 None => self.snapshot.texts.remove(&c.path),
@@ -961,8 +989,8 @@ impl Blobs {
         Ok(Self { child, input, out })
     }
 
-    /// A blob's text; none when it is not UTF-8 (a file assay could not read either), or not there.
-    fn text(&mut self, blob: &str) -> anyhow::Result<Option<String>> {
+    /// The text of `path`'s blob, as [`crate::text_of`] has it; none when it is not there.
+    fn text(&mut self, blob: &str, path: &str) -> anyhow::Result<Option<String>> {
         let input = self.input.as_mut().ok_or_else(|| anyhow::anyhow!("git cat-file: closed"))?;
         writeln!(input, "{blob}")?;
         input.flush()?;
@@ -973,7 +1001,7 @@ impl Blobs {
         let mut data = vec![0; size.parse::<usize>()? + 1];
         self.out.read_exact(&mut data)?;
         data.pop();
-        Ok(String::from_utf8(data).ok())
+        Ok(crate::text_of(path, data))
     }
 }
 
