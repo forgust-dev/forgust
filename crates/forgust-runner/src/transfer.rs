@@ -518,8 +518,13 @@ struct Spooled {
     started: Instant,
 }
 
-/// Write what comes on `rx` to `dst`, as tar.zst on every core when
-/// `compress`: its size and sha256. Blocking.
+/// zstd workers of one archive. Each holds about 20 MB of buffers at level 3 and
+/// every slot may compress at once, so one per core cost 280 MB for a 200 MiB
+/// cache on 12 cores (`bench/runners.sh`); four already outrun a disk or a network.
+const ZSTD_WORKERS: usize = 4;
+
+/// Write what comes on `rx` to `dst`, as tar.zst on up to [`ZSTD_WORKERS`] cores
+/// when `compress`: its size and sha256. Blocking.
 fn write_spool(mut rx: mpsc::Receiver<Bytes>, dst: &Path, compress: bool) -> io::Result<(u64, String)> {
     struct Hashing<W> {
         inner: W,
@@ -540,7 +545,7 @@ fn write_spool(mut rx: mpsc::Receiver<Bytes>, dst: &Path, compress: bool) -> io:
     let mut out = Hashing { inner: io::BufWriter::new(std::fs::File::create(dst)?), hash: Sha256::new(), n: 0 };
     if compress {
         let mut enc = zstd::Encoder::new(&mut out, 3)?;
-        enc.multithread(std::thread::available_parallelism().map_or(1, |n| n.get()) as u32)?;
+        enc.multithread(std::thread::available_parallelism().map_or(1, |n| n.get()).min(ZSTD_WORKERS) as u32)?;
         while let Some(chunk) = rx.blocking_recv() {
             enc.write_all(&chunk)?;
         }
