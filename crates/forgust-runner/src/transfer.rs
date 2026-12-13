@@ -63,6 +63,8 @@ pub struct Transfers {
     cache: Arc<LocalCache>,
     shared: bool,
     tmp: PathBuf,
+    /// Uploads of shared caches still going after their job's result, by job.
+    late: std::sync::Mutex<std::collections::HashMap<JobId, Vec<tokio::task::JoinHandle<()>>>>,
 }
 
 impl Transfers {
@@ -83,7 +85,7 @@ impl Transfers {
             Arc::new(LocalCache::new(dir, cfg.cache.max_size_mb << 20, Duration::from_secs(u64::from(cfg.cache.max_age_days) * 86400)));
         // what aged while the runner was down, and the usage to report
         cache.evict(None);
-        Ok(Self { http, base, cache, shared: cfg.cache.shared, tmp })
+        Ok(Self { http, base, cache, shared: cfg.cache.shared, tmp, late: Default::default() })
     }
 
     /// [`LocalCache::evict`], off the async threads: it lists every cache.
@@ -159,15 +161,37 @@ impl Transfers {
         log.line(&format!("Saved cache {}: {files} files, {} → {} ({})", c.key, human(bytes), human(size), secs(out.started.elapsed())));
         self.evict(Some(kept.clone())).await;
         if self.shared {
-            let started = Instant::now();
             let req = UploadRequest::Cache { key: c.key.clone(), size, sha256 };
-            match self.upload(job, &req, &kept).await? {
-                Uploaded::Kept => log.line(&format!("Shared cache {} through the server ({})", c.key, secs(started.elapsed()))),
-                Uploaded::Skipped => log.line(&format!("The server already has this cache {}", c.key)),
-                Uploaded::Local => log.line(&format!("Kept cache {} on this host: no other runner takes this project's jobs", c.key)),
+            match self.start_upload(job, &req).await? {
+                Started::Skipped => log.line(&format!("The server already has this cache {}", c.key)),
+                Started::Local => log.line(&format!("Kept cache {} on this host: no other runner takes this project's jobs", c.key)),
+                // the job doesn't wait for the server's copy: it goes up after
+                // the result, the slot held until it is there
+                Started::Ticket(ticket) => {
+                    log.line(&format!("Sharing cache {} through the server, after the job", c.key));
+                    let (http, base, job_ref, key) = (self.http.clone(), self.base.clone(), job.clone(), c.key.clone());
+                    let upload = tokio::spawn(async move {
+                        let started = Instant::now();
+                        match send_upload(&http, &base, &job_ref, &ticket, &kept).await {
+                            Ok(()) => {
+                                tracing::info!(job = %job_ref.id, cache = %key, "shared through the server in {}", secs(started.elapsed()))
+                            }
+                            Err(e) => {
+                                tracing::warn!(job = %job_ref.id, cache = %key, error = %format!("{e:#}"), "cache not shared through the server")
+                            }
+                        }
+                    });
+                    self.late.lock().unwrap_or_else(|e| e.into_inner()).entry(job.id).or_default().push(upload);
+                }
             }
         }
         Ok(Moved { outcome: TransferOutcome::Done, bytes: size, files })
+    }
+
+    /// Wait for the uploads of `job`'s shared caches that outlive its result.
+    pub async fn late_uploads(&self, job: JobId) {
+        let uploads = self.late.lock().unwrap_or_else(|e| e.into_inner()).remove(&job).unwrap_or_default();
+        futures::future::join_all(uploads).await;
     }
 
     async fn upload_artifacts(&self, job: &JobRef, a: &Artifacts, tar: tempfile::TempPath, log: &Log) -> Result<Moved> {
@@ -200,9 +224,14 @@ impl Transfers {
                 size,
                 expire_in: a.expire_in.clone(),
             };
-            self.upload(job, &req, &o.path)
-                .await
-                .with_context(|| format!("the {}", if o.file_type == "archive" { "archive" } else { &o.file_type }))?;
+            async {
+                if let Started::Ticket(t) = self.start_upload(job, &req).await? {
+                    send_upload(&self.http, &self.base, job, &t, &o.path).await?;
+                }
+                anyhow::Ok(())
+            }
+            .await
+            .with_context(|| format!("the {}", if o.file_type == "archive" { "archive" } else { &o.file_type }))?;
             let what =
                 if o.file_type == "archive" { "Uploaded artifacts".to_string() } else { format!("Uploaded the {} report", o.file_type) };
             log.line(&format!("{what}: {} files, {}", o.files, human(size)));
@@ -325,44 +354,18 @@ impl Transfers {
     // ------------------------------------------------------------ HTTP
 
     fn url(&self, job: &JobRef, rest: &str) -> Result<reqwest::Url> {
-        Ok(self.base.join(&format!("/api/runner/v1/jobs/{}/{rest}", job.id))?)
+        job_url(&self.base, job, rest)
     }
 
-    async fn upload(&self, job: &JobRef, req: &UploadRequest, file: &Path) -> Result<Uploaded> {
+    /// Ask the server for an upload: where to send it, or why not.
+    async fn start_upload(&self, job: &JobRef, req: &UploadRequest) -> Result<Started> {
         let r = self.http.post(self.url(job, "uploads")?).header(JOB_TOKEN_HEADER, &job.token).json(req).send().await?;
-        let ticket: UploadTicket = match r.status() {
-            reqwest::StatusCode::NO_CONTENT if r.headers().contains_key(CACHE_LOCAL_HEADER) => return Ok(Uploaded::Local),
-            reqwest::StatusCode::NO_CONTENT => return Ok(Uploaded::Skipped),
-            s if s.is_success() => r.json().await?,
+        match r.status() {
+            reqwest::StatusCode::NO_CONTENT if r.headers().contains_key(CACHE_LOCAL_HEADER) => Ok(Started::Local),
+            reqwest::StatusCode::NO_CONTENT => Ok(Started::Skipped),
+            s if s.is_success() => Ok(Started::Ticket(r.json().await?)),
             s => bail!("the server refused it ({s}): {}", r.text().await.unwrap_or_default().trim()),
-        };
-        let size = std::fs::metadata(file)?.len();
-        let mut tries = 0;
-        loop {
-            tries += 1;
-            let body = tokio::fs::File::open(file).await?;
-            let body = reqwest::Body::wrap_stream(tokio_util::io::ReaderStream::with_capacity(body, CHUNK));
-            let put = if ticket.presigned {
-                self.http.put(&ticket.url)
-            } else {
-                self.http.put(self.base.join(&ticket.url)?).header(JOB_TOKEN_HEADER, &job.token)
-            };
-            let sent = put.header(reqwest::header::CONTENT_LENGTH, size).body(body).send().await;
-            match sent {
-                Ok(r) if r.status().is_success() => break,
-                Ok(r) if r.status().is_client_error() => {
-                    bail!("sending it was refused ({}): {}", r.status(), r.text().await.unwrap_or_default().trim())
-                }
-                Ok(r) if tries >= PUT_TRIES => bail!("sending it failed ({})", r.status()),
-                Err(e) if tries >= PUT_TRIES => return Err(anyhow::Error::from(e).context("sending it failed")),
-                _ => tokio::time::sleep(Duration::from_secs(u64::from(tries))).await,
-            }
         }
-        let r = self.http.post(self.url(job, &format!("uploads/{}/done", ticket.id))?).header(JOB_TOKEN_HEADER, &job.token).send().await?;
-        if !r.status().is_success() {
-            bail!("the server didn't keep it ({}): {}", r.status(), r.text().await.unwrap_or_default().trim());
-        }
-        Ok(Uploaded::Kept)
     }
 
     // ------------------------------------------------------------ actions
@@ -447,8 +450,42 @@ fn report(step: &Step, m: Moved, log: &Log) {
     log.transfer(TransferReport { step: step.id.clone(), kind, key, outcome: m.outcome, bytes: m.bytes, files: m.files });
 }
 
-enum Uploaded {
-    Kept,
+/// Send `file` for the upload `ticket`, then tell the server it is whole.
+async fn send_upload(http: &reqwest::Client, base: &reqwest::Url, job: &JobRef, ticket: &UploadTicket, file: &Path) -> Result<()> {
+    let size = std::fs::metadata(file)?.len();
+    let mut tries = 0;
+    loop {
+        tries += 1;
+        let body = tokio::fs::File::open(file).await?;
+        let body = reqwest::Body::wrap_stream(tokio_util::io::ReaderStream::with_capacity(body, CHUNK));
+        let put =
+            if ticket.presigned { http.put(&ticket.url) } else { http.put(base.join(&ticket.url)?).header(JOB_TOKEN_HEADER, &job.token) };
+        let sent = put.header(reqwest::header::CONTENT_LENGTH, size).body(body).send().await;
+        match sent {
+            Ok(r) if r.status().is_success() => break,
+            Ok(r) if r.status().is_client_error() => {
+                bail!("sending it was refused ({}): {}", r.status(), r.text().await.unwrap_or_default().trim())
+            }
+            Ok(r) if tries >= PUT_TRIES => bail!("sending it failed ({})", r.status()),
+            Err(e) if tries >= PUT_TRIES => return Err(anyhow::Error::from(e).context("sending it failed")),
+            _ => tokio::time::sleep(Duration::from_secs(u64::from(tries))).await,
+        }
+    }
+    let r = http.post(job_url(base, job, &format!("uploads/{}/done", ticket.id))?).header(JOB_TOKEN_HEADER, &job.token).send().await?;
+    if !r.status().is_success() {
+        bail!("the server didn't keep it ({}): {}", r.status(), r.text().await.unwrap_or_default().trim());
+    }
+    Ok(())
+}
+
+/// `rest` under the runner API of `job`.
+fn job_url(base: &reqwest::Url, job: &JobRef, rest: &str) -> Result<reqwest::Url> {
+    Ok(base.join(&format!("/api/runner/v1/jobs/{}/{rest}", job.id))?)
+}
+
+enum Started {
+    /// Send it there.
+    Ticket(UploadTicket),
     /// The server had exactly this cache already.
     Skipped,
     /// No other runner could use it: kept on this host only.

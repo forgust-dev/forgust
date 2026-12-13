@@ -48,8 +48,37 @@ fn bad(status: StatusCode, msg: impl AsRef<str>) -> Response {
 
 /// The running job `id` the request's token belongs to.
 async fn job(state: &AppState, id: i64, headers: &HeaderMap) -> Result<Box<Build>, Response> {
-    let token = headers.get(JOB_TOKEN_HEADER).and_then(|v| v.to_str().ok());
-    runner_api::running_job(state, id, token).await
+    runner_api::running_job(state, id, token_of(headers)).await
+}
+
+fn token_of(headers: &HeaderMap) -> Option<&str> {
+    headers.get(JOB_TOKEN_HEADER).and_then(|v| v.to_str().ok())
+}
+
+/// The job, for an upload: a cache may still come a while after the job ended
+/// (`runner_api::cache_upload_job`), anything else only while it runs.
+async fn uploading_job(state: &AppState, id: i64, headers: &HeaderMap, cache: bool) -> Result<Box<Build>, Response> {
+    if !cache {
+        return job(state, id, headers).await;
+    }
+    runner_api::cache_upload_job(state, id, token_of(headers)).await.map(|(b, _)| b)
+}
+
+/// The waiting upload `upload` of job `id`, and its job: an ended job's only
+/// if it is a cache.
+async fn upload_of(
+    state: &AppState,
+    id: i64,
+    upload: i64,
+    headers: &HeaderMap,
+) -> Result<(Box<Build>, forgust_db::ci_caches::Upload), Response> {
+    let (b, ended) = runner_api::cache_upload_job(state, id, token_of(headers)).await?;
+    let u = waiting_upload(state, upload, &b).await?;
+    let cache = matches!(serde_json::from_value::<UploadRequest>(u.meta.clone()), Ok(UploadRequest::Cache { .. }));
+    if ended && !cache {
+        return Err(bad(StatusCode::FORBIDDEN, "this job has ended: only the cache it saved may still come"));
+    }
+    Ok((b, u))
 }
 
 /// A cache key the job may read or write: scoped to its pipeline's protection.
@@ -84,7 +113,7 @@ fn limit(l: anyhow::Result<Result<u64, String>>) -> Result<u64, Response> {
 }
 
 async fn start_upload(State(state): State<AppState>, Path(id): Path<i64>, headers: HeaderMap, Json(req): Json<UploadRequest>) -> Answer {
-    let b = job(&state, id, &headers).await?;
+    let b = uploading_job(&state, id, &headers, matches!(req, UploadRequest::Cache { .. })).await?;
     let (size, blob_key) = match &req {
         UploadRequest::Artifact { file_type, file_format, size, .. } => {
             let ok = (file_type == "archive" && file_format == "zip")
@@ -133,8 +162,7 @@ async fn start_upload(State(state): State<AppState>, Path(id): Path<i64>, header
 /// The bytes of an upload, when the blob store doesn't presign. A cache's
 /// are checked against its announced sha256.
 async fn put_upload(State(state): State<AppState>, Path((id, upload)): Path<(i64, i64)>, headers: HeaderMap, body: Body) -> Answer {
-    let b = job(&state, id, &headers).await?;
-    let u = waiting_upload(&state, upload, &b).await?;
+    let (_, u) = upload_of(&state, id, upload, &headers).await?;
     let stream = body.into_data_stream().map(|r| r.map_err(std::io::Error::other)).boxed();
     let (stream, hashed) = crate::blob::hashing(stream, Some(u.size as u64), "more bytes than announced");
     let refused = match state.blobs.put_stream(&u.blob_key, stream).await {
@@ -152,8 +180,7 @@ async fn put_upload(State(state): State<AppState>, Path((id, upload)): Path<(i64
 }
 
 async fn finish_upload(State(state): State<AppState>, Path((id, upload)): Path<(i64, i64)>, headers: HeaderMap) -> Answer {
-    let b = job(&state, id, &headers).await?;
-    let u = waiting_upload(&state, upload, &b).await?;
+    let (b, u) = upload_of(&state, id, upload, &headers).await?;
     // The upload row goes once its blob is kept, or deleted here: a sweep of
     // the row keeps a blob an artifact or a cache holds.
     let forget = || async {

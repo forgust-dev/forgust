@@ -255,9 +255,10 @@ impl Executor for DockerExecutor {
                 }
             };
             // the result goes out now: removing a big workspace takes seconds,
-            // and the slot stays taken until it is gone
+            // and so does sending a shared cache; the slot stays taken until
+            // both are done
             log.finished(result.clone());
-            inner.remove_labelled(&label).await;
+            futures::join!(inner.remove_labelled(&label), inner.transfers.late_uploads(job.id));
             result
         })
     }

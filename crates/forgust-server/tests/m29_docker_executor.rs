@@ -278,7 +278,7 @@ jobs:
     let produce = eventually("produce to end", Duration::from_secs(120), || async { Some(job("produce").await).filter(ended) }).await;
     let log = plain_log(&trace(produce.id).await);
     assert_eq!(produce.status, "success", "{log}");
-    assert!(log.contains("Saved cache deps-") && log.contains("Shared cache deps-"), "{log}");
+    assert!(log.contains("Saved cache deps-") && log.contains("Sharing cache deps-"), "{log}");
     assert!(log.contains("Uploaded artifacts: 1 files") && log.contains("Uploaded the junit report: 1 files"), "{log}");
     let mut kept: Vec<(String, String)> =
         sqlx::query_as("SELECT file_type, file_format FROM ci_job_artifacts WHERE build_id = $1 ORDER BY 1")
@@ -288,8 +288,11 @@ jobs:
             .unwrap();
     kept.retain(|(t, _)| t != "trace");
     assert_eq!(kept, [("archive".into(), "zip".into()), ("junit".into(), "gzip".into())]);
-    let shared: i64 =
-        sqlx::query_scalar("SELECT size FROM ci_caches WHERE project_id = $1").bind(project).fetch_one(&srv.state.db).await.unwrap();
+    // the server's copy comes after the job's result
+    let shared: i64 = eventually("the cache on the server", Duration::from_secs(30), || async {
+        sqlx::query_scalar("SELECT size FROM ci_caches WHERE project_id = $1").bind(project).fetch_optional(&srv.state.db).await.unwrap()
+    })
+    .await;
     assert!(shared > 0);
 
     // consume: the artifacts it needs and the cache, as the image's own user

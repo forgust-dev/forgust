@@ -1930,6 +1930,28 @@ pub async fn create_build_token(
     .await
 }
 
+/// The build whose token `hash` was alive when it ended, if it ended within
+/// the last `grace_secs`: a job's token ends with the job, in the same
+/// transaction as its `finished_at`, so `expires_at >= finished_at` holds for
+/// that token only, not for one a requeue ended before a later run.
+pub async fn build_by_ended_token(e: impl PgExecutor<'_>, hash: &[u8], grace_secs: i64) -> Result<Option<Build>> {
+    sqlx::query_as!(
+        Build,
+        "SELECT b.id, b.pipeline_id, b.project_id, b.name, b.stage, b.stage_idx, b.status, b.when_, b.allow_failure, b.needs,
+                coalesce(b.spec, (SELECT d.spec FROM ci_job_definitions d WHERE d.id = b.definition_id)) AS \"spec!\", b.retry_max,
+                b.retry_when, b.attempt, b.retried, b.tags, b.timeout_secs, b.user_id, b.runner_id, b.runner_manager_id, b.failure_reason,
+                b.exit_code, b.trace_size, b.trace_archived, b.created_at, b.queued_at, b.started_at, b.finished_at, b.contacted_at,
+                b.cancel_requested_at
+           FROM ci_job_tokens t JOIN ci_builds b ON b.id = t.build_id
+          WHERE t.token_hash = $1 AND b.status IN ('success', 'failed', 'canceled')
+            AND b.finished_at > now() - make_interval(secs => $2) AND t.expires_at >= b.finished_at",
+        hash,
+        grace_secs as f64
+    )
+    .fetch_optional(e)
+    .await
+}
+
 /// The build a job token belongs to (any state; callers check it is running).
 pub async fn build_id_for_token(e: impl PgExecutor<'_>, hash: &[u8]) -> Result<Option<i64>> {
     Ok(sqlx::query_scalar!("SELECT build_id FROM ci_job_tokens WHERE token_hash = $1 AND expires_at > now()", hash)

@@ -28,6 +28,11 @@
 //! runner fetches without the token), or 204 when there is nothing: no
 //! such cache, or the job kept no artifacts. Any error, a 404 included, is
 //! one.
+//!
+//! A cache may come after its job's result: the runner asks for it during the
+//! save step, then sends it while the job's environment is removed. For a
+//! cache, the upload's three calls take the token of a job that ended in the
+//! last 10 minutes; anything else needs a job that still runs.
 
 use serde::{Deserialize, Serialize};
 

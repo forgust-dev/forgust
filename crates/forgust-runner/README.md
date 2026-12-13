@@ -75,7 +75,7 @@ pull_policy = "if-not-present"   # or "always", "never"
 # dir = "cache"             # next to the config
 # max_size_mb = 20480       # with functions and actions; past this, the least recently used go
 # max_age_days = 14         # unused this long, they go
-# shared = true             # also keep them on the server, when another runner could take the project's jobs
+# shared = true             # also keep them on the server (sent after the job's result), when another runner could take the project's jobs
 ```
 
 Jobs without services share one network per runner, made with traffic
