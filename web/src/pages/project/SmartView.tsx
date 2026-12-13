@@ -353,6 +353,13 @@ export function SmartView({ ctx }: { ctx: Ctx }) {
   );
 }
 
+/** A reason that ends a sentence, with its full stop: the server's have none, but one may quote
+ *  an error that has, or be cut short ("…"). */
+const sentenceEnd = (s: string) => {
+  const t = s.trimEnd();
+  return /[.!?…]$/.test(t) ? t : `${t}.`;
+};
+
 /** What stands between the page and an up-to-date map: the Smart View is off, a commit is being
  *  mapped, or the last one could not be. Nothing when the map shown is the latest. */
 function RunNote({ ctx, view }: { ctx: Ctx; view: S["SmartView"] }) {
@@ -383,7 +390,7 @@ function RunNote({ ctx, view }: { ctx: Ctx; view: S["SmartView"] }) {
     <div className="banner danger" role="alert">
       <AlertTriangle size={16} />
       <span className="grow small">
-        The commit {commit} could not be mapped ({job}){run.error ? <>: {run.error}</> : "."}
+        The commit {commit} could not be mapped ({job}){run.error ? <>: {sentenceEnd(run.error)}</> : "."}
         {view.map && " This is the map of an earlier one."}
       </span>
     </div>

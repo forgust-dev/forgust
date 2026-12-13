@@ -48,9 +48,8 @@ test("the Smart View maps the code into blocks and tells what each needs", async
     await api("put", `/projects/${project.id}/smart_view`, { enabled: true });
     await page.reload();
     await expect(page.getByText("The code is being mapped by")).toBeVisible();
-    // the runner takes the map job waiting, and uploads what assay writes for its commit: the
-    // default branch's map, with what its commits changed to it (`history`)
-    const mapJob = async (history: (sha: string) => any) => {
+    // the runner takes the map job waiting
+    const takeJob = async () => {
       let job: any = null;
       for (let i = 0; i < 40 && !job; i++) {
         const r = await page.request.post("/api/v4/jobs/request", { data: { token: runner.token, system_id: tag, info: { version: "19.5.3", executor: "docker" } } });
@@ -59,6 +58,12 @@ test("the Smart View maps the code into blocks and tells what each needs", async
       }
       expect(job, "the map job").toBeTruthy();
       expect(JSON.stringify(job.steps)).toContain("assay report");
+      return job;
+    };
+    // and uploads what assay writes for its commit: the default branch's map, with what its
+    // commits changed to it (`history`)
+    const mapJob = async (history: (sha: string) => any) => {
+      const job = await takeJob();
       expect(JSON.stringify(job.steps)).toContain("--history");
       const sha: string = job.git_info.sha;
       const report = { ...REPORT, commit: sha, map: { ...REPORT.map, commit: sha }, history: history(sha) };
@@ -131,6 +136,19 @@ test("the Smart View maps the code into blocks and tells what each needs", async
     await expect(page.getByText(/is being mapped by/)).toBeHidden();
     await expect(page.getByText("5 blocks · 4 links · 3 files in no block")).toBeVisible();
     expect(await page.evaluate(() => (window as any).notReloaded)).toBe(true);
+
+    // a commit whose job failed: why, in a sentence of its own, over the map of the one before
+    await api("post", `/projects/${project.id}/repository/commits`, {
+      branch: "main",
+      commit_message: "Another line in the README",
+      actions: [{ action: "update", file_path: "README.md", content: "# Map\n\nMapped again, then not.\n" }],
+    });
+    const failed = await takeJob();
+    expect((await page.request.put(`/api/v4/jobs/${failed.id}`, { data: { token: failed.token, state: "failed", exit_code: 1, output: { bytesize: 0 } } })).status()).toBe(200);
+    const unmapped = page.getByRole("alert").filter({ hasText: "could not be mapped" });
+    await expect(unmapped).toContainText(`The commit ${failed.git_info.sha.slice(0, 8)} could not be mapped (pipeline #`);
+    await expect(unmapped).toContainText("): the job ended (failed) without a report. This is the map of an earlier one.");
+    await expect(page.getByText("5 blocks · 4 links · 3 files in no block")).toBeVisible();
 
     // a block chosen: what it needs and what needs it, each with the link and the file that says so
     await card("api").click();
