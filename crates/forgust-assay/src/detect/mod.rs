@@ -188,12 +188,12 @@ impl<'a> Ctx<'a> {
     }
 }
 
-/// Whether a detector reads this file's text: a manifest, a Dockerfile, a compose file, a CI
-/// configuration, a chart, Kubernetes manifests, Ansible's roles and playbooks, Terraform's
-/// modules, a Pulumi project.
+/// Whether a detector reads this file's text: a manifest (and a pnpm workspace's, which may list
+/// no packages), a Dockerfile, a compose file, a CI configuration, a chart, Kubernetes manifests,
+/// Ansible's roles and playbooks, Terraform's modules, a Pulumi project.
 pub(crate) fn reads(path: &str) -> bool {
     let name = file_name(path);
-    matches!(name, "Cargo.toml" | "package.json" | "pyproject.toml" | "go.mod")
+    matches!(name, "Cargo.toml" | "package.json" | "pyproject.toml" | "go.mod" | "pnpm-workspace.yaml")
         || docker::is_dockerfile(name)
         || compose::is_compose(name)
         || ci::reads(path)

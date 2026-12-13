@@ -43,7 +43,7 @@ Un bloc est une partie du repo qu'on construit, fait tourner ou déploie à part
 | Type | Révélé par | Racine |
 | --- | --- | --- |
 | `rust` | un `Cargo.toml` avec `[package]` | son dossier |
-| `node` | un `package.json`, sauf la racine d'un workspace (npm, Yarn, pnpm, Lerna), qui ne fait que regrouper des paquets | son dossier |
+| `node` | un `package.json`, sauf la racine d'un workspace (npm, Yarn, pnpm, Lerna), qui ne fait que regrouper des paquets ; un `pnpm-workspace.yaml` sans `packages`, ou dont les `packages` nomment `.`, laisse la racine en être un | son dossier |
 | `python` | un `pyproject.toml` de projet (`[project]` ou Poetry), un `setup.py`, un `setup.cfg` | son dossier |
 | `go` | un `go.mod` | son dossier |
 | `migrations` | un dossier `migrations` (Rails : `db/migrate`) | ce dossier |
