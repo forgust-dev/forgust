@@ -850,7 +850,6 @@ jobs:
     let e = plan(&wf, &push("main")).unwrap_err().to_string();
     for want in [
         "input `ref` of `actions/checkout` isn't supported yet",
-        "input `submodules` of `actions/checkout` isn't supported yet",
         "workspace paths or patterns written out, e.g. `hashFiles('**/Cargo.lock')`",
         "`env:` changes nothing for `actions/checkout`",
         "its `if:` may be `success()`, `failure()` or `always()` only",
@@ -1189,4 +1188,27 @@ fn manual_confirmation() {
     assert_eq!(jobs[0].manual_confirmation.as_deref(), Some("Deploy to production?"));
     let e = errs("on: push\ndefaults: { image: alpine }\njobs:\n  deploy: { manual-confirmation: Sure?, steps: [{ run: x }] }\n");
     assert!(e.to_string().contains("add `when: manual`"), "{e}");
+}
+
+#[test]
+fn submodules() {
+    use forgust_runner_protocol::job::Submodules;
+    let checkout = |src: &str| {
+        let jobs = plan(&ok(src), &push("main")).unwrap_or_else(|e| panic!("{e}"));
+        jobs[0].steps.iter().find_map(|s| match &s.kind {
+            StepKind::Checkout(c) => Some(c.submodules),
+            _ => None,
+        })
+    };
+    let job = |c: &str| format!("on: push\ndefaults: {{ image: alpine }}\njobs:\n  t:\n{c}\n");
+    assert_eq!(checkout(&job("    checkout: { submodules: true }\n    steps: [{ run: x }]")), Some(Some(Submodules::Normal)));
+    assert_eq!(checkout(&job("    checkout: { submodules: recursive }\n    steps: [{ run: x }]")), Some(Some(Submodules::Recursive)));
+    assert_eq!(
+        checkout(&job("    steps: [{ uses: actions/checkout@v4, with: { submodules: recursive } }, { run: x }]")),
+        Some(Some(Submodules::Recursive))
+    );
+    assert!(errs(&job("    checkout: { submodules: deep }\n    steps: [{ run: x }]")).to_string().contains("true, false or recursive"));
+    let e =
+        plan(&ok(&job("    steps: [{ uses: actions/checkout@v4, with: { submodules: deep } }, { run: x }]")), &push("main")).unwrap_err();
+    assert!(e.to_string().contains("`submodules: deep`: expected true, false or recursive"), "{e}");
 }

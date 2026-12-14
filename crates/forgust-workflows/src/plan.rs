@@ -629,7 +629,7 @@ impl Planner<'_> {
             steps.push(transfer_step(
                 id,
                 "Checkout".into(),
-                StepKind::Checkout(self.checkout(job.checkout.depth, job.checkout.lfs)),
+                StepKind::Checkout(self.checkout(job.checkout.depth, job.checkout.lfs, job.checkout.submodules)),
                 When::Success,
             ));
         }
@@ -1087,8 +1087,16 @@ pub(crate) struct Shimmed {
 
 impl Planner<'_> {
     /// A checkout of the pipeline's commit, `depth` commits deep (None: all).
-    pub(crate) fn checkout(&self, depth: Option<u32>, lfs: bool) -> proto::Checkout {
-        proto::Checkout { url: self.ctx.clone_url.clone(), sha: self.ctx.sha.clone(), git_ref: self.ctx.git_ref.full(), depth, lfs }
+    pub(crate) fn checkout(&self, depth: Option<u32>, lfs: bool, submodules: Option<proto::Submodules>) -> proto::Checkout {
+        proto::Checkout {
+            url: self.ctx.clone_url.clone(),
+            sha: self.ctx.sha.clone(),
+            git_ref: self.ctx.git_ref.full(),
+            depth,
+            lfs,
+            base: Some(format!("{}/", self.ctx.server_url.trim_end_matches('/'))),
+            submodules,
+        }
     }
 }
 

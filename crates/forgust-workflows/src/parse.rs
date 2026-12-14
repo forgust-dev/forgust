@@ -1660,6 +1660,17 @@ impl Reader {
         })
     }
 
+    /// `submodules: true | false | recursive`, as `actions/checkout` takes it.
+    fn submodules(&mut self, n: &Node, path: &str) -> Option<forgust_runner_protocol::job::Submodules> {
+        match forgust_runner_protocol::job::Submodules::parse(scalar(n).as_deref().unwrap_or_default()) {
+            Ok(s) => s,
+            Err(e) => {
+                self.err(n.pos, path, e);
+                None
+            }
+        }
+    }
+
     /// GitLab's `coverage: '/regex/'`, checked.
     fn coverage(&mut self, n: &Node, path: &str) -> Option<String> {
         let s = self.string(n, path)?;
@@ -1678,14 +1689,15 @@ impl Reader {
         match &n.value {
             Value::Bool(enabled) => CheckoutSpec { enabled: *enabled, ..Default::default() },
             Value::Map(m) => {
-                self.keys(m, path, &["depth", "lfs"], &[("submodules", "comes in a later milestone")], &[]);
+                self.keys(m, path, &["depth", "lfs", "submodules"], &[], &[]);
                 let depth = get(m, "depth").and_then(|v| self.uint(v, &join(path, "depth"), u64::from(u32::MAX))).map(|d| d as u32);
                 let lfs = get(m, "lfs").and_then(|v| self.bool(v, &join(path, "lfs"))).unwrap_or(false);
+                let submodules = get(m, "submodules").and_then(|v| self.submodules(v, &join(path, "submodules")));
                 // depth 0: the full history, as on GitHub
-                CheckoutSpec { enabled: true, depth: depth.filter(|d| *d > 0), lfs }
+                CheckoutSpec { enabled: true, depth: depth.filter(|d| *d > 0), lfs, submodules }
             }
             _ => {
-                self.err(n.pos, path, "expected true, false or `{ depth: N, lfs: true }`");
+                self.err(n.pos, path, "expected true, false or `{ depth: N, lfs: true, submodules: true }`");
                 CheckoutSpec::default()
             }
         }

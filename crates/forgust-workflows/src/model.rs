@@ -382,11 +382,12 @@ pub struct CheckoutSpec {
     pub depth: Option<u32>,
     /// The Git LFS files too.
     pub lfs: bool,
+    pub submodules: Option<forgust_runner_protocol::job::Submodules>,
 }
 
 impl Default for CheckoutSpec {
     fn default() -> Self {
-        Self { enabled: true, depth: None, lfs: false }
+        Self { enabled: true, depth: None, lfs: false, submodules: None }
     }
 }
 

@@ -124,7 +124,7 @@ checked, then refused: it comes in a later version.
 | `image` | `rust:1.92`, or `{ name, entrypoint }`. Required here or in `defaults`, unless a `runs-on` label stands for one. |
 | `services` | Containers next to the job, keyed by host name: an image, or `{ image, env, command, entrypoint, ports, health, options }`. |
 | `env` | The job's variables. |
-| `checkout` | `true` (default), `false`, or `{ depth: N, lfs: true }` (`depth: 0`: the whole history; `lfs`: the Git LFS files too, with git-lfs in the image). |
+| `checkout` | `true` (default), `false`, or `{ depth: N, lfs: true, submodules: true }` (`depth: 0`: the whole history; `lfs`: the Git LFS files too, with git-lfs in the image; `submodules`: `true`, or `recursive` for theirs too; those on this instance with the job's token). |
 | `steps` | What the job runs, in order (at most 256). |
 | `after` | Steps run after `steps` whatever happened, even when the job failed or was canceled. |
 | `artifacts` | Files to keep: `{ paths, exclude, when, expire-in, reports }`. |
@@ -269,7 +269,7 @@ the table doesn't name is refused, never ignored:
 
 | Action | Becomes | Inputs |
 |---|---|---|
-| `actions/checkout` | The job's checkout, at that place (the job then has no other). | `fetch-depth` (1 by default, `0`: the whole history); `persist-credentials`, `clean`, `show-progress`, `set-safe-directory` change nothing. |
+| `actions/checkout` | The job's checkout, at that place (the job then has no other). | `fetch-depth` (1 by default, `0`: the whole history), `lfs`, `submodules` (`true` or `recursive`); `persist-credentials`, `clean`, `show-progress`, `set-safe-directory` change nothing. |
 | `actions/cache`, `actions/cache/restore`, `actions/cache/save` | A cache restored there and, for `actions/cache`, saved after the job's steps when they succeeded, unless it was found under its own key: that save step is then skipped (as on GitHub; a fallback's doesn't count). `actions/cache/save` always saves, as does `cache:`. | `key`: text, values known when the pipeline is created, `runner.os`, and at its end one `hashFiles(…)` of up to 32 workspace paths or patterns (`**/Cargo.lock`, `!` to leave some out); `restore-keys`: one start of an older key a line, as `key` but without `hashFiles`; `path`: workspace paths, `!` to leave one out. Outputs `cache-hit` (the key itself was there) and `cache-matched-key`. |
 | `actions/upload-artifact` | The paths join the job's artifacts, uploaded when the job ends: a job's uploads share one `if:` (`success()`, `failure()`, `always()`). | `name` (`artifact` by default), `path`, `retention-days`; `compression-level` changes nothing. |
 | `actions/download-artifact` | The artifacts of the jobs it `needs`: those that uploaded `name`, or all. They are unpacked where they were, in the workspace. | `name`, `path` (`.` only). |

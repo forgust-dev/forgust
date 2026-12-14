@@ -764,3 +764,49 @@ jobs:
     assert!(log.contains("version 1.2.3 leak [] success"), "{log}");
     assert!(!log.contains("s3cr3t-value-123"));
 }
+
+/// `checkout: { submodules: true }`: a submodule on this forge, by a
+/// relative URL, is checked out too.
+#[sqlx::test(migrator = "forgust_db::MIGRATOR")]
+async fn submodules_are_checked_out(pool: sqlx::PgPool) {
+    if !enabled() {
+        return;
+    }
+    let _engine = ENGINE.lock().await;
+    let srv = TestServer::start(pool).await;
+    let owner = srv.user("alice", false).await;
+    let (project, runner_id, token) = project_runner(&owner, "docker").await;
+    // public: another private project takes the job token only when it allows the job's project
+    owner.ok_post("/api/v1/projects", json!({ "name": "lib", "visibility": "public" })).await;
+    let lib = srv.work_dir("lib");
+    must(git(&lib, &["init", "-q", "-b", "main"]).await);
+    commit_file(&lib, "README", "from the submodule\n", "lib").await;
+    must(git(&lib, &["push", "-q", &srv.http_url("alice", "alice/lib"), "main"]).await);
+    let lib_head = must(git(&lib, &["rev-parse", "HEAD"]).await).trim().to_string();
+
+    let _runner = DockerRunner::start(&srv, runner_id, &token).await;
+    let git_image = env_or("FORGUST_TEST_GIT_IMAGE", "buildpack-deps:trixie-scm");
+    let workflow = format!(
+        "on: push\ndefaults: {{ image: \"{git_image}\" }}\njobs:\n  t:\n    checkout: {{ submodules: true }}\n    steps: [{{ run: cat lib/README }}]\n"
+    );
+    let work = srv.work_dir("app");
+    must(git(&work, &["init", "-q", "-b", "main"]).await);
+    std::fs::write(work.join(".gitmodules"), "[submodule \"lib\"]\n\tpath = lib\n\turl = ../lib.git\n").unwrap();
+    must(git(&work, &["update-index", "--add", "--cacheinfo", &format!("160000,{lib_head},lib")]).await);
+    must(git(&work, &["add", ".gitmodules"]).await);
+    commit_file(&work, ".forgust/workflows/ci.yml", &workflow, "ci").await;
+    must(git(&work, &["push", "-q", &srv.http_url("alice", "alice/app"), "main"]).await);
+    let (id, status) = eventually("the job to end", Duration::from_secs(120), || async {
+        let b: Option<(i64, String)> = sqlx::query_as("SELECT id, status FROM ci_builds WHERE project_id = $1")
+            .bind(project)
+            .fetch_optional(&srv.state.db)
+            .await
+            .unwrap();
+        b.filter(|(_, s)| s == "success" || s == "failed")
+    })
+    .await;
+    let log = owner.ok_get(&format!("/api/v1/projects/{project}/jobs/{id}/trace")).await;
+    let log = plain_log(log["content"].as_str().unwrap());
+    assert_eq!(status, "success", "{log}");
+    assert!(log.contains("from the submodule"), "{log}");
+}

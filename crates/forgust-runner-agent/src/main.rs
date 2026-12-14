@@ -841,12 +841,13 @@ impl Agent {
         let left = |d: Option<Instant>| d.map(|d| d.saturating_duration_since(Instant::now()));
         let ws = self.job.workspace.clone();
         self.line(&format!("Fetching {} ({}) from {}", c.git_ref, &c.sha[..c.sha.len().min(12)], c.url));
-        // the forge's URLs only: git-lfs sends it on every request, and a
-        // presigned store URL refuses a second authorization
+        // the forge's URLs only (its other projects too: submodules): git-lfs
+        // sends it on every request, and a presigned store URL refuses a second
+        // authorization
         let auth: Vec<(String, String)> = vec![
             ("GIT_TERMINAL_PROMPT".into(), "0".into()),
             ("GIT_CONFIG_COUNT".into(), "1".into()),
-            ("GIT_CONFIG_KEY_0".into(), format!("http.{}.extraHeader", c.url)),
+            ("GIT_CONFIG_KEY_0".into(), format!("http.{}.extraHeader", c.base.as_deref().unwrap_or(&c.url))),
             ("GIT_CONFIG_VALUE_0".into(), format!("Authorization: Basic {}", basic_auth(&self.job.token))),
         ];
         let depth: Vec<String> = c.depth.map(|d| vec![format!("--depth={d}")]).unwrap_or_default();
@@ -888,7 +889,25 @@ impl Agent {
             },
             other => other,
         };
-        if !c.lfs || !matches!(ran, Ran::Exit(0)) {
+        if !matches!(ran, Ran::Exit(0)) {
+            return ran;
+        }
+        if let Some(sub) = c.submodules {
+            let recursive = sub == forgust_runner_protocol::job::Submodules::Recursive;
+            let mut sync = vec!["submodule", "sync"];
+            let mut update = vec!["submodule", "update", "--init", "--force"];
+            if recursive {
+                sync.push("--recursive");
+                update.push("--recursive");
+            }
+            for args in [sync, update] {
+                match self.spawn(git(&args, true), left(deadline), section, false) {
+                    Ran::Exit(0) => {}
+                    other => return other,
+                }
+            }
+        }
+        if !c.lfs {
             return ran;
         }
         // the LFS files of the commit: git-lfs reads the same header

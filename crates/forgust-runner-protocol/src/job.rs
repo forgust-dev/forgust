@@ -509,6 +509,33 @@ pub struct Checkout {
     /// Fetch the Git LFS files too (`git lfs pull`, the image needs git-lfs).
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub lfs: bool,
+    /// Where the job token is sent (`http.<base>.extraHeader`): the forge's
+    /// URL, so its other projects (submodules) get it and other hosts don't;
+    /// without it, the clone URL only.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub base: Option<String>,
+    /// Check out the submodules too: `normal` (their first level) or `recursive`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub submodules: Option<Submodules>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Submodules {
+    Normal,
+    Recursive,
+}
+
+impl Submodules {
+    /// `true`, `false` or `recursive`, as `actions/checkout` takes it.
+    pub fn parse(s: &str) -> Result<Option<Self>, String> {
+        match s.trim() {
+            "true" => Ok(Some(Self::Normal)),
+            "recursive" => Ok(Some(Self::Recursive)),
+            "false" => Ok(None),
+            other => Err(format!("`submodules: {other}`: expected true, false or recursive")),
+        }
+    }
 }
 
 /// How a `run:` script is started (`sh -e` by default).
@@ -594,6 +621,8 @@ mod tests {
                         git_ref: "refs/heads/main".into(),
                         depth: Some(20),
                         lfs: false,
+                        base: None,
+                        submodules: None,
                     }),
                     env: vec![],
                     working_directory: None,
