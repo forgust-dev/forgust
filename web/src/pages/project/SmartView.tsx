@@ -1302,6 +1302,8 @@ function Details({ ctx, gitRef, map, lay, b, jobs, pipeline, coverage, findings,
   const covered = coverage?.blocks.find((c) => c.block === b.id && c.lines > 0);
   const found = findings?.blocks.find((f) => f.block === b.id);
   const open = found ? found.severities.reduce((n, x) => n + x.count, 0) : 0;
+  // the pipeline the CI part's foot names, under its jobs
+  const footPipeline = pipeline && b.jobs.length > 0 ? pipeline.iid : undefined;
   // a file by its path in the block
   const inBlock = (path: string) => {
     const r = b.roots.find((r) => r.dir && r.path !== "." && path.startsWith(`${r.path}/`));
@@ -1475,12 +1477,13 @@ function Details({ ctx, gitRef, map, lay, b, jobs, pipeline, coverage, findings,
       )}
       {(b.jobs.length > 0 || covered) && (
         <Part icon={Workflow} title="CI" count={b.jobs.length || undefined} at={ci}>
+          {/* the foot names the jobs' pipeline: the coverage names its own only when it is another */}
           {covered && (
             <p className="smart-coverage">
               <strong>{percent(covered.covered, covered.lines)}</strong> of its lines covered
               <span className="smart-sub">
-                In {plural(covered.files, "file")} · <Link to={`${ctx.web}/-/pipelines/${covered.pipeline_iid}`}>pipeline #{covered.pipeline_iid}</Link>
-                {covered.commit !== map.commit && ", of an earlier commit"}
+                In {plural(covered.files, "file")}
+                <ReadFrom ctx={ctx} r={covered} commit={map.commit} named={footPipeline} />
               </span>
             </p>
           )}
@@ -1510,7 +1513,7 @@ function Details({ ctx, gitRef, map, lay, b, jobs, pipeline, coverage, findings,
       )}
       {found && (
         <Part icon={ShieldAlert} title="Findings" count={open}>
-          <ul>
+          <ul className="smart-findings">
             {found.first.map((f) => (
               <li key={f.id}>
                 <SeverityBadge severity={f.severity} />
@@ -1526,13 +1529,15 @@ function Details({ ctx, gitRef, map, lay, b, jobs, pipeline, coverage, findings,
             ))}
           </ul>
           <p className="muted small">
-            {open > found.first.length && (
+            {open > found.first.length ? (
               <>
                 <Link to={`${ctx.web}/-/security`}>{(open - found.first.length).toLocaleString()} more</Link>
                 {" · "}
+                {found.severities.map((x) => `${x.count.toLocaleString()} ${x.severity}`).join(", ")}, open on the default branch
               </>
+            ) : (
+              "Open on the default branch"
             )}
-            {found.severities.map((x) => `${x.count.toLocaleString()} ${x.severity}`).join(", ")}, open on the default branch
           </p>
         </Part>
       )}
@@ -2389,6 +2394,19 @@ function ToShare({
         </ul>
       )}
     </section>
+  );
+}
+
+/** Where a block's coverage was read: the pipeline, when it is not the one the CI part's foot names
+ *  (`named`), and whether it ran an earlier commit than the map's. */
+function ReadFrom({ ctx, r, commit, named }: { ctx: Ctx; r: { pipeline_iid: number; commit: string }; commit: string; named?: number }) {
+  if (r.pipeline_iid === named) return null;
+  return (
+    <>
+      {" · "}
+      <Link to={`${ctx.web}/-/pipelines/${r.pipeline_iid}`}>pipeline #{r.pipeline_iid}</Link>
+      {r.commit !== commit && ", of an earlier commit"}
+    </>
   );
 }
 
