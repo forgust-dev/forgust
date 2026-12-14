@@ -281,7 +281,9 @@ pipeline is created, from `github` (`ref`, `ref_name`, `ref_type`, `sha`,
 `event_name`, `repository`, `repository_owner`, `server_url`, `actor`,
 `base_ref`, `head_ref`), `vars`, `inputs` and `matrix`, with the operators
 `== != < <= > >= && || !` and the functions `contains`, `startsWith`,
-`endsWith`, `format`, `join`, `toJSON`, `fromJSON`, `hash`, `hashFiles`.
+`endsWith`, `format`, `join`, `toJSON`, `fromJSON`, `hash`, `hashFiles`,
+and `matches(text, 'regex')`: GitLab's `=~`, a search with RE2's syntax
+(flags inline: `(?i)^release/`), for these only, not while the job runs.
 
 Some expressions are evaluated by the runner, while the job runs, in a
 step's `run`, `env` and `if:`, and in the workflow's and job's `env`

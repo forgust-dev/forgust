@@ -1212,3 +1212,18 @@ fn submodules() {
         plan(&ok(&job("    steps: [{ uses: actions/checkout@v4, with: { submodules: deep } }, { run: x }]")), &push("main")).unwrap_err();
     assert!(e.to_string().contains("`submodules: deep`: expected true, false or recursive"), "{e}");
 }
+
+#[test]
+fn regexes_in_if() {
+    let wf = ok(
+        "on: push\ndefaults: { image: alpine }\njobs:\n  release: { if: \"${{ matches(ref, '^release/') }}\", steps: [{ run: x }] }\n  always: { steps: [{ run: x }] }\n",
+    );
+    assert_eq!(names(&plan(&wf, &push("main")).unwrap()), ["always"]);
+    assert_eq!(names(&plan(&wf, &push("release/1.2")).unwrap()), ["release", "always"]);
+    // the step agent has no regexes
+    let wf = ok(
+        "on: push\ndefaults: { image: alpine }\njobs:\n  t: { steps: [{ id: a, run: x }, { if: \"${{ matches(steps.a.outputs.v, 'x') }}\", run: y }] }\n",
+    );
+    let e = plan(&wf, &push("main")).unwrap_err().to_string();
+    assert!(e.contains("decided when the pipeline is created"), "{e}");
+}

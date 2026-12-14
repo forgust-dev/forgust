@@ -2489,6 +2489,9 @@ dependencies = [
 [[package]]
 name = "forgust-expr"
 version = "0.12.0"
+dependencies = [
+ "regex",
+]
 
 [[package]]
 name = "forgust-func"

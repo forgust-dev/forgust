@@ -1149,6 +1149,10 @@ fn check_runtime(e: &Expr, steps: Option<&[String]>, in_if: bool, needs: &[(Stri
             Expr::Call(f, _) if expr::STATUS_FUNCTIONS.contains(&f.as_str()) && !in_if => {
                 Err(EvalError::Invalid(format!("`{f}()` is for `if:`")))
             }
+            // the step agent doesn't have them
+            Expr::Call(f, _) if expr::PLAN_TIME_FUNCTIONS.contains(&f.as_str()) => Err(EvalError::Invalid(format!(
+                "`{f}()` is decided when the pipeline is created: give it values known then (`ref`, `event`, `vars`…)"
+            ))),
             Expr::Ctx(path) => check_runtime_path(path, steps, needs),
             _ => Ok(()),
         };

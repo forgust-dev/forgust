@@ -9,7 +9,7 @@ publish.workspace = true
 
 [dependencies]
 forgust-runner-protocol.workspace = true
-forgust-expr.workspace = true
+forgust-expr = { workspace = true, features = ["regex"] }
 forgust-func.workspace = true
 regex = "1"
 chrono-tz = "0.10"
