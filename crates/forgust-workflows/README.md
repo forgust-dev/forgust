@@ -119,11 +119,12 @@ later version.
 | `image` | `rust:1.92`, or `{ name, entrypoint }`. Required here or in `defaults`, unless a `runs-on` label stands for one. |
 | `services` | Containers next to the job, keyed by host name: an image, or `{ image, env, command, entrypoint, ports, health, options }`. |
 | `env` | The job's variables. |
-| `checkout` | `true` (default), `false`, or `{ depth: N }` (`0`: the whole history). |
+| `checkout` | `true` (default), `false`, or `{ depth: N, lfs: true }` (`depth: 0`: the whole history; `lfs`: the Git LFS files too, with git-lfs in the image). |
 | `steps` | What the job runs, in order (at most 256). |
 | `after` | Steps run after `steps` whatever happened, even when the job failed or was canceled. |
 | `artifacts` | Files to keep: `{ paths, exclude, when, expire-in, reports }`. |
 | `cache` | Files kept between pipelines: one `{ key, paths, exclude, policy, when }`, or a list of up to 4. |
+| `coverage` | GitLab's `'/regex/'`: the job's coverage, from the last line of its log that matches (the last group when it has groups). |
 
 A service with `health: { cmd, interval, timeout, retries, start-period }`
 must report healthy before the first step; the job fails if it doesn't.
@@ -152,7 +153,9 @@ jobs:
   every job that `needs` the job. Paths are relative to the workspace, with
   `*`, `?` and `**`; a directory takes everything under it. `reports` take
   `junit`, `coverage`, `dotenv` and `scip` files (a SCIP index, for exact
-  code navigation); report files are kept apart from
+  code navigation), and security findings (GitLab's JSON or SARIF) as
+  `sast`, `dependency-scanning`, `container-scanning` and `secret-detection`;
+  report files are kept apart from
   `paths`, and don't have to be in it.
 - **Caches** are restored after checkout and saved after `after:` steps
   (`policy`: `pull-push` by default, `pull`, `push`). A `files:` key (up to

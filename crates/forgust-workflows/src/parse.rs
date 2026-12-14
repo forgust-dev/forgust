@@ -777,9 +777,9 @@ impl Reader {
                 "after",
                 "artifacts",
                 "cache",
+                "coverage",
             ],
             &[
-                ("coverage", "a coverage regex comes later; `artifacts.reports.coverage` reads Cobertura and JaCoCo files"),
                 ("environment", "environments come in a later milestone"),
                 ("pages", "comes in a later milestone"),
                 ("release", "comes in a later milestone"),
@@ -906,6 +906,7 @@ impl Reader {
         let services = get(m, "services").map(|v| self.services(v, &join(path, "services"))).unwrap_or_default();
         let env = get(m, "env").map(|v| self.env(v, &join(path, "env"))).unwrap_or_default();
         let checkout = get(m, "checkout").map(|v| self.checkout(v, &join(path, "checkout"))).unwrap_or_default();
+        let coverage = get(m, "coverage").and_then(|v| self.coverage(v, &join(path, "coverage")));
 
         let steps = match get(m, "steps") {
             Some(v) => self.steps(v, &join(path, "steps")),
@@ -960,6 +961,7 @@ impl Reader {
             after,
             artifacts,
             caches,
+            coverage,
         })
     }
 
@@ -1070,20 +1072,11 @@ impl Reader {
                     WORKFLOW_REPORTS.iter().chain(if self.builtin { BUILTIN_REPORTS } else { &[] }).collect()
                 };
                 let known: Vec<&str> = kinds.iter().map(|(key, _, _)| *key).collect();
-                let later: Vec<(&str, &str)> = [
-                    "codequality",
-                    "sast",
-                    "dependency-scanning",
-                    "container-scanning",
-                    "secret-detection",
-                    "cyclonedx",
-                    "metrics",
-                    "terraform",
-                ]
-                .into_iter()
-                .filter(|k| !known.contains(k))
-                .map(|k| (k, "comes later"))
-                .collect();
+                let later: Vec<(&str, &str)> = ["codequality", "cyclonedx", "metrics", "terraform"]
+                    .into_iter()
+                    .filter(|k| !known.contains(k))
+                    .map(|k| (k, "comes later"))
+                    .collect();
                 self.keys(rm, &at, &known, &later, &[("coverage_report", "write `coverage:`, a list of Cobertura or JaCoCo files")]);
                 for (key, file_type, _) in kinds {
                     if let Some(v) = get(rm, key) {
@@ -1431,23 +1424,32 @@ impl Reader {
         Some(h)
     }
 
+    /// GitLab's `coverage: '/regex/'`, checked.
+    fn coverage(&mut self, n: &Node, path: &str) -> Option<String> {
+        let s = self.string(n, path)?;
+        let Some(body) = s.strip_prefix('/').and_then(|b| b.strip_suffix('/')).filter(|b| !b.is_empty()) else {
+            self.err(n.pos, path, "write the pattern between slashes, e.g. `/Coverage: (\\d+\\.\\d+)%/`");
+            return None;
+        };
+        if let Err(e) = regex::RegexBuilder::new(body).size_limit(1 << 20).build() {
+            self.err(n.pos, path, format!("not a valid pattern: {e}"));
+            return None;
+        }
+        Some(s)
+    }
+
     fn checkout(&mut self, n: &Node, path: &str) -> CheckoutSpec {
         match &n.value {
-            Value::Bool(enabled) => CheckoutSpec { enabled: *enabled, depth: None },
+            Value::Bool(enabled) => CheckoutSpec { enabled: *enabled, ..Default::default() },
             Value::Map(m) => {
-                self.keys(
-                    m,
-                    path,
-                    &["depth"],
-                    &[("lfs", "Git LFS comes in a later milestone"), ("submodules", "comes in a later milestone")],
-                    &[],
-                );
+                self.keys(m, path, &["depth", "lfs"], &[("submodules", "comes in a later milestone")], &[]);
                 let depth = get(m, "depth").and_then(|v| self.uint(v, &join(path, "depth"), u64::from(u32::MAX))).map(|d| d as u32);
+                let lfs = get(m, "lfs").and_then(|v| self.bool(v, &join(path, "lfs"))).unwrap_or(false);
                 // depth 0: the full history, as on GitHub
-                CheckoutSpec { enabled: true, depth: depth.filter(|d| *d > 0) }
+                CheckoutSpec { enabled: true, depth: depth.filter(|d| *d > 0), lfs }
             }
             _ => {
-                self.err(n.pos, path, "expected true, false or `{ depth: N }`");
+                self.err(n.pos, path, "expected true, false or `{ depth: N, lfs: true }`");
                 CheckoutSpec::default()
             }
         }
@@ -1683,9 +1685,17 @@ mod tests {
         let reports = &wf.jobs["scan"].artifacts.as_ref().unwrap().reports;
         assert_eq!(reports.len(), 1);
         assert_eq!(reports[0].0, "ai_review");
-        // the security reports a repository's workflow gets later are still "later" there
+        // security reports a repository's workflow uploads, as `.gitlab-ci.yml` does
+        let wf = workflow(
+            "on: push\njobs:\n  s:\n    image: a\n    steps: [{ run: x }]\n    artifacts: { reports: { sast: r.json, secret-detection: s.json } }\n",
+            "ci.yml",
+            false,
+        )
+        .unwrap_or_else(|e| panic!("{e}"));
+        let types: Vec<&str> = wf.jobs["s"].artifacts.as_ref().unwrap().reports.iter().map(|(t, _)| t.as_str()).collect();
+        assert_eq!(types, ["sast", "secret_detection"]);
         let e = workflow(
-            "on: push\njobs:\n  s:\n    image: a\n    steps: [{ run: x }]\n    artifacts: { reports: { sast: r.json } }\n",
+            "on: push\njobs:\n  s:\n    image: a\n    steps: [{ run: x }]\n    artifacts: { reports: { codequality: r.json } }\n",
             "ci.yml",
             false,
         )
@@ -1693,5 +1703,19 @@ mod tests {
         .to_string();
         assert!(e.contains("comes later"), "{e}");
         assert!(workflow(job, "x", false).unwrap_err().to_string().contains("add `on:`"));
+    }
+
+    #[test]
+    fn coverage_and_lfs() {
+        let src = |job: &str| format!("on: push\njobs:\n  t:\n    image: a\n    steps: [{{ run: x }}]\n{job}");
+        let wf = workflow(&src("    coverage: '/Total: (\\d+)%/'\n    checkout: { depth: 5, lfs: true }\n"), "ci.yml", false)
+            .unwrap_or_else(|e| panic!("{e}"));
+        let t = &wf.jobs["t"];
+        assert_eq!(t.coverage.as_deref(), Some("/Total: (\\d+)%/"));
+        assert_eq!((t.checkout.depth, t.checkout.lfs), (Some(5), true));
+        let e = workflow(&src("    coverage: 'Total'\n"), "ci.yml", false).unwrap_err().to_string();
+        assert!(e.contains("between slashes"), "{e}");
+        let e = workflow(&src("    coverage: '/(unclosed/'\n"), "ci.yml", false).unwrap_err().to_string();
+        assert!(e.contains("not a valid pattern"), "{e}");
     }
 }

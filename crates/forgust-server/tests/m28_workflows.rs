@@ -268,3 +268,33 @@ async fn a_failed_insert_leaves_the_pipelines_before_it_running(pool: sqlx::PgPo
     // a's pipeline was started before b's failed: not left `created`
     assert_eq!((p[0].1.as_deref(), p[0].2.as_str()), (Some("a"), "pending"));
 }
+
+/// A workflow job's `coverage` regex reads its log; the security reports a
+/// project's own workflow uploads become findings, as with `.gitlab-ci.yml`;
+/// the reports only Forgust's own pipelines upload are refused.
+#[sqlx::test(migrator = "forgust_db::MIGRATOR")]
+async fn coverage_and_security_reports_of_a_workflow_job(pool: sqlx::PgPool) {
+    let srv = TestServer::start(pool).await;
+    let owner = srv.user("alice", false).await;
+    let (project, runner_id, token) = project_runner(&owner, "forgust").await;
+    let mut runner = ScriptedRunner::start(&srv, runner_id, &token).await;
+    let work = srv.work_dir("app");
+    must(git(&work, &["init", "-q", "-b", "main"]).await);
+    let ci = "on: push\ndefaults: { image: alpine }\njobs:\n  test:\n    coverage: '/Total: (\\d+(?:\\.\\d+)?)%/'\n    steps: [{ run: make test }]\n    artifacts: { reports: { sast: gl-sast.json } }\n";
+    commit_file(&work, ".forgust/workflows/ci.yml", ci, "ci").await;
+    must(git(&work, &["push", "-q", &srv.http_url("alice", "alice/app"), "main"]).await);
+
+    let job = runner.next().await;
+    let id = job.job.id.0;
+    job.line("Coverage report");
+    job.line("Total: 87.5%");
+    assert_eq!(job.upload("ai_review", b"{}").await, 400, "Forgust's own pipelines only");
+    let sast = std::fs::read(format!("{}/tests/fixtures/security/semgrep-sast.json", env!("CARGO_MANIFEST_DIR"))).unwrap();
+    job.complete(&srv, &[("sast", &sast)], Outcome::Success).await;
+
+    let coverage: Option<f64> =
+        sqlx::query_scalar("SELECT coverage FROM ci_builds WHERE id = $1").bind(id).fetch_one(&srv.state.db).await.unwrap();
+    assert_eq!(coverage, Some(87.5));
+    let found = owner.ok_get(&format!("/api/v1/projects/{project}/security/findings")).await;
+    assert!(found["counts"]["high"].as_i64().unwrap_or(0) > 0, "{found}");
+}

@@ -2723,6 +2723,7 @@ dependencies = [
  "forgust-runner-protocol",
  "globset",
  "indexmap 2.14.2",
+ "regex",
  "saphyr",
  "saphyr-parser",
  "serde",

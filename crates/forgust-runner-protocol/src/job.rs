@@ -449,19 +449,18 @@ pub const WORKFLOW_REPORTS: &[(&str, &str, &str)] = &[
     ("coverage", "coverage_report", "coverage.xml.gz"),
     ("dotenv", "dotenv", ".env.gz"),
     ("scip", "scip", "index.scip.gz"),
+    // security findings (GitLab's JSON or SARIF), as `.gitlab-ci.yml` uploads them
+    ("sast", "sast", "sast.json.gz"),
+    ("secret-detection", "secret_detection", "secret-detection.json.gz"),
+    ("dependency-scanning", "dependency_scanning", "dependency-scanning.json.gz"),
+    ("container-scanning", "container_scanning", "container-scanning.json.gz"),
 ];
 
-/// The reports only Forgust's own pipelines (built-in scanners, AI review,
-/// the Smart View) upload, in the same shape: a project's workflow can't
-/// name them, and the server refuses them from any other pipeline.
-pub const BUILTIN_REPORTS: &[(&str, &str, &str)] = &[
-    ("sast", "sast", "sast.json.gz"),
-    ("secret_detection", "secret_detection", "secret-detection.json.gz"),
-    ("dependency_scanning", "dependency_scanning", "dependency-scanning.json.gz"),
-    ("container_scanning", "container_scanning", "container-scanning.json.gz"),
-    ("smart_view", "smart_view", "smart-view.json.gz"),
-    ("ai_review", "ai_review", "ai-review.json.gz"),
-];
+/// The reports only Forgust's own pipelines (AI review, the Smart View)
+/// upload, in the same shape: a project's workflow can't name them, and the
+/// server refuses them from any other pipeline.
+pub const BUILTIN_REPORTS: &[(&str, &str, &str)] =
+    &[("smart_view", "smart_view", "smart-view.json.gz"), ("ai_review", "ai_review", "ai-review.json.gz")];
 
 /// The name the runner uploads a report of `file_type` under.
 pub fn report_file_name(file_type: &str) -> &'static str {
@@ -488,6 +487,9 @@ pub struct Checkout {
     /// Shallow fetch depth; `None` for the full history.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub depth: Option<u32>,
+    /// Fetch the Git LFS files too (`git lfs pull`, the image needs git-lfs).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub lfs: bool,
 }
 
 /// How a `run:` script is started (`sh -e` by default).
@@ -572,6 +574,7 @@ mod tests {
                         sha: "abc".into(),
                         git_ref: "refs/heads/main".into(),
                         depth: Some(20),
+                        lfs: false,
                     }),
                     env: vec![],
                     working_directory: None,

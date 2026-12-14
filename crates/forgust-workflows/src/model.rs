@@ -155,6 +155,8 @@ pub struct Job {
     pub after: Vec<StepSpec>,
     pub artifacts: Option<ArtifactsSpec>,
     pub caches: Vec<CacheSpec>,
+    /// GitLab's `coverage: '/regex/'`, read from the job's log.
+    pub coverage: Option<String>,
 }
 
 /// When a job's artifacts are uploaded or its cache saved, by how it went.
@@ -296,13 +298,15 @@ pub const HEALTH_DEFAULT_RETRIES: u32 = 30;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct CheckoutSpec {
     pub enabled: bool,
-    /// None: the server's default depth.
+    /// None: the whole history.
     pub depth: Option<u32>,
+    /// The Git LFS files too.
+    pub lfs: bool,
 }
 
 impl Default for CheckoutSpec {
     fn default() -> Self {
-        Self { enabled: true, depth: None }
+        Self { enabled: true, depth: None, lfs: false }
     }
 }
 

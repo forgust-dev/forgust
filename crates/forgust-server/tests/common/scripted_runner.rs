@@ -24,6 +24,7 @@ pub enum Outcome {
 /// A job the runner was given, running until [`RunningJob::finish`].
 pub struct RunningJob {
     pub job: Job,
+    log: Log,
     base: String,
     done: oneshot::Sender<Outcome>,
 }
@@ -32,6 +33,11 @@ impl RunningJob {
     /// The job's variable `name` (the last one given wins, as in a shell).
     pub fn var(&self, name: &str) -> Option<&EnvVar> {
         self.job.env.iter().rev().find(|e| e.name == name)
+    }
+
+    /// Write a line to the job's log.
+    pub fn line(&self, text: &str) {
+        self.log.line(text);
     }
 
     /// The value of the job's variable `name`.
@@ -129,9 +135,9 @@ impl Executor for Scripted {
         4
     }
 
-    fn run(&self, job: Job, _log: Log, mut cancel: Cancel) -> std::pin::Pin<Box<dyn std::future::Future<Output = JobResult> + Send>> {
+    fn run(&self, job: Job, log: Log, mut cancel: Cancel) -> std::pin::Pin<Box<dyn std::future::Future<Output = JobResult> + Send>> {
         let (done, outcome) = oneshot::channel();
-        let sent = self.jobs.send(RunningJob { job, base: self.base.clone(), done });
+        let sent = self.jobs.send(RunningJob { job, log, base: self.base.clone(), done });
         Box::pin(async move {
             if sent.is_err() {
                 return JobResult::failed(FailureReason::RunnerSystemFailure, None);

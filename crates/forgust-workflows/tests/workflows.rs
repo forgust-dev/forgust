@@ -272,7 +272,7 @@ jobs:
   test:
     cache: [{ key: cargo, paths: [target] }]
     steps: [{ run: cargo test }]
-    artifacts: { reports: { junit: report.xml, sast: gl-sast.json } }
+    artifacts: { reports: { junit: report.xml, codequality: gl-code-quality.json } }
   deploy:
     environment: { name: production }
     steps: [{ run: ./deploy }]
@@ -280,7 +280,7 @@ jobs:
     );
     assert!(e.0.iter().all(|e| e.kind == ErrorKind::Unsupported), "{e}");
     let keys: Vec<&str> = e.0.iter().map(|e| e.path.as_str()).collect();
-    assert_eq!(keys, ["concurrency", "jobs.test.artifacts.reports.sast", "jobs.deploy.environment"]);
+    assert_eq!(keys, ["concurrency", "jobs.test.artifacts.reports.codequality", "jobs.deploy.environment"]);
 
     // valid, but planned only once the runner can run it
     let wf = ok(

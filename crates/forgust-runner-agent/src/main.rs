@@ -810,16 +810,21 @@ impl Agent {
         let left = |d: Option<Instant>| d.map(|d| d.saturating_duration_since(Instant::now()));
         let ws = self.job.workspace.clone();
         self.line(&format!("Fetching {} ({}) from {}", c.git_ref, &c.sha[..c.sha.len().min(12)], c.url));
+        // the forge's URLs only: git-lfs sends it on every request, and a
+        // presigned store URL refuses a second authorization
         let auth: Vec<(String, String)> = vec![
             ("GIT_TERMINAL_PROMPT".into(), "0".into()),
             ("GIT_CONFIG_COUNT".into(), "1".into()),
-            ("GIT_CONFIG_KEY_0".into(), "http.extraHeader".into()),
+            ("GIT_CONFIG_KEY_0".into(), format!("http.{}.extraHeader", c.url)),
             ("GIT_CONFIG_VALUE_0".into(), format!("Authorization: Basic {}", basic_auth(&self.job.token))),
         ];
         let depth: Vec<String> = c.depth.map(|d| vec![format!("--depth={d}")]).unwrap_or_default();
         let git = |args: &[&str], with_auth: bool| {
             let mut cmd = Command::new("git");
             cmd.args(args).current_dir(&ws).envs(env.iter().map(|(k, v)| (k, v)));
+            // an image with git-lfs set up would fetch LFS files while checking
+            // out, without the job's token: `git lfs pull` fetches them when asked
+            cmd.env("GIT_LFS_SKIP_SMUDGE", "1");
             if with_auth {
                 cmd.envs(auth.iter().map(|(k, v)| (k, v)));
             }
@@ -844,14 +849,23 @@ impl Agent {
                 other => return other,
             }
         }
-        match self.spawn(git(&checkout, false), left(deadline), section, false) {
+        let ran = match self.spawn(git(&checkout, false), left(deadline), section, false) {
             // the ref moved on since the pipeline started: fetch the commit itself
             Ran::Exit(code) if code != 0 && !self.canceled => match self.spawn(git(&fetch_sha, true), left(deadline), section, false) {
                 Ran::Exit(0) => self.spawn(git(&checkout, false), left(deadline), section, false),
                 other => other,
             },
             other => other,
+        };
+        if !c.lfs || !matches!(ran, Ran::Exit(0)) {
+            return ran;
         }
+        // the LFS files of the commit: git-lfs reads the same header
+        if !matches!(self.spawn(git(&["lfs", "version"], false), left(deadline), section, false), Ran::Exit(0)) {
+            self.line("\x1b[31;1m`git lfs` isn't in this image: use an image with git-lfs, or drop `lfs: true`\x1b[0m");
+            return Ran::Exit(1);
+        }
+        self.spawn(git(&["lfs", "pull"], true), left(deadline), section, false)
     }
 
     /// Run `cmd` to its end, its output going to the log (in the step's

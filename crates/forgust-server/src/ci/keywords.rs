@@ -32,6 +32,15 @@ pub async fn release_resource(state: &AppState, build_id: i64) -> anyhow::Result
 
 async fn after_job_inner(state: &AppState, b: &Build, status: &str, retrying: bool) -> anyhow::Result<()> {
     release_resource(state, b.id).await?;
+    if let Some(planned) = crate::ci::workflows::planned_job(b) {
+        if let Some(re) = &planned.coverage
+            && (status == "success" || status == "failed")
+            && let Err(e) = coverage(state, b.id, re).await
+        {
+            tracing::warn!(job = b.id, error = %e, "coverage not read");
+        }
+        return Ok(());
+    }
     let Ok(spec) = StoredSpec::of(b) else { return Ok(()) };
     if let Some(re) = &spec.job.coverage
         && (status == "success" || status == "failed")

@@ -138,6 +138,9 @@ pub struct PlannedJob {
     /// (the step's id, the files). The step's key is the prefix until then.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub cache_files: Vec<(String, Vec<String>)>,
+    /// GitLab's `coverage: '/regex/'`: the server reads the log with it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub coverage: Option<String>,
 }
 
 impl PlannedJob {
@@ -473,7 +476,12 @@ impl Planner<'_> {
             .any(|s| matches!(&s.kind, StepSpecKind::Uses { action, .. } if shims::find(action) == Some(shims::Shim::Checkout)));
         if job.checkout.enabled && !checks_out {
             let id = fresh_id("checkout", &mut taken);
-            steps.push(transfer_step(id, "Checkout".into(), StepKind::Checkout(self.checkout(job.checkout.depth)), When::Success));
+            steps.push(transfer_step(
+                id,
+                "Checkout".into(),
+                StepKind::Checkout(self.checkout(job.checkout.depth, job.checkout.lfs)),
+                When::Success,
+            ));
         }
         let mut cache_files = Vec::new();
         let mut caches = Vec::new();
@@ -567,6 +575,7 @@ impl Planner<'_> {
             runtime_env,
             steps,
             cache_files,
+            coverage: job.coverage.clone(),
         };
         Some((planned, status_when, Shimmed { downloads: shimmed.downloads, uploaded }))
     }
@@ -883,8 +892,8 @@ pub(crate) struct Shimmed {
 
 impl Planner<'_> {
     /// A checkout of the pipeline's commit, `depth` commits deep (None: all).
-    pub(crate) fn checkout(&self, depth: Option<u32>) -> proto::Checkout {
-        proto::Checkout { url: self.ctx.clone_url.clone(), sha: self.ctx.sha.clone(), git_ref: self.ctx.git_ref.full(), depth }
+    pub(crate) fn checkout(&self, depth: Option<u32>, lfs: bool) -> proto::Checkout {
+        proto::Checkout { url: self.ctx.clone_url.clone(), sha: self.ctx.sha.clone(), git_ref: self.ctx.git_ref.full(), depth, lfs }
     }
 }
 

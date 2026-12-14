@@ -215,7 +215,7 @@ pub fn job_config(
         jobs.insert("code".into(), analyzer_job(cfg, &cfg.sast_image, ("sast", "gl-sast-report.json")));
     }
     if on("secret_detection") {
-        let report = ("secret_detection", "gl-secret-detection-report.json");
+        let report = ("secret-detection", "gl-secret-detection-report.json");
         let mut job = analyzer_job(cfg, &cfg.secrets_image, report);
         if history {
             // the first run reads every commit
@@ -225,7 +225,7 @@ pub fn job_config(
     }
     if on("dependency_scanning") {
         let script = "trivy fs --config /dev/null --scanners vuln --format sarif --output trivy-dependencies.sarif --exit-code 0 .";
-        let extra = json!({ "artifacts": { "reports": { "dependency_scanning": "trivy-dependencies.sarif" } } });
+        let extra = json!({ "artifacts": { "reports": { "dependency-scanning": "trivy-dependencies.sarif" } } });
         jobs.insert("dependencies".into(), trivy_job(cfg, mirror, script, extra));
     }
     if on("iac") {
@@ -243,7 +243,7 @@ pub fn job_config(
             )
         }));
         let files: Vec<String> = (0..images.len()).map(|i| format!("trivy-container-{i}.sarif")).collect();
-        let extra = json!({ "checkout": false, "artifacts": { "reports": { "container_scanning": files } } });
+        let extra = json!({ "checkout": false, "artifacts": { "reports": { "container-scanning": files } } });
         jobs.insert("containers".into(), trivy_job(cfg, mirror, &script.join("\n"), extra));
     }
     (!jobs.is_empty()).then(|| super::builtin::workflow("Security scanning", Value::Object(jobs)))
