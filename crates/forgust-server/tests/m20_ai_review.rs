@@ -10,53 +10,18 @@ use common::*;
 use reqwest::StatusCode;
 use serde_json::{Value, json};
 
-async fn request(srv: &TestServer, token: &str) -> Option<Value> {
-    let r = reqwest::Client::new()
-        .post(format!("{}/api/v4/jobs/request", srv.base))
-        .json(&json!({ "token": token, "system_id": "s_ai", "info": { "version": "19.5.3", "executor": "docker" } }))
-        .send()
-        .await
-        .unwrap();
-    if r.status() == StatusCode::CREATED { Some(r.json().await.unwrap()) } else { None }
-}
-
-fn var(job: &Value, k: &str) -> Option<String> {
-    job["variables"].as_array().unwrap().iter().rev().find(|v| v["key"] == k).map(|v| v["value"].as_str().unwrap().to_string())
-}
-
-fn masked(job: &Value, k: &str) -> bool {
-    job["variables"].as_array().unwrap().iter().any(|v| v["key"] == k && v["masked"] == true)
-}
-
 /// Upload `report` (when some) as the job's review report, and end the job.
-async fn report_and_finish(srv: &TestServer, job: &Value, report: Option<Value>, state: &str) {
-    if let Some(r) = report {
-        let form = reqwest::multipart::Form::new()
-            .part("file", reqwest::multipart::Part::bytes(serde_json::to_vec(&r).unwrap()).file_name("review.json"));
-        let res = reqwest::Client::new()
-            .post(format!("{}/api/v4/jobs/{}/artifacts?artifact_format=raw&artifact_type=ai_review", srv.base, job["id"]))
-            .header("JOB-TOKEN", job["token"].as_str().unwrap())
-            .multipart(form)
-            .send()
-            .await
-            .unwrap();
-        assert_eq!(res.status(), StatusCode::CREATED);
-    }
-    let res = reqwest::Client::new()
-        .put(format!("{}/api/v4/jobs/{}", srv.base, job["id"]))
-        .json(&json!({ "token": job["token"], "state": state, "exit_code": if state == "success" { 0 } else { 1 } }))
-        .send()
-        .await
-        .unwrap();
-    assert_eq!(res.status(), StatusCode::OK);
-    wait_jobs(&srv.state).await;
+async fn report_and_finish(srv: &TestServer, job: RunningJob, report: Option<Value>, ok: bool) {
+    let report = report.map(|r| serde_json::to_vec(&r).unwrap());
+    let uploads: Vec<(&str, &[u8])> = report.iter().map(|r| ("ai_review", r.as_slice())).collect();
+    job.complete(srv, &uploads, if ok { Outcome::Success } else { Outcome::Failed }).await;
 }
 
-fn review(job: &Value, comments: Value) -> Value {
+fn review(job: &RunningJob, comments: Value) -> Value {
     json!({
         "version": 1,
-        "base_sha": var(job, "FORGUST_REVIEW_BASE_SHA").unwrap(),
-        "head_sha": var(job, "FORGUST_REVIEW_HEAD_SHA").unwrap(),
+        "base_sha": job.get("FORGUST_REVIEW_BASE_SHA").unwrap(),
+        "head_sha": job.get("FORGUST_REVIEW_HEAD_SHA").unwrap(),
         "model": "test-model",
         "summary": "Divides by zero.",
         "comments": comments,
@@ -213,17 +178,8 @@ async fn a_review_runs_as_a_reporter_bot_and_only_what_holds_up_is_posted(pool: 
     let mr_id = mr["id"].as_i64().unwrap();
     wait_jobs(&srv.state).await;
     let admin = srv.user("root", true).await;
-    let runner =
-        admin.ok_post("/api/v1/admin/runners", json!({ "description": "shared", "tags": ["ai"], "run_untagged": false })).await["token"]
-            .as_str()
-            .unwrap()
-            .to_string();
-    let own_runner = owner
-        .ok_post(&format!("/api/v1/projects/{project}/runners"), json!({ "description": "mine", "tags": ["ai"], "run_untagged": false }))
-        .await["token"]
-        .as_str()
-        .unwrap()
-        .to_string();
+    let mut runner = instance_runner(&srv, &admin, &["ai"], false).await;
+    let mut own_runner = project_runner_of(&srv, &owner, project, &["ai"], false).await;
 
     // a Maintainer turns it on; the bot joins as a Reporter
     let settings = format!("/api/v1/projects/{project}/ai_review");
@@ -253,24 +209,24 @@ async fn a_review_runs_as_a_reporter_bot_and_only_what_holds_up_is_posted(pool: 
     assert_eq!(forgust_db::ci::latest_status_for_sha(&srv.state.db, project, &head, mr_id).await.unwrap(), None);
 
     // instance runners only; the model's settings, the key masked, nothing of the project's
-    assert!(request(&srv, &own_runner).await.is_none());
-    let job = request(&srv, &runner).await.expect("the review job");
-    assert_eq!(var(&job, "CI_PROJECT_ID"), Some(project.to_string()));
-    assert_eq!(var(&job, "AI_REVIEW_BASE_URL").as_deref(), Some("http://models.internal:11434/v1"));
-    assert_eq!(var(&job, "AI_REVIEW_MODEL").as_deref(), Some("qwen"));
-    assert_eq!(var(&job, "AI_REVIEW_API_KEY").as_deref(), Some("sk-model-key-123"));
-    assert!(masked(&job, "AI_REVIEW_API_KEY"));
-    assert_eq!(var(&job, "AI_REVIEW_PROVIDER").as_deref(), Some("openai"));
-    assert_eq!(var(&job, "AI_REVIEW_MAX_DIFF_BYTES").as_deref(), Some("50000"), "the reviewer's options, passed on");
-    assert_eq!(var(&job, "AI_REVIEW_AWS_SECRET").as_deref(), Some("s3cr3t-value-42"));
-    assert!(masked(&job, "AI_REVIEW_AWS_SECRET"));
-    assert_eq!(job["image"]["name"], format!("ghcr.io/forgust-dev/forgust-reviewer:{}", env!("CARGO_PKG_VERSION")), "the server's version");
-    assert_eq!(var(&job, "FORGUST_REVIEW_HEAD_SHA"), Some(head.clone()));
-    assert_eq!(var(&job, "FORGUST_REVIEW_BASE_SHA"), Some(main_head.clone()));
-    assert_eq!(var(&job, "FORGUST_REVIEW_TARGET_SHA"), Some(main_head.clone()));
-    assert_eq!(var(&job, "PROJECT_SECRET"), None);
-    assert_eq!(var(&job, "CI_MERGE_REQUEST_DESCRIPTION").as_deref(), Some("Why: speed."));
-    assert_eq!(job["git_info"]["depth"], 0, "a full clone: the base can be any older commit");
+    let job = runner.next().await;
+    assert!(own_runner.idle().await);
+    assert_eq!(job.get("CI_PROJECT_ID"), Some(project.to_string()));
+    assert_eq!(job.get("AI_REVIEW_BASE_URL").as_deref(), Some("http://models.internal:11434/v1"));
+    assert_eq!(job.get("AI_REVIEW_MODEL").as_deref(), Some("qwen"));
+    assert_eq!(job.get("AI_REVIEW_API_KEY").as_deref(), Some("sk-model-key-123"));
+    assert!(job.masked("AI_REVIEW_API_KEY"));
+    assert_eq!(job.get("AI_REVIEW_PROVIDER").as_deref(), Some("openai"));
+    assert_eq!(job.get("AI_REVIEW_MAX_DIFF_BYTES").as_deref(), Some("50000"), "the reviewer's options, passed on");
+    assert_eq!(job.get("AI_REVIEW_AWS_SECRET").as_deref(), Some("s3cr3t-value-42"));
+    assert!(job.masked("AI_REVIEW_AWS_SECRET"));
+    assert_eq!(job.job.image.name, format!("ghcr.io/forgust-dev/forgust-reviewer:{}", env!("CARGO_PKG_VERSION")), "the server's version");
+    assert_eq!(job.get("FORGUST_REVIEW_HEAD_SHA"), Some(head.clone()));
+    assert_eq!(job.get("FORGUST_REVIEW_BASE_SHA"), Some(main_head.clone()));
+    assert_eq!(job.get("FORGUST_REVIEW_TARGET_SHA"), Some(main_head.clone()));
+    assert_eq!(job.get("PROJECT_SECRET"), None);
+    assert_eq!(job.get("CI_MERGE_REQUEST_DESCRIPTION").as_deref(), Some("Why: speed."));
+    assert_eq!(job.checkout().expect("a checkout").depth, None, "a full clone: the base can be any older commit");
 
     // what holds up: on a line of the diff, at most 2, once
     let comments = json!([
@@ -281,7 +237,8 @@ async fn a_review_runs_as_a_reporter_bot_and_only_what_holds_up_is_posted(pool: 
         { "path": "src/main.rs", "new_line": 1, "body": "context line" },
         { "path": "src/main.rs", "new_line": 2, "body": "past the limit" },
     ]);
-    report_and_finish(&srv, &job, Some(review(&job, comments)), "success").await;
+    let report = review(&job, comments);
+    report_and_finish(&srv, job, Some(report), true).await;
     let st = dev.ok_get(&path).await;
     assert_eq!(st["latest"]["state"], "posted", "{st}");
     assert_eq!(st["latest"]["comments_posted"], 2);
@@ -303,19 +260,21 @@ async fn a_review_runs_as_a_reporter_bot_and_only_what_holds_up_is_posted(pool: 
     assert!(owner.ok_get("/api/v1/user/todos").await.as_array().unwrap().is_empty());
     // asked again on the same version: all of it again, nothing posted twice
     dev.ok_post(&path, json!({})).await;
-    let job = request(&srv, &runner).await.expect("the review asked again");
-    assert_eq!(var(&job, "FORGUST_REVIEW_BASE_SHA"), Some(main_head.clone()));
+    let job = runner.next().await;
+    assert_eq!(job.get("FORGUST_REVIEW_BASE_SHA"), Some(main_head.clone()));
     let again = json!([{ "path": "src/main.rs", "new_line": 3, "body": "Division by zero: this panics. @olivia" }]);
-    report_and_finish(&srv, &job, Some(review(&job, again)), "success").await;
+    let (report, retried) = (review(&job, again), job.job.id.0);
+    report_and_finish(&srv, job, Some(report), true).await;
     let st = dev.ok_get(&path).await;
     assert_eq!((st["latest"]["state"].as_str(), st["latest"]["comments_posted"].as_i64()), (Some("posted"), Some(0)), "{st}");
     // its job retried (another model): the retry's report is read, and posts what is new
-    let retry = dev.ok_post(&format!("/api/v1/projects/{project}/jobs/{}/retry", job["id"]), json!({})).await;
+    let retry = dev.ok_post(&format!("/api/v1/projects/{project}/jobs/{retried}/retry"), json!({})).await;
     assert!(retry["id"].is_i64(), "{retry}");
     assert_eq!(dev.ok_get(&path).await["latest"]["state"], "pending", "reviewing again");
-    let job = request(&srv, &runner).await.expect("the retried job");
+    let job = runner.next().await;
     let newer = json!([{ "path": "src/main.rs", "new_line": 1, "body": "From the retry." }]);
-    report_and_finish(&srv, &job, Some(review(&job, newer)), "success").await;
+    let report = review(&job, newer);
+    report_and_finish(&srv, job, Some(report), true).await;
     let st = dev.ok_get(&path).await;
     assert_eq!((st["latest"]["state"].as_str(), st["latest"]["comments_posted"].as_i64()), (Some("posted"), Some(1)), "{st}");
     let notes = dev.ok_get(&format!("/api/v1/projects/{project}/merge_requests/{iid}/notes")).await;
@@ -336,13 +295,14 @@ async fn a_review_runs_as_a_reporter_bot_and_only_what_holds_up_is_posted(pool: 
     wait_jobs(&srv.state).await;
     let (s, st) = dev.post(&path, json!({})).await;
     assert_eq!(s, 200, "{st}");
-    let job = request(&srv, &runner).await.expect("the second review");
-    assert_eq!(var(&job, "FORGUST_REVIEW_BASE_SHA"), Some(head.clone()), "since the last review");
-    assert_eq!(var(&job, "FORGUST_REVIEW_TARGET_SHA"), Some(main_head.clone()));
+    let job = runner.next().await;
+    assert_eq!(job.get("FORGUST_REVIEW_BASE_SHA"), Some(head.clone()), "since the last review");
+    assert_eq!(job.get("FORGUST_REVIEW_TARGET_SHA"), Some(main_head.clone()));
     commit_file(&work, "src/main.rs", "fn main() {\n    println!(\"hello, world\");\n}\n", "drop it").await;
     must(git(&work, &["push", "-q", &srv.http_url("olivia", "acme/platform/api"), "topic"]).await);
     wait_jobs(&srv.state).await;
-    report_and_finish(&srv, &job, Some(review(&job, json!([{ "path": "src/main.rs", "new_line": 3, "body": "late" }]))), "success").await;
+    let report = review(&job, json!([{ "path": "src/main.rs", "new_line": 3, "body": "late" }]));
+    report_and_finish(&srv, job, Some(report), true).await;
     let st = dev.ok_get(&path).await;
     assert_eq!(st["latest"]["state"], "outdated", "{st}");
     let notes = dev.ok_get(&format!("/api/v1/projects/{project}/merge_requests/{iid}/notes")).await;
@@ -350,10 +310,10 @@ async fn a_review_runs_as_a_reporter_bot_and_only_what_holds_up_is_posted(pool: 
 
     // a failed review says why, and posts nothing
     dev.ok_post(&path, json!({})).await;
-    let job = request(&srv, &runner).await.expect("the third review");
+    let job = runner.next().await;
     let mut failed = review(&job, json!([]));
     failed["error"] = json!("reaching http://models.internal:11434/v1: connection refused");
-    report_and_finish(&srv, &job, Some(failed), "failed").await;
+    report_and_finish(&srv, job, Some(failed), false).await;
     let st = dev.ok_get(&path).await;
     assert_eq!(st["latest"]["state"], "failed");
     assert!(st["latest"]["error"].as_str().unwrap().contains("connection refused"));
@@ -364,8 +324,8 @@ async fn a_review_runs_as_a_reporter_bot_and_only_what_holds_up_is_posted(pool: 
 
     // a job that ends without a report: failed once the sweep sees it
     dev.ok_post(&path, json!({})).await;
-    let job = request(&srv, &runner).await.expect("the fourth review");
-    report_and_finish(&srv, &job, None, "failed").await;
+    let job = runner.next().await;
+    report_and_finish(&srv, job, None, false).await;
     assert_eq!(dev.ok_get(&path).await["latest"]["state"], "pending", "no report read yet");
     sqlx::query("UPDATE ci_pipelines SET finished_at = now() - interval '10 minutes' WHERE source = 'ai_review'")
         .execute(&srv.state.db)
@@ -377,6 +337,8 @@ async fn a_review_runs_as_a_reporter_bot_and_only_what_holds_up_is_posted(pool: 
     assert_eq!(dev.ok_get(&format!("/api/v1/projects/{project}/merge_requests/{iid}/notes")).await.as_array().unwrap().len(), n);
 
     // a review no runner takes is canceled by the sweep
+    runner.stop().await;
+    own_runner.stop().await;
     dev.ok_post(&path, json!({})).await;
     sqlx::query("UPDATE ci_pipelines SET created_at = now() - interval '2 days' WHERE source = 'ai_review' AND status <> ALL('{success,failed,canceled}')")
         .execute(&srv.state.db)
@@ -394,15 +356,15 @@ async fn a_review_runs_as_a_reporter_bot_and_only_what_holds_up_is_posted(pool: 
     assert_eq!(dev.post(&path, json!({})).await.0, 409);
 }
 
-/// A stock runner (Docker executor) runs a review with the reviewer image, as
-/// that image's user, against a model the test plays: the report it uploads
-/// is read and posted. Opt in with `FORGUST_TEST_RUNNER=gitlab/gitlab-runner:<version>`
-/// and `FORGUST_TEST_AI_REVIEW_IMAGE=<a forgust-reviewer image>` (built from
-/// the repository's root: `docker build -f crates/forgust-reviewer/Dockerfile -t forgust-reviewer:local .`).
+/// The Forgust runner (Docker executor) runs a review with the reviewer
+/// image, as that image's user, against a model the test plays: the report it
+/// uploads is read and posted. Opt in with `FORGUST_TEST_DOCKER=1` and
+/// `FORGUST_TEST_AI_REVIEW_IMAGE=<a forgust-reviewer image>` (built from the
+/// repository's root: `docker build -f crates/forgust-reviewer/Dockerfile -t forgust-reviewer:local .`).
 #[sqlx::test(migrator = "forgust_db::MIGRATOR")]
-async fn a_stock_runner_runs_a_review(pool: sqlx::PgPool) {
-    let (Ok(runner_image), Ok(review_image)) = (std::env::var("FORGUST_TEST_RUNNER"), std::env::var("FORGUST_TEST_AI_REVIEW_IMAGE")) else {
-        eprintln!("skipped: set FORGUST_TEST_RUNNER and FORGUST_TEST_AI_REVIEW_IMAGE to run a review on a real runner");
+async fn a_real_runner_runs_a_review(pool: sqlx::PgPool) {
+    let (Some(_), Ok(review_image)) = (std::env::var_os("FORGUST_TEST_DOCKER"), std::env::var("FORGUST_TEST_AI_REVIEW_IMAGE")) else {
+        eprintln!("skipped: set FORGUST_TEST_DOCKER and FORGUST_TEST_AI_REVIEW_IMAGE to run a review on a real runner");
         return;
     };
     // the model: answers one comment on the added line
@@ -444,69 +406,7 @@ async fn a_stock_runner_runs_a_review(pool: sqlx::PgPool) {
         .unwrap();
     owner.ok_put(&format!("/api/v1/projects/{project}/ai_review"), json!({ "enabled": true })).await;
     let admin = srv.user("root", true).await;
-    let token =
-        admin.ok_post("/api/v1/admin/runners", json!({ "description": "real", "tags": ["ai"], "run_untagged": false })).await["token"]
-            .as_str()
-            .unwrap()
-            .to_string();
-
-    let name = format!("forgust-test-ai-runner-{}", std::process::id());
-    async fn docker(args: Vec<String>) -> (bool, String) {
-        let out = tokio::process::Command::new("docker").args(&args).output().await.unwrap();
-        (out.status.success(), format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr)))
-    }
-    struct Gone(String);
-    impl Drop for Gone {
-        fn drop(&mut self) {
-            let _ = std::process::Command::new("docker").args(["rm", "-f", &self.0]).output();
-            let _ = std::process::Command::new("docker").args(["volume", "rm", "-f", &format!("{}-config", self.0)]).output();
-        }
-    }
-    let _gone = Gone(name.clone());
-    let conf = format!("{name}-config:/etc/gitlab-runner");
-    let s = |v: &[&str]| v.iter().map(|x| x.to_string()).collect::<Vec<_>>();
-    let (ok, out) = docker(s(&[
-        "run",
-        "--rm",
-        "--network",
-        "host",
-        "-v",
-        &conf,
-        &runner_image,
-        "register",
-        "--non-interactive",
-        "--url",
-        &srv.base,
-        "--token",
-        &token,
-        "--executor",
-        "docker",
-        "--docker-image",
-        "alpine:3.20",
-        "--docker-network-mode",
-        "host",
-        "--docker-pull-policy",
-        "if-not-present",
-        "--name",
-        &name,
-    ]))
-    .await;
-    assert!(ok, "register: {out}");
-    let (ok, out) = docker(s(&[
-        "run",
-        "-d",
-        "--name",
-        &name,
-        "--network",
-        "host",
-        "-v",
-        "/var/run/docker.sock:/var/run/docker.sock",
-        "-v",
-        &conf,
-        &runner_image,
-    ]))
-    .await;
-    assert!(ok, "runner: {out}");
+    let _runner = docker_instance_runner(&srv, &admin, &["ai"], false).await;
 
     let path = format!("/api/v1/projects/{project}/merge_requests/{iid}/ai_review");
     owner.ok_post(&path, json!({})).await;
@@ -560,10 +460,10 @@ async fn suggested_changes_are_checked_then_applied_by_a_person(pool: sqlx::PgPo
         .unwrap();
     owner.ok_put(&format!("/api/v1/projects/{project}/ai_review"), json!({ "enabled": true })).await;
     let admin = srv.user("root", true).await;
-    let runner = admin.ok_post("/api/v1/admin/runners", json!({ "description": "shared" })).await["token"].as_str().unwrap().to_string();
+    let mut runner = instance_runner(&srv, &admin, &[], true).await;
     let path = format!("/api/v1/projects/{project}/merge_requests/{iid}/ai_review");
     owner.ok_post(&path, json!({})).await;
-    let job = request(&srv, &runner).await.expect("the review job");
+    let job = runner.next().await;
     let comments = json!([
         { "path": "src/main.rs", "new_line": 3, "body": "Division by zero.",
           "suggestion": { "from_line": 3, "to_line": 3, "original": "    let x = 1 / 0;", "code": "    let x = 1;" } },
@@ -571,7 +471,8 @@ async fn suggested_changes_are_checked_then_applied_by_a_person(pool: sqlx::PgPo
           "suggestion": { "from_line": 2, "to_line": 2, "original": "println!(\"hello\");", "code": "    println!(\"hello, {name}\");" } },
         { "path": "src/main.rs", "new_line": 1, "body": "Main:\n```suggestion\nfn main() -> Result<(), ()> {\n```\nmaybe." },
     ]);
-    report_and_finish(&srv, &job, Some(review(&job, comments)), "success").await;
+    let report = review(&job, comments);
+    report_and_finish(&srv, job, Some(report), true).await;
     let st = owner.ok_get(&path).await;
     assert_eq!((st["latest"]["state"].as_str(), st["latest"]["comments_posted"].as_i64()), (Some("posted"), Some(3)), "{st}");
 
@@ -631,12 +532,14 @@ async fn renamed_files_and_merges_of_the_target_branch(pool: sqlx::PgPool) {
         .unwrap();
     owner.ok_put(&format!("/api/v1/projects/{project}/ai_review"), json!({ "enabled": true })).await;
     let admin = srv.user("root", true).await;
-    let runner = admin.ok_post("/api/v1/admin/runners", json!({ "description": "shared" })).await["token"].as_str().unwrap().to_string();
+    let mut runner = instance_runner(&srv, &admin, &[], true).await;
     let path = format!("/api/v1/projects/{project}/merge_requests/{iid}/ai_review");
     owner.ok_post(&path, json!({})).await;
-    let job = request(&srv, &runner).await.expect("the review job");
+    let job = runner.next().await;
     let comments = json!([{ "path": "src/app.rs", "old_line": 2, "body": "N2 is still used." }]);
-    report_and_finish(&srv, &job, Some(review(&job, comments)), "success").await;
+    let first_head = job.get("FORGUST_REVIEW_HEAD_SHA").unwrap();
+    let report = review(&job, comments);
+    report_and_finish(&srv, job, Some(report), true).await;
     let st = owner.ok_get(&path).await;
     assert_eq!(st["latest"]["comments_posted"], 1, "{st}");
     let notes = owner.ok_get(&format!("/api/v1/projects/{project}/merge_requests/{iid}/notes")).await;
@@ -651,12 +554,11 @@ async fn renamed_files_and_merges_of_the_target_branch(pool: sqlx::PgPool) {
     must(git(&work, &["merge", "-q", "--no-edit", "main"]).await);
     must(git(&work, &["push", "-q", &remote, "topic"]).await);
     wait_jobs(&srv.state).await;
-    let first_head = var(&job, "FORGUST_REVIEW_HEAD_SHA").unwrap();
     owner.ok_post(&path, json!({})).await;
-    let job = request(&srv, &runner).await.expect("the second review");
-    let base = var(&job, "FORGUST_REVIEW_BASE_SHA").unwrap();
+    let job = runner.next().await;
+    let base = job.get("FORGUST_REVIEW_BASE_SHA").unwrap();
     assert_ne!(base, first_head, "not since the last review: the merge would bring main's changes in");
-    assert_eq!(Some(base), var(&job, "FORGUST_REVIEW_TARGET_SHA"), "the merge request's own base");
+    assert_eq!(Some(base), job.get("FORGUST_REVIEW_TARGET_SHA"), "the merge request's own base");
 }
 
 #[sqlx::test(migrator = "forgust_db::MIGRATOR")]

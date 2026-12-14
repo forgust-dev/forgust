@@ -142,9 +142,9 @@ async fn real_renovate_opens_updates_and_closes_merge_requests(pool: sqlx::PgPoo
     assert_eq!(mr["state"], "closed", "the obsolete MR is closed: {mr}");
 }
 
-/// Built-in Renovate: the job Forgust hands a runner carries all
-/// Renovate needs. Its variables, given to the real image, onboard the project
-/// as the project's bot; the run's token goes with the run.
+/// Built-in Renovate: the workflow Forgust hands its runner carries all
+/// Renovate needs. Run by the Forgust runner with the real image, it onboards
+/// the project as the project's bot.
 #[sqlx::test(migrator = "forgust_db::MIGRATOR")]
 async fn real_built_in_renovate_onboards_a_project(pool: sqlx::PgPool) {
     let Ok(image) = std::env::var("FORGUST_TEST_RENOVATE") else {
@@ -166,37 +166,17 @@ async fn real_built_in_renovate_onboards_a_project(pool: sqlx::PgPool) {
     must(git(&work, &["commit", "-q", "-m", "init"]).await);
     must(git(&work, &["push", "-q", &srv.http_url("olivia", REPO), "main"]).await);
     wait_jobs(&srv.state).await;
-    // Renovate jobs go to instance runners only
+    // Renovate jobs go to instance runners only: the Forgust runner, Docker executor
     let admin = srv.user("root", true).await;
-    let runner = admin.ok_post("/api/v1/admin/runners", json!({ "description": "shared" })).await["token"].as_str().unwrap().to_string();
+    let _runner = docker_instance_runner(&srv, &admin, &[], true).await;
 
     let (s, st) = owner.put(&format!("/api/v1/projects/{project}/renovate"), json!({ "enabled": true })).await;
     assert_eq!(s, 200, "{st}");
     owner.ok_post(&format!("/api/v1/projects/{project}/renovate/run"), json!({})).await;
-    let r = reqwest::Client::new()
-        .post(format!("{}/api/v4/jobs/request", srv.base))
-        .json(&json!({ "token": runner, "system_id": "s_tools", "info": { "version": "19.5.3", "executor": "docker" } }))
-        .send()
-        .await
-        .unwrap();
-    assert_eq!(r.status(), 201, "the Renovate job is handed out");
-    let job = r.json::<Value>().await.unwrap();
-    assert_eq!(job["image"]["name"], image.as_str());
-    let env: Vec<(String, String)> = job["variables"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .filter(|v| v["key"].as_str().unwrap().starts_with("RENOVATE_"))
-        // a runner expands variables that are not raw (`$CI_PROJECT_DIR`: the
-        // build directory, writable by the job); here, a directory in the container
-        .map(|v| {
-            let value = v["value"].as_str().unwrap().to_string();
-            let value = if v["raw"] == true { value } else { value.replace("$CI_PROJECT_DIR", "/tmp/build") };
-            (v["key"].as_str().unwrap().to_string(), value)
-        })
-        .collect();
-    assert!(env.iter().any(|(k, v)| k == "RENOVATE_CACHE_DIR" && v == "/tmp/build/.renovate-cache"), "{env:?}");
-    run_renovate(&image, &env, 10).await;
+    let (pipeline, status) = builtin_pipeline_ended(&srv, "renovate", std::time::Duration::from_secs(600)).await;
+    let build = forgust_db::ci::builds_of_pipeline(&srv.state.db, pipeline).await.unwrap().remove(0);
+    assert_eq!(status, "success", "Renovate (its log above)");
+    assert_eq!(build.name, "renovate");
     wait_jobs(&srv.state).await;
 
     let bot = format!("renovate-bot-{project}");
@@ -208,18 +188,10 @@ async fn real_built_in_renovate_onboards_a_project(pool: sqlx::PgPool) {
         .find(|m| m["source_branch"] == "renovate/configure")
         .unwrap_or_else(|| panic!("onboarding MR: {mrs}"));
     assert_eq!(onboarding["author_username"], bot.as_str(), "{onboarding}");
-
-    // the run ends: its token goes
-    let token = env.iter().find(|(k, _)| k == "RENOVATE_TOKEN").unwrap().1.clone();
-    let r = reqwest::Client::new()
-        .put(format!("{}/api/v4/jobs/{}", srv.base, job["id"]))
-        .json(&json!({ "token": job["token"], "state": "success", "exit_code": 0 }))
-        .send()
-        .await
-        .unwrap();
-    assert_eq!(r.status(), 200);
-    wait_jobs(&srv.state).await;
-    assert_eq!(Client::with_token(&srv.base, &token).get("/api/v4/user").await.0, 401);
+    // Renovate's cache went up with the run's result, under a key no project job can name
+    let kept: Vec<String> =
+        sqlx::query_scalar("SELECT key FROM ci_caches WHERE project_id = $1").bind(project).fetch_all(&srv.state.db).await.unwrap();
+    assert!(kept.iter().all(|k| k.ends_with("-forgust_renovate")), "{kept:?}");
 }
 
 /// Run glab in `dir`; panics with its output when it fails.

@@ -32,7 +32,7 @@ export const SOURCE: Record<string, string> = {
 
 /** Forgust's own pipelines (the server's `is_system_source`): they run on a
  *  merge request's commit, but are not its CI. */
-const SYSTEM_SOURCES = new Set(["renovate", "security", "ai_review", "sbom"]);
+const SYSTEM_SOURCES = new Set(["renovate", "security", "ai_review", "sbom", "smart_view"]);
 export const isSystemPipeline = (p: { source: string }) => SYSTEM_SOURCES.has(p.source);
 
 /** Where a pipeline lives on this server (another project's for multi-project pipelines). */
@@ -475,13 +475,18 @@ export function PipelineHeader({ ctx, p, tab }: { ctx: Ctx; p: S["PipelineDetail
               {p.username && <span className="muted"> by {p.username}</span>}
             </dd>
           </div>
-          {p.workflow && p.workflow_file && (
+          {p.workflow && (
             <div>
               <dt>Workflow</dt>
               <dd>
-                <Link to={refLink(ctx.web, "blob", p.sha, p.workflow_file)} title={p.workflow_file}>
-                  {p.workflow}
-                </Link>
+                {/* Forgust's own workflows are no file of the repository */}
+                {p.workflow_file && !isSystemPipeline(p) ? (
+                  <Link to={refLink(ctx.web, "blob", p.sha, p.workflow_file)} title={p.workflow_file}>
+                    {p.workflow}
+                  </Link>
+                ) : (
+                  p.workflow
+                )}
               </dd>
             </div>
           )}

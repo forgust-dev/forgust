@@ -537,7 +537,9 @@ export function JobPage({ ctx, jobId }: { ctx: Ctx; jobId: number }) {
                 )}
                 {j.status === "pending" && !j.bridge && (
                   <div className="alert">
-                    {j.workflow_file ? (
+                    {j.builtin ? (
+                      <>Waiting for a Forgust runner: Forgust&apos;s own jobs run only on the instance&apos;s Forgust runners.</>
+                    ) : j.workflow_file ? (
                       <>
                         Waiting for a Forgust runner: jobs from <code>{j.workflow_file}</code> run only on Forgust runners.
                       </>

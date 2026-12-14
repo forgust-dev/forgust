@@ -26,18 +26,16 @@ const MAX_FILE: u64 = 50 << 20;
 const FILES: [(&str, &str, &str); 2] =
     [("sbom.cdx.json", "SBOM (CycloneDX)", "/sbom.cdx.json"), ("sbom.spdx.json", "SBOM (SPDX)", "/sbom.spdx.json")];
 
-/// The pipeline: one job, both formats (the mirror gives Java's index).
+/// The workflow: one job, both formats (the mirror gives Java's index).
 pub fn job_config(cfg: &crate::config::SecurityScanningConfig, mirror: &super::vulnerability_dbs::TrivyMirror) -> String {
     // neither run reads what the job itself wrote (Trivy 0.57 does not; a
     // configured image may)
     let skip = FILES.map(|(file, ..)| format!("--skip-files {file}")).join(" ");
     let run = |format: &str, file: &str| format!("trivy fs --config /dev/null {skip} --format {format} --output {file} --exit-code 0 .");
-    let extra = json!({
-        "script": [run("cyclonedx", FILES[0].0), run("spdx-json", FILES[1].0)],
-        // the server keeps its copies: these go soon
-        "artifacts": { "paths": [FILES[0].0, FILES[1].0], "expire_in": "1 day" },
-    });
-    json!({ JOB: super::scanning::trivy_job(cfg, mirror, json!({}), extra) }).to_string()
+    let script = format!("{}\n{}", run("cyclonedx", FILES[0].0), run("spdx-json", FILES[1].0));
+    // the server keeps its copies: these go soon
+    let extra = json!({ "artifacts": { "paths": [FILES[0].0, FILES[1].0], "expire-in": "1 day" } });
+    super::builtin::workflow("SBOM", json!({ JOB: super::scanning::trivy_job(cfg, mirror, &script, extra) }))
 }
 
 /// Tags a push created or moved (`(name, the ref's new value)`): the SBOMs
@@ -308,16 +306,19 @@ mod tests {
     use super::*;
 
     #[test]
-    fn the_pipeline_parses() {
+    fn the_workflow_plans() {
+        use crate::services::builtin::{env_of, planned, uploads_of};
         let cfg = crate::config::SecurityScanningConfig::default();
         let mirror =
             crate::services::vulnerability_dbs::TrivyMirror(vec![("TRIVY_JAVA_DB_REPOSITORY", "h/admin/mirrors/trivy-java-db:1".into())]);
         let text = job_config(&cfg, &mirror);
-        let parsed = forgust_ci_config::parse(&text).unwrap_or_else(|e| panic!("{e}\n{text}"));
-        assert_eq!(parsed.jobs.keys().collect::<Vec<_>>(), ["sbom"]);
+        let jobs = planned(&text);
+        let [job] = &jobs[..] else { panic!("{jobs:?}") };
+        assert_eq!(job.name, JOB);
         assert!(text.contains("--format cyclonedx --output sbom.cdx.json"), "{text}");
         assert!(text.contains("--format spdx-json --output sbom.spdx.json"), "{text}");
-        let vars = &parsed.jobs["sbom"].variables;
-        assert_eq!(vars.get("TRIVY_JAVA_DB_REPOSITORY").map(String::as_str), Some("h/admin/mirrors/trivy-java-db:1"));
+        assert_eq!(env_of(job, "TRIVY_JAVA_DB_REPOSITORY"), Some("h/admin/mirrors/trivy-java-db:1"));
+        let up = uploads_of(job).expect("its files");
+        assert!(up.archive.as_ref().is_some_and(|a| a.paths == ["sbom.cdx.json", "sbom.spdx.json"]), "{up:?}");
     }
 }

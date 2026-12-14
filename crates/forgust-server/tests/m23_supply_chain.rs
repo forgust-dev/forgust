@@ -250,57 +250,25 @@ async fn air_gapped_installs_import_from_a_file(pool: sqlx::PgPool) {
 
 // ------------------------------------------------------------------ SBOMs
 
-async fn try_request(srv: &TestServer, runner: &str) -> Option<Value> {
-    let r = reqwest::Client::new()
-        .post(format!("{}/api/v4/jobs/request", srv.base))
-        .json(&json!({ "token": runner, "system_id": "s_sbom", "info": { "version": "19.5.3", "executor": "docker" } }))
-        .send()
-        .await
-        .unwrap();
-    if r.status() == StatusCode::CREATED { Some(r.json().await.unwrap()) } else { None }
-}
-
-fn var(job: &Value, k: &str) -> Option<String> {
-    job["variables"].as_array().unwrap().iter().rev().find(|v| v["key"] == k).map(|v| v["value"].as_str().unwrap().to_string())
-}
-
 /// The next `sbom` job (others the runner gets pass with nothing).
-async fn sbom_job(srv: &TestServer, runner: &str) -> Option<Value> {
-    while let Some(j) = try_request(srv, runner).await {
-        if j["job_info"]["name"] == "sbom" {
+async fn sbom_job(srv: &TestServer, runner: &mut ScriptedRunner) -> Option<RunningJob> {
+    while let Some(j) = runner.next_within(std::time::Duration::from_secs(3)).await {
+        if j.job.name == "sbom" {
             return Some(j);
         }
-        finish(srv, &j, None).await;
+        finish(srv, j, None).await;
     }
     None
 }
 
 /// Upload `archive` (a zip) as the job's artifacts, and pass.
-async fn finish(srv: &TestServer, job: &Value, archive: Option<Vec<u8>>) {
-    end(srv, job, archive, "success").await
+async fn finish(srv: &TestServer, job: RunningJob, archive: Option<Vec<u8>>) {
+    end(srv, job, archive, true).await
 }
 
-async fn end(srv: &TestServer, job: &Value, archive: Option<Vec<u8>>, state: &str) {
-    let http = reqwest::Client::new();
-    if let Some(zip) = archive {
-        let form = reqwest::multipart::Form::new().part("file", reqwest::multipart::Part::bytes(zip).file_name("artifacts.zip"));
-        let r = http
-            .post(format!("{}/api/v4/jobs/{}/artifacts?artifact_format=zip&artifact_type=archive&expire_in=1+day", srv.base, job["id"]))
-            .header("JOB-TOKEN", job["token"].as_str().unwrap())
-            .multipart(form)
-            .send()
-            .await
-            .unwrap();
-        assert_eq!(r.status(), StatusCode::CREATED);
-    }
-    let r = http
-        .put(format!("{}/api/v4/jobs/{}", srv.base, job["id"]))
-        .json(&json!({ "token": job["token"], "state": state, "exit_code": if state == "success" { 0 } else { 1 } }))
-        .send()
-        .await
-        .unwrap();
-    assert_eq!(r.status(), StatusCode::OK);
-    wait_jobs(&srv.state).await;
+async fn end(srv: &TestServer, job: RunningJob, archive: Option<Vec<u8>>, ok: bool) {
+    let uploads: Vec<(&str, &[u8])> = archive.iter().map(|z| ("archive", z.as_slice())).collect();
+    job.complete(srv, &uploads, if ok { Outcome::Success } else { Outcome::Failed }).await;
 }
 
 /// What the SBOM job leaves: both files, as a zip (`git archive` writes it).
@@ -314,6 +282,16 @@ async fn sbom_zip(dir: &std::path::Path, tag: &str) -> Vec<u8> {
         tokio::process::Command::new("git").args(["-C", dir.to_str().unwrap(), "archive", "--format=zip", "HEAD"]).output().await.unwrap();
     assert!(out.status.success());
     out.stdout
+}
+
+/// The release of `tag` once it links `n` SBOMs: they are kept once their
+/// run's pipeline has finished, a moment after its job.
+async fn release_with_sboms(owner: &Client, p: i64, tag: &str, n: usize) -> Value {
+    eventually("the release's SBOMs", std::time::Duration::from_secs(20), || async {
+        let release = owner.ok_get(&format!("/api/v1/projects/{p}/releases/{tag}")).await;
+        (sbom_links(&release).len() == n).then_some(release)
+    })
+    .await
 }
 
 fn sbom_links(release: &Value) -> Vec<(String, String)> {
@@ -340,17 +318,14 @@ async fn tags_get_an_sbom_on_their_release(pool: sqlx::PgPool) {
     let url = srv.http_url("olivia", "acme/platform/api");
     must(git(&work, &["push", "-q", &url, "main"]).await);
     wait_jobs(&srv.state).await;
-    let runner = admin.ok_post("/api/v1/admin/runners", json!({ "description": "shared", "run_untagged": true })).await["token"]
-        .as_str()
-        .unwrap()
-        .to_string();
+    let mut runner = instance_runner(&srv, &admin, &[], true).await;
     let scanning = format!("/api/v1/projects/{p}/security/scanning");
 
     // off: a tag gets nothing
     must(git(&work, &["tag", "v0.9"]).await);
     must(git(&work, &["push", "-q", &url, "v0.9"]).await);
     wait_jobs(&srv.state).await;
-    assert!(sbom_job(&srv, &runner).await.is_none());
+    assert!(sbom_job(&srv, &mut runner).await.is_none());
 
     let st = owner.ok_put(&scanning, json!({ "enabled": true, "scanners": ["sast"], "sbom_on_tags": true })).await;
     assert_eq!(st["sbom_on_tags"], true, "{st}");
@@ -363,14 +338,24 @@ async fn tags_get_an_sbom_on_their_release(pool: sqlx::PgPool) {
     must(git(&work, &["tag", "-a", "v1.0", "-m", "one"]).await);
     must(git(&work, &["push", "-q", &url, "v1.0"]).await);
     wait_jobs(&srv.state).await;
-    let job = sbom_job(&srv, &runner).await.expect("an sbom job");
-    assert_eq!(var(&job, "CI_PIPELINE_SOURCE").as_deref(), Some("sbom"));
-    assert_eq!(var(&job, "CI_COMMIT_TAG").as_deref(), Some("v1.0"));
-    assert_eq!(var(&job, "GITLAB_USER_LOGIN"), Some(format!("security-bot-{p}")));
-    assert_eq!(job["image"]["name"], "aquasec/trivy:0.57.1");
-    let script = job["steps"][0]["script"].to_string();
+    let job = sbom_job(&srv, &mut runner).await.expect("an sbom job");
+    assert_eq!(job.get("CI_PIPELINE_SOURCE").as_deref(), Some("sbom"));
+    assert_eq!(job.get("CI_COMMIT_TAG").as_deref(), Some("v1.0"));
+    assert_eq!(job.get("GITLAB_USER_LOGIN"), Some(format!("security-bot-{p}")));
+    assert_eq!(job.job.image.name, "aquasec/trivy:0.57.1");
+    let script = serde_json::to_string(&job.job.steps).unwrap();
     assert!(script.contains("--format cyclonedx") && script.contains("--format spdx-json"), "{script}");
-    finish(&srv, &job, Some(sbom_zip(&srv.work_dir("z1"), "v1.0").await)).await;
+    finish(&srv, job, Some(sbom_zip(&srv.work_dir("z1"), "v1.0").await)).await;
+    // kept once its pipeline has finished, a moment after the job
+    eventually("the SBOM files", std::time::Duration::from_secs(20), || async {
+        let n: i64 = sqlx::query_scalar("SELECT count(*) FROM uploads WHERE project_id = $1 AND requires_code")
+            .bind(p)
+            .fetch_one(&srv.state.db)
+            .await
+            .unwrap();
+        (n == 2).then_some(())
+    })
+    .await;
     let release = owner.ok_post(&format!("/api/v1/projects/{p}/releases"), json!({ "tag_name": "v1.0", "name": "One" })).await;
     let links = sbom_links(&release);
     assert_eq!(links.iter().map(|l| l.0.as_str()).collect::<Vec<_>>(), ["SBOM (CycloneDX)", "SBOM (SPDX)"], "{release}");
@@ -398,11 +383,10 @@ async fn tags_get_an_sbom_on_their_release(pool: sqlx::PgPool) {
     // a release made with its tag: the SBOM joins it once the job passed
     owner.ok_post(&format!("/api/v1/projects/{p}/releases"), json!({ "tag_name": "v2.0", "ref": "main", "name": "Two" })).await;
     wait_jobs(&srv.state).await;
-    let job = sbom_job(&srv, &runner).await.expect("an sbom job for the tag the release made");
-    assert_eq!(var(&job, "CI_COMMIT_TAG").as_deref(), Some("v2.0"));
-    finish(&srv, &job, Some(sbom_zip(&srv.work_dir("z2"), "v2.0").await)).await;
-    let release = owner.ok_get(&format!("/api/v1/projects/{p}/releases/v2.0")).await;
-    assert_eq!(sbom_links(&release).len(), 2, "{release}");
+    let job = sbom_job(&srv, &mut runner).await.expect("an sbom job for the tag the release made");
+    assert_eq!(job.get("CI_COMMIT_TAG").as_deref(), Some("v2.0"));
+    finish(&srv, job, Some(sbom_zip(&srv.work_dir("z2"), "v2.0").await)).await;
+    release_with_sboms(&owner, p, "v2.0", 2).await;
 
     let kept = || async {
         sqlx::query_scalar::<_, i64>("SELECT count(*) FROM uploads WHERE project_id = $1 AND requires_code")
@@ -420,9 +404,9 @@ async fn tags_get_an_sbom_on_their_release(pool: sqlx::PgPool) {
     assert_eq!(owner.get_bytes(links[0].1.trim_start_matches(&srv.base)).await.0, 404);
     must(git(&work, &["push", "-q", &url, "v1.0"]).await);
     wait_jobs(&srv.state).await;
-    let job = sbom_job(&srv, &runner).await.expect("an sbom job for the tag pushed back");
-    finish(&srv, &job, Some(sbom_zip(&srv.work_dir("z1b"), "v1.0").await)).await;
-    assert_eq!(kept().await, 4);
+    let job = sbom_job(&srv, &mut runner).await.expect("an sbom job for the tag pushed back");
+    finish(&srv, job, Some(sbom_zip(&srv.work_dir("z1b"), "v1.0").await)).await;
+    eventually("the new SBOM files", std::time::Duration::from_secs(20), || async { (kept().await == 4).then_some(()) }).await;
 
     // moved to another commit: the release made while its run is going gets
     // no SBOM of the old commit, then the new one once the run passed
@@ -434,11 +418,10 @@ async fn tags_get_an_sbom_on_their_release(pool: sqlx::PgPool) {
     wait_jobs(&srv.state).await;
     let release = owner.ok_post(&format!("/api/v1/projects/{p}/releases"), json!({ "tag_name": "v1.0", "name": "One again" })).await;
     assert!(sbom_links(&release).is_empty(), "not the old commit's SBOM: {release}");
-    let job = sbom_job(&srv, &runner).await.expect("an sbom job for the moved tag");
-    finish(&srv, &job, Some(sbom_zip(&srv.work_dir("z3"), "v1.0 again").await)).await;
-    let release = owner.ok_get(&format!("/api/v1/projects/{p}/releases/v1.0")).await;
+    let job = sbom_job(&srv, &mut runner).await.expect("an sbom job for the moved tag");
+    finish(&srv, job, Some(sbom_zip(&srv.work_dir("z3"), "v1.0 again").await)).await;
+    let release = release_with_sboms(&owner, p, "v1.0", 2).await;
     let links = sbom_links(&release);
-    assert_eq!(links.len(), 2, "{release}");
     let (_, body) = owner.get_bytes(links[0].1.trim_start_matches(&srv.base)).await;
     assert!(String::from_utf8_lossy(&body).contains("v1.0 again"));
 
@@ -452,11 +435,10 @@ async fn tags_get_an_sbom_on_their_release(pool: sqlx::PgPool) {
     assert!(sbom_links(&release).is_empty(), "not the SBOM of the commit it left: {release}");
     assert_eq!(owner.get_bytes(links[0].1.trim_start_matches(&srv.base)).await.0, 404, "nor its file");
     assert_eq!(kept().await, 2);
-    let job = sbom_job(&srv, &runner).await.expect("an sbom job for the tag forced elsewhere");
-    finish(&srv, &job, Some(sbom_zip(&srv.work_dir("z4"), "v1.0 once more").await)).await;
-    let release = owner.ok_get(&format!("/api/v1/projects/{p}/releases/v1.0")).await;
+    let job = sbom_job(&srv, &mut runner).await.expect("an sbom job for the tag forced elsewhere");
+    finish(&srv, job, Some(sbom_zip(&srv.work_dir("z4"), "v1.0 once more").await)).await;
+    let release = release_with_sboms(&owner, p, "v1.0", 2).await;
     let links = sbom_links(&release);
-    assert_eq!(links.len(), 2, "{release}");
     let (_, body) = owner.get_bytes(links[0].1.trim_start_matches(&srv.base)).await;
     assert!(String::from_utf8_lossy(&body).contains("v1.0 once more"));
     assert_eq!(kept().await, 4, "no file of a commit a tag left");
@@ -465,10 +447,10 @@ async fn tags_get_an_sbom_on_their_release(pool: sqlx::PgPool) {
     must(git(&work, &["tag", "v3.0"]).await);
     must(git(&work, &["push", "-q", &url, "v3.0"]).await);
     wait_jobs(&srv.state).await;
-    let job = sbom_job(&srv, &runner).await.expect("an sbom job");
-    let at = var(&job, "CI_COMMIT_SHA").unwrap();
+    let job = sbom_job(&srv, &mut runner).await.expect("an sbom job");
+    let at = job.get("CI_COMMIT_SHA").unwrap();
     assert!(forgust_db::security::claim_sbom(&srv.state.db, p, "v3.0", &at).await.unwrap().is_none(), "one run while it goes");
-    end(&srv, &job, None, "failed").await;
+    end(&srv, job, None, false).await;
     assert!(forgust_db::security::claim_sbom(&srv.state.db, p, "v3.0", &at).await.unwrap().is_some());
 
     // SBOMs on tags turned off: the runs going on stop
@@ -477,7 +459,7 @@ async fn tags_get_an_sbom_on_their_release(pool: sqlx::PgPool) {
     wait_jobs(&srv.state).await;
     let st = owner.ok_put(&scanning, json!({ "enabled": true, "scanners": ["sast"], "sbom_on_tags": false })).await;
     assert_eq!(st["sbom_on_tags"], false, "{st}");
-    assert!(sbom_job(&srv, &runner).await.is_none(), "canceled with the setting");
+    assert!(sbom_job(&srv, &mut runner).await.is_none(), "canceled with the setting");
 
     // SBOM runs are not scans: the scan settings' last run, if any, is a scan
     let last: Option<String> = sqlx::query_scalar(

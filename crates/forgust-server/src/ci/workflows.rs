@@ -84,6 +84,13 @@ fn git_ref(t: &Trigger<'_>) -> GitRef {
 
 /// The event a trigger is, for `on:`; or why workflows don't run for it.
 async fn event(state: &AppState, t: &Trigger<'_>, mr: Option<&MergeRequest>) -> anyhow::Result<Result<Event, String>> {
+    if t.config.is_some() {
+        // Forgust's own: started by the server, for a merge request's head or a ref
+        return Ok(Ok(match mr {
+            Some(mr) => Event::MergeRequest { target_branch: mr.target_branch.clone(), action: MergeRequestAction::Updated, changed: None },
+            None => Event::Push { git_ref: git_ref(t), changed: None },
+        }));
+    }
     Ok(Ok(match event_name(t.source, t.tag) {
         Some("push" | "tag") => Event::Push { git_ref: git_ref(t), changed: None },
         Some("merge_request") => {
@@ -128,8 +135,17 @@ fn uses_paths(wf: &Workflow, event: &Event) -> bool {
     }
 }
 
-/// The pipelines of the triggered workflows.
+/// The pipelines of the triggered workflows. Forgust's own (`t.config`): its
+/// one workflow, whatever its `on:`, without the project's variables.
 pub async fn create(state: &AppState, t: &Trigger<'_>, files: Vec<File>, s: Setup) -> anyhow::Result<Created> {
+    let builtin = t.config.is_some();
+    // what makes a pipeline Forgust's own once stored (no project variables,
+    // its own caches, the reports trusted) is its source: the two agree
+    anyhow::ensure!(
+        builtin == crate::ci::pipeline::is_system(t.source),
+        "a `{}` pipeline with Forgust's own workflow, or the reverse",
+        t.source
+    );
     let mut event = match event(state, t, s.mr.as_ref()).await? {
         Ok(e) => e,
         Err(why) => return Ok(Created::Skipped(why)),
@@ -138,7 +154,10 @@ pub async fn create(state: &AppState, t: &Trigger<'_>, files: Vec<File>, s: Setu
     // read every file; the broken ones become failed pipelines
     let mut read: Vec<(String, Result<Workflow, String>)> = Vec::with_capacity(files.len());
     for f in files {
-        let wf = f.source.and_then(|src| forgust_workflows::parse(&src, &f.path).map_err(|e| e.to_string()));
+        let wf = f.source.and_then(|src| {
+            if builtin { forgust_workflows::parse_builtin(&src, &f.path) } else { forgust_workflows::parse(&src, &f.path) }
+                .map_err(|e| e.to_string())
+        });
         read.push((f.path, wf));
     }
     if read.iter().any(|(_, wf)| wf.as_ref().is_ok_and(|w| uses_paths(w, &event))) {
@@ -149,7 +168,9 @@ pub async fn create(state: &AppState, t: &Trigger<'_>, files: Vec<File>, s: Setu
         }
     }
 
-    let settings_vars = crate::ci::settings_variables(state, &s.project, s.protected).await?;
+    // built-in Renovate and scanners (ADR-0023, ADR-0024): none of the
+    // project's, groups' or instance's variables
+    let settings_vars = if builtin { Vec::new() } else { crate::ci::settings_variables(state, &s.project, s.protected).await? };
     // to pin functions from private registries (the run's own variables win)
     let docker_auth = t
         .variables
@@ -182,7 +203,7 @@ pub async fn create(state: &AppState, t: &Trigger<'_>, files: Vec<File>, s: Setu
         let (name, planned) = match wf {
             Err(e) => (stem, Err(e)),
             Ok(wf) => {
-                if !wf.triggered_by(&event) {
+                if !builtin && !wf.triggered_by(&event) {
                     continue;
                 }
                 let planned = forgust_workflows::plan(&wf, &with_inputs(&ctx, &wf, t)).map_err(|e| e.to_string());
@@ -200,7 +221,9 @@ pub async fn create(state: &AppState, t: &Trigger<'_>, files: Vec<File>, s: Setu
                 (wf.name.clone(), planned)
             }
         };
-        let id = insert(state, t, &s, &name, &path, planned).await?;
+        // Forgust's own workflow is no file of the repository
+        let file = if builtin { "" } else { path.as_str() };
+        let id = insert(state, t, &s, &name, file, planned).await?;
         // at once: a later insert that fails must not leave this one unstarted
         after_insert(state, &s.settings, t, id).await?;
         ids.push(id);
@@ -506,7 +529,10 @@ pub async fn runner_job(
         Some(enc) => state.secrets.decrypt_json(&enc)?,
         None => Vec::new(),
     };
-    let settings_vars = crate::ci::settings_variables(state, &project, pipeline.protected).await?;
+    let builtin = crate::ci::pipeline::is_system(&pipeline.source);
+    // built-in Renovate and scanners (ADR-0023, ADR-0024): none of the
+    // project's, groups' or instance's variables
+    let settings_vars = if builtin { Vec::new() } else { crate::ci::settings_variables(state, &project, pipeline.protected).await? };
 
     let mut predefined = crate::ci::variables::pipeline_vars(
         state,
@@ -526,6 +552,7 @@ pub async fn runner_job(
         },
     );
     predefined.extend(crate::ci::variables::job_vars(state, &project, build, runner, token));
+    predefined.extend(crate::ci::builtin_job_variables(state, &project, &pipeline, user.as_ref(), i64::from(build.timeout_secs)).await?);
 
     let var = |v: crate::ci::variables::Var| EnvVar { name: v.key, value: v.value, masked: v.masked, file: v.file };
     let mut env: Vec<EnvVar> = predefined.into_iter().map(var).collect();
@@ -648,7 +675,7 @@ impl GitHubVars<'_> {
 
 /// What only the server knows in transfer steps: the ids of the jobs whose
 /// artifacts come down, and the cache keys (files hashed at the commit, then
-/// scoped to whether the ref is protected).
+/// scoped to whether the ref is protected, or to the built-in pipeline).
 async fn resolve_transfers(
     state: &AppState,
     job: &mut forgust_runner_protocol::job::Job,
@@ -684,12 +711,26 @@ async fn resolve_transfers(
                     };
                     c.key = if c.key.is_empty() { hash } else { format!("{}-{hash}", c.key) };
                 }
-                c.key = forgust_runner_protocol::transfer::scoped_cache_key(&c.key, pipeline.protected);
+                c.key = cache_key(&c.key, pipeline);
             }
             _ => {}
         }
     }
     Ok(())
+}
+
+/// A cache key as `pipeline`'s jobs use it: protected refs never share a
+/// cache with the rest (any Developer can fill an unprotected one, and
+/// protected jobs run with protected variables), and Forgust's own pipelines
+/// have caches no project job can name (a job could otherwise plant files, a
+/// Renovate `config.js`, that run with the instance's credentials).
+pub fn cache_key(key: &str, pipeline: &forgust_db::ci::Pipeline) -> String {
+    use forgust_runner_protocol::transfer::{builtin_cache_key, scoped_cache_key};
+    if crate::ci::pipeline::is_system(&pipeline.source) {
+        builtin_cache_key(key, &pipeline.source)
+    } else {
+        scoped_cache_key(key, pipeline.protected)
+    }
 }
 
 /// Most files of a commit `hashFiles` patterns look through.

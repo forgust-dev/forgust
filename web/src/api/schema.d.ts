@@ -8408,6 +8408,11 @@ export interface components {
             artifacts: components["schemas"]["Artifact"][];
             /** @description Attempts of this job, newest first (ids). */
             attempts: number[];
+            /**
+             * @description A job of Forgust's own (built-in Renovate, scanners, AI review, the
+             *     Smart View): the instance's Forgust runners take it.
+             */
+            builtin: boolean;
             can_run: boolean;
             coverage_report?: components["schemas"]["CoverageReportInfo"] | null;
             image?: string | null;
@@ -8420,7 +8425,8 @@ export interface components {
             sha: string;
             /**
              * @description The `.forgust/workflows` file the job comes from: only a Forgust runner
-             *     takes it. None: a `.gitlab-ci.yml` job, for gitlab-runner.
+             *     takes it (empty for Forgust's own, `builtin`). None: a `.gitlab-ci.yml`
+             *     job, for gitlab-runner.
              */
             workflow_file?: string | null;
         };
@@ -9628,7 +9634,10 @@ export interface components {
              *     none for a `.gitlab-ci.yml` pipeline (which only gitlab-runner runs).
              */
             workflow?: string | null;
-            /** @description That workflow's file, e.g. `.forgust/workflows/ci.yml`. */
+            /**
+             * @description That workflow's file, e.g. `.forgust/workflows/ci.yml`; empty for
+             *     Forgust's own (built-in Renovate, scanners), which it writes itself.
+             */
             workflow_file?: string | null;
             yaml_errors?: string | null;
         };

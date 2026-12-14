@@ -17343,6 +17343,7 @@
               "artifacts",
               "attempts",
               "can_run",
+              "builtin",
               "phases",
               "actions"
             ],
@@ -17367,6 +17368,10 @@
                   "format": "int64"
                 },
                 "description": "Attempts of this job, newest first (ids)."
+              },
+              "builtin": {
+                "type": "boolean",
+                "description": "A job of Forgust's own (built-in Renovate, scanners, AI review, the\nSmart View): the instance's Forgust runners take it."
               },
               "can_run": {
                 "type": "boolean"
@@ -17416,7 +17421,7 @@
                   "string",
                   "null"
                 ],
-                "description": "The `.forgust/workflows` file the job comes from: only a Forgust runner\ntakes it. None: a `.gitlab-ci.yml` job, for gitlab-runner."
+                "description": "The `.forgust/workflows` file the job comes from: only a Forgust runner\ntakes it (empty for Forgust's own, `builtin`). None: a `.gitlab-ci.yml`\njob, for gitlab-runner."
               }
             }
           }
@@ -21027,7 +21032,7 @@
               "string",
               "null"
             ],
-            "description": "That workflow's file, e.g. `.forgust/workflows/ci.yml`."
+            "description": "That workflow's file, e.g. `.forgust/workflows/ci.yml`; empty for\nForgust's own (built-in Renovate, scanners), which it writes itself."
           },
           "yaml_errors": {
             "type": [

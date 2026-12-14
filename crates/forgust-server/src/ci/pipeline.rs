@@ -46,7 +46,9 @@ pub struct Trigger<'a> {
     pub variables: Vec<(String, String)>,
     /// A downstream pipeline: the `trigger` job that starts it.
     pub upstream: Option<Upstream>,
-    /// A config Forgust writes itself (built-in Renovate, scanners), instead of the repository's.
+    /// A workflow Forgust writes itself (built-in Renovate, scanners, AI
+    /// review, the Smart View), instead of the repository's CI: it runs on
+    /// Forgust runners, whatever the commit's CI is.
     pub config: Option<String>,
 }
 
@@ -207,17 +209,18 @@ pub async fn create(state: &AppState, mut t: Trigger<'_>) -> anyhow::Result<Crea
     let settings = forgust_db::ci::settings(&state.db, t.project_id).await?;
     // a child pipeline's config comes from its trigger job
     let child_config = t.upstream.as_ref().and_then(|u| u.config.clone());
-    let config_path = match (&t.config, &child_config) {
-        (Some(_), _) => t.source.to_string(),
-        (None, Some(_)) => "child pipeline".to_string(),
-        (None, None) => settings.ci_config_path.clone(),
+    let config_path = match &child_config {
+        Some(_) => "child pipeline".to_string(),
+        None => settings.ci_config_path.clone(),
     };
-    // one source of CI per commit: its workflows when it has any
-    let workflow_files = match (&t.config, &child_config, &t.upstream) {
-        (None, None, None) => crate::ci::workflows::files(state, t.project_id, t.sha).await?,
-        _ => Vec::new(),
+    // one source of CI per commit: its workflows when it has any; Forgust's
+    // own pipelines are workflows it writes
+    let workflow_files = match (&t.config, &t.upstream) {
+        (Some(c), _) => vec![crate::ci::workflows::File { path: t.source.to_owned(), source: Ok(c.clone()) }],
+        (None, None) => crate::ci::workflows::files(state, t.project_id, t.sha).await?,
+        (None, Some(_)) => Vec::new(),
     };
-    let source = match t.config.clone().or(child_config) {
+    let source = match child_config {
         Some(c) => Ok(c),
         None if !workflow_files.is_empty() => Ok(String::new()),
         None => match read_config(state, t.project_id, t.sha, &settings.ci_config_path).await? {

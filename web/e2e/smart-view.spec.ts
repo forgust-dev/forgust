@@ -3,10 +3,11 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import type { Locator } from "@playwright/test";
 import { test, expect, freshProject, isMobile } from "./fixtures";
+import { FakeForgustRunner, jobVar } from "./forgust-runner";
 
 // The Smart View: a project's code as blocks, what each needs, and who to ask. A job of
-// Forgust's maps the code with the assay image; here a runner of the test's takes it and
-// uploads what assay writes for these files (`assay report`, kept beside this file). The
+// Forgust's maps the code with the assay image; here a Forgust runner of the test's takes it
+// and uploads what assay writes for these files (`assay report`, kept beside this file). The
 // instance's Smart View runner tags are changed for the run, then put back.
 const REPORT = JSON.parse(readFileSync(join(dirname(fileURLToPath(import.meta.url)), "smart-view-report.json"), "utf8"));
 
@@ -14,6 +15,7 @@ test("the Smart View maps the code into blocks and tells what each needs", async
   const tag = `e2e-map-${Date.now() % 100000}`;
   let before: any = null;
   let runnerId: number | null = null;
+  let fake: FakeForgustRunner | null = null;
   const { project, web, api, remove } = await freshProject(page, "map", {
     "Cargo.toml": '[workspace]\nmembers = ["api", "core"]\n',
     Dockerfile: "FROM rust\nCOPY . .\nRUN cargo build --release -p api\n",
@@ -45,34 +47,31 @@ test("the Smart View maps the code into blocks and tells what each needs", async
     await api("put", "/admin/smart_view", { ...before, enabled: true, tags: [tag] });
     const runner = await api("post", "/admin/runners", { description: tag, tags: [tag], run_untagged: false });
     runnerId = runner.id;
+    const forgust = await FakeForgustRunner.start(page.request, process.env.FORGUST_E2E_URL ?? "http://127.0.0.1:18491", runner.token);
+    fake = forgust;
     await api("put", `/projects/${project.id}/smart_view`, { enabled: true });
     await page.reload();
     await expect(page.getByText("The code is being mapped by")).toBeVisible();
     // the runner takes the map job waiting
     const takeJob = async () => {
-      let job: any = null;
-      for (let i = 0; i < 40 && !job; i++) {
-        const r = await page.request.post("/api/v4/jobs/request", { data: { token: runner.token, system_id: tag, info: { version: "19.5.3", executor: "docker" } } });
-        if (r.status() === 201) job = await r.json();
-        else await page.waitForTimeout(250);
-      }
-      expect(job, "the map job").toBeTruthy();
+      const job = await forgust.next();
       expect(JSON.stringify(job.steps)).toContain("assay report");
       return job;
+    };
+    // the server is done with it once the map's state moves on
+    const settled = async (id: number) => {
+      await expect.poll(async () => (await api("get", `/projects/${project.id}/jobs/${id}`)).status).toMatch(/^(success|failed)$/);
     };
     // and uploads what assay writes for its commit: the default branch's map, with what its
     // commits changed to it (`history`)
     const mapJob = async (history: (sha: string) => any) => {
       const job = await takeJob();
       expect(JSON.stringify(job.steps)).toContain("--history");
-      const sha: string = job.git_info.sha;
+      const sha = jobVar(job, "CI_COMMIT_SHA")!;
       const report = { ...REPORT, commit: sha, map: { ...REPORT.map, commit: sha }, history: history(sha) };
-      const up = await page.request.post(`/api/v4/jobs/${job.id}/artifacts?artifact_type=smart_view&artifact_format=raw`, {
-        headers: { "JOB-TOKEN": job.token },
-        multipart: { file: { name: "assay-report.json", mimeType: "application/json", buffer: Buffer.from(JSON.stringify(report)) } },
-      });
-      expect(up.status()).toBe(201);
-      expect((await page.request.put(`/api/v4/jobs/${job.id}`, { data: { token: job.token, state: "success", exit_code: 0 } })).status()).toBe(200);
+      await forgust.upload(job, "smart_view", Buffer.from(JSON.stringify(report)));
+      forgust.finish(job, "success");
+      await settled(job.id);
       return sha;
     };
     const commits = await api("get", `/projects/${project.id}/repository/commits?ref_name=main`);
@@ -144,9 +143,10 @@ test("the Smart View maps the code into blocks and tells what each needs", async
       actions: [{ action: "update", file_path: "README.md", content: "# Map\n\nMapped again, then not.\n" }],
     });
     const failed = await takeJob();
-    expect((await page.request.put(`/api/v4/jobs/${failed.id}`, { data: { token: failed.token, state: "failed", exit_code: 1, output: { bytesize: 0 } } })).status()).toBe(200);
+    forgust.finish(failed, "failed");
+    await settled(failed.id);
     const unmapped = page.getByRole("alert").filter({ hasText: "could not be mapped" });
-    await expect(unmapped).toContainText(`The commit ${failed.git_info.sha.slice(0, 8)} could not be mapped (pipeline #`);
+    await expect(unmapped).toContainText(`The commit ${jobVar(failed, "CI_COMMIT_SHA")!.slice(0, 8)} could not be mapped (pipeline #`);
     await expect(unmapped).toContainText("): the job ended (failed) without a report. This is the map of an earlier one.");
     await expect(page.getByText("5 blocks · 4 links · 3 files in no block")).toBeVisible();
 
@@ -263,6 +263,7 @@ test("the Smart View maps the code into blocks and tells what each needs", async
       await expect(page.locator(".smart-mr")).toContainText("changes 1 block: core");
     }
   } finally {
+    fake?.close();
     if (before) await api("put", "/admin/smart_view", before);
     if (runnerId) await api("delete", `/runners/${runnerId}`);
     await remove();

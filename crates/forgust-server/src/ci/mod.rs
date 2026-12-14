@@ -186,6 +186,29 @@ pub async fn unpin_commit(state: &AppState, project_id: i64, pipeline_id: i64) {
     }
 }
 
+/// What only Forgust's own jobs get, from either kind of runner: built-in
+/// Renovate's token and settings, AI review's model. Only ever for the
+/// project's own bot of that feature, with the feature on (an error otherwise).
+pub async fn builtin_job_variables(
+    state: &AppState,
+    project: &Project,
+    pipeline: &Pipeline,
+    user: Option<&forgust_db::users::User>,
+    timeout_secs: i64,
+) -> anyhow::Result<Vec<Var>> {
+    match pipeline.source.as_str() {
+        crate::services::renovate::SOURCE => {
+            let settings = forgust_db::renovate::get(&state.db, project.id).await?.filter(|s| s.enabled);
+            let bot = user
+                .filter(|u| u.user_type == "renovate_bot" && settings.as_ref().and_then(|s| s.bot_user_id) == Some(u.id))
+                .ok_or_else(|| anyhow::anyhow!("a Renovate job not run by the project's Renovate bot"))?;
+            crate::services::renovate::job_variables(state, project, settings.as_ref(), bot, timeout_secs).await
+        }
+        crate::services::ai_review::SOURCE => crate::services::ai_review::job_variables(state, project, user).await,
+        _ => Ok(Vec::new()),
+    }
+}
+
 /// CI/CD variables of the project's groups (outermost first) and the project;
 /// protected ones only on protected refs.
 pub async fn settings_variables(state: &AppState, project: &Project, protected_ref: bool) -> anyhow::Result<Vec<Var>> {

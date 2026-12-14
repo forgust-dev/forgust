@@ -451,6 +451,23 @@ pub const WORKFLOW_REPORTS: &[(&str, &str, &str)] = &[
     ("scip", "scip", "index.scip.gz"),
 ];
 
+/// The reports only Forgust's own pipelines (built-in scanners, AI review,
+/// the Smart View) upload, in the same shape: a project's workflow can't
+/// name them, and the server refuses them from any other pipeline.
+pub const BUILTIN_REPORTS: &[(&str, &str, &str)] = &[
+    ("sast", "sast", "sast.json.gz"),
+    ("secret_detection", "secret_detection", "secret-detection.json.gz"),
+    ("dependency_scanning", "dependency_scanning", "dependency-scanning.json.gz"),
+    ("container_scanning", "container_scanning", "container-scanning.json.gz"),
+    ("smart_view", "smart_view", "smart-view.json.gz"),
+    ("ai_review", "ai_review", "ai-review.json.gz"),
+];
+
+/// The name the runner uploads a report of `file_type` under.
+pub fn report_file_name(file_type: &str) -> &'static str {
+    WORKFLOW_REPORTS.iter().chain(BUILTIN_REPORTS).find(|(_, t, _)| *t == file_type).map_or("report.gz", |(_, _, name)| name)
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Report {
     /// The server's artifact type: `junit`, `coverage_report` (Cobertura or

@@ -189,13 +189,6 @@ jobs:
       - name: Real runner
         if: env.RUN == 'true'
         run: cargo test -p forgust-server --test m4_runner -- --nocapture
-      - name: A real AI review (the reviewer image, built here)
-        if: env.RUN == 'true'
-        env:
-          FORGUST_TEST_AI_REVIEW_IMAGE: forgust-reviewer:ci
-        run: |
-          docker build -q -f crates/forgust-reviewer/Dockerfile -t "$FORGUST_TEST_AI_REVIEW_IMAGE" .
-          cargo test -p forgust-server --test m20_ai_review a_stock_runner -- --nocapture
 
   forgust-runner:
     # Forgust's own runner, Docker executor, end to end (m29): a real engine, the
@@ -251,11 +244,19 @@ jobs:
       - name: Jobs in ${{ matrix.engine }}
         if: env.RUN == 'true'
         run: cargo test -p forgust-server --test m29_docker_executor -- --nocapture
+      - name: A real AI review (the reviewer image, built here)
+        if: env.RUN == 'true' && matrix.engine == 'docker'
+        env:
+          FORGUST_TEST_AI_REVIEW_IMAGE: forgust-reviewer:ci
+        run: |
+          docker build -q -f crates/forgust-reviewer/Dockerfile -t "$FORGUST_TEST_AI_REVIEW_IMAGE" .
+          cargo test -p forgust-server --test m20_ai_review a_real_runner -- --nocapture
 
   real-tools:
     # the real Renovate (container), glab (binary), skopeo and the security
     # scanners (containers) against a test server (tests/m5_tools.rs,
-    # m9_registry.rs, m16_security.rs)
+    # m9_registry.rs, m16_security.rs); Forgust's own pipelines (built-in
+    # Renovate, the scanners) on the Forgust runner, Docker executor
     needs: changes
     if: ${{ !cancelled() && needs.changes.outputs.rust != 'false' }}
     runs-on: ubuntu-latest

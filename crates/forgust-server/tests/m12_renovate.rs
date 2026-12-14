@@ -6,49 +6,19 @@
 mod common;
 
 use common::*;
-use reqwest::StatusCode;
 use serde_json::{Value, json};
-
-async fn request(srv: &TestServer, token: &str) -> Option<Value> {
-    let r = reqwest::Client::new()
-        .post(format!("{}/api/v4/jobs/request", srv.base))
-        .json(&json!({ "token": token, "system_id": "s_rn", "info": { "version": "19.5.3", "executor": "docker" } }))
-        .send()
-        .await
-        .unwrap();
-    if r.status() == StatusCode::CREATED { Some(r.json().await.unwrap()) } else { None }
-}
 
 /// The next job of `project` for the instance runner: another project's due run
 /// (the scheduler may queue it any time) is finished and skipped.
-async fn request_for(srv: &TestServer, token: &str, project: i64) -> Option<Value> {
+async fn request_for(srv: &TestServer, runner: &mut ScriptedRunner, project: i64) -> Option<RunningJob> {
     for _ in 0..5 {
-        let job = request(srv, token).await?;
-        if var(&job, "CI_PROJECT_ID") == Some(project.to_string()) {
+        let job = runner.next_within(std::time::Duration::from_secs(20)).await?;
+        if job.get("CI_PROJECT_ID") == Some(project.to_string()) {
             return Some(job);
         }
-        finish(srv, &job, "success").await;
+        job.complete(srv, &[], Outcome::Success).await;
     }
     None
-}
-
-async fn finish(srv: &TestServer, job: &Value, state: &str) {
-    let r = reqwest::Client::new()
-        .put(format!("{}/api/v4/jobs/{}", srv.base, job["id"]))
-        .json(&json!({ "token": job["token"], "state": state, "exit_code": if state == "success" { 0 } else { 1 } }))
-        .send()
-        .await
-        .unwrap();
-    assert_eq!(r.status(), StatusCode::OK);
-    wait_jobs(&srv.state).await;
-}
-
-fn var(job: &Value, k: &str) -> Option<String> {
-    job["variables"].as_array().unwrap().iter().rev().find(|v| v["key"] == k).map(|v| v["value"].as_str().unwrap().to_string())
-}
-
-fn masked(job: &Value, k: &str) -> bool {
-    job["variables"].as_array().unwrap().iter().any(|v| v["key"] == k && v["masked"] == true)
 }
 
 #[sqlx::test(migrator = "forgust_db::MIGRATOR")]
@@ -89,21 +59,8 @@ async fn built_in_renovate_runs_as_a_bot_of_the_project(pool: sqlx::PgPool) {
     // Renovate jobs carry instance secrets: only instance runners take them,
     // even with the project's shared runners off
     let admin = srv.user("root", true).await;
-    let runner = admin
-        .ok_post("/api/v1/admin/runners", json!({ "description": "shared", "tags": ["renovate"], "run_untagged": false }))
-        .await["token"]
-        .as_str()
-        .unwrap()
-        .to_string();
-    let own_runner = owner
-        .ok_post(
-            &format!("/api/v1/projects/{project}/runners"),
-            json!({ "description": "mine", "tags": ["renovate"], "run_untagged": false }),
-        )
-        .await["token"]
-        .as_str()
-        .unwrap()
-        .to_string();
+    let mut runner = instance_runner(&srv, &admin, &["renovate"], false).await;
+    let mut own_runner = project_runner_of(&srv, &owner, project, &["renovate"], false).await;
     let (s, b) = owner
         .put(
             &format!("/api/v1/projects/{project}/ci/settings"),
@@ -143,24 +100,27 @@ async fn built_in_renovate_runs_as_a_bot_of_the_project(pool: sqlx::PgPool) {
     let iid = started["pipeline_iid"].as_i64().expect("a pipeline");
     assert_eq!(owner.post(&format!("{rn}/run"), json!({})).await.0, 409);
 
-    assert!(request(&srv, &own_runner).await.is_none(), "not for a project's own runner");
-    let job = request_for(&srv, &runner, project).await.expect("the renovate job");
-    assert_eq!(job["image"]["name"], "renovate/renovate:44.226.3");
-    assert_eq!(var(&job, "CI_PIPELINE_SOURCE").as_deref(), Some("renovate"));
-    assert_eq!(var(&job, "GIT_STRATEGY").as_deref(), Some("none"));
-    assert_eq!(var(&job, "RENOVATE_PLATFORM").as_deref(), Some("gitlab"));
-    assert_eq!(var(&job, "RENOVATE_ENDPOINT"), Some(format!("{}/api/v4/", srv.base)));
-    assert_eq!(var(&job, "RENOVATE_REPOSITORIES").as_deref(), Some("acme/platform/api"));
-    assert_eq!(var(&job, "RENOVATE_ONBOARDING").as_deref(), Some("false"));
-    assert_eq!(var(&job, "RENOVATE_REQUIRE_CONFIG").as_deref(), Some("optional"));
-    assert!(var(&job, "RENOVATE_GIT_AUTHOR").unwrap().contains(&bot));
-    assert!(masked(&job, "RENOVATE_TOKEN") && masked(&job, "RENOVATE_GITHUB_COM_TOKEN") && masked(&job, "RENOVATE_HOST_RULES"));
-    assert_eq!(var(&job, "GITLAB_USER_LOGIN").as_deref(), Some(bot.as_str()), "runs as the bot, not who clicked");
+    let job = request_for(&srv, &mut runner, project).await.expect("the renovate job");
+    assert!(own_runner.idle().await, "not for a project's own runner");
+    assert_eq!(job.job.image.name, "renovate/renovate:44.226.3");
+    assert_eq!(job.get("CI_PIPELINE_SOURCE").as_deref(), Some("renovate"));
+    assert!(
+        !job.job.steps.iter().any(|s| matches!(s.kind, forgust_runner_protocol::job::StepKind::Checkout(_))),
+        "no clone: Renovate clones by itself"
+    );
+    assert_eq!(job.get("RENOVATE_PLATFORM").as_deref(), Some("gitlab"));
+    assert_eq!(job.get("RENOVATE_ENDPOINT"), Some(format!("{}/api/v4/", srv.base)));
+    assert_eq!(job.get("RENOVATE_REPOSITORIES").as_deref(), Some("acme/platform/api"));
+    assert_eq!(job.get("RENOVATE_ONBOARDING").as_deref(), Some("false"));
+    assert_eq!(job.get("RENOVATE_REQUIRE_CONFIG").as_deref(), Some("optional"));
+    assert!(job.get("RENOVATE_GIT_AUTHOR").unwrap().contains(&bot));
+    assert!(job.masked("RENOVATE_TOKEN") && job.masked("RENOVATE_GITHUB_COM_TOKEN") && job.masked("RENOVATE_HOST_RULES"));
+    assert_eq!(job.get("GITLAB_USER_LOGIN").as_deref(), Some(bot.as_str()), "runs as the bot, not who clicked");
     // none of the project's or groups' CI variables
-    assert!(var(&job, "DEPLOY_SECRET").is_none() && var(&job, "GROUP_SECRET").is_none(), "no CI variables");
+    assert!(job.get("DEPLOY_SECRET").is_none() && job.get("GROUP_SECRET").is_none(), "no CI variables");
 
     // the token: this project, as the bot; not the other project
-    let token = var(&job, "RENOVATE_TOKEN").unwrap();
+    let token = job.get("RENOVATE_TOKEN").unwrap();
     let as_bot = Client::with_token(&srv.base, &token);
     let (s, me) = as_bot.get("/api/v4/user").await;
     assert_eq!((s, me["username"].as_str()), (200, Some(bot.as_str())));
@@ -184,20 +144,25 @@ async fn built_in_renovate_runs_as_a_bot_of_the_project(pool: sqlx::PgPool) {
     assert_ne!(commit["last_pipeline"]["iid"], iid);
 
     // the run ends: its token goes
-    finish(&srv, &job, "success").await;
-    assert_eq!(as_bot.get("/api/v4/user").await.0, 401, "revoked with the run");
+    let ran = job.job.id.0;
+    job.complete(&srv, &[], Outcome::Success).await;
+    // revoked with the run, once its pipeline has finished
+    eventually("the run's token revoked", std::time::Duration::from_secs(20), || async {
+        (as_bot.get("/api/v4/user").await.0 == 401).then_some(())
+    })
+    .await;
     let st = owner.ok_get(&rn).await;
     assert_eq!(st["last_run"]["pipeline_iid"], iid);
     assert_eq!(st["last_run"]["status"], "success");
 
     // a person retries the run: it still runs as the bot, with a bot token
-    let (s, b) = owner.post(&format!("/api/v1/projects/{project}/jobs/{}/retry", job["id"]), json!({})).await;
+    let (s, b) = owner.post(&format!("/api/v1/projects/{project}/jobs/{ran}/retry"), json!({})).await;
     assert_eq!(s, 200, "{b}");
-    let again = request_for(&srv, &runner, project).await.expect("the retried job");
-    assert_eq!(var(&again, "GITLAB_USER_LOGIN").as_deref(), Some(bot.as_str()));
-    let (s, me) = Client::with_token(&srv.base, &var(&again, "RENOVATE_TOKEN").unwrap()).get("/api/v4/user").await;
+    let again = request_for(&srv, &mut runner, project).await.expect("the retried job");
+    assert_eq!(again.get("GITLAB_USER_LOGIN").as_deref(), Some(bot.as_str()));
+    let (s, me) = Client::with_token(&srv.base, &again.get("RENOVATE_TOKEN").unwrap()).get("/api/v4/user").await;
     assert_eq!((s, me["username"].as_str()), (200, Some(bot.as_str())), "never a token of who retried");
-    finish(&srv, &again, "success").await;
+    again.complete(&srv, &[], Outcome::Success).await;
 
     // a push to main brings the next run forward, but not sooner than an hour
     // after the last run (a busy project does not hold the runners)
@@ -241,7 +206,9 @@ async fn built_in_renovate_runs_as_a_bot_of_the_project(pool: sqlx::PgPool) {
     assert!(due, "a ticked box brings the run forward");
 
     // the sweep starts due runs, at most max_concurrent (2) at once: here and
-    // in the other project (its first run is due too)
+    // in the other project (its first run is due too); no runner takes them
+    runner.stop().await;
+    own_runner.stop().await;
     hold("UPDATE renovate_settings SET next_run_at = now() WHERE project_id = $1").await.unwrap();
     forgust_server::services::renovate::run_due(&srv.state).await.unwrap();
     let active: i64 = sqlx::query_scalar(
@@ -363,18 +330,14 @@ async fn renovate_admin_host_rules_and_group_default(pool: sqlx::PgPool) {
     seed_repo(&work).await;
     must(git(&work, &["push", "-q", &srv.http_url("olivia", "acme/platform/api"), "main"]).await);
     wait_jobs(&srv.state).await;
-    let runner =
-        admin.ok_post("/api/v1/admin/runners", json!({ "description": "deps", "tags": ["deps"], "run_untagged": false })).await["token"]
-            .as_str()
-            .unwrap()
-            .to_string();
+    let mut runner = instance_runner(&srv, &admin, &["deps"], false).await;
     owner.ok_post(&format!("/api/v1/projects/{project}/renovate/run"), json!({})).await;
-    let job = request_for(&srv, &runner, project).await.expect("the run");
-    assert_eq!(job["image"]["name"], "renovate/renovate:44.300.0");
-    assert_eq!(var(&job, "RENOVATE_GITHUB_COM_TOKEN").as_deref(), Some("ghp_no_scopes"));
-    assert_eq!(var(&job, "RENOVATE_PR_HOURLY_LIMIT").as_deref(), Some("4"));
-    assert_eq!(var(&job, "RENOVATE_ONBOARDING_CONFIG").as_deref(), Some(r#"{"extends":["config:recommended"]}"#));
-    let rules: Value = serde_json::from_str(&var(&job, "RENOVATE_HOST_RULES").unwrap()).unwrap();
+    let job = request_for(&srv, &mut runner, project).await.expect("the run");
+    assert_eq!(job.job.image.name, "renovate/renovate:44.300.0");
+    assert_eq!(job.get("RENOVATE_GITHUB_COM_TOKEN").as_deref(), Some("ghp_no_scopes"));
+    assert_eq!(job.get("RENOVATE_PR_HOURLY_LIMIT").as_deref(), Some("4"));
+    assert_eq!(job.get("RENOVATE_ONBOARDING_CONFIG").as_deref(), Some(r#"{"extends":["config:recommended"]}"#));
+    let rules: Value = serde_json::from_str(&job.get("RENOVATE_HOST_RULES").unwrap()).unwrap();
     assert!(rules.as_array().unwrap().iter().any(|r| r["matchHost"] == "maven.example.com" && r["password"] == "mvn-token"), "{rules}");
     // the project's rule for npm.example.com comes last: Renovate keeps it
     let npm = rules.as_array().unwrap().iter().rfind(|r| r["matchHost"] == "npm.example.com").unwrap_or_else(|| panic!("{rules}"));
@@ -383,16 +346,17 @@ async fn renovate_admin_host_rules_and_group_default(pool: sqlx::PgPool) {
         (Some("npm"), Some("ci"), Some("npm-secret-token"))
     );
     assert!(rules.as_array().unwrap().iter().all(|r| r["matchHost"] != "old.example.com"));
-    let auth: Value = serde_json::from_str(&var(&job, "DOCKER_AUTH_CONFIG").expect("image pull credentials")).unwrap();
+    let auth: Value = serde_json::from_str(&job.get("DOCKER_AUTH_CONFIG").expect("image pull credentials")).unwrap();
     use base64::Engine as _;
     let pair =
         base64::engine::general_purpose::STANDARD.decode(auth["auths"]["https://index.docker.io/v1/"]["auth"].as_str().unwrap()).unwrap();
     assert_eq!(pair, b"puller:pull-secret");
-    assert!(masked(&job, "DOCKER_AUTH_CONFIG"));
-    assert_eq!(job["cache"][0]["paths"][0], ".renovate-cache/");
-    assert_eq!(job["cache"][0]["key"], "renovate-forgust_renovate", "a key no project job can name");
-    assert_eq!(var(&job, "RENOVATE_CACHE_DIR").as_deref(), Some("$CI_PROJECT_DIR/.renovate-cache"));
-    finish(&srv, &job, "success").await;
+    assert!(job.masked("DOCKER_AUTH_CONFIG"));
+    let cache = job.cache().expect("Renovate's cache");
+    assert_eq!(cache.files.paths, [".renovate-cache/"]);
+    assert_eq!(cache.key, "renovate-forgust_renovate", "a key no project job can name");
+    assert!(serde_json::to_string(&job.job.steps).unwrap().contains("RENOVATE_CACHE_DIR=\\\"$FORGUST_WORKSPACE/.renovate-cache\\\""));
+    job.complete(&srv, &[], Outcome::Success).await;
 
     // off on the group: new projects no longer get it; existing ones keep it
     owner.put(&gr, json!({ "enabled": false })).await;

@@ -240,18 +240,14 @@ async fn built_in_scanners(pool: sqlx::PgPool) {
     owner.ok_post(&format!("/api/v1/projects/{p}/members"), json!({ "username": "rita", "access_level": "reporter" })).await;
     let work = srv.work_dir("scan");
     seed_repo(&work).await;
+    // the project's own CI: the scans run beside it, ignoring nothing
+    commit_file(&work, ".gitlab-ci.yml", "test:\n  script: [\"true\"]\n", "ci").await;
     let url = srv.http_url("olivia", REPO);
     must(git(&work, &["push", "-q", &url, "main"]).await);
     wait_jobs(&srv.state).await;
     owner.ok_post(&format!("/api/v1/projects/{p}/variables"), json!({ "key": "DEPLOY_SECRET", "value": "never-in-a-scan" })).await;
-    let shared = admin.ok_post("/api/v1/admin/runners", json!({ "description": "shared", "run_untagged": true })).await["token"]
-        .as_str()
-        .unwrap()
-        .to_string();
-    let own = owner.ok_post(&format!("/api/v1/projects/{p}/runners"), json!({ "description": "own" })).await["token"]
-        .as_str()
-        .unwrap()
-        .to_string();
+    let mut shared = instance_runner(&srv, &admin, &[], true).await;
+    let mut own = project_runner_of(&srv, &owner, p, &[], true).await;
     let scanning = format!("/api/v1/projects/{p}/security/scanning");
 
     // Maintainers turn it on (a first scan is due now)
@@ -263,41 +259,47 @@ async fn built_in_scanners(pool: sqlx::PgPool) {
     forgust_server::services::scanning::run_due(&srv.state).await.unwrap();
     let st = owner.ok_get(&scanning).await;
     assert!(st["last_pipeline_iid"].is_i64(), "{st}");
+    let scan_iid = st["last_pipeline_iid"].clone();
+    let scan = owner.ok_get(&format!("/api/v1/projects/{p}/pipelines/{scan_iid}")).await;
+    assert!(scan["ignored_config"].is_null(), "the project's .gitlab-ci.yml is not ignored: {scan}");
 
-    // the project's own runner never takes them; the instance's does
-    assert_eq!(try_request(&srv, &own).await, None);
-    let mut jobs = Vec::new();
-    while let Some(j) = try_request(&srv, &shared).await {
-        jobs.push(j);
+    // the instance's runner takes them; the project's own never does
+    let mut jobs = std::collections::HashMap::new();
+    for _ in 0..4 {
+        let j = shared.next().await;
+        jobs.insert(j.job.name.clone(), j);
     }
-    let names: Vec<&str> = jobs.iter().map(|j| j["job_info"]["name"].as_str().unwrap()).collect();
-    assert_eq!(names.len(), 4, "{names:?}");
-    for j in &jobs {
-        let vars = j["variables"].to_string();
-        assert!(!vars.contains("never-in-a-scan"), "no project CI variables");
-        assert_eq!(var(j, "CI_PIPELINE_SOURCE").as_deref(), Some("security"));
+    assert!(own.idle().await);
+    assert!(shared.idle().await, "4 jobs: {:?}", jobs.keys());
+    for j in jobs.values() {
+        assert!(j.job.env.iter().all(|e| e.value != "never-in-a-scan"), "no project CI variables");
+        assert_eq!(j.value("CI_PIPELINE_SOURCE"), Some("security"));
         // as the project's scanner bot (a Reporter), not whoever turned scanning on
-        assert_eq!(var(j, "GITLAB_USER_LOGIN"), Some(format!("security-bot-{p}")));
-        if let Some(c) = j["cache"].as_array().and_then(|c| c.first()) {
-            assert_eq!(c["key"], "trivy-forgust_security", "a cache no project job can name");
+        assert_eq!(j.value("GITLAB_USER_LOGIN"), Some(format!("security-bot-{p}").as_str()));
+        for step in &j.job.steps {
+            if let forgust_runner_protocol::job::StepKind::RestoreCache(c) | forgust_runner_protocol::job::StepKind::SaveCache(c) =
+                &step.kind
+            {
+                assert_eq!(c.key, "trivy-forgust_security", "a cache no project job can name");
+            }
         }
     }
-    let job = |n: &str| jobs.iter().find(|j| j["job_info"]["name"] == n).unwrap().clone();
-    assert_eq!(job("code")["image"]["name"], "registry.gitlab.com/security-products/semgrep:5");
-    assert_eq!(var(&job("secrets"), "SECRET_DETECTION_HISTORIC_SCAN").as_deref(), Some("true"), "the first scan reads the history");
-    assert_eq!(job("dependencies")["image"]["name"], "aquasec/trivy:0.57.1");
+    assert_eq!(jobs["code"].job.image.name, "registry.gitlab.com/security-products/semgrep:5");
+    assert_eq!(jobs["secrets"].value("SECRET_DETECTION_HISTORIC_SCAN"), Some("true"), "the first scan reads the history");
+    assert_eq!(jobs["dependencies"].job.image.name, "aquasec/trivy:0.57.1");
     // their reports become findings, as any job's
-    upload_and_finish(&srv, &job("code"), &[("sast", fixture("semgrep-sast.json"))]).await;
-    upload_and_finish(&srv, &job("dependencies"), &[("dependency_scanning", fixture("trivy-fs.sarif"))]).await;
+    let mut job = |n: &str| jobs.remove(n).unwrap();
+    upload_and_finish(&srv, job("code"), &[("sast", fixture("semgrep-sast.json"))]).await;
+    upload_and_finish(&srv, job("dependencies"), &[("dependency_scanning", fixture("trivy-fs.sarif"))]).await;
     for n in ["secrets", "infrastructure"] {
-        upload_and_finish(&srv, &job(n), &[]).await;
+        upload_and_finish(&srv, job(n), &[]).await;
     }
     let found = owner.ok_get(&format!("/api/v1/projects/{p}/security/findings")).await;
     assert_eq!((found["counts"]["high"].as_i64(), found["counts"]["medium"].as_i64()), (Some(2), Some(1)), "{found}");
     // security pipelines are not the commit's status
     let head = srv.state.storage.resolve(p, "refs/heads/main").await.unwrap().unwrap();
     let statuses = owner.ok_get(&format!("/api/v1/projects/{p}/commit_statuses?shas={head}")).await;
-    assert!(statuses.as_array().unwrap().is_empty(), "{statuses}");
+    assert!(statuses.as_array().unwrap().iter().all(|s| s["pipeline_iid"] != scan_iid), "only the project's own CI: {statuses}");
 
     // the next scan: no history; the admin's image
     let mut settings = admin.ok_get("/api/v1/admin/security/scanning").await["settings"].clone();
@@ -305,15 +307,15 @@ async fn built_in_scanners(pool: sqlx::PgPool) {
     admin.ok_put("/api/v1/admin/security/scanning", settings).await;
     owner.ok_post(&format!("{scanning}/run"), json!({})).await;
     let mut jobs = Vec::new();
-    while let Some(j) = try_request(&srv, &shared).await {
-        jobs.push(j);
+    for _ in 0..4 {
+        jobs.push(shared.next().await);
     }
-    let code = jobs.iter().find(|j| j["job_info"]["name"] == "code").unwrap();
-    assert_eq!(code["image"]["name"], "registry.example.com/semgrep:9");
-    let secrets = jobs.iter().find(|j| j["job_info"]["name"] == "secrets").unwrap();
-    assert_eq!(var(secrets, "SECRET_DETECTION_HISTORIC_SCAN"), None);
+    let code = jobs.iter().find(|j| j.job.name == "code").unwrap();
+    assert_eq!(code.job.image.name, "registry.example.com/semgrep:9");
+    let secrets = jobs.iter().find(|j| j.job.name == "secrets").unwrap();
+    assert_eq!(secrets.value("SECRET_DETECTION_HISTORIC_SCAN"), None);
     assert_eq!(owner.post(&format!("{scanning}/run"), json!({})).await.0, 409, "one at a time");
-    for j in &jobs {
+    for j in jobs {
         upload_and_finish(&srv, j, &[]).await;
     }
 
@@ -338,15 +340,18 @@ async fn built_in_scanners(pool: sqlx::PgPool) {
         .unwrap();
     assert_eq!(mr_scans, 2, "the new head too");
 
-    // off: running scans stop, findings stay
+    // off: running scans stop (their runner told), findings stay
     owner.ok_put(&scanning, json!({ "enabled": false, "scanners": [] })).await;
-    let active: i64 = sqlx::query_scalar(
-        "SELECT count(*) FROM ci_pipelines WHERE source = 'security' AND status NOT IN ('success', 'failed', 'canceled', 'skipped')",
-    )
-    .fetch_one(&srv.state.db)
-    .await
-    .unwrap();
-    assert_eq!(active, 0);
+    eventually("the scans to stop", std::time::Duration::from_secs(20), || async {
+        let active: i64 = sqlx::query_scalar(
+            "SELECT count(*) FROM ci_pipelines WHERE source = 'security' AND status NOT IN ('success', 'failed', 'canceled', 'skipped')",
+        )
+        .fetch_one(&srv.state.db)
+        .await
+        .unwrap();
+        (active == 0).then_some(())
+    })
+    .await;
     assert_eq!(owner.ok_get(&format!("/api/v1/projects/{p}/security/findings")).await["counts"]["high"], 2);
 
     // a group turns it on for projects that never chose, and new ones
@@ -361,40 +366,10 @@ async fn built_in_scanners(pool: sqlx::PgPool) {
     assert_eq!(owner.ok_get(&format!("/api/v1/projects/{newer}/security/scanning")).await["enabled"], true);
 }
 
-fn var(job: &Value, k: &str) -> Option<String> {
-    job["variables"].as_array().unwrap().iter().rev().find(|v| v["key"] == k).map(|v| v["value"].as_str().unwrap().to_string())
-}
-
-async fn try_request(srv: &TestServer, runner: &str) -> Option<Value> {
-    let r = reqwest::Client::new()
-        .post(format!("{}/api/v4/jobs/request", srv.base))
-        .json(&json!({ "token": runner, "system_id": "s_scan", "info": { "version": "19.5.3", "executor": "docker" } }))
-        .send()
-        .await
-        .unwrap();
-    if r.status() == StatusCode::CREATED { Some(r.json().await.unwrap()) } else { None }
-}
-
-async fn upload_and_finish(srv: &TestServer, job: &Value, reports: &[(&str, Vec<u8>)]) {
-    for (kind, data) in reports {
-        let form = reqwest::multipart::Form::new().part("file", reqwest::multipart::Part::bytes(data.clone()).file_name("r.json"));
-        let r = reqwest::Client::new()
-            .post(format!("{}/api/v4/jobs/{}/artifacts?artifact_format=raw&artifact_type={kind}", srv.base, job["id"]))
-            .header("JOB-TOKEN", job["token"].as_str().unwrap())
-            .multipart(form)
-            .send()
-            .await
-            .unwrap();
-        assert_eq!(r.status(), StatusCode::CREATED);
-    }
-    let r = reqwest::Client::new()
-        .put(format!("{}/api/v4/jobs/{}", srv.base, job["id"]))
-        .json(&json!({ "token": job["token"], "state": "success", "exit_code": 0 }))
-        .send()
-        .await
-        .unwrap();
-    assert_eq!(r.status(), StatusCode::OK);
-    wait_jobs(&srv.state).await;
+/// The job uploads these reports, then passes.
+async fn upload_and_finish(srv: &TestServer, job: RunningJob, reports: &[(&str, Vec<u8>)]) {
+    let uploads: Vec<(&str, &[u8])> = reports.iter().map(|(k, d)| (*k, d.as_slice())).collect();
+    job.complete(srv, &uploads, Outcome::Success).await;
 }
 
 /// The real scanners (opt in with `FORGUST_TEST_SCANNERS=1`: needs Docker and the
@@ -434,11 +409,7 @@ async fn real_scanners_find_a_sql_injection_a_secret_and_a_vulnerable_dependency
     must(git(&work, &["commit", "-q", "-m", "app"]).await);
     must(git(&work, &["push", "-q", &srv.http_url("olivia", REPO), "main"]).await);
     wait_jobs(&srv.state).await;
-    let sha = srv.state.storage.resolve(p, "refs/heads/main").await.unwrap().unwrap();
-    let shared = admin.ok_post("/api/v1/admin/runners", json!({ "description": "shared", "run_untagged": true })).await["token"]
-        .as_str()
-        .unwrap()
-        .to_string();
+    let _runner = docker_instance_runner(&srv, &admin, &[], true).await;
     owner
         .ok_put(
             &format!("/api/v1/projects/{p}/security/scanning"),
@@ -446,70 +417,9 @@ async fn real_scanners_find_a_sql_injection_a_secret_and_a_vulnerable_dependency
         )
         .await;
     owner.ok_post(&format!("/api/v1/projects/{p}/security/scanning/run"), json!({})).await;
-
-    while let Some(job) = try_request(&srv, &shared).await {
-        let image = job["image"]["name"].as_str().unwrap().to_string();
-        let script: Vec<String> = job["steps"][0]["script"].as_array().unwrap().iter().map(|s| s.as_str().unwrap().to_string()).collect();
-        let report: (String, String) = job["artifacts"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .find_map(|a| Some((a["artifact_type"].as_str()?.to_string(), a["paths"][0].as_str()?.to_string())))
-            .unwrap();
-        let name = format!("forgust-scan-{}", job["id"]);
-        let _guard = Container(name.clone());
-        let mut create = std::process::Command::new("docker");
-        create.args(["create", "--name", &name, "--entrypoint", "sh", "-w", "/tmp/src"]);
-        // what a runner gives a job: the variables, and where the sources are
-        for v in job["variables"].as_array().unwrap() {
-            let (k, val) = (v["key"].as_str().unwrap(), v["value"].as_str().unwrap());
-            if k.starts_with("CI_") || k.starts_with("SECRET_") || k.starts_with("TRIVY_") || k == "GIT_DEPTH" {
-                create.args(["-e", &format!("{k}={}", val.replace("$CI_PROJECT_DIR", "/tmp/src"))]);
-            }
-        }
-        create.args([
-            "-e",
-            "CI_PROJECT_DIR=/tmp/src",
-            "-e",
-            "CI_BUILDS_DIR=/tmp",
-            // `docker cp` leaves the sources owned by whoever runs the test, not
-            // the image's user, and git then refuses the repository ("dubious
-            // ownership"); a runner clones inside the container instead
-            "-e",
-            "GIT_CONFIG_COUNT=1",
-            "-e",
-            "GIT_CONFIG_KEY_0=safe.directory",
-            "-e",
-            "GIT_CONFIG_VALUE_0=*",
-            &format!("-e=CI_COMMIT_SHA={sha}"),
-            &image,
-            "-c",
-            &script.join("\n"),
-        ]);
-        let out = create.output().unwrap();
-        assert!(out.status.success(), "docker create: {}", String::from_utf8_lossy(&out.stderr));
-        let cp = std::process::Command::new("docker")
-            .args(["cp", &format!("{}/.", work.display()), &format!("{name}:/tmp/src")])
-            .output()
-            .unwrap();
-        assert!(cp.status.success(), "docker cp in: {}", String::from_utf8_lossy(&cp.stderr));
-        let run = std::process::Command::new("docker").args(["start", "-a", &name]).output().unwrap();
-        eprintln!(
-            "--- {} ({image})\n{}\n{}",
-            job["job_info"]["name"],
-            String::from_utf8_lossy(&run.stdout),
-            String::from_utf8_lossy(&run.stderr)
-        );
-        assert!(run.status.success(), "the {} scanner failed", job["job_info"]["name"]);
-        let local = srv.work_dir(&format!("report-{}", job["id"]));
-        let got = std::process::Command::new("docker")
-            .args(["cp", &format!("{name}:/tmp/src/{}", report.1), &local.display().to_string()])
-            .output()
-            .unwrap();
-        assert!(got.status.success(), "no report {}: {}", report.1, String::from_utf8_lossy(&got.stderr));
-        let data = std::fs::read(local.join(std::path::Path::new(&report.1).file_name().unwrap())).unwrap();
-        upload_and_finish(&srv, &job, &[(report.0.as_str(), data)]).await;
-    }
+    // the Forgust runner runs the jobs Forgust writes, with their images, and uploads their reports
+    let (_, status) = builtin_pipeline_ended(&srv, "security", std::time::Duration::from_secs(900)).await;
+    assert_eq!(status, "success", "the scanners (their logs above)");
     wait_jobs(&srv.state).await;
     let found = owner.ok_get(&format!("/api/v1/projects/{p}/security/findings?state=all&per_page=100")).await;
     let list = found["findings"].as_array().unwrap();
@@ -523,12 +433,4 @@ async fn real_scanners_find_a_sql_injection_a_secret_and_a_vulnerable_dependency
     assert!(has("secret_detection", &|x| x["file"] == "settings.py"), "the token: {found}");
     assert!(has("dependency_scanning", &|x| x["package_name"] == "lodash" && x["fixed_version"].is_string()), "lodash: {found}");
     assert!(!found.to_string().contains(&fake_token), "the secret itself is not stored");
-}
-
-struct Container(String);
-
-impl Drop for Container {
-    fn drop(&mut self) {
-        let _ = std::process::Command::new("docker").args(["rm", "-f", &self.0]).output();
-    }
 }

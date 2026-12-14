@@ -265,21 +265,19 @@ impl super::builtin::Builtin for Renovate {
     }
 }
 
-/// The job Forgust runs (ADR-0023): the configured image, no clone (Renovate
-/// clones by itself), always.
+/// The workflow Forgust runs (ADR-0023): the configured image, no clone
+/// (Renovate clones by itself), Renovate's cache (package metadata, cloned
+/// repositories) kept between runs.
 fn job_config(cfg: &RenovateConfig) -> String {
-    let job = json!({
-        "image": cfg.image,
-        "tags": cfg.tags,
-        "timeout": format!("{} minutes", cfg.timeout_secs.div_ceil(60).max(1)),
-        // Renovate's cache (package metadata, cloned repositories) kept between runs
-        "variables": { "GIT_STRATEGY": "none", "RENOVATE_CACHE_DIR": "$CI_PROJECT_DIR/.renovate-cache" },
+    let script = "export RENOVATE_CACHE_DIR=\"$FORGUST_WORKSPACE/.renovate-cache\"\nrenovate";
+    let extra = json!({
+        "checkout": false,
         "cache": { "key": "renovate", "paths": [".renovate-cache/"], "when": "always" },
-        "rules": [{ "when": "always" }],
-        "script": ["renovate"],
     });
-    // JSON is YAML
-    json!({ "renovate": job }).to_string()
+    super::builtin::workflow(
+        "Renovate",
+        json!({ "renovate": super::builtin::workflow_job(&cfg.image, &cfg.tags, cfg.timeout_secs, script, extra) }),
+    )
 }
 
 /// Start a run now. `Ok(None)`: nothing to run (an empty repository).
@@ -463,5 +461,22 @@ mod tests {
         assert_eq!(image_registry("ghcr.io/renovatebot/renovate:44"), "ghcr.io");
         assert_eq!(image_registry("mirror.example.com:5000/renovate/renovate"), "mirror.example.com:5000");
         assert_eq!(image_registry("localhost/renovate"), "localhost");
+    }
+
+    #[test]
+    fn the_workflow_plans() {
+        use forgust_runner_protocol::job::StepKind;
+        let cfg = RenovateConfig { tags: vec!["docker".into()], timeout_secs: 90, ..Default::default() };
+        let jobs = crate::services::builtin::planned(&job_config(&cfg));
+        let [job] = &jobs[..] else { panic!("{jobs:?}") };
+        assert_eq!(job.name, "renovate");
+        assert_eq!(job.image.name, cfg.image);
+        assert_eq!(job.runs_on, ["docker"]);
+        assert_eq!(job.timeout_secs, 120, "whole minutes");
+        assert!(!job.steps.iter().any(|s| matches!(s.kind, StepKind::Checkout(_))), "Renovate clones by itself");
+        assert!(job.steps.iter().any(|s| matches!(&s.kind, StepKind::RestoreCache(c) if c.key == "renovate")));
+        assert!(job.steps.iter().any(|s| matches!(&s.kind, StepKind::SaveCache(c) if c.key == "renovate")));
+        let run = serde_json::to_string(&job.steps).unwrap();
+        assert!(run.contains("RENOVATE_CACHE_DIR"), "{run}");
     }
 }

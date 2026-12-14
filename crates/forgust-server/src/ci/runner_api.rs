@@ -331,7 +331,7 @@ async fn job_payload(state: &AppState, runner: &Runner, build: &Build, token: &s
         },
         async { Ok::<_, anyhow::Error>(forgust_db::ci::builds_of_pipeline(db, build.pipeline_id).await?) },
     )?;
-    let (mr, pipeline_vars, settings, settings_vars, dependencies, commit, env_rules, upstream, renovate) = tokio::try_join!(
+    let (mr, pipeline_vars, settings, settings_vars, dependencies, commit, env_rules, upstream) = tokio::try_join!(
         async {
             Ok::<_, anyhow::Error>(match pipeline.merge_request_id {
                 Some(id) => forgust_db::merge_requests::find_by_id(db, id).await?,
@@ -368,12 +368,6 @@ async fn job_payload(state: &AppState, runner: &Runner, build: &Build, token: &s
                 _ => None,
             })
         },
-        async {
-            Ok::<_, anyhow::Error>(match pipeline.source.as_str() {
-                crate::services::renovate::SOURCE => forgust_db::renovate::get(db, project.id).await?,
-                _ => None,
-            })
-        },
     )?;
     let mut predefined = variables::pipeline_vars(
         state,
@@ -393,19 +387,7 @@ async fn job_payload(state: &AppState, runner: &Runner, build: &Build, token: &s
         },
     );
     predefined.extend(variables::job_vars(state, &project, build, runner, token));
-    if pipeline.source == crate::services::renovate::SOURCE {
-        // only ever for the project's own Renovate bot, with the feature on
-        let settings = renovate.as_ref().filter(|s| s.enabled);
-        let bot = user
-            .as_ref()
-            .filter(|u| u.user_type == "renovate_bot" && settings.and_then(|s| s.bot_user_id) == Some(u.id))
-            .ok_or_else(|| anyhow::anyhow!("a Renovate job not run by the project's Renovate bot"))?;
-        predefined.extend(crate::services::renovate::job_variables(state, &project, settings, bot, build.timeout_secs as i64).await?);
-    }
-    if pipeline.source == crate::services::ai_review::SOURCE {
-        // only ever for the project's own AI review bot, with the feature on
-        predefined.extend(crate::services::ai_review::job_variables(state, &project, user.as_ref()).await?);
-    }
+    predefined.extend(crate::ci::builtin_job_variables(state, &project, &pipeline, user.as_ref(), build.timeout_secs as i64).await?);
     // the job's environment
     let mut environment = None;
     if let Some(env) = &spec.job.environment {

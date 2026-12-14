@@ -23,13 +23,16 @@ const MAX_STEPS: usize = 256;
 /// GitLab's limit too.
 const MAX_CACHES: usize = 4;
 
-pub fn workflow(source: &str, file: &str) -> Result<Workflow, Errors> {
+/// `builtin`: a workflow Forgust writes itself (built-in Renovate, scanners,
+/// AI review, the Smart View): no `on:` (the server starts it), and the
+/// reports only those upload.
+pub fn workflow(source: &str, file: &str, builtin: bool) -> Result<Workflow, Errors> {
     let with_file = |mut e: Error| {
         e.file = file.to_owned();
         e
     };
     let root = yaml::parse(source).map_err(|e| Errors(vec![with_file(e)]))?;
-    let mut r = Reader { errs: Vec::new() };
+    let mut r = Reader { errs: Vec::new(), builtin };
     let wf = r.workflow(&root, file);
     match wf {
         Some(wf) if r.errs.is_empty() => Ok(wf),
@@ -44,6 +47,7 @@ pub fn workflow(source: &str, file: &str) -> Result<Workflow, Errors> {
 
 struct Reader {
     errs: Vec<Error>,
+    builtin: bool,
 }
 
 fn join(path: &str, key: &str) -> String {
@@ -416,6 +420,7 @@ impl Reader {
 
         let on = match get(m, "on") {
             Some(n) => self.triggers(n),
+            None if self.builtin => Triggers::default(),
             None => {
                 self.err(root.pos, "", "add `on:` with the events that start this workflow, e.g. `on: push`");
                 Triggers::default()
@@ -1060,23 +1065,27 @@ impl Reader {
         if let Some(r) = get(m, "reports") {
             let at = join(path, "reports");
             if let Some(rm) = self.map(r, &at) {
-                self.keys(
-                    rm,
-                    &at,
-                    &forgust_runner_protocol::job::WORKFLOW_REPORTS.iter().map(|(key, _, _)| *key).collect::<Vec<_>>(),
-                    &[
-                        ("codequality", "comes later"),
-                        ("sast", "comes later"),
-                        ("dependency-scanning", "comes later"),
-                        ("container-scanning", "comes later"),
-                        ("secret-detection", "comes later"),
-                        ("cyclonedx", "comes later"),
-                        ("metrics", "comes later"),
-                        ("terraform", "comes later"),
-                    ],
-                    &[("coverage_report", "write `coverage:`, a list of Cobertura or JaCoCo files")],
-                );
-                for (key, file_type, _) in forgust_runner_protocol::job::WORKFLOW_REPORTS {
+                let kinds: Vec<&(&str, &str, &str)> = {
+                    use forgust_runner_protocol::job::{BUILTIN_REPORTS, WORKFLOW_REPORTS};
+                    WORKFLOW_REPORTS.iter().chain(if self.builtin { BUILTIN_REPORTS } else { &[] }).collect()
+                };
+                let known: Vec<&str> = kinds.iter().map(|(key, _, _)| *key).collect();
+                let later: Vec<(&str, &str)> = [
+                    "codequality",
+                    "sast",
+                    "dependency-scanning",
+                    "container-scanning",
+                    "secret-detection",
+                    "cyclonedx",
+                    "metrics",
+                    "terraform",
+                ]
+                .into_iter()
+                .filter(|k| !known.contains(k))
+                .map(|k| (k, "comes later"))
+                .collect();
+                self.keys(rm, &at, &known, &later, &[("coverage_report", "write `coverage:`, a list of Cobertura or JaCoCo files")]);
+                for (key, file_type, _) in kinds {
                     if let Some(v) = get(rm, key) {
                         let paths = self.rel_paths(v, &join(&at, key));
                         if !paths.is_empty() {
@@ -1661,5 +1670,28 @@ mod tests {
         assert_eq!(suggest("rn", &["run", "uses"]), Some("run"));
         assert_eq!(suggest("needz", &["needs", "name"]), Some("needs"));
         assert_eq!(suggest("xyzzy", &["run"]), None);
+    }
+
+    #[test]
+    fn builtin_reports_only_in_forgusts_own_workflows() {
+        let job = "jobs:\n  scan:\n    image: alpine\n    steps: [{ run: scan }]\n    artifacts:\n      reports:\n        ai_review: review.json\n";
+        // a repository's workflow can't upload a report the server trusts
+        let e = workflow(&format!("on: push\n{job}"), "ci.yml", false).unwrap_err().to_string();
+        assert!(e.contains("ai_review"), "{e}");
+        // Forgust's own: no `on:`, and the report kept
+        let wf = workflow(job, "ai_review", true).unwrap_or_else(|e| panic!("{e}"));
+        let reports = &wf.jobs["scan"].artifacts.as_ref().unwrap().reports;
+        assert_eq!(reports.len(), 1);
+        assert_eq!(reports[0].0, "ai_review");
+        // the security reports a repository's workflow gets later are still "later" there
+        let e = workflow(
+            "on: push\njobs:\n  s:\n    image: a\n    steps: [{ run: x }]\n    artifacts: { reports: { sast: r.json } }\n",
+            "ci.yml",
+            false,
+        )
+        .unwrap_err()
+        .to_string();
+        assert!(e.contains("comes later"), "{e}");
+        assert!(workflow(job, "x", false).unwrap_err().to_string().contains("add `on:`"));
     }
 }

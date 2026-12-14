@@ -249,26 +249,21 @@ pub async fn configure(state: &AppState, principal: &Principal, project: &Projec
     Ok(())
 }
 
-/// The job: the reviewer image running `forgust-review` on a full clone
-/// (the base of an incremental review can be any older commit). The image's
-/// entrypoint is overridden: one that is not a shell would not run the script.
+/// The workflow: the reviewer image running `forgust-review` on a full
+/// clone (the base of an incremental review can be any older commit). Its
+/// report is kept whatever happened: it says why a review failed.
 fn job_config(cfg: &AiReviewConfig, base: &str, head: &str, target: &str) -> String {
-    let job = json!({
-        "image": { "name": cfg.image, "entrypoint": [""] },
-        "tags": cfg.tags,
-        "timeout": format!("{} minutes", cfg.timeout_secs.div_ceil(60).max(1)),
-        "variables": {
-            "GIT_DEPTH": "0",
+    let extra = json!({
+        "checkout": { "depth": 0 },
+        "env": {
             "FORGUST_REVIEW_BASE_SHA": base,
             "FORGUST_REVIEW_HEAD_SHA": head,
             "FORGUST_REVIEW_TARGET_SHA": target,
         },
-        "rules": [{ "when": "always" }],
-        "script": ["forgust-review"],
-        "artifacts": { "when": "always", "expire_in": "7 days", "reports": { REPORT: report::FILE } },
+        "artifacts": { "when": "always", "expire-in": "7 days", "reports": { REPORT: report::FILE } },
     });
-    // JSON is YAML
-    json!({ "ai_review": job }).to_string()
+    let job = super::builtin::workflow_job(&cfg.image, &cfg.tags, cfg.timeout_secs, "forgust-review", extra);
+    super::builtin::workflow("AI review", json!({ "ai_review": job }))
 }
 
 /// Ask for a review of a merge request's latest version: of what changed
@@ -760,13 +755,18 @@ mod tests {
     }
 
     #[test]
-    fn the_pipeline_parses() {
+    fn the_workflow_plans() {
+        use crate::services::builtin::{checkout_of, env_of, planned, uploads_of};
         let cfg = AiReviewConfig { base_url: "http://m:1/v1".into(), model: "m".into(), enabled: true, ..Default::default() };
-        let text = job_config(&cfg, "aa", "bb", "cc");
-        let p = forgust_ci_config::parse(&text).expect("parses");
-        let j = &p.jobs["ai_review"];
-        assert_eq!(j.script, vec!["forgust-review"]);
-        assert_eq!(j.artifacts.as_ref().unwrap().reports[REPORT], vec![report::FILE]);
+        let jobs = planned(&job_config(&cfg, "aa", "bb", "cc"));
+        let [j] = &jobs[..] else { panic!("{jobs:?}") };
+        assert_eq!(j.name, "ai_review");
+        assert_eq!(checkout_of(j).expect("a checkout").depth, None, "the whole history");
+        assert_eq!(["BASE", "HEAD", "TARGET"].map(|k| env_of(j, &format!("FORGUST_REVIEW_{k}_SHA"))), [Some("aa"), Some("bb"), Some("cc")]);
+        let up = uploads_of(j).expect("its report");
+        assert_eq!(up.reports[0].file_type, REPORT);
+        assert_eq!(up.reports[0].paths, [report::FILE]);
+        assert!(serde_json::to_string(&j.steps).unwrap().contains("forgust-review"));
     }
 
     #[test]

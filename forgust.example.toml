@@ -129,7 +129,7 @@ query_timeout_ms = 2000        # a search answers with what it found after this 
 # runs Renovate as a CI job on these runners, with a bot of the project
 enabled = true
 image = "renovate/renovate:44.226.3"
-tags = []                 # runner tags for the job (instance runners only)
+tags = []                 # runner tags for the job (instance Forgust runners only)
 max_concurrent = 2        # runs at once on the instance
 timeout_secs = 3600
 # onboarding_config = '{"extends": ["config:recommended"]}'
@@ -143,7 +143,7 @@ timeout_secs = 3600
 # (crates/forgust-assay, released with Forgust). Nothing leaves the instance, and only the
 # latest map of each is kept. Also in Admin > Smart View.
 enabled = true            # whether projects may turn it on
-tags = []                 # runner tags for the job (instance runners only)
+tags = []                 # runner tags for the job (instance Forgust runners only)
 timeout_secs = 600
 # image = "ghcr.io/forgust-dev/forgust-assay:<this version>"   # the default follows each upgrade
 
@@ -188,7 +188,7 @@ provider = "openai"       # openai: any OpenAI-compatible /chat/completions (Ope
 base_url = ""             # reached from the runners, e.g. "http://ollama:11434/v1"
 model = ""                # e.g. "qwen2.5-coder:32b"
 # api_key = "sk-..."      # masked in the job; none for a local model
-tags = []                 # runner tags for the job (instance runners only)
+tags = []                 # runner tags for the job (instance Forgust runners only)
 max_concurrent = 2        # reviews at once on the instance
 timeout_secs = 900
 max_comments = 10         # line comments one review may post

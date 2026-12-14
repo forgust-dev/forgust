@@ -139,13 +139,10 @@ enum Reads<'a> {
     History { since: Option<&'a str> },
 }
 
-/// The job: the assay image running `assay report` on a full clone (the
-/// history tells who knows each block, and what each commit changed). The
-/// image's entrypoint is overridden: one that is not a shell would not run the
-/// script.
+/// The workflow: the assay image running `assay report` on a full clone
+/// (the history tells who knows each block, and what each commit changed).
 fn job_config(cfg: &SmartViewConfig, name: &str, reads: Reads) -> String {
-    let mut variables = json!({
-        "GIT_DEPTH": "0",
+    let mut env = json!({
         // the block of the repository's top folder takes the project's name,
         // not the folder a runner clones into
         "FORGUST_SMART_VIEW_NAME": name,
@@ -154,22 +151,20 @@ fn job_config(cfg: &SmartViewConfig, name: &str, reads: Reads) -> String {
     if let Reads::History { since } = reads {
         script.push_str(" --history");
         if let Some(since) = since {
-            variables["FORGUST_SMART_VIEW_SINCE"] = json!(since);
+            env["FORGUST_SMART_VIEW_SINCE"] = json!(since);
             script.push_str(" --since \"$FORGUST_SMART_VIEW_SINCE\"");
         }
     }
-    let job = json!({
-        "image": { "name": cfg.image, "entrypoint": [""] },
-        "tags": cfg.tags,
-        "timeout": format!("{} minutes", cfg.timeout_secs.div_ceil(60).max(1)),
-        "variables": variables,
-        "rules": [{ "when": "always" }],
-        "script": [script],
+    let extra = json!({
+        "checkout": { "depth": 0 },
+        "env": env,
         // the server keeps what it reads of it: the file goes soon
-        "artifacts": { "expire_in": "1 day", "reports": { REPORT: report::FILE } },
+        "artifacts": { "expire-in": "1 day", "reports": { REPORT: report::FILE } },
     });
-    // JSON is YAML
-    json!({ JOB: job }).to_string()
+    super::builtin::workflow(
+        "Smart view",
+        json!({ JOB: super::builtin::workflow_job(&cfg.image, &cfg.tags, cfg.timeout_secs, &script, extra) }),
+    )
 }
 
 /// Map `sha`, the head of the default branch (`mr` None) or of a merge
@@ -393,7 +388,8 @@ mod tests {
     use super::*;
 
     #[test]
-    fn the_pipeline_parses() {
+    fn the_workflow_plans() {
+        use crate::services::builtin::{checkout_of, env_of, planned, uploads_of};
         let cfg = SmartViewConfig { tags: vec!["docker".into()], ..Default::default() };
         for (reads, history, since) in [
             (Reads::Map, false, None),
@@ -401,15 +397,18 @@ mod tests {
             (Reads::History { since: Some("abc123") }, true, Some("abc123")),
         ] {
             let text = job_config(&cfg, "shop", reads);
-            let parsed = forgust_ci_config::parse(&text).unwrap_or_else(|e| panic!("{e}\n{text}"));
-            assert_eq!(parsed.jobs.keys().collect::<Vec<_>>(), [JOB]);
-            let job = &parsed.jobs[JOB];
-            assert_eq!(job.variables.get("GIT_DEPTH").map(String::as_str), Some("0"));
-            assert_eq!(job.variables.get("FORGUST_SMART_VIEW_NAME").map(String::as_str), Some("shop"));
+            let jobs = planned(&text);
+            let [job] = &jobs[..] else { panic!("{jobs:?}") };
+            assert_eq!(job.name, JOB);
+            assert_eq!(job.runs_on, ["docker"]);
+            assert_eq!(checkout_of(job).expect("a checkout").depth, None, "the whole history");
+            assert_eq!(env_of(job, "FORGUST_SMART_VIEW_NAME"), Some("shop"));
+            assert_eq!(env_of(job, "FORGUST_SMART_VIEW_SINCE"), since);
+            let up = uploads_of(job).expect("its report");
+            assert_eq!(up.reports.len(), 1);
+            assert_eq!((up.reports[0].file_type.as_str(), up.reports[0].paths.as_slice()), (REPORT, [report::FILE.to_string()].as_slice()));
             assert!(text.contains("assay report --name"), "{text}");
-            assert!(text.contains(report::FILE), "{text}");
             assert_eq!(text.contains("--history"), history, "{text}");
-            assert_eq!(job.variables.get("FORGUST_SMART_VIEW_SINCE").map(String::as_str), since);
             assert_eq!(text.contains("--since \\\"$FORGUST_SMART_VIEW_SINCE\\\""), since.is_some(), "{text}");
         }
     }

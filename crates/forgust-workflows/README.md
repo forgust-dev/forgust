@@ -15,6 +15,10 @@ project's runner settings), and the dialog there shows both commands. Each
 runner takes only its own kind of job: a gitlab-runner never gets a
 workflow job, and a Forgust runner never gets a `.gitlab-ci.yml` job.
 
+Forgust's own pipelines (built-in Renovate, security scanning, SBOMs, AI
+review, the Smart View's maps) are workflows Forgust writes itself: they
+run on the instance's Forgust runners, whatever CI the project has.
+
 A commit has one source of CI. When it has any workflow file, its workflows
 are the only CI and `.gitlab-ci.yml` is ignored; the pipeline page says so.
 To move a project over, add the workflows and delete `.gitlab-ci.yml` in

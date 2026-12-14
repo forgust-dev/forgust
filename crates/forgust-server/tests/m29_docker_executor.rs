@@ -13,7 +13,6 @@
 
 mod common;
 
-use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -34,26 +33,6 @@ fn enabled() -> bool {
         eprintln!("skipped: set FORGUST_TEST_DOCKER=1 to run jobs in Docker");
     }
     on
-}
-
-/// The step agent, built static so it runs in any image.
-fn agent() -> PathBuf {
-    if let Some(p) = std::env::var_os("FORGUST_TEST_AGENT") {
-        return p.into();
-    }
-    let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..");
-    // a target dir of its own: the one of this `cargo test` is locked
-    let target = root.join("target/agent-test");
-    let triple = format!("{}-unknown-linux-gnu", std::env::consts::ARCH);
-    let status = std::process::Command::new(env!("CARGO"))
-        .current_dir(&root)
-        .args(["rustc", "-q", "-p", "forgust-runner-agent", "--bin", "forgust-runner-agent", "--target", &triple, "--target-dir"])
-        .arg(&target)
-        .args(["--", "-C", "target-feature=+crt-static"])
-        .status()
-        .unwrap();
-    assert!(status.success(), "building the agent");
-    target.join(triple).join("debug/forgust-runner-agent")
 }
 
 fn env_or(name: &str, default: &str) -> String {
@@ -97,7 +76,7 @@ async fn jobs_run_in_docker(pool: sqlx::PgPool) {
         return;
     }
     let _turn = ENGINE.lock().await;
-    let agent = tokio::task::spawn_blocking(agent).await.unwrap();
+    let agent = tokio::task::spawn_blocking(step_agent).await.unwrap();
     let srv = TestServer::start(pool).await;
     let owner = srv.user("alice", false).await;
     let (project, runner_id, token) = project_runner(&owner, "docker").await;
@@ -368,7 +347,7 @@ async fn functions_run_in_docker(pool: sqlx::PgPool) {
         return;
     }
     let _turn = ENGINE.lock().await;
-    let agent = tokio::task::spawn_blocking(agent).await.unwrap();
+    let agent = tokio::task::spawn_blocking(step_agent).await.unwrap();
     let srv = TestServer::start(pool).await;
     let owner = srv.user("alice", false).await;
     let (project, runner_id, token) = project_runner(&owner, "docker").await;
@@ -471,7 +450,7 @@ async fn composite_actions_run_in_docker(pool: sqlx::PgPool) {
         return;
     }
     let _turn = ENGINE.lock().await;
-    let agent = tokio::task::spawn_blocking(agent).await.unwrap();
+    let agent = tokio::task::spawn_blocking(step_agent).await.unwrap();
     let srv = TestServer::start_with(pool, |c| c.ci.actions_default = "self:alice".into()).await;
     let owner = srv.user("alice", false).await;
     let (project, runner_id, token) = project_runner(&owner, "docker").await;
@@ -619,7 +598,7 @@ async fn jobs_without_services_share_a_network_where_they_cant_reach_each_other(
         return;
     }
     let _turn = ENGINE.lock().await;
-    let agent = tokio::task::spawn_blocking(agent).await.unwrap();
+    let agent = tokio::task::spawn_blocking(step_agent).await.unwrap();
     let srv = TestServer::start(pool).await;
     let owner = srv.user("alice", false).await;
     let (project, runner_id, token) = project_runner(&owner, "docker").await;

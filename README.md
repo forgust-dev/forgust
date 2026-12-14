@@ -120,7 +120,7 @@ Then open **http://localhost:8080**. To run it on a server:
 - Live logs, artifacts, caches, test and coverage reports
 - Schedules, environments and deployments
 - Pages and a container registry
-- Built-in dependency updates (Renovate)
+- Built-in dependency updates (Renovate), scanners, SBOMs, AI review and Smart View maps, run on the instance's Forgust runners
 
 ### 🔐 Security
 - Built-in scanners: code, secrets, dependencies, containers, IaC

@@ -595,7 +595,8 @@ pub struct Pipeline {
     /// The `name:` of the `.forgust/workflows` file the pipeline was made from;
     /// none for a `.gitlab-ci.yml` pipeline (which only gitlab-runner runs).
     pub workflow: Option<String>,
-    /// That workflow's file, e.g. `.forgust/workflows/ci.yml`.
+    /// That workflow's file, e.g. `.forgust/workflows/ci.yml`; empty for
+    /// Forgust's own (built-in Renovate, scanners), which it writes itself.
     pub workflow_file: Option<String>,
 }
 
@@ -620,7 +621,8 @@ pub struct NewPipeline<'a> {
     pub auto_cancel_on_job_failure: &'a str,
     /// The `trigger` job that started this (downstream) pipeline.
     pub upstream_build_id: Option<i64>,
-    /// A `.forgust/workflows` pipeline: the workflow's name and file.
+    /// A `.forgust/workflows` pipeline: the workflow's name and file (empty
+    /// for a workflow Forgust writes itself).
     pub workflow: Option<(&'a str, &'a str)>,
 }
 

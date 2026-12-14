@@ -338,7 +338,7 @@ export function DependencyUpdatesAdmin() {
     <SettingsPage
       sub={
         <>
-          Renovate, run on the instance&apos;s runners for the projects that turn it on. These settings apply over the config file&apos;s <code>[renovate]</code>.
+          Renovate, run on the instance&apos;s Forgust runners for the projects that turn it on. These settings apply over the config file&apos;s <code>[renovate]</code>.
         </>
       }
      
@@ -379,7 +379,7 @@ function DependencyUpdatesSections({ s }: { s: S["AdminRenovateStatus"] }) {
           <Field label="Renovate image" hint="The version CI tests against is the default">
             <input className="mono" value={rv.image} onChange={(e) => runs.set({ ...rv, image: e.target.value })} />
           </Field>
-          <Field label="Runner tags" hint="Comma-separated; instance runners only">
+          <Field label="Runner tags" hint="Comma-separated; the instance's Forgust runners only">
             <input value={rv.tags} onChange={(e) => runs.set({ ...rv, tags: e.target.value })} />
           </Field>
           <div className="row wrap" style={{ gap: 16, alignItems: "flex-start" }}>
@@ -450,7 +450,7 @@ export function SecurityScanningAdmin() {
   const q = useQuery({ queryKey: ["admin-scanning"], queryFn: () => api.get<S["AdminScanning"]>("/admin/security/scanning") });
   return (
     <SettingsPage
-      sub="Built-in scanners for code, secrets, dependencies, infrastructure files and container images, run on instance runners only, without projects' CI/CD variables."
+      sub="Built-in scanners for code, secrets, dependencies, infrastructure files and container images, run on the instance's Forgust runners only, without projects' CI/CD variables."
      
     >
       <Q q={q}>{(a) => <ScanningSections a={a} />}</Q>
@@ -498,7 +498,7 @@ function ScanningSections({ a }: { a: S["AdminScanning"] }) {
           <Field label="Trivy image" hint="Dependencies, containers and infrastructure files (Apache-2.0)">
             <input className="mono" value={sv.trivy_image} onChange={(e) => scanners.set({ ...sv, trivy_image: e.target.value })} />
           </Field>
-          <Field label="Runner tags" hint="Comma-separated; empty: runners that take untagged jobs">
+          <Field label="Runner tags" hint="Comma-separated; empty: Forgust runners that take untagged jobs">
             <input value={sv.tags} onChange={(e) => scanners.set({ ...sv, tags: e.target.value })} />
           </Field>
           <div className="row wrap" style={{ gap: 16, alignItems: "flex-start" }}>
@@ -665,7 +665,7 @@ function AiReviewSections({ s }: { s: S["AdminAiReviewStatus"] }) {
   const rv = reviewer.value;
   return (
     <>
-      <Section id="projects" title="Projects" description="Projects turn AI review on in their settings; reviews run on the instance's runners.">
+      <Section id="projects" title="Projects" description="Projects turn AI review on in their settings; reviews run on the instance's Forgust runners.">
         <div className="stack">
           <SettingSwitch checked={s.enabled} disabled={!s.enabled && !ready} onSave={(on) => put({ enabled: on })}>
             Offer AI review to projects
@@ -771,7 +771,7 @@ function AiReviewSections({ s }: { s: S["AdminAiReviewStatus"] }) {
           <Field label="Reviewer image" hint="Empty: the one released with this server, which follows each upgrade. Or an image of your own that runs forgust-review with the same contract">
             <input className="mono" value={rv.image} placeholder={s.default_image} onChange={(e) => reviewer.set({ ...rv, image: e.target.value })} />
           </Field>
-          <Field label="Runner tags" hint="Comma-separated; instance runners only">
+          <Field label="Runner tags" hint="Comma-separated; the instance's Forgust runners only">
             <input value={rv.tags} onChange={(e) => reviewer.set({ ...rv, tags: e.target.value })} />
           </Field>
           <Field
@@ -817,7 +817,7 @@ export function SmartViewAdmin() {
     <SettingsPage
       sub={
         <>
-          The latest map of each project&apos;s default branch and open merge requests, made in a job on the instance&apos;s runners; nothing leaves the instance. These
+          The latest map of each project&apos;s default branch and open merge requests, made in a job on the instance&apos;s Forgust runners; nothing leaves the instance. These
           settings apply over the config file&apos;s <code>[smart_view]</code>.
         </>
       }
@@ -849,7 +849,7 @@ function SmartViewSections({ s }: { s: S["AdminSmartViewStatus"] }) {
           <Field label="Image" hint="Empty: the one released with this server, which follows each upgrade. Or an image of your own that runs assay report with the same contract">
             <input className="mono" value={jv.image} placeholder={s.default_image} onChange={(e) => jobs.set({ ...jv, image: e.target.value })} />
           </Field>
-          <Field label="Runner tags" hint="Comma-separated; instance runners only">
+          <Field label="Runner tags" hint="Comma-separated; the instance's Forgust runners only">
             <input value={jv.tags} onChange={(e) => jobs.set({ ...jv, tags: e.target.value })} />
           </Field>
           <Minutes label="Timeout (minutes)" secs={jv.timeout_secs} min={1} max={120} onChange={(timeout_secs) => jobs.set({ ...jv, timeout_secs })} />

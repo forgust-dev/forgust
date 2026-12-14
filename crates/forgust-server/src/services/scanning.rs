@@ -14,6 +14,8 @@ use crate::config::SecurityScanningConfig;
 use crate::error::{ApiError, ApiResult};
 use crate::state::AppState;
 
+use super::builtin::{with, workflow_job};
+
 pub const SOURCE: &str = "security";
 /// What a project may turn on, and what it gets by default (containers only
 /// mean something with images in the registry).
@@ -174,103 +176,77 @@ impl super::builtin::Builtin for Scanning {
     }
 }
 
-/// `job` with the keys of `extra` set (replacing those it had).
-fn with(mut job: Value, extra: Value) -> Value {
-    for (k, v) in extra.as_object().cloned().unwrap_or_default() {
-        job[k] = v;
-    }
-    job
+/// A job of GitLab's analyzers (`/analyzer run`), uploading its `report`:
+/// they read the project from `CI_PROJECT_DIR`, which gitlab-runner sets.
+fn analyzer_job(cfg: &SecurityScanningConfig, image: &str, report: (&str, &str)) -> Value {
+    let script = "export CI_PROJECT_DIR=\"$FORGUST_WORKSPACE\"\n/analyzer run";
+    let mut reports = serde_json::Map::new();
+    reports.insert(report.0.into(), report.1.into());
+    workflow_job(image, &cfg.tags, cfg.timeout_secs, script, json!({ "artifacts": { "reports": reports } }))
 }
 
-/// A job of Forgust's security pipelines: its image, the instance's runner
-/// tags and timeout, always run.
-fn job(cfg: &SecurityScanningConfig, image: Value, extra: Value) -> Value {
-    let base = json!({
-        "image": image,
-        "tags": cfg.tags,
-        "timeout": format!("{} minutes", cfg.timeout_secs.div_ceil(60).max(1)),
-        "rules": [{ "when": "always" }],
-    });
-    with(base, extra)
-}
-
-/// A Trivy job (scans, SBOMs): the instance's Trivy, its cache, where it
-/// reads its databases (`mirror`), and `variables` of its own. Scripts call
-/// it with `--config /dev/null`: never a `trivy.yaml` from the branch (it
-/// could point Trivy, and the job's credentials, elsewhere).
-pub(super) fn trivy_job(
-    cfg: &SecurityScanningConfig,
-    mirror: &super::vulnerability_dbs::TrivyMirror,
-    variables: Value,
-    extra: Value,
-) -> Value {
-    let mut vars = json!({ "TRIVY_CACHE_DIR": ".trivycache", "TRIVY_NO_PROGRESS": "true" });
-    for (k, v) in mirror.variables().into_iter().chain(variables.as_object().cloned().unwrap_or_default()) {
-        vars[k] = v;
+/// A Trivy job (scans, SBOMs): the instance's Trivy, its cache, and where it
+/// reads its databases (`mirror`). Scripts call it with `--config /dev/null`:
+/// never a `trivy.yaml` from the branch (it could point Trivy, and the job's
+/// credentials, elsewhere).
+pub(super) fn trivy_job(cfg: &SecurityScanningConfig, mirror: &super::vulnerability_dbs::TrivyMirror, script: &str, extra: Value) -> Value {
+    let mut env = json!({ "TRIVY_CACHE_DIR": ".trivycache", "TRIVY_NO_PROGRESS": "true" });
+    for (k, v) in mirror.variables() {
+        env[k] = v;
     }
-    let image = json!({ "name": cfg.trivy_image, "entrypoint": [""] });
     let cache = json!({ "key": "trivy", "paths": [".trivycache/"], "when": "always" });
-    job(cfg, image, with(json!({ "variables": vars, "cache": cache }), extra))
+    workflow_job(&cfg.trivy_image, &cfg.tags, cfg.timeout_secs, script, with(json!({ "env": env, "cache": cache }), extra))
 }
 
-/// The pipeline Forgust writes: one job per scanner, each uploading a report
-/// slice 1 reads. `history`: the secrets scanner looks at every commit.
-/// `mirror`: where Trivy reads its databases, when this server holds them.
+/// The workflow Forgust writes: one job per scanner, each uploading a report
+/// slice 1 reads; None when no scanner has anything to do. `history`: the
+/// secrets scanner looks at every commit. `mirror`: where Trivy reads its
+/// databases, when this server holds them.
 pub fn job_config(
     cfg: &SecurityScanningConfig,
     scanners: &[String],
     history: bool,
     images: &[String],
     mirror: &super::vulnerability_dbs::TrivyMirror,
-) -> String {
+) -> Option<String> {
     let mut jobs = serde_json::Map::new();
     let on = |s: &str| scanners.iter().any(|x| x == s);
     if on("sast") {
-        let extra = json!({ "script": ["/analyzer run"], "artifacts": { "reports": { "sast": "gl-sast-report.json" } } });
-        jobs.insert("code".into(), job(cfg, json!(cfg.sast_image), extra));
+        jobs.insert("code".into(), analyzer_job(cfg, &cfg.sast_image, ("sast", "gl-sast-report.json")));
     }
     if on("secret_detection") {
-        let mut vars = json!({});
+        let report = ("secret_detection", "gl-secret-detection-report.json");
+        let mut job = analyzer_job(cfg, &cfg.secrets_image, report);
         if history {
             // the first run reads every commit
-            vars = json!({ "GIT_DEPTH": "0", "SECRET_DETECTION_HISTORIC_SCAN": "true" });
+            job = with(job, json!({ "checkout": { "depth": 0 }, "env": { "SECRET_DETECTION_HISTORIC_SCAN": "true" } }));
         }
-        let extra = json!({ "variables": vars, "script": ["/analyzer run"], "artifacts": { "reports": { "secret_detection": "gl-secret-detection-report.json" } } });
-        jobs.insert("secrets".into(), job(cfg, json!(cfg.secrets_image), extra));
+        jobs.insert("secrets".into(), job);
     }
     if on("dependency_scanning") {
-        let extra = json!({
-            "script": ["trivy fs --config /dev/null --scanners vuln --format sarif --output trivy-dependencies.sarif --exit-code 0 ."],
-            "artifacts": { "reports": { "dependency_scanning": "trivy-dependencies.sarif" } },
-        });
-        jobs.insert("dependencies".into(), trivy_job(cfg, mirror, json!({}), extra));
+        let script = "trivy fs --config /dev/null --scanners vuln --format sarif --output trivy-dependencies.sarif --exit-code 0 .";
+        let extra = json!({ "artifacts": { "reports": { "dependency_scanning": "trivy-dependencies.sarif" } } });
+        jobs.insert("dependencies".into(), trivy_job(cfg, mirror, script, extra));
     }
     if on("iac") {
-        let extra = json!({
-            "script": ["trivy config --config /dev/null --format sarif --output trivy-iac.sarif --exit-code 0 ."],
-            "artifacts": { "reports": { "sast": "trivy-iac.sarif" } },
-        });
-        jobs.insert("infrastructure".into(), trivy_job(cfg, mirror, json!({}), extra));
+        let script = "trivy config --config /dev/null --format sarif --output trivy-iac.sarif --exit-code 0 .";
+        let extra = json!({ "artifacts": { "reports": { "sast": "trivy-iac.sarif" } } });
+        jobs.insert("infrastructure".into(), trivy_job(cfg, mirror, script, extra));
     }
     if on("container_scanning") && !images.is_empty() {
-        let script: Vec<String> = images
-            .iter()
-            .enumerate()
-            .map(|(i, img)| {
-                format!(
-                    "trivy image --config /dev/null --format sarif --output trivy-container-{i}.sarif --exit-code 0 '{}'",
-                    img.replace('\'', "")
-                )
-            })
-            .collect();
-        let files: Vec<String> = (0..images.len()).map(|i| format!("trivy-container-{i}.sarif")).collect();
         // pulls from this instance's registry with the job's own credentials
-        let vars = json!({ "GIT_STRATEGY": "none", "TRIVY_USERNAME": "$CI_REGISTRY_USER", "TRIVY_PASSWORD": "$CI_REGISTRY_PASSWORD" });
-        let extra = json!({ "script": script, "artifacts": { "reports": { "container_scanning": files } } });
-        jobs.insert("containers".into(), trivy_job(cfg, mirror, vars, extra));
+        let mut script = vec!["export TRIVY_USERNAME=\"$CI_REGISTRY_USER\" TRIVY_PASSWORD=\"$CI_REGISTRY_PASSWORD\"".to_string()];
+        script.extend(images.iter().enumerate().map(|(i, img)| {
+            format!(
+                "trivy image --config /dev/null --format sarif --output trivy-container-{i}.sarif --exit-code 0 '{}'",
+                img.replace('\'', "")
+            )
+        }));
+        let files: Vec<String> = (0..images.len()).map(|i| format!("trivy-container-{i}.sarif")).collect();
+        let extra = json!({ "checkout": false, "artifacts": { "reports": { "container_scanning": files } } });
+        jobs.insert("containers".into(), trivy_job(cfg, mirror, &script.join("\n"), extra));
     }
-    // JSON is YAML
-    Value::Object(jobs).to_string()
+    (!jobs.is_empty()).then(|| super::builtin::workflow("Security scanning", Value::Object(jobs)))
 }
 
 /// The newest tag of each of the project's image repositories.
@@ -334,10 +310,9 @@ async fn start(
         vec![]
     };
     let mirror = super::vulnerability_dbs::trivy_mirror(state, &cfg).await.map_err(ApiError::Internal)?;
-    let config_text = job_config(&cfg, &s.scanners, !s.history_scanned && merge_request_id.is_none(), &images, &mirror);
-    if config_text == "{}" {
+    let Some(config_text) = job_config(&cfg, &s.scanners, !s.history_scanned && merge_request_id.is_none(), &images, &mirror) else {
         return Ok(None);
-    }
+    };
     let created = crate::ci::pipeline::create(
         state,
         crate::ci::pipeline::Trigger {
@@ -412,22 +387,39 @@ mod tests {
     use super::*;
 
     #[test]
-    fn the_pipeline_parses() {
+    fn the_workflow_plans() {
+        use crate::services::builtin::{checkout_of, env_of, planned, uploads_of};
         let cfg = SecurityScanningConfig::default();
         let all: Vec<String> = SCANNERS.iter().map(|s| s.to_string()).collect();
         let mirror = super::super::vulnerability_dbs::TrivyMirror(vec![
             ("TRIVY_DB_REPOSITORY", "git.example.com/admin/mirrors/trivy-db:2".into()),
             ("TRIVY_CHECKS_BUNDLE_REPOSITORY", "git.example.com/admin/mirrors/trivy-checks:1".into()),
         ]);
-        let text = job_config(&cfg, &all, true, &["registry.example.com/acme/shop:1.0".into()], &mirror);
-        let parsed = forgust_ci_config::parse(&text).unwrap_or_else(|e| panic!("{e}\n{text}"));
-        let mut names: Vec<&String> = parsed.jobs.keys().collect();
+        let text = job_config(&cfg, &all, true, &["registry.example.com/acme/shop:1.0".into()], &mirror).expect("jobs");
+        let jobs = planned(&text);
+        let job = |name: &str| jobs.iter().find(|j| j.name == name).unwrap_or_else(|| panic!("no {name}: {jobs:?}"));
+        let mut names: Vec<&str> = jobs.iter().map(|j| j.name.as_str()).collect();
         names.sort();
         assert_eq!(names, ["code", "containers", "dependencies", "infrastructure", "secrets"]);
-        for job in ["dependencies", "infrastructure", "containers"] {
-            let vars = &parsed.jobs[job].variables;
-            assert_eq!(vars.get("TRIVY_DB_REPOSITORY").map(String::as_str), Some("git.example.com/admin/mirrors/trivy-db:2"), "{job}");
-            assert!(vars.contains_key("TRIVY_CACHE_DIR"), "{job}");
+        for name in ["dependencies", "infrastructure", "containers"] {
+            let j = job(name);
+            assert_eq!(env_of(j, "TRIVY_DB_REPOSITORY"), Some("git.example.com/admin/mirrors/trivy-db:2"), "{name}");
+            assert_eq!(env_of(j, "TRIVY_CACHE_DIR"), Some(".trivycache"), "{name}");
         }
+        let report = |name: &str| uploads_of(job(name)).expect("a report").reports.iter().map(|r| r.file_type.clone()).collect::<Vec<_>>();
+        assert_eq!(report("code"), ["sast"]);
+        assert_eq!(report("infrastructure"), ["sast"]);
+        assert_eq!(report("secrets"), ["secret_detection"]);
+        assert_eq!(report("dependencies"), ["dependency_scanning"]);
+        assert_eq!(report("containers"), ["container_scanning"]);
+        assert_eq!(env_of(job("secrets"), "SECRET_DETECTION_HISTORIC_SCAN"), Some("true"));
+        assert_eq!(checkout_of(job("secrets")).expect("a checkout").depth, None, "every commit");
+        assert!(checkout_of(job("containers")).is_none(), "images only");
+        let steps = serde_json::to_string(&job("code").steps).unwrap();
+        assert!(steps.contains("CI_PROJECT_DIR"), "{steps}");
+        // nothing to scan: no pipeline
+        assert_eq!(job_config(&cfg, &["container_scanning".into()], false, &[], &mirror), None);
+        let later = planned(&job_config(&cfg, &all, false, &[], &mirror).expect("jobs"));
+        assert!(later.iter().all(|j| env_of(j, "SECRET_DETECTION_HISTORIC_SCAN").is_none()));
     }
 }

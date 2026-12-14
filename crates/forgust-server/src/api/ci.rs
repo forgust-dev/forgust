@@ -673,8 +673,9 @@ async fn pipeline_detail(state: &AppState, p: &Principal, proj: &Project, pipeli
 
 /// For a workflow's pipeline, the `.gitlab-ci.yml` (or the project's CI config
 /// path) its commit also has: one source of CI per commit, so it was ignored.
+/// Forgust's own pipelines ignore nothing: they run beside the commit's CI.
 async fn ignored_config(state: &AppState, pipeline: &Pipeline) -> ApiResult<Option<String>> {
-    if pipeline.workflow.is_none() {
+    if pipeline.workflow.is_none() || crate::ci::pipeline::is_system(&pipeline.source) {
         return Ok(None);
     }
     let path = cidb::settings(&state.db, pipeline.project_id).await?.ci_config_path;
@@ -862,8 +863,12 @@ pub struct JobDetail {
     /// What its coverage report held, once read.
     pub coverage_report: Option<cidb::CoverageReportInfo>,
     /// The `.forgust/workflows` file the job comes from: only a Forgust runner
-    /// takes it. None: a `.gitlab-ci.yml` job, for gitlab-runner.
+    /// takes it (empty for Forgust's own, `builtin`). None: a `.gitlab-ci.yml`
+    /// job, for gitlab-runner.
     pub workflow_file: Option<String>,
+    /// A job of Forgust's own (built-in Renovate, scanners, AI review, the
+    /// Smart View): the instance's Forgust runners take it.
+    pub builtin: bool,
     /// Where its time went, as its Forgust runner reported; empty otherwise.
     pub phases: Vec<PhaseDto>,
     /// The functions (`uses:`) it runs from registries, as they were pinned.
@@ -1017,6 +1022,7 @@ pub async fn show_job(
         can_run,
         image,
         coverage_report,
+        builtin: crate::ci::pipeline::is_system(&pipeline.source),
         workflow_file: pipeline.workflow_file,
         phases,
         actions,

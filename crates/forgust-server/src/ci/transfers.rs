@@ -17,7 +17,7 @@ use axum::routing::{get, post, put};
 use forgust_db::ci::Build;
 use forgust_runner_protocol::transfer::{
     CACHE_KEY_HEADER, CACHE_LOCAL_HEADER, JOB_TOKEN_HEADER, MAX_FALLBACK_KEY_LEN, MAX_FALLBACK_KEYS, UploadRequest, UploadTicket,
-    cache_key_protected, cache_key_scope,
+    builtin_cache_source, cache_key_protected, cache_key_scope,
 };
 use futures::StreamExt;
 
@@ -81,17 +81,21 @@ async fn upload_of(
     Ok((b, u))
 }
 
-/// A cache key the job may read or write: scoped to its pipeline's protection.
+/// The job's pipeline.
+async fn pipeline_of(state: &AppState, b: &Build) -> Result<forgust_db::ci::Pipeline, Response> {
+    forgust_db::ci::pipeline(&state.db, b.pipeline_id).await.map_err(internal)?.ok_or_else(|| bad(StatusCode::NOT_FOUND, "no pipeline"))
+}
+
+/// A cache key the job may read or write: of its pipeline's scope only (its
+/// protection, or the built-in pipeline's own).
 async fn check_cache_key(state: &AppState, b: &Build, key: &str) -> Result<(), Response> {
-    let p = forgust_db::ci::pipeline(&state.db, b.pipeline_id)
-        .await
-        .map_err(internal)?
-        .ok_or_else(|| bad(StatusCode::NOT_FOUND, "no pipeline"))?;
-    if cache_key_protected(key) == Some(p.protected) && !key.contains('/') {
-        Ok(())
+    let p = pipeline_of(state, b).await?;
+    let own = if crate::ci::pipeline::is_system(&p.source) {
+        builtin_cache_source(key) == Some(p.source.as_str())
     } else {
-        Err(bad(StatusCode::FORBIDDEN, "this job's pipeline can't use that cache"))
-    }
+        cache_key_protected(key) == Some(p.protected)
+    };
+    if own && !key.contains('/') { Ok(()) } else { Err(bad(StatusCode::FORBIDDEN, "this job's pipeline can't use that cache")) }
 }
 
 /// The shared caches one project keeps; None: no limit.
@@ -116,8 +120,12 @@ async fn start_upload(State(state): State<AppState>, Path(id): Path<i64>, header
     let b = uploading_job(&state, id, &headers, matches!(req, UploadRequest::Cache { .. })).await?;
     let (size, blob_key) = match &req {
         UploadRequest::Artifact { file_type, file_format, size, .. } => {
+            use forgust_runner_protocol::job::{BUILTIN_REPORTS, WORKFLOW_REPORTS};
             let ok = (file_type == "archive" && file_format == "zip")
-                || (forgust_runner_protocol::job::WORKFLOW_REPORTS.iter().any(|(_, t, _)| *t == file_type) && file_format == "gzip");
+                || (file_format == "gzip"
+                    && (WORKFLOW_REPORTS.iter().any(|(_, t, _)| *t == file_type)
+                        // what the server trusts: from Forgust's own pipelines only
+                        || (BUILTIN_REPORTS.iter().any(|(_, t, _)| *t == file_type) && crate::ci::pipeline::is_system(&pipeline_of(&state, &b).await?.source))));
             if !ok {
                 return Err(bad(StatusCode::BAD_REQUEST, format!("can't keep a {file_format} artifact of type {file_type}")));
             }
