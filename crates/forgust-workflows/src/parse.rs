@@ -778,6 +778,7 @@ impl Reader {
                 "artifacts",
                 "cache",
                 "coverage",
+                "outputs",
             ],
             &[
                 ("environment", "environments come in a later milestone"),
@@ -786,7 +787,6 @@ impl Reader {
                 ("id-tokens", "comes in a later milestone"),
                 ("resource-group", "comes with `concurrency`"),
                 ("concurrency", "comes with the scheduler's cancel rules"),
-                ("outputs", "job outputs come in a later milestone"),
                 ("uses", "reusable workflows come after v1"),
                 ("permissions", "the job token's rights are fixed for now"),
                 ("defaults", "set `defaults:` on the workflow"),
@@ -907,6 +907,7 @@ impl Reader {
         let env = get(m, "env").map(|v| self.env(v, &join(path, "env"))).unwrap_or_default();
         let checkout = get(m, "checkout").map(|v| self.checkout(v, &join(path, "checkout"))).unwrap_or_default();
         let coverage = get(m, "coverage").and_then(|v| self.coverage(v, &join(path, "coverage")));
+        let outputs = get(m, "outputs").map(|v| self.env(v, &join(path, "outputs"))).unwrap_or_default();
 
         let steps = match get(m, "steps") {
             Some(v) => self.steps(v, &join(path, "steps")),
@@ -962,6 +963,7 @@ impl Reader {
             artifacts,
             caches,
             coverage,
+            outputs,
         })
     }
 

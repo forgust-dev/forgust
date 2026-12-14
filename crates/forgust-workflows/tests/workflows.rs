@@ -283,9 +283,7 @@ jobs:
     assert_eq!(keys, ["concurrency", "jobs.test.artifacts.reports.codequality", "jobs.deploy.environment"]);
 
     // valid, but planned only once the runner can run it
-    let wf = ok(
-        "on: push\ndefaults: { image: alpine }\njobs:\n  t:\n    steps:\n      - uses: docker://alpine:3\n      - run: echo ${{ needs.b.outputs.v }}\n",
-    );
+    let wf = ok("on: push\ndefaults: { image: alpine }\njobs:\n  t:\n    steps:\n      - uses: docker://alpine:3\n");
     let e = plan(&wf, &push("main")).unwrap_err();
     assert!(e.0.iter().all(|e| e.kind == ErrorKind::Unsupported), "{e}");
     let text = e.to_string();
@@ -293,7 +291,6 @@ jobs:
         text.contains(":6:9: jobs.t.steps[0].uses: not supported yet: `uses: docker://alpine:3`: container actions run in a later version"),
         "{text}"
     );
-    assert!(text.contains("`needs.b.outputs.v` (job outputs come in a later milestone)"), "{text}");
 }
 
 #[test]
@@ -930,4 +927,61 @@ jobs:
         "on: push\ndefaults: { image: alpine }\njobs:\n  t:\n    cache: [{ key: { files: [\"!/etc/x\"] }, paths: [t] }]\n    steps: [{ run: x }]\n",
     );
     assert!(e.to_string().contains("files to hash are in the workspace"), "{e}");
+}
+
+#[test]
+fn job_outputs_are_read_by_the_jobs_that_need_them() {
+    let wf = ok(r#"
+on: push
+defaults: { image: alpine }
+jobs:
+  build:
+    outputs: { version: "${{ steps.v.outputs.version }}", sha: "${{ sha }}" }
+    steps:
+      - id: v
+        run: echo "version=1.2.3" >> "$FORGUST_OUTPUT"
+  test:
+    needs: [build]
+    env: { VERSION: "${{ needs.build.outputs.version }}" }
+    steps:
+      - run: echo ${{ needs.build.result }}
+"#);
+    let jobs = plan(&wf, &push("main")).unwrap_or_else(|e| panic!("{e}"));
+    let build = jobs.iter().find(|j| j.name == "build").unwrap();
+    let outputs: Vec<&str> = build.outputs.iter().map(|o| o.name.as_str()).collect();
+    assert_eq!(outputs, ["version", "sha"]);
+    // what's known now is filled in; a step's output is left for the agent
+    assert_eq!(build.outputs[1].value, forgust_runner_protocol::job::Text::Plain("0123abcd".into()));
+    assert!(matches!(build.outputs[0].value, forgust_runner_protocol::job::Text::Parts(_)));
+    let test = jobs.iter().find(|j| j.name == "test").unwrap();
+    assert_eq!(test.runtime_env.len(), 1, "read once the job runs: {test:?}");
+    assert_eq!(
+        build
+            .clone()
+            .into_job(
+                forgust_runner_protocol::job::JobId(1),
+                1,
+                forgust_runner_protocol::job::ProjectRef { id: 1, path: "acme/app".into() },
+                "t".into()
+            )
+            .outputs
+            .len(),
+        2
+    );
+
+    // only a job it needs, and an output that job declares
+    let refused = |src: &str| plan(&ok(src), &push("main")).expect_err("refused").to_string();
+    let e = refused(
+        "on: push\ndefaults: { image: alpine }\njobs:\n  a: { steps: [{ run: x }] }\n  b: { steps: [{ run: \"echo ${{ needs.a.outputs.v }}\" }] }\n",
+    );
+    assert!(e.contains("doesn't need `a`"), "{e}");
+    let e = refused(
+        "on: push\ndefaults: { image: alpine }\njobs:\n  a: { steps: [{ run: x }] }\n  b: { needs: [a], steps: [{ run: \"echo ${{ needs.a.outputs.v }}\" }] }\n",
+    );
+    assert!(e.contains("no output `v`"), "{e}");
+    // an output reads only the job's own steps
+    let e = refused(
+        "on: push\ndefaults: { image: alpine }\njobs:\n  a: { outputs: { v: \"${{ steps.nope.outputs.x }}\" }, steps: [{ run: x }] }\n",
+    );
+    assert!(e.contains("`nope`"), "{e}");
 }

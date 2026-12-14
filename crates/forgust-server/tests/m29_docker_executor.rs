@@ -713,3 +713,54 @@ jobs:
     // kept between jobs; a runner's next start removes it, the test does now
     let _ = engine(&["network", "rm", &format!("forgust-runner-{runner_id}-jobs")]).await;
 }
+
+/// The step agent evaluates a job's `outputs:` once its steps ended, leaves
+/// out one holding a masked value, and the job that needs it reads them.
+#[sqlx::test(migrator = "forgust_db::MIGRATOR")]
+async fn job_outputs_go_to_the_jobs_that_need_them(pool: sqlx::PgPool) {
+    if !enabled() {
+        return;
+    }
+    let _engine = ENGINE.lock().await;
+    let srv = TestServer::start(pool).await;
+    let owner = srv.user("alice", false).await;
+    let (project, runner_id, token) = project_runner(&owner, "docker").await;
+    owner
+        .ok_post(&format!("/api/v1/projects/{project}/variables"), json!({ "key": "SECRET", "value": "s3cr3t-value-123", "masked": true }))
+        .await;
+    let _runner = DockerRunner::start(&srv, runner_id, &token).await;
+    let image = env_or("FORGUST_TEST_SERVICE_IMAGE", "valkey/valkey:9.2.0-alpine");
+    let workflow = format!(
+        r#"on: push
+defaults: {{ image: "{image}" }}
+jobs:
+  build:
+    checkout: false
+    outputs: {{ version: "${{{{ steps.v.outputs.version }}}}", leak: "${{{{ secrets.SECRET }}}}" }}
+    steps: [{{ id: v, run: "echo version=1.2.3 >> $FORGUST_OUTPUT" }}]
+  test:
+    needs: [build]
+    checkout: false
+    steps: [{{ run: "echo version ${{{{ needs.build.outputs.version }}}} leak [${{{{ needs.build.outputs.leak }}}}] ${{{{ needs.build.result }}}}" }}]
+"#
+    );
+    let work = srv.work_dir("app");
+    must(git(&work, &["init", "-q", "-b", "main"]).await);
+    commit_file(&work, ".forgust/workflows/ci.yml", &workflow, "ci").await;
+    must(git(&work, &["push", "-q", &srv.http_url("alice", "alice/app"), "main"]).await);
+    let test = eventually("the jobs to end", Duration::from_secs(120), || async {
+        let builds = sqlx::query_as::<_, (i64, String, String)>("SELECT id, name, status FROM ci_builds WHERE project_id = $1")
+            .bind(project)
+            .fetch_all(&srv.state.db)
+            .await
+            .unwrap();
+        (builds.len() == 2 && builds.iter().all(|(_, _, s)| s == "success" || s == "failed"))
+            .then(|| builds.into_iter().find(|(_, n, _)| n == "test").unwrap())
+    })
+    .await;
+    let log = owner.ok_get(&format!("/api/v1/projects/{project}/jobs/{}/trace", test.0)).await;
+    let log = plain_log(log["content"].as_str().unwrap());
+    assert_eq!(test.2, "success", "{log}");
+    assert!(log.contains("version 1.2.3 leak [] success"), "{log}");
+    assert!(!log.contains("s3cr3t-value-123"));
+}

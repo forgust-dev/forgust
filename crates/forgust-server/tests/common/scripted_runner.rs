@@ -26,7 +26,7 @@ pub struct RunningJob {
     pub job: Job,
     log: Log,
     base: String,
-    done: oneshot::Sender<Outcome>,
+    done: oneshot::Sender<(Outcome, std::collections::BTreeMap<String, String>)>,
 }
 
 impl RunningJob {
@@ -116,7 +116,13 @@ impl RunningJob {
 
     /// The job ends: the runner reports it.
     pub fn finish(self, outcome: Outcome) {
-        let _ = self.done.send(outcome);
+        let _ = self.done.send((outcome, Default::default()));
+    }
+
+    /// The job ends with these outputs (what its `outputs:` gave).
+    pub fn finish_with_outputs(self, outcome: Outcome, outputs: &[(&str, &str)]) {
+        let outputs = outputs.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect();
+        let _ = self.done.send((outcome, outputs));
     }
 }
 
@@ -144,8 +150,8 @@ impl Executor for Scripted {
             }
             tokio::select! {
                 o = outcome => match o {
-                    Ok(Outcome::Success) => JobResult::success(),
-                    Ok(Outcome::Failed) => JobResult::failed(FailureReason::ScriptFailure, Some(1)),
+                    Ok((Outcome::Success, outputs)) => JobResult { outputs, ..JobResult::success() },
+                    Ok((Outcome::Failed, outputs)) => JobResult { outputs, ..JobResult::failed(FailureReason::ScriptFailure, Some(1)) },
                     Err(_) => JobResult::failed(FailureReason::RunnerSystemFailure, None),
                 },
                 () = cancel.cancelled() => JobResult::canceled(),

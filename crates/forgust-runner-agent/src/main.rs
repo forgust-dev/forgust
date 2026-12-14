@@ -400,10 +400,15 @@ impl Agent {
     /// Log text the agent writes itself, masked: a step's name may hold a
     /// value an earlier step masked.
     fn log(&self, text: &str) {
+        self.out.log(&self.masked(text));
+    }
+
+    /// `text` with the job's secrets masked.
+    fn masked(&self, text: &str) -> Vec<u8> {
         let mut m = Masker::new(self.secrets.clone());
         let mut bytes = m.push(text.as_bytes());
         bytes.extend(m.finish());
-        self.out.log(&bytes);
+        bytes
     }
 
     fn run(&mut self) -> FromAgent {
@@ -460,11 +465,37 @@ impl Agent {
                 Err(e) => self.step(n, step, Err(e)),
             }
         }
-        match (self.canceled, self.failed) {
-            (true, _) => FromAgent::canceled(),
+        let done = match (self.canceled, self.failed) {
+            (true, _) => return FromAgent::canceled(),
             (false, Some(code)) => FromAgent::failed(FailureReason::ScriptFailure, code),
             (false, None) => FromAgent::success(),
+        };
+        match done {
+            FromAgent::Done { outcome, failure_reason, exit_code, .. } => {
+                FromAgent::Done { outcome, failure_reason, exit_code, outputs: self.job_outputs() }
+            }
+            other => other,
         }
+    }
+
+    /// The job's `outputs:`, evaluated once its steps ended. One that can't be
+    /// evaluated is said in the log and left out; one holding a masked value
+    /// too, as on GitHub: it would leave the job unmasked.
+    fn job_outputs(&self) -> std::collections::BTreeMap<String, String> {
+        let mut out = std::collections::BTreeMap::new();
+        for o in &self.job.outputs {
+            match self.render(&o.value, &self.env) {
+                Ok(v) => {
+                    if self.masked(&v) == v.as_bytes() {
+                        out.insert(o.name.clone(), v);
+                    } else {
+                        self.line(&format!("\x1b[33;1mThe output `{}` holds a masked value: left out\x1b[0m", o.name));
+                    }
+                }
+                Err(e) => self.line(&format!("\x1b[33;1mThe output `{}`: {e}\x1b[0m", o.name)),
+            }
+        }
+        out
     }
 
     /// Steps run as `spec` from now on; it gets the workspace.
@@ -1010,6 +1041,8 @@ impl Scope for RunScope<'_> {
             RuntimeRef::RunnerOs => text("Linux"),
             RuntimeRef::RunnerArch => text(runner_arch()),
             RuntimeRef::RunnerTemp => text(&std::env::temp_dir().display().to_string()),
+            RuntimeRef::NeedsOutput { job, name } => a.job.needs.get(job).and_then(|n| n.outputs.get(name)).map_or(Val::Null, |v| text(v)),
+            RuntimeRef::NeedsResult(job) => a.job.needs.get(job).map_or(Val::Null, |n| text(&n.result)),
         })
     }
 

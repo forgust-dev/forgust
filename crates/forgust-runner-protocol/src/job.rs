@@ -7,6 +7,8 @@
 //! the file side (packing or unpacking the workspace's files, as the steps'
 //! user) and the runner the rest (storage and the network).
 
+use std::collections::BTreeMap;
+
 use serde::{Deserialize, Serialize};
 
 use crate::agent::FetchKind;
@@ -60,6 +62,23 @@ pub struct Job {
     /// The server checks the job's own; the runner, those they call.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub action_sources: Vec<String>,
+    /// The job's `outputs:`, evaluated by the agent once the steps ended
+    /// (an output holding a masked value is dropped).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub outputs: Vec<StepVar>,
+    /// The jobs it needs, by key: how each ended and its outputs
+    /// (`needs.<job>.result`, `needs.<job>.outputs.NAME`).
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub needs: BTreeMap<String, Need>,
+}
+
+/// A job another one needs, as that one sees it.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Need {
+    /// `success`, `failure`, `cancelled` or `skipped`, as GitHub says.
+    pub result: String,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub outputs: BTreeMap<String, String>,
 }
 
 /// Most functions a job pulls from registries (distinct references, nested
@@ -600,6 +619,8 @@ mod tests {
             ],
             registry_credentials: vec![],
             action_sources: vec![],
+            outputs: vec![],
+            needs: Default::default(),
         }
     }
 

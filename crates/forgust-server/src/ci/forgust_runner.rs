@@ -584,6 +584,13 @@ impl Session {
         if f.log_offset > b.trace_size.max(0) as u64 {
             tracing::warn!(job = b.id, have = b.trace_size, sent = f.log_offset, "job finished with part of its log missing");
         }
+        // before its end is recorded: the jobs that need it are handed out then
+        if !f.outputs.is_empty()
+            && crate::ci::workflows::planned_job(&b).is_some()
+            && let Err(e) = forgust_db::ci::set_build_outputs(&self.state.db, b.id, &crate::ci::workflows::bounded_outputs(f.outputs)).await
+        {
+            tracing::warn!(job = b.id, error = %e, "job outputs not kept");
+        }
         let reason = |r: FailureReason| serde_json::to_value(r).ok().and_then(|v| v.as_str().map(str::to_owned));
         let (status, why) = match f.outcome {
             Outcome::Success => ("success", None),

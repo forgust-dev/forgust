@@ -575,6 +575,7 @@ pub async fn runner_job(
     env.extend(pipeline_vars.into_iter().map(|(name, value)| EnvVar { name, value, masked: false, file: false }));
 
     let cache_files = planned.cache_files.clone();
+    let needs = if planned.needs.is_empty() { Default::default() } else { needs_of(state, build, &planned.needs).await? };
     let mut job =
         planned.into_job(JobId(build.id), pipeline.id, ProjectRef { id: project.id, path: project.full_path.clone() }, token.to_owned());
     // the runner's own limit may have shortened it at claim time
@@ -590,8 +591,64 @@ pub async fn runner_job(
         s.image.credentials = credentials_for(&job.registry_credentials, &s.image.name);
     }
     job.action_sources = state.cfg.ci.action_sources.clone();
+    job.needs = needs;
     resolve_transfers(state, &mut job, build, &pipeline, &cache_files).await?;
     Ok(job)
+}
+
+/// Most outputs a job keeps, and their sizes (GitHub's 1 MiB in all).
+const MAX_OUTPUTS: usize = 64;
+const MAX_OUTPUT_BYTES: usize = 64 * 1024;
+const MAX_OUTPUTS_BYTES: usize = 1024 * 1024;
+
+/// The outputs a runner reported, within bounds: the first ones by name,
+/// each value whole or left out.
+pub fn bounded_outputs(outputs: std::collections::BTreeMap<String, String>) -> serde_json::Value {
+    let mut kept = serde_json::Map::new();
+    let mut total = 0;
+    for (k, v) in outputs.into_iter().take(MAX_OUTPUTS) {
+        if k.len() > 256 || v.len() > MAX_OUTPUT_BYTES || total + v.len() > MAX_OUTPUTS_BYTES {
+            continue;
+        }
+        total += v.len();
+        kept.insert(k, v.into());
+    }
+    serde_json::Value::Object(kept)
+}
+
+/// What `needs.<job>` reads for the jobs `build` needs (by name), by their
+/// key: the latest try of each; a matrix's jobs as one, failed when one
+/// failed, their outputs merged (GitHub's rules).
+async fn needs_of(
+    state: &AppState,
+    build: &Build,
+    needs: &[String],
+) -> anyhow::Result<std::collections::BTreeMap<String, forgust_runner_protocol::job::Need>> {
+    use forgust_runner_protocol::job::Need;
+    let (builds, outputs) = tokio::try_join!(
+        forgust_db::ci::builds_of_pipeline(&state.db, build.pipeline_id),
+        forgust_db::ci::pipeline_outputs(&state.db, build.pipeline_id),
+    )?;
+    let outputs: std::collections::HashMap<i64, serde_json::Value> = outputs.into_iter().collect();
+    let rank = |r: &str| ["success", "skipped", "cancelled", "failure"].iter().position(|x| *x == r).unwrap_or(0);
+    let mut out: std::collections::BTreeMap<String, Need> = Default::default();
+    for b in builds.iter().filter(|b| !b.retried && needs.contains(&b.name)) {
+        let Some(key) = planned_job(b).map(|p| p.key) else { continue };
+        let result = match b.status.as_str() {
+            "success" => "success",
+            "failed" => "failure",
+            "canceled" | "canceling" => "cancelled",
+            _ => "skipped",
+        };
+        let need = out.entry(key).or_insert_with(|| Need { result: result.into(), outputs: Default::default() });
+        if rank(result) > rank(&need.result) {
+            need.result = result.into();
+        }
+        if let Some(o) = outputs.get(&b.id).and_then(|o| o.as_object()) {
+            need.outputs.extend(o.iter().filter_map(|(k, v)| Some((k.clone(), v.as_str()?.to_owned()))));
+        }
+    }
+    Ok(out)
 }
 
 /// The variables GitHub's actions read (`GITHUB_*`), with Forgust's values:

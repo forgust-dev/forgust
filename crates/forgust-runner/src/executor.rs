@@ -18,19 +18,21 @@ pub struct JobResult {
     pub failure_reason: Option<FailureReason>,
     /// Exit code of the step that failed the job, if it was a script.
     pub exit_code: Option<i32>,
+    /// The job's outputs.
+    pub outputs: std::collections::BTreeMap<String, String>,
 }
 
 impl JobResult {
     pub fn success() -> Self {
-        Self { outcome: Outcome::Success, failure_reason: None, exit_code: None }
+        Self { outcome: Outcome::Success, failure_reason: None, exit_code: None, outputs: Default::default() }
     }
 
     pub fn failed(reason: FailureReason, exit_code: Option<i32>) -> Self {
-        Self { outcome: Outcome::Failed, failure_reason: Some(reason), exit_code }
+        Self { outcome: Outcome::Failed, failure_reason: Some(reason), exit_code, outputs: Default::default() }
     }
 
     pub fn canceled() -> Self {
-        Self { outcome: Outcome::Canceled, failure_reason: None, exit_code: None }
+        Self { outcome: Outcome::Canceled, failure_reason: None, exit_code: None, outputs: Default::default() }
     }
 }
 

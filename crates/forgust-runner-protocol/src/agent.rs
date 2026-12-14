@@ -117,6 +117,12 @@ pub struct AgentJob {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub user: Option<String>,
     pub steps: Vec<Step>,
+    /// The job's outputs, to evaluate once the steps ended.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub outputs: Vec<crate::job::StepVar>,
+    /// The jobs it needs: what `needs.<job>` reads.
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub needs: std::collections::BTreeMap<String, crate::job::Need>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -158,20 +164,23 @@ pub enum FromAgent {
         failure_reason: Option<FailureReason>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         exit_code: Option<i32>,
+        /// The job's outputs, evaluated.
+        #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+        outputs: std::collections::BTreeMap<String, String>,
     },
 }
 
 impl FromAgent {
     pub fn success() -> Self {
-        Self::Done { outcome: Outcome::Success, failure_reason: None, exit_code: None }
+        Self::Done { outcome: Outcome::Success, failure_reason: None, exit_code: None, outputs: Default::default() }
     }
 
     pub fn failed(reason: FailureReason, exit_code: Option<i32>) -> Self {
-        Self::Done { outcome: Outcome::Failed, failure_reason: Some(reason), exit_code }
+        Self::Done { outcome: Outcome::Failed, failure_reason: Some(reason), exit_code, outputs: Default::default() }
     }
 
     pub fn canceled() -> Self {
-        Self::Done { outcome: Outcome::Canceled, failure_reason: None, exit_code: None }
+        Self::Done { outcome: Outcome::Canceled, failure_reason: None, exit_code: None, outputs: Default::default() }
     }
 }
 
@@ -282,7 +291,12 @@ mod tests {
             serde_json::to_string(&ToAgent::TransferDone { ok: true, matched_key: Some("deps-".into()) }).unwrap(),
             r#"{"type":"transfer_done","ok":true,"matched_key":"deps-"}"#
         );
-        let done = FromAgent::Done { outcome: Outcome::Failed, failure_reason: Some(FailureReason::ScriptFailure), exit_code: Some(2) };
+        let done = FromAgent::Done {
+            outcome: Outcome::Failed,
+            failure_reason: Some(FailureReason::ScriptFailure),
+            exit_code: Some(2),
+            outputs: Default::default(),
+        };
         assert_eq!(
             serde_json::to_value(&done).unwrap(),
             serde_json::json!({"type":"done","outcome":"failed","failure_reason":"script_failure","exit_code":2})

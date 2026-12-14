@@ -157,6 +157,9 @@ pub struct Job {
     pub caches: Vec<CacheSpec>,
     /// GitLab's `coverage: '/regex/'`, read from the job's log.
     pub coverage: Option<String>,
+    /// `outputs:`: values the jobs that need it read
+    /// (`needs.<job>.outputs.NAME`), evaluated once its steps ended.
+    pub outputs: Vec<(String, Text)>,
 }
 
 /// When a job's artifacts are uploaded or its cache saved, by how it went.

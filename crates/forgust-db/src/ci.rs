@@ -1315,6 +1315,22 @@ pub async fn build_phases(e: impl PgExecutor<'_>, id: i64) -> Result<Option<serd
     Ok(sqlx::query_scalar!("SELECT phases FROM ci_builds WHERE id = $1", id).fetch_optional(e).await?.flatten())
 }
 
+/// Keep a workflow job's outputs (an object of strings).
+pub async fn set_build_outputs(e: impl PgExecutor<'_>, id: i64, outputs: &serde_json::Value) -> Result<()> {
+    sqlx::query!("UPDATE ci_builds SET outputs = $2 WHERE id = $1", id, outputs).execute(e).await?;
+    Ok(())
+}
+
+/// The outputs of a pipeline's jobs that reported some, by job id.
+pub async fn pipeline_outputs(e: impl PgExecutor<'_>, pipeline_id: i64) -> Result<Vec<(i64, serde_json::Value)>> {
+    Ok(sqlx::query!(r#"SELECT id, outputs AS "outputs!" FROM ci_builds WHERE pipeline_id = $1 AND outputs IS NOT NULL"#, pipeline_id)
+        .fetch_all(e)
+        .await?
+        .into_iter()
+        .map(|r| (r.id, r.outputs))
+        .collect())
+}
+
 pub async fn touch_build(e: impl PgExecutor<'_>, id: i64) -> Result<()> {
     sqlx::query!("UPDATE ci_builds SET contacted_at = now() WHERE id = $1", id).execute(e).await?;
     Ok(())

@@ -248,6 +248,11 @@ pub enum RuntimeRef<'a> {
     RunnerTemp,
     /// `github.token`
     Token,
+    /// `needs.<job>.outputs.NAME`: an output of a job this one needs
+    NeedsOutput { job: &'a str, name: &'a str },
+    /// `needs.<job>.result`: how that job ended (`success`, `failure`,
+    /// `cancelled`, `skipped`)
+    NeedsResult(&'a str),
 }
 
 impl<'a> RuntimeRef<'a> {
@@ -270,9 +275,19 @@ impl<'a> RuntimeRef<'a> {
             ["runner", "temp"] => RuntimeRef::RunnerTemp,
             ["runner", ..] => return invalid("`runner` has `os`, `arch` and `temp`".into()),
             ["github", "token"] => RuntimeRef::Token,
-            ["needs", ..] => return Err(EvalError::Unsupported(format!("`{}` (job outputs come in a later milestone)", p.join(".")))),
+            ["needs", job, "outputs", name] => RuntimeRef::NeedsOutput { job, name },
+            ["needs", job, "result"] => RuntimeRef::NeedsResult(job),
+            ["needs", ..] => return invalid(format!("`{}`: a job it needs has `outputs.NAME` and `result`", p.join("."))),
             _ => return invalid(format!("`{}` is not known while the job runs", p.join("."))),
         })
+    }
+
+    /// The job of `needs` it reads, if any.
+    pub fn needed_job(&self) -> Option<&'a str> {
+        match *self {
+            RuntimeRef::NeedsOutput { job, .. } | RuntimeRef::NeedsResult(job) => Some(job),
+            _ => None,
+        }
     }
 
     /// The step it reads, if any.
@@ -888,7 +903,9 @@ mod tests {
         assert_eq!(RuntimeRef::of(&p).unwrap().step(), Some("a"));
         assert_eq!(RuntimeRef::of(&path("github.token")), Ok(RuntimeRef::Token));
         assert!(matches!(RuntimeRef::of(&path("steps.a.result")), Err(EvalError::Invalid(m)) if m.contains("outputs.NAME")));
-        assert!(matches!(RuntimeRef::of(&path("needs.b.outputs.x")), Err(EvalError::Unsupported(_))));
+        assert_eq!(RuntimeRef::of(&path("needs.b.outputs.x")).unwrap(), RuntimeRef::NeedsOutput { job: "b", name: "x" });
+        assert_eq!(RuntimeRef::of(&path("needs.b.result")).unwrap(), RuntimeRef::NeedsResult("b"));
+        assert!(matches!(RuntimeRef::of(&path("needs.b")), Err(EvalError::Invalid(_))));
     }
 
     #[test]

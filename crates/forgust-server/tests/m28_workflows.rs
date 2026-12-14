@@ -298,3 +298,43 @@ async fn coverage_and_security_reports_of_a_workflow_job(pool: sqlx::PgPool) {
     let found = owner.ok_get(&format!("/api/v1/projects/{project}/security/findings")).await;
     assert!(found["counts"]["high"].as_i64().unwrap_or(0) > 0, "{found}");
 }
+
+/// A job's outputs reach the jobs that need it, with how it ended, by its key
+/// (a matrix's jobs as one).
+#[sqlx::test(migrator = "forgust_db::MIGRATOR")]
+async fn job_outputs_reach_the_jobs_that_need_them(pool: sqlx::PgPool) {
+    let srv = TestServer::start(pool).await;
+    let owner = srv.user("alice", false).await;
+    let (_, runner_id, token) = project_runner(&owner, "forgust").await;
+    let mut runner = ScriptedRunner::start(&srv, runner_id, &token).await;
+    let work = srv.work_dir("app");
+    must(git(&work, &["init", "-q", "-b", "main"]).await);
+    let ci = r#"on: push
+defaults: { image: alpine }
+jobs:
+  build:
+    matrix: { arch: [amd64, arm64] }
+    outputs: { version: "${{ steps.v.outputs.version }}" }
+    steps: [{ id: v, run: echo version=1.2.3 >> $FORGUST_OUTPUT }]
+  test:
+    needs: [build]
+    env: { VERSION: "${{ needs.build.outputs.version }}" }
+    steps: [{ run: "echo $VERSION ${{ needs.build.result }}" }]
+"#;
+    commit_file(&work, ".forgust/workflows/ci.yml", ci, "ci").await;
+    must(git(&work, &["push", "-q", &srv.http_url("alice", "alice/app"), "main"]).await);
+
+    for _ in 0..2 {
+        let build = runner.next().await;
+        assert_eq!(build.job.outputs.len(), 1, "the agent evaluates them: {:?}", build.job.outputs);
+        let arch = if build.job.name.contains("amd64") { "amd64" } else { "arm64" };
+        build.finish_with_outputs(Outcome::Success, &[("version", "1.2.3"), ("arch", arch)]);
+    }
+    let test = runner.next().await;
+    assert_eq!(test.job.name, "test");
+    let need = test.job.needs.get("build").unwrap_or_else(|| panic!("{:?}", test.job.needs));
+    assert_eq!(need.result, "success");
+    assert_eq!(need.outputs.get("version").map(String::as_str), Some("1.2.3"));
+    assert!(need.outputs.contains_key("arch"), "the matrix's outputs merged: {need:?}");
+    test.complete(&srv, &[], Outcome::Success).await;
+}

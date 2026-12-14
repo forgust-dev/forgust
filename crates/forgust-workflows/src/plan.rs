@@ -141,6 +141,9 @@ pub struct PlannedJob {
     /// GitLab's `coverage: '/regex/'`: the server reads the log with it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub coverage: Option<String>,
+    /// `outputs:`, for the agent to evaluate once the steps ended.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub outputs: Vec<StepVar>,
 }
 
 impl PlannedJob {
@@ -158,9 +161,11 @@ impl PlannedJob {
             env: self.env,
             runtime_env: self.runtime_env,
             steps: self.steps,
+            outputs: self.outputs,
             // the server adds them
             registry_credentials: vec![],
             action_sources: vec![],
+            needs: Default::default(),
         }
     }
 }
@@ -286,6 +291,9 @@ pub(crate) struct Planner<'a> {
     pub(crate) ctx: &'a Context,
     pub(crate) inputs: IndexMap<String, String>,
     pub(crate) errs: Vec<Error>,
+    /// The jobs the job being planned needs, each with the outputs it
+    /// declares: what its `needs.<job>` may read.
+    pub(crate) needs: Vec<(String, Vec<String>)>,
 }
 
 impl Planner<'_> {
@@ -313,6 +321,7 @@ impl Planner<'_> {
     /// A text for the step agent: what is known now filled in, runtime
     /// expressions checked (against what `reads` allows) and kept as source.
     fn runtime_text(&mut self, t: &Text, matrix: Option<&[(String, String)]>, reads: Reads) -> Option<proto::Text> {
+        let needs = self.needs.clone();
         let filled = expr::template(&t.value).map_err(EvalError::Invalid).and_then(|parts| {
             parts
                 .into_iter()
@@ -323,8 +332,8 @@ impl Planner<'_> {
                             "`{}` is only known while the job runs, and this value is decided when the pipeline is created",
                             expr.runtime_part().unwrap_or(src)
                         ))),
-                        (Moment::Runtime, Reads::Job) => check_runtime(&expr, None, false).map(|()| Piece::Expr(src)),
-                        (Moment::Runtime, Reads::Steps(ids)) => check_runtime(&expr, Some(ids), false).map(|()| Piece::Expr(src)),
+                        (Moment::Runtime, Reads::Job) => check_runtime(&expr, None, false, &needs).map(|()| Piece::Expr(src)),
+                        (Moment::Runtime, Reads::Steps(ids)) => check_runtime(&expr, Some(ids), false, &needs).map(|()| Piece::Expr(src)),
                         _ => expr::eval(&expr, &self.scope(matrix)).map(|v| Piece::Text(v.to_string())),
                     },
                 })
@@ -360,7 +369,7 @@ impl Planner<'_> {
             (Some("always"), _) => Ok(Cond::Status(When::Always)),
             (_, Err(e)) => Err(EvalError::Invalid(e)),
             (_, Ok(Moment::Runtime)) => match steps {
-                Some(_) => check_runtime(&c.expr, steps, true).map(|()| Cond::Runtime(c.src.clone())),
+                Some(_) => check_runtime(&c.expr, steps, true, &self.needs).map(|()| Cond::Runtime(c.src.clone())),
                 // a job's: the parser lets only the status calls through
                 None => Err(EvalError::Unsupported(format!("`{}` in a job's `if:`", c.expr.runtime_part().unwrap_or_default()))),
             },
@@ -385,6 +394,12 @@ impl Planner<'_> {
     }
 
     fn job(&mut self, job: &Job, combo: Option<&[(String, String)]>) -> Option<(PlannedJob, Option<When>, Shimmed)> {
+        let wf = self.wf;
+        self.needs = job
+            .needs
+            .iter()
+            .map(|(k, _)| (k.clone(), wf.jobs.get(k).map(|j| j.outputs.iter().map(|(n, _)| n.clone()).collect()).unwrap_or_default()))
+            .collect();
         let path = format!("jobs.{}", job.key);
         let mut status_when = None;
         if let Some(c) = &job.condition {
@@ -467,8 +482,16 @@ impl Planner<'_> {
             }
         }
 
+        // read once the steps ended: every step's outputs
+        let ids: Vec<String> = job.steps.iter().chain(&job.after).filter_map(|s| s.id.clone()).collect();
+        let outputs: Vec<StepVar> = job
+            .outputs
+            .iter()
+            .filter_map(|(k, t)| self.runtime_text(t, combo, Reads::Steps(&ids)).map(|value| StepVar { name: k.clone(), value }))
+            .collect();
+
         let mut steps = Vec::new();
-        let mut taken: Vec<String> = job.steps.iter().chain(&job.after).filter_map(|s| s.id.clone()).collect();
+        let mut taken = ids;
         let checks_out = job
             .steps
             .iter()
@@ -576,6 +599,7 @@ impl Planner<'_> {
             steps,
             cache_files,
             coverage: job.coverage.clone(),
+            outputs,
         };
         Some((planned, status_when, Shimmed { downloads: shimmed.downloads, uploaded }))
     }
@@ -767,7 +791,7 @@ pub fn plan(wf: &Workflow, ctx: &Context) -> Result<Vec<PlannedJob>, Errors> {
     };
     let inputs = resolve_inputs(wf, &ctx.inputs, ctx.event == Event::Manual)
         .map_err(|e| with_file(vec![Error::invalid(Pos::START, "on.manual.inputs", e)]))?;
-    let mut p = Planner { wf, ctx, inputs, errs: Vec::new() };
+    let mut p = Planner { wf, ctx, inputs, errs: Vec::new(), needs: Vec::new() };
 
     // needs first: the parser refused cycles, so this ends
     let mut order: Vec<&Job> = Vec::with_capacity(wf.jobs.len());
@@ -936,7 +960,7 @@ enum Cond {
 /// Whether the step agent can evaluate a runtime expression: the contexts
 /// it fills, read the way it fills them. `steps` are the ids of the earlier
 /// steps (None: none can be read here); status calls only in an `if:`.
-fn check_runtime(e: &Expr, steps: Option<&[String]>, in_if: bool) -> Result<(), EvalError> {
+fn check_runtime(e: &Expr, steps: Option<&[String]>, in_if: bool, needs: &[(String, Vec<String>)]) -> Result<(), EvalError> {
     let mut found = Ok(());
     e.walk(&mut |x| {
         if found.is_err() {
@@ -946,15 +970,27 @@ fn check_runtime(e: &Expr, steps: Option<&[String]>, in_if: bool) -> Result<(), 
             Expr::Call(f, _) if expr::STATUS_FUNCTIONS.contains(&f.as_str()) && !in_if => {
                 Err(EvalError::Invalid(format!("`{f}()` is for `if:`")))
             }
-            Expr::Ctx(path) => check_runtime_path(path, steps),
+            Expr::Ctx(path) => check_runtime_path(path, steps, needs),
             _ => Ok(()),
         };
     });
     found
 }
 
-fn check_runtime_path(path: &[String], steps: Option<&[String]>) -> Result<(), EvalError> {
-    let Some(step) = expr::RuntimeRef::of(path)?.step() else { return Ok(()) };
+fn check_runtime_path(path: &[String], steps: Option<&[String]>, needs: &[(String, Vec<String>)]) -> Result<(), EvalError> {
+    let r = expr::RuntimeRef::of(path)?;
+    if let Some(job) = r.needed_job() {
+        let Some((_, outputs)) = needs.iter().find(|(k, _)| k == job) else {
+            return Err(EvalError::Invalid(format!("this job doesn't need `{job}`: add it to `needs:` to read `needs.{job}`")));
+        };
+        if let expr::RuntimeRef::NeedsOutput { name, .. } = r
+            && !outputs.iter().any(|o| o == name)
+        {
+            return Err(EvalError::Invalid(format!("`{job}` has no output `{name}`: declare it in its `outputs:`")));
+        }
+        return Ok(());
+    }
+    let Some(step) = r.step() else { return Ok(()) };
     match steps {
         None => Err(EvalError::Invalid("`steps` can only be read by a step".into())),
         Some(ids) if !ids.iter().any(|i| i == step) => {

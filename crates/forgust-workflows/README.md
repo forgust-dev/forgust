@@ -124,6 +124,7 @@ later version.
 | `after` | Steps run after `steps` whatever happened, even when the job failed or was canceled. |
 | `artifacts` | Files to keep: `{ paths, exclude, when, expire-in, reports }`. |
 | `cache` | Files kept between pipelines: one `{ key, paths, exclude, policy, when }`, or a list of up to 4. |
+| `outputs` | Values the jobs that need it read as `needs.<job>.outputs.NAME` (below). |
 | `coverage` | GitLab's `'/regex/'`: the job's coverage, from the last line of its log that matches (the last group when it has groups). |
 
 A service with `health: { cmd, interval, timeout, retries, start-period }`
@@ -283,12 +284,31 @@ expression can't mix them with the ones above.
 | `secrets.NAME` | A masked CI variable; `secrets.GITHUB_TOKEN` is the job token. |
 | `job.status` | `success`, `failure` or `cancelled`. |
 | `runner.os`, `runner.arch`, `runner.temp` | `Linux`; `X64` or `ARM64`; a temporary directory. |
+| `needs.<job>.outputs.NAME` | An output of a job this one needs (its `outputs:`). |
+| `needs.<job>.result` | How that job ended: `success`, `failure`, `cancelled` or `skipped`; a matrix's jobs as one. |
 | `success()`, `failure()`, `always()`, `cancelled()` | In `if:`. |
 
 They're checked when the pipeline is created (a `steps.<id>` must be an
 earlier step of the job), and their values never leave the job: a secret
-stays `[MASKED]` in the log. `needs.<job>.outputs` comes in a later
-version.
+stays `[MASKED]` in the log.
+
+A job passes values on with `outputs:`, evaluated once its steps ended;
+the jobs that list it in `needs` read them. An output holding a masked
+value is left out, as on GitHub. A matrix's jobs give one set of outputs
+(the last one's value of each).
+
+```yaml
+jobs:
+  build:
+    outputs: { version: "${{ steps.v.outputs.version }}" }
+    steps:
+      - id: v
+        run: echo "version=$(cat VERSION)" >> "$FORGUST_OUTPUT"
+  deploy:
+    needs: [build]
+    steps:
+      - run: ./deploy ${{ needs.build.outputs.version }}
+```
 
 ### Step files and workflow commands
 
