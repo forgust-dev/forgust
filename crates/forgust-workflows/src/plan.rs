@@ -144,6 +144,28 @@ pub struct PlannedJob {
     /// `outputs:`, for the agent to evaluate once the steps ended.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub outputs: Vec<StepVar>,
+    /// Where it deploys, its name and URL decided.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub environment: Option<PlannedEnvironment>,
+    /// OIDC tokens to sign for it: (variable, audiences).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub id_tokens: Vec<(String, Vec<String>)>,
+}
+
+/// A job's environment, as the server's deployments take it (GitLab's fields).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PlannedEnvironment {
+    pub name: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub url: Option<String>,
+    pub action: String,
+    /// The name of the job that stops it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub on_stop: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub auto_stop_in: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub deployment_tier: Option<String>,
 }
 
 impl PlannedJob {
@@ -318,6 +340,15 @@ impl Planner<'_> {
         }
     }
 
+    /// [`Self::render`] of a text that may be absent: None when it can't be
+    /// rendered (the error is kept), `Some(None)` when there is none.
+    fn render_opt(&mut self, t: Option<&Text>, matrix: Option<&[(String, String)]>) -> Option<Option<String>> {
+        match t {
+            Some(t) => self.render(t, matrix).map(Some),
+            None => Some(None),
+        }
+    }
+
     /// A text for the step agent: what is known now filled in, runtime
     /// expressions checked (against what `reads` allows) and kept as source.
     fn runtime_text(&mut self, t: &Text, matrix: Option<&[(String, String)]>, reads: Reads) -> Option<proto::Text> {
@@ -482,6 +513,25 @@ impl Planner<'_> {
             }
         }
 
+        let environment = match &job.environment {
+            None => None,
+            Some(e) => {
+                let name = self.render(&e.name, combo)?;
+                if name.trim().is_empty() {
+                    self.errs.push(Error::invalid(e.pos, &e.name.path, "the environment's name is empty"));
+                    return None;
+                }
+                let url = self.render_opt(e.url.as_ref(), combo)?;
+                Some(PlannedEnvironment {
+                    name,
+                    url,
+                    action: e.action.clone(),
+                    on_stop: e.on_stop.clone(),
+                    auto_stop_in: e.auto_stop_in.clone(),
+                    deployment_tier: e.deployment_tier.clone(),
+                })
+            }
+        };
         // read once the steps ended: every step's outputs
         let ids: Vec<String> = job.steps.iter().chain(&job.after).filter_map(|s| s.id.clone()).collect();
         let outputs: Vec<StepVar> = job
@@ -600,6 +650,8 @@ impl Planner<'_> {
             cache_files,
             coverage: job.coverage.clone(),
             outputs,
+            environment,
+            id_tokens: job.id_tokens.clone(),
         };
         Some((planned, status_when, Shimmed { downloads: shimmed.downloads, uploaded }))
     }

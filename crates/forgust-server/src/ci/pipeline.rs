@@ -938,7 +938,7 @@ pub async fn retry_job(state: &AppState, build: &Build, user_id: Option<i64>) ->
         },
     )
     .await?;
-    if let Some(env) = StoredSpec::of(&b).ok().and_then(|s| s.job.environment) {
+    if let Some(env) = crate::ci::environments::env_of(&b) {
         let project = forgust_db::projects::find(&mut *tx, b.project_id).await?.context("project vanished")?;
         crate::ci::environments::on_job_created(
             &mut tx,

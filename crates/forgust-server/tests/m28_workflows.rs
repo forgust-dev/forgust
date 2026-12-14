@@ -338,3 +338,64 @@ jobs:
     assert!(need.outputs.contains_key("arch"), "the matrix's outputs merged: {need:?}");
     test.complete(&srv, &[], Outcome::Success).await;
 }
+
+/// A workflow job's `environment:` deploys as a `.gitlab-ci.yml` job's does
+/// (its variables, its deployment, its stop job), and its `id-tokens` are
+/// OIDC tokens that name the environment.
+#[sqlx::test(migrator = "forgust_db::MIGRATOR")]
+async fn environments_and_id_tokens_of_a_workflow(pool: sqlx::PgPool) {
+    use base64::Engine as _;
+    let srv = TestServer::start(pool).await;
+    let owner = srv.user("alice", false).await;
+    let (project, runner_id, token) = project_runner(&owner, "forgust").await;
+    let mut runner = ScriptedRunner::start(&srv, runner_id, &token).await;
+    let work = srv.work_dir("app");
+    must(git(&work, &["init", "-q", "-b", "main"]).await);
+    let ci = r#"on: push
+defaults: { image: alpine }
+jobs:
+  deploy:
+    environment: { name: "review/${{ ref }}", url: "https://${{ ref }}.example.com", on-stop: stop, auto-stop-in: 1 week }
+    id-tokens: { CLOUD_TOKEN: { aud: https://cloud.example } }
+    steps: [{ run: ./deploy }]
+  stop:
+    name: Stop the review app
+    environment: { name: "review/${{ ref }}", action: stop }
+    when: manual
+    steps: [{ run: ./teardown }]
+"#;
+    commit_file(&work, ".forgust/workflows/ci.yml", ci, "ci").await;
+    must(git(&work, &["push", "-q", &srv.http_url("alice", "alice/app"), "main"]).await);
+
+    let job = runner.next().await;
+    assert_eq!(job.job.name, "deploy");
+    assert_eq!(job.value("CI_ENVIRONMENT_NAME"), Some("review/main"));
+    assert_eq!(job.value("CI_ENVIRONMENT_URL"), Some("https://main.example.com"));
+    assert_eq!(job.value("CI_ENVIRONMENT_ACTION"), Some("start"));
+    assert!(job.masked("CLOUD_TOKEN"));
+    let jwt = job.get("CLOUD_TOKEN").unwrap();
+    let claims: serde_json::Value =
+        serde_json::from_slice(&base64::engine::general_purpose::URL_SAFE_NO_PAD.decode(jwt.split('.').nth(1).unwrap()).unwrap()).unwrap();
+    assert_eq!((claims["aud"].as_str(), claims["environment"].as_str()), (Some("https://cloud.example"), Some("review/main")), "{claims}");
+    // running once the server marked the job started, a moment after handing it out
+    eventually("the deployment to run", std::time::Duration::from_secs(10), || async {
+        let envs = owner.ok_get(&format!("/api/v1/projects/{project}/environments")).await;
+        (envs[0]["name"] == "review/main" && envs[0]["last_deployment"]["status"] == "running").then_some(())
+    })
+    .await;
+    let id = job.job.id.0;
+    job.complete(&srv, &[], Outcome::Success).await;
+    let envs = owner.ok_get(&format!("/api/v1/projects/{project}/environments")).await;
+    let env = &envs[0];
+    assert_eq!((env["state"].as_str(), env["external_url"].as_str()), (Some("available"), Some("https://main.example.com")));
+    assert!(env["auto_stop_at"].is_string() && env["stop_build_id"].is_i64(), "{env}");
+    let eid = env["id"].as_i64().unwrap();
+    assert_eq!(owner.ok_get(&format!("/api/v1/projects/{project}/jobs/{id}")).await["environment"]["id"], eid);
+
+    // stopping it runs the stop job
+    owner.ok_post(&format!("/api/v1/projects/{project}/environments/{eid}/stop"), json!({})).await;
+    let stop = runner.next().await;
+    assert_eq!((stop.job.name.as_str(), stop.value("CI_ENVIRONMENT_ACTION")), ("Stop the review app", Some("stop")));
+    stop.complete(&srv, &[], Outcome::Success).await;
+    assert_eq!(owner.ok_get(&format!("/api/v1/projects/{project}/environments/{eid}")).await["state"], "stopped");
+}

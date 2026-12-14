@@ -467,7 +467,7 @@ impl From<&Build> for JobDto {
             queued_duration,
             trace_size: b.trace_size,
             bridge: spec.as_ref().is_some_and(|s| s.job.trigger.is_some()),
-            environment: spec.as_ref().and_then(|s| s.job.environment.as_ref()).map(|e| JobEnvironment {
+            environment: crate::ci::environments::env_of(b).as_ref().map(|e| JobEnvironment {
                 id: None,
                 name: e.name.clone(),
                 action: e.action.clone(),

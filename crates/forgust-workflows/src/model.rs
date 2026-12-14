@@ -160,6 +160,27 @@ pub struct Job {
     /// `outputs:`: values the jobs that need it read
     /// (`needs.<job>.outputs.NAME`), evaluated once its steps ended.
     pub outputs: Vec<(String, Text)>,
+    /// `environment:`: the job deploys to it (GitLab's fields).
+    pub environment: Option<EnvironmentSpec>,
+    /// `id-tokens:`: OIDC tokens the server signs for the job, by variable
+    /// name, each with its audiences.
+    pub id_tokens: Vec<(String, Vec<String>)>,
+}
+
+/// GitLab's `environment:`, in kebab-case.
+#[derive(Debug, Clone, PartialEq)]
+pub struct EnvironmentSpec {
+    pub pos: Pos,
+    pub name: Text,
+    pub url: Option<Text>,
+    /// `start` (default), `prepare`, `stop`, `verify` or `access`.
+    pub action: String,
+    /// The job (its key) that stops the environment.
+    pub on_stop: Option<String>,
+    /// As written (`1 week`), checked.
+    pub auto_stop_in: Option<String>,
+    /// `production`, `staging`, `testing`, `development` or `other`.
+    pub deployment_tier: Option<String>,
 }
 
 /// When a job's artifacts are uploaded or its cache saved, by how it went.

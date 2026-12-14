@@ -454,6 +454,7 @@ impl Reader {
             }
         }
         self.check_needs(&jobs);
+        self.check_on_stop(&jobs);
         Some(Workflow { file: file.to_owned(), name, on, env, defaults, jobs })
     }
 
@@ -779,12 +780,12 @@ impl Reader {
                 "cache",
                 "coverage",
                 "outputs",
+                "environment",
+                "id-tokens",
             ],
             &[
-                ("environment", "environments come in a later milestone"),
                 ("pages", "comes in a later milestone"),
                 ("release", "comes in a later milestone"),
-                ("id-tokens", "comes in a later milestone"),
                 ("resource-group", "comes with `concurrency`"),
                 ("concurrency", "comes with the scheduler's cancel rules"),
                 ("uses", "reusable workflows come after v1"),
@@ -908,6 +909,8 @@ impl Reader {
         let checkout = get(m, "checkout").map(|v| self.checkout(v, &join(path, "checkout"))).unwrap_or_default();
         let coverage = get(m, "coverage").and_then(|v| self.coverage(v, &join(path, "coverage")));
         let outputs = get(m, "outputs").map(|v| self.env(v, &join(path, "outputs"))).unwrap_or_default();
+        let environment = get(m, "environment").and_then(|v| self.environment(v, &join(path, "environment")));
+        let id_tokens = get(m, "id-tokens").map(|v| self.id_tokens(v, &join(path, "id-tokens"))).unwrap_or_default();
 
         let steps = match get(m, "steps") {
             Some(v) => self.steps(v, &join(path, "steps")),
@@ -964,6 +967,8 @@ impl Reader {
             caches,
             coverage,
             outputs,
+            environment,
+            id_tokens,
         })
     }
 
@@ -1426,6 +1431,77 @@ impl Reader {
         Some(h)
     }
 
+    /// GitLab's `environment:`: a name, or `{ name, url, action, on-stop, auto-stop-in, deployment-tier }`.
+    fn environment(&mut self, n: &Node, path: &str) -> Option<EnvironmentSpec> {
+        const ACTIONS: &[&str] = &["start", "prepare", "stop", "verify", "access"];
+        const TIERS: &[&str] = &["production", "staging", "testing", "development", "other"];
+        let Value::Map(m) = &n.value else {
+            let name = self.text(n, path, true)?;
+            return Some(EnvironmentSpec {
+                pos: n.pos,
+                name,
+                url: None,
+                action: "start".into(),
+                on_stop: None,
+                auto_stop_in: None,
+                deployment_tier: None,
+            });
+        };
+        self.keys(
+            m,
+            path,
+            &["name", "url", "action", "on-stop", "auto-stop-in", "deployment-tier"],
+            &[("kubernetes", "comes later")],
+            &[("on_stop", "write `on-stop`"), ("auto_stop_in", "write `auto-stop-in`"), ("deployment_tier", "write `deployment-tier`")],
+        );
+        let Some(name) = get(m, "name") else {
+            self.err(n.pos, path, "add the environment's `name`");
+            return None;
+        };
+        let name = self.text(name, &join(path, "name"), true)?;
+        let url = get(m, "url").and_then(|v| self.text(v, &join(path, "url"), true));
+        let mut pick = |key: &str, allowed: &[&str]| -> Option<String> {
+            let v = get(m, key)?;
+            let s = self.string(v, &join(path, key))?;
+            if allowed.contains(&s.as_str()) {
+                Some(s)
+            } else {
+                self.err(v.pos, &join(path, key), format!("unknown `{s}`: use {}", allowed.join(", ")));
+                None
+            }
+        };
+        let action = pick("action", ACTIONS).unwrap_or_else(|| "start".into());
+        let deployment_tier = pick("deployment-tier", TIERS);
+        let on_stop = get(m, "on-stop").and_then(|v| self.string(v, &join(path, "on-stop")));
+        let auto_stop_in = get(m, "auto-stop-in").and_then(|v| {
+            self.duration_secs(v, &join(path, "auto-stop-in"))?;
+            scalar(v)
+        });
+        Some(EnvironmentSpec { pos: n.pos, name, url, action, on_stop, auto_stop_in, deployment_tier })
+    }
+
+    /// `id-tokens: { NAME: { aud: … } }`: one audience or a list.
+    fn id_tokens(&mut self, n: &Node, path: &str) -> Vec<(String, Vec<String>)> {
+        let Some(m) = self.map(n, path) else { return vec![] };
+        let mut out = Vec::new();
+        for (k, v) in m {
+            let at = join(path, &k.name);
+            if !valid_env_name(&k.name) {
+                self.err(k.pos, &at, "a variable name: letters, digits and `_`, not starting with a digit");
+                continue;
+            }
+            let Some(tm) = self.map(v, &at) else { continue };
+            self.keys(tm, &at, &["aud"], &[], &[]);
+            match get(tm, "aud").and_then(|a| self.strings(a, &join(&at, "aud"))) {
+                Some(aud) if !aud.is_empty() && aud.iter().all(|a| !a.trim().is_empty()) => out.push((k.name.clone(), aud)),
+                Some(_) => self.err(v.pos, &join(&at, "aud"), "an audience can't be empty"),
+                None if get(tm, "aud").is_none() => self.err(v.pos, &at, "add `aud:`, who the token is for"),
+                None => {}
+            }
+        }
+        out
+    }
+
     /// GitLab's `coverage: '/regex/'`, checked.
     fn coverage(&mut self, n: &Node, path: &str) -> Option<String> {
         let s = self.string(n, path)?;
@@ -1572,6 +1648,24 @@ impl Reader {
     }
 
     // ---- the job graph
+
+    /// An environment's `on-stop` is a job of the workflow that stops it.
+    fn check_on_stop(&mut self, jobs: &IndexMap<String, Job>) {
+        for job in jobs.values() {
+            let Some(env) = &job.environment else { continue };
+            let Some(stop) = &env.on_stop else { continue };
+            let path = format!("jobs.{}.environment.on-stop", job.key);
+            match jobs.get(stop).and_then(|j| j.environment.as_ref()) {
+                None if !jobs.contains_key(stop) => self.err(env.pos, &path, format!("no job `{stop}` in this workflow")),
+                Some(e) if e.action == "stop" && e.name.value == env.name.value => {}
+                _ => self.err(
+                    env.pos,
+                    &path,
+                    format!("`{stop}` must stop this environment: `environment: {{ name: {}, action: stop }}`", env.name.value),
+                ),
+            }
+        }
+    }
 
     fn check_needs(&mut self, jobs: &IndexMap<String, Job>) {
         let names: Vec<&str> = jobs.keys().map(String::as_str).collect();

@@ -331,7 +331,7 @@ async fn job_payload(state: &AppState, runner: &Runner, build: &Build, token: &s
         },
         async { Ok::<_, anyhow::Error>(forgust_db::ci::builds_of_pipeline(db, build.pipeline_id).await?) },
     )?;
-    let (mr, pipeline_vars, settings, settings_vars, dependencies, commit, env_rules, upstream) = tokio::try_join!(
+    let (mr, pipeline_vars, settings, settings_vars, dependencies, commit, upstream) = tokio::try_join!(
         async {
             Ok::<_, anyhow::Error>(match pipeline.merge_request_id {
                 Some(id) => forgust_db::merge_requests::find_by_id(db, id).await?,
@@ -356,12 +356,6 @@ async fn job_payload(state: &AppState, runner: &Runner, build: &Build, token: &s
         },
         dependencies_of(state, build, &spec, &all, user.as_ref()),
         async { Ok::<_, anyhow::Error>(state.storage.commit(project.id, &pipeline.sha).await.ok().flatten()) },
-        async {
-            Ok::<_, anyhow::Error>(match &spec.job.environment {
-                Some(_) => forgust_db::environments::protected(db, project.id).await?,
-                None => Vec::new(),
-            })
-        },
         async {
             Ok::<_, anyhow::Error>(match pipeline.source.as_str() {
                 "parent_pipeline" => forgust_db::ci::upstream_pipeline(db, pipeline.id).await?,
@@ -388,41 +382,20 @@ async fn job_payload(state: &AppState, runner: &Runner, build: &Build, token: &s
     );
     predefined.extend(variables::job_vars(state, &project, build, runner, token));
     predefined.extend(crate::ci::builtin_job_variables(state, &project, &pipeline, user.as_ref(), build.timeout_secs as i64).await?);
-    // the job's environment
-    let mut environment = None;
-    if let Some(env) = &spec.job.environment {
-        let slug = crate::ci::environments::slug(&env.name);
-        let tier = crate::ci::environments::tier_of(env);
-        let protected = env_rules.iter().any(|r| r.matches(&env.name));
-        predefined.extend([
-            variables::Var::public("CI_ENVIRONMENT_NAME", env.name.clone()),
-            variables::Var::public("CI_ENVIRONMENT_SLUG", slug),
-            variables::Var::public("CI_ENVIRONMENT_ACTION", env.action.clone()),
-            variables::Var::public("CI_ENVIRONMENT_TIER", tier.clone()),
-        ]);
-        if let Some(url) = &env.url {
-            predefined.push(variables::Var::public("CI_ENVIRONMENT_URL", url.clone()));
-        }
-        environment = Some((env.name.clone(), tier, protected));
-    }
     if let Some(up) = &upstream {
         predefined.push(variables::Var::public("CI_PARENT_PIPELINE_ID", up.id.to_string()));
     }
-    // `id_tokens`: OIDC tokens, masked
-    let namespace_path = project.full_path.rsplit_once('/').map(|(n, _)| n.to_string()).unwrap_or_default();
-    let facts = crate::ci::oidc::JobFacts {
+    // the job's environment, and its `id_tokens` (OIDC tokens, masked)
+    let deploys = crate::ci::environments::Deploys {
         project: &project,
-        namespace_path: &namespace_path,
-        user: user.as_ref(),
         pipeline: &pipeline,
-        job_id: build.id,
+        build,
+        user: user.as_ref(),
         runner_id: runner.id,
-        environment: environment.as_ref().map(|(n, t, p)| (n.as_str(), t.as_str(), *p)),
-        timeout_secs: build.timeout_secs as i64,
+        environment: spec.job.environment.as_ref(),
+        id_tokens: &spec.job.id_tokens,
     };
-    for (name, jwt) in crate::ci::oidc::tokens(state, &facts, &spec.job.id_tokens).await? {
-        predefined.push(variables::Var { key: name, value: jwt, public: false, masked: true, file: false, raw: true });
-    }
+    predefined.extend(deploys.variables(state).await?);
     // dotenv reports of the jobs whose artifacts this one downloads, earlier jobs first
     let mut deps: Vec<&Build> = dependencies.iter().map(|(d, _)| d).collect();
     deps.sort_by_key(|d| (d.stage_idx, d.id));

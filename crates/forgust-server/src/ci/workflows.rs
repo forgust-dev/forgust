@@ -436,7 +436,7 @@ async fn insert(
             let spec = serde_json::json!({ SPEC_KEY: job });
             // workflows have no stages: no stage name, and a column per depth in
             // `needs` (pages group jobs by `stage_idx`)
-            forgust_db::ci::insert_build(
+            let id = forgust_db::ci::insert_build(
                 &mut *tx,
                 NewBuild {
                     pipeline_id,
@@ -459,6 +459,10 @@ async fn insert(
                 },
             )
             .await?;
+            if let Some(e) = &job.environment {
+                let env = environment_spec(e);
+                crate::ci::environments::on_job_created(&mut tx, &s.project, id, &env, t.git_ref, t.tag, t.sha, t.user_id).await?;
+            }
         }
     }
     tx.commit().await.context("pipeline not stored")?;
@@ -553,6 +557,20 @@ pub async fn runner_job(
     );
     predefined.extend(crate::ci::variables::job_vars(state, &project, build, runner, token));
     predefined.extend(crate::ci::builtin_job_variables(state, &project, &pipeline, user.as_ref(), i64::from(build.timeout_secs)).await?);
+    // where it deploys, and its OIDC tokens
+    let environment = planned.environment.as_ref().map(environment_spec);
+    let id_tokens: forgust_ci_config::IndexMap<String, forgust_ci_config::job::IdToken> =
+        planned.id_tokens.iter().map(|(k, aud)| (k.clone(), forgust_ci_config::job::IdToken { aud: aud.clone() })).collect();
+    let deploys = crate::ci::environments::Deploys {
+        project: &project,
+        pipeline: &pipeline,
+        build,
+        user: user.as_ref(),
+        runner_id: runner.id,
+        environment: environment.as_ref(),
+        id_tokens: &id_tokens,
+    };
+    predefined.extend(deploys.variables(state).await?);
 
     let var = |v: crate::ci::variables::Var| EnvVar { name: v.key, value: v.value, masked: v.masked, file: v.file };
     let mut env: Vec<EnvVar> = predefined.into_iter().map(var).collect();
@@ -594,6 +612,18 @@ pub async fn runner_job(
     job.needs = needs;
     resolve_transfers(state, &mut job, build, &pipeline, &cache_files).await?;
     Ok(job)
+}
+
+/// A planned job's environment, as the server's deployments take it.
+pub fn environment_spec(e: &forgust_workflows::plan::PlannedEnvironment) -> forgust_ci_config::job::Environment {
+    forgust_ci_config::job::Environment {
+        name: e.name.clone(),
+        url: e.url.clone(),
+        action: e.action.clone(),
+        on_stop: e.on_stop.clone(),
+        auto_stop_in: e.auto_stop_in.clone(),
+        deployment_tier: e.deployment_tier.clone(),
+    }
 }
 
 /// Most outputs a job keeps, and their sizes (GitHub's 1 MiB in all).

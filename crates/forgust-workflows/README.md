@@ -125,6 +125,8 @@ later version.
 | `artifacts` | Files to keep: `{ paths, exclude, when, expire-in, reports }`. |
 | `cache` | Files kept between pipelines: one `{ key, paths, exclude, policy, when }`, or a list of up to 4. |
 | `outputs` | Values the jobs that need it read as `needs.<job>.outputs.NAME` (below). |
+| `environment` | Where it deploys: a name, or GitLab's fields `{ name, url, action, on-stop, auto-stop-in, deployment-tier }` (`action`: `start` by default, `prepare`, `stop`, `verify`, `access`; `on-stop`: the job that stops it). Its deployment follows the job, protected environments apply, and the job gets the `CI_ENVIRONMENT_*` variables. |
+| `id-tokens` | OIDC tokens for a cloud provider or Vault, GitLab's way: `{ NAME: { aud } }`, each a masked variable holding a JWT the instance signs, its claims naming the project, the ref and the environment. |
 | `coverage` | GitLab's `'/regex/'`: the job's coverage, from the last line of its log that matches (the last group when it has groups). |
 
 A service with `health: { cmd, interval, timeout, retries, start-period }`

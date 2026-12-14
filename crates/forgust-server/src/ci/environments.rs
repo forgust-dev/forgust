@@ -54,6 +54,63 @@ pub fn tier_of(env: &EnvSpec) -> String {
     .into()
 }
 
+/// A job's `environment:`, of a `.gitlab-ci.yml` job or a workflow's.
+pub fn env_of(b: &Build) -> Option<EnvSpec> {
+    match crate::ci::workflows::planned_job(b) {
+        Some(p) => p.environment.as_ref().map(crate::ci::workflows::environment_spec),
+        None => StoredSpec::of(b).ok().and_then(|s| s.job.environment),
+    }
+}
+
+/// What a job that deploys gets, from either kind of runner: its
+/// environment's variables, and its `id_tokens` (OIDC tokens, masked).
+pub struct Deploys<'a> {
+    pub project: &'a Project,
+    pub pipeline: &'a forgust_db::ci::Pipeline,
+    pub build: &'a Build,
+    pub user: Option<&'a forgust_db::users::User>,
+    pub runner_id: i64,
+    pub environment: Option<&'a EnvSpec>,
+    pub id_tokens: &'a forgust_ci_config::IndexMap<String, forgust_ci_config::job::IdToken>,
+}
+
+impl Deploys<'_> {
+    pub async fn variables(&self, state: &AppState) -> anyhow::Result<Vec<crate::ci::variables::Var>> {
+        use crate::ci::variables::Var;
+        let mut out = Vec::new();
+        let mut environment = None;
+        if let Some(env) = self.environment {
+            let tier = tier_of(env);
+            let protected = edb::protected(&state.db, self.project.id).await?.iter().any(|r| r.matches(&env.name));
+            out.extend([
+                Var::public("CI_ENVIRONMENT_NAME", env.name.clone()),
+                Var::public("CI_ENVIRONMENT_SLUG", slug(&env.name)),
+                Var::public("CI_ENVIRONMENT_ACTION", env.action.clone()),
+                Var::public("CI_ENVIRONMENT_TIER", tier.clone()),
+            ]);
+            if let Some(url) = &env.url {
+                out.push(Var::public("CI_ENVIRONMENT_URL", url.clone()));
+            }
+            environment = Some((env.name.clone(), tier, protected));
+        }
+        let namespace_path = self.project.full_path.rsplit_once('/').map(|(n, _)| n.to_string()).unwrap_or_default();
+        let facts = crate::ci::oidc::JobFacts {
+            project: self.project,
+            namespace_path: &namespace_path,
+            user: self.user,
+            pipeline: self.pipeline,
+            job_id: self.build.id,
+            runner_id: self.runner_id,
+            environment: environment.as_ref().map(|(n, t, p)| (n.as_str(), t.as_str(), *p)),
+            timeout_secs: i64::from(self.build.timeout_secs),
+        };
+        for (name, jwt) in crate::ci::oidc::tokens(state, &facts, self.id_tokens).await? {
+            out.push(Var { key: name, value: jwt, public: false, masked: true, file: false, raw: true });
+        }
+        Ok(out)
+    }
+}
+
 /// A job with `environment:` was created: the environment exists from now
 /// on, and a deploying job gets its deployment.
 #[allow(clippy::too_many_arguments)]
@@ -85,8 +142,7 @@ pub async fn on_job_created(
 /// A job changed status: its deployment follows; a stop job that succeeded
 /// stops its environment.
 pub async fn on_job_status(state: &AppState, b: &Build, status: &str) -> anyhow::Result<()> {
-    let Ok(spec) = StoredSpec::of(b) else { return Ok(()) };
-    let Some(env) = spec.job.environment else { return Ok(()) };
+    let Some(env) = env_of(b) else { return Ok(()) };
     match env.action.as_str() {
         "start" => {
             let Some(d) = edb::of_build(&state.db, b.id).await? else { return Ok(()) };
@@ -105,7 +161,15 @@ pub async fn on_job_status(state: &AppState, b: &Build, status: &str) -> anyhow:
                     Some(name) => forgust_db::ci::builds_of_pipeline(&state.db, b.pipeline_id)
                         .await?
                         .into_iter()
-                        .filter(|x| &x.name == name && !x.retried)
+                        // a workflow's `on-stop` names the job by its key (its name
+                        // may be another, or have a matrix's values)
+                        .filter(|x| {
+                            !x.retried
+                                && match crate::ci::workflows::planned_job(x) {
+                                    Some(p) => &p.key == name,
+                                    None => &x.name == name,
+                                }
+                        })
                         .map(|x| x.id)
                         .next_back(),
                     None => None,
@@ -136,7 +200,7 @@ pub async fn on_job_status(state: &AppState, b: &Build, status: &str) -> anyhow:
 /// Whether the job's user may deploy to its environment (protected
 /// environments; admins always may).
 pub async fn may_deploy(state: &AppState, b: &Build) -> anyhow::Result<bool> {
-    let Some(env) = StoredSpec::of(b).ok().and_then(|s| s.job.environment) else { return Ok(true) };
+    let Some(env) = env_of(b) else { return Ok(true) };
     let rules = edb::protected(&state.db, b.project_id).await?;
     let matching: Vec<_> = rules.iter().filter(|r| r.matches(&env.name)).collect();
     if matching.is_empty() {

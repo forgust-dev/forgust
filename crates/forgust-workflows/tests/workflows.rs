@@ -280,7 +280,7 @@ jobs:
     );
     assert!(e.0.iter().all(|e| e.kind == ErrorKind::Unsupported), "{e}");
     let keys: Vec<&str> = e.0.iter().map(|e| e.path.as_str()).collect();
-    assert_eq!(keys, ["concurrency", "jobs.test.artifacts.reports.codequality", "jobs.deploy.environment"]);
+    assert_eq!(keys, ["concurrency", "jobs.test.artifacts.reports.codequality"]);
 
     // valid, but planned only once the runner can run it
     let wf = ok("on: push\ndefaults: { image: alpine }\njobs:\n  t:\n    steps:\n      - uses: docker://alpine:3\n");
@@ -984,4 +984,51 @@ jobs:
         "on: push\ndefaults: { image: alpine }\njobs:\n  a: { outputs: { v: \"${{ steps.nope.outputs.x }}\" }, steps: [{ run: x }] }\n",
     );
     assert!(e.contains("`nope`"), "{e}");
+}
+
+#[test]
+fn environments_and_id_tokens() {
+    let wf = ok(r#"
+on: push
+defaults: { image: alpine }
+jobs:
+  deploy:
+    environment: { name: "review/${{ ref }}", url: "https://${{ ref }}.example.com", on-stop: stop, auto-stop-in: 1 week, deployment-tier: staging }
+    id-tokens: { CLOUD_TOKEN: { aud: https://cloud.example }, VAULT_TOKEN: { aud: [vault, other] } }
+    steps: [{ run: ./deploy }]
+  stop:
+    environment: { name: "review/${{ ref }}", action: stop }
+    when: manual
+    steps: [{ run: ./teardown }]
+  docs:
+    environment: docs
+    steps: [{ run: ./publish }]
+"#);
+    let jobs = plan(&wf, &push("main")).unwrap_or_else(|e| panic!("{e}"));
+    let job = |n: &str| jobs.iter().find(|j| j.name == n).unwrap();
+    let env = job("deploy").environment.as_ref().unwrap();
+    assert_eq!((env.name.as_str(), env.url.as_deref(), env.action.as_str()), ("review/main", Some("https://main.example.com"), "start"));
+    assert_eq!(
+        (env.on_stop.as_deref(), env.auto_stop_in.as_deref(), env.deployment_tier.as_deref()),
+        (Some("stop"), Some("1 week"), Some("staging"))
+    );
+    assert_eq!(
+        job("deploy").id_tokens,
+        [
+            ("CLOUD_TOKEN".to_string(), vec!["https://cloud.example".to_string()]),
+            ("VAULT_TOKEN".into(), vec!["vault".into(), "other".into()])
+        ]
+    );
+    assert_eq!(job("stop").environment.as_ref().unwrap().action, "stop");
+    assert_eq!(job("docs").environment.as_ref().unwrap().name, "docs");
+
+    let refused =
+        |job: &str| errs(&format!("on: push\ndefaults: {{ image: alpine }}\njobs:\n  d:\n    steps: [{{ run: x }}]\n{job}")).to_string();
+    assert!(refused("    environment: { url: https://x }\n").contains("`name`"));
+    assert!(refused("    environment: { name: p, action: deploy }\n").contains("unknown `deploy`"));
+    assert!(refused("    environment: { name: p, on-stop: gone }\n").contains("no job `gone`"));
+    assert!(refused("    environment: { name: p, on-stop: d }\n").contains("must stop this environment"));
+    assert!(refused("    environment: { name: p, on_stop: d }\n").contains("on-stop"));
+    assert!(refused("    id-tokens: { TOKEN: {} }\n").contains("aud"));
+    assert!(refused("    id-tokens: { 1TOKEN: { aud: x } }\n").contains("variable name"));
 }
