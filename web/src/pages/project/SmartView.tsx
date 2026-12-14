@@ -12,6 +12,7 @@ import {
   Boxes,
   ChevronLeft,
   ChevronRight,
+  CircleAlert,
   Container,
   Database,
   DatabaseZap,
@@ -60,13 +61,13 @@ import "@xyflow/react/dist/base.css";
 import ELK from "elkjs/lib/elk.bundled.js";
 import type { ElkExtendedEdge, ElkNode } from "elkjs/lib/elk-api";
 import { api, listAnd, qs, refLink, timeAgo, type S } from "../../api/client";
-import { AS_TYPED, Avatar, Empty, ListHead, PathCode, Q, UserLink, type Tone } from "../../components/ui";
+import { AS_TYPED, Avatar, Badge, Empty, ListHead, PathCode, Q, UserLink, type Tone } from "../../components/ui";
 import { Select } from "../../components/controls";
 import { useProjectEvents } from "../../shell/live";
 import { useSession } from "../../session";
 import { composing } from "../../shell/platform";
 import type { AssayEdit } from "./assayToml";
-import { LINK_VERB, blockTitle } from "./blocks";
+import { CONTRACT_KIND, LINK_VERB, blockTitle } from "./blocks";
 import { useTags } from "./Code";
 import { StatusIcon, duration, statusLabel } from "./ci/Status";
 import { LOGOS, type Brand, type Logo } from "./logos";
@@ -752,7 +753,7 @@ function MapView({ ctx, gitRef, map, lay, found, words }: { ctx: Ctx; gitRef: st
           {mr && touched.data && (
             <div className="smart-mr" role="status">
               <GitPullRequest size={15} aria-hidden />
-              <span className="grow">
+              <div className="grow">
                 <Link to={`${ctx.web}/-/merge_requests/${mr}`}>!{mr}</Link> changes {plural(touched.data.blocks.length, "block")}
                 {touched.data.unassigned > 0 && ` and ${plural(touched.data.unassigned, "file")} in none`}
                 {touched.data.blocks.length > 0 && ": "}
@@ -765,29 +766,43 @@ function MapView({ ctx, gitRef, map, lay, found, words }: { ctx: Ctx; gitRef: st
                   </span>
                 ))}
                 {touched.data.blocks.length > 8 && `, and ${touched.data.blocks.length - 8} more`}
-                {apis.map((k) => (
-                  <span key={k.path}>
-                    {" · "}
-                    {{ added: "adds", removed: "removes", changed: "changes" }[k.how]} the API <PathCode text={k.path} />
-                    {k.readers.length > 0 && ", read by "}
-                    {k.readers.map((id, i) => {
-                      const b = byId.get(id);
-                      return (
-                        <span key={id}>
-                          {i > 0 && ", "}
-                          {b ? (
-                            <button type="button" className="smart-go" onClick={() => select(id)}>
-                              {title(b)}
-                            </button>
-                          ) : (
-                            id
-                          )}
-                        </span>
-                      );
-                    })}
-                  </span>
-                ))}
-              </span>
+                {/* the contracts it changes, a row each: its kind, its file, who reads it */}
+                {apis.length > 0 && (
+                  <ul className="smart-mr-contracts">
+                    {apis.map((k) => (
+                      <li key={k.path}>
+                        <Badge>{CONTRACT_KIND[k.kind]}</Badge> <PathCode text={k.path} />{" "}
+                        {k.how === "added" && <span className="faint">added</span>}
+                        {k.how === "removed" && (
+                          <span className="smart-mr-away">
+                            <CircleAlert size={13} aria-hidden /> removed
+                          </span>
+                        )}{" "}
+                        {k.readers.length > 0 && (
+                          <span className="smart-mr-readers">
+                            read by{" "}
+                            {k.readers.map((id, i) => {
+                              const b = byId.get(id);
+                              return (
+                                <span key={id}>
+                                  {i > 0 && ", "}
+                                  {b ? (
+                                    <button type="button" className="smart-go" onClick={() => select(id)}>
+                                      {title(b)}
+                                    </button>
+                                  ) : (
+                                    id
+                                  )}
+                                </span>
+                              );
+                            })}
+                          </span>
+                        )}
+                      </li>
+                    ))}
+                  </ul>
+                )}
+              </div>
               {(touched.data.blocks.length > 0 || readers.length > 0) && (
                 <button type="button" className={`btn small${chain ? " on" : ""}`} aria-pressed={chain} onClick={() => setChain(!chain)}>
                   With what depends on them
