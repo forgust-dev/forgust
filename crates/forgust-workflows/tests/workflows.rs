@@ -262,11 +262,11 @@ fn other_formats_get_a_hint() {
 
 #[test]
 fn later_features_are_refused_as_not_supported_yet() {
-    // the ADR's example: everything the first milestone doesn't run is named
+    // the ADR's example: what doesn't run yet is named
     let e = errs(
         r#"name: CI
 on: { push: { branches: [main] } }
-concurrency: { group: "ci-${{ ref }}", cancel-in-progress: true }
+permissions: { contents: read }
 defaults: { image: "rust:1.94" }
 jobs:
   test:
@@ -280,7 +280,7 @@ jobs:
     );
     assert!(e.0.iter().all(|e| e.kind == ErrorKind::Unsupported), "{e}");
     let keys: Vec<&str> = e.0.iter().map(|e| e.path.as_str()).collect();
-    assert_eq!(keys, ["concurrency", "jobs.test.artifacts.reports.codequality"]);
+    assert_eq!(keys, ["permissions", "jobs.test.artifacts.reports.codequality"]);
 
     // valid, but planned only once the runner can run it
     let wf = ok("on: push\ndefaults: { image: alpine }\njobs:\n  t:\n    steps:\n      - uses: docker://alpine:3\n");
@@ -1082,4 +1082,33 @@ jobs:
     assert!(refused("    release: { tag_name: v1 }\n").contains("`tag-name`"));
     assert!(refused("    pages: { publish: ../x }\n").contains("folder of the workspace"));
     assert!(refused("    release: { tag-name: \"${{ steps.a.outputs.v }}\" }\n").contains("only known while the job runs"));
+}
+
+#[test]
+fn concurrency_groups() {
+    let wf = ok(r#"
+on: push
+concurrency: { group: "ci-${{ ref }}", cancel-in-progress: true }
+defaults: { image: alpine }
+jobs:
+  deploy:
+    concurrency: "deploy-${{ ref }}"
+    steps: [{ run: ./deploy }]
+  docs:
+    concurrency: { group: docs }
+    steps: [{ run: ./docs }]
+"#);
+    assert_eq!(forgust_workflows::plan::concurrency(&wf, &push("main")).unwrap(), Some(("ci-main".into(), true)));
+    let jobs = plan(&wf, &push("main")).unwrap_or_else(|e| panic!("{e}"));
+    let group = |n: &str| jobs.iter().find(|j| j.name == n).unwrap().resource_group.clone();
+    assert_eq!((group("deploy"), group("docs")), (Some("deploy-main".into()), Some("docs".into())));
+    let plain = ok("on: push\nconcurrency: deploy\ndefaults: { image: alpine }\njobs:\n  a: { steps: [{ run: x }] }\n");
+    assert_eq!(forgust_workflows::plan::concurrency(&plain, &push("main")).unwrap(), Some(("deploy".into(), false)));
+
+    let refused =
+        |job: &str| errs(&format!("on: push\ndefaults: {{ image: alpine }}\njobs:\n  d:\n    steps: [{{ run: x }}]\n{job}")).to_string();
+    assert!(refused("    concurrency: { group: g, cancel-in-progress: true }\n").contains("on a job comes later"));
+    assert!(refused("    resource_group: production\n").contains("concurrency: { group: NAME }"));
+    assert!(refused("    interruptible: true\n").contains("cancel-in-progress"));
+    assert!(refused("    concurrency: { cancel: true }\n").contains("`group`"));
 }

@@ -385,7 +385,14 @@ jobs:
     .await;
     let id = job.job.id.0;
     job.complete(&srv, &[], Outcome::Success).await;
-    let envs = owner.ok_get(&format!("/api/v1/projects/{project}/environments")).await;
+    // its pipeline waits on the manual stop job: the deployment is done a moment after the job
+    let envs = eventually("the deployment done", std::time::Duration::from_secs(10), || async {
+        let envs = owner.ok_get(&format!("/api/v1/projects/{project}/environments")).await;
+        let e = &envs[0];
+        let done = e["last_deployment"]["status"] == "success" && e["state"] == "available";
+        (done && e["auto_stop_at"].is_string() && e["stop_build_id"].is_i64()).then_some(envs)
+    })
+    .await;
     let env = &envs[0];
     assert_eq!((env["state"].as_str(), env["external_url"].as_str()), (Some("available"), Some("https://main.example.com")));
     assert!(env["auto_stop_at"].is_string() && env["stop_build_id"].is_i64(), "{env}");
@@ -442,4 +449,157 @@ jobs:
     .await;
     assert_eq!(release["name"], "Release main", "{release}");
     assert_eq!(release["links"][0]["name"], "site", "{release}");
+}
+
+/// The status of each of the project's pipelines, oldest first.
+async fn statuses(srv: &TestServer, project: i64) -> Vec<String> {
+    pipelines(srv, project).await.into_iter().map(|(_, _, s, _)| s).collect()
+}
+
+/// `concurrency`: on a job, one job of the group runs at a time; on the
+/// workflow, one pipeline of the group runs, the newest waits (replacing
+/// one that waited), and starts once the running one ends.
+#[sqlx::test(migrator = "forgust_db::MIGRATOR")]
+async fn concurrency_of_jobs_and_pipelines(pool: sqlx::PgPool) {
+    let srv = TestServer::start(pool).await;
+    let owner = srv.user("alice", false).await;
+    let (project, runner_id, token) = project_runner(&owner, "forgust").await;
+    let mut runner = ScriptedRunner::start(&srv, runner_id, &token).await;
+    let work = srv.work_dir("app");
+    must(git(&work, &["init", "-q", "-b", "main"]).await);
+    let url = srv.http_url("alice", "alice/app");
+    let ci = r#"on: push
+concurrency: "ci-${{ ref }}"
+defaults: { image: alpine }
+jobs:
+  a: { concurrency: deploy, steps: [{ run: ./a }] }
+  b: { concurrency: deploy, steps: [{ run: ./b }] }
+"#;
+    commit_file(&work, ".forgust/workflows/ci.yml", ci, "ci").await;
+    must(git(&work, &["push", "-q", &url, "main"]).await);
+
+    // one job of the group at a time
+    let first = runner.next().await;
+    assert!(runner.idle().await, "the other job of `deploy` waits");
+    let waiting: Vec<String> = sqlx::query_scalar("SELECT status FROM ci_builds WHERE project_id = $1 AND status = 'waiting_for_resource'")
+        .bind(project)
+        .fetch_all(&srv.state.db)
+        .await
+        .unwrap();
+    assert_eq!(waiting.len(), 1);
+
+    // two more pushes while it runs: the last one waits, the one between is canceled
+    for n in 1..=2 {
+        commit_file(&work, "README.md", &format!("{n}\n"), "more").await;
+        must(git(&work, &["push", "-q", &url, "main"]).await);
+        wait_jobs(&srv.state).await;
+    }
+    assert_eq!(statuses(&srv, project).await, ["running", "canceled", "waiting_for_resource"]);
+    assert!(runner.idle().await, "nothing of a waiting pipeline is handed out");
+
+    first.complete(&srv, &[], Outcome::Success).await;
+    let second = runner.next().await;
+    let second_pipeline = second.job.pipeline_id;
+    second.complete(&srv, &[], Outcome::Success).await;
+    let pipelines_now = pipelines(&srv, project).await;
+    assert_eq!(pipelines_now[0].2, "success");
+    assert_eq!(second_pipeline, pipelines_now[0].0, "the first pipeline's other job");
+    // the waiting pipeline goes once the first one ended
+    let next = runner.next().await;
+    assert_eq!(next.job.pipeline_id, pipelines_now[2].0);
+    next.complete(&srv, &[], Outcome::Success).await;
+    let last = runner.next().await;
+    last.complete(&srv, &[], Outcome::Success).await;
+    assert_eq!(statuses(&srv, project).await, ["success", "canceled", "success"]);
+}
+
+/// What holds a workflow's `concurrency` group: a pipeline whose job waits
+/// for a resource group still does (it isn't canceled as one that waited);
+/// one only a manual job is left to doesn't.
+#[sqlx::test(migrator = "forgust_db::MIGRATOR")]
+async fn what_holds_a_concurrency_group(pool: sqlx::PgPool) {
+    let srv = TestServer::start(pool).await;
+    let owner = srv.user("alice", false).await;
+    let (project, runner_id, token) = project_runner(&owner, "forgust").await;
+    let mut runner = ScriptedRunner::start(&srv, runner_id, &token).await;
+    let work = srv.work_dir("app");
+    must(git(&work, &["init", "-q", "-b", "main"]).await);
+    let url = srv.http_url("alice", "alice/app");
+    // `a-hold` is planned first: its job takes `prod`, the deploy waits for it
+    let hold = "name: Hold\non: push\ndefaults: { image: alpine }\njobs:\n  h: { concurrency: prod, steps: [{ run: x }] }\n";
+    let ci = "name: CI\non: push\nconcurrency: ci\ndefaults: { image: alpine }\njobs:\n  d: { concurrency: prod, steps: [{ run: x }] }\n";
+    commit_file(&work, ".forgust/workflows/a-hold.yml", hold, "hold").await;
+    commit_file(&work, ".forgust/workflows/b-ci.yml", ci, "ci").await;
+    must(git(&work, &["push", "-q", &url, "main"]).await);
+    let h = runner.next().await;
+    assert_eq!(h.job.name, "h");
+    let by = |w: &'static str| {
+        let db = srv.state.db.clone();
+        async move {
+            sqlx::query_scalar::<_, String>("SELECT status FROM ci_pipelines WHERE project_id = $1 AND workflow = $2 ORDER BY id")
+                .bind(project)
+                .bind(w)
+                .fetch_all(&db)
+                .await
+                .unwrap()
+        }
+    };
+    // its job waits for `prod`
+    eventually("CI to wait for `prod`", std::time::Duration::from_secs(10), || async {
+        (by("CI").await == ["waiting_for_resource"]).then_some(())
+    })
+    .await;
+    // a new push of CI: the first one holds the group, it isn't canceled
+    must(git(&work, &["rm", "-q", ".forgust/workflows/a-hold.yml"]).await);
+    must(git(&work, &["commit", "-q", "-m", "no hold"]).await);
+    must(git(&work, &["push", "-q", &url, "main"]).await);
+    wait_jobs(&srv.state).await;
+    assert_eq!(by("CI").await, ["waiting_for_resource", "waiting_for_resource"]);
+    h.complete(&srv, &[], Outcome::Success).await;
+    let d = runner.next().await;
+    let first: i64 = sqlx::query_scalar("SELECT min(id) FROM ci_pipelines WHERE project_id = $1 AND workflow = 'CI'")
+        .bind(project)
+        .fetch_one(&srv.state.db)
+        .await
+        .unwrap();
+    assert_eq!(d.job.pipeline_id, first);
+    d.complete(&srv, &[], Outcome::Success).await;
+    let d = runner.next().await;
+    d.complete(&srv, &[], Outcome::Success).await;
+    assert_eq!(by("CI").await, ["success", "success"]);
+
+    // a pipeline left with a manual job doesn't hold the group
+    let manual = "name: CI\non: push\nconcurrency: ci\ndefaults: { image: alpine }\njobs:\n  d: { when: manual, steps: [{ run: x }] }\n";
+    commit_file(&work, ".forgust/workflows/b-ci.yml", manual, "manual").await;
+    must(git(&work, &["push", "-q", &url, "main"]).await);
+    wait_jobs(&srv.state).await;
+    commit_file(&work, "README.md", "x\n", "more").await;
+    must(git(&work, &["push", "-q", &url, "main"]).await);
+    wait_jobs(&srv.state).await;
+    assert_eq!(by("CI").await, ["success", "success", "manual", "manual"]);
+}
+
+/// `cancel-in-progress`: a new pipeline of the group cancels the running one.
+#[sqlx::test(migrator = "forgust_db::MIGRATOR")]
+async fn cancel_in_progress(pool: sqlx::PgPool) {
+    let srv = TestServer::start(pool).await;
+    let owner = srv.user("alice", false).await;
+    let (project, runner_id, token) = project_runner(&owner, "forgust").await;
+    let mut runner = ScriptedRunner::start(&srv, runner_id, &token).await;
+    let work = srv.work_dir("app");
+    must(git(&work, &["init", "-q", "-b", "main"]).await);
+    let url = srv.http_url("alice", "alice/app");
+    let ci = "on: push\nconcurrency: { group: ci, cancel-in-progress: true }\ndefaults: { image: alpine }\njobs:\n  t: { steps: [{ run: ./t }] }\n";
+    commit_file(&work, ".forgust/workflows/ci.yml", ci, "ci").await;
+    must(git(&work, &["push", "-q", &url, "main"]).await);
+    let _first = runner.next().await;
+    commit_file(&work, "README.md", "1\n", "more").await;
+    must(git(&work, &["push", "-q", &url, "main"]).await);
+    let second = runner.next().await;
+    eventually("the first pipeline canceled", std::time::Duration::from_secs(20), || async {
+        (statuses(&srv, project).await.first().map(String::as_str) == Some("canceled")).then_some(())
+    })
+    .await;
+    second.complete(&srv, &[], Outcome::Success).await;
+    assert_eq!(statuses(&srv, project).await, ["canceled", "success"]);
 }

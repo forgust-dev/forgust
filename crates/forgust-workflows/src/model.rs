@@ -18,8 +18,19 @@ pub struct Workflow {
     pub on: Triggers,
     pub env: Vec<(String, Text)>,
     pub defaults: Defaults,
+    /// `concurrency:`: one pipeline of the group runs at a time.
+    pub concurrency: Option<Concurrency>,
     /// In file order.
     pub jobs: IndexMap<String, Job>,
+}
+
+/// GitHub's `concurrency:`. On a workflow: one pipeline of the group runs
+/// at a time, the newest waits (or, with `cancel_in_progress`, cancels the
+/// others). On a job: one job of the group runs at a time (a resource group).
+#[derive(Debug, Clone, PartialEq)]
+pub struct Concurrency {
+    pub group: Text,
+    pub cancel_in_progress: bool,
 }
 
 /// A string that may hold `${{ }}` expressions, already checked.
@@ -169,6 +180,8 @@ pub struct Job {
     pub pages: Option<String>,
     /// `release:`: the release the server makes once the job passed.
     pub release: Option<ReleaseSpec>,
+    /// `concurrency:`: one job of the group runs at a time.
+    pub concurrency: Option<Concurrency>,
 }
 
 /// GitLab's `release:`, in kebab-case; its values decided when the

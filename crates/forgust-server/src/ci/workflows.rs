@@ -200,13 +200,18 @@ pub async fn create(state: &AppState, t: &Trigger<'_>, files: Vec<File>, s: Setu
     for (path, wf) in read {
         let stem = path.rsplit('/').next().unwrap_or(&path);
         let stem = stem.strip_suffix(".yml").or_else(|| stem.strip_suffix(".yaml")).unwrap_or(stem).to_owned();
+        let mut concurrency = None;
         let (name, planned) = match wf {
             Err(e) => (stem, Err(e)),
             Ok(wf) => {
                 if !builtin && !wf.triggered_by(&event) {
                     continue;
                 }
-                let planned = forgust_workflows::plan(&wf, &with_inputs(&ctx, &wf, t)).map_err(|e| e.to_string());
+                let wf_ctx = with_inputs(&ctx, &wf, t);
+                let planned = forgust_workflows::plan::concurrency(&wf, &wf_ctx)
+                    .map(|c| concurrency = c)
+                    .and_then(|()| forgust_workflows::plan(&wf, &wf_ctx))
+                    .map_err(|e| e.to_string());
                 if matches!(&planned, Ok(jobs) if jobs.is_empty()) {
                     // every job's `if:` was false: nothing to run
                     continue;
@@ -225,7 +230,7 @@ pub async fn create(state: &AppState, t: &Trigger<'_>, files: Vec<File>, s: Setu
         let file = if builtin { "" } else { path.as_str() };
         let id = insert(state, t, &s, &name, file, planned).await?;
         // at once: a later insert that fails must not leave this one unstarted
-        after_insert(state, &s.settings, t, id).await?;
+        after_insert(state, &s.settings, t, id, concurrency).await?;
         ids.push(id);
     }
     if ids.is_empty() {
@@ -455,7 +460,7 @@ async fn insert(
                     tags: &job.runs_on,
                     timeout_secs: job.timeout_secs.clamp(60, 30 * 86400) as i32,
                     user_id: t.user_id,
-                    resource_group: None,
+                    resource_group: job.resource_group.as_deref(),
                 },
             )
             .await?;
@@ -469,16 +474,96 @@ async fn insert(
     Ok(pipeline_id)
 }
 
-async fn after_insert(state: &AppState, settings: &Settings, t: &Trigger<'_>, pipeline_id: i64) -> anyhow::Result<()> {
+async fn after_insert(
+    state: &AppState,
+    settings: &Settings,
+    t: &Trigger<'_>,
+    pipeline_id: i64,
+    concurrency: Option<(String, bool)>,
+) -> anyhow::Result<()> {
     let Some(pipeline) = forgust_db::ci::pipeline(&state.db, pipeline_id).await? else { return Ok(()) };
     state.events.publish(AppEvent::Pipeline { project_id: t.project_id, pipeline_id, status: pipeline.status.clone() });
     if pipeline.status == "failed" {
         crate::services::notify::pipeline_finished(state, &pipeline, "failed").await;
         return Ok(());
     }
+    if let Some((group, cancel)) = concurrency
+        && !join_group(state, &pipeline, &group, cancel).await?
+    {
+        // it waits for the group's running pipeline
+        return Ok(());
+    }
     crate::ci::pipeline::process(state, pipeline_id).await?;
     if settings.auto_cancel_redundant && !t.tag && matches!(t.source, "push" | "merge_request_event") {
         crate::ci::pipeline::auto_cancel_redundant(state, pipeline_id).await?;
+    }
+    Ok(())
+}
+
+/// Decide for one group at a time (until `tx` ends): two pushes at once
+/// must not both run.
+async fn lock_group(tx: &mut sqlx::PgConnection, project_id: i64, group: &str) -> anyhow::Result<()> {
+    sqlx::query("SELECT pg_advisory_xact_lock(hashtextextended($1, 0))")
+        .bind(format!("ci-concurrency:{project_id}:{group}"))
+        .execute(&mut *tx)
+        .await?;
+    Ok(())
+}
+
+/// Whether another pipeline of the group holds it: it runs (not one that
+/// waits for the group, nor one only a manual job is left to: nobody may
+/// ever play it).
+fn holds_group(p: &forgust_db::ci::GroupPipeline) -> bool {
+    !p.waits && p.status != "manual"
+}
+
+/// Put a new pipeline in its workflow's `concurrency` group, GitHub's way:
+/// with `cancel` the others of the group are canceled and it runs; otherwise
+/// it waits while one runs, and replaces the one that waited (canceled).
+/// Whether it may start now.
+async fn join_group(state: &AppState, pipeline: &forgust_db::ci::Pipeline, group: &str, cancel: bool) -> anyhow::Result<bool> {
+    let mut tx = state.db.begin().await?;
+    lock_group(&mut tx, pipeline.project_id, group).await?;
+    forgust_db::ci::set_concurrency_group(&mut *tx, pipeline.id, group).await?;
+    let others = forgust_db::ci::group_pipelines(&mut *tx, pipeline.project_id, group, pipeline.id).await?;
+    let waits = !cancel && others.iter().any(holds_group);
+    let to_cancel: Vec<i64> = others.iter().filter(|o| cancel || o.waits).map(|o| o.id).collect();
+    for o in others.iter().filter(|o| o.waits) {
+        // canceled like any other (`process` leaves waiting ones alone)
+        forgust_db::ci::set_group_wait(&mut *tx, o.id, false).await?;
+    }
+    if waits {
+        forgust_db::ci::set_group_wait(&mut *tx, pipeline.id, true).await?;
+    }
+    tx.commit().await?;
+    for id in to_cancel {
+        crate::ci::pipeline::cancel(state, id).await?;
+    }
+    if waits {
+        state.events.publish(AppEvent::Pipeline {
+            project_id: pipeline.project_id,
+            pipeline_id: pipeline.id,
+            status: "waiting_for_resource".into(),
+        });
+    }
+    Ok(!waits)
+}
+
+/// A pipeline of a `concurrency` group ended, or only a manual job is left to
+/// it: the one that waited starts.
+pub async fn group_moves_on(state: &AppState, pipeline: &forgust_db::ci::Pipeline) -> anyhow::Result<()> {
+    let Some(group) = forgust_db::ci::concurrency_group(&state.db, pipeline.id).await? else { return Ok(()) };
+    let mut tx = state.db.begin().await?;
+    lock_group(&mut tx, pipeline.project_id, &group).await?;
+    let others = forgust_db::ci::group_pipelines(&mut *tx, pipeline.project_id, &group, pipeline.id).await?;
+    // another one runs (one that canceled this one): it'll hand over itself
+    let next = if others.iter().any(holds_group) { None } else { others.iter().find(|o| o.waits).map(|o| o.id) };
+    if let Some(id) = next {
+        forgust_db::ci::set_group_wait(&mut *tx, id, false).await?;
+    }
+    tx.commit().await?;
+    if let Some(id) = next {
+        crate::ci::pipeline::process(state, id).await?;
     }
     Ok(())
 }

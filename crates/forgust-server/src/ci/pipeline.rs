@@ -547,6 +547,13 @@ pub async fn process(state: &AppState, pipeline_id: i64) -> anyhow::Result<()> {
     let mut tx = state.db.begin().await?;
     let pipeline = forgust_db::ci::pipeline(&mut *tx, pipeline_id).await?.context("pipeline vanished")?;
     let mut builds = forgust_db::ci::lock_pipeline_builds(&mut tx, pipeline_id).await?;
+    // waiting for its `concurrency` group: nothing starts until it's its turn
+    if pipeline.status == "waiting_for_resource"
+        && builds.iter().all(|b| b.status == "created")
+        && forgust_db::ci::group_waits(&mut *tx, pipeline_id).await?
+    {
+        return Ok(());
+    }
     let mut queued = false;
     let mut changed: Vec<usize> = Vec::new();
 
@@ -623,6 +630,11 @@ pub async fn process(state: &AppState, pipeline_id: i64) -> anyhow::Result<()> {
         crate::ci::on_pipeline_status(state, &pipeline).await;
         // `refs/pipelines/<id>` keeps the commit fetchable while jobs may run
         // (a retry or a played job makes the pipeline active again)
+        if (is_complete(status) || status == "manual")
+            && let Err(e) = Box::pin(crate::ci::workflows::group_moves_on(state, &pipeline)).await
+        {
+            tracing::warn!(pipeline_id, error = %e, "the next pipeline of the group not started");
+        }
         if is_complete(status) {
             crate::services::notify::pipeline_finished(state, &pipeline, status).await;
             // findings are resolved by the default branch's scans only: not a

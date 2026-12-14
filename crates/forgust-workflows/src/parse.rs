@@ -400,12 +400,8 @@ impl Reader {
         self.keys(
             m,
             "",
-            &["name", "on", "env", "defaults", "jobs"],
-            &[
-                ("concurrency", "comes with the scheduler's cancel rules"),
-                ("permissions", "the job token's rights are fixed for now"),
-                ("run-name", "pipelines are named after their workflow"),
-            ],
+            &["name", "on", "env", "defaults", "jobs", "concurrency"],
+            &[("permissions", "the job token's rights are fixed for now"), ("run-name", "pipelines are named after their workflow")],
             &[
                 ("stages", "there are no stages: order jobs with `needs:`"),
                 ("variables", "use `env:`"),
@@ -428,6 +424,7 @@ impl Reader {
         };
         let env = get(m, "env").map(|n| self.env(n, "env")).unwrap_or_default();
         let defaults = get(m, "defaults").map(|n| self.defaults(n)).unwrap_or_default();
+        let concurrency = get(m, "concurrency").and_then(|n| self.concurrency(n, "concurrency", true));
 
         let mut jobs = IndexMap::new();
         match get(m, "jobs") {
@@ -455,7 +452,7 @@ impl Reader {
         }
         self.check_needs(&jobs);
         self.check_on_stop(&jobs);
-        Some(Workflow { file: file.to_owned(), name, on, env, defaults, jobs })
+        Some(Workflow { file: file.to_owned(), name, on, env, defaults, concurrency, jobs })
     }
 
     fn defaults(&mut self, n: &Node) -> Defaults {
@@ -784,10 +781,9 @@ impl Reader {
                 "id-tokens",
                 "pages",
                 "release",
+                "concurrency",
             ],
             &[
-                ("resource-group", "comes with `concurrency`"),
-                ("concurrency", "comes with the scheduler's cancel rules"),
                 ("uses", "reusable workflows come after v1"),
                 ("permissions", "the job token's rights are fixed for now"),
                 ("defaults", "set `defaults:` on the workflow"),
@@ -802,6 +798,9 @@ impl Reader {
                 ("stage", "there are no stages: order jobs with `needs:`"),
                 ("variables", "use `env:`"),
                 ("tags", "use `runs-on:`"),
+                ("resource_group", "use `concurrency: { group: NAME }`"),
+                ("resource-group", "use `concurrency: { group: NAME }`"),
+                ("interruptible", "use the workflow's `concurrency: { group, cancel-in-progress: true }`"),
                 ("rules", "use `if:`"),
                 ("only", "use `if:` or the workflow's `on:`"),
                 ("except", "use `if:` or the workflow's `on:`"),
@@ -952,6 +951,7 @@ impl Reader {
             }
         }
         let release = get(m, "release").and_then(|v| self.release(v, &join(path, "release")));
+        let concurrency = get(m, "concurrency").and_then(|v| self.concurrency(v, &join(path, "concurrency"), false));
         let caches = match get(m, "cache") {
             None => vec![],
             Some(v) => match &v.value {
@@ -992,6 +992,7 @@ impl Reader {
             id_tokens,
             pages,
             release,
+            concurrency,
         })
     }
 
@@ -1523,6 +1524,35 @@ impl Reader {
             }
         }
         out
+    }
+
+    /// `concurrency:` a group's name, or `{ group, cancel-in-progress }`
+    /// (the workflow's only: a job's group is a resource group).
+    fn concurrency(&mut self, n: &Node, path: &str, workflow: bool) -> Option<Concurrency> {
+        let (group, cancel_in_progress) = match &n.value {
+            Value::Map(m) => {
+                let known: &[&str] = if workflow { &["group", "cancel-in-progress"] } else { &["group"] };
+                let later: &[(&str, &str)] =
+                    if workflow { &[] } else { &[("cancel-in-progress", "on a job comes later: set it on the workflow's `concurrency`")] };
+                self.keys(m, path, known, later, &[("cancel_in_progress", "write `cancel-in-progress`")]);
+                let Some(g) = get(m, "group") else {
+                    self.err(n.pos, path, "add the `group`, e.g. `group: deploy-${{ ref }}`");
+                    return None;
+                };
+                let cancel = if workflow {
+                    get(m, "cancel-in-progress").and_then(|v| self.bool(v, &join(path, "cancel-in-progress")))
+                } else {
+                    None
+                };
+                (self.text(g, &join(path, "group"), true)?, cancel.unwrap_or(false))
+            }
+            _ => (self.text(n, path, true)?, false),
+        };
+        if group.value.trim().is_empty() {
+            self.err(n.pos, path, "the group's name is empty");
+            return None;
+        }
+        Some(Concurrency { group, cancel_in_progress })
     }
 
     /// `pages: true`, or `{ publish: dir }`: the folder served (`public` by default).

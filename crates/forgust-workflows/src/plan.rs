@@ -156,6 +156,9 @@ pub struct PlannedJob {
     /// The release made once it passed, its values decided.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub release: Option<PlannedRelease>,
+    /// Its `concurrency` group: one job of the group runs at a time.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub resource_group: Option<String>,
 }
 
 /// A job's release (GitLab's fields).
@@ -566,6 +569,7 @@ impl Planner<'_> {
                 })
             }
         };
+        let resource_group = self.render_opt(job.concurrency.as_ref().map(|c| &c.group), combo)?;
         let release = match &job.release {
             None => None,
             Some(r) => {
@@ -716,6 +720,7 @@ impl Planner<'_> {
             id_tokens: job.id_tokens.clone(),
             pages: job.pages.clone(),
             release,
+            resource_group,
         };
         Some((planned, status_when, Shimmed { downloads: shimmed.downloads, uploaded }))
     }
@@ -888,23 +893,38 @@ pub(crate) fn fresh_id(base: &str, taken: &mut Vec<String>) -> String {
     id
 }
 
+/// The workflow's `concurrency` group for a pipeline of `ctx`, and whether
+/// a new pipeline cancels the others of the group (`cancel-in-progress`).
+pub fn concurrency(wf: &Workflow, ctx: &Context) -> Result<Option<(String, bool)>, Errors> {
+    let Some(c) = &wf.concurrency else { return Ok(None) };
+    let inputs = resolve_inputs(wf, &ctx.inputs, ctx.event == Event::Manual).unwrap_or_default();
+    let mut p = Planner { wf, ctx, inputs, errs: Vec::new(), needs: Vec::new() };
+    match p.render(&c.group, None) {
+        Some(group) => Ok(Some((group, c.cancel_in_progress))),
+        None => Err(with_file(wf, p.errs)),
+    }
+}
+
+/// `errs`, each naming `wf`'s file, in the order of the file.
+fn with_file(wf: &Workflow, errs: Vec<Error>) -> Errors {
+    let mut errs: Vec<Error> = errs
+        .into_iter()
+        .map(|mut e| {
+            e.file = wf.file.clone();
+            e
+        })
+        .collect();
+    errs.sort_by_key(|e| e.pos);
+    errs.dedup();
+    Errors(errs)
+}
+
 /// The jobs of the pipeline `ctx` creates from `wf`, in an order where every
 /// job comes after its needs. Empty when every job's `if:` is false.
 /// Doesn't check that `ctx.event` triggers the workflow: see
 /// [`Workflow::triggered_by`].
 pub fn plan(wf: &Workflow, ctx: &Context) -> Result<Vec<PlannedJob>, Errors> {
-    let with_file = |errs: Vec<Error>| {
-        let mut errs: Vec<Error> = errs
-            .into_iter()
-            .map(|mut e| {
-                e.file = wf.file.clone();
-                e
-            })
-            .collect();
-        errs.sort_by_key(|e| e.pos);
-        errs.dedup();
-        Errors(errs)
-    };
+    let with_file = |errs: Vec<Error>| with_file(wf, errs);
     let inputs = resolve_inputs(wf, &ctx.inputs, ctx.event == Event::Manual)
         .map_err(|e| with_file(vec![Error::invalid(Pos::START, "on.manual.inputs", e)]))?;
     let mut p = Planner { wf, ctx, inputs, errs: Vec::new(), needs: Vec::new() };

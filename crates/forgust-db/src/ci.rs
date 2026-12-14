@@ -1315,6 +1315,65 @@ pub async fn build_phases(e: impl PgExecutor<'_>, id: i64) -> Result<Option<serd
     Ok(sqlx::query_scalar!("SELECT phases FROM ci_builds WHERE id = $1", id).fetch_optional(e).await?.flatten())
 }
 
+/// Put a workflow's pipeline in its `concurrency` group.
+pub async fn set_concurrency_group(e: impl PgExecutor<'_>, pipeline_id: i64, group: &str) -> Result<()> {
+    sqlx::query!("UPDATE ci_pipelines SET concurrency_group = $2 WHERE id = $1", pipeline_id, group).execute(e).await?;
+    Ok(())
+}
+
+/// The `concurrency` group of a pipeline, if it has one.
+pub async fn concurrency_group(e: impl PgExecutor<'_>, pipeline_id: i64) -> Result<Option<String>> {
+    Ok(sqlx::query_scalar!("SELECT concurrency_group FROM ci_pipelines WHERE id = $1", pipeline_id).fetch_optional(e).await?.flatten())
+}
+
+/// An unfinished pipeline of a `concurrency` group.
+pub struct GroupPipeline {
+    pub id: i64,
+    pub status: String,
+    /// It waits for the group (not started).
+    pub waits: bool,
+}
+
+/// The unfinished pipelines of a project's `concurrency` group but `except`,
+/// oldest first.
+pub async fn group_pipelines(e: impl PgExecutor<'_>, project_id: i64, group: &str, except: i64) -> Result<Vec<GroupPipeline>> {
+    sqlx::query_as!(
+        GroupPipeline,
+        r#"SELECT id, status, concurrency_waits AS waits FROM ci_pipelines
+          WHERE project_id = $1 AND concurrency_group = $2 AND id <> $3
+            AND status NOT IN ('success', 'failed', 'canceled', 'skipped')
+          ORDER BY id"#,
+        project_id,
+        group,
+        except
+    )
+    .fetch_all(e)
+    .await
+}
+
+/// A pipeline waits for its `concurrency` group (`waits`), or no longer:
+/// its status says so too.
+pub async fn set_group_wait(e: impl PgExecutor<'_>, pipeline_id: i64, waits: bool) -> Result<()> {
+    sqlx::query!(
+        "UPDATE ci_pipelines SET concurrency_waits = $2,
+             status = CASE WHEN $2 THEN 'waiting_for_resource' ELSE 'created' END
+          WHERE id = $1",
+        pipeline_id,
+        waits
+    )
+    .execute(e)
+    .await?;
+    Ok(())
+}
+
+/// Whether a pipeline waits for its `concurrency` group.
+pub async fn group_waits(e: impl PgExecutor<'_>, pipeline_id: i64) -> Result<bool> {
+    Ok(sqlx::query_scalar!("SELECT concurrency_waits FROM ci_pipelines WHERE id = $1", pipeline_id)
+        .fetch_optional(e)
+        .await?
+        .unwrap_or(false))
+}
+
 /// Keep a workflow job's outputs (an object of strings).
 pub async fn set_build_outputs(e: impl PgExecutor<'_>, id: i64, outputs: &serde_json::Value) -> Result<()> {
     sqlx::query!("UPDATE ci_builds SET outputs = $2 WHERE id = $1", id, outputs).execute(e).await?;

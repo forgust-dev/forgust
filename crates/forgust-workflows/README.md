@@ -84,6 +84,7 @@ jobs:
 | `on` | The events that start it (below). |
 | `env` | Variables for every job. |
 | `defaults` | `image`, `runs-on`, and `run: { shell, working-directory }` for every job. |
+| `concurrency` | A group's name, or `{ group, cancel-in-progress }`: one pipeline of the group runs at a time in the project. A new one waits while another runs, and replaces one that was waiting (it's canceled); with `cancel-in-progress: true` it cancels the others and runs. |
 | `jobs` | The jobs, by id (at most 256). |
 
 There are no stages: a job starts when the jobs in its `needs:` are done,
@@ -129,6 +130,7 @@ later version.
 | `id-tokens` | OIDC tokens for a cloud provider or Vault, GitLab's way: `{ NAME: { aud } }`, each a masked variable holding a JWT the instance signs, its claims naming the project, the ref and the environment. |
 | `pages` | `true`, or `{ publish: dir }` (`public` by default): once the job passed on the default branch, that folder of its artifacts is the project's site (the folder is added to `artifacts.paths`). |
 | `release` | GitLab's fields `{ tag-name, tag-message, name, description, ref, released-at, assets: { links: [{ name, url, filepath, link-type }] } }`, decided when the pipeline is created: the release is made, as the job's user, once the job passed. |
+| `concurrency` | A group's name, or `{ group }`: one job of the group runs at a time in the project, the others wait their turn (GitLab's resource groups). |
 | `coverage` | GitLab's `'/regex/'`: the job's coverage, from the last line of its log that matches (the last group when it has groups). |
 
 A service with `health: { cmd, interval, timeout, retries, start-period }`
