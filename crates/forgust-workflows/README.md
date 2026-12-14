@@ -96,13 +96,16 @@ and jobs without `needs:` start at once.
 |---|---|---|
 | `push` | a push to a branch, or of a tag when it has tag filters | `branches`, `branches-ignore`, `tags`, `tags-ignore`, `paths`, `paths-ignore` |
 | `tag` | a pushed tag (any, without filters) | `tags`, `tags-ignore` |
-| `merge_request` | a merge request opened or updated | `branches` (its target), `branches-ignore`, `paths`, `paths-ignore`, `types` (`opened`, `updated`, `reopened`) |
-| `manual` | Run pipeline, in the web | `inputs` (`type`: `string`, `boolean`, `number`, `choice`; `description`, `required`, `default`, `options`) |
+| `merge_request` | a merge request opened, updated or reopened | `branches` (its target), `branches-ignore`, `paths`, `paths-ignore`, `types` (`opened`, `updated`, `reopened`) |
+| `manual` | Run pipeline, in the web, and the schedules made in CI/CD > Schedules (their variables are the inputs) | `inputs` (`type`: `string`, `boolean`, `number`, `choice`; `description`, `required`, `default`, `options`) |
 | `api` | a pipeline created through the API or a trigger token | none |
+| `schedule` | its times, on the default branch | a list of `{ cron, timezone }` (5-field cron; `UTC` by default) or cron lines |
 
 `on: push` alone, or `on: [push, merge_request]`, takes every branch.
-`schedule` and `workflow` are read and checked, then refused: they come in a
-later version.
+The default branch's `schedule:` lines are schedules of the project
+(CI/CD > Schedules lists them): each runs its own workflow, as the person
+who pushed the line, and changes with the file only. `workflow` is read and
+checked, then refused: it comes in a later version.
 
 ### Jobs
 

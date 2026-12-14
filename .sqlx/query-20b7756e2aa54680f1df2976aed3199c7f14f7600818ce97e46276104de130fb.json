@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT s.id, s.project_id, s.description, s.ref AS git_ref, s.cron, s.cron_timezone, s.active, s.owner_id,\n                  NULL::text AS \"owner_username?\", s.variables_enc, s.next_run_at, s.last_pipeline_id, s.created_at\n           FROM ci_pipeline_schedules s\n           WHERE s.active AND s.next_run_at <= now()\n             -- an archived project's schedules wait (they stay on)\n             AND NOT EXISTS (SELECT 1 FROM projects p WHERE p.id = s.project_id AND p.archived_at IS NOT NULL)\n           ORDER BY s.next_run_at LIMIT $1 FOR UPDATE SKIP LOCKED",
+  "query": "SELECT s.id, s.project_id, s.description, s.ref AS git_ref, s.cron, s.cron_timezone, s.active, s.owner_id,\n                  u.username AS \"owner_username?\", s.variables_enc, s.next_run_at, s.last_pipeline_id, s.created_at,\n                  s.workflow_file\n           FROM ci_pipeline_schedules s LEFT JOIN users u ON u.id = s.owner_id\n           WHERE s.project_id = $1 ORDER BY s.id",
   "describe": {
     "columns": [
       {
@@ -95,7 +95,12 @@
         "ordinal": 8,
         "name": "owner_username?",
         "type_info": "Text",
-        "origin": "Expression"
+        "origin": {
+          "Table": {
+            "table": "users",
+            "name": "username"
+          }
+        }
       },
       {
         "ordinal": 9,
@@ -140,6 +145,17 @@
             "name": "created_at"
           }
         }
+      },
+      {
+        "ordinal": 13,
+        "name": "workflow_file",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "ci_pipeline_schedules",
+            "name": "workflow_file"
+          }
+        }
       }
     ],
     "parameters": {
@@ -156,12 +172,13 @@
       false,
       false,
       true,
-      null,
+      false,
       true,
       true,
       true,
-      false
+      false,
+      true
     ]
   },
-  "hash": "aa568f8e32737540066631281cabc6711bf9613791a046b3802cca9368ec29f0"
+  "hash": "20b7756e2aa54680f1df2976aed3199c7f14f7600818ce97e46276104de130fb"
 }

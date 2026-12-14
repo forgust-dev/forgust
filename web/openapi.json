@@ -23815,6 +23815,13 @@
           },
           "ref": {
             "type": "string"
+          },
+          "workflow_file": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The workflow file that declares it (`on: schedule` on the default\nbranch), kept in step with it; None for one made here."
           }
         }
       },

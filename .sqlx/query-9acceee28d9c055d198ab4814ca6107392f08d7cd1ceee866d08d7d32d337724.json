@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT s.id, s.project_id, s.description, s.ref AS git_ref, s.cron, s.cron_timezone, s.active, s.owner_id,\n                  u.username AS \"owner_username?\", s.variables_enc, s.next_run_at, s.last_pipeline_id, s.created_at\n           FROM ci_pipeline_schedules s LEFT JOIN users u ON u.id = s.owner_id\n           WHERE s.project_id = $1 AND s.id = $2",
+  "query": "SELECT s.id, s.project_id, s.description, s.ref AS git_ref, s.cron, s.cron_timezone, s.active, s.owner_id,\n                  u.username AS \"owner_username?\", s.variables_enc, s.next_run_at, s.last_pipeline_id, s.created_at,\n                  s.workflow_file\n           FROM ci_pipeline_schedules s LEFT JOIN users u ON u.id = s.owner_id\n           WHERE s.project_id = $1 AND s.id = $2",
   "describe": {
     "columns": [
       {
@@ -145,6 +145,17 @@
             "name": "created_at"
           }
         }
+      },
+      {
+        "ordinal": 13,
+        "name": "workflow_file",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "ci_pipeline_schedules",
+            "name": "workflow_file"
+          }
+        }
       }
     ],
     "parameters": {
@@ -166,8 +177,9 @@
       true,
       true,
       true,
-      false
+      false,
+      true
     ]
   },
-  "hash": "b1791c70fc64875b4d2575730a66a093e976b02009f7eee4c3f1c15fd084fde9"
+  "hash": "9acceee28d9c055d198ab4814ca6107392f08d7cd1ceee866d08d7d32d337724"
 }

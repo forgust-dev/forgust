@@ -10599,6 +10599,11 @@ export interface components {
             /** Format: int64 */
             project_id: number;
             ref: string;
+            /**
+             * @description The workflow file that declares it (`on: schedule` on the default
+             *     branch), kept in step with it; None for one made here.
+             */
+            workflow_file?: string | null;
         };
         ScheduleBody: {
             active?: boolean;

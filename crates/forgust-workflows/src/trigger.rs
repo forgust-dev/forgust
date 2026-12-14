@@ -115,7 +115,7 @@ impl Workflow {
                 let type_ok = f.types.is_empty() || f.types.contains(action);
                 ref_ok && type_ok && paths_ok(f.paths.as_deref(), f.paths_ignore.as_deref(), changed.as_deref())
             }),
-            Event::Schedule { cron } => on.schedule.iter().any(|c| c == cron),
+            Event::Schedule { cron } => on.schedule.iter().any(|c| c.cron == *cron),
             Event::Manual => on.manual.is_some(),
             Event::Api => on.api,
             Event::Workflow { name, conclusion } => on.workflow.as_ref().is_some_and(|f| {

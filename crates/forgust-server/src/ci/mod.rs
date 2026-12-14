@@ -42,6 +42,12 @@ pub async fn on_push(state: &AppState, project_id: i64, updates: &[RefUpdate], p
         && let Some(head) = updates.iter().find(|u| u.name.strip_prefix("refs/heads/") == Some(default.as_str()) && !u.is_delete())
     {
         crate::services::renovate::on_default_branch_push(state, project_id, pusher).await;
+        // the workflows' schedules follow the default branch
+        if let Err(e) =
+            crate::ci::workflows::sync_schedules(state, project_id, default, &head.new, pusher.and_then(|p| p.user()).map(|u| u.id)).await
+        {
+            tracing::warn!(project_id, error = %e, "the workflows' schedules not updated");
+        }
         crate::services::scanning::on_default_branch_push(state, project_id).await;
         // the Smart View's map follows the default branch
         crate::services::smart_view::on_default_branch_push(state, &p, &head.new).await;
@@ -115,6 +121,26 @@ pub async fn on_merge_request(
         },
     )
     .await
+}
+
+/// A merge request was reopened: its workflows with the `reopened` action.
+pub async fn on_merge_request_reopened(
+    state: &AppState,
+    project_id: i64,
+    mr: &forgust_db::merge_requests::MergeRequest,
+    user_id: i64,
+) -> anyhow::Result<()> {
+    let Some(sha) = state.storage.resolve(project_id, &format!("refs/heads/{}", mr.source_branch)).await? else { return Ok(()) };
+    pipeline::create(
+        state,
+        pipeline::Trigger {
+            merge_request_id: Some(mr.id),
+            reopened: true,
+            ..pipeline::Trigger::new(project_id, &mr.source_branch, &sha, "merge_request_event", Some(user_id))
+        },
+    )
+    .await?;
+    Ok(())
 }
 
 /// Create a merge request pipeline for `sha` unless one exists: the check and

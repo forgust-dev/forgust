@@ -83,7 +83,13 @@ fn git_ref(t: &Trigger<'_>) -> GitRef {
 }
 
 /// The event a trigger is, for `on:`; or why workflows don't run for it.
-async fn event(state: &AppState, t: &Trigger<'_>, mr: Option<&MergeRequest>) -> anyhow::Result<Result<Event, String>> {
+/// `cron`: the line of the workflow file's schedule that started it, if any.
+async fn event(
+    state: &AppState,
+    t: &Trigger<'_>,
+    mr: Option<&MergeRequest>,
+    cron: Option<String>,
+) -> anyhow::Result<Result<Event, String>> {
     if t.config.is_some() {
         // Forgust's own: started by the server, for a merge request's head or a ref
         return Ok(Ok(match mr {
@@ -95,7 +101,9 @@ async fn event(state: &AppState, t: &Trigger<'_>, mr: Option<&MergeRequest>) -> 
         Some("push" | "tag") => Event::Push { git_ref: git_ref(t), changed: None },
         Some("merge_request") => {
             let Some(mr) = mr else { return Ok(Err("the merge request is gone".into())) };
-            let action = if forgust_db::ci::mr_has_pipeline(&state.db, mr.id).await? {
+            let action = if t.reopened {
+                MergeRequestAction::Reopened
+            } else if forgust_db::ci::mr_has_pipeline(&state.db, mr.id).await? {
                 MergeRequestAction::Updated
             } else {
                 MergeRequestAction::Opened
@@ -104,11 +112,68 @@ async fn event(state: &AppState, t: &Trigger<'_>, mr: Option<&MergeRequest>) -> 
         }
         Some("manual") => Event::Manual,
         Some("api") => Event::Api,
-        Some("schedule") => {
-            return Ok(Err(format!("pipeline schedules don't run the workflows of {} yet", forgust_workflows::DIR)));
-        }
+        // a file's schedule runs its workflow; one made in the UI is
+        // pressing Run on a timer: the `on: manual` workflows
+        Some("schedule") => match cron {
+            Some(cron) => Event::Schedule { cron },
+            None => Event::Manual,
+        },
         _ => return Ok(Err(format!("`{}` pipelines don't run workflows", t.source))),
     }))
+}
+
+/// The workflow file and cron line of the schedule that started `t`, when
+/// a workflow file declares it.
+async fn schedule_of(state: &AppState, t: &Trigger<'_>) -> anyhow::Result<Option<(String, String)>> {
+    let Some(id) = t.schedule_id else { return Ok(None) };
+    let s = forgust_db::ci::schedule(&state.db, t.project_id, id).await?;
+    Ok(s.and_then(|s| s.workflow_file.map(|f| (f, s.cron))))
+}
+
+/// Keep the project's file schedules in step with the workflow files of its
+/// default branch at `sha` (`git_ref`): a new cron line is a schedule run as
+/// whoever pushed it (`pusher`), one gone is removed, the others stay as
+/// they were (their owner too).
+pub async fn sync_schedules(state: &AppState, project_id: i64, git_ref: &str, sha: &str, pusher: Option<i64>) -> anyhow::Result<()> {
+    let mut wanted: Vec<(String, String, String, String)> = Vec::new();
+    for f in files(state, project_id, sha).await? {
+        let Ok(src) = &f.source else { continue };
+        // a file that doesn't read keeps no schedule (its pipeline says why)
+        let Ok(wf) = forgust_workflows::parse(src, &f.path) else { continue };
+        for c in &wf.on.schedule {
+            if crate::ci::schedule::validate(&c.cron, &c.timezone).is_ok() {
+                wanted.push((f.path.clone(), c.cron.clone(), c.timezone.clone(), wf.name.clone()));
+            }
+        }
+    }
+    let have = forgust_db::ci::file_schedules(&state.db, project_id).await?;
+    let same = |h: &forgust_db::ci::FileSchedule, (f, c, z): (&String, &String, &String)| &h.file == f && &h.cron == c && &h.timezone == z;
+    let gone: Vec<i64> = have.iter().filter(|h| !wanted.iter().any(|(f, c, z, _)| same(h, (f, c, z)))).map(|h| h.id).collect();
+    let moved = have.iter().any(|h| h.git_ref != git_ref);
+    let to_write = pusher.is_some() && wanted.iter().any(|(f, c, z, _)| have.iter().find(|h| same(h, (f, c, z))).is_none_or(|h| !h.active));
+    // most pushes change none of them
+    if gone.is_empty() && !moved && !to_write {
+        return Ok(());
+    }
+    let mut tx = state.db.begin().await?;
+    forgust_db::ci::delete_schedules(&mut *tx, project_id, &gone).await?;
+    if moved {
+        forgust_db::ci::move_file_schedules(&mut *tx, project_id, git_ref).await?;
+    }
+    if let Some(owner) = pusher {
+        let now = chrono::Utc::now();
+        for (file, cron, tz, name) in &wanted {
+            let next = crate::ci::schedule::next_run(cron, tz, now);
+            match have.iter().find(|h| same(h, (file, cron, tz))) {
+                // turned off (its owner could no longer run it): on again, as whoever pushed now
+                Some(h) if !h.active => forgust_db::ci::revive_schedule(&mut *tx, h.id, owner, next).await?,
+                Some(_) => {}
+                None => forgust_db::ci::create_file_schedule(&mut *tx, project_id, owner, file, name, git_ref, cron, tz, next).await?,
+            }
+        }
+    }
+    tx.commit().await?;
+    Ok(())
 }
 
 /// The event (by [`Event::name`], `on:`'s name) a pipeline of `source` runs
@@ -146,7 +211,13 @@ pub async fn create(state: &AppState, t: &Trigger<'_>, files: Vec<File>, s: Setu
         "a `{}` pipeline with Forgust's own workflow, or the reverse",
         t.source
     );
-    let mut event = match event(state, t, s.mr.as_ref()).await? {
+    // a file's schedule starts its own workflow, not another with the same line
+    let schedule = schedule_of(state, t).await?;
+    let mut files = files;
+    if let Some((file, _)) = &schedule {
+        files.retain(|f| &f.path == file);
+    }
+    let mut event = match event(state, t, s.mr.as_ref(), schedule.map(|(_, cron)| cron)).await? {
         Ok(e) => e,
         Err(why) => return Ok(Created::Skipped(why)),
     };
@@ -205,6 +276,16 @@ pub async fn create(state: &AppState, t: &Trigger<'_>, files: Vec<File>, s: Setu
             Err(e) => (stem, Err(e)),
             Ok(wf) => {
                 if !builtin && !wf.triggered_by(&event) {
+                    continue;
+                }
+                // a schedule made in the UI runs only the manual workflows it gives every
+                // required input: the others would fail at each tick
+                if t.source == "schedule"
+                    && event == Event::Manual
+                    && wf.on.manual.as_ref().is_some_and(|m| {
+                        m.inputs.iter().any(|(k, i)| i.required && i.default.is_none() && !t.variables.iter().any(|(n, _)| n == k))
+                    })
+                {
                     continue;
                 }
                 let wf_ctx = with_inputs(&ctx, &wf, t);

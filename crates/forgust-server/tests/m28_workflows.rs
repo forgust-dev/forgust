@@ -603,3 +603,160 @@ async fn cancel_in_progress(pool: sqlx::PgPool) {
     second.complete(&srv, &[], Outcome::Success).await;
     assert_eq!(statuses(&srv, project).await, ["canceled", "success"]);
 }
+
+/// The workflow of the project's pipeline `iid`, and its source.
+async fn pipeline_of(owner: &Client, project: i64, iid: &serde_json::Value) -> (String, String) {
+    let p = owner.ok_get(&format!("/api/v1/projects/{project}/pipelines/{iid}")).await;
+    (p["workflow"].as_str().unwrap_or_default().to_owned(), p["source"].as_str().unwrap_or_default().to_owned())
+}
+
+/// `on: schedule` lines of the default branch's workflows are schedules of
+/// the project, each running its own workflow, changed with the file only; a
+/// schedule made here runs the `on: manual` workflows, its variables their
+/// inputs.
+#[sqlx::test(migrator = "forgust_db::MIGRATOR")]
+async fn schedules_of_workflows(pool: sqlx::PgPool) {
+    let srv = TestServer::start(pool).await;
+    let owner = srv.user("alice", false).await;
+    let (project, ..) = project_runner(&owner, "forgust").await;
+    let work = srv.work_dir("app");
+    must(git(&work, &["init", "-q", "-b", "main"]).await);
+    let url = srv.http_url("alice", "alice/app");
+    let nightly = "name: Nightly\non: { schedule: [{ cron: '0 3 * * *', timezone: Europe/Paris }] }\ndefaults: { image: alpine }\njobs:\n  t: { steps: [{ run: ./nightly }] }\n";
+    // the same line in another workflow: each schedule runs its own
+    let other = "name: Other\non: { schedule: ['0 3 * * *'] }\ndefaults: { image: alpine }\njobs:\n  t: { steps: [{ run: ./other }] }\n";
+    let manual = "name: Release\non: { manual: { inputs: { version: { required: true } } } }\ndefaults: { image: alpine }\njobs:\n  t: { steps: [{ run: \"./release ${{ inputs.version }}\" }] }\n";
+    commit_file(&work, ".forgust/workflows/nightly.yml", nightly, "nightly").await;
+    commit_file(&work, ".forgust/workflows/other.yml", other, "other").await;
+    commit_file(&work, ".forgust/workflows/release.yml", manual, "release").await;
+    // an input the schedule below doesn't give: never run by it
+    let needs = "name: Needs\non: { manual: { inputs: { token: { required: true } } } }\ndefaults: { image: alpine }\njobs:\n  t: { steps: [{ run: x }] }\n";
+    commit_file(&work, ".forgust/workflows/needs.yml", needs, "needs").await;
+    must(git(&work, &["push", "-q", &url, "main"]).await);
+    wait_jobs(&srv.state).await;
+
+    let base = format!("/api/v1/projects/{project}/pipeline_schedules");
+    let list = owner.ok_get(&base).await;
+    let list = list.as_array().unwrap();
+    assert_eq!(list.len(), 2, "{list:?}");
+    let s = list.iter().find(|s| s["workflow_file"] == ".forgust/workflows/nightly.yml").unwrap();
+    assert_eq!(
+        (s["cron"].as_str(), s["cron_timezone"].as_str(), s["ref"].as_str()),
+        (Some("0 3 * * *"), Some("Europe/Paris"), Some("main"))
+    );
+    assert_eq!((s["owner_username"].as_str(), s["description"].as_str()), (Some("alice"), Some("Nightly")), "run as who pushed it");
+    let sid = s["id"].as_i64().unwrap();
+    let edit = json!({ "ref": "main", "cron": "0 4 * * *" });
+    assert_eq!(owner.put(&format!("{base}/{sid}"), edit).await.0, 409, "changed in its file only");
+    assert_eq!(owner.delete(&format!("{base}/{sid}")).await.0, 409);
+    let ran = owner.ok_post(&format!("{base}/{sid}/play"), json!({})).await;
+    assert_eq!(pipeline_of(&owner, project, &ran["pipeline_iid"]).await, ("Nightly".to_owned(), "schedule".to_owned()));
+    let count: i64 = sqlx::query_scalar("SELECT count(*) FROM ci_pipelines WHERE project_id = $1 AND source = 'schedule'")
+        .bind(project)
+        .fetch_one(&srv.state.db)
+        .await
+        .unwrap();
+    assert_eq!(count, 1, "not Other, whose line is the same");
+
+    // a schedule made here: the `on: manual` workflows, its variables as their inputs
+    let made = owner
+        .ok_post(
+            &base,
+            json!({ "description": "weekly", "ref": "main", "cron": "0 5 * * 1", "variables": [{ "key": "version", "value": "2.0" }] }),
+        )
+        .await;
+    let ran = owner.ok_post(&format!("{base}/{}/play", made["id"]), json!({})).await;
+    assert_eq!(pipeline_of(&owner, project, &ran["pipeline_iid"]).await, ("Release".to_owned(), "schedule".to_owned()));
+    let pipeline: i64 = sqlx::query_scalar("SELECT id FROM ci_pipelines WHERE project_id = $1 AND workflow = 'Release'")
+        .bind(project)
+        .fetch_one(&srv.state.db)
+        .await
+        .unwrap();
+    let build = forgust_db::ci::builds_of_pipeline(&srv.state.db, pipeline).await.unwrap().remove(0);
+    let job = forgust_server::ci::workflows::planned_job(&build).expect("a workflow job");
+    let script = serde_json::to_string(&job.steps).unwrap();
+    assert!(script.contains("./release 2.0"), "{script}");
+    let needs_ran: i64 = sqlx::query_scalar("SELECT count(*) FROM ci_pipelines WHERE project_id = $1 AND workflow = 'Needs'")
+        .bind(project)
+        .fetch_one(&srv.state.db)
+        .await
+        .unwrap();
+    assert_eq!(needs_ran, 0, "a required input it doesn't give");
+
+    // turned off (its owner could no longer run it): on again with the next push, as its pusher
+    sqlx::query("UPDATE ci_pipeline_schedules SET active = false, owner_id = NULL WHERE id = $1")
+        .bind(sid)
+        .execute(&srv.state.db)
+        .await
+        .unwrap();
+    commit_file(&work, "README.md", "0\n", "readme").await;
+    must(git(&work, &["push", "-q", &url, "main"]).await);
+    wait_jobs(&srv.state).await;
+    let s = owner.ok_get(&base).await.as_array().unwrap().iter().find(|s| s["id"] == sid).cloned().unwrap();
+    assert_eq!((s["active"].as_bool(), s["owner_username"].as_str()), (Some(true), Some("alice")), "{s}");
+
+    // the line removed from the file: its schedule goes, the one made here stays
+    must(git(&work, &["rm", "-q", ".forgust/workflows/other.yml"]).await);
+    must(git(&work, &["commit", "-q", "-m", "no other"]).await);
+    must(git(&work, &["push", "-q", &url, "main"]).await);
+    wait_jobs(&srv.state).await;
+    let list = owner.ok_get(&base).await;
+    let left: Vec<(&str, Option<&str>)> =
+        list.as_array().unwrap().iter().map(|s| (s["description"].as_str().unwrap(), s["workflow_file"].as_str())).collect();
+    assert_eq!(left, [("Nightly", Some(".forgust/workflows/nightly.yml")), ("weekly", None)]);
+}
+
+/// Reopening a merge request starts the workflows that listen for it.
+#[sqlx::test(migrator = "forgust_db::MIGRATOR")]
+async fn a_reopened_merge_request_starts_its_workflows(pool: sqlx::PgPool) {
+    let srv = TestServer::start(pool).await;
+    let owner = srv.user("alice", false).await;
+    let (project, ..) = project_runner(&owner, "forgust").await;
+    let work = srv.work_dir("app");
+    must(git(&work, &["init", "-q", "-b", "main"]).await);
+    let url = srv.http_url("alice", "alice/app");
+    let ci =
+        "name: Reopened\non: { merge_request: { types: [reopened] } }\ndefaults: { image: alpine }\njobs:\n  t: { steps: [{ run: x }] }\n";
+    commit_file(&work, ".forgust/workflows/reopened.yml", ci, "ci").await;
+    must(git(&work, &["push", "-q", &url, "main"]).await);
+    must(git(&work, &["checkout", "-q", "-b", "topic"]).await);
+    commit_file(&work, "README.md", "x\n", "topic").await;
+    must(git(&work, &["push", "-q", &url, "topic"]).await);
+    let mr =
+        owner.ok_post(&format!("/api/v1/projects/{project}/merge_requests"), json!({ "source_branch": "topic", "title": "Topic" })).await;
+    let iid = mr["iid"].as_i64().unwrap();
+    wait_jobs(&srv.state).await;
+    let by_workflow = |w: &'static str| {
+        let db = srv.state.db.clone();
+        async move {
+            sqlx::query_scalar::<_, i64>("SELECT count(*) FROM ci_pipelines WHERE project_id = $1 AND workflow = $2")
+                .bind(project)
+                .bind(w)
+                .fetch_one(&db)
+                .await
+                .unwrap()
+        }
+    };
+    assert_eq!(by_workflow("Reopened").await, 0, "opened: not its event");
+    owner.ok_post(&format!("/api/v1/projects/{project}/merge_requests/{iid}/close"), json!({})).await;
+    owner.ok_post(&format!("/api/v1/projects/{project}/merge_requests/{iid}/reopen"), json!({})).await;
+    wait_jobs(&srv.state).await;
+    assert_eq!(by_workflow("Reopened").await, 1);
+
+    // its author, a Reporter now, reopens it: nothing runs as them
+    let dave = srv.user("dave", false).await;
+    owner.ok_post(&format!("/api/v1/projects/{project}/members"), json!({ "username": "dave", "access_level": "developer" })).await;
+    must(git(&work, &["checkout", "-q", "-b", "dave-topic"]).await);
+    commit_file(&work, "DAVE.md", "x\n", "dave").await;
+    must(git(&work, &["push", "-q", &srv.http_url("dave", "alice/app"), "dave-topic"]).await);
+    let mr = dave
+        .ok_post(&format!("/api/v1/projects/{project}/merge_requests"), json!({ "source_branch": "dave-topic", "title": "Dave" }))
+        .await;
+    let iid = mr["iid"].as_i64().unwrap();
+    owner.ok_post(&format!("/api/v1/projects/{project}/members"), json!({ "username": "dave", "access_level": "reporter" })).await;
+    let (s, b) = dave.post(&format!("/api/v1/projects/{project}/merge_requests/{iid}/close"), json!({})).await;
+    assert_eq!(s, 200, "{b}");
+    dave.ok_post(&format!("/api/v1/projects/{project}/merge_requests/{iid}/reopen"), json!({})).await;
+    wait_jobs(&srv.state).await;
+    assert_eq!(by_workflow("Reopened").await, 1, "not run as a Reporter");
+}

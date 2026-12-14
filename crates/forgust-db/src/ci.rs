@@ -1797,6 +1797,9 @@ pub struct Schedule {
     pub next_run_at: Option<DateTime<Utc>>,
     pub last_pipeline_id: Option<i64>,
     pub created_at: DateTime<Utc>,
+    /// The workflow file that declares it (`on: schedule` on the default
+    /// branch), kept in step with it; None for one made here.
+    pub workflow_file: Option<String>,
 }
 
 pub struct ScheduleInput<'a> {
@@ -1813,7 +1816,8 @@ pub async fn schedules(e: impl PgExecutor<'_>, project_id: i64) -> Result<Vec<Sc
     sqlx::query_as!(
         Schedule,
         r#"SELECT s.id, s.project_id, s.description, s.ref AS git_ref, s.cron, s.cron_timezone, s.active, s.owner_id,
-                  u.username AS "owner_username?", s.variables_enc, s.next_run_at, s.last_pipeline_id, s.created_at
+                  u.username AS "owner_username?", s.variables_enc, s.next_run_at, s.last_pipeline_id, s.created_at,
+                  s.workflow_file
            FROM ci_pipeline_schedules s LEFT JOIN users u ON u.id = s.owner_id
            WHERE s.project_id = $1 ORDER BY s.id"#,
         project_id
@@ -1839,7 +1843,8 @@ pub async fn schedule(e: impl PgExecutor<'_>, project_id: i64, id: i64) -> Resul
     sqlx::query_as!(
         Schedule,
         r#"SELECT s.id, s.project_id, s.description, s.ref AS git_ref, s.cron, s.cron_timezone, s.active, s.owner_id,
-                  u.username AS "owner_username?", s.variables_enc, s.next_run_at, s.last_pipeline_id, s.created_at
+                  u.username AS "owner_username?", s.variables_enc, s.next_run_at, s.last_pipeline_id, s.created_at,
+                  s.workflow_file
            FROM ci_pipeline_schedules s LEFT JOIN users u ON u.id = s.owner_id
            WHERE s.project_id = $1 AND s.id = $2"#,
         project_id,
@@ -1901,7 +1906,8 @@ pub async fn due_schedules(c: &mut PgConnection, limit: i64) -> Result<Vec<Sched
     sqlx::query_as!(
         Schedule,
         r#"SELECT s.id, s.project_id, s.description, s.ref AS git_ref, s.cron, s.cron_timezone, s.active, s.owner_id,
-                  NULL::text AS "owner_username?", s.variables_enc, s.next_run_at, s.last_pipeline_id, s.created_at
+                  NULL::text AS "owner_username?", s.variables_enc, s.next_run_at, s.last_pipeline_id, s.created_at,
+                  s.workflow_file
            FROM ci_pipeline_schedules s
            WHERE s.active AND s.next_run_at <= now()
              -- an archived project's schedules wait (they stay on)
@@ -1911,6 +1917,86 @@ pub async fn due_schedules(c: &mut PgConnection, limit: i64) -> Result<Vec<Sched
     )
     .fetch_all(&mut *c)
     .await
+}
+
+/// A schedule a workflow file declares.
+pub struct FileSchedule {
+    pub id: i64,
+    pub file: String,
+    pub git_ref: String,
+    pub cron: String,
+    pub timezone: String,
+    pub active: bool,
+}
+
+/// A project's schedules declared by workflow files.
+pub async fn file_schedules(e: impl PgExecutor<'_>, project_id: i64) -> Result<Vec<FileSchedule>> {
+    sqlx::query_as!(
+        FileSchedule,
+        r#"SELECT id, workflow_file AS "file!", ref AS git_ref, cron, cron_timezone AS timezone, active FROM ci_pipeline_schedules
+           WHERE project_id = $1 AND workflow_file IS NOT NULL ORDER BY id"#,
+        project_id
+    )
+    .fetch_all(e)
+    .await
+}
+
+/// Turn a file schedule on again (it was turned off: its owner could no
+/// longer run it), as `owner_id`.
+pub async fn revive_schedule(e: impl PgExecutor<'_>, id: i64, owner_id: i64, next_run_at: Option<DateTime<Utc>>) -> Result<()> {
+    sqlx::query!(
+        "UPDATE ci_pipeline_schedules SET active = true, owner_id = $2, next_run_at = $3 WHERE id = $1",
+        id,
+        owner_id,
+        next_run_at
+    )
+    .execute(e)
+    .await?;
+    Ok(())
+}
+
+/// A schedule a workflow file declares, run as `owner_id` on `git_ref`.
+#[allow(clippy::too_many_arguments)]
+pub async fn create_file_schedule(
+    e: impl PgExecutor<'_>,
+    project_id: i64,
+    owner_id: i64,
+    file: &str,
+    description: &str,
+    git_ref: &str,
+    cron: &str,
+    timezone: &str,
+    next_run_at: Option<DateTime<Utc>>,
+) -> Result<()> {
+    sqlx::query!(
+        "INSERT INTO ci_pipeline_schedules (project_id, owner_id, workflow_file, description, ref, cron, cron_timezone, next_run_at)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8) ON CONFLICT DO NOTHING",
+        project_id,
+        owner_id,
+        file,
+        description,
+        git_ref,
+        cron,
+        timezone,
+        next_run_at
+    )
+    .execute(e)
+    .await?;
+    Ok(())
+}
+
+/// Remove schedules (those a workflow file no longer declares).
+pub async fn delete_schedules(e: impl PgExecutor<'_>, project_id: i64, ids: &[i64]) -> Result<()> {
+    sqlx::query!("DELETE FROM ci_pipeline_schedules WHERE project_id = $1 AND id = ANY($2)", project_id, ids).execute(e).await?;
+    Ok(())
+}
+
+/// Point a project's file schedules at its default branch, now `git_ref`.
+pub async fn move_file_schedules(e: impl PgExecutor<'_>, project_id: i64, git_ref: &str) -> Result<()> {
+    sqlx::query!("UPDATE ci_pipeline_schedules SET ref = $2 WHERE project_id = $1 AND workflow_file IS NOT NULL", project_id, git_ref)
+        .execute(e)
+        .await?;
+    Ok(())
 }
 
 /// Turn a schedule off (its owner can no longer run it).

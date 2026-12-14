@@ -50,6 +50,9 @@ pub struct Trigger<'a> {
     /// review, the Smart View), instead of the repository's CI: it runs on
     /// Forgust runners, whatever the commit's CI is.
     pub config: Option<String>,
+    /// The merge request was reopened: its workflows run with the
+    /// `reopened` action (`.gitlab-ci.yml` has no such event).
+    pub reopened: bool,
 }
 
 /// A pipeline Forgust runs itself (built-in Renovate, security scans, AI review, the Smart View's maps): instance
@@ -83,6 +86,7 @@ impl<'a> Trigger<'a> {
             variables: Vec::new(),
             upstream: None,
             config: None,
+            reopened: false,
         }
     }
 }
@@ -220,6 +224,9 @@ pub async fn create(state: &AppState, mut t: Trigger<'_>) -> anyhow::Result<Crea
         (None, None) => crate::ci::workflows::files(state, t.project_id, t.sha).await?,
         (None, Some(_)) => Vec::new(),
     };
+    if t.reopened && workflow_files.is_empty() {
+        return Ok(Created::Skipped("a reopened merge request starts workflows only".into()));
+    }
     let source = match child_config {
         Some(c) => Ok(c),
         None if !workflow_files.is_empty() => Ok(String::new()),

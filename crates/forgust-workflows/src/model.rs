@@ -68,11 +68,19 @@ pub struct Triggers {
     /// `tag:`: a push of a tag, filtered by `tags` / `tags-ignore`.
     pub tag: Option<RefFilter>,
     pub merge_request: Option<MergeRequestFilter>,
-    /// Cron lines (5 fields).
-    pub schedule: Vec<String>,
+    /// `schedule:`: cron lines (5 fields) in a time zone.
+    pub schedule: Vec<Cron>,
     pub manual: Option<Manual>,
     pub workflow: Option<WorkflowFilter>,
     pub api: bool,
+}
+
+/// A `schedule:` line: on the default branch, it starts the workflow.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Cron {
+    pub cron: String,
+    /// IANA time zone, `UTC` by default.
+    pub timezone: String,
 }
 
 /// Each filter is `None` when absent; `Some(vec![])` matches nothing.

@@ -547,13 +547,11 @@ impl Reader {
                 "push" => t.push = self.ref_filter(v, &path, true),
                 "tag" => t.tag = self.ref_filter(v, &path, false),
                 "merge_request" => t.merge_request = self.mr_filter(v, &path),
-                // checked, then refused: nothing creates these events yet
                 "schedule" => {
                     t.schedule = self.schedule(v, &path);
                     if t.schedule.is_empty() {
                         self.err(pos, &path, "add the times, e.g. `schedule: [{ cron: \"0 3 * * *\" }]`");
                     }
-                    self.errs.push(Error::unsupported(pos, &path, "`schedule` (workflows on a schedule come in a later milestone)"));
                 }
                 "manual" => t.manual = self.manual(v, &path),
                 "workflow" => {
@@ -641,27 +639,39 @@ impl Reader {
         })
     }
 
-    fn schedule(&mut self, n: &Node, path: &str) -> Vec<String> {
+    fn schedule(&mut self, n: &Node, path: &str) -> Vec<Cron> {
         let Some(items) = self.seq(n, path) else { return vec![] };
         let mut out = Vec::new();
         for (i, item) in items.iter().enumerate() {
             let at = format!("{path}[{i}]");
-            let cron = match &item.value {
+            let (cron, timezone) = match &item.value {
                 Value::Map(m) => {
-                    self.keys(m, &at, &["cron"], &[], &[]);
-                    match get(m, "cron") {
+                    self.keys(m, &at, &["cron", "timezone"], &[], &[]);
+                    let cron = match get(m, "cron") {
                         Some(c) => self.string(c, &join(&at, "cron")),
                         None => {
                             self.err(item.pos, &at, "add `cron:`");
                             None
                         }
-                    }
+                    };
+                    let tz = match get(m, "timezone") {
+                        Some(z) => match self.string(z, &join(&at, "timezone")) {
+                            Some(z) if z.parse::<chrono_tz::Tz>().is_ok() => Some(z),
+                            Some(z) => {
+                                self.err(item.pos, &join(&at, "timezone"), format!("unknown time zone `{z}`, e.g. `Europe/Paris`"));
+                                None
+                            }
+                            None => None,
+                        },
+                        None => Some("UTC".to_owned()),
+                    };
+                    (cron, tz)
                 }
-                _ => self.string(item, &at),
+                _ => (self.string(item, &at), Some("UTC".to_owned())),
             };
-            if let Some(cron) = cron {
+            if let (Some(cron), Some(timezone)) = (cron, timezone) {
                 match crate::trigger::check_cron(&cron) {
-                    Ok(()) => out.push(cron),
+                    Ok(()) => out.push(Cron { cron, timezone }),
                     Err(e) => self.err(item.pos, &at, e),
                 }
             }

@@ -2718,6 +2718,7 @@ dependencies = [
 name = "forgust-workflows"
 version = "0.12.0"
 dependencies = [
+ "chrono-tz",
  "forgust-expr",
  "forgust-func",
  "forgust-runner-protocol",

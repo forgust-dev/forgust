@@ -442,18 +442,30 @@ fn tags_and_other_triggers() {
     assert!(!wf.triggered_by(&Event::Push { git_ref: GitRef::Branch("main".into()), changed: None }), "tag filters only: no branches");
     assert!(wf.triggered_by(&Event::Api));
 
-    // nothing creates schedule and workflow events yet: refused, after being checked
+    // nothing creates workflow events yet: refused, after being checked
     let e = errs(
-        "on:\n  push:\n  schedule: [{ cron: '0 3 * * *' }]\n  workflow: { workflows: [CI], conclusions: [success] }\ndefaults: { image: alpine }\njobs:\n  t: { steps: [{ run: x }] }\n",
+        "on:\n  push:\n  workflow: { workflows: [CI], conclusions: [success] }\ndefaults: { image: alpine }\njobs:\n  t: { steps: [{ run: x }] }\n",
     );
     assert!(e.0.iter().all(|e| e.kind == ErrorKind::Unsupported), "{e}");
-    let text = e.to_string();
-    assert!(text.contains(":3:3: on.schedule: not supported yet: `schedule`"), "{text}");
-    assert!(text.contains(":4:3: on.workflow: not supported yet: `workflow`"), "{text}");
+    assert!(e.to_string().contains(":3:3: on.workflow: not supported yet: `workflow`"), "{e}");
     let e = errs("on: { schedule: [{ cron: '0 3 * *' }] }\ndefaults: { image: alpine }\njobs:\n  t: { steps: [{ run: x }] }\n");
     assert!(e.to_string().contains("a cron line has 5 fields"), "{e}");
-    // what they will do, once they run
-    wf.on.schedule = vec!["0 3 * * *".into()];
+    let e = errs(
+        "on: { schedule: [{ cron: '0 3 * * *', timezone: Mars/Olympus }] }\ndefaults: { image: alpine }\njobs:\n  t: { steps: [{ run: x }] }\n",
+    );
+    assert!(e.to_string().contains("unknown time zone"), "{e}");
+    let sched = ok(
+        "on: { schedule: [{ cron: '0 3 * * *', timezone: Europe/Paris }, '30 1 * * 1'] }\ndefaults: { image: alpine }\njobs:\n  t: { steps: [{ run: x }] }\n",
+    );
+    assert_eq!(
+        sched.on.schedule,
+        [
+            forgust_workflows::model::Cron { cron: "0 3 * * *".into(), timezone: "Europe/Paris".into() },
+            forgust_workflows::model::Cron { cron: "30 1 * * 1".into(), timezone: "UTC".into() },
+        ]
+    );
+    // what a workflow event will do, once it runs
+    wf.on.schedule = vec![forgust_workflows::model::Cron { cron: "0 3 * * *".into(), timezone: "UTC".into() }];
     wf.on.workflow = Some(WorkflowFilter { workflows: vec!["CI".into()], conclusions: vec!["success".into()] });
     assert!(wf.triggered_by(&Event::Schedule { cron: "0 3 * * *".into() }));
     assert!(wf.triggered_by(&Event::Workflow { name: "CI".into(), conclusion: "success".into() }));
