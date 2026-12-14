@@ -473,7 +473,10 @@ impl From<&Build> for JobDto {
                 action: e.action.clone(),
                 url: e.url.clone(),
             }),
-            manual_confirmation: spec.as_ref().and_then(|s| s.job.manual_confirmation.clone()),
+            manual_confirmation: match crate::ci::workflows::planned_field(b, "manual_confirmation") {
+                Some(v) => v.and_then(|v| v.as_str()).map(str::to_owned),
+                None => spec.as_ref().and_then(|s| s.job.manual_confirmation.clone()),
+            },
             coverage: None,
             scheduled_at: None,
             downstream: None,

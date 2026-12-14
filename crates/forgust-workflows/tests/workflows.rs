@@ -1179,3 +1179,14 @@ jobs:
     let jobs = plan(&wf, &push("release")).unwrap_or_else(|e| panic!("{e}"));
     assert!(jobs[1].steps.iter().any(|s| matches!(s.kind, StepKind::DownloadArtifacts { .. })));
 }
+
+#[test]
+fn manual_confirmation() {
+    let wf = ok(
+        "on: push\ndefaults: { image: alpine }\njobs:\n  deploy: { when: manual, manual-confirmation: Deploy to production?, steps: [{ run: x }] }\n",
+    );
+    let jobs = plan(&wf, &push("main")).unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(jobs[0].manual_confirmation.as_deref(), Some("Deploy to production?"));
+    let e = errs("on: push\ndefaults: { image: alpine }\njobs:\n  deploy: { manual-confirmation: Sure?, steps: [{ run: x }] }\n");
+    assert!(e.to_string().contains("add `when: manual`"), "{e}");
+}

@@ -193,6 +193,8 @@ pub struct Job {
     pub release: Option<ReleaseSpec>,
     /// `concurrency:`: one job of the group runs at a time.
     pub concurrency: Option<Concurrency>,
+    /// `manual-confirmation:`: what a manual job asks before it runs.
+    pub manual_confirmation: Option<String>,
 }
 
 /// GitLab's `release:`, in kebab-case; its values decided when the

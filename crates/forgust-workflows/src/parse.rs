@@ -792,6 +792,7 @@ impl Reader {
                 "pages",
                 "release",
                 "concurrency",
+                "manual-confirmation",
             ],
             &[
                 ("uses", "reusable workflows come after v1"),
@@ -808,6 +809,7 @@ impl Reader {
                 ("stage", "there are no stages: order jobs with `needs:`"),
                 ("variables", "use `env:`"),
                 ("tags", "use `runs-on:`"),
+                ("manual_confirmation", "write `manual-confirmation`"),
                 ("resource_group", "use `concurrency: { group: NAME }`"),
                 ("resource-group", "use `concurrency: { group: NAME }`"),
                 ("interruptible", "use the workflow's `concurrency: { group, cancel-in-progress: true }`"),
@@ -966,6 +968,14 @@ impl Reader {
         }
         let release = get(m, "release").and_then(|v| self.release(v, &join(path, "release")));
         let concurrency = get(m, "concurrency").and_then(|v| self.concurrency(v, &join(path, "concurrency"), false));
+        let manual_confirmation = get(m, "manual-confirmation").and_then(|v| {
+            let at = join(path, "manual-confirmation");
+            let text = self.string(v, &at)?;
+            if when != JobWhen::Manual {
+                self.err(v.pos, &at, "it's asked before a manual job runs: add `when: manual`");
+            }
+            Some(text)
+        });
         let caches = match get(m, "cache") {
             None => vec![],
             Some(v) => match &v.value {
@@ -1008,6 +1018,7 @@ impl Reader {
             pages,
             release,
             concurrency,
+            manual_confirmation,
         })
     }
 

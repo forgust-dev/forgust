@@ -163,6 +163,9 @@ pub struct PlannedJob {
     /// their dotenv reports are its variables.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub artifacts_from: Vec<String>,
+    /// What it asks before it runs (a manual job).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub manual_confirmation: Option<String>,
     /// A matrix job's place among its job's: (1-based index, count), GitLab's
     /// `CI_NODE_INDEX` and `CI_NODE_TOTAL`, which sharding scripts read.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -731,6 +734,7 @@ impl Planner<'_> {
             resource_group,
             artifacts_from: vec![],
             node: None,
+            manual_confirmation: job.manual_confirmation.clone(),
         };
         Some((planned, status_when, Shimmed { downloads: shimmed.downloads, uploaded }))
     }

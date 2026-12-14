@@ -33,6 +33,12 @@ pub fn planned_job(b: &Build) -> Option<PlannedJob> {
     b.spec.get(SPEC_KEY).and_then(|v| PlannedJob::deserialize(v).ok())
 }
 
+/// Whether `b` is a workflow job, and one field of its planned job, read
+/// without the rest (job lists read a few fields of every job).
+pub fn planned_field<'a>(b: &'a Build, field: &str) -> Option<Option<&'a serde_json::Value>> {
+    b.spec.get(SPEC_KEY).map(|p| p.get(field))
+}
+
 /// A workflow file at the commit: its path and its text (or why it can't be read).
 pub struct File {
     pub path: String,

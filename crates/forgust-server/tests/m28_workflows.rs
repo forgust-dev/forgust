@@ -837,3 +837,21 @@ async fn retries_on_exit_codes(pool: sqlx::PgPool) {
     assert_eq!(names.iter().filter(|(n, _)| *n == "oom").count(), 2, "{names:?}");
     assert_eq!(names.iter().filter(|(n, _)| *n == "bug").count(), 1, "{names:?}");
 }
+
+/// A manual workflow job's `manual-confirmation` is what its page asks before it runs.
+#[sqlx::test(migrator = "forgust_db::MIGRATOR")]
+async fn manual_confirmation_of_a_workflow_job(pool: sqlx::PgPool) {
+    let srv = TestServer::start(pool).await;
+    let owner = srv.user("alice", false).await;
+    let (project, ..) = project_runner(&owner, "forgust").await;
+    let work = srv.work_dir("app");
+    must(git(&work, &["init", "-q", "-b", "main"]).await);
+    let ci = "on: push\ndefaults: { image: alpine }\njobs:\n  deploy: { when: manual, manual-confirmation: Deploy to production?, steps: [{ run: x }] }\n";
+    commit_file(&work, ".forgust/workflows/ci.yml", ci, "ci").await;
+    must(git(&work, &["push", "-q", &srv.http_url("alice", "alice/app"), "main"]).await);
+    wait_jobs(&srv.state).await;
+    let id: i64 =
+        sqlx::query_scalar("SELECT id FROM ci_builds WHERE project_id = $1").bind(project).fetch_one(&srv.state.db).await.unwrap();
+    let job = owner.ok_get(&format!("/api/v1/projects/{project}/jobs/{id}")).await;
+    assert_eq!((job["status"].as_str(), job["manual_confirmation"].as_str()), (Some("manual"), Some("Deploy to production?")), "{job}");
+}
