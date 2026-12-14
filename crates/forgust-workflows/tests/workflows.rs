@@ -1032,3 +1032,54 @@ jobs:
     assert!(refused("    id-tokens: { TOKEN: {} }\n").contains("aud"));
     assert!(refused("    id-tokens: { 1TOKEN: { aud: x } }\n").contains("variable name"));
 }
+
+#[test]
+fn pages_and_releases() {
+    let wf = ok(r#"
+on: push
+defaults: { image: alpine }
+jobs:
+  site:
+    pages: true
+    steps: [{ run: make site }]
+  docs:
+    pages: { publish: build/html }
+    artifacts: { paths: [build/html/], expire-in: 1 day }
+    steps: [{ run: make docs }]
+  publish:
+    release:
+      tag-name: "v1.0-${{ sha }}"
+      name: Release ${{ ref }}
+      description: Built by CI
+      assets: { links: [{ name: binary, url: "https://dl.example/${{ sha }}", link-type: package }] }
+    steps: [{ run: make }]
+"#);
+    let jobs = plan(&wf, &push("main")).unwrap_or_else(|e| panic!("{e}"));
+    let job = |n: &str| jobs.iter().find(|j| j.name == n).unwrap();
+    assert_eq!(job("site").pages.as_deref(), Some("public"));
+    let uploads = |j: &PlannedJob| {
+        j.steps
+            .iter()
+            .find_map(|s| match &s.kind {
+                StepKind::UploadArtifacts(a) => a.archive.as_ref().map(|p| p.paths.clone()),
+                _ => None,
+            })
+            .unwrap_or_default()
+    };
+    assert_eq!(uploads(job("site")), ["public"], "the site's folder is kept with the artifacts");
+    assert_eq!(job("docs").pages.as_deref(), Some("build/html"));
+    assert_eq!(uploads(job("docs")), ["build/html/"], "already there: not twice");
+    let r = job("publish").release.as_ref().unwrap();
+    assert_eq!(
+        (r.tag_name.as_str(), r.name.as_deref(), r.description.as_deref()),
+        ("v1.0-0123abcd", Some("Release main"), Some("Built by CI"))
+    );
+    assert_eq!((r.links[0].url.as_str(), r.links[0].link_type.as_deref()), ("https://dl.example/0123abcd", Some("package")));
+
+    let refused =
+        |job: &str| errs(&format!("on: push\ndefaults: {{ image: alpine }}\njobs:\n  d:\n    steps: [{{ run: x }}]\n{job}")).to_string();
+    assert!(refused("    release: { name: x }\n").contains("tag-name"));
+    assert!(refused("    release: { tag_name: v1 }\n").contains("`tag-name`"));
+    assert!(refused("    pages: { publish: ../x }\n").contains("folder of the workspace"));
+    assert!(refused("    release: { tag-name: \"${{ steps.a.outputs.v }}\" }\n").contains("only known while the job runs"));
+}

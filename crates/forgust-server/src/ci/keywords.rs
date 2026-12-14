@@ -32,33 +32,45 @@ pub async fn release_resource(state: &AppState, build_id: i64) -> anyhow::Result
 
 async fn after_job_inner(state: &AppState, b: &Build, status: &str, retrying: bool) -> anyhow::Result<()> {
     release_resource(state, b.id).await?;
-    if let Some(planned) = crate::ci::workflows::planned_job(b) {
-        if let Some(re) = &planned.coverage
-            && (status == "success" || status == "failed")
-            && let Err(e) = coverage(state, b.id, re).await
-        {
-            tracing::warn!(job = b.id, error = %e, "coverage not read");
-        }
-        return Ok(());
-    }
-    let Ok(spec) = StoredSpec::of(b) else { return Ok(()) };
-    if let Some(re) = &spec.job.coverage
+    // a workflow's job, or a `.gitlab-ci.yml` one: the same keywords
+    let planned = crate::ci::workflows::planned_job(b);
+    let spec = if planned.is_none() { StoredSpec::of(b).ok() } else { None };
+    let (coverage_re, pages) = match (&planned, &spec) {
+        (Some(p), _) => (p.coverage.clone(), p.pages.clone()),
+        (None, Some(s)) => (s.job.coverage.clone(), s.job.pages.as_ref().map(|pg| pg.publish.clone())),
+        (None, None) => return Ok(()),
+    };
+    if let Some(re) = &coverage_re
         && (status == "success" || status == "failed")
         && let Err(e) = coverage(state, b.id, re).await
     {
         tracing::warn!(job = b.id, error = %e, "coverage not read");
     }
     if status == "success"
-        && let Some(pg) = &spec.job.pages
-        && let Err(e) = crate::pages::deploy(state, b, &pg.publish).await
+        && let Some(dir) = &pages
+        && let Err(e) = crate::pages::deploy(state, b, dir).await
     {
         tracing::warn!(job = b.id, error = %e, "Pages not deployed");
     }
-    if status == "success"
-        && let Some(r) = &spec.job.release
-        && let Err(e) = release(state, b, &spec, r).await
-    {
-        tracing::warn!(job = b.id, error = %e, "release not created");
+    if status == "success" {
+        let made = match (&planned, &spec) {
+            (Some(p), _) => match &p.release {
+                Some(r) => Some(workflow_release(state, b, r).await),
+                None => None,
+            },
+            (None, Some(s)) => match &s.job.release {
+                Some(r) => Some(release(state, b, s, r).await),
+                None => None,
+            },
+            (None, None) => None,
+        };
+        if let Some(Err(e)) = made {
+            tracing::warn!(job = b.id, error = %e, "release not created");
+        }
+    }
+    // the rest is `.gitlab-ci.yml`'s (`workflow:auto_cancel:on_job_failure`)
+    if planned.is_some() {
+        return Ok(());
     }
     // a failed attempt that is retried cancels nothing: only the last one counts
     if status == "failed" && !retrying {
@@ -139,10 +151,50 @@ async fn job_variables(
 async fn release(state: &AppState, b: &Build, spec: &StoredSpec, r: &forgust_ci_config::job::Release) -> anyhow::Result<()> {
     let (vars, project, user) = job_variables(state, b, spec).await?;
     let x = |s: &str| crate::ci::variables::expand(s, &vars);
+    let sha = vars.get("CI_COMMIT_SHA").cloned().unwrap_or_default();
+    make_release(state, &project, user, r, &x, sha).await
+}
+
+/// A workflow job's `release:`, its values decided when the pipeline was created.
+async fn workflow_release(state: &AppState, b: &Build, r: &forgust_workflows::plan::PlannedRelease) -> anyhow::Result<()> {
+    use forgust_ci_config::job::{Release, ReleaseLink};
+    let pipeline = forgust_db::ci::pipeline(&state.db, b.pipeline_id).await?.ok_or_else(|| anyhow::anyhow!("pipeline vanished"))?;
+    let project = forgust_db::projects::find(&state.db, b.project_id).await?.ok_or_else(|| anyhow::anyhow!("project vanished"))?;
+    let user = match b.user_id {
+        Some(u) => forgust_db::users::find(&state.db, u).await?,
+        None => None,
+    };
+    let release = Release {
+        tag_name: r.tag_name.clone(),
+        tag_message: r.tag_message.clone(),
+        name: r.name.clone(),
+        description: r.description.clone(),
+        git_ref: r.git_ref.clone(),
+        released_at: r.released_at.clone(),
+        milestones: vec![],
+        links: r
+            .links
+            .iter()
+            .map(|l| ReleaseLink { name: l.name.clone(), url: l.url.clone(), filepath: l.filepath.clone(), link_type: l.link_type.clone() })
+            .collect(),
+    };
+    make_release(state, &project, user, &release, &|s: &str| s.to_owned(), pipeline.sha).await
+}
+
+/// Make the release `r` as the job's user, its texts passed through `x`;
+/// a new tag points at `sha` unless `ref` says otherwise.
+async fn make_release(
+    state: &AppState,
+    project: &forgust_db::projects::Project,
+    user: Option<forgust_db::users::User>,
+    r: &forgust_ci_config::job::Release,
+    x: &(dyn Fn(&str) -> String + Sync),
+    sha: String,
+) -> anyhow::Result<()> {
     let user = user.ok_or_else(|| anyhow::anyhow!("the job has no user"))?;
     let principal = Principal::User { user, scopes: None };
     let tag = x(&r.tag_name);
-    let git_ref = r.git_ref.as_deref().map(x).unwrap_or_else(|| vars.get("CI_COMMIT_SHA").cloned().unwrap_or_default());
+    let git_ref = r.git_ref.as_deref().map(x).unwrap_or(sha);
     let links: Vec<crate::services::releases::NewLink> = r
         .links
         .iter()
@@ -159,7 +211,7 @@ async fn release(state: &AppState, b: &Build, spec: &StoredSpec, r: &forgust_ci_
     crate::services::releases::create(
         state,
         &principal,
-        &project,
+        project,
         crate::services::releases::NewRelease {
             tag_name: &tag,
             name: name.as_deref(),

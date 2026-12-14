@@ -399,3 +399,47 @@ jobs:
     stop.complete(&srv, &[], Outcome::Success).await;
     assert_eq!(owner.ok_get(&format!("/api/v1/projects/{project}/environments/{eid}")).await["state"], "stopped");
 }
+
+/// A workflow job's `pages:` publishes its folder of the artifacts as the
+/// project's site, and its `release:` makes the release once it passed.
+#[sqlx::test(migrator = "forgust_db::MIGRATOR")]
+async fn pages_and_releases_of_a_workflow(pool: sqlx::PgPool) {
+    let srv = TestServer::start_with(pool, |c| {
+        c.pages.domain = "pages.test".into();
+        c.pages.http = true;
+    })
+    .await;
+    let owner = srv.user("alice", false).await;
+    let (project, runner_id, token) = project_runner(&owner, "forgust").await;
+    owner.ok_put(&format!("/api/v1/projects/{project}"), json!({ "name": "app", "description": "", "visibility": "public" })).await;
+    let mut runner = ScriptedRunner::start(&srv, runner_id, &token).await;
+    let work = srv.work_dir("app");
+    must(git(&work, &["init", "-q", "-b", "main"]).await);
+    let ci = r#"on: push
+defaults: { image: alpine }
+jobs:
+  site:
+    pages: true
+    release:
+      tag-name: v1.0
+      name: Release ${{ ref }}
+      assets: { links: [{ name: site, url: "https://alice.pages.test/app" }] }
+    steps: [{ run: make site }]
+"#;
+    commit_file(&work, ".forgust/workflows/ci.yml", ci, "ci").await;
+    must(git(&work, &["push", "-q", &srv.http_url("alice", "alice/app"), "main"]).await);
+
+    let job = runner.next().await;
+    assert_eq!(job.value("CI_PAGES_URL"), Some("http://alice.pages.test/app"));
+    let zip = zip_of(&srv.work_dir("site"), &[("public/index.html", "<h1>home</h1>")]).await;
+    job.complete(&srv, &[("archive", &zip)], Outcome::Success).await;
+    let info = owner.ok_get(&format!("/api/v1/projects/{project}/pages")).await;
+    assert_eq!(info["deployment"]["publish"], "public", "{info}");
+    let release = eventually("the release", std::time::Duration::from_secs(10), || async {
+        let (s, r) = owner.get(&format!("/api/v1/projects/{project}/releases/v1.0")).await;
+        (s == 200).then_some(r)
+    })
+    .await;
+    assert_eq!(release["name"], "Release main", "{release}");
+    assert_eq!(release["links"][0]["name"], "site", "{release}");
+}

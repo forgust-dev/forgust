@@ -640,22 +640,6 @@ async fn needs_from_other_pipelines_and_projects(pool: sqlx::PgPool) {
     assert_eq!(download(&fx, &gen_job["id"], &steal["token"]).await, StatusCode::FORBIDDEN);
 }
 
-/// A zip of `files`, as `git archive` writes it (deflated entries).
-async fn zip_of(dir: &std::path::Path, files: &[(&str, &str)]) -> Vec<u8> {
-    must(git(dir, &["init", "-q", "-b", "main"]).await);
-    for (path, content) in files {
-        let p = dir.join(path);
-        std::fs::create_dir_all(p.parent().unwrap()).unwrap();
-        std::fs::write(p, content).unwrap();
-    }
-    must(git(dir, &["add", "."]).await);
-    must(git(dir, &["commit", "-q", "-m", "site"]).await);
-    let out =
-        tokio::process::Command::new("git").args(["-C", dir.to_str().unwrap(), "archive", "--format=zip", "HEAD"]).output().await.unwrap();
-    assert!(out.status.success());
-    out.stdout
-}
-
 /// Pages: a passing `pages` job's `public/` becomes the project's
 /// site on `<namespace>.<pages domain>`, for public projects, with its own
 /// headers and nothing outside the published folder.

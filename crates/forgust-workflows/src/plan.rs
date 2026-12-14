@@ -150,6 +150,40 @@ pub struct PlannedJob {
     /// OIDC tokens to sign for it: (variable, audiences).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub id_tokens: Vec<(String, Vec<String>)>,
+    /// The folder of its artifacts served as the project's site.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pages: Option<String>,
+    /// The release made once it passed, its values decided.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub release: Option<PlannedRelease>,
+}
+
+/// A job's release (GitLab's fields).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PlannedRelease {
+    pub tag_name: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tag_message: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub description: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub git_ref: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub released_at: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub links: Vec<PlannedReleaseLink>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PlannedReleaseLink {
+    pub name: String,
+    pub url: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub filepath: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub link_type: Option<String>,
 }
 
 /// A job's environment, as the server's deployments take it (GitLab's fields).
@@ -532,6 +566,34 @@ impl Planner<'_> {
                 })
             }
         };
+        let release = match &job.release {
+            None => None,
+            Some(r) => {
+                let tag_message = self.render_opt(r.tag_message.as_ref(), combo)?;
+                let name = self.render_opt(r.name.as_ref(), combo)?;
+                let description = self.render_opt(r.description.as_ref(), combo)?;
+                let git_ref = self.render_opt(r.git_ref.as_ref(), combo)?;
+                let released_at = self.render_opt(r.released_at.as_ref(), combo)?;
+                let mut links = Vec::with_capacity(r.links.len());
+                for l in &r.links {
+                    links.push(PlannedReleaseLink {
+                        name: self.render(&l.name, combo)?,
+                        url: self.render(&l.url, combo)?,
+                        filepath: self.render_opt(l.filepath.as_ref(), combo)?,
+                        link_type: l.link_type.clone(),
+                    });
+                }
+                Some(PlannedRelease {
+                    tag_name: self.render(&r.tag_name, combo)?,
+                    tag_message,
+                    name,
+                    description,
+                    git_ref,
+                    released_at,
+                    links,
+                })
+            }
+        };
         // read once the steps ended: every step's outputs
         let ids: Vec<String> = job.steps.iter().chain(&job.after).filter_map(|s| s.id.clone()).collect();
         let outputs: Vec<StepVar> = job
@@ -652,6 +714,8 @@ impl Planner<'_> {
             outputs,
             environment,
             id_tokens: job.id_tokens.clone(),
+            pages: job.pages.clone(),
+            release,
         };
         Some((planned, status_when, Shimmed { downloads: shimmed.downloads, uploaded }))
     }

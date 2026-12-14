@@ -165,6 +165,32 @@ pub struct Job {
     /// `id-tokens:`: OIDC tokens the server signs for the job, by variable
     /// name, each with its audiences.
     pub id_tokens: Vec<(String, Vec<String>)>,
+    /// `pages:`: the folder of its artifacts served as the project's site.
+    pub pages: Option<String>,
+    /// `release:`: the release the server makes once the job passed.
+    pub release: Option<ReleaseSpec>,
+}
+
+/// GitLab's `release:`, in kebab-case; its values decided when the
+/// pipeline is created.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ReleaseSpec {
+    pub tag_name: Text,
+    pub tag_message: Option<Text>,
+    pub name: Option<Text>,
+    pub description: Option<Text>,
+    /// Where a new tag points (the pipeline's commit by default).
+    pub git_ref: Option<Text>,
+    pub released_at: Option<Text>,
+    pub links: Vec<ReleaseLinkSpec>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct ReleaseLinkSpec {
+    pub name: Text,
+    pub url: Text,
+    pub filepath: Option<Text>,
+    pub link_type: Option<String>,
 }
 
 /// GitLab's `environment:`, in kebab-case.

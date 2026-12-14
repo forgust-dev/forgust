@@ -782,10 +782,10 @@ impl Reader {
                 "outputs",
                 "environment",
                 "id-tokens",
+                "pages",
+                "release",
             ],
             &[
-                ("pages", "comes in a later milestone"),
-                ("release", "comes in a later milestone"),
                 ("resource-group", "comes with `concurrency`"),
                 ("concurrency", "comes with the scheduler's cancel rules"),
                 ("uses", "reusable workflows come after v1"),
@@ -930,7 +930,28 @@ impl Reader {
             }
         }
 
-        let artifacts = get(m, "artifacts").and_then(|v| self.artifacts(v, &join(path, "artifacts")));
+        let mut artifacts = get(m, "artifacts").and_then(|v| self.artifacts(v, &join(path, "artifacts")));
+        let pages = get(m, "pages").and_then(|v| self.pages(v, &join(path, "pages")));
+        // the site's folder is kept with the job's artifacts, as GitLab does
+        if let Some(dir) = &pages {
+            let at = get(m, "pages").map_or(pos, |v| v.pos);
+            let text = Text { value: dir.clone(), pos: at, path: join(path, "pages") };
+            match &mut artifacts {
+                Some(a) if a.paths.iter().any(|p| p.value.trim_end_matches('/') == dir) => {}
+                Some(a) => a.paths.push(text),
+                None => {
+                    artifacts = Some(ArtifactsSpec {
+                        pos: at,
+                        paths: vec![text],
+                        exclude: vec![],
+                        when: OnOutcome::Success,
+                        expire_in: None,
+                        reports: vec![],
+                    })
+                }
+            }
+        }
+        let release = get(m, "release").and_then(|v| self.release(v, &join(path, "release")));
         let caches = match get(m, "cache") {
             None => vec![],
             Some(v) => match &v.value {
@@ -969,6 +990,8 @@ impl Reader {
             outputs,
             environment,
             id_tokens,
+            pages,
+            release,
         })
     }
 
@@ -1500,6 +1523,82 @@ impl Reader {
             }
         }
         out
+    }
+
+    /// `pages: true`, or `{ publish: dir }`: the folder served (`public` by default).
+    fn pages(&mut self, n: &Node, path: &str) -> Option<String> {
+        let dir = match &n.value {
+            Value::Bool(true) => "public".to_owned(),
+            Value::Bool(false) => return None,
+            Value::Map(m) => {
+                self.keys(m, path, &["publish"], &[("path-prefix", "comes later"), ("expire-in", "comes later")], &[]);
+                match get(m, "publish") {
+                    Some(p) => self.string(p, &join(path, "publish"))?,
+                    None => "public".to_owned(),
+                }
+            }
+            _ => {
+                self.err(n.pos, path, "expected true, or `{ publish: dir }`");
+                return None;
+            }
+        };
+        let dir = dir.trim().trim_start_matches("./").trim_end_matches('/').to_owned();
+        if dir.is_empty() || dir.starts_with('/') || dir.split('/').any(|s| s == "..") {
+            self.err(n.pos, path, "a folder of the workspace");
+            return None;
+        }
+        Some(dir)
+    }
+
+    /// GitLab's `release:`, in kebab-case.
+    fn release(&mut self, n: &Node, path: &str) -> Option<ReleaseSpec> {
+        let m = self.map(n, path)?;
+        self.keys(
+            m,
+            path,
+            &["tag-name", "tag-message", "name", "description", "ref", "released-at", "assets"],
+            &[("milestones", "comes later")],
+            &[("tag_name", "write `tag-name`"), ("tag_message", "write `tag-message`"), ("released_at", "write `released-at`")],
+        );
+        let text = |s: &mut Self, key: &str| get(m, key).and_then(|v| s.text(v, &join(path, key), true));
+        let Some(tag_name) = text(self, "tag-name") else {
+            if get(m, "tag-name").is_none() {
+                self.err(n.pos, path, "add `tag-name`, e.g. `tag-name: ${{ ref }}`");
+            }
+            return None;
+        };
+        let mut links = Vec::new();
+        if let Some(assets) = get(m, "assets") {
+            let at = join(path, "assets");
+            if let Some(am) = self.map(assets, &at) {
+                self.keys(am, &at, &["links"], &[], &[]);
+                let lat = join(&at, "links");
+                for (i, l) in get(am, "links").and_then(|l| self.seq(l, &lat)).unwrap_or_default().iter().enumerate() {
+                    let p = format!("{lat}[{i}]");
+                    let Some(lm) = self.map(l, &p) else { continue };
+                    self.keys(lm, &p, &["name", "url", "filepath", "link-type"], &[], &[("link_type", "write `link-type`")]);
+                    let (Some(name), Some(url)) = (get(lm, "name"), get(lm, "url")) else {
+                        self.err(l.pos, &p, "a link has a `name` and a `url`");
+                        continue;
+                    };
+                    let (Some(name), Some(url)) = (self.text(name, &join(&p, "name"), true), self.text(url, &join(&p, "url"), true)) else {
+                        continue;
+                    };
+                    let filepath = get(lm, "filepath").and_then(|v| self.text(v, &join(&p, "filepath"), true));
+                    let link_type = get(lm, "link-type").and_then(|v| self.string(v, &join(&p, "link-type")));
+                    links.push(ReleaseLinkSpec { name, url, filepath, link_type });
+                }
+            }
+        }
+        Some(ReleaseSpec {
+            tag_name,
+            tag_message: text(self, "tag-message"),
+            name: text(self, "name"),
+            description: text(self, "description"),
+            git_ref: text(self, "ref"),
+            released_at: text(self, "released-at"),
+            links,
+        })
     }
 
     /// GitLab's `coverage: '/regex/'`, checked.

@@ -554,3 +554,19 @@ pub async fn push_image(base: &str, user: &str, name: &str, tag: &str, layers: &
     assert!(r.status().is_success(), "manifest: {}", r.status());
     digest(&manifest)
 }
+
+/// A zip of these files (path, content), as `git archive` writes it.
+pub async fn zip_of(dir: &std::path::Path, files: &[(&str, &str)]) -> Vec<u8> {
+    must(git(dir, &["init", "-q", "-b", "main"]).await);
+    for (path, content) in files {
+        let p = dir.join(path);
+        std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+        std::fs::write(p, content).unwrap();
+    }
+    must(git(dir, &["add", "."]).await);
+    must(git(dir, &["commit", "-q", "-m", "site"]).await);
+    let out =
+        tokio::process::Command::new("git").args(["-C", dir.to_str().unwrap(), "archive", "--format=zip", "HEAD"]).output().await.unwrap();
+    assert!(out.status.success());
+    out.stdout
+}
