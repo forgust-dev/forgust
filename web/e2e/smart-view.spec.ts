@@ -337,21 +337,34 @@ test("the Smart View maps the code into blocks and tells what each needs", async
       const changes = page.locator(".fact").filter({ has: page.locator(".fact-label", { hasText: /^Map changes$/ }) });
       // the link first: the contracts, however many, come after the blocks and links
       await expect(changes.locator(".fact-value > div").first()).toHaveText("core now connects to db");
-      // then the database, what goes first, before the contracts
-      await expect(changes.locator(".fact-value > div").nth(1)).toHaveText(
-        "Changes the database in db/migrations: drops the column pets.tag; creates the table owners and adds the column pets.owner_id · 1 statement not read · run by db",
-      );
-      // eleven lines, eight shown: the migration changed is told all the same
+      // then the database, a row a change, what goes first (marked), before the contracts
+      const db = changes.locator(".fact-value > div").nth(1);
+      await expect(db.locator(".map-change-head")).toHaveText("Database db/migrations");
+      await expect(db.locator("li")).toHaveText(["Drops the column pets.tag", "Creates the table owners", "Adds the column pets.owner_id"]);
+      await expect(db.locator("li.away")).toHaveCount(1);
+      await expect(db).toContainText("1 statement not read");
+      await expect(db).toContainText("Run by db");
+      // eleven entries, eight shown: the migration changed is told all the same
       await expect(changes).toContainText("and 3 more");
       await expect(changes.locator(".migrations-alert")).toHaveText("Changes the migration 0001_init.sql already there: a database that ran it does not run it again");
-      // what it changes to the API, removals first, and who reads it
-      await expect(changes).toContainText("Changes the API api/openapi.json: removes DELETE /pets/{id}; adds GET /owners, the schema Owner and 2 fields · read by app");
+      // what it changes to the API: its kind and file, a row a change, removals first (marked), and
+      // who reads it
+      const contract = (path: string) => changes.locator(".map-change").filter({ has: page.locator(".map-change-head", { hasText: path }) });
+      await expect(contract("api/openapi.json").locator(".map-change-head")).toHaveText("OpenAPI api/openapi.json");
+      await expect(contract("api/openapi.json").locator("li")).toHaveText(["Removes DELETE /pets/{id}", "Adds GET /owners", "Adds the schema Owner and 2 fields"]);
+      await expect(contract("api/openapi.json").locator("li.away")).toHaveCount(1);
+      await expect(contract("api/openapi.json")).toContainText("Read by app");
       // a .proto's messages and a GraphQL schema's types are types
-      await expect(changes).toContainText("Changes the API proto/shop.proto: removes the type Refund and the field Payment.amount = 2; adds the field Payment.amount = 3 · read by core");
-      await expect(changes).toContainText("Changes the API schema.graphql: adds query order and 2 types");
+      await expect(contract("proto/shop.proto").locator("li")).toHaveText(["Removes the type Refund", "Removes the field Payment.amount = 2", "Adds the field Payment.amount = 3"]);
+      await expect(contract("proto/shop.proto")).toContainText("Read by core");
+      await expect(contract("schema.graphql").locator("li")).toHaveText(["Adds query order", "Adds 2 types"]);
       await blocks.getByRole("link", { name: "See them in the Smart View" }).click();
-      await expect(page.locator(".smart-mr")).toContainText("changes 1 block: core · changes the API api/openapi.json, read by app");
-      await expect(page.locator(".smart-mr")).toContainText("adds the API proto/more5.proto · and 1 more API");
+      // the blocks it changes, then the contracts, a row each: eight, then the others counted
+      await expect(page.locator(".smart-mr")).toContainText("changes 1 block: core");
+      const banner = page.locator(".smart-mr-contracts li");
+      await expect(banner.first()).toHaveText("OpenAPI api/openapi.json read by app");
+      await expect(banner.nth(7)).toHaveText("Protobuf proto/more5.proto added");
+      await expect(banner.last()).toHaveText("and 1 more contract");
       await expect(page.locator(".smart-mr")).not.toContainText("more6");
       // the app reads it: lit up beside core, though unchanged
       await expect(card("app")).not.toHaveClass(/\bdim\b/);
