@@ -1,0 +1,55 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT t.pipeline_id, f.value->>'path' AS \"path!\", b.name AS job, f.value AS \"case!\"\n             FROM ci_build_test_reports t\n             JOIN ci_builds b ON b.id = t.build_id AND NOT b.retried\n            CROSS JOIN LATERAL jsonb_array_elements(t.failures) WITH ORDINALITY AS f(value, n)\n            WHERE t.pipeline_id = ANY($1) AND t.failed + t.errored > 0 AND f.value ? 'path'\n              AND (t.pipeline_id, f.value->>'path') IN (SELECT * FROM unnest($1::bigint[], $2::text[]))\n            ORDER BY b.stage_idx, b.name, f.n",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "pipeline_id",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "ci_build_test_reports",
+            "name": "pipeline_id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "path!",
+        "type_info": "Text",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 2,
+        "name": "job",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "ci_builds",
+            "name": "name"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "case!",
+        "type_info": "Jsonb",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Int8Array",
+        "TextArray"
+      ]
+    },
+    "nullable": [
+      false,
+      null,
+      false,
+      null
+    ]
+  },
+  "hash": "004ad658bd14b4987488b5d0b075edc09657140230fe8aa3e8cd8bf77a71fb16"
+}

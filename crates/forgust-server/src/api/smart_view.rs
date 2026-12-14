@@ -584,6 +584,9 @@ pub struct MapCi {
     /// Each block's from the newest pipeline whose coverage reports name its files (of that
     /// commit first, else of its branch before it); none without such a pipeline.
     pub coverage: Option<MapCoverage>,
+    /// Each block's tests from the newest pipeline whose test reports have tests in its files
+    /// (of that commit first, else of its branch before it); none without such a pipeline.
+    pub tests: Option<MapTests>,
     /// The default branch's open findings; none for who may not see findings (below Developer).
     pub findings: Option<MapFindings>,
 }
@@ -618,6 +621,58 @@ pub struct CoverageElsewhere {
     pub pipeline_iid: i64,
     /// How many it names.
     pub files: usize,
+}
+
+/// What test reports say of each block, each from the newest pipeline whose reports have tests
+/// in its files: so a block whose tests run only when its files change keeps their results. A
+/// test is in the block of the file it is written in, as its report tells it.
+#[derive(Serialize, ToSchema)]
+pub struct MapTests {
+    /// The blocks reports have tests in, in the map's order.
+    pub blocks: Vec<BlockTests>,
+    /// The newest pipeline's tests in no block: in a file out of them, or whose report does not
+    /// tell their file; none when there are none.
+    pub elsewhere: Option<TestsElsewhere>,
+}
+
+#[derive(Serialize, ToSchema)]
+pub struct BlockTests {
+    pub block: String,
+    /// The pipeline its tests are read from.
+    pub pipeline_iid: i64,
+    /// The pipeline's commit: the map's, or an earlier one of its branch.
+    pub commit: String,
+    /// Its tests that pipeline's jobs ran (a test two jobs run counts twice, as in the pipeline's
+    /// tests), those failing (failed or errored) and those skipped.
+    pub total: i64,
+    pub failed: i64,
+    pub skipped: i64,
+    /// The jobs that ran them.
+    pub jobs: usize,
+    /// The first failing ones, five at most, in the pipeline's order of jobs.
+    pub failures: Vec<BlockFailure>,
+}
+
+#[derive(Serialize, ToSchema)]
+pub struct BlockFailure {
+    /// The job that ran it.
+    pub job: String,
+    pub classname: String,
+    pub name: String,
+    /// `failed` or `error`.
+    pub status: String,
+    pub message: String,
+    pub output: String,
+    /// Its file, or its Go package's or crate's folder.
+    pub path: String,
+}
+
+#[derive(Serialize, ToSchema)]
+pub struct TestsElsewhere {
+    /// The newest pipeline with tests.
+    pub pipeline_iid: i64,
+    /// How many of its tests are in no block.
+    pub tests: i64,
 }
 
 /// The default branch's open findings, by the block of the file each names.
@@ -657,12 +712,19 @@ pub struct MapFinding {
 const COVERAGE_PIPELINES: i64 = 50;
 /// The files their reports may name in all, at most: past it, the older pipelines are left out.
 const COVERAGE_FILES: i64 = 100_000;
+/// The pipelines with tests a map's blocks are read from, at most: the newest.
+const TEST_PIPELINES: i64 = 50;
+/// The files their reports may have tests in, in all, at most: past it, the older pipelines are
+/// left out.
+const TEST_FILES: i64 = 100_000;
+/// The failing tests a block names.
+const FIRST_FAILURES: usize = 5;
 /// The severities of findings, the most severe first.
 const SEVERITIES: [&str; 6] = ["critical", "high", "medium", "low", "info", "unknown"];
 /// The findings a block names.
 const FIRST_FINDINGS: usize = 3;
 
-/// What the CI says of each block of the Smart View's map (the default branch's, or a merge request's): the coverage the newest pipeline whose reports name its files gives them, and, for Developers and above, the default branch's open findings in them.
+/// What the CI says of each block of the Smart View's map (the default branch's, or a merge request's): the coverage and the tests of the newest pipeline whose reports name its files, and, for Developers and above, the default branch's open findings in them.
 #[utoipa::path(get, path = "/api/v1/projects/{id}/repository/map/ci", params(("merge_request" = Option<i64>, Query, description = "A merge request's iid: its head's map, when it has one")), responses((status = 200, body = MapCi)), tag = "repository")]
 pub async fn map_ci(
     State(state): State<AppState>,
@@ -677,13 +739,14 @@ pub async fn map_ci(
     };
     let Some(shown) = kept_if_on(&state, &p, mr_id).await? else { return Ok(Json(MapCi::default())) };
     let coverage = coverage_by_block(&state, &p, &shown).await?;
+    let tests = tests_by_block(&state, &p, &shown).await?;
     let role = project_role(&state, &v, &p).await?;
     let findings = if role.bypass || role.level >= forgust_db::access::DEVELOPER {
         Some(findings_by_block(&shown, sdb::open_counts(&state.db, p.id).await?, sdb::open_first(&state.db, p.id).await?))
     } else {
         None
     };
-    Ok(Json(MapCi { commit: shown.map.commit.clone(), coverage, findings }))
+    Ok(Json(MapCi { commit: shown.map.commit.clone(), coverage, tests, findings }))
 }
 
 /// Each block's coverage, from the newest pipeline whose reports name its files, and the files
@@ -740,6 +803,108 @@ async fn coverage_by_block(state: &AppState, p: &Project, shown: &ShownMap) -> A
         .collect();
     let elsewhere = by.remove(&None).and_then(|(files, ..)| Some(CoverageElsewhere { pipeline_iid: source(None)?.iid, files }));
     Ok(Some(MapCoverage { blocks, elsewhere }))
+}
+
+/// Each block's tests, from the newest pipeline whose reports have tests in its files, and the
+/// newest pipeline's in no block.
+async fn tests_by_block(state: &AppState, p: &Project, shown: &ShownMap) -> ApiResult<Option<MapTests>> {
+    let mut sources = cidb::test_sources(&state.db, p.id, &shown.map.commit, &shown.map.git_ref, TEST_PIPELINES).await?;
+    if sources.is_empty() {
+        return Ok(None);
+    }
+    // the newest, while their reports have tests in few enough files (the newest one whatever)
+    let mut named = 0;
+    let kept = sources.iter().take_while(|s| {
+        named += s.files;
+        named <= TEST_FILES
+    });
+    sources.truncate(kept.count().max(1));
+    let ids: Vec<i64> = sources.iter().map(|s| s.id).collect();
+    // each file with tests, its block (none: in no block), and the first of them with tests in it
+    let files: Vec<(String, Option<&str>, usize)> = cidb::test_first_named(&state.db, &ids)
+        .await?
+        .into_iter()
+        .map(|(path, n)| {
+            let b = shown.block_of(&path).map(|b| b.id.as_str());
+            (path, b, n)
+        })
+        .collect();
+    // a block's pipeline: the first with tests in any of its files; then only its tests count.
+    // Those in no block are the newest pipeline's.
+    let mut from: HashMap<Option<&str>, usize> = HashMap::from([(None, 0)]);
+    for (_, b, n) in files.iter().filter(|(_, b, _)| b.is_some()) {
+        let at = from.entry(*b).or_insert(*n);
+        *at = (*at).min(*n);
+    }
+    let (pipelines, paths): (Vec<i64>, Vec<String>) =
+        files.iter().filter(|(_, b, n)| from.get(b) == Some(n)).filter_map(|(path, _, n)| Some((*ids.get(*n)?, path.clone()))).unzip();
+    let block: HashMap<&str, Option<&str>> = files.iter().map(|(path, b, _)| (path.as_str(), *b)).collect();
+    #[derive(Default)]
+    struct Sum {
+        total: i64,
+        failed: i64,
+        skipped: i64,
+        jobs: HashSet<i64>,
+        failures: Vec<BlockFailure>,
+    }
+    let mut by: HashMap<Option<&str>, Sum> = HashMap::new();
+    let mut failing: HashSet<(i64, String)> = HashSet::new();
+    for c in cidb::test_counts(&state.db, &pipelines, &paths).await? {
+        let Some(b) = block.get(c.path.as_str()) else { continue };
+        let n = by.entry(*b).or_default();
+        n.total += c.total;
+        n.failed += c.failed;
+        n.skipped += c.skipped;
+        n.jobs.insert(c.build_id);
+        if c.failed > 0 && b.is_some() {
+            failing.insert((c.pipeline_id, c.path));
+        }
+    }
+    if !failing.is_empty() {
+        let (pipelines, paths): (Vec<i64>, Vec<String>) = failing.into_iter().unzip();
+        for f in cidb::test_failures(&state.db, &pipelines, &paths).await? {
+            let Some(n) = block.get(f.path.as_str()).and_then(|b| by.get_mut(b)) else { continue };
+            if n.failures.len() >= FIRST_FAILURES {
+                continue;
+            }
+            let Ok(c) = serde_json::from_value::<crate::ci::reports::TestCase>(f.case) else { continue };
+            n.failures.push(BlockFailure {
+                job: f.job,
+                classname: c.classname,
+                name: c.name,
+                status: c.status,
+                message: c.message,
+                output: c.output,
+                path: f.path,
+            });
+        }
+    }
+    let source = |b: Option<&str>| from.get(&b).and_then(|n| sources.get(*n));
+    let blocks = shown
+        .map
+        .blocks
+        .iter()
+        .filter_map(|b| {
+            let n = by.remove(&Some(b.id.as_str()))?;
+            let src = source(Some(b.id.as_str()))?;
+            Some(BlockTests {
+                block: b.id.clone(),
+                pipeline_iid: src.iid,
+                commit: src.sha.clone(),
+                total: n.total,
+                failed: n.failed,
+                skipped: n.skipped,
+                jobs: n.jobs.len(),
+                failures: n.failures,
+            })
+        })
+        .collect();
+    // the newest pipeline's tests in a file out of every block, and those whose file is not told
+    let elsewhere = sources.first().and_then(|newest| {
+        let tests = by.remove(&None).map_or(0, |n| n.total) + newest.unplaced;
+        (tests > 0).then_some(TestsElsewhere { pipeline_iid: newest.iid, tests })
+    });
+    Ok(Some(MapTests { blocks, elsewhere }))
 }
 
 /// The open findings, added up by the block of the file each names.

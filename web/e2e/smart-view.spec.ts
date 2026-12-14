@@ -20,9 +20,9 @@ test("the Smart View maps the code into blocks and tells what each needs", async
     "compose.yml": "services:\n  app:\n    build: .\n    depends_on: [db]\n  db:\n    image: postgres:17\n",
     "README.md": "# Map\n",
   });
-  // what the CI says of each block: the server's answer, with coverage and findings put in (the
-  // server's reading of real reports is the integration tests'), for the map shown: api's from a
-  // pipeline of its commit, core's from an earlier one
+  // what the CI says of each block: the server's answer, with coverage, tests and findings put in
+  // (the server's reading of real reports is the integration tests'), for the map shown: api's
+  // from a pipeline of its commit, core's from an earlier one
   await page.route("**/repository/map/ci**", async (route) => {
     const real = await (await route.fetch()).json();
     const finding = (id: number, severity: string, title: string, file: string) => ({ id, severity, title, file });
@@ -36,6 +36,26 @@ test("the Smart View maps the code into blocks and tells what each needs", async
                 { block: "core", pipeline_iid: 5, commit: "e".repeat(40), files: 1, lines: 8, covered: 2 },
               ],
               elsewhere: { pipeline_iid: 7, files: 1 },
+            }
+          : null,
+        tests: real.commit
+          ? {
+              blocks: [
+                {
+                  block: "api",
+                  pipeline_iid: 7,
+                  commit: real.commit,
+                  total: 214,
+                  failed: 2,
+                  skipped: 3,
+                  jobs: 2,
+                  failures: [
+                    { job: "test", classname: "api::bin/api", name: "orders::create", status: "failed", message: "assertion failed", output: "left: 1\nright: 2", path: "api" },
+                  ],
+                },
+                { block: "core", pipeline_iid: 5, commit: "e".repeat(40), total: 12, failed: 0, skipped: 0, jobs: 1, failures: [] },
+              ],
+              elsewhere: { pipeline_iid: 7, tests: 4 },
             }
           : null,
         findings: real.findings
@@ -203,7 +223,15 @@ test("the Smart View maps the code into blocks and tells what each needs", async
     const checks = panel.locator("section").filter({ has: page.getByRole("heading", { name: /^CI/ }) });
     await expect(checks).toContainText("72.5 % of its lines covered");
     await expect(checks).toContainText("In 2 files · pipeline #7");
-    await expect(checks.getByRole("link", { name: "pipeline #7" })).toHaveAttribute("href", `${web}/-/pipelines/7`);
+    await expect(checks.getByRole("link", { name: "pipeline #7" }).first()).toHaveAttribute("href", `${web}/-/pipelines/7`);
+    // how its tests went, the first failure opening on its message and output, the others counted
+    await expect(checks).toContainText("2 of 214 tests failing");
+    await expect(checks).toContainText("In 2 jobs · pipeline #7 · 3 skipped");
+    const failure = checks.getByRole("button", { name: "api::bin/api › orders::create in test" });
+    await failure.click();
+    await expect(failure).toHaveAttribute("aria-expanded", "true");
+    await expect(checks.locator(".test-output")).toHaveText("assertion failed\n\nleft: 1\nright: 2");
+    await expect(checks).toContainText("1 more failing in pipeline #7");
     // the open findings in its files, the most severe first, each opening on the Security page
     const findings = panel.locator("section").filter({ has: page.getByRole("heading", { name: /^Findings/ }) });
     await expect(findings.locator(".smart-count")).toHaveText("4");
@@ -214,6 +242,9 @@ test("the Smart View maps the code into blocks and tells what each needs", async
     // and what the reports name out of every block
     await expect(page.locator(".smart-notes")).toContainText("The coverage report of pipeline #7 also names 1 file in no block.");
     await expect(page.locator(".smart-notes")).toContainText("2 open findings are in no block: in a file out of them, or in an image.");
+    await expect(page.locator(".smart-notes")).toContainText(
+      "4 tests of pipeline #7 are in no block: in a file out of them, or their report does not say which file holds them.",
+    );
     // since when each link is there, and what the history tells of the block
     await expect(row(panel, "core")).toContainText(`since ${sha.slice(0, 7)}`);
     const told = panel.locator("section").filter({ has: page.getByRole("heading", { name: /^History/ }) });
@@ -245,6 +276,8 @@ test("the Smart View maps the code into blocks and tells what each needs", async
     const coreCi = page.getByRole("complementary", { name: "core, details" }).locator("section").filter({ has: page.getByRole("heading", { name: /^CI/ }) });
     await expect(coreCi).toContainText("25 % of its lines covered");
     await expect(coreCi).toContainText("In 1 file · pipeline #5, of an earlier commit");
+    await expect(coreCi).toContainText("12 tests passing");
+    await expect(coreCi).toContainText("In 1 job · pipeline #5, of an earlier commit");
 
     // the blocks only one person knows, to share: one person made api's six commits; core's
     // twelve come from six people (the report shows five), none with a fifth of them

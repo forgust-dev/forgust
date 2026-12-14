@@ -18,6 +18,7 @@ pub mod runner_api;
 pub mod schedule;
 pub mod security;
 pub mod seekable;
+pub mod test_files;
 pub mod trace;
 pub mod transfers;
 pub mod variables;

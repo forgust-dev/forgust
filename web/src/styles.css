@@ -10988,6 +10988,21 @@ a.chart-timeline-mark:focus-visible {
   display: block;
   margin-top: 2px;
 }
+/* its tests' line under it, then the first that failed: each opens on its message and output */
+.smart-panel section > p.smart-coverage + p.smart-coverage {
+  margin-top: 8px;
+}
+.smart-panel .smart-failures {
+  gap: 2px;
+  margin: 2px 0 4px;
+}
+.smart-panel .smart-failures li {
+  display: block;
+  padding: 3px 0;
+}
+.smart-panel .smart-failures .test-output {
+  max-height: 240px;
+}
 .smart-panel .meta {
   flex: none;
   font-size: 12.5px;

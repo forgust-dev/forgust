@@ -178,7 +178,7 @@ fn add_hits(into: &mut BTreeMap<i32, i64>, lines: impl IntoIterator<Item = (i32,
 }
 
 /// `a/./b/../c` as `a/c`, with `/` separators; a leading `/` (or a drive) kept.
-fn normalize(p: &str) -> String {
+pub(crate) fn normalize(p: &str) -> String {
     let p = p.replace('\\', "/");
     let absolute = p.starts_with('/');
     let mut parts: Vec<&str> = Vec::new();
@@ -196,12 +196,12 @@ fn normalize(p: &str) -> String {
 }
 
 /// A path from the root (`/…`, or a drive's: `C:/…`).
-fn is_absolute(p: &str) -> bool {
+pub(crate) fn is_absolute(p: &str) -> bool {
     p.starts_with('/') || p.as_bytes().get(1) == Some(&b':')
 }
 
 /// `p` is `s` or a path ending `s` (whole segments).
-fn ends_with_path(s: &str, p: &str) -> bool {
+pub(crate) fn ends_with_path(s: &str, p: &str) -> bool {
     s.strip_suffix(p).is_some_and(|head| head.is_empty() || head.ends_with('/'))
 }
 

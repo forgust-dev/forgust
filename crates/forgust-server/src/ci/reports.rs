@@ -3,6 +3,8 @@
 //! per file; several files concatenate) or raw. Everything is bounded: the
 //! compressed read, the inflated size, the counts.
 
+use std::collections::HashMap;
+
 use tokio::io::AsyncReadExt;
 
 use crate::state::AppState;
@@ -134,6 +136,12 @@ pub struct TestCase {
     pub time: f64,
     pub message: String,
     pub output: String,
+    /// Where the report says it is (read, not kept).
+    #[serde(skip)]
+    pub at: crate::ci::test_files::Locator,
+    /// Its file (or package's or crate's folder), found from that: its block in the Smart View.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub path: Option<String>,
 }
 
 impl TestCase {
@@ -154,6 +162,17 @@ pub struct TestSummary {
     pub failures: Vec<TestCase>,
     /// Each case, the first `MAX_CASES`.
     pub cases: Vec<CaseRow>,
+    /// The cases by where the report says they are, the first `MAX_CASES` places (the cases of
+    /// others are not in it).
+    pub located: HashMap<crate::ci::test_files::Locator, Tally>,
+}
+
+/// How many tests, failing (failed or errored) and skipped.
+#[derive(Debug, Default, Clone, Copy, PartialEq)]
+pub struct Tally {
+    pub total: i32,
+    pub failed: i32,
+    pub skipped: i32,
 }
 
 /// One test case as stored for listing and comparing: `[key, status, time,
@@ -211,7 +230,10 @@ pub fn parse_junit(data: &[u8]) -> Result<TestSummary, String> {
     use quick_xml::events::Event;
     let mut reader = quick_xml::Reader::from_reader(data);
     let mut buf = Vec::new();
-    let mut suites: Vec<String> = Vec::new();
+    // each open suite's name and file, and the name of the document's first element
+    let mut suites: Vec<(String, String)> = Vec::new();
+    let mut depth = 0usize;
+    let mut run = String::new();
     let mut case: Option<TestCase> = None;
     // inside <failure>/<error>/<skipped>/<system-out> of the current case
     let mut text_target: Option<&'static str> = None;
@@ -230,6 +252,16 @@ pub fn parse_junit(data: &[u8]) -> Result<TestSummary, String> {
             "skipped" => out.skipped += 1,
             _ => {}
         }
+        let tally = |t: &mut Tally| {
+            t.total += 1;
+            t.failed += i32::from(matches!(c.status.as_str(), "failed" | "error"));
+            t.skipped += i32::from(c.status == "skipped");
+        };
+        if let Some(t) = out.located.get_mut(&c.at) {
+            tally(t);
+        } else if out.located.len() < MAX_CASES {
+            tally(out.located.entry(c.at.clone()).or_default());
+        }
         if out.cases.len() < MAX_CASES {
             out.cases.push(CaseRow(c.key(), c.status.clone(), c.time, c.suite.clone(), c.name.clone()));
         }
@@ -242,15 +274,32 @@ pub fn parse_junit(data: &[u8]) -> Result<TestSummary, String> {
         match ev {
             Event::Start(ref e) | Event::Empty(ref e) => {
                 let empty = matches!(ev, Event::Empty(_));
+                if depth == 0 {
+                    // a document's first element (several documents may follow one another)
+                    run = attr(e, "name");
+                }
+                if !empty {
+                    depth += 1;
+                }
                 match e.local_name().into_inner() {
-                    "testsuite" if !empty => suites.push(attr(e, "name")),
+                    "testsuite" if !empty => suites.push((attr(e, "name"), attr(e, "file"))),
                     "testcase" => {
+                        let suite = suites.last().map(|s| s.0.clone()).unwrap_or_default();
+                        let classname = attr(e, "classname");
+                        let at = crate::ci::test_files::Locator {
+                            run: run.clone(),
+                            suite: suite.clone(),
+                            classname: classname.clone(),
+                            file: attr(e, "file"),
+                            suite_file: suites.iter().rev().map(|s| &s.1).find(|f| !f.is_empty()).cloned().unwrap_or_default(),
+                        };
                         let c = TestCase {
-                            suite: suites.last().cloned().unwrap_or_default(),
-                            classname: attr(e, "classname"),
+                            suite,
+                            classname,
                             name: attr(e, "name"),
                             status: "success".into(),
                             time: attr(e, "time").parse().unwrap_or(0.0),
+                            at,
                             ..TestCase::default()
                         };
                         if empty {
@@ -301,19 +350,22 @@ pub fn parse_junit(data: &[u8]) -> Result<TestSummary, String> {
                     c.output = clip(&format!("{}{ch}", c.output));
                 }
             }
-            Event::End(ref e) => match e.local_name().into_inner() {
-                "testsuite" => {
-                    suites.pop();
-                }
-                "testcase" => {
-                    if let Some(c) = case.take() {
-                        finish(c, &mut out);
+            Event::End(ref e) => {
+                depth = depth.saturating_sub(1);
+                match e.local_name().into_inner() {
+                    "testsuite" => {
+                        suites.pop();
                     }
-                    text_target = None;
+                    "testcase" => {
+                        if let Some(c) = case.take() {
+                            finish(c, &mut out);
+                        }
+                        text_target = None;
+                    }
+                    "failure" | "error" | "skipped" | "system-out" | "system-err" => text_target = None,
+                    _ => {}
                 }
-                "failure" | "error" | "skipped" | "system-out" | "system-err" => text_target = None,
-                _ => {}
-            },
+            }
             Event::Eof => break,
             _ => {}
         }
@@ -348,6 +400,36 @@ mod junit_tests {
         assert_eq!(s.failures[1].output, "trace");
         assert!(parse_junit(b"<testsuite><testcase").is_err() || parse_junit(b"<testsuite><testcase").unwrap().total == 0);
     }
+
+    #[test]
+    fn where_each_case_says_it_is() {
+        use crate::ci::test_files::Locator;
+        // nextest names its document, pytest its suite; a case's file, or its nearest suite's
+        let nextest = br#"<testsuites name="nextest-run"><testsuite name="store::orders"><testcase classname="store::orders" name="a"/><testcase classname="store::orders" name="b"><failure/></testcase></testsuite></testsuites>"#;
+        let pytest = br#"<?xml version="1.0"?><testsuites name="pytest tests"><testsuite name="pytest"><testcase classname="tests.test_feed" name="c" file="tests/base.py"><skipped/></testcase></testsuite></testsuites>"#;
+        let mocha = br#"<testsuites><testsuite name="root" file="/w/spec/a.spec.js"><testsuite name="inner"><testcase classname="x" name="d"/></testsuite></testsuite></testsuites>"#;
+        let mut all = nextest.to_vec();
+        all.extend_from_slice(pytest);
+        all.extend_from_slice(mocha);
+        let s = parse_junit(&all).unwrap();
+        let at = |run: &str, suite: &str, classname: &str, file: &str, suite_file: &str| Locator {
+            run: run.into(),
+            suite: suite.into(),
+            classname: classname.into(),
+            file: file.into(),
+            suite_file: suite_file.into(),
+        };
+        let crate_tests = at("nextest-run", "store::orders", "store::orders", "", "");
+        assert_eq!(s.located[&crate_tests], Tally { total: 2, failed: 1, skipped: 0 });
+        assert_eq!(s.failures[0].at, crate_tests, "a failure keeps where it is, to find its file");
+        assert_eq!(
+            s.located[&at("pytest tests", "pytest", "tests.test_feed", "tests/base.py", "")],
+            Tally { total: 1, failed: 0, skipped: 1 }
+        );
+        assert_eq!(s.located[&at("", "inner", "x", "", "/w/spec/a.spec.js")], Tally { total: 1, failed: 0, skipped: 0 });
+        assert_eq!(s.located.len(), 3);
+        assert!(serde_json::to_value(&s.failures[0]).unwrap().get("at").is_none(), "not kept");
+    }
 }
 
 /// A finished job's report is read and stored: its views refresh (they heard
@@ -364,14 +446,20 @@ pub async fn store_test_report(state: &AppState, build_id: i64) -> anyhow::Resul
         Ok(data) => parse_junit(&data),
         Err(e) => Err(e.to_string()),
     };
-    let (s, error) = match parsed {
+    let (mut s, error) = match parsed {
         Ok(s) => (s, None),
         Err(e) => (TestSummary::default(), Some(e)),
     };
+    // the file of each test, for the Smart View's blocks
+    let placed = crate::ci::test_files::place_report(state, &b, &s).await?;
+    for (c, path) in s.failures.iter_mut().zip(placed.failures) {
+        c.path = path;
+    }
     let failures = serde_json::to_value(&s.failures)?;
     let cases = serde_json::to_value(&s.cases)?;
+    let mut tx = state.db.begin().await?;
     forgust_db::ci::set_test_report(
-        &state.db,
+        &mut tx,
         forgust_db::ci::NewTestReport {
             build_id,
             pipeline_id: b.pipeline_id,
@@ -383,9 +471,12 @@ pub async fn store_test_report(state: &AppState, build_id: i64) -> anyhow::Resul
             failures: &failures,
             cases: &cases,
             error: error.as_deref(),
+            unplaced: placed.unplaced,
         },
+        &placed.files,
     )
     .await?;
+    tx.commit().await?;
     read_out(state, &b);
     Ok(())
 }

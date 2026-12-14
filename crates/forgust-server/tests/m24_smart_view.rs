@@ -613,7 +613,11 @@ async fn each_block_has_its_coverage_and_its_findings(pool: sqlx::PgPool) {
     wait_jobs(&srv.state).await;
     let head = must(git(&work, &["rev-parse", "HEAD"]).await).trim().to_string();
     let base = format!("/api/v1/projects/{p}/repository/map/ci");
-    assert_eq!(owner.ok_get(&base).await, json!({ "commit": "", "coverage": null, "findings": null }), "no map: nothing to tell");
+    assert_eq!(
+        owner.ok_get(&base).await,
+        json!({ "commit": "", "coverage": null, "tests": null, "findings": null }),
+        "no map: nothing to tell"
+    );
 
     // the tests: api's file, core's two, and a script in no block; the scan: two findings in api,
     // one in the script; the slow tests: two lines of api's file the first job reported too, one of
@@ -739,6 +743,170 @@ async fn each_block_has_its_coverage_and_its_findings(pool: sqlx::PgPool) {
         "{now}"
     );
     assert_eq!(now["coverage"]["elsewhere"], ci["coverage"]["elsewhere"], "the script, from the first pipeline still");
+
+    // who cannot read the code sees none of it
+    let other = srv.user("mallory", false).await;
+    assert_eq!(other.get(&base).await.0, 404);
+}
+
+/// What the test reports say of each block: a test is in the block of the file it is written in,
+/// read from what its report writes (a crate's binary for cargo-nextest, a Go package by its
+/// go.mod, a path; the folder the job writes its report in tells apart two files of one name),
+/// each block from the newest pipeline with tests in its files, its first failures named; the
+/// newest pipeline's others are in no block.
+#[sqlx::test(migrator = "forgust_db::MIGRATOR")]
+async fn each_block_has_its_tests(pool: sqlx::PgPool) {
+    let srv = TestServer::start_with(pool, |c| c.ci.long_poll_secs = 1).await;
+    let owner = srv.user("olivia", false).await;
+    let rep = srv.user("rita", false).await;
+    let (_org, _sub, p) = org_project(&owner).await;
+    owner.ok_post(&format!("/api/v1/projects/{p}/members"), json!({ "username": "rita", "access_level": "reporter" })).await;
+    let work = srv.work_dir("block-tests");
+    must(git(&work, &["init", "-q", "-b", "main"]).await);
+    for (path, text) in [
+        ("Cargo.toml", "[workspace]\nmembers = [\"crates/*\"]\n"),
+        ("crates/api/Cargo.toml", "[package]\nname = \"api\"\n"),
+        ("crates/api/src/main.rs", "fn main() {}\n"),
+        ("crates/core/Cargo.toml", "[package]\nname = \"core\"\n"),
+        ("crates/core/src/lib.rs", "pub fn run() {}\n"),
+        ("services/worker/go.mod", "module gitlab.com/acme/worker\n\ngo 1.23\n"),
+        ("services/worker/orders/retry.go", "package orders\n"),
+        ("services/worker/orders/retry_test.go", "package orders\n"),
+        ("web/package.json", "{\"name\": \"web\", \"scripts\": {\"test\": \"vitest\"}}\n"),
+        ("web/src/cart.test.ts", "test('adds', () => {})\n"),
+        // a file of the same name in no block, and a script's tests
+        ("admin/src/cart.test.ts", "test('adds', () => {})\n"),
+        ("scripts/test_gen.py", "def test_gen(): pass\n"),
+        (
+            ".gitlab-ci.yml",
+            "test:\n  script: [cargo nextest run]\n  artifacts:\n    reports:\n      junit: target/nextest/ci/junit.xml\n\
+             worker-test:\n  script: [gotestsum]\n  artifacts:\n    reports:\n      junit: services/worker/report.xml\n\
+             web-test:\n  script: [npx vitest]\n  artifacts:\n    reports:\n      junit: web/reports/junit.xml\n",
+        ),
+    ] {
+        std::fs::create_dir_all(work.join(path).parent().unwrap()).unwrap();
+        std::fs::write(work.join(path), text).unwrap();
+    }
+    must(git(&work, &["add", "."]).await);
+    must(git(&work, &["commit", "-q", "-m", "first"]).await);
+    let url = srv.http_url("olivia", "acme/platform/api");
+    must(git(&work, &["push", "-q", &url, "main"]).await);
+    wait_jobs(&srv.state).await;
+    let head = must(git(&work, &["rev-parse", "HEAD"]).await).trim().to_string();
+    let base = format!("/api/v1/projects/{p}/repository/map/ci");
+
+    let runner =
+        owner.ok_post(&format!("/api/v1/projects/{p}/runners"), json!({ "description": "r" })).await["token"].as_str().unwrap().to_string();
+    let upload = async |job: &Value, data: &str| {
+        let form =
+            reqwest::multipart::Form::new().part("file", reqwest::multipart::Part::bytes(data.as_bytes().to_vec()).file_name("junit.xml"));
+        let r = reqwest::Client::new()
+            .post(format!("{}/api/v4/jobs/{}/artifacts?artifact_format=raw&artifact_type=junit", srv.base, job["id"]))
+            .header("JOB-TOKEN", job["token"].as_str().unwrap())
+            .multipart(form)
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(r.status(), StatusCode::CREATED);
+    };
+    // cargo-nextest (with a pytest report beside it), gotestsum, vitest: one test of the last
+    // names no file (a title, as jest writes by default)
+    let nextest = r#"<?xml version="1.0" encoding="UTF-8"?><testsuites name="nextest-run" tests="3" failures="1" errors="0">
+<testsuite name="api::bin/api" tests="2" failures="1"><testcase name="tests::starts" classname="api::bin/api"/>
+<testcase name="tests::serves" classname="api::bin/api"><failure message="assertion failed">left: 1, right: 2</failure></testcase></testsuite>
+<testsuite name="core" tests="1"><testcase name="run::works" classname="core"/></testsuite></testsuites>
+<?xml version="1.0"?><testsuites name="pytest tests"><testsuite name="pytest"><testcase classname="scripts.test_gen" name="test_gen"/></testsuite></testsuites>"#;
+    let gotestsum = r#"<?xml version="1.0" encoding="UTF-8"?><testsuites><testsuite name="gitlab.com/acme/worker/orders" tests="2" failures="1">
+<testcase classname="gitlab.com/acme/worker/orders" name="TestRetry"/>
+<testcase classname="gitlab.com/acme/worker/orders" name="TestRetryBackoff"><failure message="Failed">backoff 2s, want 4s</failure></testcase></testsuite></testsuites>"#;
+    let vitest = r#"<?xml version="1.0" encoding="UTF-8"?><testsuites name="vitest tests"><testsuite name="src/cart.test.ts">
+<testcase classname="src/cart.test.ts" name="cart &gt; adds"/><testcase classname="src/cart.test.ts" name="cart &gt; later"><skipped/></testcase></testsuite>
+<testsuite name="totals"><testcase classname="totals sums" name="sums"/></testsuite></testsuites>"#;
+    for _ in 0..3 {
+        let job = request(&srv, &runner).await.expect("a test job waits");
+        let report = match job["job_info"]["name"].as_str().unwrap() {
+            "test" => nextest,
+            "worker-test" => gotestsum,
+            _ => vitest,
+        };
+        upload(&job, report).await;
+        report_and_finish(&srv, &job, None, "failed").await;
+    }
+    // the Smart View maps the commit
+    let admin = srv.user("root", true).await;
+    let maps =
+        admin.ok_post("/api/v1/admin/runners", json!({ "description": "maps", "tags": ["maps"], "run_untagged": false })).await["token"]
+            .as_str()
+            .unwrap()
+            .to_string();
+    admin.ok_put("/api/v1/admin/smart_view", json!({ "enabled": true, "image": "", "tags": ["maps"], "timeout_secs": 300 })).await;
+    owner.ok_put(&format!("/api/v1/projects/{p}/smart_view"), json!({ "enabled": true })).await;
+    run_map_job(&srv, &maps, &work).await;
+
+    let ci = rep.ok_get(&base).await;
+    assert_eq!(ci["commit"], head.as_str());
+    let block = |iid: i64, commit: &str, b: &str, (total, failed, skipped): (i64, i64, i64), failures: Value| json!({ "block": b, "pipeline_iid": iid, "commit": commit, "total": total, "failed": failed, "skipped": skipped, "jobs": 1, "failures": failures });
+    let failure = |job: &str, classname: &str, name: &str, message: &str, output: &str, path: &str| json!({ "job": job, "classname": classname, "name": name, "status": "failed", "message": message, "output": output, "path": path });
+    let api = block(
+        1,
+        &head,
+        "api",
+        (2, 1, 0),
+        json!([failure("test", "api::bin/api", "tests::serves", "assertion failed", "left: 1, right: 2", "crates/api")]),
+    );
+    let core = block(1, &head, "core", (1, 0, 0), json!([]));
+    let worker = block(
+        1,
+        &head,
+        "worker",
+        (2, 1, 0),
+        json!([failure(
+            "worker-test",
+            "gitlab.com/acme/worker/orders",
+            "TestRetryBackoff",
+            "Failed",
+            "backoff 2s, want 4s",
+            "services/worker/orders"
+        )]),
+    );
+    let web = block(1, &head, "web", (2, 0, 1), json!([]));
+    let mut blocks = ci["tests"]["blocks"].as_array().unwrap().clone();
+    blocks.sort_by_key(|b| b["block"].as_str().unwrap().to_string());
+    assert_eq!(blocks, [api.clone(), core.clone(), web.clone(), worker.clone()], "{ci}");
+    // the script's test, in no block, and the title naming no file
+    assert_eq!(ci["tests"]["elsewhere"], json!({ "pipeline_iid": 1, "tests": 2 }), "{ci}");
+
+    // a new commit whose pipeline runs only the web tests: web is read from it, the others keep
+    // the first pipeline's; the newest pipeline has none in no block
+    std::fs::write(work.join("web/src/cart.test.ts"), "test('adds', () => {})\ntest('removes', () => {})\n").unwrap();
+    must(git(&work, &["commit", "-q", "-am", "removes"]).await);
+    must(git(&work, &["push", "-q", &url, "main"]).await);
+    wait_jobs(&srv.state).await;
+    run_map_job(&srv, &maps, &work).await;
+    let second = must(git(&work, &["rev-parse", "HEAD"]).await).trim().to_string();
+    let job = loop {
+        let job = request(&srv, &runner).await.expect("a job of the new pipeline waits");
+        if job["job_info"]["name"] == "web-test" {
+            break job;
+        }
+        report_and_finish(&srv, &job, None, "success").await;
+    };
+    let iid: i64 = var(&job, "CI_PIPELINE_IID").unwrap().parse().unwrap();
+    upload(&job, r#"<testsuites name="vitest tests"><testsuite name="src/cart.test.ts"><testcase classname="src/cart.test.ts" name="cart &gt; adds"/><testcase classname="src/cart.test.ts" name="cart &gt; removes"><failure message="expected 0">got 1</failure></testcase></testsuite></testsuites>"#).await;
+    report_and_finish(&srv, &job, None, "failed").await;
+    let now = rep.ok_get(&base).await;
+    assert_eq!(now["commit"], second.as_str());
+    let mut blocks = now["tests"]["blocks"].as_array().unwrap().clone();
+    blocks.sort_by_key(|b| b["block"].as_str().unwrap().to_string());
+    let web = block(
+        iid,
+        &second,
+        "web",
+        (2, 1, 0),
+        json!([failure("web-test", "src/cart.test.ts", "cart > removes", "expected 0", "got 1", "web/src/cart.test.ts")]),
+    );
+    assert_eq!(blocks, [api, core, web, worker], "{now}");
+    assert!(now["tests"]["elsewhere"].is_null(), "{now}");
 
     // who cannot read the code sees none of it
     let other = srv.user("mallory", false).await;

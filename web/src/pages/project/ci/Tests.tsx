@@ -15,7 +15,7 @@ function line(t: { total: number; failed: number; errored: number; skipped: numb
 }
 
 /** One failing case, its message and output as text (never HTML). */
-function Failure({ c, job }: { c: Case; job?: string }) {
+export function Failure({ c, job }: { c: Case; job?: string }) {
   const [open, setOpen] = useState(false);
   return (
     <li className="test-failure">

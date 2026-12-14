@@ -1,0 +1,19 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO ci_build_test_files (build_id, pipeline_id, path, total, failed, skipped)\n             SELECT $1, $2, * FROM unnest($3::text[], $4::int[], $5::int[], $6::int[])",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Int8",
+        "Int8",
+        "TextArray",
+        "Int4Array",
+        "Int4Array",
+        "Int4Array"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "7a0c65daa76d02645a2f5735c228603f331d325e058e63b8ea8b9b885d669975"
+}
