@@ -11003,6 +11003,34 @@ a.chart-timeline-mark:focus-visible {
 .smart-panel .smart-failures .test-output {
   max-height: 240px;
 }
+/* a failure: in its row's size, its class muted before its name, the icons at its first line */
+.smart-panel .smart-failures .link-btn {
+  align-items: flex-start;
+  font-size: 12.5px;
+}
+.smart-panel .smart-failures .link-btn > svg {
+  margin-top: 2px;
+}
+.smart-panel .smart-failures .test-class {
+  color: var(--text-muted);
+}
+/* a finding: its title on two lines at most, its file on one, its badge at the title's first line */
+.smart-panel .smart-findings li {
+  align-items: flex-start;
+}
+.smart-panel .smart-findings .grow {
+  white-space: normal;
+}
+.smart-panel .smart-findings .smart-line {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  line-clamp: 2;
+  overflow: hidden;
+}
+.smart-panel .smart-findings .smart-sub {
+  white-space: nowrap;
+}
 .smart-panel .meta {
   flex: none;
   font-size: 12.5px;

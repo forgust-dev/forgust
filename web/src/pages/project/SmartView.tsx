@@ -1307,6 +1307,8 @@ function Details({ ctx, gitRef, map, lay, b, jobs, pipeline, coverage, tests, fi
   const tested = tests?.blocks.find((t) => t.block === b.id && t.total > 0);
   const found = findings?.blocks.find((f) => f.block === b.id);
   const open = found ? found.severities.reduce((n, x) => n + x.count, 0) : 0;
+  // the pipeline the CI part's foot names, under its jobs
+  const footPipeline = pipeline && b.jobs.length > 0 ? pipeline.iid : undefined;
   // a file by its path in the block
   const inBlock = (path: string) => {
     const r = b.roots.find((r) => r.dir && r.path !== "." && path.startsWith(`${r.path}/`));
@@ -1480,16 +1482,17 @@ function Details({ ctx, gitRef, map, lay, b, jobs, pipeline, coverage, tests, fi
       )}
       {(b.jobs.length > 0 || covered || tested) && (
         <Part icon={Workflow} title="CI" count={b.jobs.length || undefined} at={ci}>
+          {/* the foot names the jobs' pipeline: the coverage and the tests name theirs only when it is another */}
           {covered && (
             <p className="smart-coverage">
               <strong>{percent(covered.covered, covered.lines)}</strong> of its lines covered
               <span className="smart-sub">
-                In {plural(covered.files, "file")} · <Link to={`${ctx.web}/-/pipelines/${covered.pipeline_iid}`}>pipeline #{covered.pipeline_iid}</Link>
-                {covered.commit !== map.commit && ", of an earlier commit"}
+                In {plural(covered.files, "file")}
+                <ReadFrom ctx={ctx} r={covered} commit={map.commit} named={footPipeline} />
               </span>
             </p>
           )}
-          {tested && <BlockTests ctx={ctx} t={tested} commit={map.commit} />}
+          {tested && <BlockTests ctx={ctx} t={tested} commit={map.commit} named={footPipeline} />}
           {b.jobs.length > 0 && (
             <ul>
               {b.jobs.map((name) => {
@@ -1516,7 +1519,7 @@ function Details({ ctx, gitRef, map, lay, b, jobs, pipeline, coverage, tests, fi
       )}
       {found && (
         <Part icon={ShieldAlert} title="Findings" count={open}>
-          <ul>
+          <ul className="smart-findings">
             {found.first.map((f) => (
               <li key={f.id}>
                 <SeverityBadge severity={f.severity} />
@@ -1532,13 +1535,15 @@ function Details({ ctx, gitRef, map, lay, b, jobs, pipeline, coverage, tests, fi
             ))}
           </ul>
           <p className="muted small">
-            {open > found.first.length && (
+            {open > found.first.length ? (
               <>
                 <Link to={`${ctx.web}/-/security`}>{(open - found.first.length).toLocaleString()} more</Link>
                 {" · "}
+                {found.severities.map((x) => `${x.count.toLocaleString()} ${x.severity}`).join(", ")}, open on the default branch
               </>
+            ) : (
+              "Open on the default branch"
             )}
-            {found.severities.map((x) => `${x.count.toLocaleString()} ${x.severity}`).join(", ")}, open on the default branch
           </p>
         </Part>
       )}
@@ -2398,10 +2403,21 @@ function ToShare({
   );
 }
 
-/** The files in no block, what the CI's reports name out of them, what could not be read, and
- *  how to correct the map. */
+/** Where a block's coverage or tests were read: the pipeline, when it is not the one the CI part's
+ *  foot names (`named`), and whether it ran an earlier commit than the map's. */
+function ReadFrom({ ctx, r, commit, named }: { ctx: Ctx; r: { pipeline_iid: number; commit: string }; commit: string; named?: number }) {
+  if (r.pipeline_iid === named) return null;
+  return (
+    <>
+      {" · "}
+      <Link to={`${ctx.web}/-/pipelines/${r.pipeline_iid}`}>pipeline #{r.pipeline_iid}</Link>
+      {r.commit !== commit && ", of an earlier commit"}
+    </>
+  );
+}
+
 /** How a block's tests went, in the pipeline they are read from, and the first that failed. */
-function BlockTests({ ctx, t, commit }: { ctx: Ctx; t: S["BlockTests"]; commit: string }) {
+function BlockTests({ ctx, t, commit, named }: { ctx: Ctx; t: S["BlockTests"]; commit: string; named?: number }) {
   const passed = t.total - t.failed - t.skipped;
   const pipeline = <Link to={`${ctx.web}/-/pipelines/${t.pipeline_iid}`}>pipeline #{t.pipeline_iid}</Link>;
   return (
@@ -2417,8 +2433,8 @@ function BlockTests({ ctx, t, commit }: { ctx: Ctx; t: S["BlockTests"]; commit: 
           </>
         )}
         <span className="smart-sub">
-          In {plural(t.jobs, "job")} · {pipeline}
-          {t.commit !== commit && ", of an earlier commit"}
+          In {plural(t.jobs, "job")}
+          <ReadFrom ctx={ctx} r={t} commit={commit} named={named} />
           {t.skipped > 0 && ` · ${t.skipped.toLocaleString()} skipped`}
         </span>
       </p>
@@ -2438,6 +2454,8 @@ function BlockTests({ ctx, t, commit }: { ctx: Ctx; t: S["BlockTests"]; commit: 
   );
 }
 
+/** The files in no block, what the CI's reports name out of them, what could not be read, and
+ *  how to correct the map. */
 function Notes({ ctx, gitRef, map, checks }: { ctx: Ctx; gitRef: string; map: S["RepoMap"]; checks?: S["MapCi"] }) {
   const coverage = checks?.coverage;
   const findings = checks?.findings;

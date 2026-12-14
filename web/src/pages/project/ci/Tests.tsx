@@ -22,11 +22,19 @@ export function Failure({ c, job }: { c: Case; job?: string }) {
       <button type="button" className="link-btn" aria-expanded={open} onClick={() => setOpen(!open)}>
         {open ? <ChevronDown size={14} /> : <ChevronRight size={14} />}
         <XCircle size={14} className="ic-danger" />
-        <span className="mono-ish">
-          {c.classname ? `${c.classname} › ` : ""}
-          {c.name}
+        {/* one text: the job follows the name and wraps with it, as words do */}
+        <span>
+          <span className="mono-ish">
+            {c.classname && <span className="test-class">{c.classname} › </span>}
+            {c.name}
+          </span>
+          {job && (
+            <>
+              {" "}
+              <span className="faint small">in {job}</span>
+            </>
+          )}
         </span>
-        {job && <span className="faint small"> in {job}</span>}
       </button>
       {open && (
         <pre className="test-output">
