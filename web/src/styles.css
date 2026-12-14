@@ -4843,10 +4843,48 @@ kbd {
 .fact-value.column > * {
   max-width: 100%;
 }
-/* what a merge request changes to an API's description (MergeRequests.tsx, ContractLine): its
-   paths are long words, cut anywhere on a phone */
-.contract-line {
+/* what a merge request changes to a contract (MergeRequests.tsx, ContractChange): its kind and its
+   file, a row a change, what takes something away first and marked as needing care, then who reads
+   it; paths are long words, cut anywhere on a phone */
+.map-change {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  font-size: 12px;
   overflow-wrap: anywhere;
+}
+.map-change code {
+  font-size: 11.5px;
+}
+.map-change-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 2px 6px;
+  margin-bottom: 1px;
+}
+.map-change ul {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.map-change li {
+  display: flex;
+  gap: 5px;
+}
+.map-change li > svg {
+  flex: none;
+  margin-top: 2px;
+  color: var(--text-faint);
+}
+.map-change li.away > svg {
+  color: var(--warn);
+}
+.fact-value.column > .map-change + .map-change {
+  margin-top: 4px;
 }
 .fact-value .label-chip {
   flex: 0 1 auto;
@@ -11174,12 +11212,48 @@ a.chart-timeline-mark:focus-visible {
   flex: none;
   color: var(--text-muted);
 }
+/* over several rows (the contracts under the blocks), its icon stays at the first */
+.smart-mr:has(.smart-mr-contracts) > svg {
+  align-self: flex-start;
+  margin-top: 2px;
+}
 /* its words keep a line's width: on a phone its buttons go under them, not beside */
 .smart-mr > .grow {
   flex: 1 1 18rem;
 }
 .smart-mr code {
   overflow-wrap: anywhere;
+}
+/* the contracts it changes, under its blocks, a row each: its kind, its file, who reads it */
+.smart-mr-contracts {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin: 6px 0 0;
+  padding: 0;
+  list-style: none;
+  font-size: 12.5px;
+}
+.smart-mr-contracts li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 2px 6px;
+  min-width: 0;
+}
+.smart-mr-contracts code {
+  font-size: 12px;
+}
+.smart-mr-away {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+}
+.smart-mr-away > svg {
+  color: var(--warn);
+}
+.smart-mr-readers {
+  color: var(--text-muted);
 }
 .smart-mr .btn.on {
   border-color: var(--accent);

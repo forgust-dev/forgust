@@ -284,11 +284,18 @@ test("the Smart View maps the code into blocks and tells what each needs", async
       const blocks = page.locator(".fact").filter({ has: page.locator(".fact-label", { hasText: /^Blocks$/ }) });
       await expect(blocks.getByRole("link", { name: "core", exact: true })).toBeVisible();
       await expect(blocks).toContainText("1 file");
-      // what it changes to the API, removals first, and who reads it
+      // what it changes to the API: its kind and file, a row a change, removals first (marked), and
+      // who reads it
       const changes = page.locator(".fact").filter({ has: page.locator(".fact-label", { hasText: /^Map changes$/ }) });
-      await expect(changes).toContainText("Changes the API api/openapi.json: removes DELETE /pets/{id}; adds GET /owners, the schema Owner and 2 fields · read by app");
+      const contract = (path: string) => changes.locator(".map-change").filter({ has: page.locator(".map-change-head", { hasText: path }) });
+      await expect(contract("api/openapi.json").locator(".map-change-head")).toHaveText("OpenAPI api/openapi.json");
+      await expect(contract("api/openapi.json").locator("li")).toHaveText(["Removes DELETE /pets/{id}", "Adds GET /owners", "Adds the schema Owner and 2 fields"]);
+      await expect(contract("api/openapi.json").locator("li.away")).toHaveCount(1);
+      await expect(contract("api/openapi.json")).toContainText("Read by app");
       await blocks.getByRole("link", { name: "See them in the Smart View" }).click();
-      await expect(page.locator(".smart-mr")).toContainText("changes 1 block: core · changes the API api/openapi.json, read by app");
+      // the blocks it changes, then the contracts, a row each
+      await expect(page.locator(".smart-mr")).toContainText("changes 1 block: core");
+      await expect(page.locator(".smart-mr-contracts li")).toHaveText(["OpenAPI api/openapi.json read by app"]);
       // the app reads it: lit up beside core, though unchanged
       await expect(card("app")).not.toHaveClass(/\bdim\b/);
       await expect(card("core")).not.toHaveClass(/\bdim\b/);
