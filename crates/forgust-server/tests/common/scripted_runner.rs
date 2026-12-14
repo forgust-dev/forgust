@@ -19,6 +19,8 @@ use super::{TestServer, eventually};
 pub enum Outcome {
     Success,
     Failed,
+    /// Its script failed with this exit code.
+    ExitCode(i32),
 }
 
 /// A job the runner was given, running until [`RunningJob::finish`].
@@ -152,6 +154,9 @@ impl Executor for Scripted {
                 o = outcome => match o {
                     Ok((Outcome::Success, outputs)) => JobResult { outputs, ..JobResult::success() },
                     Ok((Outcome::Failed, outputs)) => JobResult { outputs, ..JobResult::failed(FailureReason::ScriptFailure, Some(1)) },
+                    Ok((Outcome::ExitCode(code), outputs)) => {
+                        JobResult { outputs, ..JobResult::failed(FailureReason::ScriptFailure, Some(code)) }
+                    }
                     Err(_) => JobResult::failed(FailureReason::RunnerSystemFailure, None),
                 },
                 () = cancel.cancelled() => JobResult::canceled(),

@@ -1227,17 +1227,18 @@ impl Reader {
     fn retry(&mut self, n: &Node, path: &str) -> Retry {
         match &n.value {
             Value::Map(m) => {
-                self.keys(m, path, &["max", "when"], &[], &[]);
+                self.keys(m, path, &["max", "when", "exit-codes"], &[], &[("exit_codes", "write `exit-codes`")]);
                 let max = get(m, "max").and_then(|v| self.uint(v, &join(path, "max"), 2)).unwrap_or(0) as u8;
+                let exit_codes = get(m, "exit-codes").and_then(|v| self.exit_codes(v, &join(path, "exit-codes"))).unwrap_or_default();
                 let when = get(m, "when").and_then(|v| self.strings(v, &join(path, "when"))).unwrap_or_default();
                 for w in &when {
                     if !RETRY_REASONS.contains(&w.as_str()) {
                         self.err(n.pos, &join(path, "when"), format!("unknown reason `{w}`; reasons are {}", RETRY_REASONS.join(", ")));
                     }
                 }
-                Retry { max, when }
+                Retry { max, when, exit_codes }
             }
-            _ => Retry { max: self.uint(n, path, 2).unwrap_or(0) as u8, when: vec![] },
+            _ => Retry { max: self.uint(n, path, 2).unwrap_or(0) as u8, when: vec![], exit_codes: vec![] },
         }
     }
 

@@ -804,3 +804,36 @@ jobs:
         job.complete(&srv, &[], Outcome::Success).await;
     }
 }
+
+/// `retry: { exit-codes }`: a job is tried again only when its script failed
+/// with one of them.
+#[sqlx::test(migrator = "forgust_db::MIGRATOR")]
+async fn retries_on_exit_codes(pool: sqlx::PgPool) {
+    let srv = TestServer::start(pool).await;
+    let owner = srv.user("alice", false).await;
+    let (project, runner_id, token) = project_runner(&owner, "forgust").await;
+    let mut runner = ScriptedRunner::start(&srv, runner_id, &token).await;
+    let work = srv.work_dir("app");
+    must(git(&work, &["init", "-q", "-b", "main"]).await);
+    let ci = "on: push\ndefaults: { image: alpine }\njobs:\n  oom: { retry: { max: 1, exit-codes: [137] }, steps: [{ run: x }] }\n  bug: { retry: { max: 1, exit-codes: [137] }, steps: [{ run: x }] }\n";
+    commit_file(&work, ".forgust/workflows/ci.yml", ci, "ci").await;
+    must(git(&work, &["push", "-q", &srv.http_url("alice", "alice/app"), "main"]).await);
+    for _ in 0..2 {
+        let job = runner.next().await;
+        let code = if job.job.name == "oom" { 137 } else { 1 };
+        job.complete(&srv, &[], Outcome::ExitCode(code)).await;
+    }
+    // only the one that ended with 137 comes again
+    let again = runner.next().await;
+    assert_eq!(again.job.name, "oom");
+    again.complete(&srv, &[], Outcome::Success).await;
+    assert!(runner.idle().await, "exit code 1 isn't retried");
+    let tries: Vec<(String, String)> = sqlx::query_as("SELECT name, status FROM ci_builds WHERE project_id = $1 ORDER BY id")
+        .bind(project)
+        .fetch_all(&srv.state.db)
+        .await
+        .unwrap();
+    let names: Vec<(&str, &str)> = tries.iter().map(|(n, s)| (n.as_str(), s.as_str())).collect();
+    assert_eq!(names.iter().filter(|(n, _)| *n == "oom").count(), 2, "{names:?}");
+    assert_eq!(names.iter().filter(|(n, _)| *n == "bug").count(), 1, "{names:?}");
+}

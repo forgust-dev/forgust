@@ -409,8 +409,7 @@ pub async fn create(state: &AppState, mut t: Trigger<'_>) -> anyhow::Result<Crea
                 pj.job.timeout.as_deref().and_then(parse_duration).unwrap_or(settings.default_timeout_secs as i64).clamp(60, 30 * 86400)
                     as i32;
             let retry = pj.job.retry.clone().unwrap_or_default();
-            let mut retry_when = retry.when.clone();
-            retry_when.extend(retry.exit_codes.iter().map(|c| format!("exit_code:{c}")));
+            let retry_when = retry_rules(&retry.when, &retry.exit_codes);
             let build_id = forgust_db::ci::insert_build(
                 &mut *tx,
                 NewBuild {
@@ -770,6 +769,12 @@ pub fn pipeline_status<'a>(builds: impl IntoIterator<Item = &'a Build>) -> &'sta
         return if has("manual") { "manual" } else { "skipped" };
     }
     "success"
+}
+
+/// A job's retry rules as a build keeps them, which [`should_retry`] reads:
+/// the reasons, then `exit_code:N` for each exit code.
+pub fn retry_rules(when: &[String], exit_codes: &[i32]) -> Vec<String> {
+    when.iter().cloned().chain(exit_codes.iter().map(|c| format!("exit_code:{c}"))).collect()
 }
 
 /// GitLab's automatic retry rules: the failure reason matches `retry:when`

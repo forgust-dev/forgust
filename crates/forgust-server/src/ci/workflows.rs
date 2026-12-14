@@ -536,7 +536,7 @@ async fn insert(
                     needs: Some(&job.needs),
                     spec: &spec,
                     retry_max: i32::from(job.retry.max),
-                    retry_when: &job.retry.when,
+                    retry_when: &crate::ci::pipeline::retry_rules(&job.retry.when, &job.retry.exit_codes),
                     attempt: 1,
                     tags: &job.runs_on,
                     timeout_secs: job.timeout_secs.clamp(60, 30 * 86400) as i32,

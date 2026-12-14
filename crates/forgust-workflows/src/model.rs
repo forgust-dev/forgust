@@ -321,8 +321,12 @@ pub enum AllowFailure {
 pub struct Retry {
     /// 0 to 2.
     pub max: u8,
-    /// Failure reasons (the protocol's names) or `always`; empty: always.
+    /// Failure reasons (the protocol's names) or `always`; empty: always
+    /// (unless `exit_codes` says which).
     pub when: Vec<String>,
+    /// Exit codes of the failed script that are retried (GitLab's `retry:exit_codes`).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub exit_codes: Vec<i32>,
 }
 
 pub const RETRY_REASONS: &[&str] = &[
