@@ -760,3 +760,43 @@ async fn a_reopened_merge_request_starts_its_workflows(pool: sqlx::PgPool) {
     wait_jobs(&srv.state).await;
     assert_eq!(by_workflow("Reopened").await, 1, "not run as a Reporter");
 }
+
+/// A job's dotenv report gives variables to the jobs that download its
+/// artifacts, as with `.gitlab-ci.yml`.
+#[sqlx::test(migrator = "forgust_db::MIGRATOR")]
+async fn dotenv_reports_reach_the_jobs_that_need_them(pool: sqlx::PgPool) {
+    let srv = TestServer::start(pool).await;
+    let owner = srv.user("alice", false).await;
+    let (_, runner_id, token) = project_runner(&owner, "forgust").await;
+    let mut runner = ScriptedRunner::start(&srv, runner_id, &token).await;
+    let work = srv.work_dir("app");
+    must(git(&work, &["init", "-q", "-b", "main"]).await);
+    let ci = r#"on: push
+defaults: { image: alpine }
+jobs:
+  build:
+    steps: [{ run: echo VERSION=1.2.3 > build.env }]
+    artifacts: { reports: { dotenv: build.env } }
+  test:
+    needs: [build]
+    env: { VERSION: from-the-file }
+    steps: [{ run: echo $VERSION }]
+  lint:
+    needs: [{ job: build, artifacts: false }]
+    steps: [{ run: echo $VERSION }]
+"#;
+    commit_file(&work, ".forgust/workflows/ci.yml", ci, "ci").await;
+    must(git(&work, &["push", "-q", &srv.http_url("alice", "alice/app"), "main"]).await);
+
+    let build = runner.next().await;
+    build.complete(&srv, &[("dotenv", b"VERSION=1.2.3\n")], Outcome::Success).await;
+    for _ in 0..2 {
+        let job = runner.next().await;
+        match job.job.name.as_str() {
+            "test" => assert_eq!(job.value("VERSION"), Some("1.2.3"), "over its own variable"),
+            "lint" => assert_eq!(job.value("VERSION"), None, "it doesn't take build's artifacts"),
+            other => panic!("{other}"),
+        }
+        job.complete(&srv, &[], Outcome::Success).await;
+    }
+}

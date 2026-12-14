@@ -159,6 +159,10 @@ pub struct PlannedJob {
     /// Its `concurrency` group: one job of the group runs at a time.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub resource_group: Option<String>,
+    /// The jobs (names) it needs whose artifacts it takes, reports included:
+    /// their dotenv reports are its variables.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub artifacts_from: Vec<String>,
 }
 
 /// A job's release (GitLab's fields).
@@ -721,6 +725,7 @@ impl Planner<'_> {
             pages: job.pages.clone(),
             release,
             resource_group,
+            artifacts_from: vec![],
         };
         Some((planned, status_when, Shimmed { downloads: shimmed.downloads, uploaded }))
     }
@@ -978,14 +983,20 @@ pub fn plan(wf: &Workflow, ctx: &Context) -> Result<Vec<PlannedJob>, Errors> {
             if skipped {
                 continue;
             }
-            // the archives of its needs that keep one, after the checkout and the caches
-            let keeps = |need: &str| wf.jobs.get(need).and_then(|j| j.artifacts.as_ref()).is_some_and(|a| !a.paths.is_empty());
-            let from: Vec<proto::ArtifactSource> = job
+            // (need, its planned job) whose artifacts it takes
+            let takes: Vec<(&str, &String)> = job
                 .needs
                 .iter()
-                .filter(|(need, _)| keeps(need) && !job.needs_no_artifacts.contains(need))
-                .flat_map(|(need, _)| planned_names.get(need).into_iter().flatten())
-                .map(|name| proto::ArtifactSource { id: 0, name: name.clone() })
+                .filter(|(need, _)| !job.needs_no_artifacts.contains(need))
+                .flat_map(|(need, _)| planned_names.get(need).into_iter().flatten().map(move |n| (need.as_str(), n)))
+                .collect();
+            planned.artifacts_from = takes.iter().map(|(_, n)| (*n).clone()).collect();
+            // the archives of its needs that keep one, after the checkout and the caches
+            let keeps = |need: &str| wf.jobs.get(need).and_then(|j| j.artifacts.as_ref()).is_some_and(|a| !a.paths.is_empty());
+            let from: Vec<proto::ArtifactSource> = takes
+                .iter()
+                .filter(|(need, _)| keeps(need))
+                .map(|(_, name)| proto::ArtifactSource { id: 0, name: (*name).clone() })
                 .collect();
             if !from.is_empty() {
                 let at = planned.steps.iter().position(|s| !matches!(s.kind, StepKind::Checkout(_) | StepKind::RestoreCache(_)));

@@ -397,12 +397,8 @@ async fn job_payload(state: &AppState, runner: &Runner, build: &Build, token: &s
     };
     predefined.extend(deploys.variables(state).await?);
     // dotenv reports of the jobs whose artifacts this one downloads, earlier jobs first
-    let mut deps: Vec<&Build> = dependencies.iter().map(|(d, _)| d).collect();
-    deps.sort_by_key(|d| (d.stage_idx, d.id));
-    let dep_ids: Vec<i64> = deps.iter().map(|d| d.id).collect();
-    let mut found = forgust_db::ci::dotenv_of(db, &dep_ids).await?;
-    found.sort_by_key(|(id, _, _)| dep_ids.iter().position(|d| d == id));
-    let dotenv: Vec<variables::Var> = found.into_iter().map(|(_, k, v)| variables::Var::public(&k, v)).collect();
+    let deps: Vec<&Build> = dependencies.iter().map(|(d, _)| d).collect();
+    let dotenv = variables::dotenv_of(db, &deps).await?;
     let vars = variables::all(
         predefined,
         variables::Yaml { globals: &spec.global_variables, raw_globals: &spec.raw_globals, job: &spec.job },

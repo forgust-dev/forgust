@@ -754,12 +754,18 @@ pub async fn runner_job(
         }
     }
     env.extend(planned.env.iter().cloned());
+    // the jobs it needs (their latest tries): what they give it
+    let builds = if planned.needs.is_empty() { vec![] } else { forgust_db::ci::builds_of_pipeline(db, build.pipeline_id).await? };
+    // the dotenv reports of the jobs whose artifacts it downloads, earlier jobs
+    // first, over its own variables (as for `.gitlab-ci.yml`)
+    let downloads: Vec<&Build> = planned.artifacts_from.iter().filter_map(|n| latest(&builds, n)).collect();
+    env.extend(crate::ci::variables::dotenv_of(db, &downloads).await?.into_iter().map(var));
     // file variables are written out by the step agent
     env.extend(settings_vars.into_iter().map(var));
     env.extend(pipeline_vars.into_iter().map(|(name, value)| EnvVar { name, value, masked: false, file: false }));
 
     let cache_files = planned.cache_files.clone();
-    let needs = if planned.needs.is_empty() { Default::default() } else { needs_of(state, build, &planned.needs).await? };
+    let needs = if planned.needs.is_empty() { Default::default() } else { needs_of(state, build, &builds, &planned.needs).await? };
     let mut job =
         planned.into_job(JobId(build.id), pipeline.id, ProjectRef { id: project.id, path: project.full_path.clone() }, token.to_owned());
     // the runner's own limit may have shortened it at claim time
@@ -776,7 +782,7 @@ pub async fn runner_job(
     }
     job.action_sources = state.cfg.ci.action_sources.clone();
     job.needs = needs;
-    resolve_transfers(state, &mut job, build, &pipeline, &cache_files).await?;
+    resolve_transfers(state, &mut job, build, &builds, &pipeline, &cache_files).await?;
     Ok(job)
 }
 
@@ -790,6 +796,11 @@ pub fn environment_spec(e: &forgust_workflows::plan::PlannedEnvironment) -> forg
         auto_stop_in: e.auto_stop_in.clone(),
         deployment_tier: e.deployment_tier.clone(),
     }
+}
+
+/// The latest try of the job named `name` (a retry replaces it).
+fn latest<'a>(builds: &'a [Build], name: &str) -> Option<&'a Build> {
+    builds.iter().filter(|b| b.name == name).max_by_key(|b| b.id)
 }
 
 /// Most outputs a job keeps, and their sizes (GitHub's 1 MiB in all).
@@ -818,13 +829,11 @@ pub fn bounded_outputs(outputs: std::collections::BTreeMap<String, String>) -> s
 async fn needs_of(
     state: &AppState,
     build: &Build,
+    builds: &[Build],
     needs: &[String],
 ) -> anyhow::Result<std::collections::BTreeMap<String, forgust_runner_protocol::job::Need>> {
     use forgust_runner_protocol::job::Need;
-    let (builds, outputs) = tokio::try_join!(
-        forgust_db::ci::builds_of_pipeline(&state.db, build.pipeline_id),
-        forgust_db::ci::pipeline_outputs(&state.db, build.pipeline_id),
-    )?;
+    let outputs = forgust_db::ci::pipeline_outputs(&state.db, build.pipeline_id).await?;
     let outputs: std::collections::HashMap<i64, serde_json::Value> = outputs.into_iter().collect();
     let rank = |r: &str| ["success", "skipped", "cancelled", "failure"].iter().position(|x| *x == r).unwrap_or(0);
     let mut out: std::collections::BTreeMap<String, Need> = Default::default();
@@ -933,12 +942,11 @@ async fn resolve_transfers(
     state: &AppState,
     job: &mut forgust_runner_protocol::job::Job,
     build: &Build,
+    builds: &[Build],
     pipeline: &forgust_db::ci::Pipeline,
     cache_files: &[(String, Vec<String>)],
 ) -> anyhow::Result<()> {
     use forgust_runner_protocol::job::StepKind;
-    let needs_ids = job.steps.iter().any(|s| matches!(s.kind, StepKind::DownloadArtifacts { .. }));
-    let builds = if needs_ids { forgust_db::ci::builds_of_pipeline(&state.db, build.pipeline_id).await? } else { vec![] };
     // a cache's restore and save hash the same files: once; the commit's
     // files are listed once, for every cache's patterns
     let mut hashes: std::collections::HashMap<&[String], String> = std::collections::HashMap::new();
@@ -947,8 +955,7 @@ async fn resolve_transfers(
         match &mut step.kind {
             StepKind::DownloadArtifacts { from } => {
                 for f in from.iter_mut() {
-                    // the latest try of that job (a retry replaces it)
-                    f.id = builds.iter().filter(|b| b.name == f.name).map(|b| b.id).max().unwrap_or(0);
+                    f.id = latest(builds, &f.name).map_or(0, |b| b.id);
                 }
                 from.retain(|f| f.id != 0);
             }

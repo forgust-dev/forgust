@@ -166,7 +166,9 @@ jobs:
   code navigation), and security findings (GitLab's JSON or SARIF) as
   `sast`, `dependency-scanning`, `container-scanning` and `secret-detection`;
   report files are kept apart from
-  `paths`, and don't have to be in it.
+  `paths`, and don't have to be in it. A `dotenv` report's variables
+  (`KEY=value` lines) go to the jobs that need the job and take its
+  artifacts, over their own `env:`.
 - **Caches** are restored after checkout and saved after `after:` steps
   (`policy`: `pull-push` by default, `pull`, `push`). A `files:` key (up to
   32 paths or patterns: `**/Cargo.lock`, `!` to leave some out; at most
