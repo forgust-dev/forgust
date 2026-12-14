@@ -1133,3 +1133,49 @@ fn matrix_nodes_count_the_planned_jobs() {
     let jobs = plan(&wf, &push("main")).unwrap_or_else(|e| panic!("{e}"));
     assert_eq!(jobs.iter().map(|j| j.node).collect::<Vec<_>>(), [Some((1, 2)), Some((2, 2))], "shard 2 isn't planned");
 }
+
+#[test]
+fn optional_needs() {
+    let wf = ok(r#"
+on: push
+defaults: { image: alpine }
+jobs:
+  docs:
+    if: ${{ ref == 'release' }}
+    steps: [{ run: make docs }]
+  lint: { steps: [{ run: make lint }] }
+  publish:
+    needs: [lint, { job: docs, optional: true }]
+    steps: [{ run: make publish }]
+  strict:
+    needs: [docs]
+    steps: [{ run: x }]
+"#);
+    let jobs = plan(&wf, &push("main")).unwrap_or_else(|e| panic!("{e}"));
+    // docs isn't planned: publish runs without it, strict is skipped
+    assert_eq!(names(&jobs), ["lint", "publish"]);
+    assert_eq!(jobs[1].needs, ["lint"]);
+    let jobs = plan(&wf, &push("release")).unwrap_or_else(|e| panic!("{e}"));
+    let publish = jobs.iter().find(|j| j.name == "publish").unwrap();
+    assert_eq!(publish.needs, ["lint", "docs"], "when docs runs, publish waits for it");
+}
+
+#[test]
+fn a_download_from_an_optional_need_left_out() {
+    let wf = ok(r#"
+on: push
+defaults: { image: alpine }
+jobs:
+  build:
+    if: ${{ ref == 'release' }}
+    steps: [{ run: make }, { uses: actions/upload-artifact@v4, with: { name: bin, path: out } }]
+  deploy:
+    needs: [{ job: build, optional: true }]
+    steps: [{ uses: actions/download-artifact@v4, with: { name: bin } }, { run: ./deploy }]
+"#);
+    let jobs = plan(&wf, &push("main")).unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(names(&jobs), ["deploy"]);
+    assert!(!jobs[0].steps.iter().any(|s| matches!(s.kind, StepKind::DownloadArtifacts { .. })), "nothing to download");
+    let jobs = plan(&wf, &push("release")).unwrap_or_else(|e| panic!("{e}"));
+    assert!(jobs[1].steps.iter().any(|s| matches!(s.kind, StepKind::DownloadArtifacts { .. })));
+}

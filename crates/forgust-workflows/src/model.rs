@@ -156,6 +156,9 @@ pub struct Job {
     /// Jobs of `needs` whose artifacts this one doesn't download
     /// (`{ job: build, artifacts: false }`).
     pub needs_no_artifacts: Vec<String>,
+    /// Jobs of `needs` it runs without when they aren't planned (their
+    /// `if:` was false): `{ job: lint, optional: true }`.
+    pub needs_optional: Vec<String>,
     pub condition: Option<Condition>,
     pub when: JobWhen,
     pub allow_failure: AllowFailure,

@@ -982,6 +982,7 @@ pub fn plan(wf: &Workflow, ctx: &Context) -> Result<Vec<PlannedJob>, Errors> {
                 match planned_names.get(need) {
                     Some(n) if !n.is_empty() => needs.extend(n.iter().cloned()),
                     _ if status == Some(When::Always) || planned.when == JobWhen::Always => {}
+                    _ if job.needs_optional.contains(need) => {}
                     _ => skipped = true,
                 }
             }
@@ -1010,7 +1011,9 @@ pub fn plan(wf: &Workflow, ctx: &Context) -> Result<Vec<PlannedJob>, Errors> {
                 let step = transfer_step(id, "Download artifacts".into(), StepKind::DownloadArtifacts { from }, When::Success);
                 planned.steps.insert(at.unwrap_or(planned.steps.len()), step);
             }
-            // `actions/download-artifact`: the needed jobs that uploaded that name, or all
+            // `actions/download-artifact`: the needed jobs that uploaded that name, or all;
+            // with a need left out (optional, or `when: always`), it may have nothing to get
+            let need_left_out = job.needs.iter().any(|(need, _)| planned_names.get(need).is_none_or(|n| n.is_empty()));
             for d in &shimmed.downloads {
                 let from: Vec<proto::ArtifactSource> = job
                     .needs
@@ -1029,6 +1032,10 @@ pub fn plan(wf: &Workflow, ctx: &Context) -> Result<Vec<PlannedJob>, Errors> {
                     })
                     .map(|name| proto::ArtifactSource { id: 0, name: name.clone() })
                     .collect();
+                if from.is_empty() && need_left_out {
+                    planned.steps.retain(|s| s.id != d.step_id);
+                    continue;
+                }
                 if from.is_empty() {
                     let msg = match &d.name {
                         Some(n) => format!("no job this one needs uploads an artifact named `{n}` (`actions/upload-artifact`)"),

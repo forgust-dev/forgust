@@ -822,13 +822,17 @@ impl Reader {
         let name = get(m, "name").and_then(|v| self.text(v, &join(path, "name"), true));
         let mut needs = Vec::new();
         let mut needs_no_artifacts = Vec::new();
+        let mut needs_optional = Vec::new();
         if let Some(v) = get(m, "needs") {
-            for (s, artifacts) in self.needs(v, &join(path, "needs")) {
+            for (s, artifacts, optional) in self.needs(v, &join(path, "needs")) {
                 if needs.iter().any(|(x, _): &(String, Pos)| *x == s) {
                     self.err(v.pos, &join(path, "needs"), format!("`{s}` is listed twice"));
                 } else {
                     if !artifacts {
                         needs_no_artifacts.push(s.clone());
+                    }
+                    if optional {
+                        needs_optional.push(s.clone());
                     }
                     needs.push((s, v.pos));
                 }
@@ -981,6 +985,7 @@ impl Reader {
             name,
             needs,
             needs_no_artifacts,
+            needs_optional,
             condition,
             when,
             allow_failure,
@@ -1007,7 +1012,8 @@ impl Reader {
     }
 
     /// `needs:` items: a job's key, or `{ job, artifacts }`.
-    fn needs(&mut self, n: &Node, path: &str) -> Vec<(String, bool)> {
+    /// (job, its artifacts too, optional)
+    fn needs(&mut self, n: &Node, path: &str) -> Vec<(String, bool, bool)> {
         let items: Vec<&Node> = match &n.value {
             Value::Seq(s) => s.iter().collect(),
             _ => vec![n],
@@ -1017,17 +1023,18 @@ impl Reader {
             let at = format!("{path}[{i}]");
             match &item.value {
                 Value::Map(m) => {
-                    self.keys(m, &at, &["job", "artifacts"], &[], &[("optional", "every job in `needs` must exist")]);
+                    self.keys(m, &at, &["job", "artifacts", "optional"], &[], &[]);
                     let Some(job) = get(m, "job").and_then(|j| self.string(j, &join(&at, "job"))) else {
                         self.err(item.pos, &at, "add `job:`, the job to wait for");
                         continue;
                     };
                     let artifacts = get(m, "artifacts").and_then(|a| self.bool(a, &join(&at, "artifacts"))).unwrap_or(true);
-                    out.push((job, artifacts));
+                    let optional = get(m, "optional").and_then(|o| self.bool(o, &join(&at, "optional"))).unwrap_or(false);
+                    out.push((job, artifacts, optional));
                 }
                 _ => {
                     if let Some(s) = self.string(item, &at) {
-                        out.push((s, true));
+                        out.push((s, true, false));
                     }
                 }
             }

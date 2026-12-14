@@ -112,7 +112,7 @@ checked, then refused: it comes in a later version.
 | Key | |
 |---|---|
 | `name` | Shown in the pipeline; the job's id by default. |
-| `needs` | Jobs that must end first: ids, or `{ job, artifacts: false }` not to download its artifacts. |
+| `needs` | Jobs that must end first: ids, or `{ job, artifacts: false }` not to download its artifacts, or `{ job, optional: true }` to run without it when it isn't planned (its `if:` was false). |
 | `if` | A condition, evaluated when the pipeline is created; false leaves the job out. |
 | `when` | `on_success` (default), `on_failure`, `always`, `manual`, or `delayed` with `start-in: 30m`. |
 | `allow-failure` | `true`, or `{ exit-codes: [4, 137] }`. |
