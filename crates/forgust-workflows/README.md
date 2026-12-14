@@ -118,7 +118,7 @@ checked, then refused: it comes in a later version.
 | `allow-failure` | `true`, or `{ exit-codes: [4, 137] }`. |
 | `timeout` / `timeout-minutes` | `timeout: 1h 30m` (or `90s`, `2 days`), or a number of minutes. |
 | `retry` | A number up to 2, or `{ max, when }` with `when` from `always`, `script_failure`, `runner_system_failure`, `job_execution_timeout`, `image_pull_failure`, `service_unhealthy`, `runner_interrupted`, `unknown_failure`. |
-| `matrix` | Axes of values; one job per combination, with `include` and `exclude`. |
+| `matrix` | Axes of values; one job per combination, with `include` and `exclude`. Each gets `CI_NODE_INDEX` (from 1) and `CI_NODE_TOTAL`, as GitLab's `parallel:` jobs do. |
 | `runs-on` | Runner tags: the job goes to a runner that has them all. A label the instance maps to an image (`ci.runs_on_images`, e.g. `ubuntu-latest`) is no tag: it gives the image of a job that sets none. |
 | `image` | `rust:1.92`, or `{ name, entrypoint }`. Required here or in `defaults`, unless a `runs-on` label stands for one. |
 | `services` | Containers next to the job, keyed by host name: an image, or `{ image, env, command, entrypoint, ports, health, options }`. |

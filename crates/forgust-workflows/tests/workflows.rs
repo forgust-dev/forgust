@@ -1124,3 +1124,12 @@ jobs:
     assert!(refused("    interruptible: true\n").contains("cancel-in-progress"));
     assert!(refused("    concurrency: { cancel: true }\n").contains("`group`"));
 }
+
+#[test]
+fn matrix_nodes_count_the_planned_jobs() {
+    let wf = ok(
+        "on: push\ndefaults: { image: alpine }\njobs:\n  t:\n    matrix: { shard: [1, 2, 3] }\n    if: ${{ matrix.shard != 2 }}\n    steps: [{ run: x }]\n",
+    );
+    let jobs = plan(&wf, &push("main")).unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(jobs.iter().map(|j| j.node).collect::<Vec<_>>(), [Some((1, 2)), Some((2, 2))], "shard 2 isn't planned");
+}

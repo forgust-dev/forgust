@@ -328,10 +328,14 @@ jobs:
         let build = runner.next().await;
         assert_eq!(build.job.outputs.len(), 1, "the agent evaluates them: {:?}", build.job.outputs);
         let arch = if build.job.name.contains("amd64") { "amd64" } else { "arm64" };
+        // its place in the matrix, as GitLab's `parallel:` jobs get it
+        assert_eq!(build.value("CI_NODE_INDEX"), Some(if arch == "amd64" { "1" } else { "2" }));
+        assert_eq!(build.value("CI_NODE_TOTAL"), Some("2"));
         build.finish_with_outputs(Outcome::Success, &[("version", "1.2.3"), ("arch", arch)]);
     }
     let test = runner.next().await;
     assert_eq!(test.job.name, "test");
+    assert_eq!((test.value("CI_NODE_INDEX"), test.value("CI_NODE_TOTAL")), (None, Some("1")), "no matrix");
     let need = test.job.needs.get("build").unwrap_or_else(|| panic!("{:?}", test.job.needs));
     assert_eq!(need.result, "success");
     assert_eq!(need.outputs.get("version").map(String::as_str), Some("1.2.3"));

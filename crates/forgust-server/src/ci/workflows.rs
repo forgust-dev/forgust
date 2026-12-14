@@ -721,7 +721,7 @@ pub async fn runner_job(
             mr: mr.as_ref(),
         },
     );
-    predefined.extend(crate::ci::variables::job_vars(state, &project, build, runner, token));
+    predefined.extend(crate::ci::variables::job_vars(state, &project, build, runner, token, planned.node));
     predefined.extend(crate::ci::builtin_job_variables(state, &project, &pipeline, user.as_ref(), i64::from(build.timeout_secs)).await?);
     // where it deploys, and its OIDC tokens
     let environment = planned.environment.as_ref().map(environment_spec);

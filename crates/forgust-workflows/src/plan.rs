@@ -163,6 +163,10 @@ pub struct PlannedJob {
     /// their dotenv reports are its variables.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub artifacts_from: Vec<String>,
+    /// A matrix job's place among its job's: (1-based index, count), GitLab's
+    /// `CI_NODE_INDEX` and `CI_NODE_TOTAL`, which sharding scripts read.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub node: Option<(u32, u32)>,
 }
 
 /// A job's release (GitLab's fields).
@@ -726,6 +730,7 @@ impl Planner<'_> {
             release,
             resource_group,
             artifacts_from: vec![],
+            node: None,
         };
         Some((planned, status_when, Shimmed { downloads: shimmed.downloads, uploaded }))
     }
@@ -1048,6 +1053,14 @@ pub fn plan(wf: &Workflow, ctx: &Context) -> Result<Vec<PlannedJob>, Errors> {
             names.push(planned.name.clone());
             uploads.insert(planned.name.clone(), shimmed.uploaded);
             out.push(planned);
+        }
+        // a matrix's planned jobs, numbered once those whose `if:` was false are left out
+        if job.matrix.is_some() {
+            let total = names.len() as u32;
+            let first = out.len() - names.len();
+            for (i, o) in out[first..].iter_mut().enumerate() {
+                o.node = Some((i as u32 + 1, total));
+            }
         }
         planned_names.insert(job.key.clone(), names);
     }

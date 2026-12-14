@@ -380,7 +380,7 @@ async fn job_payload(state: &AppState, runner: &Runner, build: &Build, token: &s
             mr: mr.as_ref(),
         },
     );
-    predefined.extend(variables::job_vars(state, &project, build, runner, token));
+    predefined.extend(variables::job_vars(state, &project, build, runner, token, None));
     predefined.extend(crate::ci::builtin_job_variables(state, &project, &pipeline, user.as_ref(), build.timeout_secs as i64).await?);
     if let Some(up) = &upstream {
         predefined.push(variables::Var::public("CI_PARENT_PIPELINE_ID", up.id.to_string()));
