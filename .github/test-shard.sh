@@ -14,7 +14,7 @@ declare -A secs=(
   [m5_import]=24 [m8_review]=20 [m16_security]=17 [m18_sso]=12 [m9_registry]=12
   [m8_hardening]=11 [m15_quotas]=11 [m12_renovate]=10 [m2_browse]=8
   [services]=8 [m14_archive]=6 [m5_issues]=5 [m5_api_v4]=4 [m17_mcp]=4
-  [m5_tools]=1 [m4_runner]=1
+  [m5_tools]=1
 )
 
 for f in *.rs; do

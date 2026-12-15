@@ -5143,7 +5143,7 @@ a.status-badge:hover {
 }
 /* a stage's icon alone, without the line of text an inline icon sits on: the line between two
    stages is then level with their middles, not a few pixels under */
-.mini-stage {
+.mini-column {
   display: flex;
 }
 .pipeline-row {
@@ -5705,33 +5705,6 @@ a.status-badge:hover {
   font-weight: 600;
 }
 
-/* pipelines: the child pipelines under the one that started them */
-.pipe-kids {
-  display: flex;
-  flex-direction: column;
-  gap: 3px;
-  margin: 7px 0 0;
-  padding: 0;
-  list-style: none;
-  font-size: 12.5px;
-}
-.pipe-kids li {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  min-width: 0;
-}
-.pipe-kids li > span {
-  display: inline-flex;
-}
-.pipe-kids a {
-  color: var(--text-muted);
-  font-weight: 500;
-}
-.pipe-kids a:hover {
-  color: var(--accent);
-}
-
 /* pipeline schedules, one row each, said in words (ci/Schedules.tsx) */
 .sched-list {
   border: 1px solid var(--border);
@@ -5911,13 +5884,13 @@ a.status-badge:hover {
   outline-offset: 2px;
   border-radius: 2px;
 }
-.stage-dots {
+.column-dots {
   display: inline-flex;
   flex-wrap: wrap;
   align-items: center;
   gap: 6px;
 }
-.stage-dots-sep {
+.column-dots-sep {
   width: 14px;
   height: 1px;
   background: var(--border-strong);
@@ -5953,15 +5926,15 @@ a.status-badge:hover {
   background: var(--bg-hover);
   border: 1px solid var(--border);
 }
-.stage-wrap {
+.column-wrap {
   position: relative;
   z-index: 1;
   display: flex;
   align-items: flex-start;
   flex: none;
 }
-/* the room between stages, where the lines turn (Pipelines.tsx: STAGE_GAP) */
-.stage-link {
+/* the room between stages, where the lines turn (Pipelines.tsx: COLUMN_GAP) */
+.column-link {
   width: 48px;
   flex: none;
 }
@@ -5994,13 +5967,13 @@ a.status-badge:hover {
 .graph-edges path.dim {
   opacity: 0.15;
 }
-.stage-col {
+.column-col {
   display: flex;
   flex-direction: column;
   gap: 8px;
   width: 232px;
 }
-.stage-name {
+.column-head {
   padding: 0 4px 6px;
   font-size: 15px;
   font-weight: 650;
@@ -6009,7 +5982,7 @@ a.status-badge:hover {
   color: var(--text);
   font-family: var(--display);
 }
-.stage-sum {
+.column-sum {
   margin-left: 6px;
   font-weight: 500;
   letter-spacing: 0;
@@ -6219,14 +6192,14 @@ a.status-badge:hover {
     flex-direction: column;
     gap: 16px;
   }
-  .stage-wrap {
+  .column-wrap {
     flex-direction: column;
   }
-  .stage-link,
+  .column-link,
   .graph-edges {
     display: none;
   }
-  .stage-col {
+  .column-col {
     width: 100%;
   }
   .pipeline-row .mini-pipeline {
@@ -9933,12 +9906,12 @@ button.test-case-row:hover {
   font-size: 12.5px;
   font-weight: 600;
 }
-.hover-card-stages {
+.hover-card-columns {
   display: flex;
   flex-wrap: wrap;
   gap: 4px 10px;
 }
-.hover-card-stages span {
+.hover-card-columns span {
   display: inline-flex;
   align-items: center;
   gap: 4px;

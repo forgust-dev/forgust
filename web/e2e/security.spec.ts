@@ -2,6 +2,7 @@ import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { test, expect, freshProject, isMobile } from "./fixtures";
+import { E2E_URL, FakeForgustRunner } from "./forgust-runner";
 
 // Findings from the security reports jobs upload: the Security tab,
 // dismissing one, and a merge request's new and fixed findings.
@@ -12,26 +13,20 @@ const fixture = (name: string) => readFileSync(join(FIXTURES, name));
 test("security findings: the tab, dismissing, and a merge request", async ({ page }) => {
   test.skip(isMobile(page), "one run is enough: the API work is the same");
   const tag = `e2e-sec-${Date.now() % 100000}`;
-  const ci = `scan:\n  tags: [${tag}]\n  script: [scan]\n`;
-  const { project, web, api, remove } = await freshProject(page, "sec", { ".gitlab-ci.yml": ci });
+  const ci =
+    `on: push\njobs:\n  scan:\n    image: alpine\n    runs-on: [${tag}]\n    steps:\n      - run: scan\n` +
+    `    artifacts:\n      reports:\n        sast: gl-sast-report.json\n        dependency-scanning: gl-dependency-scanning-report.json\n`;
+  const { project, web, api, remove } = await freshProject(page, "sec", { ".forgust/workflows/ci.yml": ci });
+  let fake: FakeForgustRunner | null = null;
   try {
     const runner = await api("post", `/projects/${project.id}/runners`, { description: tag, tags: [tag], run_untagged: false });
+    const forgust = await FakeForgustRunner.start(page.request, E2E_URL, runner.token);
+    fake = forgust;
     const runJob = async (reports: [string, Buffer][]) => {
-      let job: any = null;
-      for (let i = 0; i < 40 && !job; i++) {
-        const r = await page.request.post("/api/v4/jobs/request", { data: { token: runner.token, system_id: tag, info: { version: "19.5.3", executor: "docker" } } });
-        if (r.status() === 201) job = await r.json();
-        else await page.waitForTimeout(250);
-      }
-      expect(job, "the job").toBeTruthy();
-      for (const [type, buffer] of reports) {
-        const r = await page.request.post(`/api/v4/jobs/${job.id}/artifacts?artifact_type=${type}&artifact_format=raw`, {
-          headers: { "JOB-TOKEN": job.token },
-          multipart: { file: { name: "gl-report.json", mimeType: "application/json", buffer } },
-        });
-        expect(r.status()).toBe(201);
-      }
-      expect((await page.request.put(`/api/v4/jobs/${job.id}`, { data: { token: job.token, state: "success", exit_code: 0 } })).status()).toBe(200);
+      const job = await forgust.next();
+      expect(job.name, "the job").toBe("scan");
+      for (const [type, buffer] of reports) await forgust.upload(job, type, buffer);
+      await forgust.finish(job, "success");
     };
 
     // the default branch's scan
@@ -79,6 +74,7 @@ test("security findings: the tab, dismissing, and a merge request", async ({ pag
     await expect(panel).toContainText("Database query built from user-controlled sources");
     await expect(panel.locator(".finding-title.struck")).toContainText("SQL Injection");
   } finally {
+    fake?.close();
     await remove();
   }
 });

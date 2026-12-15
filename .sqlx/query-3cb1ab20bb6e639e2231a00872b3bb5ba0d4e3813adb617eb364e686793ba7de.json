@@ -1,0 +1,15 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE ci_pipeline_schedules SET ref = $2 WHERE project_id = $1 AND workflow_file IS NOT NULL",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Int8",
+        "Text"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "3cb1ab20bb6e639e2231a00872b3bb5ba0d4e3813adb617eb364e686793ba7de"
+}

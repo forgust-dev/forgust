@@ -6,7 +6,7 @@ test("pipelines list, graph and a job log with sections", async ({ page }) => {
   await expect(row).toBeVisible();
   await row.locator(".status-badge").click();
   await at(page, new RegExp(`^${P}/-/pipelines/\\d+$`));
-  const graph = page.getByRole("list", { name: "Stages" });
+  const graph = page.getByRole("list", { name: "Pipeline graph" });
   await expect(graph.locator(".job-card", { hasText: "build" })).toBeVisible();
   await expect(graph.locator(".job-card", { hasText: "build" }).getByRole("img", { name: "passed" })).toBeVisible();
   await expect(graph.locator(".job-card", { hasText: "test" }).getByRole("img", { name: "pending" })).toBeVisible();
@@ -31,7 +31,7 @@ test("a pipeline leads to its merge request, a job sits under its pipeline", asy
   await at(page, new RegExp(`^${P}/-/pipelines/\\d+$`));
   const iid = new URL(page.url()).pathname.split("/").pop();
   // a job's crumbs: its pipeline, then its name
-  await page.getByRole("list", { name: "Stages" }).getByRole("link", { name: "build" }).click();
+  await page.getByRole("list", { name: "Pipeline graph" }).getByRole("link", { name: "build" }).click();
   await at(page, new RegExp(`^${P}/-/jobs/\\d+$`));
   if (!isMobile(page)) {
     await expect(page.locator(".breadcrumbs").getByRole("link", { name: `#${iid}`, exact: true })).toBeVisible();
@@ -67,13 +67,11 @@ test("CI/CD settings: runner token, variables", async ({ page }) => {
   // its token, shown once, in the window until Done
   const created = page.getByRole("dialog", { name: "Runner created" });
   await expect(created.getByText("Copy this token now", { exact: false })).toBeVisible();
-  // the commands for a Forgust runner first, gitlab-runner's a tab away; the token in both
+  // the commands for a Forgust runner, with the token; no other kind of runner offered
   await expect(created.locator("pre code")).toContainText("forgust-runner");
   await expect(created.locator("pre code")).toContainText("register --url");
-  await expect(created.locator("pre code")).toContainText("glrt-");
-  await created.getByRole("button", { name: "GitLab Runner" }).click();
-  await expect(created.locator("pre code")).toContainText("gitlab-runner register");
-  await expect(created.locator("pre code")).toContainText("glrt-");
+  await expect(created.locator("pre code")).toContainText("fgrt-");
+  await expect(created).not.toContainText("gitlab-runner");
   await created.getByRole("button", { name: "Done" }).click();
   await expect(created).toHaveCount(0);
 

@@ -7,10 +7,10 @@ test("an environment from a pipeline shows, and stops", async ({ page }) => {
   const project = await (await page.request.get(`/api/v1/resolve?path=${P.slice(1)}`)).json();
   const n = Date.now() % 1_000_000;
   const branch = `e2e-env-${n}`;
-  const ci = `deploy:\n  script: [deploy]\n  environment:\n    name: e2e-review/${n}\n    url: https://review-${n}.example.com\n`;
+  const ci = `on: push\njobs:\n  deploy:\n    image: alpine\n    steps:\n      - run: deploy\n    environment:\n      name: e2e-review/${n}\n      url: https://review-${n}.example.com\n`;
   const r = await page.request.post(`/api/v1/projects/${project.id}/repository/commits`, {
     headers: csrf,
-    data: { branch, start_branch: "main", commit_message: "an environment", actions: [{ action: "update", file_path: ".gitlab-ci.yml", content: ci }] },
+    data: { branch, start_branch: "main", commit_message: "an environment", actions: [{ action: "update", file_path: ".forgust/workflows/ci.yml", content: ci }] },
   });
   expect(r.ok(), await r.text()).toBeTruthy();
   try {

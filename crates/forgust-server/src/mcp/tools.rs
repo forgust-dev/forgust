@@ -226,7 +226,7 @@ fn build_defs() -> Vec<Def> {
         Def {
             name: "get_pipeline",
             title: "Get a pipeline",
-            description: "A pipeline (by its number, `pipeline_iid`): status, stages and jobs; `include: [\"test_failures\"]` adds failed tests with their output.",
+            description: "A pipeline (by its number, `pipeline_iid`): status and jobs; `include: [\"test_failures\"]` adds failed tests with their output.",
             write: false,
             schema: object(
                 json!({ "project_id": project(), "pipeline_iid": { "type": "integer" }, "include": { "type": "array", "items": { "enum": ["jobs", "test_failures"] } } }),
@@ -1036,7 +1036,7 @@ async fn run(c: &Caller, name: &str, a: &Value) -> R {
                 p["jobs"] = Value::Array(
                     jobs.iter()
                         .filter(|j| j["retried"] != true)
-                        .map(|j| json!({ "id": j["id"], "name": j["name"], "stage": j["stage"], "status": j["status"], "allow_failure": j["allow_failure"], "failure_reason": j["failure_reason"], "duration": j["duration"] }))
+                        .map(|j| json!({ "id": j["id"], "name": j["name"], "needs": j["needs"], "status": j["status"], "allow_failure": j["allow_failure"], "failure_reason": j["failure_reason"], "duration": j["duration"] }))
                         .collect(),
                 );
             }

@@ -18,7 +18,9 @@
 use std::collections::{BTreeMap, HashMap, HashSet};
 
 use forgust_db::ci::{Build, TestFileCount};
+use forgust_runner_protocol::job::StepKind;
 use forgust_storage::EntryKind;
+use forgust_workflows::PlannedJob;
 
 use super::coverage::{ends_with_path, is_absolute, normalize};
 use super::reports::TestSummary;
@@ -48,11 +50,8 @@ pub struct Locator {
 
 /// The repository's files at a pipeline's commit, to find tests' files in.
 pub struct TestFiles {
-    paths: HashSet<String>,
     /// File name → the files of that name.
     by_name: HashMap<String, Vec<String>>,
-    /// `/group/project/`: the runner checks out into a folder ending with the project's path.
-    marker: Option<String>,
     /// The folders holding a Go test file.
     go_tests: HashSet<String>,
     /// Each Go module's path and the folder of its go.mod.
@@ -113,24 +112,16 @@ fn is_identifier(s: &str) -> bool {
 }
 
 impl TestFiles {
-    pub fn new(paths: Vec<String>, project_path: &str) -> Self {
+    pub fn new(paths: Vec<String>) -> Self {
         let mut by_name: HashMap<String, Vec<String>> = HashMap::new();
         let mut go_tests = HashSet::new();
-        for p in &paths {
-            by_name.entry(file_name(p).to_string()).or_default().push(p.clone());
+        for p in paths {
             if p.ends_with("_test.go") {
-                go_tests.insert(folder(p).to_string());
+                go_tests.insert(folder(&p).to_string());
             }
+            by_name.entry(file_name(&p).to_string()).or_default().push(p);
         }
-        let project_path = project_path.trim_matches('/');
-        TestFiles {
-            paths: paths.into_iter().collect(),
-            by_name,
-            marker: (!project_path.is_empty()).then(|| format!("/{project_path}/")),
-            go_tests,
-            go_modules: Vec::new(),
-            crates: HashMap::new(),
-        }
+        TestFiles { by_name, go_tests, go_modules: Vec::new(), crates: HashMap::new() }
     }
 
     /// The files of this name: the go.mod files to read (`add_go_module`) when a report names Go
@@ -159,13 +150,7 @@ impl TestFiles {
         let n = normalize(name.trim());
         let Some(same) = self.by_name.get(file_name(&n)) else { return Found::None };
         if is_absolute(&n) {
-            if let Some(m) = &self.marker
-                && let Some(at) = n.rfind(m.as_str())
-                && self.paths.contains(&n[at + m.len()..])
-            {
-                return Found::One(n[at + m.len()..].to_string());
-            }
-            // the longest file it ends with: the runner's folders are in front of its path
+            // the longest file it ends with: the runner's folders (`/workspace`) are in front of its path
             let mut held: Vec<&String> = same.iter().filter(|p| ends_with_path(&n, p)).collect();
             held.sort_by_key(|p| std::cmp::Reverse(p.len()));
             return match held.as_slice() {
@@ -312,7 +297,6 @@ pub async fn place_report(state: &AppState, b: &Build, s: &TestSummary) -> anyho
         return Ok(placed);
     }
     let Some(pl) = forgust_db::ci::pipeline(&state.db, b.pipeline_id).await? else { return Ok(placed) };
-    let Some(project) = forgust_db::projects::find(&state.db, b.project_id).await? else { return Ok(placed) };
     let paths = match state.storage.list_paths(b.project_id, &pl.sha, MAX_REPO_PATHS).await {
         Ok((paths, false)) => paths,
         // a file left out of the list would make another of its name taken for it
@@ -325,7 +309,7 @@ pub async fn place_report(state: &AppState, b: &Build, s: &TestSummary) -> anyho
             return Ok(placed);
         }
     };
-    let mut files = TestFiles::new(paths, &project.full_path);
+    let mut files = TestFiles::new(paths);
     let named = |f: fn(&Locator) -> bool| s.located.keys().any(f);
     let mut manifests = Vec::new();
     if named(|l| is_import_path(&l.classname) || is_import_path(&l.suite)) {
@@ -346,7 +330,7 @@ pub async fn place_report(state: &AppState, b: &Build, s: &TestSummary) -> anyho
             files.add_crate(&m, &text);
         }
     }
-    let folders = report_folders(&b.spec);
+    let folders = super::workflows::planned_job(b).map(|j| report_folders(&j)).unwrap_or_default();
     let mut by: BTreeMap<String, TestFileCount> = BTreeMap::new();
     for (l, t) in &s.located {
         let Some(path) = files.place(l, &folders) else { continue };
@@ -361,18 +345,16 @@ pub async fn place_report(state: &AppState, b: &Build, s: &TestSummary) -> anyho
     Ok(placed)
 }
 
-/// The folders a job writes its JUnit reports in, from its `artifacts:reports:junit` paths: each
-/// path's folder up to its first pattern or variable (the project's folder is the root).
-pub fn report_folders(spec: &serde_json::Value) -> Vec<String> {
-    let paths: Vec<&str> = match spec.pointer("/artifacts/reports/junit") {
-        Some(serde_json::Value::Array(a)) => a.iter().filter_map(|v| v.as_str()).collect(),
-        Some(serde_json::Value::String(s)) => vec![s.as_str()],
-        _ => Vec::new(),
-    };
+/// The folders a job writes its JUnit reports in, from the paths of its `artifacts.reports.junit`:
+/// each path's folder up to its first pattern (the project's folder is the root).
+pub fn report_folders(job: &PlannedJob) -> Vec<String> {
+    let reports = job.steps.iter().filter_map(|s| match &s.kind {
+        StepKind::UploadArtifacts(a) => Some(&a.reports),
+        _ => None,
+    });
     let mut out = Vec::new();
-    for p in paths {
-        let p = ["${CI_PROJECT_DIR}/", "$CI_PROJECT_DIR/"].iter().find_map(|v| p.strip_prefix(v)).unwrap_or(p);
-        let kept: Vec<&str> = folder(p).split('/').take_while(|seg| !seg.contains(['*', '?', '[', '{', '$'])).collect();
+    for p in reports.flatten().filter(|r| r.file_type == "junit").flat_map(|r| &r.paths) {
+        let kept: Vec<&str> = folder(p).split('/').take_while(|seg| !seg.contains(['*', '?'])).collect();
         let f = normalize(&kept.join("/"));
         if !f.is_empty() && !is_absolute(&f) && !out.contains(&f) {
             out.push(f);
@@ -393,7 +375,7 @@ mod tests {
     use super::*;
 
     fn files(paths: &[&str]) -> TestFiles {
-        TestFiles::new(paths.iter().map(|p| p.to_string()).collect(), "acme/shop")
+        TestFiles::new(paths.iter().map(|p| p.to_string()).collect())
     }
 
     fn at(run: &str, suite: &str, classname: &str, file: &str) -> Locator {
@@ -411,8 +393,8 @@ mod tests {
         );
         // Playwright: from its tests' folder, the one file ending so
         assert_eq!(f.place(&at("", "sub/cart.spec.ts", "sub/cart.spec.ts", ""), none).as_deref(), Some("web/e2e/sub/cart.spec.ts"));
-        // PHPUnit: absolute, in the runner's folder named after the project, or anywhere else
-        assert_eq!(f.place(&at("", "S", "FooTest", "/builds/acme/shop/app/src/FooTest.php"), none).as_deref(), Some("app/src/FooTest.php"));
+        // PHPUnit: absolute, in the runner's folder or anywhere else
+        assert_eq!(f.place(&at("", "S", "FooTest", "/workspace/app/src/FooTest.php"), none).as_deref(), Some("app/src/FooTest.php"));
         assert_eq!(
             f.place(&at("", "S", "FooTest", "/home/runner/work/x/app/src/FooTest.php"), none).as_deref(),
             Some("app/src/FooTest.php")
@@ -475,7 +457,7 @@ mod tests {
     fn vendored_manifests_are_not_read_in_place_of_the_projects() {
         let mut paths: Vec<String> = (0..MAX_MANIFESTS).map(|i| format!("vendor/dep{i}/Cargo.toml")).collect();
         paths.extend(["Cargo.toml", "crates/store/Cargo.toml", "third_party/go/x/go.mod", "go.mod"].map(String::from));
-        let f = TestFiles::new(paths, "acme/shop");
+        let f = TestFiles::new(paths);
         assert_eq!(own_manifests(&f, "Cargo.toml").collect::<Vec<_>>(), ["Cargo.toml", "crates/store/Cargo.toml"]);
         assert_eq!(own_manifests(&f, "go.mod").collect::<Vec<_>>(), ["go.mod"]);
     }
@@ -513,11 +495,17 @@ mod tests {
 
     #[test]
     fn where_a_job_writes_its_reports() {
-        let spec = serde_json::json!({"artifacts": {"reports": {"junit": [
-            "services/api/reports/junit.xml", "web/test-results/*.xml", "${CI_PROJECT_DIR}/_build/reports/x.xml", "$OUT/a.xml", "report.xml"
-        ]}}});
-        assert_eq!(report_folders(&spec), vec!["services/api/reports", "web/test-results", "_build/reports"]);
-        assert_eq!(report_folders(&serde_json::json!({"artifacts": {"reports": {"junit": "a/b.xml"}}})), vec!["a"]);
-        assert!(report_folders(&serde_json::json!({})).is_empty());
+        let folders = |artifacts: &str| {
+            let workflow =
+                format!("on: push\njobs:\n  test:\n    image: alpine\n    steps: [{{ run: make }}]\n    artifacts: {artifacts}\n");
+            report_folders(&crate::services::builtin::planned(&workflow)[0])
+        };
+        let several = r#"[services/api/reports/junit.xml, "web/test-results/*.xml", "_build/**/reports/x.xml", ./api/a.xml, report.xml]"#;
+        assert_eq!(
+            folders(&format!("{{ reports: {{ coverage: cov/c.xml, junit: {several} }} }}")),
+            ["services/api/reports", "web/test-results", "_build", "api"]
+        );
+        assert_eq!(folders("{ reports: { junit: a/b.xml } }"), ["a"]);
+        assert!(folders("{ paths: [dist/] }").is_empty());
     }
 }

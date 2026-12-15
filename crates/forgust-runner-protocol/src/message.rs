@@ -371,8 +371,8 @@ impl Phase {
 pub struct Finished {
     pub job: JobId,
     pub outcome: Outcome,
-    /// Set when `outcome` is `failed`. Same names as GitLab's, so retry
-    /// rules and the UI treat both runner kinds alike.
+    /// Set when `outcome` is `failed`. GitLab's names, which `retry: when`
+    /// and `/api/v4` (glab) use.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub failure_reason: Option<FailureReason>,
     /// Exit code of the step that failed the job, if it was a script.
@@ -380,6 +380,9 @@ pub struct Finished {
     pub exit_code: Option<i32>,
     /// End of the job's log: the server has everything once it acked this.
     pub log_offset: u64,
+    /// The job's outputs (`outputs:`), for the jobs that need it.
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub outputs: std::collections::BTreeMap<String, String>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -458,6 +461,7 @@ mod tests {
                 failure_reason: Some(FailureReason::ScriptFailure),
                 exit_code: Some(2),
                 log_offset: 100,
+                outputs: Default::default(),
             }),
             RunnerMsg::Resume { jobs: vec![ResumeJob { job: JobId(1), log_offset: 7, finished: false }] },
             RunnerMsg::Transfer {

@@ -111,8 +111,8 @@ test("the code at a glance: ten entries at most, then how many more Files holds"
 test("Where it is: production once a deployment ran there, never for one that waits", async ({ page }) => {
   test.skip(isMobile(page), "the same card; the desktop run covers it");
   // a deploy job on main: no runner here, so its deployment waits, made with the pipeline
-  const ci = "deploy:\n  script: [deploy]\n  environment:\n    name: production\n    url: https://shop.example.com\n";
-  const { project, web, api, remove } = await freshProject(page, "production", { "README.md": "# Production\n", ".gitlab-ci.yml": ci });
+  const ci = "on: push\njobs:\n  deploy:\n    image: alpine\n    steps:\n      - run: deploy\n    environment:\n      name: production\n      url: https://shop.example.com\n";
+  const { project, web, api, remove } = await freshProject(page, "production", { "README.md": "# Production\n", ".forgust/workflows/deploy.yml": ci });
   try {
     type Env = { tier: string; last_deployment?: { status: string } | null };
     await expect

@@ -51,7 +51,8 @@ async fn commit_json(state: &AppState, p: &Project, sha: &str) -> Value {
 fn build_json(b: &Build) -> Value {
     json!({
         "id": b.id,
-        "stage": b.stage,
+        // GitLab's payload names a stage: workflows have none
+        "stage": "",
         "name": b.name,
         "status": b.status,
         "created_at": ts(&Some(b.created_at)),
@@ -140,7 +141,7 @@ pub async fn job(state: &AppState, project_id: i64, build_id: i64, status: &str)
             "sha": pl.sha,
             "build_id": b.id,
             "build_name": b.name,
-            "build_stage": b.stage,
+            "build_stage": "",
             "build_status": status,
             "build_created_at": ts(&Some(b.created_at)),
             "build_started_at": ts(&b.started_at),

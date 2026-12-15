@@ -1,5 +1,5 @@
 //! Forgust's own runner against the server: registration spends
-//! the glrt- token and binds the runner's key; the connection proves the key.
+//! the runner's token and binds the runner's key; the connection proves the key.
 //! The real `forgust-runner` crate plays the runner.
 
 mod common;
@@ -22,12 +22,13 @@ async fn register_then_connect(pool: sqlx::PgPool) {
     let cfg = forgust_runner::register::register(&cfg_path, &srv.base, &token, Some("ci-1".into())).await.unwrap();
     assert_eq!(cfg.runner_id, runner_id);
 
-    // the token is spent, here and on the GitLab runner API
+    // the token is spent
     let again = forgust_runner::register::register(&dir.path().join("other.toml"), &srv.base, &token, None).await;
     assert!(again.unwrap_err().to_string().contains("already used runner token"));
+    assert!(forgust_db::ci::runner(&srv.state.db, runner_id).await.unwrap().unwrap().registered);
+    // gitlab-runner's API is gone
     let (status, _) = Client::new(&srv.base).post("/api/v4/runners/verify", json!({ "token": token })).await;
-    assert_eq!(status, 403);
-    assert_eq!(forgust_db::ci::runner_type(&srv.state.db, runner_id).await.unwrap(), Some(forgust_db::ci::RunnerType::Forgust));
+    assert_eq!(status, 404);
 
     let (stop, stopped) = tokio::sync::oneshot::channel::<()>();
     let runner = tokio::spawn(forgust_runner::connection::run(RunnerConfig::load(&cfg_path).unwrap(), async {
@@ -38,13 +39,11 @@ async fn register_then_connect(pool: sqlx::PgPool) {
     })
     .await;
 
-    let managers = forgust_db::ci::managers(&srv.state.db, runner_id).await.unwrap();
-    assert_eq!(managers.len(), 1, "{managers:?}");
-    let m = &managers[0];
-    assert_eq!((m.system_id.as_str(), m.version.as_str()), ("forgust-runner", env!("CARGO_PKG_VERSION")));
+    let m = forgust_db::ci::machine(&srv.state.db, runner_id).await.unwrap().expect("its machine");
+    assert_eq!(m.version, env!("CARGO_PKG_VERSION"));
     assert_eq!((m.platform.as_str(), m.executor.as_str()), (std::env::consts::OS, "docker"));
 
-    // what the runner pages show: a Forgust runner, online, its machine and slots
+    // what the runner pages show: registered, online, its machine and slots
     let project = forgust_db::ci::runner(&srv.state.db, runner_id).await.unwrap().unwrap().project_id.unwrap();
     let listed = |owner: &Client| {
         let owner = owner.clone();
@@ -54,8 +53,8 @@ async fn register_then_connect(pool: sqlx::PgPool) {
         Some(listed(&owner).await).filter(|r| r["status"] == "online")
     })
     .await;
-    assert_eq!((r["runner_type"].as_str(), r["running_jobs"].as_i64()), (Some("forgust"), Some(0)), "{r}");
-    let m = &r["managers"][0];
+    assert_eq!((r["registered"].as_bool(), r["running_jobs"].as_i64()), (Some(true), Some(0)), "{r}");
+    let m = &r["machine"];
     assert_eq!((m["name"].as_str(), m["connected"].as_bool()), (Some("ci-1"), Some(true)), "{m}");
     // no executor yet (`run` without one): advertised with no free slot
     assert_eq!(
@@ -74,7 +73,7 @@ async fn register_then_connect(pool: sqlx::PgPool) {
         Some(listed(&owner).await).filter(|r| r["status"] == "offline")
     })
     .await;
-    assert_eq!(r["managers"][0]["connected"], false);
+    assert_eq!(r["machine"]["connected"], false);
 }
 
 #[sqlx::test(migrator = "forgust_db::MIGRATOR")]
@@ -96,23 +95,6 @@ async fn a_wrong_key_is_refused_for_good(pool: sqlx::PgPool) {
         .unwrap_err();
     assert!(err.to_string().contains("unknown runner or wrong key"), "{err}");
     assert!(!srv.state.forgust_runners.is_connected(runner_id));
-}
-
-#[sqlx::test(migrator = "forgust_db::MIGRATOR")]
-async fn a_runner_used_by_gitlab_runner_stays_one(pool: sqlx::PgPool) {
-    let srv = TestServer::start(pool).await;
-    let owner = srv.user("alice", false).await;
-    let (_, runner_id, token) = project_runner(&owner, "forgust").await;
-    let (status, _) = Client::new(&srv.base).post("/api/v4/runners/verify", json!({ "token": token, "system_id": "s_1" })).await;
-    assert_eq!(status, 200);
-
-    let dir = tempfile::tempdir().unwrap();
-    let err = forgust_runner::register::register(&dir.path().join("config.toml"), &srv.base, &token, None).await.unwrap_err();
-    assert!(err.to_string().contains("already used by gitlab-runner"), "{err}");
-    assert_eq!(forgust_db::ci::runner_type(&srv.state.db, runner_id).await.unwrap(), Some(forgust_db::ci::RunnerType::Gitlab));
-    // and it still works as one
-    let (status, _) = Client::new(&srv.base).post("/api/v4/runners/verify", json!({ "token": token })).await;
-    assert_eq!(status, 200);
 }
 
 /// Plays an executor: logs each `run:` step; `exit N` fails with N,

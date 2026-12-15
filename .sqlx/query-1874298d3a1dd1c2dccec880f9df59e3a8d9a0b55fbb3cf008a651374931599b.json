@@ -1,0 +1,28 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT concurrency_waits FROM ci_pipelines WHERE id = $1",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "concurrency_waits",
+        "type_info": "Bool",
+        "origin": {
+          "Table": {
+            "table": "ci_pipelines",
+            "name": "concurrency_waits"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Int8"
+      ]
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "1874298d3a1dd1c2dccec880f9df59e3a8d9a0b55fbb3cf008a651374931599b"
+}

@@ -10,7 +10,7 @@ in the issue saves writing code that does not fit. A `docs:` pull request (a typ
 clearer sentence) needs no issue.
 
 - **Bugs:** open an issue with the steps to reproduce, what you expected and what
-  happened. For CI problems, attach the `.gitlab-ci.yml` (or the smallest one that
+  happened. For CI problems, attach the workflow (or the smallest one that
   shows it).
 - **Features:** open an issue first. Forgust supports a clear subset of what GitLab
   does and fails loudly on the rest, so not every feature fits. Check what is
@@ -47,8 +47,9 @@ And when you changed:
   (`cd web && npm run e2e`), at desktop width and 390 px; if a page in the README
   changed, its screenshots too (`node deploy/screenshots.mjs`, see the script for the
   demo it needs);
-- **CI behaviour:** a case in [`ci-conformance/cases/`](ci-conformance/README.md), and
-  a note in the pull request for the CI compatibility guide.
+- **CI behaviour:** the workflow format reference
+  ([`crates/forgust-workflows/README.md`](crates/forgust-workflows/README.md)) says
+  what changed, and the pull request has a note for the docs.
 
 Keep each pull request to one change, with tests, and say in it whether AI helped
 and how (its "AI assistance" section): AI-assisted changes are welcome, held to the

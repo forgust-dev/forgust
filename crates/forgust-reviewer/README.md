@@ -8,7 +8,7 @@ The AI review job of Forgust, in an image of its own: `ghcr.io/forgust-dev/forgu
 
 Forgust then checks every comment in that report against the merge request before a bot of the project posts it: the line must be in the diff, the version must still be current, the count is capped, and repeats are skipped. Suggested changes are checked against the file. The job holds no credential of the forge beyond its job token, which can only clone.
 
-The image is about 27 MB: Alpine, `git`, the system's certificate authorities, and the `forgust-review` binary, running as user 10001. It has no entrypoint, because GitLab Runner's Docker executor runs the job's script through a shell.
+The image is about 27 MB: Alpine, `git`, the system's certificate authorities, and the `forgust-review` binary, running as user 10001. It has no entrypoint: the job's script runs through its shell.
 
 ## Providers
 
@@ -85,11 +85,11 @@ cargo test -p forgust-reviewer
 docker build -f crates/forgust-reviewer/Dockerfile -t forgust-reviewer:local .
 ```
 
-Try it in a Forgust instance by setting Admin > AI review > Reviewer image to `forgust-reviewer:local`. That works with a runner whose pull policy is `if-not-present`. The server's tests play the runner with fixture reports. One of them runs a real review on a stock GitLab Runner:
+Try it in a Forgust instance by setting Admin > AI review > Reviewer image to `forgust-reviewer:local`. That works with a Forgust runner whose pull policy is `if-not-present`. The server's tests play the runner with fixture reports. One of them runs a real review on the Forgust runner's Docker executor:
 
 ```
-FORGUST_TEST_RUNNER=gitlab/gitlab-runner:v19.5.3 FORGUST_TEST_AI_REVIEW_IMAGE=forgust-reviewer:local \
-  cargo test -p forgust-server --test m20_ai_review a_stock_runner
+FORGUST_TEST_DOCKER=1 FORGUST_TEST_AI_REVIEW_IMAGE=forgust-reviewer:local \
+  cargo test -p forgust-server --test m20_ai_review a_real_runner
 ```
 
 ## License

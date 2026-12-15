@@ -1,8 +1,8 @@
 import { test as base, expect, type Page } from "@playwright/test";
 import { execFileSync } from "node:child_process";
-import { mkdtempSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { ADMIN, SEED } from "./global-setup";
 
 export { expect, SEED, ADMIN };
@@ -70,7 +70,10 @@ export async function freshProject(page: Page, prefix: string, files: Record<str
   const dir = mkdtempSync(join(tmpdir(), `forgust-e2e-${prefix}-`));
   const git = (...args: string[]) => execFileSync("git", args, { cwd: dir, stdio: "pipe" });
   git("init", "-q", "-b", "main");
-  for (const [f, content] of Object.entries(files)) writeFileSync(join(dir, f), content);
+  for (const [f, content] of Object.entries(files)) {
+    mkdirSync(dirname(join(dir, f)), { recursive: true });
+    writeFileSync(join(dir, f), content);
+  }
   git("add", ".");
   git("-c", "user.name=E2E", "-c", "user.email=e2e@example.com", "commit", "-q", "-m", "init");
   const url = new URL(project.http_url);

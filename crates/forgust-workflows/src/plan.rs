@@ -138,6 +138,82 @@ pub struct PlannedJob {
     /// (the step's id, the files). The step's key is the prefix until then.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub cache_files: Vec<(String, Vec<String>)>,
+    /// GitLab's `coverage: '/regex/'`: the server reads the log with it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub coverage: Option<String>,
+    /// `outputs:`, for the agent to evaluate once the steps ended.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub outputs: Vec<StepVar>,
+    /// Where it deploys, its name and URL decided.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub environment: Option<PlannedEnvironment>,
+    /// OIDC tokens to sign for it: (variable, audiences).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub id_tokens: Vec<(String, Vec<String>)>,
+    /// The folder of its artifacts served as the project's site.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pages: Option<String>,
+    /// The release made once it passed, its values decided.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub release: Option<PlannedRelease>,
+    /// Its `concurrency` group: one job of the group runs at a time.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub resource_group: Option<String>,
+    /// The jobs (names) it needs whose artifacts it takes, reports included:
+    /// their dotenv reports are its variables.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub artifacts_from: Vec<String>,
+    /// What it asks before it runs (a manual job).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub manual_confirmation: Option<String>,
+    /// A matrix job's place among its job's: (1-based index, count), GitLab's
+    /// `CI_NODE_INDEX` and `CI_NODE_TOTAL`, which sharding scripts read.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub node: Option<(u32, u32)>,
+}
+
+/// A job's release (GitLab's fields).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PlannedRelease {
+    pub tag_name: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tag_message: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub description: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub git_ref: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub released_at: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub links: Vec<PlannedReleaseLink>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PlannedReleaseLink {
+    pub name: String,
+    pub url: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub filepath: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub link_type: Option<String>,
+}
+
+/// A job's environment, as the server's deployments take it (GitLab's fields).
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub struct PlannedEnvironment {
+    pub name: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub url: Option<String>,
+    pub action: String,
+    /// The name of the job that stops it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub on_stop: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub auto_stop_in: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub deployment_tier: Option<String>,
 }
 
 impl PlannedJob {
@@ -155,9 +231,11 @@ impl PlannedJob {
             env: self.env,
             runtime_env: self.runtime_env,
             steps: self.steps,
+            outputs: self.outputs,
             // the server adds them
             registry_credentials: vec![],
             action_sources: vec![],
+            needs: Default::default(),
         }
     }
 }
@@ -283,6 +361,9 @@ pub(crate) struct Planner<'a> {
     pub(crate) ctx: &'a Context,
     pub(crate) inputs: IndexMap<String, String>,
     pub(crate) errs: Vec<Error>,
+    /// The jobs the job being planned needs, each with the outputs it
+    /// declares: what its `needs.<job>` may read.
+    pub(crate) needs: Vec<(String, Vec<String>)>,
 }
 
 impl Planner<'_> {
@@ -307,9 +388,19 @@ impl Planner<'_> {
         }
     }
 
+    /// [`Self::render`] of a text that may be absent: None when it can't be
+    /// rendered (the error is kept), `Some(None)` when there is none.
+    fn render_opt(&mut self, t: Option<&Text>, matrix: Option<&[(String, String)]>) -> Option<Option<String>> {
+        match t {
+            Some(t) => self.render(t, matrix).map(Some),
+            None => Some(None),
+        }
+    }
+
     /// A text for the step agent: what is known now filled in, runtime
     /// expressions checked (against what `reads` allows) and kept as source.
     fn runtime_text(&mut self, t: &Text, matrix: Option<&[(String, String)]>, reads: Reads) -> Option<proto::Text> {
+        let needs = self.needs.clone();
         let filled = expr::template(&t.value).map_err(EvalError::Invalid).and_then(|parts| {
             parts
                 .into_iter()
@@ -320,8 +411,8 @@ impl Planner<'_> {
                             "`{}` is only known while the job runs, and this value is decided when the pipeline is created",
                             expr.runtime_part().unwrap_or(src)
                         ))),
-                        (Moment::Runtime, Reads::Job) => check_runtime(&expr, None, false).map(|()| Piece::Expr(src)),
-                        (Moment::Runtime, Reads::Steps(ids)) => check_runtime(&expr, Some(ids), false).map(|()| Piece::Expr(src)),
+                        (Moment::Runtime, Reads::Job) => check_runtime(&expr, None, false, &needs).map(|()| Piece::Expr(src)),
+                        (Moment::Runtime, Reads::Steps(ids)) => check_runtime(&expr, Some(ids), false, &needs).map(|()| Piece::Expr(src)),
                         _ => expr::eval(&expr, &self.scope(matrix)).map(|v| Piece::Text(v.to_string())),
                     },
                 })
@@ -357,7 +448,7 @@ impl Planner<'_> {
             (Some("always"), _) => Ok(Cond::Status(When::Always)),
             (_, Err(e)) => Err(EvalError::Invalid(e)),
             (_, Ok(Moment::Runtime)) => match steps {
-                Some(_) => check_runtime(&c.expr, steps, true).map(|()| Cond::Runtime(c.src.clone())),
+                Some(_) => check_runtime(&c.expr, steps, true, &self.needs).map(|()| Cond::Runtime(c.src.clone())),
                 // a job's: the parser lets only the status calls through
                 None => Err(EvalError::Unsupported(format!("`{}` in a job's `if:`", c.expr.runtime_part().unwrap_or_default()))),
             },
@@ -382,6 +473,12 @@ impl Planner<'_> {
     }
 
     fn job(&mut self, job: &Job, combo: Option<&[(String, String)]>) -> Option<(PlannedJob, Option<When>, Shimmed)> {
+        let wf = self.wf;
+        self.needs = job
+            .needs
+            .iter()
+            .map(|(k, _)| (k.clone(), wf.jobs.get(k).map(|j| j.outputs.iter().map(|(n, _)| n.clone()).collect()).unwrap_or_default()))
+            .collect();
         let path = format!("jobs.{}", job.key);
         let mut status_when = None;
         if let Some(c) = &job.condition {
@@ -464,8 +561,64 @@ impl Planner<'_> {
             }
         }
 
+        let environment = match &job.environment {
+            None => None,
+            Some(e) => {
+                let name = self.render(&e.name, combo)?;
+                if name.trim().is_empty() {
+                    self.errs.push(Error::invalid(e.pos, &e.name.path, "the environment's name is empty"));
+                    return None;
+                }
+                let url = self.render_opt(e.url.as_ref(), combo)?;
+                Some(PlannedEnvironment {
+                    name,
+                    url,
+                    action: e.action.clone(),
+                    on_stop: e.on_stop.clone(),
+                    auto_stop_in: e.auto_stop_in.clone(),
+                    deployment_tier: e.deployment_tier.clone(),
+                })
+            }
+        };
+        let resource_group = self.render_opt(job.concurrency.as_ref().map(|c| &c.group), combo)?;
+        let release = match &job.release {
+            None => None,
+            Some(r) => {
+                let tag_message = self.render_opt(r.tag_message.as_ref(), combo)?;
+                let name = self.render_opt(r.name.as_ref(), combo)?;
+                let description = self.render_opt(r.description.as_ref(), combo)?;
+                let git_ref = self.render_opt(r.git_ref.as_ref(), combo)?;
+                let released_at = self.render_opt(r.released_at.as_ref(), combo)?;
+                let mut links = Vec::with_capacity(r.links.len());
+                for l in &r.links {
+                    links.push(PlannedReleaseLink {
+                        name: self.render(&l.name, combo)?,
+                        url: self.render(&l.url, combo)?,
+                        filepath: self.render_opt(l.filepath.as_ref(), combo)?,
+                        link_type: l.link_type.clone(),
+                    });
+                }
+                Some(PlannedRelease {
+                    tag_name: self.render(&r.tag_name, combo)?,
+                    tag_message,
+                    name,
+                    description,
+                    git_ref,
+                    released_at,
+                    links,
+                })
+            }
+        };
+        // read once the steps ended: every step's outputs
+        let ids: Vec<String> = job.steps.iter().chain(&job.after).filter_map(|s| s.id.clone()).collect();
+        let outputs: Vec<StepVar> = job
+            .outputs
+            .iter()
+            .filter_map(|(k, t)| self.runtime_text(t, combo, Reads::Steps(&ids)).map(|value| StepVar { name: k.clone(), value }))
+            .collect();
+
         let mut steps = Vec::new();
-        let mut taken: Vec<String> = job.steps.iter().chain(&job.after).filter_map(|s| s.id.clone()).collect();
+        let mut taken = ids;
         let checks_out = job
             .steps
             .iter()
@@ -473,7 +626,12 @@ impl Planner<'_> {
             .any(|s| matches!(&s.kind, StepSpecKind::Uses { action, .. } if shims::find(action) == Some(shims::Shim::Checkout)));
         if job.checkout.enabled && !checks_out {
             let id = fresh_id("checkout", &mut taken);
-            steps.push(transfer_step(id, "Checkout".into(), StepKind::Checkout(self.checkout(job.checkout.depth)), When::Success));
+            steps.push(transfer_step(
+                id,
+                "Checkout".into(),
+                StepKind::Checkout(self.checkout(job.checkout.depth, job.checkout.lfs, job.checkout.submodules)),
+                When::Success,
+            ));
         }
         let mut cache_files = Vec::new();
         let mut caches = Vec::new();
@@ -567,6 +725,16 @@ impl Planner<'_> {
             runtime_env,
             steps,
             cache_files,
+            coverage: job.coverage.clone(),
+            outputs,
+            environment,
+            id_tokens: job.id_tokens.clone(),
+            pages: job.pages.clone(),
+            release,
+            resource_group,
+            artifacts_from: vec![],
+            node: None,
+            manual_confirmation: job.manual_confirmation.clone(),
         };
         Some((planned, status_when, Shimmed { downloads: shimmed.downloads, uploaded }))
     }
@@ -739,26 +907,41 @@ pub(crate) fn fresh_id(base: &str, taken: &mut Vec<String>) -> String {
     id
 }
 
+/// The workflow's `concurrency` group for a pipeline of `ctx`, and whether
+/// a new pipeline cancels the others of the group (`cancel-in-progress`).
+pub fn concurrency(wf: &Workflow, ctx: &Context) -> Result<Option<(String, bool)>, Errors> {
+    let Some(c) = &wf.concurrency else { return Ok(None) };
+    let inputs = resolve_inputs(wf, &ctx.inputs, ctx.event == Event::Manual).unwrap_or_default();
+    let mut p = Planner { wf, ctx, inputs, errs: Vec::new(), needs: Vec::new() };
+    match p.render(&c.group, None) {
+        Some(group) => Ok(Some((group, c.cancel_in_progress))),
+        None => Err(with_file(wf, p.errs)),
+    }
+}
+
+/// `errs`, each naming `wf`'s file, in the order of the file.
+fn with_file(wf: &Workflow, errs: Vec<Error>) -> Errors {
+    let mut errs: Vec<Error> = errs
+        .into_iter()
+        .map(|mut e| {
+            e.file = wf.file.clone();
+            e
+        })
+        .collect();
+    errs.sort_by_key(|e| e.pos);
+    errs.dedup();
+    Errors(errs)
+}
+
 /// The jobs of the pipeline `ctx` creates from `wf`, in an order where every
 /// job comes after its needs. Empty when every job's `if:` is false.
 /// Doesn't check that `ctx.event` triggers the workflow: see
 /// [`Workflow::triggered_by`].
 pub fn plan(wf: &Workflow, ctx: &Context) -> Result<Vec<PlannedJob>, Errors> {
-    let with_file = |errs: Vec<Error>| {
-        let mut errs: Vec<Error> = errs
-            .into_iter()
-            .map(|mut e| {
-                e.file = wf.file.clone();
-                e
-            })
-            .collect();
-        errs.sort_by_key(|e| e.pos);
-        errs.dedup();
-        Errors(errs)
-    };
+    let with_file = |errs: Vec<Error>| with_file(wf, errs);
     let inputs = resolve_inputs(wf, &ctx.inputs, ctx.event == Event::Manual)
         .map_err(|e| with_file(vec![Error::invalid(Pos::START, "on.manual.inputs", e)]))?;
-    let mut p = Planner { wf, ctx, inputs, errs: Vec::new() };
+    let mut p = Planner { wf, ctx, inputs, errs: Vec::new(), needs: Vec::new() };
 
     // needs first: the parser refused cycles, so this ends
     let mut order: Vec<&Job> = Vec::with_capacity(wf.jobs.len());
@@ -782,6 +965,10 @@ pub fn plan(wf: &Workflow, ctx: &Context) -> Result<Vec<PlannedJob>, Errors> {
     let mut uploads: std::collections::HashMap<String, Vec<String>> = std::collections::HashMap::new();
     let mut out: Vec<PlannedJob> = Vec::new();
     for job in order {
+        // its paths let none of the changed files through: like a false `if:`
+        if !crate::trigger::paths_ok(job.paths.as_deref(), job.paths_ignore.as_deref(), ctx.event.changed()) {
+            continue;
+        }
         let combos: Vec<Option<Vec<(String, String)>>> = match &job.matrix {
             None => vec![None],
             Some(m) => match expand(m) {
@@ -803,20 +990,27 @@ pub fn plan(wf: &Workflow, ctx: &Context) -> Result<Vec<PlannedJob>, Errors> {
                 match planned_names.get(need) {
                     Some(n) if !n.is_empty() => needs.extend(n.iter().cloned()),
                     _ if status == Some(When::Always) || planned.when == JobWhen::Always => {}
+                    _ if job.needs_optional.contains(need) => {}
                     _ => skipped = true,
                 }
             }
             if skipped {
                 continue;
             }
-            // the archives of its needs that keep one, after the checkout and the caches
-            let keeps = |need: &str| wf.jobs.get(need).and_then(|j| j.artifacts.as_ref()).is_some_and(|a| !a.paths.is_empty());
-            let from: Vec<proto::ArtifactSource> = job
+            // (need, its planned job) whose artifacts it takes
+            let takes: Vec<(&str, &String)> = job
                 .needs
                 .iter()
-                .filter(|(need, _)| keeps(need) && !job.needs_no_artifacts.contains(need))
-                .flat_map(|(need, _)| planned_names.get(need).into_iter().flatten())
-                .map(|name| proto::ArtifactSource { id: 0, name: name.clone() })
+                .filter(|(need, _)| !job.needs_no_artifacts.contains(need))
+                .flat_map(|(need, _)| planned_names.get(need).into_iter().flatten().map(move |n| (need.as_str(), n)))
+                .collect();
+            planned.artifacts_from = takes.iter().map(|(_, n)| (*n).clone()).collect();
+            // the archives of its needs that keep one, after the checkout and the caches
+            let keeps = |need: &str| wf.jobs.get(need).and_then(|j| j.artifacts.as_ref()).is_some_and(|a| !a.paths.is_empty());
+            let from: Vec<proto::ArtifactSource> = takes
+                .iter()
+                .filter(|(need, _)| keeps(need))
+                .map(|(_, name)| proto::ArtifactSource { id: 0, name: (*name).clone() })
                 .collect();
             if !from.is_empty() {
                 let at = planned.steps.iter().position(|s| !matches!(s.kind, StepKind::Checkout(_) | StepKind::RestoreCache(_)));
@@ -825,7 +1019,9 @@ pub fn plan(wf: &Workflow, ctx: &Context) -> Result<Vec<PlannedJob>, Errors> {
                 let step = transfer_step(id, "Download artifacts".into(), StepKind::DownloadArtifacts { from }, When::Success);
                 planned.steps.insert(at.unwrap_or(planned.steps.len()), step);
             }
-            // `actions/download-artifact`: the needed jobs that uploaded that name, or all
+            // `actions/download-artifact`: the needed jobs that uploaded that name, or all;
+            // with a need left out (optional, or `when: always`), it may have nothing to get
+            let need_left_out = job.needs.iter().any(|(need, _)| planned_names.get(need).is_none_or(|n| n.is_empty()));
             for d in &shimmed.downloads {
                 let from: Vec<proto::ArtifactSource> = job
                     .needs
@@ -844,6 +1040,10 @@ pub fn plan(wf: &Workflow, ctx: &Context) -> Result<Vec<PlannedJob>, Errors> {
                     })
                     .map(|name| proto::ArtifactSource { id: 0, name: name.clone() })
                     .collect();
+                if from.is_empty() && need_left_out {
+                    planned.steps.retain(|s| s.id != d.step_id);
+                    continue;
+                }
                 if from.is_empty() {
                     let msg = match &d.name {
                         Some(n) => format!("no job this one needs uploads an artifact named `{n}` (`actions/upload-artifact`)"),
@@ -869,6 +1069,14 @@ pub fn plan(wf: &Workflow, ctx: &Context) -> Result<Vec<PlannedJob>, Errors> {
             uploads.insert(planned.name.clone(), shimmed.uploaded);
             out.push(planned);
         }
+        // a matrix's planned jobs, numbered once those whose `if:` was false are left out
+        if job.matrix.is_some() {
+            let total = names.len() as u32;
+            let first = out.len() - names.len();
+            for (i, o) in out[first..].iter_mut().enumerate() {
+                o.node = Some((i as u32 + 1, total));
+            }
+        }
         planned_names.insert(job.key.clone(), names);
     }
     if p.errs.is_empty() { Ok(out) } else { Err(with_file(p.errs)) }
@@ -883,8 +1091,16 @@ pub(crate) struct Shimmed {
 
 impl Planner<'_> {
     /// A checkout of the pipeline's commit, `depth` commits deep (None: all).
-    pub(crate) fn checkout(&self, depth: Option<u32>) -> proto::Checkout {
-        proto::Checkout { url: self.ctx.clone_url.clone(), sha: self.ctx.sha.clone(), git_ref: self.ctx.git_ref.full(), depth }
+    pub(crate) fn checkout(&self, depth: Option<u32>, lfs: bool, submodules: Option<proto::Submodules>) -> proto::Checkout {
+        proto::Checkout {
+            url: self.ctx.clone_url.clone(),
+            sha: self.ctx.sha.clone(),
+            git_ref: self.ctx.git_ref.full(),
+            depth,
+            lfs,
+            base: Some(format!("{}/", self.ctx.server_url.trim_end_matches('/'))),
+            submodules,
+        }
     }
 }
 
@@ -927,7 +1143,7 @@ enum Cond {
 /// Whether the step agent can evaluate a runtime expression: the contexts
 /// it fills, read the way it fills them. `steps` are the ids of the earlier
 /// steps (None: none can be read here); status calls only in an `if:`.
-fn check_runtime(e: &Expr, steps: Option<&[String]>, in_if: bool) -> Result<(), EvalError> {
+fn check_runtime(e: &Expr, steps: Option<&[String]>, in_if: bool, needs: &[(String, Vec<String>)]) -> Result<(), EvalError> {
     let mut found = Ok(());
     e.walk(&mut |x| {
         if found.is_err() {
@@ -937,15 +1153,31 @@ fn check_runtime(e: &Expr, steps: Option<&[String]>, in_if: bool) -> Result<(), 
             Expr::Call(f, _) if expr::STATUS_FUNCTIONS.contains(&f.as_str()) && !in_if => {
                 Err(EvalError::Invalid(format!("`{f}()` is for `if:`")))
             }
-            Expr::Ctx(path) => check_runtime_path(path, steps),
+            // the step agent doesn't have them
+            Expr::Call(f, _) if expr::PLAN_TIME_FUNCTIONS.contains(&f.as_str()) => Err(EvalError::Invalid(format!(
+                "`{f}()` is decided when the pipeline is created: give it values known then (`ref`, `event`, `vars`…)"
+            ))),
+            Expr::Ctx(path) => check_runtime_path(path, steps, needs),
             _ => Ok(()),
         };
     });
     found
 }
 
-fn check_runtime_path(path: &[String], steps: Option<&[String]>) -> Result<(), EvalError> {
-    let Some(step) = expr::RuntimeRef::of(path)?.step() else { return Ok(()) };
+fn check_runtime_path(path: &[String], steps: Option<&[String]>, needs: &[(String, Vec<String>)]) -> Result<(), EvalError> {
+    let r = expr::RuntimeRef::of(path)?;
+    if let Some(job) = r.needed_job() {
+        let Some((_, outputs)) = needs.iter().find(|(k, _)| k == job) else {
+            return Err(EvalError::Invalid(format!("this job doesn't need `{job}`: add it to `needs:` to read `needs.{job}`")));
+        };
+        if let expr::RuntimeRef::NeedsOutput { name, .. } = r
+            && !outputs.iter().any(|o| o == name)
+        {
+            return Err(EvalError::Invalid(format!("`{job}` has no output `{name}`: declare it in its `outputs:`")));
+        }
+        return Ok(());
+    }
+    let Some(step) = r.step() else { return Ok(()) };
     match steps {
         None => Err(EvalError::Invalid("`steps` can only be read by a step".into())),
         Some(ids) if !ids.iter().any(|i| i == step) => {

@@ -1,20 +1,16 @@
-//! CI compatible with GitLab Runner (M4): pipelines, the runner API, job logs
-//! and artifacts. See the architecture (CI) and CI compatibility guides.
+//! CI: pipelines from `.forgust/workflows`, Forgust runners, job logs and
+//! artifacts. See the architecture (CI) guide.
 
 pub mod actions;
 pub mod archive;
-pub mod bridge;
 pub mod coverage;
 pub mod environments;
 pub mod forgust_runner;
 pub mod hooks;
 pub mod keywords;
 pub mod oidc;
-pub mod payload;
 pub mod pipeline;
 pub mod reports;
-pub mod resolver;
-pub mod runner_api;
 pub mod schedule;
 pub mod security;
 pub mod seekable;
@@ -43,6 +39,12 @@ pub async fn on_push(state: &AppState, project_id: i64, updates: &[RefUpdate], p
         && let Some(head) = updates.iter().find(|u| u.name.strip_prefix("refs/heads/") == Some(default.as_str()) && !u.is_delete())
     {
         crate::services::renovate::on_default_branch_push(state, project_id, pusher).await;
+        // the workflows' schedules follow the default branch
+        if let Err(e) =
+            crate::ci::workflows::sync_schedules(state, project_id, default, &head.new, pusher.and_then(|p| p.user()).map(|u| u.id)).await
+        {
+            tracing::warn!(project_id, error = %e, "the workflows' schedules not updated");
+        }
         crate::services::scanning::on_default_branch_push(state, project_id).await;
         // the Smart View's map follows the default branch
         crate::services::smart_view::on_default_branch_push(state, &p, &head.new).await;
@@ -118,6 +120,26 @@ pub async fn on_merge_request(
     .await
 }
 
+/// A merge request was reopened: its workflows with the `reopened` action.
+pub async fn on_merge_request_reopened(
+    state: &AppState,
+    project_id: i64,
+    mr: &forgust_db::merge_requests::MergeRequest,
+    user_id: i64,
+) -> anyhow::Result<()> {
+    let Some(sha) = state.storage.resolve(project_id, &format!("refs/heads/{}", mr.source_branch)).await? else { return Ok(()) };
+    pipeline::create(
+        state,
+        pipeline::Trigger {
+            merge_request_id: Some(mr.id),
+            reopened: true,
+            ..pipeline::Trigger::new(project_id, &mr.source_branch, &sha, "merge_request_event", Some(user_id))
+        },
+    )
+    .await?;
+    Ok(())
+}
+
 /// Create a merge request pipeline for `sha` unless one exists: the check and
 /// the creation hold a lock on (MR, commit), so a push and the MR's opening
 /// handled at the same time start one pipeline, not two.
@@ -133,22 +155,6 @@ async fn mr_pipeline_once(state: &AppState, mr_id: i64, sha: &str, trigger: pipe
     // released once the pipeline is committed: the next one sees it
     lock.commit().await?;
     Ok(())
-}
-
-/// The variables `rules` see when a pipeline is created: predefined, CI/CD
-/// settings, then the pipeline's own.
-pub async fn rule_variables(
-    state: &AppState,
-    info: &variables::PipelineInfo<'_>,
-    pipeline_vars: &[(String, String)],
-) -> anyhow::Result<std::collections::HashMap<String, String>> {
-    let mut out: std::collections::HashMap<String, String> =
-        variables::pipeline_vars(state, info).into_iter().map(|v| (v.key, v.value)).collect();
-    for v in settings_variables(state, info.project, info.protected).await? {
-        out.insert(v.key, v.value);
-    }
-    out.extend(pipeline_vars.iter().cloned());
-    Ok(out)
 }
 
 /// Whether `p` may run pipelines (and jobs) for `git_ref`: Developer+, and on
@@ -173,17 +179,45 @@ pub async fn resolve_ref(state: &AppState, project_id: i64, name: &str) -> anyho
     Ok(state.storage.resolve(project_id, &format!("refs/tags/{name}")).await?.map(|sha| (sha, true)))
 }
 
+/// Persistent ref that pins the pipeline's commit while jobs fetch it.
+pub fn pipeline_ref(pipeline_id: i64) -> String {
+    format!("refs/pipelines/{pipeline_id}")
+}
+
 /// `refs/pipelines/<id>` keeps the pipeline's commit fetchable by its jobs
 /// even after the branch moves on (hidden from clients like keep-around refs).
 pub async fn pin_commit(state: &AppState, project_id: i64, pipeline_id: i64, sha: &str) {
-    if let Err(e) = state.storage.update_ref(project_id, &payload::pipeline_ref(pipeline_id), sha, None).await {
+    if let Err(e) = state.storage.update_ref(project_id, &pipeline_ref(pipeline_id), sha, None).await {
         tracing::warn!(project_id, pipeline_id, error = %e, "pipeline ref not written");
     }
 }
 
 pub async fn unpin_commit(state: &AppState, project_id: i64, pipeline_id: i64) {
-    if let Err(e) = state.storage.delete_ref(project_id, &payload::pipeline_ref(pipeline_id), None).await {
+    if let Err(e) = state.storage.delete_ref(project_id, &pipeline_ref(pipeline_id), None).await {
         tracing::debug!(project_id, pipeline_id, error = %e, "pipeline ref not removed");
+    }
+}
+
+/// What only Forgust's own jobs get: built-in
+/// Renovate's token and settings, AI review's model. Only ever for the
+/// project's own bot of that feature, with the feature on (an error otherwise).
+pub async fn builtin_job_variables(
+    state: &AppState,
+    project: &Project,
+    pipeline: &Pipeline,
+    user: Option<&forgust_db::users::User>,
+    timeout_secs: i64,
+) -> anyhow::Result<Vec<Var>> {
+    match pipeline.source.as_str() {
+        crate::services::renovate::SOURCE => {
+            let settings = forgust_db::renovate::get(&state.db, project.id).await?.filter(|s| s.enabled);
+            let bot = user
+                .filter(|u| u.user_type == "renovate_bot" && settings.as_ref().and_then(|s| s.bot_user_id) == Some(u.id))
+                .ok_or_else(|| anyhow::anyhow!("a Renovate job not run by the project's Renovate bot"))?;
+            crate::services::renovate::job_variables(state, project, settings.as_ref(), bot, timeout_secs).await
+        }
+        crate::services::ai_review::SOURCE => crate::services::ai_review::job_variables(state, project, user).await,
+        _ => Ok(Vec::new()),
     }
 }
 
@@ -197,7 +231,7 @@ pub async fn settings_variables(state: &AppState, project: &Project, protected_r
             continue;
         }
         let value = state.secrets.decrypt_str(&r.value_enc)?;
-        out.push(Var { key: r.key, value, public: false, masked: r.masked, file: r.variable_type == "file", raw: r.raw });
+        out.push(Var { key: r.key, value, masked: r.masked, file: r.variable_type == "file" });
     }
     Ok(out)
 }

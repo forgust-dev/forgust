@@ -306,7 +306,7 @@ function Loading() {
   return <div className="hover-card-body faint small">Loading…</div>;
 }
 
-/** A pipeline (status, title, ref, stages) or a job (status, stage, pipeline, runner). */
+/** A pipeline (status, title, ref, columns) or a job (status, pipeline, runner). */
 function CiCard({ t }: { t: Item }) {
   const { pid, error: projectError } = useProjectId(t.path);
   const pipeline = useQuery({
@@ -346,14 +346,14 @@ function CiCard({ t }: { t: Item }) {
           <span className="ref-chip small">{p.ref}</span>
           <code className="small faint">{p.sha.slice(0, 8)}</code>
         </div>
-        <div className="hover-card-stages">
-          {p.stages.map((s) => {
-            const jobs = live.filter((j) => j.stage_idx === s.idx);
+        <div className="hover-card-columns">
+          {p.columns.map((depth) => {
+            const jobs = live.filter((j) => j.depth === depth);
             const failed = jobs.some((j) => j.status === "failed" && !j.allow_failure);
             const st = failed ? "failed" : jobs.every((j) => j.status === "success" || j.status === "skipped") ? "success" : (jobs[0]?.status ?? "created");
             return (
-              <span key={s.idx} className="small">
-                <StatusIcon status={st} size={12} /> {s.name}
+              <span key={depth} className="small">
+                <StatusIcon status={st} size={12} />
               </span>
             );
           })}
@@ -386,7 +386,7 @@ function CiCard({ t }: { t: Item }) {
         <span>{j.name}</span>
       </div>
       <div className="hover-card-refs">
-        <span className="small faint">{j.stage && `stage ${j.stage} · `}pipeline #{j.pipeline_iid}</span>
+        <span className="small faint">pipeline #{j.pipeline_iid}</span>
         <span className="ref-chip small">{j.ref}</span>
       </div>
       <div className="hover-card-meta faint small">
