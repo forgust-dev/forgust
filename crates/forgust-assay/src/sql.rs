@@ -579,10 +579,13 @@ fn said(s: &Statement, out: &mut Vec<Effect>) -> bool {
     static TAKES_ALONG: LazyLock<Regex> = LazyLock::new(|| {
         re(r"^DROP\s+(?:DATABASE\b|OWNED\b|(?:TYPE|DOMAIN|SCHEMA|EXTENSION|SERVER|FOREIGN\s+DATA\s+WRAPPER|COLLATION)\b.*\bCASCADE$)")
     });
-    // a view renamed or moved, or an object moved to another schema (SQL Server's `TRANSFER`): what
-    // reads it by its name no longer finds it, and assay keeps no view's columns to tell it with
+    // a view renamed or moved, an object moved to another schema (SQL Server's `TRANSFER`), a schema
+    // renamed with its tables: what reads them by their names no longer finds them, and assay keeps
+    // no view's columns nor a schema's tables to tell it with
     static MOVES: LazyLock<Regex> = LazyLock::new(|| {
-        re(r"^ALTER\s+(?:(?:MATERIALIZED\s+)?VIEW\s+(?:IF\s+EXISTS\s+)?{NAME}\s+(?:RENAME|SET\s+SCHEMA)\b|SCHEMA\s+{NAME}\s+TRANSFER\b)")
+        re(
+            r"^ALTER\s+(?:(?:MATERIALIZED\s+)?VIEW\s+(?:IF\s+EXISTS\s+)?{NAME}\s+(?:RENAME|SET\s+SCHEMA)\b|SCHEMA\s+{NAME}\s+(?:TRANSFER|RENAME)\b)",
+        )
     });
     QUIET.is_match(shape) && !TAKES_ALONG.is_match(shape) && !MOVES.is_match(shape)
 }
@@ -968,6 +971,7 @@ mod tests {
             "ALTER VIEW totals RENAME COLUMN n TO total;",
             "ALTER MATERIALIZED VIEW IF EXISTS totals SET SCHEMA archive;",
             "ALTER SCHEMA archive TRANSFER dbo.Orders;",
+            "ALTER SCHEMA archive RENAME TO old;",
         ] {
             assert_eq!(said_of(moved), (Vec::new(), 1), "{moved}");
         }
