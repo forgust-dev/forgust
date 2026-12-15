@@ -64,14 +64,15 @@ pub async fn create_pat(
     .await
 }
 
-/// A live token and its owner, in one round trip (every token request).
+/// A token and its owner, in one round trip (every token request): revoked
+/// and expired ones too (`revoked`, `expired`), for the 401 to say why.
 pub async fn find_pat_with_user(e: impl PgExecutor<'_>, hash: &[u8]) -> Result<Option<(AccessToken, crate::users::User)>> {
     let r = sqlx::query!(
         r#"SELECT t.id AS tid, t.user_id, t.name AS token_name, t.token_prefix, t.scopes, t.expires_at, t.revoked, t.revoked_at, t.last_used_at, t.created_at AS token_created_at,
-                  t.mcp_used_at, u.id, u.username, u.email, u.name, u.user_type, u.is_admin, u.is_external, u.state, u.namespace_id,
+                  t.mcp_used_at, coalesce(t.expires_at <= now(), false) AS "expired!", u.id, u.username, u.email, u.name, u.user_type, u.is_admin, u.is_external, u.state, u.namespace_id,
                   u.totp_enabled, u.security_keys_enabled, u.created_at, u.email_verified_at, u.unconfirmed_email, u.avatar_at
              FROM personal_access_tokens t JOIN users u ON u.id = t.user_id
-            WHERE t.token_hash = $1 AND NOT t.revoked AND (t.expires_at IS NULL OR t.expires_at > now())"#,
+            WHERE t.token_hash = $1"#,
         hash
     )
     .fetch_optional(e)
@@ -85,14 +86,14 @@ pub async fn find_pat_with_user(e: impl PgExecutor<'_>, hash: &[u8]) -> Result<O
                 token_prefix: r.token_prefix,
                 scopes: r.scopes,
                 expires_at: r.expires_at,
-                expired: false,
+                expired: r.expired,
+                // the owner's list computes these, auth needs none of them
                 has_unexpired_refresh_token: false,
                 revoked: r.revoked,
                 revoked_at: r.revoked_at,
                 last_used_at: r.last_used_at,
                 created_at: r.token_created_at,
                 mcp_used_at: r.mcp_used_at,
-                // live: neither revoked nor expired
                 archived_at: None,
                 archives_at: None,
             },
