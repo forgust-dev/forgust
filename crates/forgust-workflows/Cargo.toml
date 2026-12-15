@@ -14,7 +14,6 @@ forgust-func.workspace = true
 regex = "1"
 chrono-tz = "0.10"
 thiserror.workspace = true
-# the versions forgust-ci-config uses
 saphyr = "0.4.1"
 saphyr-parser = "0.4.1"
 indexmap = "2"

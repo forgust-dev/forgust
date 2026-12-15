@@ -309,7 +309,7 @@ async fn tags_get_an_sbom_on_their_release(pool: sqlx::PgPool) {
     if !has("git") {
         return;
     }
-    let srv = TestServer::start_with(pool, |c| c.ci.long_poll_secs = 1).await;
+    let srv = TestServer::start(pool).await;
     let admin = srv.user("root", true).await;
     let owner = srv.user("olivia", false).await;
     let (_org, _sub, p) = org_project(&owner).await;

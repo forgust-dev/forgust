@@ -2221,7 +2221,7 @@ export interface paths {
         };
         /** The project's CI/CD settings (Maintainers). */
         get: operations["ci_settings"];
-        /** Change the project's CI/CD settings: config path, timeout, git depth, merge checks, job token scope (Maintainers). */
+        /** Change the project's CI/CD settings: timeout, git depth, merge checks, job token scope (Maintainers). */
         put: operations["update_ci_settings"];
         post?: never;
         delete?: never;
@@ -3704,7 +3704,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** A pipeline with its stages, jobs, coverage and upstream pipeline (anyone who can read the code). */
+        /** A pipeline with its stages, jobs and coverage (anyone who can read the code). */
         get: operations["show_pipeline"];
         put?: never;
         post?: never;
@@ -3723,7 +3723,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Cancel a pipeline's unfinished jobs and downstream pipelines (Developers; on protected branches, who may push or merge). */
+        /** Cancel a pipeline's unfinished jobs (Developers; on protected branches, who may push or merge). */
         post: operations["cancel_pipeline"];
         delete?: never;
         options?: never;
@@ -6891,7 +6891,6 @@ export interface components {
             auto_cancel_redundant?: boolean;
             /** @description No new critical or high security finding left undismissed (a merge check). */
             block_new_security_findings?: boolean;
-            ci_config_path: string;
             /** Format: int32 */
             default_git_depth: number;
             /** Format: int32 */
@@ -8424,9 +8423,8 @@ export interface components {
             runner_description?: string | null;
             sha: string;
             /**
-             * @description The `.forgust/workflows` file the job comes from: only a Forgust runner
-             *     takes it (empty for Forgust's own, `builtin`). None: a `.gitlab-ci.yml`
-             *     job, for gitlab-runner.
+             * @description The `.forgust/workflows` file the job comes from (empty for Forgust's
+             *     own, `builtin`).
              */
             workflow_file?: string | null;
         };
@@ -8434,8 +8432,6 @@ export interface components {
             allow_failure: boolean;
             /** Format: int32 */
             attempt: number;
-            /** @description A `trigger` job: it starts a downstream pipeline instead of running. */
-            bridge: boolean;
             /**
              * Format: double
              * @description From the log, with `coverage:`.
@@ -8443,7 +8439,6 @@ export interface components {
             coverage?: number | null;
             /** Format: date-time */
             created_at: string;
-            downstream?: components["schemas"]["PipelineLink"] | null;
             /**
              * Format: double
              * @description Seconds spent running (so far, while running).
@@ -8675,7 +8670,7 @@ export interface components {
             url: string;
         };
         ManagerDto: components["schemas"]["RunnerManager"] & {
-            /** @description Forgust runners: connected now. */
+            /** @description Connected now. */
             connected: boolean;
         };
         /** @description A part of the repository built, run or deployed apart. */
@@ -9294,7 +9289,7 @@ export interface components {
         NewRunnerToken: {
             /** Format: int64 */
             id: number;
-            /** @description Shown once: `gitlab-runner register --url <url> --token <token>`. */
+            /** @description Shown once: `forgust-runner register --url <url> --token <token>`. */
             token: string;
         };
         NewTag: {
@@ -9629,10 +9624,7 @@ export interface components {
             /** Format: int64 */
             user_id?: number | null;
             username?: string | null;
-            /**
-             * @description The `name:` of the `.forgust/workflows` file the pipeline was made from;
-             *     none for a `.gitlab-ci.yml` pipeline (which only gitlab-runner runs).
-             */
+            /** @description The `name:` of the `.forgust/workflows` file the pipeline was made from. */
             workflow?: string | null;
             /**
              * @description That workflow's file, e.g. `.forgust/workflows/ci.yml`; empty for
@@ -9663,11 +9655,6 @@ export interface components {
             coverage?: number | null;
             /** Format: double */
             duration?: number | null;
-            /**
-             * @description A workflow's pipeline: the project's `.gitlab-ci.yml` (or its CI config
-             *     path) when the commit has one too, which the workflows replace.
-             */
-            ignored_config?: string | null;
             /** @description Latest attempt of each job, plus older attempts with `retried: true`. */
             jobs: components["schemas"]["JobDto"][];
             merge_request?: components["schemas"]["MrRef"] | null;
@@ -9676,27 +9663,10 @@ export interface components {
              *     with their `stage_idx`.
              */
             stages: components["schemas"]["StageDto"][];
-            upstream?: components["schemas"]["PipelineLink"] | null;
-        };
-        PipelineLink: {
-            /** Format: int64 */
-            id: number;
-            /** Format: int64 */
-            iid: number;
-            /** Format: int64 */
-            project_id: number;
-            project_path: string;
-            source: string;
-            status: string;
         };
         PipelineSummary: components["schemas"]["Pipeline"] & {
             /** Format: double */
             duration?: number | null;
-            /**
-             * Format: int64
-             * @description A child pipeline: the iid of the pipeline of this project that started it.
-             */
-            parent_iid?: number | null;
             /** @description `[stage, status]` for the mini graph. */
             stages: [
                 string,
@@ -9794,7 +9764,6 @@ export interface components {
              *     undismissed.
              */
             block_new_security_findings: boolean;
-            ci_config_path: string;
             /** Format: int32 */
             default_git_depth: number;
             /** Format: int32 */
@@ -10464,8 +10433,12 @@ export interface components {
             /** Format: int64 */
             project_id?: number | null;
             protected_only: boolean;
+            /**
+             * @description A forgust-runner registered with the token (its key proves it on
+             *     every connection); until then the token is waiting to be used.
+             */
+            registered: boolean;
             run_untagged: boolean;
-            runner_type: components["schemas"]["RunnerType"];
             tags: string[];
             /** @description Last four characters of the token, to tell tokens apart. */
             token_last4: string;
@@ -10491,9 +10464,8 @@ export interface components {
              */
             running_jobs: number;
             /**
-             * @description `online`, `offline`, `never_contacted` or `paused`. A gitlab-runner is
-             *     online when it asked for jobs in the last 2 minutes; a Forgust runner
-             *     while one of its machines is connected.
+             * @description `online`, `offline`, `never_contacted` or `paused`: online while one of
+             *     its machines is connected.
              */
             status: string;
         };
@@ -10548,11 +10520,6 @@ export interface components {
             system_id: string;
             version: string;
         };
-        /**
-         * @description Which runner software a runner is, and so which pipelines it takes.
-         * @enum {string}
-         */
-        RunnerType: "gitlab" | "forgust";
         ScanningBody: {
             enabled: boolean;
             /** Format: int32 */

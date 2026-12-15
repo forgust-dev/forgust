@@ -5,7 +5,6 @@
 mod common;
 
 use common::*;
-use reqwest::StatusCode;
 use serde_json::{Value, json};
 
 const REPO: &str = "acme/platform/api";
@@ -14,44 +13,14 @@ fn fixture(name: &str) -> Vec<u8> {
     std::fs::read(format!("{}/tests/fixtures/security/{name}", env!("CARGO_MANIFEST_DIR"))).unwrap()
 }
 
-async fn request(srv: &TestServer, runner: &str) -> Value {
-    for _ in 0..10 {
-        let r = reqwest::Client::new()
-            .post(format!("{}/api/v4/jobs/request", srv.base))
-            .json(&json!({ "token": runner, "system_id": "s_sec", "info": { "version": "19.5.3", "executor": "docker" } }))
-            .send()
-            .await
-            .unwrap();
-        if r.status() == StatusCode::CREATED {
-            return r.json().await.unwrap();
-        }
-    }
-    panic!("no job");
-}
+/// A workflow of one job that uploads security reports; it runs on runners
+/// tagged `scan` only, so the built-in scans' runners never take it.
+const SCAN_CI: &str = "on: push\ndefaults: { image: alpine }\njobs:\n  scan:\n    runs-on: [scan]\n    steps: [{ run: scan }]\n    artifacts: { reports: { sast: gl-sast.json, dependency-scanning: gl-deps.json, secret-detection: gl-secrets.json } }\n";
 
-/// The job uploads these reports, then passes.
-async fn run_job(srv: &TestServer, runner: &str, reports: &[(&str, Vec<u8>)]) -> Value {
-    let job = request(srv, runner).await;
-    for (kind, data) in reports {
-        let form = reqwest::multipart::Form::new().part("file", reqwest::multipart::Part::bytes(data.clone()).file_name("gl-report.json"));
-        let r = reqwest::Client::new()
-            .post(format!("{}/api/v4/jobs/{}/artifacts?artifact_format=raw&artifact_type={kind}", srv.base, job["id"]))
-            .header("JOB-TOKEN", job["token"].as_str().unwrap())
-            .multipart(form)
-            .send()
-            .await
-            .unwrap();
-        assert_eq!(r.status(), StatusCode::CREATED, "{kind}");
-    }
-    let r = reqwest::Client::new()
-        .put(format!("{}/api/v4/jobs/{}", srv.base, job["id"]))
-        .json(&json!({ "token": job["token"], "state": "success", "exit_code": 0 }))
-        .send()
-        .await
-        .unwrap();
-    assert_eq!(r.status(), StatusCode::OK);
-    wait_jobs(&srv.state).await;
-    job
+/// The next job uploads these reports, then passes.
+async fn run_job(srv: &TestServer, runner: &mut ScriptedRunner, reports: &[(&str, Vec<u8>)]) {
+    let job = runner.next().await;
+    upload_and_finish(srv, job, reports).await;
 }
 
 /// The SAST fixture without its SQL injection.
@@ -63,22 +32,22 @@ fn sast_without_sqli() -> Vec<u8> {
 
 #[sqlx::test(migrator = "forgust_db::MIGRATOR")]
 async fn findings_states_and_merge_requests(pool: sqlx::PgPool) {
-    let srv = TestServer::start_with(pool, |c| c.ci.long_poll_secs = 1).await;
+    let srv = TestServer::start(pool).await;
     let owner = srv.user("olivia", false).await;
     let dev = srv.user("dave", false).await;
     let rep = srv.user("rita", false).await;
     let (_org, _sub, p) = org_project(&owner).await;
     owner.ok_post(&format!("/api/v1/projects/{p}/members"), json!({ "username": "dave", "access_level": "developer" })).await;
     owner.ok_post(&format!("/api/v1/projects/{p}/members"), json!({ "username": "rita", "access_level": "reporter" })).await;
-    let runner =
-        owner.ok_post(&format!("/api/v1/projects/{p}/runners"), json!({ "description": "r" })).await["token"].as_str().unwrap().to_string();
+    let mut runner = project_runner_of(&srv, &owner, p, &["scan"], false).await;
     let work = srv.work_dir("sec");
     must(git(&work, &["init", "-q", "-b", "main"]).await);
     std::fs::create_dir_all(work.join("app")).unwrap();
     let db_py: String = (1..=11).map(|i| format!("# line {i}\n")).collect::<String>() + "q = f\"SELECT * FROM users WHERE id = {uid}\"\n";
     std::fs::write(work.join("app/db.py"), &db_py).unwrap();
     std::fs::write(work.join("app/hash.py"), "import hashlib\n\nh = hashlib.md5(b)\n").unwrap();
-    std::fs::write(work.join(".gitlab-ci.yml"), "scan:\n  script: [scan]\n").unwrap();
+    std::fs::create_dir_all(work.join(".forgust/workflows")).unwrap();
+    std::fs::write(work.join(".forgust/workflows/ci.yml"), SCAN_CI).unwrap();
     must(git(&work, &["add", "."]).await);
     must(git(&work, &["commit", "-q", "-m", "init"]).await);
     let url = srv.http_url("olivia", REPO);
@@ -87,7 +56,8 @@ async fn findings_states_and_merge_requests(pool: sqlx::PgPool) {
     let base = format!("/api/v1/projects/{p}/security/findings");
 
     // the default branch's scan: SAST and dependencies
-    run_job(&srv, &runner, &[("sast", fixture("semgrep-sast.json")), ("dependency_scanning", fixture("gemnasium-dependency.json"))]).await;
+    run_job(&srv, &mut runner, &[("sast", fixture("semgrep-sast.json")), ("dependency_scanning", fixture("gemnasium-dependency.json"))])
+        .await;
     let s = dev.ok_get(&base).await;
     assert_eq!(
         (s["counts"]["critical"].as_i64(), s["counts"]["high"].as_i64(), s["counts"]["medium"].as_i64()),
@@ -109,7 +79,7 @@ async fn findings_states_and_merge_requests(pool: sqlx::PgPool) {
     commit_file(&work, "renovate.txt", "x\n", "Update dependency lodash to v4.17.21").await;
     must(git(&work, &["push", "-q", &url, "renovate/lodash-4.x"]).await);
     wait_jobs(&srv.state).await;
-    let _ = run_job(&srv, &runner, &[]).await;
+    run_job(&srv, &mut runner, &[]).await;
     owner
         .ok_post(
             &format!("/api/v1/projects/{p}/merge_requests"),
@@ -144,7 +114,7 @@ async fn findings_states_and_merge_requests(pool: sqlx::PgPool) {
     wait_jobs(&srv.state).await;
     // two files under `sast`: the runner sends them one after the other
     let both = [sast_without_sqli(), b"\n".to_vec(), fixture("codeql.sarif")].concat();
-    run_job(&srv, &runner, &[("sast", both)]).await;
+    run_job(&srv, &mut runner, &[("sast", both)]).await;
     dev.ok_post(&format!("/api/v1/projects/{p}/merge_requests"), json!({ "source_branch": "fix", "title": "Fix" })).await;
     let mrs = dev.ok_get(&format!("/api/v1/projects/{p}/merge_requests/2/security")).await;
     let names = |k: &str| mrs[k].as_array().unwrap().iter().map(|f| f["title"].as_str().unwrap().to_string()).collect::<Vec<_>>();
@@ -156,7 +126,7 @@ async fn findings_states_and_merge_requests(pool: sqlx::PgPool) {
 
     // the merge check: a new high finding blocks until dismissed
     let settings = |block: bool| {
-        json!({ "ci_config_path": ".gitlab-ci.yml", "instance_runners_enabled": true, "default_timeout_secs": 3600, "default_git_depth": 20,
+        json!({ "instance_runners_enabled": true, "default_timeout_secs": 3600, "default_git_depth": 20,
                 "only_merge_if_pipeline_succeeds": false, "job_token_scope_enabled": true, "auto_cancel_redundant": true,
                 "merge_trains_enabled": false, "block_new_security_findings": block })
     };
@@ -173,7 +143,7 @@ async fn findings_states_and_merge_requests(pool: sqlx::PgPool) {
     commit_file(&work, "next.txt", "x\n", "next").await;
     must(git(&work, &["push", "-q", &url, "main"]).await);
     wait_jobs(&srv.state).await;
-    run_job(&srv, &runner, &[("sast", sast_without_sqli()), ("dependency_scanning", fixture("gemnasium-dependency.json"))]).await;
+    run_job(&srv, &mut runner, &[("sast", sast_without_sqli()), ("dependency_scanning", fixture("gemnasium-dependency.json"))]).await;
     let resolved = dev.ok_get(&format!("{base}?state=resolved")).await;
     assert_eq!(resolved["findings"].as_array().unwrap().len(), 1, "{resolved}");
     let sqli = resolved["findings"][0]["id"].as_i64().unwrap();
@@ -182,7 +152,8 @@ async fn findings_states_and_merge_requests(pool: sqlx::PgPool) {
     commit_file(&work, "again.txt", "x\n", "again").await;
     must(git(&work, &["push", "-q", &url, "main"]).await);
     wait_jobs(&srv.state).await;
-    run_job(&srv, &runner, &[("sast", fixture("semgrep-sast.json")), ("dependency_scanning", fixture("gemnasium-dependency.json"))]).await;
+    run_job(&srv, &mut runner, &[("sast", fixture("semgrep-sast.json")), ("dependency_scanning", fixture("gemnasium-dependency.json"))])
+        .await;
     let f = dev.ok_get(&format!("{base}/{sqli}")).await;
     assert_eq!(f["state"], "detected");
     let actions: Vec<&str> = f["events"].as_array().unwrap().iter().map(|e| e["action"].as_str().unwrap()).collect();
@@ -193,20 +164,20 @@ async fn findings_states_and_merge_requests(pool: sqlx::PgPool) {
 
 #[sqlx::test(migrator = "forgust_db::MIGRATOR")]
 async fn a_broken_report_is_recorded_and_resolves_nothing(pool: sqlx::PgPool) {
-    let srv = TestServer::start_with(pool, |c| c.ci.long_poll_secs = 1).await;
+    let srv = TestServer::start(pool).await;
     let owner = srv.user("olivia", false).await;
     let (_org, _sub, p) = org_project(&owner).await;
-    let runner =
-        owner.ok_post(&format!("/api/v1/projects/{p}/runners"), json!({ "description": "r" })).await["token"].as_str().unwrap().to_string();
+    let mut runner = project_runner_of(&srv, &owner, p, &["scan"], false).await;
     let work = srv.work_dir("sec2");
     must(git(&work, &["init", "-q", "-b", "main"]).await);
-    std::fs::write(work.join(".gitlab-ci.yml"), "scan:\n  script: [scan]\n").unwrap();
+    std::fs::create_dir_all(work.join(".forgust/workflows")).unwrap();
+    std::fs::write(work.join(".forgust/workflows/ci.yml"), SCAN_CI).unwrap();
     must(git(&work, &["add", "."]).await);
     must(git(&work, &["commit", "-q", "-m", "init"]).await);
     let url = srv.http_url("olivia", REPO);
     must(git(&work, &["push", "-q", &url, "main"]).await);
     wait_jobs(&srv.state).await;
-    run_job(&srv, &runner, &[("secret_detection", fixture("secrets.json"))]).await;
+    run_job(&srv, &mut runner, &[("secret_detection", fixture("secrets.json"))]).await;
     let base = format!("/api/v1/projects/{p}/security/findings");
     assert_eq!(owner.ok_get(&base).await["counts"]["critical"], 1);
     // who pushed it hears about the secret (to rotate it)
@@ -220,7 +191,7 @@ async fn a_broken_report_is_recorded_and_resolves_nothing(pool: sqlx::PgPool) {
     commit_file(&work, "x.txt", "x\n", "x").await;
     must(git(&work, &["push", "-q", &url, "main"]).await);
     wait_jobs(&srv.state).await;
-    run_job(&srv, &runner, &[("secret_detection", b"{ not json".to_vec())]).await;
+    run_job(&srv, &mut runner, &[("secret_detection", b"{ not json".to_vec())]).await;
     let errors: Vec<Option<String>> =
         sqlx::query_scalar("SELECT error FROM security_scans ORDER BY created_at").fetch_all(&srv.state.db).await.unwrap();
     assert!(errors.last().unwrap().as_deref().unwrap().contains("not JSON"), "{errors:?}");
@@ -232,7 +203,7 @@ async fn a_broken_report_is_recorded_and_resolves_nothing(pool: sqlx::PgPool) {
 /// requests are scanned once per head; groups turn it on for their projects.
 #[sqlx::test(migrator = "forgust_db::MIGRATOR")]
 async fn built_in_scanners(pool: sqlx::PgPool) {
-    let srv = TestServer::start_with(pool, |c| c.ci.long_poll_secs = 1).await;
+    let srv = TestServer::start(pool).await;
     let admin = srv.user("root", true).await;
     let owner = srv.user("olivia", false).await;
     let rep = srv.user("rita", false).await;
@@ -240,8 +211,9 @@ async fn built_in_scanners(pool: sqlx::PgPool) {
     owner.ok_post(&format!("/api/v1/projects/{p}/members"), json!({ "username": "rita", "access_level": "reporter" })).await;
     let work = srv.work_dir("scan");
     seed_repo(&work).await;
-    // the project's own CI: the scans run beside it, ignoring nothing
-    commit_file(&work, ".gitlab-ci.yml", "test:\n  script: [\"true\"]\n", "ci").await;
+    // the project's own CI (for a runner it doesn't have yet): the scans run beside it
+    let ci = "on: push\ndefaults: { image: alpine }\njobs:\n  test: { runs-on: [elsewhere], steps: [{ run: \"true\" }] }\n";
+    commit_file(&work, ".forgust/workflows/ci.yml", ci, "ci").await;
     let url = srv.http_url("olivia", REPO);
     must(git(&work, &["push", "-q", &url, "main"]).await);
     wait_jobs(&srv.state).await;
@@ -261,7 +233,7 @@ async fn built_in_scanners(pool: sqlx::PgPool) {
     assert!(st["last_pipeline_iid"].is_i64(), "{st}");
     let scan_iid = st["last_pipeline_iid"].clone();
     let scan = owner.ok_get(&format!("/api/v1/projects/{p}/pipelines/{scan_iid}")).await;
-    assert!(scan["ignored_config"].is_null(), "the project's .gitlab-ci.yml is not ignored: {scan}");
+    assert_eq!(scan["source"], "security", "{scan}");
 
     // the instance's runner takes them; the project's own never does
     let mut jobs = std::collections::HashMap::new();
@@ -382,7 +354,7 @@ async fn real_scanners_find_a_sql_injection_a_secret_and_a_vulnerable_dependency
         eprintln!("skipped: set FORGUST_TEST_SCANNERS=1 to run the real scanners (Docker)");
         return;
     }
-    let srv = TestServer::start_with(pool, |c| c.ci.long_poll_secs = 1).await;
+    let srv = TestServer::start(pool).await;
     let admin = srv.user("root", true).await;
     let owner = srv.user("olivia", false).await;
     let (_org, _sub, p) = org_project(&owner).await;

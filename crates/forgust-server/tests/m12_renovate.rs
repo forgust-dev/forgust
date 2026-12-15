@@ -24,7 +24,6 @@ async fn request_for(srv: &TestServer, runner: &mut ScriptedRunner, project: i64
 #[sqlx::test(migrator = "forgust_db::MIGRATOR")]
 async fn built_in_renovate_runs_as_a_bot_of_the_project(pool: sqlx::PgPool) {
     let srv = TestServer::start_with(pool, |c| {
-        c.ci.long_poll_secs = 1;
         c.renovate.tags = vec!["renovate".into()];
         c.renovate.github_com_token = Some("ghp_changelogs".into());
     })
@@ -35,9 +34,8 @@ async fn built_in_renovate_runs_as_a_bot_of_the_project(pool: sqlx::PgPool) {
         owner.ok_post("/api/v1/projects", json!({ "name": "Web", "path": "web", "namespace_id": sub })).await["id"].as_i64().unwrap();
     let work = srv.work_dir("rn");
     seed_repo(&work).await;
-    std::fs::write(work.join(".gitlab-ci.yml"), "test:\n  script: [make test]\n").unwrap();
-    must(git(&work, &["add", "."]).await);
-    must(git(&work, &["commit", "-q", "-m", "ci"]).await);
+    let ci = "on: push\njobs:\n  test: { image: alpine, steps: [{ run: make test }] }\n";
+    commit_file(&work, ".forgust/workflows/ci.yml", ci, "ci").await;
     for path in ["acme/platform/api", "acme/platform/web"] {
         must(git(&work, &["push", "-q", &srv.http_url("olivia", path), "main"]).await);
     }
@@ -64,7 +62,7 @@ async fn built_in_renovate_runs_as_a_bot_of_the_project(pool: sqlx::PgPool) {
     let (s, b) = owner
         .put(
             &format!("/api/v1/projects/{project}/ci/settings"),
-            json!({ "ci_config_path": ".gitlab-ci.yml", "instance_runners_enabled": false, "default_timeout_secs": 3600, "default_git_depth": 20,
+            json!({ "instance_runners_enabled": false, "default_timeout_secs": 3600, "default_git_depth": 20,
                     "only_merge_if_pipeline_succeeds": false, "job_token_scope_enabled": true }),
         )
         .await;
@@ -258,7 +256,7 @@ async fn renovate_can_be_off_on_the_instance(pool: sqlx::PgPool) {
 /// project's host rules, Renovate's cache, a group default, the bot's picture.
 #[sqlx::test(migrator = "forgust_db::MIGRATOR")]
 async fn renovate_admin_host_rules_and_group_default(pool: sqlx::PgPool) {
-    let srv = TestServer::start_with(pool, |c| c.ci.long_poll_secs = 1).await;
+    let srv = TestServer::start(pool).await;
     let admin = srv.user("root", true).await;
     let owner = srv.user("olivia", false).await;
     let (org, _sub, project) = org_project(&owner).await;

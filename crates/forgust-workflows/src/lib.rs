@@ -1,9 +1,6 @@
 //! `.forgust/workflows`, Forgust's own CI format, for Forgust
 //! runners. Read a file with [`parse`], ask [`Workflow::triggered_by`]
 //! whether an event starts it, then [`plan`] the pipeline's jobs.
-//!
-//! `.gitlab-ci.yml` is a different format with its own reader
-//! (`forgust-ci-config`) and its own runners (gitlab-runner).
 
 pub mod error;
 pub use forgust_expr as expr;

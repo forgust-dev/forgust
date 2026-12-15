@@ -3,26 +3,19 @@
 `.forgust/workflows` is Forgust's own CI format. It runs on Forgust runners
 ([forgust-runner](../forgust-runner/README.md)).
 
-## Which runner for which file
+## Runners
 
-| The commit has | Its CI runs on | Install |
-|---|---|---|
-| `.forgust/workflows/*.yml` | Forgust runners | `forgust-runner register --url … --token …` |
-| only `.gitlab-ci.yml` (or the project's CI config path) | gitlab-runner, any executor | `gitlab-runner register --url … --token …` |
-
-Both kinds register with a token from Admin > Runners (or a group's or
-project's runner settings), and the dialog there shows both commands. Each
-runner takes only its own kind of job: a gitlab-runner never gets a
-workflow job, and a Forgust runner never gets a `.gitlab-ci.yml` job.
+Workflows run on Forgust runners: register one with a token from Admin >
+Runners (or a group's or project's runner settings), whose dialog shows the
+commands (`forgust-runner register --url … --token …`, then
+`forgust-runner run`).
 
 Forgust's own pipelines (built-in Renovate, security scanning, SBOMs, AI
 review, the Smart View's maps) are workflows Forgust writes itself: they
-run on the instance's Forgust runners, whatever CI the project has.
+run on the instance's runners.
 
-A commit has one source of CI. When it has any workflow file, its workflows
-are the only CI and `.gitlab-ci.yml` is ignored; the pipeline page says so.
-To move a project over, add the workflows and delete `.gitlab-ci.yml` in
-the same commit.
+A commit without a workflow file has no CI (a `.gitlab-ci.yml` is an
+ordinary file).
 
 ## Files
 
@@ -353,8 +346,8 @@ steps:
 
 ### Variables
 
-Every job gets the predefined CI variables a `.gitlab-ci.yml` job gets
-(`CI_COMMIT_SHA`, `CI_JOB_TOKEN`, …, without `CI_JOB_STAGE`), then the
+Every job gets GitLab's predefined CI variables, which tools inside jobs
+read (`CI_COMMIT_SHA`, `CI_JOB_TOKEN`, …, without `CI_JOB_STAGE`), then the
 workflow's and the job's `env`, then the project's CI variables, then the
 pipeline's; a step's `env` comes last and wins. Masked variables read `[MASKED]` in the log. A file
 variable is written to a file only the steps' user can read, and the

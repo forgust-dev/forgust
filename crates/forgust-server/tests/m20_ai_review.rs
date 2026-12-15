@@ -141,7 +141,6 @@ async fn ai_review_is_off_until_an_administrator_sets_an_endpoint(pool: sqlx::Pg
 #[sqlx::test(migrator = "forgust_db::MIGRATOR")]
 async fn a_review_runs_as_a_reporter_bot_and_only_what_holds_up_is_posted(pool: sqlx::PgPool) {
     let srv = TestServer::start_with(pool, |c| {
-        c.ci.long_poll_secs = 1;
         c.ai_review.enabled = true;
         c.ai_review.base_url = "http://models.internal:11434/v1".into();
         c.ai_review.model = "qwen".into();
@@ -437,7 +436,6 @@ async fn a_real_runner_runs_a_review(pool: sqlx::PgPool) {
 #[sqlx::test(migrator = "forgust_db::MIGRATOR")]
 async fn suggested_changes_are_checked_then_applied_by_a_person(pool: sqlx::PgPool) {
     let srv = TestServer::start_with(pool, |c| {
-        c.ci.long_poll_secs = 1;
         c.ai_review.enabled = true;
         c.ai_review.base_url = "http://models.internal/v1".into();
         c.ai_review.model = "m".into();
@@ -504,7 +502,6 @@ async fn suggested_changes_are_checked_then_applied_by_a_person(pool: sqlx::PgPo
 #[sqlx::test(migrator = "forgust_db::MIGRATOR")]
 async fn renamed_files_and_merges_of_the_target_branch(pool: sqlx::PgPool) {
     let srv = TestServer::start_with(pool, |c| {
-        c.ci.long_poll_secs = 1;
         c.ai_review.enabled = true;
         c.ai_review.base_url = "http://models.internal/v1".into();
         c.ai_review.model = "m".into();

@@ -4,7 +4,6 @@
 mod common;
 
 use common::*;
-use reqwest::StatusCode;
 use serde_json::json;
 
 const GITLAB_CI: &str = "test:\n  image: alpine\n  script: [echo from gitlab-ci]\n";
@@ -43,8 +42,8 @@ async fn pipelines(srv: &TestServer, project: i64) -> Vec<(i64, Option<String>, 
 }
 
 #[sqlx::test(migrator = "forgust_db::MIGRATOR")]
-async fn workflows_replace_gitlab_ci(pool: sqlx::PgPool) {
-    let srv = TestServer::start_with(pool, |c| c.ci.long_poll_secs = 1).await;
+async fn workflows_are_the_ci_and_gitlab_ci_is_ignored(pool: sqlx::PgPool) {
+    let srv = TestServer::start(pool).await;
     let owner = srv.user("olivia", false).await;
     let (_org, _sub, project) = org_project(&owner).await;
     let work = srv.work_dir("wf");
@@ -59,7 +58,7 @@ async fn workflows_replace_gitlab_ci(pool: sqlx::PgPool) {
     must(git(&work, &["push", "-q", &srv.http_url("olivia", "acme/platform/api"), "main"]).await);
     wait_jobs(&srv.state).await;
 
-    // broken.yml fails, ci.yml runs; release.yaml (tags only) and .gitlab-ci.yml don't
+    // broken.yml fails, ci.yml runs; release.yaml (tags only) doesn't, nor does .gitlab-ci.yml
     let p = pipelines(&srv, project).await;
     assert_eq!(p.len(), 2, "{p:?}");
     let (broken, ci) = (&p[0], &p[1]);
@@ -87,31 +86,19 @@ async fn workflows_replace_gitlab_ci(pool: sqlx::PgPool) {
     let iid: i64 = sqlx::query_scalar("SELECT iid FROM ci_pipelines WHERE id = $1").bind(ci.0).fetch_one(&srv.state.db).await.unwrap();
     let p = owner.ok_get(&format!("/api/v1/projects/{project}/pipelines/{iid}")).await;
     assert_eq!(p["stages"], json!([{"idx": 0, "name": ""}, {"idx": 1, "name": ""}, {"idx": 2, "name": ""}]));
-    // where it comes from, and the .gitlab-ci.yml beside it that it replaces
+    // where it comes from
     assert_eq!((&p["workflow"], &p["workflow_file"]), (&json!("CI"), &json!(".forgust/workflows/ci.yml")));
-    assert_eq!(p["ignored_config"], ".gitlab-ci.yml");
-    // a pending job says it needs a Forgust runner (the page names the file)
+    // a pending job names its file
     let job = owner.ok_get(&format!("/api/v1/projects/{project}/jobs/{}", builds[0].id)).await;
     assert_eq!((&job["workflow_file"], &job["image"]), (&json!(".forgust/workflows/ci.yml"), &json!("alpine:3.20")));
     assert_eq!(builds[3].needs.as_deref(), Some(["test (1)".to_string(), "test (2)".to_string()].as_slice()));
     let planned = forgust_server::ci::workflows::planned_job(&builds[2]).expect("a workflow job");
     assert!(planned.steps.iter().any(|s| matches!(&s.kind,
         forgust_runner_protocol::job::StepKind::Run { script, .. } if script.as_plain() == Some("echo test 2 on main"))));
-    assert!(forgust_server::ci::pipeline::StoredSpec::of(&builds[0]).is_err(), "never read as a .gitlab-ci.yml job");
 
-    // queued for a Forgust runner: gitlab-runner gets nothing
-    let queued: Vec<(i64, String)> =
-        sqlx::query_as("SELECT build_id, runner_type FROM ci_pending_jobs").fetch_all(&srv.state.db).await.unwrap();
-    assert_eq!(queued, [(builds[0].id, "forgust".to_string())]);
-    let r = owner.ok_post(&format!("/api/v1/projects/{project}/runners"), json!({ "run_untagged": true })).await;
-    let token = r["token"].as_str().unwrap();
-    let resp = reqwest::Client::new()
-        .post(format!("{}/api/v4/jobs/request", srv.base))
-        .json(&json!({ "token": token, "system_id": "s_1", "info": { "version": "19.5.3", "executor": "docker" } }))
-        .send()
-        .await
-        .unwrap();
-    assert_eq!(resp.status(), StatusCode::NO_CONTENT);
+    // queued for a runner
+    let queued: Vec<(i64,)> = sqlx::query_as("SELECT build_id FROM ci_pending_jobs").fetch_all(&srv.state.db).await.unwrap();
+    assert_eq!(queued, [(builds[0].id,)]);
 
     // a tag runs release.yaml (and broken.yml, which runs on every push)
     must(git(&work, &["tag", "v1.0"]).await);
@@ -121,20 +108,12 @@ async fn workflows_replace_gitlab_ci(pool: sqlx::PgPool) {
     let new: Vec<_> = p[2..].iter().map(|p| (p.1.as_deref().unwrap(), p.2.as_str())).collect();
     assert_eq!(new, [("broken", "failed"), ("release", "pending")]);
 
-    // without workflow files, .gitlab-ci.yml is back
+    // without workflow files, no CI: .gitlab-ci.yml is an ordinary file
     must(git(&work, &["rm", "-q", "-r", ".forgust"]).await);
-    must(git(&work, &["commit", "-q", "-m", "back to gitlab-ci"]).await);
+    must(git(&work, &["commit", "-q", "-m", "only gitlab-ci"]).await);
     must(git(&work, &["push", "-q", &srv.http_url("olivia", "acme/platform/api"), "main"]).await);
     wait_jobs(&srv.state).await;
-    let last = pipelines(&srv, project).await.pop().unwrap();
-    assert_eq!((last.1, last.2.as_str()), (None, "pending"));
-    let queued: Vec<(String,)> =
-        sqlx::query_as("SELECT q.runner_type FROM ci_pending_jobs q JOIN ci_builds b ON b.id = q.build_id WHERE b.pipeline_id = $1")
-            .bind(last.0)
-            .fetch_all(&srv.state.db)
-            .await
-            .unwrap();
-    assert_eq!(queued, [("gitlab".to_string(),)]);
+    assert_eq!(pipelines(&srv, project).await.len(), 4);
 }
 
 #[sqlx::test(migrator = "forgust_db::MIGRATOR")]
@@ -173,7 +152,7 @@ async fn a_manual_run_takes_inputs(pool: sqlx::PgPool) {
 }
 
 #[sqlx::test(migrator = "forgust_db::MIGRATOR")]
-async fn a_workflows_file_that_isnt_a_folder_leaves_gitlab_ci(pool: sqlx::PgPool) {
+async fn a_workflows_file_that_isnt_a_folder_is_no_ci(pool: sqlx::PgPool) {
     let srv = TestServer::start(pool).await;
     let owner = srv.user("olivia", false).await;
     let (_org, _sub, project) = org_project(&owner).await;
@@ -185,9 +164,7 @@ async fn a_workflows_file_that_isnt_a_folder_leaves_gitlab_ci(pool: sqlx::PgPool
     commit_file(&work, ".forgust/workflows", "not a folder", "odd").await;
     must(git(&work, &["push", "-q", &srv.http_url("olivia", "acme/platform/api"), "main"]).await);
     wait_jobs(&srv.state).await;
-    let p = pipelines(&srv, project).await;
-    assert_eq!(p.len(), 1, "{p:?}");
-    assert_eq!((p[0].1.as_deref(), p[0].2.as_str(), p[0].3.as_deref()), (None, "pending", None));
+    assert!(pipelines(&srv, project).await.is_empty());
 }
 
 #[sqlx::test(migrator = "forgust_db::MIGRATOR")]

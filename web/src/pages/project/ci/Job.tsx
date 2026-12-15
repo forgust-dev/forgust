@@ -12,7 +12,7 @@ import type { Ctx } from "../Project";
 import { LogParser, sectionDuration, type LogLine, type Span } from "./log";
 import { RETRYABLE, StatusBadge, StatusIcon, duration, isActive } from "./Status";
 import { PHASE } from "./phases";
-import { PipelineHeader, pipelineHref, pipelineQuery, usePipeline } from "./Pipelines";
+import { PipelineHeader, pipelineQuery, usePipeline } from "./Pipelines";
 import { useConfirmRun } from "../decisions";
 import { usePageTitle } from "../../../shell/title";
 
@@ -529,25 +529,9 @@ export function JobPage({ ctx, jobId }: { ctx: Ctx; jobId: number }) {
                   <div className="alert">This is a delayed job: it starts {new Date(j.scheduled_at).toLocaleString()} ({timeUntil(j.scheduled_at)}).</div>
                 )}
                 {j.status === "waiting_for_resource" && <div className="alert">Waiting for another job of its resource group to finish.</div>}
-                {j.bridge && j.downstream && (
+                {j.status === "pending" && (
                   <div className="alert">
-                    This job started <Link to={pipelineHref(ctx, j.downstream)}>pipeline #{j.downstream.iid}</Link>
-                    {j.downstream.project_id === ctx.p.id ? "" : ` in ${j.downstream.project_path}`} ({j.downstream.status}).
-                  </div>
-                )}
-                {j.status === "pending" && !j.bridge && (
-                  <div className="alert">
-                    {j.builtin ? (
-                      <>Waiting for a Forgust runner: Forgust&apos;s own jobs run only on the instance&apos;s Forgust runners.</>
-                    ) : j.workflow_file ? (
-                      <>
-                        Waiting for a Forgust runner: jobs from <code>{j.workflow_file}</code> run only on Forgust runners.
-                      </>
-                    ) : (
-                      <>
-                        Waiting for a GitLab Runner: jobs from <code>.gitlab-ci.yml</code> run only on gitlab-runner, not on Forgust runners.
-                      </>
-                    )}{" "}
+                    Waiting for a runner{j.builtin ? <>: Forgust&apos;s own jobs run on the instance&apos;s runners</> : null}.{" "}
                     Make sure one with tags {j.tags.length ? j.tags.map((t) => `"${t}"`).join(", ") : "(none)"} is online in{" "}
                     <Link to={`${ctx.web}/-/settings/ci_cd`}>CI/CD settings</Link>.
                   </div>

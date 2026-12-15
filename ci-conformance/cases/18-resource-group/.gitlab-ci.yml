@@ -1,3 +1,0 @@
-deploy:
-  script: [deploy]
-  resource_group: production

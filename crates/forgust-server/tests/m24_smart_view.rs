@@ -68,7 +68,7 @@ async fn maps_kept(srv: &TestServer) -> Vec<(Option<i64>, String, String)> {
 /// says why; a report of another commit is refused; turned off, the maps go.
 #[sqlx::test(migrator = "forgust_db::MIGRATOR")]
 async fn a_job_maps_the_default_branch(pool: sqlx::PgPool) {
-    let srv = TestServer::start_with(pool, |c| c.ci.long_poll_secs = 1).await;
+    let srv = TestServer::start(pool).await;
     let owner = srv.user("olivia", false).await;
     let dev = srv.user("dave", false).await;
     let (_org, _sub, p) = org_project(&owner).await;
@@ -255,7 +255,7 @@ async fn a_job_maps_the_default_branch(pool: sqlx::PgPool) {
 /// among the people to ask.
 #[sqlx::test(migrator = "forgust_db::MIGRATOR")]
 async fn merge_requests_get_their_own_map(pool: sqlx::PgPool) {
-    let srv = TestServer::start_with(pool, |c| c.ci.long_poll_secs = 1).await;
+    let srv = TestServer::start(pool).await;
     let owner = srv.user("olivia", false).await;
     let dev = srv.user("dave", false).await;
     let (org, _sub, p) = org_project(&owner).await;
@@ -416,7 +416,7 @@ fn titles(history: &Value) -> Vec<&str> {
 /// undid are left out; turned off, the history goes.
 #[sqlx::test(migrator = "forgust_db::MIGRATOR")]
 async fn the_default_branch_keeps_its_history(pool: sqlx::PgPool) {
-    let srv = TestServer::start_with(pool, |c| c.ci.long_poll_secs = 1).await;
+    let srv = TestServer::start(pool).await;
     let owner = srv.user("olivia", false).await;
     let dev = srv.user("dave", false).await;
     let (org, _sub, p) = org_project(&owner).await;

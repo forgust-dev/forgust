@@ -6,9 +6,8 @@
 </p>
 
 A fast, self-hosted code forge written in Rust: Git hosting, code review, issues,
-CI/CD, a container registry and Pages in a single binary next to Postgres. Bring your
-existing pipelines and runners, import your projects, and keep your team's whole
-workflow on your own servers.
+CI/CD, a container registry and Pages in a single binary next to Postgres. Import your
+projects and keep your team's whole workflow on your own servers.
 
 [![CI](https://github.com/forgust-dev/forgust/actions/workflows/ci.yml/badge.svg)](https://github.com/forgust-dev/forgust/actions/workflows/ci.yml)
 [![Rust 1.100+](https://img.shields.io/badge/rust-1.100%2B-orange.svg)](https://www.rust-lang.org/)
@@ -113,7 +112,6 @@ Then open **http://localhost:8080**. To run it on a server:
 - A bot for `/label`, `/assign`, `/merge`…
 
 ### ⚙️ CI/CD
-- `.gitlab-ci.yml` on stock GitLab runners
 - [`.forgust/workflows`](crates/forgust-workflows/README.md) on [Forgust's runner](crates/forgust-runner/README.md)
 - Reusable functions (`func.yml`) from the repository or a registry, pinned to their digest
 - GitHub composite actions (`uses: owner/repo@ref`) from GitHub, a mirror on the instance or any forge, pinned to a commit

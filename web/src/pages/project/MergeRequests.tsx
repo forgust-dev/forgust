@@ -1062,7 +1062,7 @@ function MrJobs({ ctx, iid }: { ctx: Ctx; iid: number }) {
           {jobs.map((j) => (
             <li key={j.id}>
               <StatusIcon status={j.status} size={14} />
-              <Link className="grow ellipsis" to={j.bridge && j.downstream ? `/${j.downstream.project_path}/-/pipelines/${j.downstream.iid}` : `${ctx.web}/-/jobs/${j.id}`} title={`${j.name}: ${statusLabel(j.status)}`}>
+              <Link className="grow ellipsis" to={`${ctx.web}/-/jobs/${j.id}`} title={`${j.name}: ${statusLabel(j.status)}`}>
                 {j.name}
               </Link>
               <span className="faint small nowrap hide-narrow">{j.stage}</span>

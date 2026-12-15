@@ -22,7 +22,7 @@ env:
 
 # Jobs run side by side on GitHub-hosted runners, straight on the VM (no job
 # container): services are reached through their published ports on 127.0.0.1,
-# and the containers tests start (gitlab-runner, Renovate, skopeo, scanners) use
+# and the containers tests start (Renovate, skopeo, scanners) use
 # the host network, the tests' default.
 
 # `changes` tells what was touched, and the jobs it cannot affect are skipped. A
@@ -139,56 +139,6 @@ jobs:
         # without its tests side by side, not one after the other
         if: env.RUN == 'true'
         run: cargo test -p forgust-server ${{ matrix.shard == 1 && '--lib --bins' || '' }} $(.github/test-shard.sh ${{ matrix.shard }} 3)
-
-  runner-compat:
-    # a stock gitlab-runner (Docker executor) against Forgust, per supported
-    # version; also asserts the ADR-0008 pick-up (1 s) and cancel (5 s) targets.
-    # The runner and its job containers use the host network, so 127.0.0.1 is
-    # the test server for all of them. A pull request runs the newest runner only:
-    # the oldest supported one runs on main.
-    name: runner-compat (${{ matrix.runner }})
-    needs: changes
-    if: ${{ !cancelled() }}
-    runs-on: ubuntu-latest
-    strategy:
-      fail-fast: false
-      matrix:
-        runner: [v17.11.0, v19.5.3]
-        include:
-          - runner: v17.11.0
-            main_only: true
-    services:
-      postgres:
-        image: postgres:17
-        env:
-          POSTGRES_USER: forgust
-          POSTGRES_PASSWORD: forgust
-          POSTGRES_DB: forgust
-        ports: ["5432:5432"]
-        options: >-
-          --health-cmd "pg_isready -U forgust" --health-interval 2s --health-timeout 5s --health-retries 20
-    env:
-      RUN: ${{ needs.changes.outputs.rust != 'false' && (github.event_name == 'push' || !matrix.main_only) }}
-      DATABASE_URL: postgres://forgust:forgust@127.0.0.1:5432/forgust
-      FORGUST_TEST_RUNNER: gitlab/gitlab-runner:${{ matrix.runner }}
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        if: env.RUN == 'true'
-      - uses: dtolnay/rust-toolchain@d5e4d57b030548f435d0befec15ff413a2c60eff # 1.100
-        if: env.RUN == 'true'
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
-        if: env.RUN == 'true'
-        with:
-          shared-key: test
-          save-if: false
-      - name: Images
-        if: env.RUN == 'true'
-        run: |
-          pull() { for i in 1 2 3 4; do docker pull -q "$1" && return; sleep 15; done; return 1; }
-          pull alpine:3.20 && pull "$FORGUST_TEST_RUNNER"
-      - name: Real runner
-        if: env.RUN == 'true'
-        run: cargo test -p forgust-server --test m4_runner -- --nocapture
 
   forgust-runner:
     # Forgust's own runner, Docker executor, end to end (m29): a real engine, the

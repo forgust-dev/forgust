@@ -1,0 +1,16 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "WITH gone AS (DELETE FROM ci_runner_managers WHERE runner_id = $1)\n         UPDATE ci_runners SET token_hash = $2, token_last4 = $3,\n             contacted_at = NULL, public_key = NULL, key_registered_at = NULL\n         WHERE id = $1",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Int8",
+        "Bytea",
+        "Text"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "633299dcf6a1d2bbafb3d0390464daa4d4c0c9269b7d5a1a859a2d81a1ed276b"
+}

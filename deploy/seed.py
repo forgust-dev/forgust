@@ -3,12 +3,13 @@
 
     docker compose -f deploy/compose.demo.yml up -d --build && python3 deploy/seed.py
 
-Creates the first administrator, registers the compose runner, then users in every
-role, groups, projects with history (LFS, tags, releases; a monorepo for the Smart
+Creates the first administrator, registers the compose's Forgust runner, then users in
+every role, groups, projects with history (LFS, tags, releases; a monorepo for the Smart
 View; a README that uses all of Markdown), issues, merge requests in
 every state (review threads, suggestions, approvals, stacks, a conflict, a train),
-CI (artifacts, test reports, environments, services, child pipelines, registry
-images, schedules), webhooks, tokens and keys.
+CI workflows in .forgust/workflows (artifacts, test and coverage reports, environments
+and deployments, services, registry images, Pages, a release, schedules, manual jobs,
+path filters in a monorepo, security reports), webhooks, tokens and keys.
 
 SEED_HISTORY=1 adds twelve weeks of acme/shop's history for Analytics: past issues
 and merge requests with their pipelines, made now and dated back in the database
@@ -152,13 +153,16 @@ def bootstrap():
 
 
 def register_runner():
-    log("registering the compose runner (docker executor)")
+    log("registering the compose runner (Forgust runner, Docker executor)")
     # a runner is a credential: made from a browser session, not with a token
     r = SESSIONS["root"].post("/admin/runners", {"description": "compose docker runner", "run_untagged": True, "tags": ["docker"]})
-    compose("exec", "-T", "runner", "gitlab-runner", "register", "--non-interactive",
-            "--url", BASE, "--token", r["token"], "--name", "compose-runner",
-            "--executor", "docker", "--docker-image", "alpine:3.20", "--docker-pull-policy", "if-not-present")
-    compose("exec", "-T", "runner", "sed", "-i", "s/^concurrent = .*/concurrent = 4/", "/etc/gitlab-runner/config.toml")
+    # the token is spent here: register writes the config and the runner's key into the
+    # runner's volume, where the service waits for them before it runs (compose.demo.yml)
+    compose("run", "--rm", "-T", "--no-deps", "-e", f"FORGUST_RUNNER_TOKEN={r['token']}", "--entrypoint", "forgust-runner",
+            "runner", "register", "--url", BASE, "--name", "compose-runner")
+    compose("up", "-d", "runner")
+    wait_until("the runner to connect", lambda: any(x["id"] == r["id"] and x["status"] == "online"
+                                                     for x in SESSIONS["root"].get("/admin/runners")), timeout=120)
 
 
 # --------------------------------------------------------------------------- git
@@ -224,177 +228,174 @@ def png(w, h, seed):
 
 # --------------------------------------------------------------------------- shop
 
-SHOP_CI = r"""# Pipelines for merge requests, the default branch and tags.
-workflow:
-  name: '$CI_COMMIT_TITLE'
-  rules:
-    # as GitLab's `[skip ci]`
-    - if: $CI_COMMIT_MESSAGE =~ /\[skip ci\]/
-      when: never
-    - if: $CI_PIPELINE_SOURCE == "merge_request_event"
-    - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH
-    - if: $CI_COMMIT_TAG
-    - if: $CI_PIPELINE_SOURCE =~ /^(web|api|schedule|trigger)$/
+SHOP_CI = r"""# Pipelines for merge requests, the default branch, release tags, Run pipeline
+# (and the schedules of CI/CD > Schedules), and the API.
+name: ci
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  merge_request:
+  manual:
+    inputs:
+      NIGHTLY:
+        type: string
+        description: Set by the Nightly build schedule (CI/CD > Schedules)
+  api:
 
-stages: [build, test, package, deploy]
+defaults:
+  image: python:3.15
 
-default:
-  image: python:3.15-alpine
-  interruptible: true
-
-variables:
+env:
   PYTHONDONTWRITEBYTECODE: "1"
 
-# as on GitLab, jobs without rules run in branch and tag pipelines only: these
-# run in merge request pipelines too
-.every-pipeline:
-  rules:
-    - when: on_success
+jobs:
+  build:
+    steps:
+      - run: printf '\033[1;34m== building shop %s\033[0m\n' "$CI_COMMIT_SHORT_SHA"
+      - run: python -m compileall -q shop
+      - run: mkdir -p dist && tar czf "dist/shop-$CI_COMMIT_SHORT_SHA.tar.gz" shop README.md
+      - run: echo "BUILD_ID=$CI_PIPELINE_IID-$CI_COMMIT_SHORT_SHA" > build.env
+    artifacts:
+      paths: [dist/]
+      reports:
+        dotenv: build.env
+      expire-in: 1 week
 
-build:
-  extends: .every-pipeline
-  stage: build
-  script:
-    - printf '\033[1;34m== building shop %s\033[0m\n' "$CI_COMMIT_SHORT_SHA"
-    - python -m compileall -q shop
-    - mkdir -p dist && tar czf "dist/shop-$CI_COMMIT_SHORT_SHA.tar.gz" shop README.md
-    - echo "BUILD_ID=$CI_PIPELINE_IID-$CI_COMMIT_SHORT_SHA" > build.env
-  artifacts:
-    name: shop-$CI_COMMIT_REF_SLUG
-    paths: [dist/]
-    reports:
-      dotenv: build.env
-    expire_in: 1 week
+  unit:
+    needs: [build]
+    matrix:
+      shard: [1, 2]
+    steps:
+      - run: python ci/run_tests.py --shard "$CI_NODE_INDEX/$CI_NODE_TOTAL" --junit "report-$CI_NODE_INDEX.xml"
+    coverage: '/^Coverage: (\d+(?:\.\d+)?)%/'
+    artifacts:
+      when: always
+      reports:
+        junit: report-*.xml
 
-unit:
-  extends: .every-pipeline
-  stage: test
-  needs: [build]
-  parallel: 2
-  script:
-    - python ci/run_tests.py --shard "$CI_NODE_INDEX/$CI_NODE_TOTAL" --junit "report-$CI_NODE_INDEX.xml"
-  coverage: '/^Coverage: (\d+(?:\.\d+)?)%/'
-  artifacts:
-    when: always
-    reports:
-      junit: report-*.xml
+  lint:
+    steps:
+      - run: python ci/lint.py
+    allow-failure:
+      exit-codes: [3]
 
-lint:
-  extends: .every-pipeline
-  stage: test
-  needs: []
-  script:
-    - python ci/lint.py
-  allow_failure:
-    exit_codes: [3]
+  integration:
+    needs: [build]
+    services:
+      cache:
+        image: redis:7-alpine
+        health: { cmd: redis-cli ping }
+    steps:
+      - run: echo "testing build $BUILD_ID against redis"
+      - run: python ci/redis_ping.py cache 6379
 
-integration:
-  extends: .every-pipeline
-  stage: test
-  needs: [build]
-  services:
-    - name: redis:7-alpine
-      alias: cache
-  script:
-    - echo "testing build $BUILD_ID against redis"
-    - python ci/redis_ping.py cache 6379
+  nightly:
+    if: inputs.NIGHTLY != ''
+    needs: [build]
+    steps:
+      - run: echo "nightly checks of build $BUILD_ID"
 
-container-image:
-  stage: package
-  needs: [build, unit]
-  image:
-    name: gcr.io/go-containerregistry/crane:debug
-    entrypoint: [""]
-  script:
-    - crane auth login "$CI_REGISTRY" -u "$CI_REGISTRY_USER" -p "$CI_REGISTRY_PASSWORD"
-    - mkdir -p layer/app && tar xzf dist/*.tar.gz -C layer/app && tar cf layer.tar -C layer app
-    - crane append --insecure --platform linux/amd64 -b python:3.15-alpine -f layer.tar -t "$CI_REGISTRY_IMAGE:$CI_COMMIT_SHORT_SHA"
-    - crane tag --insecure "$CI_REGISTRY_IMAGE:$CI_COMMIT_SHORT_SHA" "${CI_COMMIT_TAG:-latest}"
-  rules:
-    - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH || $CI_COMMIT_TAG
+  container-image:
+    if: github.ref == 'refs/heads/main' || github.ref_type == 'tag'
+    needs: [build, unit]
+    image:
+      name: gcr.io/go-containerregistry/crane:debug
+      entrypoint: [""]
+    # no git in this image, and dist/ comes from build
+    checkout: false
+    steps:
+      - run: crane auth login "$CI_REGISTRY" -u "$CI_REGISTRY_USER" -p "$CI_REGISTRY_PASSWORD"
+      - run: mkdir -p layer/app && tar xzf dist/*.tar.gz -C layer/app && tar cf layer.tar -C layer app
+      - run: crane append --insecure --platform linux/amd64 -b python:3.15-alpine -f layer.tar -t "$CI_REGISTRY_IMAGE:$CI_COMMIT_SHORT_SHA"
+      - run: crane tag --insecure "$CI_REGISTRY_IMAGE:$CI_COMMIT_SHORT_SHA" "${CI_COMMIT_TAG:-latest}"
 
-docs:
-  stage: package
-  needs: []
-  trigger:
-    include: ci/docs.yml
-    strategy: depend
-  rules:
-    - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH
+  review:
+    if: github.event_name == 'merge_request'
+    needs: [build, unit, integration]
+    checkout: false
+    steps:
+      - run: echo "deploying !$CI_MERGE_REQUEST_IID ($CI_MERGE_REQUEST_SOURCE_BRANCH_NAME) to $CI_ENVIRONMENT_URL"
+    environment:
+      name: review/${{ github.head_ref }}
+      url: http://review.shop.example.com/${{ github.head_ref }}
+      on-stop: stop-review
+      auto-stop-in: 1 week
 
-review:
-  stage: deploy
-  script:
-    - echo "deploying !$CI_MERGE_REQUEST_IID ($CI_MERGE_REQUEST_SOURCE_BRANCH_NAME) to $CI_ENVIRONMENT_URL"
-  environment:
-    name: review/$CI_COMMIT_REF_SLUG
-    url: http://$CI_COMMIT_REF_SLUG.shop.example.com
-    on_stop: stop_review
-    auto_stop_in: 1 week
-  rules:
-    - if: $CI_PIPELINE_SOURCE == "merge_request_event" && $CI_MERGE_REQUEST_EVENT_TYPE != "merge_train"
+  stop-review:
+    if: github.event_name == 'merge_request'
+    needs: [review]
+    when: manual
+    allow-failure: true
+    checkout: false
+    steps:
+      - run: echo "stopping review/$CI_MERGE_REQUEST_SOURCE_BRANCH_NAME"
+    environment:
+      name: review/${{ github.head_ref }}
+      action: stop
 
-stop_review:
-  stage: deploy
-  script:
-    - echo "stopping review/$CI_COMMIT_REF_SLUG"
-  environment:
-    name: review/$CI_COMMIT_REF_SLUG
-    action: stop
-  rules:
-    - if: $CI_PIPELINE_SOURCE == "merge_request_event" && $CI_MERGE_REQUEST_EVENT_TYPE != "merge_train"
-      when: manual
-  allow_failure: true
+  staging:
+    if: github.ref == 'refs/heads/main'
+    needs: [build, unit, integration]
+    checkout: false
+    steps:
+      - run: echo "deploying build $BUILD_ID to staging"
+    environment:
+      name: staging
+      url: http://staging.shop.example.com
 
-staging:
-  stage: deploy
-  script:
-    - echo "deploying build $BUILD_ID to staging"
-  environment:
-    name: staging
-    url: http://staging.shop.example.com
-  rules:
-    - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH
+  production:
+    if: github.ref == 'refs/heads/main'
+    needs: [build, staging]
+    when: manual
+    manual-confirmation: Deploy this build to shop.example.com?
+    concurrency: production
+    checkout: false
+    steps:
+      - run: echo "deploying build $BUILD_ID to production (token $DEPLOY_TOKEN)"
+    environment:
+      name: production
+      url: https://shop.example.com
 
-production:
-  stage: deploy
-  needs: [staging]
-  resource_group: production
-  script:
-    - echo "deploying build $BUILD_ID to production (token $DEPLOY_TOKEN)"
-  environment:
-    name: production
-    url: https://shop.example.com
-  rules:
-    - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH
-      when: manual
-
-release:
-  stage: deploy
-  image: alpine:3.20
-  script:
-    - echo "releasing $CI_COMMIT_TAG"
   release:
-    tag_name: $CI_COMMIT_TAG
-    name: Shop $CI_COMMIT_TAG
-    description: Released by the pipeline of $CI_COMMIT_TAG.
-  rules:
-    - if: $CI_COMMIT_TAG =~ /^v\d+\.\d+\.\d+-rc/
+    if: github.ref_type == 'tag' && matches(github.ref_name, '^v\d+\.\d+\.\d+-rc')
+    needs: [build, unit]
+    image: alpine:3.20
+    checkout: false
+    steps:
+      - run: echo "releasing $CI_COMMIT_TAG"
+    release:
+      tag-name: ${{ github.ref_name }}
+      name: Shop ${{ github.ref_name }}
+      description: Released by the pipeline of ${{ github.ref_name }}.
 """
 
-SHOP_DOCS_CI = """docs-build:
-  image: alpine:3.20
-  script:
-    - echo "building the docs of $CI_PROJECT_PATH (parent pipeline $CI_PARENT_PIPELINE_ID)"
-    - mkdir -p public && cp docs/*.md public/
-  artifacts:
-    paths: [public/]
+SHOP_DOCS_CI = """# The docs, when they change on main: the project's Pages site, and a weekly
+# link check.
+name: docs
+on:
+  push:
+    branches: [main]
+    paths: ["docs/**"]
+  schedule:
+    - cron: "0 6 * * 1"
+      timezone: Europe/Paris
 
-docs-linkcheck:
-  image: alpine:3.20
-  needs: [docs-build]
-  script:
-    - ls public
+defaults:
+  image: buildpack-deps:trixie-scm
+
+jobs:
+  docs-build:
+    steps:
+      - run: echo "building the docs of $CI_PROJECT_PATH"
+      - run: mkdir -p public && cp docs/*.md public/
+    pages: true
+
+  docs-linkcheck:
+    needs: [docs-build]
+    checkout: false
+    steps:
+      - run: ls public
 """
 
 RUN_TESTS = '''"""Run the unit tests (one shard of them) and write a JUnit report."""
@@ -636,11 +637,11 @@ def seed_shop(apis, ids, acme):
                                          "pyproject.toml": '[project]\nname = "shop"\nversion = "1.0.0"\ndescription = "The Acme web shop: cart, pricing, checkout"\nrequires-python = ">=3.12"\n'})
     r.commit("carol", "Add the cart", {"shop/__init__.py": "", "shop/cart.py": CART_V1, "tests/__init__.py": "", "tests/test_cart.py": TEST_CART})
     r.commit("bob", "Add pricing with VAT", {"shop/pricing.py": PRICING, "tests/test_pricing.py": TEST_PRICING})
-    r.commit("bob", "Add CI: build, tests, deploys", {".gitlab-ci.yml": SHOP_CI, "ci/run_tests.py": RUN_TESTS, "ci/lint.py": LINT,
-                                                      "ci/redis_ping.py": REDIS_PING, "ci/docs.yml": SHOP_DOCS_CI})
+    r.commit("bob", "Add CI: build, tests, deploys", {".forgust/workflows/ci.yml": SHOP_CI, ".forgust/workflows/docs.yml": SHOP_DOCS_CI,
+                                                      "ci/run_tests.py": RUN_TESTS, "ci/lint.py": LINT, "ci/redis_ping.py": REDIS_PING})
     r.commit("alice", "Write the README and add the logo", {"README.md": SHOP_README, "assets/logo.png": png(160, 160, 1),
                                                            "docs/index.md": "# Shop docs\n\nSee the README.\n"})
-    r.commit("alice", "Add CODEOWNERS", {"CODEOWNERS": "* @alice\n/shop/pricing.py @bob\n/shop/cart.py @carol\n/ci/ @bob\n"})
+    r.commit("alice", "Add CODEOWNERS", {"CODEOWNERS": "* @alice\n/shop/pricing.py @bob\n/shop/cart.py @carol\n/ci/ @bob\n/.forgust/ @bob\n"})
     r.commit("alice", "Add the license and community files", COMMUNITY_FILES)
     v100 = r.commit("carol", "Cart: keep the order items were added in", {"shop/cart.py": CART_V1.replace("    def remove", "    def skus(self) -> list[str]:\n        return [i.sku for i in self.items]\n\n    def remove")})
     r.git("tag", "-a", "v1.0.0", "-m", "Shop 1.0.0", env={"GIT_COMMITTER_NAME": "Bob Nguyen", "GIT_COMMITTER_EMAIL": email("bob")})
@@ -652,7 +653,7 @@ def seed_shop(apis, ids, acme):
     git_main = r.git("rev-parse", "HEAD")
 
     log("acme/shop: settings, variables, protection, approvals, webhooks")
-    alice.put(f"/projects/{pid}/ci/settings", {"ci_config_path": ".gitlab-ci.yml", "default_git_depth": 20, "default_timeout_secs": 3600,
+    alice.put(f"/projects/{pid}/ci/settings", {"default_git_depth": 20, "default_timeout_secs": 3600,
                                                 "instance_runners_enabled": True, "job_token_scope_enabled": True,
                                                 "merge_trains_enabled": True, "only_merge_if_pipeline_succeeds": True,
                                                 "auto_cancel_redundant": True})
@@ -835,7 +836,7 @@ def seed_others(apis, ids, acme, platform, partners, shop):
                                     "src/server.js": "import express from 'express'\n\nconst app = express()\napp.get('/health', (_, res) => res.json({ ok: true }))\napp.listen(3000)\n",
                                     "test/health.test.js": "import { test } from 'node:test'\nimport assert from 'node:assert'\n\ntest('adds', () => assert.equal(1 + 1, 2))\n",
                                     "Dockerfile": "FROM node:18.20.0-alpine\nWORKDIR /app\nCOPY . .\nRUN npm ci --omit=dev\nCMD [\"node\", \"src/server.js\"]\n",
-                                    ".gitlab-ci.yml": "test:\n  image: node:22-alpine\n  script:\n    - node --test\n",
+                                    ".forgust/workflows/ci.yml": "on: push\njobs:\n  test:\n    image: node:22\n    steps:\n      - run: node --test\n",
                                     "README.md": "# Acme API\n\nTurn on *Settings → Dependency updates* to get Renovate merge requests.\n"})
     r.commit("alice", "Add a rate limiter", {"src/limit.js": "export const limit = (n) => (req, res, next) => next()\n"})
     r.push("main")
@@ -848,7 +849,8 @@ def seed_others(apis, ids, acme, platform, partners, shop):
     r.commit("alice", "Terraform skeleton", {"main.tf": 'terraform {\n  required_version = ">= 1.6"\n}\n\nmodule "shop" {\n  source = "./modules/app"\n  name   = "shop"\n}\n',
                                              "modules/app/main.tf": 'variable "name" {}\n\noutput "url" {\n  value = "https://${var.name}.example.com"\n}\n',
                                              "README.md": "# Infra\n\n`terraform plan` runs in CI.\n",
-                                             ".gitlab-ci.yml": "plan:\n  image: alpine:3.20\n  script:\n    - echo 'terraform plan (demo)'\n    - grep -c module main.tf\n"})
+                                             ".forgust/workflows/ci.yml": "on: push\njobs:\n  plan:\n    image: buildpack-deps:trixie-scm\n    steps:\n"
+                                                                           "      - run: echo 'terraform plan (demo)'\n      - run: grep -c module main.tf\n"})
     r.push("main")
     key = WORK / "deploy_key"
     sh("ssh-keygen", "-q", "-t", "ed25519", "-N", "", "-C", "infra-deploy", "-f", str(key))
@@ -873,7 +875,7 @@ def seed_others(apis, ids, acme, platform, partners, shop):
     r.push("main")
     p5 = frank.post("/projects", {"name": "Sandbox", "path": "sandbox", "visibility": "public", "description": "Frank tries things."})
     r = Repo("sandbox", "frank", frank.token, "frank/sandbox")
-    r.commit("frank", "Hello", {"hello.sh": "#!/bin/sh\necho hello\n", ".gitlab-ci.yml": "hello:\n  image: alpine:3.20\n  script: [sh hello.sh]\n"})
+    r.commit("frank", "Hello", {"hello.sh": "#!/bin/sh\necho hello\n", ".forgust/workflows/ci.yml": "on: push\njobs:\n  hello:\n    image: buildpack-deps:trixie-scm\n    steps: [{ run: sh hello.sh }]\n"})
     r.push("main")
 
     log("sharing: acme/shop with the partners group (Reporter)")
@@ -960,76 +962,63 @@ services:
     command: server /data
 """
 
-MARKET_CI = """# Each part is tested and built when its files change (rules: changes, some
-# through extends): the Smart View shows each job on its part.
-stages: [test, build]
+MARKET_CI = """# Each part is tested and built when its files change (the jobs' `paths:`):
+# the Smart View shows each job on its part. A newer push to the same branch
+# or merge request cancels the pipeline that's running.
+name: parts
+on: [push, merge_request]
+concurrency:
+  group: parts-${{ github.ref }}
+  cancel-in-progress: true
 
-default:
-  image: alpine:3.20
+defaults:
+  image: buildpack-deps:trixie-scm
 
-.rust:
-  rules:
-    - changes: ["services/api/**/*", "crates/**/*", "Cargo.toml"]
+jobs:
+  api-test:
+    paths: ["services/api/**", "crates/**", "Cargo.toml"]
+    steps:
+      - run: echo "cargo test --workspace (demo)"
 
-api-test:
-  stage: test
-  extends: .rust
-  script:
-    - echo "cargo test --workspace (demo)"
+  schema-check:
+    paths: ["crates/store/migrations/**"]
+    steps:
+      - run: echo "the migrations apply to an empty database (demo)"
 
-schema-check:
-  stage: test
-  script:
-    - echo "the migrations apply to an empty database (demo)"
-  rules:
-    - changes: ["crates/store/migrations/**/*"]
+  ui-test:
+    paths: ["packages/ui/**"]
+    steps:
+      - run: echo "npm test -w packages/ui (demo)"
 
-ui-test:
-  stage: test
-  script:
-    - echo "npm test -w packages/ui (demo)"
-  rules:
-    - changes: ["packages/ui/**/*"]
+  worker-test:
+    paths: ["services/worker/**"]
+    steps:
+      - run: echo "go test ./... (demo)"
+      - run: |
+          echo "--- FAIL: TestRetryBackoff (0.02s)"
+          echo "    orders_test.go:18: backoff after 3 tries = 8s, want 4s"
+          exit 1
 
-worker-test:
-  stage: test
-  script:
-    - echo "go test ./... (demo)"
-    - 'echo "--- FAIL: TestRetryBackoff (0.02s)"'
-    - 'echo "    orders_test.go:18: backoff after 3 tries = 8s, want 4s"'
-    - exit 1
-  rules:
-    - changes: ["services/worker/**/*"]
+  indexer-test:
+    paths: ["services/indexer/**"]
+    steps:
+      - run: echo "pytest (demo)"
 
-indexer-test:
-  stage: test
-  script:
-    - echo "pytest (demo)"
-  rules:
-    - changes: ["services/indexer/**/*"]
+  api-image:
+    needs: [api-test]
+    paths: ["services/api/**", "crates/**", "Cargo.toml"]
+    steps:
+      - run: echo "docker build -f services/api/Dockerfile . (demo)"
 
-api-image:
-  stage: build
-  extends: .rust
-  needs: [api-test]
-  script:
-    - echo "docker build -f services/api/Dockerfile . (demo)"
+  storefront-build:
+    paths: ["apps/storefront/**", "packages/**"]
+    steps:
+      - run: echo "npm run build -w apps/storefront (demo)"
 
-storefront-build:
-  stage: build
-  needs: []
-  script:
-    - echo "npm run build -w apps/storefront (demo)"
-  rules:
-    - changes: ["apps/storefront/**/*", "packages/**/*"]
-
-backoffice-build:
-  stage: build
-  needs: []
-  script:
-    - echo "npm run build -w apps/backoffice (demo)"
-  rules:
-    - changes: ["apps/backoffice/**/*"]
+  backoffice-build:
+    paths: ["apps/backoffice/**"]
+    steps:
+      - run: echo "npm run build -w apps/backoffice (demo)"
 """
 
 MARKET_ASSAY = """# The Smart View's corrections: names to read, and what no file says.
@@ -1332,41 +1321,43 @@ export const url = new gcp.cloudrunv2.Service(`api-${pulumi.getStack()}`, {
 }
 
 # a job for each, on its files: the Smart View shows it on the block
-MARKET_CI_DEPLOY = """
-helm-lint:
-  stage: test
-  script:
-    - echo "helm lint deploy/helm/* (demo)"
-  rules:
-    - changes: ["deploy/helm/**/*"]
+MARKET_CI_DEPLOY = """# What deploys the marketplace: linted and planned when it changes, a job for
+# each tool on its own files (the Smart View shows it on the block).
+name: deploy
+on:
+  push:
+    paths: ["deploy/**", "infra/**"]
+  merge_request:
+    paths: ["deploy/**", "infra/**"]
 
-kustomize-build:
-  stage: test
-  script:
-    - echo "kustomize build deploy/k8s/overlays/production (demo)"
-  rules:
-    - changes: ["deploy/k8s/**/*"]
+defaults:
+  image: buildpack-deps:trixie-scm
 
-ansible-lint:
-  stage: test
-  script:
-    - echo "ansible-lint deploy/ansible (demo)"
-  rules:
-    - changes: ["deploy/ansible/**/*"]
+jobs:
+  helm-lint:
+    paths: ["deploy/helm/**"]
+    steps:
+      - run: echo "helm lint deploy/helm/* (demo)"
 
-terraform-plan:
-  stage: test
-  script:
-    - echo "terraform plan (demo)"
-  rules:
-    - changes: ["infra/terraform/**/*"]
+  kustomize-build:
+    paths: ["deploy/k8s/**"]
+    steps:
+      - run: echo "kustomize build deploy/k8s/overlays/production (demo)"
 
-pulumi-preview:
-  stage: test
-  script:
-    - echo "pulumi preview --stack production (demo)"
-  rules:
-    - changes: ["infra/pulumi/**/*"]
+  ansible-lint:
+    paths: ["deploy/ansible/**"]
+    steps:
+      - run: echo "ansible-lint deploy/ansible (demo)"
+
+  terraform-plan:
+    paths: ["infra/terraform/**"]
+    steps:
+      - run: echo "terraform plan (demo)"
+
+  pulumi-preview:
+    paths: ["infra/pulumi/**"]
+    steps:
+      - run: echo "pulumi preview --stack production (demo)"
 """
 
 MARKET_README_DEPLOY = """
@@ -1443,7 +1434,7 @@ def market_deploy(r):
     r.commit("bob", "deploy: two replicas more for the API",
              {"deploy/helm/marketplace/values.yaml": MARKET_HELM["deploy/helm/marketplace/values.yaml"].replace("replicas: 3", "replicas: 5", 1)})
     r.commit("bob", "CI: lint and plan what deploys, when it changes",
-             {".gitlab-ci.yml": MARKET_CI + MARKET_CI_DEPLOY, "README.md": MARKET_README.replace("\nSee [docs", MARKET_README_DEPLOY + "\nSee [docs", 1),
+             {".forgust/workflows/deploy.yml": MARKET_CI_DEPLOY, "README.md": MARKET_README.replace("\nSee [docs", MARKET_README_DEPLOY + "\nSee [docs", 1),
               "CODEOWNERS": MARKET_CODEOWNERS + "/deploy/helm/ @bob\n/deploy/k8s/ @frank\n/deploy/ansible/ @alice\n/infra/ @alice\n"})
 
 
@@ -1517,7 +1508,7 @@ def market_history(r):
     r.commit("carol", "storefront: an image", {"apps/storefront/Dockerfile": "FROM node:22-alpine AS build\nWORKDIR /src\nCOPY package.json ./\nCOPY packages packages\nCOPY apps/storefront apps/storefront\nRUN npm install && npm run build -w apps/storefront\n\nFROM nginx:1.27-alpine\nCOPY --from=build /src/apps/storefront/dist /usr/share/nginx/html\n"})
     r.commit("frank", "worker: an image", {"services/worker/Dockerfile": "FROM golang:1.24-alpine AS build\nWORKDIR /src\nCOPY . .\nRUN go build -o /out/worker ./cmd/worker\n\nFROM alpine:3.20\nCOPY --from=build /out/worker /usr/local/bin/worker\nCMD [\"worker\"]\n"})
     r.commit("alice", "indexer: an image", {"services/indexer/Dockerfile": "FROM python:3.13-slim\nWORKDIR /app\nCOPY . .\nRUN pip install --no-cache-dir .\nCMD [\"market-indexer\"]\n"})
-    r.commit("bob", "CI: test and build each part when it changes", {".gitlab-ci.yml": MARKET_CI})
+    r.commit("bob", "CI: test and build each part when it changes", {".forgust/workflows/parts.yml": MARKET_CI})
     r.commit("alice", "CODEOWNERS, and names for the Smart View", {"CODEOWNERS": MARKET_CODEOWNERS, "assay.toml": MARKET_ASSAY})
     r.commit("erin", "docs: how the parts fit", {"docs/architecture.md": "# Architecture\n\nThe apps call the API; the API writes orders, the worker ships them, the indexer\nfeeds search. Open the project's Smart View for the map.\n"})
     r.commit("frank", "worker: a dead-letter queue", {"services/worker/internal/orders/dead.go": "package orders\n\n// DeadLetter parks an event that failed too often.\nfunc DeadLetter() {}\n"})
@@ -2134,21 +2125,23 @@ def seed_steady(apis, acme):
     return p["id"]
 
 
-SECURITY_JOB = """
-# Demo security reports: canned GitLab-format reports, so the Security
+SECURITY_CI = """# Demo security reports: canned GitLab-format reports, so the Security
 # tab has findings without running scanners. Turn on Settings > Security
 # scanning for real ones.
-security-report:
-  stage: test
-  needs: []
-  script:
-    - cp ci/security/*.json .
-  artifacts:
-    reports:
-      sast: gl-sast-report.json
-      dependency_scanning: gl-dependency-scanning-report.json
-  rules:
-    - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH
+name: security
+on:
+  push:
+    branches: [main]
+
+jobs:
+  security-report:
+    image: buildpack-deps:trixie-scm
+    steps:
+      - run: cp ci/security/*.json .
+    artifacts:
+      reports:
+        sast: gl-sast-report.json
+        dependency-scanning: gl-dependency-scanning-report.json
 """
 
 SECURITY_SAST = {
@@ -2193,14 +2186,10 @@ def seed_security(apis, shop):
     """The shop's main branch uploads (canned) security reports."""
     alice = apis["alice"]
     log("security: acme/shop uploads demo SAST and dependency reports")
-    ci = alice.call("GET", f"/api/v4/projects/{shop}/repository/files/.gitlab-ci.yml/raw?ref=main")
-    ci = ci.decode() if isinstance(ci, bytes) else str(ci)
-    if "security-report:" not in ci:
-        ci = ci.rstrip("\n") + "\n" + SECURITY_JOB
     alice.post(f"/projects/{shop}/repository/commits", {
         "branch": "main", "commit_message": "CI: demo security reports",
         "actions": [
-            {"action": "update", "file_path": ".gitlab-ci.yml", "content": ci},
+            {"action": "create", "file_path": ".forgust/workflows/security.yml", "content": SECURITY_CI},
             {"action": "create", "file_path": "requirements.txt", "content": "requests==2.25.0\njinja2==3.1.2\n"},
             {"action": "create", "file_path": "ci/security/gl-sast-report.json", "content": json.dumps(SECURITY_SAST, indent=2)},
             {"action": "create", "file_path": "ci/security/gl-dependency-scanning-report.json", "content": json.dumps(SECURITY_DEPS, indent=2)},
@@ -2359,9 +2348,9 @@ def seed_history(apis, pid, r):
         else:
             apis[approver].post(f"/projects/{pid}/merge_requests/{iid}/approve")
             try:
-                # no main pipeline: twelve of them would take longer than the rest of the seed
+                # each merge runs main's pipeline (deployed to staging), which backdate moves with it
                 apis[author].post(f"/projects/{pid}/merge_requests/{iid}/merge", {"method": "merge", "remove_source_branch": True,
-                                                                                  "message": f"Merge !{iid} [skip ci]"})
+                                                                                  "message": f"Merge !{iid}"})
             except ApiError as e:
                 print(f"   !{iid} not merged ({p['status']}): {e}")
         plan.append(("m", iid, days, random.randint(25, 20 * 60), random.randint(20 * 60, 4 * 24 * 60)))
@@ -2369,7 +2358,7 @@ def seed_history(apis, pid, r):
     log("acme/shop history: waiting for every pipeline to end")
     active = f"SELECT count(*) FROM ci_pipelines WHERE project_id = {int(pid)} AND status IN ('created', 'waiting_for_resource', 'preparing', 'pending', 'running')"
     try:
-        wait_until("the shop's pipelines", lambda: psql(active) == "0", timeout=1800, every=10)
+        wait_until("the shop's pipelines", lambda: psql(active) == "0", timeout=3600, every=10)
     finally:
         alice.put(f"/projects/{pid}/ci/settings", settings)
 
@@ -2460,8 +2449,6 @@ SELECT c.id, pg_temp.f(o.merged_at, o.t0, o.k, o.t1, o.start, o.answer, o.span) 
   FROM ci_pipelines c JOIN merge_requests m ON m.merge_commit_sha = c.sha AND m.project_id = c.project_id
   JOIN mo o ON o.id = m.id
  WHERE c.project_id = :pid AND c.merge_request_id IS NULL AND NOT c.tag AND o.merged_at IS NOT NULL;
--- and their child pipelines
-INSERT INTO po SELECT c.id, po.shift FROM ci_pipelines c JOIN ci_builds b ON b.id = c.upstream_build_id JOIN po ON po.id = b.pipeline_id;
 
 UPDATE merge_requests m SET created_at = pg_temp.f(m.created_at, o.t0, o.k, o.t1, o.start, o.answer, o.span),
                             updated_at = pg_temp.f(m.updated_at, o.t0, o.k, o.t1, o.start, o.answer, o.span),

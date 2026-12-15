@@ -657,8 +657,8 @@ impl Source for GitLab {
         }
         if let Some(branch) = &p.default_branch {
             let file = format!("{base}/repository/files/{}/raw", urlencode(".gitlab-ci.yml"));
-            if let Some(yaml) = self.http.get_text(&file, &[("ref", branch)]).await? {
-                w.extend(super::ci_warnings(&yaml));
+            if self.http.get_text(&file, &[("ref", branch)]).await?.is_some() {
+                w.push(super::GITLAB_CI_WARNING.into());
             }
         }
         Ok(r)

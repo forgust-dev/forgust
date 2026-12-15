@@ -177,7 +177,7 @@ export function VariablesPanel({ base }: { base: string }) {
 function Pipelines({ ctx }: { ctx: Ctx }) {
   const q = useCiSettings(ctx.p.id);
   return (
-    <Section id="pipelines" title="Pipelines" description="Where the pipeline configuration lives, how long a job may run, how deep it clones, and what happens to older pipelines.">
+    <Section id="pipelines" title="Pipelines" description="How long a job may run, how deep it clones, and what happens to older pipelines.">
       <Q q={q}>{(s) => <PipelinesForm ctx={ctx} initial={s} />}</Q>
     </Section>
   );
@@ -186,7 +186,6 @@ function Pipelines({ ctx }: { ctx: Ctx }) {
 function PipelinesForm({ ctx, initial }: { ctx: Ctx; initial: S["ProjectCiSettings"] }) {
   const qc = useQueryClient();
   const form = useSaved({
-    ci_config_path: initial.ci_config_path,
     default_timeout_secs: initial.default_timeout_secs,
     default_git_depth: initial.default_git_depth,
     auto_cancel_redundant: initial.auto_cancel_redundant,
@@ -211,9 +210,6 @@ function PipelinesForm({ ctx, initial }: { ctx: Ctx; initial: S["ProjectCiSettin
     <form className="stack" onSubmit={save}>
       <ErrorBox error={error} />
       <div className="grid2">
-        <Field label="CI/CD configuration file">
-          <input value={s.ci_config_path} onChange={(e) => form.set({ ...s, ci_config_path: e.target.value })} />
-        </Field>
         <Field label="Job timeout (minutes)">
           <input type="number" min={10} value={Math.round(s.default_timeout_secs / 60)} onChange={(e) => form.set({ ...s, default_timeout_secs: Number(e.target.value) * 60 })} />
         </Field>
@@ -224,7 +220,7 @@ function PipelinesForm({ ctx, initial }: { ctx: Ctx; initial: S["ProjectCiSettin
       <label className="check">
         <input type="checkbox" checked={s.auto_cancel_redundant} onChange={(e) => form.set({ ...s, auto_cancel_redundant: e.target.checked })} />
         <span>
-          Cancel older pipelines of a branch when a pipeline for a newer commit starts (jobs marked <code>interruptible</code>, and jobs not started yet)
+          Cancel older pipelines of a branch when a pipeline for a newer commit starts, unless one of their jobs has started
         </span>
       </label>
       <SaveRow dirty={form.dirty} busy={busy} saved={form.saved} />

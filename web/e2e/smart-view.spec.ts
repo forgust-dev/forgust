@@ -70,7 +70,7 @@ test("the Smart View maps the code into blocks and tells what each needs", async
       const sha = jobVar(job, "CI_COMMIT_SHA")!;
       const report = { ...REPORT, commit: sha, map: { ...REPORT.map, commit: sha }, history: history(sha) };
       await forgust.upload(job, "smart_view", Buffer.from(JSON.stringify(report)));
-      forgust.finish(job, "success");
+      await forgust.finish(job, "success");
       await settled(job.id);
       return sha;
     };
@@ -143,7 +143,7 @@ test("the Smart View maps the code into blocks and tells what each needs", async
       actions: [{ action: "update", file_path: "README.md", content: "# Map\n\nMapped again, then not.\n" }],
     });
     const failed = await takeJob();
-    forgust.finish(failed, "failed");
+    await forgust.finish(failed, "failed");
     await settled(failed.id);
     const unmapped = page.getByRole("alert").filter({ hasText: "could not be mapped" });
     await expect(unmapped).toContainText(`The commit ${jobVar(failed, "CI_COMMIT_SHA")!.slice(0, 8)} could not be mapped (pipeline #`);

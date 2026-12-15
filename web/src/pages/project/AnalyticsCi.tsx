@@ -158,7 +158,7 @@ export function CiTab({ scope, days }: { scope: Scope; days: Period }) {
                 {scope.ctx && <CriticalPath ctx={scope.ctx} iid={c.latest_default_pipeline_iid} />}
               </div>
               <p className="small faint" style={{ margin: 0 }}>
-                Forgust&apos;s own pipelines (dependency updates, scanners, AI review) and child pipelines are not counted; a retried job counts by its latest attempt. Job logs are
+                Forgust&apos;s own pipelines (dependency updates, scanners, AI review) are not counted; a retried job counts by its latest attempt. Job logs are
                 not counted in the artifacts.
               </p>
             </>

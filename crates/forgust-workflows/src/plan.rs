@@ -201,7 +201,7 @@ pub struct PlannedReleaseLink {
 }
 
 /// A job's environment, as the server's deployments take it (GitLab's fields).
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
 pub struct PlannedEnvironment {
     pub name: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]

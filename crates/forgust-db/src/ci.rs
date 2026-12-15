@@ -16,7 +16,6 @@ pub const TRACE_CHUNK: i64 = 128 * 1024;
 #[derive(Debug, Clone, Serialize, utoipa::ToSchema)]
 pub struct ProjectCiSettings {
     pub project_id: i64,
-    pub ci_config_path: String,
     pub instance_runners_enabled: bool,
     pub default_timeout_secs: i32,
     pub default_git_depth: i32,
@@ -37,7 +36,6 @@ impl ProjectCiSettings {
     pub fn defaults(project_id: i64) -> Self {
         ProjectCiSettings {
             project_id,
-            ci_config_path: ".gitlab-ci.yml".into(),
             instance_runners_enabled: true,
             default_timeout_secs: 3600,
             default_git_depth: 20,
@@ -54,7 +52,7 @@ impl ProjectCiSettings {
 pub async fn settings(e: impl PgExecutor<'_>, project_id: i64) -> Result<ProjectCiSettings> {
     Ok(sqlx::query_as!(
         ProjectCiSettings,
-        "SELECT project_id, ci_config_path, instance_runners_enabled, default_timeout_secs, default_git_depth,
+        "SELECT project_id, instance_runners_enabled, default_timeout_secs, default_git_depth,
                 only_merge_if_pipeline_succeeds, job_token_scope_enabled, auto_cancel_redundant, merge_trains_enabled,
                 block_new_security_findings
          FROM ci_project_settings WHERE project_id = $1",
@@ -67,15 +65,14 @@ pub async fn settings(e: impl PgExecutor<'_>, project_id: i64) -> Result<Project
 
 pub async fn update_settings(e: impl PgExecutor<'_>, s: &ProjectCiSettings) -> Result<()> {
     sqlx::query!(
-        "INSERT INTO ci_project_settings (project_id, ci_config_path, instance_runners_enabled, default_timeout_secs, default_git_depth,
+        "INSERT INTO ci_project_settings (project_id, instance_runners_enabled, default_timeout_secs, default_git_depth,
                                           only_merge_if_pipeline_succeeds, job_token_scope_enabled, auto_cancel_redundant,
                                           merge_trains_enabled, block_new_security_findings)
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
-         ON CONFLICT (project_id) DO UPDATE SET ci_config_path = $2, instance_runners_enabled = $3, default_timeout_secs = $4,
-             default_git_depth = $5, only_merge_if_pipeline_succeeds = $6, job_token_scope_enabled = $7, auto_cancel_redundant = $8,
-             merge_trains_enabled = $9, block_new_security_findings = $10",
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
+         ON CONFLICT (project_id) DO UPDATE SET instance_runners_enabled = $2, default_timeout_secs = $3,
+             default_git_depth = $4, only_merge_if_pipeline_succeeds = $5, job_token_scope_enabled = $6, auto_cancel_redundant = $7,
+             merge_trains_enabled = $8, block_new_security_findings = $9",
         s.project_id,
-        s.ci_config_path,
         s.instance_runners_enabled,
         s.default_timeout_secs,
         s.default_git_depth,
@@ -109,29 +106,9 @@ pub struct Runner {
     pub maximum_timeout_secs: Option<i32>,
     pub created_at: DateTime<Utc>,
     pub contacted_at: Option<DateTime<Utc>>,
-    pub runner_type: RunnerType,
-}
-
-/// Which runner software a runner is, and so which pipelines it takes.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, serde::Deserialize, sqlx::Type, utoipa::ToSchema)]
-#[sqlx(type_name = "text", rename_all = "lowercase")]
-#[serde(rename_all = "lowercase")]
-pub enum RunnerType {
-    /// gitlab-runner, for `.gitlab-ci.yml` pipelines; also a runner whose
-    /// token is not used yet.
-    Gitlab,
-    /// Registered with forgust-runner, for `.forgust/workflows` pipelines.
-    Forgust,
-}
-
-impl RunnerType {
-    /// As stored (`ci_runners.runner_type`, `ci_pending_jobs.runner_type`).
-    pub fn as_str(self) -> &'static str {
-        match self {
-            RunnerType::Gitlab => "gitlab",
-            RunnerType::Forgust => "forgust",
-        }
-    }
+    /// A forgust-runner registered with the token (its key proves it on
+    /// every connection); until then the token is waiting to be used.
+    pub registered: bool,
 }
 
 /// An executor of a Forgust runner's machine and its slots, as it last said.
@@ -193,7 +170,7 @@ pub async fn runner_by_token(e: impl PgExecutor<'_>, hash: &[u8]) -> Result<Opti
     sqlx::query_as!(
         Runner,
         "SELECT id, kind, group_id, project_id, description, token_last4, tags, run_untagged, protected_only, paused,
-                maximum_timeout_secs, created_at, contacted_at, runner_type AS \"runner_type: RunnerType\"
+                maximum_timeout_secs, created_at, contacted_at, public_key IS NOT NULL AS \"registered!\"
          FROM ci_runners WHERE token_hash = $1",
         hash
     )
@@ -205,7 +182,7 @@ pub async fn runner(e: impl PgExecutor<'_>, id: i64) -> Result<Option<Runner>> {
     sqlx::query_as!(
         Runner,
         "SELECT id, kind, group_id, project_id, description, token_last4, tags, run_untagged, protected_only, paused,
-                maximum_timeout_secs, created_at, contacted_at, runner_type AS \"runner_type: RunnerType\"
+                maximum_timeout_secs, created_at, contacted_at, public_key IS NOT NULL AS \"registered!\"
          FROM ci_runners WHERE id = $1",
         id
     )
@@ -219,7 +196,7 @@ pub async fn runners_for_project(e: impl PgExecutor<'_>, project_id: i64) -> Res
     sqlx::query_as!(
         Runner,
         "SELECT r.id, r.kind, r.group_id, r.project_id, r.description, r.token_last4, r.tags, r.run_untagged, r.protected_only,
-                r.paused, r.maximum_timeout_secs, r.created_at, r.contacted_at, r.runner_type AS \"runner_type: RunnerType\"
+                r.paused, r.maximum_timeout_secs, r.created_at, r.contacted_at, r.public_key IS NOT NULL AS \"registered!\"
          FROM ci_runners r, projects p JOIN namespaces n ON n.id = p.namespace_id
          LEFT JOIN ci_project_settings s ON s.project_id = p.id
          WHERE p.id = $1
@@ -237,7 +214,7 @@ pub async fn runners_of_group(e: impl PgExecutor<'_>, group_id: i64) -> Result<V
     sqlx::query_as!(
         Runner,
         "SELECT id, kind, group_id, project_id, description, token_last4, tags, run_untagged, protected_only, paused,
-                maximum_timeout_secs, created_at, contacted_at, runner_type AS \"runner_type: RunnerType\"
+                maximum_timeout_secs, created_at, contacted_at, public_key IS NOT NULL AS \"registered!\"
          FROM ci_runners WHERE group_id = $1 ORDER BY id",
         group_id
     )
@@ -249,7 +226,7 @@ pub async fn instance_runners(e: impl PgExecutor<'_>) -> Result<Vec<Runner>> {
     sqlx::query_as!(
         Runner,
         "SELECT id, kind, group_id, project_id, description, token_last4, tags, run_untagged, protected_only, paused,
-                maximum_timeout_secs, created_at, contacted_at, runner_type AS \"runner_type: RunnerType\"
+                maximum_timeout_secs, created_at, contacted_at, public_key IS NOT NULL AS \"registered!\"
          FROM ci_runners WHERE kind = 'instance' ORDER BY id"
     )
     .fetch_all(e)
@@ -282,18 +259,14 @@ pub async fn update_runner(e: impl PgExecutor<'_>, id: i64, u: RunnerUpdate<'_>)
     Ok(())
 }
 
-/// Give a runner a new token. A Forgust runner also loses its key and its
-/// machine: it is unregistered again (`gitlab`, never contacted), so the new
-/// token registers a new machine, a gitlab-runner or a Forgust runner.
+/// Give a runner a new token. It also loses its key and its machine: it is
+/// unregistered again (never contacted), so the new token registers a new
+/// machine.
 pub async fn set_runner_token(e: impl PgExecutor<'_>, id: i64, hash: &[u8], last4: &str) -> Result<()> {
     sqlx::query!(
-        "WITH gone AS (
-             DELETE FROM ci_runner_managers
-             WHERE runner_id = $1 AND EXISTS (SELECT 1 FROM ci_runners WHERE id = $1 AND runner_type = 'forgust')
-         )
+        "WITH gone AS (DELETE FROM ci_runner_managers WHERE runner_id = $1)
          UPDATE ci_runners SET token_hash = $2, token_last4 = $3,
-             contacted_at = CASE WHEN runner_type = 'forgust' THEN NULL ELSE contacted_at END,
-             runner_type = 'gitlab', public_key = NULL, key_registered_at = NULL
+             contacted_at = NULL, public_key = NULL, key_registered_at = NULL
          WHERE id = $1",
         id,
         hash,
@@ -506,8 +479,6 @@ pub enum Registration {
     Registered(i64),
     /// No runner has this token (never had, or it was already spent).
     UnknownToken,
-    /// A gitlab-runner already uses this runner: it stays a gitlab-runner.
-    UsedByGitlabRunner,
 }
 
 /// Turn the runner holding `token_hash` into a Forgust runner bound to
@@ -520,25 +491,15 @@ pub async fn register_forgust_runner(
     retired_token_hash: &[u8],
 ) -> Result<Registration> {
     let row = sqlx::query!(
-        r#"SELECT r.id, r.runner_type AS "runner_type: RunnerType",
-                  -- a Forgust runner's machine (`forgust-runner`) still heard from
-                  -- after its runner was reset does not make it a gitlab-runner
-                  EXISTS (SELECT 1 FROM ci_runner_managers m
-                          WHERE m.runner_id = r.id AND m.system_id <> 'forgust-runner') AS "used!"
-           FROM ci_runners r WHERE r.token_hash = $1 FOR UPDATE OF r"#,
+        // a registered runner's token is spent: it never matches here
+        "SELECT r.id FROM ci_runners r WHERE r.token_hash = $1 AND r.public_key IS NULL FOR UPDATE OF r",
         token_hash
     )
     .fetch_optional(&mut *c)
     .await?;
     let Some(row) = row else { return Ok(Registration::UnknownToken) };
-    if row.runner_type != RunnerType::Gitlab {
-        return Ok(Registration::UnknownToken);
-    }
-    if row.used {
-        return Ok(Registration::UsedByGitlabRunner);
-    }
     sqlx::query!(
-        "UPDATE ci_runners SET runner_type = 'forgust', public_key = $2, key_registered_at = now(),
+        "UPDATE ci_runners SET public_key = $2, key_registered_at = now(),
                                token_hash = $3, token_last4 = ''
          WHERE id = $1",
         row.id,
@@ -554,15 +515,11 @@ pub async fn register_forgust_runner(
 pub async fn forgust_runner_key(e: impl PgExecutor<'_>, id: i64) -> Result<Option<Vec<u8>>> {
     sqlx::query_scalar!(
         r#"SELECT public_key AS "public_key!" FROM ci_runners
-           WHERE id = $1 AND runner_type = 'forgust' AND public_key IS NOT NULL"#,
+           WHERE id = $1 AND public_key IS NOT NULL"#,
         id
     )
     .fetch_optional(e)
     .await
-}
-
-pub async fn runner_type(e: impl PgExecutor<'_>, id: i64) -> Result<Option<RunnerType>> {
-    sqlx::query_scalar!(r#"SELECT runner_type AS "runner_type: RunnerType" FROM ci_runners WHERE id = $1"#, id).fetch_optional(e).await
 }
 
 // ---------------------------------------------------------------- pipelines
@@ -592,8 +549,7 @@ pub struct Pipeline {
     pub started_at: Option<DateTime<Utc>>,
     pub finished_at: Option<DateTime<Utc>>,
     pub updated_at: DateTime<Utc>,
-    /// The `name:` of the `.forgust/workflows` file the pipeline was made from;
-    /// none for a `.gitlab-ci.yml` pipeline (which only gitlab-runner runs).
+    /// The `name:` of the `.forgust/workflows` file the pipeline was made from.
     pub workflow: Option<String>,
     /// That workflow's file, e.g. `.forgust/workflows/ci.yml`; empty for
     /// Forgust's own (built-in Renovate, scanners), which it writes itself.
@@ -615,12 +571,8 @@ pub struct NewPipeline<'a> {
     pub yaml_errors: Option<&'a str>,
     pub variables_enc: Option<&'a str>,
     pub commit_title: Option<&'a str>,
-    /// `workflow:auto_cancel:on_new_commit`.
+    /// What a newer commit's pipeline does to it: `conservative` or `none`.
     pub auto_cancel: &'a str,
-    /// `workflow:auto_cancel:on_job_failure`.
-    pub auto_cancel_on_job_failure: &'a str,
-    /// The `trigger` job that started this (downstream) pipeline.
-    pub upstream_build_id: Option<i64>,
     /// A `.forgust/workflows` pipeline: the workflow's name and file (empty
     /// for a workflow Forgust writes itself).
     pub workflow: Option<(&'a str, &'a str)>,
@@ -655,10 +607,9 @@ pub async fn redundant_pipelines(e: impl PgExecutor<'_>, newer: &Pipeline) -> Re
 pub async fn insert_pipeline(e: impl PgExecutor<'_>, p: NewPipeline<'_>) -> Result<i64> {
     sqlx::query_scalar!(
         "INSERT INTO ci_pipelines (project_id, iid, ref, tag, sha, before_sha, source, protected, merge_request_id, schedule_id,
-                                   user_id, yaml_errors, variables_enc, commit_title, status, auto_cancel, auto_cancel_on_job_failure,
-                                   upstream_build_id, workflow, workflow_file)
+                                   user_id, yaml_errors, variables_enc, commit_title, status, auto_cancel, workflow, workflow_file)
          VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14,
-                 CASE WHEN $12::text IS NULL THEN 'created' ELSE 'failed' END, $15, $16, $17, $18, $19)
+                 CASE WHEN $12::text IS NULL THEN 'created' ELSE 'failed' END, $15, $16, $17)
          RETURNING id",
         p.project_id,
         p.iid,
@@ -675,8 +626,6 @@ pub async fn insert_pipeline(e: impl PgExecutor<'_>, p: NewPipeline<'_>) -> Resu
         p.variables_enc,
         p.commit_title,
         p.auto_cancel,
-        p.auto_cancel_on_job_failure,
-        p.upstream_build_id,
         p.workflow.map(|w| w.0),
         p.workflow.map(|w| w.1)
     )
@@ -695,7 +644,7 @@ pub async fn mr_has_pipeline(e: impl PgExecutor<'_>, mr_id: i64) -> Result<bool>
 }
 
 /// How the pipeline before this one ended (`success` or `failed`; canceled,
-/// skipped and child pipelines are not counted, nor the instance's own:
+/// skipped ones are not counted, nor the instance's own:
 /// dependency updates and security scans): the one before on the same ref
 /// and for the same merge request (a branch's pipelines and its merge
 /// request's are two series).
@@ -703,7 +652,7 @@ pub async fn previous_status(e: impl PgExecutor<'_>, p: &Pipeline) -> Result<Opt
     sqlx::query_scalar!(
         "SELECT status FROM ci_pipelines
           WHERE project_id = $1 AND ref = $2 AND tag = $3 AND merge_request_id IS NOT DISTINCT FROM $4 AND id < $5
-            AND status IN ('success', 'failed') AND source <> 'parent_pipeline' AND NOT is_system_source(source)
+            AND status IN ('success', 'failed') AND NOT is_system_source(source)
           ORDER BY id DESC LIMIT 1",
         p.project_id,
         p.git_ref,
@@ -764,9 +713,7 @@ pub async fn pipeline_variables(e: impl PgExecutor<'_>, id: i64) -> Result<Optio
 /// Statuses of a pipeline that is not finished yet.
 pub const ACTIVE: &[&str] = &["created", "waiting_for_resource", "preparing", "pending", "running", "scheduled", "manual"];
 
-/// Newest first; filters are optional (`None` or empty matches everything). `children`: the
-/// child pipelines too (the Pipelines page lists them under their parent); without them, a
-/// ref's first is its own latest pipeline, which a child started after it does not replace.
+/// Newest first; filters are optional (`None` or empty matches everything).
 #[allow(clippy::too_many_arguments)]
 pub async fn list_pipelines(
     e: impl PgExecutor<'_>,
@@ -774,7 +721,6 @@ pub async fn list_pipelines(
     git_ref: Option<&str>,
     status: Option<&str>,
     sha: Option<&str>,
-    children: bool,
     limit: i64,
     offset: i64,
 ) -> Result<Vec<Pipeline>> {
@@ -787,13 +733,11 @@ pub async fn list_pipelines(
                AND ($4::text IS NULL OR p.sha = $4)
                -- built-in Renovate and security runs show in the full list, never as a ref's or commit's pipeline
                AND (($2::text IS NULL AND $4::text IS NULL) OR NOT is_system_source(p.source))
-               AND ($5 OR p.source <> 'parent_pipeline')
-             ORDER BY p.id DESC LIMIT $6 OFFSET $7",
+             ORDER BY p.id DESC LIMIT $5 OFFSET $6",
         project_id,
         git_ref,
         status,
         sha,
-        children,
         limit,
         offset
     )
@@ -1511,10 +1455,9 @@ pub async fn silent_runner_builds(e: impl PgExecutor<'_>, runner_id: i64, since:
 
 pub async fn enqueue(e: impl PgExecutor<'_>, build_id: i64) -> Result<()> {
     sqlx::query!(
-        "INSERT INTO ci_pending_jobs (build_id, project_id, tags, protected, traversal_ids, instance_runners_enabled, instance_only,
-                                     runner_type)
+        "INSERT INTO ci_pending_jobs (build_id, project_id, tags, protected, traversal_ids, instance_runners_enabled, instance_only)
          SELECT b.id, b.project_id, b.tags, pl.protected, n.traversal_ids, coalesce(s.instance_runners_enabled, true) OR is_system_source(pl.source),
-                is_system_source(pl.source), CASE WHEN pl.workflow IS NULL THEN 'gitlab' ELSE 'forgust' END
+                is_system_source(pl.source)
          FROM ci_builds b JOIN ci_pipelines pl ON pl.id = b.pipeline_id JOIN projects p ON p.id = b.project_id
          JOIN namespaces n ON n.id = p.namespace_id LEFT JOIN ci_project_settings s ON s.project_id = p.id
          WHERE b.id = $1
@@ -1531,8 +1474,7 @@ pub async fn dequeue(e: impl PgExecutor<'_>, build_id: i64) -> Result<()> {
     Ok(())
 }
 
-/// Claim the oldest pending job of the runner's type (`.forgust/workflows`
-/// jobs are for Forgust runners only) this runner may run (ADR-0014): scope by
+/// Claim the oldest pending job this runner may run (ADR-0014): scope by
 /// runner kind, protected refs, and tags (a job's tags must all be on the
 /// runner; untagged jobs need `run_untagged`); [`other_runner_could_take`]
 /// restates these rules, keep it in step. Marks it running. A blocked
@@ -1541,8 +1483,7 @@ pub async fn dequeue(e: impl PgExecutor<'_>, build_id: i64) -> Result<()> {
 pub async fn claim(c: &mut PgConnection, r: &Runner, manager_id: i64) -> Result<Option<Build>> {
     let id = sqlx::query_scalar!(
         "SELECT q.build_id FROM ci_pending_jobs q
-         WHERE q.runner_type = $7
-           AND CASE $1
+         WHERE CASE $1
                  WHEN 'instance' THEN q.instance_runners_enabled
                  WHEN 'group' THEN $2::bigint = ANY (q.traversal_ids) AND NOT q.instance_only
                  ELSE q.project_id = $3::bigint AND NOT q.instance_only
@@ -1560,8 +1501,7 @@ pub async fn claim(c: &mut PgConnection, r: &Runner, manager_id: i64) -> Result<
         r.project_id,
         r.protected_only,
         &r.tags,
-        r.run_untagged,
-        r.runner_type.as_str()
+        r.run_untagged
     )
     .fetch_optional(&mut *c)
     .await?;
@@ -1590,7 +1530,7 @@ pub async fn other_runner_could_take(e: impl PgExecutor<'_>, build_id: i64, runn
         r#"SELECT EXISTS (
              SELECT 1 FROM ci_builds b JOIN ci_pipelines pl ON pl.id = b.pipeline_id JOIN projects p ON p.id = b.project_id
              JOIN namespaces n ON n.id = p.namespace_id LEFT JOIN ci_project_settings s ON s.project_id = p.id
-             JOIN ci_runners r ON r.id <> $2 AND r.runner_type = 'forgust' AND NOT r.paused
+             JOIN ci_runners r ON r.id <> $2 AND r.public_key IS NOT NULL AND NOT r.paused
              WHERE b.id = $1
                AND CASE r.kind
                      WHEN 'instance' THEN coalesce(s.instance_runners_enabled, true) OR is_system_source(pl.source)
@@ -2548,98 +2488,6 @@ pub async fn coverage_report_info(e: impl PgExecutor<'_>, build_id: i64) -> Resu
     .await
 }
 
-pub async fn link_downstream(e: impl PgExecutor<'_>, build_id: i64, pipeline_id: i64) -> Result<()> {
-    sqlx::query!("UPDATE ci_builds SET downstream_pipeline_id = $2 WHERE id = $1", build_id, pipeline_id).execute(e).await?;
-    Ok(())
-}
-
-pub async fn downstream_of(e: impl PgExecutor<'_>, build_id: i64) -> Result<Option<i64>> {
-    Ok(sqlx::query_scalar!("SELECT downstream_pipeline_id FROM ci_builds WHERE id = $1", build_id).fetch_optional(e).await?.flatten())
-}
-
-/// The bridge job that started a pipeline, and `auto_cancel_on_job_failure`.
-pub async fn pipeline_extras(e: impl PgExecutor<'_>, pipeline_id: i64) -> Result<Option<(Option<i64>, String)>> {
-    Ok(sqlx::query!("SELECT upstream_build_id, auto_cancel_on_job_failure FROM ci_pipelines WHERE id = $1", pipeline_id)
-        .fetch_optional(e)
-        .await?
-        .map(|r| (r.upstream_build_id, r.auto_cancel_on_job_failure)))
-}
-
-#[derive(Debug, Clone, Serialize, utoipa::ToSchema)]
-pub struct PipelineLink {
-    pub id: i64,
-    pub iid: i64,
-    pub project_id: i64,
-    pub project_path: String,
-    pub status: String,
-    pub source: String,
-}
-
-/// Pipelines the bridge jobs of `pipeline_id` started.
-pub async fn downstream_pipelines(e: impl PgExecutor<'_>, pipeline_id: i64) -> Result<Vec<(i64, PipelineLink)>> {
-    Ok(sqlx::query!(
-        "SELECT b.id AS build_id, p.id, p.iid, p.project_id, r.path AS project_path, p.status, p.source
-           FROM ci_builds b JOIN ci_pipelines p ON p.id = b.downstream_pipeline_id
-           JOIN routes r ON r.source_type = 'project' AND r.source_id = p.project_id
-          WHERE b.pipeline_id = $1",
-        pipeline_id
-    )
-    .fetch_all(e)
-    .await?
-    .into_iter()
-    .map(|r| {
-        (
-            r.build_id,
-            PipelineLink {
-                id: r.id,
-                iid: r.iid,
-                project_id: r.project_id,
-                project_path: r.project_path,
-                status: r.status,
-                source: r.source,
-            },
-        )
-    })
-    .collect())
-}
-
-/// The pipeline whose bridge job started `pipeline_id`.
-pub async fn upstream_pipeline(e: impl PgExecutor<'_>, pipeline_id: i64) -> Result<Option<PipelineLink>> {
-    Ok(sqlx::query!(
-        "SELECT u.id, u.iid, u.project_id, r.path AS project_path, u.status, u.source
-           FROM ci_pipelines p JOIN ci_builds b ON b.id = p.upstream_build_id JOIN ci_pipelines u ON u.id = b.pipeline_id
-           JOIN routes r ON r.source_type = 'project' AND r.source_id = u.project_id
-          WHERE p.id = $1",
-        pipeline_id
-    )
-    .fetch_optional(e)
-    .await?
-    .map(|r| PipelineLink {
-        id: r.id,
-        iid: r.iid,
-        project_id: r.project_id,
-        project_path: r.project_path,
-        status: r.status,
-        source: r.source,
-    }))
-}
-
-/// Of `pipeline_ids`, the child pipelines (started by a bridge job of another
-/// pipeline of the same project): `(child id, parent iid)`, in one query for a list.
-pub async fn parent_iids(e: impl PgExecutor<'_>, pipeline_ids: &[i64]) -> Result<Vec<(i64, i64)>> {
-    Ok(sqlx::query!(
-        "SELECT p.id, u.iid
-           FROM ci_pipelines p JOIN ci_builds b ON b.id = p.upstream_build_id JOIN ci_pipelines u ON u.id = b.pipeline_id
-          WHERE p.id = ANY ($1) AND u.project_id = p.project_id",
-        pipeline_ids
-    )
-    .fetch_all(e)
-    .await?
-    .into_iter()
-    .map(|r| (r.id, r.iid))
-    .collect())
-}
-
 pub async fn instance_key(e: impl PgExecutor<'_>, name: &str) -> Result<Option<String>> {
     sqlx::query_scalar!("SELECT value_enc FROM instance_keys WHERE name = $1", name).fetch_optional(e).await
 }
@@ -2661,15 +2509,15 @@ pub async fn mark_started(e: impl PgExecutor<'_>, build_id: i64) -> Result<()> {
     Ok(())
 }
 
-/// The latest pipeline of each of these branches: (branch, iid, status), the branch's own: never
-/// a child pipeline (its parent stands for it), nor one Forgust runs itself (the Smart View,
+/// The latest pipeline of each of these branches: (branch, iid, status), never one Forgust
+/// runs itself (the Smart View,
 /// Renovate, a scan), as a ref's list leaves them out. Checked at run time.
 /// One look into `ci_pipelines_ref_idx` per branch, not every pipeline of each.
 pub async fn latest_per_branch(e: impl PgExecutor<'_>, project_id: i64, branches: &[String]) -> Result<Vec<(String, i64, String)>> {
     let rows = sqlx::query(
         "SELECT b.ref, p.iid, p.status FROM unnest($2::text[]) AS b(ref)
           CROSS JOIN LATERAL (SELECT iid, status FROM ci_pipelines
-            WHERE project_id = $1 AND ref = b.ref AND NOT tag AND source <> 'parent_pipeline' AND NOT is_system_source(source)
+            WHERE project_id = $1 AND ref = b.ref AND NOT tag AND NOT is_system_source(source)
             ORDER BY id DESC LIMIT 1) p",
     )
     .bind(project_id)

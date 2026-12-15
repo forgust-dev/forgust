@@ -121,11 +121,7 @@ pub struct JobFacts<'a> {
 }
 
 /// One token per `id_tokens` entry: (variable name, JWT).
-pub async fn tokens(
-    state: &AppState,
-    f: &JobFacts<'_>,
-    wanted: &forgust_ci_config::IndexMap<String, forgust_ci_config::job::IdToken>,
-) -> anyhow::Result<Vec<(String, String)>> {
+pub async fn tokens(state: &AppState, f: &JobFacts<'_>, wanted: &[(String, Vec<String>)]) -> anyhow::Result<Vec<(String, String)>> {
     if wanted.is_empty() {
         return Ok(Vec::new());
     }
@@ -139,11 +135,11 @@ pub async fn tokens(
         _ => "private",
     };
     let mut out = Vec::new();
-    for (name, t) in wanted {
+    for (name, aud) in wanted {
         let mut c = json!({
             "iss": state.cfg.server.external_url,
             "sub": format!("project_path:{}:ref_type:{ref_type}:ref:{}", f.project.full_path, f.pipeline.git_ref),
-            "aud": if t.aud.len() == 1 { Value::String(t.aud[0].clone()) } else { json!(t.aud) },
+            "aud": if aud.len() == 1 { Value::String(aud[0].clone()) } else { json!(aud) },
             "iat": now, "nbf": now - 5, "exp": now + f.timeout_secs.clamp(300, 86400),
             "jti": crate::crypto::random_urlsafe(16),
             "namespace_id": f.project.namespace_id.to_string(),

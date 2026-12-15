@@ -21,7 +21,7 @@ use forgust_runner_protocol::transfer::{
 };
 use futures::StreamExt;
 
-use crate::ci::runner_api::{self, NewUpload, RecordError, internal, plain};
+use crate::ci::runner_jobs::{self, NewUpload, RecordError, internal, plain};
 use crate::crypto;
 use crate::state::AppState;
 
@@ -48,7 +48,7 @@ fn bad(status: StatusCode, msg: impl AsRef<str>) -> Response {
 
 /// The running job `id` the request's token belongs to.
 async fn job(state: &AppState, id: i64, headers: &HeaderMap) -> Result<Box<Build>, Response> {
-    runner_api::running_job(state, id, token_of(headers)).await
+    runner_jobs::running_job(state, id, token_of(headers)).await
 }
 
 fn token_of(headers: &HeaderMap) -> Option<&str> {
@@ -56,12 +56,12 @@ fn token_of(headers: &HeaderMap) -> Option<&str> {
 }
 
 /// The job, for an upload: a cache may still come a while after the job ended
-/// (`runner_api::cache_upload_job`), anything else only while it runs.
+/// (`runner_jobs::cache_upload_job`), anything else only while it runs.
 async fn uploading_job(state: &AppState, id: i64, headers: &HeaderMap, cache: bool) -> Result<Box<Build>, Response> {
     if !cache {
         return job(state, id, headers).await;
     }
-    runner_api::cache_upload_job(state, id, token_of(headers)).await.map(|(b, _)| b)
+    runner_jobs::cache_upload_job(state, id, token_of(headers)).await.map(|(b, _)| b)
 }
 
 /// The waiting upload `upload` of job `id`, and its job: an ended job's only
@@ -72,7 +72,7 @@ async fn upload_of(
     upload: i64,
     headers: &HeaderMap,
 ) -> Result<(Box<Build>, forgust_db::ci_caches::Upload), Response> {
-    let (b, ended) = runner_api::cache_upload_job(state, id, token_of(headers)).await?;
+    let (b, ended) = runner_jobs::cache_upload_job(state, id, token_of(headers)).await?;
     let u = waiting_upload(state, upload, &b).await?;
     let cache = matches!(serde_json::from_value::<UploadRequest>(u.meta.clone()), Ok(UploadRequest::Cache { .. }));
     if ended && !cache {
@@ -129,7 +129,7 @@ async fn start_upload(State(state): State<AppState>, Path(id): Path<i64>, header
             if !ok {
                 return Err(bad(StatusCode::BAD_REQUEST, format!("can't keep a {file_format} artifact of type {file_type}")));
             }
-            let limit = limit(runner_api::artifact_limit(&state, b.project_id).await)?;
+            let limit = limit(runner_jobs::artifact_limit(&state, b.project_id).await)?;
             if *size > limit {
                 return Err(bad(StatusCode::PAYLOAD_TOO_LARGE, format!("the artifacts weigh {size} bytes, more than the {limit} allowed")));
             }
@@ -207,7 +207,7 @@ async fn finish_upload(State(state): State<AppState>, Path((id, upload)): Path<(
             let kept =
                 NewUpload { file_type: &file_type, file_format: &file_format, filename: &filename, size: u.size, blob_key: &u.blob_key };
             // on failure its blob is deleted already
-            let recorded = runner_api::record_artifact(&state, &b, kept, expire_in.as_deref()).await;
+            let recorded = runner_jobs::record_artifact(&state, &b, kept, expire_in.as_deref()).await;
             if let Err(e) = forget().await {
                 tracing::warn!(error = %e, upload = u.id, "a kept upload not forgotten: the sweep will");
             }

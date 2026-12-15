@@ -314,40 +314,30 @@ async fn who_may_pull_push_and_mount(pool: sqlx::PgPool) {
 
 #[sqlx::test(migrator = "forgust_db::MIGRATOR")]
 async fn ci_jobs_log_in_with_their_token(pool: sqlx::PgPool) {
-    let srv = TestServer::start_with(pool, |c| c.ci.long_poll_secs = 1).await;
+    let srv = TestServer::start(pool).await;
     let owner = srv.user("olivia", false).await;
     let (_org, _sub, project) = org_project(&owner).await;
     let work = srv.work_dir("ci");
-    must(git(&work, &["init", "-q", "-b", "main"]).await);
-    std::fs::write(work.join(".gitlab-ci.yml"), "build:\n  script: [docker build .]\n").unwrap();
-    must(git(&work, &["add", "."]).await);
-    must(git(&work, &["commit", "-q", "-m", "ci"]).await);
-    must(git(&work, &["push", "-q", &srv.http_url("olivia", IMAGE), "main"]).await);
-    wait_jobs(&srv.state).await;
-    let runner = owner.ok_post(&format!("/api/v1/projects/{project}/runners"), json!({ "description": "r" })).await;
-    let job: Value = reqwest::Client::new()
-        .post(format!("{}/api/v4/jobs/request", srv.base))
-        .json(&json!({ "token": runner["token"], "system_id": "s_reg", "info": { "version": "19.5.3", "executor": "docker" } }))
-        .send()
-        .await
-        .unwrap()
-        .json()
-        .await
-        .unwrap();
-    let var =
-        |k: &str| job["variables"].as_array().unwrap().iter().find(|v| v["key"] == k).map(|v| v["value"].as_str().unwrap().to_string());
+    let ci = "on: push\njobs:\n  build: { image: docker, steps: [{ run: docker build . }] }\n";
+    push_ci(&srv, &work, IMAGE, ci, "sha1").await;
+    let mut runner = project_runner_of(&srv, &owner, project, &[], true).await;
+    let job = runner.next().await;
     let host = srv.host();
-    assert_eq!(var("CI_REGISTRY").as_deref(), Some(host.as_str()));
-    assert_eq!(var("CI_REGISTRY_IMAGE"), Some(format!("{host}/{IMAGE}")));
-    assert_eq!(var("CI_REGISTRY_USER").as_deref(), Some("gitlab-ci-token"));
-    let job_token = job["token"].as_str().unwrap();
-    assert_eq!(var("CI_REGISTRY_PASSWORD").as_deref(), Some(job_token));
-    assert_eq!(job["credentials"], json!([{ "type": "registry", "url": host, "username": "gitlab-ci-token", "password": job_token }]));
+    assert_eq!(job.value("CI_REGISTRY"), Some(host.as_str()));
+    assert_eq!(job.get("CI_REGISTRY_IMAGE"), Some(format!("{host}/{IMAGE}")));
+    assert_eq!(job.value("CI_REGISTRY_USER"), Some("gitlab-ci-token"));
+    let job_token = job.job.token.as_str();
+    assert_eq!(job.value("CI_REGISTRY_PASSWORD"), Some(job_token));
+    // the runner pulls from the registry with the job token
+    let creds: Vec<(&str, &str, &str)> =
+        job.job.registry_credentials.iter().map(|c| (c.registry.as_str(), c.username.as_str(), c.password.as_str())).collect();
+    assert_eq!(creds, [(host.as_str(), "gitlab-ci-token", job_token)]);
     // the job pushes to its own project, and nowhere else
     let t = token(&srv.base, Some(("gitlab-ci-token", job_token)), &format!("repository:{IMAGE}:pull,push")).await;
     assert_eq!(granted(&t, IMAGE), ["pull", "push"]);
     let reg = Reg::login(&srv.base, Some(("gitlab-ci-token", job_token)), IMAGE).await;
     assert_eq!(reg.blob(IMAGE, b"built in ci").await.0, 201);
+    job.complete(&srv, &[], Outcome::Success).await;
 }
 
 #[sqlx::test(migrator = "forgust_db::MIGRATOR")]

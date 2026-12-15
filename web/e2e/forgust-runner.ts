@@ -10,19 +10,39 @@ import type { APIRequestContext } from "@playwright/test";
 export type Job = {
   id: number;
   name: string;
+  pipeline_id: number;
   token: string;
   steps: unknown[];
   env: { name: string; value: string }[];
 };
 
 /** What a report is uploaded as, from crates/forgust-runner-protocol/src/job.rs. */
-const REPORT_FILES: Record<string, string> = { smart_view: "smart-view.json.gz", ai_review: "ai-review.json.gz" };
+const REPORT_FILES: Record<string, string> = {
+  smart_view: "smart-view.json.gz",
+  ai_review: "ai-review.json.gz",
+  junit: "junit.xml.gz",
+  coverage_report: "coverage.xml.gz",
+  dotenv: ".env.gz",
+  scip: "index.scip.gz",
+  sast: "sast.json.gz",
+  secret_detection: "secret-detection.json.gz",
+  dependency_scanning: "dependency-scanning.json.gz",
+  container_scanning: "container-scanning.json.gz",
+};
+
+/** The server the specs run against (playwright.config.ts's baseURL). */
+export const E2E_URL = process.env.FORGUST_E2E_URL ?? "http://127.0.0.1:18491";
 
 export class FakeForgustRunner {
   private ws!: WebSocket;
   private queue: Job[] = [];
   private waiting: ((j: Job) => void)[] = [];
   private beat: ReturnType<typeof setInterval> | null = null;
+  /** How much of each job's log was sent. */
+  private logged = new Map<number, number>();
+  /** Jobs whose end the server recorded, and who waits for it. */
+  private recorded = new Set<number>();
+  private onRecorded = new Map<number, () => void>();
 
   private constructor(
     private request: APIRequestContext,
@@ -74,6 +94,12 @@ export class FakeForgustRunner {
           case "refused":
             reject(new Error(`refused: ${m.message}`));
             break;
+          case "recorded": {
+            r.recorded.add(m.job);
+            r.onRecorded.get(m.job)?.();
+            r.onRecorded.delete(m.job);
+            break;
+          }
           case "assign": {
             send({ type: "accept", job: m.job.id });
             const job = m.job as Job;
@@ -101,15 +127,41 @@ export class FakeForgustRunner {
     });
   }
 
-  /** Upload a report of `fileType` with the job's token (gzipped, as the runner does). */
+  /**
+   * Append `text` to the job's log: lines as the runner writes them
+   * (`<time> 00O <content>`, crates/forgust-runner-protocol/src/log.rs), in a
+   * binary frame (`kind u8 | job u64 | offset u64 | bytes`, its frame.rs).
+   */
+  log(job: Job, text: string) {
+    const data = Buffer.from(text);
+    const offset = this.logged.get(job.id) ?? 0;
+    const head = Buffer.alloc(17);
+    head.writeUInt8(1, 0);
+    head.writeBigUInt64BE(BigInt(job.id), 1);
+    head.writeBigUInt64BE(BigInt(offset), 9);
+    this.ws.send(Buffer.concat([head, data]));
+    this.logged.set(job.id, offset + data.length);
+  }
+
+  /**
+   * Upload an artifact of `fileType` with the job's token: a report (gzipped
+   * here, as the runner does), or the `archive` of the job's paths (a zip).
+   */
   async upload(job: Job, fileType: string, data: Buffer): Promise<void> {
     const { gzipSync } = await import("node:zlib");
-    const body = gzipSync(data);
+    const archive = fileType === "archive";
+    const body = archive ? data : gzipSync(data);
     const url = (rest: string) => `${this.base}/api/runner/v1/jobs/${job.id}/${rest}`;
     const headers = { "JOB-TOKEN": job.token };
     const start = await this.request.post(url("uploads"), {
       headers,
-      data: { kind: "artifact", file_type: fileType, file_format: "gzip", filename: REPORT_FILES[fileType] ?? "report.gz", size: body.length },
+      data: {
+        kind: "artifact",
+        file_type: fileType,
+        file_format: archive ? "zip" : "gzip",
+        filename: archive ? "artifacts.zip" : (REPORT_FILES[fileType] ?? "report.gz"),
+        size: body.length,
+      },
     });
     if (start.status() !== 201) throw new Error(`upload: ${start.status()} ${await start.text()}`);
     const ticket = await start.json();
@@ -119,13 +171,25 @@ export class FakeForgustRunner {
     if (done.status() !== 201) throw new Error(`upload done: ${done.status()}`);
   }
 
-  /** The job ends: the server records it. */
-  finish(job: Job, outcome: "success" | "failed") {
-    const m: Record<string, unknown> = { type: "finished", job: job.id, outcome, log_offset: 0 };
+  /**
+   * The job ends: resolves once the server recorded it. Its slot comes free
+   * again unless `free` is false (the runner then takes no other job).
+   */
+  finish(job: Job, outcome: "success" | "failed", { free = true }: { free?: boolean } = {}): Promise<void> {
+    const recorded = new Promise<void>((resolve, reject) => {
+      if (this.recorded.has(job.id)) return resolve();
+      const t = setTimeout(() => reject(new Error(`job ${job.id}'s end not recorded`)), 20_000);
+      this.onRecorded.set(job.id, () => {
+        clearTimeout(t);
+        resolve();
+      });
+    });
+    const m: Record<string, unknown> = { type: "finished", job: job.id, outcome, log_offset: this.logged.get(job.id) ?? 0 };
     if (outcome === "failed") Object.assign(m, { failure_reason: "script_failure", exit_code: 1 });
     this.ws.send(JSON.stringify(m));
     // its environment cleaned up: the slot is free again (the server frees it on this only)
-    this.ws.send(JSON.stringify({ type: "capacity", executors: [{ kind: "docker", slots_total: 1, slots_free: 1 }] }));
+    if (free) this.ws.send(JSON.stringify({ type: "capacity", executors: [{ kind: "docker", slots_total: 1, slots_free: 1 }] }));
+    return recorded;
   }
 
   close() {

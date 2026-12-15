@@ -4,14 +4,13 @@
 //! deploy; `auto_stop_in` stops an environment later through its `on_stop` job.
 
 use anyhow::Context as _;
-use forgust_ci_config::job::Environment as EnvSpec;
 use forgust_db::ci::Build;
 use forgust_db::environments as edb;
 use forgust_db::projects::Project;
+use forgust_workflows::plan::PlannedEnvironment as EnvSpec;
 use sha2::Digest;
 use sqlx::PgConnection;
 
-use crate::ci::pipeline::StoredSpec;
 use crate::state::AppState;
 
 /// GitLab's `CI_ENVIRONMENT_SLUG`: lower case, DNS-safe, at most 24
@@ -54,15 +53,12 @@ pub fn tier_of(env: &EnvSpec) -> String {
     .into()
 }
 
-/// A job's `environment:`, of a `.gitlab-ci.yml` job or a workflow's.
+/// A job's `environment:`.
 pub fn env_of(b: &Build) -> Option<EnvSpec> {
-    match crate::ci::workflows::planned_job(b) {
-        Some(p) => p.environment.as_ref().map(crate::ci::workflows::environment_spec),
-        None => StoredSpec::of(b).ok().and_then(|s| s.job.environment),
-    }
+    crate::ci::workflows::planned_job(b)?.environment
 }
 
-/// What a job that deploys gets, from either kind of runner: its
+/// What a job that deploys gets: its
 /// environment's variables, and its `id_tokens` (OIDC tokens, masked).
 pub struct Deploys<'a> {
     pub project: &'a Project,
@@ -71,7 +67,8 @@ pub struct Deploys<'a> {
     pub user: Option<&'a forgust_db::users::User>,
     pub runner_id: i64,
     pub environment: Option<&'a EnvSpec>,
-    pub id_tokens: &'a forgust_ci_config::IndexMap<String, forgust_ci_config::job::IdToken>,
+    /// Variable name, audiences.
+    pub id_tokens: &'a [(String, Vec<String>)],
 }
 
 impl Deploys<'_> {

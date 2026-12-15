@@ -3965,7 +3965,7 @@
         "tags": [
           "ci"
         ],
-        "summary": "Change the project's CI/CD settings: config path, timeout, git depth, merge checks, job token scope (Maintainers).",
+        "summary": "Change the project's CI/CD settings: timeout, git depth, merge checks, job token scope (Maintainers).",
         "operationId": "update_ci_settings",
         "requestBody": {
           "content": {
@@ -6489,7 +6489,7 @@
         "tags": [
           "ci"
         ],
-        "summary": "A pipeline with its stages, jobs, coverage and upstream pipeline (anyone who can read the code).",
+        "summary": "A pipeline with its stages, jobs and coverage (anyone who can read the code).",
         "operationId": "show_pipeline",
         "responses": {
           "200": {
@@ -6509,7 +6509,7 @@
         "tags": [
           "ci"
         ],
-        "summary": "Cancel a pipeline's unfinished jobs and downstream pipelines (Developers; on protected branches, who may push or merge).",
+        "summary": "Cancel a pipeline's unfinished jobs (Developers; on protected branches, who may push or merge).",
         "operationId": "cancel_pipeline",
         "responses": {
           "200": {
@@ -12825,7 +12825,6 @@
       "CiSettingsBody": {
         "type": "object",
         "required": [
-          "ci_config_path",
           "instance_runners_enabled",
           "default_timeout_secs",
           "default_git_depth",
@@ -12840,9 +12839,6 @@
           "block_new_security_findings": {
             "type": "boolean",
             "description": "No new critical or high security finding left undismissed (a merge check)."
-          },
-          "ci_config_path": {
-            "type": "string"
           },
           "default_git_depth": {
             "type": "integer",
@@ -17421,7 +17417,7 @@
                   "string",
                   "null"
                 ],
-                "description": "The `.forgust/workflows` file the job comes from: only a Forgust runner\ntakes it (empty for Forgust's own, `builtin`). None: a `.gitlab-ci.yml`\njob, for gitlab-runner."
+                "description": "The `.forgust/workflows` file the job comes from (empty for Forgust's\nown, `builtin`)."
               }
             }
           }
@@ -17442,8 +17438,7 @@
           "retried",
           "tags",
           "created_at",
-          "trace_size",
-          "bridge"
+          "trace_size"
         ],
         "properties": {
           "allow_failure": {
@@ -17452,10 +17447,6 @@
           "attempt": {
             "type": "integer",
             "format": "int32"
-          },
-          "bridge": {
-            "type": "boolean",
-            "description": "A `trigger` job: it starts a downstream pipeline instead of running."
           },
           "coverage": {
             "type": [
@@ -17468,17 +17459,6 @@
           "created_at": {
             "type": "string",
             "format": "date-time"
-          },
-          "downstream": {
-            "oneOf": [
-              {
-                "$ref": "#/components/schemas/PipelineLink",
-                "description": "The pipeline a bridge started (when the viewer may see it)."
-              },
-              {
-                "type": "null"
-              }
-            ]
           },
           "duration": {
             "type": [
@@ -18189,7 +18169,7 @@
             "properties": {
               "connected": {
                 "type": "boolean",
-                "description": "Forgust runners: connected now."
+                "description": "Connected now."
               }
             }
           }
@@ -20143,7 +20123,7 @@
           },
           "token": {
             "type": "string",
-            "description": "Shown once: `gitlab-runner register --url <url> --token <token>`."
+            "description": "Shown once: `forgust-runner register --url <url> --token <token>`."
           }
         }
       },
@@ -21025,7 +21005,7 @@
               "string",
               "null"
             ],
-            "description": "The `name:` of the `.forgust/workflows` file the pipeline was made from;\nnone for a `.gitlab-ci.yml` pipeline (which only gitlab-runner runs)."
+            "description": "The `name:` of the `.forgust/workflows` file the pipeline was made from."
           },
           "workflow_file": {
             "type": [
@@ -21101,13 +21081,6 @@
                 ],
                 "format": "double"
               },
-              "ignored_config": {
-                "type": [
-                  "string",
-                  "null"
-                ],
-                "description": "A workflow's pipeline: the project's `.gitlab-ci.yml` (or its CI config\npath) when the commit has one too, which the workflows replace."
-              },
               "jobs": {
                 "type": "array",
                 "items": {
@@ -21132,55 +21105,10 @@
                   "$ref": "#/components/schemas/StageDto"
                 },
                 "description": "Stages in order (only stages that have jobs); jobs belong to the stage\nwith their `stage_idx`."
-              },
-              "upstream": {
-                "oneOf": [
-                  {
-                    "$ref": "#/components/schemas/PipelineLink",
-                    "description": "The pipeline whose `trigger` job started this one (when the viewer may see it)."
-                  },
-                  {
-                    "type": "null"
-                  }
-                ]
               }
             }
           }
         ]
-      },
-      "PipelineLink": {
-        "type": "object",
-        "required": [
-          "id",
-          "iid",
-          "project_id",
-          "project_path",
-          "status",
-          "source"
-        ],
-        "properties": {
-          "id": {
-            "type": "integer",
-            "format": "int64"
-          },
-          "iid": {
-            "type": "integer",
-            "format": "int64"
-          },
-          "project_id": {
-            "type": "integer",
-            "format": "int64"
-          },
-          "project_path": {
-            "type": "string"
-          },
-          "source": {
-            "type": "string"
-          },
-          "status": {
-            "type": "string"
-          }
-        }
       },
       "PipelineSummary": {
         "allOf": [
@@ -21199,14 +21127,6 @@
                   "null"
                 ],
                 "format": "double"
-              },
-              "parent_iid": {
-                "type": [
-                  "integer",
-                  "null"
-                ],
-                "format": "int64",
-                "description": "A child pipeline: the iid of the pipeline of this project that started it."
               },
               "stages": {
                 "type": "array",
@@ -21464,7 +21384,6 @@
         "type": "object",
         "required": [
           "project_id",
-          "ci_config_path",
           "instance_runners_enabled",
           "default_timeout_secs",
           "default_git_depth",
@@ -21482,9 +21401,6 @@
           "block_new_security_findings": {
             "type": "boolean",
             "description": "Merge check: no new critical or high security finding left\nundismissed."
-          },
-          "ci_config_path": {
-            "type": "string"
           },
           "default_git_depth": {
             "type": "integer",
@@ -23337,7 +23253,7 @@
           "protected_only",
           "paused",
           "created_at",
-          "runner_type"
+          "registered"
         ],
         "properties": {
           "contacted_at": {
@@ -23389,11 +23305,12 @@
           "protected_only": {
             "type": "boolean"
           },
+          "registered": {
+            "type": "boolean",
+            "description": "A forgust-runner registered with the token (its key proves it on\nevery connection); until then the token is waiting to be used."
+          },
           "run_untagged": {
             "type": "boolean"
-          },
-          "runner_type": {
-            "$ref": "#/components/schemas/RunnerType"
           },
           "tags": {
             "type": "array",
@@ -23473,7 +23390,7 @@
               },
               "status": {
                 "type": "string",
-                "description": "`online`, `offline`, `never_contacted` or `paused`. A gitlab-runner is\nonline when it asked for jobs in the last 2 minutes; a Forgust runner\nwhile one of its machines is connected."
+                "description": "`online`, `offline`, `never_contacted` or `paused`: online while one of\nits machines is connected."
               }
             }
           }
@@ -23643,14 +23560,6 @@
             "type": "string"
           }
         }
-      },
-      "RunnerType": {
-        "type": "string",
-        "description": "Which runner software a runner is, and so which pipelines it takes.",
-        "enum": [
-          "gitlab",
-          "forgust"
-        ]
       },
       "ScanningBody": {
         "type": "object",

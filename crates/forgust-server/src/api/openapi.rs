@@ -130,7 +130,7 @@ use super::{
         mr::RequestChangesBody, notifications::Inbox, forgust_db::notifications::Notification, super::admin::AuditCatalogue,
         crate::services::audit_events::EventType, super::admin::CodeIndexStorage,
         forgust_db::environments::EnvironmentSummary, environments::EnvironmentRow, forgust_db::environments::Deployment, forgust_db::environments::ProtectedEnvironment,
-        ci::JobEnvironment, forgust_db::ci::PipelineLink, forgust_db::merge_trains::Car,
+        ci::JobEnvironment, forgust_db::merge_trains::Car,
     )),
     tags((name = "admin"), (name = "auth"), (name = "user"), (name = "groups"), (name = "projects"), (name = "repository"), (name = "merge_requests"), (name = "issues"), (name = "releases"), (name = "imports"), (name = "registry"))
 )]

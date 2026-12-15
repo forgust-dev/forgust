@@ -177,7 +177,7 @@ impl super::builtin::Builtin for Scanning {
 }
 
 /// A job of GitLab's analyzers (`/analyzer run`), uploading its `report`:
-/// they read the project from `CI_PROJECT_DIR`, which gitlab-runner sets.
+/// they read the project from `CI_PROJECT_DIR`, as GitLab's runner sets it.
 fn analyzer_job(cfg: &SecurityScanningConfig, image: &str, report: (&str, &str)) -> Value {
     let script = "export CI_PROJECT_DIR=\"$FORGUST_WORKSPACE\"\n/analyzer run";
     let mut reports = serde_json::Map::new();

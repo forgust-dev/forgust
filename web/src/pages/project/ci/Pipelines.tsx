@@ -1,7 +1,7 @@
 import { useLayoutEffect, useState, type FormEvent } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import { queryOptions, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Clock3, CornerDownRight, GitBranch, Play, RotateCcw, Server, ServerOff, Square, Tag, Timer, Plus, X, Shield } from "lucide-react";
+import { Clock3, GitBranch, Play, RotateCcw, Server, ServerOff, Square, Tag, Timer, Plus, X, Shield } from "lucide-react";
 import { api, qs, refLink, timeAgo, type S } from "../../../api/client";
 import { Empty, ErrorBox, Field, FieldGroup, FilterTabs, ListHead, Q, SearchField, useNamed } from "../../../components/ui";
 import { Select } from "../../../components/controls";
@@ -10,7 +10,7 @@ import { useAct } from "../../../shell/toast";
 import { useConfirmRun } from "../decisions";
 import type { Ctx } from "../Project";
 import { PipelineTests } from "./Tests";
-import { MiniPipeline, RETRYABLE, StatusBadge, StatusIcon, duration, isActive, statusLabel } from "./Status";
+import { MiniPipeline, RETRYABLE, StatusBadge, StatusIcon, duration, isActive } from "./Status";
 import { DecideCard } from "../../../components/decide";
 import { useBranches, useTags } from "../Code";
 import { usePageTitle } from "../../../shell/title";
@@ -23,8 +23,6 @@ export const SOURCE: Record<string, string> = {
   schedule: "scheduled",
   merge_request_event: "merge request",
   trigger: "trigger",
-  parent_pipeline: "parent pipeline",
-  pipeline: "upstream pipeline",
   renovate: "dependency updates",
   ai_review: "AI review",
   sbom: "SBOM",
@@ -35,14 +33,9 @@ export const SOURCE: Record<string, string> = {
 const SYSTEM_SOURCES = new Set(["renovate", "security", "ai_review", "sbom", "smart_view"]);
 export const isSystemPipeline = (p: { source: string }) => SYSTEM_SOURCES.has(p.source);
 
-/** Where a pipeline lives on this server (another project's for multi-project pipelines). */
-export function pipelineHref(ctx: Ctx, l: S["PipelineLink"]) {
-  return l.project_id === ctx.p.id ? `${ctx.web}/-/pipelines/${l.iid}` : `/${l.project_path}/-/pipelines/${l.iid}`;
-}
 
-/** A pipeline in the list; the child pipelines it started (`trigger: include`) go
- *  under it, rather than in rows of their own with the same title. */
-export function PipelineRow({ ctx, p, kids = [] }: { ctx: Ctx; p: S["PipelineSummary"]; kids?: S["PipelineSummary"][] }) {
+/** A pipeline in the list. */
+export function PipelineRow({ ctx, p }: { ctx: Ctx; p: S["PipelineSummary"] }) {
   const to = `${ctx.web}/-/pipelines/${p.iid}`;
   return (
     <div className="item pipeline-row">
@@ -67,29 +60,11 @@ export function PipelineRow({ ctx, p, kids = [] }: { ctx: Ctx; p: S["PipelineSum
           <Link to={`${ctx.web}/-/commit/${p.sha}`} className="sha">
             {p.sha.slice(0, 8)}
           </Link>
-          {/* a child whose parent is not listed here (another page, a filter) says whose it is */}
-          {p.parent_iid != null ? <Link to={`${ctx.web}/-/pipelines/${p.parent_iid}`}>child of #{p.parent_iid}</Link> : <span>{SOURCE[p.source] ?? p.source}</span>}
+          <span>{SOURCE[p.source] ?? p.source}</span>
           {p.username && <span>by {p.username}</span>}
           <span>{timeAgo(p.created_at)}</span>
         </div>
         {p.yaml_errors && <div className="small" style={{ color: "var(--danger)" }}>{p.yaml_errors}</div>}
-        {kids.length > 0 && (
-          <ul className="pipe-kids" aria-label="Child pipelines">
-            {kids.map((k) => (
-              <li key={k.id}>
-                <CornerDownRight size={13} aria-hidden className="faint" />
-                <span className={`st-${k.status}`}>
-                  <StatusIcon status={k.status} size={14} />
-                </span>
-                <Link to={`${ctx.web}/-/pipelines/${k.iid}`}>Child pipeline #{k.iid}</Link>
-                <span className="faint">
-                  {statusLabel(k.status).toLowerCase()}
-                  {k.duration != null && ` · ${duration(k.duration)}`}
-                </span>
-              </li>
-            ))}
-          </ul>
-        )}
       </div>
       <MiniPipeline stages={p.stages} to={to} />
     </div>
@@ -114,15 +89,9 @@ function NoRunner({ ctx, list }: { ctx: Ctx; list: S["PipelineSummary"][] }) {
   });
   const rs = runners.data;
   if (!rs) return null;
-  // workflows run only on Forgust runners, `.gitlab-ci.yml` only on gitlab-runner
-  const kindOf = (p: S["PipelineSummary"]) => (p.workflow ? "forgust" : "gitlab");
-  const stuck = list.filter((p) => WAITING.includes(p.status) && !rs.some((r) => r.status === "online" && r.runner_type === kindOf(p)));
-  const waiting = stuck.length;
+  if (rs.some((r) => r.status === "online")) return null;
+  const waiting = list.filter((p) => WAITING.includes(p.status)).length;
   if (waiting === 0) return null;
-  const kinds = new Set(stuck.map(kindOf));
-  const only = kinds.size === 1 ? [...kinds][0] : null;
-  const ofKind = only ? rs.filter((r) => r.runner_type === only) : rs;
-  const kind = only === "forgust" ? "a Forgust runner" : only === "gitlab" ? "a GitLab Runner" : "a runner";
   return (
     <DecideCard
       label="No runner online"
@@ -132,22 +101,18 @@ function NoRunner({ ctx, list }: { ctx: Ctx; list: S["PipelineSummary"][] }) {
           <ServerOff size={14} aria-hidden /> Nothing runs
         </>
       }
-      title={`${waiting} pipeline${waiting === 1 ? " waits" : "s wait"} for ${kind}`}
+      title={`${waiting} pipeline${waiting === 1 ? " waits" : "s wait"} for a runner`}
       sub={
         rs.length === 0
           ? "This project has no runner: neither its own, nor its groups', nor the instance's. Jobs stay pending until one takes them."
-          : ofKind.length === 0
-            ? only === "forgust"
-              ? "Pipelines from .forgust/workflows run only on Forgust runners, and this project has none: its runners are GitLab Runners, for .gitlab-ci.yml."
-              : "Pipelines from .gitlab-ci.yml run only on GitLab Runner, and this project has none: its runners are Forgust runners, for .forgust/workflows."
-            : `${ofKind.length === 1 ? "Its runner is" : `Its ${ofKind.length} runners are`} offline or paused: jobs stay pending until one is back.`
+          : `${rs.length === 1 ? "Its runner is" : `Its ${rs.length} runners are`} offline or paused: jobs stay pending until one is back.`
       }
       actions={
         <Link className="btn run" to={`${ctx.web}/-/settings/ci_cd`}>
           <Server size={14} /> Set up a runner
         </Link>
       }
-      rows={(ofKind.length ? ofKind : rs).slice(0, 4).map((r) => ({
+      rows={rs.slice(0, 4).map((r) => ({
         key: String(r.id),
         tone: "warn" as const,
         icon: <Server size={15} className="row-ic" />,
@@ -206,31 +171,20 @@ export function PipelineList({ ctx }: { ctx: Ctx }) {
                 "No pipelines match."
               ) : (
                 <>
-                  No pipelines yet. Add a <code>.gitlab-ci.yml</code> to the repository and push, then register a runner in{" "}
+                  No pipelines yet. Add a workflow in <code>.forgust/workflows/</code> to the repository and push, then register a runner in{" "}
                   <Link to={`${ctx.web}/-/settings/ci_cd`}>CI/CD settings</Link>.
                 </>
               )}
             </Empty>
           ) : (
-            (() => {
-              // child pipelines go under their parent when it is listed too
-              const listed = new Set(list.map((p) => p.iid));
-              const kids = new Map<number, S["PipelineSummary"][]>();
-              for (const p of list) if (p.parent_iid != null && listed.has(p.parent_iid)) kids.set(p.parent_iid, [...(kids.get(p.parent_iid) ?? []), p]);
-              const rows = list.filter((p) => !(p.parent_iid != null && listed.has(p.parent_iid)));
-              return (
-                <>
-                  {/* counts every pipeline, children too: a parent that triggered
-                      one (without strategy: depend) is done while its child waits */}
-                  <NoRunner ctx={ctx} list={list} />
-                  <div className="list rows">
-                    {rows.map((p) => (
-                      <PipelineRow key={p.id} ctx={ctx} p={p} kids={kids.get(p.iid)} />
-                    ))}
-                  </div>
-                </>
-              );
-            })()
+            <>
+              <NoRunner ctx={ctx} list={list} />
+              <div className="list rows">
+                {list.map((p) => (
+                  <PipelineRow key={p.id} ctx={ctx} p={p} />
+                ))}
+              </div>
+            </>
           )
         }
       </Q>
@@ -511,16 +465,6 @@ export function PipelineHeader({ ctx, p, tab }: { ctx: Ctx; p: S["PipelineDetail
             <dt>Created</dt>
             <dd>{timeAgo(p.created_at)}</dd>
           </div>
-          {p.upstream && (
-            <div>
-              <dt>Upstream</dt>
-              <dd>
-                <Link to={pipelineHref(ctx, p.upstream)}>
-                  {p.upstream.project_id === ctx.p.id ? "" : `${p.upstream.project_path} `}#{p.upstream.iid}
-                </Link>
-              </dd>
-            </div>
-          )}
           {p.coverage != null && (
             <div>
               <dt>Coverage</dt>
@@ -545,11 +489,6 @@ export function PipelineHeader({ ctx, p, tab }: { ctx: Ctx; p: S["PipelineDetail
       {p.yaml_errors && (
         <div className="alert error">
           <strong>This pipeline could not run.</strong> {p.yaml_errors}
-        </div>
-      )}
-      {p.ignored_config && (
-        <div className="alert">
-          <code>{p.ignored_config}</code> is ignored: this commit has workflows in <code>.forgust/workflows/</code>, and a commit runs one or the other.
         </div>
       )}
       <nav className="tabs" style={{ marginBottom: 4 }}>
@@ -665,14 +604,9 @@ export function JobCard({ ctx, j, canRun, rel, onHover }: { ctx: Ctx; j: S["JobD
         <Link to={`${ctx.web}/-/jobs/${j.id}`} className="job-name" title={j.name}>
           {j.name}
         </Link>
-        {(j.needs || j.downstream || (j.environment && j.environment.action === "start") || (j.duration != null && j.status !== "running")) && (
+        {(j.needs || (j.environment && j.environment.action === "start") || (j.duration != null && j.status !== "running")) && (
           <div className="job-meta">
             {j.needs && <span className="needs-mark" title={`needs: ${j.needs.join(", ") || "nothing"}`}>needs {j.needs.length}</span>}
-            {j.downstream && (
-              <Link className="needs-mark" to={pipelineHref(ctx, j.downstream)} title={`Downstream pipeline in ${j.downstream.project_path}`}>
-                #{j.downstream.iid}
-              </Link>
-            )}
             {j.environment && j.environment.action === "start" && (
               <span className="needs-mark env" title={`Deploys to ${j.environment.name}`}>
                 {j.environment.name}

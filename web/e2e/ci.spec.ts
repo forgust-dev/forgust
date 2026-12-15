@@ -67,13 +67,11 @@ test("CI/CD settings: runner token, variables", async ({ page }) => {
   // its token, shown once, in the window until Done
   const created = page.getByRole("dialog", { name: "Runner created" });
   await expect(created.getByText("Copy this token now", { exact: false })).toBeVisible();
-  // the commands for a Forgust runner first, gitlab-runner's a tab away; the token in both
+  // the commands for a Forgust runner, with the token; no other kind of runner offered
   await expect(created.locator("pre code")).toContainText("forgust-runner");
   await expect(created.locator("pre code")).toContainText("register --url");
   await expect(created.locator("pre code")).toContainText("glrt-");
-  await created.getByRole("button", { name: "GitLab Runner" }).click();
-  await expect(created.locator("pre code")).toContainText("gitlab-runner register");
-  await expect(created.locator("pre code")).toContainText("glrt-");
+  await expect(created).not.toContainText("gitlab-runner");
   await created.getByRole("button", { name: "Done" }).click();
   await expect(created).toHaveCount(0);
 

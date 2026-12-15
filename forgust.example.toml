@@ -78,8 +78,6 @@ max_git_processes = 0      # git processes at once (clones, archives, blame...);
 anonymous_heavy_reads_per_minute = 60   # blame, history and archives per anonymous client
 
 [ci]
-long_poll_secs = 20                  # jobs/request waits this long for work before 204
-trace_update_interval_secs = 3       # runner log updates (1 s while a cancel is pending)
 max_artifact_bytes = 1073741824
 max_artifact_bytes_per_project = 21474836480   # 20 GiB of artifacts per project (0: no limit)
 default_artifact_expire_in = "30 days"

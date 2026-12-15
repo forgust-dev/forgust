@@ -4,7 +4,7 @@
 //! for a project's page, the readable ones of a group for a group's).
 //!
 //! Forgust's own pipelines (dependency updates, scanners, AI review, SBOM,
-//! Smart View) and child pipelines are left out; a job counts by its latest
+//! Smart View) are left out; a job counts by its latest
 //! attempt.
 
 use chrono::{DateTime, NaiveDate, Utc};

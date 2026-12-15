@@ -153,7 +153,6 @@ async fn real_built_in_renovate_onboards_a_project(pool: sqlx::PgPool) {
     };
     let img = image.clone();
     let srv = TestServer::start_with(pool, move |c| {
-        c.ci.long_poll_secs = 1;
         c.renovate.image = img;
     })
     .await;
@@ -243,7 +242,9 @@ async fn real_glab_drives_merge_requests_issues_pipelines_and_releases(pool: sql
 
     let work = srv.work_dir("glab");
     seed_repo(&work).await;
-    std::fs::write(work.join(".gitlab-ci.yml"), "test:\n  script: [echo hi]\n").unwrap();
+    std::fs::create_dir_all(work.join(".forgust/workflows")).unwrap();
+    let ci = "on: push\ndefaults: { image: alpine }\njobs:\n  test: { steps: [{ run: echo hi }] }\n";
+    std::fs::write(work.join(".forgust/workflows/ci.yml"), ci).unwrap();
     must(git(&work, &["add", "."]).await);
     must(git(&work, &["commit", "-q", "-m", "ci"]).await);
     let url = srv.http_url("olivia", REPO);

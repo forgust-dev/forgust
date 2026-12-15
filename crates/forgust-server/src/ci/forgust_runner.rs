@@ -7,8 +7,6 @@
 //!   holds its key (a signed challenge), then stays connected: heartbeats,
 //!   and the jobs of `.forgust/workflows` pipelines pushed to it while it
 //!   has free slots, their logs (binary frames) and their results.
-//!
-//! `/api/v4` stays as it is for gitlab-runner.
 
 use std::collections::{HashMap, HashSet};
 use std::sync::Mutex;
@@ -33,7 +31,7 @@ use forgust_runner_protocol::{PROTOCOL_VERSION, RunnerMsg, ServerMsg, frame};
 use tokio::sync::mpsc;
 
 use crate::auth::ClientIp;
-use crate::ci::{pipeline, runner_api, trace, workflows};
+use crate::ci::{pipeline, runner_jobs, trace, workflows};
 use crate::crypto;
 use crate::events::Event;
 use crate::state::AppState;
@@ -137,9 +135,6 @@ async fn register(State(state): State<AppState>, Json(req): Json<RegisterRequest
             (StatusCode::CREATED, Json(RegisterResponse { runner_id: id })).into_response()
         }
         Ok(Registration::UnknownToken) => refuse(StatusCode::UNAUTHORIZED, "unknown or already used runner token"),
-        Ok(Registration::UsedByGitlabRunner) => {
-            refuse(StatusCode::CONFLICT, "this runner is already used by gitlab-runner: create another runner for the Forgust runner")
-        }
         Err(e) => {
             tracing::error!(error = %e, "registering a Forgust runner");
             refuse(StatusCode::INTERNAL_SERVER_ERROR, "internal error")
@@ -360,7 +355,7 @@ impl Session {
             if runner.paused {
                 return Ok(());
             }
-            let (build, token) = match runner_api::claim_with_token(&self.state, &runner, self.manager_id).await {
+            let (build, token) = match runner_jobs::claim_with_token(&self.state, &runner, self.manager_id).await {
                 Ok(Some(c)) => c,
                 Ok(None) => return Ok(()),
                 Err(e) => {
@@ -395,7 +390,7 @@ impl Session {
             tracing::info!(runner = self.runner, job = build.id, "job assigned");
             self.free -= 1;
             self.offered.insert(build.id, offered);
-            if let Err(e) = runner_api::started(&self.state, &build).await {
+            if let Err(e) = runner_jobs::started(&self.state, &build).await {
                 tracing::warn!(job = build.id, error = %e, "job start not announced");
             }
         }

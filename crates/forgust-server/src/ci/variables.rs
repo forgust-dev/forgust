@@ -3,10 +3,8 @@
 //! `workflow:rules:variables`), job YAML, group, project, then pipeline
 //! variables (web form, API, schedule).
 
-use forgust_ci_config::Job;
 use forgust_db::ci::{Build, Runner};
 use forgust_db::projects::Project;
-use serde_json::{Value, json};
 
 use crate::state::AppState;
 
@@ -29,14 +27,6 @@ impl Var {
     pub fn secret(key: &str, value: impl Into<String>) -> Var {
         Var { key: key.into(), value: value.into(), public: false, masked: false, file: false, raw: false }
     }
-}
-
-pub fn to_runner(vars: &[Var]) -> Value {
-    Value::Array(
-        vars.iter()
-            .map(|v| json!({ "key": v.key, "value": v.value, "public": v.public, "masked": v.masked, "file": v.file, "raw": v.raw }))
-            .collect(),
-    )
 }
 
 /// Lowercased, non-alphanumerics replaced by `-`, at most 63 bytes, no
@@ -194,7 +184,7 @@ pub fn job_vars(state: &AppState, project: &Project, build: &Build, runner: &Run
         Var { key: "CI_JOB_TOKEN".into(), value: token.into(), public: false, masked: true, file: false, raw: false },
         Var { key: "CI_BUILD_TOKEN".into(), value: token.into(), public: false, masked: true, file: false, raw: false },
         // carries the real job token, like GitLab's (the runner masks the token in logs)
-        Var::secret("CI_REPOSITORY_URL", crate::ci::payload::repo_url_with_token(state, &project.full_path, token)),
+        Var::secret("CI_REPOSITORY_URL", repo_url_with_token(state, &project.full_path, token)),
     ];
     if let Some((index, _)) = node {
         v.push(Var::public("CI_NODE_INDEX", index.to_string()));
@@ -215,80 +205,13 @@ pub fn job_vars(state: &AppState, project: &Project, build: &Build, runner: &Run
     v
 }
 
-pub struct Yaml<'a> {
-    pub globals: &'a forgust_ci_config::IndexMap<String, String>,
-    pub raw_globals: &'a [String],
-    pub job: &'a Job,
-}
-
-/// Everything a job sees, lowest precedence first (GitLab's order): predefined,
-/// YAML (top-level, then the job's), dotenv reports of its dependencies,
-/// instance / group / project settings, then pipeline variables.
-pub fn all(
-    predefined: Vec<Var>,
-    yaml: Yaml<'_>,
-    dotenv: Vec<Var>,
-    settings_vars: Vec<Var>,
-    pipeline_vars: Vec<(String, String)>,
-) -> Vec<Var> {
-    let mut v = predefined;
-    for (k, val) in yaml.globals {
-        v.push(Var { raw: yaml.raw_globals.contains(k), ..Var::public(k, val.clone()) });
+/// `http://gitlab-ci-token:<token>@host/path.git`
+pub fn repo_url_with_token(state: &AppState, full_path: &str, token: &str) -> String {
+    let url = state.cfg.http_clone_url(full_path);
+    match url.split_once("://") {
+        Some((scheme, rest)) => format!("{scheme}://gitlab-ci-token:{token}@{rest}"),
+        None => url,
     }
-    for (k, val) in &yaml.job.variables {
-        v.push(Var { raw: yaml.job.raw_variables.contains(k), ..Var::public(k, val.clone()) });
-    }
-    // values from a job's output: never expanded again
-    v.extend(dotenv.into_iter().map(|d| Var { raw: true, ..d }));
-    v.extend(settings_vars);
-    for (k, val) in pipeline_vars {
-        v.push(Var::secret(&k, val));
-    }
-    v
-}
-
-/// `$VAR` and `${VAR}` replaced from `vars` (unknown ones become empty), as
-/// GitLab expands environment names, URLs and resource groups.
-pub fn expand(s: &str, vars: &std::collections::HashMap<String, String>) -> String {
-    expand_with(s, vars, false)
-}
-
-/// [`expand`], leaving the variables `vars` does not know as written (for
-/// values a later step expands again: variables passed downstream).
-pub fn expand_known(s: &str, vars: &std::collections::HashMap<String, String>) -> String {
-    expand_with(s, vars, true)
-}
-
-fn expand_with(s: &str, vars: &std::collections::HashMap<String, String>, keep_unknown: bool) -> String {
-    if !s.contains('$') {
-        return s.to_string();
-    }
-    let b: Vec<char> = s.chars().collect();
-    let mut out = String::new();
-    let mut i = 0;
-    while i < b.len() {
-        if b[i] == '$' {
-            let braced = b.get(i + 1) == Some(&'{');
-            let start = if braced { i + 2 } else { i + 1 };
-            let mut j = start;
-            while j < b.len() && (b[j].is_ascii_alphanumeric() || b[j] == '_') {
-                j += 1;
-            }
-            if j > start && (!braced || b.get(j) == Some(&'}')) {
-                let name: String = b[start..j].iter().collect();
-                match vars.get(&name) {
-                    Some(v) => out.push_str(v),
-                    None if keep_unknown => out.extend(&b[i..if braced { j + 1 } else { j }]),
-                    None => {}
-                }
-                i = if braced { j + 1 } else { j };
-                continue;
-            }
-        }
-        out.push(b[i]);
-        i += 1;
-    }
-    out
 }
 
 /// The variables of the dotenv reports of `deps`, the jobs whose artifacts a
@@ -311,12 +234,5 @@ mod tests {
         assert_eq!(slugify("feature/Add_Login"), "feature-add-login");
         assert_eq!(slugify("-x-"), "x");
         assert_eq!(slugify(&"a".repeat(80)).len(), 63);
-    }
-
-    #[test]
-    fn expanding_only_what_is_known() {
-        let vars = std::collections::HashMap::from([("A".to_string(), "1".to_string())]);
-        assert_eq!(expand("$A-$B-${A}", &vars), "1--1");
-        assert_eq!(expand_known("$A-$B-${A}-${C}-$", &vars), "1-$B-1-${C}-$");
     }
 }
