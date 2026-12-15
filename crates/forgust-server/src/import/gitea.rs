@@ -595,7 +595,6 @@ impl Source for Gitea {
                 variable_type: "env_var".into(),
                 protected: false,
                 masked: false,
-                raw: true,
                 environment_scope: "*".into(),
                 description: v.description,
             })

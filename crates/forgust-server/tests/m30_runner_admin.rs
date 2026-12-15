@@ -60,7 +60,7 @@ async fn reset_token_unregisters_a_forgust_runner(pool: sqlx::PgPool) {
     // unregistered: no key, no machine, never contacted
     let r = owner.ok_get(&format!("/api/v1/runners/{runner_id}")).await;
     assert_eq!((r["registered"].as_bool(), r["status"].as_str()), (Some(false), Some("never_contacted")), "{r}");
-    assert_eq!(r["managers"], json!([]));
+    assert_eq!(r["machine"], json!(null));
     assert_eq!(forgust_db::ci::forgust_runner_key(&srv.state.db, runner_id).await.unwrap(), None);
 
     // the new token registers a new machine

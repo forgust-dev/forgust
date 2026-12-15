@@ -3704,7 +3704,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** A pipeline with its stages, jobs and coverage (anyone who can read the code). */
+        /** A pipeline with its jobs and coverage (anyone who can read the code). */
         get: operations["show_pipeline"];
         put?: never;
         post?: never;
@@ -4925,7 +4925,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** A runner with its managers (its project's Maintainers, its group's Owners, or administrators). */
+        /** A runner with its machine (its project's Maintainers, its group's Owners, or administrators). */
         get: operations["show_runner"];
         /** Change a runner's description, tags, flags and timeout (its project's Maintainers, its group's Owners, or admins). */
         put: operations["update_runner"];
@@ -8439,6 +8439,11 @@ export interface components {
             /** Format: date-time */
             created_at: string;
             /**
+             * Format: int32
+             * @description Its column in the pipeline's graph: its depth in `needs`.
+             */
+            depth: number;
+            /**
              * Format: double
              * @description Seconds spent running (so far, while running).
              */
@@ -8472,11 +8477,6 @@ export interface components {
              * @description A delayed job (`scheduled`) starts then.
              */
             scheduled_at?: string | null;
-            /**
-             * Format: int32
-             * @description Its column in the pipeline's graph: its depth in `needs`.
-             */
-            stage_idx: number;
             /** Format: date-time */
             started_at?: string | null;
             status: string;
@@ -8669,7 +8669,7 @@ export interface components {
             token?: string;
             url: string;
         };
-        ManagerDto: components["schemas"]["RunnerManager"] & {
+        MachineDto: components["schemas"]["RunnerMachine"] & {
             /** @description Connected now. */
             connected: boolean;
         };
@@ -9648,6 +9648,8 @@ export interface components {
         };
         PipelineDetail: components["schemas"]["Pipeline"] & {
             can_run: boolean;
+            /** @description The graph's columns in order: the `depth`s its jobs have. */
+            columns: number[];
             /**
              * Format: double
              * @description Average coverage of its jobs that report one.
@@ -9658,17 +9660,12 @@ export interface components {
             /** @description Latest attempt of each job, plus older attempts with `retried: true`. */
             jobs: components["schemas"]["JobDto"][];
             merge_request?: components["schemas"]["MrRef"] | null;
-            /**
-             * @description The graph's columns in order (only those that have jobs); jobs belong
-             *     to the column of their `stage_idx`, their depth in `needs`.
-             */
-            stages: components["schemas"]["StageDto"][];
         };
         PipelineSummary: components["schemas"]["Pipeline"] & {
+            /** @description Each column's status, in order, for the mini graph. */
+            columns: string[];
             /** Format: double */
             duration?: number | null;
-            /** @description Each column's status, in order, for the mini graph. */
-            stages: string[];
         };
         PipelineTests: components["schemas"]["Totals"] & {
             /** @description One per job that uploaded a report. */
@@ -10453,16 +10450,15 @@ export interface components {
         RunnerDto: components["schemas"]["Runner"] & {
             /** @description Whether the viewer may edit or delete it. */
             can_manage: boolean;
-            /** @description The machines that run it, last heard from first. */
-            managers: components["schemas"]["ManagerDto"][];
+            machine?: components["schemas"]["MachineDto"] | null;
             /**
              * Format: int64
              * @description Jobs running on it now.
              */
             running_jobs: number;
             /**
-             * @description `online`, `offline`, `never_contacted` or `paused`: online while one of
-             *     its machines is connected.
+             * @description `online`, `offline`, `never_contacted` or `paused`: online while its
+             *     machine is connected.
              */
             status: string;
         };
@@ -10488,12 +10484,13 @@ export interface components {
             started_at?: string | null;
             status: string;
         };
-        RunnerManager: {
+        /** @description A runner's machine: what the forgust-runner there said of itself. */
+        RunnerMachine: {
             architecture: string;
             cache?: components["schemas"]["HostCache"] | null;
             /**
              * Format: date-time
-             * @description Forgust runners: when its current (or last) connection started and ended.
+             * @description When its current (or last) connection started and ended.
              */
             connected_at?: string | null;
             /** Format: date-time */
@@ -10503,12 +10500,10 @@ export interface components {
             /** Format: date-time */
             disconnected_at?: string | null;
             executor: string;
-            /** @description Forgust runners: its executors and their slots, as it last said. */
+            /** @description Its executors and their slots, as it last said. */
             executors?: components["schemas"]["ExecutorSlots"][] | null;
-            /** Format: int64 */
-            id: number;
             ip_address: string;
-            /** @description Forgust runners: the name in its config (the host's by default). */
+            /** @description The name in its config (the host's by default). */
             name: string;
             platform: string;
             /** Format: int64 */
@@ -10903,11 +10898,6 @@ export interface components {
             position: number;
             size: number;
             trunk: string;
-        };
-        /** @description A column of a pipeline's graph. */
-        StageDto: {
-            /** Format: int32 */
-            idx: number;
         };
         StarDto: {
             /**
@@ -11405,7 +11395,6 @@ export interface components {
             masked?: boolean | null;
             /** @description Omit to keep the current setting (false for a new variable). */
             protected?: boolean | null;
-            raw?: boolean | null;
             /** @description Omit to keep the current value (masked variables are write-only). */
             value?: string | null;
             variable_type?: string;
@@ -11415,7 +11404,6 @@ export interface components {
             key: string;
             masked: boolean;
             protected: boolean;
-            raw: boolean;
             /** @description Absent for masked variables: they are write-only. */
             value?: string | null;
             variable_type: string;

@@ -120,13 +120,13 @@ async fn register(State(state): State<AppState>, Json(req): Json<RegisterRequest
     .await;
     match outcome {
         Ok(Registration::Registered(id)) => {
-            let info = forgust_db::ci::ManagerInfo {
+            let info = forgust_db::ci::MachineInfo {
                 version: &req.runner_version,
                 platform: &req.platform.os,
                 architecture: &req.platform.arch,
                 ..Default::default()
             };
-            if let Err(e) = forgust_db::ci::touch_manager(&state.db, id, info).await {
+            if let Err(e) = forgust_db::ci::touch_machine(&state.db, id, info).await {
                 tracing::warn!(error = %e, runner = id, "recording the new Forgust runner's details");
             }
             tracing::info!(runner = id, name = %req.name, "Forgust runner registered");
@@ -150,7 +150,6 @@ async fn connect(State(state): State<AppState>, ip: ClientIp, ws: WebSocketUpgra
 /// A runner past the handshake.
 struct Admitted {
     runner: i64,
-    manager_id: i64,
     /// Free slots its `Hello` announced.
     free: u32,
     /// Its name and executors, for the runner pages.
@@ -176,7 +175,6 @@ struct Offered {
 struct Session {
     state: AppState,
     runner: i64,
-    manager_id: i64,
     /// Free slots, as the runner last said, less the jobs sent since.
     free: u32,
     offered: HashMap<i64, Offered>,
@@ -215,7 +213,7 @@ async fn session(state: AppState, mut socket: WebSocket, ip: String) {
     let conn = state.forgust_runners.insert(runner, tx);
     tracing::info!(runner, %ip, free = admitted.free, "Forgust runner connected");
     // what the runner pages show; this connection's start names it for its end
-    let since = match forgust_db::ci::manager_connected(&state.db, admitted.manager_id, &admitted.name, &admitted.executors).await {
+    let since = match forgust_db::ci::machine_connected(&state.db, runner, &admitted.name, &admitted.executors).await {
         Ok(t) => Some(t),
         Err(e) => {
             tracing::warn!(runner, error = %e, "recording a Forgust runner's connection");
@@ -226,7 +224,6 @@ async fn session(state: AppState, mut socket: WebSocket, ip: String) {
     let mut s = Session {
         state: state.clone(),
         runner,
-        manager_id: admitted.manager_id,
         free: admitted.free,
         offered: HashMap::new(),
         revoked: HashSet::new(),
@@ -309,7 +306,7 @@ async fn session(state: AppState, mut socket: WebSocket, ip: String) {
     state.forgust_runners.remove(runner, conn);
     tracing::info!(runner, reason = end, "Forgust runner disconnected");
     if let Some(since) = since
-        && let Err(e) = forgust_db::ci::manager_disconnected(&state.db, s.manager_id, since).await
+        && let Err(e) = forgust_db::ci::machine_disconnected(&state.db, runner, since).await
     {
         tracing::warn!(runner, error = %e, "recording a Forgust runner's disconnection");
     }
@@ -353,7 +350,7 @@ impl Session {
             if runner.paused {
                 return Ok(());
             }
-            let (build, token) = match claim_with_token(&self.state, &runner, self.manager_id).await {
+            let (build, token) = match claim_with_token(&self.state, &runner).await {
                 Ok(Some(c)) => c,
                 Ok(None) => return Ok(()),
                 Err(e) => {
@@ -438,7 +435,7 @@ impl Session {
                         entries: db_count(c.entries),
                         max_bytes: db_count(c.max_bytes),
                     };
-                    match forgust_db::ci::manager_cache(db, self.manager_id, &host).await {
+                    match forgust_db::ci::machine_cache(db, self.runner, &host).await {
                         Ok(()) => self.cache = Some(c),
                         Err(e) => tracing::warn!(error = %e, runner = self.runner, "recording a runner's caches"),
                     }
@@ -448,7 +445,7 @@ impl Session {
             RunnerMsg::Resume { jobs } => vec![self.resume(jobs).await],
             RunnerMsg::Capacity { executors } => {
                 if let Ok(v) = serde_json::to_value(&executors)
-                    && let Err(e) = forgust_db::ci::manager_capacity(db, self.manager_id, &v).await
+                    && let Err(e) = forgust_db::ci::machine_capacity(db, self.runner, &v).await
                 {
                     tracing::warn!(runner = self.runner, error = %e, "recording a Forgust runner's capacity");
                 }
@@ -702,21 +699,21 @@ async fn handshake(state: &AppState, socket: &mut WebSocket, ip: &str) -> Result
     };
 
     let executors = hello.executors.iter().map(|e| executor_name(e.kind)).collect::<Vec<_>>().join(",");
-    let info = forgust_db::ci::ManagerInfo {
+    let info = forgust_db::ci::MachineInfo {
         version: &hello.runner_version,
         platform: &hello.platform.os,
         architecture: &hello.platform.arch,
         executor: &executors,
         ip_address: ip,
     };
-    let manager_id = forgust_db::ci::touch_manager(&state.db, hello.runner_id, info).await.map_err(|e| {
+    forgust_db::ci::touch_machine(&state.db, hello.runner_id, info).await.map_err(|e| {
         tracing::error!(error = %e, runner = hello.runner_id, "recording a Forgust runner's details");
         (RefuseReason::Unavailable, "internal error".to_owned())
     })?;
     send(socket, &ServerMsg::Welcome(welcome)).await.map_err(|_| protocol("send failed"))?;
     let free = hello.executors.iter().map(|e| e.slots_free).sum();
     let executors = serde_json::to_value(&hello.executors).unwrap_or_default();
-    Ok(Admitted { runner: hello.runner_id, manager_id, free, name: hello.name, executors })
+    Ok(Admitted { runner: hello.runner_id, free, name: hello.name, executors })
 }
 
 /// Whether the signature answers the challenge for one of the URLs this
@@ -799,10 +796,10 @@ pub async fn rotate_token(state: &AppState, runner_id: i64) -> anyhow::Result<St
 /// Claim a job for `runner` and give it a job token, in one short
 /// transaction. A job with no user (jobs run as a person) is failed and the
 /// next one looked at.
-async fn claim_with_token(state: &AppState, runner: &Runner, manager_id: i64) -> anyhow::Result<Option<(Build, String)>> {
+async fn claim_with_token(state: &AppState, runner: &Runner) -> anyhow::Result<Option<(Build, String)>> {
     let (mut tx, mut build, user_id) = loop {
         let mut tx = state.db.begin().await?;
-        let Some(build) = forgust_db::ci::claim(&mut tx, runner, manager_id).await? else { return Ok(None) };
+        let Some(build) = forgust_db::ci::claim(&mut tx, runner).await? else { return Ok(None) };
         if let Some(user_id) = build.user_id {
             break (tx, build, user_id);
         }

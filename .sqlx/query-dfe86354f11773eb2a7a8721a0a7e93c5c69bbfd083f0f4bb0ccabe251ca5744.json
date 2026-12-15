@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT id, pipeline_id, project_id, name, stage_idx, status, when_, allow_failure, needs,\n                coalesce(spec, (SELECT d.spec FROM ci_job_definitions d WHERE d.id = ci_builds.definition_id)) AS \"spec!\", retry_max,\n                retry_when, attempt, retried, tags, timeout_secs, user_id, runner_id, runner_manager_id, failure_reason,\n                exit_code, trace_size, trace_archived, created_at, queued_at, started_at, finished_at, contacted_at,\n                cancel_requested_at\n         FROM ci_builds WHERE pipeline_id = ANY ($1) AND NOT retried ORDER BY pipeline_id, stage_idx, name, id",
+  "query": "SELECT id, pipeline_id, project_id, name, depth, status, when_, allow_failure, needs,\n                coalesce(spec, (SELECT d.spec FROM ci_job_definitions d WHERE d.id = ci_builds.definition_id)) AS \"spec!\", retry_max,\n                    retry_when, attempt, retried, tags, timeout_secs, user_id, runner_id, failure_reason,\n                    exit_code, trace_size, trace_archived, created_at, queued_at, started_at, finished_at, contacted_at,\n                    cancel_requested_at\n             FROM ci_builds WHERE pipeline_id = $1 AND NOT retried ORDER BY depth, name, id FOR UPDATE",
   "describe": {
     "columns": [
       {
@@ -49,12 +49,12 @@
       },
       {
         "ordinal": 4,
-        "name": "stage_idx",
+        "name": "depth",
         "type_info": "Int4",
         "origin": {
           "Table": {
             "table": "ci_builds",
-            "name": "stage_idx"
+            "name": "depth"
           }
         }
       },
@@ -198,17 +198,6 @@
       },
       {
         "ordinal": 18,
-        "name": "runner_manager_id",
-        "type_info": "Int8",
-        "origin": {
-          "Table": {
-            "table": "ci_builds",
-            "name": "runner_manager_id"
-          }
-        }
-      },
-      {
-        "ordinal": 19,
         "name": "failure_reason",
         "type_info": "Text",
         "origin": {
@@ -219,7 +208,7 @@
         }
       },
       {
-        "ordinal": 20,
+        "ordinal": 19,
         "name": "exit_code",
         "type_info": "Int4",
         "origin": {
@@ -230,7 +219,7 @@
         }
       },
       {
-        "ordinal": 21,
+        "ordinal": 20,
         "name": "trace_size",
         "type_info": "Int8",
         "origin": {
@@ -241,7 +230,7 @@
         }
       },
       {
-        "ordinal": 22,
+        "ordinal": 21,
         "name": "trace_archived",
         "type_info": "Bool",
         "origin": {
@@ -252,7 +241,7 @@
         }
       },
       {
-        "ordinal": 23,
+        "ordinal": 22,
         "name": "created_at",
         "type_info": "Timestamptz",
         "origin": {
@@ -263,7 +252,7 @@
         }
       },
       {
-        "ordinal": 24,
+        "ordinal": 23,
         "name": "queued_at",
         "type_info": "Timestamptz",
         "origin": {
@@ -274,7 +263,7 @@
         }
       },
       {
-        "ordinal": 25,
+        "ordinal": 24,
         "name": "started_at",
         "type_info": "Timestamptz",
         "origin": {
@@ -285,7 +274,7 @@
         }
       },
       {
-        "ordinal": 26,
+        "ordinal": 25,
         "name": "finished_at",
         "type_info": "Timestamptz",
         "origin": {
@@ -296,7 +285,7 @@
         }
       },
       {
-        "ordinal": 27,
+        "ordinal": 26,
         "name": "contacted_at",
         "type_info": "Timestamptz",
         "origin": {
@@ -307,7 +296,7 @@
         }
       },
       {
-        "ordinal": 28,
+        "ordinal": 27,
         "name": "cancel_requested_at",
         "type_info": "Timestamptz",
         "origin": {
@@ -320,7 +309,7 @@
     ],
     "parameters": {
       "Left": [
-        "Int8Array"
+        "Int8"
       ]
     },
     "nullable": [
@@ -344,7 +333,6 @@
       true,
       true,
       true,
-      true,
       false,
       false,
       false,
@@ -355,5 +343,5 @@
       true
     ]
   },
-  "hash": "d025259ac386c0d3c2663ecf029edc2306ddb545b012613b848e87c9097cd9d9"
+  "hash": "dfe86354f11773eb2a7a8721a0a7e93c5c69bbfd083f0f4bb0ccabe251ca5744"
 }

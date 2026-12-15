@@ -521,14 +521,14 @@ async fn insert(
         let depth = depths(jobs);
         for (job, depth) in jobs.iter().zip(depth) {
             let spec = serde_json::json!({ SPEC_KEY: job });
-            // a column per depth in `needs` (pages group jobs by `stage_idx`)
+            // a column per depth in `needs` (pages group jobs by `depth`)
             let id = forgust_db::ci::insert_build(
                 &mut *tx,
                 NewBuild {
                     pipeline_id,
                     project_id: t.project_id,
                     name: &job.name,
-                    stage_idx: depth,
+                    depth,
                     status: "created",
                     when_: when_str(job.when),
                     allow_failure: job.allow_failure == AllowFailure::Yes,

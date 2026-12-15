@@ -18,7 +18,7 @@ const KINDS: { value: S["RefKind"]; label: string }[] = [
 ];
 
 
-/** A project's CI over the period: pipelines, jobs, stages, runner wait, artifacts. */
+/** A project's CI over the period: pipelines, jobs, runner wait, artifacts. */
 export function CiTab({ scope, days }: { scope: Scope; days: Period }) {
   const [params, setParams] = useSearchParams();
   const kind = KINDS.find((k) => k.value === params.get("ref"))?.value ?? "all";

@@ -351,7 +351,7 @@ pub async fn job_variables(state: &AppState, project: &Project, user: Option<&Us
     );
     let cfg = config(state).await?;
     anyhow::ensure!(usable(&cfg), "AI review is turned off on this instance");
-    let public = |k: &str, v: String| Var { raw: true, ..Var::public(k, v) };
+    let public = |k: &str, v: String| Var::new(k, v);
     let mut v = vec![
         public("AI_REVIEW_PROVIDER", cfg.provider.as_str().into()),
         public("AI_REVIEW_BASE_URL", cfg.base_url.trim().into()),
@@ -364,13 +364,13 @@ pub async fn job_variables(state: &AppState, project: &Project, user: Option<&Us
         v.push(public(&format!("AI_REVIEW_{k}"), value.clone()));
     }
     for (k, value) in secret_options.into_iter().filter(|(k, _)| option_name_ok(k)) {
-        v.push(Var { masked: true, raw: true, ..Var::secret(&format!("AI_REVIEW_{k}"), value) });
+        v.push(Var { masked: true, ..Var::new(&format!("AI_REVIEW_{k}"), value) });
     }
     if let Some(k) = key {
-        v.push(Var { masked: true, raw: true, ..Var::secret("AI_REVIEW_API_KEY", k) });
+        v.push(Var { masked: true, ..Var::new("AI_REVIEW_API_KEY", k) });
     }
     if let Some(pem) = cfg.ca_pem.filter(|p| !p.trim().is_empty()) {
-        v.push(Var { file: true, raw: true, ..Var::secret("AI_REVIEW_CA_FILE", pem) });
+        v.push(Var { file: true, ..Var::new("AI_REVIEW_CA_FILE", pem) });
     }
     Ok(v)
 }

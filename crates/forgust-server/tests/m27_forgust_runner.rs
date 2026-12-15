@@ -39,9 +39,7 @@ async fn register_then_connect(pool: sqlx::PgPool) {
     })
     .await;
 
-    let managers = forgust_db::ci::managers(&srv.state.db, runner_id).await.unwrap();
-    assert_eq!(managers.len(), 1, "{managers:?}");
-    let m = &managers[0];
+    let m = forgust_db::ci::machine(&srv.state.db, runner_id).await.unwrap().expect("its machine");
     assert_eq!(m.version, env!("CARGO_PKG_VERSION"));
     assert_eq!((m.platform.as_str(), m.executor.as_str()), (std::env::consts::OS, "docker"));
 
@@ -56,7 +54,7 @@ async fn register_then_connect(pool: sqlx::PgPool) {
     })
     .await;
     assert_eq!((r["registered"].as_bool(), r["running_jobs"].as_i64()), (Some(true), Some(0)), "{r}");
-    let m = &r["managers"][0];
+    let m = &r["machine"];
     assert_eq!((m["name"].as_str(), m["connected"].as_bool()), (Some("ci-1"), Some(true)), "{m}");
     // no executor yet (`run` without one): advertised with no free slot
     assert_eq!(
@@ -75,7 +73,7 @@ async fn register_then_connect(pool: sqlx::PgPool) {
         Some(listed(&owner).await).filter(|r| r["status"] == "offline")
     })
     .await;
-    assert_eq!(r["managers"][0]["connected"], false);
+    assert_eq!(r["machine"]["connected"], false);
 }
 
 #[sqlx::test(migrator = "forgust_db::MIGRATOR")]

@@ -70,7 +70,7 @@ async fn workflows_are_the_ci_and_gitlab_ci_is_ignored(pool: sqlx::PgPool) {
     assert_eq!((pipeline.workflow.as_str(), pipeline.workflow_file.as_str()), ("CI", ".forgust/workflows/ci.yml"));
 
     let builds = forgust_db::ci::builds_of_pipeline(&srv.state.db, ci.0).await.unwrap();
-    let shown: Vec<_> = builds.iter().map(|b| (b.name.as_str(), b.status.as_str(), b.stage_idx, b.when_.as_str())).collect();
+    let shown: Vec<_> = builds.iter().map(|b| (b.name.as_str(), b.status.as_str(), b.depth, b.when_.as_str())).collect();
     assert_eq!(
         shown,
         [
@@ -81,10 +81,10 @@ async fn workflows_are_the_ci_and_gitlab_ci_is_ignored(pool: sqlx::PgPool) {
         ]
     );
     // one column per depth in `needs`, each listed once;
-    // the pipeline page groups jobs by `stage_idx`
+    // the pipeline page groups jobs by `depth`
     let iid: i64 = sqlx::query_scalar("SELECT iid FROM ci_pipelines WHERE id = $1").bind(ci.0).fetch_one(&srv.state.db).await.unwrap();
     let p = owner.ok_get(&format!("/api/v1/projects/{project}/pipelines/{iid}")).await;
-    assert_eq!(p["stages"], json!([{"idx": 0}, {"idx": 1}, {"idx": 2}]));
+    assert_eq!(p["columns"], json!([0, 1, 2]));
     // where it comes from
     assert_eq!((&p["workflow"], &p["workflow_file"]), (&json!("CI"), &json!(".forgust/workflows/ci.yml")));
     // a pending job names its file

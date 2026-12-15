@@ -1,0 +1,15 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE ci_runner_machines SET disconnected_at = now() WHERE runner_id = $1 AND connected_at = $2",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Int8",
+        "Timestamptz"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "3733919f9dc4b63ba4987471f4188a46db38dd142f93a693c582e9a9415194f8"
+}

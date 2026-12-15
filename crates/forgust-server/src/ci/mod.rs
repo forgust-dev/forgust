@@ -230,7 +230,7 @@ pub async fn settings_variables(state: &AppState, project: &Project, protected_r
             continue;
         }
         let value = state.secrets.decrypt_str(&r.value_enc)?;
-        out.push(Var { key: r.key, value, public: false, masked: r.masked, file: r.variable_type == "file", raw: r.raw });
+        out.push(Var { key: r.key, value, masked: r.masked, file: r.variable_type == "file" });
     }
     Ok(out)
 }

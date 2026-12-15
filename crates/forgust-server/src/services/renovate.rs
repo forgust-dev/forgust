@@ -382,23 +382,23 @@ pub async fn job_variables(
         Some(expires),
     )
     .await?;
-    let secret = |k: &str, v: String| Var { key: k.into(), value: v, public: false, masked: true, file: false, raw: true };
-    let public = |k: &str, v: String| Var { key: k.into(), value: v, public: true, masked: false, file: false, raw: true };
+    let secret = |k: &str, v: String| Var { key: k.into(), value: v, masked: true, file: false };
+    let plain = |k: &str, v: String| Var::new(k, v);
     let mut v = vec![
-        public("RENOVATE_PLATFORM", "gitlab".into()),
-        public("RENOVATE_ENDPOINT", format!("{}/api/v4/", state.cfg.server.external_url.trim_end_matches('/'))),
+        plain("RENOVATE_PLATFORM", "gitlab".into()),
+        plain("RENOVATE_ENDPOINT", format!("{}/api/v4/", state.cfg.server.external_url.trim_end_matches('/'))),
         secret("RENOVATE_TOKEN", token.clone()),
-        public("RENOVATE_REPOSITORIES", project.full_path.clone()),
-        public("RENOVATE_GIT_AUTHOR", format!("Renovate Bot <{}>", bot.email)),
-        public("RENOVATE_ONBOARDING", onboarding.to_string()),
-        public("RENOVATE_REQUIRE_CONFIG", if onboarding { "required" } else { "optional" }.into()),
+        plain("RENOVATE_REPOSITORIES", project.full_path.clone()),
+        plain("RENOVATE_GIT_AUTHOR", format!("Renovate Bot <{}>", bot.email)),
+        plain("RENOVATE_ONBOARDING", onboarding.to_string()),
+        plain("RENOVATE_REQUIRE_CONFIG", if onboarding { "required" } else { "optional" }.into()),
         // Merge requests for vulnerable dependencies first, from OSV
         // (labelled `security`, outside the schedule)
-        public("RENOVATE_OSV_VULNERABILITY_ALERTS", "true".into()),
-        public("RENOVATE_DEPENDENCY_DASHBOARD", "true".into()),
+        plain("RENOVATE_OSV_VULNERABILITY_ALERTS", "true".into()),
+        plain("RENOVATE_DEPENDENCY_DASHBOARD", "true".into()),
     ];
     if let Some(c) = &cfg.onboarding_config {
-        v.push(public("RENOVATE_ONBOARDING_CONFIG", c.clone()));
+        v.push(plain("RENOVATE_ONBOARDING_CONFIG", c.clone()));
     }
     if let Some(t) = &cfg.github_com_token {
         v.push(secret("RENOVATE_GITHUB_COM_TOKEN", t.clone()));
@@ -430,7 +430,7 @@ pub async fn job_variables(
         v.push(secret("DOCKER_AUTH_CONFIG", docker_auth_config(&cfg.image, &user, &password)));
     }
     for (k, val) in &cfg.extra_env {
-        v.push(public(k, val.clone()));
+        v.push(plain(k, val.clone()));
     }
     Ok(v)
 }

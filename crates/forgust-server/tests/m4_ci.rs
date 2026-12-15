@@ -265,14 +265,13 @@ async fn runner_scopes(pool: sqlx::PgPool) {
     let job = group.next().await;
     assert_eq!(job.job.name, "build");
 
-    // runner managers are recorded, and the runner shows online
+    // the runner's machine is recorded, and the runner shows online
     let group_runner = eventually("the group runner to show online", Duration::from_secs(20), || async {
         let list = f.owner.ok_get(&format!("/api/v1/projects/{}/runners", f.project)).await;
         list.as_array().unwrap().iter().find(|r| r["kind"] == "group" && r["status"] == "online").cloned()
     })
     .await;
-    assert_eq!(group_runner["managers"].as_array().map(Vec::len), Some(1), "{group_runner}");
-    assert_eq!(group_runner["managers"][0]["version"], env!("CARGO_PKG_VERSION"));
+    assert_eq!(group_runner["machine"]["version"], env!("CARGO_PKG_VERSION"), "{group_runner}");
     job.complete(&f.srv, &[], Outcome::Success).await;
 }
 

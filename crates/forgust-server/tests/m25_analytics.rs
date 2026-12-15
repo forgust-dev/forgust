@@ -367,7 +367,7 @@ async fn ci_and_coverage(pool: sqlx::PgPool) {
     }
     let job = |j: Job| async move {
         sqlx::query_scalar::<_, i64>(
-            "INSERT INTO ci_builds (pipeline_id, project_id, name, stage_idx, spec, status, allow_failure, retried, tags, runner_id,
+            "INSERT INTO ci_builds (pipeline_id, project_id, name, depth, spec, status, allow_failure, retried, tags, runner_id,
                                     coverage, created_at, queued_at, started_at, finished_at)
              VALUES ($1, $2, $3, $4, '{}', $5, $6, $7, $8, $9, $10, now() - interval '1 hour', now() - interval '1 hour',
                      now() - interval '1 hour' + make_interval(secs => $11), now() - interval '1 hour' + make_interval(secs => $11 + $12))

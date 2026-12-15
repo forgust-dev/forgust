@@ -1,0 +1,19 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "WITH r AS (UPDATE ci_runners SET contacted_at = now() WHERE id = $1)\n         INSERT INTO ci_runner_machines (runner_id, version, platform, architecture, executor, ip_address)\n         VALUES ($1, $2, $3, $4, $5, $6)\n         ON CONFLICT (runner_id) DO UPDATE SET contacted_at = now(),\n             version = CASE WHEN $2 = '' THEN ci_runner_machines.version ELSE $2 END,\n             platform = CASE WHEN $3 = '' THEN ci_runner_machines.platform ELSE $3 END,\n             architecture = CASE WHEN $4 = '' THEN ci_runner_machines.architecture ELSE $4 END,\n             executor = CASE WHEN $5 = '' THEN ci_runner_machines.executor ELSE $5 END,\n             ip_address = CASE WHEN $6 = '' THEN ci_runner_machines.ip_address ELSE $6 END",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Int8",
+        "Text",
+        "Text",
+        "Text",
+        "Text",
+        "Text"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "f3af27025e1b69c13c67c0d779fac26ca75ce005e7f442e198189be56d140ea7"
+}

@@ -636,7 +636,7 @@ pub async fn retry_job(state: &AppState, build: &Build, user_id: Option<i64>) ->
             pipeline_id: b.pipeline_id,
             project_id: b.project_id,
             name: &b.name,
-            stage_idx: b.stage_idx,
+            depth: b.depth,
             status: "created",
             // a manual job that was played runs again; one never played stays manual
             when_: if b.when_ == "manual" && b.queued_at.is_some() { "on_success" } else { &b.when_ },

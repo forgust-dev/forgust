@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT b.id, b.pipeline_id, b.project_id, b.name, b.stage_idx, b.status, b.when_, b.allow_failure, b.needs,\n                coalesce(b.spec, (SELECT d.spec FROM ci_job_definitions d WHERE d.id = b.definition_id)) AS \"spec!\", b.retry_max,\n                b.retry_when, b.attempt, b.retried, b.tags, b.timeout_secs, b.user_id, b.runner_id, b.runner_manager_id, b.failure_reason,\n                b.exit_code, b.trace_size, b.trace_archived, b.created_at, b.queued_at, b.started_at, b.finished_at, b.contacted_at,\n                b.cancel_requested_at\n           FROM ci_job_tokens t JOIN ci_builds b ON b.id = t.build_id\n          WHERE t.token_hash = $1 AND b.status IN ('success', 'failed', 'canceled')\n            AND b.finished_at > now() - make_interval(secs => $2) AND t.expires_at >= b.finished_at",
+  "query": "SELECT b.id, b.pipeline_id, b.project_id, b.name, b.depth, b.status, b.when_, b.allow_failure, b.needs,\n                coalesce(b.spec, (SELECT d.spec FROM ci_job_definitions d WHERE d.id = b.definition_id)) AS \"spec!\", b.retry_max,\n                b.retry_when, b.attempt, b.retried, b.tags, b.timeout_secs, b.user_id, b.runner_id, b.failure_reason,\n                b.exit_code, b.trace_size, b.trace_archived, b.created_at, b.queued_at, b.started_at, b.finished_at, b.contacted_at,\n                b.cancel_requested_at\n           FROM ci_job_tokens t JOIN ci_builds b ON b.id = t.build_id\n          WHERE t.token_hash = $1 AND t.expires_at > now()",
   "describe": {
     "columns": [
       {
@@ -49,12 +49,12 @@
       },
       {
         "ordinal": 4,
-        "name": "stage_idx",
+        "name": "depth",
         "type_info": "Int4",
         "origin": {
           "Table": {
             "table": "ci_builds",
-            "name": "stage_idx"
+            "name": "depth"
           }
         }
       },
@@ -198,17 +198,6 @@
       },
       {
         "ordinal": 18,
-        "name": "runner_manager_id",
-        "type_info": "Int8",
-        "origin": {
-          "Table": {
-            "table": "ci_builds",
-            "name": "runner_manager_id"
-          }
-        }
-      },
-      {
-        "ordinal": 19,
         "name": "failure_reason",
         "type_info": "Text",
         "origin": {
@@ -219,7 +208,7 @@
         }
       },
       {
-        "ordinal": 20,
+        "ordinal": 19,
         "name": "exit_code",
         "type_info": "Int4",
         "origin": {
@@ -230,7 +219,7 @@
         }
       },
       {
-        "ordinal": 21,
+        "ordinal": 20,
         "name": "trace_size",
         "type_info": "Int8",
         "origin": {
@@ -241,7 +230,7 @@
         }
       },
       {
-        "ordinal": 22,
+        "ordinal": 21,
         "name": "trace_archived",
         "type_info": "Bool",
         "origin": {
@@ -252,7 +241,7 @@
         }
       },
       {
-        "ordinal": 23,
+        "ordinal": 22,
         "name": "created_at",
         "type_info": "Timestamptz",
         "origin": {
@@ -263,7 +252,7 @@
         }
       },
       {
-        "ordinal": 24,
+        "ordinal": 23,
         "name": "queued_at",
         "type_info": "Timestamptz",
         "origin": {
@@ -274,7 +263,7 @@
         }
       },
       {
-        "ordinal": 25,
+        "ordinal": 24,
         "name": "started_at",
         "type_info": "Timestamptz",
         "origin": {
@@ -285,7 +274,7 @@
         }
       },
       {
-        "ordinal": 26,
+        "ordinal": 25,
         "name": "finished_at",
         "type_info": "Timestamptz",
         "origin": {
@@ -296,7 +285,7 @@
         }
       },
       {
-        "ordinal": 27,
+        "ordinal": 26,
         "name": "contacted_at",
         "type_info": "Timestamptz",
         "origin": {
@@ -307,7 +296,7 @@
         }
       },
       {
-        "ordinal": 28,
+        "ordinal": 27,
         "name": "cancel_requested_at",
         "type_info": "Timestamptz",
         "origin": {
@@ -320,8 +309,7 @@
     ],
     "parameters": {
       "Left": [
-        "Bytea",
-        "Float8"
+        "Bytea"
       ]
     },
     "nullable": [
@@ -345,7 +333,6 @@
       true,
       true,
       true,
-      true,
       false,
       false,
       false,
@@ -356,5 +343,5 @@
       true
     ]
   },
-  "hash": "86f867d6f7e99b2e1c1c9093c241f1dcdc51c76f2417e010b3873cad64c3605c"
+  "hash": "4b76d7c0d3bb1e1ab507db44ed2be6922d454ac52ee10ab467eeaa5fc615f2ab"
 }

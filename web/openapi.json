@@ -6489,7 +6489,7 @@
         "tags": [
           "ci"
         ],
-        "summary": "A pipeline with its stages, jobs and coverage (anyone who can read the code).",
+        "summary": "A pipeline with its jobs and coverage (anyone who can read the code).",
         "operationId": "show_pipeline",
         "responses": {
           "200": {
@@ -8594,7 +8594,7 @@
         "tags": [
           "ci"
         ],
-        "summary": "A runner with its managers (its project's Maintainers, its group's Owners, or administrators).",
+        "summary": "A runner with its machine (its project's Maintainers, its group's Owners, or administrators).",
         "operationId": "show_runner",
         "responses": {
           "200": {
@@ -17420,7 +17420,7 @@
           "id",
           "pipeline_id",
           "name",
-          "stage_idx",
+          "depth",
           "status",
           "when",
           "allow_failure",
@@ -17450,6 +17450,11 @@
           "created_at": {
             "type": "string",
             "format": "date-time"
+          },
+          "depth": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Its column in the pipeline's graph: its depth in `needs`."
           },
           "duration": {
             "type": [
@@ -17545,11 +17550,6 @@
             ],
             "format": "date-time",
             "description": "A delayed job (`scheduled`) starts then."
-          },
-          "stage_idx": {
-            "type": "integer",
-            "format": "int32",
-            "description": "Its column in the pipeline's graph: its depth in `needs`."
           },
           "started_at": {
             "type": [
@@ -18138,10 +18138,10 @@
           }
         }
       },
-      "ManagerDto": {
+      "MachineDto": {
         "allOf": [
           {
-            "$ref": "#/components/schemas/RunnerManager"
+            "$ref": "#/components/schemas/RunnerMachine"
           },
           {
             "type": "object",
@@ -21036,13 +21036,21 @@
           {
             "type": "object",
             "required": [
-              "stages",
+              "columns",
               "jobs",
               "can_run"
             ],
             "properties": {
               "can_run": {
                 "type": "boolean"
+              },
+              "columns": {
+                "type": "array",
+                "items": {
+                  "type": "integer",
+                  "format": "int32"
+                },
+                "description": "The graph's columns in order: the `depth`s its jobs have."
               },
               "coverage": {
                 "type": [
@@ -21076,13 +21084,6 @@
                     "type": "null"
                   }
                 ]
-              },
-              "stages": {
-                "type": "array",
-                "items": {
-                  "$ref": "#/components/schemas/StageDto"
-                },
-                "description": "The graph's columns in order (only those that have jobs); jobs belong\nto the column of their `stage_idx`, their depth in `needs`."
               }
             }
           }
@@ -21096,22 +21097,22 @@
           {
             "type": "object",
             "required": [
-              "stages"
+              "columns"
             ],
             "properties": {
+              "columns": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                },
+                "description": "Each column's status, in order, for the mini graph."
+              },
               "duration": {
                 "type": [
                   "number",
                   "null"
                 ],
                 "format": "double"
-              },
-              "stages": {
-                "type": "array",
-                "items": {
-                  "type": "string"
-                },
-                "description": "Each column's status, in order, for the mini graph."
               }
             }
           }
@@ -23335,7 +23336,6 @@
           {
             "type": "object",
             "required": [
-              "managers",
               "can_manage",
               "status",
               "running_jobs"
@@ -23345,12 +23345,16 @@
                 "type": "boolean",
                 "description": "Whether the viewer may edit or delete it."
               },
-              "managers": {
-                "type": "array",
-                "items": {
-                  "$ref": "#/components/schemas/ManagerDto"
-                },
-                "description": "The machines that run it, last heard from first."
+              "machine": {
+                "oneOf": [
+                  {
+                    "$ref": "#/components/schemas/MachineDto",
+                    "description": "The machine that runs it, once registered."
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
               },
               "running_jobs": {
                 "type": "integer",
@@ -23359,7 +23363,7 @@
               },
               "status": {
                 "type": "string",
-                "description": "`online`, `offline`, `never_contacted` or `paused`: online while one of\nits machines is connected."
+                "description": "`online`, `offline`, `never_contacted` or `paused`: online while its\nmachine is connected."
               }
             }
           }
@@ -23434,10 +23438,10 @@
           }
         }
       },
-      "RunnerManager": {
+      "RunnerMachine": {
         "type": "object",
+        "description": "A runner's machine: what the forgust-runner there said of itself.",
         "required": [
-          "id",
           "runner_id",
           "version",
           "platform",
@@ -23456,7 +23460,7 @@
             "oneOf": [
               {
                 "$ref": "#/components/schemas/HostCache",
-                "description": "Forgust runners: the caches its host keeps for jobs, as it last said."
+                "description": "The caches its host keeps for jobs, as it last said."
               },
               {
                 "type": "null"
@@ -23469,7 +23473,7 @@
               "null"
             ],
             "format": "date-time",
-            "description": "Forgust runners: when its current (or last) connection started and ended."
+            "description": "When its current (or last) connection started and ended."
           },
           "contacted_at": {
             "type": "string",
@@ -23497,18 +23501,14 @@
             "items": {
               "$ref": "#/components/schemas/ExecutorSlots"
             },
-            "description": "Forgust runners: its executors and their slots, as it last said."
-          },
-          "id": {
-            "type": "integer",
-            "format": "int64"
+            "description": "Its executors and their slots, as it last said."
           },
           "ip_address": {
             "type": "string"
           },
           "name": {
             "type": "string",
-            "description": "Forgust runners: the name in its config (the host's by default)."
+            "description": "The name in its config (the host's by default)."
           },
           "platform": {
             "type": "string"
@@ -24615,19 +24615,6 @@
           },
           "trunk": {
             "type": "string"
-          }
-        }
-      },
-      "StageDto": {
-        "type": "object",
-        "description": "A column of a pipeline's graph.",
-        "required": [
-          "idx"
-        ],
-        "properties": {
-          "idx": {
-            "type": "integer",
-            "format": "int32"
           }
         }
       },
@@ -25994,12 +25981,6 @@
             ],
             "description": "Omit to keep the current setting (false for a new variable)."
           },
-          "raw": {
-            "type": [
-              "boolean",
-              "null"
-            ]
-          },
           "value": {
             "type": [
               "string",
@@ -26019,7 +26000,6 @@
           "variable_type",
           "protected",
           "masked",
-          "raw",
           "description"
         ],
         "properties": {
@@ -26033,9 +26013,6 @@
             "type": "boolean"
           },
           "protected": {
-            "type": "boolean"
-          },
-          "raw": {
             "type": "boolean"
           },
           "value": {

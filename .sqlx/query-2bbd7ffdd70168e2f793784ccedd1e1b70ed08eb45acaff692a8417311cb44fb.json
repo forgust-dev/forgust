@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "UPDATE ci_runner_managers SET executors = $2 WHERE id = $1",
+  "query": "UPDATE ci_runner_machines SET executors = $2 WHERE runner_id = $1",
   "describe": {
     "columns": [],
     "parameters": {
@@ -11,5 +11,5 @@
     },
     "nullable": []
   },
-  "hash": "86583bfa21b0f7906dce585c9054b868eccc631e788a44c1f79429a27b141ead"
+  "hash": "2bbd7ffdd70168e2f793784ccedd1e1b70ed08eb45acaff692a8417311cb44fb"
 }

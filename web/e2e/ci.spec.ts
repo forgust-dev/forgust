@@ -6,7 +6,7 @@ test("pipelines list, graph and a job log with sections", async ({ page }) => {
   await expect(row).toBeVisible();
   await row.locator(".status-badge").click();
   await at(page, new RegExp(`^${P}/-/pipelines/\\d+$`));
-  const graph = page.getByRole("list", { name: "Stages" });
+  const graph = page.getByRole("list", { name: "Pipeline graph" });
   await expect(graph.locator(".job-card", { hasText: "build" })).toBeVisible();
   await expect(graph.locator(".job-card", { hasText: "build" }).getByRole("img", { name: "passed" })).toBeVisible();
   await expect(graph.locator(".job-card", { hasText: "test" }).getByRole("img", { name: "pending" })).toBeVisible();
@@ -31,7 +31,7 @@ test("a pipeline leads to its merge request, a job sits under its pipeline", asy
   await at(page, new RegExp(`^${P}/-/pipelines/\\d+$`));
   const iid = new URL(page.url()).pathname.split("/").pop();
   // a job's crumbs: its pipeline, then its name
-  await page.getByRole("list", { name: "Stages" }).getByRole("link", { name: "build" }).click();
+  await page.getByRole("list", { name: "Pipeline graph" }).getByRole("link", { name: "build" }).click();
   await at(page, new RegExp(`^${P}/-/jobs/\\d+$`));
   if (!isMobile(page)) {
     await expect(page.locator(".breadcrumbs").getByRole("link", { name: `#${iid}`, exact: true })).toBeVisible();

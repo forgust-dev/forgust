@@ -1313,7 +1313,6 @@ impl<'a> Runner<'a> {
                     variable_type: if v.variable_type == "file" { "file" } else { "env_var" },
                     protected: v.protected,
                     masked: v.masked,
-                    raw: v.raw,
                     description: &v.description,
                 },
             )

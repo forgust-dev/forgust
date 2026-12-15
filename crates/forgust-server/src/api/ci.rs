@@ -7,7 +7,7 @@ use axum::extract::{Path, Query, State};
 use axum::http::{HeaderValue, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use chrono::{DateTime, Utc};
-use forgust_db::ci::{self as cidb, Artifact, Build, Pipeline, ProjectCiSettings, Runner, RunnerJob, RunnerManager};
+use forgust_db::ci::{self as cidb, Artifact, Build, Pipeline, ProjectCiSettings, Runner, RunnerJob, RunnerMachine};
 use forgust_db::projects::Project;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
@@ -27,21 +27,21 @@ use crate::state::AppState;
 pub struct RunnerDto {
     #[serde(flatten)]
     pub runner: Runner,
-    /// The machines that run it, last heard from first.
-    pub managers: Vec<ManagerDto>,
+    /// The machine that runs it, once registered.
+    pub machine: Option<MachineDto>,
     /// Whether the viewer may edit or delete it.
     pub can_manage: bool,
-    /// `online`, `offline`, `never_contacted` or `paused`: online while one of
-    /// its machines is connected.
+    /// `online`, `offline`, `never_contacted` or `paused`: online while its
+    /// machine is connected.
     pub status: String,
     /// Jobs running on it now.
     pub running_jobs: i64,
 }
 
 #[derive(Serialize, ToSchema)]
-pub struct ManagerDto {
+pub struct MachineDto {
     #[serde(flatten)]
-    pub manager: RunnerManager,
+    pub machine: RunnerMachine,
     /// Connected now.
     pub connected: bool,
 }
@@ -74,17 +74,13 @@ fn yes() -> bool {
     true
 }
 
-fn runner_status(r: &Runner, managers: &[ManagerDto]) -> &'static str {
-    if r.paused {
-        return "paused";
-    }
+fn runner_status(r: &Runner, machine: Option<&MachineDto>) -> &'static str {
     // registering records its machine but does not connect it
-    if managers.iter().any(|m| m.connected) {
-        "online"
-    } else if managers.iter().any(|m| m.manager.connected_at.is_some()) {
-        "offline"
-    } else {
-        "never_contacted"
+    match machine {
+        _ if r.paused => "paused",
+        Some(m) if m.connected => "online",
+        Some(m) if m.machine.connected_at.is_some() => "offline",
+        _ => "never_contacted",
     }
 }
 
@@ -111,28 +107,23 @@ async fn runner_dto(state: &AppState, r: Runner, can_manage: bool) -> ApiResult<
 /// Whether a Forgust runner's machine is connected: its connection is open,
 /// and it was heard from in the last three heartbeats (a server process that
 /// died can't record the end of its connections).
-fn connected(state: &AppState, m: &RunnerManager) -> bool {
+fn connected(state: &AppState, m: &RunnerMachine) -> bool {
     let window = chrono::Duration::seconds(i64::from(state.cfg.ci.runner_heartbeat_secs.max(10)) * 3);
     m.connected_at.is_some() && m.disconnected_at.is_none() && Utc::now() - m.contacted_at < window
 }
 
-/// Runners with their managers and running jobs (one query each for all of them).
+/// Runners with their machines and running jobs (one query each for all of them).
 async fn runner_dtos(state: &AppState, runners: Vec<(Runner, bool)>) -> ApiResult<Vec<RunnerDto>> {
     let ids: Vec<i64> = runners.iter().map(|(r, _)| r.id).collect();
-    let (managers, running) = tokio::try_join!(cidb::managers_of(&state.db, &ids), cidb::running_jobs_of(&state.db, &ids))?;
-    let mut managers = forgust_db::group_by_id(managers.into_iter().map(|m| (m.runner_id, m)).collect());
+    let (machines, running) = tokio::try_join!(cidb::machines_of(&state.db, &ids), cidb::running_jobs_of(&state.db, &ids))?;
+    let mut machines: std::collections::HashMap<i64, RunnerMachine> = machines.into_iter().map(|m| (m.runner_id, m)).collect();
     let running: std::collections::HashMap<i64, i64> = running.into_iter().collect();
     Ok(runners
         .into_iter()
         .map(|(r, can_manage)| {
-            let managers: Vec<ManagerDto> = managers
-                .remove(&r.id)
-                .unwrap_or_default()
-                .into_iter()
-                .map(|m| ManagerDto { connected: connected(state, &m), manager: m })
-                .collect();
-            let status = runner_status(&r, &managers).to_string();
-            RunnerDto { running_jobs: running.get(&r.id).copied().unwrap_or(0), managers, runner: r, can_manage, status }
+            let machine = machines.remove(&r.id).map(|m| MachineDto { connected: connected(state, &m), machine: m });
+            let status = runner_status(&r, machine.as_ref()).to_string();
+            RunnerDto { running_jobs: running.get(&r.id).copied().unwrap_or(0), machine, runner: r, can_manage, status }
         })
         .collect())
 }
@@ -280,7 +271,7 @@ async fn managed_runner(state: &AppState, p: &Principal, id: i64) -> ApiResult<R
     Ok(r)
 }
 
-/// A runner with its managers (its project's Maintainers, its group's Owners, or administrators).
+/// A runner with its machine (its project's Maintainers, its group's Owners, or administrators).
 #[utoipa::path(get, path = "/api/v1/runners/{id}", responses((status = 200, body = RunnerDto)), tag = "ci")]
 pub async fn show_runner(State(state): State<AppState>, SignedIn(_, p): SignedIn, Path(id): Path<i64>) -> ApiResult<Json<RunnerDto>> {
     let r = managed_runner(&state, &p, id).await?;
@@ -378,7 +369,7 @@ pub struct JobDto {
     pub pipeline_id: i64,
     pub name: String,
     /// Its column in the pipeline's graph: its depth in `needs`.
-    pub stage_idx: i32,
+    pub depth: i32,
     pub status: String,
     #[serde(rename = "when")]
     pub when_: String,
@@ -431,7 +422,7 @@ impl From<&Build> for JobDto {
             id: b.id,
             pipeline_id: b.pipeline_id,
             name: b.name.clone(),
-            stage_idx: b.stage_idx,
+            depth: b.depth,
             status: b.status.clone(),
             when_: b.when_.clone(),
             allow_failure: b.allow_failure,
@@ -486,9 +477,8 @@ async fn enrich(state: &AppState, jobs: &mut [JobDto], project_id: i64) -> ApiRe
 pub struct PipelineDetail {
     #[serde(flatten)]
     pub pipeline: Pipeline,
-    /// The graph's columns in order (only those that have jobs); jobs belong
-    /// to the column of their `stage_idx`, their depth in `needs`.
-    pub stages: Vec<StageDto>,
+    /// The graph's columns in order: the `depth`s its jobs have.
+    pub columns: Vec<i32>,
     /// Latest attempt of each job, plus older attempts with `retried: true`.
     pub jobs: Vec<JobDto>,
     pub duration: Option<f64>,
@@ -517,26 +507,20 @@ pub struct PipelineSummary {
     #[serde(flatten)]
     pub pipeline: Pipeline,
     /// Each column's status, in order, for the mini graph.
-    pub stages: Vec<String>,
+    pub columns: Vec<String>,
     pub duration: Option<f64>,
 }
 
-/// A column of a pipeline's graph.
-#[derive(Serialize, ToSchema)]
-pub struct StageDto {
-    pub idx: i32,
-}
-
-/// The columns in order (only those that have jobs).
+/// The graph's columns in order (the depths that have jobs).
 fn columns(builds: &[&Build]) -> Vec<i32> {
-    let mut idx: Vec<i32> = builds.iter().map(|b| b.stage_idx).collect();
-    idx.sort();
-    idx.dedup();
-    idx
+    let mut depths: Vec<i32> = builds.iter().map(|b| b.depth).collect();
+    depths.sort();
+    depths.dedup();
+    depths
 }
 
-fn stage_statuses(builds: &[&Build]) -> Vec<String> {
-    columns(builds).into_iter().map(|idx| pl::pipeline_status(builds.iter().copied().filter(|b| b.stage_idx == idx)).to_string()).collect()
+fn column_statuses(builds: &[&Build]) -> Vec<String> {
+    columns(builds).into_iter().map(|d| pl::pipeline_status(builds.iter().copied().filter(|b| b.depth == d)).to_string()).collect()
 }
 
 /// The project's pipelines, newest first, by ref, status, sha or schedule (anyone who can read the code).
@@ -567,7 +551,7 @@ pub async fn list_pipelines(
     Ok(Json(summaries(&state, list).await?))
 }
 
-/// List rows with their stage statuses (one query for all pipelines).
+/// List rows with their columns' statuses (one query for all pipelines).
 async fn summaries(state: &AppState, list: Vec<Pipeline>) -> ApiResult<Vec<PipelineSummary>> {
     let ids: Vec<i64> = list.iter().map(|p| p.id).collect();
     let builds = cidb::live_builds_of_pipelines(&state.db, &ids).await?;
@@ -575,7 +559,7 @@ async fn summaries(state: &AppState, list: Vec<Pipeline>) -> ApiResult<Vec<Pipel
         .into_iter()
         .map(|pipeline| {
             let live: Vec<&Build> = builds.iter().filter(|b| b.pipeline_id == pipeline.id).collect();
-            PipelineSummary { stages: stage_statuses(&live), duration: secs_between(pipeline.started_at, pipeline.finished_at), pipeline }
+            PipelineSummary { columns: column_statuses(&live), duration: secs_between(pipeline.started_at, pipeline.finished_at), pipeline }
         })
         .collect())
 }
@@ -599,7 +583,7 @@ async fn pipeline_detail(state: &AppState, p: &Principal, proj: &Project, pipeli
     .await?;
     Ok(PipelineDetail {
         merge_request,
-        stages: columns(&live).into_iter().map(|idx| StageDto { idx }).collect(),
+        columns: columns(&live),
         jobs,
         duration: secs_between(pipeline.started_at, pipeline.finished_at),
         can_run,
@@ -608,7 +592,7 @@ async fn pipeline_detail(state: &AppState, p: &Principal, proj: &Project, pipeli
     })
 }
 
-/// A pipeline with its stages, jobs and coverage (anyone who can read the code).
+/// A pipeline with its jobs and coverage (anyone who can read the code).
 #[utoipa::path(get, path = "/api/v1/projects/{id}/pipelines/{iid}", responses((status = 200, body = PipelineDetail)), tag = "ci")]
 pub async fn show_pipeline(
     State(state): State<AppState>,
@@ -1239,7 +1223,6 @@ pub struct VariableDto {
     pub variable_type: String,
     pub protected: bool,
     pub masked: bool,
-    pub raw: bool,
     pub description: String,
 }
 
@@ -1255,8 +1238,6 @@ pub struct VariableBody {
     pub protected: Option<bool>,
     #[serde(default)]
     pub masked: Option<bool>,
-    #[serde(default)]
-    pub raw: Option<bool>,
     #[serde(default)]
     pub description: String,
 }
@@ -1278,7 +1259,6 @@ fn to_dto(state: &AppState, v: forgust_db::ci_variables::Variable) -> ApiResult<
         variable_type: v.variable_type,
         protected: v.protected,
         masked: v.masked,
-        raw: v.raw,
         description: v.description,
     })
 }
@@ -1305,7 +1285,6 @@ async fn save_variable(state: &AppState, project_id: Option<i64>, group_id: Opti
     let keep = |asked: Option<bool>, now: Option<bool>| asked.or(now).unwrap_or(false);
     let masked = keep(b.masked, existing.as_ref().map(|e| e.masked));
     let protected = keep(b.protected, existing.as_ref().map(|e| e.protected));
-    let raw = keep(b.raw, existing.as_ref().map(|e| e.raw));
     // a masked value is write-only: unmasking it (which shows it) needs it again
     if b.value.is_none() && existing.as_ref().is_some_and(|e| e.masked) && !masked {
         return Err(ApiError::bad("enter the value again to unmask this variable"));
@@ -1324,7 +1303,6 @@ async fn save_variable(state: &AppState, project_id: Option<i64>, group_id: Opti
             variable_type: &b.variable_type,
             protected,
             masked,
-            raw,
             description: b.description.trim(),
         },
     )

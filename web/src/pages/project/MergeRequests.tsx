@@ -1035,7 +1035,7 @@ function Readiness({ ctx, m }: { ctx: Ctx; m: S["MrDetail"] }) {
 function MrJobs({ ctx, iid }: { ctx: Ctx; iid: number }) {
   const q = usePipeline(ctx, iid);
   const [open, setOpen] = useState<boolean | null>(null);
-  const jobs = (q.data?.jobs ?? []).filter((j) => !j.retried).sort((a, b) => a.stage_idx - b.stage_idx || a.id - b.id);
+  const jobs = (q.data?.jobs ?? []).filter((j) => !j.retried).sort((a, b) => a.depth - b.depth || a.id - b.id);
   if (jobs.length === 0) return null;
   const count = (f: (s: string) => boolean) => jobs.filter((j) => f(j.status)).length;
   const failed = count((s) => s === "failed");

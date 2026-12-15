@@ -1,158 +1,147 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT id, runner_id, version, platform, architecture, executor, ip_address, created_at, contacted_at,\n                name, executors AS \"executors: sqlx::types::Json<Vec<ExecutorSlots>>\", connected_at, disconnected_at,\n                cache AS \"cache: sqlx::types::Json<HostCache>\"\n         FROM ci_runner_managers WHERE runner_id = $1 ORDER BY contacted_at DESC",
+  "query": "SELECT runner_id, version, platform, architecture, executor, ip_address, created_at, contacted_at,\n                name, executors AS \"executors: sqlx::types::Json<Vec<ExecutorSlots>>\", connected_at, disconnected_at,\n                cache AS \"cache: sqlx::types::Json<HostCache>\"\n         FROM ci_runner_machines WHERE runner_id = ANY($1)",
   "describe": {
     "columns": [
       {
         "ordinal": 0,
-        "name": "id",
-        "type_info": "Int8",
-        "origin": {
-          "Table": {
-            "table": "ci_runner_managers",
-            "name": "id"
-          }
-        }
-      },
-      {
-        "ordinal": 1,
         "name": "runner_id",
         "type_info": "Int8",
         "origin": {
           "Table": {
-            "table": "ci_runner_managers",
+            "table": "ci_runner_machines",
             "name": "runner_id"
           }
         }
       },
       {
-        "ordinal": 2,
+        "ordinal": 1,
         "name": "version",
         "type_info": "Text",
         "origin": {
           "Table": {
-            "table": "ci_runner_managers",
+            "table": "ci_runner_machines",
             "name": "version"
           }
         }
       },
       {
-        "ordinal": 3,
+        "ordinal": 2,
         "name": "platform",
         "type_info": "Text",
         "origin": {
           "Table": {
-            "table": "ci_runner_managers",
+            "table": "ci_runner_machines",
             "name": "platform"
           }
         }
       },
       {
-        "ordinal": 4,
+        "ordinal": 3,
         "name": "architecture",
         "type_info": "Text",
         "origin": {
           "Table": {
-            "table": "ci_runner_managers",
+            "table": "ci_runner_machines",
             "name": "architecture"
           }
         }
       },
       {
-        "ordinal": 5,
+        "ordinal": 4,
         "name": "executor",
         "type_info": "Text",
         "origin": {
           "Table": {
-            "table": "ci_runner_managers",
+            "table": "ci_runner_machines",
             "name": "executor"
           }
         }
       },
       {
-        "ordinal": 6,
+        "ordinal": 5,
         "name": "ip_address",
         "type_info": "Text",
         "origin": {
           "Table": {
-            "table": "ci_runner_managers",
+            "table": "ci_runner_machines",
             "name": "ip_address"
           }
         }
       },
       {
-        "ordinal": 7,
+        "ordinal": 6,
         "name": "created_at",
         "type_info": "Timestamptz",
         "origin": {
           "Table": {
-            "table": "ci_runner_managers",
+            "table": "ci_runner_machines",
             "name": "created_at"
           }
         }
       },
       {
-        "ordinal": 8,
+        "ordinal": 7,
         "name": "contacted_at",
         "type_info": "Timestamptz",
         "origin": {
           "Table": {
-            "table": "ci_runner_managers",
+            "table": "ci_runner_machines",
             "name": "contacted_at"
           }
         }
       },
       {
-        "ordinal": 9,
+        "ordinal": 8,
         "name": "name",
         "type_info": "Text",
         "origin": {
           "Table": {
-            "table": "ci_runner_managers",
+            "table": "ci_runner_machines",
             "name": "name"
           }
         }
       },
       {
-        "ordinal": 10,
+        "ordinal": 9,
         "name": "executors: sqlx::types::Json<Vec<ExecutorSlots>>",
         "type_info": "Jsonb",
         "origin": {
           "Table": {
-            "table": "ci_runner_managers",
+            "table": "ci_runner_machines",
             "name": "executors"
           }
         }
       },
       {
-        "ordinal": 11,
+        "ordinal": 10,
         "name": "connected_at",
         "type_info": "Timestamptz",
         "origin": {
           "Table": {
-            "table": "ci_runner_managers",
+            "table": "ci_runner_machines",
             "name": "connected_at"
           }
         }
       },
       {
-        "ordinal": 12,
+        "ordinal": 11,
         "name": "disconnected_at",
         "type_info": "Timestamptz",
         "origin": {
           "Table": {
-            "table": "ci_runner_managers",
+            "table": "ci_runner_machines",
             "name": "disconnected_at"
           }
         }
       },
       {
-        "ordinal": 13,
+        "ordinal": 12,
         "name": "cache: sqlx::types::Json<HostCache>",
         "type_info": "Jsonb",
         "origin": {
           "Table": {
-            "table": "ci_runner_managers",
+            "table": "ci_runner_machines",
             "name": "cache"
           }
         }
@@ -160,11 +149,10 @@
     ],
     "parameters": {
       "Left": [
-        "Int8"
+        "Int8Array"
       ]
     },
     "nullable": [
-      false,
       false,
       false,
       false,
@@ -180,5 +168,5 @@
       true
     ]
   },
-  "hash": "3c76a7ff634e356b11cd68a3aef23b0ba351b8e219b8967fb7c160554e53da80"
+  "hash": "ce27314991a60bd49d7bd49ceb483f2c8f3c5e5cc26427457c5c02fa786eabca"
 }

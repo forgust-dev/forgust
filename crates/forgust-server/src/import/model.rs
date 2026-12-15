@@ -57,7 +57,7 @@ impl Kind {
     /// (GitHub: Enterprise Server). Older servers are refused when they say
     /// their version; github.com and gitlab.com always run the latest. Fields
     /// that came later have fallbacks (GitLab: `draft` 14.0, `merge_user`
-    /// 14.7, `internal` 15.3, variables' `raw` 15.6 and `description` 16.2).
+    /// 14.7, `internal` 15.3, variables' `description` 16.2).
     pub fn minimum(self) -> semver::Version {
         match self {
             // `read_api` tokens
@@ -309,7 +309,6 @@ pub struct SourceVariable {
     pub variable_type: String,
     pub protected: bool,
     pub masked: bool,
-    pub raw: bool,
     pub environment_scope: String,
     pub description: String,
 }

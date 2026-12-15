@@ -27,7 +27,7 @@ export function runnerIcon(r: S["RunnerDto"]) {
 }
 
 /** Jobs at once it runs, used of total (a machine, connected). */
-export function slotsOf(m: S["ManagerDto"]) {
+export function slotsOf(m: S["MachineDto"]) {
   const ex = m.executors ?? [];
   if (!ex.length) return null;
   const total = ex.reduce((n, e) => n + e.slots_total, 0);
@@ -35,8 +35,8 @@ export function slotsOf(m: S["ManagerDto"]) {
   return { used: total - free, total, kinds: ex.map((e) => e.kind).join(", ") };
 }
 
-/** One machine of a runner, on a line. */
-export function ManagerLine({ m }: { m: S["ManagerDto"] }) {
+/** A runner's machine, on a line. */
+export function MachineLine({ m }: { m: S["MachineDto"] }) {
   const slots = slotsOf(m);
   return (
     <>
@@ -304,11 +304,11 @@ export function RunnersPanel({ list, create, title = "Runners", note, children }
                         {r.run_untagged ? " · runs untagged jobs" : ""} · token …{r.token_last4}
                         {r.contacted_at && ` · seen ${timeAgo(r.contacted_at)}`}
                       </span>
-                      {r.managers.map((m) => (
-                        <span key={m.id} className="small faint">
-                          <ManagerLine m={m} />
+                      {r.machine && (
+                        <span className="small faint">
+                          <MachineLine m={r.machine} />
                         </span>
-                      ))}
+                      )}
                     </div>
                     {r.can_manage && (
                       <div className="row">

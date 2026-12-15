@@ -80,13 +80,13 @@ impl Deploys<'_> {
             let tier = tier_of(env);
             let protected = edb::protected(&state.db, self.project.id).await?.iter().any(|r| r.matches(&env.name));
             out.extend([
-                Var::public("CI_ENVIRONMENT_NAME", env.name.clone()),
-                Var::public("CI_ENVIRONMENT_SLUG", slug(&env.name)),
-                Var::public("CI_ENVIRONMENT_ACTION", env.action.clone()),
-                Var::public("CI_ENVIRONMENT_TIER", tier.clone()),
+                Var::new("CI_ENVIRONMENT_NAME", env.name.clone()),
+                Var::new("CI_ENVIRONMENT_SLUG", slug(&env.name)),
+                Var::new("CI_ENVIRONMENT_ACTION", env.action.clone()),
+                Var::new("CI_ENVIRONMENT_TIER", tier.clone()),
             ]);
             if let Some(url) = &env.url {
-                out.push(Var::public("CI_ENVIRONMENT_URL", url.clone()));
+                out.push(Var::new("CI_ENVIRONMENT_URL", url.clone()));
             }
             environment = Some((env.name.clone(), tier, protected));
         }
@@ -102,7 +102,7 @@ impl Deploys<'_> {
             timeout_secs: i64::from(self.build.timeout_secs),
         };
         for (name, jwt) in crate::ci::oidc::tokens(state, &facts, self.id_tokens).await? {
-            out.push(Var { key: name, value: jwt, public: false, masked: true, file: false, raw: true });
+            out.push(Var { key: name, value: jwt, masked: true, file: false });
         }
         Ok(out)
     }

@@ -65,7 +65,7 @@ export function PipelineRow({ ctx, p }: { ctx: Ctx; p: S["PipelineSummary"] }) {
         </div>
         {p.yaml_errors && <div className="small" style={{ color: "var(--danger)" }}>{p.yaml_errors}</div>}
       </div>
-      <MiniPipeline stages={p.stages} to={to} />
+      <MiniPipeline columns={p.columns} to={to} />
     </div>
   );
 }
@@ -300,8 +300,8 @@ export function criticalPath(jobs: S["JobDto"][]): S["JobDto"][] {
   return path.reverse();
 }
 
-/** The room between two stages, where the lines turn (styles.css: .stage-link). */
-const STAGE_GAP = 48;
+/** The room between two columns, where the lines turn (styles.css: .column-link). */
+const COLUMN_GAP = 48;
 
 type Edge = { from: string; to: string; d: string };
 
@@ -310,7 +310,7 @@ type Edge = { from: string; to: string; d: string };
 function GraphEdges({ graph, jobs, focus }: { graph: HTMLDivElement | null; jobs: S["JobDto"][]; focus?: string }) {
   const [geo, setGeo] = useState<{ w: number; h: number; edges: Edge[] }>();
   // the lines move only when the jobs or what they wait for do, not with a status
-  const shape = jobs.map((j) => `${j.name}:${j.stage_idx}:${j.needs.join(",")}`).join("|");
+  const shape = jobs.map((j) => `${j.name}:${j.depth}:${j.needs.join(",")}`).join("|");
   // the graph comes as state, not a ref: a child's effects run before its parent's ref is set
   useLayoutEffect(() => {
     const el = graph;
@@ -334,13 +334,13 @@ function GraphEdges({ graph, jobs, focus }: { graph: HTMLDivElement | null; jobs
           const y2 = b.top + b.height / 2 + oy;
           let d: string;
           if (b.left > a.right) {
-            // out of the earlier card, turn in the gap after its stage, then straight on
+            // out of the earlier card, turn in the gap after its column, then straight on
             const x1 = a.right + ox;
             const x2 = b.left + ox;
-            const g = Math.min(STAGE_GAP, x2 - x1);
+            const g = Math.min(COLUMN_GAP, x2 - x1);
             d = `M${x1} ${y1}C${x1 + g * 0.6} ${y1} ${x1 + g * 0.4} ${y2} ${x1 + g} ${y2}H${x2}`;
           } else {
-            // a need inside one stage: a loop along the column's left side
+            // a need inside one column: a loop along the column's left side
             const x = Math.min(a.left, b.left) + ox;
             d = `M${a.left + ox} ${y1}C${x - 18} ${y1} ${x - 18} ${y2} ${b.left + ox} ${y2}`;
           }
@@ -352,7 +352,7 @@ function GraphEdges({ graph, jobs, focus }: { graph: HTMLDivElement | null; jobs
     measure();
     const ro = new ResizeObserver(measure);
     ro.observe(el);
-    el.querySelectorAll(".stage-col").forEach((c) => ro.observe(c));
+    el.querySelectorAll(".column-col").forEach((c) => ro.observe(c));
     return () => ro.disconnect();
   }, [graph, shape]);
   if (!geo) return null;
@@ -474,7 +474,7 @@ export function PipelineHeader({ ctx, p, tab }: { ctx: Ctx; p: S["PipelineDetail
           <div className="grow">
             <dt>Jobs</dt>
             <dd>
-              <StageDots p={p} />
+              <ColumnDots p={p} />
             </dd>
           </div>
         </dl>
@@ -541,16 +541,16 @@ function ManualCard({ ctx, p }: { ctx: Ctx; p: S["PipelineDetail"] }) {
   );
 }
 
-/** One dot per job, grouped by stage. */
-function StageDots({ p }: { p: S["PipelineDetail"] }) {
+/** One dot per job, grouped by column. */
+function ColumnDots({ p }: { p: S["PipelineDetail"] }) {
   const live = p.jobs.filter((j) => !j.retried);
   return (
-    <span className="stage-dots">
-      {p.stages.map((stage, i) => (
-        <span key={stage.idx} className="row" style={{ gap: 4 }}>
-          {i > 0 && <span className="stage-dots-sep" />}
+    <span className="column-dots">
+      {p.columns.map((depth, i) => (
+        <span key={depth} className="row" style={{ gap: 4 }}>
+          {i > 0 && <span className="column-dots-sep" />}
           {live
-            .filter((j) => j.stage_idx === stage.idx)
+            .filter((j) => j.depth === depth)
             .map((j) => (
               <span key={j.id} className={`dot st-${j.status === "failed" && j.allow_failure ? "warn" : j.status}`} title={`${j.name}: ${j.status}`} />
             ))}
@@ -612,7 +612,7 @@ export function JobCard({ ctx, j, canRun, rel, onHover }: { ctx: Ctx; j: S["JobD
   );
 }
 
-function stageSummary(jobs: S["JobDto"][]) {
+function columnSummary(jobs: S["JobDto"][]) {
   const n = (f: (j: S["JobDto"]) => boolean) => jobs.filter(f).length;
   const parts: string[] = [];
   const ok = n((j) => j.status === "success");
@@ -662,16 +662,16 @@ export function PipelinePage({ ctx, iid }: { ctx: Ctx; iid: number }) {
             <PipelineHeader ctx={ctx} p={p} tab="graph" />
             <PipelineTests ctx={ctx} iid={iid} />
             {live.length > 0 && (
-              <div className="pipeline-graph" role="list" aria-label="Stages" ref={setGraph}>
+              <div className="pipeline-graph" role="list" aria-label="Pipeline graph" ref={setGraph}>
                 <GraphEdges graph={graph} jobs={live} focus={focus?.name} />
-                {p.stages.map((stage, i) => {
-                  const jobs = live.filter((j) => j.stage_idx === stage.idx);
+                {p.columns.map((depth, i) => {
+                  const jobs = live.filter((j) => j.depth === depth);
                   return (
-                    <div className="stage-wrap" key={stage.idx} role="listitem">
-                      {i > 0 && <span className="stage-link" aria-hidden="true" />}
-                      <div className="stage-col">
-                        <div className="stage-name">
-                          <span className="stage-sum">{stageSummary(jobs)}</span>
+                    <div className="column-wrap" key={depth} role="listitem">
+                      {i > 0 && <span className="column-link" aria-hidden="true" />}
+                      <div className="column-col">
+                        <div className="column-head">
+                          <span className="column-sum">{columnSummary(jobs)}</span>
                         </div>
                         {jobs.map((j) => (
                           <JobCard key={j.id} ctx={ctx} j={j} canRun={p.can_run} rel={rel(j)} onHover={setHover} />

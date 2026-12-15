@@ -58,13 +58,19 @@ UPDATE ci_builds SET needs = '{}' WHERE needs IS NULL;
 ALTER TABLE ci_builds ALTER COLUMN needs SET DEFAULT '{}', ALTER COLUMN needs SET NOT NULL;
 
 -- Stages were `.gitlab-ci.yml`'s: a workflow's job sits at its depth in
--- `needs` (`stage_idx`), and its stage name was always empty.
+-- `needs` (the pipeline graph's column), and its stage name was always empty.
 ALTER TABLE ci_builds DROP COLUMN stage;
+ALTER TABLE ci_builds RENAME COLUMN stage_idx TO depth;
+COMMENT ON COLUMN ci_builds.depth IS 'How many jobs deep in `needs` (0: needs none): the pipeline graph''s column';
 
 -- A schedule made in the UI was made for `.gitlab-ci.yml`; one now runs the
 -- `on: manual` workflows, which may deploy: off, until its owner turns it
 -- on again for them.
 UPDATE ci_pipeline_schedules SET active = false WHERE workflow_file IS NULL AND active;
+
+-- A variable's `raw` (no `$VAR` expansion in its value) was gitlab-runner's:
+-- a Forgust runner passes every value as written.
+ALTER TABLE ci_variables DROP COLUMN raw;
 
 -- The CI configuration path was the `.gitlab-ci.yml` to read.
 ALTER TABLE ci_project_settings DROP COLUMN ci_config_path;
@@ -75,10 +81,13 @@ DELETE FROM ci_runners r
  WHERE r.runner_type = 'gitlab'
    AND EXISTS (SELECT 1 FROM ci_runner_managers m WHERE m.runner_id = r.id AND m.system_id <> 'forgust-runner');
 
--- A runner's machine was keyed by gitlab-runner's system id; a Forgust
--- runner is one key, one machine.
+-- A runner's machines (gitlab-runner's "managers") were keyed by
+-- gitlab-runner's system id; a Forgust runner is one key, one machine: its
+-- row, keyed by the runner (a job's runner says which machine ran it).
 DELETE FROM ci_runner_managers WHERE system_id <> 'forgust-runner';
-ALTER TABLE ci_runner_managers DROP COLUMN system_id, ADD UNIQUE (runner_id);
+ALTER TABLE ci_builds DROP COLUMN runner_manager_id;
+ALTER TABLE ci_runner_managers DROP COLUMN system_id, DROP COLUMN id, ADD PRIMARY KEY (runner_id);
+ALTER TABLE ci_runner_managers RENAME TO ci_runner_machines;
 
 -- One kind of runner: registered once it has a key.
 ALTER TABLE ci_runners DROP CONSTRAINT ci_runners_forgust_key;

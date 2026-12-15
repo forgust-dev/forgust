@@ -307,7 +307,7 @@ jobs:
     assert!(c["saved_bytes"].as_i64() > Some(0) && c["restored_bytes"].as_i64() > Some(0), "{c}");
     // the host's own caches, with its next heartbeat
     let usage = eventually("the host's cache usage", Duration::from_secs(40), || async {
-        sqlx::query_scalar::<_, Option<serde_json::Value>>("SELECT cache FROM ci_runner_managers WHERE runner_id = $1")
+        sqlx::query_scalar::<_, Option<serde_json::Value>>("SELECT cache FROM ci_runner_machines WHERE runner_id = $1")
             .bind(runner_id)
             .fetch_one(db)
             .await

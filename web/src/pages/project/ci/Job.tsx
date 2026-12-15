@@ -340,12 +340,12 @@ function JobList({ ctx, p, current }: { ctx: Ctx; p: S["PipelineDetail"]; curren
   const live = p.jobs.filter((j) => !j.retried);
   return (
     <nav className="job-list" aria-label="Jobs">
-      {p.stages.map((stage) => {
-        const jobs = live.filter((j) => j.stage_idx === stage.idx);
+      {p.columns.map((depth) => {
+        const jobs = live.filter((j) => j.depth === depth);
         if (!jobs.length) return null;
         const secs = jobs.reduce((t, j) => t + (j.duration ?? 0), 0);
         return (
-          <div key={stage.idx} className="job-list-stage">
+          <div key={depth} className="job-list-column">
             <div className="job-list-head">
               <span />
               {secs > 0 && <span className="mono">{duration(secs)}</span>}
