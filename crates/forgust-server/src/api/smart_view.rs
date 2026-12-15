@@ -39,6 +39,8 @@ const SHOWN_REVIEWERS: usize = 5;
 /// Who a merge request is suggested to: at most two per block, and five in all.
 const SUGGESTED_PER_BLOCK: usize = 2;
 const MAX_SUGGESTED: usize = 5;
+/// The blocks that read what a merge request removes, named with who to ask: a query each name.
+const MAX_READERS: usize = 8;
 
 /// The map of a commit: its blocks, the links between them, and who knows each.
 #[derive(Serialize, Deserialize, ToSchema, Clone)]
@@ -313,6 +315,9 @@ pub struct ShownMap {
     /// The files left out of every block (assay's defaults: `vendor/`, `fixtures/`…, then
     /// assay.toml's `exclude`): in none, whatever root holds them.
     left_out: forgust_assay::Patterns,
+    /// A merge request's head: what it changes to the contracts and the databases since its base,
+    /// as its job compared them.
+    base: Option<svc::report::BaseChanges>,
 }
 
 impl ShownMap {
@@ -353,11 +358,25 @@ pub struct MrBlocks {
     /// What it changes to the map: none until a job mapped its head (or when it is the default
     /// branch's commit).
     pub changes: Option<MapChanges>,
+    /// While it is open, the blocks that read a contract's file it takes something from (an
+    /// operation, a type, the file itself), as `changes` names them, each once, the first
+    /// contract's readers first: eight at most.
+    pub readers: Vec<MrReader>,
+}
+
+/// A block that reads a contract's file a merge request takes something from.
+#[derive(Serialize, ToSchema)]
+pub struct MrReader {
+    pub block: MapBlock,
+    /// Who knows it and could review the merge request for it: its owners, then its reviewers,
+    /// then who changed it; not the merge request's author nor a reviewer yet.
+    pub suggested_reviewers: Vec<pdb::UserBrief>,
 }
 
 /// What a merge request changes to the map: its head's against the default branch's, only what
 /// the files it changes tell (a manifest, the file a link is read in, assay.toml). What the
-/// default branch changed since the merge request left it is not the merge request's.
+/// default branch changed since the merge request left it is not the merge request's. And what
+/// it changes to the contracts and the databases, against its base.
 #[derive(Serialize, ToSchema, Default)]
 pub struct MapChanges {
     pub blocks_added: Vec<MapBlock>,
@@ -368,6 +387,236 @@ pub struct MapChanges {
     pub blocks_renamed: Vec<ChapterRename>,
     pub links_added: Vec<MapLink>,
     pub links_removed: Vec<MapLink>,
+    /// The contracts it adds, removes or changes (an API's OpenAPI description): since its base,
+    /// as its diff is read; once merged, as the history tells it.
+    pub contracts: Vec<MapContractChange>,
+    /// What it does to the databases, by the SQL migrations of each migrations folder: since its
+    /// base, as its diff is read; once merged, as the history tells it.
+    pub migrations: Vec<MapMigrationsChange>,
+}
+
+/// What a merge request does to a database by a folder's SQL migrations: what the migrations it
+/// adds do, net (a table it creates and then changes is created so), and those already there it
+/// changes or removes, which a database that ran them does not run again.
+#[derive(Serialize, ToSchema)]
+pub struct MapMigrationsChange {
+    /// The migrations' folder.
+    pub path: String,
+    /// Added: the folder is new. Never removed: a folder gone is its block gone.
+    pub how: MapContractHow,
+    /// The block that runs them: the package their folder is in.
+    pub readers: Vec<String>,
+    /// What its new migrations do, in their order: at most 100, what takes something away kept
+    /// first when cut.
+    pub done: Vec<MapDbChange>,
+    /// How many more than listed.
+    pub more: usize,
+    /// How many of their statements assay does not read (a `DO` block, a procedure called): what
+    /// those do is not told.
+    pub unread: usize,
+    /// The migrations it adds, in the order they run.
+    pub added: Vec<String>,
+    /// The migrations already there it changes, beyond spaces, comments and capitals.
+    pub edited: Vec<String>,
+    /// The migrations already there it removes.
+    pub removed: Vec<String>,
+    pub more_edited: usize,
+    pub more_removed: usize,
+}
+
+/// One thing migrations do to a database.
+#[derive(Serialize, ToSchema)]
+pub struct MapDbChange {
+    pub what: MapDbWhat,
+    /// The table or the view; the type of a value.
+    pub name: String,
+    /// The column; the value of a type renamed.
+    pub column: Option<String>,
+    /// A table's or a column's new name, a column's new type, a type's value added or its new
+    /// name.
+    pub to: Option<String>,
+    /// Whether code reading the database as it was may break: what goes, is renamed or changes.
+    pub takes_away: bool,
+}
+
+#[derive(Serialize, ToSchema, Clone, Copy, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum MapDbWhat {
+    CreateTable,
+    DropTable,
+    /// Dropped, then created again under its name.
+    RecreateTable,
+    RenameTable,
+    CreateView,
+    DropView,
+    /// Dropped, then created again under its name.
+    ChangeView,
+    AddColumn,
+    DropColumn,
+    RenameColumn,
+    /// Its type (`to`), or how it is defined (MySQL's `MODIFY`, a column dropped and added again).
+    ChangeColumn,
+    /// Made `NOT NULL`.
+    RequireColumn,
+    AddValue,
+    RenameValue,
+    DeleteRows,
+    UpdateRows,
+    InsertRows,
+}
+
+fn migrations_change(c: forgust_assay::MigrationsChange) -> MapMigrationsChange {
+    use forgust_assay::DbWhat as W;
+    MapMigrationsChange {
+        path: c.path,
+        how: contract_how(c.how),
+        readers: c.readers,
+        done: c
+            .done
+            .into_iter()
+            .map(|d| MapDbChange {
+                takes_away: d.takes_away(),
+                what: match d.what {
+                    W::CreateTable => MapDbWhat::CreateTable,
+                    W::DropTable => MapDbWhat::DropTable,
+                    W::RecreateTable => MapDbWhat::RecreateTable,
+                    W::RenameTable => MapDbWhat::RenameTable,
+                    W::CreateView => MapDbWhat::CreateView,
+                    W::DropView => MapDbWhat::DropView,
+                    W::ChangeView => MapDbWhat::ChangeView,
+                    W::AddColumn => MapDbWhat::AddColumn,
+                    W::DropColumn => MapDbWhat::DropColumn,
+                    W::RenameColumn => MapDbWhat::RenameColumn,
+                    W::ChangeColumn => MapDbWhat::ChangeColumn,
+                    W::RequireColumn => MapDbWhat::RequireColumn,
+                    W::AddValue => MapDbWhat::AddValue,
+                    W::RenameValue => MapDbWhat::RenameValue,
+                    W::DeleteRows => MapDbWhat::DeleteRows,
+                    W::UpdateRows => MapDbWhat::UpdateRows,
+                    W::InsertRows => MapDbWhat::InsertRows,
+                },
+                name: d.name,
+                column: d.column,
+                to: d.to,
+            })
+            .collect(),
+        more: c.more,
+        unread: c.unread,
+        added: c.added,
+        edited: c.edited,
+        removed: c.removed,
+        more_edited: c.more_edited,
+        more_removed: c.more_removed,
+    }
+}
+
+/// What a merge request changes to a contract the repository keeps in a file, which blocks other
+/// than the one serving it are written against: an API's OpenAPI description, a `.proto`, a
+/// GraphQL schema.
+#[derive(Serialize, ToSchema)]
+pub struct MapContractChange {
+    /// Its file.
+    pub path: String,
+    pub kind: MapContractKind,
+    pub how: MapContractHow,
+    /// The blocks that read it: whose manifest names its file (a package.json script that
+    /// generates a client from it), or a generator's configuration (a build.rs, a codegen.yml).
+    /// For one removed, those that read it before.
+    pub readers: Vec<String>,
+    /// Of one changed, the elements it removes, by kind (operations first): at most 100 of each.
+    pub removed: Vec<MapContractElement>,
+    pub added: Vec<MapContractElement>,
+    /// How many more it removes than listed.
+    pub more_removed: usize,
+    pub more_added: usize,
+}
+
+#[derive(Serialize, ToSchema, Clone, Copy, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum MapContractKind {
+    /// An OpenAPI description (Swagger, for its version 2).
+    Openapi,
+    /// A Protocol Buffers file (`.proto`): gRPC's services, and the messages they exchange. Its
+    /// messages and enums are its types (`schema` elements).
+    Proto,
+    /// A GraphQL schema: its root types' fields are its operations (`query orders`).
+    Graphql,
+}
+
+/// Added or removed whole (its file), or changed.
+#[derive(Serialize, ToSchema, Clone, Copy, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum MapContractHow {
+    Added,
+    Removed,
+    Changed,
+}
+
+/// A part of a contract its readers may count on.
+#[derive(Serialize, ToSchema)]
+pub struct MapContractElement {
+    pub kind: MapContractElementKind,
+    /// An operation's method and path (`GET /pets/{id}`), or its kind and name (`rpc
+    /// Payments.Charge`, `query orders`); a schema's name (a type's: `Order.Line`, nested in
+    /// `Order`), a field's, a value's; a `.proto`'s fields and values with their number (`amount =
+    /// 2`).
+    pub name: String,
+    /// The schema (the type) of a field or a value.
+    pub schema: Option<String>,
+}
+
+#[derive(Serialize, ToSchema, Clone, Copy, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum MapContractElementKind {
+    Operation,
+    Schema,
+    /// A property of a schema.
+    Field,
+    /// A value an enum schema allows.
+    Value,
+}
+
+fn contract_change(c: forgust_assay::ContractChange) -> MapContractChange {
+    let elements = |list: Vec<forgust_assay::Element>| {
+        list.into_iter()
+            .map(|e| MapContractElement {
+                kind: match e.kind {
+                    forgust_assay::ElementKind::Operation => MapContractElementKind::Operation,
+                    forgust_assay::ElementKind::Schema => MapContractElementKind::Schema,
+                    forgust_assay::ElementKind::Field => MapContractElementKind::Field,
+                    forgust_assay::ElementKind::Value => MapContractElementKind::Value,
+                },
+                name: e.name,
+                schema: e.schema,
+            })
+            .collect()
+    };
+    MapContractChange {
+        path: c.path,
+        kind: match c.kind {
+            forgust_assay::ContractKind::Openapi => MapContractKind::Openapi,
+            forgust_assay::ContractKind::Proto => MapContractKind::Proto,
+            forgust_assay::ContractKind::Graphql => MapContractKind::Graphql,
+        },
+        how: contract_how(c.how),
+        readers: c.readers,
+        removed: elements(c.removed),
+        added: elements(c.added),
+        more_removed: c.more_removed,
+        more_added: c.more_added,
+    }
+}
+
+/// What a merge request's head changes to the contracts and the databases, as its map's job
+/// compared them with its base: only while they are its diff's head and base. A base that moved
+/// under the same head (the merge request retargeted) is compared again at its next push.
+fn own_changes(map: &ShownMap, base_sha: &str, head_sha: &str) -> (Vec<MapContractChange>, Vec<MapMigrationsChange>) {
+    match &map.base {
+        Some(b) if b.commit == base_sha && map.map.commit == head_sha => {
+            (b.contracts.iter().cloned().map(contract_change).collect(), b.migrations.iter().cloned().map(migrations_change).collect())
+        }
+        _ => (Vec::new(), Vec::new()),
+    }
 }
 
 #[derive(Serialize, ToSchema)]
@@ -421,8 +670,16 @@ pub async fn mr_blocks(
 ) -> ApiResult<Json<MrBlocks>> {
     let p = readable(&state, &v, &id).await?;
     let mr = mrdb::find(&state.db, p.id, iid).await?.ok_or(ApiError::NotFound)?;
-    let none =
-        || Json(MrBlocks { commit: String::new(), blocks: Vec::new(), unassigned: 0, suggested_reviewers: Vec::new(), changes: None });
+    let none = || {
+        Json(MrBlocks {
+            commit: String::new(),
+            blocks: Vec::new(),
+            unassigned: 0,
+            suggested_reviewers: Vec::new(),
+            changes: None,
+            readers: Vec::new(),
+        })
+    };
     let Some(map) = kept_if_on(&state, &p, Some(mr.id)).await? else { return Ok(none()) };
     let Some(diff) = mrdb::latest_diff(&state.db, mr.id).await? else { return Ok(none()) };
     let changed = state.storage.changed_paths(p.id, None, &diff.base_sha, &diff.head_sha).await?;
@@ -442,12 +699,39 @@ pub async fn mr_blocks(
     // tells it changed (its own map goes, and the default branch's has its changes already)
     // (`map` is its own, else the default branch's: the same commit as `base` then)
     let base = kept(&state, &p, None).await?;
-    let changes = match base {
+    // what its job compared the contracts and the migrations with is its own, whatever the
+    // default branch has: no map yet, or one of the same commit (a merge request from it, into
+    // production)
+    let (contracts, migrations) = own_changes(&map, &diff.base_sha, &diff.head_sha);
+    let changes = match &base {
         Some(now) if mr.state == "merged" => merged_changes(&state, &p, &mr, &now.map).await?,
-        Some(base) if base.map.commit != map.map.commit => Some(map_changes(&base.map, &map.map, &changed)),
-        _ => None,
+        Some(base) if base.map.commit != map.map.commit => {
+            Some(MapChanges { contracts, migrations, ..map_changes(&base.map, &map.map, &changed) })
+        }
+        _ => (!contracts.is_empty() || !migrations.is_empty()).then(|| MapChanges { contracts, migrations, ..MapChanges::default() }),
     };
-    Ok(Json(MrBlocks { commit: map.map.commit.clone(), blocks, unassigned, suggested_reviewers, changes }))
+    // a reader the head's map no longer has (its contract removed with it) as the default
+    // branch's has it
+    let mut readers: Vec<MrReader> = Vec::new();
+    let open = changes.as_ref().filter(|_| mr.state == "opened");
+    for id in open.iter().flat_map(|c| &c.contracts).filter(|k| takes_away(k)).flat_map(|k| &k.readers) {
+        if readers.len() == MAX_READERS {
+            break;
+        }
+        if readers.iter().any(|r| &r.block.id == id) {
+            continue;
+        }
+        let known = map.map.blocks.iter().chain(base.iter().flat_map(|b| &b.map.blocks)).find(|b| &b.id == id);
+        let Some(block) = known.cloned() else { continue };
+        let suggested_reviewers = suggest(&state, &p, &mr, &[MrBlock { block: block.clone(), files: 0 }]).await?;
+        readers.push(MrReader { block, suggested_reviewers });
+    }
+    Ok(Json(MrBlocks { commit: map.map.commit.clone(), blocks, unassigned, suggested_reviewers, changes, readers }))
+}
+
+/// A contract change its readers may miss something from: its file gone, or an element.
+fn takes_away(k: &MapContractChange) -> bool {
+    k.how == MapContractHow::Removed || !k.removed.is_empty() || k.more_removed > 0
 }
 
 /// What a merged merge request changed to the map, as the default branch's history tells it: the
@@ -460,6 +744,8 @@ async fn merged_changes(state: &AppState, p: &Project, mr: &MergeRequest, now: &
     let block = |b: forgust_assay::BlockRef| now.blocks.iter().find(|x| x.id == b.id).cloned().unwrap_or_else(|| bare(b));
     let mut out = MapChanges::default();
     let mut any = false;
+    let mut contracts = Vec::new();
+    let mut migrations = Vec::new();
     for c in db::chapters(&state.db, p.id).await?.into_iter().filter(|c| c.mr_iid == Some(mr.iid)) {
         // one a newer assay wrote, which this server does not read, tells nothing
         let Ok(ch) = serde_json::from_value::<forgust_assay::Changes>(c.changes) else { continue };
@@ -475,7 +761,13 @@ async fn merged_changes(state: &AppState, p: &Project, mr: &MergeRequest, now: &
         }));
         out.links_added.extend(ch.links_added.into_iter().map(map_link));
         out.links_removed.extend(ch.links_removed.into_iter().map(map_link));
+        contracts.extend(ch.contracts);
+        migrations.extend(ch.migrations);
     }
+    // its commits' as one: a contract once, what one added and the next removed none; a table one
+    // created and the next changed, created so
+    out.contracts = forgust_assay::net_contracts(contracts).into_iter().map(contract_change).collect();
+    out.migrations = forgust_assay::net_migrations(migrations).into_iter().map(migrations_change).collect();
     Ok(any.then_some(out))
 }
 
@@ -920,11 +1212,13 @@ pub async fn history(State(state): State<AppState>, Viewer(v): Viewer, Path(id):
     let Some(h) = db::history(&state.db, p.id).await?.filter(|h| p.default_branch.as_deref() == Some(h.git_ref.as_str())) else {
         return Ok(none());
     };
-    // a chapter a newer assay wrote, which this server does not read, is left out
+    // a chapter a newer assay wrote, which this server does not read, is left out; so is one
+    // that changed only contracts, which the map does not draw (a merged merge request tells them)
     let read: Vec<(db::Chapter, forgust_assay::Changes)> = db::chapters(&state.db, p.id)
         .await?
         .into_iter()
         .filter_map(|c| forgust_assay::Changes::deserialize(&c.changes).ok().map(|ch| (c, ch)))
+        .filter(|(_, ch)| ch.changes_the_map())
         .collect();
     let mut mr_ids: Vec<i64> = read.iter().filter_map(|(c, _)| c.mr_id).collect();
     mr_ids.sort_unstable();
@@ -1050,7 +1344,7 @@ async fn present(state: &AppState, p: &Project, row: &db::Map, report: svc::repo
     };
     let Some(map) = report.map else {
         out.config_error.get_or_insert_with(|| "no map".to_string());
-        return ShownMap { map: out, left_out: excludes };
+        return ShownMap { map: out, left_out: excludes, base: report.base };
     };
     let accounts = accounts(state, &map).await;
     let left_out = opted_out(state, &report.excluded).await;
@@ -1068,7 +1362,7 @@ async fn present(state: &AppState, p: &Project, row: &db::Map, report: svc::repo
     out.unassigned = map.unassigned.files;
     out.unassigned_sample = map.unassigned.sample;
     out.warnings = map.warnings;
-    ShownMap { map: out, left_out: excludes }
+    ShownMap { map: out, left_out: excludes, base: report.base }
 }
 
 /// The accounts of the people found, by verified email (lowercased). Best effort.
@@ -1216,6 +1510,14 @@ fn block(b: forgust_assay::Block, accounts: &HashMap<String, String>, reviewers:
         reviewers,
         bus_factor: b.bus_factor,
         configured: b.source == forgust_assay::Source::Configured,
+    }
+}
+
+fn contract_how(h: forgust_assay::ContractHow) -> MapContractHow {
+    match h {
+        forgust_assay::ContractHow::Added => MapContractHow::Added,
+        forgust_assay::ContractHow::Removed => MapContractHow::Removed,
+        forgust_assay::ContractHow::Changed => MapContractHow::Changed,
     }
 }
 

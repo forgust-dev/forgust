@@ -10,7 +10,10 @@ publish.workspace = true
 [features]
 # the `assay` command; without it, only the library (what the server calls)
 default = ["cli"]
-cli = ["dep:clap"]
+cli = ["dep:clap", "contracts"]
+# reading the contracts written in Protocol Buffers or GraphQL: a forge's own maps, which have
+# no contract's text, do without
+contracts = ["dep:protox-parse", "dep:prost-types", "dep:apollo-parser"]
 
 [[bin]]
 name = "assay"
@@ -26,4 +29,7 @@ regex = "1"
 saphyr = "0.4.1"
 saphyr-parser = "0.4.1"
 toml = "1"
-clap = { version = "4.6", features = ["derive"], optional = true }
+clap = { version = "4.6", features = ["derive", "env"], optional = true }
+protox-parse = { version = "0.10", optional = true }
+prost-types = { version = "0.14", optional = true }
+apollo-parser = { version = "0.8", optional = true }

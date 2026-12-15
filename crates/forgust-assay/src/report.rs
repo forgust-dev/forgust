@@ -7,7 +7,7 @@ use std::path::Path;
 
 use serde::{Deserialize, Serialize};
 
-use crate::{CONFIG_FILE, Config, Options, RepoMap};
+use crate::{CONFIG_FILE, Config, ContractChange, Options, RepoMap};
 
 /// The file the job writes, uploaded as its report.
 pub const FILE: &str = "assay-report.json";
@@ -45,6 +45,33 @@ pub struct Report {
     /// apart from the map.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub history: Option<crate::History>,
+    /// What the commit changes to the contracts and the databases since a merge request's base,
+    /// when asked (`--base`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub base: Option<BaseChanges>,
+}
+
+/// What a commit changes to the contracts and the databases since an earlier one: a merge
+/// request's head since its base, where its branch left its target. Only what it changes counts: the target's own
+/// changes since are not its.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct BaseChanges {
+    /// The base, in full.
+    pub commit: String,
+    pub contracts: Vec<ContractChange>,
+    /// What it does to the databases, by their migrations.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub migrations: Vec<crate::MigrationsChange>,
+}
+
+impl Report {
+    /// Adds what the commit changes to the contracts since `base`, a commit of the clone at
+    /// `root`; nothing without a map.
+    pub fn compare_with(&mut self, root: &Path, opts: &Options, base: &str) -> anyhow::Result<()> {
+        let Some(map) = &self.map else { return Ok(()) };
+        self.base = Some(crate::changes_since(root, opts, base, map)?);
+        Ok(())
+    }
 }
 
 /// The report of the repository at `root`, a git clone. Fails only when the folder cannot be

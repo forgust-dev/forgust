@@ -93,7 +93,7 @@ Then open **http://localhost:8080**. To run it on a server:
 - Go to definition and find references (exact with SCIP, else tree-sitter)
 - Previews of 3D models and CSV files
 - Markdown as GitHub renders it, with Mermaid and math
-- [Smart View](crates/forgust-assay): the code as blocks, with the test coverage and the open findings of each
+- [Smart View](crates/forgust-assay): the code as blocks, with the test coverage and the open findings of each; what a merge request changes to an API (OpenAPI, Protocol Buffers, GraphQL) and who reads it, the blocks that read what it removes on its page and in its merge box, and what its SQL migrations do to the database
 - Protected branches, push rules, signed commits
 - Releases, and install commands for public projects
 
