@@ -1460,6 +1460,8 @@ function BlocksFact({ ctx, m, canEdit, onAsk }: { ctx: Ctx; m: S["MrDetail"]; ca
  *  description) and who reads them, then blocks and links that come or go through the files it
  *  changes. Nothing when its architecture stays as it is. */
 function MapChangesFact({ ctx, m, c }: { ctx: Ctx; m: S["MrDetail"]; c: S["MapChanges"] }) {
+  // eight lines, the others on asking: none is hidden for good
+  const [all, setAll] = useState(false);
   const lines: ReactNode[] = [];
   const at = (id: string) => <Link to={`${ctx.web}/-/smart_view${qs({ mr: m.iid, block: id })}`}>{id}</Link>;
   for (const k of c.contracts) lines.push(<ContractChange key={`k${k.path}`} k={k} at={at} />);
@@ -1474,13 +1476,17 @@ function MapChangesFact({ ctx, m, c }: { ctx: Ctx; m: S["MrDetail"]; c: S["MapCh
   for (const l of c.links_added) lines.push(<div key={`la ${l.from} ${l.kind} ${l.to}`} className="small" title={`Read in ${l.via}`}>{at(l.from)} now {LINK_VERB[l.kind]} {at(l.to)}</div>);
   for (const l of c.links_removed) lines.push(<div key={`lr ${l.from} ${l.kind} ${l.to}`} className="small" title={`Read in ${l.via}`}>{at(l.from)} no longer {LINK_VERB[l.kind]} {at(l.to)}</div>);
   if (!lines.length) return null;
-  const shown = lines.slice(0, 8);
+  const shown = all ? lines : lines.slice(0, 8);
   return (
     <div className="fact">
       <span className="fact-label">Map changes</span>
       <div className="fact-value column">
         {shown}
-        {lines.length > shown.length && <span className="small faint">and {lines.length - shown.length} more</span>}
+        {lines.length > shown.length && (
+          <button type="button" className="link-btn small" onClick={() => setAll(true)}>
+            and {lines.length - shown.length} more
+          </button>
+        )}
       </div>
     </div>
   );
