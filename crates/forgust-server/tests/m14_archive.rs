@@ -35,9 +35,9 @@ async fn an_archived_project_is_read_only(pool: sqlx::PgPool) {
     owner.ok_post(&format!("/api/v1/projects/{p}/members"), json!({ "username": "gus", "access_level": "guest" })).await;
     let work = srv.work_dir("arch");
     seed_repo(&work).await;
-    std::fs::write(work.join(".gitlab-ci.yml"), "t:\n  script: [x]\n").unwrap();
-    must(git(&work, &["add", "."]).await);
-    must(git(&work, &["commit", "-q", "-m", "ci"]).await);
+    // on: manual too: the schedules made in the UI run those
+    let ci = "on: [push, manual]\njobs:\n  t: { image: alpine, steps: [{ run: x }] }\n";
+    commit_file(&work, ".forgust/workflows/ci.yml", ci, "ci").await;
     must(git(&work, &["push", "-q", &srv.http_url("olivia", REPO), "main"]).await);
     must(git(&work, &["checkout", "-q", "-b", "topic"]).await);
     commit_file(&work, "t.txt", "t\n", "topic").await;

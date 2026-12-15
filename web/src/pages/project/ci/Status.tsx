@@ -62,19 +62,19 @@ export function StatusBadge({ status, to }: { status: string; to?: string }) {
   );
 }
 
-/** Stage dots of a pipeline (`[stage, status]`). */
-export function MiniPipeline({ stages, to }: { stages: [string, string][]; to?: string }) {
+/** A pipeline's columns, one status each. */
+export function MiniPipeline({ columns, to }: { columns: string[]; to?: string }) {
   return (
     <span className="mini-pipeline">
-      {stages.map(([name, st], i) => (
+      {columns.map((st, i) => (
         <span key={i} className="row" style={{ gap: 2 }}>
           {i > 0 && <span className="mini-sep" />}
           {to ? (
-            <Link to={to} className="mini-stage" title={name ? `${name}: ${statusLabel(st)}` : statusLabel(st)}>
+            <Link to={to} className="mini-column" title={statusLabel(st)}>
               <StatusIcon status={st} size={17} />
             </Link>
           ) : (
-            <span className="mini-stage" title={name ? `${name}: ${statusLabel(st)}` : statusLabel(st)}>
+            <span className="mini-column" title={statusLabel(st)}>
               <StatusIcon status={st} size={17} />
             </span>
           )}

@@ -1,0 +1,347 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT b.id, b.pipeline_id, b.project_id, b.name, b.depth, b.status, b.when_, b.allow_failure, b.needs,\n                coalesce(b.spec, (SELECT d.spec FROM ci_job_definitions d WHERE d.id = b.definition_id)) AS \"spec!\", b.retry_max,\n                b.retry_when, b.attempt, b.retried, b.tags, b.timeout_secs, b.user_id, b.runner_id, b.failure_reason,\n                b.exit_code, b.trace_size, b.trace_archived, b.created_at, b.queued_at, b.started_at, b.finished_at, b.contacted_at,\n                b.cancel_requested_at\n           FROM ci_job_tokens t JOIN ci_builds b ON b.id = t.build_id\n          WHERE t.token_hash = $1 AND t.expires_at > now()",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "ci_builds",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "pipeline_id",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "ci_builds",
+            "name": "pipeline_id"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "project_id",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "ci_builds",
+            "name": "project_id"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "name",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "ci_builds",
+            "name": "name"
+          }
+        }
+      },
+      {
+        "ordinal": 4,
+        "name": "depth",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "ci_builds",
+            "name": "depth"
+          }
+        }
+      },
+      {
+        "ordinal": 5,
+        "name": "status",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "ci_builds",
+            "name": "status"
+          }
+        }
+      },
+      {
+        "ordinal": 6,
+        "name": "when_",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "ci_builds",
+            "name": "when_"
+          }
+        }
+      },
+      {
+        "ordinal": 7,
+        "name": "allow_failure",
+        "type_info": "Bool",
+        "origin": {
+          "Table": {
+            "table": "ci_builds",
+            "name": "allow_failure"
+          }
+        }
+      },
+      {
+        "ordinal": 8,
+        "name": "needs",
+        "type_info": "TextArray",
+        "origin": {
+          "Table": {
+            "table": "ci_builds",
+            "name": "needs"
+          }
+        }
+      },
+      {
+        "ordinal": 9,
+        "name": "spec!",
+        "type_info": "Jsonb",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 10,
+        "name": "retry_max",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "ci_builds",
+            "name": "retry_max"
+          }
+        }
+      },
+      {
+        "ordinal": 11,
+        "name": "retry_when",
+        "type_info": "TextArray",
+        "origin": {
+          "Table": {
+            "table": "ci_builds",
+            "name": "retry_when"
+          }
+        }
+      },
+      {
+        "ordinal": 12,
+        "name": "attempt",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "ci_builds",
+            "name": "attempt"
+          }
+        }
+      },
+      {
+        "ordinal": 13,
+        "name": "retried",
+        "type_info": "Bool",
+        "origin": {
+          "Table": {
+            "table": "ci_builds",
+            "name": "retried"
+          }
+        }
+      },
+      {
+        "ordinal": 14,
+        "name": "tags",
+        "type_info": "TextArray",
+        "origin": {
+          "Table": {
+            "table": "ci_builds",
+            "name": "tags"
+          }
+        }
+      },
+      {
+        "ordinal": 15,
+        "name": "timeout_secs",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "ci_builds",
+            "name": "timeout_secs"
+          }
+        }
+      },
+      {
+        "ordinal": 16,
+        "name": "user_id",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "ci_builds",
+            "name": "user_id"
+          }
+        }
+      },
+      {
+        "ordinal": 17,
+        "name": "runner_id",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "ci_builds",
+            "name": "runner_id"
+          }
+        }
+      },
+      {
+        "ordinal": 18,
+        "name": "failure_reason",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "ci_builds",
+            "name": "failure_reason"
+          }
+        }
+      },
+      {
+        "ordinal": 19,
+        "name": "exit_code",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "ci_builds",
+            "name": "exit_code"
+          }
+        }
+      },
+      {
+        "ordinal": 20,
+        "name": "trace_size",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "ci_builds",
+            "name": "trace_size"
+          }
+        }
+      },
+      {
+        "ordinal": 21,
+        "name": "trace_archived",
+        "type_info": "Bool",
+        "origin": {
+          "Table": {
+            "table": "ci_builds",
+            "name": "trace_archived"
+          }
+        }
+      },
+      {
+        "ordinal": 22,
+        "name": "created_at",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "ci_builds",
+            "name": "created_at"
+          }
+        }
+      },
+      {
+        "ordinal": 23,
+        "name": "queued_at",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "ci_builds",
+            "name": "queued_at"
+          }
+        }
+      },
+      {
+        "ordinal": 24,
+        "name": "started_at",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "ci_builds",
+            "name": "started_at"
+          }
+        }
+      },
+      {
+        "ordinal": 25,
+        "name": "finished_at",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "ci_builds",
+            "name": "finished_at"
+          }
+        }
+      },
+      {
+        "ordinal": 26,
+        "name": "contacted_at",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "ci_builds",
+            "name": "contacted_at"
+          }
+        }
+      },
+      {
+        "ordinal": 27,
+        "name": "cancel_requested_at",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "ci_builds",
+            "name": "cancel_requested_at"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Bytea"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      null,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      true,
+      true,
+      true,
+      true,
+      false,
+      false,
+      false,
+      true,
+      true,
+      true,
+      true,
+      true
+    ]
+  },
+  "hash": "4b76d7c0d3bb1e1ab507db44ed2be6922d454ac52ee10ab467eeaa5fc615f2ab"
+}

@@ -1,36 +1,40 @@
-//! M4: the GitLab Runner protocol, driven by a fake runner over HTTP (no
-//! Docker needed). The real-runner test lives in `m4_runner.rs`.
+//! M4: pipelines, their jobs and what they may reach, played by a scripted
+//! Forgust runner (no Docker needed). The real-runner tests live in
+//! `m27_forgust_runner.rs`.
 
 mod common;
 
+use std::time::Duration;
+
 use common::*;
-use reqwest::StatusCode;
+use forgust_runner_protocol::job::StepKind;
 use serde_json::{Value, json};
 
-const CI: &str = "stages: [build, test]
-variables:
+const CI: &str = r#"on: [push, manual]
+env:
   GREETING: hello
-build:
-  stage: build
-  image: alpine:3.20
-  script:
-    - echo $GREETING > out.txt
-  artifacts:
-    paths: [out.txt]
-    expire_in: 1 week
-test:
-  stage: test
-  image: alpine:3.20
-  before_script: [echo before]
-  script: [cat out.txt]
-  after_script: [echo after]
-  hooks:
-    pre_get_sources_script: [echo hook]
-tagged:
-  stage: test
-  tags: [gpu]
-  script: [nvidia-smi]
-";
+defaults: { image: "alpine:3.20" }
+jobs:
+  build:
+    steps:
+      - run: echo $GREETING > out.txt
+    artifacts:
+      paths: [out.txt]
+      expire-in: 1 week
+  test:
+    needs: [build]
+    steps:
+      - run: cat out.txt
+    after:
+      - run: echo after
+  tagged:
+    needs: [build]
+    runs-on: [gpu]
+    steps:
+      - run: nvidia-smi
+"#;
+
+const WORKFLOW: &str = ".forgust/workflows/ci.yml";
 
 struct Fixture {
     srv: TestServer,
@@ -40,67 +44,50 @@ struct Fixture {
 }
 
 async fn fixture(pool: sqlx::PgPool) -> Fixture {
-    let srv = TestServer::start_with(pool, |c| {
-        c.ci.long_poll_secs = 1;
-    })
-    .await;
+    let srv = TestServer::start(pool).await;
     let owner = srv.user("olivia", false).await;
     let (_org, _sub, project) = org_project(&owner).await;
     let work = srv.work_dir("ci");
-    must(git(&work, &["init", "-q", "-b", "main"]).await);
-    std::fs::write(work.join(".gitlab-ci.yml"), CI).unwrap();
-    must(git(&work, &["add", "."]).await);
-    must(git(&work, &["commit", "-q", "-m", "add ci"]).await);
+    push_ci(&srv, &work, "acme/platform/api", CI, "sha1").await;
     let sha = must(git(&work, &["rev-parse", "HEAD"]).await);
-    must(git(&work, &["push", "-q", &srv.http_url("olivia", "acme/platform/api"), "main"]).await);
-    wait_jobs(&srv.state).await;
     Fixture { srv, owner, project, sha }
 }
 
-fn runner_req(f: &Fixture, path: &str) -> reqwest::RequestBuilder {
-    reqwest::Client::new().post(format!("{}/api/v4{path}", f.srv.base))
-}
-
-async fn new_runner(f: &Fixture, body: Value) -> String {
+/// A runner of the fixture's project with `body`'s settings, connected.
+async fn new_runner(f: &Fixture, body: Value) -> ScriptedRunner {
     let r = f.owner.ok_post(&format!("/api/v1/projects/{}/runners", f.project), body).await;
-    r["token"].as_str().unwrap().to_string()
+    ScriptedRunner::from_api(&f.srv, &r).await
 }
 
-async fn request_job(f: &Fixture, token: &str) -> (StatusCode, Value) {
-    let r = runner_req(f, "/jobs/request")
-        .json(&json!({ "token": token, "system_id": "s_test", "info": { "version": "19.5.3", "executor": "docker" } }))
-        .send()
-        .await
-        .unwrap();
-    let s = r.status();
-    (s, r.json().await.unwrap_or(Value::Null))
+/// The ref the job checks out (`refs/heads/main`).
+fn git_ref(job: &RunningJob) -> String {
+    job.checkout().expect("a checkout").git_ref.clone()
 }
 
-fn var<'a>(job: &'a Value, key: &str) -> Option<&'a Value> {
-    job["variables"].as_array().unwrap().iter().rev().find(|v| v["key"] == key)
+/// An HTTP URL of `path` that authenticates with the job token `token`.
+fn job_url(srv: &TestServer, token: &str, path: &str) -> String {
+    format!("http://gitlab-ci-token:{token}@{}/{path}.git", srv.host())
 }
 
-async fn patch(f: &Fixture, id: i64, token: &str, start: usize, data: &str) -> reqwest::Response {
-    reqwest::Client::new()
-        .patch(format!("{}/api/v4/jobs/{id}/trace", f.srv.base))
-        .header("JOB-TOKEN", token)
-        .header("Content-Range", format!("{start}-{}", start + data.len() - 1))
-        .body(data.to_string())
-        .send()
-        .await
+/// The jobs of pipeline `iid` (latest tries): (name, status).
+async fn jobs_of(c: &Client, project: i64, iid: i64) -> Vec<(String, String)> {
+    let p = c.ok_get(&format!("/api/v1/projects/{project}/pipelines/{iid}")).await;
+    p["jobs"]
+        .as_array()
         .unwrap()
+        .iter()
+        .filter(|j| j["retried"] == false)
+        .map(|j| (j["name"].as_str().unwrap().into(), j["status"].as_str().unwrap().into()))
+        .collect()
 }
 
-async fn put(f: &Fixture, id: i64, body: Value) -> reqwest::Response {
-    reqwest::Client::new().put(format!("{}/api/v4/jobs/{id}", f.srv.base)).json(&body).send().await.unwrap()
-}
-
-fn header(r: &reqwest::Response, name: &str) -> String {
-    r.headers().get(name).map(|v| v.to_str().unwrap().to_string()).unwrap_or_default()
+/// A job's status, as the API gives it.
+async fn job_status(f: &Fixture, id: i64) -> String {
+    f.owner.ok_get(&format!("/api/v1/projects/{}/jobs/{id}", f.project)).await["status"].as_str().unwrap().to_string()
 }
 
 #[sqlx::test(migrator = "forgust_db::MIGRATOR")]
-async fn runner_protocol_end_to_end(pool: sqlx::PgPool) {
+async fn jobs_end_to_end(pool: sqlx::PgPool) {
     let f = fixture(pool).await;
     let pipelines = f.owner.ok_get(&format!("/api/v1/projects/{}/pipelines", f.project)).await;
     assert_eq!(pipelines.as_array().unwrap().len(), 1, "a push creates one pipeline");
@@ -108,172 +95,101 @@ async fn runner_protocol_end_to_end(pool: sqlx::PgPool) {
     assert_eq!(pipelines[0]["status"], "pending");
     assert_eq!(pipelines[0]["protected"], true, "main is the protected default branch");
 
-    // legacy registration is off; verify checks the glrt- token
-    let r = runner_req(&f, "/runners").json(&json!({ "token": "x" })).send().await.unwrap();
-    assert_eq!(r.status(), StatusCode::GONE);
-    let r = runner_req(&f, "/runners/verify").json(&json!({ "token": "glrt-nope", "system_id": "s1" })).send().await.unwrap();
-    assert_eq!(r.status(), StatusCode::FORBIDDEN);
-    let token = new_runner(&f, json!({ "description": "fake" })).await;
-    assert!(token.starts_with("glrt-"));
-    let r = runner_req(&f, "/runners/verify")
-        .json(&json!({ "token": token, "system_id": "s1", "info": { "version": "19.5.3" } }))
-        .send()
-        .await
-        .unwrap();
-    assert_eq!(r.status(), StatusCode::OK);
-
-    // the build job comes first (test waits for its stage)
-    let (s, job) = request_job(&f, &token).await;
-    assert_eq!(s, StatusCode::CREATED, "{job}");
-    assert_eq!(job["job_info"]["name"], "build");
-    let id = job["id"].as_i64().unwrap();
-    let jt = job["token"].as_str().unwrap().to_string();
-    let pipeline_id = job["job_info"]["pipeline_id"].as_i64().unwrap();
-    assert!(job["git_info"]["repo_url"].as_str().unwrap().contains(&format!("gitlab-ci-token:{jt}@")));
-    assert_eq!(job["git_info"]["refspecs"][0], format!("+{}:refs/pipelines/{pipeline_id}", f.sha));
-    assert_eq!(job["git_info"]["sha"], f.sha);
-    assert_eq!(job["git_info"]["protected"], true);
-    assert_eq!(job["image"]["name"], "alpine:3.20");
-    assert_eq!(job["steps"][0]["script"], json!(["echo $GREETING > out.txt"]));
-    assert_eq!(job["artifacts"][0]["paths"], json!(["out.txt"]));
-    assert_eq!(var(&job, "CI_JOB_TOKEN").unwrap()["masked"], true);
-    assert_eq!(var(&job, "CI_PROJECT_PATH").unwrap()["value"], "acme/platform/api");
-    assert_eq!(var(&job, "CI_COMMIT_BRANCH").unwrap()["value"], "main");
-    assert_eq!(var(&job, "GREETING").unwrap()["value"], "hello");
-    assert_eq!(var(&job, "GITLAB_USER_LOGIN").unwrap()["value"], "olivia");
-    assert!(var(&job, "CI_REPOSITORY_URL").unwrap()["value"].as_str().unwrap().contains(&jt));
+    // the build job comes first (test and tagged need it)
+    let mut runner = new_runner(&f, json!({ "description": "scripted" })).await;
+    let build = runner.next().await;
+    assert_eq!(build.job.name, "build");
+    let id = build.job.id.0;
+    let jt = build.job.token.clone();
+    let pipeline_id = build.job.pipeline_id;
+    let checkout = build.checkout().expect("a checkout").clone();
+    assert_eq!((checkout.sha.as_str(), checkout.git_ref.as_str()), (f.sha.as_str(), "refs/heads/main"));
+    assert!(build.job.image.name.starts_with("alpine:3.20"), "{}", build.job.image.name);
+    assert!(build.masked("CI_JOB_TOKEN"));
+    assert_eq!(build.value("CI_PROJECT_PATH"), Some("acme/platform/api"));
+    assert_eq!(build.value("CI_COMMIT_BRANCH"), Some("main"));
+    assert_eq!(build.value("CI_COMMIT_REF_PROTECTED"), Some("true"));
+    assert_eq!(build.value("GREETING"), Some("hello"));
+    assert_eq!(build.value("GITLAB_USER_LOGIN"), Some("olivia"));
+    assert!(build.value("CI_REPOSITORY_URL").unwrap().contains(&jt));
 
     // the job token clones, including the pipeline's pinned commit by id
+    let url = job_url(&f.srv, &jt, "acme/platform/api");
     let clone = f.srv.work_dir("clone");
     must(git(&clone, &["init", "-q"]).await);
-    let url = job["git_info"]["repo_url"].as_str().unwrap();
-    must(git(&clone, &["fetch", "-q", url, &format!("+{}:refs/pipelines/{pipeline_id}", f.sha)]).await);
+    must(git(&clone, &["fetch", "-q", &url, &format!("+{}:{}", f.sha, forgust_server::ci::pipeline_ref(pipeline_id))]).await);
 
-    // trace: append, wrong offset (416 + Range), append again
-    let r = patch(&f, id, &jt, 0, "hello").await;
-    assert_eq!(r.status(), StatusCode::ACCEPTED);
-    assert_eq!(header(&r, "Range"), "0-5");
-    assert_eq!(header(&r, "Job-Status"), "running");
-    assert_eq!(header(&r, "X-GitLab-Trace-Update-Interval"), "3");
-    let r = patch(&f, id, &jt, 2, "xx").await;
-    assert_eq!(r.status(), StatusCode::RANGE_NOT_SATISFIABLE);
-    assert_eq!(header(&r, "Range"), "0-5");
-    assert_eq!(patch(&f, id, &jt, 5, " world\n").await.status(), StatusCode::ACCEPTED);
-    let t = f.owner.ok_get(&format!("/api/v1/projects/{}/jobs/{id}/trace", f.project)).await;
-    assert_eq!(t["content"], "hello world\n");
-    // someone else's job token cannot write here
-    assert_eq!(patch(&f, id, "fgcbt-wrong", 12, "x").await.status(), StatusCode::FORBIDDEN);
-
-    // keep-alive
-    let r = put(&f, id, json!({ "token": jt, "state": "running" })).await;
-    assert_eq!(r.status(), StatusCode::OK);
-    assert_eq!(header(&r, "Job-Status"), "running");
-
-    // artifacts: multipart `file`, streamed to the blob store
-    let zip = b"PK\x05\x06fake-zip-bytes".to_vec();
-    let form = reqwest::multipart::Form::new().part("file", reqwest::multipart::Part::bytes(zip.clone()).file_name("artifacts.zip"));
-    let r = reqwest::Client::new()
-        .post(format!("{}/api/v4/jobs/{id}/artifacts?artifact_format=zip&artifact_type=archive&expire_in=1+week", f.srv.base))
-        .header("JOB-TOKEN", &jt)
-        .multipart(form)
-        .send()
-        .await
-        .unwrap();
-    assert_eq!(r.status(), StatusCode::CREATED);
-
-    // a final update claiming more log than arrived is refused (412) until the log catches up
-    let r = put(&f, id, json!({ "token": jt, "state": "success", "output": { "bytesize": 99 } })).await;
-    assert_eq!(r.status(), StatusCode::PRECONDITION_FAILED);
-    let r = put(&f, id, json!({ "token": jt, "state": "success", "exit_code": 0, "output": { "bytesize": 12 } })).await;
-    assert_eq!(r.status(), StatusCode::OK);
+    // its log and its artifacts
+    build.line("hello world");
+    let zip = zip_of(&f.srv.work_dir("zip"), &[("out.txt", "hello\n")]).await;
+    build.complete(&f.srv, &[("archive", &zip)], Outcome::Success).await;
     // the token dies with the job
-    assert_eq!(patch(&f, id, &jt, 12, "late").await.status(), StatusCode::FORBIDDEN);
+    let clone2 = f.srv.work_dir("clone2");
+    must(git(&clone2, &["init", "-q"]).await);
+    assert!(!git(&clone2, &["ls-remote", &url]).await.ok, "job token still works after the job");
     // the finished log moves to the blob store and still reads the same
     forgust_server::ci::trace::archive(&f.srv.state, id).await.unwrap();
     let t = f.owner.ok_get(&format!("/api/v1/projects/{}/jobs/{id}/trace", f.project)).await;
-    assert_eq!(t["content"], "hello world\n");
+    assert!(plain_log(t["content"].as_str().unwrap()).contains("hello world\n"), "{t}");
     assert_eq!(t["complete"], true);
-    let (s, raw) = f.owner.get_bytes(&format!("/api/v1/projects/{}/jobs/{id}/raw", f.project)).await;
-    assert_eq!((s, raw), (200, b"hello world\n".to_vec()));
     let chunks: i64 = sqlx::query_scalar("SELECT count(*) FROM ci_job_trace_chunks WHERE build_id = $1")
         .bind(id)
         .fetch_one(&f.srv.state.db)
         .await
         .unwrap();
     assert_eq!(chunks, 0);
-    let clone2 = f.srv.work_dir("clone2");
-    must(git(&clone2, &["init", "-q"]).await);
-    assert!(!git(&clone2, &["ls-remote", url]).await.ok, "job token still works after the job");
 
-    // next: `test` (the gpu job needs a tagged runner), with build as dependency
-    let (s, test) = request_job(&f, &token).await;
-    assert_eq!(s, StatusCode::CREATED);
-    assert_eq!(test["job_info"]["name"], "test");
-    assert_eq!(test["steps"][0]["script"], json!(["echo before", "cat out.txt"]));
-    assert_eq!(test["steps"][1]["name"], "after_script");
-    assert_eq!(test["steps"][1]["when"], "always");
-    assert_eq!(test["hooks"], json!([{ "name": "pre_get_sources_script", "script": ["echo hook"] }]));
-    let dep = &test["dependencies"][0];
-    assert_eq!(dep["name"], "build");
-    assert_eq!(dep["artifacts_file"]["size"], zip.len());
-    let tid = test["id"].as_i64().unwrap();
-    let tt = test["token"].as_str().unwrap().to_string();
-    let r = reqwest::Client::new().get(format!("{}/api/v4/jobs/{id}/artifacts", f.srv.base)).header("JOB-TOKEN", &tt).send().await.unwrap();
-    assert_eq!(r.status(), StatusCode::OK);
-    assert_eq!(r.bytes().await.unwrap().to_vec(), zip);
-    // a job is not its own dependency
-    let r =
-        reqwest::Client::new().get(format!("{}/api/v4/jobs/{tid}/artifacts", f.srv.base)).header("JOB-TOKEN", &tt).send().await.unwrap();
-    assert_eq!(r.status(), StatusCode::FORBIDDEN);
-
+    // next: `test` (the gpu job needs a tagged runner), with build's artifacts
+    let test = runner.next().await;
+    assert_eq!(test.job.name, "test");
+    let tid = test.job.id.0;
+    let from: Vec<(i64, String)> = test
+        .job
+        .steps
+        .iter()
+        .filter_map(|s| match &s.kind {
+            StepKind::DownloadArtifacts { from } => Some(from.iter().map(|a| (a.id, a.name.clone()))),
+            _ => None,
+        })
+        .flatten()
+        .collect();
+    assert_eq!(from, [(id, "build".to_string())]);
+    assert!(
+        test.job.steps.iter().any(|s| matches!(&s.kind, StepKind::Run { script, .. } if script.as_plain() == Some("echo after"))),
+        "its after: step"
+    );
     // the untagged runner never gets the gpu job
-    let (s, _) = request_job(&f, &token).await;
-    assert_eq!(s, StatusCode::NO_CONTENT);
+    assert!(runner.idle().await);
 
-    // cancel from the API: the runner learns it on its next update
+    // cancel from the API: the runner hears it and ends the job canceled
     f.owner.ok_post(&format!("/api/v1/projects/{}/jobs/{tid}/cancel", f.project), json!({})).await;
-    let r = patch(&f, tid, &tt, 0, "running test\n").await;
-    assert_eq!(header(&r, "Job-Status"), "canceling");
-    assert_eq!(header(&r, "X-GitLab-Trace-Update-Interval"), "1");
-    let r = put(&f, tid, json!({ "token": tt, "state": "failed", "failure_reason": "script_failure", "output": { "bytesize": 13 } })).await;
-    assert_eq!(r.status(), StatusCode::OK);
-    let job = f.owner.ok_get(&format!("/api/v1/projects/{}/jobs/{tid}", f.project)).await;
-    assert_eq!(job["status"], "canceled");
+    eventually("the job to be canceled", Duration::from_secs(20), || async { (job_status(&f, tid).await == "canceled").then_some(()) })
+        .await;
+    drop(test);
 
     // a tagged runner takes the gpu job; then the pipeline finishes
-    let gpu = new_runner(&f, json!({ "tags": ["gpu", "cuda"], "run_untagged": false })).await;
-    let (s, g) = request_job(&f, &gpu).await;
-    assert_eq!(s, StatusCode::CREATED);
-    assert_eq!(g["job_info"]["name"], "tagged");
-    let r = put(
-        &f,
-        g["id"].as_i64().unwrap(),
-        json!({ "token": g["token"], "state": "failed", "failure_reason": "script_failure", "exit_code": 127 }),
-    )
-    .await;
-    assert_eq!(r.status(), StatusCode::OK);
+    let mut gpu = new_runner(&f, json!({ "tags": ["gpu", "cuda"], "run_untagged": false })).await;
+    let g = gpu.next().await;
+    assert_eq!(g.job.name, "tagged");
+    g.complete(&f.srv, &[], Outcome::ExitCode(127)).await;
     let p = f.owner.ok_get(&format!("/api/v1/projects/{}/pipelines/1", f.project)).await;
-    // a .gitlab-ci.yml pipeline: no workflow, nothing ignored
-    assert!(p["workflow"].is_null() && p["ignored_config"].is_null(), "{p}");
     assert_eq!(p["status"], "failed");
-    let statuses: Vec<(String, String)> =
-        p["jobs"].as_array().unwrap().iter().map(|j| (j["name"].as_str().unwrap().into(), j["status"].as_str().unwrap().into())).collect();
-    assert!(statuses.contains(&("build".into(), "success".into())));
-    assert!(statuses.contains(&("test".into(), "canceled".into())));
-    assert!(statuses.contains(&("tagged".into(), "failed".into())));
+    let statuses = jobs_of(&f.owner, f.project, 1).await;
+    assert!(statuses.contains(&("build".into(), "success".into())), "{statuses:?}");
+    assert!(statuses.contains(&("test".into(), "canceled".into())), "{statuses:?}");
+    assert!(statuses.contains(&("tagged".into(), "failed".into())), "{statuses:?}");
 
     // the finished pipeline no longer pins its commit; a retry pins it again
-    let pin = format!("refs/pipelines/{pipeline_id}");
-    assert!(f.srv.state.storage.resolve(f.project, &pin).await.unwrap().is_none(), "pipeline ref kept after the pipeline finished");
+    let pin = forgust_server::ci::pipeline_ref(pipeline_id);
+    assert!(f.srv.state.storage.resolve(f.project, &pin).await.unwrap().is_none());
 
     // retry the canceled job: a new attempt, queued again
     let retry = f.owner.ok_post(&format!("/api/v1/projects/{}/jobs/{tid}/retry", f.project), json!({})).await;
     assert_eq!(retry["attempt"], 2);
-    assert_eq!(retry["status"], "pending");
-    let (s, again) = request_job(&f, &token).await;
-    assert_eq!(s, StatusCode::CREATED);
-    assert_eq!(again["job_info"]["name"], "test");
+    let again = runner.next().await;
+    assert_eq!(again.job.name, "test");
     assert_eq!(f.srv.state.storage.resolve(f.project, &pin).await.unwrap().as_deref(), Some(f.sha.as_str()));
+    again.complete(&f.srv, &[], Outcome::Success).await;
 }
 
 #[sqlx::test(migrator = "forgust_db::MIGRATOR")]
@@ -282,18 +198,14 @@ async fn runner_scopes(pool: sqlx::PgPool) {
     // a runner of another organization never sees this project's jobs
     let other = f.owner.ok_post("/api/v1/groups", json!({ "name": "Other", "path": "other" })).await;
     let r = f.owner.ok_post(&format!("/api/v1/groups/{}/runners", other["id"]), json!({})).await;
-    let (s, _) = request_job(&f, r["token"].as_str().unwrap()).await;
-    assert_eq!(s, StatusCode::NO_CONTENT);
-
+    let mut stranger = ScriptedRunner::from_api(&f.srv, &r).await;
     // a paused runner gets nothing
-    let paused = new_runner(&f, json!({ "paused": true })).await;
-    assert_eq!(request_job(&f, &paused).await.0, StatusCode::NO_CONTENT);
+    let mut paused = new_runner(&f, json!({ "paused": true })).await;
+    assert_eq!(tokio::join!(stranger.idle(), paused.idle()), (true, true));
 
     // instance runners need an admin to create, and can be turned off per project
     let admin = f.srv.user("root", true).await;
     assert_eq!(f.owner.post("/api/v1/admin/runners", json!({})).await.0, 403);
-    let inst = admin.ok_post("/api/v1/admin/runners", json!({ "description": "shared" })).await;
-    let inst = inst["token"].as_str().unwrap().to_string();
     let mut settings = f.owner.ok_get(&format!("/api/v1/projects/{}/ci/settings", f.project)).await;
     settings["instance_runners_enabled"] = json!(false);
     let (s, _) = f.owner.put(&format!("/api/v1/projects/{}/ci/settings", f.project), settings).await;
@@ -301,22 +213,25 @@ async fn runner_scopes(pool: sqlx::PgPool) {
     // the setting applies to jobs queued from now on: retry to requeue
     f.owner.ok_post(&format!("/api/v1/projects/{}/pipelines/1/cancel", f.project), json!({})).await;
     f.owner.ok_post(&format!("/api/v1/projects/{}/pipelines/1/retry", f.project), json!({})).await;
-    assert_eq!(request_job(&f, &inst).await.0, StatusCode::NO_CONTENT);
+    let mut inst = instance_runner(&f.srv, &admin, &[], true).await;
+    assert!(inst.idle().await);
 
     // the parent group's runner works for the project in the subgroup; protected_only too (main is protected)
     let groups = f.owner.ok_get("/api/v1/groups").await;
     let acme = groups.as_array().unwrap().iter().find(|g| g["path"] == "acme").unwrap()["id"].clone();
     let g = f.owner.ok_post(&format!("/api/v1/groups/{acme}/runners"), json!({ "protected_only": true })).await;
-    let (s, job) = request_job(&f, g["token"].as_str().unwrap()).await;
-    assert_eq!(s, StatusCode::CREATED, "{job}");
-    assert_eq!(job["job_info"]["name"], "build");
+    let mut group = ScriptedRunner::from_api(&f.srv, &g).await;
+    let job = group.next().await;
+    assert_eq!(job.job.name, "build");
 
-    // runner managers are recorded per system_id
-    let list = f.owner.ok_get(&format!("/api/v1/projects/{}/runners", f.project)).await;
-    let group_runner = list.as_array().unwrap().iter().find(|r| r["kind"] == "group").unwrap();
-    assert_eq!(group_runner["managers"][0]["system_id"], "s_test");
-    assert_eq!(group_runner["managers"][0]["version"], "19.5.3");
-    assert_eq!(group_runner["status"], "online");
+    // the runner's machine is recorded, and the runner shows online
+    let group_runner = eventually("the group runner to show online", Duration::from_secs(20), || async {
+        let list = f.owner.ok_get(&format!("/api/v1/projects/{}/runners", f.project)).await;
+        list.as_array().unwrap().iter().find(|r| r["kind"] == "group" && r["status"] == "online").cloned()
+    })
+    .await;
+    assert_eq!(group_runner["machine"]["version"], env!("CARGO_PKG_VERSION"), "{group_runner}");
+    job.complete(&f.srv, &[], Outcome::Success).await;
 }
 
 #[sqlx::test(migrator = "forgust_db::MIGRATOR")]
@@ -337,40 +252,34 @@ async fn variables_and_config_errors(pool: sqlx::PgPool) {
         sqlx::query_scalar("SELECT value_enc FROM ci_variables WHERE key = 'SECRET'").fetch_one(&f.srv.state.db).await.unwrap();
     assert!(!raw.contains("s3cr3t"));
 
-    let token = new_runner(&f, json!({})).await;
-    let (_, job) = request_job(&f, &token).await;
-    // project variables override YAML ones; masked stays masked
-    assert_eq!(var(&job, "GREETING").unwrap()["value"], "from-project");
-    assert_eq!(var(&job, "SECRET").unwrap()["masked"], true);
-    assert_eq!(var(&job, "SECRET").unwrap()["value"], "s3cr3t-value");
+    let mut runner = new_runner(&f, json!({})).await;
+    let job = runner.next().await;
+    // project variables override the workflow's; masked stays masked
+    assert_eq!(job.value("GREETING"), Some("from-project"));
+    assert!(job.masked("SECRET"));
+    assert_eq!(job.value("SECRET"), Some("s3cr3t-value"));
     // main is protected, so protected variables are there
-    assert_eq!(var(&job, "DEPLOY_KEY").unwrap()["value"], "only-protected");
+    assert_eq!(job.value("DEPLOY_KEY"), Some("only-protected"));
 
     // an unprotected branch gets no protected variables
     let work = f.srv.work_dir("ci");
     must(git(&work, &["checkout", "-q", "-b", "feature"]).await);
     must(git(&work, &["push", "-q", &f.srv.http_url("olivia", "acme/platform/api"), "feature"]).await);
     wait_jobs(&f.srv.state).await;
-    let mut feature_job = Value::Null;
-    for _ in 0..5 {
-        let (s, j) = request_job(&f, &token).await;
-        if s == StatusCode::CREATED && j["git_info"]["ref"] == "feature" {
-            feature_job = j;
-            break;
-        }
-    }
-    assert!(var(&feature_job, "DEPLOY_KEY").is_none());
-    assert_eq!(feature_job["git_info"]["protected"], false);
+    let feature_job = runner.next().await;
+    assert_eq!(git_ref(&feature_job), "refs/heads/feature");
+    assert!(feature_job.var("DEPLOY_KEY").is_none());
+    assert_eq!(feature_job.value("CI_COMMIT_REF_PROTECTED"), Some("false"));
 
-    // a broken config makes a failed pipeline that says why
+    // a broken workflow makes a failed pipeline that says why
     must(git(&work, &["checkout", "-q", "-b", "broken"]).await);
-    std::fs::write(work.join(".gitlab-ci.yml"), "job:\n  script: x\n  secrets:\n    DB: {vault: db/pw}\n").unwrap();
-    must(git(&work, &["commit", "-qam", "env"]).await);
+    std::fs::write(work.join(WORKFLOW), "on: push\njobs:\n  job:\n    image: alpine\n    stepz: []\n").unwrap();
+    must(git(&work, &["commit", "-qam", "broken"]).await);
     must(git(&work, &["push", "-q", &f.srv.http_url("olivia", "acme/platform/api"), "broken"]).await);
     wait_jobs(&f.srv.state).await;
     let list = f.owner.ok_get(&format!("/api/v1/projects/{}/pipelines?ref=broken", f.project)).await;
     assert_eq!(list[0]["status"], "failed");
-    assert!(list[0]["yaml_errors"].as_str().unwrap().contains("secrets"), "{}", list[0]);
+    assert!(list[0]["yaml_errors"].as_str().unwrap().contains("stepz"), "{}", list[0]);
 
     // run a pipeline from the API with a variable
     let p = f
@@ -381,99 +290,50 @@ async fn variables_and_config_errors(pool: sqlx::PgPool) {
         )
         .await;
     assert_eq!(p["source"], "web");
-}
-
-async fn push_files(srv: &TestServer, dir: &std::path::Path, user: &str, path: &str, branch: &str, files: &[(&str, &str)], msg: &str) {
-    for (p, c) in files {
-        let f = dir.join(p);
-        std::fs::create_dir_all(f.parent().unwrap()).unwrap();
-        std::fs::write(f, c).unwrap();
+    for j in [job, feature_job] {
+        j.finish(Outcome::Success);
     }
-    must(git(dir, &["add", "-A"]).await);
-    must(git(dir, &["commit", "-q", "-m", msg]).await);
-    must(git(dir, &["push", "-q", &srv.http_url(user, path), &format!("HEAD:refs/heads/{branch}")]).await);
-    wait_jobs(&srv.state).await;
-}
-
-async fn jobs_of(c: &Client, project: i64, iid: i64) -> Vec<(String, String)> {
-    let p = c.ok_get(&format!("/api/v1/projects/{project}/pipelines/{iid}")).await;
-    p["jobs"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .filter(|j| j["retried"] == false)
-        .map(|j| (j["name"].as_str().unwrap().into(), j["status"].as_str().unwrap().into()))
-        .collect()
 }
 
 #[sqlx::test(migrator = "forgust_db::MIGRATOR")]
 async fn pipeline_engine(pool: sqlx::PgPool) {
-    let srv = TestServer::start_with(pool, |c| c.ci.long_poll_secs = 1).await;
+    let srv = TestServer::start(pool).await;
     let owner = srv.user("olivia", false).await;
     let (_org, _sub, project) = org_project(&owner).await;
-    // a shared template project the owner can read; a stranger's private one they cannot
-    owner.ok_post("/api/v1/projects", json!({ "name": "templates", "path": "templates", "namespace_id": _org })).await;
-    let tdir = srv.work_dir("tpl");
-    must(git(&tdir, &["init", "-q", "-b", "main"]).await);
-    push_files(&srv, &tdir, "olivia", "acme/templates", "main", &[("ci/lint.yml", ".lint:\n  stage: test\n  script: [lint]\n")], "tpl")
-        .await;
-    let mallory = srv.user("mallory", false).await;
-    mallory.ok_post("/api/v1/projects", json!({ "name": "secret", "path": "secret" })).await;
-
-    let ci = r#"
-include:
-  - local: ci/build.yml
-  - project: acme/templates
-    file: ci/lint.yml
-workflow:
-  rules:
-    - if: $CI_COMMIT_MESSAGE =~ /skip-ci/
-      when: never
-    - when: always
-stages: [build, test, deploy]
-lint:
-  extends: .lint
-test:
-  stage: test
-  needs: [build]
-  parallel: 2
-  script: [test]
-docs:
-  stage: test
-  script: [docs]
-  rules:
-    - changes: [docs/**/*]
-mr-only:
-  stage: test
-  script: [mr]
-  rules:
-    - if: $CI_PIPELINE_SOURCE == "merge_request_event"
-deploy:
-  stage: deploy
-  script: [deploy]
-  when: manual
-flaky:
-  stage: deploy
-  script: [flaky]
-  retry: {max: 1, exit_codes: [137]}
-  allow_failure: {exit_codes: [3]}
+    let ci = r#"on: push
+defaults: { image: alpine }
+jobs:
+  build:
+    steps: [{ run: build }]
+  lint:
+    needs: [build]
+    steps: [{ run: lint }]
+  test:
+    needs: [build]
+    matrix: { n: [1, 2] }
+    steps: [{ run: "test ${{ matrix.n }}" }]
+  docs:
+    paths: ["docs/**"]
+    steps: [{ run: docs }]
+  deploy:
+    needs: [lint, test]
+    when: manual
+    allow-failure: true
+    steps: [{ run: deploy }]
+  flaky:
+    needs: [lint, test]
+    retry: { max: 1, exit-codes: [137] }
+    allow-failure: { exit-codes: [3] }
+    steps: [{ run: flaky }]
 "#;
+    let mr = "on: merge_request\ndefaults: { image: alpine }\njobs:\n  mr-only: { steps: [{ run: mr }] }\n";
     let dir = srv.work_dir("app");
     must(git(&dir, &["init", "-q", "-b", "main"]).await);
-    push_files(
-        &srv,
-        &dir,
-        "olivia",
-        "acme/platform/api",
-        "main",
-        &[(".gitlab-ci.yml", ci), ("ci/build.yml", "build:\n  stage: build\n  script: [build]\n")],
-        "init",
-    )
-    .await;
+    push_files(&srv, &dir, "olivia", "acme/platform/api", "main", &[(WORKFLOW, ci), (".forgust/workflows/mr.yml", mr)], "init").await;
     let mut names: Vec<String> = jobs_of(&owner, project, 1).await.into_iter().map(|(n, _)| n).collect();
     names.sort();
-    // a new branch: `changes` is always true (GitLab), so docs runs too
-    assert_eq!(names, vec!["build", "deploy", "docs", "flaky", "lint", "test 1/2", "test 2/2"]);
+    // a new branch: the changes aren't known, so docs runs too
+    assert_eq!(names, vec!["build", "deploy", "docs", "flaky", "lint", "test (1)", "test (2)"]);
 
     // a later push that touches no docs: no docs job
     push_files(&srv, &dir, "olivia", "acme/platform/api", "main", &[("src/a.rs", "fn a() {}")], "code").await;
@@ -481,37 +341,7 @@ flaky:
     assert!(!names.contains(&"docs".to_string()), "{names:?}");
     assert!(!names.contains(&"mr-only".to_string()));
 
-    // workflow:rules can drop a pipeline
-    push_files(&srv, &dir, "olivia", "acme/platform/api", "main", &[("src/b.rs", "fn b() {}")], "wip skip-ci").await;
-    let list = owner.ok_get(&format!("/api/v1/projects/{project}/pipelines")).await;
-    assert_eq!(list.as_array().unwrap().len(), 2, "skip-ci made no pipeline");
-
-    // an include from a project the pusher cannot read fails the pipeline, without saying more
-    must(git(&dir, &["checkout", "-q", "-b", "steal"]).await);
-    push_files(
-        &srv,
-        &dir,
-        "olivia",
-        "acme/platform/api",
-        "steal",
-        &[(
-            ".gitlab-ci.yml",
-            "include:
-  project: mallory/secret
-  file: x.yml
-job:
-  script: x
-",
-        )],
-        "steal",
-    )
-    .await;
-    must(git(&dir, &["checkout", "-q", "main"]).await);
-    let list = owner.ok_get(&format!("/api/v1/projects/{project}/pipelines?ref=steal")).await;
-    assert_eq!(list[0]["status"], "failed");
-    assert!(list[0]["yaml_errors"].as_str().unwrap().contains("project not found"), "{}", list[0]);
-
-    // merge request pipelines run the MR-only job (and not jobs without rules)
+    // a merge request runs the merge request workflow only
     must(git(&dir, &["checkout", "-q", "-b", "feature", "main"]).await);
     push_files(&srv, &dir, "olivia", "acme/platform/api", "feature", &[("src/c.rs", "fn c() {}")], "feature").await;
     let mr = owner
@@ -520,86 +350,59 @@ job:
             json!({ "source_branch": "feature", "target_branch": "main", "title": "Feature" }),
         )
         .await;
+    wait_jobs(&srv.state).await;
     let pipes = owner.ok_get(&format!("/api/v1/projects/{project}/merge_requests/{}/pipelines", mr["iid"])).await;
-    let mr_pipe = pipes.as_array().unwrap().iter().find(|p| p["source"] == "merge_request_event").expect("an MR pipeline");
-    assert!(mr_pipe["yaml_errors"].is_null(), "{}", mr_pipe["yaml_errors"]);
-    let names: Vec<String> = jobs_of(&owner, project, mr_pipe["iid"].as_i64().unwrap()).await.into_iter().map(|(n, _)| n).collect();
+    let mr_pipes: Vec<&Value> = pipes.as_array().unwrap().iter().filter(|p| p["source"] == "merge_request_event").collect();
+    assert_eq!(mr_pipes.len(), 1, "{pipes}");
+    assert!(mr_pipes[0]["yaml_errors"].is_null(), "{}", mr_pipes[0]["yaml_errors"]);
+    let names: Vec<String> = jobs_of(&owner, project, mr_pipes[0]["iid"].as_i64().unwrap()).await.into_iter().map(|(n, _)| n).collect();
     assert_eq!(names, vec!["mr-only"]);
 
-    // run pipeline 2 with a fake runner: `needs` lets test start before lint finishes
-    let token = owner.ok_post(&format!("/api/v1/projects/{project}/runners"), json!({})).await["token"].as_str().unwrap().to_string();
-    let take = |name: &'static str| {
-        let base = srv.base.clone();
-        let token = token.clone();
-        async move {
-            for _ in 0..20 {
-                let r = reqwest::Client::new()
-                    .post(format!("{base}/api/v4/jobs/request"))
-                    .json(&json!({ "token": token, "system_id": "s" }))
-                    .send()
-                    .await
-                    .unwrap();
-                if r.status() == StatusCode::CREATED {
-                    let j: Value = r.json().await.unwrap();
-                    assert_eq!(j["job_info"]["name"], name, "unexpected job order");
-                    return j;
-                }
-            }
-            panic!("no job {name}");
-        }
-    };
-    let done = |j: Value, state: &'static str, exit: i32| {
-        let base = srv.base.clone();
-        async move {
-            let r = reqwest::Client::new()
-                .put(format!("{base}/api/v4/jobs/{}", j["id"]))
-                .json(&json!({ "token": j["token"], "state": state, "exit_code": exit, "failure_reason": if state == "failed" { "script_failure" } else { "" } }))
-                .send()
-                .await
-                .unwrap();
-            assert_eq!(r.status(), StatusCode::OK);
-        }
-    };
-    // pipelines 1 and 3.. also queued jobs: cancel all but pipeline 2
-    for iid in [1, 3] {
-        let _ = owner.post(&format!("/api/v1/projects/{project}/pipelines/{iid}/cancel"), json!({})).await;
-    }
+    // run pipeline 2: cancel the others first
     for p in owner.ok_get(&format!("/api/v1/projects/{project}/pipelines")).await.as_array().unwrap() {
         if p["iid"] != 2 {
             let _ = owner.post(&format!("/api/v1/projects/{project}/pipelines/{}/cancel", p["iid"]), json!({})).await;
         }
     }
-    let build = take("build").await;
-    done(build, "success", 0).await;
-    // build done: lint (stage test) and test 1/2, 2/2 (needs build) are all pending now
-    let t1 = take("lint").await;
-    let t2 = take("test 1/2").await;
-    let v = t2["variables"].as_array().unwrap();
-    assert!(v.iter().any(|x| x["key"] == "CI_NODE_INDEX" && x["value"] == "1"));
-    done(t2, "success", 0).await;
-    let t3 = take("test 2/2").await;
-    done(t3, "success", 0).await;
-    done(t1, "success", 0).await;
+    let r = owner.ok_post(&format!("/api/v1/projects/{project}/runners"), json!({})).await;
+    let mut runner = ScriptedRunner::from_api(&srv, &r).await;
+    let build = runner.next().await;
+    assert_eq!(build.job.name, "build");
+    build.complete(&srv, &[], Outcome::Success).await;
+    // build done: lint and test (1), (2) (all need build) run at once
+    let mut running = vec![runner.next().await, runner.next().await, runner.next().await];
+    running.sort_by(|a, b| a.job.name.cmp(&b.job.name));
+    let names: Vec<&str> = running.iter().map(|j| j.job.name.as_str()).collect();
+    assert_eq!(names, ["lint", "test (1)", "test (2)"]);
+    assert_eq!(running[1].value("CI_NODE_INDEX"), Some("1"));
+    assert_eq!(running[2].value("CI_NODE_TOTAL"), Some("2"));
+    for j in running.into_iter().rev() {
+        j.complete(&srv, &[], Outcome::Success).await;
+    }
     // deploy is manual (waits); flaky runs, fails with 137 → retried once, then 3 → allowed
-    let f1 = take("flaky").await;
-    done(f1, "failed", 137).await;
-    let f2 = take("flaky").await;
-    assert_eq!(f2["job_info"]["name"], "flaky");
-    done(f2, "failed", 3).await;
+    let f1 = runner.next().await;
+    assert_eq!(f1.job.name, "flaky");
+    f1.complete(&srv, &[], Outcome::ExitCode(137)).await;
+    let f2 = runner.next().await;
+    assert_eq!(f2.job.name, "flaky");
+    f2.complete(&srv, &[], Outcome::ExitCode(3)).await;
     let p = owner.ok_get(&format!("/api/v1/projects/{project}/pipelines/2")).await;
+    assert_eq!(p["status"], "success", "{p}");
     let flaky: Vec<&Value> = p["jobs"].as_array().unwrap().iter().filter(|j| j["name"] == "flaky").collect();
     assert_eq!(flaky.len(), 2, "one automatic retry");
     let latest = flaky.iter().find(|j| j["retried"] == false).unwrap();
     assert_eq!(latest["allow_failure"], true, "exit code 3 is allowed");
     let deploy = p["jobs"].as_array().unwrap().iter().find(|j| j["name"] == "deploy").unwrap().clone();
     assert_eq!(deploy["status"], "manual");
-    assert_eq!(p["status"], "success", "allowed failure + optional manual job: success");
+    // allowed failure + optional manual job (it may fail): success
     // play the manual job
     owner.ok_post(&format!("/api/v1/projects/{project}/jobs/{}/play", deploy["id"]), json!({})).await;
-    let d = take("deploy").await;
-    done(d, "success", 0).await;
+    let d = runner.next().await;
+    assert_eq!(d.job.name, "deploy");
+    d.complete(&srv, &[], Outcome::Success).await;
     let p = owner.ok_get(&format!("/api/v1/projects/{project}/pipelines/2")).await;
-    assert_eq!(p["status"], "success");
+    assert_eq!(p["status"], "success", "{p}");
+    assert!(p["jobs"].as_array().unwrap().iter().any(|j| j["name"] == "deploy" && j["status"] == "success"), "{p}");
 }
 
 #[sqlx::test(migrator = "forgust_db::MIGRATOR")]
@@ -617,11 +420,9 @@ async fn job_token_scope(pool: sqlx::PgPool) {
     seed_repo(&ldir).await;
     must(git(&ldir, &["push", "-q", &f.srv.http_url("olivia", lib["full_path"].as_str().unwrap()), "main"]).await);
 
-    let token = new_runner(&f, json!({})).await;
-    let (st, job) = request_job(&f, &token).await;
-    assert_eq!(st, StatusCode::CREATED, "{job}");
-    let jt = job["token"].as_str().unwrap();
-    let lib_url = format!("http://gitlab-ci-token:{jt}@{}/{}.git", f.srv.host(), lib["full_path"].as_str().unwrap());
+    let mut runner = new_runner(&f, json!({})).await;
+    let job = runner.next().await;
+    let lib_url = job_url(&f.srv, &job.job.token, lib["full_path"].as_str().unwrap());
     let dir = f.srv.work_dir("probe");
     must(git(&dir, &["init", "-q"]).await);
     assert!(!git(&dir, &["ls-remote", &lib_url]).await.ok, "other projects are closed to job tokens by default");
@@ -630,6 +431,7 @@ async fn job_token_scope(pool: sqlx::PgPool) {
     // read-only: a job token never pushes
     must(git(&dir, &["fetch", "-q", &lib_url, "main"]).await);
     assert!(!git(&dir, &["push", "-q", &lib_url, "FETCH_HEAD:refs/heads/evil"]).await.ok);
+    job.complete(&f.srv, &[], Outcome::Success).await;
 }
 
 #[sqlx::test(migrator = "forgust_db::MIGRATOR")]
@@ -659,16 +461,17 @@ async fn schedules_and_merge_check(pool: sqlx::PgPool) {
     assert!(after[0]["next_run_at"].as_str().unwrap() > chrono_now().as_str());
     assert_eq!(after[0]["last_pipeline"][0], scheduled[0]["iid"]);
 
-    // the schedule's variables reach its jobs
-    let token = new_runner(&f, json!({})).await;
+    // the schedule's variables reach its jobs (the push's build runs too)
+    let mut runner = new_runner(&f, json!({})).await;
+    let mut held = Vec::new();
     let mut found = false;
-    for _ in 0..4 {
-        let (s, job) = request_job(&f, &token).await;
-        if s == StatusCode::CREATED && var(&job, "NIGHTLY").is_some() {
-            assert_eq!(var(&job, "CI_PIPELINE_SOURCE").unwrap()["value"], "schedule");
+    for _ in 0..2 {
+        let job = runner.next().await;
+        if job.var("NIGHTLY").is_some() {
+            assert_eq!(job.value("CI_PIPELINE_SOURCE"), Some("schedule"));
             found = true;
-            break;
         }
+        held.push(job);
     }
     assert!(found, "a job of the scheduled pipeline carries NIGHTLY");
 
@@ -698,6 +501,9 @@ async fn schedules_and_merge_check(pool: sqlx::PgPool) {
     assert_eq!(st["can_merge"], false);
     assert_eq!(st["pipeline_required"], true);
     assert!(st["blockers"].to_string().contains("pipeline must succeed"), "{st}");
+    for j in held {
+        j.finish(Outcome::Success);
+    }
 }
 
 fn chrono_now() -> String {
@@ -735,25 +541,21 @@ async fn review_regressions(pool: sqlx::PgPool) {
     assert_eq!(s, 403);
 
     // a manual job that was never played stays manual after cancel + retry
-    std::fs::write(work.join(".gitlab-ci.yml"), "build:\n  script: x\ndeploy:\n  stage: deploy\n  script: x\n  when: manual\n").unwrap();
+    let manual = "on: [push, manual]\ndefaults: { image: alpine }\njobs:\n  build: { steps: [{ run: x }] }\n  \
+                  deploy: { needs: [build], when: manual, steps: [{ run: x }] }\n";
+    std::fs::write(work.join(WORKFLOW), manual).unwrap();
     must(git(&work, &["commit", "-qam", "manual"]).await);
     must(git(&work, &["push", "-q", &f.srv.http_url("olivia", "acme/platform/api"), "dev-branch"]).await);
     wait_jobs(&f.srv.state).await;
     let list = f.owner.ok_get(&format!("/api/v1/projects/{pid}/pipelines?ref=dev-branch")).await;
     let iid = list[0]["iid"].as_i64().unwrap();
-    let pipeline_id = list[0]["id"].clone();
-    let token = new_runner(&f, json!({})).await;
-    // finish build so deploy becomes manual
-    loop {
-        let (s, j) = request_job(&f, &token).await;
-        assert_eq!(s, StatusCode::CREATED);
-        let done = j["job_info"]["pipeline_id"] == pipeline_id && j["job_info"]["name"] == "build";
-        put(&f, j["id"].as_i64().unwrap(), json!({ "token": j["token"], "state": "success" })).await;
-        if done {
-            break;
-        }
-    }
+    let pipeline_id = list[0]["id"].as_i64().unwrap();
+    let mut runner = new_runner(&f, json!({})).await;
+    // finish build so deploy becomes manual (the other pipelines' jobs pass too)
+    let build = runner.next_where(&f.srv, |j| j.job.pipeline_id == pipeline_id && j.job.name == "build").await;
+    build.complete(&f.srv, &[], Outcome::Success).await;
     let p = f.owner.ok_get(&format!("/api/v1/projects/{pid}/pipelines/{iid}")).await;
+    assert_eq!(p["status"], "manual", "{p}");
     assert!(p["jobs"].as_array().unwrap().iter().any(|j| j["name"] == "deploy" && j["status"] == "manual"), "{p}");
     f.owner.ok_post(&format!("/api/v1/projects/{pid}/pipelines/{iid}/cancel"), json!({})).await;
     f.owner.ok_post(&format!("/api/v1/projects/{pid}/pipelines/{iid}/retry"), json!({})).await;
@@ -761,40 +563,22 @@ async fn review_regressions(pool: sqlx::PgPool) {
     let deploy = p["jobs"].as_array().unwrap().iter().find(|j| j["name"] == "deploy" && j["retried"] == false).unwrap();
     assert_eq!(deploy["status"], "manual", "a never-played manual job must not start by itself");
 
-    // a broken config makes a failed pipeline without pinning its commit
-    std::fs::write(work.join(".gitlab-ci.yml"), "job: [not, a, hash]\n").unwrap();
+    // a broken workflow makes a failed pipeline without pinning its commit
+    std::fs::write(work.join(WORKFLOW), "jobs: [not, a, hash]\n").unwrap();
     must(git(&work, &["commit", "-qam", "broken"]).await);
     must(git(&work, &["push", "-q", &f.srv.http_url("olivia", "acme/platform/api"), "dev-branch"]).await);
     wait_jobs(&f.srv.state).await;
     let list = f.owner.ok_get(&format!("/api/v1/projects/{pid}/pipelines?ref=dev-branch")).await;
     assert_eq!(list[0]["status"], "failed");
-    let pin = format!("refs/pipelines/{}", list[0]["id"]);
+    let pin = forgust_server::ci::pipeline_ref(list[0]["id"].as_i64().unwrap());
     assert!(f.srv.state.storage.resolve(pid, &pin).await.unwrap().is_none());
 
-    // unknown expire_in units get the default expiry, not "forever"
-    f.owner.post(&format!("/api/v1/projects/{pid}/pipelines/1/cancel"), json!({})).await;
+    // an expiry in units the server doesn't know gets the default, not "forever"
     let r = f.owner.ok_post(&format!("/api/v1/projects/{pid}/pipelines"), json!({ "ref": "main" })).await;
-    let mut job = Value::Null;
-    for _ in 0..10 {
-        let (s, j) = request_job(&f, &token).await;
-        if s == StatusCode::CREATED && j["job_info"]["pipeline_id"] == r["id"] {
-            job = j;
-            break;
-        }
-        if s == StatusCode::CREATED {
-            put(&f, j["id"].as_i64().unwrap(), json!({ "token": j["token"], "state": "success" })).await;
-        }
-    }
-    let id = job["id"].as_i64().expect("a job of the new pipeline");
-    let form = reqwest::multipart::Form::new().part("file", reqwest::multipart::Part::bytes(b"zip".to_vec()).file_name("a.zip"));
-    let resp = reqwest::Client::new()
-        .post(format!("{}/api/v4/jobs/{id}/artifacts?expire_in=2+fortnights", f.srv.base))
-        .header("JOB-TOKEN", job["token"].as_str().unwrap())
-        .multipart(form)
-        .send()
-        .await
-        .unwrap();
-    assert_eq!(resp.status(), StatusCode::CREATED);
+    let job = runner.next_where(&f.srv, |j| j.job.pipeline_id == r["id"].as_i64().unwrap()).await;
+    let id = job.job.id.0;
+    let zip = zip_of(&f.srv.work_dir("zip"), &[("out.txt", "x")]).await;
+    assert_eq!(job.upload_with("archive", "zip", zip, Some("2 fortnights")).await.0, 201);
     let days: f64 =
         sqlx::query_scalar("SELECT extract(epoch FROM expire_at - now())::float8 / 86400 FROM ci_job_artifacts WHERE build_id = $1")
             .bind(id)
@@ -802,6 +586,7 @@ async fn review_regressions(pool: sqlx::PgPool) {
             .await
             .unwrap();
     assert!((29.0..31.0).contains(&days), "expected the 30-day default, got {days}");
+    job.complete(&f.srv, &[], Outcome::Success).await;
 }
 
 /// Caches never cross between protected and unprotected refs, and a blocked
@@ -810,29 +595,32 @@ async fn review_regressions(pool: sqlx::PgPool) {
 async fn cache_scopes_and_blocked_job_tokens(pool: sqlx::PgPool) {
     let f = fixture(pool).await;
     let work = f.srv.work_dir("ci");
-    let ci = "cached:\n  tags: [cache]\n  script: [\"true\"]\n  cache:\n    key: deps\n    fallback_keys: [base]\n    paths: [vendor]\n";
-    push_files(&f.srv, &work, "olivia", "acme/platform/api", "main", &[(".gitlab-ci.yml", ci)], "cache on main").await;
+    let ci = "on: push\njobs:\n  cached:\n    image: alpine\n    runs-on: [cache]\n    steps: [{ run: \"true\" }]\n    \
+              cache:\n      key: deps\n      fallback-keys: [base]\n      paths: [vendor]\n";
+    push_files(&f.srv, &work, "olivia", "acme/platform/api", "main", &[(WORKFLOW, ci)], "cache on main").await;
     push_files(&f.srv, &work, "olivia", "acme/platform/api", "feature", &[("x.txt", "x")], "feature").await;
-    let token = new_runner(&f, json!({ "tags": ["cache"], "run_untagged": false })).await;
+    let mut runner = new_runner(&f, json!({ "tags": ["cache"], "run_untagged": false })).await;
     let mut seen = std::collections::BTreeMap::new();
-    let mut job_token = String::new();
+    let mut held = Vec::new();
     for _ in 0..2 {
-        let (st, job) = request_job(&f, &token).await;
-        assert_eq!(st, StatusCode::CREATED, "{job}");
-        let r = job["git_info"]["ref"].as_str().unwrap().to_string();
-        seen.insert(r, (job["cache"][0]["key"].clone(), job["cache"][0]["fallback_keys"].clone()));
-        job_token = job["token"].as_str().unwrap().to_string();
+        let job = runner.next().await;
+        let cache = job.cache().expect("a cache").clone();
+        seen.insert(git_ref(&job), (cache.key, cache.fallback_keys));
+        held.push(job);
     }
-    assert_eq!(seen["main"], (json!("deps-protected"), json!(["base-protected"])));
-    assert_eq!(seen["feature"], (json!("deps-non_protected"), json!(["base-non_protected"])));
+    assert_eq!(seen["refs/heads/main"], ("deps-protected".to_string(), vec!["base".to_string()]));
+    assert_eq!(seen["refs/heads/feature"], ("deps-non_protected".to_string(), vec!["base".to_string()]));
 
-    let url = format!("http://gitlab-ci-token:{job_token}@{}/acme/platform/api.git", f.srv.host());
+    let url = job_url(&f.srv, &held[1].job.token, "acme/platform/api");
     let dir = f.srv.work_dir("probe");
     must(git(&dir, &["init", "-q"]).await);
     must(git(&dir, &["ls-remote", &url]).await);
     let me = f.owner.ok_get("/api/v1/user").await;
     forgust_db::users::set_state(&f.srv.state.db, me["id"].as_i64().unwrap(), "blocked").await.unwrap();
     assert!(!git(&dir, &["ls-remote", &url]).await.ok, "a blocked user's job token must stop working");
+    for j in held {
+        j.finish(Outcome::Success);
+    }
 }
 
 /// A merge request's pipeline is protected only when its source and target
@@ -847,8 +635,8 @@ async fn merge_request_pipelines_are_protected_only_between_protected_branches(p
     owner.ok_post(&format!("/api/v1/projects/{pid}/members"), json!({ "username": "dave", "access_level": "developer" })).await;
     let work = srv.work_dir("prot");
     seed_repo(&work).await;
-    let ci = "t:\n  script: [echo]\n  rules:\n    - if: $CI_PIPELINE_SOURCE == \"merge_request_event\"\n    - if: $CI_COMMIT_BRANCH\n";
-    commit_file(&work, ".gitlab-ci.yml", ci, "ci").await;
+    let ci = "on: [push, merge_request]\njobs:\n  t: { image: alpine, steps: [{ run: echo }] }\n";
+    commit_file(&work, WORKFLOW, ci, "ci").await;
     must(git(&work, &["push", "-q", &srv.http_url("olivia", "acme/platform/api"), "main"]).await);
     wait_jobs(&srv.state).await;
     dev.ok_post(&format!("/api/v1/projects/{pid}/repository/branches"), json!({ "branch": "mine", "ref": "main" })).await;
@@ -874,34 +662,21 @@ async fn merge_request_pipelines_are_protected_only_between_protected_branches(p
 
 #[sqlx::test(migrator = "forgust_db::MIGRATOR")]
 async fn a_failed_pipeline_and_the_one_that_fixes_it_reach_who_started_them(pool: sqlx::PgPool) {
-    let srv = TestServer::start_with(pool, |c| {
-        c.ci.long_poll_secs = 1;
-    })
-    .await;
+    let srv = TestServer::start(pool).await;
     let owner = srv.user("olivia", false).await;
     let (_org, _sub, project) = org_project(&owner).await;
     let work = srv.work_dir("notify");
     must(git(&work, &["init", "-q", "-b", "main"]).await);
-    let f = Fixture { srv, owner, project, sha: String::new() };
-    let token = new_runner(&f, json!({})).await;
-    // a push, then its only job ends as `state`
-    let run = async |n: usize, state: &str| {
-        std::fs::write(work.join(".gitlab-ci.yml"), format!("job:\n  script: [make v{n}]\n")).unwrap();
-        must(git(&work, &["add", "."]).await);
-        must(git(&work, &["commit", "-q", "-m", &format!("v{n}")]).await);
-        must(git(&work, &["push", "-q", &f.srv.http_url("olivia", "acme/platform/api"), "main"]).await);
-        wait_jobs(&f.srv.state).await;
-        let (s, j) = request_job(&f, &token).await;
-        assert_eq!(s, StatusCode::CREATED, "{j}");
-        let mut body = json!({ "token": j["token"], "state": state });
-        if state == "failed" {
-            body["failure_reason"] = json!("script_failure");
-        }
-        assert_eq!(put(&f, j["id"].as_i64().unwrap(), body).await.status(), StatusCode::OK);
-        wait_jobs(&f.srv.state).await;
+    let r = owner.ok_post(&format!("/api/v1/projects/{project}/runners"), json!({})).await;
+    let mut runner = ScriptedRunner::from_api(&srv, &r).await;
+    // a push, then its only job ends with `outcome`
+    let mut run = async |n: usize, outcome: Outcome| {
+        let ci = format!("on: push\njobs:\n  job: {{ image: alpine, steps: [{{ run: make v{n} }}] }}\n");
+        push_files(&srv, &work, "olivia", "acme/platform/api", "main", &[(WORKFLOW, &ci)], &format!("v{n}")).await;
+        runner.next().await.complete(&srv, &[], outcome).await;
     };
     let inbox = || async {
-        let got = f.owner.ok_get("/api/v1/user/notifications").await;
+        let got = owner.ok_get("/api/v1/user/notifications").await;
         got["items"]
             .as_array()
             .unwrap()
@@ -909,26 +684,26 @@ async fn a_failed_pipeline_and_the_one_that_fixes_it_reach_who_started_them(pool
             .map(|n| format!("{} {}", n["kind"].as_str().unwrap(), n["title"].as_str().unwrap()))
             .collect::<Vec<_>>()
     };
-    let mails = |text: &str| f.srv.state.mailer.sent().iter().filter(|m| m.subject.contains(text)).count();
+    let mails = |text: &str| srv.state.mailer.sent().iter().filter(|m| m.subject.contains(text)).count();
 
     // a pipeline that passes with nothing before it: nothing to say
-    run(1, "success").await;
+    run(1, Outcome::Success).await;
     assert!(inbox().await.is_empty(), "{:?}", inbox().await);
     // a job fails: who pushed hears about it, in the app and by email
-    run(2, "failed").await;
+    run(2, Outcome::Failed).await;
     assert_eq!(inbox().await, ["pipeline_failed Pipeline #2 on main"]);
     assert_eq!(mails("pipeline #2 failed on main"), 1);
     // the next one passes: fixed, in the app only (its email is off by default)
-    run(3, "success").await;
+    run(3, Outcome::Success).await;
     assert_eq!(inbox().await, ["pipeline_fixed Pipeline #3 on main", "pipeline_failed Pipeline #2 on main"]);
     assert_eq!(mails("passed again"), 0);
     // and the one after that is just a pipeline that passes
-    run(4, "success").await;
+    run(4, Outcome::Success).await;
     assert_eq!(inbox().await.len(), 2, "{:?}", inbox().await);
     // with the email on, the next fix is mailed too
-    f.owner.ok_put("/api/v1/user/notification_channels", json!({ "kind": "pipeline_fixed", "channel": "email", "enabled": true })).await;
-    run(5, "failed").await;
-    run(6, "success").await;
+    owner.ok_put("/api/v1/user/notification_channels", json!({ "kind": "pipeline_fixed", "channel": "email", "enabled": true })).await;
+    run(5, Outcome::Failed).await;
+    run(6, Outcome::Success).await;
     assert_eq!(mails("pipeline #6 passed again on main"), 1);
 }
 
@@ -970,6 +745,14 @@ async fn live_logs_of_running_jobs_survive_the_upgrade(pool: sqlx::PgPool) {
         .await
         .unwrap();
 
+    // a workflow's pipeline: the upgrade that removed gitlab-runner deletes
+    // the others (`20261215100000_remove_gitlab_runner`)
+    forgust_db::MIGRATOR.run_to(20261215099999, &pool).await.unwrap();
+    sqlx::query("UPDATE ci_pipelines SET workflow = 'ci', workflow_file = '.forgust/workflows/ci.yml' WHERE id = $1")
+        .bind(pl)
+        .execute(&pool)
+        .await
+        .unwrap();
     forgust_db::MIGRATOR.run(&pool).await.unwrap();
     assert_eq!(read_trace(&pool, b, 0, i64::MAX).await.unwrap(), log);
     let edge = TRACE_CHUNK as usize - 10;
@@ -1031,32 +814,33 @@ async fn live_logs_of_running_jobs_survive_the_upgrade(pool: sqlx::PgPool) {
 #[sqlx::test(migrator = "forgust_db::MIGRATOR")]
 async fn archived_logs_are_compressed_and_read_by_range(pool: sqlx::PgPool) {
     let f = fixture(pool).await;
-    let token = new_runner(&f, json!({ "description": "fake" })).await;
-    let (s, job) = request_job(&f, &token).await;
-    assert_eq!(s, StatusCode::CREATED, "{job}");
-    let id = job["id"].as_i64().unwrap();
-    let jt = job["token"].as_str().unwrap().to_string();
-    // 2.5 MiB of build output, sent in updates of 64 KiB
+    let mut runner = new_runner(&f, json!({ "description": "scripted" })).await;
+    let job = runner.next().await;
+    let id = job.job.id.0;
+    // 2.5 MiB of build output
     let mut log = String::new();
     for i in 0.. {
         if log.len() >= 5 << 19 {
             break;
         }
-        log.push_str(&format!("\x1b[32;1m$ cargo build\x1b[0;m Compiling crate-{} v0.{}.{} (step {i})\n", i % 211, i % 7, i % 13));
+        let line = format!("\x1b[32;1m$ cargo build\x1b[0;m Compiling crate-{} v0.{}.{} (step {i})", i % 211, i % 7, i % 13);
+        job.line(&line);
+        log.push_str(&line);
+        log.push('\n');
     }
-    for (n, piece) in log.as_bytes().chunks(64 << 10).enumerate() {
-        let r = patch(&f, id, &jt, n * (64 << 10), std::str::from_utf8(piece).unwrap()).await;
-        assert_eq!(r.status(), StatusCode::ACCEPTED);
-    }
-    let r = put(&f, id, json!({ "token": jt, "state": "success", "exit_code": 0, "output": { "bytesize": log.len() } })).await;
-    assert_eq!(r.status(), StatusCode::OK);
+    job.complete(&f.srv, &[], Outcome::Success).await;
     forgust_server::ci::trace::archive(&f.srv.state, id).await.unwrap();
 
+    // the raw view: the whole log, as the runner sent it (each line stamped)
+    let (s, raw) = f.owner.get_bytes(&format!("/api/v1/projects/{}/jobs/{id}/raw", f.project)).await;
+    assert_eq!(s, 200);
+    let raw = String::from_utf8(raw).unwrap();
+    assert!(plain_log(&raw) == log, "the raw view: {} bytes, {} of them output", raw.len(), log.len());
     let db = &f.srv.state.db;
     let a = forgust_db::ci::artifact(db, id, "trace").await.unwrap().unwrap();
     assert_eq!(a.file_format, "zstd");
     assert!(a.blob_key.ends_with(".log.zst"), "{}", a.blob_key);
-    assert!(a.size * 10 < log.len() as i64, "{} bytes stored for {}", a.size, log.len());
+    assert!(a.size * 8 < raw.len() as i64, "{} bytes stored for {}", a.size, raw.len());
     let chunks: i64 =
         sqlx::query_scalar("SELECT count(*) FROM ci_job_trace_chunks WHERE build_id = $1").bind(id).fetch_one(db).await.unwrap();
     assert_eq!(chunks, 0);
@@ -1071,18 +855,15 @@ async fn archived_logs_are_compressed_and_read_by_range(pool: sqlx::PgPool) {
         }
         assert_eq!(t["more"], true, "{}", read.len());
     }
-    assert!(read == log, "read in pieces: {} bytes of {}", read.len(), log.len());
+    assert!(read == raw, "read in pieces: {} bytes of {}", read.len(), raw.len());
     let mid = (1 << 20) - 7;
     let t = f.owner.ok_get(&format!("{trace}?offset={mid}")).await;
-    assert!(t["content"].as_str().unwrap() == &log[mid..mid + (1 << 20)], "a piece across two frames");
-    let (s, raw) = f.owner.get_bytes(&format!("/api/v1/projects/{}/jobs/{id}/raw", f.project)).await;
-    assert_eq!(s, 200);
-    assert!(raw == log.as_bytes(), "the raw view: {} bytes of {}", raw.len(), log.len());
+    assert!(t["content"].as_str().unwrap() == &raw[mid..mid + (1 << 20)], "a piece across two frames");
 }
 
 /// Jobs point to their definition, stored once per project and content: a
-/// second pipeline of the same config adds none, nor does a retry, and a job
-/// made before definitions keeps its spec until the CI sweep moves it.
+/// second pipeline of the same workflow adds none, nor does a retry, and a
+/// job made before definitions keeps its spec until the CI sweep moves it.
 #[sqlx::test(migrator = "forgust_db::MIGRATOR")]
 async fn job_definitions_are_stored_once(pool: sqlx::PgPool) {
     let f = fixture(pool).await;
@@ -1095,26 +876,33 @@ async fn job_definitions_are_stored_once(pool: sqlx::PgPool) {
     let definitions = "SELECT count(*) FROM ci_job_definitions";
     let inline = "SELECT count(*) FROM ci_builds WHERE spec IS NOT NULL";
     assert_eq!((count(jobs).await, count(definitions).await, count(inline).await), (3, 3, 0));
-    f.owner.ok_post(&format!("/api/v1/projects/{}/pipelines", f.project), json!({ "ref": "main" })).await;
-    wait_jobs(&f.srv.state).await;
-    assert_eq!((count(jobs).await, count(definitions).await), (6, 3), "the same config: no new definition");
 
     // the runner gets the job its definition describes
-    let token = new_runner(&f, json!({ "description": "fake" })).await;
-    let (s, job) = request_job(&f, &token).await;
-    assert_eq!(s, StatusCode::CREATED, "{job}");
-    assert_eq!(job["job_info"]["name"], "build");
-    assert_eq!(job["steps"][0]["script"], json!(["echo $GREETING > out.txt"]));
-    assert_eq!(job["image"]["name"], "alpine:3.20");
-    let id = job["id"].as_i64().unwrap();
-    let jt = job["token"].as_str().unwrap().to_string();
-    assert_eq!(put(&f, id, json!({ "token": jt, "state": "failed", "failure_reason": "script_failure" })).await.status(), StatusCode::OK);
+    let mut runner = new_runner(&f, json!({ "description": "scripted" })).await;
+    let job = runner.next().await;
+    assert_eq!(job.job.name, "build");
+    assert!(
+        job.job
+            .steps
+            .iter()
+            .any(|s| matches!(&s.kind, StepKind::Run { script, .. } if script.as_plain() == Some("echo $GREETING > out.txt")))
+    );
+    assert!(job.job.image.name.starts_with("alpine:3.20"), "{}", job.job.image.name);
+    let id = job.job.id.0;
+    job.complete(&f.srv, &[], Outcome::Failed).await;
+    // nothing else to run (test and tagged needed build): the runner goes,
+    // so the jobs below stay in the queue
+    assert!(runner.idle().await);
+    runner.stop().await;
+    f.owner.ok_post(&format!("/api/v1/projects/{}/pipelines", f.project), json!({ "ref": "main" })).await;
+    wait_jobs(&f.srv.state).await;
+    assert_eq!((count(jobs).await, count(definitions).await), (6, 3), "the same workflow: no new definition");
     let retried = f.owner.ok_post(&format!("/api/v1/projects/{}/jobs/{id}/retry", f.project), json!({})).await;
     assert_eq!((count(jobs).await, count(definitions).await), (7, 3), "a retry adds no definition");
 
     // jobs made before definitions hold their spec in their row (here the
-    // first pipeline's four, the retry included): read the same, then moved
-    // by the sweep, without a definition more
+    // pipeline's four, the retry included): read the same, then moved by the
+    // sweep, without a definition more
     let pipeline = forgust_db::ci::build(&db, id).await.unwrap().unwrap().pipeline_id;
     let page = format!("/api/v1/projects/{}/jobs/{}", f.project, retried["id"]);
     // the job page, but for its time in the queue (it grows while it waits)
@@ -1138,8 +926,9 @@ async fn job_definitions_are_stored_once(pool: sqlx::PgPool) {
     assert_eq!((count(inline).await, count(definitions).await), (0, 3));
     assert_eq!(job_page().await, before);
     for b in forgust_db::ci::builds_of_pipeline(&db, pipeline).await.unwrap() {
-        let spec = forgust_server::ci::pipeline::StoredSpec::of(&b).unwrap();
-        assert_eq!(spec.global_variables["GREETING"], "hello", "{}", b.name);
+        let planned = forgust_server::ci::workflows::planned_job(&b).expect("a workflow job");
+        let greeting = planned.env.iter().rev().find(|v| v.name == "GREETING").map(|v| v.value.as_str());
+        assert_eq!(greeting, Some("hello"), "{}", b.name);
     }
 
     // a project's definitions go with it

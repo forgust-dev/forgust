@@ -1,8 +1,0 @@
-deploy:
-  stage: deploy
-  script: deploy
-  parallel:
-    matrix:
-      - PROVIDER: aws
-        STACK: [monitoring, app]
-      - PROVIDER: gcp

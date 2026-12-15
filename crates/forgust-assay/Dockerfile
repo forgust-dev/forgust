@@ -2,8 +2,8 @@
 # released with Forgust under the same version. Built from the repository's root:
 #   docker build -f crates/forgust-assay/Dockerfile -t forgust-assay:local .
 # Alpine, git (the clone's history tells who knows each block), the system's certificate
-# authorities and a shell: GitLab Runner's Docker executor runs a job's script through one,
-# so the image has no entrypoint of its own.
+# authorities and a shell: a job's steps run through one, so the image has no entrypoint of
+# its own.
 FROM rust:1.100-alpine@sha256:18f976945a72e7862f00f6aa3b3c96e4abb0db4316dbb098498b0eb1b936c915 AS build
 ARG BUILDKIT_SBOM_SCAN_STAGE=true
 RUN apk add --no-cache musl-dev

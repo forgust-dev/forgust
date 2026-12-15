@@ -3455,7 +3455,7 @@
         "tags": [
           "projects"
         ],
-        "summary": "A project's CI over a period: pipeline durations (median, 95th percentile) and outcomes per week, the jobs that run most with their failures and durations, stage durations, how long jobs wait for a runner by tags, artifact bytes per week. Forgust's own pipelines and child pipelines are left out; a job counts by its latest attempt.",
+        "summary": "A project's CI over a period: pipeline durations (median, 95th percentile) and outcomes per week, the jobs that run most with their failures and durations, how long jobs wait for a runner by tags, artifact bytes per week. Forgust's own pipelines and child pipelines are left out; a job counts by its latest attempt.",
         "operationId": "project_ci",
         "parameters": [
           {
@@ -3965,7 +3965,7 @@
         "tags": [
           "ci"
         ],
-        "summary": "Change the project's CI/CD settings: config path, timeout, git depth, merge checks, job token scope (Maintainers).",
+        "summary": "Change the project's CI/CD settings: timeout, git depth, merge checks, job token scope (Maintainers).",
         "operationId": "update_ci_settings",
         "requestBody": {
           "content": {
@@ -6489,7 +6489,7 @@
         "tags": [
           "ci"
         ],
-        "summary": "A pipeline with its stages, jobs, coverage and upstream pipeline (anyone who can read the code).",
+        "summary": "A pipeline with its jobs and coverage (anyone who can read the code).",
         "operationId": "show_pipeline",
         "responses": {
           "200": {
@@ -6509,7 +6509,7 @@
         "tags": [
           "ci"
         ],
-        "summary": "Cancel a pipeline's unfinished jobs and downstream pipelines (Developers; on protected branches, who may push or merge).",
+        "summary": "Cancel a pipeline's unfinished jobs (Developers; on protected branches, who may push or merge).",
         "operationId": "cancel_pipeline",
         "responses": {
           "200": {
@@ -8594,7 +8594,7 @@
         "tags": [
           "ci"
         ],
-        "summary": "A runner with its managers (its project's Maintainers, its group's Owners, or administrators).",
+        "summary": "A runner with its machine (its project's Maintainers, its group's Owners, or administrators).",
         "operationId": "show_runner",
         "responses": {
           "200": {
@@ -8687,7 +8687,7 @@
         "tags": [
           "ci"
         ],
-        "summary": "Replace a runner's token; the new one is shown only in the answer (who may manage it; browser session only).\nA Forgust runner loses its key and machine: the new token registers a new one, of either kind.",
+        "summary": "Replace a runner's token; the new one is shown only in the answer (who may manage it; browser session only).\nThe runner loses its key and machine: the new token registers a new one.",
         "operationId": "reset_runner_token",
         "responses": {
           "200": {
@@ -12746,7 +12746,6 @@
           "weeks",
           "failing",
           "slowest",
-          "stages",
           "phases",
           "queue"
         ],
@@ -12807,12 +12806,6 @@
             },
             "description": "The jobs with the longest median duration, at most 10."
           },
-          "stages": {
-            "type": "array",
-            "items": {
-              "$ref": "#/components/schemas/StageStats"
-            }
-          },
           "weeks": {
             "type": "array",
             "items": {
@@ -12825,7 +12818,6 @@
       "CiSettingsBody": {
         "type": "object",
         "required": [
-          "ci_config_path",
           "instance_runners_enabled",
           "default_timeout_secs",
           "default_git_depth",
@@ -12840,9 +12832,6 @@
           "block_new_security_findings": {
             "type": "boolean",
             "description": "No new critical or high security finding left undismissed (a merge check)."
-          },
-          "ci_config_path": {
-            "type": "string"
           },
           "default_git_depth": {
             "type": "integer",
@@ -17343,6 +17332,8 @@
               "artifacts",
               "attempts",
               "can_run",
+              "workflow_file",
+              "builtin",
               "phases",
               "actions"
             ],
@@ -17367,6 +17358,10 @@
                   "format": "int64"
                 },
                 "description": "Attempts of this job, newest first (ids)."
+              },
+              "builtin": {
+                "type": "boolean",
+                "description": "A job of Forgust's own (built-in Renovate, scanners, AI review, the\nSmart View): the instance's Forgust runners take it."
               },
               "can_run": {
                 "type": "boolean"
@@ -17393,7 +17388,7 @@
                 "items": {
                   "$ref": "#/components/schemas/PhaseDto"
                 },
-                "description": "Where its time went, as its Forgust runner reported; empty otherwise."
+                "description": "Where its time went, as its runner reported (empty before it ran)."
               },
               "pipeline_iid": {
                 "type": "integer",
@@ -17412,11 +17407,8 @@
                 "type": "string"
               },
               "workflow_file": {
-                "type": [
-                  "string",
-                  "null"
-                ],
-                "description": "The `.forgust/workflows` file the job comes from: only a Forgust runner\ntakes it. None: a `.gitlab-ci.yml` job, for gitlab-runner."
+                "type": "string",
+                "description": "The `.forgust/workflows` file the job comes from (empty for Forgust's\nown, `builtin`)."
               }
             }
           }
@@ -17428,17 +17420,16 @@
           "id",
           "pipeline_id",
           "name",
-          "stage",
-          "stage_idx",
+          "depth",
           "status",
           "when",
           "allow_failure",
+          "needs",
           "attempt",
           "retried",
           "tags",
           "created_at",
-          "trace_size",
-          "bridge"
+          "trace_size"
         ],
         "properties": {
           "allow_failure": {
@@ -17447,10 +17438,6 @@
           "attempt": {
             "type": "integer",
             "format": "int32"
-          },
-          "bridge": {
-            "type": "boolean",
-            "description": "A `trigger` job: it starts a downstream pipeline instead of running."
           },
           "coverage": {
             "type": [
@@ -17464,16 +17451,10 @@
             "type": "string",
             "format": "date-time"
           },
-          "downstream": {
-            "oneOf": [
-              {
-                "$ref": "#/components/schemas/PipelineLink",
-                "description": "The pipeline a bridge started (when the viewer may see it)."
-              },
-              {
-                "type": "null"
-              }
-            ]
+          "depth": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Its column in the pipeline's graph: its depth in `needs`."
           },
           "duration": {
             "type": [
@@ -17528,10 +17509,7 @@
             "type": "string"
           },
           "needs": {
-            "type": [
-              "array",
-              "null"
-            ],
+            "type": "array",
             "items": {
               "type": "string"
             }
@@ -17572,13 +17550,6 @@
             ],
             "format": "date-time",
             "description": "A delayed job (`scheduled`) starts then."
-          },
-          "stage": {
-            "type": "string"
-          },
-          "stage_idx": {
-            "type": "integer",
-            "format": "int32"
           },
           "started_at": {
             "type": [
@@ -17640,7 +17611,6 @@
         "description": "A job, by name, over the period.",
         "required": [
           "name",
-          "stage",
           "runs",
           "failed",
           "allowed_failures",
@@ -17666,9 +17636,6 @@
             "type": "integer",
             "format": "int64",
             "description": "Latest attempts that passed or failed."
-          },
-          "stage": {
-            "type": "string"
           }
         }
       },
@@ -18171,10 +18138,10 @@
           }
         }
       },
-      "ManagerDto": {
+      "MachineDto": {
         "allOf": [
           {
-            "$ref": "#/components/schemas/RunnerManager"
+            "$ref": "#/components/schemas/RunnerMachine"
           },
           {
             "type": "object",
@@ -18184,7 +18151,7 @@
             "properties": {
               "connected": {
                 "type": "boolean",
-                "description": "Forgust runners: connected now."
+                "description": "Connected now."
               }
             }
           }
@@ -20397,7 +20364,7 @@
           },
           "token": {
             "type": "string",
-            "description": "Shown once: `gitlab-runner register --url <url> --token <token>`."
+            "description": "Shown once: `forgust-runner register --url <url> --token <token>`."
           }
         }
       },
@@ -21181,7 +21148,9 @@
           "status",
           "protected",
           "created_at",
-          "updated_at"
+          "updated_at",
+          "workflow",
+          "workflow_file"
         ],
         "properties": {
           "before_sha": {
@@ -21275,18 +21244,12 @@
             ]
           },
           "workflow": {
-            "type": [
-              "string",
-              "null"
-            ],
-            "description": "The `name:` of the `.forgust/workflows` file the pipeline was made from;\nnone for a `.gitlab-ci.yml` pipeline (which only gitlab-runner runs)."
+            "type": "string",
+            "description": "The `name:` of the `.forgust/workflows` file the pipeline was made from."
           },
           "workflow_file": {
-            "type": [
-              "string",
-              "null"
-            ],
-            "description": "That workflow's file, e.g. `.forgust/workflows/ci.yml`."
+            "type": "string",
+            "description": "That workflow's file, e.g. `.forgust/workflows/ci.yml`; empty for\nForgust's own (built-in Renovate, scanners), which it writes itself."
           },
           "yaml_errors": {
             "type": [
@@ -21332,13 +21295,21 @@
           {
             "type": "object",
             "required": [
-              "stages",
+              "columns",
               "jobs",
               "can_run"
             ],
             "properties": {
               "can_run": {
                 "type": "boolean"
+              },
+              "columns": {
+                "type": "array",
+                "items": {
+                  "type": "integer",
+                  "format": "int32"
+                },
+                "description": "The graph's columns in order: the `depth`s its jobs have."
               },
               "coverage": {
                 "type": [
@@ -21354,13 +21325,6 @@
                   "null"
                 ],
                 "format": "double"
-              },
-              "ignored_config": {
-                "type": [
-                  "string",
-                  "null"
-                ],
-                "description": "A workflow's pipeline: the project's `.gitlab-ci.yml` (or its CI config\npath) when the commit has one too, which the workflows replace."
               },
               "jobs": {
                 "type": "array",
@@ -21379,62 +21343,10 @@
                     "type": "null"
                   }
                 ]
-              },
-              "stages": {
-                "type": "array",
-                "items": {
-                  "$ref": "#/components/schemas/StageDto"
-                },
-                "description": "Stages in order (only stages that have jobs); jobs belong to the stage\nwith their `stage_idx`."
-              },
-              "upstream": {
-                "oneOf": [
-                  {
-                    "$ref": "#/components/schemas/PipelineLink",
-                    "description": "The pipeline whose `trigger` job started this one (when the viewer may see it)."
-                  },
-                  {
-                    "type": "null"
-                  }
-                ]
               }
             }
           }
         ]
-      },
-      "PipelineLink": {
-        "type": "object",
-        "required": [
-          "id",
-          "iid",
-          "project_id",
-          "project_path",
-          "status",
-          "source"
-        ],
-        "properties": {
-          "id": {
-            "type": "integer",
-            "format": "int64"
-          },
-          "iid": {
-            "type": "integer",
-            "format": "int64"
-          },
-          "project_id": {
-            "type": "integer",
-            "format": "int64"
-          },
-          "project_path": {
-            "type": "string"
-          },
-          "source": {
-            "type": "string"
-          },
-          "status": {
-            "type": "string"
-          }
-        }
       },
       "PipelineSummary": {
         "allOf": [
@@ -21444,39 +21356,22 @@
           {
             "type": "object",
             "required": [
-              "stages"
+              "columns"
             ],
             "properties": {
+              "columns": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                },
+                "description": "Each column's status, in order, for the mini graph."
+              },
               "duration": {
                 "type": [
                   "number",
                   "null"
                 ],
                 "format": "double"
-              },
-              "parent_iid": {
-                "type": [
-                  "integer",
-                  "null"
-                ],
-                "format": "int64",
-                "description": "A child pipeline: the iid of the pipeline of this project that started it."
-              },
-              "stages": {
-                "type": "array",
-                "items": {
-                  "type": "array",
-                  "items": false,
-                  "prefixItems": [
-                    {
-                      "type": "string"
-                    },
-                    {
-                      "type": "string"
-                    }
-                  ]
-                },
-                "description": "`[stage, status]` for the mini graph."
               }
             }
           }
@@ -21718,7 +21613,6 @@
         "type": "object",
         "required": [
           "project_id",
-          "ci_config_path",
           "instance_runners_enabled",
           "default_timeout_secs",
           "default_git_depth",
@@ -21736,9 +21630,6 @@
           "block_new_security_findings": {
             "type": "boolean",
             "description": "Merge check: no new critical or high security finding left\nundismissed."
-          },
-          "ci_config_path": {
-            "type": "string"
           },
           "default_git_depth": {
             "type": "integer",
@@ -23591,7 +23482,7 @@
           "protected_only",
           "paused",
           "created_at",
-          "runner_type"
+          "registered"
         ],
         "properties": {
           "contacted_at": {
@@ -23643,11 +23534,12 @@
           "protected_only": {
             "type": "boolean"
           },
+          "registered": {
+            "type": "boolean",
+            "description": "A forgust-runner registered with the token (its key proves it on\nevery connection); until then the token is waiting to be used."
+          },
           "run_untagged": {
             "type": "boolean"
-          },
-          "runner_type": {
-            "$ref": "#/components/schemas/RunnerType"
           },
           "tags": {
             "type": "array",
@@ -23703,7 +23595,6 @@
           {
             "type": "object",
             "required": [
-              "managers",
               "can_manage",
               "status",
               "running_jobs"
@@ -23713,12 +23604,16 @@
                 "type": "boolean",
                 "description": "Whether the viewer may edit or delete it."
               },
-              "managers": {
-                "type": "array",
-                "items": {
-                  "$ref": "#/components/schemas/ManagerDto"
-                },
-                "description": "The machines that run it, last heard from first."
+              "machine": {
+                "oneOf": [
+                  {
+                    "$ref": "#/components/schemas/MachineDto",
+                    "description": "The machine that runs it, once registered."
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
               },
               "running_jobs": {
                 "type": "integer",
@@ -23727,7 +23622,7 @@
               },
               "status": {
                 "type": "string",
-                "description": "`online`, `offline`, `never_contacted` or `paused`. A gitlab-runner is\nonline when it asked for jobs in the last 2 minutes; a Forgust runner\nwhile one of its machines is connected."
+                "description": "`online`, `offline`, `never_contacted` or `paused`: online while its\nmachine is connected."
               }
             }
           }
@@ -23802,14 +23697,12 @@
           }
         }
       },
-      "RunnerManager": {
+      "RunnerMachine": {
         "type": "object",
+        "description": "A runner's machine: what the forgust-runner there said of itself.",
         "required": [
-          "id",
           "runner_id",
-          "system_id",
           "version",
-          "revision",
           "platform",
           "architecture",
           "executor",
@@ -23826,7 +23719,7 @@
             "oneOf": [
               {
                 "$ref": "#/components/schemas/HostCache",
-                "description": "Forgust runners: the caches its host keeps for jobs, as it last said."
+                "description": "The caches its host keeps for jobs, as it last said."
               },
               {
                 "type": "null"
@@ -23839,7 +23732,7 @@
               "null"
             ],
             "format": "date-time",
-            "description": "Forgust runners: when its current (or last) connection started and ended."
+            "description": "When its current (or last) connection started and ended."
           },
           "contacted_at": {
             "type": "string",
@@ -23867,44 +23760,26 @@
             "items": {
               "$ref": "#/components/schemas/ExecutorSlots"
             },
-            "description": "Forgust runners: its executors and their slots, as it last said."
-          },
-          "id": {
-            "type": "integer",
-            "format": "int64"
+            "description": "Its executors and their slots, as it last said."
           },
           "ip_address": {
             "type": "string"
           },
           "name": {
             "type": "string",
-            "description": "Forgust runners: the name in its config (the host's by default)."
+            "description": "The name in its config (the host's by default)."
           },
           "platform": {
-            "type": "string"
-          },
-          "revision": {
             "type": "string"
           },
           "runner_id": {
             "type": "integer",
             "format": "int64"
           },
-          "system_id": {
-            "type": "string"
-          },
           "version": {
             "type": "string"
           }
         }
-      },
-      "RunnerType": {
-        "type": "string",
-        "description": "Which runner software a runner is, and so which pipelines it takes.",
-        "enum": [
-          "gitlab",
-          "forgust"
-        ]
       },
       "ScanningBody": {
         "type": "object",
@@ -24069,6 +23944,13 @@
           },
           "ref": {
             "type": "string"
+          },
+          "workflow_file": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The workflow file that declares it (`on: schedule` on the default\nbranch), kept in step with it; None for one made here."
           }
         }
       },
@@ -24995,40 +24877,6 @@
           }
         }
       },
-      "StageDto": {
-        "type": "object",
-        "description": "A column of a pipeline's graph.",
-        "required": [
-          "idx",
-          "name"
-        ],
-        "properties": {
-          "idx": {
-            "type": "integer",
-            "format": "int32"
-          },
-          "name": {
-            "type": "string",
-            "description": "Empty for a workflow's columns: workflows have no stages, only `needs`."
-          }
-        }
-      },
-      "StageStats": {
-        "type": "object",
-        "description": "A stage, by name: from its first job's start to its last job's end, per pipeline.",
-        "required": [
-          "stage",
-          "duration"
-        ],
-        "properties": {
-          "duration": {
-            "$ref": "#/components/schemas/Spread"
-          },
-          "stage": {
-            "type": "string"
-          }
-        }
-      },
       "StarDto": {
         "type": "object",
         "required": [
@@ -25414,7 +25262,6 @@
         "required": [
           "build_id",
           "job_name",
-          "stage",
           "total",
           "failed",
           "errored",
@@ -25455,9 +25302,6 @@
           "skipped": {
             "type": "integer",
             "format": "int32"
-          },
-          "stage": {
-            "type": "string"
           },
           "total": {
             "type": "integer",
@@ -26396,12 +26240,6 @@
             ],
             "description": "Omit to keep the current setting (false for a new variable)."
           },
-          "raw": {
-            "type": [
-              "boolean",
-              "null"
-            ]
-          },
           "value": {
             "type": [
               "string",
@@ -26421,7 +26259,6 @@
           "variable_type",
           "protected",
           "masked",
-          "raw",
           "description"
         ],
         "properties": {
@@ -26435,9 +26272,6 @@
             "type": "boolean"
           },
           "protected": {
-            "type": "boolean"
-          },
-          "raw": {
             "type": "boolean"
           },
           "value": {

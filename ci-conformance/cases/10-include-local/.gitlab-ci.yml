@@ -1,5 +1,0 @@
-include:
-  - local: ci/templates.yml
-  - ci/jobs.yml
-lint:
-  variables: { STRICT: "1" }

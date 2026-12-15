@@ -2,8 +2,6 @@
 //! call, mapped onto Forgust's own services. Project ids are numeric or the
 //! URL-encoded path (`group%2Fproject`); lists page with `page`/`per_page` and
 //! answer with `Link`, `X-Page`, `X-Next-Page` (and `X-Total` when known).
-//!
-//! The runner API lives in the same `/api/v4` tree (`crate::ci::runner_api`).
 
 mod awards;
 mod ci;

@@ -7,6 +7,8 @@
 //! the file side (packing or unpacking the workspace's files, as the steps'
 //! user) and the runner the rest (storage and the network).
 
+use std::collections::BTreeMap;
+
 use serde::{Deserialize, Serialize};
 
 use crate::agent::FetchKind;
@@ -60,6 +62,23 @@ pub struct Job {
     /// The server checks the job's own; the runner, those they call.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub action_sources: Vec<String>,
+    /// The job's `outputs:`, evaluated by the agent once the steps ended
+    /// (an output holding a masked value is dropped).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub outputs: Vec<StepVar>,
+    /// The jobs it needs, by key: how each ended and its outputs
+    /// (`needs.<job>.result`, `needs.<job>.outputs.NAME`).
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub needs: BTreeMap<String, Need>,
+}
+
+/// A job another one needs, as that one sees it.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Need {
+    /// `success`, `failure`, `cancelled` or `skipped`, as GitHub says.
+    pub result: String,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub outputs: BTreeMap<String, String>,
 }
 
 /// Most functions a job pulls from registries (distinct references, nested
@@ -155,7 +174,7 @@ pub struct EnvVar {
     #[serde(default)]
     pub masked: bool,
     /// A file variable: the agent writes `value` to a file of its own and
-    /// sets the variable to that file's path (as gitlab-runner does).
+    /// sets the variable to that file's path.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub file: bool,
 }
@@ -449,7 +468,23 @@ pub const WORKFLOW_REPORTS: &[(&str, &str, &str)] = &[
     ("coverage", "coverage_report", "coverage.xml.gz"),
     ("dotenv", "dotenv", ".env.gz"),
     ("scip", "scip", "index.scip.gz"),
+    // security findings (GitLab's JSON or SARIF), as `.gitlab-ci.yml` uploads them
+    ("sast", "sast", "sast.json.gz"),
+    ("secret-detection", "secret_detection", "secret-detection.json.gz"),
+    ("dependency-scanning", "dependency_scanning", "dependency-scanning.json.gz"),
+    ("container-scanning", "container_scanning", "container-scanning.json.gz"),
 ];
+
+/// The reports only Forgust's own pipelines (AI review, the Smart View)
+/// upload, in the same shape: a project's workflow can't name them, and the
+/// server refuses them from any other pipeline.
+pub const BUILTIN_REPORTS: &[(&str, &str, &str)] =
+    &[("smart_view", "smart_view", "smart-view.json.gz"), ("ai_review", "ai_review", "ai-review.json.gz")];
+
+/// The name the runner uploads a report of `file_type` under.
+pub fn report_file_name(file_type: &str) -> &'static str {
+    WORKFLOW_REPORTS.iter().chain(BUILTIN_REPORTS).find(|(_, t, _)| *t == file_type).map_or("report.gz", |(_, _, name)| name)
+}
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Report {
@@ -471,6 +506,36 @@ pub struct Checkout {
     /// Shallow fetch depth; `None` for the full history.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub depth: Option<u32>,
+    /// Fetch the Git LFS files too (`git lfs pull`, the image needs git-lfs).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub lfs: bool,
+    /// Where the job token is sent (`http.<base>.extraHeader`): the forge's
+    /// URL, so its other projects (submodules) get it and other hosts don't;
+    /// without it, the clone URL only.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub base: Option<String>,
+    /// Check out the submodules too: `normal` (their first level) or `recursive`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub submodules: Option<Submodules>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Submodules {
+    Normal,
+    Recursive,
+}
+
+impl Submodules {
+    /// `true`, `false` or `recursive`, as `actions/checkout` takes it.
+    pub fn parse(s: &str) -> Result<Option<Self>, String> {
+        match s.trim() {
+            "true" => Ok(Some(Self::Normal)),
+            "recursive" => Ok(Some(Self::Recursive)),
+            "false" => Ok(None),
+            other => Err(format!("`submodules: {other}`: expected true, false or recursive")),
+        }
+    }
 }
 
 /// How a `run:` script is started (`sh -e` by default).
@@ -555,6 +620,9 @@ mod tests {
                         sha: "abc".into(),
                         git_ref: "refs/heads/main".into(),
                         depth: Some(20),
+                        lfs: false,
+                        base: None,
+                        submodules: None,
                     }),
                     env: vec![],
                     working_directory: None,
@@ -580,6 +648,8 @@ mod tests {
             ],
             registry_credentials: vec![],
             action_sources: vec![],
+            outputs: vec![],
+            needs: Default::default(),
         }
     }
 

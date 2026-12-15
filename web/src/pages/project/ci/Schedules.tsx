@@ -246,6 +246,14 @@ function ScheduleRow({
           )}
           <span aria-hidden>·</span>
           <span>runs as {s.owner_username ?? "nobody"}</span>
+          {s.workflow_file && (
+            <>
+              <span aria-hidden>·</span>
+              <span>
+                from <Link to={refLink(ctx.web, "blob", s.ref, s.workflow_file)}>{s.workflow_file}</Link>
+              </span>
+            </>
+          )}
           {runs.length > 0 && (
             <>
               <span aria-hidden>·</span>
@@ -265,15 +273,20 @@ function ScheduleRow({
         <button className="btn small" onClick={onPlay}>
           <Play size={13} /> Run now
         </button>
-        <button className="btn small" onClick={onToggle}>
-          {s.active ? <Pause size={13} /> : <RotateCw size={13} />} {s.active ? "Pause" : "Resume"}
-        </button>
-        <button className="icon-btn" aria-label="Edit schedule" title="Edit" onClick={onEdit}>
-          <Pencil size={15} />
-        </button>
-        <button className="icon-btn" aria-label="Delete schedule" title="Delete" onClick={onRemove}>
-          <Trash2 size={15} />
-        </button>
+        {/* a workflow file's: changed in that file only */}
+        {!s.workflow_file && (
+          <>
+            <button className="btn small" onClick={onToggle}>
+              {s.active ? <Pause size={13} /> : <RotateCw size={13} />} {s.active ? "Pause" : "Resume"}
+            </button>
+            <button className="icon-btn" aria-label="Edit schedule" title="Edit" onClick={onEdit}>
+              <Pencil size={15} />
+            </button>
+            <button className="icon-btn" aria-label="Delete schedule" title="Delete" onClick={onRemove}>
+              <Trash2 size={15} />
+            </button>
+          </>
+        )}
       </div>
     </article>
   );

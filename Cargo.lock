@@ -2467,22 +2467,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "forgust-ci-config"
-version = "0.12.0"
-dependencies = [
- "async-trait",
- "globset",
- "indexmap 2.14.2",
- "regex",
- "saphyr",
- "saphyr-parser",
- "serde",
- "serde_json",
- "thiserror 2.0.21",
- "tokio",
-]
-
-[[package]]
 name = "forgust-db"
 version = "0.12.0"
 dependencies = [
@@ -2509,6 +2493,9 @@ dependencies = [
 [[package]]
 name = "forgust-expr"
 version = "0.12.0"
+dependencies = [
+ "regex",
+]
 
 [[package]]
 name = "forgust-func"
@@ -2630,7 +2617,6 @@ dependencies = [
  "figment",
  "flate2",
  "forgust-assay",
- "forgust-ci-config",
  "forgust-db",
  "forgust-oci",
  "forgust-reviewer",
@@ -2738,11 +2724,13 @@ dependencies = [
 name = "forgust-workflows"
 version = "0.12.0"
 dependencies = [
+ "chrono-tz",
  "forgust-expr",
  "forgust-func",
  "forgust-runner-protocol",
  "globset",
  "indexmap 2.14.2",
+ "regex",
  "saphyr",
  "saphyr-parser",
  "serde",

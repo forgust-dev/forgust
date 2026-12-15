@@ -18,7 +18,7 @@ const KINDS: { value: S["RefKind"]; label: string }[] = [
 ];
 
 
-/** A project's CI over the period: pipelines, jobs, stages, runner wait, artifacts. */
+/** A project's CI over the period: pipelines, jobs, runner wait, artifacts. */
 export function CiTab({ scope, days }: { scope: Scope; days: Period }) {
   const [params, setParams] = useSearchParams();
   const kind = KINDS.find((k) => k.value === params.get("ref"))?.value ?? "all";
@@ -103,7 +103,7 @@ export function CiTab({ scope, days }: { scope: Scope; days: Period }) {
                       {c.failing.map((j) => (
                         <div className="item small" role="row" key={j.name}>
                           <span className="grow ellipsis" role="cell">
-                            <span className="mono-ish">{j.name}</span> <span className="faint">{j.stage}</span>
+                            <span className="mono-ish">{j.name}</span>
                           </span>
                           <span className="muted" role="cell">
                             {j.failed} of {j.runs} failed{j.allowed_failures ? ` · ${j.allowed_failures} allowed` : ""}
@@ -122,9 +122,6 @@ export function CiTab({ scope, days }: { scope: Scope; days: Period }) {
                     format={span}
                     rows={c.slowest.map((j) => ({ key: j.name, label: <span className="mono-ish">{j.name}</span>, value: j.duration.p50 ?? 0 }))}
                   />
-                </Card>
-                <Card title="Stages">
-                  <Distribution label="Stages, median duration" format={span} rows={c.stages.map((s) => ({ key: s.stage, label: s.stage, value: s.duration.p50 ?? 0 }))} />
                 </Card>
                 {c.phases.length > 0 && (
                   <Card title="Forgust runner phases">
@@ -158,7 +155,7 @@ export function CiTab({ scope, days }: { scope: Scope; days: Period }) {
                 {scope.ctx && <CriticalPath ctx={scope.ctx} iid={c.latest_default_pipeline_iid} />}
               </div>
               <p className="small faint" style={{ margin: 0 }}>
-                Forgust&apos;s own pipelines (dependency updates, scanners, AI review) and child pipelines are not counted; a retried job counts by its latest attempt. Job logs are
+                Forgust&apos;s own pipelines (dependency updates, scanners, AI review) are not counted; a retried job counts by its latest attempt. Job logs are
                 not counted in the artifacts.
               </p>
             </>
