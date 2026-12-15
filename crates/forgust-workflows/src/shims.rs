@@ -43,7 +43,7 @@ const TABLE: [Def; 6] = [
     Def {
         shim: Shim::Checkout,
         name: "actions/checkout",
-        inputs: &["fetch-depth"],
+        inputs: &["fetch-depth", "lfs", "submodules"],
         neutral: &["persist-credentials", "clean", "show-progress", "set-safe-directory"],
         title: "Checkout",
     },
@@ -195,7 +195,21 @@ impl Planner<'_> {
                         }
                     }
                 };
-                Some(Planned::Step(StepKind::Checkout(self.checkout(depth)), title))
+                let lfs = match input("lfs") {
+                    None => false,
+                    Some(t) => self.render(t, combo)?.trim() == "true",
+                };
+                let submodules = match input("submodules") {
+                    None => None,
+                    Some(t) => match proto::Submodules::parse(&self.render(t, combo)?) {
+                        Ok(s) => s,
+                        Err(e) => {
+                            self.errs.push(Error::invalid(t.pos, &t.path, e));
+                            return None;
+                        }
+                    },
+                };
+                Some(Planned::Step(StepKind::Checkout(self.checkout(depth, lfs, submodules)), title))
             }
             Shim::Cache | Shim::CacheRestore | Shim::CacheSave => {
                 let (Some(key), Some(paths)) = (input("key"), input("path")) else {

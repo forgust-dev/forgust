@@ -1,0 +1,16 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE ci_runners SET public_key = $2, key_registered_at = now(),\n                               token_hash = $3, token_last4 = ''\n         WHERE id = $1",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Int8",
+        "Bytea",
+        "Bytea"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "891f734b3d04d8d0439eff000304594420b12864eb480279f98401d27d3b3e43"
+}

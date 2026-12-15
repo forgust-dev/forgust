@@ -323,7 +323,8 @@ impl Transfers {
         }
         let (Some(scope), false) = (scope, c.fallback_keys.is_empty()) else { return Ok(None) };
         let (cache, project, prefixes) = (self.cache.clone(), job.project_id, c.fallback_keys.clone());
-        let found = tokio::task::spawn_blocking(move || cache.fallback(project, &prefixes, scope)).await?;
+        let scope = scope.to_owned();
+        let found = tokio::task::spawn_blocking(move || cache.fallback(project, &prefixes, &scope)).await?;
         Ok(found.map(|(key, p)| (key, p, "this host", TransferOutcome::HitHost)))
     }
 
@@ -708,14 +709,16 @@ fn split_artifacts(tar_path: &Path, a: &Artifacts, tmp: &Path) -> Result<Vec<Out
     for ((file_type, _), g) in reports.iter().zip(gz) {
         if let Some((mut w, path, files)) = g {
             w.flush()?;
-            out.push(Output { file_type: file_type.clone(), file_format: "gzip", filename: report_name(file_type), path, files });
+            out.push(Output {
+                file_type: file_type.clone(),
+                file_format: "gzip",
+                filename: forgust_runner_protocol::job::report_file_name(file_type),
+                path,
+                files,
+            });
         }
     }
     Ok(out)
-}
-
-fn report_name(file_type: &str) -> &'static str {
-    forgust_runner_protocol::job::WORKFLOW_REPORTS.iter().find(|(_, t, _)| *t == file_type).map_or("report.gz", |(_, _, name)| name)
 }
 
 fn zip_time(unix: i64) -> Option<zip::DateTime> {

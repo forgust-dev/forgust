@@ -682,7 +682,9 @@ async fn inbox_and_a_switch_per_kind_and_channel(pool: sqlx::PgPool) {
     assert_eq!(dev.ok_post(&format!("{inbox}/read"), json!({})).await["unread"], 0);
 
     // a pipeline that fails tells who started it and the author of its merge request
-    std::fs::write(work.join(".gitlab-ci.yml"), "job:\n  script: x\n  secrets:\n    DB: {vault: db/pw}\n").unwrap();
+    let broken = "on: [push, merge_request]\njobs:\n  job:\n    image: alpine\n    stepz: []\n";
+    std::fs::create_dir_all(work.join(".forgust/workflows")).unwrap();
+    std::fs::write(work.join(".forgust/workflows/ci.yml"), broken).unwrap();
     must(git(&work, &["add", "."]).await);
     must(git(&work, &["commit", "-qm", "ci"]).await);
     must(git(&work, &["push", "-q", &srv.http_url("olivia", REPO), "feature"]).await);
@@ -1055,7 +1057,7 @@ async fn project_attention(pool: sqlx::PgPool) {
 
     // main's latest pipeline failed; a high finding on the default branch; production waits on
     // a manual job; a schedule whose last run is that failed pipeline
-    let failed: i64 = sqlx::query_scalar("INSERT INTO ci_pipelines (project_id, iid, ref, sha, source, status) VALUES ($1, 1000, 'main', 'abc', 'push', 'failed') RETURNING id")
+    let failed: i64 = sqlx::query_scalar("INSERT INTO ci_pipelines (project_id, iid, ref, sha, source, status, workflow, workflow_file) VALUES ($1, 1000, 'main', 'abc', 'push', 'failed', 'ci', '.forgust/workflows/ci.yml') RETURNING id")
         .bind(proj)
         .fetch_one(db)
         .await
@@ -1143,30 +1145,30 @@ async fn project_attention(pool: sqlx::PgPool) {
     assert_eq!((&a["findings"], &a["assigned_issues"], &a["review_requests"]), (&json!(null), &json!(0), &json!(0)));
 }
 
-/// A branch's pipeline is its own: neither a child pipeline started after it (the Pipelines page
-/// lists it under its parent) nor one Forgust ran itself (the Smart View) stands for the branch,
-/// on the Overview (the list without children), in the menu's note or on the Branches page.
+/// A branch's pipeline is its own: one Forgust ran itself (the Smart View) doesn't stand for the
+/// branch, in the list of the branch's pipelines, in the menu's note or on the Branches page.
 #[sqlx::test(migrator = "forgust_db::MIGRATOR")]
 async fn a_branch_pipeline_is_its_own(pool: sqlx::PgPool) {
     let srv = TestServer::start(pool).await;
     let (_owner, dev, _rep, proj, _work) = setup(&srv).await;
-    // main's scheduled pipeline failed, then its child passed, then the Smart View's run passed
-    for (iid, source, status) in [(1000, "schedule", "failed"), (1001, "parent_pipeline", "success"), (1002, "smart_view", "success")] {
-        sqlx::query("INSERT INTO ci_pipelines (project_id, iid, ref, sha, source, status) VALUES ($1, $2, 'main', 'abc', $3, $4)")
-            .bind(proj)
-            .bind(iid)
-            .bind(source)
-            .bind(status)
-            .execute(&srv.state.db)
-            .await
-            .unwrap();
+    // main's scheduled pipeline failed, then the Smart View's run passed
+    for (iid, source, status) in [(1000, "schedule", "failed"), (1002, "smart_view", "success")] {
+        sqlx::query(
+            "INSERT INTO ci_pipelines (project_id, iid, ref, sha, source, status, workflow, workflow_file)
+             VALUES ($1, $2, 'main', 'abc', $3, $4, 'ci', '.forgust/workflows/ci.yml')",
+        )
+        .bind(proj)
+        .bind(iid)
+        .bind(source)
+        .bind(status)
+        .execute(&srv.state.db)
+        .await
+        .unwrap();
     }
     let first = |v: serde_json::Value| (v[0]["iid"].as_i64(), v[0]["status"].as_str().map(str::to_owned));
     let list = format!("/api/v1/projects/{proj}/pipelines?ref=main&per_page=1");
-    // the list holds the child, for the Pipelines page to put it under its parent
-    assert_eq!(first(dev.ok_get(&list).await), (Some(1001), Some("success".to_owned())));
-    // without the children, main's own latest: the parent, which failed
-    assert_eq!(first(dev.ok_get(&format!("{list}&children=false")).await), (Some(1000), Some("failed".to_owned())));
+    // main's own latest: the scheduled one, which failed
+    assert_eq!(first(dev.ok_get(&list).await), (Some(1000), Some("failed".to_owned())));
     // the menu's note and the Branches page say so too
     assert_eq!(dev.ok_get(&format!("/api/v1/projects/{proj}/attention")).await["default_branch_failed"], true);
     let branches = dev.ok_get(&format!("/api/v1/projects/{proj}/repository/branches?details=true")).await;

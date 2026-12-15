@@ -160,51 +160,16 @@ pub fn project_path(kind: Kind, base_url: &str, input: &str) -> Option<String> {
     valid.then_some(out)
 }
 
-/// CI features outside the supported subset, found in a `.gitlab-ci.yml`.
-pub fn ci_warnings(yaml: &str) -> Vec<String> {
-    let mut out = Vec::new();
-    // includes are resolved when a pipeline runs; the parser alone cannot load them
-    let parsed = match forgust_ci_config::parse(yaml) {
-        Err(forgust_ci_config::ConfigError::Include(_)) | Ok(_) => None,
-        Err(e) => Some(e.to_string()),
-    };
-    let mut seen = std::collections::BTreeSet::new();
-    for line in yaml.lines() {
-        let t = line.trim_start();
-        let indented = t.len() != line.len();
-        let key = t.trim_start_matches("- ").split(':').next().unwrap_or("").trim();
-        let msg = match key {
-            "secrets" if indented => "CI jobs use `secrets` (Vault and other secret managers), which is not supported; `id_tokens` is.",
-            "pages" if !indented => {
-                "The `pages` job publishes a static site: Forgust serves it when the instance has a Pages domain (`pages.domain`) and the project is public."
-            }
-            "template" if indented => {
-                "The CI configuration includes GitLab's templates, which are not bundled here: copy them into the project."
-            }
-            "component" if indented => {
-                "The CI configuration includes CI/CD components: they are read from projects on this server, so import (or mirror) the component projects too."
-            }
-            "kubernetes" if indented => "CI jobs use `environment:kubernetes`, which is not supported.",
-            _ => "",
-        };
-        if !msg.is_empty() {
-            seen.insert(msg);
-        }
-        if t.contains("$CI_REGISTRY") || t.contains("${CI_REGISTRY") {
-            seen.insert("CI jobs use the container registry ($CI_REGISTRY): it works here too, but images already on GitLab are not copied (push them again, or skopeo copy --all).");
-        }
-    }
-    // the parser stops at its first complaint; keep it when the scan did not say the same
-    if let Some(e) = parsed {
-        let said = ["secrets", "pages", "template", "component", "kubernetes", "include"]
-            .iter()
-            .any(|k| e.contains(k) && seen.iter().any(|m| m.contains(k)));
-        if !said {
-            out.push(format!("CI configuration: {e}"));
-        }
-    }
-    out.extend(seen.into_iter().map(String::from));
-    out
+/// The warning for a project whose CI is a `.gitlab-ci.yml`: it doesn't run
+/// here.
+pub const GITLAB_CI_WARNING: &str =
+    "The project's .gitlab-ci.yml does not run here: pipelines come from workflows in .forgust/workflows, to write for it.";
+
+/// The warning for `n` GitHub Actions (or Gitea, Forgejo Actions) workflow files.
+pub fn actions_warning(n: i64) -> String {
+    format!(
+        "{n} Actions workflow file(s) do not run here as they are: pipelines come from workflows in .forgust/workflows, whose format is close to theirs."
+    )
 }
 
 // ------------------------------------------------------------------ the job
@@ -1348,7 +1313,6 @@ impl<'a> Runner<'a> {
                     variable_type: if v.variable_type == "file" { "file" } else { "env_var" },
                     protected: v.protected,
                     masked: v.masked,
-                    raw: v.raw,
                     description: &v.description,
                 },
             )
@@ -1699,19 +1663,6 @@ fn api(e: crate::error::ApiError) -> SourceError {
 
 #[cfg(test)]
 mod tests {
-    #[test]
-    fn ci_warnings_find_unsupported_features() {
-        let yaml = "include:\n  - template: Auto-DevOps.gitlab-ci.yml\n  - component: gitlab.com/org/c/build@1\ndeploy:\n  script: [echo]\n  environment: production\n  secrets:\n    X: {vault: a/b}\n  image: $CI_REGISTRY_IMAGE:latest\npages:\n  script: [echo]\n";
-        let w = super::ci_warnings(yaml);
-        assert!(!w.iter().any(|m| m.contains("`environment`")), "environments are supported: {w:?}");
-        assert!(w.iter().any(|m| m.contains("secrets")), "{w:?}");
-        assert!(w.iter().any(|m| m.contains("Pages")), "{w:?}");
-        assert!(w.iter().any(|m| m.contains("registry")), "{w:?}");
-        assert!(w.iter().any(|m| m.contains("templates")), "{w:?}");
-        assert!(w.iter().any(|m| m.contains("components")), "{w:?}");
-        assert!(super::ci_warnings("build:\n  script: [make]\n").is_empty());
-    }
-
     #[test]
     fn project_paths() {
         let p = |s: &str, b: &str, i: &str| super::project_path(super::Kind::parse(s).unwrap(), b, i);

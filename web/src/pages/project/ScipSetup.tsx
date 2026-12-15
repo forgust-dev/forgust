@@ -5,7 +5,7 @@ import type { Ctx } from "./Project";
 
 /**
  * How to make code navigation exact: a CI job that uploads a SCIP index of the code
- * (`artifacts:reports:scip`), one per indexer, for `.gitlab-ci.yml` or `.forgust/workflows`.
+ * (`artifacts:reports:scip`), one per indexer, as a workflow of `.forgust/workflows`.
  */
 
 type Indexer = { key: string; name: string; languages: string[]; image: string; steps: string[] };
@@ -29,22 +29,22 @@ const INDEXERS: Indexer[] = [
   { key: "go", name: "Go", languages: ["Go"], image: "golang:1.23", steps: ["go install github.com/sourcegraph/scip-go/cmd/scip-go@latest", "scip-go"] },
 ];
 
-type Syntax = "gitlab" | "workflows";
-
-/** The job, in either CI file: they differ in their head, how a step and the expiry are written, and indentation. */
-function snippet(ix: Indexer, syntax: Syntax, project: string): string {
-  const gitlab = syntax === "gitlab";
-  const pad = gitlab ? "  " : "    ";
-  const head = gitlab ? ["code-nav:"] : ["name: code-nav", "on:", "  push:", "  merge_request:", "jobs:", "  scip:"];
+/** The workflow, `.forgust/workflows/code-nav.yml`. */
+function snippet(ix: Indexer, project: string): string {
   return [
-    ...head,
-    `${pad}image: ${ix.image}`,
-    `${pad}${gitlab ? "script" : "steps"}:`,
-    ...ix.steps.map((s) => `${pad}  - ${gitlab ? "" : "run: "}${s.replace("{project}", project)}`),
-    `${pad}artifacts:`,
-    `${pad}  ${gitlab ? "expire_in" : "expire-in"}: 30 days`,
-    `${pad}  reports:`,
-    `${pad}    scip: index.scip`,
+    "name: code-nav",
+    "on:",
+    "  push:",
+    "  merge_request:",
+    "jobs:",
+    "  scip:",
+    `    image: ${ix.image}`,
+    "    steps:",
+    ...ix.steps.map((s) => `      - run: ${s.replace("{project}", project)}`),
+    "    artifacts:",
+    "      expire-in: 30 days",
+    "      reports:",
+    "        scip: index.scip",
   ].join("\n");
 }
 
@@ -53,10 +53,9 @@ export const indexerFor = (language?: string | null) => INDEXERS.find((ix) => la
 
 export function ScipSetup({ ctx, language, onClose }: { ctx: Ctx; language: string | null; onClose: () => void }) {
   const [key, setKey] = useState(indexerFor(language)?.key ?? INDEXERS[0].key);
-  const [syntax, setSyntax] = useState<Syntax>("gitlab");
   const [copied, copy] = useCopy();
   const ix = INDEXERS.find((i) => i.key === key) ?? INDEXERS[0];
-  const text = snippet(ix, syntax, ctx.p.path);
+  const text = snippet(ix, ctx.p.path);
   return (
     <FormDialog open onClose={onClose} title="Make code navigation exact">
       <div className="stack" style={{ gap: 8 }}>
@@ -65,15 +64,9 @@ export function ScipSetup({ ctx, language, onClose }: { ctx: Ctx; language: stri
           latest index for the files it did not change.
         </span>
         <FilterTabs label="Language" value={key} onChange={setKey} options={INDEXERS.map((i) => ({ value: i.key, label: i.name }))} />
-        <FilterTabs<Syntax>
-          label="CI file"
-          value={syntax}
-          onChange={setSyntax}
-          options={[
-            { value: "gitlab", label: ".gitlab-ci.yml" },
-            { value: "workflows", label: ".forgust/workflows/code-nav.yml" },
-          ]}
-        />
+        <span className="small">
+          In <code>.forgust/workflows/code-nav.yml</code>:
+        </span>
         <pre className="markdown" style={{ margin: 0 }}>
           <code>{text}</code>
         </pre>

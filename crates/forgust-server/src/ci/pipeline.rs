@@ -1,14 +1,14 @@
-//! Pipelines: creation from `.gitlab-ci.yml` and the job state machine.
+//! Pipelines: creation from `.forgust/workflows` and the job state machine.
 //!
 //! Every state change goes through [`process`], which locks the pipeline's jobs,
 //! moves `created` jobs whose prerequisites are done to `pending` (or `manual`,
 //! or `skipped`), enqueues pending jobs for runners, and recomputes the
 //! pipeline status. It is idempotent: calling it again changes nothing.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashSet;
 
 use anyhow::Context;
-use forgust_db::ci::{Build, NewBuild, NewPipeline};
+use forgust_db::ci::{Build, NewBuild};
 
 use crate::events::Event;
 use crate::state::AppState;
@@ -44,10 +44,12 @@ pub struct Trigger<'a> {
     pub schedule_id: Option<i64>,
     /// Extra variables (web form, API, schedule), stored encrypted.
     pub variables: Vec<(String, String)>,
-    /// A downstream pipeline: the `trigger` job that starts it.
-    pub upstream: Option<Upstream>,
-    /// A config Forgust writes itself (built-in Renovate, scanners), instead of the repository's.
+    /// A workflow Forgust writes itself (built-in Renovate, scanners, AI
+    /// review, the Smart View), instead of the repository's workflows.
     pub config: Option<String>,
+    /// The merge request was reopened: its workflows run with the
+    /// `reopened` action.
+    pub reopened: bool,
 }
 
 /// A pipeline Forgust runs itself (built-in Renovate, security scans, AI review, the Smart View's maps): instance
@@ -66,7 +68,7 @@ pub fn is_system(source: &str) -> bool {
 
 impl<'a> Trigger<'a> {
     /// A branch pipeline of `sha`: no previous commit, merge request, schedule,
-    /// variables, upstream or config of Forgust's (set those that apply).
+    /// variables or config of Forgust's (set those that apply).
     pub fn new(project_id: i64, git_ref: &'a str, sha: &'a str, source: &'a str, user_id: Option<i64>) -> Self {
         Trigger {
             project_id,
@@ -79,18 +81,10 @@ impl<'a> Trigger<'a> {
             merge_request_id: None,
             schedule_id: None,
             variables: Vec::new(),
-            upstream: None,
             config: None,
+            reopened: false,
         }
     }
-}
-
-/// Where a downstream pipeline comes from.
-pub struct Upstream {
-    pub build_id: i64,
-    pub pipeline_id: i64,
-    /// A child pipeline's config (its includes), instead of the repository's.
-    pub config: Option<String>,
 }
 
 /// Whether `branch` matches a protected-branch rule of the project.
@@ -103,69 +97,24 @@ pub async fn ref_is_protected(state: &AppState, project_id: i64, git_ref: &str, 
     Ok(rules.iter().any(|r| r.matches(git_ref)))
 }
 
-/// The stored job: the planned job plus the global variables it inherits.
-#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
-pub struct StoredSpec {
-    #[serde(flatten)]
-    pub job: forgust_ci_config::Job,
-    /// Top-level YAML variables (after `inherit:variables` and workflow rules).
-    #[serde(default)]
-    pub global_variables: forgust_ci_config::IndexMap<String, String>,
-    #[serde(default)]
-    pub raw_globals: Vec<String>,
-}
-
-impl StoredSpec {
-    pub fn of(build: &Build) -> anyhow::Result<StoredSpec> {
-        // from a reference: no copy of the whole job (scripts, variables) first
-        Ok(<StoredSpec as serde::Deserialize>::deserialize(&build.spec)?)
-    }
-}
-
 /// Result of [`create`].
 #[derive(Debug)]
 pub enum Created {
-    Pipeline(i64),
-    /// `.forgust/workflows`: one pipeline per workflow the event triggered.
+    /// One pipeline per workflow the event triggered.
     Pipelines(Vec<i64>),
-    /// No CI config file at this commit.
+    /// No workflow file at this commit.
     NoConfig,
-    /// The rules left nothing to run (`workflow:rules`, or no job matched).
+    /// No workflow runs for this event, or none could start.
     Skipped(String),
 }
 
 impl Created {
     pub fn id(&self) -> Option<i64> {
         match self {
-            Created::Pipeline(id) => Some(*id),
             Created::Pipelines(ids) => ids.first().copied(),
             _ => None,
         }
     }
-}
-
-async fn read_config(state: &AppState, project_id: i64, sha: &str, path: &str) -> anyhow::Result<Option<Result<String, String>>> {
-    match state.storage.blob(project_id, sha, path, 1 << 20).await {
-        Ok(b) if b.truncated => Ok(Some(Err(format!("{path} is larger than 1 MB")))),
-        Ok(b) => Ok(Some(String::from_utf8(b.data).map_err(|_| format!("{path} is not UTF-8")))),
-        Err(forgust_storage::StorageError::PathNotFound(_)) => Ok(None),
-        Err(e) => Err(e.into()),
-    }
-}
-
-fn uses_changes(cfg: &forgust_ci_config::Config) -> bool {
-    let rule = |r: &forgust_ci_config::Rule| r.changes.is_some();
-    cfg.workflow_rules.iter().flatten().any(rule)
-        || cfg.jobs.values().any(|j| {
-            j.rules.iter().flatten().any(rule)
-                || j.only.as_ref().is_some_and(|f| !f.changes.is_empty())
-                || j.except.as_ref().is_some_and(|f| !f.changes.is_empty())
-        })
-}
-
-fn uses_exists(cfg: &forgust_ci_config::Config) -> bool {
-    let rule = |r: &forgust_ci_config::Rule| r.exists.is_some();
-    cfg.workflow_rules.iter().flatten().any(rule) || cfg.jobs.values().any(|j| j.rules.iter().flatten().any(rule))
 }
 
 pub(crate) async fn changed_paths(
@@ -198,35 +147,23 @@ pub(crate) async fn changed_paths(
     Ok(Some(out))
 }
 
-/// Create a pipeline for `t`: read the config (with includes), apply rules,
-/// and insert the jobs. A broken config still makes a (failed) pipeline that
-/// says why.
+/// Create the pipelines of `t`: one per workflow of `.forgust/workflows` the
+/// event starts (or the one Forgust wrote, `t.config`). A commit without
+/// workflows has no CI: `.gitlab-ci.yml` is an ordinary file.
 pub async fn create(state: &AppState, mut t: Trigger<'_>) -> anyhow::Result<Created> {
     // no previous commit: the null id of the commit's own format (64 zeros in a SHA-256 repo)
     t.before_sha = null_as(t.before_sha, t.sha);
-    let settings = forgust_db::ci::settings(&state.db, t.project_id).await?;
-    // a child pipeline's config comes from its trigger job
-    let child_config = t.upstream.as_ref().and_then(|u| u.config.clone());
-    let config_path = match (&t.config, &child_config) {
-        (Some(_), _) => t.source.to_string(),
-        (None, Some(_)) => "child pipeline".to_string(),
-        (None, None) => settings.ci_config_path.clone(),
+    // Forgust's own pipelines are workflows it writes
+    let workflow_files = match &t.config {
+        Some(c) => vec![crate::ci::workflows::File { path: t.source.to_owned(), source: Ok(c.clone()) }],
+        None => crate::ci::workflows::files(state, t.project_id, t.sha).await?,
     };
-    // one source of CI per commit: its workflows when it has any
-    let workflow_files = match (&t.config, &child_config, &t.upstream) {
-        (None, None, None) => crate::ci::workflows::files(state, t.project_id, t.sha).await?,
-        _ => Vec::new(),
-    };
-    let source = match t.config.clone().or(child_config) {
-        Some(c) => Ok(c),
-        None if !workflow_files.is_empty() => Ok(String::new()),
-        None => match read_config(state, t.project_id, t.sha, &settings.ci_config_path).await? {
-            Some(s) => s,
-            None => return Ok(Created::NoConfig),
-        },
-    };
+    if workflow_files.is_empty() {
+        return Ok(Created::NoConfig);
+    }
     // independent: at once
-    let (project, user, mr, mut protected, commit) = tokio::try_join!(
+    let (settings, project, user, mr, mut protected, commit) = tokio::try_join!(
+        async { Ok::<_, anyhow::Error>(forgust_db::ci::settings(&state.db, t.project_id).await?) },
         async { forgust_db::projects::find(&state.db, t.project_id).await?.context("project vanished") },
         async {
             Ok::<_, anyhow::Error>(match t.user_id {
@@ -262,220 +199,19 @@ pub async fn create(state: &AppState, mut t: Trigger<'_>) -> anyhow::Result<Crea
                 None => false,
             };
     }
-
-    if !workflow_files.is_empty() {
-        let setup = crate::ci::workflows::Setup { settings, project, user, mr, protected, commit };
-        return crate::ci::workflows::create(state, &t, workflow_files, setup).await;
-    }
-
-    let info = crate::ci::variables::PipelineInfo {
-        project: &project,
-        git_ref: t.git_ref,
-        tag: t.tag,
-        sha: t.sha,
-        before_sha: t.before_sha,
-        source: t.source,
-        protected,
-        pipeline: None,
-        config_path: &config_path,
-        user: user.as_ref(),
-        commit: commit.as_ref(),
-        mr: mr.as_ref(),
-    };
-    let mut vars = crate::ci::rule_variables(state, &info, &t.variables).await?;
-    if let Some(u) = &t.upstream {
-        vars.insert("CI_PARENT_PIPELINE_ID".into(), u.pipeline_id.to_string());
-    }
-    let resolver = crate::ci::resolver::RepoResolver {
-        state: state.clone(),
-        project_id: t.project_id,
-        sha: t.sha.to_string(),
-        user: user.clone(),
-        vars: vars.clone(),
-    };
-    // config problems make a failed pipeline that says why; internal errors
-    // (database, git) abort instead, so a hiccup never reads as a YAML error
-    let planned: Result<(forgust_ci_config::Config, forgust_ci_config::Plan), String> = match source {
-        Err(e) => Err(e),
-        Ok(source) => match forgust_ci_config::load(&source, &config_path, &resolver).await {
-            Err(e) => Err(e.to_string()),
-            Ok(cfg) => {
-                let changed = if uses_changes(&cfg) { changed_paths(state, &t, mr.as_ref()).await? } else { None };
-                let files = if uses_exists(&cfg) { Some(state.storage.list_paths(t.project_id, t.sha, 100_000).await?.0) } else { None };
-                // `rules:changes:compare_to`: against each ref (merge base), unknown when it does not resolve
-                let mut changed_vs = HashMap::new();
-                for r in cfg.compare_to_refs() {
-                    let r = crate::ci::variables::expand(&r, &vars);
-                    let full = crate::services::edits::qualify(state, t.project_id, &r).await.unwrap_or(r.clone());
-                    if let Some(base) = state.storage.resolve(t.project_id, &full).await? {
-                        let from = state.storage.merge_base(t.project_id, &base, t.sha).await?.unwrap_or(base);
-                        changed_vs.insert(r, state.storage.changed_paths(t.project_id, None, &from, t.sha).await?);
-                    }
-                }
-                // `rules:exists:project`: files of projects the pipeline's user can read
-                let mut files_in = HashMap::new();
-                for (proj, git_ref) in cfg.exists_projects() {
-                    let (proj, git_ref) =
-                        (crate::ci::variables::expand(&proj, &vars), git_ref.map(|g| crate::ci::variables::expand(&g, &vars)));
-                    if let Ok(paths) = resolver.paths_of(&proj, git_ref.as_deref()).await {
-                        files_in.insert(forgust_ci_config::plan::files_key(&proj, git_ref.as_deref()), paths);
-                    }
-                }
-                let ctx = forgust_ci_config::Context {
-                    vars: &vars,
-                    source: t.source,
-                    git_ref: t.git_ref,
-                    tag: t.tag,
-                    changed: changed.as_deref(),
-                    files: files.as_deref(),
-                    changed_vs: Some(&changed_vs),
-                    files_in: Some(&files_in),
-                };
-                match forgust_ci_config::plan::plan(&cfg, &ctx) {
-                    Err(e) => Err(e.to_string()),
-                    Ok(forgust_ci_config::Outcome::Run(plan)) => Ok((cfg, plan)),
-                    Ok(forgust_ci_config::Outcome::Skip(why)) => return Ok(Created::Skipped(why)),
-                }
-            }
-        },
-    };
-    let (plan, errors) = (planned.as_ref().ok(), planned.as_ref().err());
-    let variables_enc = if t.variables.is_empty() { None } else { Some(state.secrets.encrypt_json(&t.variables)?) };
-
-    let mut tx = state.db.begin().await?;
-    let iid = forgust_db::merge_requests::next_iid(&mut *tx, t.project_id, "ci_pipelines").await?;
-    let pipeline_id = forgust_db::ci::insert_pipeline(
-        &mut *tx,
-        NewPipeline {
-            project_id: t.project_id,
-            iid,
-            git_ref: t.git_ref,
-            tag: t.tag,
-            sha: t.sha,
-            before_sha: t.before_sha,
-            source: t.source,
-            protected,
-            merge_request_id: t.merge_request_id,
-            schedule_id: t.schedule_id,
-            user_id: t.user_id,
-            yaml_errors: errors.map(String::as_str),
-            variables_enc: variables_enc.as_deref(),
-            commit_title: commit.as_ref().map(|c| c.subject.as_str()),
-            auto_cancel: plan.map(|(cfg, _)| cfg.auto_cancel.as_str()).unwrap_or("conservative"),
-            auto_cancel_on_job_failure: plan.map(|(cfg, _)| cfg.auto_cancel_on_job_failure.as_str()).unwrap_or("none"),
-            upstream_build_id: t.upstream.as_ref().map(|u| u.build_id),
-            workflow: None,
-        },
-    )
-    .await?;
-    if let Some((cfg, plan)) = plan {
-        for pj in &plan.jobs {
-            // each job carries the global variables it inherits
-            let mut globals: forgust_ci_config::IndexMap<String, String> = cfg
-                .variables
-                .iter()
-                .filter(|(k, _)| pj.job.inherit_variables.as_ref().is_none_or(|keep| keep.contains(k)))
-                .map(|(k, v)| (k.clone(), v.clone()))
-                .collect();
-            for (k, v) in &plan.workflow_variables {
-                globals.insert(k.clone(), v.clone());
-            }
-            // names that take variables are expanded now (environment, resource group)
-            let mut job = pj.job.clone();
-            // (a copy of the pipeline's variables only for the jobs that need one)
-            if job.environment.is_some() || job.resource_group.is_some() {
-                let mut job_vars = vars.clone();
-                for (k, v) in globals.iter().chain(job.variables.iter()) {
-                    job_vars.entry(k.clone()).or_insert_with(|| v.clone());
-                }
-                if let Some(env) = job.environment.as_mut() {
-                    env.name = crate::ci::variables::expand(&env.name, &job_vars);
-                    env.url = env.url.as_deref().map(|u| crate::ci::variables::expand(u, &job_vars));
-                }
-                job.resource_group = job.resource_group.as_deref().map(|g| crate::ci::variables::expand(g, &job_vars));
-            }
-            let spec = StoredSpec { job, global_variables: globals, raw_globals: cfg.raw_variables.clone() };
-            let timeout =
-                pj.job.timeout.as_deref().and_then(parse_duration).unwrap_or(settings.default_timeout_secs as i64).clamp(60, 30 * 86400)
-                    as i32;
-            let retry = pj.job.retry.clone().unwrap_or_default();
-            let mut retry_when = retry.when.clone();
-            retry_when.extend(retry.exit_codes.iter().map(|c| format!("exit_code:{c}")));
-            let build_id = forgust_db::ci::insert_build(
-                &mut *tx,
-                NewBuild {
-                    pipeline_id,
-                    project_id: t.project_id,
-                    name: &pj.name,
-                    stage: &pj.stage,
-                    stage_idx: pj.stage_idx,
-                    status: "created",
-                    when_: &pj.when,
-                    allow_failure: pj.allow_failure,
-                    needs: pj.needs.as_deref(),
-                    spec: &serde_json::to_value(&spec)?,
-                    retry_max: retry.max as i32,
-                    retry_when: &retry_when,
-                    attempt: 1,
-                    tags: &pj.job.tags,
-                    timeout_secs: timeout,
-                    user_id: t.user_id,
-                    resource_group: spec.job.resource_group.as_deref(),
-                },
-            )
-            .await?;
-            if let Some(env) = &spec.job.environment {
-                crate::ci::environments::on_job_created(&mut tx, &project, build_id, env, t.git_ref, t.tag, t.sha, t.user_id).await?;
-            }
-        }
-    }
-    tx.commit().await?;
-    state.events.publish(Event::Pipeline {
-        project_id: t.project_id,
-        pipeline_id,
-        status: if errors.is_some() { "failed".into() } else { "created".into() },
-    });
-    if errors.is_some() {
-        // a configuration that does not load: the pipeline is born failed
-        if let Some(pipeline) = forgust_db::ci::pipeline(&state.db, pipeline_id).await? {
-            crate::services::notify::pipeline_finished(state, &pipeline, "failed").await;
-        }
-    } else {
-        process(state, pipeline_id).await?;
-        if settings.auto_cancel_redundant && !t.tag && matches!(t.source, "push" | "merge_request_event") {
-            auto_cancel_redundant(state, pipeline_id).await?;
-        }
-    }
-    Ok(Created::Pipeline(pipeline_id))
+    let setup = crate::ci::workflows::Setup { settings, project, user, mr, protected, commit };
+    crate::ci::workflows::create(state, &t, workflow_files, setup).await
 }
 
-/// GitLab's auto-cancel of redundant pipelines, run when a pipeline for a new
-/// commit starts: older unfinished pipelines of the branch (same kind) go, by
-/// their own `workflow:auto_cancel:on_new_commit`:
-/// - `conservative` (default): the whole pipeline, unless a job that is not
-///   `interruptible` has started (jobs not started count as interruptible);
-/// - `interruptible`: only its unfinished `interruptible` jobs;
-/// - `none`: nothing.
+/// Auto-cancel of redundant pipelines, run when a pipeline for a new commit
+/// starts (if the project's setting says so): older unfinished pipelines of
+/// the branch (same kind, same workflow) go, unless one of their jobs has
+/// started.
 pub(crate) async fn auto_cancel_redundant(state: &AppState, newer_id: i64) -> anyhow::Result<()> {
     let Some(newer) = forgust_db::ci::pipeline(&state.db, newer_id).await? else { return Ok(()) };
-    for (id, mode) in forgust_db::ci::redundant_pipelines(&state.db, &newer).await? {
-        let builds: Vec<Build> = forgust_db::ci::builds_of_pipeline(&state.db, id).await?.into_iter().filter(|b| !b.retried).collect();
-        let interruptible = |b: &Build| StoredSpec::of(b).is_ok_and(|s| s.job.interruptible);
-        match mode.as_str() {
-            "none" => {}
-            "interruptible" => {
-                for b in builds.iter().filter(|b| interruptible(b) && !is_complete(&b.status)) {
-                    cancel_job(state, b).await?;
-                }
-            }
-            _ => {
-                let pinned = builds.iter().any(|b| b.started_at.is_some() && !interruptible(b));
-                if !pinned {
-                    cancel(state, id).await?;
-                    tracing::info!(pipeline = id, by = newer_id, "redundant pipeline canceled");
-                }
-            }
-        }
+    for id in forgust_db::ci::redundant_pipelines(&state.db, &newer).await? {
+        cancel(state, id).await?;
+        tracing::info!(pipeline = id, by = newer_id, "redundant pipeline canceled");
     }
     Ok(())
 }
@@ -544,6 +280,13 @@ pub async fn process(state: &AppState, pipeline_id: i64) -> anyhow::Result<()> {
     let mut tx = state.db.begin().await?;
     let pipeline = forgust_db::ci::pipeline(&mut *tx, pipeline_id).await?.context("pipeline vanished")?;
     let mut builds = forgust_db::ci::lock_pipeline_builds(&mut tx, pipeline_id).await?;
+    // waiting for its `concurrency` group: nothing starts until it's its turn
+    if pipeline.status == "waiting_for_resource"
+        && builds.iter().all(|b| b.status == "created")
+        && forgust_db::ci::group_waits(&mut *tx, pipeline_id).await?
+    {
+        return Ok(());
+    }
     let mut queued = false;
     let mut changed: Vec<usize> = Vec::new();
 
@@ -570,20 +313,14 @@ pub async fn process(state: &AppState, pipeline_id: i64) -> anyhow::Result<()> {
         for &i in &changed[written..] {
             if builds[i].status == "pending" {
                 let status = admit(state, &mut tx, &builds[i]).await?;
-                builds[i].status = if status == "bridge" { "pending".into() } else { status.to_string() };
+                builds[i].status = status.to_string();
                 queued |= status == "pending";
                 refused |= status == "failed";
                 continue;
             }
             let b = &builds[i];
             if b.status == "scheduled" {
-                let secs = StoredSpec::of(b)
-                    .ok()
-                    .and_then(|s| s.job.start_in)
-                    .as_deref()
-                    .and_then(parse_duration)
-                    .or_else(|| crate::ci::workflows::start_in_secs(b).map(|s| s as i64))
-                    .unwrap_or(0);
+                let secs = crate::ci::workflows::start_in_secs(b).unwrap_or(0) as i64;
                 forgust_db::ci::set_scheduled_at(&mut *tx, b.id, Some(chrono::Utc::now() + chrono::Duration::seconds(secs))).await?;
             }
             forgust_db::ci::set_build_status(&mut *tx, b.id, &b.status, None).await?;
@@ -604,10 +341,6 @@ pub async fn process(state: &AppState, pipeline_id: i64) -> anyhow::Result<()> {
         state.events.publish(Event::JobsQueued { project_id: pipeline.project_id });
     }
     if pipeline_changed {
-        // a downstream pipeline: its `trigger` job (strategy: depend) follows
-        if let Err(e) = Box::pin(crate::ci::bridge::downstream_changed(state, pipeline_id, status)).await {
-            tracing::warn!(pipeline_id, error = %e, "upstream job not updated");
-        }
         // a merge train car: merges when it passed, leaves when it failed
         if let Err(e) = Box::pin(crate::services::merge_train::pipeline_changed(state, pipeline_id, status)).await {
             tracing::warn!(pipeline_id, error = %e, "merge train not advanced");
@@ -620,6 +353,11 @@ pub async fn process(state: &AppState, pipeline_id: i64) -> anyhow::Result<()> {
         crate::ci::on_pipeline_status(state, &pipeline).await;
         // `refs/pipelines/<id>` keeps the commit fetchable while jobs may run
         // (a retry or a played job makes the pipeline active again)
+        if (is_complete(status) || status == "manual")
+            && let Err(e) = Box::pin(crate::ci::workflows::group_moves_on(state, &pipeline)).await
+        {
+            tracing::warn!(pipeline_id, error = %e, "the next pipeline of the group not started");
+        }
         if is_complete(status) {
             crate::services::notify::pipeline_finished(state, &pipeline, status).await;
             // findings are resolved by the default branch's scans only: not a
@@ -638,8 +376,7 @@ pub async fn process(state: &AppState, pipeline_id: i64) -> anyhow::Result<()> {
 /// A job is ready to run (its prerequisites are done, or it was played or its
 /// delay passed): queue it for a runner, unless its user may not deploy to
 /// its protected environment (it fails), its resource group is busy (it
-/// waits), or it is a `trigger` job (it starts its downstream pipeline).
-/// Writes the status and returns it.
+/// waits). Writes the status and returns it.
 pub async fn admit(state: &AppState, tx: &mut sqlx::PgConnection, b: &Build) -> anyhow::Result<&'static str> {
     if !crate::ci::environments::may_deploy(state, b).await? {
         forgust_db::ci::set_build_status(&mut *tx, b.id, "failed", Some("protected_environment_failure")).await?;
@@ -659,10 +396,6 @@ pub async fn admit(state: &AppState, tx: &mut sqlx::PgConnection, b: &Build) -> 
         }
     }
     forgust_db::ci::set_build_status(&mut *tx, b.id, "pending", None).await?;
-    if StoredSpec::of(b).is_ok_and(|s| s.job.trigger.is_some()) {
-        state.jobs.enqueue(&mut *tx, crate::jobs::StartBridge { build_id: b.id }.request()).await?;
-        return Ok("bridge");
-    }
     forgust_db::ci::enqueue(&mut *tx, b.id).await?;
     Ok("pending")
 }
@@ -677,8 +410,7 @@ pub async fn start_waiting(state: &AppState, build_id: i64) -> anyhow::Result<()
     }
     let status = admit(state, &mut tx, &b).await?;
     tx.commit().await?;
-    let shown = if status == "bridge" { "pending" } else { status };
-    crate::ci::hooks::announce(state, &b, shown).await;
+    crate::ci::hooks::announce(state, &b, status).await;
     if status == "pending" {
         state.events.publish(Event::JobsQueued { project_id: b.project_id });
     }
@@ -693,10 +425,7 @@ pub async fn start_waiting(state: &AppState, build_id: i64) -> anyhow::Result<()
 /// The status a `created` job moves to, or None while it must wait.
 fn next_status(builds: &[Build], i: usize) -> Option<&'static str> {
     let b = &builds[i];
-    let deps: Vec<&Build> = match &b.needs {
-        Some(names) => builds.iter().filter(|o| names.contains(&o.name)).collect(),
-        None => builds.iter().filter(|o| o.stage_idx < b.stage_idx).collect(),
-    };
+    let deps: Vec<&Build> = builds.iter().filter(|o| b.needs.contains(&o.name)).collect();
     // wait for every prerequisite (an optional manual job does not block)
     if !deps.iter().all(|d| is_complete(&d.status) || (d.status == "manual" && d.allow_failure)) {
         return None;
@@ -750,6 +479,12 @@ pub fn pipeline_status<'a>(builds: impl IntoIterator<Item = &'a Build>) -> &'sta
     "success"
 }
 
+/// A job's retry rules as a build keeps them, which [`should_retry`] reads:
+/// the reasons, then `exit_code:N` for each exit code.
+pub fn retry_rules(when: &[String], exit_codes: &[i32]) -> Vec<String> {
+    when.iter().cloned().chain(exit_codes.iter().map(|c| format!("exit_code:{c}"))).collect()
+}
+
 /// GitLab's automatic retry rules: the failure reason matches `retry:when`
 /// (default `always` unless `exit_codes` is set), or the exit code matches.
 pub fn should_retry(rules: &[String], reason: &str, exit_code: Option<i32>) -> bool {
@@ -796,19 +531,6 @@ pub async fn cancel(state: &AppState, pipeline_id: i64) -> anyhow::Result<()> {
         if *s == "canceled" {
             Box::pin(crate::ci::keywords::release_resource(state, b.id)).await?;
         }
-        cancel_downstream(state, b, s).await?;
-    }
-    Ok(())
-}
-
-/// A bridge being canceled has no runner to report back: cancel its downstream
-/// pipeline, whose end ends the bridge (`bridge::downstream_changed`).
-async fn cancel_downstream(state: &AppState, b: &Build, status: &str) -> anyhow::Result<()> {
-    if status == "canceling"
-        && StoredSpec::of(b).is_ok_and(|s| s.job.trigger.is_some())
-        && let Some(down) = forgust_db::ci::downstream_of(&state.db, b.id).await?
-    {
-        Box::pin(cancel(state, down)).await?;
     }
     Ok(())
 }
@@ -839,7 +561,7 @@ pub async fn cancel_job(state: &AppState, build: &Build) -> anyhow::Result<()> {
     if status == "canceled" {
         Box::pin(crate::ci::keywords::release_resource(state, b.id)).await?;
     }
-    cancel_downstream(state, &b, status).await
+    Ok(())
 }
 
 /// A job ended (runner report, payload failure, stuck-job sweep): record it if
@@ -858,8 +580,7 @@ pub async fn finish_job(state: &AppState, id: i64, status: &str, reason: Option<
     forgust_db::ci::finish_running(&mut *tx, id, status, reason, exit_code).await?;
     if status == "failed"
         && let Some(code) = exit_code
-        && (StoredSpec::of(&b).is_ok_and(|s| s.job.allow_failure_exit_codes.contains(&code))
-            || crate::ci::workflows::allowed_exit_code(&b, code))
+        && crate::ci::workflows::allowed_exit_code(&b, code)
     {
         forgust_db::ci::set_allow_failure(&mut *tx, id, true).await?;
     }
@@ -869,10 +590,8 @@ pub async fn finish_job(state: &AppState, id: i64, status: &str, reason: Option<
     metrics::counter!("forgust_ci_jobs_finished_total", "status" => status.to_string()).increment(1);
     crate::ci::trace::archive_later(state, id);
     crate::ci::reports::after_job(state, id, b.project_id).await;
-    // decided first: a failure that is retried is no failure yet (for
-    // `workflow:auto_cancel:on_job_failure`, as in GitLab)
     let retrying = status == "failed" && b.attempt <= b.retry_max && should_retry(&b.retry_when, reason.unwrap_or(""), exit_code);
-    crate::ci::keywords::after_job(state, &b, status, retrying).await;
+    crate::ci::keywords::after_job(state, &b, status).await;
     if retrying {
         let ended = forgust_db::ci::build(&state.db, id).await?.context("job vanished")?;
         retry_job(state, &ended, None).await?;
@@ -902,6 +621,8 @@ pub async fn retry_job(state: &AppState, build: &Build, user_id: Option<i64>) ->
     let mut tx = state.db.begin().await?;
     let b = forgust_db::ci::build_for_update(&mut tx, build.id).await?.context("job vanished")?;
     anyhow::ensure!(is_complete(&b.status) && !b.retried, "only finished jobs can be retried");
+    // a job from before workflows has nothing a runner can run
+    let planned = crate::ci::workflows::planned_job(&b).context("this job is from before workflows: it can't run again")?;
     forgust_db::ci::mark_retried(&mut tx, b.id).await?;
     let resource_group = forgust_db::ci::resource_group_of(&mut *tx, b.id).await?.map(|(_, g)| g);
     // a built-in Renovate job runs as its bot, a scanner as who turned it
@@ -915,15 +636,14 @@ pub async fn retry_job(state: &AppState, build: &Build, user_id: Option<i64>) ->
             pipeline_id: b.pipeline_id,
             project_id: b.project_id,
             name: &b.name,
-            stage: &b.stage,
-            stage_idx: b.stage_idx,
+            depth: b.depth,
             status: "created",
             // a manual job that was played runs again; one never played stays manual
             when_: if b.when_ == "manual" && b.queued_at.is_some() { "on_success" } else { &b.when_ },
             // as planned: `allow_failure:exit_codes` decides per attempt, so what
             // the last attempt's exit code set does not carry over
-            allow_failure: StoredSpec::of(&b).ok().and_then(|s| s.job.allow_failure).unwrap_or(b.allow_failure),
-            needs: b.needs.as_deref(),
+            allow_failure: planned.allow_failure == forgust_workflows::model::AllowFailure::Yes,
+            needs: &b.needs,
             spec: &b.spec,
             retry_max: b.retry_max,
             retry_when: &b.retry_when,
@@ -935,13 +655,13 @@ pub async fn retry_job(state: &AppState, build: &Build, user_id: Option<i64>) ->
         },
     )
     .await?;
-    if let Some(env) = StoredSpec::of(&b).ok().and_then(|s| s.job.environment) {
+    if let Some(env) = &planned.environment {
         let project = forgust_db::projects::find(&mut *tx, b.project_id).await?.context("project vanished")?;
         crate::ci::environments::on_job_created(
             &mut tx,
             &project,
             id,
-            &env,
+            env,
             &pipeline.git_ref,
             pipeline.tag,
             &pipeline.sha,
@@ -960,16 +680,11 @@ pub async fn retry_job(state: &AppState, build: &Build, user_id: Option<i64>) ->
 async fn reset_downstream(tx: &mut sqlx::PgConnection, pipeline_id: i64, retried: &Build) -> anyhow::Result<()> {
     let builds = forgust_db::ci::lock_pipeline_builds(tx, pipeline_id).await?;
     let mut affected: HashSet<String> = HashSet::from([retried.name.clone()]);
-    let by_name: HashMap<&str, &Build> = builds.iter().map(|b| (b.name.as_str(), b)).collect();
-    // transitive: later-stage jobs, or jobs that need an affected job
+    // transitive: jobs that need an affected job
     loop {
         let before = affected.len();
         for b in &builds {
-            let depends = match &b.needs {
-                Some(n) => n.iter().any(|x| affected.contains(x)),
-                None => affected.iter().filter_map(|a| by_name.get(a.as_str())).any(|a| a.stage_idx < b.stage_idx),
-            };
-            if depends {
+            if b.needs.iter().any(|x| affected.contains(x)) {
                 affected.insert(b.name.clone());
             }
         }
@@ -996,7 +711,7 @@ pub async fn play_job(state: &AppState, build: &Build, user_id: Option<i64>) -> 
     }
     let status = admit(state, &mut tx, &b).await?;
     tx.commit().await?;
-    crate::ci::hooks::announce(state, &b, if status == "bridge" { "pending" } else { status }).await;
+    crate::ci::hooks::announce(state, &b, status).await;
     if status == "pending" {
         state.events.publish(Event::JobsQueued { project_id: b.project_id });
     }

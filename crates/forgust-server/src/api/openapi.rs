@@ -77,10 +77,10 @@ use super::{
     ),
     components(schemas(
         super::ServerVersion,
-        ci::RunnerDto, ci::ManagerDto, forgust_db::ci::RunnerJob, ci::NewRunnerToken, ci::RunnerBody, ci::JobDto, ci::PipelineDetail,
-        ci::StageDto, ci::PhaseDto, ci::ActionPin, ci::PipelineSummary, ci::KeyValue,
+        ci::RunnerDto, ci::MachineDto, forgust_db::ci::RunnerJob, ci::NewRunnerToken, ci::RunnerBody, ci::JobDto, ci::PipelineDetail,
+        ci::PhaseDto, ci::ActionPin, ci::PipelineSummary, ci::KeyValue,
         ci::RunPipeline, ci::CommitStatus, ci::JobDetail, ci::TraceChunk, ci::CiSettingsBody, ci::VariableDto, ci::VariableBody,
-        forgust_db::ci::Runner, forgust_db::ci::RunnerManager, forgust_db::ci::Pipeline, forgust_db::ci::Artifact,
+        forgust_db::ci::Runner, forgust_db::ci::RunnerMachine, forgust_db::ci::Pipeline, forgust_db::ci::Artifact,
         forgust_db::ci::ProjectCiSettings, forgust_db::ci::AllowedProject, ci::AllowProject,
         forgust_db::ci::Schedule, ci::ScheduleDto, ci::ScheduleBody, ci::KeyValueOut,
         auth::LoginRequest, auth::LoginResponse, auth::SessionInfo, auth::TotpLogin, auth::RecoveryLogin, auth::PendingLogin, auth::SecondFactors, auth::WebauthnChallenge, auth::WebauthnLogin, auth::PasskeyStart, auth::PasskeyFinish, auth::RegisterRequest, auth::Provider,
@@ -130,7 +130,7 @@ use super::{
         mr::RequestChangesBody, notifications::Inbox, forgust_db::notifications::Notification, super::admin::AuditCatalogue,
         crate::services::audit_events::EventType, super::admin::CodeIndexStorage,
         forgust_db::environments::EnvironmentSummary, environments::EnvironmentRow, forgust_db::environments::Deployment, forgust_db::environments::ProtectedEnvironment,
-        ci::JobEnvironment, forgust_db::ci::PipelineLink, forgust_db::merge_trains::Car,
+        ci::JobEnvironment, forgust_db::merge_trains::Car,
     )),
     tags((name = "admin"), (name = "auth"), (name = "user"), (name = "groups"), (name = "projects"), (name = "repository"), (name = "merge_requests"), (name = "issues"), (name = "releases"), (name = "imports"), (name = "registry"))
 )]

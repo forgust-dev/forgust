@@ -11,6 +11,13 @@ use forgust_server::config::Config;
 use forgust_server::state::AppState;
 use serde_json::{Value, json};
 
+pub mod scripted_runner;
+#[allow(unused_imports)]
+pub use scripted_runner::{
+    DockerRunner, Outcome, RunningJob, ScriptedRunner, builtin_pipeline_ended, docker_instance_runner, instance_runner, job_settled,
+    project_runner_of, step_agent,
+};
+
 pub struct TestServer {
     pub state: AppState,
     pub base: String,
@@ -300,6 +307,21 @@ pub async fn commit_file(dir: &Path, file: &str, content: &str, msg: &str) {
     must(git(dir, &["commit", "-q", "-m", msg]).await);
 }
 
+/// Write `files` (path, content; creating their folders) in the work tree
+/// `dir`, commit them as `msg` and push that to `branch` of `path` as `user`,
+/// then wait for what the push queued.
+pub async fn push_files(srv: &TestServer, dir: &Path, user: &str, path: &str, branch: &str, files: &[(&str, &str)], msg: &str) {
+    for (p, c) in files {
+        let f = dir.join(p);
+        std::fs::create_dir_all(f.parent().unwrap()).unwrap();
+        std::fs::write(f, c).unwrap();
+    }
+    must(git(dir, &["add", "-A"]).await);
+    must(git(dir, &["commit", "-q", "-m", msg]).await);
+    must(git(dir, &["push", "-q", &srv.http_url(user, path), &format!("HEAD:refs/heads/{branch}")]).await);
+    wait_jobs(&srv.state).await;
+}
+
 pub async fn seed_repo(dir: &Path) {
     seed_repo_as(dir, "sha1").await
 }
@@ -324,10 +346,12 @@ pub async fn sha256_project(srv: &TestServer, owner: &Client, work: &str) -> (i6
     (p["id"].as_i64().unwrap(), p["full_path"].as_str().unwrap().to_string(), dir)
 }
 
-/// A new repository in `work` whose `main` gets `ci`, pushed to `path` as olivia.
+/// A new repository in `work` whose `main` gets the workflow `ci`
+/// (`.forgust/workflows/ci.yml`), pushed to `path` as olivia.
 pub async fn push_ci(srv: &TestServer, work: &Path, path: &str, ci: &str, object_format: &str) {
     must(git(work, &["init", "-q", "-b", "main", &format!("--object-format={object_format}")]).await);
-    std::fs::write(work.join(".gitlab-ci.yml"), ci).unwrap();
+    std::fs::create_dir_all(work.join(".forgust/workflows")).unwrap();
+    std::fs::write(work.join(".forgust/workflows/ci.yml"), ci).unwrap();
     must(git(work, &["add", "."]).await);
     must(git(work, &["commit", "-q", "-m", "add ci"]).await);
     must(git(work, &["push", "-q", &srv.http_url("olivia", path), "main"]).await);
@@ -335,7 +359,7 @@ pub async fn push_ci(srv: &TestServer, work: &Path, path: &str, ci: &str, object
 }
 
 /// A project named `app` and a runner made for it in the UI:
-/// (project id, runner id, its glrt- token).
+/// (project id, runner id, its token, for `ScriptedRunner::start`).
 pub async fn project_runner(owner: &Client, description: &str) -> (i64, i64, String) {
     let p = owner.ok_post("/api/v1/projects", json!({ "name": "app" })).await;
     let project = p["id"].as_i64().unwrap();
@@ -546,4 +570,20 @@ pub async fn push_image(base: &str, user: &str, name: &str, tag: &str, layers: &
         .unwrap();
     assert!(r.status().is_success(), "manifest: {}", r.status());
     digest(&manifest)
+}
+
+/// A zip of these files (path, content), as `git archive` writes it.
+pub async fn zip_of(dir: &std::path::Path, files: &[(&str, &str)]) -> Vec<u8> {
+    must(git(dir, &["init", "-q", "-b", "main"]).await);
+    for (path, content) in files {
+        let p = dir.join(path);
+        std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+        std::fs::write(p, content).unwrap();
+    }
+    must(git(dir, &["add", "."]).await);
+    must(git(dir, &["commit", "-q", "-m", "site"]).await);
+    let out =
+        tokio::process::Command::new("git").args(["-C", dir.to_str().unwrap(), "archive", "--format=zip", "HEAD"]).output().await.unwrap();
+    assert!(out.status.success());
+    out.stdout
 }

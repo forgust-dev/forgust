@@ -17,6 +17,8 @@ pub mod prefix {
     pub const JOB: &str = "fgcbt-";
     pub const LFS_SSH: &str = "fglfs-";
     pub const SESSION: &str = "fgs-";
+    /// A runner's registration token (before Forgust's own runner: `glrt-`).
+    pub const RUNNER: &str = "fgrt-";
 }
 
 const ALPHABET: &[u8] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789";

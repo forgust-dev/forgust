@@ -532,6 +532,9 @@ async fn session(
                     }
                     ServerMsg::Recorded { job } => {
                         jobs.running.remove(&job);
+                        if let Some(e) = &jobs.executor {
+                            e.recorded(job);
+                        }
                         if jobs.draining && jobs.idle() {
                             return Ok(End::Drained);
                         }
@@ -585,6 +588,7 @@ async fn report(tx: &mut Sink, job: JobId, r: &Running) -> Result<(), SessionErr
         failure_reason: result.failure_reason,
         exit_code: result.exit_code,
         log_offset: r.log.len() as u64,
+        outputs: result.outputs,
     };
     let text = serde_json::to_string(&RunnerMsg::Finished(finished)).expect("messages serialize");
     tx.send(Message::text(text)).await.context("reporting a finished job")?;

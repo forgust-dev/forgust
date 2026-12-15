@@ -1,6 +1,6 @@
-import zlib from "node:zlib";
 import { test, expect, at, freshProject, isMobile } from "./fixtures";
 import type { Locator, Page } from "@playwright/test";
+import { E2E_URL, FakeForgustRunner } from "./forgust-runner";
 
 // Code navigation: a name in a file or a diff leads to where it is defined, search-based or exact
 // (from a SCIP index a CI job uploaded).
@@ -154,30 +154,25 @@ test("exact from a SCIP index a CI job uploaded, with documentation and referenc
     "main.rs": `mod util;\n\nfn main() {\n    let n = util::${name}();\n    println!("{n}");\n}\n`,
     "util.rs": `/// Seven.\npub fn ${name}() -> u32 {\n    7\n}\n`,
     "other.rs": `fn other() {}\n`,
-    ".gitlab-ci.yml": `index:\n  tags: [${tag}]\n  script: [scip]\n  artifacts:\n    reports:\n      scip: index.scip\n`,
+    ".forgust/workflows/code-nav.yml": `on: push\njobs:\n  index:\n    image: alpine\n    runs-on: [${tag}]\n    steps:\n      - run: scip\n    artifacts:\n      reports:\n        scip: index.scip\n`,
   });
   try {
     // the job, taken by a runner of its own, uploads the index
     const runner = await api("post", `/projects/${project.id}/runners`, { description: "e2e scip", tags: [tag], run_untagged: false });
-    let job: any = null;
-    for (let i = 0; i < 40 && !job; i++) {
-      const r = await page.request.post("/api/v4/jobs/request", { data: { token: runner.token, system_id: tag, info: { version: "19.5.3", executor: "docker" } } });
-      if (r.status() === 201) job = await r.json();
-      else await page.waitForTimeout(250);
+    const fake = await FakeForgustRunner.start(page.request, E2E_URL, runner.token);
+    try {
+      const job = await fake.next();
+      expect(job.name, "the runner got the job").toBe("index");
+      const symbol = `rust-analyzer cargo e2e 0.1.0 util/${name}().`;
+      const index = scipIndex([
+        { path: "util.rs", occurrences: [{ symbol, range: [1, 7, 7 + name.length], definition: true }], symbols: [{ symbol, doc: "Gives **seven**.", signature: `pub fn ${name}() -> u32` }] },
+        { path: "main.rs", occurrences: [{ symbol, range: [3, 18, 18 + name.length] }] },
+      ]);
+      await fake.upload(job, "scip", index);
+      await fake.finish(job, "success");
+    } finally {
+      fake.close();
     }
-    expect(job, "the runner got the job").toBeTruthy();
-    const symbol = `rust-analyzer cargo e2e 0.1.0 util/${name}().`;
-    const index = scipIndex([
-      { path: "util.rs", occurrences: [{ symbol, range: [1, 7, 7 + name.length], definition: true }], symbols: [{ symbol, doc: "Gives **seven**.", signature: `pub fn ${name}() -> u32` }] },
-      { path: "main.rs", occurrences: [{ symbol, range: [3, 18, 18 + name.length] }] },
-    ]);
-    const up = await page.request.post(`/api/v4/jobs/${job.id}/artifacts?artifact_type=scip&artifact_format=gzip`, {
-      headers: { "JOB-TOKEN": job.token },
-      multipart: { file: { name: "index.scip.gz", mimeType: "application/octet-stream", buffer: zlib.gzipSync(index) } },
-    });
-    expect(up.status(), await up.text()).toBe(201);
-    const done = await page.request.put(`/api/v4/jobs/${job.id}`, { data: { token: job.token, state: "success", exit_code: 0, output: { bytesize: 0 } } });
-    expect(done.status()).toBe(200);
     // read in the background
     const lookup = `/api/v1/projects/${project.id}/code_nav/definitions?ref=main&path=main.rs&line=4&column=20`;
     await expect.poll(async () => (await (await page.request.get(lookup)).json()).precision, { timeout: 20_000 }).toBe("exact");
@@ -204,10 +199,10 @@ test("exact from a SCIP index a CI job uploaded, with documentation and referenc
     await expect(other.getByText("Search-based")).toBeVisible();
     await other.getByRole("button", { name: "Make it exact" }).click();
     const setup = page.getByRole("dialog", { name: "Make code navigation exact" });
-    await expect(setup.locator("pre")).toContainText("rust-analyzer scip .");
-    await expect(setup.locator("pre")).toContainText("scip: index.scip");
-    await setup.getByRole("button", { name: ".forgust/workflows/code-nav.yml" }).click();
+    // the workflow to add, in .forgust/workflows/code-nav.yml
+    await expect(setup).toContainText(".forgust/workflows/code-nav.yml");
     await expect(setup.locator("pre")).toContainText("- run: rust-analyzer scip .");
+    await expect(setup.locator("pre")).toContainText("scip: index.scip");
     await setup.getByRole("button", { name: "Done" }).click();
     await expect(setup).toHaveCount(0);
   } finally {

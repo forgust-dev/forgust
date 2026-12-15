@@ -5,7 +5,7 @@
 //! Reading a few lines decompresses the frames that hold them, not the whole
 //! log, and `zstd -d` still reads the file whole: it skips the table.
 //!
-//! Measured on real job logs in GitLab Runner's format, timestamps included
+//! Measured on real job logs, timestamps included
 //! (a verbose `cargo build` of forgust-server, 1.3 MiB; a `vite build` of the
 //! web UI, 63 KiB), as the log's size over the stored size:
 //!

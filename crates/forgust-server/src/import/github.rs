@@ -615,7 +615,7 @@ impl Source for GitHub {
         }
         let workflows = self.http.count(&format!("{}/contents/.github/workflows", repo(p)), &[]).await?.unwrap_or(0);
         if workflows > 0 {
-            w.push(format!("{workflows} GitHub Actions workflow file(s) do not run here: pipelines come from a .gitlab-ci.yml."));
+            w.push(super::actions_warning(workflows));
         }
         w.push("Actions secrets cannot be read through GitHub's API; add them as CI/CD variables after the import.".into());
         w.push("Review threads import as open: GitHub's REST API does not say which ones were resolved.".into());

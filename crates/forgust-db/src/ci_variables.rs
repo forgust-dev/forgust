@@ -18,7 +18,6 @@ pub struct Variable {
     pub variable_type: String,
     pub protected: bool,
     pub masked: bool,
-    pub raw: bool,
     pub environment_scope: String,
     pub description: String,
     pub created_at: DateTime<Utc>,
@@ -29,7 +28,7 @@ pub struct Variable {
 pub async fn for_project(e: impl PgExecutor<'_>, project_id: i64, traversal_ids: &[i64]) -> Result<Vec<Variable>> {
     sqlx::query_as!(
         Variable,
-        "SELECT v.id, v.project_id, v.group_id, v.key, v.value_enc, v.variable_type, v.protected, v.masked, v.raw,
+        "SELECT v.id, v.project_id, v.group_id, v.key, v.value_enc, v.variable_type, v.protected, v.masked,
                 v.environment_scope, v.description, v.created_at
          FROM ci_variables v
          WHERE (v.project_id = $1 OR v.group_id = ANY ($2)) AND v.environment_scope = '*'
@@ -44,7 +43,7 @@ pub async fn for_project(e: impl PgExecutor<'_>, project_id: i64, traversal_ids:
 pub async fn list(e: impl PgExecutor<'_>, project_id: Option<i64>, group_id: Option<i64>) -> Result<Vec<Variable>> {
     sqlx::query_as!(
         Variable,
-        "SELECT id, project_id, group_id, key, value_enc, variable_type, protected, masked, raw, environment_scope, description,
+        "SELECT id, project_id, group_id, key, value_enc, variable_type, protected, masked, environment_scope, description,
                 created_at
          FROM ci_variables
          WHERE ($1::bigint IS NOT NULL AND project_id = $1) OR ($2::bigint IS NOT NULL AND group_id = $2)
@@ -62,7 +61,6 @@ pub struct VariableInput<'a> {
     pub variable_type: &'a str,
     pub protected: bool,
     pub masked: bool,
-    pub raw: bool,
     pub description: &'a str,
 }
 
@@ -70,12 +68,12 @@ pub struct VariableInput<'a> {
 pub async fn upsert(e: impl PgExecutor<'_>, project_id: Option<i64>, group_id: Option<i64>, v: VariableInput<'_>) -> Result<i64> {
     sqlx::query_scalar!(
         "WITH upd AS (
-             UPDATE ci_variables SET value_enc = $4, variable_type = $5, protected = $6, masked = $7, raw = $8, description = $9
+             UPDATE ci_variables SET value_enc = $4, variable_type = $5, protected = $6, masked = $7, description = $8
              WHERE key = $3 AND environment_scope = '*'
                AND (($1::bigint IS NOT NULL AND project_id = $1) OR ($2::bigint IS NOT NULL AND group_id = $2))
              RETURNING id)
-         INSERT INTO ci_variables (project_id, group_id, key, value_enc, variable_type, protected, masked, raw, description)
-         SELECT $1, $2, $3, $4, $5, $6, $7, $8, $9 WHERE NOT EXISTS (SELECT 1 FROM upd)
+         INSERT INTO ci_variables (project_id, group_id, key, value_enc, variable_type, protected, masked, description)
+         SELECT $1, $2, $3, $4, $5, $6, $7, $8 WHERE NOT EXISTS (SELECT 1 FROM upd)
          RETURNING id",
         project_id,
         group_id,
@@ -84,7 +82,6 @@ pub async fn upsert(e: impl PgExecutor<'_>, project_id: Option<i64>, group_id: O
         v.variable_type,
         v.protected,
         v.masked,
-        v.raw,
         v.description
     )
     .fetch_optional(e)

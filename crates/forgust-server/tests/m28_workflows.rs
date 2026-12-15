@@ -4,7 +4,6 @@
 mod common;
 
 use common::*;
-use reqwest::StatusCode;
 use serde_json::json;
 
 const GITLAB_CI: &str = "test:\n  image: alpine\n  script: [echo from gitlab-ci]\n";
@@ -43,8 +42,8 @@ async fn pipelines(srv: &TestServer, project: i64) -> Vec<(i64, Option<String>, 
 }
 
 #[sqlx::test(migrator = "forgust_db::MIGRATOR")]
-async fn workflows_replace_gitlab_ci(pool: sqlx::PgPool) {
-    let srv = TestServer::start_with(pool, |c| c.ci.long_poll_secs = 1).await;
+async fn workflows_are_the_ci_and_gitlab_ci_is_ignored(pool: sqlx::PgPool) {
+    let srv = TestServer::start(pool).await;
     let owner = srv.user("olivia", false).await;
     let (_org, _sub, project) = org_project(&owner).await;
     let work = srv.work_dir("wf");
@@ -59,7 +58,7 @@ async fn workflows_replace_gitlab_ci(pool: sqlx::PgPool) {
     must(git(&work, &["push", "-q", &srv.http_url("olivia", "acme/platform/api"), "main"]).await);
     wait_jobs(&srv.state).await;
 
-    // broken.yml fails, ci.yml runs; release.yaml (tags only) and .gitlab-ci.yml don't
+    // broken.yml fails, ci.yml runs; release.yaml (tags only) doesn't, nor does .gitlab-ci.yml
     let p = pipelines(&srv, project).await;
     assert_eq!(p.len(), 2, "{p:?}");
     let (broken, ci) = (&p[0], &p[1]);
@@ -68,50 +67,37 @@ async fn workflows_replace_gitlab_ci(pool: sqlx::PgPool) {
     assert!(err.contains(".forgust/workflows/broken.yml:5:5: jobs.x.stepz: unknown key `stepz` (did you mean `steps`?)"), "{err}");
     assert_eq!((ci.1.as_deref(), ci.2.as_str(), ci.3.as_deref()), (Some("CI"), "pending", None));
     let pipeline = forgust_db::ci::pipeline(&srv.state.db, ci.0).await.unwrap().unwrap();
-    assert_eq!((pipeline.workflow.as_deref(), pipeline.workflow_file.as_deref()), (Some("CI"), Some(".forgust/workflows/ci.yml")));
+    assert_eq!((pipeline.workflow.as_str(), pipeline.workflow_file.as_str()), ("CI", ".forgust/workflows/ci.yml"));
 
     let builds = forgust_db::ci::builds_of_pipeline(&srv.state.db, ci.0).await.unwrap();
-    let shown: Vec<_> =
-        builds.iter().map(|b| (b.name.as_str(), b.status.as_str(), b.stage.as_str(), b.stage_idx, b.when_.as_str())).collect();
+    let shown: Vec<_> = builds.iter().map(|b| (b.name.as_str(), b.status.as_str(), b.depth, b.when_.as_str())).collect();
     assert_eq!(
         shown,
         [
-            ("lint", "pending", "", 0, "on_success"),
-            ("test (1)", "created", "", 1, "on_success"),
-            ("test (2)", "created", "", 1, "on_success"),
-            ("deploy", "created", "", 2, "manual"),
+            ("lint", "pending", 0, "on_success"),
+            ("test (1)", "created", 1, "on_success"),
+            ("test (2)", "created", 1, "on_success"),
+            ("deploy", "created", 2, "manual"),
         ]
     );
-    // no stage names: one column per depth in `needs`, each listed once;
-    // the pipeline page groups jobs by `stage_idx`
+    // one column per depth in `needs`, each listed once;
+    // the pipeline page groups jobs by `depth`
     let iid: i64 = sqlx::query_scalar("SELECT iid FROM ci_pipelines WHERE id = $1").bind(ci.0).fetch_one(&srv.state.db).await.unwrap();
     let p = owner.ok_get(&format!("/api/v1/projects/{project}/pipelines/{iid}")).await;
-    assert_eq!(p["stages"], json!([{"idx": 0, "name": ""}, {"idx": 1, "name": ""}, {"idx": 2, "name": ""}]));
-    // where it comes from, and the .gitlab-ci.yml beside it that it replaces
+    assert_eq!(p["columns"], json!([0, 1, 2]));
+    // where it comes from
     assert_eq!((&p["workflow"], &p["workflow_file"]), (&json!("CI"), &json!(".forgust/workflows/ci.yml")));
-    assert_eq!(p["ignored_config"], ".gitlab-ci.yml");
-    // a pending job says it needs a Forgust runner (the page names the file)
+    // a pending job names its file
     let job = owner.ok_get(&format!("/api/v1/projects/{project}/jobs/{}", builds[0].id)).await;
     assert_eq!((&job["workflow_file"], &job["image"]), (&json!(".forgust/workflows/ci.yml"), &json!("alpine:3.20")));
-    assert_eq!(builds[3].needs.as_deref(), Some(["test (1)".to_string(), "test (2)".to_string()].as_slice()));
+    assert_eq!(builds[3].needs, ["test (1)", "test (2)"]);
     let planned = forgust_server::ci::workflows::planned_job(&builds[2]).expect("a workflow job");
     assert!(planned.steps.iter().any(|s| matches!(&s.kind,
         forgust_runner_protocol::job::StepKind::Run { script, .. } if script.as_plain() == Some("echo test 2 on main"))));
-    assert!(forgust_server::ci::pipeline::StoredSpec::of(&builds[0]).is_err(), "never read as a .gitlab-ci.yml job");
 
-    // queued for a Forgust runner: gitlab-runner gets nothing
-    let queued: Vec<(i64, String)> =
-        sqlx::query_as("SELECT build_id, runner_type FROM ci_pending_jobs").fetch_all(&srv.state.db).await.unwrap();
-    assert_eq!(queued, [(builds[0].id, "forgust".to_string())]);
-    let r = owner.ok_post(&format!("/api/v1/projects/{project}/runners"), json!({ "run_untagged": true })).await;
-    let token = r["token"].as_str().unwrap();
-    let resp = reqwest::Client::new()
-        .post(format!("{}/api/v4/jobs/request", srv.base))
-        .json(&json!({ "token": token, "system_id": "s_1", "info": { "version": "19.5.3", "executor": "docker" } }))
-        .send()
-        .await
-        .unwrap();
-    assert_eq!(resp.status(), StatusCode::NO_CONTENT);
+    // queued for a runner
+    let queued: Vec<(i64,)> = sqlx::query_as("SELECT build_id FROM ci_pending_jobs").fetch_all(&srv.state.db).await.unwrap();
+    assert_eq!(queued, [(builds[0].id,)]);
 
     // a tag runs release.yaml (and broken.yml, which runs on every push)
     must(git(&work, &["tag", "v1.0"]).await);
@@ -121,20 +107,12 @@ async fn workflows_replace_gitlab_ci(pool: sqlx::PgPool) {
     let new: Vec<_> = p[2..].iter().map(|p| (p.1.as_deref().unwrap(), p.2.as_str())).collect();
     assert_eq!(new, [("broken", "failed"), ("release", "pending")]);
 
-    // without workflow files, .gitlab-ci.yml is back
+    // without workflow files, no CI: .gitlab-ci.yml is an ordinary file
     must(git(&work, &["rm", "-q", "-r", ".forgust"]).await);
-    must(git(&work, &["commit", "-q", "-m", "back to gitlab-ci"]).await);
+    must(git(&work, &["commit", "-q", "-m", "only gitlab-ci"]).await);
     must(git(&work, &["push", "-q", &srv.http_url("olivia", "acme/platform/api"), "main"]).await);
     wait_jobs(&srv.state).await;
-    let last = pipelines(&srv, project).await.pop().unwrap();
-    assert_eq!((last.1, last.2.as_str()), (None, "pending"));
-    let queued: Vec<(String,)> =
-        sqlx::query_as("SELECT q.runner_type FROM ci_pending_jobs q JOIN ci_builds b ON b.id = q.build_id WHERE b.pipeline_id = $1")
-            .bind(last.0)
-            .fetch_all(&srv.state.db)
-            .await
-            .unwrap();
-    assert_eq!(queued, [("gitlab".to_string(),)]);
+    assert_eq!(pipelines(&srv, project).await.len(), 4);
 }
 
 #[sqlx::test(migrator = "forgust_db::MIGRATOR")]
@@ -173,7 +151,7 @@ async fn a_manual_run_takes_inputs(pool: sqlx::PgPool) {
 }
 
 #[sqlx::test(migrator = "forgust_db::MIGRATOR")]
-async fn a_workflows_file_that_isnt_a_folder_leaves_gitlab_ci(pool: sqlx::PgPool) {
+async fn a_workflows_file_that_isnt_a_folder_is_no_ci(pool: sqlx::PgPool) {
     let srv = TestServer::start(pool).await;
     let owner = srv.user("olivia", false).await;
     let (_org, _sub, project) = org_project(&owner).await;
@@ -185,9 +163,7 @@ async fn a_workflows_file_that_isnt_a_folder_leaves_gitlab_ci(pool: sqlx::PgPool
     commit_file(&work, ".forgust/workflows", "not a folder", "odd").await;
     must(git(&work, &["push", "-q", &srv.http_url("olivia", "acme/platform/api"), "main"]).await);
     wait_jobs(&srv.state).await;
-    let p = pipelines(&srv, project).await;
-    assert_eq!(p.len(), 1, "{p:?}");
-    assert_eq!((p[0].1.as_deref(), p[0].2.as_str(), p[0].3.as_deref()), (None, "pending", None));
+    assert!(pipelines(&srv, project).await.is_empty());
 }
 
 #[sqlx::test(migrator = "forgust_db::MIGRATOR")]
@@ -267,4 +243,611 @@ async fn a_failed_insert_leaves_the_pipelines_before_it_running(pool: sqlx::PgPo
     assert_eq!(p.len(), 1, "{p:?}");
     // a's pipeline was started before b's failed: not left `created`
     assert_eq!((p[0].1.as_deref(), p[0].2.as_str()), (Some("a"), "pending"));
+}
+
+/// A workflow job's `coverage` regex reads its log; the security reports a
+/// project's own workflow uploads become findings;
+/// the reports only Forgust's own pipelines upload are refused.
+#[sqlx::test(migrator = "forgust_db::MIGRATOR")]
+async fn coverage_and_security_reports_of_a_workflow_job(pool: sqlx::PgPool) {
+    let srv = TestServer::start(pool).await;
+    let owner = srv.user("alice", false).await;
+    let (project, runner_id, token) = project_runner(&owner, "forgust").await;
+    let mut runner = ScriptedRunner::start(&srv, runner_id, &token).await;
+    let work = srv.work_dir("app");
+    must(git(&work, &["init", "-q", "-b", "main"]).await);
+    let ci = "on: push\ndefaults: { image: alpine }\njobs:\n  test:\n    coverage: '/Total: (\\d+(?:\\.\\d+)?)%/'\n    steps: [{ run: make test }]\n    artifacts: { reports: { sast: gl-sast.json } }\n";
+    commit_file(&work, ".forgust/workflows/ci.yml", ci, "ci").await;
+    must(git(&work, &["push", "-q", &srv.http_url("alice", "alice/app"), "main"]).await);
+
+    let job = runner.next().await;
+    let id = job.job.id.0;
+    job.line("Coverage report");
+    job.line("Total: 87.5%");
+    assert_eq!(job.upload("ai_review", b"{}").await, 400, "Forgust's own pipelines only");
+    let sast = std::fs::read(format!("{}/tests/fixtures/security/semgrep-sast.json", env!("CARGO_MANIFEST_DIR"))).unwrap();
+    job.complete(&srv, &[("sast", &sast)], Outcome::Success).await;
+
+    let coverage: Option<f64> =
+        sqlx::query_scalar("SELECT coverage FROM ci_builds WHERE id = $1").bind(id).fetch_one(&srv.state.db).await.unwrap();
+    assert_eq!(coverage, Some(87.5));
+    let found = owner.ok_get(&format!("/api/v1/projects/{project}/security/findings")).await;
+    assert!(found["counts"]["high"].as_i64().unwrap_or(0) > 0, "{found}");
+}
+
+/// A job's outputs reach the jobs that need it, with how it ended, by its key
+/// (a matrix's jobs as one).
+#[sqlx::test(migrator = "forgust_db::MIGRATOR")]
+async fn job_outputs_reach_the_jobs_that_need_them(pool: sqlx::PgPool) {
+    let srv = TestServer::start(pool).await;
+    let owner = srv.user("alice", false).await;
+    let (_, runner_id, token) = project_runner(&owner, "forgust").await;
+    let mut runner = ScriptedRunner::start(&srv, runner_id, &token).await;
+    let work = srv.work_dir("app");
+    must(git(&work, &["init", "-q", "-b", "main"]).await);
+    let ci = r#"on: push
+defaults: { image: alpine }
+jobs:
+  build:
+    matrix: { arch: [amd64, arm64] }
+    outputs: { version: "${{ steps.v.outputs.version }}" }
+    steps: [{ id: v, run: echo version=1.2.3 >> $FORGUST_OUTPUT }]
+  test:
+    needs: [build]
+    env: { VERSION: "${{ needs.build.outputs.version }}" }
+    steps: [{ run: "echo $VERSION ${{ needs.build.result }}" }]
+"#;
+    commit_file(&work, ".forgust/workflows/ci.yml", ci, "ci").await;
+    must(git(&work, &["push", "-q", &srv.http_url("alice", "alice/app"), "main"]).await);
+
+    for _ in 0..2 {
+        let build = runner.next().await;
+        assert_eq!(build.job.outputs.len(), 1, "the agent evaluates them: {:?}", build.job.outputs);
+        let arch = if build.job.name.contains("amd64") { "amd64" } else { "arm64" };
+        // its place in the matrix, as GitLab's `parallel:` jobs get it
+        assert_eq!(build.value("CI_NODE_INDEX"), Some(if arch == "amd64" { "1" } else { "2" }));
+        assert_eq!(build.value("CI_NODE_TOTAL"), Some("2"));
+        build.finish_with_outputs(Outcome::Success, &[("version", "1.2.3"), ("arch", arch)]);
+    }
+    let test = runner.next().await;
+    assert_eq!(test.job.name, "test");
+    assert_eq!((test.value("CI_NODE_INDEX"), test.value("CI_NODE_TOTAL")), (None, Some("1")), "no matrix");
+    let need = test.job.needs.get("build").unwrap_or_else(|| panic!("{:?}", test.job.needs));
+    assert_eq!(need.result, "success");
+    assert_eq!(need.outputs.get("version").map(String::as_str), Some("1.2.3"));
+    assert!(need.outputs.contains_key("arch"), "the matrix's outputs merged: {need:?}");
+    test.complete(&srv, &[], Outcome::Success).await;
+}
+
+/// A workflow job's `environment:` deploys as a `.gitlab-ci.yml` job's does
+/// (its variables, its deployment, its stop job), and its `id-tokens` are
+/// OIDC tokens that name the environment.
+#[sqlx::test(migrator = "forgust_db::MIGRATOR")]
+async fn environments_and_id_tokens_of_a_workflow(pool: sqlx::PgPool) {
+    use base64::Engine as _;
+    let srv = TestServer::start(pool).await;
+    let owner = srv.user("alice", false).await;
+    let (project, runner_id, token) = project_runner(&owner, "forgust").await;
+    let mut runner = ScriptedRunner::start(&srv, runner_id, &token).await;
+    let work = srv.work_dir("app");
+    must(git(&work, &["init", "-q", "-b", "main"]).await);
+    let ci = r#"on: push
+defaults: { image: alpine }
+jobs:
+  deploy:
+    environment: { name: "review/${{ ref }}", url: "https://${{ ref }}.example.com", on-stop: stop, auto-stop-in: 1 week }
+    id-tokens: { CLOUD_TOKEN: { aud: https://cloud.example } }
+    steps: [{ run: ./deploy }]
+  stop:
+    name: Stop the review app
+    environment: { name: "review/${{ ref }}", action: stop }
+    when: manual
+    steps: [{ run: ./teardown }]
+"#;
+    commit_file(&work, ".forgust/workflows/ci.yml", ci, "ci").await;
+    must(git(&work, &["push", "-q", &srv.http_url("alice", "alice/app"), "main"]).await);
+
+    let job = runner.next().await;
+    assert_eq!(job.job.name, "deploy");
+    assert_eq!(job.value("CI_ENVIRONMENT_NAME"), Some("review/main"));
+    assert_eq!(job.value("CI_ENVIRONMENT_URL"), Some("https://main.example.com"));
+    assert_eq!(job.value("CI_ENVIRONMENT_ACTION"), Some("start"));
+    assert!(job.masked("CLOUD_TOKEN"));
+    let jwt = job.get("CLOUD_TOKEN").unwrap();
+    let claims: serde_json::Value =
+        serde_json::from_slice(&base64::engine::general_purpose::URL_SAFE_NO_PAD.decode(jwt.split('.').nth(1).unwrap()).unwrap()).unwrap();
+    assert_eq!((claims["aud"].as_str(), claims["environment"].as_str()), (Some("https://cloud.example"), Some("review/main")), "{claims}");
+    // running once the server marked the job started, a moment after handing it out
+    eventually("the deployment to run", std::time::Duration::from_secs(10), || async {
+        let envs = owner.ok_get(&format!("/api/v1/projects/{project}/environments")).await;
+        (envs[0]["name"] == "review/main" && envs[0]["last_deployment"]["status"] == "running").then_some(())
+    })
+    .await;
+    let id = job.job.id.0;
+    job.complete(&srv, &[], Outcome::Success).await;
+    let envs = owner.ok_get(&format!("/api/v1/projects/{project}/environments")).await;
+    let env = &envs[0];
+    assert_eq!(env["last_deployment"]["status"], "success", "{env}");
+    assert_eq!((env["state"].as_str(), env["external_url"].as_str()), (Some("available"), Some("https://main.example.com")));
+    assert!(env["auto_stop_at"].is_string() && env["stop_build_id"].is_i64(), "{env}");
+    let eid = env["id"].as_i64().unwrap();
+    assert_eq!(owner.ok_get(&format!("/api/v1/projects/{project}/jobs/{id}")).await["environment"]["id"], eid);
+
+    // stopping it runs the stop job
+    owner.ok_post(&format!("/api/v1/projects/{project}/environments/{eid}/stop"), json!({})).await;
+    let stop = runner.next().await;
+    assert_eq!((stop.job.name.as_str(), stop.value("CI_ENVIRONMENT_ACTION")), ("Stop the review app", Some("stop")));
+    stop.complete(&srv, &[], Outcome::Success).await;
+    assert_eq!(owner.ok_get(&format!("/api/v1/projects/{project}/environments/{eid}")).await["state"], "stopped");
+}
+
+/// A workflow job's `pages:` publishes its folder of the artifacts as the
+/// project's site, and its `release:` makes the release once it passed.
+#[sqlx::test(migrator = "forgust_db::MIGRATOR")]
+async fn pages_and_releases_of_a_workflow(pool: sqlx::PgPool) {
+    let srv = TestServer::start_with(pool, |c| {
+        c.pages.domain = "pages.test".into();
+        c.pages.http = true;
+    })
+    .await;
+    let owner = srv.user("alice", false).await;
+    let (project, runner_id, token) = project_runner(&owner, "forgust").await;
+    owner.ok_put(&format!("/api/v1/projects/{project}"), json!({ "name": "app", "description": "", "visibility": "public" })).await;
+    let mut runner = ScriptedRunner::start(&srv, runner_id, &token).await;
+    let work = srv.work_dir("app");
+    must(git(&work, &["init", "-q", "-b", "main"]).await);
+    let ci = r#"on: push
+defaults: { image: alpine }
+jobs:
+  site:
+    pages: true
+    release:
+      tag-name: v1.0
+      name: Release ${{ ref }}
+      assets: { links: [{ name: site, url: "https://alice.pages.test/app" }] }
+    steps: [{ run: make site }]
+"#;
+    commit_file(&work, ".forgust/workflows/ci.yml", ci, "ci").await;
+    must(git(&work, &["push", "-q", &srv.http_url("alice", "alice/app"), "main"]).await);
+
+    let job = runner.next().await;
+    assert_eq!(job.value("CI_PAGES_URL"), Some("http://alice.pages.test/app"));
+    let zip = zip_of(&srv.work_dir("site"), &[("public/index.html", "<h1>home</h1>")]).await;
+    job.complete(&srv, &[("archive", &zip)], Outcome::Success).await;
+    let info = owner.ok_get(&format!("/api/v1/projects/{project}/pages")).await;
+    assert_eq!(info["deployment"]["publish"], "public", "{info}");
+    let release = owner.ok_get(&format!("/api/v1/projects/{project}/releases/v1.0")).await;
+    assert_eq!(release["name"], "Release main", "{release}");
+    assert_eq!(release["links"][0]["name"], "site", "{release}");
+}
+
+/// The status of each of the project's pipelines, oldest first.
+async fn statuses(srv: &TestServer, project: i64) -> Vec<String> {
+    pipelines(srv, project).await.into_iter().map(|(_, _, s, _)| s).collect()
+}
+
+/// `concurrency`: on a job, one job of the group runs at a time; on the
+/// workflow, one pipeline of the group runs, the newest waits (replacing
+/// one that waited), and starts once the running one ends.
+#[sqlx::test(migrator = "forgust_db::MIGRATOR")]
+async fn concurrency_of_jobs_and_pipelines(pool: sqlx::PgPool) {
+    let srv = TestServer::start(pool).await;
+    let owner = srv.user("alice", false).await;
+    let (project, runner_id, token) = project_runner(&owner, "forgust").await;
+    let mut runner = ScriptedRunner::start(&srv, runner_id, &token).await;
+    let work = srv.work_dir("app");
+    must(git(&work, &["init", "-q", "-b", "main"]).await);
+    let url = srv.http_url("alice", "alice/app");
+    let ci = r#"on: push
+concurrency: "ci-${{ ref }}"
+defaults: { image: alpine }
+jobs:
+  a: { concurrency: deploy, steps: [{ run: ./a }] }
+  b: { concurrency: deploy, steps: [{ run: ./b }] }
+"#;
+    commit_file(&work, ".forgust/workflows/ci.yml", ci, "ci").await;
+    must(git(&work, &["push", "-q", &url, "main"]).await);
+
+    // one job of the group at a time
+    let first = runner.next().await;
+    assert!(runner.idle().await, "the other job of `deploy` waits");
+    let waiting: Vec<String> = sqlx::query_scalar("SELECT status FROM ci_builds WHERE project_id = $1 AND status = 'waiting_for_resource'")
+        .bind(project)
+        .fetch_all(&srv.state.db)
+        .await
+        .unwrap();
+    assert_eq!(waiting.len(), 1);
+
+    // two more pushes while it runs: the last one waits, the one between is canceled
+    for n in 1..=2 {
+        commit_file(&work, "README.md", &format!("{n}\n"), "more").await;
+        must(git(&work, &["push", "-q", &url, "main"]).await);
+        wait_jobs(&srv.state).await;
+    }
+    assert_eq!(statuses(&srv, project).await, ["running", "canceled", "waiting_for_resource"]);
+    assert!(runner.idle().await, "nothing of a waiting pipeline is handed out");
+
+    first.complete(&srv, &[], Outcome::Success).await;
+    let second = runner.next().await;
+    let second_pipeline = second.job.pipeline_id;
+    second.complete(&srv, &[], Outcome::Success).await;
+    let pipelines_now = pipelines(&srv, project).await;
+    assert_eq!(pipelines_now[0].2, "success");
+    assert_eq!(second_pipeline, pipelines_now[0].0, "the first pipeline's other job");
+    // the waiting pipeline goes once the first one ended
+    let next = runner.next().await;
+    assert_eq!(next.job.pipeline_id, pipelines_now[2].0);
+    next.complete(&srv, &[], Outcome::Success).await;
+    let last = runner.next().await;
+    last.complete(&srv, &[], Outcome::Success).await;
+    assert_eq!(statuses(&srv, project).await, ["success", "canceled", "success"]);
+}
+
+/// What holds a workflow's `concurrency` group: a pipeline whose job waits
+/// for a resource group still does (it isn't canceled as one that waited);
+/// one only a manual job is left to doesn't.
+#[sqlx::test(migrator = "forgust_db::MIGRATOR")]
+async fn what_holds_a_concurrency_group(pool: sqlx::PgPool) {
+    let srv = TestServer::start(pool).await;
+    let owner = srv.user("alice", false).await;
+    let (project, runner_id, token) = project_runner(&owner, "forgust").await;
+    let mut runner = ScriptedRunner::start(&srv, runner_id, &token).await;
+    let work = srv.work_dir("app");
+    must(git(&work, &["init", "-q", "-b", "main"]).await);
+    let url = srv.http_url("alice", "alice/app");
+    // `a-hold` is planned first: its job takes `prod`, the deploy waits for it
+    let hold = "name: Hold\non: push\ndefaults: { image: alpine }\njobs:\n  h: { concurrency: prod, steps: [{ run: x }] }\n";
+    let ci = "name: CI\non: push\nconcurrency: ci\ndefaults: { image: alpine }\njobs:\n  d: { concurrency: prod, steps: [{ run: x }] }\n";
+    commit_file(&work, ".forgust/workflows/a-hold.yml", hold, "hold").await;
+    commit_file(&work, ".forgust/workflows/b-ci.yml", ci, "ci").await;
+    must(git(&work, &["push", "-q", &url, "main"]).await);
+    let h = runner.next().await;
+    assert_eq!(h.job.name, "h");
+    let by = |w: &'static str| {
+        let db = srv.state.db.clone();
+        async move {
+            sqlx::query_scalar::<_, String>("SELECT status FROM ci_pipelines WHERE project_id = $1 AND workflow = $2 ORDER BY id")
+                .bind(project)
+                .bind(w)
+                .fetch_all(&db)
+                .await
+                .unwrap()
+        }
+    };
+    // its job waits for `prod`
+    eventually("CI to wait for `prod`", std::time::Duration::from_secs(10), || async {
+        (by("CI").await == ["waiting_for_resource"]).then_some(())
+    })
+    .await;
+    // a new push of CI: the first one holds the group, it isn't canceled
+    must(git(&work, &["rm", "-q", ".forgust/workflows/a-hold.yml"]).await);
+    must(git(&work, &["commit", "-q", "-m", "no hold"]).await);
+    must(git(&work, &["push", "-q", &url, "main"]).await);
+    wait_jobs(&srv.state).await;
+    assert_eq!(by("CI").await, ["waiting_for_resource", "waiting_for_resource"]);
+    h.complete(&srv, &[], Outcome::Success).await;
+    let d = runner.next().await;
+    let first: i64 = sqlx::query_scalar("SELECT min(id) FROM ci_pipelines WHERE project_id = $1 AND workflow = 'CI'")
+        .bind(project)
+        .fetch_one(&srv.state.db)
+        .await
+        .unwrap();
+    assert_eq!(d.job.pipeline_id, first);
+    d.complete(&srv, &[], Outcome::Success).await;
+    let d = runner.next().await;
+    d.complete(&srv, &[], Outcome::Success).await;
+    assert_eq!(by("CI").await, ["success", "success"]);
+
+    // a pipeline left with a manual job doesn't hold the group
+    let manual = "name: CI\non: push\nconcurrency: ci\ndefaults: { image: alpine }\njobs:\n  d: { when: manual, steps: [{ run: x }] }\n";
+    commit_file(&work, ".forgust/workflows/b-ci.yml", manual, "manual").await;
+    must(git(&work, &["push", "-q", &url, "main"]).await);
+    wait_jobs(&srv.state).await;
+    commit_file(&work, "README.md", "x\n", "more").await;
+    must(git(&work, &["push", "-q", &url, "main"]).await);
+    wait_jobs(&srv.state).await;
+    assert_eq!(by("CI").await, ["success", "success", "manual", "manual"]);
+}
+
+/// `cancel-in-progress`: a new pipeline of the group cancels the running one.
+#[sqlx::test(migrator = "forgust_db::MIGRATOR")]
+async fn cancel_in_progress(pool: sqlx::PgPool) {
+    let srv = TestServer::start(pool).await;
+    let owner = srv.user("alice", false).await;
+    let (project, runner_id, token) = project_runner(&owner, "forgust").await;
+    let mut runner = ScriptedRunner::start(&srv, runner_id, &token).await;
+    let work = srv.work_dir("app");
+    must(git(&work, &["init", "-q", "-b", "main"]).await);
+    let url = srv.http_url("alice", "alice/app");
+    let ci = "on: push\nconcurrency: { group: ci, cancel-in-progress: true }\ndefaults: { image: alpine }\njobs:\n  t: { steps: [{ run: ./t }] }\n";
+    commit_file(&work, ".forgust/workflows/ci.yml", ci, "ci").await;
+    must(git(&work, &["push", "-q", &url, "main"]).await);
+    let _first = runner.next().await;
+    commit_file(&work, "README.md", "1\n", "more").await;
+    must(git(&work, &["push", "-q", &url, "main"]).await);
+    let second = runner.next().await;
+    eventually("the first pipeline canceled", std::time::Duration::from_secs(20), || async {
+        (statuses(&srv, project).await.first().map(String::as_str) == Some("canceled")).then_some(())
+    })
+    .await;
+    second.complete(&srv, &[], Outcome::Success).await;
+    assert_eq!(statuses(&srv, project).await, ["canceled", "success"]);
+}
+
+/// The workflow of the project's pipeline `iid`, and its source.
+async fn pipeline_of(owner: &Client, project: i64, iid: &serde_json::Value) -> (String, String) {
+    let p = owner.ok_get(&format!("/api/v1/projects/{project}/pipelines/{iid}")).await;
+    (p["workflow"].as_str().unwrap_or_default().to_owned(), p["source"].as_str().unwrap_or_default().to_owned())
+}
+
+/// `on: schedule` lines of the default branch's workflows are schedules of
+/// the project, each running its own workflow, changed with the file only; a
+/// schedule made here runs the `on: manual` workflows, its variables their
+/// inputs.
+#[sqlx::test(migrator = "forgust_db::MIGRATOR")]
+async fn schedules_of_workflows(pool: sqlx::PgPool) {
+    let srv = TestServer::start(pool).await;
+    let owner = srv.user("alice", false).await;
+    let (project, ..) = project_runner(&owner, "forgust").await;
+    let work = srv.work_dir("app");
+    must(git(&work, &["init", "-q", "-b", "main"]).await);
+    let url = srv.http_url("alice", "alice/app");
+    let nightly = "name: Nightly\non: { schedule: [{ cron: '0 3 * * *', timezone: Europe/Paris }] }\ndefaults: { image: alpine }\njobs:\n  t: { steps: [{ run: ./nightly }] }\n";
+    // the same line in another workflow: each schedule runs its own
+    let other = "name: Other\non: { schedule: ['0 3 * * *'] }\ndefaults: { image: alpine }\njobs:\n  t: { steps: [{ run: ./other }] }\n";
+    let manual = "name: Release\non: { manual: { inputs: { version: { required: true } } } }\ndefaults: { image: alpine }\njobs:\n  t: { steps: [{ run: \"./release ${{ inputs.version }}\" }] }\n";
+    commit_file(&work, ".forgust/workflows/nightly.yml", nightly, "nightly").await;
+    commit_file(&work, ".forgust/workflows/other.yml", other, "other").await;
+    commit_file(&work, ".forgust/workflows/release.yml", manual, "release").await;
+    // an input the schedule below doesn't give: never run by it
+    let needs = "name: Needs\non: { manual: { inputs: { token: { required: true } } } }\ndefaults: { image: alpine }\njobs:\n  t: { steps: [{ run: x }] }\n";
+    commit_file(&work, ".forgust/workflows/needs.yml", needs, "needs").await;
+    must(git(&work, &["push", "-q", &url, "main"]).await);
+    wait_jobs(&srv.state).await;
+
+    let base = format!("/api/v1/projects/{project}/pipeline_schedules");
+    let list = owner.ok_get(&base).await;
+    let list = list.as_array().unwrap();
+    assert_eq!(list.len(), 2, "{list:?}");
+    let s = list.iter().find(|s| s["workflow_file"] == ".forgust/workflows/nightly.yml").unwrap();
+    assert_eq!(
+        (s["cron"].as_str(), s["cron_timezone"].as_str(), s["ref"].as_str()),
+        (Some("0 3 * * *"), Some("Europe/Paris"), Some("main"))
+    );
+    assert_eq!((s["owner_username"].as_str(), s["description"].as_str()), (Some("alice"), Some("Nightly")), "run as who pushed it");
+    let sid = s["id"].as_i64().unwrap();
+    let edit = json!({ "ref": "main", "cron": "0 4 * * *" });
+    assert_eq!(owner.put(&format!("{base}/{sid}"), edit).await.0, 409, "changed in its file only");
+    assert_eq!(owner.delete(&format!("{base}/{sid}")).await.0, 409);
+    let ran = owner.ok_post(&format!("{base}/{sid}/play"), json!({})).await;
+    assert_eq!(pipeline_of(&owner, project, &ran["pipeline_iid"]).await, ("Nightly".to_owned(), "schedule".to_owned()));
+    let count: i64 = sqlx::query_scalar("SELECT count(*) FROM ci_pipelines WHERE project_id = $1 AND source = 'schedule'")
+        .bind(project)
+        .fetch_one(&srv.state.db)
+        .await
+        .unwrap();
+    assert_eq!(count, 1, "not Other, whose line is the same");
+
+    // a schedule made here: the `on: manual` workflows, its variables as their inputs
+    let made = owner
+        .ok_post(
+            &base,
+            json!({ "description": "weekly", "ref": "main", "cron": "0 5 * * 1", "variables": [{ "key": "version", "value": "2.0" }] }),
+        )
+        .await;
+    let ran = owner.ok_post(&format!("{base}/{}/play", made["id"]), json!({})).await;
+    assert_eq!(pipeline_of(&owner, project, &ran["pipeline_iid"]).await, ("Release".to_owned(), "schedule".to_owned()));
+    let pipeline: i64 = sqlx::query_scalar("SELECT id FROM ci_pipelines WHERE project_id = $1 AND workflow = 'Release'")
+        .bind(project)
+        .fetch_one(&srv.state.db)
+        .await
+        .unwrap();
+    let build = forgust_db::ci::builds_of_pipeline(&srv.state.db, pipeline).await.unwrap().remove(0);
+    let job = forgust_server::ci::workflows::planned_job(&build).expect("a workflow job");
+    let script = serde_json::to_string(&job.steps).unwrap();
+    assert!(script.contains("./release 2.0"), "{script}");
+    let needs_ran: i64 = sqlx::query_scalar("SELECT count(*) FROM ci_pipelines WHERE project_id = $1 AND workflow = 'Needs'")
+        .bind(project)
+        .fetch_one(&srv.state.db)
+        .await
+        .unwrap();
+    assert_eq!(needs_ran, 0, "a required input it doesn't give");
+
+    // turned off (its owner could no longer run it): on again with the next push, as its pusher
+    sqlx::query("UPDATE ci_pipeline_schedules SET active = false, owner_id = NULL WHERE id = $1")
+        .bind(sid)
+        .execute(&srv.state.db)
+        .await
+        .unwrap();
+    commit_file(&work, "README.md", "0\n", "readme").await;
+    must(git(&work, &["push", "-q", &url, "main"]).await);
+    wait_jobs(&srv.state).await;
+    let s = owner.ok_get(&base).await.as_array().unwrap().iter().find(|s| s["id"] == sid).cloned().unwrap();
+    assert_eq!((s["active"].as_bool(), s["owner_username"].as_str()), (Some(true), Some("alice")), "{s}");
+
+    // the line removed from the file: its schedule goes, the one made here stays
+    must(git(&work, &["rm", "-q", ".forgust/workflows/other.yml"]).await);
+    must(git(&work, &["commit", "-q", "-m", "no other"]).await);
+    must(git(&work, &["push", "-q", &url, "main"]).await);
+    wait_jobs(&srv.state).await;
+    let list = owner.ok_get(&base).await;
+    let left: Vec<(&str, Option<&str>)> =
+        list.as_array().unwrap().iter().map(|s| (s["description"].as_str().unwrap(), s["workflow_file"].as_str())).collect();
+    assert_eq!(left, [("Nightly", Some(".forgust/workflows/nightly.yml")), ("weekly", None)]);
+}
+
+/// Reopening a merge request starts the workflows that listen for it.
+#[sqlx::test(migrator = "forgust_db::MIGRATOR")]
+async fn a_reopened_merge_request_starts_its_workflows(pool: sqlx::PgPool) {
+    let srv = TestServer::start(pool).await;
+    let owner = srv.user("alice", false).await;
+    let (project, ..) = project_runner(&owner, "forgust").await;
+    let work = srv.work_dir("app");
+    must(git(&work, &["init", "-q", "-b", "main"]).await);
+    let url = srv.http_url("alice", "alice/app");
+    let ci =
+        "name: Reopened\non: { merge_request: { types: [reopened] } }\ndefaults: { image: alpine }\njobs:\n  t: { steps: [{ run: x }] }\n";
+    commit_file(&work, ".forgust/workflows/reopened.yml", ci, "ci").await;
+    must(git(&work, &["push", "-q", &url, "main"]).await);
+    must(git(&work, &["checkout", "-q", "-b", "topic"]).await);
+    commit_file(&work, "README.md", "x\n", "topic").await;
+    must(git(&work, &["push", "-q", &url, "topic"]).await);
+    let mr =
+        owner.ok_post(&format!("/api/v1/projects/{project}/merge_requests"), json!({ "source_branch": "topic", "title": "Topic" })).await;
+    let iid = mr["iid"].as_i64().unwrap();
+    wait_jobs(&srv.state).await;
+    let by_workflow = |w: &'static str| {
+        let db = srv.state.db.clone();
+        async move {
+            sqlx::query_scalar::<_, i64>("SELECT count(*) FROM ci_pipelines WHERE project_id = $1 AND workflow = $2")
+                .bind(project)
+                .bind(w)
+                .fetch_one(&db)
+                .await
+                .unwrap()
+        }
+    };
+    assert_eq!(by_workflow("Reopened").await, 0, "opened: not its event");
+    owner.ok_post(&format!("/api/v1/projects/{project}/merge_requests/{iid}/close"), json!({})).await;
+    owner.ok_post(&format!("/api/v1/projects/{project}/merge_requests/{iid}/reopen"), json!({})).await;
+    wait_jobs(&srv.state).await;
+    assert_eq!(by_workflow("Reopened").await, 1);
+
+    // its author, a Reporter now, reopens it: nothing runs as them
+    let dave = srv.user("dave", false).await;
+    owner.ok_post(&format!("/api/v1/projects/{project}/members"), json!({ "username": "dave", "access_level": "developer" })).await;
+    must(git(&work, &["checkout", "-q", "-b", "dave-topic"]).await);
+    commit_file(&work, "DAVE.md", "x\n", "dave").await;
+    must(git(&work, &["push", "-q", &srv.http_url("dave", "alice/app"), "dave-topic"]).await);
+    let mr = dave
+        .ok_post(&format!("/api/v1/projects/{project}/merge_requests"), json!({ "source_branch": "dave-topic", "title": "Dave" }))
+        .await;
+    let iid = mr["iid"].as_i64().unwrap();
+    owner.ok_post(&format!("/api/v1/projects/{project}/members"), json!({ "username": "dave", "access_level": "reporter" })).await;
+    let (s, b) = dave.post(&format!("/api/v1/projects/{project}/merge_requests/{iid}/close"), json!({})).await;
+    assert_eq!(s, 200, "{b}");
+    dave.ok_post(&format!("/api/v1/projects/{project}/merge_requests/{iid}/reopen"), json!({})).await;
+    wait_jobs(&srv.state).await;
+    assert_eq!(by_workflow("Reopened").await, 1, "not run as a Reporter");
+}
+
+/// A job's dotenv report gives variables to the jobs that download its
+/// artifacts.
+#[sqlx::test(migrator = "forgust_db::MIGRATOR")]
+async fn dotenv_reports_reach_the_jobs_that_need_them(pool: sqlx::PgPool) {
+    let srv = TestServer::start(pool).await;
+    let owner = srv.user("alice", false).await;
+    let (_, runner_id, token) = project_runner(&owner, "forgust").await;
+    let mut runner = ScriptedRunner::start(&srv, runner_id, &token).await;
+    let work = srv.work_dir("app");
+    must(git(&work, &["init", "-q", "-b", "main"]).await);
+    let ci = r#"on: push
+defaults: { image: alpine }
+jobs:
+  build:
+    steps: [{ run: echo VERSION=1.2.3 > build.env }]
+    artifacts: { reports: { dotenv: build.env } }
+  test:
+    needs: [build]
+    env: { VERSION: from-the-file }
+    steps: [{ run: echo $VERSION }]
+  lint:
+    needs: [{ job: build, artifacts: false }]
+    steps: [{ run: echo $VERSION }]
+"#;
+    commit_file(&work, ".forgust/workflows/ci.yml", ci, "ci").await;
+    must(git(&work, &["push", "-q", &srv.http_url("alice", "alice/app"), "main"]).await);
+
+    let build = runner.next().await;
+    build.complete(&srv, &[("dotenv", b"VERSION=1.2.3\n")], Outcome::Success).await;
+    for _ in 0..2 {
+        let job = runner.next().await;
+        match job.job.name.as_str() {
+            "test" => assert_eq!(job.value("VERSION"), Some("1.2.3"), "over its own variable"),
+            "lint" => assert_eq!(job.value("VERSION"), None, "it doesn't take build's artifacts"),
+            other => panic!("{other}"),
+        }
+        job.complete(&srv, &[], Outcome::Success).await;
+    }
+}
+
+/// `retry: { exit-codes }`: a job is tried again only when its script failed
+/// with one of them.
+#[sqlx::test(migrator = "forgust_db::MIGRATOR")]
+async fn retries_on_exit_codes(pool: sqlx::PgPool) {
+    let srv = TestServer::start(pool).await;
+    let owner = srv.user("alice", false).await;
+    let (project, runner_id, token) = project_runner(&owner, "forgust").await;
+    let mut runner = ScriptedRunner::start(&srv, runner_id, &token).await;
+    let work = srv.work_dir("app");
+    must(git(&work, &["init", "-q", "-b", "main"]).await);
+    let ci = "on: push\ndefaults: { image: alpine }\njobs:\n  oom: { retry: { max: 1, exit-codes: [137] }, steps: [{ run: x }] }\n  bug: { retry: { max: 1, exit-codes: [137] }, steps: [{ run: x }] }\n";
+    commit_file(&work, ".forgust/workflows/ci.yml", ci, "ci").await;
+    must(git(&work, &["push", "-q", &srv.http_url("alice", "alice/app"), "main"]).await);
+    for _ in 0..2 {
+        let job = runner.next().await;
+        let code = if job.job.name == "oom" { 137 } else { 1 };
+        job.complete(&srv, &[], Outcome::ExitCode(code)).await;
+    }
+    // only the one that ended with 137 comes again
+    let again = runner.next().await;
+    assert_eq!(again.job.name, "oom");
+    again.complete(&srv, &[], Outcome::Success).await;
+    assert!(runner.idle().await, "exit code 1 isn't retried");
+    let tries: Vec<(String, String)> = sqlx::query_as("SELECT name, status FROM ci_builds WHERE project_id = $1 ORDER BY id")
+        .bind(project)
+        .fetch_all(&srv.state.db)
+        .await
+        .unwrap();
+    let names: Vec<(&str, &str)> = tries.iter().map(|(n, s)| (n.as_str(), s.as_str())).collect();
+    assert_eq!(names.iter().filter(|(n, _)| *n == "oom").count(), 2, "{names:?}");
+    assert_eq!(names.iter().filter(|(n, _)| *n == "bug").count(), 1, "{names:?}");
+}
+
+/// A manual workflow job's `manual-confirmation` is what its page asks before it runs.
+#[sqlx::test(migrator = "forgust_db::MIGRATOR")]
+async fn manual_confirmation_of_a_workflow_job(pool: sqlx::PgPool) {
+    let srv = TestServer::start(pool).await;
+    let owner = srv.user("alice", false).await;
+    let (project, ..) = project_runner(&owner, "forgust").await;
+    let work = srv.work_dir("app");
+    must(git(&work, &["init", "-q", "-b", "main"]).await);
+    let ci = "on: push\ndefaults: { image: alpine }\njobs:\n  deploy: { when: manual, manual-confirmation: Deploy to production?, steps: [{ run: x }] }\n";
+    commit_file(&work, ".forgust/workflows/ci.yml", ci, "ci").await;
+    must(git(&work, &["push", "-q", &srv.http_url("alice", "alice/app"), "main"]).await);
+    wait_jobs(&srv.state).await;
+    let id: i64 =
+        sqlx::query_scalar("SELECT id FROM ci_builds WHERE project_id = $1").bind(project).fetch_one(&srv.state.db).await.unwrap();
+    let job = owner.ok_get(&format!("/api/v1/projects/{project}/jobs/{id}")).await;
+    assert_eq!((job["status"].as_str(), job["manual_confirmation"].as_str()), (Some("manual"), Some("Deploy to production?")), "{job}");
+}
+
+/// A job's `paths:`: planned only when the push changed a file they let
+/// through; a branch's first push has no changes to compare, so all run.
+#[sqlx::test(migrator = "forgust_db::MIGRATOR")]
+async fn job_paths_of_a_push(pool: sqlx::PgPool) {
+    let srv = TestServer::start(pool).await;
+    let owner = srv.user("alice", false).await;
+    let (project, ..) = project_runner(&owner, "forgust").await;
+    let work = srv.work_dir("app");
+    must(git(&work, &["init", "-q", "-b", "main"]).await);
+    let ci = "on: push\ndefaults: { image: alpine }\njobs:\n  web: { paths: [\"web/**\"], steps: [{ run: x }] }\n  docs: { paths: [\"**/*.md\"], steps: [{ run: x }] }\n";
+    commit_file(&work, ".forgust/workflows/ci.yml", ci, "ci").await;
+    let url = srv.http_url("alice", "alice/app");
+    must(git(&work, &["push", "-q", &url, "main"]).await);
+    wait_jobs(&srv.state).await;
+    commit_file(&work, "web/app.ts", "x\n", "web").await;
+    must(git(&work, &["push", "-q", &url, "main"]).await);
+    wait_jobs(&srv.state).await;
+    let jobs: Vec<(i64, String)> =
+        sqlx::query_as("SELECT pipeline_id, name FROM ci_builds WHERE project_id = $1 ORDER BY pipeline_id, name")
+            .bind(project)
+            .fetch_all(&srv.state.db)
+            .await
+            .unwrap();
+    let first = jobs[0].0;
+    let of =
+        |first_push: bool| -> Vec<&str> { jobs.iter().filter(|(p, _)| (*p == first) == first_push).map(|(_, n)| n.as_str()).collect() };
+    assert_eq!(of(true), ["docs", "web"], "{jobs:?}");
+    assert_eq!(of(false), ["web"], "{jobs:?}");
 }

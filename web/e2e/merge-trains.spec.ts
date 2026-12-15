@@ -5,7 +5,10 @@ import { test, expect, freshProject } from "./fixtures";
 // one keeps merging directly for the other specs.
 
 test("merge trains: turn on, join, leave", async ({ page }) => {
-  const { project, web, api, remove } = await freshProject(page, "trains", { ".gitlab-ci.yml": "test:\n  script: [make test]\n" });
+  // CI on pushes only: the car has no train pipeline of its own and waits for the branch's
+  const { project, web, api, remove } = await freshProject(page, "trains", {
+    ".forgust/workflows/ci.yml": "on: push\njobs:\n  test:\n    image: alpine\n    steps:\n      - run: make test\n",
+  });
   try {
     await api("post", `/projects/${project.id}/repository/commits`, {
       branch: "feature",

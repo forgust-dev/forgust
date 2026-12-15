@@ -4,7 +4,7 @@
 //! for a project's page, the readable ones of a group for a group's).
 //!
 //! Forgust's own pipelines (dependency updates, scanners, AI review, SBOM,
-//! Smart View) and child pipelines are left out; a job counts by its latest
+//! Smart View) are left out; a job counts by its latest
 //! attempt.
 
 use chrono::{DateTime, NaiveDate, Utc};
@@ -95,19 +95,11 @@ pub struct CacheTotals {
 #[derive(Debug, Clone, Serialize, utoipa::ToSchema)]
 pub struct JobStats {
     pub name: String,
-    pub stage: String,
     /// Latest attempts that passed or failed.
     pub runs: i64,
     pub failed: i64,
     /// Failed where failing is allowed (`allow_failure`): the pipeline passes.
     pub allowed_failures: i64,
-    pub duration: Spread,
-}
-
-/// A stage, by name: from its first job's start to its last job's end, per pipeline.
-#[derive(Debug, Clone, Serialize, utoipa::ToSchema)]
-pub struct StageStats {
-    pub stage: String,
     pub duration: Spread,
 }
 
@@ -140,7 +132,6 @@ pub struct CiAnalytics {
     pub failing: Vec<JobStats>,
     /// The jobs with the longest median duration, at most 10.
     pub slowest: Vec<JobStats>,
-    pub stages: Vec<StageStats>,
     /// Where Forgust runners' jobs spend their time; empty without them.
     pub phases: Vec<PhaseStats>,
     /// None when no job of the period restored or saved a cache.
@@ -298,7 +289,7 @@ pub async fn cache_totals(e: impl PgExecutor<'_>, projects: &[i64], since: DateT
 
 pub async fn job_stats(e: impl PgExecutor<'_>, projects: &[i64], since: DateTime<Utc>, kind: &str) -> Result<Vec<JobStats>> {
     let rows = sqlx::query!(
-        r#"SELECT b.name AS "name!", mode() WITHIN GROUP (ORDER BY b.stage) AS "stage!", count(*) AS "runs!",
+        r#"SELECT b.name AS "name!", count(*) AS "runs!",
                   count(*) FILTER (WHERE b.status = 'failed' AND NOT b.allow_failure) AS "failed!",
                   count(*) FILTER (WHERE b.status = 'failed' AND b.allow_failure) AS "allowed!",
                   count(b.started_at) AS "timed!",
@@ -320,7 +311,6 @@ pub async fn job_stats(e: impl PgExecutor<'_>, projects: &[i64], since: DateTime
         .into_iter()
         .map(|r| JobStats {
             name: r.name,
-            stage: r.stage,
             runs: r.runs,
             failed: r.failed,
             allowed_failures: r.allowed,
@@ -374,32 +364,6 @@ pub async fn phase_stats(e: impl PgExecutor<'_>, projects: &[i64], since: DateTi
         rows.into_iter().map(|r| PhaseStats { phase: r.kind, duration: spread(r.count, r.p50, r.p95) }).collect();
     out.sort_by_key(|p| PHASES.iter().position(|k| *k == p.phase).unwrap_or(PHASES.len()));
     Ok(out)
-}
-
-pub async fn stage_stats(e: impl PgExecutor<'_>, projects: &[i64], since: DateTime<Utc>, kind: &str) -> Result<Vec<StageStats>> {
-    let rows = sqlx::query!(
-        r#"WITH s AS (
-             SELECT b.stage, min(b.stage_idx) AS idx,
-                    EXTRACT(EPOCH FROM max(b.finished_at) - min(b.started_at))::float8 AS secs
-               FROM ci_builds b
-               JOIN ci_pipelines p ON p.id = b.pipeline_id
-               JOIN projects pr ON pr.id = p.project_id
-              WHERE b.project_id = ANY($1) AND b.created_at >= $2 AND NOT b.retried
-                AND b.started_at IS NOT NULL AND b.finished_at IS NOT NULL AND b.stage <> ''
-                AND analytics_pipeline(p.source, p.tag, p.merge_request_id, p.ref, pr.default_branch, $3)
-              GROUP BY b.pipeline_id, b.stage
-           )
-           SELECT stage AS "stage!", count(*) AS "count!",
-                  percentile_cont(0.5) WITHIN GROUP (ORDER BY secs) AS p50,
-                  percentile_cont(0.95) WITHIN GROUP (ORDER BY secs) AS p95
-             FROM s GROUP BY stage ORDER BY min(idx), stage LIMIT 50"#,
-        projects,
-        since,
-        kind
-    )
-    .fetch_all(e)
-    .await?;
-    Ok(rows.into_iter().map(|r| StageStats { stage: r.stage, duration: spread(r.count, r.p50, r.p95) }).collect())
 }
 
 /// Runner wait by tags, of these projects' pipelines of a ref kind.
@@ -473,7 +437,6 @@ pub async fn ci_analytics(db: &sqlx::PgPool, projects: &[i64], since: DateTime<U
         weeks: ci_weeks(db, projects, since, kind).await?,
         failing: top(&jobs, |j| (j.failed + j.allowed_failures > 0).then_some((j.failed as f64, j.allowed_failures as f64))),
         slowest: top(&jobs, |j| j.duration.p50.map(|d| (d, 0.0))),
-        stages: stage_stats(db, projects, since, kind).await?,
         phases: phase_stats(db, projects, since, kind).await?,
         caches: cache_totals(db, projects, since, kind).await?,
         queue: queue_times(db, projects, since, kind).await?,
