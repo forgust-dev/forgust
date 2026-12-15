@@ -810,3 +810,40 @@ async fn submodules_are_checked_out(pool: sqlx::PgPool) {
     assert_eq!(status, "success", "{log}");
     assert!(log.contains("from the submodule"), "{log}");
 }
+
+/// A SHA-256 project's job checks out its commit: the workspace is a
+/// SHA-256 repository too (a SHA-1 one can't fetch from it).
+#[sqlx::test(migrator = "forgust_db::MIGRATOR")]
+async fn a_sha256_project_is_checked_out(pool: sqlx::PgPool) {
+    if !enabled() {
+        return;
+    }
+    let _engine = ENGINE.lock().await;
+    let srv = TestServer::start(pool).await;
+    let owner = srv.user("alice", false).await;
+    let (project, path, work) = sha256_project(&srv, &owner, "sha").await;
+    let r = owner.ok_post(&format!("/api/v1/projects/{project}/runners"), json!({ "description": "docker", "run_untagged": true })).await;
+    let _runner = DockerRunner::start(&srv, r["id"].as_i64().unwrap(), r["token"].as_str().unwrap()).await;
+    let git_image = env_or("FORGUST_TEST_GIT_IMAGE", "buildpack-deps:trixie-scm");
+    let workflow = format!(
+        "on: push\ndefaults: {{ image: \"{git_image}\" }}\njobs:\n  t:\n    steps: [{{ run: 'git rev-parse --show-object-format HEAD; echo \"$CI_COMMIT_SHA\"' }}]\n"
+    );
+    commit_file(&work, ".forgust/workflows/ci.yml", &workflow, "ci").await;
+    let head = must(git(&work, &["rev-parse", "HEAD"]).await).trim().to_string();
+    assert_eq!(head.len(), 64);
+    must(git(&work, &["push", "-q", &srv.http_url("alice", &path), "main"]).await);
+    let (id, status) = eventually("the job to end", Duration::from_secs(120), || async {
+        let b: Option<(i64, String)> = sqlx::query_as("SELECT id, status FROM ci_builds WHERE project_id = $1")
+            .bind(project)
+            .fetch_optional(&srv.state.db)
+            .await
+            .unwrap();
+        b.filter(|(_, s)| s == "success" || s == "failed")
+    })
+    .await;
+    let log = owner.ok_get(&format!("/api/v1/projects/{project}/jobs/{id}/trace")).await;
+    let log = plain_log(log["content"].as_str().unwrap());
+    assert_eq!(status, "success", "{log}");
+    assert!(log.contains("sha256"), "{log}");
+    assert!(log.contains(&head), "{log}");
+}

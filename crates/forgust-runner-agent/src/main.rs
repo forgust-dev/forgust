@@ -869,8 +869,10 @@ impl Agent {
         fetch.extend(["origin", refspec.as_str()]);
         fetch_sha.extend(["origin", c.sha.as_str()]);
         let checkout = ["-c", "advice.detachedHead=false", "checkout", "--quiet", "--force", c.sha.as_str()];
-        let setup: [(&[&str], bool); 3] =
-            [(&["init", "--quiet", "."], false), (&["remote", "add", "origin", c.url.as_str()], false), (&fetch, true)];
+        // a SHA-256 repository fetches only into one: its commit ids say which
+        // (the flag only then, so a git older than 2.29 still checks out SHA-1)
+        let init: &[&str] = if c.sha.len() == 64 { &["init", "--quiet", "--object-format=sha256", "."] } else { &["init", "--quiet", "."] };
+        let setup: [(&[&str], bool); 3] = [(init, false), (&["remote", "add", "origin", c.url.as_str()], false), (&fetch, true)];
         for (args, with_auth) in setup {
             match self.spawn(git(args, with_auth), left(deadline), section, false) {
                 Ran::Exit(0) => {}
