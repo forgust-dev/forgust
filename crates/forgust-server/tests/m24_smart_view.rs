@@ -660,8 +660,21 @@ async fn each_block_has_its_coverage_and_its_findings(pool: sqlx::PgPool) {
             finding("Unsafe YAML load", "Medium", "scripts/gen.py", 1),
         ]
     });
+    // and an image's scan: its paths are the image's, whatever they look like (here one of api's,
+    // the repository's files copied in it)
+    let trivy = json!({
+        "version": "2.1.0",
+        "runs": [{
+            "tool": { "driver": { "name": "Trivy", "rules": [{ "id": "CVE-2026-0001", "name": "OpenSSL", "properties": { "security-severity": "7.5" } }] } },
+            "results": [{
+                "ruleId": "CVE-2026-0001", "level": "error", "message": { "text": "openssl 3.0.1" },
+                "locations": [{ "physicalLocation": { "artifactLocation": { "uri": "crates/api/Cargo.toml" } } }]
+            }]
+        }]
+    });
     upload(&job, "coverage_report", coverage.as_bytes().to_vec()).await;
     upload(&job, "sast", serde_json::to_vec(&sast).unwrap()).await;
+    upload(&job, "container_scanning", serde_json::to_vec(&trivy).unwrap()).await;
     report_and_finish(&srv, &job, None, "success").await;
     let slow = request(&srv, &runner).await.expect("the slow tests wait");
     let more = r#"<?xml version="1.0" ?><coverage><sources><source>/builds/acme/platform/api</source></sources><packages><package name="."><classes>
@@ -698,7 +711,7 @@ async fn each_block_has_its_coverage_and_its_findings(pool: sqlx::PgPool) {
         .map(|f| (f["severity"].as_str().unwrap(), f["title"].as_str().unwrap(), f["file"].as_str().unwrap()))
         .collect();
     assert_eq!(named, [("critical", "Command injection", "crates/api/src/main.rs"), ("low", "Weak random", "crates/api/src/main.rs")]);
-    assert_eq!(ci["findings"]["elsewhere"], 1, "the script's finding is in no block");
+    assert_eq!(ci["findings"]["elsewhere"], 2, "the script's finding and the image's are in no block");
     // what the Security page says of the same finding
     let id = api[0]["first"][0]["id"].as_i64().unwrap();
     let detail = dev.ok_get(&format!("/api/v1/projects/{p}/security/findings/{id}")).await;
@@ -743,6 +756,32 @@ async fn each_block_has_its_coverage_and_its_findings(pool: sqlx::PgPool) {
         "{now}"
     );
     assert_eq!(now["coverage"]["elsewhere"], ci["coverage"]["elsewhere"], "the script, from the first pipeline still");
+
+    // that pipeline still runs its other job; then a commit without a pipeline of its own (its CI
+    // configuration gone) is mapped, and the next one runs its tests before its map: the map's
+    // coverage is from a pipeline before it that went through, never from a later commit's
+    let _running = request(&srv, &runner).await.expect("the second pipeline's other job");
+    std::fs::rename(work.join(".gitlab-ci.yml"), work.join("ci.off")).unwrap();
+    must(git(&work, &["add", "-A"]).await);
+    must(git(&work, &["commit", "-q", "-m", "no ci"]).await);
+    must(git(&work, &["push", "-q", &url, "main"]).await);
+    wait_jobs(&srv.state).await;
+    run_map_job(&srv, &maps, &work).await;
+    let third = must(git(&work, &["rev-parse", "HEAD"]).await).trim().to_string();
+    std::fs::rename(work.join("ci.off"), work.join(".gitlab-ci.yml")).unwrap();
+    must(git(&work, &["add", "-A"]).await);
+    must(git(&work, &["commit", "-q", "-m", "ci again"]).await);
+    must(git(&work, &["push", "-q", &url, "main"]).await);
+    wait_jobs(&srv.state).await;
+    let job = request(&srv, &runner).await.expect("a job of the last commit's pipeline");
+    let all = r#"<?xml version="1.0" ?><coverage><sources><source>/builds/acme/platform/api</source></sources><packages><package name="."><classes>
+<class name="main" filename="crates/api/src/main.rs"><lines><line number="1" hits="1"/><line number="2" hits="1"/><line number="3" hits="1"/><line number="4" hits="1"/></lines></class>
+</classes></package></packages></coverage>"#;
+    upload(&job, "coverage_report", all.as_bytes().to_vec()).await;
+    report_and_finish(&srv, &job, None, "success").await;
+    let unpiped = dev.ok_get(&base).await;
+    assert_eq!(unpiped["commit"], third.as_str());
+    assert_eq!(unpiped["coverage"], ci["coverage"], "the first pipeline's, the second running still: {unpiped}");
 
     // who cannot read the code sees none of it
     let other = srv.user("mallory", false).await;

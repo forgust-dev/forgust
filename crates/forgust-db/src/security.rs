@@ -420,12 +420,13 @@ pub async fn latest_scanned(e: impl PgExecutor<'_>, pipeline_ids: &[i64]) -> Res
 }
 
 /// How many open findings of the default branch each file holds, by severity (`file` none: an
-/// image's, or a package's without its lockfile).
+/// image's, whatever path its scanner names in it, or a package's without its lockfile).
 pub async fn open_counts(e: impl PgExecutor<'_>, project_id: i64) -> Result<Vec<(Option<String>, String, i64)>> {
     Ok(sqlx::query!(
-        r#"SELECT file, severity, count(*) AS "n!" FROM security_findings
+        r#"SELECT CASE WHEN report_type = 'container_scanning' THEN NULL ELSE file END AS file, severity, count(*) AS "n!"
+             FROM security_findings
             WHERE project_id = $1 AND on_default AND state = 'detected'
-            GROUP BY file, severity"#,
+            GROUP BY 1, severity"#,
         project_id
     )
     .fetch_all(e)
@@ -445,7 +446,7 @@ pub struct OpenFinding {
 }
 
 /// The most severe open findings of the default branch in each file, three at most per file:
-/// most severe first, then the latest seen.
+/// most severe first, then the latest seen. Not an image's.
 pub async fn open_first(e: impl PgExecutor<'_>, project_id: i64) -> Result<Vec<OpenFinding>> {
     sqlx::query_as!(
         OpenFinding,
@@ -454,7 +455,8 @@ pub async fn open_first(e: impl PgExecutor<'_>, project_id: i64) -> Result<Vec<O
                     row_number() OVER (PARTITION BY file ORDER BY array_position(ARRAY['critical', 'high', 'medium', 'low', 'info', 'unknown'], severity),
                                                                  last_seen_at DESC, id) AS n
                FROM security_findings
-              WHERE project_id = $1 AND on_default AND state = 'detected' AND file IS NOT NULL) f
+              WHERE project_id = $1 AND on_default AND state = 'detected' AND file IS NOT NULL
+                AND report_type <> 'container_scanning') f
             WHERE n <= 3
             ORDER BY array_position(ARRAY['critical', 'high', 'medium', 'low', 'info', 'unknown'], severity), last_seen_at DESC, id"#,
         project_id
