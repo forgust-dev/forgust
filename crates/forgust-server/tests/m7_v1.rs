@@ -1057,7 +1057,7 @@ async fn project_attention(pool: sqlx::PgPool) {
 
     // main's latest pipeline failed; a high finding on the default branch; production waits on
     // a manual job; a schedule whose last run is that failed pipeline
-    let failed: i64 = sqlx::query_scalar("INSERT INTO ci_pipelines (project_id, iid, ref, sha, source, status) VALUES ($1, 1000, 'main', 'abc', 'push', 'failed') RETURNING id")
+    let failed: i64 = sqlx::query_scalar("INSERT INTO ci_pipelines (project_id, iid, ref, sha, source, status, workflow, workflow_file) VALUES ($1, 1000, 'main', 'abc', 'push', 'failed', 'ci', '.forgust/workflows/ci.yml') RETURNING id")
         .bind(proj)
         .fetch_one(db)
         .await

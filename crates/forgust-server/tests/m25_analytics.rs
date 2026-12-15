@@ -326,10 +326,12 @@ async fn ci_and_coverage(pool: sqlx::PgPool) {
     // a pipeline that ran `secs` and finished `days` ago
     let pipeline = |iid: i64, git_ref: &'static str, tag: bool, source: &'static str, status: &'static str, secs: f64, days: i32| async move {
         sqlx::query_scalar::<_, i64>(
-            "INSERT INTO ci_pipelines (project_id, iid, ref, tag, sha, source, status, merge_request_id, created_at, started_at, finished_at)
+            "INSERT INTO ci_pipelines (project_id, iid, ref, tag, sha, source, status, merge_request_id, created_at, started_at, finished_at,
+                                       workflow, workflow_file)
              VALUES ($1, $2, $3, $4, 'abc', $5, $6, CASE WHEN $5 = 'merge_request_event' THEN $9::bigint END,
                      now() - make_interval(days => $8) - make_interval(secs => $7 + 60),
-                     now() - make_interval(days => $8) - make_interval(secs => $7), now() - make_interval(days => $8))
+                     now() - make_interval(days => $8) - make_interval(secs => $7), now() - make_interval(days => $8),
+                     'ci', '.forgust/workflows/ci.yml')
              RETURNING id",
         )
         .bind(proj)
@@ -691,7 +693,7 @@ async fn group_analytics(pool: sqlx::PgPool) {
         .await
         .unwrap();
     }
-    sqlx::query("INSERT INTO ci_pipelines (project_id, iid, ref, sha, source, status) VALUES ($1, 1, 'main', 'abc', 'push', 'success')")
+    sqlx::query("INSERT INTO ci_pipelines (project_id, iid, ref, sha, source, status, workflow, workflow_file) VALUES ($1, 1, 'main', 'abc', 'push', 'success', 'ci', '.forgust/workflows/ci.yml')")
         .bind(web)
         .execute(db)
         .await

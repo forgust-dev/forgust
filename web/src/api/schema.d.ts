@@ -4965,7 +4965,7 @@ export interface paths {
         put?: never;
         /**
          * Replace a runner's token; the new one is shown only in the answer (who may manage it; browser session only).
-         *     A Forgust runner loses its key and machine: the new token registers a new one, of either kind.
+         *     The runner loses its key and machine: the new token registers a new one.
          */
         post: operations["reset_runner_token"];
         delete?: never;
@@ -8414,7 +8414,7 @@ export interface components {
             can_run: boolean;
             coverage_report?: components["schemas"]["CoverageReportInfo"] | null;
             image?: string | null;
-            /** @description Where its time went, as its Forgust runner reported; empty otherwise. */
+            /** @description Where its time went, as its runner reported (empty before it ran). */
             phases: components["schemas"]["PhaseDto"][];
             /** Format: int64 */
             pipeline_iid: number;
@@ -8425,7 +8425,7 @@ export interface components {
              * @description The `.forgust/workflows` file the job comes from (empty for Forgust's
              *     own, `builtin`).
              */
-            workflow_file?: string | null;
+            workflow_file: string;
         };
         JobDto: {
             allow_failure: boolean;
@@ -8454,7 +8454,7 @@ export interface components {
             /** @description Asked before someone runs this manual job. */
             manual_confirmation?: string | null;
             name: string;
-            needs?: string[] | null;
+            needs: string[];
             /** Format: int64 */
             pipeline_id: number;
             /** Format: date-time */
@@ -9625,12 +9625,12 @@ export interface components {
             user_id?: number | null;
             username?: string | null;
             /** @description The `name:` of the `.forgust/workflows` file the pipeline was made from. */
-            workflow?: string | null;
+            workflow: string;
             /**
              * @description That workflow's file, e.g. `.forgust/workflows/ci.yml`; empty for
              *     Forgust's own (built-in Renovate, scanners), which it writes itself.
              */
-            workflow_file?: string | null;
+            workflow_file: string;
             yaml_errors?: string | null;
         };
         PipelineDay: {

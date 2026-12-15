@@ -11,7 +11,6 @@ pub mod keywords;
 pub mod oidc;
 pub mod pipeline;
 pub mod reports;
-pub mod runner_jobs;
 pub mod schedule;
 pub mod security;
 pub mod seekable;

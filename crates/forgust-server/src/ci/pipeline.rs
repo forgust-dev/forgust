@@ -5,7 +5,7 @@
 //! or `skipped`), enqueues pending jobs for runners, and recomputes the
 //! pipeline status. It is idempotent: calling it again changes nothing.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashSet;
 
 use anyhow::Context;
 use forgust_db::ci::{Build, NewBuild};
@@ -45,8 +45,7 @@ pub struct Trigger<'a> {
     /// Extra variables (web form, API, schedule), stored encrypted.
     pub variables: Vec<(String, String)>,
     /// A workflow Forgust writes itself (built-in Renovate, scanners, AI
-    /// review, the Smart View), instead of the repository's CI: it runs on
-    /// Forgust runners, whatever the commit's CI is.
+    /// review, the Smart View), instead of the repository's workflows.
     pub config: Option<String>,
     /// The merge request was reopened: its workflows run with the
     /// `reopened` action.
@@ -101,19 +100,17 @@ pub async fn ref_is_protected(state: &AppState, project_id: i64, git_ref: &str, 
 /// Result of [`create`].
 #[derive(Debug)]
 pub enum Created {
-    Pipeline(i64),
-    /// `.forgust/workflows`: one pipeline per workflow the event triggered.
+    /// One pipeline per workflow the event triggered.
     Pipelines(Vec<i64>),
-    /// No CI config file at this commit.
+    /// No workflow file at this commit.
     NoConfig,
-    /// The rules left nothing to run (`workflow:rules`, or no job matched).
+    /// No workflow runs for this event, or none could start.
     Skipped(String),
 }
 
 impl Created {
     pub fn id(&self) -> Option<i64> {
         match self {
-            Created::Pipeline(id) => Some(*id),
             Created::Pipelines(ids) => ids.first().copied(),
             _ => None,
         }
@@ -156,7 +153,6 @@ pub(crate) async fn changed_paths(
 pub async fn create(state: &AppState, mut t: Trigger<'_>) -> anyhow::Result<Created> {
     // no previous commit: the null id of the commit's own format (64 zeros in a SHA-256 repo)
     t.before_sha = null_as(t.before_sha, t.sha);
-    let settings = forgust_db::ci::settings(&state.db, t.project_id).await?;
     // Forgust's own pipelines are workflows it writes
     let workflow_files = match &t.config {
         Some(c) => vec![crate::ci::workflows::File { path: t.source.to_owned(), source: Ok(c.clone()) }],
@@ -166,7 +162,8 @@ pub async fn create(state: &AppState, mut t: Trigger<'_>) -> anyhow::Result<Crea
         return Ok(Created::NoConfig);
     }
     // independent: at once
-    let (project, user, mr, mut protected, commit) = tokio::try_join!(
+    let (settings, project, user, mr, mut protected, commit) = tokio::try_join!(
+        async { Ok::<_, anyhow::Error>(forgust_db::ci::settings(&state.db, t.project_id).await?) },
         async { forgust_db::projects::find(&state.db, t.project_id).await?.context("project vanished") },
         async {
             Ok::<_, anyhow::Error>(match t.user_id {
@@ -213,11 +210,8 @@ pub async fn create(state: &AppState, mut t: Trigger<'_>) -> anyhow::Result<Crea
 pub(crate) async fn auto_cancel_redundant(state: &AppState, newer_id: i64) -> anyhow::Result<()> {
     let Some(newer) = forgust_db::ci::pipeline(&state.db, newer_id).await? else { return Ok(()) };
     for id in forgust_db::ci::redundant_pipelines(&state.db, &newer).await? {
-        let builds = forgust_db::ci::builds_of_pipeline(&state.db, id).await?;
-        if !builds.iter().any(|b| !b.retried && b.started_at.is_some()) {
-            cancel(state, id).await?;
-            tracing::info!(pipeline = id, by = newer_id, "redundant pipeline canceled");
-        }
+        cancel(state, id).await?;
+        tracing::info!(pipeline = id, by = newer_id, "redundant pipeline canceled");
     }
     Ok(())
 }
@@ -431,10 +425,7 @@ pub async fn start_waiting(state: &AppState, build_id: i64) -> anyhow::Result<()
 /// The status a `created` job moves to, or None while it must wait.
 fn next_status(builds: &[Build], i: usize) -> Option<&'static str> {
     let b = &builds[i];
-    let deps: Vec<&Build> = match &b.needs {
-        Some(names) => builds.iter().filter(|o| names.contains(&o.name)).collect(),
-        None => builds.iter().filter(|o| o.stage_idx < b.stage_idx).collect(),
-    };
+    let deps: Vec<&Build> = builds.iter().filter(|o| b.needs.contains(&o.name)).collect();
     // wait for every prerequisite (an optional manual job does not block)
     if !deps.iter().all(|d| is_complete(&d.status) || (d.status == "manual" && d.allow_failure)) {
         return None;
@@ -630,6 +621,8 @@ pub async fn retry_job(state: &AppState, build: &Build, user_id: Option<i64>) ->
     let mut tx = state.db.begin().await?;
     let b = forgust_db::ci::build_for_update(&mut tx, build.id).await?.context("job vanished")?;
     anyhow::ensure!(is_complete(&b.status) && !b.retried, "only finished jobs can be retried");
+    // a job from before workflows has nothing a runner can run
+    let planned = crate::ci::workflows::planned_job(&b).context("this job is from before workflows: it can't run again")?;
     forgust_db::ci::mark_retried(&mut tx, b.id).await?;
     let resource_group = forgust_db::ci::resource_group_of(&mut *tx, b.id).await?.map(|(_, g)| g);
     // a built-in Renovate job runs as its bot, a scanner as who turned it
@@ -649,10 +642,8 @@ pub async fn retry_job(state: &AppState, build: &Build, user_id: Option<i64>) ->
             when_: if b.when_ == "manual" && b.queued_at.is_some() { "on_success" } else { &b.when_ },
             // as planned: `allow_failure:exit_codes` decides per attempt, so what
             // the last attempt's exit code set does not carry over
-            allow_failure: crate::ci::workflows::planned_job(&b)
-                .map(|j| j.allow_failure == forgust_workflows::model::AllowFailure::Yes)
-                .unwrap_or(b.allow_failure),
-            needs: b.needs.as_deref(),
+            allow_failure: planned.allow_failure == forgust_workflows::model::AllowFailure::Yes,
+            needs: &b.needs,
             spec: &b.spec,
             retry_max: b.retry_max,
             retry_when: &b.retry_when,
@@ -664,13 +655,13 @@ pub async fn retry_job(state: &AppState, build: &Build, user_id: Option<i64>) ->
         },
     )
     .await?;
-    if let Some(env) = crate::ci::environments::env_of(&b) {
+    if let Some(env) = &planned.environment {
         let project = forgust_db::projects::find(&mut *tx, b.project_id).await?.context("project vanished")?;
         crate::ci::environments::on_job_created(
             &mut tx,
             &project,
             id,
-            &env,
+            env,
             &pipeline.git_ref,
             pipeline.tag,
             &pipeline.sha,
@@ -689,16 +680,11 @@ pub async fn retry_job(state: &AppState, build: &Build, user_id: Option<i64>) ->
 async fn reset_downstream(tx: &mut sqlx::PgConnection, pipeline_id: i64, retried: &Build) -> anyhow::Result<()> {
     let builds = forgust_db::ci::lock_pipeline_builds(tx, pipeline_id).await?;
     let mut affected: HashSet<String> = HashSet::from([retried.name.clone()]);
-    let by_name: HashMap<&str, &Build> = builds.iter().map(|b| (b.name.as_str(), b)).collect();
-    // transitive: later-stage jobs, or jobs that need an affected job
+    // transitive: jobs that need an affected job
     loop {
         let before = affected.len();
         for b in &builds {
-            let depends = match &b.needs {
-                Some(n) => n.iter().any(|x| affected.contains(x)),
-                None => affected.iter().filter_map(|a| by_name.get(a.as_str())).any(|a| a.stage_idx < b.stage_idx),
-            };
-            if depends {
+            if b.needs.iter().any(|x| affected.contains(x)) {
                 affected.insert(b.name.clone());
             }
         }

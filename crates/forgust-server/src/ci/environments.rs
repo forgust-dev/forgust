@@ -53,9 +53,9 @@ pub fn tier_of(env: &EnvSpec) -> String {
     .into()
 }
 
-/// A job's `environment:`.
+/// A job's `environment:` (read alone: job lists ask it of every job).
 pub fn env_of(b: &Build) -> Option<EnvSpec> {
-    crate::ci::workflows::planned_job(b)?.environment
+    crate::ci::workflows::planned_field(b, "environment").and_then(|v| serde::Deserialize::deserialize(v).ok())
 }
 
 /// What a job that deploys gets: its
@@ -161,11 +161,7 @@ pub async fn on_job_status(state: &AppState, b: &Build, status: &str) -> anyhow:
                         // a workflow's `on-stop` names the job by its key (its name
                         // may be another, or have a matrix's values)
                         .filter(|x| {
-                            !x.retried
-                                && match crate::ci::workflows::planned_job(x) {
-                                    Some(p) => &p.key == name,
-                                    None => &x.name == name,
-                                }
+                            !x.retried && crate::ci::workflows::planned_field(x, "key").and_then(|k| k.as_str()) == Some(name.as_str())
                         })
                         .map(|x| x.id)
                         .next_back(),

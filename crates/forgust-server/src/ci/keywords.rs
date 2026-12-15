@@ -8,13 +8,6 @@ use forgust_workflows::plan::PlannedRelease;
 use crate::auth::Principal;
 use crate::state::AppState;
 
-/// Called by `finish_job` once the job's final status is recorded.
-pub async fn after_job(state: &AppState, b: &Build, status: &str) {
-    if let Err(e) = after_job_inner(state, b, status).await {
-        tracing::warn!(job = b.id, error = %e, "CI keywords after the job");
-    }
-}
-
 /// A job of a resource group ended (or was canceled): if the group is free,
 /// the job that waited longest goes.
 pub async fn release_resource(state: &AppState, build_id: i64) -> anyhow::Result<()> {
@@ -27,9 +20,12 @@ pub async fn release_resource(state: &AppState, build_id: i64) -> anyhow::Result
     Ok(())
 }
 
-async fn after_job_inner(state: &AppState, b: &Build, status: &str) -> anyhow::Result<()> {
-    release_resource(state, b.id).await?;
-    let Some(planned) = crate::ci::workflows::planned_job(b) else { return Ok(()) };
+/// Called by `finish_job` once the job's final status is recorded.
+pub async fn after_job(state: &AppState, b: &Build, status: &str) {
+    if let Err(e) = release_resource(state, b.id).await {
+        tracing::warn!(job = b.id, error = %e, "resource group not passed on");
+    }
+    let Some(planned) = crate::ci::workflows::planned_job(b) else { return };
     if let Some(re) = &planned.coverage
         && (status == "success" || status == "failed")
         && let Err(e) = coverage(state, b.id, re).await
@@ -48,7 +44,6 @@ async fn after_job_inner(state: &AppState, b: &Build, status: &str) -> anyhow::R
     {
         tracing::warn!(job = b.id, error = %e, "release not created");
     }
-    Ok(())
 }
 
 /// GitLab's `coverage: '/regex/'`: the last match in the log (its last

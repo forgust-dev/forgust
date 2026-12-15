@@ -8687,7 +8687,7 @@
         "tags": [
           "ci"
         ],
-        "summary": "Replace a runner's token; the new one is shown only in the answer (who may manage it; browser session only).\nA Forgust runner loses its key and machine: the new token registers a new one, of either kind.",
+        "summary": "Replace a runner's token; the new one is shown only in the answer (who may manage it; browser session only).\nThe runner loses its key and machine: the new token registers a new one.",
         "operationId": "reset_runner_token",
         "responses": {
           "200": {
@@ -17332,6 +17332,7 @@
               "artifacts",
               "attempts",
               "can_run",
+              "workflow_file",
               "builtin",
               "phases",
               "actions"
@@ -17387,7 +17388,7 @@
                 "items": {
                   "$ref": "#/components/schemas/PhaseDto"
                 },
-                "description": "Where its time went, as its Forgust runner reported; empty otherwise."
+                "description": "Where its time went, as its runner reported (empty before it ran)."
               },
               "pipeline_iid": {
                 "type": "integer",
@@ -17406,10 +17407,7 @@
                 "type": "string"
               },
               "workflow_file": {
-                "type": [
-                  "string",
-                  "null"
-                ],
+                "type": "string",
                 "description": "The `.forgust/workflows` file the job comes from (empty for Forgust's\nown, `builtin`)."
               }
             }
@@ -17426,6 +17424,7 @@
           "status",
           "when",
           "allow_failure",
+          "needs",
           "attempt",
           "retried",
           "tags",
@@ -17505,10 +17504,7 @@
             "type": "string"
           },
           "needs": {
-            "type": [
-              "array",
-              "null"
-            ],
+            "type": "array",
             "items": {
               "type": "string"
             }
@@ -20893,7 +20889,9 @@
           "status",
           "protected",
           "created_at",
-          "updated_at"
+          "updated_at",
+          "workflow",
+          "workflow_file"
         ],
         "properties": {
           "before_sha": {
@@ -20987,17 +20985,11 @@
             ]
           },
           "workflow": {
-            "type": [
-              "string",
-              "null"
-            ],
+            "type": "string",
             "description": "The `name:` of the `.forgust/workflows` file the pipeline was made from."
           },
           "workflow_file": {
-            "type": [
-              "string",
-              "null"
-            ],
+            "type": "string",
             "description": "That workflow's file, e.g. `.forgust/workflows/ci.yml`; empty for\nForgust's own (built-in Renovate, scanners), which it writes itself."
           },
           "yaml_errors": {

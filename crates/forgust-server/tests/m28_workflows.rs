@@ -67,7 +67,7 @@ async fn workflows_are_the_ci_and_gitlab_ci_is_ignored(pool: sqlx::PgPool) {
     assert!(err.contains(".forgust/workflows/broken.yml:5:5: jobs.x.stepz: unknown key `stepz` (did you mean `steps`?)"), "{err}");
     assert_eq!((ci.1.as_deref(), ci.2.as_str(), ci.3.as_deref()), (Some("CI"), "pending", None));
     let pipeline = forgust_db::ci::pipeline(&srv.state.db, ci.0).await.unwrap().unwrap();
-    assert_eq!((pipeline.workflow.as_deref(), pipeline.workflow_file.as_deref()), (Some("CI"), Some(".forgust/workflows/ci.yml")));
+    assert_eq!((pipeline.workflow.as_str(), pipeline.workflow_file.as_str()), ("CI", ".forgust/workflows/ci.yml"));
 
     let builds = forgust_db::ci::builds_of_pipeline(&srv.state.db, ci.0).await.unwrap();
     let shown: Vec<_> = builds.iter().map(|b| (b.name.as_str(), b.status.as_str(), b.stage_idx, b.when_.as_str())).collect();
@@ -90,7 +90,7 @@ async fn workflows_are_the_ci_and_gitlab_ci_is_ignored(pool: sqlx::PgPool) {
     // a pending job names its file
     let job = owner.ok_get(&format!("/api/v1/projects/{project}/jobs/{}", builds[0].id)).await;
     assert_eq!((&job["workflow_file"], &job["image"]), (&json!(".forgust/workflows/ci.yml"), &json!("alpine:3.20")));
-    assert_eq!(builds[3].needs.as_deref(), Some(["test (1)".to_string(), "test (2)".to_string()].as_slice()));
+    assert_eq!(builds[3].needs, ["test (1)", "test (2)"]);
     let planned = forgust_server::ci::workflows::planned_job(&builds[2]).expect("a workflow job");
     assert!(planned.steps.iter().any(|s| matches!(&s.kind,
         forgust_runner_protocol::job::StepKind::Run { script, .. } if script.as_plain() == Some("echo test 2 on main"))));
@@ -246,7 +246,7 @@ async fn a_failed_insert_leaves_the_pipelines_before_it_running(pool: sqlx::PgPo
 }
 
 /// A workflow job's `coverage` regex reads its log; the security reports a
-/// project's own workflow uploads become findings, as with `.gitlab-ci.yml`;
+/// project's own workflow uploads become findings;
 /// the reports only Forgust's own pipelines upload are refused.
 #[sqlx::test(migrator = "forgust_db::MIGRATOR")]
 async fn coverage_and_security_reports_of_a_workflow_job(pool: sqlx::PgPool) {
@@ -742,7 +742,7 @@ async fn a_reopened_merge_request_starts_its_workflows(pool: sqlx::PgPool) {
 }
 
 /// A job's dotenv report gives variables to the jobs that download its
-/// artifacts, as with `.gitlab-ci.yml`.
+/// artifacts.
 #[sqlx::test(migrator = "forgust_db::MIGRATOR")]
 async fn dotenv_reports_reach_the_jobs_that_need_them(pool: sqlx::PgPool) {
     let srv = TestServer::start(pool).await;

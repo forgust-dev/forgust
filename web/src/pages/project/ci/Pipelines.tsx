@@ -22,7 +22,6 @@ export const SOURCE: Record<string, string> = {
   api: "API",
   schedule: "scheduled",
   merge_request_event: "merge request",
-  trigger: "trigger",
   renovate: "dependency updates",
   ai_review: "AI review",
   sbom: "SBOM",
@@ -276,12 +275,9 @@ export function pickJob(jobs: S["JobDto"][]): S["JobDto"] | undefined {
   );
 }
 
-/** Jobs `j` waits for: its `needs`, else every job of the closest earlier stage. */
-export function upstreamOf(j: S["JobDto"], jobs: S["JobDto"][]): Set<string> {
-  if (j.needs) return new Set(j.needs);
-  const before = jobs.filter((o) => o.stage_idx < j.stage_idx);
-  const last = Math.max(-1, ...before.map((o) => o.stage_idx));
-  return new Set(before.filter((o) => o.stage_idx === last).map((o) => o.name));
+/** Jobs `j` waits for: its `needs`. */
+export function upstreamOf(j: S["JobDto"]): Set<string> {
+  return new Set(j.needs);
 }
 
 /** The jobs that set how long a finished pipeline took, first to last: from the
@@ -295,7 +291,7 @@ export function criticalPath(jobs: S["JobDto"][]): S["JobDto"][] {
   let cur = ran.reduce((a, b) => (end(b) > end(a) ? b : a));
   const path = [cur];
   for (;;) {
-    const up = upstreamOf(cur, live);
+    const up = upstreamOf(cur);
     const before = ran.filter((j) => up.has(j.name) && !path.includes(j));
     if (before.length === 0) break;
     cur = before.reduce((a, b) => (end(b) > end(a) ? b : a));
@@ -314,7 +310,7 @@ type Edge = { from: string; to: string; d: string };
 function GraphEdges({ graph, jobs, focus }: { graph: HTMLDivElement | null; jobs: S["JobDto"][]; focus?: string }) {
   const [geo, setGeo] = useState<{ w: number; h: number; edges: Edge[] }>();
   // the lines move only when the jobs or what they wait for do, not with a status
-  const shape = jobs.map((j) => `${j.name}:${j.stage_idx}:${j.needs?.join(",") ?? "-"}`).join("|");
+  const shape = jobs.map((j) => `${j.name}:${j.stage_idx}:${j.needs.join(",")}`).join("|");
   // the graph comes as state, not a ref: a child's effects run before its parent's ref is set
   useLayoutEffect(() => {
     const el = graph;
@@ -331,7 +327,7 @@ function GraphEdges({ graph, jobs, focus }: { graph: HTMLDivElement | null; jobs
       for (const j of jobs) {
         const b = at.get(j.name);
         if (!b) continue;
-        for (const u of upstreamOf(j, jobs)) {
+        for (const u of upstreamOf(j)) {
           const a = at.get(u);
           if (!a) continue;
           const y1 = a.top + a.height / 2 + oy;
@@ -429,21 +425,19 @@ export function PipelineHeader({ ctx, p, tab }: { ctx: Ctx; p: S["PipelineDetail
               {p.username && <span className="muted"> by {p.username}</span>}
             </dd>
           </div>
-          {p.workflow && (
-            <div>
-              <dt>Workflow</dt>
-              <dd>
-                {/* Forgust's own workflows are no file of the repository */}
-                {p.workflow_file && !isSystemPipeline(p) ? (
-                  <Link to={refLink(ctx.web, "blob", p.sha, p.workflow_file)} title={p.workflow_file}>
-                    {p.workflow}
-                  </Link>
-                ) : (
-                  p.workflow
-                )}
-              </dd>
-            </div>
-          )}
+          <div>
+            <dt>Workflow</dt>
+            <dd>
+              {/* Forgust's own workflows are no file of the repository */}
+              {p.workflow_file ? (
+                <Link to={refLink(ctx.web, "blob", p.sha, p.workflow_file)} title={p.workflow_file}>
+                  {p.workflow}
+                </Link>
+              ) : (
+                p.workflow
+              )}
+            </dd>
+          </div>
           <div>
             <dt>Ref</dt>
             <dd className="row wrap" style={{ gap: 6 }}>
@@ -478,7 +472,7 @@ export function PipelineHeader({ ctx, p, tab }: { ctx: Ctx; p: S["PipelineDetail
             </dd>
           </div>
           <div className="grow">
-            <dt>{p.workflow ? "Jobs" : "Stages"}</dt>
+            <dt>Jobs</dt>
             <dd>
               <StageDots p={p} />
             </dd>
@@ -603,9 +597,8 @@ export function JobCard({ ctx, j, canRun, rel, onHover }: { ctx: Ctx; j: S["JobD
         <Link to={`${ctx.web}/-/jobs/${j.id}`} className="job-name" title={j.name}>
           {j.name}
         </Link>
-        {(j.needs || (j.environment && j.environment.action === "start") || (j.duration != null && j.status !== "running")) && (
-          <div className="job-meta">
-            {j.needs && <span className="needs-mark" title={`needs: ${j.needs.join(", ") || "nothing"}`}>needs {j.needs.length}</span>}
+        <div className="job-meta">
+            <span className="needs-mark" title={`needs: ${j.needs.join(", ") || "nothing"}`}>needs {j.needs.length}</span>
             {j.environment && j.environment.action === "start" && (
               <span className="needs-mark env" title={`Deploys to ${j.environment.name}`}>
                 {j.environment.name}
@@ -613,7 +606,6 @@ export function JobCard({ ctx, j, canRun, rel, onHover }: { ctx: Ctx; j: S["JobD
             )}
             {j.duration != null && j.status !== "running" && <span className="faint mono">{duration(j.duration)}</span>}
           </div>
-        )}
       </div>
       {action}
     </div>
@@ -652,7 +644,7 @@ export function PipelinePage({ ctx, iid }: { ctx: Ctx; iid: number }) {
         const retried = p.jobs.filter((j) => j.retried);
         // dependencies of the hovered job, both ways
         const focus = hover ? live.find((j) => j.name === hover) : undefined;
-        const up = focus ? upstreamOf(focus, live) : new Set<string>();
+        const up = focus ? upstreamOf(focus) : new Set<string>();
         const critical = criticalPath(p.jobs);
         // only while there is a path: a job run again empties it (and hides the button)
         const marking = showCritical && critical.length > 1;
@@ -662,7 +654,7 @@ export function PipelinePage({ ctx, iid }: { ctx: Ctx; iid: number }) {
           if (!focus) return undefined;
           if (j.name === focus.name) return "focus";
           if (up.has(j.name)) return "up";
-          if (upstreamOf(j, live).has(focus.name)) return "down";
+          if (upstreamOf(j).has(focus.name)) return "down";
           return "dim";
         };
         return (

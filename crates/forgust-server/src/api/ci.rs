@@ -1,5 +1,5 @@
 //! CI/CD API (M4): runners, pipelines, jobs and their logs, CI settings and
-//! variables. The runner-facing protocol lives in `ci::runner_jobs`.
+//! variables. The runners' own protocol lives in `ci::forgust_runner`.
 
 use axum::Json;
 use axum::body::Body;
@@ -16,7 +16,7 @@ use utoipa::ToSchema;
 use super::{group_for, project_for};
 use crate::auth::authz::{GroupAction, ProjectAction, can_project};
 use crate::auth::{Admin, Principal, SignedIn, Viewer};
-use crate::ci::{pipeline as pl, runner_jobs, trace};
+use crate::ci::{forgust_runner, pipeline as pl, trace};
 use crate::crypto;
 use crate::error::{ApiError, ApiResult};
 use crate::state::AppState;
@@ -146,7 +146,7 @@ async fn create_runner(
     b: RunnerBody,
 ) -> ApiResult<NewRunnerToken> {
     let (tags, maximum_timeout_secs) = b.checked()?;
-    let (token, last4) = runner_jobs::new_runner_token();
+    let (token, last4) = forgust_runner::new_runner_token();
     let id = cidb::create_runner(
         &state.db,
         cidb::NewRunner {
@@ -352,7 +352,7 @@ pub async fn runner_jobs(
 }
 
 /// Replace a runner's token; the new one is shown only in the answer (who may manage it; browser session only).
-/// A Forgust runner loses its key and machine: the new token registers a new one, of either kind.
+/// The runner loses its key and machine: the new token registers a new one.
 #[utoipa::path(post, path = "/api/v1/runners/{id}/reset_token", responses((status = 200, body = NewRunnerToken)), tag = "ci")]
 pub async fn reset_runner_token(
     State(state): State<AppState>,
@@ -364,8 +364,8 @@ pub async fn reset_runner_token(
     p.may_mint_credentials()?;
     super::user::require_confirmed(&state, &me)?;
     let r = managed_runner(&state, &p, id).await?;
-    // a Forgust runner is unregistered: its key no longer connects
-    let token = runner_jobs::rotate_token(&state, r.id).await?;
+    // the runner is unregistered: its key no longer connects
+    let token = forgust_runner::rotate_token(&state, r.id).await?;
     state.forgust_runners.disconnect(r.id);
     Ok(Json(NewRunnerToken { id: r.id, token }))
 }
@@ -383,7 +383,7 @@ pub struct JobDto {
     #[serde(rename = "when")]
     pub when_: String,
     pub allow_failure: bool,
-    pub needs: Option<Vec<String>>,
+    pub needs: Vec<String>,
     pub attempt: i32,
     pub retried: bool,
     pub tags: Vec<String>,
@@ -455,10 +455,7 @@ impl From<&Build> for JobDto {
                 action: e.action.clone(),
                 url: e.url.clone(),
             }),
-            manual_confirmation: crate::ci::workflows::planned_field(b, "manual_confirmation")
-                .flatten()
-                .and_then(|v| v.as_str())
-                .map(str::to_owned),
+            manual_confirmation: crate::ci::workflows::planned_field(b, "manual_confirmation").and_then(|v| v.as_str()).map(str::to_owned),
             coverage: None,
             scheduled_at: None,
         }
@@ -660,7 +657,6 @@ pub async fn run_pipeline(
     )
     .await?;
     let id = match created {
-        pl::Created::Pipeline(id) => id,
         // several workflows: the page shows the first one's pipeline
         pl::Created::Pipelines(ids) => *ids.first().ok_or(ApiError::NotFound)?,
         pl::Created::NoConfig => return Err(ApiError::bad("this commit has no workflow in .forgust/workflows")),
@@ -789,11 +785,11 @@ pub struct JobDetail {
     pub coverage_report: Option<cidb::CoverageReportInfo>,
     /// The `.forgust/workflows` file the job comes from (empty for Forgust's
     /// own, `builtin`).
-    pub workflow_file: Option<String>,
+    pub workflow_file: String,
     /// A job of Forgust's own (built-in Renovate, scanners, AI review, the
     /// Smart View): the instance's Forgust runners take it.
     pub builtin: bool,
-    /// Where its time went, as its Forgust runner reported; empty otherwise.
+    /// Where its time went, as its runner reported (empty before it ran).
     pub phases: Vec<PhaseDto>,
     /// The functions (`uses:`) it runs from registries, as they were pinned.
     pub actions: Vec<ActionPin>,
@@ -1043,6 +1039,9 @@ pub async fn retry_job(
     let b = runnable_job(&state, &p, &id, job_id).await?;
     if !pl::is_complete(&b.status) || b.retried {
         return Err(ApiError::conflict("only the latest attempt of a finished job can be retried"));
+    }
+    if crate::ci::workflows::planned_job(&b).is_none() {
+        return Err(ApiError::conflict("this job is from before workflows: it can't run again"));
     }
     let new_id = pl::retry_job(&state, &b, Some(me.id)).await?;
     let b = cidb::build(&state.db, new_id).await?.ok_or(ApiError::NotFound)?;

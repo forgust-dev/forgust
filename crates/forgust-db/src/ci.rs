@@ -303,6 +303,18 @@ pub struct ManagerInfo<'a> {
     pub ip_address: &'a str,
 }
 
+/// A connected runner was heard from: it and its machine.
+pub async fn runner_heard(e: impl PgExecutor<'_>, runner_id: i64) -> Result<()> {
+    sqlx::query!(
+        "WITH r AS (UPDATE ci_runners SET contacted_at = now() WHERE id = $1)
+         UPDATE ci_runner_managers SET contacted_at = now() WHERE runner_id = $1",
+        runner_id
+    )
+    .execute(e)
+    .await?;
+    Ok(())
+}
+
 /// Create or refresh the runner's machine and mark the
 /// runner as contacted. Empty info fields keep the stored values.
 pub async fn touch_manager(e: impl PgExecutor<'_>, runner_id: i64, i: ManagerInfo<'_>) -> Result<i64> {
@@ -524,10 +536,10 @@ pub struct Pipeline {
     pub finished_at: Option<DateTime<Utc>>,
     pub updated_at: DateTime<Utc>,
     /// The `name:` of the `.forgust/workflows` file the pipeline was made from.
-    pub workflow: Option<String>,
+    pub workflow: String,
     /// That workflow's file, e.g. `.forgust/workflows/ci.yml`; empty for
     /// Forgust's own (built-in Renovate, scanners), which it writes itself.
-    pub workflow_file: Option<String>,
+    pub workflow_file: String,
 }
 
 pub struct NewPipeline<'a> {
@@ -545,21 +557,24 @@ pub struct NewPipeline<'a> {
     pub yaml_errors: Option<&'a str>,
     pub variables_enc: Option<&'a str>,
     pub commit_title: Option<&'a str>,
-    /// A `.forgust/workflows` pipeline: the workflow's name and file (empty
-    /// for a workflow Forgust writes itself).
-    pub workflow: Option<(&'a str, &'a str)>,
+    /// The workflow's name and file (empty for a workflow Forgust writes
+    /// itself).
+    pub workflow: (&'a str, &'a str),
 }
 
 /// Older unfinished pipelines a new one makes redundant: same branch, same kind
-/// (pushes, or the same merge request's), another commit.
+/// (pushes, or the same merge request's), another commit, none of whose jobs
+/// has started.
 pub async fn redundant_pipelines(e: impl PgExecutor<'_>, newer: &Pipeline) -> Result<Vec<i64>> {
     sqlx::query_scalar!(
         "SELECT id FROM ci_pipelines
           WHERE project_id = $1 AND ref = $2 AND NOT tag AND id < $3 AND sha <> $4 AND source = $5
             AND merge_request_id IS NOT DISTINCT FROM $6
             -- one workflow's pipelines never cancel another's
-            AND workflow_file IS NOT DISTINCT FROM (SELECT workflow_file FROM ci_pipelines WHERE id = $3)
+            AND workflow_file = (SELECT workflow_file FROM ci_pipelines WHERE id = $3)
             AND status IN ('created', 'waiting_for_resource', 'preparing', 'pending', 'running')
+            AND NOT EXISTS (SELECT 1 FROM ci_builds b
+                             WHERE b.pipeline_id = ci_pipelines.id AND NOT b.retried AND b.started_at IS NOT NULL)
           ORDER BY id",
         newer.project_id,
         newer.git_ref,
@@ -593,8 +608,8 @@ pub async fn insert_pipeline(e: impl PgExecutor<'_>, p: NewPipeline<'_>) -> Resu
         p.yaml_errors,
         p.variables_enc,
         p.commit_title,
-        p.workflow.map(|w| w.0),
-        p.workflow.map(|w| w.1)
+        p.workflow.0,
+        p.workflow.1
     )
     .fetch_one(e)
     .await
@@ -854,7 +869,8 @@ pub struct Build {
     #[serde(rename = "when")]
     pub when_: String,
     pub allow_failure: bool,
-    pub needs: Option<Vec<String>>,
+    /// The jobs it waits for (none: it starts at once).
+    pub needs: Vec<String>,
     #[schema(value_type = Object)]
     pub spec: serde_json::Value,
     pub retry_max: i32,
@@ -886,7 +902,7 @@ pub struct NewBuild<'a> {
     pub status: &'a str,
     pub when_: &'a str,
     pub allow_failure: bool,
-    pub needs: Option<&'a [String]>,
+    pub needs: &'a [String],
     pub spec: &'a serde_json::Value,
     pub retry_max: i32,
     pub retry_when: &'a [String],

@@ -1,0 +1,14 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "WITH r AS (UPDATE ci_runners SET contacted_at = now() WHERE id = $1)\n         UPDATE ci_runner_managers SET contacted_at = now() WHERE runner_id = $1",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Int8"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "e3ed1895de9e811764113e1d1eb3c775f15f21e0ede966ff89514de38ed0964a"
+}

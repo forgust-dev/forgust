@@ -335,7 +335,7 @@ function Functions({ j }: { j: S["JobDetail"] }) {
   );
 }
 
-/** The jobs of a pipeline, by stage, beside the open job's log. */
+/** The jobs of a pipeline, column by column, beside the open job's log. */
 function JobList({ ctx, p, current }: { ctx: Ctx; p: S["PipelineDetail"]; current: number }) {
   const live = p.jobs.filter((j) => !j.retried);
   return (

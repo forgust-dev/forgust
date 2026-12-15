@@ -30,10 +30,10 @@ pub fn planned_job(b: &Build) -> Option<PlannedJob> {
     b.spec.get(SPEC_KEY).and_then(|v| PlannedJob::deserialize(v).ok())
 }
 
-/// Whether `b` is a workflow job, and one field of its planned job, read
-/// without the rest (job lists read a few fields of every job).
-pub fn planned_field<'a>(b: &'a Build, field: &str) -> Option<Option<&'a serde_json::Value>> {
-    b.spec.get(SPEC_KEY).map(|p| p.get(field))
+/// One field of a build's planned job, read without the rest (job lists
+/// read a few fields of every job).
+pub fn planned_field<'a>(b: &'a Build, field: &str) -> Option<&'a serde_json::Value> {
+    b.spec.get(SPEC_KEY)?.get(field)
 }
 
 /// A workflow file at the commit: its path and its text (or why it can't be read).
@@ -187,7 +187,7 @@ fn event_name(source: &str, tag: bool) -> Option<&'static str> {
         "push" => "push",
         "merge_request_event" => "merge_request",
         "web" => "manual",
-        "api" | "trigger" => "api",
+        "api" => "api",
         "schedule" => "schedule",
         _ => return None,
     })
@@ -513,7 +513,7 @@ async fn insert(
             yaml_errors: planned.as_ref().err().map(String::as_str),
             variables_enc: variables_enc.as_deref(),
             commit_title: s.commit.as_ref().map(|c| c.subject.as_str()),
-            workflow: Some((name, file)),
+            workflow: (name, file),
         },
     )
     .await?;
@@ -532,7 +532,7 @@ async fn insert(
                     status: "created",
                     when_: when_str(job.when),
                     allow_failure: job.allow_failure == AllowFailure::Yes,
-                    needs: Some(&job.needs),
+                    needs: &job.needs,
                     spec: &spec,
                     retry_max: i32::from(job.retry.max),
                     retry_when: &crate::ci::pipeline::retry_rules(&job.retry.when, &job.retry.exit_codes),
@@ -683,7 +683,6 @@ pub async fn runner_job(
     let planned = planned_job(build).context("not a workflow job")?;
     let pipeline = forgust_db::ci::pipeline(db, build.pipeline_id).await?.context("pipeline missing")?;
     let project = forgust_db::projects::find(db, build.project_id).await?.context("project missing")?;
-    let workflow_file = pipeline.workflow_file.clone().unwrap_or_default();
     let user = match build.user_id {
         Some(u) => forgust_db::users::find(db, u).await?,
         None => None,
@@ -706,14 +705,7 @@ pub async fn runner_job(
         state,
         &crate::ci::variables::PipelineInfo {
             project: &project,
-            git_ref: &pipeline.git_ref,
-            tag: pipeline.tag,
-            sha: &pipeline.sha,
-            before_sha: &pipeline.before_sha,
-            source: &pipeline.source,
-            protected: pipeline.protected,
-            pipeline: Some(&pipeline),
-            config_path: &workflow_file,
+            pipeline: &pipeline,
             user: user.as_ref(),
             commit: commit.as_ref(),
             mr: mr.as_ref(),
@@ -905,8 +897,8 @@ impl GitHubVars<'_> {
             plain("GITHUB_RUN_NUMBER", pl.iid.to_string()),
             plain("GITHUB_RUN_ATTEMPT", self.build.attempt.to_string()),
             plain("GITHUB_JOB", self.build.name.clone()),
-            plain("GITHUB_WORKFLOW", pl.workflow.clone().unwrap_or_default()),
-            plain("GITHUB_WORKFLOW_REF", format!("{}/{}@{}", p.full_path, pl.workflow_file.clone().unwrap_or_default(), git_ref.full())),
+            plain("GITHUB_WORKFLOW", pl.workflow.clone()),
+            plain("GITHUB_WORKFLOW_REF", format!("{}/{}@{}", p.full_path, pl.workflow_file, git_ref.full())),
         ]);
         out.push(forgust_runner_protocol::job::EnvVar {
             name: "GITHUB_EVENT_PATH".into(),

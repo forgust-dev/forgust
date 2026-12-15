@@ -62,7 +62,6 @@ export function StatusBadge({ status, to }: { status: string; to?: string }) {
   );
 }
 
-/** Stage dots of a pipeline (`[stage, status]`). */
 /** A pipeline's columns, one status each. */
 export function MiniPipeline({ stages, to }: { stages: string[]; to?: string }) {
   return (

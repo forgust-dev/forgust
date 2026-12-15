@@ -1,7 +1,7 @@
-//! CI/CD variables, in GitLab's precedence order (lowest first; the runner
-//! takes the last value of a key): predefined, top-level YAML (and
-//! `workflow:rules:variables`), job YAML, group, project, then pipeline
-//! variables (web form, API, schedule).
+//! CI/CD variables: the predefined ones (GitLab's names, which tools in jobs
+//! read), and those of the CI/CD settings. A workflow job gets them in the
+//! order `ci::workflows` gives (lowest first; the runner takes the last
+//! value of a key).
 
 use forgust_db::ci::{Build, Runner};
 use forgust_db::projects::Project;
@@ -41,18 +41,10 @@ fn rfc3339(t: chrono::DateTime<chrono::Utc>) -> String {
     t.to_rfc3339_opts(chrono::SecondsFormat::Secs, true)
 }
 
-/// What every job of a pipeline shares (also what `rules` are evaluated with).
+/// What every job of a pipeline shares.
 pub struct PipelineInfo<'a> {
     pub project: &'a Project,
-    pub git_ref: &'a str,
-    pub tag: bool,
-    pub sha: &'a str,
-    pub before_sha: &'a str,
-    pub source: &'a str,
-    pub protected: bool,
-    /// Once the pipeline exists: id, iid, created_at.
-    pub pipeline: Option<&'a forgust_db::ci::Pipeline>,
-    pub config_path: &'a str,
+    pub pipeline: &'a forgust_db::ci::Pipeline,
     pub user: Option<&'a forgust_db::users::User>,
     pub commit: Option<&'a forgust_storage::CommitInfo>,
     pub mr: Option<&'a forgust_db::merge_requests::MergeRequest>,
@@ -66,6 +58,7 @@ pub fn pipeline_vars(state: &AppState, i: &PipelineInfo<'_>) -> Vec<Var> {
         _ => (hostport.to_string(), if scheme == "https" { "443".into() } else { "80".into() }),
     };
     let p = i.project;
+    let pl = i.pipeline;
     let project_url = format!("{ext}/{}", p.full_path);
     let namespace = p.full_path.rsplit_once('/').map(|(n, _)| n.to_string()).unwrap_or_default();
     let root_namespace = p.full_path.split('/').next().unwrap_or_default().to_string();
@@ -93,30 +86,30 @@ pub fn pipeline_vars(state: &AppState, i: &PipelineInfo<'_>) -> Vec<Var> {
         Var::public("CI_PROJECT_URL", project_url.clone()),
         Var::public("CI_PROJECT_VISIBILITY", forgust_db::visibility::name(p.visibility)),
         Var::public("CI_DEFAULT_BRANCH", p.default_branch.clone().unwrap_or_default()),
-        Var::public("CI_CONFIG_PATH", i.config_path),
-        Var::public("CI_PIPELINE_SOURCE", i.source),
-        Var::public("CI_COMMIT_SHA", i.sha),
-        Var::public("CI_COMMIT_SHORT_SHA", i.sha.chars().take(8).collect::<String>()),
-        Var::public("CI_COMMIT_BEFORE_SHA", i.before_sha),
-        Var::public("CI_COMMIT_REF_NAME", i.git_ref),
-        Var::public("CI_COMMIT_REF_SLUG", slugify(i.git_ref)),
-        Var::public("CI_COMMIT_REF_PROTECTED", i.protected.to_string()),
+        Var::public("CI_CONFIG_PATH", pl.workflow_file.as_str()),
+        Var::public("CI_PIPELINE_SOURCE", pl.source.as_str()),
+        Var::public("CI_COMMIT_SHA", pl.sha.as_str()),
+        Var::public("CI_COMMIT_SHORT_SHA", pl.sha.chars().take(8).collect::<String>()),
+        Var::public("CI_COMMIT_BEFORE_SHA", pl.before_sha.as_str()),
+        Var::public("CI_COMMIT_REF_NAME", pl.git_ref.as_str()),
+        Var::public("CI_COMMIT_REF_SLUG", slugify(pl.git_ref.as_str())),
+        Var::public("CI_COMMIT_REF_PROTECTED", pl.protected.to_string()),
     ];
     // Pages, when the instance serves sites
     if let Some(url) = state.cfg.pages.url(&p.full_path) {
         v.push(Var::public("CI_PAGES_DOMAIN", state.cfg.pages.domain.clone()));
         v.push(Var::public("CI_PAGES_URL", url.trim_end_matches('/').to_string()));
     }
-    if let Some(pl) = i.pipeline {
-        v.push(Var::public("CI_PIPELINE_ID", pl.id.to_string()));
-        v.push(Var::public("CI_PIPELINE_IID", pl.iid.to_string()));
-        v.push(Var::public("CI_PIPELINE_URL", format!("{project_url}/-/pipelines/{}", pl.iid)));
-        v.push(Var::public("CI_PIPELINE_CREATED_AT", rfc3339(pl.created_at)));
-    }
-    if i.tag {
-        v.push(Var::public("CI_COMMIT_TAG", i.git_ref));
-    } else if i.source != "merge_request_event" {
-        v.push(Var::public("CI_COMMIT_BRANCH", i.git_ref));
+    v.extend([
+        Var::public("CI_PIPELINE_ID", pl.id.to_string()),
+        Var::public("CI_PIPELINE_IID", pl.iid.to_string()),
+        Var::public("CI_PIPELINE_URL", format!("{project_url}/-/pipelines/{}", pl.iid)),
+        Var::public("CI_PIPELINE_CREATED_AT", rfc3339(pl.created_at)),
+    ]);
+    if pl.tag {
+        v.push(Var::public("CI_COMMIT_TAG", pl.git_ref.as_str()));
+    } else if pl.source.as_str() != "merge_request_event" {
+        v.push(Var::public("CI_COMMIT_BRANCH", pl.git_ref.as_str()));
     }
     if let Some(c) = i.commit {
         let title = c.subject.clone();
@@ -144,7 +137,7 @@ pub fn pipeline_vars(state: &AppState, i: &PipelineInfo<'_>) -> Vec<Var> {
         v.push(Var::public("CI_MERGE_REQUEST_PROJECT_URL", project_url.clone()));
         v.push(Var::public("CI_MERGE_REQUEST_REF_PATH", format!("refs/merge-requests/{}/head", m.iid)));
         v.push(Var::public("CI_MERGE_REQUEST_SOURCE_BRANCH_NAME", m.source_branch.clone()));
-        v.push(Var::public("CI_MERGE_REQUEST_SOURCE_BRANCH_SHA", i.sha));
+        v.push(Var::public("CI_MERGE_REQUEST_SOURCE_BRANCH_SHA", pl.sha.as_str()));
         v.push(Var::public("CI_MERGE_REQUEST_SOURCE_PROJECT_ID", p.id.to_string()));
         v.push(Var::public("CI_MERGE_REQUEST_SOURCE_PROJECT_PATH", p.full_path.clone()));
         v.push(Var::public("CI_MERGE_REQUEST_TARGET_BRANCH_NAME", m.target_branch.clone()));
