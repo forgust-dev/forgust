@@ -20588,6 +20588,8 @@
       "MrTests": {
         "type": "object",
         "required": [
+          "head_pipeline_iids",
+          "base_pipeline_iids",
           "new_failures",
           "existing_failures",
           "resolved"
@@ -20603,13 +20605,13 @@
               }
             ]
           },
-          "base_pipeline_iid": {
-            "type": [
-              "integer",
-              "null"
-            ],
-            "format": "int64",
-            "description": "The target branch's latest finished pipeline with test reports."
+          "base_pipeline_iids": {
+            "type": "array",
+            "items": {
+              "type": "integer",
+              "format": "int64"
+            },
+            "description": "The target branch's latest finished pipelines with test reports, one\nper workflow, newest first."
           },
           "existing_failures": {
             "type": "array",
@@ -20621,20 +20623,21 @@
           "head": {
             "oneOf": [
               {
-                "$ref": "#/components/schemas/Totals"
+                "$ref": "#/components/schemas/Totals",
+                "description": "Every head pipeline's tests together."
               },
               {
                 "type": "null"
               }
             ]
           },
-          "head_pipeline_iid": {
-            "type": [
-              "integer",
-              "null"
-            ],
-            "format": "int64",
-            "description": "The merge request's head pipeline with test reports."
+          "head_pipeline_iids": {
+            "type": "array",
+            "items": {
+              "type": "integer",
+              "format": "int64"
+            },
+            "description": "The merge request's head pipelines with test reports, one per workflow\n(the newest of each), newest first."
           },
           "new_failures": {
             "type": "array",

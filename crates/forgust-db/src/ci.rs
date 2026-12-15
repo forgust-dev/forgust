@@ -2305,22 +2305,33 @@ pub async fn test_reports(e: impl PgExecutor<'_>, pipeline_id: i64) -> Result<Ve
     .await
 }
 
-/// The newest pipeline with test reports for a commit (a merge request's head),
-/// or for a branch (its target), among finished ones for the branch.
-pub async fn pipeline_with_tests(e: impl PgExecutor<'_>, project_id: i64, sha: Option<&str>, branch: Option<&str>) -> Result<Option<i64>> {
-    sqlx::query_scalar!(
-        "SELECT p.id FROM ci_pipelines p
-          WHERE p.project_id = $1 AND NOT p.tag AND NOT is_system_source(p.source)
-            AND ($2::text IS NULL OR p.sha = $2)
-            AND ($3::text IS NULL OR (p.ref = $3 AND p.source <> 'merge_request_event' AND p.status IN ('success', 'failed')))
-            AND EXISTS (SELECT 1 FROM ci_build_test_reports t WHERE t.pipeline_id = p.id)
-          ORDER BY p.id DESC LIMIT 1",
+/// The pipelines with test reports for a commit (a merge request's head), or
+/// for a branch (its target), among finished ones for the branch: the newest
+/// of each workflow, newest first, as (id, iid).
+pub async fn pipelines_with_tests(
+    e: impl PgExecutor<'_>,
+    project_id: i64,
+    sha: Option<&str>,
+    branch: Option<&str>,
+) -> Result<Vec<(i64, i64)>> {
+    Ok(sqlx::query!(
+        r#"SELECT id AS "id!", iid AS "iid!" FROM (
+             SELECT DISTINCT ON (coalesce(p.workflow_file, '')) p.id, p.iid FROM ci_pipelines p
+              WHERE p.project_id = $1 AND NOT p.tag AND NOT is_system_source(p.source)
+                AND ($2::text IS NULL OR p.sha = $2)
+                AND ($3::text IS NULL OR (p.ref = $3 AND p.source <> 'merge_request_event' AND p.status IN ('success', 'failed')))
+                AND EXISTS (SELECT 1 FROM ci_build_test_reports t WHERE t.pipeline_id = p.id)
+              ORDER BY coalesce(p.workflow_file, ''), p.id DESC
+           ) newest ORDER BY id DESC"#,
         project_id,
         sha,
         branch
     )
-    .fetch_optional(e)
-    .await
+    .fetch_all(e)
+    .await?
+    .into_iter()
+    .map(|r| (r.id, r.iid))
+    .collect())
 }
 
 // ---------------------------------------------------------------- CI keywords
