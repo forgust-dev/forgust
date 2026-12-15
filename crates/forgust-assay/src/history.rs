@@ -543,7 +543,11 @@ pub fn history(root: &Path, opts: &Options, h: &HistoryOptions) -> anyhow::Resul
         tree.apply(&mut blobs, &c.files)?;
         // an assay.toml that does not read: the commits until it does change nothing
         let Some(after) = tree.map(&c.sha) else { continue };
-        match before.as_ref().map(|b| changes(b, &after)) {
+        let read = match &before {
+            Some(b) => as_last_read(&git, &mut blobs, b, &after)?,
+            None => None,
+        };
+        match read.as_ref().or(before.as_ref()).map(|b| changes(b, &after)) {
             Some(made) if made.is_empty() => {}
             // a merge that changes only contracts is told by itself: its branch is not mapped
             // again, one commit after the other, for chapters the map does not draw
@@ -616,7 +620,8 @@ fn merged(git: &Git, blobs: &mut Blobs, name: &str, merge: &Commit, net: Changes
         tree.apply(blobs, &c.files)?;
         let Some(after) = tree.map(&c.sha) else { continue };
         if let Some(b) = &before {
-            let made = left.take_common(&changes(b, &after));
+            let read = as_last_read(git, blobs, b, &after)?;
+            let made = left.take_common(&changes(read.as_ref().unwrap_or(b), &after));
             if !made.is_empty() {
                 out.push(chapter(c, Some(&merge.sha), merge.at, made));
             }
@@ -625,6 +630,30 @@ fn merged(git: &Git, blobs: &mut Blobs, name: &str, merge: &Commit, net: Changes
     }
     if !left.is_empty() {
         out.push(chapter(merge, None, merge.at, left));
+    }
+    Ok(out)
+}
+
+/// How many of a contract's last changes are looked through for its last reading.
+const LAST_READ_CHANGES: usize = 10;
+
+/// `before`, with each contract it could not read that `after` reads as it was last read (among
+/// its last [`LAST_READ_CHANGES`] changes): what changed while it did not read is told once it
+/// reads again, though it stopped in an earlier read of the history. None when none has such a
+/// reading.
+fn as_last_read(git: &Git, blobs: &mut Blobs, before: &RepoMap, after: &RepoMap) -> anyhow::Result<Option<RepoMap>> {
+    let Some(commit) = before.commit.as_deref() else { return Ok(None) };
+    let mut out: Option<RepoMap> = None;
+    for a in after.contracts.iter().filter(|a| before.unread_contracts.contains(&a.path)) {
+        let commits = git.out(&["log", "--format=%H", &format!("-{LAST_READ_CHANGES}"), commit, "--", &a.path])?;
+        for c in String::from_utf8_lossy(&commits).lines() {
+            let Some(text) = blobs.text(&a.path, &format!("{c}:{}", a.path))? else { continue };
+            let Some(last) = crate::contracts::reread(a, &text) else { continue };
+            let b = out.get_or_insert_with(|| before.clone());
+            b.unread_contracts.retain(|p| *p != a.path);
+            b.contracts.push(last);
+            break;
+        }
     }
     Ok(out)
 }

@@ -1460,6 +1460,8 @@ function BlocksFact({ ctx, m, canEdit, onAsk }: { ctx: Ctx; m: S["MrDetail"]; ca
  *  through the files it changes, then the contracts it changes (an API's description, a `.proto`, a
  *  GraphQL schema) and who reads them. Nothing when its architecture stays as it is. */
 function MapChangesFact({ ctx, m, c }: { ctx: Ctx; m: S["MrDetail"]; c: S["MapChanges"] }) {
+  // eight lines, the others on asking: none is hidden for good
+  const [all, setAll] = useState(false);
   const lines: ReactNode[] = [];
   const at = (id: string) => <Link to={`${ctx.web}/-/smart_view${qs({ mr: m.iid, block: id })}`}>{id}</Link>;
   for (const b of c.blocks_added) lines.push(<div key={`a${b.id}`} className="small">Adds the block {at(b.id)}</div>);
@@ -1476,13 +1478,17 @@ function MapChangesFact({ ctx, m, c }: { ctx: Ctx; m: S["MrDetail"]; c: S["MapCh
   // leave the blocks out of the eight lines
   for (const k of c.contracts) lines.push(<ContractChange key={`k${k.path}`} k={k} at={at} />);
   if (!lines.length) return null;
-  const shown = lines.slice(0, 8);
+  const shown = all ? lines : lines.slice(0, 8);
   return (
     <div className="fact">
       <span className="fact-label">Map changes</span>
       <div className="fact-value column">
         {shown}
-        {lines.length > shown.length && <span className="small faint">and {lines.length - shown.length} more</span>}
+        {lines.length > shown.length && (
+          <button type="button" className="link-btn small" onClick={() => setAll(true)}>
+            and {lines.length - shown.length} more
+          </button>
+        )}
       </div>
     </div>
   );

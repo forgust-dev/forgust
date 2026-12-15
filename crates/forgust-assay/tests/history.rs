@@ -452,6 +452,30 @@ fn a_merge_requests_contract_changes_net() {
 /// A description reached through a link: git keeps the link as no text while a clone's reader
 /// follows it, so the link is compared with nothing, rather than told new at every merge request.
 #[cfg(unix)]
+/// A description that does not parse for a while, its mending changing it: what changed is told
+/// by the mending, whether the history is read at once or again from the broken commit (as the
+/// forge reads it after each push).
+#[test]
+fn a_mended_description_is_compared_with_its_last_reading() {
+    const FILE: &str = "crates/api/openapi.json";
+    let dir = fresh("history-mended");
+    let spec = |paths: serde_json::Value| description("1", paths, json!({}));
+    let api = ("crates/api/Cargo.toml", "[package]\nname = \"api\"\n");
+    commit(&dir, "an api", &[api, (FILE, &spec(json!({ "/pets": { "get": {} } })))], &[], ADA);
+    let broken = commit(&dir, "a broken description", &[(FILE, "{ \"openapi\": ")], &[], BOB);
+    commit(&dir, "mended, with owners", &[(FILE, &spec(json!({ "/pets": { "get": {} }, "/owners": { "get": {} } })))], &[], BOB);
+    let told = |since: Option<&str>| {
+        let h = forgust_assay::history(&dir, &Options::default(), &HistoryOptions { since: since.map(str::to_string), max: 100 }).unwrap();
+        h.chapters
+            .iter()
+            .flat_map(|c| c.changes.contracts.iter().map(move |k| (c.title.clone(), k.how, elements(k, true))))
+            .collect::<Vec<_>>()
+    };
+    let mended = ("mended, with owners".to_string(), ContractHow::Changed, vec!["GET /owners".to_string()]);
+    assert_eq!(told(None), [("an api".to_string(), ContractHow::Added, Vec::new()), mended.clone()]);
+    assert_eq!(told(Some(&broken)), [mended]);
+}
+
 #[test]
 fn a_linked_description_is_compared_with_nothing() {
     let dir = fresh("history-link");
