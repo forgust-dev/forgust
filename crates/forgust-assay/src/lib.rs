@@ -34,7 +34,7 @@ use std::path::Path;
 
 pub use config::{BlockConfig, Config, FILE as CONFIG_FILE, LinkConfig, PeopleConfig};
 use detect::{Job, To, literal_prefix};
-pub use files::Patterns;
+pub use files::{Patterns, excluded_by_default};
 pub use history::{BlockRef, Changes, Chapter, History, HistoryOptions, KindChanged, MAX_MAPS, Renamed, Start, changes, history};
 pub use model::*;
 use model::{depth, holds};

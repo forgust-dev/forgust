@@ -329,10 +329,10 @@ pub async fn place_report(state: &AppState, b: &Build, s: &TestSummary) -> anyho
     let named = |f: fn(&Locator) -> bool| s.located.keys().any(f);
     let mut manifests = Vec::new();
     if named(|l| is_import_path(&l.classname) || is_import_path(&l.suite)) {
-        manifests.extend(files.named("go.mod").iter().take(MAX_MANIFESTS).cloned());
+        manifests.extend(own_manifests(&files, "go.mod").cloned());
     }
     if named(|l| l.run == "nextest-run") {
-        manifests.extend(files.named("Cargo.toml").iter().take(MAX_MANIFESTS).cloned());
+        manifests.extend(own_manifests(&files, "Cargo.toml").cloned());
     }
     for m in manifests {
         let Ok(blob) = state.storage.blob(b.project_id, &pl.sha, &m, MAX_MANIFEST_BYTES).await else { continue };
@@ -379,6 +379,13 @@ pub fn report_folders(spec: &serde_json::Value) -> Vec<String> {
         }
     }
     out
+}
+
+/// The manifests of this name to read, at most [`MAX_MANIFESTS`]: not those the map leaves out
+/// (others' code, `vendor/`, `third_party/`; test data, `testdata/`), so that a project vendoring
+/// hundreds of crates has its own read.
+fn own_manifests<'a>(files: &'a TestFiles, name: &str) -> impl Iterator<Item = &'a String> {
+    files.named(name).iter().filter(|m| !forgust_assay::excluded_by_default(m)).take(MAX_MANIFESTS)
 }
 
 #[cfg(test)]
@@ -462,6 +469,15 @@ mod tests {
         // looked for in so many folders only
         let deep = format!("{}test_x", "a.".repeat(200_000));
         assert_eq!(f.place(&at("", "pytest", &deep, ""), none), None);
+    }
+
+    #[test]
+    fn vendored_manifests_are_not_read_in_place_of_the_projects() {
+        let mut paths: Vec<String> = (0..MAX_MANIFESTS).map(|i| format!("vendor/dep{i}/Cargo.toml")).collect();
+        paths.extend(["Cargo.toml", "crates/store/Cargo.toml", "third_party/go/x/go.mod", "go.mod"].map(String::from));
+        let f = TestFiles::new(paths, "acme/shop");
+        assert_eq!(own_manifests(&f, "Cargo.toml").collect::<Vec<_>>(), ["Cargo.toml", "crates/store/Cargo.toml"]);
+        assert_eq!(own_manifests(&f, "go.mod").collect::<Vec<_>>(), ["go.mod"]);
     }
 
     #[test]
