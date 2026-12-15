@@ -307,6 +307,7 @@ fn says_what_it_reads() {
         ".github/dependabot.yml",
         "sub/assay.toml",
         "Dockerfile.dockerignore",
+        "migrations/0001_init/Dockerfile.sql",
     ] {
         assert!(!forgust_assay::reads(path), "{path}");
     }

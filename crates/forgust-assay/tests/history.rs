@@ -449,6 +449,35 @@ fn a_merge_requests_contract_changes_net() {
     assert_eq!((k.how, k.added.len()), (ContractHow::Added, 0), "new: told whole");
 }
 
+/// A migration reached through a link: git keeps the link as no text, and so does the clone's
+/// reader for a migration, so that a merge request that does not touch it does not change it.
+#[cfg(unix)]
+#[test]
+fn a_linked_migration_is_not_told_changed() {
+    let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("history-linked-migration");
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(dir.join("migrations")).unwrap();
+    git(&dir, &["init", "-q", "-b", "main"], ADA);
+    std::os::unix::fs::symlink("../shared/2_b.sql", dir.join("migrations/2_b.sql")).unwrap();
+    let files = [
+        ("Cargo.toml", "[package]\nname = \"store\"\n"),
+        ("src/lib.rs", ""),
+        ("migrations/1_a.sql", "CREATE TABLE a (id int);\n"),
+        ("shared/2_b.sql", "CREATE TABLE b (id int);\n"),
+    ];
+    commit(&dir, "a database, a migration linked", &files, &[], ADA);
+    commit(&dir, "code", &[("src/lib.rs", "pub fn f() {}\n")], &[], ADA);
+
+    let opts = Options::default();
+    let mut report = forgust_assay::report::report(&dir, &opts).unwrap();
+    report.compare_with(&dir, &opts, "HEAD~1").unwrap();
+    assert_eq!(report.base.unwrap().migrations, [], "the link is not changed");
+    // added, it is said not read
+    let h = forgust_assay::history(&dir, &opts, &HistoryOptions::default()).unwrap();
+    let [m] = &titled(&h, "a database, a migration linked").changes.migrations[..] else { panic!() };
+    assert_eq!((m.added.len(), m.unread), (2, 1));
+}
+
 /// A description reached through a link: git keeps the link as no text while a clone's reader
 /// follows it, so the link is compared with nothing, rather than told new at every merge request.
 #[cfg(unix)]
@@ -560,4 +589,98 @@ fn tells_what_each_commit_changed_to_a_proto_file_and_a_graphql_schema() {
         "{story}"
     );
     assert!(story.contains("  ~ the API schema.graphql: adds query order, field Order.total (read by web)\n"), "{story}");
+}
+
+/// What each commit did to a database, by the migrations it adds: net (a table a merge request
+/// creates is created, whatever its next commit drops of it); nothing for an index alone; a
+/// migration already there changed; and against a merge request's base.
+#[test]
+fn tells_what_each_commit_did_to_a_database() {
+    let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("history-migrations");
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    git(&dir, &["init", "-q", "-b", "main"], ADA);
+    let users = "migrations/20260101000000_users.sql";
+    let first = commit(
+        &dir,
+        "a database",
+        &[
+            ("Cargo.toml", "[package]\nname = \"store\"\nversion = \"0.1.0\"\n"),
+            ("src/lib.rs", ""),
+            (users, "CREATE TABLE users (id bigint PRIMARY KEY, email text);\n"),
+        ],
+        &[],
+        ADA,
+    );
+    commit(&dir, "an index", &[("migrations/20260102000000_users_email.sql", "CREATE INDEX users_email ON users (email);\n")], &[], ADA);
+    commit(&dir, "no more emails", &[("migrations/20260103000000_no_email.sql", "ALTER TABLE users DROP COLUMN email;\n")], &[], BOB);
+    commit(&dir, "spaces", &[(users, "-- the users\nCREATE TABLE users (\n  id bigint PRIMARY KEY,\n  email text\n);\n")], &[], ADA);
+    commit(&dir, "fix the first", &[(users, "CREATE TABLE users (id bigint PRIMARY KEY, email text NOT NULL);\n")], &[], ADA);
+    git(&dir, &["checkout", "-q", "-b", "jobs"], BOB);
+    commit(&dir, "jobs", &[("migrations/20260104000000_jobs.sql", "CREATE TABLE jobs (id bigint, tmp int);\n")], &[], BOB);
+    commit(
+        &dir,
+        "no tmp",
+        &[("migrations/20260105000000_no_tmp.sql", "ALTER TABLE jobs DROP COLUMN tmp;\nDO $$ BEGIN END $$;\n")],
+        &[],
+        BOB,
+    );
+    git(&dir, &["checkout", "-q", "main"], ADA);
+    git(&dir, &["merge", "-q", "--no-ff", "-m", "Merge jobs", "jobs"], ADA);
+
+    let h = forgust_assay::history(&dir, &Options::default(), &HistoryOptions::default()).unwrap();
+    let said = |c: &Chapter| -> Vec<String> { c.changes.migrations.iter().flat_map(|m| m.done.iter().map(|d| d.text())).collect() };
+    let made = titled(&h, "a database");
+    assert_eq!(ids(&made.changes.blocks_added), ["store", "migrations"]);
+    let [m] = &made.changes.migrations[..] else { panic!("{:?}", made.changes.migrations) };
+    assert_eq!((m.path.as_str(), m.how, m.readers.clone()), ("migrations", ContractHow::Added, vec!["store".to_string()]));
+    assert_eq!(said(made), ["creates the table users"]);
+    assert!(h.chapters.iter().all(|c| c.title != "an index" && c.title != "spaces"), "an index alone, spaces: nothing");
+    assert_eq!(said(titled(&h, "no more emails")), ["drops the column users.email"]);
+    let fixed = titled(&h, "fix the first");
+    assert_eq!(fixed.changes.migrations[0].edited, [users]);
+    assert!(said(fixed).is_empty());
+    // the branch's commits told as one, on its merge
+    let merged = titled(&h, "Merge jobs");
+    assert_eq!(said(merged), ["creates the table jobs"]);
+    assert_eq!(merged.changes.migrations[0].unread, 1);
+    assert!(h.chapters.iter().all(|c| c.title != "jobs" && c.title != "no tmp"));
+    assert!(h.story().contains("~ the migrations migrations: creates the table jobs; 1 statement not read (run by store)"));
+
+    // a merge request's: since its base, the first commit
+    let opts = Options::default();
+    let mut report = forgust_assay::report::report(&dir, &opts).unwrap();
+    report.compare_with(&dir, &opts, &first).unwrap();
+    let base = report.base.clone().expect("compared");
+    let [m] = &base.migrations[..] else { panic!("{:?}", base.migrations) };
+    assert_eq!(m.done.iter().map(|d| d.text()).collect::<Vec<_>>(), ["drops the column users.email", "creates the table jobs"]);
+    assert_eq!((m.edited.clone(), m.unread), (vec![users.to_string()], 1));
+    let written = serde_json::to_value(&report).unwrap();
+    assert_eq!(written["base"]["migrations"][0]["done"][0], json!({ "what": "drop_column", "name": "users", "column": "email" }));
+    assert!(written["map"].get("migrations").is_none(), "the map keeps none");
+
+    // saved by other tools: in Latin-1, in UTF-16 (SQL Server's), with a byte order mark
+    let merged = git(&dir, &["rev-parse", "HEAD"], ADA);
+    std::fs::write(dir.join("migrations/20260106000000_names.sql"), b"-- pr\xe9noms\nALTER TABLE users ADD COLUMN name text;\n").unwrap();
+    commit(&dir, "names", &[], &[], ADA);
+    let utf16: Vec<u8> =
+        [0xff, 0xfe].into_iter().chain("CREATE TABLE logs (id int);\n".encode_utf16().flat_map(u16::to_le_bytes)).collect();
+    std::fs::write(dir.join("migrations/20260107000000_logs.sql"), utf16).unwrap();
+    std::fs::write(dir.join("migrations/20260108000000_tags.sql"), "\u{feff}CREATE TABLE tags (id int);\n").unwrap();
+    commit(&dir, "logs and tags", &[], &[], ADA);
+    let h = forgust_assay::history(&dir, &Options::default(), &HistoryOptions::default()).unwrap();
+    let names = titled(&h, "names");
+    assert_eq!((said(names), names.changes.migrations[0].unread), (vec!["adds the column users.name".to_string()], 0));
+    let logs = titled(&h, "logs and tags");
+    assert_eq!(
+        (said(logs), logs.changes.migrations[0].unread),
+        (vec!["creates the table logs".to_string(), "creates the table tags".to_string()], 0)
+    );
+    // and so in the clone itself
+    let mut report = forgust_assay::report::report(&dir, &opts).unwrap();
+    report.compare_with(&dir, &opts, &merged).unwrap();
+    let [m] = &report.base.expect("compared").migrations[..] else { panic!() };
+    let told: Vec<String> = m.done.iter().map(|d| d.text()).collect();
+    assert_eq!(told, ["adds the column users.name", "creates the table logs", "creates the table tags"]);
+    assert_eq!((m.added.len(), m.unread), (3, 0));
 }

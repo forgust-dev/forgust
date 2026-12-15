@@ -299,9 +299,31 @@ test("the Smart View maps the code into blocks and tells what each needs", async
       ];
       // and six more files: the Smart View's banner names eight, then counts the others
       for (let i = 1; i <= 6; i++) contracts.push({ path: `proto/more${i}.proto`, kind: "proto", how: "added", readers: [], removed: [], added: [] });
+      // what its migrations do to the database, net: a column dropped, a table created and one more
+      // column; a statement assay does not read; and a migration already there it changes
+      const migrations = [
+        {
+          path: "db/migrations",
+          how: "changed",
+          readers: ["db"],
+          done: [
+            { what: "create_table", name: "owners" },
+            { what: "drop_column", name: "pets", column: "tag" },
+            { what: "add_column", name: "pets", column: "owner_id" },
+          ],
+          unread: 1,
+          added: ["db/migrations/0003_owners.sql"],
+          edited: ["db/migrations/0001_init.sql"],
+        },
+      ];
       // its Cargo.toml now names the database: a link that comes with it
       const connects = { from: "core", to: "db", kind: "connects", certainty: "declared", via: "core/Cargo.toml" };
-      const report = { ...REPORT, commit: head, map: { ...REPORT.map, commit: head, links: [...REPORT.map.links, connects] }, base: { commit: base, contracts } };
+      const report = {
+        ...REPORT,
+        commit: head,
+        map: { ...REPORT.map, commit: head, links: [...REPORT.map.links, connects] },
+        base: { commit: base, contracts, migrations },
+      };
       await forgust.upload(job, "smart_view", Buffer.from(JSON.stringify(report)));
       await forgust.finish(job, "success");
       await settled(job.id);
@@ -312,6 +334,21 @@ test("the Smart View maps the code into blocks and tells what each needs", async
       const changes = page.locator(".fact").filter({ has: page.locator(".fact-label", { hasText: /^Map changes$/ }) });
       // the link first: the contracts, however many, come after the blocks and links
       await expect(changes.locator(".fact-value > div").first()).toHaveText("core now connects to db");
+      // then the database, a row a change, what goes first (marked), before the contracts
+      const db = changes.locator(".fact-value > div").nth(1);
+      await expect(db.locator(".map-change-head")).toHaveText("Database db/migrations");
+      await expect(db.locator("li")).toHaveText(["Drops the column pets.tag", "Creates the table owners", "Adds the column pets.owner_id"]);
+      await expect(db.locator("li.away")).toHaveCount(1);
+      await expect(db).toContainText("1 statement not read");
+      await expect(db).toContainText("Run by db");
+      // eleven entries, eight shown: the migration changed is told all the same
+      await expect(changes).toContainText("and 3 more");
+      // the others on asking
+      await expect(changes).not.toContainText("proto/more6.proto");
+      await changes.getByRole("button", { name: "and 3 more" }).click();
+      await expect(changes).toContainText("proto/more6.proto");
+      await expect(changes.getByRole("button", { name: "and 3 more" })).toHaveCount(0);
+      await expect(changes.locator(".migrations-alert")).toHaveText("Changes the migration 0001_init.sql already there: a database that ran it does not run it again");
       // what it changes to the API: its kind and file, a row a change, removals first (marked), and
       // who reads it
       const contract = (path: string) => changes.locator(".map-change").filter({ has: page.locator(".map-change-head", { hasText: path }) });

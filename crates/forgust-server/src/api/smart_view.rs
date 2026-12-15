@@ -313,8 +313,8 @@ pub struct ShownMap {
     /// The files left out of every block (assay's defaults: `vendor/`, `fixtures/`…, then
     /// assay.toml's `exclude`): in none, whatever root holds them.
     left_out: forgust_assay::Patterns,
-    /// A merge request's head: what it changes to the contracts since its base, as its job
-    /// compared them.
+    /// A merge request's head: what it changes to the contracts and the databases since its base,
+    /// as its job compared them.
     base: Option<svc::report::BaseChanges>,
 }
 
@@ -361,7 +361,7 @@ pub struct MrBlocks {
 /// What a merge request changes to the map: its head's against the default branch's, only what
 /// the files it changes tell (a manifest, the file a link is read in, assay.toml). What the
 /// default branch changed since the merge request left it is not the merge request's. And what
-/// it changes to the contracts, against its base.
+/// it changes to the contracts and the databases, against its base.
 #[derive(Serialize, ToSchema, Default)]
 pub struct MapChanges {
     pub blocks_added: Vec<MapBlock>,
@@ -375,6 +375,124 @@ pub struct MapChanges {
     /// The contracts it adds, removes or changes (an API's OpenAPI description): since its base,
     /// as its diff is read; once merged, as the history tells it.
     pub contracts: Vec<MapContractChange>,
+    /// What it does to the databases, by the SQL migrations of each migrations folder: since its
+    /// base, as its diff is read; once merged, as the history tells it.
+    pub migrations: Vec<MapMigrationsChange>,
+}
+
+/// What a merge request does to a database by a folder's SQL migrations: what the migrations it
+/// adds do, net (a table it creates and then changes is created so), and those already there it
+/// changes or removes, which a database that ran them does not run again.
+#[derive(Serialize, ToSchema)]
+pub struct MapMigrationsChange {
+    /// The migrations' folder.
+    pub path: String,
+    /// Added: the folder is new. Never removed: a folder gone is its block gone.
+    pub how: MapContractHow,
+    /// The block that runs them: the package their folder is in.
+    pub readers: Vec<String>,
+    /// What its new migrations do, in their order: at most 100, what takes something away kept
+    /// first when cut.
+    pub done: Vec<MapDbChange>,
+    /// How many more than listed.
+    pub more: usize,
+    /// How many of their statements assay does not read (a `DO` block, a procedure called): what
+    /// those do is not told.
+    pub unread: usize,
+    /// The migrations it adds, in the order they run.
+    pub added: Vec<String>,
+    /// The migrations already there it changes, beyond spaces, comments and capitals.
+    pub edited: Vec<String>,
+    /// The migrations already there it removes.
+    pub removed: Vec<String>,
+    pub more_edited: usize,
+    pub more_removed: usize,
+}
+
+/// One thing migrations do to a database.
+#[derive(Serialize, ToSchema)]
+pub struct MapDbChange {
+    pub what: MapDbWhat,
+    /// The table or the view; the type of a value.
+    pub name: String,
+    /// The column; the value of a type renamed.
+    pub column: Option<String>,
+    /// A table's or a column's new name, a column's new type, a type's value added or its new
+    /// name.
+    pub to: Option<String>,
+    /// Whether code reading the database as it was may break: what goes, is renamed or changes.
+    pub takes_away: bool,
+}
+
+#[derive(Serialize, ToSchema, Clone, Copy, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum MapDbWhat {
+    CreateTable,
+    DropTable,
+    /// Dropped, then created again under its name.
+    RecreateTable,
+    RenameTable,
+    CreateView,
+    DropView,
+    /// Dropped, then created again under its name.
+    ChangeView,
+    AddColumn,
+    DropColumn,
+    RenameColumn,
+    /// Its type (`to`), or how it is defined (MySQL's `MODIFY`, a column dropped and added again).
+    ChangeColumn,
+    /// Made `NOT NULL`.
+    RequireColumn,
+    AddValue,
+    RenameValue,
+    DeleteRows,
+    UpdateRows,
+    InsertRows,
+}
+
+fn migrations_change(c: forgust_assay::MigrationsChange) -> MapMigrationsChange {
+    use forgust_assay::DbWhat as W;
+    MapMigrationsChange {
+        path: c.path,
+        how: contract_how(c.how),
+        readers: c.readers,
+        done: c
+            .done
+            .into_iter()
+            .map(|d| MapDbChange {
+                takes_away: d.takes_away(),
+                what: match d.what {
+                    W::CreateTable => MapDbWhat::CreateTable,
+                    W::DropTable => MapDbWhat::DropTable,
+                    W::RecreateTable => MapDbWhat::RecreateTable,
+                    W::RenameTable => MapDbWhat::RenameTable,
+                    W::CreateView => MapDbWhat::CreateView,
+                    W::DropView => MapDbWhat::DropView,
+                    W::ChangeView => MapDbWhat::ChangeView,
+                    W::AddColumn => MapDbWhat::AddColumn,
+                    W::DropColumn => MapDbWhat::DropColumn,
+                    W::RenameColumn => MapDbWhat::RenameColumn,
+                    W::ChangeColumn => MapDbWhat::ChangeColumn,
+                    W::RequireColumn => MapDbWhat::RequireColumn,
+                    W::AddValue => MapDbWhat::AddValue,
+                    W::RenameValue => MapDbWhat::RenameValue,
+                    W::DeleteRows => MapDbWhat::DeleteRows,
+                    W::UpdateRows => MapDbWhat::UpdateRows,
+                    W::InsertRows => MapDbWhat::InsertRows,
+                },
+                name: d.name,
+                column: d.column,
+                to: d.to,
+            })
+            .collect(),
+        more: c.more,
+        unread: c.unread,
+        added: c.added,
+        edited: c.edited,
+        removed: c.removed,
+        more_edited: c.more_edited,
+        more_removed: c.more_removed,
+    }
 }
 
 /// What a merge request changes to a contract the repository keeps in a file, which blocks other
@@ -465,11 +583,7 @@ fn contract_change(c: forgust_assay::ContractChange) -> MapContractChange {
             forgust_assay::ContractKind::Proto => MapContractKind::Proto,
             forgust_assay::ContractKind::Graphql => MapContractKind::Graphql,
         },
-        how: match c.how {
-            forgust_assay::ContractHow::Added => MapContractHow::Added,
-            forgust_assay::ContractHow::Removed => MapContractHow::Removed,
-            forgust_assay::ContractHow::Changed => MapContractHow::Changed,
-        },
+        how: contract_how(c.how),
         readers: c.readers,
         removed: elements(c.removed),
         added: elements(c.added),
@@ -478,13 +592,15 @@ fn contract_change(c: forgust_assay::ContractChange) -> MapContractChange {
     }
 }
 
-/// What a merge request's head changes to the contracts, as its map's job compared them with its
-/// base: only while they are its diff's head and base. A base that moved under the same head (the
-/// merge request retargeted) is compared again at its next push.
-fn own_contracts(map: &ShownMap, base_sha: &str, head_sha: &str) -> Vec<MapContractChange> {
+/// What a merge request's head changes to the contracts and the databases, as its map's job
+/// compared them with its base: only while they are its diff's head and base. A base that moved
+/// under the same head (the merge request retargeted) is compared again at its next push.
+fn own_changes(map: &ShownMap, base_sha: &str, head_sha: &str) -> (Vec<MapContractChange>, Vec<MapMigrationsChange>) {
     match &map.base {
-        Some(b) if b.commit == base_sha && map.map.commit == head_sha => b.contracts.iter().cloned().map(contract_change).collect(),
-        _ => Vec::new(),
+        Some(b) if b.commit == base_sha && map.map.commit == head_sha => {
+            (b.contracts.iter().cloned().map(contract_change).collect(), b.migrations.iter().cloned().map(migrations_change).collect())
+        }
+        _ => (Vec::new(), Vec::new()),
     }
 }
 
@@ -560,13 +676,16 @@ pub async fn mr_blocks(
     // tells it changed (its own map goes, and the default branch's has its changes already)
     // (`map` is its own, else the default branch's: the same commit as `base` then)
     let base = kept(&state, &p, None).await?;
-    // what its job compared the contracts with is its own, whatever the default branch has: no
-    // map yet, or one of the same commit (a merge request from it, into production)
-    let contracts = own_contracts(&map, &diff.base_sha, &diff.head_sha);
+    // what its job compared the contracts and the migrations with is its own, whatever the
+    // default branch has: no map yet, or one of the same commit (a merge request from it, into
+    // production)
+    let (contracts, migrations) = own_changes(&map, &diff.base_sha, &diff.head_sha);
     let changes = match base {
         Some(now) if mr.state == "merged" => merged_changes(&state, &p, &mr, &now.map).await?,
-        Some(base) if base.map.commit != map.map.commit => Some(MapChanges { contracts, ..map_changes(&base.map, &map.map, &changed) }),
-        _ => (!contracts.is_empty()).then(|| MapChanges { contracts, ..MapChanges::default() }),
+        Some(base) if base.map.commit != map.map.commit => {
+            Some(MapChanges { contracts, migrations, ..map_changes(&base.map, &map.map, &changed) })
+        }
+        _ => (!contracts.is_empty() || !migrations.is_empty()).then(|| MapChanges { contracts, migrations, ..MapChanges::default() }),
     };
     Ok(Json(MrBlocks { commit: map.map.commit.clone(), blocks, unassigned, suggested_reviewers, changes }))
 }
@@ -582,6 +701,7 @@ async fn merged_changes(state: &AppState, p: &Project, mr: &MergeRequest, now: &
     let mut out = MapChanges::default();
     let mut any = false;
     let mut contracts = Vec::new();
+    let mut migrations = Vec::new();
     for c in db::chapters(&state.db, p.id).await?.into_iter().filter(|c| c.mr_iid == Some(mr.iid)) {
         // one a newer assay wrote, which this server does not read, tells nothing
         let Ok(ch) = serde_json::from_value::<forgust_assay::Changes>(c.changes) else { continue };
@@ -598,9 +718,12 @@ async fn merged_changes(state: &AppState, p: &Project, mr: &MergeRequest, now: &
         out.links_added.extend(ch.links_added.into_iter().map(map_link));
         out.links_removed.extend(ch.links_removed.into_iter().map(map_link));
         contracts.extend(ch.contracts);
+        migrations.extend(ch.migrations);
     }
-    // its commits' as one: a contract once, what one added and the next removed none
+    // its commits' as one: a contract once, what one added and the next removed none; a table one
+    // created and the next changed, created so
     out.contracts = forgust_assay::net_contracts(contracts).into_iter().map(contract_change).collect();
+    out.migrations = forgust_assay::net_migrations(migrations).into_iter().map(migrations_change).collect();
     Ok(any.then_some(out))
 }
 
@@ -1095,6 +1218,14 @@ fn block(b: forgust_assay::Block, accounts: &HashMap<String, String>, reviewers:
         reviewers,
         bus_factor: b.bus_factor,
         configured: b.source == forgust_assay::Source::Configured,
+    }
+}
+
+fn contract_how(h: forgust_assay::ContractHow) -> MapContractHow {
+    match h {
+        forgust_assay::ContractHow::Added => MapContractHow::Added,
+        forgust_assay::ContractHow::Removed => MapContractHow::Removed,
+        forgust_assay::ContractHow::Changed => MapContractHow::Changed,
     }
 }
 

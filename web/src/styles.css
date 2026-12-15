@@ -4843,9 +4843,9 @@ kbd {
 .fact-value.column > * {
   max-width: 100%;
 }
-/* what a merge request changes to a contract (MergeRequests.tsx, ContractChange): its kind and its
-   file, a row a change, what takes something away first and marked as needing care, then who reads
-   it; paths are long words, cut anywhere on a phone */
+/* what a merge request changes to a contract or a database (MergeRequests.tsx, ContractChange and
+   MigrationsChange): its kind and its file, a row a change, what takes something away first and
+   marked as needing care, then who reads it; paths are long words, cut anywhere on a phone */
 .map-change {
   display: flex;
   flex-direction: column;

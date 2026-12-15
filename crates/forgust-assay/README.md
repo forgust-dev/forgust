@@ -50,7 +50,7 @@ smart-view:
 | `node` | a `package.json`, but a workspace's root | its folder |
 | `python` | a project's `pyproject.toml`, a `setup.py` or `setup.cfg` | its folder |
 | `go` | a `go.mod` | its folder |
-| `migrations` | a `migrations` folder (Rails: `db/migrate`) | that folder |
+| `migrations` | a `migrations` folder (Rails: `db/migrate`, Flyway: `db/migration`) | that folder |
 | `docker` | a `Dockerfile` (`Containerfile`, `x.Dockerfile`, `Dockerfile.x`) | the file and its `.dockerignore` |
 | `service` | a service of a compose file (not of a test stack) | none |
 | `helm` | a `Chart.yaml` | its folder |
@@ -87,6 +87,18 @@ A contract is a file that blocks other than the one serving it are written again
 - A contract past 8 MiB, or one that does not parse (a `.proto` written in an edition, `edition = "2023"`, which assay does not read yet), is compared with nothing (a warning says why), and so is one git keeps as a link or Git LFS keeps apart (only its pointer is in the commit): its file is not told gone, nor new. Once it parses again, it is compared with its last reading, among its last 10 changes, so that what changed meanwhile is told. A client's GraphQL operations are no contract, whether they parse or not: nothing is said of them.
 
 Their texts, and the generators' configurations, are read where assay reads the clone itself (a folder, the history), not among the files `forgust_assay::reads` picks out for a forge. The `.proto` and GraphQL readers come with the `contracts` feature, which the command has (`cli`) and a forge's own build of the library does without: they are not read there.
+
+## Migrations
+
+The SQL migrations of a `migrations` block are read too, with nothing to declare: a `.sql` file whose name or folder starts with its version (`0001_init.sql`, `V2__users.sql`, `2024-01-01-000000_users/up.sql`), not one that undoes another (`down.sql`, `0001_init.down.sql`, `U2__users.sql`, postgrator's `0001.undo.sql`, yoyo's `0001.init.rollback.sql`; the down part of goose's, dbmate's, sql-migrate's, node-pg-migrate's and tern's files) nor Flyway's repeatable ones (`R__`), in the order of their versions.
+
+- `assay report --base COMMIT` adds what the migrations added since that commit do to the database, as one (`base.migrations`): a table created then altered is told as created, a rename undone not at all, a column dropped then added again as changed, a table rebuilt under its name (as Prisma does) as recreated. What takes away or changes what was there is listed first (`takes_away`): a table, a view or a column dropped or renamed, a table moved to another schema (`SET SCHEMA`, told as renamed), a column's type, a column made required, an enum's value renamed, rows deleted. Indexes, constraints, grants, comments, sequences and functions change no table nor column: nothing is said of them.
+- What assay does not read is counted (`unread`), never left out: a `DO` block, `CALL`, `EXECUTE`, a `SELECT` calling a function other than a computation (`count`, `now`, `setval`…), a `DROP TYPE … CASCADE`, which takes columns along without naming them, a view renamed or moved to another schema, a schema renamed; a migration past 8 MiB, or a link to one (git keeps a link as no text, and assay does not follow it in a folder either), counts as one. What other tools save is read all the same: UTF-16, told by its byte order mark (as SQL Server's tools write it), a UTF-8 byte order mark, bytes that are not UTF-8 (a comment in Latin-1), which are replaced; SQL Server's `GO` lines, which end a statement written without a semicolon; a backslash as MySQL reads it, escaping a quote, unless the file's strings only close with plain backslashes, as Postgres and SQLite read them.
+- The migrations already there that the commit changes or removes are listed apart (`edited`, `removed`): a database that ran one does not run it again. A migration is known by the name that carries its version, its file's, else its folder's (Diesel's `…/up.sql`, Prisma's `…/migration.sql`): moved with that name and its text, it is the same; numbered again, or its folder renamed, it is one removed and one added, as the tool running them knows it by that name. Renamed in its folder with its version kept (`0002_users.sql` to `0002_people.sql`), it is one already there, changed: sqlx and goose know it by its version, Flyway by its description too; not when sql-migrate or node-pg-migrate run it (their marks tell), as they know it by its whole name.
+- The package holding the folder, the block's parent, runs them (`readers`); no code is said to read a table.
+- The history tells them too (`~`), in their own field of each chapter, not as a kind of contract: an older reader leaves them aside and keeps the rest. A merge that brings only migrations is told by itself, its branch not mapped again; `forgust_assay::net_migrations` folds several chapters into one, as Forgust does for a merge request whose commits are told apart.
+
+Their texts are read where assay reads the clone itself (a folder, the history), not among the files `forgust_assay::reads` picks out for a forge. Other migrations (Django, Rails, Alembic, Laravel) are not read.
 
 ## assay.toml
 

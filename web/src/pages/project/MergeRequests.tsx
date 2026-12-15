@@ -1456,8 +1456,9 @@ function BlocksFact({ ctx, m, canEdit, onAsk }: { ctx: Ctx; m: S["MrDetail"]; ca
 }
 
 /** What the merge request changes to the Smart View's map: blocks and links that come or go
- *  through the files it changes, then the contracts it changes (an API's description, a `.proto`, a
- *  GraphQL schema) and who reads them. Nothing when its architecture stays as it is. */
+ *  through the files it changes, then what its migrations do to a database, then the contracts it
+ *  changes (an API's description, a `.proto`, a GraphQL schema) and who reads them; and, never cut,
+ *  the migrations already there it changes. Nothing when its architecture stays as it is. */
 function MapChangesFact({ ctx, m, c }: { ctx: Ctx; m: S["MrDetail"]; c: S["MapChanges"] }) {
   // eight lines, the others on asking: none is hidden for good
   const [all, setAll] = useState(false);
@@ -1473,10 +1474,13 @@ function MapChangesFact({ ctx, m, c }: { ctx: Ctx; m: S["MrDetail"]; c: S["MapCh
   }
   for (const l of c.links_added) lines.push(<div key={`la ${l.from} ${l.kind} ${l.to}`} className="small" title={`Read in ${l.via}`}>{at(l.from)} now {LINK_VERB[l.kind]} {at(l.to)}</div>);
   for (const l of c.links_removed) lines.push(<div key={`lr ${l.from} ${l.kind} ${l.to}`} className="small" title={`Read in ${l.via}`}>{at(l.from)} no longer {LINK_VERB[l.kind]} {at(l.to)}</div>);
+  // a database's next, a line a folder: a column dropped is told whatever else changes
+  for (const g of c.migrations) if (g.done.length || g.more || g.unread) lines.push(<MigrationsChange key={`m${g.path}`} g={g} at={at} />);
   // the contracts last: a change to many (a `.proto` and the OpenAPI files generated from it) would
   // leave the blocks out of the eight lines
   for (const k of c.contracts) lines.push(<ContractChange key={`k${k.path}`} k={k} at={at} />);
-  if (!lines.length) return null;
+  const alert = <MigrationsAlert groups={c.migrations} />;
+  if (!lines.length && !c.migrations.some((g) => g.edited.length || g.removed.length)) return null;
   const shown = all ? lines : lines.slice(0, 8);
   return (
     <div className="fact">
@@ -1488,7 +1492,133 @@ function MapChangesFact({ ctx, m, c }: { ctx: Ctx; m: S["MrDetail"]; c: S["MapCh
             and {lines.length - shown.length} more
           </button>
         )}
+        {alert}
       </div>
+    </div>
+  );
+}
+
+/** One thing migrations do to a database, in words: `Drops the column users.email`. */
+function dbChange(d: S["MapDbChange"]): ReactNode {
+  const name = <PathCode text={d.name} at="." />;
+  const col = <PathCode text={`${d.name}.${d.column ?? ""}`} at="." />;
+  const to = <PathCode text={d.to ?? ""} at="." />;
+  switch (d.what) {
+    case "create_table": return <>Creates the table {name}</>;
+    case "drop_table": return <>Drops the table {name}</>;
+    case "recreate_table": return <>Recreates the table {name}</>;
+    case "rename_table": return <>Renames the table {name} to {to}</>;
+    case "create_view": return <>Creates the view {name}</>;
+    case "drop_view": return <>Drops the view {name}</>;
+    case "change_view": return <>Changes the view {name}</>;
+    case "add_column": return <>Adds the column {col}</>;
+    case "drop_column": return <>Drops the column {col}</>;
+    case "rename_column": return <>Renames the column {col} to {to}</>;
+    case "change_column": return d.to ? <>Changes the type of {col} to {to}</> : <>Changes the column {col}</>;
+    case "require_column": return <>Makes {col} required</>;
+    case "add_value": return <>Adds the value {to} to the type {name}</>;
+    case "rename_value": return <>Renames the value {d.column} of the type {name} to {to}</>;
+    case "delete_rows": return <>Deletes rows of {name}</>;
+    case "update_rows": return <>Updates rows of {name}</>;
+    case "insert_rows": return <>Inserts rows into {name}</>;
+  }
+}
+
+/** Several of a kind, counted: `Creates 4 tables`. */
+const DB_COUNTED: Record<S["MapDbWhat"], (n: number) => string> = {
+  create_table: (n) => `Creates ${n} tables`,
+  drop_table: (n) => `Drops ${n} tables`,
+  recreate_table: (n) => `Recreates ${n} tables`,
+  rename_table: (n) => `Renames ${n} tables`,
+  create_view: (n) => `Creates ${n} views`,
+  drop_view: (n) => `Drops ${n} views`,
+  change_view: (n) => `Changes ${n} views`,
+  add_column: (n) => `Adds ${n} columns`,
+  drop_column: (n) => `Drops ${n} columns`,
+  rename_column: (n) => `Renames ${n} columns`,
+  change_column: (n) => `Changes ${n} columns`,
+  require_column: (n) => `Makes ${n} columns required`,
+  add_value: (n) => `Adds ${n} values`,
+  rename_value: (n) => `Renames ${n} values`,
+  delete_rows: (n) => `Deletes rows of ${n} tables`,
+  update_rows: (n) => `Updates rows of ${n} tables`,
+  insert_rows: (n) => `Inserts rows into ${n} tables`,
+};
+
+/** What a merge request's migrations do to a database: its folder, then a row a change, what goes
+ *  or changes first, each named (code reading the database counts on it), then what comes, counted
+ *  by kind; the statements assay does not read; and the block that runs them. */
+function MigrationsChange({ g, at }: { g: S["MapMigrationsChange"]; at: (id: string) => ReactNode }) {
+  const SHOWN = 3;
+  const rows: ReactNode[] = [];
+  // a folder of migrations that comes with it: a database of its own
+  if (g.how === "added") rows.push(<Change key="f">Adds the database</Change>);
+  const away = g.done.filter((d) => d.takes_away);
+  away.slice(0, SHOWN).forEach((d, i) => rows.push(<Change key={`r${i}`} away>{dbChange(d)}</Change>));
+  if (away.length > SHOWN) rows.push(<Change key="r+" away>{plural(away.length - SHOWN, "more change")}</Change>);
+  // what comes, a row a kind in the order they first come
+  const kinds = new Map<S["MapDbWhat"], S["MapDbChange"][]>();
+  for (const d of g.done.filter((d) => !d.takes_away)) kinds.set(d.what, [...(kinds.get(d.what) ?? []), d]);
+  [...kinds].forEach(([what, of]) => rows.push(<Change key={what}>{of.length === 1 ? dbChange(of[0]) : DB_COUNTED[what](of.length)}</Change>));
+  if (g.more > 0) rows.push(<Change key="a+">{plural(g.more, "more change")}</Change>);
+  return (
+    <div className="map-change">
+      <div className="map-change-head">
+        <Badge>Database</Badge> <PathCode text={g.path} />
+      </div>
+      {rows.length > 0 && <ul>{rows}</ul>}
+      {g.unread > 0 && <div className="faint">{plural(g.unread, "statement")} not read</div>}
+      {g.readers.length > 0 && <div className="faint">Run by {andList(g.readers.map(at))}</div>}
+    </div>
+  );
+}
+
+/** A row of what a merge request does to a contract or a database: what takes something away (code
+ *  reading it may count on it) marked as needing care, what adds with a plus. */
+function Change({ away, children }: { away?: boolean; children: ReactNode }) {
+  return (
+    <li className={away ? "away" : undefined}>
+      {away ? <CircleAlert size={13} role="img" aria-label="Needs care:" /> : <Plus size={13} aria-hidden />}
+      <span>{children}</span>
+    </li>
+  );
+}
+
+/** The migrations already there that a merge request changes or removes, a row each, which the eight
+ *  never cut: a database that ran them does not run them again. */
+function MigrationsAlert({ groups }: { groups: S["MapMigrationsChange"][] }) {
+  const of = (list: "edited" | "removed", more: "more_edited" | "more_removed") => {
+    // by their path in their folder: `0001_init.sql`, `2021-08-16-004209_fix/up.sql`
+    const names = groups.flatMap((g) => g[list].map((p) => (p.startsWith(`${g.path}/`) ? p.slice(g.path.length + 1) : p)));
+    return { names, n: names.length + groups.reduce((sum, g) => sum + g[more], 0) };
+  };
+  const which = ({ names, n }: { names: string[]; n: number }) => {
+    if (n === 1) return <>the migration <PathCode text={names[0]} /></>;
+    const named: ReactNode[] = names.slice(0, 2).map((p) => <PathCode key={p} text={p} />);
+    if (n > named.length) named.push(`${n - named.length} more`);
+    return <>{n} migrations ({andList(named)})</>;
+  };
+  const parts: ReactNode[] = [];
+  const edited = of("edited", "more_edited");
+  if (edited.n > 0) {
+    const it = edited.n === 1 ? "it" : "them";
+    parts.push(<>Changes {which(edited)} already there: a database that ran {it} does not run {it} again</>);
+  }
+  const removed = of("removed", "more_removed");
+  if (removed.n > 0) {
+    const [it, they] = removed.n === 1 ? ["it", "it"] : ["them", "they"];
+    parts.push(<>Removes {which(removed)} already there: a database that ran {it} keeps what {they} did</>);
+  }
+  if (!parts.length) return null;
+  return (
+    <div className="map-change migrations-alert">
+      <ul>
+        {parts.map((p, i) => (
+          <Change key={i} away>
+            {p}
+          </Change>
+        ))}
+      </ul>
     </div>
   );
 }
@@ -1518,17 +1648,6 @@ const andList = (items: ReactNode[]) =>
       {n}
     </span>
   ));
-
-/** A row of what a merge request does to a contract: what takes something away (code reading it
- *  may count on it) marked as needing care, what adds with a plus. */
-function Change({ away, children }: { away?: boolean; children: ReactNode }) {
-  return (
-    <li className={away ? "away" : undefined}>
-      {away ? <CircleAlert size={13} role="img" aria-label="Needs care:" /> : <Plus size={13} aria-hidden />}
-      <span>{children}</span>
-    </li>
-  );
-}
 
 /** What a merge request changes to a contract: its kind and file, then a row a change, what it
  *  removes first, each named (a reader may count on it), then its operations added, named, and the

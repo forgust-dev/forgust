@@ -22,6 +22,7 @@ use std::collections::{HashMap, HashSet};
 use serde_json::Value;
 
 pub(crate) use docker::is_dockerfile;
+pub(crate) use migrations::{sql_file as sql_migration, version_name as migration_name};
 
 use crate::model::{Certainty, Kind, LinkKind, Role};
 

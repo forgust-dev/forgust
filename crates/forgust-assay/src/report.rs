@@ -45,20 +45,23 @@ pub struct Report {
     /// apart from the map.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub history: Option<crate::History>,
-    /// What the commit changes to the contracts since a merge request's base, when asked
-    /// (`--base`).
+    /// What the commit changes to the contracts and the databases since a merge request's base,
+    /// when asked (`--base`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub base: Option<BaseChanges>,
 }
 
-/// What a commit changes to the contracts since an earlier one: a merge request's head since its
-/// base, where its branch left its target. Only what it changes counts: the target's own
+/// What a commit changes to the contracts and the databases since an earlier one: a merge
+/// request's head since its base, where its branch left its target. Only what it changes counts: the target's own
 /// changes since are not its.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct BaseChanges {
     /// The base, in full.
     pub commit: String,
     pub contracts: Vec<ContractChange>,
+    /// What it does to the databases, by their migrations.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub migrations: Vec<crate::MigrationsChange>,
 }
 
 impl Report {
@@ -66,8 +69,7 @@ impl Report {
     /// `root`; nothing without a map.
     pub fn compare_with(&mut self, root: &Path, opts: &Options, base: &str) -> anyhow::Result<()> {
         let Some(map) = &self.map else { return Ok(()) };
-        let (commit, contracts) = crate::contracts_since(root, opts, base, map)?;
-        self.base = Some(BaseChanges { commit, contracts });
+        self.base = Some(crate::changes_since(root, opts, base, map)?);
         Ok(())
     }
 }
