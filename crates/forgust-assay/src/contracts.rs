@@ -54,8 +54,7 @@ pub(crate) fn kind_named(path: &str) -> Option<ContractKind> {
 /// genqlient's (Go), Apollo's and Relay's. Not buf's, which names a folder, nor gqlgen's, whose
 /// schema is a pattern (`graph/*.graphqls`). A manifest says so too ([`crate::detect::reads`]).
 pub(crate) fn configures_generator(path: &str) -> bool {
-    const NAMED: &[&str] =
-        &["codegen", ".codegenrc", ".graphqlrc", "graphql.config", ".graphqlconfig", "genqlient", "apollo.config", "relay.config"];
+    const NAMED: &[&str] = &[".codegenrc", ".graphqlrc", "graphql.config", ".graphqlconfig", "genqlient", "apollo.config", "relay.config"];
     const WRITTEN: &[&str] = &["yml", "yaml", "json", "js", "cjs", "mjs", "ts", "cts", "mts"];
     let name = file_name(path);
     let written = |rest: &str| rest.rsplit_once('.').is_some_and(|(_, e)| WRITTEN.contains(&e));
@@ -79,11 +78,8 @@ pub(crate) fn find(
     cache: &mut Cache,
 ) -> (Vec<Contract>, Vec<String>) {
     let files: HashSet<&str> = listed.iter().map(String::as_str).collect();
-    // the files that may name a contract, sorted once for them all: the files in the map only, not
-    // one assay.toml leaves out (a repository may hold thousands of `.proto` files)
-    let mut citing: Vec<&str> =
-        texts.keys().map(String::as_str).filter(|f| files.contains(f) && crate::detect::cites_contracts(f)).collect();
-    citing.sort_unstable();
+    // the files that may name a contract: the files in the map only, not one assay.toml leaves out
+    let citing: Vec<&str> = texts.keys().map(String::as_str).filter(|f| files.contains(f) && crate::detect::cites_contracts(f)).collect();
     let mut found = Vec::new();
     let mut unread = Vec::new();
     cache.0.retain(|path, _| files.contains(path.as_str()));
@@ -111,13 +107,17 @@ pub(crate) fn find(
         };
         let count = |k: ElementKind| elements.iter().filter(|e| e.kind == k).count();
         found.push(Contract {
-            readers: readers(path, &citing, &files, texts, blocks, &of),
+            readers: Vec::new(),
             path: path.clone(),
             kind,
             operations: count(ElementKind::Operation),
             schemas: count(ElementKind::Schema),
             elements,
         });
+    }
+    let mut read_by = readers(&found, &citing, &files, texts, blocks, &of);
+    for c in &mut found {
+        c.readers = read_by.remove(&c.path).unwrap_or_default();
     }
     (found, unread)
 }
@@ -227,16 +227,21 @@ fn parts(s: &Value, fields: &mut BTreeSet<String>, values: &mut BTreeSet<String>
 /// which. CI configurations are left out: a job that checks the contract reads none of it for a
 /// block.
 fn readers(
-    path: &str,
+    contracts: &[Contract],
     citing: &[&str],
     files: &HashSet<&str>,
     texts: &HashMap<String, String>,
     blocks: &[Block],
     of: &impl Fn(&str) -> Option<usize>,
-) -> Vec<String> {
-    let mut out: Vec<String> = Vec::new();
-    for &f in citing.iter().filter(|f| **f != path) {
-        if !cites(&texts[f], &dir_of(f), path, files) {
+) -> HashMap<String, Vec<String>> {
+    let paths: HashSet<&str> = contracts.iter().map(|c| c.path.as_str()).collect();
+    let names: HashSet<&str> = paths.iter().map(|p| file_name(p)).collect();
+    let mut out: HashMap<String, BTreeSet<String>> = HashMap::new();
+    for &f in citing {
+        // each file read once for all the contracts
+        let dir = dir_of(f);
+        let named: HashSet<String> = cited(&texts[f], &dir, &names, files).filter(|p| p != f && paths.contains(p.as_str())).collect();
+        if named.is_empty() {
             continue;
         }
         let owners: Vec<&Block> = blocks.iter().filter(|b| b.manifests.iter().any(|m| m == f)).collect();
@@ -245,23 +250,27 @@ fn readers(
             [] => of(f).map(|i| blocks[i].id.clone()),
             _ => None,
         };
-        if let Some(id) = reader.filter(|id| !out.contains(id)) {
-            out.push(id);
+        if let Some(id) = reader {
+            for p in named {
+                out.entry(p).or_default().insert(id.clone());
+            }
         }
     }
-    out.sort();
-    out
+    out.into_iter().map(|(p, ids)| (p, ids.into_iter().collect())).collect()
 }
 
-/// Whether `text`, of a file in `dir`, names `target`: a path in it, from that folder (else from
-/// the top), comments left out.
-fn cites(text: &str, dir: &str, target: &str, files: &HashSet<&str>) -> bool {
-    // a word naming it ends with its name: the text holds it, or nothing names it (a lock file
-    // does not need to be read word by word)
-    if !text.contains(file_name(target)) {
-        return false;
-    }
-    text.lines().map(uncommented).flat_map(tokens).any(|t| resolve(t, dir, files).is_some_and(|p| p == target))
+/// The paths `text`, of a file in `dir`, names (from that folder, else from the top), comments
+/// left out, of the files called one of `names`: a word naming one ends with its name, or with
+/// `..` (what it names then depends on what comes before); the others are not resolved.
+fn cited<'a>(text: &'a str, dir: &'a str, names: &'a HashSet<&str>, files: &'a HashSet<&str>) -> impl Iterator<Item = String> + 'a {
+    text.lines()
+        .map(uncommented)
+        .flat_map(tokens)
+        .filter(|t| {
+            let last = t.rsplit('/').find(|s| !s.is_empty() && *s != ".").unwrap_or("");
+            last == ".." || names.contains(last)
+        })
+        .filter_map(move |t| resolve(t, dir, files))
 }
 
 /// A line without its comment: from a `#` that starts it or follows a blank (YAML's, TOML's, a
@@ -303,10 +312,35 @@ fn inside(dir: &str, rel: &str) -> Option<String> {
     Some(join(dir, rel))
 }
 
+/// Elements as the readers' tests write them: `type Order`, `field Order.id`, `value Kind.cat`.
+#[cfg(all(test, feature = "contracts"))]
+fn labels(elements: &BTreeSet<Element>) -> Vec<String> {
+    elements
+        .iter()
+        .map(|e| {
+            let word = match e.kind {
+                ElementKind::Operation => "",
+                ElementKind::Schema => "type ",
+                ElementKind::Field => "field ",
+                ElementKind::Value => "value ",
+            };
+            match &e.schema {
+                Some(s) => format!("{word}{s}.{}", e.name),
+                None => format!("{word}{}", e.name),
+            }
+        })
+        .collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use serde_json::json;
+
+    /// Whether `text`, of a file in `dir`, names `target`.
+    fn cites(text: &str, dir: &str, target: &str, files: &HashSet<&str>) -> bool {
+        cited(text, dir, &HashSet::from([file_name(target)]), files).any(|p| p == target)
+    }
 
     fn names(set: &BTreeSet<Element>, kind: ElementKind) -> Vec<String> {
         set.iter()

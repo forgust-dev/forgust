@@ -18,11 +18,6 @@ let lastGone = -Infinity;
 /** The wait on screen is a page's: the session, a page's code, then its data. */
 let pageWait = false;
 
-/** A loader that shows only once a wait has lasted SPINNER_DELAY (styles.css fades it in). A
- *  page's (`page`: the session, a page's code, under the app's top bar) is a line under that bar,
- *  and so is a loader that goes on with its wait (the page's data): the page builds up beneath it
- *  without moving it, where a spinner would go down with each layer. A loader that starts a wait of
- *  its own, in a page already there, is a spinner where its content will be. */
 /** A path in code (a file, an API's operation), or a dotted name (`Order.Line`, with `at="."`):
  * a narrow column breaks it after a slash (or what `at` holds) rather than inside a name, unless a
  * name is too long for the line. */
@@ -49,6 +44,11 @@ export function PathCode({ text, at = "/" }: { text: string; at?: string }) {
   );
 }
 
+/** A loader that shows only once a wait has lasted SPINNER_DELAY (styles.css fades it in). A
+ *  page's (`page`: the session, a page's code, under the app's top bar) is a line under that bar,
+ *  and so is a loader that goes on with its wait (the page's data): the page builds up beneath it
+ *  without moving it, where a spinner would go down with each layer. A loader that starts a wait of
+ *  its own, in a page already there, is a spinner where its content will be. */
 export function Spinner({ label = "Loading…", page = false }: { label?: string; page?: boolean }) {
   const ref = useRef<HTMLDivElement>(null);
   // read once, as it first renders: whether a page's wait is going on

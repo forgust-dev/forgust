@@ -71,12 +71,18 @@ struct Repo {
     merge: String,
 }
 
-/// The repository, in a folder of its own for each test (`name`): they run at once.
-fn repo(name: &str) -> Repo {
+/// A new repository, in a folder of its own for each test (`name`): they run at once.
+fn fresh(name: &str) -> PathBuf {
     let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join(name);
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
     git(&dir, &["init", "-q", "-b", "main"], ADA);
+    dir
+}
+
+/// The repository.
+fn repo(name: &str) -> Repo {
+    let dir = fresh(name);
     let first = commit(
         &dir,
         "an api on a core",
@@ -272,10 +278,7 @@ struct Api {
 /// removed, a commit that breaks the file and one that mends it, and the removal reverted.
 fn api_repo(name: &str) -> Api {
     const FILE: &str = "crates/api/openapi.json";
-    let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join(name);
-    let _ = std::fs::remove_dir_all(&dir);
-    std::fs::create_dir_all(&dir).unwrap();
-    git(&dir, &["init", "-q", "-b", "main"], ADA);
+    let dir = fresh(name);
     let pets = json!({ "/pets": { "get": {} }, "/pets/{id}": { "get": {}, "delete": {} } });
     let pet = json!({ "Pet": { "type": "object", "properties": { "id": {}, "name": {} } } });
     let first = commit(
@@ -480,10 +483,8 @@ fn a_linked_migration_is_not_told_changed() {
 #[cfg(unix)]
 #[test]
 fn a_linked_description_is_compared_with_nothing() {
-    let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("history-link");
-    let _ = std::fs::remove_dir_all(&dir);
+    let dir = fresh("history-link");
     std::fs::create_dir_all(dir.join("web")).unwrap();
-    git(&dir, &["init", "-q", "-b", "main"], ADA);
     let spec = |paths: serde_json::Value| description("1", paths, json!({}));
     let api = [("crates/api/Cargo.toml", "[package]\nname = \"api\"\n".to_string())];
     commit(&dir, "an api", &[(api[0].0, &api[0].1), ("crates/api/openapi.json", &spec(json!({ "/pets": { "get": {} } })))], &[], ADA);

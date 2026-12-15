@@ -289,22 +289,8 @@ pub fn net_contracts(changes: impl IntoIterator<Item = ContractChange>) -> Vec<C
             // back after it went: what it lost and gained in between is not told
             (ContractHow::Removed, ContractHow::Added) => *o = ContractChange { how: ContractHow::Changed, ..c },
             (ContractHow::Changed, ContractHow::Changed) => {
-                for e in c.removed {
-                    match o.added.iter().position(|a| *a == e) {
-                        Some(j) => {
-                            o.added.remove(j);
-                        }
-                        None => o.removed.push(e),
-                    }
-                }
-                for e in c.added {
-                    match o.removed.iter().position(|r| *r == e) {
-                        Some(j) => {
-                            o.removed.remove(j);
-                        }
-                        None => o.added.push(e),
-                    }
-                }
+                cancel(&mut o.added, &mut o.removed, c.removed);
+                cancel(&mut o.removed, &mut o.added, c.added);
                 o.removed.sort();
                 o.added.sort();
                 o.more_removed += c.more_removed;
@@ -318,6 +304,19 @@ pub fn net_contracts(changes: impl IntoIterator<Item = ContractChange>) -> Vec<C
         }
     }
     out
+}
+
+/// Each element of `new` takes its like out of `gone` (added then removed, or removed then added
+/// back: nothing to tell), else joins `kept`.
+fn cancel(gone: &mut Vec<Element>, kept: &mut Vec<Element>, new: Vec<Element>) {
+    for e in new {
+        match gone.iter().position(|g| *g == e) {
+            Some(j) => {
+                gone.remove(j);
+            }
+            None => kept.push(e),
+        }
+    }
 }
 
 /// A change of the same contract as `c`, and of the same kind, with nothing listed yet.
@@ -379,10 +378,11 @@ impl ContractChange {
                     let mut names: Vec<String> = ops.iter().take(NAMED).map(|e| text(e)).collect();
                     let mut counted = ops.len().saturating_sub(NAMED);
                     for (kind, word) in [(ElementKind::Schema, types), (ElementKind::Field, "field"), (ElementKind::Value, "value")] {
-                        match self.added.iter().filter(|e| e.kind == kind).count() {
-                            0 => {}
-                            1 => names.push(self.added.iter().find(|e| e.kind == kind).map(text).unwrap_or_default()),
-                            n => names.push(format!("{n} {word}s")),
+                        let of: Vec<&Element> = self.added.iter().filter(|e| e.kind == kind).collect();
+                        match of[..] {
+                            [] => {}
+                            [e] => names.push(text(e)),
+                            _ => names.push(format!("{} {word}s", of.len())),
                         }
                     }
                     counted += self.more_added;
@@ -404,15 +404,15 @@ impl ContractChange {
 /// An element as a change names it: `GET /pets`, `schema Pet`, `field Pet.name`, `value Kind.cat`;
 /// a `.proto`'s or a GraphQL schema's types are `type Order` (`types`).
 fn element_text(e: &Element, types: &str) -> String {
-    let of = |s: &Option<String>, n: &str| match s {
-        Some(s) => format!("{s}.{n}"),
-        None => n.to_string(),
+    let of = || match &e.schema {
+        Some(s) => format!("{s}.{}", e.name),
+        None => e.name.clone(),
     };
     match e.kind {
         ElementKind::Operation => e.name.clone(),
         ElementKind::Schema => format!("{types} {}", e.name),
-        ElementKind::Field => format!("field {}", of(&e.schema, &e.name)),
-        ElementKind::Value => format!("value {}", of(&e.schema, &e.name)),
+        ElementKind::Field => format!("field {}", of()),
+        ElementKind::Value => format!("value {}", of()),
     }
 }
 
@@ -460,7 +460,7 @@ fn contract_changes(before: &RepoMap, after: &RepoMap) -> Vec<ContractChange> {
     for a in &after.contracts {
         match before.contracts.iter().find(|b| b.path == a.path) {
             Some(b) => {
-                let nests = a.kind == ContractKind::Proto;
+                let nests = a.kind.nests_types();
                 let removed = lacked(&b.elements, &a.elements, nests);
                 let added = lacked(&a.elements, &b.elements, nests);
                 if !removed.is_empty() || !added.is_empty() {
