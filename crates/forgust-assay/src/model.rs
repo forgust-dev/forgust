@@ -1,6 +1,8 @@
 //! What `assay map` gives: the blocks of a repository, the links between them and the
 //! people who know them, as the JSON the CLI prints (see docs/smart-view.md).
 
+use std::collections::BTreeSet;
+
 use serde::{Deserialize, Serialize};
 
 /// The version of this format. It goes up when a field changes meaning or goes away;
@@ -20,6 +22,14 @@ pub struct RepoMap {
     /// What could not be read (a manifest that does not parse), and was left out.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub warnings: Vec<String>,
+    /// The contracts it keeps in files (an API's OpenAPI description), with the blocks that
+    /// read them.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub contracts: Vec<Contract>,
+    /// The files named as contracts whose text could not be read (too large, or it does not
+    /// parse): compared with nothing, rather than told gone. Not written.
+    #[serde(skip)]
+    pub unread_contracts: Vec<String>,
 }
 
 /// What a block is, by what tells it.
@@ -181,6 +191,56 @@ pub struct Link {
     pub certainty: Certainty,
     /// The file that tells it.
     pub via: String,
+}
+
+/// A contract the repository keeps in a file: the description of an API that blocks are
+/// written against, whichever block serves it. It is shown by its file and its readers, and
+/// tied to no block: a web app may keep the description of the API it calls.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Contract {
+    pub path: String,
+    pub kind: ContractKind,
+    /// The blocks that read it: whose manifest names its file (a package.json script that
+    /// generates a client from it, a Dockerfile that copies it).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub readers: Vec<String>,
+    /// How many operations it describes (a method on a path).
+    pub operations: usize,
+    /// How many schemas.
+    pub schemas: usize,
+    /// What it holds, to compare it with itself at another commit. Not written.
+    #[serde(skip)]
+    pub elements: BTreeSet<Element>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum ContractKind {
+    /// An OpenAPI description (Swagger, for its version 2).
+    Openapi,
+}
+
+/// A part of a contract that its readers may count on.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+pub struct Element {
+    pub kind: ElementKind,
+    /// The schema a field or a value is of.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub schema: Option<String>,
+    /// An operation's method and path (`GET /pets/{id}`), a schema's name, a field's, a value's
+    /// (an enum's, as written).
+    pub name: String,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum ElementKind {
+    Operation,
+    Schema,
+    /// A property of a schema.
+    Field,
+    /// One of the values an enum schema allows.
+    Value,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]

@@ -54,6 +54,11 @@ enum Command {
         /// With `--history`: the most maps to make, of the latest commits that could change it
         #[arg(long, requires = "history", default_value_t = forgust_assay::MAX_MAPS)]
         history_max: usize,
+        /// Add what the commit changes to the contracts (OpenAPI descriptions) since this earlier
+        /// commit, a merge request's base: a forge sets it in the environment, which an older
+        /// assay leaves aside
+        #[arg(long, env = "ASSAY_BASE")]
+        base: Option<String>,
     },
     /// Tell what each commit of the current branch changed to the map, along first parents: the
     /// blocks and links that came or went, the blocks renamed or turned into another kind
@@ -103,7 +108,7 @@ fn main() -> anyhow::Result<()> {
                 println!("{}", serde_json::to_string(&map)?);
             }
         }
-        Command::Report { path, out, name, history, since, history_max } => {
+        Command::Report { path, out, name, history, since, history_max, base } => {
             let opts = forgust_assay::Options { name, ..Default::default() };
             let mut report = forgust_assay::report::report(&path, &opts)?;
             if history {
@@ -111,6 +116,12 @@ fn main() -> anyhow::Result<()> {
                 match forgust_assay::history(&path, &opts, &forgust_assay::HistoryOptions { since, max: history_max }) {
                     Ok(h) => report.history = Some(h),
                     Err(e) => eprintln!("assay: the history could not be read: {e:#}"),
+                }
+            }
+            if let Some(base) = base.filter(|b| !b.trim().is_empty()) {
+                // nor do contracts that cannot be compared
+                if let Err(e) = report.compare_with(&path, &opts, base.trim()) {
+                    eprintln!("assay: the contracts could not be compared with {base}: {e:#}");
                 }
             }
             std::fs::write(&out, serde_json::to_vec(&report)?)?;
@@ -210,6 +221,16 @@ fn summary(map: &RepoMap) -> String {
         ));
     }
     out.push('\n');
+    if !map.contracts.is_empty() {
+        out.push_str(&format!("\n{} contracts\n", map.contracts.len()));
+        for c in &map.contracts {
+            let readers = if c.readers.is_empty() { String::new() } else { format!(", read by {}", c.readers.join(", ")) };
+            let kind = match c.kind {
+                forgust_assay::ContractKind::Openapi => "OpenAPI",
+            };
+            out.push_str(&format!("  {}  {kind}, {} operations, {} schemas{readers}\n", c.path, c.operations, c.schemas));
+        }
+    }
     if !map.warnings.is_empty() {
         out.push_str(&format!("\n{} warnings\n", map.warnings.len()));
         for w in &map.warnings {

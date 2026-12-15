@@ -131,11 +131,12 @@ fn told(state: &AppState, project_id: i64) {
     state.events.publish(crate::events::Event::SmartView { project_id });
 }
 
-/// What a map job reads besides the map: for the default branch, what its
-/// commits changed to it, after the last one read (`since`) when there is one.
+/// What a map job reads besides the map: for a merge request's head, what it changes to the
+/// contracts since its base; for the default branch, what its commits changed to the map,
+/// after the last one read (`since`) when there is one.
 #[derive(Debug, Clone, Copy)]
 enum Reads<'a> {
-    Map,
+    Map { base: Option<&'a str> },
     History { since: Option<&'a str> },
 }
 
@@ -148,6 +149,10 @@ fn job_config(cfg: &SmartViewConfig, name: &str, reads: Reads) -> String {
         "FORGUST_SMART_VIEW_NAME": name,
     });
     let mut script = format!("assay report --name \"$FORGUST_SMART_VIEW_NAME\" --out {}", report::FILE);
+    if let Reads::Map { base: Some(base) } = reads {
+        // assay reads it itself: an older image, which knows no `--base`, leaves it aside
+        env["ASSAY_BASE"] = json!(base);
+    }
     if let Reads::History { since } = reads {
         script.push_str(" --history");
         if let Some(since) = since {
@@ -201,7 +206,14 @@ async fn start(state: &AppState, project: &Project, mr: Option<&MergeRequest>, g
             None => db::history(&state.db, project.id).await?.filter(|h| h.git_ref == git_ref).map(|h| h.head),
             Some(_) => None,
         };
-        let reads = if mr.is_none() { Reads::History { since: kept.as_deref() } } else { Reads::Map };
+        let base = match mr {
+            Some(m) => merge_base(state, project, m, sha).await,
+            None => None,
+        };
+        let reads = match mr {
+            None => Reads::History { since: kept.as_deref() },
+            Some(_) => Reads::Map { base: base.as_deref() },
+        };
         let started: anyhow::Result<()> = async {
             let trigger = crate::ci::pipeline::Trigger {
                 merge_request_id: mr_id,
@@ -243,6 +255,21 @@ pub async fn on_merge_request_head(state: &AppState, project: &Project, mr: &Mer
     if let Err(e) = start(state, project, Some(mr), &mr.source_branch, sha).await {
         tracing::info!(project_id = project.id, mr = mr.iid, error = ?e, "the merge request's head not mapped");
     }
+}
+
+/// Where a merge request's branch left its target, as its diff takes it: what its head's
+/// contracts are compared with. None when that cannot be told (its target gone): its map is made
+/// all the same.
+async fn merge_base(state: &AppState, project: &Project, mr: &MergeRequest, head: &str) -> Option<String> {
+    let found: anyhow::Result<Option<String>> = async {
+        let Some(target) = state.storage.resolve(project.id, &format!("refs/heads/{}", mr.target_branch)).await? else { return Ok(None) };
+        Ok(state.storage.merge_base(project.id, &target, head).await?)
+    }
+    .await;
+    found.unwrap_or_else(|e| {
+        tracing::info!(project_id = project.id, mr = mr.iid, error = %format!("{e:#}"), "the merge request's base not found: its contracts are not compared");
+        None
+    })
 }
 
 /// Map the default branch as it is now (the Smart View was just turned on).
@@ -392,7 +419,8 @@ mod tests {
         use crate::services::builtin::{checkout_of, env_of, planned, uploads_of};
         let cfg = SmartViewConfig { tags: vec!["docker".into()], ..Default::default() };
         for (reads, history, since) in [
-            (Reads::Map, false, None),
+            (Reads::Map { base: None }, false, None),
+            (Reads::Map { base: Some("def456") }, false, None),
             (Reads::History { since: None }, true, None),
             (Reads::History { since: Some("abc123") }, true, Some("abc123")),
         ] {
@@ -410,6 +438,13 @@ mod tests {
             assert!(text.contains("assay report --name"), "{text}");
             assert_eq!(text.contains("--history"), history, "{text}");
             assert_eq!(text.contains("--since \\\"$FORGUST_SMART_VIEW_SINCE\\\""), since.is_some(), "{text}");
+            // a merge request's base is in the environment alone: a flag would fail an older image
+            let base = match reads {
+                Reads::Map { base } => base,
+                Reads::History { .. } => None,
+            };
+            assert_eq!(env_of(job, "ASSAY_BASE"), base);
+            assert!(!text.contains("--base"), "{text}");
         }
     }
 

@@ -255,12 +255,48 @@ test("the Smart View maps the code into blocks and tells what each needs", async
         actions: [{ action: "create", file_path: "core/src/more.rs", content: "pub fn g() {}\n" }],
       });
       const mr = await api("post", `/projects/${project.id}/merge_requests`, { source_branch: "more-core", title: "More core" });
+      // its head's job carries its base, which assay compares the API's description with: the
+      // runner uploads what assay writes, an operation removed and some added, read by the app
+      const job = await takeJob();
+      expect(JSON.stringify(job.steps)).not.toContain("--history");
+      const base = jobVar(job, "ASSAY_BASE");
+      expect(base, "its base").toBe((await api("get", `/projects/${project.id}/repository/commits?ref_name=main`))[0].id);
+      const head = jobVar(job, "CI_COMMIT_SHA")!;
+      const field = (name: string) => ({ kind: "field", schema: "Pet", name });
+      const contracts = [
+        {
+          path: "api/openapi.json",
+          kind: "openapi",
+          how: "changed",
+          readers: ["app"],
+          removed: [{ kind: "operation", name: "DELETE /pets/{id}" }],
+          added: [{ kind: "operation", name: "GET /owners" }, { kind: "schema", name: "Owner" }, field("born"), field("owner")],
+        },
+      ];
+      const report = { ...REPORT, commit: head, map: { ...REPORT.map, commit: head }, base: { commit: base, contracts } };
+      await forgust.upload(job, "smart_view", Buffer.from(JSON.stringify(report)));
+      await forgust.finish(job, "success");
+      await settled(job.id);
       await page.goto(`${web}/-/merge_requests/${mr.iid}`);
       const blocks = page.locator(".fact").filter({ has: page.locator(".fact-label", { hasText: /^Blocks$/ }) });
       await expect(blocks.getByRole("link", { name: "core", exact: true })).toBeVisible();
       await expect(blocks).toContainText("1 file");
+      // what it changes to the API: its kind and file, a row a change, removals first (marked), and
+      // who reads it
+      const changes = page.locator(".fact").filter({ has: page.locator(".fact-label", { hasText: /^Map changes$/ }) });
+      const contract = (path: string) => changes.locator(".map-change").filter({ has: page.locator(".map-change-head", { hasText: path }) });
+      await expect(contract("api/openapi.json").locator(".map-change-head")).toHaveText("OpenAPI api/openapi.json");
+      await expect(contract("api/openapi.json").locator("li")).toHaveText(["Removes DELETE /pets/{id}", "Adds GET /owners", "Adds the schema Owner and 2 fields"]);
+      await expect(contract("api/openapi.json").locator("li.away")).toHaveCount(1);
+      await expect(contract("api/openapi.json")).toContainText("Read by app");
       await blocks.getByRole("link", { name: "See them in the Smart View" }).click();
+      // the blocks it changes, then the contracts, a row each
       await expect(page.locator(".smart-mr")).toContainText("changes 1 block: core");
+      await expect(page.locator(".smart-mr-contracts li")).toHaveText(["OpenAPI api/openapi.json read by app"]);
+      // the app reads it: lit up beside core, though unchanged
+      await expect(card("app")).not.toHaveClass(/\bdim\b/);
+      await expect(card("core")).not.toHaveClass(/\bdim\b/);
+      await expect(card("db")).toHaveClass(/\bdim\b/);
     }
   } finally {
     fake?.close();

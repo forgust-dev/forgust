@@ -313,6 +313,9 @@ pub struct ShownMap {
     /// The files left out of every block (assay's defaults: `vendor/`, `fixtures/`…, then
     /// assay.toml's `exclude`): in none, whatever root holds them.
     left_out: forgust_assay::Patterns,
+    /// A merge request's head: what it changes to the contracts since its base, as its job
+    /// compared them.
+    base: Option<svc::report::BaseChanges>,
 }
 
 impl ShownMap {
@@ -357,7 +360,8 @@ pub struct MrBlocks {
 
 /// What a merge request changes to the map: its head's against the default branch's, only what
 /// the files it changes tell (a manifest, the file a link is read in, assay.toml). What the
-/// default branch changed since the merge request left it is not the merge request's.
+/// default branch changed since the merge request left it is not the merge request's. And what
+/// it changes to the contracts, against its base.
 #[derive(Serialize, ToSchema, Default)]
 pub struct MapChanges {
     pub blocks_added: Vec<MapBlock>,
@@ -368,6 +372,108 @@ pub struct MapChanges {
     pub blocks_renamed: Vec<ChapterRename>,
     pub links_added: Vec<MapLink>,
     pub links_removed: Vec<MapLink>,
+    /// The contracts it adds, removes or changes (an API's OpenAPI description): since its base,
+    /// as its diff is read; once merged, as the history tells it.
+    pub contracts: Vec<MapContractChange>,
+}
+
+/// What a merge request changes to a contract the repository keeps in a file: the description of
+/// an API, which blocks other than the one serving it are written against.
+#[derive(Serialize, ToSchema)]
+pub struct MapContractChange {
+    /// Its file.
+    pub path: String,
+    pub kind: MapContractKind,
+    pub how: MapContractHow,
+    /// The blocks that read it: whose manifest names its file (a package.json script that
+    /// generates a client from it). For one removed, those that read it before.
+    pub readers: Vec<String>,
+    /// Of one changed, the elements it removes, by kind (operations first): at most 100 of each.
+    pub removed: Vec<MapContractElement>,
+    pub added: Vec<MapContractElement>,
+    /// How many more it removes than listed.
+    pub more_removed: usize,
+    pub more_added: usize,
+}
+
+#[derive(Serialize, ToSchema, Clone, Copy, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum MapContractKind {
+    /// An OpenAPI description (Swagger, for its version 2).
+    Openapi,
+}
+
+/// Added or removed whole (its file), or changed.
+#[derive(Serialize, ToSchema, Clone, Copy, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum MapContractHow {
+    Added,
+    Removed,
+    Changed,
+}
+
+/// A part of a contract its readers may count on.
+#[derive(Serialize, ToSchema)]
+pub struct MapContractElement {
+    pub kind: MapContractElementKind,
+    /// An operation's method and path (`GET /pets/{id}`), a schema's name, a field's, a value's.
+    pub name: String,
+    /// The schema of a field or a value.
+    pub schema: Option<String>,
+}
+
+#[derive(Serialize, ToSchema, Clone, Copy, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum MapContractElementKind {
+    Operation,
+    Schema,
+    /// A property of a schema.
+    Field,
+    /// A value an enum schema allows.
+    Value,
+}
+
+fn contract_change(c: forgust_assay::ContractChange) -> MapContractChange {
+    let elements = |list: Vec<forgust_assay::Element>| {
+        list.into_iter()
+            .map(|e| MapContractElement {
+                kind: match e.kind {
+                    forgust_assay::ElementKind::Operation => MapContractElementKind::Operation,
+                    forgust_assay::ElementKind::Schema => MapContractElementKind::Schema,
+                    forgust_assay::ElementKind::Field => MapContractElementKind::Field,
+                    forgust_assay::ElementKind::Value => MapContractElementKind::Value,
+                },
+                name: e.name,
+                schema: e.schema,
+            })
+            .collect()
+    };
+    MapContractChange {
+        path: c.path,
+        kind: match c.kind {
+            forgust_assay::ContractKind::Openapi => MapContractKind::Openapi,
+        },
+        how: match c.how {
+            forgust_assay::ContractHow::Added => MapContractHow::Added,
+            forgust_assay::ContractHow::Removed => MapContractHow::Removed,
+            forgust_assay::ContractHow::Changed => MapContractHow::Changed,
+        },
+        readers: c.readers,
+        removed: elements(c.removed),
+        added: elements(c.added),
+        more_removed: c.more_removed,
+        more_added: c.more_added,
+    }
+}
+
+/// What a merge request's head changes to the contracts, as its map's job compared them with its
+/// base: only while they are its diff's head and base. A base that moved under the same head (the
+/// merge request retargeted) is compared again at its next push.
+fn own_contracts(map: &ShownMap, base_sha: &str, head_sha: &str) -> Vec<MapContractChange> {
+    match &map.base {
+        Some(b) if b.commit == base_sha && map.map.commit == head_sha => b.contracts.iter().cloned().map(contract_change).collect(),
+        _ => Vec::new(),
+    }
 }
 
 #[derive(Serialize, ToSchema)]
@@ -442,10 +548,13 @@ pub async fn mr_blocks(
     // tells it changed (its own map goes, and the default branch's has its changes already)
     // (`map` is its own, else the default branch's: the same commit as `base` then)
     let base = kept(&state, &p, None).await?;
+    // what its job compared the contracts with is its own, whatever the default branch has: no
+    // map yet, or one of the same commit (a merge request from it, into production)
+    let contracts = own_contracts(&map, &diff.base_sha, &diff.head_sha);
     let changes = match base {
         Some(now) if mr.state == "merged" => merged_changes(&state, &p, &mr, &now.map).await?,
-        Some(base) if base.map.commit != map.map.commit => Some(map_changes(&base.map, &map.map, &changed)),
-        _ => None,
+        Some(base) if base.map.commit != map.map.commit => Some(MapChanges { contracts, ..map_changes(&base.map, &map.map, &changed) }),
+        _ => (!contracts.is_empty()).then(|| MapChanges { contracts, ..MapChanges::default() }),
     };
     Ok(Json(MrBlocks { commit: map.map.commit.clone(), blocks, unassigned, suggested_reviewers, changes }))
 }
@@ -460,6 +569,7 @@ async fn merged_changes(state: &AppState, p: &Project, mr: &MergeRequest, now: &
     let block = |b: forgust_assay::BlockRef| now.blocks.iter().find(|x| x.id == b.id).cloned().unwrap_or_else(|| bare(b));
     let mut out = MapChanges::default();
     let mut any = false;
+    let mut contracts = Vec::new();
     for c in db::chapters(&state.db, p.id).await?.into_iter().filter(|c| c.mr_iid == Some(mr.iid)) {
         // one a newer assay wrote, which this server does not read, tells nothing
         let Ok(ch) = serde_json::from_value::<forgust_assay::Changes>(c.changes) else { continue };
@@ -475,7 +585,10 @@ async fn merged_changes(state: &AppState, p: &Project, mr: &MergeRequest, now: &
         }));
         out.links_added.extend(ch.links_added.into_iter().map(map_link));
         out.links_removed.extend(ch.links_removed.into_iter().map(map_link));
+        contracts.extend(ch.contracts);
     }
+    // its commits' as one: a contract once, what one added and the next removed none
+    out.contracts = forgust_assay::net_contracts(contracts).into_iter().map(contract_change).collect();
     Ok(any.then_some(out))
 }
 
@@ -672,11 +785,13 @@ pub async fn history(State(state): State<AppState>, Viewer(v): Viewer, Path(id):
     let Some(h) = db::history(&state.db, p.id).await?.filter(|h| p.default_branch.as_deref() == Some(h.git_ref.as_str())) else {
         return Ok(none());
     };
-    // a chapter a newer assay wrote, which this server does not read, is left out
+    // a chapter a newer assay wrote, which this server does not read, is left out; so is one
+    // that changed only contracts, which the map does not draw (a merged merge request tells them)
     let read: Vec<(db::Chapter, forgust_assay::Changes)> = db::chapters(&state.db, p.id)
         .await?
         .into_iter()
         .filter_map(|c| forgust_assay::Changes::deserialize(&c.changes).ok().map(|ch| (c, ch)))
+        .filter(|(_, ch)| ch.changes_the_map())
         .collect();
     let mut mr_ids: Vec<i64> = read.iter().filter_map(|(c, _)| c.mr_id).collect();
     mr_ids.sort_unstable();
@@ -802,7 +917,7 @@ async fn present(state: &AppState, p: &Project, row: &db::Map, report: svc::repo
     };
     let Some(map) = report.map else {
         out.config_error.get_or_insert_with(|| "no map".to_string());
-        return ShownMap { map: out, left_out: excludes };
+        return ShownMap { map: out, left_out: excludes, base: report.base };
     };
     let accounts = accounts(state, &map).await;
     let left_out = opted_out(state, &report.excluded).await;
@@ -820,7 +935,7 @@ async fn present(state: &AppState, p: &Project, row: &db::Map, report: svc::repo
     out.unassigned = map.unassigned.files;
     out.unassigned_sample = map.unassigned.sample;
     out.warnings = map.warnings;
-    ShownMap { map: out, left_out: excludes }
+    ShownMap { map: out, left_out: excludes, base: report.base }
 }
 
 /// The accounts of the people found, by verified email (lowercased). Best effort.

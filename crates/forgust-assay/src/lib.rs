@@ -18,6 +18,7 @@
 
 mod codeowners;
 mod config;
+mod contracts;
 mod detect;
 mod files;
 mod history;
@@ -35,7 +36,10 @@ use std::path::Path;
 pub use config::{BlockConfig, Config, FILE as CONFIG_FILE, LinkConfig, PeopleConfig};
 use detect::{Job, To, literal_prefix};
 pub use files::Patterns;
-pub use history::{BlockRef, Changes, Chapter, History, HistoryOptions, KindChanged, MAX_MAPS, Renamed, Start, changes, history};
+pub use history::{
+    BlockRef, Changes, Chapter, ContractChange, ContractHow, History, HistoryOptions, KindChanged, MAX_LISTED, MAX_MAPS, Renamed, Start,
+    changes, contracts_since, history, net_contracts,
+};
 pub use model::*;
 use model::{depth, holds};
 pub use people::Commit;
@@ -85,6 +89,13 @@ pub fn reads(path: &str) -> bool {
     (path == CONFIG_FILE || codeowners::LOCATIONS.contains(&path) || detect::reads(path)) && !files::excluded_by_default(path)
 }
 
+/// Whether assay gathers this file's text where it reads a clone itself (a folder, the
+/// history): those [`reads`] picks out, and the contracts it compares, which a forge's own maps
+/// do without.
+pub(crate) fn gathers(path: &str) -> bool {
+    reads(path) || contracts::named(path)
+}
+
 /// How many days of history a [`Snapshot`] needs: assay.toml's `[people] days` (`texts`: the
 /// snapshot's), else [`DAYS`].
 pub fn history_days(texts: &HashMap<String, String>) -> u32 {
@@ -101,7 +112,7 @@ fn snapshot(root: &Path, opts: &Options) -> anyhow::Result<(Snapshot, u32)> {
     let root = root.canonicalize()?;
     let (files, in_git) = files::list(&root)?;
     let mut texts = HashMap::new();
-    for f in files.iter().filter(|f| reads(f)) {
+    for f in files.iter().filter(|f| gathers(f)) {
         // one that cannot be read is reported as not read
         if let Ok(t) = std::fs::read_to_string(root.join(f)) {
             texts.insert(f.clone(), t);
@@ -117,6 +128,12 @@ fn snapshot(root: &Path, opts: &Options) -> anyhow::Result<(Snapshot, u32)> {
 /// The map of a repository gathered beforehand. Fails only on an assay.toml that cannot be
 /// read: what it says would be left out without a word.
 pub fn map_snapshot(s: &Snapshot) -> anyhow::Result<RepoMap> {
+    map_cached(s, &mut contracts::Cache::default())
+}
+
+/// [`map_snapshot`], with what the contracts' texts were read as by the maps before: the
+/// history's, one commit after the other.
+pub(crate) fn map_cached(s: &Snapshot, cache: &mut contracts::Cache) -> anyhow::Result<RepoMap> {
     let config = match s.texts.get(CONFIG_FILE) {
         Some(text) => Config::parse(text)?,
         None if s.files.iter().any(|f| f == CONFIG_FILE) => anyhow::bail!("{CONFIG_FILE}: could not be read"),
@@ -242,8 +259,10 @@ pub fn map_snapshot(s: &Snapshot) -> anyhow::Result<RepoMap> {
         people::attach(&mut blocks, commits, |p| index.of(p), &config.people.exclude);
     }
 
+    let (contracts, unread_contracts) = contracts::find(&listed, &s.texts, &blocks, |p| index.of(p), &mut warnings, cache);
+
     links.sort_by(|a, b| (&a.from, &a.to, a.kind as u8).cmp(&(&b.from, &b.to, b.kind as u8)));
-    Ok(RepoMap { schema: SCHEMA, commit: s.commit.clone(), blocks, links, unassigned, warnings })
+    Ok(RepoMap { schema: SCHEMA, commit: s.commit.clone(), blocks, links, unassigned, warnings, contracts, unread_contracts })
 }
 
 /// Adds a link, unless the same one (ends and kind) is there; a declared one replaces a guess.

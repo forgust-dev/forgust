@@ -1,4 +1,4 @@
-import { Component, createContext, useContext, useEffect, useLayoutEffect, useRef, useState, type FormEvent, type InputHTMLAttributes, type ReactNode, type RefObject } from "react";
+import { Component, createContext, Fragment, useContext, useEffect, useLayoutEffect, useRef, useState, type FormEvent, type InputHTMLAttributes, type ReactNode, type RefObject } from "react";
 import { Check, Copy, Eye, EyeOff, Loader2, Lock, Search, X, type LucideIcon } from "lucide-react";
 import { Link, NavLink } from "react-router-dom";
 import { ApiError, LEVELS, bytes } from "../api/client";
@@ -17,6 +17,25 @@ let loaders = 0;
 let lastGone = -Infinity;
 /** The wait on screen is a page's: the session, a page's code, then its data. */
 let pageWait = false;
+
+/** A path in code (a file, an API's operation): a narrow column breaks it after a slash rather
+ * than inside a name, unless a name is too long for the line. */
+export function PathCode({ text }: { text: string }) {
+  return (
+    <code className="path-code">
+      {text.split("/").map((part, i) => (
+        <Fragment key={i}>
+          {i > 0 && (
+            <>
+              /<wbr />
+            </>
+          )}
+          {part}
+        </Fragment>
+      ))}
+    </code>
+  );
+}
 
 /** A loader that shows only once a wait has lasted SPINNER_DELAY (styles.css fades it in). A
  *  page's (`page`: the session, a page's code, under the app's top bar) is a line under that bar,

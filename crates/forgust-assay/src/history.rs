@@ -12,7 +12,9 @@ use std::process::{Child, ChildStdin, ChildStdout, Command, Stdio};
 
 use serde::{Deserialize, Serialize};
 
-use crate::{Block, Kind, Link, LinkKind, Options, RepoMap, Role, SCHEMA, Snapshot, Unassigned};
+use crate::{
+    Block, Contract, ContractKind, Element, ElementKind, Kind, Link, LinkKind, Options, RepoMap, Role, SCHEMA, Snapshot, Unassigned,
+};
 
 /// The most maps a history makes by default: the latest commits that could change the map, so
 /// that a long history reads in a few minutes. The rest of it is not told.
@@ -20,6 +22,8 @@ pub const MAX_MAPS: usize = 2000;
 /// The most maps made of a merged branch, to find which of its commits made a change: past it,
 /// the merge tells its changes itself.
 const MAX_BRANCH_MAPS: usize = 300;
+/// The elements a contract's change lists, of each kind on each side: past them, it counts them.
+pub const MAX_LISTED: usize = 100;
 const SYMLINK: &str = "120000";
 const GITLINK: &str = "160000";
 
@@ -79,6 +83,7 @@ pub struct Chapter {
 /// What changed to a map. A block found again under another id, in the same manifest (a service:
 /// running the same image), is renamed rather than removed and added, and its links follow it. A
 /// role is a guess that comes and goes with the tooling: its changes are not told, a kind's are.
+/// The contracts' changes are told with them, though the map does not draw contracts.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct Changes {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -93,6 +98,43 @@ pub struct Changes {
     pub links_added: Vec<Link>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub links_removed: Vec<Link>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub contracts: Vec<ContractChange>,
+}
+
+/// What changed to a contract: added or removed whole, or the elements it lost and gained. A
+/// field or a value comes and goes with its schema: it is not told apart.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ContractChange {
+    pub path: String,
+    pub kind: ContractKind,
+    pub how: ContractHow,
+    /// The blocks that read it: after the change, or before it for one removed.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub readers: Vec<String>,
+    /// Of one changed, what it lost: the first [`MAX_LISTED`] elements of each kind.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub removed: Vec<Element>,
+    /// And what it gained.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub added: Vec<Element>,
+    /// How many more it lost than listed.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub more_removed: usize,
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub more_added: usize,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum ContractHow {
+    Added,
+    Removed,
+    Changed,
+}
+
+fn is_zero(n: &usize) -> bool {
+    *n == 0
 }
 
 /// A block as a chapter tells it: enough to draw it as it was.
@@ -119,16 +161,24 @@ pub struct KindChanged {
 }
 
 impl Changes {
+    /// Whether nothing changed: on the map, nor to a contract.
     pub fn is_empty(&self) -> bool {
-        self.blocks_added.is_empty()
+        !self.changes_the_map() && self.contracts.is_empty()
+    }
+
+    /// Whether the map changed: a block or a link that came or went, a block renamed or now of
+    /// another kind. A contract's changes are not drawn on it.
+    pub fn changes_the_map(&self) -> bool {
+        !(self.blocks_added.is_empty()
             && self.blocks_removed.is_empty()
             && self.blocks_renamed.is_empty()
             && self.kinds_changed.is_empty()
             && self.links_added.is_empty()
-            && self.links_removed.is_empty()
+            && self.links_removed.is_empty())
     }
 
-    /// Whether these changes put back exactly what `earlier` changed: a revert's.
+    /// Whether these changes put back exactly what `earlier` changed to the map: a revert's. The
+    /// contracts are left aside, as the map draws none.
     pub fn undoes(&self, earlier: &Changes) -> bool {
         fn ids(list: &[BlockRef]) -> HashSet<&str> {
             list.iter().map(|b| b.id.as_str()).collect()
@@ -142,7 +192,7 @@ impl Changes {
         let kinds = |list: &[KindChanged], back: bool| -> HashSet<(String, Kind, Kind)> {
             list.iter().map(|k| if back { (k.id.clone(), k.to, k.from) } else { (k.id.clone(), k.from, k.to) }).collect()
         };
-        !self.is_empty()
+        self.changes_the_map()
             && ids(&self.blocks_added) == ids(&earlier.blocks_removed)
             && ids(&self.blocks_removed) == ids(&earlier.blocks_added)
             && renames(&self.blocks_renamed, false) == renames(&earlier.blocks_renamed, true)
@@ -168,7 +218,184 @@ impl Changes {
             kinds_changed: take(&mut self.kinds_changed, |k| made.kinds_changed.iter().any(|m| m.id == k.id && m.to == k.to)),
             links_added: take(&mut self.links_added, |l| made.links_added.iter().any(|m| same_link(m, l))),
             links_removed: take(&mut self.links_removed, |l| made.links_removed.iter().any(|m| same_link(m, l))),
+            contracts: take_contracts(&mut self.contracts, &made.contracts),
         }
+    }
+
+    /// With at most [`MAX_LISTED`] elements of each kind listed in each contract's change.
+    fn capped(mut self) -> Self {
+        self.contracts = self.contracts.into_iter().map(ContractChange::capped).collect();
+        self
+    }
+}
+
+/// Takes out of `net` the contract changes `made` also has: one added or removed whole, and the
+/// elements both lost or gained.
+fn take_contracts(net: &mut Vec<ContractChange>, made: &[ContractChange]) -> Vec<ContractChange> {
+    let mut out = Vec::new();
+    net.retain_mut(|n| {
+        let Some(m) = made.iter().find(|m| m.path == n.path) else { return true };
+        if n.how != ContractHow::Changed || m.how != ContractHow::Changed {
+            if n.how != m.how {
+                return true;
+            }
+            out.push(n.clone());
+            return false;
+        }
+        let lost: HashSet<&Element> = m.removed.iter().collect();
+        let gained: HashSet<&Element> = m.added.iter().collect();
+        let (removed, rest): (Vec<Element>, Vec<Element>) = std::mem::take(&mut n.removed).into_iter().partition(|e| lost.contains(e));
+        n.removed = rest;
+        let (added, rest): (Vec<Element>, Vec<Element>) = std::mem::take(&mut n.added).into_iter().partition(|e| gained.contains(e));
+        n.added = rest;
+        if !removed.is_empty() || !added.is_empty() {
+            out.push(ContractChange { removed, added, ..change_of(n) });
+        }
+        !n.removed.is_empty() || !n.added.is_empty()
+    });
+    out
+}
+
+/// What contract changes made together, the oldest first: those of a merge request's commits. One
+/// per contract, what one gained and the next lost being no change; a contract added then changed
+/// is added, one added then removed none.
+pub fn net_contracts(changes: impl IntoIterator<Item = ContractChange>) -> Vec<ContractChange> {
+    let mut out: Vec<ContractChange> = Vec::new();
+    for c in changes {
+        let Some(i) = out.iter().position(|o| o.path == c.path) else {
+            out.push(c);
+            continue;
+        };
+        let o = &mut out[i];
+        match (o.how, c.how) {
+            (ContractHow::Added, ContractHow::Changed) => o.readers = c.readers,
+            (ContractHow::Added, ContractHow::Removed) => {
+                out.remove(i);
+            }
+            // back after it went: what it lost and gained in between is not told
+            (ContractHow::Removed, ContractHow::Added) => *o = ContractChange { how: ContractHow::Changed, ..c },
+            (ContractHow::Changed, ContractHow::Changed) => {
+                cancel(&mut o.added, &mut o.removed, c.removed);
+                cancel(&mut o.removed, &mut o.added, c.added);
+                o.removed.sort();
+                o.added.sort();
+                o.more_removed += c.more_removed;
+                o.more_added += c.more_added;
+                o.readers = c.readers;
+                if o.removed.is_empty() && o.added.is_empty() && o.more_removed == 0 && o.more_added == 0 {
+                    out.remove(i);
+                }
+            }
+            _ => *o = c,
+        }
+    }
+    out
+}
+
+/// Each element of `new` takes its like out of `gone` (added then removed, or removed then added
+/// back: nothing to tell), else joins `kept`.
+fn cancel(gone: &mut Vec<Element>, kept: &mut Vec<Element>, new: Vec<Element>) {
+    for e in new {
+        match gone.iter().position(|g| *g == e) {
+            Some(j) => {
+                gone.remove(j);
+            }
+            None => kept.push(e),
+        }
+    }
+}
+
+/// A change of the same contract as `c`, and of the same kind, with nothing listed yet.
+fn change_of(c: &ContractChange) -> ContractChange {
+    ContractChange {
+        path: c.path.clone(),
+        kind: c.kind,
+        how: c.how,
+        readers: c.readers.clone(),
+        removed: Vec::new(),
+        added: Vec::new(),
+        more_removed: 0,
+        more_added: 0,
+    }
+}
+
+impl ContractChange {
+    fn of(c: &Contract, how: ContractHow, removed: Vec<Element>, added: Vec<Element>) -> Self {
+        Self { path: c.path.clone(), kind: c.kind, how, readers: c.readers.clone(), removed, added, more_removed: 0, more_added: 0 }
+    }
+
+    /// With at most [`MAX_LISTED`] elements of each kind listed on each side, the rest counted.
+    fn capped(mut self) -> Self {
+        fn cap(list: &mut Vec<Element>, more: &mut usize) {
+            let mut seen: HashMap<ElementKind, usize> = HashMap::new();
+            list.retain(|e| {
+                let n = seen.entry(e.kind).or_default();
+                *n += 1;
+                *n <= MAX_LISTED
+            });
+            *more += seen.values().map(|n| n.saturating_sub(MAX_LISTED)).sum::<usize>();
+        }
+        cap(&mut self.removed, &mut self.more_removed);
+        cap(&mut self.added, &mut self.more_added);
+        self
+    }
+
+    /// The change in a line: what it removes, named, then what it adds, its operations named and
+    /// the rest counted; then who reads it.
+    pub fn summary(&self) -> String {
+        const NAMED: usize = 5;
+        let what = match self.how {
+            ContractHow::Added => format!("adds the API {}", self.path),
+            ContractHow::Removed => format!("removes the API {}", self.path),
+            ContractHow::Changed => {
+                let mut parts = Vec::new();
+                if !self.removed.is_empty() {
+                    let mut names: Vec<String> = self.removed.iter().take(NAMED).map(element_text).collect();
+                    let more = self.removed.len().saturating_sub(NAMED) + self.more_removed;
+                    if more > 0 {
+                        names.push(format!("{more} more"));
+                    }
+                    parts.push(format!("removes {}", names.join(", ")));
+                }
+                if !self.added.is_empty() {
+                    let ops: Vec<&Element> = self.added.iter().filter(|e| e.kind == ElementKind::Operation).collect();
+                    let mut names: Vec<String> = ops.iter().take(NAMED).map(|e| element_text(e)).collect();
+                    let mut counted = ops.len().saturating_sub(NAMED);
+                    for (kind, word) in [(ElementKind::Schema, "schema"), (ElementKind::Field, "field"), (ElementKind::Value, "value")] {
+                        let of: Vec<&Element> = self.added.iter().filter(|e| e.kind == kind).collect();
+                        match of[..] {
+                            [] => {}
+                            [e] => names.push(element_text(e)),
+                            _ => names.push(format!("{} {word}s", of.len())),
+                        }
+                    }
+                    counted += self.more_added;
+                    if counted > 0 {
+                        names.push(format!("{counted} more"));
+                    }
+                    parts.push(format!("adds {}", names.join(", ")));
+                }
+                format!("the API {}: {}", self.path, parts.join("; "))
+            }
+        };
+        match self.readers.as_slice() {
+            [] => what,
+            r => format!("{what} (read by {})", r.join(", ")),
+        }
+    }
+}
+
+/// An element as a change names it: `GET /pets`, `schema Pet`, `field Pet.name`, `value Kind.cat`.
+fn element_text(e: &Element) -> String {
+    let of = || match &e.schema {
+        Some(s) => format!("{s}.{}", e.name),
+        None => e.name.clone(),
+    };
+    match e.kind {
+        ElementKind::Operation => e.name.clone(),
+        ElementKind::Schema => format!("schema {}", e.name),
+        ElementKind::Field => format!("field {}", of()),
+        ElementKind::Value => format!("value {}", of()),
     }
 }
 
@@ -204,7 +431,41 @@ pub fn changes(before: &RepoMap, after: &RepoMap) -> Changes {
     out.links_added = after.links.iter().filter(|l| !were.contains(&(l.from.clone(), l.to.clone(), l.kind))).cloned().collect();
     out.links_removed =
         before.links.iter().filter(|l| !are.contains(&(now(&l.from).as_str(), now(&l.to).as_str(), l.kind))).cloned().collect();
+    out.contracts = contract_changes(before, after);
     out
+}
+
+/// What changed to the contracts from `before` to `after`. One whose text could not be read on a
+/// side is compared with nothing: it is no more gone than new.
+fn contract_changes(before: &RepoMap, after: &RepoMap) -> Vec<ContractChange> {
+    let mut out = Vec::new();
+    for a in &after.contracts {
+        match before.contracts.iter().find(|b| b.path == a.path) {
+            Some(b) => {
+                let removed = lacked(&b.elements, &a.elements);
+                let added = lacked(&a.elements, &b.elements);
+                if !removed.is_empty() || !added.is_empty() {
+                    out.push(ContractChange::of(a, ContractHow::Changed, removed, added));
+                }
+            }
+            None if before.unread_contracts.contains(&a.path) => {}
+            None => out.push(ContractChange::of(a, ContractHow::Added, Vec::new(), Vec::new())),
+        }
+    }
+    for b in &before.contracts {
+        if !after.contracts.iter().any(|a| a.path == b.path) && !after.unread_contracts.contains(&b.path) {
+            out.push(ContractChange::of(b, ContractHow::Removed, Vec::new(), Vec::new()));
+        }
+    }
+    out
+}
+
+/// The elements of `from` that `to` lacks, but a schema's fields and values when `to` lacks the
+/// schema: they go with it.
+fn lacked(from: &BTreeSet<Element>, to: &BTreeSet<Element>) -> Vec<Element> {
+    let schemas: HashSet<&str> =
+        from.iter().filter(|e| e.kind == ElementKind::Schema && !to.contains(*e)).map(|e| e.name.as_str()).collect();
+    from.iter().filter(|e| !to.contains(*e) && e.schema.as_deref().is_none_or(|s| !schemas.contains(s))).cloned().collect()
 }
 
 /// Whether `after` is `before` under another id: of the same kind, and found in the same manifest
@@ -230,7 +491,7 @@ fn block_ref(b: &Block) -> BlockRef {
 pub fn history(root: &Path, opts: &Options, h: &HistoryOptions) -> anyhow::Result<History> {
     let root = root.canonicalize()?;
     let git = Git(&root);
-    let name = opts.name.clone().unwrap_or_else(|| root.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default());
+    let name = repo_name(&root, opts);
     let since = h.since.as_deref().filter(|s| git.ok(&["merge-base", "--is-ancestor", s, "HEAD"]));
     let not_since = since.map(|s| format!("^{s}"));
     let range: Vec<&str> = std::iter::once("HEAD").chain(not_since.as_deref()).collect();
@@ -269,9 +530,15 @@ pub fn history(root: &Path, opts: &Options, h: &HistoryOptions) -> anyhow::Resul
         tree.apply(&mut blobs, &c.files)?;
         // an assay.toml that does not read: the commits until it does change nothing
         let Some(after) = tree.map(&c.sha) else { continue };
-        match before.as_ref().map(|b| changes(b, &after)) {
+        let read = match &before {
+            Some(b) => as_last_read(&git, &mut blobs, b, &after)?,
+            None => None,
+        };
+        match read.as_ref().or(before.as_ref()).map(|b| changes(b, &after)) {
             Some(made) if made.is_empty() => {}
-            Some(made) if c.parents.len() > 1 => chapters.extend(merged(&git, &mut blobs, &name, c, made)?),
+            // a merge that changes only contracts is told by itself: its branch is not mapped
+            // again, one commit after the other, for chapters the map does not draw
+            Some(made) if c.parents.len() > 1 && made.changes_the_map() => chapters.extend(merged(&git, &mut blobs, &name, c, made)?),
             Some(made) => chapters.push(chapter(c, None, c.at, made)),
             None => {}
         }
@@ -282,6 +549,26 @@ pub fn history(root: &Path, opts: &Options, h: &HistoryOptions) -> anyhow::Resul
         None => None,
     };
     Ok(History { since: since.filter(|_| !cut).map(str::to_string), start, chapters })
+}
+
+/// What `head`, the map of the clone's commit, changes to the contracts since `base`, an earlier
+/// commit of the clone at `root` (a merge request's base, where its branch left its target); and
+/// that commit, in full.
+pub fn contracts_since(root: &Path, opts: &Options, base: &str, head: &RepoMap) -> anyhow::Result<(String, Vec<ContractChange>)> {
+    let root = root.canonicalize()?;
+    let git = Git(&root);
+    let commit = format!("{base}^{{commit}}");
+    let sha = String::from_utf8_lossy(&git.out(&["rev-parse", "--verify", &commit])?).trim().to_string();
+    let mut blobs = Blobs::new(&git)?;
+    let Some(before) = Tree::at(&git, &mut blobs, &repo_name(&root, opts), &sha)?.map(&sha) else {
+        anyhow::bail!("its {} does not read", crate::CONFIG_FILE)
+    };
+    Ok((sha, contract_changes(&before, head).into_iter().map(ContractChange::capped).collect()))
+}
+
+/// The name of the block of the top folder: the one asked, else the folder's.
+fn repo_name(root: &Path, opts: &Options) -> String {
+    opts.name.clone().unwrap_or_else(|| root.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default())
 }
 
 /// The chapters of what a merge brought (`net`): each change told by the commit of the merged
@@ -320,7 +607,8 @@ fn merged(git: &Git, blobs: &mut Blobs, name: &str, merge: &Commit, net: Changes
         tree.apply(blobs, &c.files)?;
         let Some(after) = tree.map(&c.sha) else { continue };
         if let Some(b) = &before {
-            let made = left.take_common(&changes(b, &after));
+            let read = as_last_read(git, blobs, b, &after)?;
+            let made = left.take_common(&changes(read.as_ref().unwrap_or(b), &after));
             if !made.is_empty() {
                 out.push(chapter(c, Some(&merge.sha), merge.at, made));
             }
@@ -333,6 +621,30 @@ fn merged(git: &Git, blobs: &mut Blobs, name: &str, merge: &Commit, net: Changes
     Ok(out)
 }
 
+/// How many of a contract's last changes are looked through for its last reading.
+const LAST_READ_CHANGES: usize = 10;
+
+/// `before`, with each contract it could not read that `after` reads as it was last read (among
+/// its last [`LAST_READ_CHANGES`] changes): what changed while it did not read is told once it
+/// reads again, though it stopped in an earlier read of the history. None when none has such a
+/// reading.
+fn as_last_read(git: &Git, blobs: &mut Blobs, before: &RepoMap, after: &RepoMap) -> anyhow::Result<Option<RepoMap>> {
+    let Some(commit) = before.commit.as_deref() else { return Ok(None) };
+    let mut out: Option<RepoMap> = None;
+    for a in after.contracts.iter().filter(|a| before.unread_contracts.contains(&a.path)) {
+        let commits = git.out(&["log", "--format=%H", &format!("-{LAST_READ_CHANGES}"), commit, "--", &a.path])?;
+        for c in String::from_utf8_lossy(&commits).lines() {
+            let Some(text) = blobs.text(&a.path, &format!("{c}:{}", a.path))? else { continue };
+            let Some(last) = crate::contracts::reread(a, &text) else { continue };
+            let b = out.get_or_insert_with(|| before.clone());
+            b.unread_contracts.retain(|p| *p != a.path);
+            b.contracts.push(last);
+            break;
+        }
+    }
+    Ok(out)
+}
+
 fn chapter(c: &Commit, merge: Option<&str>, at: i64, changes: Changes) -> Chapter {
     Chapter {
         commit: c.sha.clone(),
@@ -341,17 +653,26 @@ fn chapter(c: &Commit, merge: Option<&str>, at: i64, changes: Changes) -> Chapte
         email: c.email.clone(),
         at,
         title: c.title.clone(),
-        changes,
+        changes: changes.capped(),
     }
 }
 
 fn empty() -> RepoMap {
-    RepoMap { schema: SCHEMA, commit: None, blocks: Vec::new(), links: Vec::new(), unassigned: Unassigned::default(), warnings: Vec::new() }
+    RepoMap {
+        schema: SCHEMA,
+        commit: None,
+        blocks: Vec::new(),
+        links: Vec::new(),
+        unassigned: Unassigned::default(),
+        warnings: Vec::new(),
+        contracts: Vec::new(),
+        unread_contracts: Vec::new(),
+    }
 }
 
 impl History {
     /// The chapters as text to read, oldest first: what each commit added (`+`), removed (`-`),
-    /// renamed (`»`) or turned into another kind (`~`).
+    /// renamed (`»`) or turned into another kind (`~`), and what it changed to a contract (`~`).
     pub fn story(&self) -> String {
         let mut out = String::new();
         if let Some(s) = &self.start {
@@ -380,6 +701,9 @@ impl History {
             }
             for (sign, links) in [('+', &ch.links_added), ('-', &ch.links_removed)] {
                 out.push_str(&links_text(sign, links));
+            }
+            for k in &ch.contracts {
+                out.push_str(&format!("  ~ {}\n", k.summary()));
             }
             out.push('\n');
         }
@@ -447,11 +771,18 @@ struct Tree {
     snapshot: Snapshot,
     /// `files` changed since `snapshot.files` was made from them.
     stale: bool,
+    /// What its contracts' texts were read as.
+    cache: crate::contracts::Cache,
 }
 
 impl Tree {
     fn new(name: &str) -> Self {
-        Self { files: BTreeSet::new(), snapshot: Snapshot { name: name.to_string(), ..Default::default() }, stale: false }
+        Self {
+            files: BTreeSet::new(),
+            snapshot: Snapshot { name: name.to_string(), ..Default::default() },
+            stale: false,
+            cache: Default::default(),
+        }
     }
 
     /// The files of `commit`, and the text of those assay reads.
@@ -468,8 +799,8 @@ impl Tree {
             }
             let path = String::from_utf8_lossy(&entry[tab + 1..]).into_owned();
             if mode != SYMLINK
-                && crate::reads(&path)
-                && let Some(text) = blobs.text(object)?
+                && crate::gathers(&path)
+                && let Some(text) = blobs.text(&path, object)?
             {
                 tree.snapshot.texts.insert(path.clone(), text);
             }
@@ -489,7 +820,7 @@ impl Tree {
                 continue;
             }
             self.stale |= self.files.insert(c.path.clone());
-            let text = if c.mode != SYMLINK && crate::reads(&c.path) { blobs.text(&c.blob)? } else { None };
+            let text = if c.mode != SYMLINK && crate::gathers(&c.path) { blobs.text(&c.path, &c.blob)? } else { None };
             match text {
                 Some(t) => self.snapshot.texts.insert(c.path.clone(), t),
                 None => self.snapshot.texts.remove(&c.path),
@@ -505,7 +836,7 @@ impl Tree {
             self.stale = false;
         }
         self.snapshot.commit = Some(commit.to_string());
-        crate::map_snapshot(&self.snapshot).ok()
+        crate::map_cached(&self.snapshot, &mut self.cache).ok()
     }
 }
 
@@ -533,7 +864,7 @@ impl Commit {
     /// Whether it could change the map: it adds or removes files (the folders a block holds, what
     /// tells some), or changes the text of one assay reads.
     fn may_change_map(&self) -> bool {
-        self.files.iter().any(|f| f.status != b'M' || crate::reads(&f.path))
+        self.files.iter().any(|f| f.status != b'M' || crate::gathers(&f.path))
     }
 }
 
@@ -630,7 +961,8 @@ fn parse_commit(chunk: &[u8]) -> anyhow::Result<Commit> {
     })
 }
 
-/// The text of blobs, by `git cat-file --batch`.
+/// The text of blobs, by `git cat-file --batch-command`: a blob's size first (`info`), when it may
+/// be too large to read, then its text (`contents`).
 struct Blobs {
     child: Child,
     input: Option<ChildStdin>,
@@ -640,25 +972,36 @@ struct Blobs {
 impl Blobs {
     fn new(git: &Git) -> anyhow::Result<Self> {
         let mut child =
-            git.cmd().args(["cat-file", "--batch"]).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null()).spawn()?;
+            git.cmd().args(["cat-file", "--batch-command"]).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null()).spawn()?;
         let input = child.stdin.take();
         let out = BufReader::new(child.stdout.take().ok_or_else(|| anyhow::anyhow!("git cat-file: no output"))?);
         Ok(Self { child, input, out })
     }
 
-    /// A blob's text; none when it is not UTF-8 (a file assay could not read either), or not there.
-    fn text(&mut self, blob: &str) -> anyhow::Result<Option<String>> {
-        let input = self.input.as_mut().ok_or_else(|| anyhow::anyhow!("git cat-file: closed"))?;
-        writeln!(input, "{blob}")?;
-        input.flush()?;
-        let mut head = String::new();
-        self.out.read_line(&mut head)?;
-        // `<blob> <type> <size>`, or `<blob> missing`
-        let [_, _, size] = head.trim_end().split(' ').collect::<Vec<_>>()[..] else { return Ok(None) };
-        let mut data = vec![0; size.parse::<usize>()? + 1];
+    /// The text of `path`'s blob; none when it is not UTF-8 (a file assay could not read either),
+    /// not there, or a contract too large to compare: read, it would only be left unread, and a
+    /// history may hold thousands of its versions.
+    fn text(&mut self, path: &str, blob: &str) -> anyhow::Result<Option<String>> {
+        if crate::contracts::named(path) && self.ask("info", blob)?.is_none_or(|n| n > crate::contracts::MAX_BYTES) {
+            return Ok(None);
+        }
+        let Some(size) = self.ask("contents", blob)? else { return Ok(None) };
+        let mut data = vec![0; size + 1];
         self.out.read_exact(&mut data)?;
         data.pop();
         Ok(String::from_utf8(data).ok())
+    }
+
+    /// Asks `command` of a blob, and reads the head of the answer (`<blob> <type> <size>`): its
+    /// size; none when it is not there (`<blob> missing`).
+    fn ask(&mut self, command: &str, blob: &str) -> anyhow::Result<Option<usize>> {
+        let input = self.input.as_mut().ok_or_else(|| anyhow::anyhow!("git cat-file: closed"))?;
+        writeln!(input, "{command} {blob}")?;
+        input.flush()?;
+        let mut head = String::new();
+        self.out.read_line(&mut head)?;
+        let [_, _, size] = head.trim_end().split(' ').collect::<Vec<_>>()[..] else { return Ok(None) };
+        Ok(Some(size.parse()?))
     }
 }
 
@@ -692,5 +1035,30 @@ impl Git<'_> {
     /// A commit's commit time.
     fn time(&self, commit: &str) -> anyhow::Result<i64> {
         Ok(String::from_utf8_lossy(&self.out(&["log", "-1", "--format=%ct", commit])?).trim().parse()?)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A contract too large to compare is not read from git, while another file of the same size
+    /// is.
+    #[test]
+    fn a_contract_too_large_is_not_read() {
+        let dir = std::env::temp_dir().join(format!("assay-blobs-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let git = Git(&dir);
+        git.out(&["init", "-q"]).unwrap();
+        let big = "x".repeat(crate::contracts::MAX_BYTES + 1);
+        let mut put = git.cmd().args(["hash-object", "-w", "--stdin"]).stdin(Stdio::piped()).stdout(Stdio::piped()).spawn().unwrap();
+        put.stdin.take().unwrap().write_all(big.as_bytes()).unwrap();
+        let blob = String::from_utf8(put.wait_with_output().unwrap().stdout).unwrap().trim().to_string();
+        let mut blobs = Blobs::new(&git).unwrap();
+        assert_eq!(blobs.text("api/openapi.json", &blob).unwrap(), None);
+        assert_eq!(blobs.text("package.json", &blob).unwrap().map(|t| t.len()), Some(big.len()));
+        assert_eq!(blobs.text("api/openapi.json", "0000000000000000000000000000000000000000").unwrap(), None, "not there");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

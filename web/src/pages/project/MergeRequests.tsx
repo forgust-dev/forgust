@@ -1,16 +1,16 @@
 import { useEffect, useMemo, useState, type FormEvent, type ReactNode } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { api, ApiError, qs, refLink, timeAgo, type S } from "../../api/client";
+import { api, ApiError, plural, qs, refLink, timeAgo, type S } from "../../api/client";
 import { useSession } from "../../session";
-import { awaiting, AuthorLink, Avatar, Badge, Empty, ErrorBox, Field, FilterTabs, ImportedMark, InternalMark, InternalToggle, ListHead, Q, SearchField, Spinner, UserLink, authorOf, noteAuthor, useDebounced, useNamed } from "../../components/ui";
+import { awaiting, AuthorLink, Avatar, Badge, Empty, ErrorBox, Field, FilterTabs, ImportedMark, InternalMark, InternalToggle, ListHead, PathCode, Q, SearchField, Spinner, UserLink, authorOf, noteAuthor, useDebounced, useNamed } from "../../components/ui";
 import { MarkdownEditor } from "../../components/MarkdownEditor";
 import { TemplatePicker } from "../../components/templates";
 import { StateMark, StateOf, issueLook, mrLook } from "../../components/states";
 import { EditLabelsButton, LabelList, LabelPicker, MilestoneChip, SystemText, useLabels } from "../../components/labels";
 import { EditPeopleButton, PeopleAvatars, PeopleList, PeoplePicker, ReviewerList } from "../../components/people";
 import { Popover, Segmented, Select, Switch } from "../../components/controls";
-import { ArrowRight, Check, CheckCircle2, ChevronDown, ChevronRight, Circle, CircleAlert, Clock3, FileDiff, Dot, GitBranch, GitCommitHorizontal, GitMerge, MessageSquare, Milestone as MilestoneIcon, FileWarning, Tag, PanelRightClose, PanelRightOpen, Pencil, RotateCcw, X, XCircle } from "lucide-react";
+import { ArrowRight, Check, CheckCircle2, ChevronDown, ChevronRight, Circle, CircleAlert, Clock3, FileDiff, Dot, GitBranch, GitCommitHorizontal, GitMerge, MessageSquare, Milestone as MilestoneIcon, Plus, FileWarning, Tag, PanelRightClose, PanelRightOpen, Pencil, RotateCcw, X, XCircle } from "lucide-react";
 import { fetchers, keys, usePrefetch } from "../../prefetch";
 import { StatusIcon, duration, isActive, statusLabel } from "./ci/Status";
 import { isSystemPipeline, pipelineQuery, usePipeline } from "./ci/Pipelines";
@@ -32,7 +32,7 @@ import { Markdown } from "../../components/Markdown";
 import { Ring } from "../../components/decide";
 import { readinessChecks, readinessScore } from "../../components/readiness";
 import { Timeline, type LogEntry } from "../../components/timeline";
-import { LINK_VERB, blockTitle, whoKnows } from "./blocks";
+import { CONTRACT_KIND, LINK_VERB, blockTitle, whoKnows } from "./blocks";
 import { chapterTitle } from "./mapHistory";
 import { usePageTitle } from "../../shell/title";
 
@@ -1455,11 +1455,15 @@ function BlocksFact({ ctx, m, canEdit, onAsk }: { ctx: Ctx; m: S["MrDetail"]; ca
   );
 }
 
-/** What the merge request changes to the Smart View's map: blocks and links that come or go
- *  through the files it changes. Nothing when its architecture stays as it is. */
+/** What the merge request changes to the Smart View's map: the contracts it changes (an API's
+ *  description) and who reads them, then blocks and links that come or go through the files it
+ *  changes. Nothing when its architecture stays as it is. */
 function MapChangesFact({ ctx, m, c }: { ctx: Ctx; m: S["MrDetail"]; c: S["MapChanges"] }) {
+  // eight lines, the others on asking: none is hidden for good
+  const [all, setAll] = useState(false);
   const lines: ReactNode[] = [];
   const at = (id: string) => <Link to={`${ctx.web}/-/smart_view${qs({ mr: m.iid, block: id })}`}>{id}</Link>;
+  for (const k of c.contracts) lines.push(<ContractChange key={`k${k.path}`} k={k} at={at} />);
   for (const b of c.blocks_added) lines.push(<div key={`a${b.id}`} className="small">Adds the block {at(b.id)}</div>);
   for (const b of c.blocks_removed) lines.push(<div key={`r${b.id}`} className="small">Removes the block <b>{b.id}</b></div>);
   for (const r of c.blocks_renamed) lines.push(<div key={`n${r.to.id}`} className="small">Renames the block <b>{chapterTitle(r.from)}</b> to {at(r.to.id)}</div>);
@@ -1471,14 +1475,83 @@ function MapChangesFact({ ctx, m, c }: { ctx: Ctx; m: S["MrDetail"]; c: S["MapCh
   for (const l of c.links_added) lines.push(<div key={`la ${l.from} ${l.kind} ${l.to}`} className="small" title={`Read in ${l.via}`}>{at(l.from)} now {LINK_VERB[l.kind]} {at(l.to)}</div>);
   for (const l of c.links_removed) lines.push(<div key={`lr ${l.from} ${l.kind} ${l.to}`} className="small" title={`Read in ${l.via}`}>{at(l.from)} no longer {LINK_VERB[l.kind]} {at(l.to)}</div>);
   if (!lines.length) return null;
-  const shown = lines.slice(0, 8);
+  const shown = all ? lines : lines.slice(0, 8);
   return (
     <div className="fact">
       <span className="fact-label">Map changes</span>
       <div className="fact-value column">
         {shown}
-        {lines.length > shown.length && <span className="small faint">and {lines.length - shown.length} more</span>}
+        {lines.length > shown.length && (
+          <button type="button" className="link-btn small" onClick={() => setAll(true)}>
+            and {lines.length - shown.length} more
+          </button>
+        )}
       </div>
+    </div>
+  );
+}
+
+/** An element of a contract, named: `GET /pets`, the schema `Pet`, the field `Pet.name`. */
+function contractElement(e: S["MapContractElement"]): ReactNode {
+  if (e.kind === "operation") return <PathCode text={e.name} />;
+  return (
+    <>
+      the {e.kind} <code>{e.schema ? `${e.schema}.${e.name}` : e.name}</code>
+    </>
+  );
+}
+
+/** Words as a sentence lists them: "a, b and c". */
+const andList = (items: ReactNode[]) =>
+  items.map((n, i) => (
+    <span key={i}>
+      {i > 0 && (i === items.length - 1 ? " and " : ", ")}
+      {n}
+    </span>
+  ));
+
+/** A row of what a merge request does to a contract: what takes something away (code reading it
+ *  may count on it) marked as needing care, what adds with a plus. */
+function Change({ away, children }: { away?: boolean; children: ReactNode }) {
+  return (
+    <li className={away ? "away" : undefined}>
+      {away ? <CircleAlert size={13} role="img" aria-label="Needs care:" /> : <Plus size={13} aria-hidden />}
+      <span>{children}</span>
+    </li>
+  );
+}
+
+/** What a merge request changes to a contract: its kind and file, then a row a change, what it
+ *  removes first, each named (a reader may count on it), then its operations added, named, and the
+ *  rest it adds in one row, counted; and the blocks that read it. */
+function ContractChange({ k, at }: { k: S["MapContractChange"]; at: (id: string) => ReactNode }) {
+  const SHOWN = 3;
+  const rows: ReactNode[] = [];
+  if (k.how === "removed") rows.push(<Change key="f" away>Removes the file</Change>);
+  if (k.how === "added") rows.push(<Change key="f">Adds the file</Change>);
+  if (k.how === "changed") {
+    k.removed.slice(0, SHOWN).forEach((e, i) => rows.push(<Change key={`r${i}`} away>Removes {contractElement(e)}</Change>));
+    const more = k.removed.length - Math.min(k.removed.length, SHOWN) + k.more_removed;
+    if (more > 0) rows.push(<Change key="r+" away>Removes {more} more</Change>);
+    const ops = k.added.filter((e) => e.kind === "operation");
+    ops.slice(0, SHOWN).forEach((e, i) => rows.push(<Change key={`o${i}`}>Adds {contractElement(e)}</Change>));
+    const rest: ReactNode[] = [];
+    if (ops.length > SHOWN) rest.push(plural(ops.length - SHOWN, "more operation"));
+    for (const kind of ["schema", "field", "value"] as const) {
+      const of = k.added.filter((e) => e.kind === kind);
+      if (of.length === 1) rest.push(contractElement(of[0]));
+      else if (of.length > 1) rest.push(plural(of.length, kind));
+    }
+    if (k.more_added > 0) rest.push(`${k.more_added} more`);
+    if (rest.length > 0) rows.push(<Change key="a">Adds {andList(rest)}</Change>);
+  }
+  return (
+    <div className="map-change">
+      <div className="map-change-head">
+        <Badge>{CONTRACT_KIND[k.kind]}</Badge> <PathCode text={k.path} />
+      </div>
+      {rows.length > 0 && <ul>{rows}</ul>}
+      {k.readers.length > 0 && <div className="faint">Read by {andList(k.readers.map(at))}</div>}
     </div>
   );
 }
