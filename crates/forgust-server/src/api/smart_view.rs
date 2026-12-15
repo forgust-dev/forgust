@@ -562,12 +562,17 @@ pub async fn mr_blocks(
     let base = kept(&state, &p, None).await?;
     let changes = match base {
         Some(now) if mr.state == "merged" => merged_changes(&state, &p, &mr, &now.map).await?,
-        Some(base) if base.map.commit != map.map.commit => {
-            let mut c = map_changes(&base.map, &map.map, &changed);
-            c.contracts = own_contracts(&map, &diff.base_sha, &diff.head_sha);
-            Some(c)
+        base => {
+            // what its job compared the contracts with is its own, whatever the default branch
+            // has: no map yet, or one of the same commit (a merge request from it, into production)
+            let contracts = own_contracts(&map, &diff.base_sha, &diff.head_sha);
+            match base {
+                Some(base) if base.map.commit != map.map.commit => {
+                    Some(MapChanges { contracts, ..map_changes(&base.map, &map.map, &changed) })
+                }
+                _ => (!contracts.is_empty()).then(|| MapChanges { contracts, ..MapChanges::default() }),
+            }
         }
-        _ => None,
     };
     Ok(Json(MrBlocks { commit: map.map.commit.clone(), blocks, unassigned, suggested_reviewers, changes }))
 }

@@ -784,7 +784,7 @@ impl Tree {
             let path = String::from_utf8_lossy(&entry[tab + 1..]).into_owned();
             if mode != SYMLINK
                 && crate::gathers(&path)
-                && let Some(text) = blobs.text(object)?
+                && let Some(text) = blobs.text(&path, object)?
             {
                 tree.snapshot.texts.insert(path.clone(), text);
             }
@@ -804,7 +804,7 @@ impl Tree {
                 continue;
             }
             self.stale |= self.files.insert(c.path.clone());
-            let text = if c.mode != SYMLINK && crate::gathers(&c.path) { blobs.text(&c.blob)? } else { None };
+            let text = if c.mode != SYMLINK && crate::gathers(&c.path) { blobs.text(&c.path, &c.blob)? } else { None };
             match text {
                 Some(t) => self.snapshot.texts.insert(c.path.clone(), t),
                 None => self.snapshot.texts.remove(&c.path),
@@ -945,7 +945,8 @@ fn parse_commit(chunk: &[u8]) -> anyhow::Result<Commit> {
     })
 }
 
-/// The text of blobs, by `git cat-file --batch`.
+/// The text of blobs, by `git cat-file --batch-command`: a blob's size first (`info`), when it may
+/// be too large to read, then its text (`contents`).
 struct Blobs {
     child: Child,
     input: Option<ChildStdin>,
@@ -955,25 +956,36 @@ struct Blobs {
 impl Blobs {
     fn new(git: &Git) -> anyhow::Result<Self> {
         let mut child =
-            git.cmd().args(["cat-file", "--batch"]).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null()).spawn()?;
+            git.cmd().args(["cat-file", "--batch-command"]).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null()).spawn()?;
         let input = child.stdin.take();
         let out = BufReader::new(child.stdout.take().ok_or_else(|| anyhow::anyhow!("git cat-file: no output"))?);
         Ok(Self { child, input, out })
     }
 
-    /// A blob's text; none when it is not UTF-8 (a file assay could not read either), or not there.
-    fn text(&mut self, blob: &str) -> anyhow::Result<Option<String>> {
-        let input = self.input.as_mut().ok_or_else(|| anyhow::anyhow!("git cat-file: closed"))?;
-        writeln!(input, "{blob}")?;
-        input.flush()?;
-        let mut head = String::new();
-        self.out.read_line(&mut head)?;
-        // `<blob> <type> <size>`, or `<blob> missing`
-        let [_, _, size] = head.trim_end().split(' ').collect::<Vec<_>>()[..] else { return Ok(None) };
-        let mut data = vec![0; size.parse::<usize>()? + 1];
+    /// The text of `path`'s blob; none when it is not UTF-8 (a file assay could not read either),
+    /// not there, or a contract too large to compare: read, it would only be left unread, and a
+    /// history may hold thousands of its versions.
+    fn text(&mut self, path: &str, blob: &str) -> anyhow::Result<Option<String>> {
+        if crate::contracts::named(path) && self.ask("info", blob)?.is_none_or(|n| n > crate::contracts::MAX_BYTES) {
+            return Ok(None);
+        }
+        let Some(size) = self.ask("contents", blob)? else { return Ok(None) };
+        let mut data = vec![0; size + 1];
         self.out.read_exact(&mut data)?;
         data.pop();
         Ok(String::from_utf8(data).ok())
+    }
+
+    /// Asks `command` of a blob, and reads the head of the answer (`<blob> <type> <size>`): its
+    /// size; none when it is not there (`<blob> missing`).
+    fn ask(&mut self, command: &str, blob: &str) -> anyhow::Result<Option<usize>> {
+        let input = self.input.as_mut().ok_or_else(|| anyhow::anyhow!("git cat-file: closed"))?;
+        writeln!(input, "{command} {blob}")?;
+        input.flush()?;
+        let mut head = String::new();
+        self.out.read_line(&mut head)?;
+        let [_, _, size] = head.trim_end().split(' ').collect::<Vec<_>>()[..] else { return Ok(None) };
+        Ok(Some(size.parse()?))
     }
 }
 
@@ -1007,5 +1019,30 @@ impl Git<'_> {
     /// A commit's commit time.
     fn time(&self, commit: &str) -> anyhow::Result<i64> {
         Ok(String::from_utf8_lossy(&self.out(&["log", "-1", "--format=%ct", commit])?).trim().parse()?)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A contract too large to compare is not read from git, while another file of the same size
+    /// is.
+    #[test]
+    fn a_contract_too_large_is_not_read() {
+        let dir = std::env::temp_dir().join(format!("assay-blobs-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let git = Git(&dir);
+        git.out(&["init", "-q"]).unwrap();
+        let big = "x".repeat(crate::contracts::MAX_BYTES + 1);
+        let mut put = git.cmd().args(["hash-object", "-w", "--stdin"]).stdin(Stdio::piped()).stdout(Stdio::piped()).spawn().unwrap();
+        put.stdin.take().unwrap().write_all(big.as_bytes()).unwrap();
+        let blob = String::from_utf8(put.wait_with_output().unwrap().stdout).unwrap().trim().to_string();
+        let mut blobs = Blobs::new(&git).unwrap();
+        assert_eq!(blobs.text("api/openapi.json", &blob).unwrap(), None);
+        assert_eq!(blobs.text("package.json", &blob).unwrap().map(|t| t.len()), Some(big.len()));
+        assert_eq!(blobs.text("api/openapi.json", "0000000000000000000000000000000000000000").unwrap(), None, "not there");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

@@ -135,19 +135,21 @@ type Read = Result<Option<BTreeSet<Element>>, String>;
 impl Cache {
     fn read(&mut self, path: &str, kind: ContractKind, text: &str) -> &Read {
         if !self.0.get(path).is_some_and(|(kept, _)| kept == text) {
+            // a byte order mark first (as Visual Studio saves files) is no part of the text
+            let bare = text.strip_prefix('\u{feff}').unwrap_or(text);
             let read = match kind {
                 ContractKind::Openapi => {
                     let parsed = if path.to_ascii_lowercase().ends_with(".json") {
-                        serde_json::from_str(text).map_err(|e| e.to_string())
+                        serde_json::from_str(bare).map_err(|e| e.to_string())
                     } else {
-                        crate::yaml::parse(text)
+                        crate::yaml::parse(bare)
                     };
                     parsed.map(|v| openapi(&v)).map_err(|e| format!("does not parse: {e}"))
                 }
                 #[cfg(feature = "contracts")]
-                ContractKind::Proto => proto::read(path, text),
+                ContractKind::Proto => proto::read(path, bare),
                 #[cfg(feature = "contracts")]
-                ContractKind::Graphql => graphql::read(text),
+                ContractKind::Graphql => graphql::read(bare),
                 // [`find`] leaves them unread
                 #[cfg(not(feature = "contracts"))]
                 ContractKind::Proto | ContractKind::Graphql => Ok(None),
@@ -338,6 +340,28 @@ mod tests {
         assert_eq!(names(&e, ElementKind::Schema), ["Either", "Kind", "Pet", "Puppy"]);
         assert_eq!(names(&e, ElementKind::Field), ["Either.some", "Pet.id", "Pet.name", "Puppy.age"]);
         assert_eq!(names(&e, ElementKind::Value), ["Either.none", "Kind.3", "Kind.cat", "Kind.dog"]);
+    }
+
+    #[test]
+    fn a_byte_order_mark_is_no_part_of_the_text() {
+        let mut cache = Cache::default();
+        #[allow(unused_mut)]
+        let mut texts = vec![
+            ("openapi.json", ContractKind::Openapi, r#"{"openapi": "3.0.0", "info": {}, "paths": {"/a": {"get": {}}}}"#, "GET /a"),
+            ("openapi.yaml", ContractKind::Openapi, "openapi: 3.0.0\ninfo: {}\npaths:\n  /a:\n    get: {}\n", "GET /a"),
+        ];
+        // protox does not read it so
+        #[cfg(feature = "contracts")]
+        texts.push((
+            "greet.proto",
+            ContractKind::Proto,
+            "syntax = \"proto3\";\nservice Greeter { rpc SayHello (Hi) returns (Hi); }\nmessage Hi {}\n",
+            "rpc Greeter.SayHello",
+        ));
+        for (path, kind, text, operation) in texts {
+            let read = cache.read(path, kind, &format!("\u{feff}{text}")).clone();
+            assert_eq!(names(&read.unwrap().unwrap(), ElementKind::Operation), [operation], "{path}");
+        }
     }
 
     #[test]
