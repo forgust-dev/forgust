@@ -31,7 +31,8 @@ pub fn named(path: &str) -> bool {
 
 /// The contracts among `listed` (the files not left out), and the files named as contracts that
 /// could not be read: too large, a text that does not parse, or none at hand (a link, which git
-/// keeps as no text while a folder's reader follows it; a forge's own map). Those are compared
+/// keeps as no text while a folder's reader follows it; a file Git LFS keeps apart, of which a
+/// commit holds a pointer while a checkout holds the file; a forge's own map). Those are compared
 /// with nothing, rather than told gone or new.
 pub(crate) fn find(
     listed: &[String],
@@ -46,7 +47,7 @@ pub(crate) fn find(
     let mut unread = Vec::new();
     cache.0.retain(|path, _| files.contains(path.as_str()));
     for path in listed.iter().filter(|p| named(p)) {
-        let Some(text) = texts.get(path) else {
+        let Some(text) = texts.get(path).filter(|t| !lfs_pointer(t)) else {
             unread.push(path.clone());
             continue;
         };
@@ -79,6 +80,11 @@ pub(crate) fn find(
         });
     }
     (found, unread)
+}
+
+/// Whether a text is Git LFS's pointer to a file it keeps apart.
+fn lfs_pointer(text: &str) -> bool {
+    text.len() < 1024 && text.starts_with("version https://git-lfs.github.com/spec/")
 }
 
 /// What each description's text was read as, kept while the text stays the same: the history maps
@@ -305,6 +311,16 @@ mod tests {
         let e = openapi(&v).unwrap();
         assert_eq!(names(&e, ElementKind::Operation), ["GET /a"]);
         assert_eq!(names(&e, ElementKind::Field), ["A.x"]);
+    }
+
+    #[test]
+    fn a_file_git_lfs_keeps_apart_is_not_at_hand() {
+        let path = "api/openapi.yaml".to_string();
+        let pointer = "version https://git-lfs.github.com/spec/v1\noid sha256:4d7a214614ab2935c943f9e0ff69d22eadbb8f32b1258daaa5e2ca24d17e2393\nsize 12345\n";
+        let texts = HashMap::from([(path.clone(), pointer.to_string())]);
+        let (found, unread) = find(&[path.clone()], &texts, &[], |_| None, &mut Vec::new(), &mut Cache::default());
+        assert!(found.is_empty());
+        assert_eq!(unread, [path], "compared with nothing, rather than told new against the file itself");
     }
 
     #[test]
