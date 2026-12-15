@@ -18,8 +18,19 @@ pub struct Workflow {
     pub on: Triggers,
     pub env: Vec<(String, Text)>,
     pub defaults: Defaults,
+    /// `concurrency:`: one pipeline of the group runs at a time.
+    pub concurrency: Option<Concurrency>,
     /// In file order.
     pub jobs: IndexMap<String, Job>,
+}
+
+/// GitHub's `concurrency:`. On a workflow: one pipeline of the group runs
+/// at a time, the newest waits (or, with `cancel_in_progress`, cancels the
+/// others). On a job: one job of the group runs at a time (a resource group).
+#[derive(Debug, Clone, PartialEq)]
+pub struct Concurrency {
+    pub group: Text,
+    pub cancel_in_progress: bool,
 }
 
 /// A string that may hold `${{ }}` expressions, already checked.
@@ -57,11 +68,19 @@ pub struct Triggers {
     /// `tag:`: a push of a tag, filtered by `tags` / `tags-ignore`.
     pub tag: Option<RefFilter>,
     pub merge_request: Option<MergeRequestFilter>,
-    /// Cron lines (5 fields).
-    pub schedule: Vec<String>,
+    /// `schedule:`: cron lines (5 fields) in a time zone.
+    pub schedule: Vec<Cron>,
     pub manual: Option<Manual>,
     pub workflow: Option<WorkflowFilter>,
     pub api: bool,
+}
+
+/// A `schedule:` line: on the default branch, it starts the workflow.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Cron {
+    pub cron: String,
+    /// IANA time zone, `UTC` by default.
+    pub timezone: String,
 }
 
 /// Each filter is `None` when absent; `Some(vec![])` matches nothing.
@@ -137,7 +156,14 @@ pub struct Job {
     /// Jobs of `needs` whose artifacts this one doesn't download
     /// (`{ job: build, artifacts: false }`).
     pub needs_no_artifacts: Vec<String>,
+    /// Jobs of `needs` it runs without when they aren't planned (their
+    /// `if:` was false): `{ job: lint, optional: true }`.
+    pub needs_optional: Vec<String>,
     pub condition: Option<Condition>,
+    /// `paths:` / `paths-ignore:`: planned only when the push or merge
+    /// request changed a file they let through (GitLab's `rules:changes`).
+    pub paths: Option<Vec<String>>,
+    pub paths_ignore: Option<Vec<String>>,
     pub when: JobWhen,
     pub allow_failure: AllowFailure,
     pub timeout_secs: Option<u64>,
@@ -155,6 +181,62 @@ pub struct Job {
     pub after: Vec<StepSpec>,
     pub artifacts: Option<ArtifactsSpec>,
     pub caches: Vec<CacheSpec>,
+    /// GitLab's `coverage: '/regex/'`, read from the job's log.
+    pub coverage: Option<String>,
+    /// `outputs:`: values the jobs that need it read
+    /// (`needs.<job>.outputs.NAME`), evaluated once its steps ended.
+    pub outputs: Vec<(String, Text)>,
+    /// `environment:`: the job deploys to it (GitLab's fields).
+    pub environment: Option<EnvironmentSpec>,
+    /// `id-tokens:`: OIDC tokens the server signs for the job, by variable
+    /// name, each with its audiences.
+    pub id_tokens: Vec<(String, Vec<String>)>,
+    /// `pages:`: the folder of its artifacts served as the project's site.
+    pub pages: Option<String>,
+    /// `release:`: the release the server makes once the job passed.
+    pub release: Option<ReleaseSpec>,
+    /// `concurrency:`: one job of the group runs at a time.
+    pub concurrency: Option<Concurrency>,
+    /// `manual-confirmation:`: what a manual job asks before it runs.
+    pub manual_confirmation: Option<String>,
+}
+
+/// GitLab's `release:`, in kebab-case; its values decided when the
+/// pipeline is created.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ReleaseSpec {
+    pub tag_name: Text,
+    pub tag_message: Option<Text>,
+    pub name: Option<Text>,
+    pub description: Option<Text>,
+    /// Where a new tag points (the pipeline's commit by default).
+    pub git_ref: Option<Text>,
+    pub released_at: Option<Text>,
+    pub links: Vec<ReleaseLinkSpec>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct ReleaseLinkSpec {
+    pub name: Text,
+    pub url: Text,
+    pub filepath: Option<Text>,
+    pub link_type: Option<String>,
+}
+
+/// GitLab's `environment:`, in kebab-case.
+#[derive(Debug, Clone, PartialEq)]
+pub struct EnvironmentSpec {
+    pub pos: Pos,
+    pub name: Text,
+    pub url: Option<Text>,
+    /// `start` (default), `prepare`, `stop`, `verify` or `access`.
+    pub action: String,
+    /// The job (its key) that stops the environment.
+    pub on_stop: Option<String>,
+    /// As written (`1 week`), checked.
+    pub auto_stop_in: Option<String>,
+    /// `production`, `staging`, `testing`, `development` or `other`.
+    pub deployment_tier: Option<String>,
 }
 
 /// When a job's artifacts are uploaded or its cache saved, by how it went.
@@ -248,8 +330,12 @@ pub enum AllowFailure {
 pub struct Retry {
     /// 0 to 2.
     pub max: u8,
-    /// Failure reasons (the protocol's names) or `always`; empty: always.
+    /// Failure reasons (the protocol's names) or `always`; empty: always
+    /// (unless `exit_codes` says which).
     pub when: Vec<String>,
+    /// Exit codes of the failed script that are retried (GitLab's `retry:exit_codes`).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub exit_codes: Vec<i32>,
 }
 
 pub const RETRY_REASONS: &[&str] = &[
@@ -296,13 +382,16 @@ pub const HEALTH_DEFAULT_RETRIES: u32 = 30;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct CheckoutSpec {
     pub enabled: bool,
-    /// None: the server's default depth.
+    /// None: the whole history.
     pub depth: Option<u32>,
+    /// The Git LFS files too.
+    pub lfs: bool,
+    pub submodules: Option<forgust_runner_protocol::job::Submodules>,
 }
 
 impl Default for CheckoutSpec {
     fn default() -> Self {
-        Self { enabled: true, depth: None }
+        Self { enabled: true, depth: None, lfs: false, submodules: None }
     }
 }
 

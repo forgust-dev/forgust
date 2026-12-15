@@ -307,13 +307,3 @@ pub async fn storage_use(e: impl PgExecutor<'_>, project_id: i64) -> Result<Stor
         registry_bytes: r.registry_bytes,
     })
 }
-
-/// The tag of the newest release (`~latest` of a CI/CD component).
-pub async fn latest_tag(e: impl PgExecutor<'_>, project_id: i64) -> Result<Option<String>> {
-    sqlx::query_scalar!(
-        "SELECT tag_name FROM releases WHERE project_id = $1 AND released_at <= now() ORDER BY released_at DESC, id DESC LIMIT 1",
-        project_id
-    )
-    .fetch_optional(e)
-    .await
-}

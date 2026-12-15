@@ -1,9 +1,6 @@
 //! `.forgust/workflows`, Forgust's own CI format, for Forgust
 //! runners. Read a file with [`parse`], ask [`Workflow::triggered_by`]
 //! whether an event starts it, then [`plan`] the pipeline's jobs.
-//!
-//! `.gitlab-ci.yml` is a different format with its own reader
-//! (`forgust-ci-config`) and its own runners (gitlab-runner).
 
 pub mod error;
 pub use forgust_expr as expr;
@@ -34,7 +31,15 @@ pub fn is_workflow_path(path: &str) -> bool {
 
 /// Read one workflow file; `file` is its path, for messages.
 pub fn parse(source: &str, file: &str) -> Result<Workflow, Errors> {
-    parse::workflow(source, file)
+    parse::workflow(source, file, false)
+}
+
+/// Read a workflow Forgust writes itself (built-in Renovate, scanners, AI
+/// review, the Smart View): it has no `on:`, since the server starts it, and
+/// may upload the reports of [`forgust_runner_protocol::job::BUILTIN_REPORTS`],
+/// which a repository's workflow can't.
+pub fn parse_builtin(source: &str, name: &str) -> Result<Workflow, Errors> {
+    parse::workflow(source, name, true)
 }
 
 #[cfg(test)]

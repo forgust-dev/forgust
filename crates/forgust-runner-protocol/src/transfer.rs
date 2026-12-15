@@ -83,11 +83,26 @@ pub struct UploadTicket {
 
 const PROTECTED: &str = "-protected";
 const NON_PROTECTED: &str = "-non_protected";
+const BUILTIN: &str = "-forgust_";
 
 /// A cache key the server may give a job: the key, then whether the
 /// pipeline's ref is protected, so the two never share a cache.
 pub fn scoped_cache_key(key: &str, protected: bool) -> String {
     format!("{key}{}", if protected { PROTECTED } else { NON_PROTECTED })
+}
+
+/// A cache key of one of Forgust's own pipelines (built-in Renovate,
+/// scanners): scoped to its source, so no project job can name it (theirs
+/// always end in `-protected` or `-non_protected`) and plant files that run
+/// with the instance's credentials.
+pub fn builtin_cache_key(key: &str, source: &str) -> String {
+    format!("{key}{BUILTIN}{source}")
+}
+
+/// The built-in pipeline's source a scoped key belongs to; None for a
+/// project's key (or one that isn't scoped).
+pub fn builtin_cache_source(scoped: &str) -> Option<&str> {
+    cache_key_scope(scoped)?.strip_prefix(BUILTIN)
 }
 
 /// The answer's header naming the (scoped) key of the cache it sends.
@@ -100,9 +115,15 @@ pub const MAX_FALLBACK_KEYS: usize = 10;
 /// Longest fallback prefix.
 pub const MAX_FALLBACK_KEY_LEN: usize = 512;
 
-/// The scope's ending of a scoped key (`-protected` or `-non_protected`).
-pub fn cache_key_scope(scoped: &str) -> Option<&'static str> {
-    cache_key_protected(scoped).map(|p| if p { PROTECTED } else { NON_PROTECTED })
+/// The scope's ending of a scoped key (`-protected`, `-non_protected`, or a
+/// built-in pipeline's `-forgust_<source>`).
+pub fn cache_key_scope(scoped: &str) -> Option<&str> {
+    if let Some(p) = cache_key_protected(scoped) {
+        return Some(if p { PROTECTED } else { NON_PROTECTED });
+    }
+    let at = scoped.rfind(BUILTIN)?;
+    let source = &scoped[at + BUILTIN.len()..];
+    (!source.is_empty() && source.bytes().all(|b| b.is_ascii_lowercase() || b == b'_')).then(|| &scoped[at..])
 }
 
 /// A scoped key without its scope; unchanged when it isn't scoped.
@@ -144,6 +165,25 @@ mod tests {
         assert_eq!(cache_key_scope(&n), Some("-non_protected"));
         assert!(cache_key_falls_back(&n, "linux-", "-non_protected"));
         assert_eq!(unscoped_cache_key("plain"), "plain");
+    }
+
+    #[test]
+    fn builtin_keys_have_a_scope_of_their_own() {
+        use super::*;
+        let k = builtin_cache_key("renovate", "renovate");
+        assert_eq!(k, "renovate-forgust_renovate");
+        assert_eq!(cache_key_scope(&k), Some("-forgust_renovate"));
+        assert_eq!(unscoped_cache_key(&k), "renovate");
+        assert_eq!(cache_key_protected(&k), None, "neither a protected nor an unprotected ref's");
+        assert_eq!(builtin_cache_source(&k), Some("renovate"));
+        assert_eq!(builtin_cache_source(&scoped_cache_key("renovate", true)), None);
+        assert!(cache_key_falls_back(&k, "reno", "-forgust_renovate"));
+        assert!(!cache_key_falls_back(&k, "reno", "-forgust_security"));
+        // a project's key naming one still ends in its own scope
+        let planted = scoped_cache_key("renovate-forgust_renovate", false);
+        assert_eq!(cache_key_scope(&planted), Some("-non_protected"));
+        assert_eq!(cache_key_scope("x-forgust_"), None);
+        assert_eq!(cache_key_scope("x-forgust_Renovate"), None);
     }
 
     use super::*;

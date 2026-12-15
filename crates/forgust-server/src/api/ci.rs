@@ -1,5 +1,5 @@
 //! CI/CD API (M4): runners, pipelines, jobs and their logs, CI settings and
-//! variables. The runner-facing protocol lives in `ci::runner_api`.
+//! variables. The runners' own protocol lives in `ci::forgust_runner`.
 
 use axum::Json;
 use axum::body::Body;
@@ -7,7 +7,7 @@ use axum::extract::{Path, Query, State};
 use axum::http::{HeaderValue, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use chrono::{DateTime, Utc};
-use forgust_db::ci::{self as cidb, Artifact, Build, Pipeline, ProjectCiSettings, Runner, RunnerJob, RunnerManager};
+use forgust_db::ci::{self as cidb, Artifact, Build, Pipeline, ProjectCiSettings, Runner, RunnerJob, RunnerMachine};
 use forgust_db::projects::Project;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
@@ -16,7 +16,7 @@ use utoipa::ToSchema;
 use super::{group_for, project_for};
 use crate::auth::authz::{GroupAction, ProjectAction, can_project};
 use crate::auth::{Admin, Principal, SignedIn, Viewer};
-use crate::ci::{pipeline as pl, runner_api, trace};
+use crate::ci::{forgust_runner, pipeline as pl, trace};
 use crate::crypto;
 use crate::error::{ApiError, ApiResult};
 use crate::state::AppState;
@@ -27,30 +27,29 @@ use crate::state::AppState;
 pub struct RunnerDto {
     #[serde(flatten)]
     pub runner: Runner,
-    /// The machines that run it, last heard from first.
-    pub managers: Vec<ManagerDto>,
+    /// The machine that runs it, once registered.
+    pub machine: Option<MachineDto>,
     /// Whether the viewer may edit or delete it.
     pub can_manage: bool,
-    /// `online`, `offline`, `never_contacted` or `paused`. A gitlab-runner is
-    /// online when it asked for jobs in the last 2 minutes; a Forgust runner
-    /// while one of its machines is connected.
+    /// `online`, `offline`, `never_contacted` or `paused`: online while its
+    /// machine is connected.
     pub status: String,
     /// Jobs running on it now.
     pub running_jobs: i64,
 }
 
 #[derive(Serialize, ToSchema)]
-pub struct ManagerDto {
+pub struct MachineDto {
     #[serde(flatten)]
-    pub manager: RunnerManager,
-    /// Forgust runners: connected now.
+    pub machine: RunnerMachine,
+    /// Connected now.
     pub connected: bool,
 }
 
 #[derive(Serialize, ToSchema)]
 pub struct NewRunnerToken {
     pub id: i64,
-    /// Shown once: `gitlab-runner register --url <url> --token <token>`.
+    /// Shown once: `forgust-runner register --url <url> --token <token>`.
     pub token: String,
 }
 
@@ -75,24 +74,13 @@ fn yes() -> bool {
     true
 }
 
-fn runner_status(r: &Runner, managers: &[ManagerDto]) -> &'static str {
-    if r.paused {
-        return "paused";
-    }
-    if r.runner_type == cidb::RunnerType::Forgust {
-        // registering records its machine but does not connect it
-        return if managers.iter().any(|m| m.connected) {
-            "online"
-        } else if managers.iter().any(|m| m.manager.connected_at.is_some()) {
-            "offline"
-        } else {
-            "never_contacted"
-        };
-    }
-    match r.contacted_at {
-        None => "never_contacted",
-        Some(t) if Utc::now() - t < chrono::Duration::minutes(2) => "online",
-        Some(_) => "offline",
+fn runner_status(r: &Runner, machine: Option<&MachineDto>) -> &'static str {
+    // registering records its machine but does not connect it
+    match machine {
+        _ if r.paused => "paused",
+        Some(m) if m.connected => "online",
+        Some(m) if m.machine.connected_at.is_some() => "offline",
+        _ => "never_contacted",
     }
 }
 
@@ -119,31 +107,23 @@ async fn runner_dto(state: &AppState, r: Runner, can_manage: bool) -> ApiResult<
 /// Whether a Forgust runner's machine is connected: its connection is open,
 /// and it was heard from in the last three heartbeats (a server process that
 /// died can't record the end of its connections).
-fn connected(state: &AppState, runner_type: cidb::RunnerType, m: &RunnerManager) -> bool {
+fn connected(state: &AppState, m: &RunnerMachine) -> bool {
     let window = chrono::Duration::seconds(i64::from(state.cfg.ci.runner_heartbeat_secs.max(10)) * 3);
-    runner_type == cidb::RunnerType::Forgust
-        && m.connected_at.is_some()
-        && m.disconnected_at.is_none()
-        && Utc::now() - m.contacted_at < window
+    m.connected_at.is_some() && m.disconnected_at.is_none() && Utc::now() - m.contacted_at < window
 }
 
-/// Runners with their managers and running jobs (one query each for all of them).
+/// Runners with their machines and running jobs (one query each for all of them).
 async fn runner_dtos(state: &AppState, runners: Vec<(Runner, bool)>) -> ApiResult<Vec<RunnerDto>> {
     let ids: Vec<i64> = runners.iter().map(|(r, _)| r.id).collect();
-    let (managers, running) = tokio::try_join!(cidb::managers_of(&state.db, &ids), cidb::running_jobs_of(&state.db, &ids))?;
-    let mut managers = forgust_db::group_by_id(managers.into_iter().map(|m| (m.runner_id, m)).collect());
+    let (machines, running) = tokio::try_join!(cidb::machines_of(&state.db, &ids), cidb::running_jobs_of(&state.db, &ids))?;
+    let mut machines: std::collections::HashMap<i64, RunnerMachine> = machines.into_iter().map(|m| (m.runner_id, m)).collect();
     let running: std::collections::HashMap<i64, i64> = running.into_iter().collect();
     Ok(runners
         .into_iter()
         .map(|(r, can_manage)| {
-            let managers: Vec<ManagerDto> = managers
-                .remove(&r.id)
-                .unwrap_or_default()
-                .into_iter()
-                .map(|m| ManagerDto { connected: connected(state, r.runner_type, &m), manager: m })
-                .collect();
-            let status = runner_status(&r, &managers).to_string();
-            RunnerDto { running_jobs: running.get(&r.id).copied().unwrap_or(0), managers, runner: r, can_manage, status }
+            let machine = machines.remove(&r.id).map(|m| MachineDto { connected: connected(state, &m), machine: m });
+            let status = runner_status(&r, machine.as_ref()).to_string();
+            RunnerDto { running_jobs: running.get(&r.id).copied().unwrap_or(0), machine, runner: r, can_manage, status }
         })
         .collect())
 }
@@ -157,7 +137,7 @@ async fn create_runner(
     b: RunnerBody,
 ) -> ApiResult<NewRunnerToken> {
     let (tags, maximum_timeout_secs) = b.checked()?;
-    let (token, last4) = runner_api::new_runner_token();
+    let (token, last4) = forgust_runner::new_runner_token();
     let id = cidb::create_runner(
         &state.db,
         cidb::NewRunner {
@@ -291,7 +271,7 @@ async fn managed_runner(state: &AppState, p: &Principal, id: i64) -> ApiResult<R
     Ok(r)
 }
 
-/// A runner with its managers (its project's Maintainers, its group's Owners, or administrators).
+/// A runner with its machine (its project's Maintainers, its group's Owners, or administrators).
 #[utoipa::path(get, path = "/api/v1/runners/{id}", responses((status = 200, body = RunnerDto)), tag = "ci")]
 pub async fn show_runner(State(state): State<AppState>, SignedIn(_, p): SignedIn, Path(id): Path<i64>) -> ApiResult<Json<RunnerDto>> {
     let r = managed_runner(&state, &p, id).await?;
@@ -363,7 +343,7 @@ pub async fn runner_jobs(
 }
 
 /// Replace a runner's token; the new one is shown only in the answer (who may manage it; browser session only).
-/// A Forgust runner loses its key and machine: the new token registers a new one, of either kind.
+/// The runner loses its key and machine: the new token registers a new one.
 #[utoipa::path(post, path = "/api/v1/runners/{id}/reset_token", responses((status = 200, body = NewRunnerToken)), tag = "ci")]
 pub async fn reset_runner_token(
     State(state): State<AppState>,
@@ -375,8 +355,8 @@ pub async fn reset_runner_token(
     p.may_mint_credentials()?;
     super::user::require_confirmed(&state, &me)?;
     let r = managed_runner(&state, &p, id).await?;
-    // a Forgust runner is unregistered: its key no longer connects
-    let token = runner_api::rotate_token(&state, r.id).await?;
+    // the runner is unregistered: its key no longer connects
+    let token = forgust_runner::rotate_token(&state, r.id).await?;
     state.forgust_runners.disconnect(r.id);
     Ok(Json(NewRunnerToken { id: r.id, token }))
 }
@@ -388,13 +368,13 @@ pub struct JobDto {
     pub id: i64,
     pub pipeline_id: i64,
     pub name: String,
-    pub stage: String,
-    pub stage_idx: i32,
+    /// Its column in the pipeline's graph: its depth in `needs`.
+    pub depth: i32,
     pub status: String,
     #[serde(rename = "when")]
     pub when_: String,
     pub allow_failure: bool,
-    pub needs: Option<Vec<String>>,
+    pub needs: Vec<String>,
     pub attempt: i32,
     pub retried: bool,
     pub tags: Vec<String>,
@@ -410,8 +390,6 @@ pub struct JobDto {
     /// Seconds waiting for a runner.
     pub queued_duration: Option<f64>,
     pub trace_size: i64,
-    /// A `trigger` job: it starts a downstream pipeline instead of running.
-    pub bridge: bool,
     pub environment: Option<JobEnvironment>,
     /// Asked before someone runs this manual job.
     pub manual_confirmation: Option<String>,
@@ -419,8 +397,6 @@ pub struct JobDto {
     pub coverage: Option<f64>,
     /// A delayed job (`scheduled`) starts then.
     pub scheduled_at: Option<DateTime<Utc>>,
-    /// The pipeline a bridge started (when the viewer may see it).
-    pub downstream: Option<cidb::PipelineLink>,
 }
 
 #[derive(Serialize, ToSchema, Clone)]
@@ -440,15 +416,13 @@ pub fn secs_between(start: Option<DateTime<Utc>>, end: Option<DateTime<Utc>>) ->
 
 impl From<&Build> for JobDto {
     fn from(b: &Build) -> Self {
-        let spec = pl::StoredSpec::of(b).ok();
         let duration = secs_between(b.started_at, b.finished_at);
         let queued_duration = secs_between(b.queued_at, b.started_at);
         JobDto {
             id: b.id,
             pipeline_id: b.pipeline_id,
             name: b.name.clone(),
-            stage: b.stage.clone(),
-            stage_idx: b.stage_idx,
+            depth: b.depth,
             status: b.status.clone(),
             when_: b.when_.clone(),
             allow_failure: b.allow_failure,
@@ -466,39 +440,25 @@ impl From<&Build> for JobDto {
             duration,
             queued_duration,
             trace_size: b.trace_size,
-            bridge: spec.as_ref().is_some_and(|s| s.job.trigger.is_some()),
-            environment: spec.as_ref().and_then(|s| s.job.environment.as_ref()).map(|e| JobEnvironment {
+            environment: crate::ci::environments::env_of(b).as_ref().map(|e| JobEnvironment {
                 id: None,
                 name: e.name.clone(),
                 action: e.action.clone(),
                 url: e.url.clone(),
             }),
-            manual_confirmation: spec.as_ref().and_then(|s| s.job.manual_confirmation.clone()),
+            manual_confirmation: crate::ci::workflows::planned_field(b, "manual_confirmation").and_then(|v| v.as_str()).map(str::to_owned),
             coverage: None,
             scheduled_at: None,
-            downstream: None,
         }
     }
 }
 
-/// Fill what a job's row does not hold: coverage, delay, downstream pipeline,
-/// its environment's page.
-async fn enrich(state: &AppState, viewer: &Principal, jobs: &mut [JobDto], project_id: i64, pipeline_id: i64) -> ApiResult<()> {
+/// Fill what a job's row does not hold: coverage, delay, its environment's page.
+async fn enrich(state: &AppState, jobs: &mut [JobDto], project_id: i64) -> ApiResult<()> {
     let ids: Vec<i64> = jobs.iter().map(|j| j.id).collect();
     let cov: std::collections::HashMap<i64, f64> = cidb::coverages(&state.db, &ids).await?.into_iter().collect();
-    let mut down: std::collections::HashMap<i64, cidb::PipelineLink> = std::collections::HashMap::new();
-    for (bid, link) in cidb::downstream_pipelines(&state.db, pipeline_id).await? {
-        let visible = match forgust_db::projects::find(&state.db, link.project_id).await? {
-            Some(dp) => can_project(state, viewer, ProjectAction::ReadCode, &dp).await?,
-            None => false,
-        };
-        if visible {
-            down.insert(bid, link);
-        }
-    }
     for j in jobs.iter_mut() {
         j.coverage = cov.get(&j.id).copied();
-        j.downstream = down.remove(&j.id);
         if j.status == "scheduled" {
             j.scheduled_at = cidb::scheduled_at(&state.db, j.id).await?;
         }
@@ -517,23 +477,17 @@ async fn enrich(state: &AppState, viewer: &Principal, jobs: &mut [JobDto], proje
 pub struct PipelineDetail {
     #[serde(flatten)]
     pub pipeline: Pipeline,
-    /// Stages in order (only stages that have jobs); jobs belong to the stage
-    /// with their `stage_idx`.
-    pub stages: Vec<StageDto>,
+    /// The graph's columns in order: the `depth`s its jobs have.
+    pub columns: Vec<i32>,
     /// Latest attempt of each job, plus older attempts with `retried: true`.
     pub jobs: Vec<JobDto>,
     pub duration: Option<f64>,
     pub can_run: bool,
-    /// The pipeline whose `trigger` job started this one (when the viewer may see it).
-    pub upstream: Option<cidb::PipelineLink>,
     /// Average coverage of its jobs that report one.
     pub coverage: Option<f64>,
     /// The merge request it ran for: its own, the open one from its branch,
     /// or the one whose merge made its commit.
     pub merge_request: Option<forgust_db::merge_requests::MrRef>,
-    /// A workflow's pipeline: the project's `.gitlab-ci.yml` (or its CI config
-    /// path) when the commit has one too, which the workflows replace.
-    pub ignored_config: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -544,8 +498,6 @@ pub struct PipelineQuery {
     sha: Option<String>,
     /// those this schedule started (the others are left out)
     schedule_id: Option<i64>,
-    /// false: no child pipeline, so a ref's first is its own latest (a child's parent stands for it)
-    children: Option<bool>,
     page: Option<i64>,
     per_page: Option<i64>,
 }
@@ -554,34 +506,21 @@ pub struct PipelineQuery {
 pub struct PipelineSummary {
     #[serde(flatten)]
     pub pipeline: Pipeline,
-    /// `[stage, status]` for the mini graph.
-    pub stages: Vec<(String, String)>,
+    /// Each column's status, in order, for the mini graph.
+    pub columns: Vec<String>,
     pub duration: Option<f64>,
-    /// A child pipeline: the iid of the pipeline of this project that started it.
-    pub parent_iid: Option<i64>,
 }
 
-/// A column of a pipeline's graph.
-#[derive(Serialize, ToSchema)]
-pub struct StageDto {
-    pub idx: i32,
-    /// Empty for a workflow's columns: workflows have no stages, only `needs`.
-    pub name: String,
+/// The graph's columns in order (the depths that have jobs).
+fn columns(builds: &[&Build]) -> Vec<i32> {
+    let mut depths: Vec<i32> = builds.iter().map(|b| b.depth).collect();
+    depths.sort();
+    depths.dedup();
+    depths
 }
 
-/// Stage names in order (only stages that have jobs).
-fn stage_names(builds: &[&Build]) -> Vec<(i32, String)> {
-    let mut stages: Vec<(i32, String)> = builds.iter().map(|b| (b.stage_idx, b.stage.clone())).collect();
-    stages.sort();
-    stages.dedup();
-    stages
-}
-
-fn stage_statuses(builds: &[&Build]) -> Vec<(String, String)> {
-    stage_names(builds)
-        .into_iter()
-        .map(|(idx, name)| (name, pl::pipeline_status(builds.iter().copied().filter(|b| b.stage_idx == idx)).to_string()))
-        .collect()
+fn column_statuses(builds: &[&Build]) -> Vec<String> {
+    columns(builds).into_iter().map(|d| pl::pipeline_status(builds.iter().copied().filter(|b| b.depth == d)).to_string()).collect()
 }
 
 /// The project's pipelines, newest first, by ref, status, sha or schedule (anyone who can read the code).
@@ -603,7 +542,6 @@ pub async fn list_pipelines(
                 q.git_ref.as_deref().filter(|s| !s.is_empty()),
                 q.status.as_deref().filter(|s| !s.is_empty()),
                 q.sha.as_deref().filter(|s| !s.is_empty()),
-                q.children.unwrap_or(true),
                 paging.limit(),
                 paging.offset(),
             )
@@ -613,22 +551,15 @@ pub async fn list_pipelines(
     Ok(Json(summaries(&state, list).await?))
 }
 
-/// List rows with their stage statuses and, for child pipelines, their parent
-/// (one query each for all pipelines).
+/// List rows with their columns' statuses (one query for all pipelines).
 async fn summaries(state: &AppState, list: Vec<Pipeline>) -> ApiResult<Vec<PipelineSummary>> {
     let ids: Vec<i64> = list.iter().map(|p| p.id).collect();
     let builds = cidb::live_builds_of_pipelines(&state.db, &ids).await?;
-    let parents: std::collections::HashMap<i64, i64> = cidb::parent_iids(&state.db, &ids).await?.into_iter().collect();
     Ok(list
         .into_iter()
         .map(|pipeline| {
             let live: Vec<&Build> = builds.iter().filter(|b| b.pipeline_id == pipeline.id).collect();
-            PipelineSummary {
-                stages: stage_statuses(&live),
-                duration: secs_between(pipeline.started_at, pipeline.finished_at),
-                parent_iid: parents.get(&pipeline.id).copied(),
-                pipeline,
-            }
+            PipelineSummary { columns: column_statuses(&live), duration: secs_between(pipeline.started_at, pipeline.finished_at), pipeline }
         })
         .collect())
 }
@@ -638,16 +569,9 @@ async fn pipeline_detail(state: &AppState, p: &Principal, proj: &Project, pipeli
     let live: Vec<&Build> = builds.iter().filter(|b| !b.retried).collect();
     let can_run = crate::ci::may_run(state, p, proj, &pipeline.git_ref, pipeline.tag).await?;
     let mut jobs: Vec<JobDto> = builds.iter().map(JobDto::from).collect();
-    enrich(state, p, &mut jobs, proj.id, pipeline.id).await?;
+    enrich(state, &mut jobs, proj.id).await?;
     let covered: Vec<f64> = jobs.iter().filter(|j| !j.retried).filter_map(|j| j.coverage).collect();
     let coverage = (!covered.is_empty()).then(|| covered.iter().sum::<f64>() / covered.len() as f64);
-    let upstream = match cidb::upstream_pipeline(&state.db, pipeline.id).await? {
-        Some(up) => match forgust_db::projects::find(&state.db, up.project_id).await? {
-            Some(upp) if can_project(state, p, ProjectAction::ReadCode, &upp).await? => Some(up),
-            _ => None,
-        },
-        None => None,
-    };
     let merge_request = forgust_db::merge_requests::of_pipeline(
         &state.db,
         proj.id,
@@ -657,35 +581,18 @@ async fn pipeline_detail(state: &AppState, p: &Principal, proj: &Project, pipeli
         &pipeline.sha,
     )
     .await?;
-    let ignored_config = ignored_config(state, &pipeline).await?;
     Ok(PipelineDetail {
         merge_request,
-        ignored_config,
-        stages: stage_names(&live).into_iter().map(|(idx, name)| StageDto { idx, name }).collect(),
+        columns: columns(&live),
         jobs,
         duration: secs_between(pipeline.started_at, pipeline.finished_at),
         can_run,
-        upstream,
         coverage,
         pipeline,
     })
 }
 
-/// For a workflow's pipeline, the `.gitlab-ci.yml` (or the project's CI config
-/// path) its commit also has: one source of CI per commit, so it was ignored.
-async fn ignored_config(state: &AppState, pipeline: &Pipeline) -> ApiResult<Option<String>> {
-    if pipeline.workflow.is_none() {
-        return Ok(None);
-    }
-    let path = cidb::settings(&state.db, pipeline.project_id).await?.ci_config_path;
-    match state.storage.blob(pipeline.project_id, &pipeline.sha, &path, 1).await {
-        Ok(_) => Ok(Some(path)),
-        Err(forgust_storage::StorageError::PathNotFound(_) | forgust_storage::StorageError::Invalid(_)) => Ok(None),
-        Err(e) => Err(anyhow::Error::from(e).into()),
-    }
-}
-
-/// A pipeline with its stages, jobs, coverage and upstream pipeline (anyone who can read the code).
+/// A pipeline with its jobs and coverage (anyone who can read the code).
 #[utoipa::path(get, path = "/api/v1/projects/{id}/pipelines/{iid}", responses((status = 200, body = PipelineDetail)), tag = "ci")]
 pub async fn show_pipeline(
     State(state): State<AppState>,
@@ -734,10 +641,9 @@ pub async fn run_pipeline(
     )
     .await?;
     let id = match created {
-        pl::Created::Pipeline(id) => id,
         // several workflows: the page shows the first one's pipeline
         pl::Created::Pipelines(ids) => *ids.first().ok_or(ApiError::NotFound)?,
-        pl::Created::NoConfig => return Err(ApiError::bad("this commit has no CI configuration (.gitlab-ci.yml)")),
+        pl::Created::NoConfig => return Err(ApiError::bad("this commit has no workflow in .forgust/workflows")),
         pl::Created::Skipped(why) => return Err(ApiError::bad(format!("no pipeline: {why}"))),
     };
     let pipeline = cidb::pipeline(&state.db, id).await?.ok_or(ApiError::NotFound)?;
@@ -772,7 +678,7 @@ async fn runnable_pipeline(state: &AppState, p: &Principal, id: &str, iid: i64) 
     Ok((proj, pipeline))
 }
 
-/// Cancel a pipeline's unfinished jobs and downstream pipelines (Developers; on protected branches, who may push or merge).
+/// Cancel a pipeline's unfinished jobs (Developers; on protected branches, who may push or merge).
 #[utoipa::path(post, path = "/api/v1/projects/{id}/pipelines/{iid}/cancel", responses((status = 200, body = PipelineDetail)), tag = "ci")]
 pub async fn cancel_pipeline(
     State(state): State<AppState>,
@@ -861,10 +767,13 @@ pub struct JobDetail {
     pub image: Option<String>,
     /// What its coverage report held, once read.
     pub coverage_report: Option<cidb::CoverageReportInfo>,
-    /// The `.forgust/workflows` file the job comes from: only a Forgust runner
-    /// takes it. None: a `.gitlab-ci.yml` job, for gitlab-runner.
-    pub workflow_file: Option<String>,
-    /// Where its time went, as its Forgust runner reported; empty otherwise.
+    /// The `.forgust/workflows` file the job comes from (empty for Forgust's
+    /// own, `builtin`).
+    pub workflow_file: String,
+    /// A job of Forgust's own (built-in Renovate, scanners, AI review, the
+    /// Smart View): the instance's Forgust runners take it.
+    pub builtin: bool,
+    /// Where its time went, as its runner reported (empty before it ran).
     pub phases: Vec<PhaseDto>,
     /// The functions (`uses:`) it runs from registries, as they were pinned.
     pub actions: Vec<ActionPin>,
@@ -986,22 +895,13 @@ pub async fn show_job(
         None => None,
     };
     let attempts = cidb::attempt_ids(&state.db, b.pipeline_id, &b.name).await?;
-    // the archive only for whom `artifacts:access` lets download it (the page
-    // offers to browse and download it when listed); reports stay listed
-    let downloadable = may_download_artifacts(&state, &v, &proj, &b).await.is_ok();
-    let artifacts = cidb::artifacts_of_build(&state.db, b.id)
-        .await?
-        .into_iter()
-        .filter(|a| a.file_type != "trace" && (downloadable || a.file_type != "archive"))
-        .collect();
+    // the log is not an artifact to list
+    let artifacts = cidb::artifacts_of_build(&state.db, b.id).await?.into_iter().filter(|a| a.file_type != "trace").collect();
     let can_run = crate::ci::may_run(&state, &v, &proj, &pipeline.git_ref, pipeline.tag).await?;
     let planned = crate::ci::workflows::planned_job(&b);
-    let image = match &planned {
-        Some(job) => Some(job.image.name.clone()),
-        None => pl::StoredSpec::of(&b).ok().and_then(|s| s.job.image).map(|i| i.name),
-    };
+    let image = planned.as_ref().map(|job| job.image.name.clone());
     let mut job = [JobDto::from(&b)];
-    enrich(&state, &v, &mut job, proj.id, b.pipeline_id).await?;
+    enrich(&state, &mut job, proj.id).await?;
     let [job] = job;
     let coverage_report = cidb::coverage_report_info(&state.db, b.id).await?;
     let phases = phases(cidb::build_phases(&state.db, b.id).await?, b.finished_at);
@@ -1017,6 +917,7 @@ pub async fn show_job(
         can_run,
         image,
         coverage_report,
+        builtin: crate::ci::pipeline::is_system(&pipeline.source),
         workflow_file: pipeline.workflow_file,
         phases,
         actions,
@@ -1123,6 +1024,9 @@ pub async fn retry_job(
     if !pl::is_complete(&b.status) || b.retried {
         return Err(ApiError::conflict("only the latest attempt of a finished job can be retried"));
     }
+    if crate::ci::workflows::planned_job(&b).is_none() {
+        return Err(ApiError::conflict("this job is from before workflows: it can't run again"));
+    }
     let new_id = pl::retry_job(&state, &b, Some(me.id)).await?;
     let b = cidb::build(&state.db, new_id).await?.ok_or(ApiError::NotFound)?;
     Ok(Json(JobDto::from(&b)))
@@ -1173,8 +1077,7 @@ pub async fn job_artifacts(
     Viewer(v): Viewer,
     Path((id, job_id)): Path<(String, i64)>,
 ) -> ApiResult<Response> {
-    let (p, b) = load_job(&state, &v, &id, job_id).await?;
-    may_download_artifacts(&state, &v, &p, &b).await?;
+    let (_, b) = load_job(&state, &v, &id, job_id).await?;
     let a = cidb::artifact(&state.db, b.id, "archive").await?.ok_or(ApiError::NotFound)?;
     let name = format!("{}-{}-artifacts.zip", b.name, b.id);
     let disposition = crate::blob::disposition(&name, false);
@@ -1201,41 +1104,9 @@ pub struct ArtifactListing {
     pub truncated: bool,
 }
 
-/// Refuse a job's artifacts to whom its `artifacts:access` leaves out (the
-/// pipeline's own jobs fetch them through the runner API, not here).
-pub(crate) async fn may_download_artifacts(state: &AppState, v: &Principal, p: &Project, b: &Build) -> ApiResult<()> {
-    let access = pl::StoredSpec::of(b).ok().and_then(|s| s.job.artifacts).and_then(|a| a.access);
-    let needed = match access.as_deref() {
-        None | Some("all") => return Ok(()),
-        Some("developer") => forgust_db::access::DEVELOPER,
-        Some("maintainer") => forgust_db::access::MAINTAINER,
-        _ => return Err(ApiError::forbidden("this job's artifacts cannot be downloaded (artifacts:access: none)")),
-    };
-    let level = match v {
-        // a job token reads with its user's role (an administrator's powers in
-        // its own project only, as for its code)
-        Principal::Job { user, project_id, .. } => {
-            if user.is_admin && *project_id == p.id {
-                forgust_db::access::OWNER
-            } else {
-                forgust_db::authz::project_level(&state.db, user.id, p.id).await?.unwrap_or(0)
-            }
-        }
-        _ => crate::auth::authz::project_role(state, v, p).await?.level,
-    };
-    if level < needed {
-        return Err(ApiError::forbidden(format!(
-            "this job's artifacts are for the project's {}s and above (artifacts:access)",
-            forgust_db::access::name(needed)
-        )));
-    }
-    Ok(())
-}
-
 /// The archive of a job, readable by the viewer and not expired.
 async fn job_archive(state: &AppState, v: &Principal, id: &str, job_id: i64) -> ApiResult<Artifact> {
-    let (p, b) = load_job(state, v, id, job_id).await?;
-    may_download_artifacts(state, v, &p, &b).await?;
+    let (_, b) = load_job(state, v, id, job_id).await?;
     cidb::artifact(&state.db, b.id, "archive").await?.filter(|a| a.file_format == "zip").ok_or(ApiError::NotFound)
 }
 
@@ -1295,7 +1166,6 @@ pub async fn ci_settings(
 
 #[derive(Deserialize, ToSchema)]
 pub struct CiSettingsBody {
-    pub ci_config_path: String,
     pub instance_runners_enabled: bool,
     pub default_timeout_secs: i32,
     pub default_git_depth: i32,
@@ -1312,7 +1182,7 @@ pub struct CiSettingsBody {
     pub block_new_security_findings: bool,
 }
 
-/// Change the project's CI/CD settings: config path, timeout, git depth, merge checks, job token scope (Maintainers).
+/// Change the project's CI/CD settings: timeout, git depth, merge checks, job token scope (Maintainers).
 #[utoipa::path(put, path = "/api/v1/projects/{id}/ci/settings", request_body = CiSettingsBody, responses((status = 200, body = ProjectCiSettings)), tag = "ci")]
 pub async fn update_ci_settings(
     State(state): State<AppState>,
@@ -1321,10 +1191,6 @@ pub async fn update_ci_settings(
     Json(b): Json<CiSettingsBody>,
 ) -> ApiResult<Json<ProjectCiSettings>> {
     let proj = project_for(&state, &p, &id, ProjectAction::Admin).await?;
-    let path = b.ci_config_path.trim();
-    if path.is_empty() || path.starts_with('/') || path.contains("..") || path.len() > 255 {
-        return Err(ApiError::bad("the CI configuration path must be a relative file path in the repository"));
-    }
     if !(600..=2_592_000).contains(&b.default_timeout_secs) {
         return Err(ApiError::bad("the job timeout must be between 10 minutes and 30 days"));
     }
@@ -1333,7 +1199,6 @@ pub async fn update_ci_settings(
     }
     let s = ProjectCiSettings {
         project_id: proj.id,
-        ci_config_path: path.to_string(),
         instance_runners_enabled: b.instance_runners_enabled,
         default_timeout_secs: b.default_timeout_secs,
         default_git_depth: b.default_git_depth,
@@ -1358,7 +1223,6 @@ pub struct VariableDto {
     pub variable_type: String,
     pub protected: bool,
     pub masked: bool,
-    pub raw: bool,
     pub description: String,
 }
 
@@ -1374,8 +1238,6 @@ pub struct VariableBody {
     pub protected: Option<bool>,
     #[serde(default)]
     pub masked: Option<bool>,
-    #[serde(default)]
-    pub raw: Option<bool>,
     #[serde(default)]
     pub description: String,
 }
@@ -1397,7 +1259,6 @@ fn to_dto(state: &AppState, v: forgust_db::ci_variables::Variable) -> ApiResult<
         variable_type: v.variable_type,
         protected: v.protected,
         masked: v.masked,
-        raw: v.raw,
         description: v.description,
     })
 }
@@ -1424,7 +1285,6 @@ async fn save_variable(state: &AppState, project_id: Option<i64>, group_id: Opti
     let keep = |asked: Option<bool>, now: Option<bool>| asked.or(now).unwrap_or(false);
     let masked = keep(b.masked, existing.as_ref().map(|e| e.masked));
     let protected = keep(b.protected, existing.as_ref().map(|e| e.protected));
-    let raw = keep(b.raw, existing.as_ref().map(|e| e.raw));
     // a masked value is write-only: unmasking it (which shows it) needs it again
     if b.value.is_none() && existing.as_ref().is_some_and(|e| e.masked) && !masked {
         return Err(ApiError::bad("enter the value again to unmask this variable"));
@@ -1443,7 +1303,6 @@ async fn save_variable(state: &AppState, project_id: Option<i64>, group_id: Opti
             variable_type: &b.variable_type,
             protected,
             masked,
-            raw,
             description: b.description.trim(),
         },
     )
@@ -1711,6 +1570,14 @@ pub async fn create_schedule(
     Ok(Json(schedule_dto(&state, s, true).await?))
 }
 
+/// A schedule a workflow file declares changes with that file only.
+fn from_file(s: &cidb::Schedule) -> ApiResult<()> {
+    match &s.workflow_file {
+        Some(f) => Err(ApiError::conflict(format!("this schedule comes from `{f}` on the default branch: change it there"))),
+        None => Ok(()),
+    }
+}
+
 /// Change a pipeline schedule; the editor becomes its owner (its owner or a Maintainer, who may run its ref).
 #[utoipa::path(put, path = "/api/v1/projects/{id}/pipeline_schedules/{sid}", request_body = ScheduleBody, responses((status = 200, body = ScheduleDto)), tag = "ci")]
 pub async fn update_schedule(
@@ -1721,6 +1588,7 @@ pub async fn update_schedule(
 ) -> ApiResult<Json<ScheduleDto>> {
     let proj = project_for(&state, &p, &id, ProjectAction::Push).await?;
     let current = cidb::schedule(&state.db, proj.id, sid).await?.ok_or(ApiError::NotFound)?;
+    from_file(&current)?;
     // saving makes you the owner: someone else's schedule takes a maintainer
     if !owns_schedule(&state, &p, &proj, &current).await? {
         return Err(ApiError::forbidden("only the owner or a maintainer can edit this schedule"));
@@ -1741,6 +1609,7 @@ pub async fn delete_schedule(
 ) -> ApiResult<Json<serde_json::Value>> {
     let proj = project_for(&state, &p, &id, ProjectAction::Push).await?;
     let s = cidb::schedule(&state.db, proj.id, sid).await?.ok_or(ApiError::NotFound)?;
+    from_file(&s)?;
     // others' schedules: maintainers only
     if !owns_schedule(&state, &p, &proj, &s).await? {
         return Err(ApiError::forbidden("only the owner or a maintainer can delete this schedule"));

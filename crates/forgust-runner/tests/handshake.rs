@@ -97,6 +97,8 @@ fn job(id: i64) -> Job {
         steps: vec![],
         registry_credentials: vec![],
         action_sources: vec![],
+        outputs: vec![],
+        needs: Default::default(),
     }
 }
 

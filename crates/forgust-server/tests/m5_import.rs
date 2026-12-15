@@ -278,7 +278,11 @@ async fn import_a_gitlab_project(pool: sqlx::PgPool) {
     assert_eq!(report["issues"], 3, "the confidential one is counted: it is imported");
     assert!(!report["warnings"].as_array().unwrap().iter().any(|w| w.as_str().unwrap().contains("confidential")), "{report}");
     assert_eq!(report["merge_requests"], 2);
-    assert!(report["warnings"].as_array().unwrap().iter().any(|w| w.as_str().unwrap().contains("secrets")), "{report}");
+    // its CI doesn't run here: workflows replace it
+    assert!(
+        report["warnings"].as_array().unwrap().iter().any(|w| w.as_str().unwrap().contains(".gitlab-ci.yml does not run here")),
+        "{report}"
+    );
     assert!(planned["projects"][0]["project_id"].is_null(), "a dry run creates nothing");
 
     // import for real

@@ -21,7 +21,7 @@ assay report [PATH] [-o FILE] [--name NAME] [--history [--since COMMIT] [--histo
 
 ## The image
 
-`ghcr.io/forgust-dev/forgust-assay`, released with Forgust under the same version, maps a repository in any CI. It is Alpine, `git`, the system's certificate authorities and the `assay` command, running as user 10001; git reads a clone of another user's all the same. It has no entrypoint, because GitLab Runner's Docker executor runs a job's script through a shell. Its default command prints the summary of the folder mounted at `/repo`:
+`ghcr.io/forgust-dev/forgust-assay`, released with Forgust under the same version, maps a repository in any CI. It is Alpine, `git`, the system's certificate authorities and the `assay` command, running as user 10001; git reads a clone of another user's all the same. It has no entrypoint: a job's script runs through its shell. Its default command prints the summary of the folder mounted at `/repo`:
 
 ```sh
 docker run --rm -v "$PWD:/repo" ghcr.io/forgust-dev/forgust-assay:0.12.0

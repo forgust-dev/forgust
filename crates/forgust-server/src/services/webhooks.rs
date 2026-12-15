@@ -180,26 +180,6 @@ pub(crate) fn public_only(b: reqwest::ClientBuilder) -> reqwest::ClientBuilder {
     }))
 }
 
-/// GET a public http(s) URL with the same SSRF guards as webhooks (no internal
-/// addresses, pinned DNS, no redirects), reading at most `max_bytes`.
-pub async fn safe_get(state: &AppState, raw: &str, max_bytes: usize) -> Result<String, String> {
-    let url = validate_url(raw).map_err(|e| e.to_string())?;
-    let addrs = safe_addrs(&url, state.cfg.features.webhooks_allow_local).await?;
-    let host = url.host_str().unwrap_or_default().to_string();
-    let client = crate::tls::http_client()
-        .redirect(reqwest::redirect::Policy::none())
-        .timeout(Duration::from_secs(10))
-        .resolve_to_addrs(&host, &addrs)
-        .build()
-        .map_err(|e| e.to_string())?;
-    let resp =
-        client.get(url).header("user-agent", concat!("Forgust/", env!("CARGO_PKG_VERSION"))).send().await.map_err(|e| e.to_string())?;
-    if !resp.status().is_success() {
-        return Err(format!("HTTP {}", resp.status().as_u16()));
-    }
-    String::from_utf8(read_capped(resp, max_bytes).await?).map_err(|_| "not UTF-8".to_string())
-}
-
 /// `resp`'s body, refused past `max_bytes` without reading the rest.
 pub async fn read_capped(resp: reqwest::Response, max_bytes: usize) -> Result<Vec<u8>, String> {
     let mut body = Vec::new();

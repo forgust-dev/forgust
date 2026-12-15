@@ -373,11 +373,6 @@ impl Default for CodeSearchConfig {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(default)]
 pub struct CiConfig {
-    /// How long `jobs/request` waits for work before answering 204.
-    pub long_poll_secs: u64,
-    /// Seconds between runner log updates for a running job (sent as
-    /// `X-GitLab-Trace-Update-Interval`; 1 s while a cancel is pending).
-    pub trace_update_interval_secs: u64,
     pub max_artifact_bytes: u64,
     /// Artifact storage one project may hold (0: no limit). An upload past it
     /// gets 413 and the job fails, as with `max_artifact_bytes`.
@@ -428,8 +423,6 @@ pub struct CiConfig {
 impl Default for CiConfig {
     fn default() -> Self {
         CiConfig {
-            long_poll_secs: 20,
-            trace_update_interval_secs: 3,
             max_artifact_bytes: 1 << 30,
             max_artifact_bytes_per_project: 20 << 30,
             default_artifact_expire_in: "30 days".into(),

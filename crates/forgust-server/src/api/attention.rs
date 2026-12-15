@@ -77,7 +77,7 @@ pub async fn attention(State(state): State<AppState>, Viewer(v): Viewer, Path(id
     let default_branch_failed = async {
         let Some(branch) = p.default_branch.as_deref().filter(|_| code) else { return Ok(false) };
         // that ref's own latest pipeline: a child that passed after it does not hide its failure
-        let latest = forgust_db::ci::list_pipelines(&state.db, p.id, Some(branch), None, None, false, 1, 0).await?;
+        let latest = forgust_db::ci::list_pipelines(&state.db, p.id, Some(branch), None, None, 1, 0).await?;
         Ok::<_, ApiError>(latest.first().is_some_and(|x| x.status == "failed"))
     };
     let production = async {

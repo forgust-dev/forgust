@@ -2,13 +2,11 @@
 //!
 //! - `POST /register`: a runner made in Forgust (Admin > Runners, group or
 //!   project settings) becomes a Forgust runner bound to the key the runner
-//!   sends. Its `glrt-` token is spent: it no longer works anywhere.
+//!   sends. Its token is spent: it no longer works anywhere.
 //! - `GET /connect`: one WebSocket per runner process. The runner proves it
 //!   holds its key (a signed challenge), then stays connected: heartbeats,
 //!   and the jobs of `.forgust/workflows` pipelines pushed to it while it
 //!   has free slots, their logs (binary frames) and their results.
-//!
-//! `/api/v4` stays as it is for gitlab-runner.
 
 use std::collections::{HashMap, HashSet};
 use std::sync::Mutex;
@@ -22,7 +20,7 @@ use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use ed25519_dalek::{Signature, VerifyingKey};
-use forgust_db::ci::{Append, Build, Registration};
+use forgust_db::ci::{Append, Build, Registration, Runner};
 use forgust_runner_protocol::auth::{KeyAlg, NONCE_LEN, challenge_payload};
 use forgust_runner_protocol::job::JobId;
 use forgust_runner_protocol::message::{
@@ -33,7 +31,7 @@ use forgust_runner_protocol::{PROTOCOL_VERSION, RunnerMsg, ServerMsg, frame};
 use tokio::sync::mpsc;
 
 use crate::auth::ClientIp;
-use crate::ci::{pipeline, runner_api, trace, workflows};
+use crate::ci::{pipeline, trace, workflows};
 use crate::crypto;
 use crate::events::Event;
 use crate::state::AppState;
@@ -42,8 +40,6 @@ use crate::state::AppState;
 const VERSION: &str = env!("CARGO_PKG_VERSION");
 /// Each handshake step must come within this.
 const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(10);
-/// `ci_runner_managers.system_id` of a Forgust runner: one key, one machine.
-pub const SYSTEM_ID: &str = "forgust-runner";
 /// Largest message a runner may send (log frames are far smaller).
 const MAX_MESSAGE: usize = 16 << 20;
 
@@ -124,22 +120,19 @@ async fn register(State(state): State<AppState>, Json(req): Json<RegisterRequest
     .await;
     match outcome {
         Ok(Registration::Registered(id)) => {
-            let info = forgust_db::ci::ManagerInfo {
+            let info = forgust_db::ci::MachineInfo {
                 version: &req.runner_version,
                 platform: &req.platform.os,
                 architecture: &req.platform.arch,
                 ..Default::default()
             };
-            if let Err(e) = forgust_db::ci::touch_manager(&state.db, id, SYSTEM_ID, info).await {
+            if let Err(e) = forgust_db::ci::touch_machine(&state.db, id, info).await {
                 tracing::warn!(error = %e, runner = id, "recording the new Forgust runner's details");
             }
             tracing::info!(runner = id, name = %req.name, "Forgust runner registered");
             (StatusCode::CREATED, Json(RegisterResponse { runner_id: id })).into_response()
         }
         Ok(Registration::UnknownToken) => refuse(StatusCode::UNAUTHORIZED, "unknown or already used runner token"),
-        Ok(Registration::UsedByGitlabRunner) => {
-            refuse(StatusCode::CONFLICT, "this runner is already used by gitlab-runner: create another runner for the Forgust runner")
-        }
         Err(e) => {
             tracing::error!(error = %e, "registering a Forgust runner");
             refuse(StatusCode::INTERNAL_SERVER_ERROR, "internal error")
@@ -157,7 +150,6 @@ async fn connect(State(state): State<AppState>, ip: ClientIp, ws: WebSocketUpgra
 /// A runner past the handshake.
 struct Admitted {
     runner: i64,
-    manager_id: i64,
     /// Free slots its `Hello` announced.
     free: u32,
     /// Its name and executors, for the runner pages.
@@ -183,7 +175,6 @@ struct Offered {
 struct Session {
     state: AppState,
     runner: i64,
-    manager_id: i64,
     /// Free slots, as the runner last said, less the jobs sent since.
     free: u32,
     offered: HashMap<i64, Offered>,
@@ -222,7 +213,7 @@ async fn session(state: AppState, mut socket: WebSocket, ip: String) {
     let conn = state.forgust_runners.insert(runner, tx);
     tracing::info!(runner, %ip, free = admitted.free, "Forgust runner connected");
     // what the runner pages show; this connection's start names it for its end
-    let since = match forgust_db::ci::manager_connected(&state.db, admitted.manager_id, &admitted.name, &admitted.executors).await {
+    let since = match forgust_db::ci::machine_connected(&state.db, runner, &admitted.name, &admitted.executors).await {
         Ok(t) => Some(t),
         Err(e) => {
             tracing::warn!(runner, error = %e, "recording a Forgust runner's connection");
@@ -233,7 +224,6 @@ async fn session(state: AppState, mut socket: WebSocket, ip: String) {
     let mut s = Session {
         state: state.clone(),
         runner,
-        manager_id: admitted.manager_id,
         free: admitted.free,
         offered: HashMap::new(),
         revoked: HashSet::new(),
@@ -316,7 +306,7 @@ async fn session(state: AppState, mut socket: WebSocket, ip: String) {
     state.forgust_runners.remove(runner, conn);
     tracing::info!(runner, reason = end, "Forgust runner disconnected");
     if let Some(since) = since
-        && let Err(e) = forgust_db::ci::manager_disconnected(&state.db, s.manager_id, since).await
+        && let Err(e) = forgust_db::ci::machine_disconnected(&state.db, runner, since).await
     {
         tracing::warn!(runner, error = %e, "recording a Forgust runner's disconnection");
     }
@@ -360,7 +350,7 @@ impl Session {
             if runner.paused {
                 return Ok(());
             }
-            let (build, token) = match runner_api::claim_with_token(&self.state, &runner, self.manager_id).await {
+            let (build, token) = match claim_with_token(&self.state, &runner).await {
                 Ok(Some(c)) => c,
                 Ok(None) => return Ok(()),
                 Err(e) => {
@@ -395,7 +385,7 @@ impl Session {
             tracing::info!(runner = self.runner, job = build.id, "job assigned");
             self.free -= 1;
             self.offered.insert(build.id, offered);
-            if let Err(e) = runner_api::started(&self.state, &build).await {
+            if let Err(e) = started(&self.state, &build).await {
                 tracing::warn!(job = build.id, error = %e, "job start not announced");
             }
         }
@@ -433,8 +423,7 @@ impl Session {
         let db = &self.state.db;
         match msg {
             RunnerMsg::Heartbeat { cache } => {
-                let info = forgust_db::ci::ManagerInfo::default();
-                if let Err(e) = forgust_db::ci::touch_manager(db, self.runner, SYSTEM_ID, info).await {
+                if let Err(e) = forgust_db::ci::runner_heard(db, self.runner).await {
                     tracing::warn!(error = %e, runner = self.runner, "recording a heartbeat");
                 }
                 if let Err(e) = forgust_db::ci::touch_runner_builds(db, self.runner).await {
@@ -446,7 +435,7 @@ impl Session {
                         entries: db_count(c.entries),
                         max_bytes: db_count(c.max_bytes),
                     };
-                    match forgust_db::ci::manager_cache(db, self.manager_id, &host).await {
+                    match forgust_db::ci::machine_cache(db, self.runner, &host).await {
                         Ok(()) => self.cache = Some(c),
                         Err(e) => tracing::warn!(error = %e, runner = self.runner, "recording a runner's caches"),
                     }
@@ -456,7 +445,7 @@ impl Session {
             RunnerMsg::Resume { jobs } => vec![self.resume(jobs).await],
             RunnerMsg::Capacity { executors } => {
                 if let Ok(v) = serde_json::to_value(&executors)
-                    && let Err(e) = forgust_db::ci::manager_capacity(db, self.manager_id, &v).await
+                    && let Err(e) = forgust_db::ci::machine_capacity(db, self.runner, &v).await
                 {
                     tracing::warn!(runner = self.runner, error = %e, "recording a Forgust runner's capacity");
                 }
@@ -584,6 +573,12 @@ impl Session {
         if f.log_offset > b.trace_size.max(0) as u64 {
             tracing::warn!(job = b.id, have = b.trace_size, sent = f.log_offset, "job finished with part of its log missing");
         }
+        // before its end is recorded: the jobs that need it are handed out then
+        if !f.outputs.is_empty()
+            && let Err(e) = forgust_db::ci::set_build_outputs(&self.state.db, b.id, &crate::ci::workflows::bounded_outputs(f.outputs)).await
+        {
+            tracing::warn!(job = b.id, error = %e, "job outputs not kept");
+        }
         let reason = |r: FailureReason| serde_json::to_value(r).ok().and_then(|v| v.as_str().map(str::to_owned));
         let (status, why) = match f.outcome {
             Outcome::Success => ("success", None),
@@ -704,22 +699,21 @@ async fn handshake(state: &AppState, socket: &mut WebSocket, ip: &str) -> Result
     };
 
     let executors = hello.executors.iter().map(|e| executor_name(e.kind)).collect::<Vec<_>>().join(",");
-    let info = forgust_db::ci::ManagerInfo {
+    let info = forgust_db::ci::MachineInfo {
         version: &hello.runner_version,
         platform: &hello.platform.os,
         architecture: &hello.platform.arch,
         executor: &executors,
         ip_address: ip,
-        ..Default::default()
     };
-    let manager_id = forgust_db::ci::touch_manager(&state.db, hello.runner_id, SYSTEM_ID, info).await.map_err(|e| {
+    forgust_db::ci::touch_machine(&state.db, hello.runner_id, info).await.map_err(|e| {
         tracing::error!(error = %e, runner = hello.runner_id, "recording a Forgust runner's details");
         (RefuseReason::Unavailable, "internal error".to_owned())
     })?;
     send(socket, &ServerMsg::Welcome(welcome)).await.map_err(|_| protocol("send failed"))?;
     let free = hello.executors.iter().map(|e| e.slots_free).sum();
     let executors = serde_json::to_value(&hello.executors).unwrap_or_default();
-    Ok(Admitted { runner: hello.runner_id, manager_id, free, name: hello.name, executors })
+    Ok(Admitted { runner: hello.runner_id, free, name: hello.name, executors })
 }
 
 /// Whether the signature answers the challenge for one of the URLs this
@@ -780,6 +774,62 @@ fn close(reason: &str) -> Message {
     // close reasons are limited to 123 bytes
     let reason: String = reason.chars().take(100).collect();
     Message::Close(Some(CloseFrame { code: axum::extract::ws::close_code::POLICY, reason: reason.into() }))
+}
+
+// ---------------------------------------------------------------- tokens and claims
+
+/// A new runner token and its last four characters (shown to tell tokens apart).
+pub fn new_runner_token() -> (String, String) {
+    let token = crypto::random_token(crypto::prefix::RUNNER);
+    let last4 = token[token.len() - 4..].to_string();
+    (token, last4)
+}
+
+/// Replace a runner's token; returns the new one (shown once). The runner
+/// is unregistered (see [`forgust_db::ci::set_runner_token`]).
+pub async fn rotate_token(state: &AppState, runner_id: i64) -> anyhow::Result<String> {
+    let (token, last4) = new_runner_token();
+    forgust_db::ci::set_runner_token(&state.db, runner_id, &crypto::token_hash(&token), &last4).await?;
+    Ok(token)
+}
+
+/// Claim a job for `runner` and give it a job token, in one short
+/// transaction. A job with no user (jobs run as a person) is failed and the
+/// next one looked at.
+async fn claim_with_token(state: &AppState, runner: &Runner) -> anyhow::Result<Option<(Build, String)>> {
+    let (mut tx, mut build, user_id) = loop {
+        let mut tx = state.db.begin().await?;
+        let Some(build) = forgust_db::ci::claim(&mut tx, runner).await? else { return Ok(None) };
+        if let Some(user_id) = build.user_id {
+            break (tx, build, user_id);
+        }
+        // jobs run as a person (their token acts for them): none, no run
+        forgust_db::ci::finish_running(&mut *tx, build.id, "failed", Some("runner_configuration_error"), None).await?;
+        tx.commit().await?;
+        pipeline::process(state, build.pipeline_id).await?;
+    };
+    if let Some(max) = runner.maximum_timeout_secs
+        && build.timeout_secs > max
+    {
+        build.timeout_secs = max;
+        forgust_db::ci::set_build_timeout(&mut *tx, build.id, max).await?;
+    }
+    let token = crypto::random_token(crypto::prefix::JOB);
+    let expires = chrono::Utc::now() + chrono::Duration::seconds(build.timeout_secs as i64 + 3600);
+    forgust_db::ci::create_build_token(&mut *tx, &crypto::token_hash(&token), build.project_id, user_id, build.id, expires).await?;
+    tx.commit().await?;
+    Ok(Some((build, token)))
+}
+
+/// A claimed job is on its way to a runner: tell whoever listens, and start
+/// the pipeline if it is its first job.
+async fn started(state: &AppState, build: &Build) -> anyhow::Result<()> {
+    let Some(pipeline) = forgust_db::ci::pipeline(&state.db, build.pipeline_id).await? else { return Ok(()) };
+    crate::ci::hooks::announce(state, build, "running").await;
+    if pipeline.status != "running" {
+        pipeline::process(state, pipeline.id).await?;
+    }
+    Ok(())
 }
 
 #[cfg(test)]

@@ -146,6 +146,8 @@ fn run_with(dir: &Path, mut setup: Setup<'_>) -> Ran {
         token: "fgjt-test-token".into(),
         user: None,
         steps: setup.steps,
+        outputs: vec![],
+        needs: Default::default(),
         // this harness reads tars from stdout
     };
     // one writer, in order: a late answer holds back what comes after it, as one runner's pipe does

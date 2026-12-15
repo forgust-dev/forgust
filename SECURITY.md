@@ -91,8 +91,8 @@ Off until an administrator turns it on (Admin, Settings). Its `search_api` and
 ## Scope
 
 Anything in this repository: the server and its APIs (`/api/v1`, `/api/v4`, the
-runner API, the registry at `/v2/`, the MCP server), git over HTTP and SSH, the
-importer, and the web UI. Problems in `gitlab-runner`, Renovate or the scanners'
+runner API at `/api/runner/v1`, the registry at `/v2/`, the MCP server), git over HTTP and SSH, the
+importer, the web UI and `forgust-runner`. Problems in Renovate or the scanners'
 images belong to those projects, unless Forgust uses them unsafely.
 
 Security settings (the image proxy, a token for `/metrics`, which private addresses

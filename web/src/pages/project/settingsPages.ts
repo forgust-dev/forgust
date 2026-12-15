@@ -40,7 +40,7 @@ export const SETTINGS_SECTIONS: { slug: SettingsSlug; id: string; label: string;
   { slug: "repository", id: "mirroring", label: "Mirroring", words: "mirrors push pull sync github gitlab" },
   { slug: "merge_requests", id: "merge-checks", label: "Merge checks", words: "pipeline must succeed merge trains security findings" },
   { slug: "merge_requests", id: "approvals", label: "Approval rules", words: "approvals approve" },
-  { slug: "ci_cd", id: "pipelines", label: "Pipeline configuration", words: "gitlab-ci yml timeout clone depth cancel interruptible" },
+  { slug: "ci_cd", id: "pipelines", label: "Pipeline configuration", words: "timeout clone depth cancel" },
   { slug: "ci_cd", id: "runners", label: "Runners", words: "shared runners" },
   { slug: "ci_cd", id: "variables", label: "CI/CD variables", words: "variables secrets environment" },
   { slug: "ci_cd", id: "protected-environments", label: "Protected environments", words: "deploy production" },

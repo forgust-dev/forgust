@@ -12,7 +12,7 @@ import type { Ctx } from "../Project";
 import { LogParser, sectionDuration, type LogLine, type Span } from "./log";
 import { RETRYABLE, StatusBadge, StatusIcon, duration, isActive } from "./Status";
 import { PHASE } from "./phases";
-import { PipelineHeader, pipelineHref, pipelineQuery, usePipeline } from "./Pipelines";
+import { PipelineHeader, pipelineQuery, usePipeline } from "./Pipelines";
 import { useConfirmRun } from "../decisions";
 import { usePageTitle } from "../../../shell/title";
 
@@ -335,19 +335,19 @@ function Functions({ j }: { j: S["JobDetail"] }) {
   );
 }
 
-/** The jobs of a pipeline, by stage, beside the open job's log. */
+/** The jobs of a pipeline, column by column, beside the open job's log. */
 function JobList({ ctx, p, current }: { ctx: Ctx; p: S["PipelineDetail"]; current: number }) {
   const live = p.jobs.filter((j) => !j.retried);
   return (
     <nav className="job-list" aria-label="Jobs">
-      {p.stages.map((stage) => {
-        const jobs = live.filter((j) => j.stage_idx === stage.idx);
+      {p.columns.map((depth) => {
+        const jobs = live.filter((j) => j.depth === depth);
         if (!jobs.length) return null;
         const secs = jobs.reduce((t, j) => t + (j.duration ?? 0), 0);
         return (
-          <div key={stage.idx} className="job-list-stage">
+          <div key={depth} className="job-list-column">
             <div className="job-list-head">
-              <span>{stage.name}</span>
+              <span />
               {secs > 0 && <span className="mono">{duration(secs)}</span>}
             </div>
             {jobs.map((j) => (
@@ -454,12 +454,6 @@ export function JobPage({ ctx, jobId }: { ctx: Ctx; jobId: number }) {
                       <StatusBadge status={j.status} />
                     </dd>
                   </div>
-                  {j.stage && (
-                    <div>
-                      <dt>Stage</dt>
-                      <dd>{j.stage}</dd>
-                    </div>
-                  )}
                   {j.runner_description && (
                     <div>
                       <dt>Runner</dt>
@@ -529,23 +523,9 @@ export function JobPage({ ctx, jobId }: { ctx: Ctx; jobId: number }) {
                   <div className="alert">This is a delayed job: it starts {new Date(j.scheduled_at).toLocaleString()} ({timeUntil(j.scheduled_at)}).</div>
                 )}
                 {j.status === "waiting_for_resource" && <div className="alert">Waiting for another job of its resource group to finish.</div>}
-                {j.bridge && j.downstream && (
+                {j.status === "pending" && (
                   <div className="alert">
-                    This job started <Link to={pipelineHref(ctx, j.downstream)}>pipeline #{j.downstream.iid}</Link>
-                    {j.downstream.project_id === ctx.p.id ? "" : ` in ${j.downstream.project_path}`} ({j.downstream.status}).
-                  </div>
-                )}
-                {j.status === "pending" && !j.bridge && (
-                  <div className="alert">
-                    {j.workflow_file ? (
-                      <>
-                        Waiting for a Forgust runner: jobs from <code>{j.workflow_file}</code> run only on Forgust runners.
-                      </>
-                    ) : (
-                      <>
-                        Waiting for a GitLab Runner: jobs from <code>.gitlab-ci.yml</code> run only on gitlab-runner, not on Forgust runners.
-                      </>
-                    )}{" "}
+                    Waiting for a runner{j.builtin ? <>: Forgust&apos;s own jobs run on the instance&apos;s runners</> : null}.{" "}
                     Make sure one with tags {j.tags.length ? j.tags.map((t) => `"${t}"`).join(", ") : "(none)"} is online in{" "}
                     <Link to={`${ctx.web}/-/settings/ci_cd`}>CI/CD settings</Link>.
                   </div>

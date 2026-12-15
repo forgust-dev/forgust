@@ -247,10 +247,10 @@ async fn renovate_and_glab_calls(pool: sqlx::PgPool) {
     assert_eq!(api.ok(M::GET, &format!("/projects/{pid}/pipelines"), None).await, json!([]));
     assert_eq!(api.get(&format!("/projects/{pid}/pipelines/latest?ref=main")).await.0, 404);
 
-    // the runner API still answers in the same tree
+    // gitlab-runner's API is not in the tree: Forgust runners have their own
     let r =
         reqwest::Client::new().post(format!("{}/api/v4/runners/verify", srv.base)).json(&json!({ "token": "nope" })).send().await.unwrap();
-    assert_eq!(r.status(), 403);
+    assert_eq!(r.status(), 404);
 }
 
 /// What glab and import checks read besides Renovate's calls: the

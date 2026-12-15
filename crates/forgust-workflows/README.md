@@ -3,22 +3,19 @@
 `.forgust/workflows` is Forgust's own CI format. It runs on Forgust runners
 ([forgust-runner](../forgust-runner/README.md)).
 
-## Which runner for which file
+## Runners
 
-| The commit has | Its CI runs on | Install |
-|---|---|---|
-| `.forgust/workflows/*.yml` | Forgust runners | `forgust-runner register --url … --token …` |
-| only `.gitlab-ci.yml` (or the project's CI config path) | gitlab-runner, any executor | `gitlab-runner register --url … --token …` |
+Workflows run on Forgust runners: register one with a token from Admin >
+Runners (or a group's or project's runner settings), whose dialog shows the
+commands (`forgust-runner register --url … --token …`, then
+`forgust-runner run`).
 
-Both kinds register with a token from Admin > Runners (or a group's or
-project's runner settings), and the dialog there shows both commands. Each
-runner takes only its own kind of job: a gitlab-runner never gets a
-workflow job, and a Forgust runner never gets a `.gitlab-ci.yml` job.
+Forgust's own pipelines (built-in Renovate, security scanning, SBOMs, AI
+review, the Smart View's maps) are workflows Forgust writes itself: they
+run on the instance's runners.
 
-A commit has one source of CI. When it has any workflow file, its workflows
-are the only CI and `.gitlab-ci.yml` is ignored; the pipeline page says so.
-To move a project over, add the workflows and delete `.gitlab-ci.yml` in
-the same commit.
+A commit without a workflow file has no CI (a `.gitlab-ci.yml` is an
+ordinary file).
 
 ## Files
 
@@ -80,6 +77,7 @@ jobs:
 | `on` | The events that start it (below). |
 | `env` | Variables for every job. |
 | `defaults` | `image`, `runs-on`, and `run: { shell, working-directory }` for every job. |
+| `concurrency` | A group's name, or `{ group, cancel-in-progress }`: one pipeline of the group runs at a time in the project. A new one waits while another runs, and replaces one that was waiting (it's canceled); with `cancel-in-progress: true` it cancels the others and runs. |
 | `jobs` | The jobs, by id (at most 256). |
 
 There are no stages: a job starts when the jobs in its `needs:` are done,
@@ -91,35 +89,47 @@ and jobs without `needs:` start at once.
 |---|---|---|
 | `push` | a push to a branch, or of a tag when it has tag filters | `branches`, `branches-ignore`, `tags`, `tags-ignore`, `paths`, `paths-ignore` |
 | `tag` | a pushed tag (any, without filters) | `tags`, `tags-ignore` |
-| `merge_request` | a merge request opened or updated | `branches` (its target), `branches-ignore`, `paths`, `paths-ignore`, `types` (`opened`, `updated`, `reopened`) |
-| `manual` | Run pipeline, in the web | `inputs` (`type`: `string`, `boolean`, `number`, `choice`; `description`, `required`, `default`, `options`) |
+| `merge_request` | a merge request opened, updated or reopened | `branches` (its target), `branches-ignore`, `paths`, `paths-ignore`, `types` (`opened`, `updated`, `reopened`) |
+| `manual` | Run pipeline, in the web, and the schedules made in CI/CD > Schedules (their variables are the inputs) | `inputs` (`type`: `string`, `boolean`, `number`, `choice`; `description`, `required`, `default`, `options`) |
 | `api` | a pipeline created through the API or a trigger token | none |
+| `schedule` | its times, on the default branch | a list of `{ cron, timezone }` (5-field cron; `UTC` by default) or cron lines |
 
 `on: push` alone, or `on: [push, merge_request]`, takes every branch.
-`schedule` and `workflow` are read and checked, then refused: they come in a
-later version.
+The default branch's `schedule:` lines are schedules of the project
+(CI/CD > Schedules lists them): each runs its own workflow, as the person
+who pushed the line, and changes with the file only. `workflow` is read and
+checked, then refused: it comes in a later version.
 
 ### Jobs
 
 | Key | |
 |---|---|
 | `name` | Shown in the pipeline; the job's id by default. |
-| `needs` | Jobs that must end first: ids, or `{ job, artifacts: false }` not to download its artifacts. |
+| `needs` | Jobs that must end first: ids, or `{ job, artifacts: false }` not to download its artifacts, or `{ job, optional: true }` to run without it when it isn't planned (its `if:` was false). |
+| `paths`, `paths-ignore` | The job is planned only when the push or merge request changed a file they let through, with the patterns of `on.push.paths` (GitLab's `rules:changes`). A job skipped this way skips the jobs that need it, unless that need is optional. When the changes aren't known (a branch's first push, a tag, a schedule, a manual run), it runs. |
 | `if` | A condition, evaluated when the pipeline is created; false leaves the job out. |
 | `when` | `on_success` (default), `on_failure`, `always`, `manual`, or `delayed` with `start-in: 30m`. |
+| `manual-confirmation` | What a manual job asks before it runs (`when: manual`). |
 | `allow-failure` | `true`, or `{ exit-codes: [4, 137] }`. |
 | `timeout` / `timeout-minutes` | `timeout: 1h 30m` (or `90s`, `2 days`), or a number of minutes. |
-| `retry` | A number up to 2, or `{ max, when }` with `when` from `always`, `script_failure`, `runner_system_failure`, `job_execution_timeout`, `image_pull_failure`, `service_unhealthy`, `runner_interrupted`, `unknown_failure`. |
-| `matrix` | Axes of values; one job per combination, with `include` and `exclude`. |
+| `retry` | A number up to 2, or `{ max, when, exit-codes }` with `when` from `always`, `script_failure`, `runner_system_failure`, `job_execution_timeout`, `image_pull_failure`, `service_unhealthy`, `runner_interrupted`, `unknown_failure`, and `exit-codes: [137]`: the exit codes of a failed script that are retried. |
+| `matrix` | Axes of values; one job per combination, with `include` and `exclude`. Each gets `CI_NODE_INDEX` (from 1) and `CI_NODE_TOTAL`, as GitLab's `parallel:` jobs do. |
 | `runs-on` | Runner tags: the job goes to a runner that has them all. A label the instance maps to an image (`ci.runs_on_images`, e.g. `ubuntu-latest`) is no tag: it gives the image of a job that sets none. |
 | `image` | `rust:1.92`, or `{ name, entrypoint }`. Required here or in `defaults`, unless a `runs-on` label stands for one. |
 | `services` | Containers next to the job, keyed by host name: an image, or `{ image, env, command, entrypoint, ports, health, options }`. |
 | `env` | The job's variables. |
-| `checkout` | `true` (default), `false`, or `{ depth: N }` (`0`: the whole history). |
+| `checkout` | `true` (default), `false`, or `{ depth: N, lfs: true, submodules: true }` (`depth: 0`: the whole history; `lfs`: the Git LFS files too, with git-lfs in the image; `submodules`: `true`, or `recursive` for theirs too; those on this instance with the job's token). |
 | `steps` | What the job runs, in order (at most 256). |
 | `after` | Steps run after `steps` whatever happened, even when the job failed or was canceled. |
 | `artifacts` | Files to keep: `{ paths, exclude, when, expire-in, reports }`. |
 | `cache` | Files kept between pipelines: one `{ key, paths, exclude, policy, when }`, or a list of up to 4. |
+| `outputs` | Values the jobs that need it read as `needs.<job>.outputs.NAME` (below). |
+| `environment` | Where it deploys: a name, or GitLab's fields `{ name, url, action, on-stop, auto-stop-in, deployment-tier }` (`action`: `start` by default, `prepare`, `stop`, `verify`, `access`; `on-stop`: the job that stops it). Its deployment follows the job, protected environments apply, and the job gets the `CI_ENVIRONMENT_*` variables. |
+| `id-tokens` | OIDC tokens for a cloud provider or Vault, GitLab's way: `{ NAME: { aud } }`, each a masked variable holding a JWT the instance signs, its claims naming the project, the ref and the environment. |
+| `pages` | `true`, or `{ publish: dir }` (`public` by default): once the job passed on the default branch, that folder of its artifacts is the project's site (the folder is added to `artifacts.paths`). |
+| `release` | GitLab's fields `{ tag-name, tag-message, name, description, ref, released-at, assets: { links: [{ name, url, filepath, link-type }] } }`, decided when the pipeline is created: the release is made, as the job's user, once the job passed. |
+| `concurrency` | A group's name, or `{ group }`: one job of the group runs at a time in the project, the others wait their turn (GitLab's resource groups). |
+| `coverage` | GitLab's `'/regex/'`: the job's coverage, from the last line of its log that matches (the last group when it has groups). |
 
 A service with `health: { cmd, interval, timeout, retries, start-period }`
 must report healthy before the first step; the job fails if it doesn't.
@@ -148,8 +158,12 @@ jobs:
   every job that `needs` the job. Paths are relative to the workspace, with
   `*`, `?` and `**`; a directory takes everything under it. `reports` take
   `junit`, `coverage`, `dotenv` and `scip` files (a SCIP index, for exact
-  code navigation); report files are kept apart from
-  `paths`, and don't have to be in it.
+  code navigation), and security findings (GitLab's JSON or SARIF) as
+  `sast`, `dependency-scanning`, `container-scanning` and `secret-detection`;
+  report files are kept apart from
+  `paths`, and don't have to be in it. A `dotenv` report's variables
+  (`KEY=value` lines) go to the jobs that need the job and take its
+  artifacts, over their own `env:`.
 - **Caches** are restored after checkout and saved after `after:` steps
   (`policy`: `pull-push` by default, `pull`, `push`). A `files:` key (up to
   32 paths or patterns: `**/Cargo.lock`, `!` to leave some out; at most
@@ -249,7 +263,7 @@ the table doesn't name is refused, never ignored:
 
 | Action | Becomes | Inputs |
 |---|---|---|
-| `actions/checkout` | The job's checkout, at that place (the job then has no other). | `fetch-depth` (1 by default, `0`: the whole history); `persist-credentials`, `clean`, `show-progress`, `set-safe-directory` change nothing. |
+| `actions/checkout` | The job's checkout, at that place (the job then has no other). | `fetch-depth` (1 by default, `0`: the whole history), `lfs`, `submodules` (`true` or `recursive`); `persist-credentials`, `clean`, `show-progress`, `set-safe-directory` change nothing. |
 | `actions/cache`, `actions/cache/restore`, `actions/cache/save` | A cache restored there and, for `actions/cache`, saved after the job's steps when they succeeded, unless it was found under its own key: that save step is then skipped (as on GitHub; a fallback's doesn't count). `actions/cache/save` always saves, as does `cache:`. | `key`: text, values known when the pipeline is created, `runner.os`, and at its end one `hashFiles(…)` of up to 32 workspace paths or patterns (`**/Cargo.lock`, `!` to leave some out); `restore-keys`: one start of an older key a line, as `key` but without `hashFiles`; `path`: workspace paths, `!` to leave one out. Outputs `cache-hit` (the key itself was there) and `cache-matched-key`. |
 | `actions/upload-artifact` | The paths join the job's artifacts, uploaded when the job ends: a job's uploads share one `if:` (`success()`, `failure()`, `always()`). | `name` (`artifact` by default), `path`, `retention-days`; `compression-level` changes nothing. |
 | `actions/download-artifact` | The artifacts of the jobs it `needs`: those that uploaded `name`, or all. They are unpacked where they were, in the workspace. | `name`, `path` (`.` only). |
@@ -261,7 +275,9 @@ pipeline is created, from `github` (`ref`, `ref_name`, `ref_type`, `sha`,
 `event_name`, `repository`, `repository_owner`, `server_url`, `actor`,
 `base_ref`, `head_ref`), `vars`, `inputs` and `matrix`, with the operators
 `== != < <= > >= && || !` and the functions `contains`, `startsWith`,
-`endsWith`, `format`, `join`, `toJSON`, `fromJSON`, `hash`, `hashFiles`.
+`endsWith`, `format`, `join`, `toJSON`, `fromJSON`, `hash`, `hashFiles`,
+and `matches(text, 'regex')`: GitLab's `=~`, a search with RE2's syntax
+(flags inline: `(?i)^release/`), for these only, not while the job runs.
 
 Some expressions are evaluated by the runner, while the job runs, in a
 step's `run`, `env` and `if:`, and in the workflow's and job's `env`
@@ -276,12 +292,31 @@ expression can't mix them with the ones above.
 | `secrets.NAME` | A masked CI variable; `secrets.GITHUB_TOKEN` is the job token. |
 | `job.status` | `success`, `failure` or `cancelled`. |
 | `runner.os`, `runner.arch`, `runner.temp` | `Linux`; `X64` or `ARM64`; a temporary directory. |
+| `needs.<job>.outputs.NAME` | An output of a job this one needs (its `outputs:`). |
+| `needs.<job>.result` | How that job ended: `success`, `failure`, `cancelled` or `skipped`; a matrix's jobs as one. |
 | `success()`, `failure()`, `always()`, `cancelled()` | In `if:`. |
 
 They're checked when the pipeline is created (a `steps.<id>` must be an
 earlier step of the job), and their values never leave the job: a secret
-stays `[MASKED]` in the log. `needs.<job>.outputs` comes in a later
-version.
+stays `[MASKED]` in the log.
+
+A job passes values on with `outputs:`, evaluated once its steps ended;
+the jobs that list it in `needs` read them. An output holding a masked
+value is left out, as on GitHub. A matrix's jobs give one set of outputs
+(the last one's value of each).
+
+```yaml
+jobs:
+  build:
+    outputs: { version: "${{ steps.v.outputs.version }}" }
+    steps:
+      - id: v
+        run: echo "version=$(cat VERSION)" >> "$FORGUST_OUTPUT"
+  deploy:
+    needs: [build]
+    steps:
+      - run: ./deploy ${{ needs.build.outputs.version }}
+```
 
 ### Step files and workflow commands
 
@@ -311,8 +346,8 @@ steps:
 
 ### Variables
 
-Every job gets the predefined CI variables a `.gitlab-ci.yml` job gets
-(`CI_COMMIT_SHA`, `CI_JOB_TOKEN`, …, without `CI_JOB_STAGE`), then the
+Every job gets GitLab's predefined CI variables, which tools inside jobs
+read (`CI_COMMIT_SHA`, `CI_JOB_TOKEN`, …, without `CI_JOB_STAGE`), then the
 workflow's and the job's `env`, then the project's CI variables, then the
 pipeline's; a step's `env` comes last and wins. Masked variables read `[MASKED]` in the log. A file
 variable is written to a file only the steps' user can read, and the

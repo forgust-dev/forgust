@@ -1,0 +1,30 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE ci_runner_machines SET name = $2, executors = $3, connected_at = clock_timestamp(), disconnected_at = NULL\n           WHERE runner_id = $1 RETURNING connected_at AS \"connected_at!\"",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "connected_at!",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "ci_runner_machines",
+            "name": "connected_at"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Int8",
+        "Text",
+        "Jsonb"
+      ]
+    },
+    "nullable": [
+      true
+    ]
+  },
+  "hash": "a13c2f006c7f28495e35a8bea9bb953e3ff5a00016bf2bfb87bbbcd40a6a5ecc"
+}

@@ -39,7 +39,7 @@ use tokio::io::{AsyncRead, AsyncReadExt};
 
 use crate::auth::Principal;
 use crate::auth::authz::{ProjectAction, can_project};
-use crate::ci::runner_api::internal;
+use crate::ci::transfers::internal;
 use crate::state::AppState;
 
 /// `git ls-remote` of a tag or branch.
@@ -565,7 +565,7 @@ fn repack(raw: impl std::io::Read, out: &Path) -> Result<(), String> {
 // ---------------------------------------------------------------- runners' endpoints
 
 /// A refusal the runner logs as it is: a sentence, as plain text (not
-/// `runner_api::plain`'s JSON).
+/// `transfers::plain`'s JSON).
 fn plain_text(status: StatusCode, msg: &str) -> Response {
     (status, [(axum::http::header::CONTENT_TYPE, "text/plain; charset=utf-8")], msg.to_owned()).into_response()
 }
@@ -581,7 +581,7 @@ async fn job(
     headers: &HeaderMap,
 ) -> Result<(Box<forgust_db::ci::Build>, forgust_workflows::PlannedJob), Response> {
     let token = headers.get(JOB_TOKEN_HEADER).and_then(|v| v.to_str().ok());
-    let b = crate::ci::runner_api::running_job(state, id, token).await?;
+    let b = crate::ci::transfers::running_job(state, id, token).await?;
     let planned =
         crate::ci::workflows::planned_job(&b).ok_or_else(|| plain_text(StatusCode::FORBIDDEN, "This job isn't a workflow job."))?;
     Ok((b, planned))

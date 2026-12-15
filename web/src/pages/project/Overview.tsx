@@ -1066,11 +1066,11 @@ function RepoLanguages({ ctx, gitRef }: { ctx: Ctx; gitRef: string }) {
   return stats.data && stats.data.languages.length > 0 ? <Languages langs={stats.data.languages} /> : null;
 }
 
-/** The latest pipeline of a ref: its own, never a child pipeline (its parent stands for it). */
+/** The latest pipeline of a ref. */
 export const useLatestPipeline = (projectId: number, ref: string) =>
   useQuery({
     queryKey: ["pipelines", projectId, "latest", ref],
-    queryFn: () => api.get<S["PipelineSummary"][]>(`/projects/${projectId}/pipelines${qs({ ref, per_page: 1, children: false })}`),
+    queryFn: () => api.get<S["PipelineSummary"][]>(`/projects/${projectId}/pipelines${qs({ ref, per_page: 1 })}`),
   });
 
 /** The available environments: the same request as the Environments page. */

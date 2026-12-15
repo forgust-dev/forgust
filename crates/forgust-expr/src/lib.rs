@@ -104,12 +104,17 @@ pub const RUNTIME_CONTEXTS: &[&str] = &["steps", "env", "job", "secrets", "runne
 pub const FUNCTION_CONTEXTS: &[&str] = &["func_dir", "work_dir", "output_file", "export_file"];
 /// Status functions, for `if:` (the runner's, or a job's against its needs).
 pub const STATUS_FUNCTIONS: &[&str] = &["success", "failure", "always", "cancelled"];
+/// Functions decided when the pipeline is created only: the step agent,
+/// built without the `regex` feature, doesn't have them.
+pub const PLAN_TIME_FUNCTIONS: &[&str] = &["matches"];
 
 /// (name, least arguments, most arguments)
 const FUNCTIONS: &[(&str, usize, usize)] = &[
     ("contains", 2, 2),
     ("startsWith", 2, 2),
     ("endsWith", 2, 2),
+    #[cfg(feature = "regex")]
+    ("matches", 2, 2),
     ("format", 1, 32),
     ("join", 1, 2),
     ("toJSON", 1, 1),
@@ -248,6 +253,11 @@ pub enum RuntimeRef<'a> {
     RunnerTemp,
     /// `github.token`
     Token,
+    /// `needs.<job>.outputs.NAME`: an output of a job this one needs
+    NeedsOutput { job: &'a str, name: &'a str },
+    /// `needs.<job>.result`: how that job ended (`success`, `failure`,
+    /// `cancelled`, `skipped`)
+    NeedsResult(&'a str),
 }
 
 impl<'a> RuntimeRef<'a> {
@@ -270,9 +280,19 @@ impl<'a> RuntimeRef<'a> {
             ["runner", "temp"] => RuntimeRef::RunnerTemp,
             ["runner", ..] => return invalid("`runner` has `os`, `arch` and `temp`".into()),
             ["github", "token"] => RuntimeRef::Token,
-            ["needs", ..] => return Err(EvalError::Unsupported(format!("`{}` (job outputs come in a later milestone)", p.join(".")))),
+            ["needs", job, "outputs", name] => RuntimeRef::NeedsOutput { job, name },
+            ["needs", job, "result"] => RuntimeRef::NeedsResult(job),
+            ["needs", ..] => return invalid(format!("`{}`: a job it needs has `outputs.NAME` and `result`", p.join("."))),
             _ => return invalid(format!("`{}` is not known while the job runs", p.join("."))),
         })
+    }
+
+    /// The job of `needs` it reads, if any.
+    pub fn needed_job(&self) -> Option<&'a str> {
+        match *self {
+            RuntimeRef::NeedsOutput { job, .. } | RuntimeRef::NeedsResult(job) => Some(job),
+            _ => None,
+        }
     }
 
     /// The step it reads, if any.
@@ -767,6 +787,8 @@ fn call(f: &str, args: &[Val]) -> Result<Val, EvalError> {
         "contains" => Val::Bool(s(0).to_lowercase().contains(&s(1).to_lowercase())),
         "startsWith" => Val::Bool(s(0).to_lowercase().starts_with(&s(1).to_lowercase())),
         "endsWith" => Val::Bool(s(0).to_lowercase().ends_with(&s(1).to_lowercase())),
+        #[cfg(feature = "regex")]
+        "matches" => Val::Bool(matches(&s(0), &s(1))?),
         "format" => Val::Str(format_string(&s(0), &args[1..]).map_err(EvalError::Invalid)?),
         // a string joins to itself; arrays come with fromJSON
         "join" => Val::Str(s(0)),
@@ -776,6 +798,17 @@ fn call(f: &str, args: &[Val]) -> Result<Val, EvalError> {
         "toJSON" | "fromJSON" => return Err(EvalError::Unsupported(format!("`{f}()`"))),
         other => return Err(EvalError::Invalid(format!("`{other}()` is evaluated by the runner, not here"))),
     })
+}
+
+/// `matches(text, 'regex')`: whether the regex (RE2-like syntax, flags inline
+/// as `(?i)`) finds a match in the text, as GitLab's `=~`.
+#[cfg(feature = "regex")]
+fn matches(text: &str, pattern: &str) -> Result<bool, EvalError> {
+    let re = regex::RegexBuilder::new(pattern)
+        .size_limit(1 << 20)
+        .build()
+        .map_err(|e| EvalError::Invalid(format!("`matches()`: not a valid pattern: {e}")))?;
+    Ok(re.is_match(text))
 }
 
 /// `format('{0} and {1}', a, b)`; `{{` and `}}` are literal braces.
@@ -888,7 +921,19 @@ mod tests {
         assert_eq!(RuntimeRef::of(&p).unwrap().step(), Some("a"));
         assert_eq!(RuntimeRef::of(&path("github.token")), Ok(RuntimeRef::Token));
         assert!(matches!(RuntimeRef::of(&path("steps.a.result")), Err(EvalError::Invalid(m)) if m.contains("outputs.NAME")));
-        assert!(matches!(RuntimeRef::of(&path("needs.b.outputs.x")), Err(EvalError::Unsupported(_))));
+        assert_eq!(RuntimeRef::of(&path("needs.b.outputs.x")).unwrap(), RuntimeRef::NeedsOutput { job: "b", name: "x" });
+        assert_eq!(RuntimeRef::of(&path("needs.b.result")).unwrap(), RuntimeRef::NeedsResult("b"));
+        assert!(matches!(RuntimeRef::of(&path("needs.b")), Err(EvalError::Invalid(_))));
+    }
+
+    #[cfg(feature = "regex")]
+    #[test]
+    fn matches_is_a_regex_search() {
+        let eval = |src: &str| super::eval(&super::parse(src).unwrap(), &S);
+        assert_eq!(eval("matches('release/1.2', '^release/')"), Ok(Val::Bool(true)));
+        assert_eq!(eval("matches('main', '^release/')"), Ok(Val::Bool(false)));
+        assert_eq!(eval("matches('Main', '(?i)^main$')"), Ok(Val::Bool(true)));
+        assert!(matches!(eval("matches('x', '(')"), Err(EvalError::Invalid(m)) if m.contains("not a valid pattern")));
     }
 
     #[test]
