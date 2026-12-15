@@ -697,6 +697,9 @@ jobs:
     assert_eq!(r.key, "Linux-cargo");
     assert_eq!(r.fallback_keys, ["Linux-cargo-", "Linux-"]);
     assert!(s.fallback_keys.is_empty());
+    // as on GitHub, the save is skipped after a hit on its own key
+    let condition = |i: usize| jobs[0].steps[i].condition.as_deref();
+    assert_eq!((condition(1), condition(4)), (None, Some("steps.deps.outputs.cache-hit != 'true'")));
     assert_eq!((r.files.paths.as_slice(), r.files.exclude.as_slice()), (&["target".to_string()][..], &["target/tmp".to_string()][..]));
     // the server adds the hash of Cargo.lock to both
     assert_eq!(
@@ -708,7 +711,17 @@ jobs:
     );
     let StepKind::SaveCache(tools) = steps[3].1 else { panic!() };
     assert_eq!(tools.key, "tools-yes");
+    // `actions/cache/save` always saves
+    assert_eq!(condition(3), None);
     assert_eq!(jobs[0].steps[4].when, When::Success);
+
+    // so does `cache:`, as on GitLab
+    let wf =
+        ok("on: push\ndefaults: { image: alpine }\njobs:\n  t:\n    cache: { key: deps, paths: [deps] }\n    steps: [{ run: make }]\n");
+    let jobs = plan(&wf, &push("main")).unwrap();
+    let saves: Vec<Option<&str>> =
+        jobs[0].steps.iter().filter(|s| matches!(s.kind, StepKind::SaveCache(_))).map(|s| s.condition.as_deref()).collect();
+    assert_eq!(saves, [None]);
 
     // the default depth is GitHub's: 1
     let wf = ok("on: push\ndefaults: { image: alpine }\njobs:\n  t:\n    steps: [{ uses: actions/checkout@v4 }]\n");

@@ -2,6 +2,7 @@
 export const PHASE: Record<string, string> = {
   prepare: "Prepare",
   image_pull: "Image pull",
+  container_start: "Container start",
   services: "Services",
   cache_restore: "Restore cache",
   artifacts_download: "Download artifacts",

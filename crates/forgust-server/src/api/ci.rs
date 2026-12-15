@@ -922,8 +922,9 @@ async fn action_pins(state: &AppState, b: &Build, planned: Option<&forgust_workf
 /// A phase of a job on a Forgust runner.
 #[derive(Serialize, ToSchema)]
 pub struct PhaseDto {
-    /// `prepare`, `image_pull`, `services`, `step`, `cleanup`, or a transfer
-    /// step: `cache_restore`, `cache_save`, `artifacts_download`, `artifacts_upload`.
+    /// `prepare`, `image_pull`, `services`, `container_start`, `step`, or a
+    /// transfer step: `cache_restore`, `cache_save`, `artifacts_download`, `artifacts_upload`;
+    /// `cleanup` from runners before 0.13 (later ones remove a job's environment after it).
     pub kind: String,
     /// A step's id (script and transfer steps).
     pub step: Option<String>,
