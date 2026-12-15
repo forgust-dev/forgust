@@ -847,3 +847,44 @@ async fn a_sha256_project_is_checked_out(pool: sqlx::PgPool) {
     assert!(log.contains("sha256"), "{log}");
     assert!(log.contains(&head), "{log}");
 }
+
+/// A job whose branch was deleted before a runner took it (merged, its
+/// branch removed) still checks out its commit, which the pipeline keeps.
+#[sqlx::test(migrator = "forgust_db::MIGRATOR")]
+async fn a_deleted_branch_still_checks_out(pool: sqlx::PgPool) {
+    if !enabled() {
+        return;
+    }
+    let _engine = ENGINE.lock().await;
+    let srv = TestServer::start(pool).await;
+    let owner = srv.user("alice", false).await;
+    let (project, runner_id, token) = project_runner(&owner, "docker").await;
+    let git_image = env_or("FORGUST_TEST_GIT_IMAGE", "buildpack-deps:trixie-scm");
+    let workflow =
+        format!("on: push\ndefaults: {{ image: \"{git_image}\" }}\njobs:\n  t:\n    steps: [{{ run: git log -1 --format=%s }}]\n");
+    let work = srv.work_dir("app");
+    must(git(&work, &["init", "-q", "-b", "main"]).await);
+    commit_file(&work, "README", "app\n", "readme").await;
+    let url = srv.http_url("alice", "alice/app");
+    must(git(&work, &["push", "-q", &url, "main"]).await);
+    must(git(&work, &["checkout", "-q", "-b", "topic"]).await);
+    commit_file(&work, ".forgust/workflows/ci.yml", &workflow, "from the gone branch").await;
+    must(git(&work, &["push", "-q", &url, "topic"]).await);
+    wait_jobs(&srv.state).await;
+    must(git(&work, &["push", "-q", &url, "--delete", "topic"]).await);
+    // only now a runner: the branch is gone when it fetches
+    let _runner = DockerRunner::start(&srv, runner_id, &token).await;
+    let (id, status) = eventually("the job to end", Duration::from_secs(120), || async {
+        let b: Option<(i64, String)> = sqlx::query_as("SELECT id, status FROM ci_builds WHERE project_id = $1")
+            .bind(project)
+            .fetch_optional(&srv.state.db)
+            .await
+            .unwrap();
+        b.filter(|(_, s)| forgust_server::ci::pipeline::is_complete(s))
+    })
+    .await;
+    let log = owner.ok_get(&format!("/api/v1/projects/{project}/jobs/{id}/trace")).await;
+    let log = plain_log(log["content"].as_str().unwrap());
+    assert_eq!(status, "success", "{log}");
+    assert!(log.contains("from the gone branch"), "{log}");
+}

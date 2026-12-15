@@ -872,7 +872,7 @@ impl Agent {
         // a SHA-256 repository fetches only into one: its commit ids say which
         // (the flag only then, so a git older than 2.29 still checks out SHA-1)
         let init: &[&str] = if c.sha.len() == 64 { &["init", "--quiet", "--object-format=sha256", "."] } else { &["init", "--quiet", "."] };
-        let setup: [(&[&str], bool); 3] = [(init, false), (&["remote", "add", "origin", c.url.as_str()], false), (&fetch, true)];
+        let setup: [(&[&str], bool); 2] = [(init, false), (&["remote", "add", "origin", c.url.as_str()], false)];
         for (args, with_auth) in setup {
             match self.spawn(git(args, with_auth), left(deadline), section, false) {
                 Ran::Exit(0) => {}
@@ -882,6 +882,16 @@ impl Agent {
                 }
                 other => return other,
             }
+        }
+        match self.spawn(git(&fetch, true), left(deadline), section, false) {
+            Ran::Exit(0) => {}
+            // the branch is gone (merged and deleted since the pipeline started):
+            // the commit itself, which the pipeline keeps fetchable
+            Ran::Exit(_) if !self.canceled => match self.spawn(git(&fetch_sha, true), left(deadline), section, false) {
+                Ran::Exit(0) => {}
+                other => return other,
+            },
+            other => return other,
         }
         let ran = match self.spawn(git(&checkout, false), left(deadline), section, false) {
             // the ref moved on since the pipeline started: fetch the commit itself
