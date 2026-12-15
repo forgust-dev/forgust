@@ -133,6 +133,7 @@ impl DbChange {
                 | DbWhat::RecreateTable
                 | DbWhat::RenameTable
                 | DbWhat::DropView
+                | DbWhat::ChangeView
                 | DbWhat::DropColumn
                 | DbWhat::RenameColumn
                 | DbWhat::ChangeColumn
@@ -728,6 +729,8 @@ mod tests {
                 "changes the view AttributeView",
             ]
         );
+        // a view made again may lose a column the code reads, as a table's column changed
+        assert!(done.iter().find(|c| c.what == ChangeView).is_some_and(DbChange::takes_away));
     }
 
     #[test]
