@@ -13,9 +13,15 @@
 //!
 //! A transfer step ([`crate::job::StepKind::transfer`]), after its
 //! `StepStarted`:
-//! - out of the workspace: the agent sends the tar as data frames, then
-//!   [`FromAgent::Packed`]; the runner stores or uploads it and answers
-//!   [`ToAgent::TransferDone`].
+//! - out of the workspace: the agent writes the tar to [`OUT_FILE`] and
+//!   sends [`FromAgent::Packed`] with `in_file`; the runner reads the file
+//!   out of the environment (Docker's archive API: a container's stdout
+//!   moves about 80 MB/s, the archive API twenty times more), stores or
+//!   uploads it and answers [`ToAgent::TransferDone`], and the agent removes
+//!   the file. When the file can't be written (not root, a read-only or
+//!   full disk), the agent falls back to data frames on stdout, then
+//!   `Packed` without `in_file`. Executors run the agent as root, so the
+//!   file is the rule.
 //! - into it: the runner sends the tar as `Data` lines, then `DataEnd`, and
 //!   the agent unpacks it as it comes; or the runner sends only
 //!   `TransferDone` (nothing to unpack, or it failed).
@@ -35,6 +41,10 @@ use crate::message::{FailureReason, Outcome};
 pub const AGENT_PATH: &str = "/forgust/agent";
 /// The job's workspace, in every executor.
 pub const WORKSPACE: &str = "/workspace";
+/// Where the agent writes an outgoing tar: its own directory, root's, not
+/// the steps' user's. One transfer at a time, so one file.
+pub const OUT_DIR: &str = "/forgust/out";
+pub const OUT_FILE: &str = "/forgust/out/transfer.tar";
 
 pub const KIND_LOG: u8 = 0;
 pub const KIND_EVENT: u8 = 1;
@@ -137,6 +147,9 @@ pub enum FromAgent {
         id: String,
         files: u64,
         bytes: u64,
+        /// The tar is [`OUT_FILE`], not the data frames.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        in_file: bool,
     },
     /// The last message: how the job ended.
     Done {
@@ -277,5 +290,13 @@ mod tests {
         let mut d = Decoder::default();
         d.push(&[9, 0, 0, 0, 0]);
         assert_eq!(d.next_frame(), Err(AgentFrameError::Kind(9)));
+    }
+
+    #[test]
+    fn packed_over_stdout_reads_as_before() {
+        let old = r#"{"type":"packed","id":"s","files":1,"bytes":2}"#;
+        let p: FromAgent = serde_json::from_str(old).unwrap();
+        assert_eq!(p, FromAgent::Packed { id: "s".into(), files: 1, bytes: 2, in_file: false });
+        assert_eq!(serde_json::to_string(&p).unwrap(), old);
     }
 }

@@ -1457,7 +1457,8 @@ pub async fn dequeue(e: impl PgExecutor<'_>, build_id: i64) -> Result<()> {
 /// Claim the oldest pending job of the runner's type (`.forgust/workflows`
 /// jobs are for Forgust runners only) this runner may run (ADR-0014): scope by
 /// runner kind, protected refs, and tags (a job's tags must all be on the
-/// runner; untagged jobs need `run_untagged`). Marks it running. A blocked
+/// runner; untagged jobs need `run_untagged`); [`other_runner_could_take`]
+/// restates these rules, keep it in step. Marks it running. A blocked
 /// user's jobs are canceled when they are blocked; one that slipped past
 /// that is handed to no runner, with its variables and tokens.
 pub async fn claim(c: &mut PgConnection, r: &Runner, manager_id: i64) -> Result<Option<Build>> {
@@ -1500,6 +1501,35 @@ pub async fn claim(c: &mut PgConnection, r: &Runner, manager_id: i64) -> Result<
     .execute(&mut *c)
     .await?;
     build_for_update(c, id).await
+}
+
+/// Whether a Forgust runner other than `runner_id` could take `build_id`,
+/// connected or not: the caches that job saves are worth keeping on the
+/// server only then. Keep in step with [`claim`] (scope, protected refs,
+/// tags) and [`enqueue`] (the job's side); `ci_pending_jobs` can't serve,
+/// its row is gone once the job is claimed.
+pub async fn other_runner_could_take(e: impl PgExecutor<'_>, build_id: i64, runner_id: i64) -> Result<bool> {
+    let found = sqlx::query_scalar!(
+        r#"SELECT EXISTS (
+             SELECT 1 FROM ci_builds b JOIN ci_pipelines pl ON pl.id = b.pipeline_id JOIN projects p ON p.id = b.project_id
+             JOIN namespaces n ON n.id = p.namespace_id LEFT JOIN ci_project_settings s ON s.project_id = p.id
+             JOIN ci_runners r ON r.id <> $2 AND r.runner_type = 'forgust' AND NOT r.paused
+             WHERE b.id = $1
+               AND CASE r.kind
+                     WHEN 'instance' THEN coalesce(s.instance_runners_enabled, true) OR is_system_source(pl.source)
+                     WHEN 'group' THEN r.group_id = ANY (n.traversal_ids) AND NOT is_system_source(pl.source)
+                     ELSE r.project_id = b.project_id AND NOT is_system_source(pl.source)
+                   END
+               AND (NOT r.protected_only OR pl.protected)
+               AND b.tags <@ r.tags
+               AND (r.run_untagged OR cardinality(b.tags) > 0)
+           ) AS "found!""#,
+        build_id,
+        runner_id
+    )
+    .fetch_one(e)
+    .await?;
+    Ok(found)
 }
 
 // ---------------------------------------------------------------- traces
@@ -1897,6 +1927,28 @@ pub async fn create_build_token(
         expires_at
     )
     .fetch_one(e)
+    .await
+}
+
+/// The build whose token `hash` was alive when it ended, if it ended within
+/// the last `grace_secs`: a job's token ends with the job, in the same
+/// transaction as its `finished_at`, so `expires_at >= finished_at` holds for
+/// that token only, not for one a requeue ended before a later run.
+pub async fn build_by_ended_token(e: impl PgExecutor<'_>, hash: &[u8], grace_secs: i64) -> Result<Option<Build>> {
+    sqlx::query_as!(
+        Build,
+        "SELECT b.id, b.pipeline_id, b.project_id, b.name, b.stage, b.stage_idx, b.status, b.when_, b.allow_failure, b.needs,
+                coalesce(b.spec, (SELECT d.spec FROM ci_job_definitions d WHERE d.id = b.definition_id)) AS \"spec!\", b.retry_max,
+                b.retry_when, b.attempt, b.retried, b.tags, b.timeout_secs, b.user_id, b.runner_id, b.runner_manager_id, b.failure_reason,
+                b.exit_code, b.trace_size, b.trace_archived, b.created_at, b.queued_at, b.started_at, b.finished_at, b.contacted_at,
+                b.cancel_requested_at
+           FROM ci_job_tokens t JOIN ci_builds b ON b.id = t.build_id
+          WHERE t.token_hash = $1 AND b.status IN ('success', 'failed', 'canceled')
+            AND b.finished_at > now() - make_interval(secs => $2) AND t.expires_at >= b.finished_at",
+        hash,
+        grace_secs as f64
+    )
+    .fetch_optional(e)
     .await
 }
 

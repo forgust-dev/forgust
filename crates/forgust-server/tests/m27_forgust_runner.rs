@@ -367,6 +367,16 @@ async fn a_runner_without_executor_gets_no_job(pool: sqlx::PgPool) {
     tokio::time::timeout(Duration::from_secs(5), runner).await.unwrap().unwrap().unwrap();
 }
 
+/// Another runner of `project`, registered and never started: one that could
+/// take its jobs, so their caches go to the server. Its own folder, since
+/// registering writes the key next to the config.
+async fn standby_runner(srv: &TestServer, owner: &Client, project: i64) -> i64 {
+    let r = owner.ok_post(&format!("/api/v1/projects/{project}/runners"), json!({ "description": "standby" })).await;
+    let dir = tempfile::tempdir().unwrap();
+    forgust_runner::register::register(&dir.path().join("config.toml"), &srv.base, r["token"].as_str().unwrap(), None).await.unwrap();
+    r["id"].as_i64().unwrap()
+}
+
 /// A registered runner with the fake executor, and a project with a workflow
 /// whose one job pauses: (runner id, project id, executor, stop, the runner task).
 async fn paused_job(
@@ -575,7 +585,9 @@ async fn a_job_transfers_only_what_it_may(pool: sqlx::PgPool) {
     use sha2::Digest;
     let srv = TestServer::start(pool).await;
     let owner = srv.user("alice", false).await;
-    let (_, _, executor, stop, runner, _dir) = paused_job(&srv, &owner).await;
+    let (_, project, executor, stop, runner, _dir) = paused_job(&srv, &owner).await;
+    // a second runner could take the project's jobs: its caches are kept here
+    standby_runner(&srv, &owner, project).await;
     let job = executor.seen.lock().unwrap()[0].clone();
     let protected: bool = sqlx::query_scalar("SELECT protected FROM ci_pipelines").fetch_one(&srv.state.db).await.unwrap();
     let http = reqwest::Client::new();
@@ -685,12 +697,40 @@ async fn a_job_transfers_only_what_it_may(pool: sqlx::PgPool) {
     }
     let r = http.get(url(&format!("artifacts/{}", job.id))).header(JOB_TOKEN_HEADER, &job.token).send().await.unwrap();
     assert_eq!(r.status(), 403, "it doesn't need itself");
+    // an artifact upload asked for while the job runs, sent after it ended
+    let r = start(json!({"kind": "artifact", "file_type": "archive", "file_format": "zip", "filename": "a.zip", "size": 4})).await.unwrap();
+    let artifact: UploadTicket = r.json().await.unwrap();
 
     executor.release.notify_one();
     eventually("the job to succeed", Duration::from_secs(20), || async { (the_build(&srv).await.status == "success").then_some(()) }).await;
-    // a job that ended can't send any more
-    let r = start(json!({"kind": "cache", "key": key, "size": 4, "sha256": "11"})).await.unwrap();
-    assert!(r.status().is_client_error(), "{}", r.status());
+    // a job that ended may still send the cache it saved, for a while: its
+    // runner sends it after the result
+    let late = b"late";
+    let late_sha = hex::encode(sha2::Sha256::digest(late));
+    let r = start(json!({"kind": "cache", "key": key, "size": 4, "sha256": late_sha})).await.unwrap();
+    assert_eq!(r.status(), 201, "a cache within the grace");
+    let t: UploadTicket = r.json().await.unwrap();
+    assert_eq!(put(&t, late).await.unwrap().status(), 204);
+    assert_eq!(done(&t).await.unwrap().status(), 201);
+    // but nothing else
+    let r = start(json!({"kind": "artifact", "file_type": "archive", "file_format": "zip", "filename": "a.zip", "size": 4})).await.unwrap();
+    assert_eq!(r.status(), 403, "no artifact once it ended");
+    assert_eq!(put(&artifact, b"zip!").await.unwrap().status(), 403, "nor the bytes of one asked for before");
+    assert_eq!(done(&artifact).await.unwrap().status(), 403);
+    let r = http.get(url(&format!("caches/{key}"))).header(JOB_TOKEN_HEADER, &job.token).send().await.unwrap();
+    assert_eq!(r.status(), 403, "nor a download");
+    let cache = json!({"kind": "cache", "key": key, "size": 4, "sha256": "11"});
+    // a token that ended before the job (as a requeue ends it) doesn't count
+    sqlx::query("UPDATE ci_job_tokens SET expires_at = (SELECT finished_at FROM ci_builds) - interval '1 second'")
+        .execute(&srv.state.db)
+        .await
+        .unwrap();
+    assert_eq!(start(cache.clone()).await.unwrap().status(), 403, "a requeued run's token");
+    sqlx::query("UPDATE ci_job_tokens SET expires_at = (SELECT finished_at FROM ci_builds)").execute(&srv.state.db).await.unwrap();
+    // nor after the grace
+    sqlx::query("UPDATE ci_builds SET finished_at = now() - interval '11 minutes'").execute(&srv.state.db).await.unwrap();
+    sqlx::query("UPDATE ci_job_tokens SET expires_at = (SELECT finished_at FROM ci_builds)").execute(&srv.state.db).await.unwrap();
+    assert_eq!(start(cache).await.unwrap().status(), 403, "past the grace");
     stop.send(()).unwrap();
     tokio::time::timeout(Duration::from_secs(5), runner).await.unwrap().unwrap().unwrap();
 }
@@ -1151,4 +1191,40 @@ async fn a_job_that_cant_be_prepared_says_why_in_its_log(pool: sqlx::PgPool) {
 
     stop.send(()).unwrap();
     tokio::time::timeout(Duration::from_secs(5), runner).await.unwrap().unwrap().unwrap();
+}
+
+#[sqlx::test(migrator = "forgust_db::MIGRATOR")]
+async fn a_cache_is_shared_only_when_another_runner_could_use_it(pool: sqlx::PgPool) {
+    use forgust_runner_protocol::transfer::{CACHE_LOCAL_HEADER, JOB_TOKEN_HEADER, scoped_cache_key};
+    let srv = TestServer::start(pool).await;
+    let owner = srv.user("alice", false).await;
+    let (_, project, executor, stop, runner, _dir) = paused_job(&srv, &owner).await;
+    let job = executor.seen.lock().unwrap()[0].clone();
+    let protected: bool = sqlx::query_scalar("SELECT protected FROM ci_pipelines").fetch_one(&srv.state.db).await.unwrap();
+    let http = reqwest::Client::new();
+    let upload = || {
+        http.post(format!("{}/api/runner/v1/jobs/{}/uploads", srv.base.trim_end_matches('/'), job.id))
+            .header(JOB_TOKEN_HEADER, &job.token)
+            .json(&json!({"kind": "cache", "key": scoped_cache_key("deps", protected), "size": 4, "sha256": "00"}))
+            .send()
+    };
+    let kept_here = |r: &reqwest::Response| r.status() == 204 && r.headers().contains_key(CACHE_LOCAL_HEADER);
+
+    // the project's only runner: its caches stay on its host
+    assert!(kept_here(&upload().await.unwrap()));
+
+    // another project's runner, or a paused one of this project, couldn't take its jobs
+    let other = owner.ok_post("/api/v1/projects", json!({ "name": "other" })).await["id"].as_i64().unwrap();
+    standby_runner(&srv, &owner, other).await;
+    let standby = standby_runner(&srv, &owner, project).await;
+    owner.ok_put(&format!("/api/v1/runners/{standby}"), json!({ "paused": true })).await;
+    assert!(kept_here(&upload().await.unwrap()));
+
+    // one that could, connected or not: the server takes it
+    owner.ok_put(&format!("/api/v1/runners/{standby}"), json!({ "paused": false })).await;
+    assert_eq!(upload().await.unwrap().status(), 201);
+
+    executor.release.notify_one();
+    stop.send(()).unwrap();
+    tokio::time::timeout(Duration::from_secs(10), runner).await.unwrap().unwrap().unwrap();
 }

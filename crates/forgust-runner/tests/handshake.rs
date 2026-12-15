@@ -264,6 +264,64 @@ async fn an_abandoned_job_holds_its_id_until_it_has_cleaned_up() {
     tokio::time::timeout(Duration::from_secs(5), runner).await.unwrap().unwrap().unwrap();
 }
 
+/// Reports each job at once, then cleans up until released.
+#[derive(Default)]
+struct SlowCleanup {
+    release: Arc<tokio::sync::Notify>,
+}
+
+impl Executor for SlowCleanup {
+    fn kind(&self) -> ExecutorKind {
+        ExecutorKind::Docker
+    }
+
+    fn slots(&self) -> u32 {
+        2
+    }
+
+    fn run(&self, _job: Job, log: Log, _cancel: Cancel) -> std::pin::Pin<Box<dyn Future<Output = JobResult> + Send>> {
+        let release = self.release.clone();
+        Box::pin(async move {
+            log.finished(JobResult::success());
+            release.notified().await;
+            JobResult::success()
+        })
+    }
+}
+
+/// The free slots of the next capacity update.
+async fn free_slots(ws: &mut Ws) -> u32 {
+    loop {
+        if let RunnerMsg::Capacity { executors } = recv(ws).await {
+            return executors.iter().map(|e| e.slots_free).sum();
+        }
+    }
+}
+
+#[tokio::test]
+async fn a_job_reported_before_its_cleanup_holds_its_slot_and_id_until_then() {
+    let s = setup().await;
+    let executor = Arc::new(SlowCleanup::default());
+    let runner = tokio::spawn(forgust_runner::connection::run_with(s.cfg.clone(), Some(executor.clone()), std::future::pending()));
+
+    let mut ws = accept(&s).await;
+    send(&mut ws, &welcome()).await;
+    send(&mut ws, &ServerMsg::Assign { job: Box::new(job(7)) }).await;
+    assert_eq!(recv_next(&mut ws).await, RunnerMsg::Accept { job: JobId(7) });
+    // reported before its environment is gone
+    let RunnerMsg::Finished(f) = recv_next(&mut ws).await else { panic!("expected finished") };
+    assert_eq!((f.job, f.outcome), (JobId(7), Outcome::Success));
+    send(&mut ws, &ServerMsg::Recorded { job: JobId(7) }).await;
+    // its slot and its id are still taken: the same job sent again is refused
+    send(&mut ws, &ServerMsg::Assign { job: Box::new(job(7)) }).await;
+    assert!(matches!(recv_next(&mut ws).await, RunnerMsg::Reject { job: JobId(7), .. }));
+    // cleaned up: the slot is free again, and the server hears it
+    executor.release.notify_one();
+    assert_eq!(free_slots(&mut ws).await, 2);
+    send(&mut ws, &ServerMsg::Drain).await;
+    tokio::time::timeout(Duration::from_secs(5), runner).await.unwrap().unwrap().unwrap();
+}
+
 #[tokio::test]
 async fn a_cancel_stops_a_job_just_accepted_and_one_for_an_unknown_job_is_ignored() {
     let s = setup().await;

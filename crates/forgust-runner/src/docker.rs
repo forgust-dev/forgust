@@ -2,13 +2,17 @@
 //!
 //! Per job: the images are pulled, the services start on a network of the
 //! job's own and their health checks pass, then the job's container starts
+//! (a job without services runs on the runner's network for such jobs, where
+//! containers can't reach each other; on Podman, which can't keep them apart,
+//! it gets a network of its own too)
 //! with the step agent as its entrypoint. The agent is copied in through the
 //! engine's API and spoken to over the container's attached stdin and stdout,
 //! so nothing on this machine is bind-mounted: it works the same when the
 //! runner itself runs in a container. The workspace is a volume of the job's.
 //!
 //! Everything a job creates is labelled with the runner and the job, and
-//! removed by label when the job ends (and at start-up, for what a crash left).
+//! removed by label when the job ends (and at start-up, for what a crash left,
+//! the shared network included).
 
 use std::collections::HashMap;
 use std::future::Future;
@@ -43,6 +47,8 @@ use crate::functions::Functions;
 use crate::transfer::{JobRef, Outgoing, Transfers};
 use forgust_runner_protocol::job::MAX_FUNCTIONS;
 
+/// The bridge option that turns off traffic between a network's containers.
+const ICC: &str = "com.docker.network.bridge.enable_icc";
 const LABEL_RUNNER: &str = "dev.forgust.runner";
 const LABEL_JOB: &str = "dev.forgust.job";
 /// After a cancel, how long the agent has to run `when: always` steps.
@@ -54,6 +60,12 @@ pub struct DockerExecutor {
 
 struct Inner {
     docker: Docker,
+    /// The engine can turn off traffic between a network's containers
+    /// (Docker; not Podman), so jobs without services can share one.
+    isolates: bool,
+    /// The jobs' shared network: None until a job needed it, then whether it
+    /// is this runner's own, with traffic between its containers off.
+    shared_net: tokio::sync::Mutex<Option<bool>>,
     cfg: config::Docker,
     runner_id: i64,
     /// The agent's binary, copied into every job.
@@ -76,6 +88,11 @@ impl DockerExecutor {
         }
         .context("connecting to Docker")?;
         let version = docker.version().await.context("Docker isn't reachable (is it running, and may this user use its socket?)")?;
+        // netavark's bridges have no switch for traffic between their containers
+        let podman = version.components.iter().flatten().any(|c| c.name.contains("Podman"));
+        if podman && d.network_mode.is_none() {
+            info!("Podman can't keep a network's containers apart: every job gets a network of its own");
+        }
         let agent_path = match &d.agent {
             Some(p) => p.clone(),
             None => default_agent_path()?,
@@ -98,7 +115,17 @@ impl DockerExecutor {
         let agent_tar = agent_tar(&agent).context("archiving the step agent")?.into();
         let transfers = Arc::new(Transfers::new(cfg).context("preparing the cache directory")?);
         let functions = Arc::new(Functions::new(cfg).context("preparing the functions' directory")?);
-        let inner = Inner { docker, cfg: d.clone(), runner_id: cfg.runner_id, agent_tar, nano_cpus, transfers, functions };
+        let inner = Inner {
+            docker,
+            isolates: !podman,
+            shared_net: Default::default(),
+            cfg: d.clone(),
+            runner_id: cfg.runner_id,
+            agent_tar,
+            nano_cpus,
+            transfers,
+            functions,
+        };
         inner.remove_labelled(&format!("{LABEL_RUNNER}={}", cfg.runner_id)).await;
         Ok(Self { inner: Arc::new(inner) })
     }
@@ -164,6 +191,29 @@ fn agent_tar(agent: &[u8]) -> std::io::Result<Vec<u8>> {
     b.into_inner()
 }
 
+/// Copy the agent's [`agent::OUT_FILE`] of `container` into `out`, through
+/// the archive API (twenty times what the container's stdout moves): it
+/// comes as a tar holding that one file.
+async fn read_out_file(docker: &Docker, container: &str, out: &Outgoing) -> Result<()> {
+    use bollard::query_parameters::DownloadFromContainerOptions;
+    let stream = docker
+        .download_from_container(container, Some(DownloadFromContainerOptions { path: agent::OUT_FILE.to_string() }))
+        .map(|r| r.map_err(std::io::Error::other));
+    let reader = tokio_util::io::SyncIoBridge::new(tokio_util::io::StreamReader::new(stream));
+    let tx = out.sender();
+    tokio::task::spawn_blocking(move || unwrap_one_file(reader, &tx)).await.context("reading the archive")?
+}
+
+/// The content of the one regular file of the tar `r`, in chunks to `tx`.
+/// An archive of anything else is refused. Blocking.
+fn unwrap_one_file(r: impl std::io::Read, tx: &tokio::sync::mpsc::Sender<bytes::Bytes>) -> Result<()> {
+    let mut archive = tar::Archive::new(r);
+    let mut entry = archive.entries()?.next().context("the archive is empty")??;
+    anyhow::ensure!(entry.header().entry_type().is_file(), "the archive holds no file");
+    crate::transfer::copy_chunks(&mut entry, tx)?;
+    Ok(())
+}
+
 fn default_agent_path() -> Result<PathBuf> {
     let exe = std::env::current_exe().context("finding this binary")?;
     Ok(exe.with_file_name("forgust-runner-agent"))
@@ -204,8 +254,11 @@ impl Executor for DockerExecutor {
                     JobResult::failed(FailureReason::JobExecutionTimeout, None)
                 }
             };
-            log.phase(Phase::Cleanup);
-            inner.remove_labelled(&label).await;
+            // the result goes out now: removing a big workspace takes seconds,
+            // and so does sending a shared cache; the slot stays taken until
+            // both are done
+            log.finished(result.clone());
+            futures::join!(inner.remove_labelled(&label), inner.transfers.late_uploads(job.id));
             result
         })
     }
@@ -243,9 +296,16 @@ impl Inner {
         }
 
         let prefix = format!("forgust-job-{}", job.id);
-        let (network, own_network) = match &self.cfg.network_mode {
-            Some(mode) => (mode.clone(), false),
-            None => {
+        // no service to reach by alias: the shared network spares creating and
+        // removing one
+        let shared = match &self.cfg.network_mode {
+            None if job.services.is_empty() && self.isolates => self.shared_network().await?,
+            _ => None,
+        };
+        let (network, own_network) = match (&self.cfg.network_mode, shared) {
+            (Some(mode), _) => (mode.clone(), false),
+            (None, Some(name)) => (name, false),
+            (None, None) => {
                 let name = format!("{prefix}-net");
                 self.docker
                     .create_network(NetworkCreateRequest { name: name.clone(), labels: Some(self.labels(job)), ..Default::default() })
@@ -274,7 +334,48 @@ impl Inner {
             }
         }
 
+        log.phase(Phase::ContainerStart);
         self.run_agent(job, &prefix, &network, &volume, log, &mut cancel).await
+    }
+
+    /// The network of jobs without services: traffic between its containers
+    /// is off, so they reach the outside, not each other. Made by the first
+    /// job that needs it, then kept; None when a network of that name isn't
+    /// this runner's or lets containers talk (made by hand, or left over):
+    /// each job then gets its own.
+    async fn shared_network(&self) -> Result<Option<String>, Failure> {
+        let name = self.shared_network_name();
+        let mut state = self.shared_net.lock().await;
+        if let Some(usable) = *state {
+            return Ok(usable.then_some(name));
+        }
+        let label = (LABEL_RUNNER.to_string(), self.runner_id.to_string());
+        let request = NetworkCreateRequest {
+            name: name.clone(),
+            // the runner's label only: a job's removal leaves it, the start-up sweep doesn't
+            labels: Some(HashMap::from([label.clone()])),
+            options: Some(HashMap::from([(ICC.to_string(), "false".to_string())])),
+            ..Default::default()
+        };
+        let usable = match self.docker.create_network(request).await {
+            Ok(_) => true,
+            Err(bollard::errors::Error::DockerResponseServerError { status_code: 409, .. }) => {
+                let n = self.docker.inspect_network(&name, None).await.map_err(|e| system(format!("inspecting the jobs' network: {e}")))?;
+                let ours = n.labels.unwrap_or_default().get(&label.0) == Some(&label.1)
+                    && n.options.unwrap_or_default().get(ICC).map(String::as_str) == Some("false");
+                if !ours {
+                    warn!(network = %name, "a network of that name isn't this runner's, or lets its containers talk: each job gets its own");
+                }
+                ours
+            }
+            Err(e) => return Err(system(format!("creating the jobs' network: {e}"))),
+        };
+        *state = Some(usable);
+        Ok(usable.then_some(name))
+    }
+
+    fn shared_network_name(&self) -> String {
+        format!("forgust-runner-{}-jobs", self.runner_id)
     }
 
     async fn pull(&self, image: &Image, log: &Log) -> Result<(), Failure> {
@@ -476,7 +577,15 @@ impl Inner {
             ..Default::default()
         };
         let options = CreateContainerOptions { name: Some(name.clone()), ..Default::default() };
-        self.docker.create_container(Some(options), body).await.map_err(|e| system(format!("creating the job's container: {e}")))?;
+        if let Err(e) = self.docker.create_container(Some(options.clone()), body.clone()).await {
+            // the shared network was removed meanwhile (`docker network prune`): made again, once
+            if !(network == self.shared_network_name() && e.to_string().contains("not found")) {
+                return Err(system(format!("creating the job's container: {e}")));
+            }
+            *self.shared_net.lock().await = None;
+            self.shared_network().await?;
+            self.docker.create_container(Some(options), body).await.map_err(|e| system(format!("creating the job's container: {e}")))?;
+        }
         self.docker
             .upload_to_container(
                 &name,
@@ -509,8 +618,9 @@ impl Inner {
         to_agent.send(ToStdin::Line(start)).await.map_err(|_| system("the step agent went away before its job"))?;
 
         let job_ref = JobRef { id: job.id, project_id: job.project.id, token: job.token.clone() };
-        // an outgoing transfer's tar, as it comes: (step id, where it goes)
-        let mut spool: Option<(String, Outgoing)> = None;
+        // an outgoing transfer: its step, and where its tar goes, opened when
+        // the tar comes (data frames, or the agent's file once packed)
+        let mut outgoing: Option<(Step, Option<Outgoing>)> = None;
         let mut transfers: Vec<tokio::task::JoinHandle<()>> = Vec::new();
         let mut pulls = crate::functions::JobPulls::default();
         let mut decoder = Decoder::default();
@@ -537,24 +647,26 @@ impl Inner {
                                         Some((step, Transfer::In)) => {
                                             transfers.push(self.restore(&job_ref, step.clone(), to_agent.clone(), log.clone()));
                                         }
-                                        Some((step, Transfer::Out)) => match self.transfers.outgoing(step) {
-                                            Ok(out) => spool = Some((id, out)),
-                                            Err(e) => warn!(job = %job.id, error = %e, "no spool for a transfer"),
-                                        },
+                                        Some((step, Transfer::Out)) => outgoing = Some((step.clone(), None)),
                                         None => {}
                                     }
                                 }
                                 Ok(Some(AgentFrame::Data(bytes))) => {
                                     // a writer that gave up says why when the tar is whole
-                                    if let Some((_, out)) = &spool {
+                                    if let Some(out) = outgoing.as_mut().and_then(|(step, out)| self.spool(job, step, out)) {
                                         out.write(bytes.into()).await;
                                     }
                                 }
-                                Ok(Some(AgentFrame::Event(FromAgent::Packed { id, files, bytes }))) => {
-                                    let step = job.steps.iter().find(|s| s.id == id).cloned();
-                                    match (spool.take(), step) {
-                                        (Some((sid, f)), Some(step)) if sid == id => {
-                                            transfers.push(self.save(&job_ref, step, f, files, bytes, to_agent.clone(), log.clone()));
+                                Ok(Some(AgentFrame::Event(FromAgent::Packed { id, files, bytes, in_file }))) => {
+                                    let spooled = outgoing.take().filter(|(step, _)| step.id == id).and_then(|(step, mut out)| {
+                                        self.spool(job, &step, &mut out)?;
+                                        Some((step, out?))
+                                    });
+                                    match spooled {
+                                        Some((step, out)) => {
+                                            // the agent's file: read out of its container first
+                                            let from = in_file.then(|| name.clone());
+                                            transfers.push(self.save(&job_ref, step, out, from, files, bytes, to_agent.clone(), log.clone()));
                                         }
                                         // nothing to keep: the step fails (an artifact) or warns (a cache)
                                         _ => {
@@ -567,7 +679,7 @@ impl Inner {
                                     transfers.push(self.fetch(job, &job_ref, &mut pulls, want, to_agent.clone(), log.clone()));
                                 }
                                 // a transfer the agent couldn't pack: what it sent is dropped
-                                Ok(Some(AgentFrame::Event(FromAgent::StepEnded { .. }))) => spool = None,
+                                Ok(Some(AgentFrame::Event(FromAgent::StepEnded { .. }))) => outgoing = None,
                                 Ok(Some(AgentFrame::Event(d @ FromAgent::Done { .. }))) => done = Some(d),
                                 Ok(None) => break,
                                 Err(e) => return Err(system(format!("the step agent sent something unreadable: {e}"))),
@@ -733,21 +845,48 @@ impl Inner {
         })
     }
 
+    /// Open where an outgoing step's tar goes, once: None when it can't be
+    /// (the step then ends with nothing kept, as a broken tar would).
+    fn spool<'a>(&self, job: &Job, step: &Step, out: &'a mut Option<Outgoing>) -> Option<&'a Outgoing> {
+        if out.is_none() {
+            match self.transfers.outgoing(step) {
+                Ok(o) => *out = Some(o),
+                Err(e) => warn!(job = %job.id, error = %e, "no spool for a transfer"),
+            }
+        }
+        out.as_ref()
+    }
+
     /// An outgoing transfer's tar, kept or uploaded; then the verdict.
+    /// `from`: the container whose [`agent::OUT_FILE`] holds the tar, else
+    /// it came as data frames.
     #[allow(clippy::too_many_arguments)]
     fn save(
         &self,
         job: &JobRef,
         step: Step,
         out: Outgoing,
+        from: Option<String>,
         files: u64,
         bytes: u64,
         to_agent: tokio::sync::mpsc::Sender<ToStdin>,
         log: Log,
     ) -> tokio::task::JoinHandle<()> {
-        let (transfers, job) = (self.transfers.clone(), job.clone());
+        let (transfers, job, docker) = (self.transfers.clone(), job.clone(), self.docker.clone());
         tokio::spawn(async move {
-            let ok = transfers.save(&job, &step, out, files, bytes, &log).await;
+            let read = match &from {
+                None => Ok(()),
+                Some(container) => read_out_file(&docker, container, &out).await,
+            };
+            let ok = match read {
+                Ok(()) => transfers.save(&job, &step, out, files, bytes, &log).await,
+                Err(e) => {
+                    log.line(&format!("\x1b[31;1mThe step's files were not read out of the container: {e:#}\x1b[0m"));
+                    drop(out);
+                    // only artifacts fail the job, as a broken stream would
+                    !matches!(step.kind, forgust_runner_protocol::job::StepKind::UploadArtifacts(_))
+                }
+            };
             let _ = to_agent.send(ToStdin::Line(ToAgent::TransferDone { ok, matched_key: None })).await;
         })
     }
@@ -824,5 +963,34 @@ mod tests {
         assert_eq!(with_tag("rust@sha256:abc"), "rust@sha256:abc");
         assert_eq!(sanitize("my db"), "my-db");
         assert_eq!(human(Duration::from_secs(3725)), "1h 2m");
+    }
+
+    #[test]
+    fn the_archive_api_tar_gives_its_file() {
+        let mut b = tar::Builder::new(Vec::new());
+        let body = vec![7u8; 600 * 1024];
+        let mut h = tar::Header::new_gnu();
+        h.set_size(body.len() as u64);
+        h.set_mode(0o600);
+        h.set_cksum();
+        b.append_data(&mut h, "transfer.tar", &body[..]).unwrap();
+        let tar = b.into_inner().unwrap();
+        let (tx, mut rx) = tokio::sync::mpsc::channel(16);
+        unwrap_one_file(&tar[..], &tx).unwrap();
+        drop(tx);
+        let mut got = Vec::new();
+        while let Some(c) = rx.blocking_recv() {
+            got.extend_from_slice(&c);
+        }
+        assert_eq!(got, body);
+
+        let mut d = tar::Builder::new(Vec::new());
+        let mut h = tar::Header::new_gnu();
+        h.set_entry_type(tar::EntryType::Directory);
+        h.set_size(0);
+        h.set_cksum();
+        d.append_data(&mut h, "out/", std::io::empty()).unwrap();
+        let (tx, _rx) = tokio::sync::mpsc::channel(16);
+        assert!(unwrap_one_file(&d.into_inner().unwrap()[..], &tx).is_err());
     }
 }

@@ -139,6 +139,36 @@ impl Write for DataOut {
     }
 }
 
+/// An outgoing tar as [`agent::OUT_FILE`], for the runner to read out of the
+/// environment: root's, so the steps' user can't read or swap it. Removed
+/// when dropped, once the runner answered.
+struct OutFile;
+
+impl OutFile {
+    /// Pack into the file: None when it can't be written (not root, a full
+    /// or read-only disk), the file then removed and the tar to go on stdout.
+    fn pack(ws: &Path, sel: &transfer::Selection) -> Option<(Self, transfer::Packed)> {
+        use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
+        if let Err(e) = std::fs::DirBuilder::new().mode(0o700).create(agent::OUT_DIR)
+            && e.kind() != std::io::ErrorKind::AlreadyExists
+        {
+            return None;
+        }
+        let _ = std::fs::remove_file(agent::OUT_FILE);
+        let f = std::fs::OpenOptions::new().write(true).create_new(true).mode(0o600).open(agent::OUT_FILE).ok()?;
+        // removed on any failure below, by the drop
+        let file = Self;
+        let packed = transfer::pack(ws, sel, std::io::BufWriter::with_capacity(1 << 20, f)).ok()?;
+        Some((file, packed))
+    }
+}
+
+impl Drop for OutFile {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_file(agent::OUT_FILE);
+    }
+}
+
 /// A transfer's tar, from the runner's `Data` lines until `DataEnd`.
 struct DataIn<'a> {
     rx: &'a mpsc::Receiver<Ev>,
@@ -703,10 +733,17 @@ impl Agent {
                     _ => vec![],
                 };
                 let wanted = groups.iter().flat_map(|g| g.paths.iter().map(String::as_str)).collect::<Vec<_>>().join(", ");
-                let mut data = DataOut { out: self.out.clone(), buf: Vec::new() };
-                match transfer::pack(&ws, &transfer::Selection::union(&groups), &mut data) {
+                let sel = transfer::Selection::union(&groups);
+                // a file the runner reads out of the environment, else data
+                // frames on stdout: nothing went to the runner yet either way
+                let (file, packed) = match OutFile::pack(&ws, &sel) {
+                    Some((f, p)) => (Some(f), Ok(p)),
+                    None => (None, transfer::pack(&ws, &sel, &mut DataOut { out: self.out.clone(), buf: Vec::new() })),
+                };
+                match packed {
                     Ok(p) => {
-                        self.out.event(&FromAgent::Packed { id: id.to_owned(), files: p.files, bytes: p.bytes });
+                        let in_file = file.is_some();
+                        self.out.event(&FromAgent::Packed { id: id.to_owned(), files: p.files, bytes: p.bytes, in_file });
                     }
                     Err(e) => {
                         warn(self, format!("Can't pack {wanted}: {e}"));
