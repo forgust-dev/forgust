@@ -47,7 +47,7 @@ async fn reset_token_unregisters_a_forgust_runner(pool: sqlx::PgPool) {
 
     // registered, not yet connected: never contacted (not offline)
     let r = owner.ok_get(&format!("/api/v1/runners/{runner_id}")).await;
-    assert_eq!((r["runner_type"].as_str(), r["status"].as_str()), (Some("forgust"), Some("never_contacted")), "{r}");
+    assert_eq!((r["registered"].as_bool(), r["status"].as_str()), (Some(true), Some("never_contacted")), "{r}");
 
     let task = run(&cfg_path);
     connected(&srv, runner_id).await;
@@ -59,8 +59,8 @@ async fn reset_token_unregisters_a_forgust_runner(pool: sqlx::PgPool) {
 
     // unregistered: no key, no machine, never contacted
     let r = owner.ok_get(&format!("/api/v1/runners/{runner_id}")).await;
-    assert_eq!((r["runner_type"].as_str(), r["status"].as_str()), (Some("gitlab"), Some("never_contacted")), "{r}");
-    assert_eq!(r["managers"], json!([]));
+    assert_eq!((r["registered"].as_bool(), r["status"].as_str()), (Some(false), Some("never_contacted")), "{r}");
+    assert_eq!(r["machine"], json!(null));
     assert_eq!(forgust_db::ci::forgust_runner_key(&srv.state.db, runner_id).await.unwrap(), None);
 
     // the new token registers a new machine
@@ -73,45 +73,6 @@ async fn reset_token_unregisters_a_forgust_runner(pool: sqlx::PgPool) {
     connected(&srv, runner_id).await;
     stop.send(()).unwrap();
     tokio::time::timeout(Duration::from_secs(5), task).await.unwrap().unwrap().unwrap();
-}
-
-#[sqlx::test(migrator = "forgust_db::MIGRATOR")]
-async fn a_reset_forgust_runner_can_become_a_gitlab_runner(pool: sqlx::PgPool) {
-    let srv = TestServer::start(pool).await;
-    let owner = srv.user("alice", false).await;
-    let (_, runner_id, token) = project_runner(&owner, "forgust").await;
-    let _registered = register(&srv, &token).await;
-    let reset = owner.ok_post(&format!("/api/v1/runners/{runner_id}/reset_token"), json!({})).await;
-    let new_token = reset["token"].as_str().unwrap();
-    let (status, v) = Client::new(&srv.base).post("/api/v4/runners/verify", json!({ "token": new_token, "system_id": "s_1" })).await;
-    assert_eq!((status, v["id"].as_i64()), (200, Some(runner_id)));
-}
-
-#[sqlx::test(migrator = "forgust_db::MIGRATOR")]
-async fn the_gitlab_runner_api_refuses_a_forgust_runner(pool: sqlx::PgPool) {
-    let srv = TestServer::start(pool).await;
-    let owner = srv.user("alice", false).await;
-    let (_, runner_id, token) = project_runner(&owner, "forgust").await;
-    let _registered = register(&srv, &token).await;
-    // a token that would match a Forgust runner (its own is spent; say one leaked
-    // in some other way): gitlab-runner still gets nothing
-    sqlx::query("UPDATE ci_runners SET token_hash = $2 WHERE id = $1")
-        .bind(runner_id)
-        .bind(forgust_server::crypto::token_hash(&token))
-        .execute(&srv.state.db)
-        .await
-        .unwrap();
-    let anon = Client::new(&srv.base);
-    for (path, body) in [
-        ("/api/v4/runners/verify", json!({ "token": token, "system_id": "s_1" })),
-        ("/api/v4/jobs/request", json!({ "token": token, "system_id": "s_1" })),
-        ("/api/v4/runners/reset_authentication_token", json!({ "token": token })),
-    ] {
-        let (status, v) = anon.post(path, body).await;
-        assert_eq!(status, 403, "{path}: {v}");
-    }
-    assert_eq!(forgust_db::ci::runner_type(&srv.state.db, runner_id).await.unwrap(), Some(forgust_db::ci::RunnerType::Forgust));
-    assert!(forgust_db::ci::managers(&srv.state.db, runner_id).await.unwrap().iter().all(|m| m.system_id == "forgust-runner"));
 }
 
 #[sqlx::test(migrator = "forgust_db::MIGRATOR")]
@@ -156,7 +117,7 @@ async fn a_refused_registration_keeps_no_new_key(pool: sqlx::PgPool) {
     // a key already there (another config's) is left alone
     forgust_runner::key::RunnerKey::generate().save(&key_path).unwrap();
     let before = std::fs::read(&key_path).unwrap();
-    let err = forgust_runner::register::register(&dir.path().join("config.toml"), &srv.base, "glrt-nope", None).await.unwrap_err();
+    let err = forgust_runner::register::register(&dir.path().join("config.toml"), &srv.base, "fgrt-nope", None).await.unwrap_err();
     assert!(err.to_string().contains("unknown or already used runner token"), "{err}");
     assert_eq!(std::fs::read(&key_path).unwrap(), before);
     let files: Vec<_> = std::fs::read_dir(dir.path()).unwrap().map(|e| e.unwrap().file_name()).collect();

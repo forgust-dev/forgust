@@ -23,13 +23,16 @@ const MAX_STEPS: usize = 256;
 /// GitLab's limit too.
 const MAX_CACHES: usize = 4;
 
-pub fn workflow(source: &str, file: &str) -> Result<Workflow, Errors> {
+/// `builtin`: a workflow Forgust writes itself (built-in Renovate, scanners,
+/// AI review, the Smart View): no `on:` (the server starts it), and the
+/// reports only those upload.
+pub fn workflow(source: &str, file: &str, builtin: bool) -> Result<Workflow, Errors> {
     let with_file = |mut e: Error| {
         e.file = file.to_owned();
         e
     };
     let root = yaml::parse(source).map_err(|e| Errors(vec![with_file(e)]))?;
-    let mut r = Reader { errs: Vec::new() };
+    let mut r = Reader { errs: Vec::new(), builtin };
     let wf = r.workflow(&root, file);
     match wf {
         Some(wf) if r.errs.is_empty() => Ok(wf),
@@ -44,6 +47,7 @@ pub fn workflow(source: &str, file: &str) -> Result<Workflow, Errors> {
 
 struct Reader {
     errs: Vec<Error>,
+    builtin: bool,
 }
 
 fn join(path: &str, key: &str) -> String {
@@ -396,12 +400,8 @@ impl Reader {
         self.keys(
             m,
             "",
-            &["name", "on", "env", "defaults", "jobs"],
-            &[
-                ("concurrency", "comes with the scheduler's cancel rules"),
-                ("permissions", "the job token's rights are fixed for now"),
-                ("run-name", "pipelines are named after their workflow"),
-            ],
+            &["name", "on", "env", "defaults", "jobs", "concurrency"],
+            &[("permissions", "the job token's rights are fixed for now"), ("run-name", "pipelines are named after their workflow")],
             &[
                 ("stages", "there are no stages: order jobs with `needs:`"),
                 ("variables", "use `env:`"),
@@ -416,6 +416,7 @@ impl Reader {
 
         let on = match get(m, "on") {
             Some(n) => self.triggers(n),
+            None if self.builtin => Triggers::default(),
             None => {
                 self.err(root.pos, "", "add `on:` with the events that start this workflow, e.g. `on: push`");
                 Triggers::default()
@@ -423,6 +424,7 @@ impl Reader {
         };
         let env = get(m, "env").map(|n| self.env(n, "env")).unwrap_or_default();
         let defaults = get(m, "defaults").map(|n| self.defaults(n)).unwrap_or_default();
+        let concurrency = get(m, "concurrency").and_then(|n| self.concurrency(n, "concurrency", true));
 
         let mut jobs = IndexMap::new();
         match get(m, "jobs") {
@@ -449,7 +451,8 @@ impl Reader {
             }
         }
         self.check_needs(&jobs);
-        Some(Workflow { file: file.to_owned(), name, on, env, defaults, jobs })
+        self.check_on_stop(&jobs);
+        Some(Workflow { file: file.to_owned(), name, on, env, defaults, concurrency, jobs })
     }
 
     fn defaults(&mut self, n: &Node) -> Defaults {
@@ -544,13 +547,11 @@ impl Reader {
                 "push" => t.push = self.ref_filter(v, &path, true),
                 "tag" => t.tag = self.ref_filter(v, &path, false),
                 "merge_request" => t.merge_request = self.mr_filter(v, &path),
-                // checked, then refused: nothing creates these events yet
                 "schedule" => {
                     t.schedule = self.schedule(v, &path);
                     if t.schedule.is_empty() {
                         self.err(pos, &path, "add the times, e.g. `schedule: [{ cron: \"0 3 * * *\" }]`");
                     }
-                    self.errs.push(Error::unsupported(pos, &path, "`schedule` (workflows on a schedule come in a later milestone)"));
                 }
                 "manual" => t.manual = self.manual(v, &path),
                 "workflow" => {
@@ -638,27 +639,39 @@ impl Reader {
         })
     }
 
-    fn schedule(&mut self, n: &Node, path: &str) -> Vec<String> {
+    fn schedule(&mut self, n: &Node, path: &str) -> Vec<Cron> {
         let Some(items) = self.seq(n, path) else { return vec![] };
         let mut out = Vec::new();
         for (i, item) in items.iter().enumerate() {
             let at = format!("{path}[{i}]");
-            let cron = match &item.value {
+            let (cron, timezone) = match &item.value {
                 Value::Map(m) => {
-                    self.keys(m, &at, &["cron"], &[], &[]);
-                    match get(m, "cron") {
+                    self.keys(m, &at, &["cron", "timezone"], &[], &[]);
+                    let cron = match get(m, "cron") {
                         Some(c) => self.string(c, &join(&at, "cron")),
                         None => {
                             self.err(item.pos, &at, "add `cron:`");
                             None
                         }
-                    }
+                    };
+                    let tz = match get(m, "timezone") {
+                        Some(z) => match self.string(z, &join(&at, "timezone")) {
+                            Some(z) if z.parse::<chrono_tz::Tz>().is_ok() => Some(z),
+                            Some(z) => {
+                                self.err(item.pos, &join(&at, "timezone"), format!("unknown time zone `{z}`, e.g. `Europe/Paris`"));
+                                None
+                            }
+                            None => None,
+                        },
+                        None => Some("UTC".to_owned()),
+                    };
+                    (cron, tz)
                 }
-                _ => self.string(item, &at),
+                _ => (self.string(item, &at), Some("UTC".to_owned())),
             };
-            if let Some(cron) = cron {
+            if let (Some(cron), Some(timezone)) = (cron, timezone) {
                 match crate::trigger::check_cron(&cron) {
-                    Ok(()) => out.push(cron),
+                    Ok(()) => out.push(Cron { cron, timezone }),
                     Err(e) => self.err(item.pos, &at, e),
                 }
             }
@@ -756,6 +769,8 @@ impl Reader {
                 "name",
                 "needs",
                 "if",
+                "paths",
+                "paths-ignore",
                 "when",
                 "start-in",
                 "allow-failure",
@@ -772,16 +787,16 @@ impl Reader {
                 "after",
                 "artifacts",
                 "cache",
+                "coverage",
+                "outputs",
+                "environment",
+                "id-tokens",
+                "pages",
+                "release",
+                "concurrency",
+                "manual-confirmation",
             ],
             &[
-                ("coverage", "a coverage regex comes later; `artifacts.reports.coverage` reads Cobertura and JaCoCo files"),
-                ("environment", "environments come in a later milestone"),
-                ("pages", "comes in a later milestone"),
-                ("release", "comes in a later milestone"),
-                ("id-tokens", "comes in a later milestone"),
-                ("resource-group", "comes with `concurrency`"),
-                ("concurrency", "comes with the scheduler's cancel rules"),
-                ("outputs", "job outputs come in a later milestone"),
                 ("uses", "reusable workflows come after v1"),
                 ("permissions", "the job token's rights are fixed for now"),
                 ("defaults", "set `defaults:` on the workflow"),
@@ -796,6 +811,11 @@ impl Reader {
                 ("stage", "there are no stages: order jobs with `needs:`"),
                 ("variables", "use `env:`"),
                 ("tags", "use `runs-on:`"),
+                ("changes", "use `paths:` (and `paths-ignore:`)"),
+                ("manual_confirmation", "write `manual-confirmation`"),
+                ("resource_group", "use `concurrency: { group: NAME }`"),
+                ("resource-group", "use `concurrency: { group: NAME }`"),
+                ("interruptible", "use the workflow's `concurrency: { group, cancel-in-progress: true }`"),
                 ("rules", "use `if:`"),
                 ("only", "use `if:` or the workflow's `on:`"),
                 ("except", "use `if:` or the workflow's `on:`"),
@@ -807,19 +827,26 @@ impl Reader {
         let name = get(m, "name").and_then(|v| self.text(v, &join(path, "name"), true));
         let mut needs = Vec::new();
         let mut needs_no_artifacts = Vec::new();
+        let mut needs_optional = Vec::new();
         if let Some(v) = get(m, "needs") {
-            for (s, artifacts) in self.needs(v, &join(path, "needs")) {
+            for (s, artifacts, optional) in self.needs(v, &join(path, "needs")) {
                 if needs.iter().any(|(x, _): &(String, Pos)| *x == s) {
                     self.err(v.pos, &join(path, "needs"), format!("`{s}` is listed twice"));
                 } else {
                     if !artifacts {
                         needs_no_artifacts.push(s.clone());
                     }
+                    if optional {
+                        needs_optional.push(s.clone());
+                    }
                     needs.push((s, v.pos));
                 }
             }
         }
         let condition = get(m, "if").and_then(|v| self.condition(v, &join(path, "if"), true));
+        self.exclusive(m, path, "paths", "paths-ignore");
+        let paths = self.patterns(m, "paths", path);
+        let paths_ignore = self.patterns(m, "paths-ignore", path);
 
         let start_in = get(m, "start-in").and_then(|v| self.duration_secs(v, &join(path, "start-in")));
         let mut when = JobWhen::OnSuccess;
@@ -901,6 +928,10 @@ impl Reader {
         let services = get(m, "services").map(|v| self.services(v, &join(path, "services"))).unwrap_or_default();
         let env = get(m, "env").map(|v| self.env(v, &join(path, "env"))).unwrap_or_default();
         let checkout = get(m, "checkout").map(|v| self.checkout(v, &join(path, "checkout"))).unwrap_or_default();
+        let coverage = get(m, "coverage").and_then(|v| self.coverage(v, &join(path, "coverage")));
+        let outputs = get(m, "outputs").map(|v| self.env(v, &join(path, "outputs"))).unwrap_or_default();
+        let environment = get(m, "environment").and_then(|v| self.environment(v, &join(path, "environment")));
+        let id_tokens = get(m, "id-tokens").map(|v| self.id_tokens(v, &join(path, "id-tokens"))).unwrap_or_default();
 
         let steps = match get(m, "steps") {
             Some(v) => self.steps(v, &join(path, "steps")),
@@ -920,7 +951,37 @@ impl Reader {
             }
         }
 
-        let artifacts = get(m, "artifacts").and_then(|v| self.artifacts(v, &join(path, "artifacts")));
+        let mut artifacts = get(m, "artifacts").and_then(|v| self.artifacts(v, &join(path, "artifacts")));
+        let pages = get(m, "pages").and_then(|v| self.pages(v, &join(path, "pages")));
+        // the site's folder is kept with the job's artifacts, as GitLab does
+        if let Some(dir) = &pages {
+            let at = get(m, "pages").map_or(pos, |v| v.pos);
+            let text = Text { value: dir.clone(), pos: at, path: join(path, "pages") };
+            match &mut artifacts {
+                Some(a) if a.paths.iter().any(|p| p.value.trim_end_matches('/') == dir) => {}
+                Some(a) => a.paths.push(text),
+                None => {
+                    artifacts = Some(ArtifactsSpec {
+                        pos: at,
+                        paths: vec![text],
+                        exclude: vec![],
+                        when: OnOutcome::Success,
+                        expire_in: None,
+                        reports: vec![],
+                    })
+                }
+            }
+        }
+        let release = get(m, "release").and_then(|v| self.release(v, &join(path, "release")));
+        let concurrency = get(m, "concurrency").and_then(|v| self.concurrency(v, &join(path, "concurrency"), false));
+        let manual_confirmation = get(m, "manual-confirmation").and_then(|v| {
+            let at = join(path, "manual-confirmation");
+            let text = self.string(v, &at)?;
+            if when != JobWhen::Manual {
+                self.err(v.pos, &at, "it's asked before a manual job runs: add `when: manual`");
+            }
+            Some(text)
+        });
         let caches = match get(m, "cache") {
             None => vec![],
             Some(v) => match &v.value {
@@ -940,6 +1001,9 @@ impl Reader {
             name,
             needs,
             needs_no_artifacts,
+            needs_optional,
+            paths,
+            paths_ignore,
             condition,
             when,
             allow_failure,
@@ -955,11 +1019,20 @@ impl Reader {
             after,
             artifacts,
             caches,
+            coverage,
+            outputs,
+            environment,
+            id_tokens,
+            pages,
+            release,
+            concurrency,
+            manual_confirmation,
         })
     }
 
     /// `needs:` items: a job's key, or `{ job, artifacts }`.
-    fn needs(&mut self, n: &Node, path: &str) -> Vec<(String, bool)> {
+    /// (job, its artifacts too, optional)
+    fn needs(&mut self, n: &Node, path: &str) -> Vec<(String, bool, bool)> {
         let items: Vec<&Node> = match &n.value {
             Value::Seq(s) => s.iter().collect(),
             _ => vec![n],
@@ -969,17 +1042,18 @@ impl Reader {
             let at = format!("{path}[{i}]");
             match &item.value {
                 Value::Map(m) => {
-                    self.keys(m, &at, &["job", "artifacts"], &[], &[("optional", "every job in `needs` must exist")]);
+                    self.keys(m, &at, &["job", "artifacts", "optional"], &[], &[]);
                     let Some(job) = get(m, "job").and_then(|j| self.string(j, &join(&at, "job"))) else {
                         self.err(item.pos, &at, "add `job:`, the job to wait for");
                         continue;
                     };
                     let artifacts = get(m, "artifacts").and_then(|a| self.bool(a, &join(&at, "artifacts"))).unwrap_or(true);
-                    out.push((job, artifacts));
+                    let optional = get(m, "optional").and_then(|o| self.bool(o, &join(&at, "optional"))).unwrap_or(false);
+                    out.push((job, artifacts, optional));
                 }
                 _ => {
                     if let Some(s) = self.string(item, &at) {
-                        out.push((s, true));
+                        out.push((s, true, false));
                     }
                 }
             }
@@ -1060,23 +1134,18 @@ impl Reader {
         if let Some(r) = get(m, "reports") {
             let at = join(path, "reports");
             if let Some(rm) = self.map(r, &at) {
-                self.keys(
-                    rm,
-                    &at,
-                    &forgust_runner_protocol::job::WORKFLOW_REPORTS.iter().map(|(key, _, _)| *key).collect::<Vec<_>>(),
-                    &[
-                        ("codequality", "comes later"),
-                        ("sast", "comes later"),
-                        ("dependency-scanning", "comes later"),
-                        ("container-scanning", "comes later"),
-                        ("secret-detection", "comes later"),
-                        ("cyclonedx", "comes later"),
-                        ("metrics", "comes later"),
-                        ("terraform", "comes later"),
-                    ],
-                    &[("coverage_report", "write `coverage:`, a list of Cobertura or JaCoCo files")],
-                );
-                for (key, file_type, _) in forgust_runner_protocol::job::WORKFLOW_REPORTS {
+                let kinds: Vec<&(&str, &str, &str)> = {
+                    use forgust_runner_protocol::job::{BUILTIN_REPORTS, WORKFLOW_REPORTS};
+                    WORKFLOW_REPORTS.iter().chain(if self.builtin { BUILTIN_REPORTS } else { &[] }).collect()
+                };
+                let known: Vec<&str> = kinds.iter().map(|(key, _, _)| *key).collect();
+                let later: Vec<(&str, &str)> = ["codequality", "cyclonedx", "metrics", "terraform"]
+                    .into_iter()
+                    .filter(|k| !known.contains(k))
+                    .map(|k| (k, "comes later"))
+                    .collect();
+                self.keys(rm, &at, &known, &later, &[("coverage_report", "write `coverage:`, a list of Cobertura or JaCoCo files")]);
+                for (key, file_type, _) in kinds {
                     if let Some(v) = get(rm, key) {
                         let paths = self.rel_paths(v, &join(&at, key));
                         if !paths.is_empty() {
@@ -1184,17 +1253,18 @@ impl Reader {
     fn retry(&mut self, n: &Node, path: &str) -> Retry {
         match &n.value {
             Value::Map(m) => {
-                self.keys(m, path, &["max", "when"], &[], &[]);
+                self.keys(m, path, &["max", "when", "exit-codes"], &[], &[("exit_codes", "write `exit-codes`")]);
                 let max = get(m, "max").and_then(|v| self.uint(v, &join(path, "max"), 2)).unwrap_or(0) as u8;
+                let exit_codes = get(m, "exit-codes").and_then(|v| self.exit_codes(v, &join(path, "exit-codes"))).unwrap_or_default();
                 let when = get(m, "when").and_then(|v| self.strings(v, &join(path, "when"))).unwrap_or_default();
                 for w in &when {
                     if !RETRY_REASONS.contains(&w.as_str()) {
                         self.err(n.pos, &join(path, "when"), format!("unknown reason `{w}`; reasons are {}", RETRY_REASONS.join(", ")));
                     }
                 }
-                Retry { max, when }
+                Retry { max, when, exit_codes }
             }
-            _ => Retry { max: self.uint(n, path, 2).unwrap_or(0) as u8, when: vec![] },
+            _ => Retry { max: self.uint(n, path, 2).unwrap_or(0) as u8, when: vec![], exit_codes: vec![] },
         }
     }
 
@@ -1422,23 +1492,220 @@ impl Reader {
         Some(h)
     }
 
-    fn checkout(&mut self, n: &Node, path: &str) -> CheckoutSpec {
-        match &n.value {
-            Value::Bool(enabled) => CheckoutSpec { enabled: *enabled, depth: None },
+    /// GitLab's `environment:`: a name, or `{ name, url, action, on-stop, auto-stop-in, deployment-tier }`.
+    fn environment(&mut self, n: &Node, path: &str) -> Option<EnvironmentSpec> {
+        const ACTIONS: &[&str] = &["start", "prepare", "stop", "verify", "access"];
+        const TIERS: &[&str] = &["production", "staging", "testing", "development", "other"];
+        let Value::Map(m) = &n.value else {
+            let name = self.text(n, path, true)?;
+            return Some(EnvironmentSpec {
+                pos: n.pos,
+                name,
+                url: None,
+                action: "start".into(),
+                on_stop: None,
+                auto_stop_in: None,
+                deployment_tier: None,
+            });
+        };
+        self.keys(
+            m,
+            path,
+            &["name", "url", "action", "on-stop", "auto-stop-in", "deployment-tier"],
+            &[("kubernetes", "comes later")],
+            &[("on_stop", "write `on-stop`"), ("auto_stop_in", "write `auto-stop-in`"), ("deployment_tier", "write `deployment-tier`")],
+        );
+        let Some(name) = get(m, "name") else {
+            self.err(n.pos, path, "add the environment's `name`");
+            return None;
+        };
+        let name = self.text(name, &join(path, "name"), true)?;
+        let url = get(m, "url").and_then(|v| self.text(v, &join(path, "url"), true));
+        let mut pick = |key: &str, allowed: &[&str]| -> Option<String> {
+            let v = get(m, key)?;
+            let s = self.string(v, &join(path, key))?;
+            if allowed.contains(&s.as_str()) {
+                Some(s)
+            } else {
+                self.err(v.pos, &join(path, key), format!("unknown `{s}`: use {}", allowed.join(", ")));
+                None
+            }
+        };
+        let action = pick("action", ACTIONS).unwrap_or_else(|| "start".into());
+        let deployment_tier = pick("deployment-tier", TIERS);
+        let on_stop = get(m, "on-stop").and_then(|v| self.string(v, &join(path, "on-stop")));
+        let auto_stop_in = get(m, "auto-stop-in").and_then(|v| {
+            self.duration_secs(v, &join(path, "auto-stop-in"))?;
+            scalar(v)
+        });
+        Some(EnvironmentSpec { pos: n.pos, name, url, action, on_stop, auto_stop_in, deployment_tier })
+    }
+
+    /// `id-tokens: { NAME: { aud: … } }`: one audience or a list.
+    fn id_tokens(&mut self, n: &Node, path: &str) -> Vec<(String, Vec<String>)> {
+        let Some(m) = self.map(n, path) else { return vec![] };
+        let mut out = Vec::new();
+        for (k, v) in m {
+            let at = join(path, &k.name);
+            if !valid_env_name(&k.name) {
+                self.err(k.pos, &at, "a variable name: letters, digits and `_`, not starting with a digit");
+                continue;
+            }
+            let Some(tm) = self.map(v, &at) else { continue };
+            self.keys(tm, &at, &["aud"], &[], &[]);
+            match get(tm, "aud").and_then(|a| self.strings(a, &join(&at, "aud"))) {
+                Some(aud) if !aud.is_empty() && aud.iter().all(|a| !a.trim().is_empty()) => out.push((k.name.clone(), aud)),
+                Some(_) => self.err(v.pos, &join(&at, "aud"), "an audience can't be empty"),
+                None if get(tm, "aud").is_none() => self.err(v.pos, &at, "add `aud:`, who the token is for"),
+                None => {}
+            }
+        }
+        out
+    }
+
+    /// `concurrency:` a group's name, or `{ group, cancel-in-progress }`
+    /// (the workflow's only: a job's group is a resource group).
+    fn concurrency(&mut self, n: &Node, path: &str, workflow: bool) -> Option<Concurrency> {
+        let (group, cancel_in_progress) = match &n.value {
             Value::Map(m) => {
-                self.keys(
-                    m,
-                    path,
-                    &["depth"],
-                    &[("lfs", "Git LFS comes in a later milestone"), ("submodules", "comes in a later milestone")],
-                    &[],
-                );
-                let depth = get(m, "depth").and_then(|v| self.uint(v, &join(path, "depth"), u64::from(u32::MAX))).map(|d| d as u32);
-                // depth 0: the full history, as on GitHub
-                CheckoutSpec { enabled: true, depth: depth.filter(|d| *d > 0) }
+                let known: &[&str] = if workflow { &["group", "cancel-in-progress"] } else { &["group"] };
+                let later: &[(&str, &str)] =
+                    if workflow { &[] } else { &[("cancel-in-progress", "on a job comes later: set it on the workflow's `concurrency`")] };
+                self.keys(m, path, known, later, &[("cancel_in_progress", "write `cancel-in-progress`")]);
+                let Some(g) = get(m, "group") else {
+                    self.err(n.pos, path, "add the `group`, e.g. `group: deploy-${{ ref }}`");
+                    return None;
+                };
+                let cancel = if workflow {
+                    get(m, "cancel-in-progress").and_then(|v| self.bool(v, &join(path, "cancel-in-progress")))
+                } else {
+                    None
+                };
+                (self.text(g, &join(path, "group"), true)?, cancel.unwrap_or(false))
+            }
+            _ => (self.text(n, path, true)?, false),
+        };
+        if group.value.trim().is_empty() {
+            self.err(n.pos, path, "the group's name is empty");
+            return None;
+        }
+        Some(Concurrency { group, cancel_in_progress })
+    }
+
+    /// `pages: true`, or `{ publish: dir }`: the folder served (`public` by default).
+    fn pages(&mut self, n: &Node, path: &str) -> Option<String> {
+        let dir = match &n.value {
+            Value::Bool(true) => "public".to_owned(),
+            Value::Bool(false) => return None,
+            Value::Map(m) => {
+                self.keys(m, path, &["publish"], &[("path-prefix", "comes later"), ("expire-in", "comes later")], &[]);
+                match get(m, "publish") {
+                    Some(p) => self.string(p, &join(path, "publish"))?,
+                    None => "public".to_owned(),
+                }
             }
             _ => {
-                self.err(n.pos, path, "expected true, false or `{ depth: N }`");
+                self.err(n.pos, path, "expected true, or `{ publish: dir }`");
+                return None;
+            }
+        };
+        let dir = dir.trim().trim_start_matches("./").trim_end_matches('/').to_owned();
+        if dir.is_empty() || dir.starts_with('/') || dir.split('/').any(|s| s == "..") {
+            self.err(n.pos, path, "a folder of the workspace");
+            return None;
+        }
+        Some(dir)
+    }
+
+    /// GitLab's `release:`, in kebab-case.
+    fn release(&mut self, n: &Node, path: &str) -> Option<ReleaseSpec> {
+        let m = self.map(n, path)?;
+        self.keys(
+            m,
+            path,
+            &["tag-name", "tag-message", "name", "description", "ref", "released-at", "assets"],
+            &[("milestones", "comes later")],
+            &[("tag_name", "write `tag-name`"), ("tag_message", "write `tag-message`"), ("released_at", "write `released-at`")],
+        );
+        let text = |s: &mut Self, key: &str| get(m, key).and_then(|v| s.text(v, &join(path, key), true));
+        let Some(tag_name) = text(self, "tag-name") else {
+            if get(m, "tag-name").is_none() {
+                self.err(n.pos, path, "add `tag-name`, e.g. `tag-name: ${{ ref }}`");
+            }
+            return None;
+        };
+        let mut links = Vec::new();
+        if let Some(assets) = get(m, "assets") {
+            let at = join(path, "assets");
+            if let Some(am) = self.map(assets, &at) {
+                self.keys(am, &at, &["links"], &[], &[]);
+                let lat = join(&at, "links");
+                for (i, l) in get(am, "links").and_then(|l| self.seq(l, &lat)).unwrap_or_default().iter().enumerate() {
+                    let p = format!("{lat}[{i}]");
+                    let Some(lm) = self.map(l, &p) else { continue };
+                    self.keys(lm, &p, &["name", "url", "filepath", "link-type"], &[], &[("link_type", "write `link-type`")]);
+                    let (Some(name), Some(url)) = (get(lm, "name"), get(lm, "url")) else {
+                        self.err(l.pos, &p, "a link has a `name` and a `url`");
+                        continue;
+                    };
+                    let (Some(name), Some(url)) = (self.text(name, &join(&p, "name"), true), self.text(url, &join(&p, "url"), true)) else {
+                        continue;
+                    };
+                    let filepath = get(lm, "filepath").and_then(|v| self.text(v, &join(&p, "filepath"), true));
+                    let link_type = get(lm, "link-type").and_then(|v| self.string(v, &join(&p, "link-type")));
+                    links.push(ReleaseLinkSpec { name, url, filepath, link_type });
+                }
+            }
+        }
+        Some(ReleaseSpec {
+            tag_name,
+            tag_message: text(self, "tag-message"),
+            name: text(self, "name"),
+            description: text(self, "description"),
+            git_ref: text(self, "ref"),
+            released_at: text(self, "released-at"),
+            links,
+        })
+    }
+
+    /// `submodules: true | false | recursive`, as `actions/checkout` takes it.
+    fn submodules(&mut self, n: &Node, path: &str) -> Option<forgust_runner_protocol::job::Submodules> {
+        match forgust_runner_protocol::job::Submodules::parse(scalar(n).as_deref().unwrap_or_default()) {
+            Ok(s) => s,
+            Err(e) => {
+                self.err(n.pos, path, e);
+                None
+            }
+        }
+    }
+
+    /// GitLab's `coverage: '/regex/'`, checked.
+    fn coverage(&mut self, n: &Node, path: &str) -> Option<String> {
+        let s = self.string(n, path)?;
+        let Some(body) = s.strip_prefix('/').and_then(|b| b.strip_suffix('/')).filter(|b| !b.is_empty()) else {
+            self.err(n.pos, path, "write the pattern between slashes, e.g. `/Coverage: (\\d+\\.\\d+)%/`");
+            return None;
+        };
+        if let Err(e) = regex::RegexBuilder::new(body).size_limit(1 << 20).build() {
+            self.err(n.pos, path, format!("not a valid pattern: {e}"));
+            return None;
+        }
+        Some(s)
+    }
+
+    fn checkout(&mut self, n: &Node, path: &str) -> CheckoutSpec {
+        match &n.value {
+            Value::Bool(enabled) => CheckoutSpec { enabled: *enabled, ..Default::default() },
+            Value::Map(m) => {
+                self.keys(m, path, &["depth", "lfs", "submodules"], &[], &[]);
+                let depth = get(m, "depth").and_then(|v| self.uint(v, &join(path, "depth"), u64::from(u32::MAX))).map(|d| d as u32);
+                let lfs = get(m, "lfs").and_then(|v| self.bool(v, &join(path, "lfs"))).unwrap_or(false);
+                let submodules = get(m, "submodules").and_then(|v| self.submodules(v, &join(path, "submodules")));
+                // depth 0: the full history, as on GitHub
+                CheckoutSpec { enabled: true, depth: depth.filter(|d| *d > 0), lfs, submodules }
+            }
+            _ => {
+                self.err(n.pos, path, "expected true, false or `{ depth: N, lfs: true, submodules: true }`");
                 CheckoutSpec::default()
             }
         }
@@ -1560,6 +1827,24 @@ impl Reader {
 
     // ---- the job graph
 
+    /// An environment's `on-stop` is a job of the workflow that stops it.
+    fn check_on_stop(&mut self, jobs: &IndexMap<String, Job>) {
+        for job in jobs.values() {
+            let Some(env) = &job.environment else { continue };
+            let Some(stop) = &env.on_stop else { continue };
+            let path = format!("jobs.{}.environment.on-stop", job.key);
+            match jobs.get(stop).and_then(|j| j.environment.as_ref()) {
+                None if !jobs.contains_key(stop) => self.err(env.pos, &path, format!("no job `{stop}` in this workflow")),
+                Some(e) if e.action == "stop" && e.name.value == env.name.value => {}
+                _ => self.err(
+                    env.pos,
+                    &path,
+                    format!("`{stop}` must stop this environment: `environment: {{ name: {}, action: stop }}`", env.name.value),
+                ),
+            }
+        }
+    }
+
     fn check_needs(&mut self, jobs: &IndexMap<String, Job>) {
         let names: Vec<&str> = jobs.keys().map(String::as_str).collect();
         for job in jobs.values() {
@@ -1661,5 +1946,50 @@ mod tests {
         assert_eq!(suggest("rn", &["run", "uses"]), Some("run"));
         assert_eq!(suggest("needz", &["needs", "name"]), Some("needs"));
         assert_eq!(suggest("xyzzy", &["run"]), None);
+    }
+
+    #[test]
+    fn builtin_reports_only_in_forgusts_own_workflows() {
+        let job = "jobs:\n  scan:\n    image: alpine\n    steps: [{ run: scan }]\n    artifacts:\n      reports:\n        ai_review: review.json\n";
+        // a repository's workflow can't upload a report the server trusts
+        let e = workflow(&format!("on: push\n{job}"), "ci.yml", false).unwrap_err().to_string();
+        assert!(e.contains("ai_review"), "{e}");
+        // Forgust's own: no `on:`, and the report kept
+        let wf = workflow(job, "ai_review", true).unwrap_or_else(|e| panic!("{e}"));
+        let reports = &wf.jobs["scan"].artifacts.as_ref().unwrap().reports;
+        assert_eq!(reports.len(), 1);
+        assert_eq!(reports[0].0, "ai_review");
+        // security reports a repository's workflow uploads, as `.gitlab-ci.yml` does
+        let wf = workflow(
+            "on: push\njobs:\n  s:\n    image: a\n    steps: [{ run: x }]\n    artifacts: { reports: { sast: r.json, secret-detection: s.json } }\n",
+            "ci.yml",
+            false,
+        )
+        .unwrap_or_else(|e| panic!("{e}"));
+        let types: Vec<&str> = wf.jobs["s"].artifacts.as_ref().unwrap().reports.iter().map(|(t, _)| t.as_str()).collect();
+        assert_eq!(types, ["sast", "secret_detection"]);
+        let e = workflow(
+            "on: push\njobs:\n  s:\n    image: a\n    steps: [{ run: x }]\n    artifacts: { reports: { codequality: r.json } }\n",
+            "ci.yml",
+            false,
+        )
+        .unwrap_err()
+        .to_string();
+        assert!(e.contains("comes later"), "{e}");
+        assert!(workflow(job, "x", false).unwrap_err().to_string().contains("add `on:`"));
+    }
+
+    #[test]
+    fn coverage_and_lfs() {
+        let src = |job: &str| format!("on: push\njobs:\n  t:\n    image: a\n    steps: [{{ run: x }}]\n{job}");
+        let wf = workflow(&src("    coverage: '/Total: (\\d+)%/'\n    checkout: { depth: 5, lfs: true }\n"), "ci.yml", false)
+            .unwrap_or_else(|e| panic!("{e}"));
+        let t = &wf.jobs["t"];
+        assert_eq!(t.coverage.as_deref(), Some("/Total: (\\d+)%/"));
+        assert_eq!((t.checkout.depth, t.checkout.lfs), (Some(5), true));
+        let e = workflow(&src("    coverage: 'Total'\n"), "ci.yml", false).unwrap_err().to_string();
+        assert!(e.contains("between slashes"), "{e}");
+        let e = workflow(&src("    coverage: '/(unclosed/'\n"), "ci.yml", false).unwrap_err().to_string();
+        assert!(e.contains("not a valid pattern"), "{e}");
     }
 }

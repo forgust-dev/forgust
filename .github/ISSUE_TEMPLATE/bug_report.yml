@@ -13,7 +13,7 @@ body:
     id: steps
     attributes:
       label: Steps to reproduce
-      description: For CI problems, the smallest `.gitlab-ci.yml` that shows it.
+      description: For CI problems, the smallest workflow that shows it.
     validations:
       required: true
   - type: input
@@ -30,7 +30,7 @@ body:
     id: setup
     attributes:
       label: Setup
-      description: How you run it (image, binary), Postgres version, local disk or S3, gitlab-runner version and executor if CI is involved.
+      description: How you run it (image, binary), Postgres version, local disk or S3, forgust-runner version and executor if CI is involved.
   - type: textarea
     id: logs
     attributes:

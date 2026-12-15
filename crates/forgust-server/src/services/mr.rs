@@ -865,6 +865,13 @@ pub async fn set_open(state: &AppState, principal: &Principal, p: &Project, mr: 
         {
             tracing::warn!(mr = mr.id, error = %e, "reopened merge request: no version for its current head");
         }
+        // as at the merge request's opening: only for who may run its source branch's pipelines
+        if let Some(u) = user
+            && crate::ci::may_run(state, principal, p, &mr.source_branch, false).await.unwrap_or(false)
+            && let Err(e) = crate::ci::on_merge_request_reopened(state, p.id, mr, u).await
+        {
+            tracing::warn!(mr = mr.id, error = %e, "reopened merge request: its workflows not started");
+        }
     } else if let Err(e) =
         super::merge_train::drop_mr(state, p, mr.id, "removed this merge request from the merge train: it was closed").await
     {

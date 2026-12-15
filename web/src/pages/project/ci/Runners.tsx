@@ -3,7 +3,7 @@ import { Link, useLocation } from "react-router-dom";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Lock, Pencil, Plus, Server, Trash2 } from "lucide-react";
 import { api, bytes, timeAgo, type S } from "../../../api/client";
-import { AS_TYPED, Section, ErrorBox, Field, FilterTabs, NewSecret, Q, StateBadge, levelName } from "../../../components/ui";
+import { AS_TYPED, Section, ErrorBox, Field, NewSecret, Q, StateBadge, levelName } from "../../../components/ui";
 import { EmptyRow } from "../../../components/settings";
 import { FormActions, FormDialog, useJustAdded } from "../../../components/FormDialog";
 import { useToast } from "../../../shell/toast";
@@ -22,19 +22,12 @@ export function RunnerStatus({ r }: { r: S["RunnerDto"] }) {
   );
 }
 
-/** Forgust runner or GitLab Runner; a runner never used yet can become either. */
-export function RunnerType({ r }: { r: S["RunnerDto"] }) {
-  if (r.runner_type === "forgust") return <span className="badge">Forgust runner</span>;
-  if (!r.contacted_at) return null;
-  return <span className="badge">GitLab Runner</span>;
-}
-
 export function runnerIcon(r: S["RunnerDto"]) {
   return r.status === "online" ? "st-success" : r.status === "paused" ? "st-manual" : "st-skipped";
 }
 
-/** Jobs at once it runs, used of total (a Forgust runner's machine, connected). */
-export function slotsOf(m: S["ManagerDto"]) {
+/** Jobs at once it runs, used of total (a machine, connected). */
+export function slotsOf(m: S["MachineDto"]) {
   const ex = m.executors ?? [];
   if (!ex.length) return null;
   const total = ex.reduce((n, e) => n + e.slots_total, 0);
@@ -42,15 +35,8 @@ export function slotsOf(m: S["ManagerDto"]) {
   return { used: total - free, total, kinds: ex.map((e) => e.kind).join(", ") };
 }
 
-/** One machine of a runner, on a line. */
-export function ManagerLine({ r, m }: { r: S["RunnerDto"]; m: S["ManagerDto"] }) {
-  if (r.runner_type !== "forgust") {
-    return (
-      <>
-        {m.system_id} · {m.version || "?"} {m.executor && `· ${m.executor}`} {m.platform && `· ${m.platform}/${m.architecture}`} · {timeAgo(m.contacted_at)}
-      </>
-    );
-  }
+/** A runner's machine, on a line. */
+export function MachineLine({ m }: { m: S["MachineDto"] }) {
   const slots = slotsOf(m);
   return (
     <>
@@ -69,41 +55,22 @@ export function ManagerLine({ r, m }: { r: S["RunnerDto"]; m: S["ManagerDto"] })
   );
 }
 
-type RunnerKind = "forgust" | "gitlab";
-
 function RegisterHelp({ token }: { token: string }) {
-  const [kind, setKind] = useState<RunnerKind>("forgust");
   const url = window.location.origin;
   const image = "ghcr.io/forgust-dev/forgust-runner";
-  const cmd =
-    kind === "forgust"
-      ? `docker run --rm -v forgust-runner:/etc/forgust-runner ${image} \\\n  register --url ${url} --token ${token}\n\ndocker run -d --name forgust-runner --restart unless-stopped --stop-timeout 3600 \\\n  -v /var/run/docker.sock:/var/run/docker.sock \\\n  -v forgust-runner:/etc/forgust-runner ${image}`
-      : `gitlab-runner register --non-interactive \\\n  --url ${url} \\\n  --token ${token} \\\n  --executor docker --docker-image alpine:3.20`;
+  const cmd = `docker run --rm -v forgust-runner:/etc/forgust-runner ${image} \\\n  register --url ${url} --token ${token}\n\ndocker run -d --name forgust-runner --restart unless-stopped --stop-timeout 3600 \\\n  -v /var/run/docker.sock:/var/run/docker.sock \\\n  -v forgust-runner:/etc/forgust-runner ${image}`;
   return (
     <div className="stack" style={{ gap: 8 }}>
       <NewSecret token={token} />
-      <FilterTabs<RunnerKind>
-        label="Runner to register"
-        value={kind}
-        onChange={setKind}
-        options={[
-          { value: "forgust", label: "Forgust runner" },
-          { value: "gitlab", label: "GitLab Runner" },
-        ]}
-      />
       <span className="small">
-        {kind === "forgust"
-          ? "Runs .forgust/workflows pipelines. On the machine that runs jobs, register it (once: the token is spent, the runner keeps a key), then start it:"
-          : "Runs .gitlab-ci.yml pipelines. Register a stock GitLab Runner (17.x to 19.x) on the machine that runs jobs:"}
+        Runs the .forgust/workflows pipelines. On the machine that runs jobs, register it (once: the token is spent, the runner keeps a key), then start it:
       </span>
       <pre className="markdown" style={{ margin: 0 }}>
         <code>{cmd}</code>
       </pre>
-      {kind === "forgust" && (
-        <span className="small muted">
-          Mounting the Docker socket gives root on that machine: use one meant for CI, or rootless Podman. Outside a container, run <code>forgust-runner register</code> then <code>forgust-runner run</code>.
-        </span>
-      )}
+      <span className="small muted">
+        Mounting the Docker socket gives root on that machine: use one meant for CI, or rootless Podman. Outside a container, run <code>forgust-runner register</code> then <code>forgust-runner run</code>.
+      </span>
     </div>
   );
 }
@@ -324,7 +291,7 @@ export function RunnersPanel({ list, create, title = "Runners", note, children }
                             <strong>#{r.id}</strong> {r.description || <span className="faint">no description</span>}
                           </>
                         )}{" "}
-                        <RunnerStatus r={r} /> <RunnerType r={r} /> <span className="badge">{r.kind}</span>
+                        <RunnerStatus r={r} /> <span className="badge">{r.kind}</span>
                         {r.protected_only && (
                           <span className="badge">
                             <Lock size={10} /> protected
@@ -337,11 +304,11 @@ export function RunnersPanel({ list, create, title = "Runners", note, children }
                         {r.run_untagged ? " · runs untagged jobs" : ""} · token …{r.token_last4}
                         {r.contacted_at && ` · seen ${timeAgo(r.contacted_at)}`}
                       </span>
-                      {r.managers.map((m) => (
-                        <span key={m.id} className="small faint">
-                          <ManagerLine r={r} m={m} />
+                      {r.machine && (
+                        <span className="small faint">
+                          <MachineLine m={r.machine} />
                         </span>
-                      ))}
+                      )}
                     </div>
                     {r.can_manage && (
                       <div className="row">

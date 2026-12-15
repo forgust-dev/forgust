@@ -262,17 +262,17 @@ fn other_formats_get_a_hint() {
 
 #[test]
 fn later_features_are_refused_as_not_supported_yet() {
-    // the ADR's example: everything the first milestone doesn't run is named
+    // the ADR's example: what doesn't run yet is named
     let e = errs(
         r#"name: CI
 on: { push: { branches: [main] } }
-concurrency: { group: "ci-${{ ref }}", cancel-in-progress: true }
+permissions: { contents: read }
 defaults: { image: "rust:1.94" }
 jobs:
   test:
     cache: [{ key: cargo, paths: [target] }]
     steps: [{ run: cargo test }]
-    artifacts: { reports: { junit: report.xml, sast: gl-sast.json } }
+    artifacts: { reports: { junit: report.xml, codequality: gl-code-quality.json } }
   deploy:
     environment: { name: production }
     steps: [{ run: ./deploy }]
@@ -280,12 +280,10 @@ jobs:
     );
     assert!(e.0.iter().all(|e| e.kind == ErrorKind::Unsupported), "{e}");
     let keys: Vec<&str> = e.0.iter().map(|e| e.path.as_str()).collect();
-    assert_eq!(keys, ["concurrency", "jobs.test.artifacts.reports.sast", "jobs.deploy.environment"]);
+    assert_eq!(keys, ["permissions", "jobs.test.artifacts.reports.codequality"]);
 
     // valid, but planned only once the runner can run it
-    let wf = ok(
-        "on: push\ndefaults: { image: alpine }\njobs:\n  t:\n    steps:\n      - uses: docker://alpine:3\n      - run: echo ${{ needs.b.outputs.v }}\n",
-    );
+    let wf = ok("on: push\ndefaults: { image: alpine }\njobs:\n  t:\n    steps:\n      - uses: docker://alpine:3\n");
     let e = plan(&wf, &push("main")).unwrap_err();
     assert!(e.0.iter().all(|e| e.kind == ErrorKind::Unsupported), "{e}");
     let text = e.to_string();
@@ -293,7 +291,6 @@ jobs:
         text.contains(":6:9: jobs.t.steps[0].uses: not supported yet: `uses: docker://alpine:3`: container actions run in a later version"),
         "{text}"
     );
-    assert!(text.contains("`needs.b.outputs.v` (job outputs come in a later milestone)"), "{text}");
 }
 
 #[test]
@@ -445,18 +442,30 @@ fn tags_and_other_triggers() {
     assert!(!wf.triggered_by(&Event::Push { git_ref: GitRef::Branch("main".into()), changed: None }), "tag filters only: no branches");
     assert!(wf.triggered_by(&Event::Api));
 
-    // nothing creates schedule and workflow events yet: refused, after being checked
+    // nothing creates workflow events yet: refused, after being checked
     let e = errs(
-        "on:\n  push:\n  schedule: [{ cron: '0 3 * * *' }]\n  workflow: { workflows: [CI], conclusions: [success] }\ndefaults: { image: alpine }\njobs:\n  t: { steps: [{ run: x }] }\n",
+        "on:\n  push:\n  workflow: { workflows: [CI], conclusions: [success] }\ndefaults: { image: alpine }\njobs:\n  t: { steps: [{ run: x }] }\n",
     );
     assert!(e.0.iter().all(|e| e.kind == ErrorKind::Unsupported), "{e}");
-    let text = e.to_string();
-    assert!(text.contains(":3:3: on.schedule: not supported yet: `schedule`"), "{text}");
-    assert!(text.contains(":4:3: on.workflow: not supported yet: `workflow`"), "{text}");
+    assert!(e.to_string().contains(":3:3: on.workflow: not supported yet: `workflow`"), "{e}");
     let e = errs("on: { schedule: [{ cron: '0 3 * *' }] }\ndefaults: { image: alpine }\njobs:\n  t: { steps: [{ run: x }] }\n");
     assert!(e.to_string().contains("a cron line has 5 fields"), "{e}");
-    // what they will do, once they run
-    wf.on.schedule = vec!["0 3 * * *".into()];
+    let e = errs(
+        "on: { schedule: [{ cron: '0 3 * * *', timezone: Mars/Olympus }] }\ndefaults: { image: alpine }\njobs:\n  t: { steps: [{ run: x }] }\n",
+    );
+    assert!(e.to_string().contains("unknown time zone"), "{e}");
+    let sched = ok(
+        "on: { schedule: [{ cron: '0 3 * * *', timezone: Europe/Paris }, '30 1 * * 1'] }\ndefaults: { image: alpine }\njobs:\n  t: { steps: [{ run: x }] }\n",
+    );
+    assert_eq!(
+        sched.on.schedule,
+        [
+            forgust_workflows::model::Cron { cron: "0 3 * * *".into(), timezone: "Europe/Paris".into() },
+            forgust_workflows::model::Cron { cron: "30 1 * * 1".into(), timezone: "UTC".into() },
+        ]
+    );
+    // what a workflow event will do, once it runs
+    wf.on.schedule = vec![forgust_workflows::model::Cron { cron: "0 3 * * *".into(), timezone: "UTC".into() }];
     wf.on.workflow = Some(WorkflowFilter { workflows: vec!["CI".into()], conclusions: vec!["success".into()] });
     assert!(wf.triggered_by(&Event::Schedule { cron: "0 3 * * *".into() }));
     assert!(wf.triggered_by(&Event::Workflow { name: "CI".into(), conclusion: "success".into() }));
@@ -841,7 +850,6 @@ jobs:
     let e = plan(&wf, &push("main")).unwrap_err().to_string();
     for want in [
         "input `ref` of `actions/checkout` isn't supported yet",
-        "input `submodules` of `actions/checkout` isn't supported yet",
         "workspace paths or patterns written out, e.g. `hashFiles('**/Cargo.lock')`",
         "`env:` changes nothing for `actions/checkout`",
         "its `if:` may be `success()`, `failure()` or `always()` only",
@@ -930,4 +938,318 @@ jobs:
         "on: push\ndefaults: { image: alpine }\njobs:\n  t:\n    cache: [{ key: { files: [\"!/etc/x\"] }, paths: [t] }]\n    steps: [{ run: x }]\n",
     );
     assert!(e.to_string().contains("files to hash are in the workspace"), "{e}");
+}
+
+#[test]
+fn job_outputs_are_read_by_the_jobs_that_need_them() {
+    let wf = ok(r#"
+on: push
+defaults: { image: alpine }
+jobs:
+  build:
+    outputs: { version: "${{ steps.v.outputs.version }}", sha: "${{ sha }}" }
+    steps:
+      - id: v
+        run: echo "version=1.2.3" >> "$FORGUST_OUTPUT"
+  test:
+    needs: [build]
+    env: { VERSION: "${{ needs.build.outputs.version }}" }
+    steps:
+      - run: echo ${{ needs.build.result }}
+"#);
+    let jobs = plan(&wf, &push("main")).unwrap_or_else(|e| panic!("{e}"));
+    let build = jobs.iter().find(|j| j.name == "build").unwrap();
+    let outputs: Vec<&str> = build.outputs.iter().map(|o| o.name.as_str()).collect();
+    assert_eq!(outputs, ["version", "sha"]);
+    // what's known now is filled in; a step's output is left for the agent
+    assert_eq!(build.outputs[1].value, forgust_runner_protocol::job::Text::Plain("0123abcd".into()));
+    assert!(matches!(build.outputs[0].value, forgust_runner_protocol::job::Text::Parts(_)));
+    let test = jobs.iter().find(|j| j.name == "test").unwrap();
+    assert_eq!(test.runtime_env.len(), 1, "read once the job runs: {test:?}");
+    assert_eq!(
+        build
+            .clone()
+            .into_job(
+                forgust_runner_protocol::job::JobId(1),
+                1,
+                forgust_runner_protocol::job::ProjectRef { id: 1, path: "acme/app".into() },
+                "t".into()
+            )
+            .outputs
+            .len(),
+        2
+    );
+
+    // only a job it needs, and an output that job declares
+    let refused = |src: &str| plan(&ok(src), &push("main")).expect_err("refused").to_string();
+    let e = refused(
+        "on: push\ndefaults: { image: alpine }\njobs:\n  a: { steps: [{ run: x }] }\n  b: { steps: [{ run: \"echo ${{ needs.a.outputs.v }}\" }] }\n",
+    );
+    assert!(e.contains("doesn't need `a`"), "{e}");
+    let e = refused(
+        "on: push\ndefaults: { image: alpine }\njobs:\n  a: { steps: [{ run: x }] }\n  b: { needs: [a], steps: [{ run: \"echo ${{ needs.a.outputs.v }}\" }] }\n",
+    );
+    assert!(e.contains("no output `v`"), "{e}");
+    // an output reads only the job's own steps
+    let e = refused(
+        "on: push\ndefaults: { image: alpine }\njobs:\n  a: { outputs: { v: \"${{ steps.nope.outputs.x }}\" }, steps: [{ run: x }] }\n",
+    );
+    assert!(e.contains("`nope`"), "{e}");
+}
+
+#[test]
+fn environments_and_id_tokens() {
+    let wf = ok(r#"
+on: push
+defaults: { image: alpine }
+jobs:
+  deploy:
+    environment: { name: "review/${{ ref }}", url: "https://${{ ref }}.example.com", on-stop: stop, auto-stop-in: 1 week, deployment-tier: staging }
+    id-tokens: { CLOUD_TOKEN: { aud: https://cloud.example }, VAULT_TOKEN: { aud: [vault, other] } }
+    steps: [{ run: ./deploy }]
+  stop:
+    environment: { name: "review/${{ ref }}", action: stop }
+    when: manual
+    steps: [{ run: ./teardown }]
+  docs:
+    environment: docs
+    steps: [{ run: ./publish }]
+"#);
+    let jobs = plan(&wf, &push("main")).unwrap_or_else(|e| panic!("{e}"));
+    let job = |n: &str| jobs.iter().find(|j| j.name == n).unwrap();
+    let env = job("deploy").environment.as_ref().unwrap();
+    assert_eq!((env.name.as_str(), env.url.as_deref(), env.action.as_str()), ("review/main", Some("https://main.example.com"), "start"));
+    assert_eq!(
+        (env.on_stop.as_deref(), env.auto_stop_in.as_deref(), env.deployment_tier.as_deref()),
+        (Some("stop"), Some("1 week"), Some("staging"))
+    );
+    assert_eq!(
+        job("deploy").id_tokens,
+        [
+            ("CLOUD_TOKEN".to_string(), vec!["https://cloud.example".to_string()]),
+            ("VAULT_TOKEN".into(), vec!["vault".into(), "other".into()])
+        ]
+    );
+    assert_eq!(job("stop").environment.as_ref().unwrap().action, "stop");
+    assert_eq!(job("docs").environment.as_ref().unwrap().name, "docs");
+
+    let refused =
+        |job: &str| errs(&format!("on: push\ndefaults: {{ image: alpine }}\njobs:\n  d:\n    steps: [{{ run: x }}]\n{job}")).to_string();
+    assert!(refused("    environment: { url: https://x }\n").contains("`name`"));
+    assert!(refused("    environment: { name: p, action: deploy }\n").contains("unknown `deploy`"));
+    assert!(refused("    environment: { name: p, on-stop: gone }\n").contains("no job `gone`"));
+    assert!(refused("    environment: { name: p, on-stop: d }\n").contains("must stop this environment"));
+    assert!(refused("    environment: { name: p, on_stop: d }\n").contains("on-stop"));
+    assert!(refused("    id-tokens: { TOKEN: {} }\n").contains("aud"));
+    assert!(refused("    id-tokens: { 1TOKEN: { aud: x } }\n").contains("variable name"));
+}
+
+#[test]
+fn pages_and_releases() {
+    let wf = ok(r#"
+on: push
+defaults: { image: alpine }
+jobs:
+  site:
+    pages: true
+    steps: [{ run: make site }]
+  docs:
+    pages: { publish: build/html }
+    artifacts: { paths: [build/html/], expire-in: 1 day }
+    steps: [{ run: make docs }]
+  publish:
+    release:
+      tag-name: "v1.0-${{ sha }}"
+      name: Release ${{ ref }}
+      description: Built by CI
+      assets: { links: [{ name: binary, url: "https://dl.example/${{ sha }}", link-type: package }] }
+    steps: [{ run: make }]
+"#);
+    let jobs = plan(&wf, &push("main")).unwrap_or_else(|e| panic!("{e}"));
+    let job = |n: &str| jobs.iter().find(|j| j.name == n).unwrap();
+    assert_eq!(job("site").pages.as_deref(), Some("public"));
+    let uploads = |j: &PlannedJob| {
+        j.steps
+            .iter()
+            .find_map(|s| match &s.kind {
+                StepKind::UploadArtifacts(a) => a.archive.as_ref().map(|p| p.paths.clone()),
+                _ => None,
+            })
+            .unwrap_or_default()
+    };
+    assert_eq!(uploads(job("site")), ["public"], "the site's folder is kept with the artifacts");
+    assert_eq!(job("docs").pages.as_deref(), Some("build/html"));
+    assert_eq!(uploads(job("docs")), ["build/html/"], "already there: not twice");
+    let r = job("publish").release.as_ref().unwrap();
+    assert_eq!(
+        (r.tag_name.as_str(), r.name.as_deref(), r.description.as_deref()),
+        ("v1.0-0123abcd", Some("Release main"), Some("Built by CI"))
+    );
+    assert_eq!((r.links[0].url.as_str(), r.links[0].link_type.as_deref()), ("https://dl.example/0123abcd", Some("package")));
+
+    let refused =
+        |job: &str| errs(&format!("on: push\ndefaults: {{ image: alpine }}\njobs:\n  d:\n    steps: [{{ run: x }}]\n{job}")).to_string();
+    assert!(refused("    release: { name: x }\n").contains("tag-name"));
+    assert!(refused("    release: { tag_name: v1 }\n").contains("`tag-name`"));
+    assert!(refused("    pages: { publish: ../x }\n").contains("folder of the workspace"));
+    assert!(refused("    release: { tag-name: \"${{ steps.a.outputs.v }}\" }\n").contains("only known while the job runs"));
+}
+
+#[test]
+fn concurrency_groups() {
+    let wf = ok(r#"
+on: push
+concurrency: { group: "ci-${{ ref }}", cancel-in-progress: true }
+defaults: { image: alpine }
+jobs:
+  deploy:
+    concurrency: "deploy-${{ ref }}"
+    steps: [{ run: ./deploy }]
+  docs:
+    concurrency: { group: docs }
+    steps: [{ run: ./docs }]
+"#);
+    assert_eq!(forgust_workflows::plan::concurrency(&wf, &push("main")).unwrap(), Some(("ci-main".into(), true)));
+    let jobs = plan(&wf, &push("main")).unwrap_or_else(|e| panic!("{e}"));
+    let group = |n: &str| jobs.iter().find(|j| j.name == n).unwrap().resource_group.clone();
+    assert_eq!((group("deploy"), group("docs")), (Some("deploy-main".into()), Some("docs".into())));
+    let plain = ok("on: push\nconcurrency: deploy\ndefaults: { image: alpine }\njobs:\n  a: { steps: [{ run: x }] }\n");
+    assert_eq!(forgust_workflows::plan::concurrency(&plain, &push("main")).unwrap(), Some(("deploy".into(), false)));
+
+    let refused =
+        |job: &str| errs(&format!("on: push\ndefaults: {{ image: alpine }}\njobs:\n  d:\n    steps: [{{ run: x }}]\n{job}")).to_string();
+    assert!(refused("    concurrency: { group: g, cancel-in-progress: true }\n").contains("on a job comes later"));
+    assert!(refused("    resource_group: production\n").contains("concurrency: { group: NAME }"));
+    assert!(refused("    interruptible: true\n").contains("cancel-in-progress"));
+    assert!(refused("    concurrency: { cancel: true }\n").contains("`group`"));
+}
+
+#[test]
+fn matrix_nodes_count_the_planned_jobs() {
+    let wf = ok(
+        "on: push\ndefaults: { image: alpine }\njobs:\n  t:\n    matrix: { shard: [1, 2, 3] }\n    if: ${{ matrix.shard != 2 }}\n    steps: [{ run: x }]\n",
+    );
+    let jobs = plan(&wf, &push("main")).unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(jobs.iter().map(|j| j.node).collect::<Vec<_>>(), [Some((1, 2)), Some((2, 2))], "shard 2 isn't planned");
+}
+
+#[test]
+fn optional_needs() {
+    let wf = ok(r#"
+on: push
+defaults: { image: alpine }
+jobs:
+  docs:
+    if: ${{ ref == 'release' }}
+    steps: [{ run: make docs }]
+  lint: { steps: [{ run: make lint }] }
+  publish:
+    needs: [lint, { job: docs, optional: true }]
+    steps: [{ run: make publish }]
+  strict:
+    needs: [docs]
+    steps: [{ run: x }]
+"#);
+    let jobs = plan(&wf, &push("main")).unwrap_or_else(|e| panic!("{e}"));
+    // docs isn't planned: publish runs without it, strict is skipped
+    assert_eq!(names(&jobs), ["lint", "publish"]);
+    assert_eq!(jobs[1].needs, ["lint"]);
+    let jobs = plan(&wf, &push("release")).unwrap_or_else(|e| panic!("{e}"));
+    let publish = jobs.iter().find(|j| j.name == "publish").unwrap();
+    assert_eq!(publish.needs, ["lint", "docs"], "when docs runs, publish waits for it");
+}
+
+#[test]
+fn a_download_from_an_optional_need_left_out() {
+    let wf = ok(r#"
+on: push
+defaults: { image: alpine }
+jobs:
+  build:
+    if: ${{ ref == 'release' }}
+    steps: [{ run: make }, { uses: actions/upload-artifact@v4, with: { name: bin, path: out } }]
+  deploy:
+    needs: [{ job: build, optional: true }]
+    steps: [{ uses: actions/download-artifact@v4, with: { name: bin } }, { run: ./deploy }]
+"#);
+    let jobs = plan(&wf, &push("main")).unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(names(&jobs), ["deploy"]);
+    assert!(!jobs[0].steps.iter().any(|s| matches!(s.kind, StepKind::DownloadArtifacts { .. })), "nothing to download");
+    let jobs = plan(&wf, &push("release")).unwrap_or_else(|e| panic!("{e}"));
+    assert!(jobs[1].steps.iter().any(|s| matches!(s.kind, StepKind::DownloadArtifacts { .. })));
+}
+
+#[test]
+fn manual_confirmation() {
+    let wf = ok(
+        "on: push\ndefaults: { image: alpine }\njobs:\n  deploy: { when: manual, manual-confirmation: Deploy to production?, steps: [{ run: x }] }\n",
+    );
+    let jobs = plan(&wf, &push("main")).unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(jobs[0].manual_confirmation.as_deref(), Some("Deploy to production?"));
+    let e = errs("on: push\ndefaults: { image: alpine }\njobs:\n  deploy: { manual-confirmation: Sure?, steps: [{ run: x }] }\n");
+    assert!(e.to_string().contains("add `when: manual`"), "{e}");
+}
+
+#[test]
+fn submodules() {
+    use forgust_runner_protocol::job::Submodules;
+    let checkout = |src: &str| {
+        let jobs = plan(&ok(src), &push("main")).unwrap_or_else(|e| panic!("{e}"));
+        jobs[0].steps.iter().find_map(|s| match &s.kind {
+            StepKind::Checkout(c) => Some(c.submodules),
+            _ => None,
+        })
+    };
+    let job = |c: &str| format!("on: push\ndefaults: {{ image: alpine }}\njobs:\n  t:\n{c}\n");
+    assert_eq!(checkout(&job("    checkout: { submodules: true }\n    steps: [{ run: x }]")), Some(Some(Submodules::Normal)));
+    assert_eq!(checkout(&job("    checkout: { submodules: recursive }\n    steps: [{ run: x }]")), Some(Some(Submodules::Recursive)));
+    assert_eq!(
+        checkout(&job("    steps: [{ uses: actions/checkout@v4, with: { submodules: recursive } }, { run: x }]")),
+        Some(Some(Submodules::Recursive))
+    );
+    assert!(errs(&job("    checkout: { submodules: deep }\n    steps: [{ run: x }]")).to_string().contains("true, false or recursive"));
+    let e =
+        plan(&ok(&job("    steps: [{ uses: actions/checkout@v4, with: { submodules: deep } }, { run: x }]")), &push("main")).unwrap_err();
+    assert!(e.to_string().contains("`submodules: deep`: expected true, false or recursive"), "{e}");
+}
+
+#[test]
+fn regexes_in_if() {
+    let wf = ok(
+        "on: push\ndefaults: { image: alpine }\njobs:\n  release: { if: \"${{ matches(ref, '^release/') }}\", steps: [{ run: x }] }\n  always: { steps: [{ run: x }] }\n",
+    );
+    assert_eq!(names(&plan(&wf, &push("main")).unwrap()), ["always"]);
+    assert_eq!(names(&plan(&wf, &push("release/1.2")).unwrap()), ["release", "always"]);
+    // the step agent has no regexes
+    let wf = ok(
+        "on: push\ndefaults: { image: alpine }\njobs:\n  t: { steps: [{ id: a, run: x }, { if: \"${{ matches(steps.a.outputs.v, 'x') }}\", run: y }] }\n",
+    );
+    let e = plan(&wf, &push("main")).unwrap_err().to_string();
+    assert!(e.contains("decided when the pipeline is created"), "{e}");
+}
+
+#[test]
+fn job_paths() {
+    let wf = ok(r#"
+on: push
+defaults: { image: alpine }
+jobs:
+  web: { paths: ["web/**"], steps: [{ run: npm test }] }
+  server: { paths-ignore: ["web/**", "**/*.md"], steps: [{ run: cargo test }] }
+  e2e: { needs: [web, server], steps: [{ run: x }] }
+  lint: { needs: [{ job: web, optional: true }], steps: [{ run: x }] }
+"#);
+    let changed = |files: &[&str]| {
+        let r = GitRef::Branch("main".into());
+        let mut c = push("main");
+        c.event = Event::Push { git_ref: r, changed: Some(files.iter().map(|f| f.to_string()).collect()) };
+        names(&plan(&wf, &c).unwrap_or_else(|e| panic!("{e}"))).into_iter().map(String::from).collect::<Vec<_>>()
+    };
+    assert_eq!(changed(&["web/app.ts"]), ["web", "lint"], "server skipped, so e2e too");
+    assert_eq!(changed(&["src/main.rs", "README.md"]), ["server", "lint"]);
+    assert_eq!(changed(&["web/a.ts", "src/b.rs"]), ["web", "server", "e2e", "lint"]);
+    // not known (a new branch, a tag, a manual run): every job
+    assert_eq!(names(&plan(&wf, &push("main")).unwrap()), ["web", "server", "e2e", "lint"]);
+    let e = errs("on: push\ndefaults: { image: alpine }\njobs:\n  t: { changes: [a], steps: [{ run: x }] }\n");
+    assert!(e.to_string().contains("use `paths:`"), "{e}");
 }

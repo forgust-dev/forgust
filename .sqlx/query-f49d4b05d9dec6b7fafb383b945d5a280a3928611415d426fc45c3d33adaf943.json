@@ -1,0 +1,172 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT runner_id, version, platform, architecture, executor, ip_address, created_at, contacted_at,\n                name, executors AS \"executors: sqlx::types::Json<Vec<ExecutorSlots>>\", connected_at, disconnected_at,\n                cache AS \"cache: sqlx::types::Json<HostCache>\"\n         FROM ci_runner_machines WHERE runner_id = $1",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "runner_id",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "ci_runner_machines",
+            "name": "runner_id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "version",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "ci_runner_machines",
+            "name": "version"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "platform",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "ci_runner_machines",
+            "name": "platform"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "architecture",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "ci_runner_machines",
+            "name": "architecture"
+          }
+        }
+      },
+      {
+        "ordinal": 4,
+        "name": "executor",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "ci_runner_machines",
+            "name": "executor"
+          }
+        }
+      },
+      {
+        "ordinal": 5,
+        "name": "ip_address",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "ci_runner_machines",
+            "name": "ip_address"
+          }
+        }
+      },
+      {
+        "ordinal": 6,
+        "name": "created_at",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "ci_runner_machines",
+            "name": "created_at"
+          }
+        }
+      },
+      {
+        "ordinal": 7,
+        "name": "contacted_at",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "ci_runner_machines",
+            "name": "contacted_at"
+          }
+        }
+      },
+      {
+        "ordinal": 8,
+        "name": "name",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "ci_runner_machines",
+            "name": "name"
+          }
+        }
+      },
+      {
+        "ordinal": 9,
+        "name": "executors: sqlx::types::Json<Vec<ExecutorSlots>>",
+        "type_info": "Jsonb",
+        "origin": {
+          "Table": {
+            "table": "ci_runner_machines",
+            "name": "executors"
+          }
+        }
+      },
+      {
+        "ordinal": 10,
+        "name": "connected_at",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "ci_runner_machines",
+            "name": "connected_at"
+          }
+        }
+      },
+      {
+        "ordinal": 11,
+        "name": "disconnected_at",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "ci_runner_machines",
+            "name": "disconnected_at"
+          }
+        }
+      },
+      {
+        "ordinal": 12,
+        "name": "cache: sqlx::types::Json<HostCache>",
+        "type_info": "Jsonb",
+        "origin": {
+          "Table": {
+            "table": "ci_runner_machines",
+            "name": "cache"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Int8"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      true,
+      true,
+      true,
+      true
+    ]
+  },
+  "hash": "f49d4b05d9dec6b7fafb383b945d5a280a3928611415d426fc45c3d33adaf943"
+}

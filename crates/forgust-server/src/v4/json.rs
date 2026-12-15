@@ -308,7 +308,8 @@ pub fn job(cfg: &Config, p: &Project, b: &Build, pl: &Pipeline) -> Value {
     json!({
         "id": b.id,
         "name": b.name,
-        "stage": b.stage,
+        // glab groups jobs by stage: workflows have none
+        "stage": "",
         "status": b.status,
         "ref": pl.git_ref,
         "tag": pl.tag,

@@ -78,7 +78,7 @@ pub struct CiQuery {
     pub ref_kind: RefKind,
 }
 
-/// A project's CI over a period: pipeline durations (median, 95th percentile) and outcomes per week, the jobs that run most with their failures and durations, stage durations, how long jobs wait for a runner by tags, artifact bytes per week. Forgust's own pipelines and child pipelines are left out; a job counts by its latest attempt.
+/// A project's CI over a period: pipeline durations (median, 95th percentile) and outcomes per week, the jobs that run most with their failures and durations, how long jobs wait for a runner by tags, artifact bytes per week. Forgust's own pipelines and child pipelines are left out; a job counts by its latest attempt.
 #[utoipa::path(get, path = "/api/v1/projects/{id}/analytics/ci", params(CiQuery), responses((status = 200, body = CiAnalytics)), tag = "projects")]
 pub async fn project_ci(
     State(state): State<AppState>,

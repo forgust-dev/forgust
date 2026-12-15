@@ -1,8 +1,9 @@
 # forgust-runner
 
 Forgust's own CI runner. It runs the pipelines of `.forgust/workflows/`
-(the format: [forgust-workflows](../forgust-workflows/README.md));
-`.gitlab-ci.yml` keeps running on stock gitlab-runner.
+(the format: [forgust-workflows](../forgust-workflows/README.md)) and
+Forgust's own (built-in Renovate, security scanning, SBOMs, AI review, the
+Smart View's maps), on instance runners.
 
 One connection per runner (a WebSocket the runner opens, so it needs no
 inbound port). Jobs run in Docker or rootless Podman, with the step agent
@@ -15,7 +16,7 @@ The image ships both binaries, static:
 ```sh
 # 1. register: makes the runner's key and writes its config into the volume
 docker run --rm -v forgust-runner:/etc/forgust-runner ghcr.io/forgust-dev/forgust-runner \
-  register --url https://git.example.com --token glrt-…
+  register --url https://git.example.com --token fgrt-…
 
 # 2. run: jobs go to the engine whose socket is mounted
 docker run -d --name forgust-runner --restart unless-stopped --stop-timeout 3600 \

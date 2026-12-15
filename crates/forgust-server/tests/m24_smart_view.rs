@@ -9,75 +9,46 @@ use std::path::Path;
 
 use common::*;
 use forgust_server::events::Event;
-use reqwest::StatusCode;
 use serde_json::{Value, json};
 use tokio::sync::broadcast::{Receiver, error::TryRecvError};
 
-async fn request(srv: &TestServer, token: &str) -> Option<Value> {
-    let r = reqwest::Client::new()
-        .post(format!("{}/api/v4/jobs/request", srv.base))
-        .json(&json!({ "token": token, "system_id": "s_map", "info": { "version": "19.5.3", "executor": "docker" } }))
-        .send()
-        .await
-        .unwrap();
-    if r.status() == StatusCode::CREATED { Some(r.json().await.unwrap()) } else { None }
-}
-
-fn var(job: &Value, k: &str) -> Option<String> {
-    job["variables"].as_array().unwrap().iter().rev().find(|v| v["key"] == k).map(|v| v["value"].as_str().unwrap().to_string())
-}
-
 /// Upload `report` (when some) as the job's Smart View report, and end the job.
-async fn report_and_finish(srv: &TestServer, job: &Value, report: Option<Value>, state: &str) {
-    if let Some(r) = report {
-        let form = reqwest::multipart::Form::new()
-            .part("file", reqwest::multipart::Part::bytes(serde_json::to_vec(&r).unwrap()).file_name("assay-report.json"));
-        let res = reqwest::Client::new()
-            .post(format!("{}/api/v4/jobs/{}/artifacts?artifact_format=raw&artifact_type=smart_view", srv.base, job["id"]))
-            .header("JOB-TOKEN", job["token"].as_str().unwrap())
-            .multipart(form)
-            .send()
-            .await
-            .unwrap();
-        assert_eq!(res.status(), StatusCode::CREATED);
-    }
-    let res = reqwest::Client::new()
-        .put(format!("{}/api/v4/jobs/{}", srv.base, job["id"]))
-        .json(&json!({ "token": job["token"], "state": state, "exit_code": if state == "success" { 0 } else { 1 } }))
-        .send()
-        .await
-        .unwrap();
-    assert_eq!(res.status(), StatusCode::OK);
-    wait_jobs(&srv.state).await;
+async fn report_and_finish(srv: &TestServer, job: RunningJob, report: Option<Value>, ok: bool) {
+    let report = report.map(|r| serde_json::to_vec(&r).unwrap());
+    let uploads: Vec<(&str, &[u8])> = report.iter().map(|r| ("smart_view", r.as_slice())).collect();
+    job.complete(srv, &uploads, if ok { Outcome::Success } else { Outcome::Failed }).await;
+}
+
+/// Whether the job runs `assay report` with `flag`.
+fn runs_with(job: &RunningJob, flag: &str) -> bool {
+    serde_json::to_string(&job.job.steps).unwrap().contains(flag)
 }
 
 /// What the assay image writes for `work`, a clone at the job's commit: with the history when the
 /// job asks for it (`--history`), after the commit it names; with what it changes to the
 /// contracts since the base it gives (`ASSAY_BASE`).
-async fn assay_report(job: &Value, work: &Path) -> Value {
-    assert_eq!(
-        must(git(work, &["rev-parse", "HEAD"]).await).trim(),
-        var(job, "CI_COMMIT_SHA").unwrap(),
-        "the clone is at the job's commit"
-    );
-    let opts = forgust_assay::Options { name: var(job, "FORGUST_SMART_VIEW_NAME"), ..Default::default() };
+async fn assay_report(job: &RunningJob, work: &Path) -> Value {
+    assert_eq!(must(git(work, &["rev-parse", "HEAD"]).await).trim(), job.get("CI_COMMIT_SHA").unwrap(), "the clone is at the job's commit");
+    let opts = forgust_assay::Options { name: job.get("FORGUST_SMART_VIEW_NAME"), ..Default::default() };
     let mut report = forgust_assay::report::report(work, &opts).unwrap();
-    if job.to_string().contains("--history") {
-        let asked = forgust_assay::HistoryOptions { since: var(job, "FORGUST_SMART_VIEW_SINCE"), ..Default::default() };
+    if runs_with(job, "--history") {
+        let asked = forgust_assay::HistoryOptions { since: job.get("FORGUST_SMART_VIEW_SINCE"), ..Default::default() };
         report.history = Some(forgust_assay::history(work, &opts, &asked).unwrap());
     }
-    if let Some(base) = var(job, "ASSAY_BASE") {
+    if let Some(base) = job.get("ASSAY_BASE") {
         report.compare_with(work, &opts, &base).unwrap();
     }
     serde_json::to_value(report).unwrap()
 }
 
 /// The runner takes the map job waiting, runs assay on `work`, and uploads its report.
-async fn run_map_job(srv: &TestServer, runner: &str, work: &Path) -> Value {
-    let job = request(srv, runner).await.expect("a map job waits");
+/// The commit it mapped.
+async fn run_map_job(srv: &TestServer, runner: &mut ScriptedRunner, work: &Path) -> String {
+    let job = runner.next().await;
+    let sha = job.get("CI_COMMIT_SHA").unwrap();
     let report = assay_report(&job, work).await;
-    report_and_finish(srv, &job, Some(report), "success").await;
-    job
+    report_and_finish(srv, job, Some(report), true).await;
+    sha
 }
 
 /// How many times the project's open pages were told its map changed, since last asked.
@@ -101,7 +72,7 @@ async fn maps_kept(srv: &TestServer) -> Vec<(Option<i64>, String, String)> {
 /// says why; a report of another commit is refused; turned off, the maps go.
 #[sqlx::test(migrator = "forgust_db::MIGRATOR")]
 async fn a_job_maps_the_default_branch(pool: sqlx::PgPool) {
-    let srv = TestServer::start_with(pool, |c| c.ci.long_poll_secs = 1).await;
+    let srv = TestServer::start(pool).await;
     let owner = srv.user("olivia", false).await;
     let dev = srv.user("dave", false).await;
     let (_org, _sub, p) = org_project(&owner).await;
@@ -137,17 +108,13 @@ async fn a_job_maps_the_default_branch(pool: sqlx::PgPool) {
     must(git(&work, &["push", "-q", &url, "main"]).await);
     wait_jobs(&srv.state).await;
     let admin = srv.user("root", true).await;
-    let runner = admin.ok_post("/api/v1/admin/runners", json!({ "description": "shared", "tags": ["maps"], "run_untagged": false })).await
-        ["token"]
-        .as_str()
-        .unwrap()
-        .to_string();
+    let mut runner = instance_runner(&srv, &admin, &["maps"], false).await;
 
     // off: no map, no job, and a file is in no block
     let base = format!("/api/v1/projects/{p}/repository/map");
     assert_eq!(owner.ok_get(&base).await, json!({ "enabled": false, "map": null, "run": null }));
     assert!(owner.ok_get(&format!("{base}/block?path=crates/api")).await["block"].is_null());
-    assert!(request(&srv, &runner).await.is_none());
+    assert!(runner.idle().await);
 
     // the administrator sets the image and the runners' tags
     let status = admin.ok_get("/api/v1/admin/smart_view").await;
@@ -177,14 +144,14 @@ async fn a_job_maps_the_default_branch(pool: sqlx::PgPool) {
     assert_eq!(m["access_level"], "reporter");
 
     // the job: the image set, a full clone, the project's name, a report to upload
-    let job = request(&srv, &runner).await.expect("a map job waits");
-    assert_eq!(job["image"]["name"], "registry.local/assay:1");
-    assert_eq!(job["git_info"]["depth"], 0, "a full clone: the history tells who knows each block");
-    assert_eq!(var(&job, "FORGUST_SMART_VIEW_NAME").as_deref(), Some("api"));
-    assert_eq!(var(&job, "GITLAB_USER_LOGIN").as_deref(), Some(bot.as_str()));
-    assert!(job.to_string().contains("assay report --name"), "{job}");
+    let job = runner.next().await;
+    assert_eq!(job.job.image.name, "registry.local/assay:1");
+    assert_eq!(job.checkout().expect("a checkout").depth, None, "a full clone: the history tells who knows each block");
+    assert_eq!(job.get("FORGUST_SMART_VIEW_NAME").as_deref(), Some("api"));
+    assert_eq!(job.get("GITLAB_USER_LOGIN").as_deref(), Some(bot.as_str()));
+    assert!(runs_with(&job, "assay report --name"));
     let report = assay_report(&job, &work).await;
-    report_and_finish(&srv, &job, Some(report), "success").await;
+    report_and_finish(&srv, job, Some(report), true).await;
     assert_eq!(told(&mut events, p), 1, "the map kept: its pages hear it once");
 
     let view = owner.ok_get(&base).await;
@@ -237,7 +204,7 @@ async fn a_job_maps_the_default_branch(pool: sqlx::PgPool) {
         (&during["map"]["commit"], &during["run"]["commit"], &during["run"]["state"]),
         (&json!(head), &json!(second), &json!("pending"))
     );
-    run_map_job(&srv, &runner, &work).await;
+    run_map_job(&srv, &mut runner, &work).await;
     let broken = owner.ok_get(&base).await;
     assert!(broken["map"]["config_error"].as_str().unwrap().contains("renamed"), "{broken}");
     assert!(broken["map"]["blocks"].as_array().unwrap().is_empty());
@@ -257,16 +224,16 @@ async fn a_job_maps_the_default_branch(pool: sqlx::PgPool) {
     let fourth = must(git(&work, &["rev-parse", "HEAD"]).await).trim().to_string();
     assert_eq!(maps_kept(&srv).await, [(None, second.clone(), "ready".to_string()), (None, fourth.clone(), "pending".to_string())]);
     // a report of another commit is not this run's: the last map stays, and the page says why
-    let job = request(&srv, &runner).await.expect("the newest commit's job waits");
-    assert_eq!(var(&job, "CI_COMMIT_SHA").as_deref(), Some(fourth.as_str()));
+    let job = runner.next().await;
+    assert_eq!(job.get("CI_COMMIT_SHA").as_deref(), Some(fourth.as_str()));
     let mut wrong = assay_report(&job, &work).await;
     wrong["commit"] = json!(second);
-    report_and_finish(&srv, &job, Some(wrong), "success").await;
+    report_and_finish(&srv, job, Some(wrong), true).await;
     let failed = owner.ok_get(&base).await;
     assert_eq!((&failed["map"]["commit"], &failed["run"]["state"]), (&json!(second), &json!("failed")));
     assert!(told(&mut events, p) >= 1, "it could not be mapped: its pages hear it");
     assert!(failed["run"]["error"].as_str().unwrap().contains("not of this commit"), "{failed}");
-    assert!(request(&srv, &runner).await.is_none(), "the run given up was canceled");
+    assert!(runner.idle().await, "the run given up was canceled");
 
     // who cannot read the code sees none of it
     let other = srv.user("mallory", false).await;
@@ -292,13 +259,13 @@ async fn a_job_maps_the_default_branch(pool: sqlx::PgPool) {
 /// among the people to ask.
 #[sqlx::test(migrator = "forgust_db::MIGRATOR")]
 async fn merge_requests_get_their_own_map(pool: sqlx::PgPool) {
-    let srv = TestServer::start_with(pool, |c| c.ci.long_poll_secs = 1).await;
+    let srv = TestServer::start(pool).await;
     let owner = srv.user("olivia", false).await;
     let dev = srv.user("dave", false).await;
     let (org, _sub, p) = org_project(&owner).await;
     owner.ok_post(&format!("/api/v1/groups/{org}/members"), json!({ "username": "dave", "access_level": "developer" })).await;
     let admin = srv.user("root", true).await;
-    let runner = admin.ok_post("/api/v1/admin/runners", json!({ "description": "shared" })).await["token"].as_str().unwrap().to_string();
+    let mut runner = instance_runner(&srv, &admin, &[], true).await;
     let work = srv.work_dir("map-mr");
     must(git(&work, &["init", "-q", "-b", "main"]).await);
     for (path, text) in [
@@ -322,7 +289,7 @@ async fn merge_requests_get_their_own_map(pool: sqlx::PgPool) {
     must(git(&work, &["push", "-q", &url, "main"]).await);
     wait_jobs(&srv.state).await;
     owner.ok_put(&format!("/api/v1/projects/{p}/smart_view"), json!({ "enabled": true })).await;
-    run_map_job(&srv, &runner, &work).await;
+    run_map_job(&srv, &mut runner, &work).await;
     let map = format!("/api/v1/projects/{p}/repository/map");
     let main_head = owner.ok_get(&map).await["map"]["commit"].as_str().unwrap().to_string();
 
@@ -353,9 +320,9 @@ async fn merge_requests_get_their_own_map(pool: sqlx::PgPool) {
     assert_eq!((&of_mr["map"]["commit"], &of_mr["run"]["commit"]), (&json!(main_head), &json!(mr_head)), "{of_mr}");
 
     // its head is mapped, once (its opening and its push both ask): its own map now
-    let job = run_map_job(&srv, &runner, &work).await;
-    assert_eq!(var(&job, "CI_COMMIT_SHA").as_deref(), Some(mr_head.as_str()));
-    assert!(request(&srv, &runner).await.is_none());
+    let mapped = run_map_job(&srv, &mut runner, &work).await;
+    assert_eq!(mapped, mr_head);
+    assert!(runner.idle().await);
     assert_eq!(dev.ok_get(&format!("{mr}/blocks")).await["commit"], mr_head.as_str());
     let of_mr = owner.ok_get(&format!("{map}?merge_request=1")).await;
     assert_eq!((&of_mr["map"]["commit"], &of_mr["map"]["ref"]), (&json!(mr_head), &json!("feature/hello")));
@@ -378,7 +345,7 @@ async fn merge_requests_get_their_own_map(pool: sqlx::PgPool) {
     let of_mr = owner.ok_get(&format!("{map}?merge_request=1")).await;
     assert_eq!(of_mr["map"]["commit"], mr_head.as_str());
     assert!(of_mr["run"].is_null(), "{of_mr}");
-    assert!(request(&srv, &runner).await.is_none(), "the run of the commit it left was canceled");
+    assert!(runner.idle().await, "the run of the commit it left was canceled");
 
     // a job that fails says so at once; a file assay leaves out of every block (a fixture) is
     // in none, whatever folder holds it
@@ -388,8 +355,8 @@ async fn merge_requests_get_their_own_map(pool: sqlx::PgPool) {
     must(git_env(&work, &["commit", "-q", "-m", "a fixture"], &dave).await);
     must(git(&work, &["push", "-q", &dave_url, "feature/hello"]).await);
     wait_jobs(&srv.state).await;
-    let job = request(&srv, &runner).await.expect("the new head's job waits");
-    report_and_finish(&srv, &job, None, "failed").await;
+    let job = runner.next().await;
+    report_and_finish(&srv, job, None, false).await;
     let of_mr = owner.ok_get(&format!("{map}?merge_request=1")).await;
     assert_eq!((&of_mr["map"]["commit"], &of_mr["run"]["state"]), (&json!(mr_head), &json!("failed")), "{of_mr}");
     assert!(of_mr["run"]["error"].as_str().unwrap().contains("failed"), "{of_mr}");
@@ -409,7 +376,7 @@ async fn merge_requests_get_their_own_map(pool: sqlx::PgPool) {
     assert!(maps_kept(&srv).await.iter().all(|(mr, ..)| mr.is_none()), "a merged merge request's map is not kept");
     must(git(&work, &["checkout", "-q", "main"]).await);
     must(git(&work, &["pull", "-q", "--ff-only", &url, "main"]).await);
-    run_map_job(&srv, &runner, &work).await;
+    run_map_job(&srv, &mut runner, &work).await;
     let after = owner.ok_get(&map).await["map"].clone();
     let of = |id: &str| after["blocks"].as_array().unwrap().iter().find(|b| b["id"] == id).unwrap();
     let reviewers: Vec<(&str, i64)> = of("api")["reviewers"]
@@ -427,7 +394,7 @@ async fn merge_requests_get_their_own_map(pool: sqlx::PgPool) {
     must(git(&work, &["commit", "-q", "-m", "leave Olivia out"]).await);
     must(git(&work, &["push", "-q", &url, "main"]).await);
     wait_jobs(&srv.state).await;
-    run_map_job(&srv, &runner, &work).await;
+    run_map_job(&srv, &mut runner, &work).await;
     let out = owner.ok_get(&map).await["map"].clone();
     assert_eq!(out["config_file"], true);
     let api = out["blocks"].as_array().unwrap().iter().find(|b| b["id"] == "api").unwrap();
@@ -439,7 +406,7 @@ async fn merge_requests_get_their_own_map(pool: sqlx::PgPool) {
     must(git(&work, &["commit", "-q", "-am", "all of history"]).await);
     must(git(&work, &["push", "-q", &url, "main"]).await);
     wait_jobs(&srv.state).await;
-    run_map_job(&srv, &runner, &work).await;
+    run_map_job(&srv, &mut runner, &work).await;
     assert_eq!(owner.ok_get(&map).await["map"]["days"], 4_000_000_000u64);
 }
 
@@ -453,13 +420,13 @@ fn titles(history: &Value) -> Vec<&str> {
 /// undid are left out; turned off, the history goes.
 #[sqlx::test(migrator = "forgust_db::MIGRATOR")]
 async fn the_default_branch_keeps_its_history(pool: sqlx::PgPool) {
-    let srv = TestServer::start_with(pool, |c| c.ci.long_poll_secs = 1).await;
+    let srv = TestServer::start(pool).await;
     let owner = srv.user("olivia", false).await;
     let dev = srv.user("dave", false).await;
     let (org, _sub, p) = org_project(&owner).await;
     owner.ok_post(&format!("/api/v1/groups/{org}/members"), json!({ "username": "dave", "access_level": "developer" })).await;
     let admin = srv.user("root", true).await;
-    let runner = admin.ok_post("/api/v1/admin/runners", json!({ "description": "shared" })).await["token"].as_str().unwrap().to_string();
+    let mut runner = instance_runner(&srv, &admin, &[], true).await;
     let work = srv.work_dir("map-history");
     must(git(&work, &["init", "-q", "-b", "main"]).await);
     for (path, text) in [
@@ -485,11 +452,11 @@ async fn the_default_branch_keeps_its_history(pool: sqlx::PgPool) {
     // the first job reads the whole history
     let settings = format!("/api/v1/projects/{p}/smart_view");
     owner.ok_put(&settings, json!({ "enabled": true })).await;
-    let job = request(&srv, &runner).await.expect("a map job waits");
-    assert!(job.to_string().contains("--history"), "{job}");
-    assert_eq!(var(&job, "FORGUST_SMART_VIEW_SINCE"), None, "nothing read yet");
+    let job = runner.next().await;
+    assert!(runs_with(&job, "--history"));
+    assert_eq!(job.get("FORGUST_SMART_VIEW_SINCE"), None, "nothing read yet");
     let report = assay_report(&job, &work).await;
-    report_and_finish(&srv, &job, Some(report), "success").await;
+    report_and_finish(&srv, job, Some(report), true).await;
     let h = owner.ok_get(&history).await;
     assert_eq!((&h["head"], &h["start"]), (&json!(first), &Value::Null), "from the first commit: {h}");
     assert_eq!(titles(&h), ["an api on a core"]);
@@ -525,10 +492,10 @@ async fn the_default_branch_keeps_its_history(pool: sqlx::PgPool) {
     )
     .await;
     wait_jobs(&srv.state).await;
-    let job = request(&srv, &runner).await.expect("the merge request's map job waits");
-    assert!(!job.to_string().contains("--history"), "{job}");
+    let job = runner.next().await;
+    assert!(!runs_with(&job, "--history"));
     let report = assay_report(&job, &work).await;
-    report_and_finish(&srv, &job, Some(report), "success").await;
+    report_and_finish(&srv, job, Some(report), true).await;
     assert_eq!(titles(&owner.ok_get(&history).await), ["an api on a core"]);
 
     // Olivia merges it: the next job reads on from the last commit read, and the worker's commit
@@ -541,10 +508,10 @@ async fn the_default_branch_keeps_its_history(pool: sqlx::PgPool) {
     must(git(&work, &["checkout", "-q", "main"]).await);
     must(git(&work, &["pull", "-q", "--ff-only", &url, "main"]).await);
     let merge = must(git(&work, &["rev-parse", "HEAD"]).await).trim().to_string();
-    let job = request(&srv, &runner).await.expect("the default branch's new head waits");
-    assert_eq!(var(&job, "FORGUST_SMART_VIEW_SINCE").as_deref(), Some(first.as_str()));
+    let job = runner.next().await;
+    assert_eq!(job.get("FORGUST_SMART_VIEW_SINCE").as_deref(), Some(first.as_str()));
     let report = assay_report(&job, &work).await;
-    report_and_finish(&srv, &job, Some(report), "success").await;
+    report_and_finish(&srv, job, Some(report), true).await;
     let h = owner.ok_get(&history).await;
     assert_eq!(h["head"], merge.as_str());
     assert_eq!(titles(&h), ["an api on a core", "a worker"]);
@@ -567,7 +534,7 @@ async fn the_default_branch_keeps_its_history(pool: sqlx::PgPool) {
     must(git(&work, &["revert", "--no-edit", "-m", "1", &merge]).await);
     must(git(&work, &["push", "-q", &url, "main"]).await);
     wait_jobs(&srv.state).await;
-    run_map_job(&srv, &runner, &work).await;
+    run_map_job(&srv, &mut runner, &work).await;
     let h = owner.ok_get(&history).await;
     assert_eq!(titles(&h), ["an api on a core"], "{h}");
 
@@ -582,11 +549,11 @@ async fn the_default_branch_keeps_its_history(pool: sqlx::PgPool) {
 /// API all the same, though the default branch's map is of its own head.
 #[sqlx::test(migrator = "forgust_db::MIGRATOR")]
 async fn a_merge_request_from_the_default_branch_tells_what_it_changes_to_an_api(pool: sqlx::PgPool) {
-    let srv = TestServer::start_with(pool, |c| c.ci.long_poll_secs = 1).await;
+    let srv = TestServer::start(pool).await;
     let owner = srv.user("olivia", false).await;
     let (_org, _sub, p) = org_project(&owner).await;
     let admin = srv.user("root", true).await;
-    let runner = admin.ok_post("/api/v1/admin/runners", json!({ "description": "shared" })).await["token"].as_str().unwrap().to_string();
+    let mut runner = instance_runner(&srv, &admin, &[], true).await;
     let work = srv.work_dir("map-release");
     must(git(&work, &["init", "-q", "-b", "main"]).await);
     let spec = |paths: Value| {
@@ -607,18 +574,18 @@ async fn a_merge_request_from_the_default_branch_tells_what_it_changes_to_an_api
     must(git(&work, &["push", "-q", &url, "main", "main:production"]).await);
     wait_jobs(&srv.state).await;
     owner.ok_put(&format!("/api/v1/projects/{p}/smart_view"), json!({ "enabled": true })).await;
-    run_map_job(&srv, &runner, &work).await;
+    run_map_job(&srv, &mut runner, &work).await;
 
     // main stops pets being deleted, is mapped, then goes to production
     std::fs::write(work.join("api/openapi.json"), spec(json!({ "/pets/{id}": { "get": {} } }))).unwrap();
     must(git(&work, &["commit", "-q", "-am", "pets stay"]).await);
     must(git(&work, &["push", "-q", &url, "main"]).await);
     wait_jobs(&srv.state).await;
-    run_map_job(&srv, &runner, &work).await;
+    run_map_job(&srv, &mut runner, &work).await;
     let body = json!({ "source_branch": "main", "target_branch": "production", "title": "Release" });
     owner.ok_post(&format!("/api/v1/projects/{p}/merge_requests"), body).await;
     wait_jobs(&srv.state).await;
-    run_map_job(&srv, &runner, &work).await;
+    run_map_job(&srv, &mut runner, &work).await;
     let changes = owner.ok_get(&format!("/api/v1/projects/{p}/merge_requests/1/blocks")).await["changes"].clone();
     assert_eq!(
         changes["contracts"][0]["removed"],
@@ -632,13 +599,13 @@ async fn a_merge_request_from_the_default_branch_tells_what_it_changes_to_an_api
 /// history leaves out the commits that changed no block nor link.
 #[sqlx::test(migrator = "forgust_db::MIGRATOR")]
 async fn a_merge_request_tells_what_it_changes_to_an_api(pool: sqlx::PgPool) {
-    let srv = TestServer::start_with(pool, |c| c.ci.long_poll_secs = 1).await;
+    let srv = TestServer::start(pool).await;
     let owner = srv.user("olivia", false).await;
     let dev = srv.user("dave", false).await;
     let (org, _sub, p) = org_project(&owner).await;
     owner.ok_post(&format!("/api/v1/groups/{org}/members"), json!({ "username": "dave", "access_level": "developer" })).await;
     let admin = srv.user("root", true).await;
-    let runner = admin.ok_post("/api/v1/admin/runners", json!({ "description": "shared" })).await["token"].as_str().unwrap().to_string();
+    let mut runner = instance_runner(&srv, &admin, &[], true).await;
     let work = srv.work_dir("map-contracts");
     must(git(&work, &["init", "-q", "-b", "main"]).await);
     // the paths and the schemas far apart in the file: the branch's change and main's merge
@@ -668,7 +635,7 @@ async fn a_merge_request_tells_what_it_changes_to_an_api(pool: sqlx::PgPool) {
     must(git(&work, &["push", "-q", &url, "main"]).await);
     wait_jobs(&srv.state).await;
     owner.ok_put(&format!("/api/v1/projects/{p}/smart_view"), json!({ "enabled": true })).await;
-    run_map_job(&srv, &runner, &work).await;
+    run_map_job(&srv, &mut runner, &work).await;
 
     // Dave adds owners and stops pets being deleted; then main gets a health schema
     must(git(&work, &["checkout", "-q", "-b", "feature/owners"]).await);
@@ -686,14 +653,16 @@ async fn a_merge_request_tells_what_it_changes_to_an_api(pool: sqlx::PgPool) {
     must(git_env(&work, &["commit", "-q", "-am", "a health schema"], &olivia).await);
     must(git(&work, &["push", "-q", &url, "main"]).await);
     wait_jobs(&srv.state).await;
-    run_map_job(&srv, &runner, &work).await;
+    run_map_job(&srv, &mut runner, &work).await;
 
     // its job compares it with where it left main, as its diff does: main's schema is not its
     must(git(&work, &["checkout", "-q", "feature/owners"]).await);
     dev.ok_post(&format!("/api/v1/projects/{p}/merge_requests"), json!({ "source_branch": "feature/owners", "title": "Owners" })).await;
     wait_jobs(&srv.state).await;
-    let job = run_map_job(&srv, &runner, &work).await;
-    assert_eq!(var(&job, "ASSAY_BASE").as_deref(), Some(first.as_str()));
+    let job = runner.next().await;
+    assert_eq!(job.get("ASSAY_BASE").as_deref(), Some(first.as_str()));
+    let report = assay_report(&job, &work).await;
+    report_and_finish(&srv, job, Some(report), true).await;
     let mr = format!("/api/v1/projects/{p}/merge_requests/1");
     let told = json!([{
         "path": "crates/api/openapi.json", "kind": "openapi", "how": "changed", "readers": ["web"],
@@ -726,7 +695,7 @@ async fn a_merge_request_tells_what_it_changes_to_an_api(pool: sqlx::PgPool) {
     wait_jobs(&srv.state).await;
     must(git(&work, &["checkout", "-q", "main"]).await);
     must(git(&work, &["pull", "-q", "--ff-only", &url, "main"]).await);
-    run_map_job(&srv, &runner, &work).await;
+    run_map_job(&srv, &mut runner, &work).await;
     forgust_server::services::smart_view::sweep(&srv.state).await.unwrap();
     let blocks = owner.ok_get(&format!("{mr}/blocks")).await;
     assert_eq!(blocks["changes"]["contracts"], told, "{blocks}");
@@ -743,13 +712,13 @@ async fn a_merge_request_tells_what_it_changes_to_an_api(pool: sqlx::PgPool) {
 /// same, and the map's history leaves it out.
 #[sqlx::test(migrator = "forgust_db::MIGRATOR")]
 async fn a_merge_request_tells_what_it_does_to_a_database(pool: sqlx::PgPool) {
-    let srv = TestServer::start_with(pool, |c| c.ci.long_poll_secs = 1).await;
+    let srv = TestServer::start(pool).await;
     let owner = srv.user("olivia", false).await;
     let dev = srv.user("dave", false).await;
     let (org, _sub, p) = org_project(&owner).await;
     owner.ok_post(&format!("/api/v1/groups/{org}/members"), json!({ "username": "dave", "access_level": "developer" })).await;
     let admin = srv.user("root", true).await;
-    let runner = admin.ok_post("/api/v1/admin/runners", json!({ "description": "shared" })).await["token"].as_str().unwrap().to_string();
+    let mut runner = instance_runner(&srv, &admin, &[], true).await;
     let work = srv.work_dir("map-migrations");
     must(git(&work, &["init", "-q", "-b", "main"]).await);
     let write = |path: &str, text: &str| {
@@ -768,7 +737,7 @@ async fn a_merge_request_tells_what_it_does_to_a_database(pool: sqlx::PgPool) {
     must(git(&work, &["push", "-q", &url, "main"]).await);
     wait_jobs(&srv.state).await;
     owner.ok_put(&format!("/api/v1/projects/{p}/smart_view"), json!({ "enabled": true })).await;
-    run_map_job(&srv, &runner, &work).await;
+    run_map_job(&srv, &mut runner, &work).await;
 
     // Dave adds owners, drops the pets' tag and changes the first migration; then names owners;
     // main gets a table of its own meanwhile
@@ -788,14 +757,16 @@ async fn a_merge_request_tells_what_it_does_to_a_database(pool: sqlx::PgPool) {
     must(git_env(&work, &["commit", "-q", "-m", "a health table"], &olivia).await);
     must(git(&work, &["push", "-q", &url, "main"]).await);
     wait_jobs(&srv.state).await;
-    run_map_job(&srv, &runner, &work).await;
+    run_map_job(&srv, &mut runner, &work).await;
 
     // its job compares it with where it left main: main's table is not its
     must(git(&work, &["checkout", "-q", "feature/owners"]).await);
     dev.ok_post(&format!("/api/v1/projects/{p}/merge_requests"), json!({ "source_branch": "feature/owners", "title": "Owners" })).await;
     wait_jobs(&srv.state).await;
-    let job = run_map_job(&srv, &runner, &work).await;
-    assert_eq!(var(&job, "ASSAY_BASE").as_deref(), Some(first.as_str()));
+    let job = runner.next().await;
+    assert_eq!(job.get("ASSAY_BASE").as_deref(), Some(first.as_str()));
+    let report = assay_report(&job, &work).await;
+    report_and_finish(&srv, job, Some(report), true).await;
     let mr = format!("/api/v1/projects/{p}/merge_requests/1");
     let told = json!([{
         "path": "crates/db/migrations", "how": "changed", "readers": ["db"],
@@ -817,7 +788,7 @@ async fn a_merge_request_tells_what_it_does_to_a_database(pool: sqlx::PgPool) {
     wait_jobs(&srv.state).await;
     must(git(&work, &["checkout", "-q", "main"]).await);
     must(git(&work, &["pull", "-q", "--ff-only", &url, "main"]).await);
-    run_map_job(&srv, &runner, &work).await;
+    run_map_job(&srv, &mut runner, &work).await;
     forgust_server::services::smart_view::sweep(&srv.state).await.unwrap();
     let changes = owner.ok_get(&format!("{mr}/blocks")).await["changes"].clone();
     assert_eq!(changes["migrations"], told, "{changes}");

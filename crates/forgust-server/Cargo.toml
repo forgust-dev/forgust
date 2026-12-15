@@ -17,7 +17,6 @@ path = "src/main.rs"
 [dependencies]
 forgust-db.workspace = true
 forgust-storage.workspace = true
-forgust-ci-config.workspace = true
 # the report of the AI review job only: the job itself is its own image
 forgust-reviewer.workspace = true
 # the Smart View's engine, without its command

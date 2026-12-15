@@ -546,8 +546,8 @@ test("the bell: a failed pipeline arrives live, and each kind has its switches",
   await page.request.post("/api/v1/user/notifications/read", { headers: csrf });
   await page.goto("/");
   await expect(page.getByRole("button", { name: "Notifications", exact: true })).toBeVisible();
-  // a configuration that does not load: the pipeline of the push is born failed
-  const fresh = await freshProject(page, "bell", { ".gitlab-ci.yml": "job:\n  script: x\n  secrets:\n    DB: {vault: db/pw}\n" });
+  // a workflow that does not read (GitLab's `script:` where steps go): the pipeline of the push is born failed
+  const fresh = await freshProject(page, "bell", { ".forgust/workflows/ci.yml": "on: push\njobs:\n  job:\n    image: alpine\n    script: x\n" });
   try {
     // no reload: the event stream brings it, and it shows on screen
     await expect(page.locator(".toast.notice").last()).toContainText("failed: Pipeline #1 on main");

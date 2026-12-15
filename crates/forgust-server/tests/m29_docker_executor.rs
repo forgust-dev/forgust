@@ -13,12 +13,12 @@
 
 mod common;
 
-use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use common::*;
 use forgust_runner::config::{Config as RunnerConfig, PullPolicy};
+use forgust_server::ci::pipeline::is_complete;
 use serde_json::json;
 
 const LABEL_RUNNER: &str = "dev.forgust.runner";
@@ -34,26 +34,6 @@ fn enabled() -> bool {
         eprintln!("skipped: set FORGUST_TEST_DOCKER=1 to run jobs in Docker");
     }
     on
-}
-
-/// The step agent, built static so it runs in any image.
-fn agent() -> PathBuf {
-    if let Some(p) = std::env::var_os("FORGUST_TEST_AGENT") {
-        return p.into();
-    }
-    let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..");
-    // a target dir of its own: the one of this `cargo test` is locked
-    let target = root.join("target/agent-test");
-    let triple = format!("{}-unknown-linux-gnu", std::env::consts::ARCH);
-    let status = std::process::Command::new(env!("CARGO"))
-        .current_dir(&root)
-        .args(["rustc", "-q", "-p", "forgust-runner-agent", "--bin", "forgust-runner-agent", "--target", &triple, "--target-dir"])
-        .arg(&target)
-        .args(["--", "-C", "target-feature=+crt-static"])
-        .status()
-        .unwrap();
-    assert!(status.success(), "building the agent");
-    target.join(triple).join("debug/forgust-runner-agent")
 }
 
 fn env_or(name: &str, default: &str) -> String {
@@ -79,7 +59,23 @@ async fn non_root_image(service: &str) -> String {
 
 /// The job is over (`created`, `pending` and `running` aren't).
 fn ended(b: &forgust_db::ci::Build) -> bool {
-    matches!(b.status.as_str(), "success" | "failed" | "canceled" | "skipped")
+    is_complete(&b.status)
+}
+
+/// The project's only job, once it ended: its status and its log, as the
+/// log view shows it.
+async fn only_job_log(srv: &TestServer, owner: &Client, project: i64) -> (String, String) {
+    let (id, status) = eventually("the job to end", Duration::from_secs(120), || async {
+        let b: Option<(i64, String)> = sqlx::query_as("SELECT id, status FROM ci_builds WHERE project_id = $1")
+            .bind(project)
+            .fetch_optional(&srv.state.db)
+            .await
+            .unwrap();
+        b.filter(|(_, s)| is_complete(s))
+    })
+    .await;
+    let log = owner.ok_get(&format!("/api/v1/projects/{project}/jobs/{id}/trace")).await;
+    (status, plain_log(log["content"].as_str().unwrap()))
 }
 
 fn free_port() -> u16 {
@@ -97,7 +93,7 @@ async fn jobs_run_in_docker(pool: sqlx::PgPool) {
         return;
     }
     let _turn = ENGINE.lock().await;
-    let agent = tokio::task::spawn_blocking(agent).await.unwrap();
+    let agent = tokio::task::spawn_blocking(step_agent).await.unwrap();
     let srv = TestServer::start(pool).await;
     let owner = srv.user("alice", false).await;
     let (project, runner_id, token) = project_runner(&owner, "docker").await;
@@ -328,7 +324,7 @@ jobs:
     assert!(c["saved_bytes"].as_i64() > Some(0) && c["restored_bytes"].as_i64() > Some(0), "{c}");
     // the host's own caches, with its next heartbeat
     let usage = eventually("the host's cache usage", Duration::from_secs(40), || async {
-        sqlx::query_scalar::<_, Option<serde_json::Value>>("SELECT cache FROM ci_runner_managers WHERE runner_id = $1")
+        sqlx::query_scalar::<_, Option<serde_json::Value>>("SELECT cache FROM ci_runner_machines WHERE runner_id = $1")
             .bind(runner_id)
             .fetch_one(db)
             .await
@@ -368,7 +364,7 @@ async fn functions_run_in_docker(pool: sqlx::PgPool) {
         return;
     }
     let _turn = ENGINE.lock().await;
-    let agent = tokio::task::spawn_blocking(agent).await.unwrap();
+    let agent = tokio::task::spawn_blocking(step_agent).await.unwrap();
     let srv = TestServer::start(pool).await;
     let owner = srv.user("alice", false).await;
     let (project, runner_id, token) = project_runner(&owner, "docker").await;
@@ -471,7 +467,7 @@ async fn composite_actions_run_in_docker(pool: sqlx::PgPool) {
         return;
     }
     let _turn = ENGINE.lock().await;
-    let agent = tokio::task::spawn_blocking(agent).await.unwrap();
+    let agent = tokio::task::spawn_blocking(step_agent).await.unwrap();
     let srv = TestServer::start_with(pool, |c| c.ci.actions_default = "self:alice".into()).await;
     let owner = srv.user("alice", false).await;
     let (project, runner_id, token) = project_runner(&owner, "docker").await;
@@ -619,7 +615,7 @@ async fn jobs_without_services_share_a_network_where_they_cant_reach_each_other(
         return;
     }
     let _turn = ENGINE.lock().await;
-    let agent = tokio::task::spawn_blocking(agent).await.unwrap();
+    let agent = tokio::task::spawn_blocking(step_agent).await.unwrap();
     let srv = TestServer::start(pool).await;
     let owner = srv.user("alice", false).await;
     let (project, runner_id, token) = project_runner(&owner, "docker").await;
@@ -733,4 +729,149 @@ jobs:
     tokio::time::timeout(Duration::from_secs(30), runner).await.unwrap().unwrap().unwrap();
     // kept between jobs; a runner's next start removes it, the test does now
     let _ = engine(&["network", "rm", &format!("forgust-runner-{runner_id}-jobs")]).await;
+}
+
+/// The step agent evaluates a job's `outputs:` once its steps ended, leaves
+/// out one holding a masked value, and the job that needs it reads them.
+#[sqlx::test(migrator = "forgust_db::MIGRATOR")]
+async fn job_outputs_go_to_the_jobs_that_need_them(pool: sqlx::PgPool) {
+    if !enabled() {
+        return;
+    }
+    let _engine = ENGINE.lock().await;
+    let srv = TestServer::start(pool).await;
+    let owner = srv.user("alice", false).await;
+    let (project, runner_id, token) = project_runner(&owner, "docker").await;
+    owner
+        .ok_post(&format!("/api/v1/projects/{project}/variables"), json!({ "key": "SECRET", "value": "s3cr3t-value-123", "masked": true }))
+        .await;
+    let _runner = DockerRunner::start(&srv, runner_id, &token).await;
+    let image = env_or("FORGUST_TEST_SERVICE_IMAGE", "valkey/valkey:9.2.0-alpine");
+    let workflow = format!(
+        r#"on: push
+defaults: {{ image: "{image}" }}
+jobs:
+  build:
+    checkout: false
+    outputs: {{ version: "${{{{ steps.v.outputs.version }}}}", leak: "${{{{ secrets.SECRET }}}}" }}
+    steps: [{{ id: v, run: "echo version=1.2.3 >> $FORGUST_OUTPUT" }}]
+  test:
+    needs: [build]
+    checkout: false
+    steps: [{{ run: "echo version ${{{{ needs.build.outputs.version }}}} leak [${{{{ needs.build.outputs.leak }}}}] ${{{{ needs.build.result }}}}" }}]
+"#
+    );
+    let work = srv.work_dir("app");
+    must(git(&work, &["init", "-q", "-b", "main"]).await);
+    commit_file(&work, ".forgust/workflows/ci.yml", &workflow, "ci").await;
+    must(git(&work, &["push", "-q", &srv.http_url("alice", "alice/app"), "main"]).await);
+    let test = eventually("the jobs to end", Duration::from_secs(120), || async {
+        let builds = sqlx::query_as::<_, (i64, String, String)>("SELECT id, name, status FROM ci_builds WHERE project_id = $1")
+            .bind(project)
+            .fetch_all(&srv.state.db)
+            .await
+            .unwrap();
+        (builds.len() == 2 && builds.iter().all(|(_, _, s)| is_complete(s)))
+            .then(|| builds.into_iter().find(|(_, n, _)| n == "test").unwrap())
+    })
+    .await;
+    let log = owner.ok_get(&format!("/api/v1/projects/{project}/jobs/{}/trace", test.0)).await;
+    let log = plain_log(log["content"].as_str().unwrap());
+    assert_eq!(test.2, "success", "{log}");
+    assert!(log.contains("version 1.2.3 leak [] success"), "{log}");
+    assert!(!log.contains("s3cr3t-value-123"));
+}
+
+/// `checkout: { submodules: true }`: a submodule on this forge, by a
+/// relative URL, is checked out too.
+#[sqlx::test(migrator = "forgust_db::MIGRATOR")]
+async fn submodules_are_checked_out(pool: sqlx::PgPool) {
+    if !enabled() {
+        return;
+    }
+    let _engine = ENGINE.lock().await;
+    let srv = TestServer::start(pool).await;
+    let owner = srv.user("alice", false).await;
+    let (project, runner_id, token) = project_runner(&owner, "docker").await;
+    // public: another private project takes the job token only when it allows the job's project
+    owner.ok_post("/api/v1/projects", json!({ "name": "lib", "visibility": "public" })).await;
+    let lib = srv.work_dir("lib");
+    must(git(&lib, &["init", "-q", "-b", "main"]).await);
+    commit_file(&lib, "README", "from the submodule\n", "lib").await;
+    must(git(&lib, &["push", "-q", &srv.http_url("alice", "alice/lib"), "main"]).await);
+    let lib_head = must(git(&lib, &["rev-parse", "HEAD"]).await).trim().to_string();
+
+    let _runner = DockerRunner::start(&srv, runner_id, &token).await;
+    let git_image = env_or("FORGUST_TEST_GIT_IMAGE", "buildpack-deps:trixie-scm");
+    let workflow = format!(
+        "on: push\ndefaults: {{ image: \"{git_image}\" }}\njobs:\n  t:\n    checkout: {{ submodules: true }}\n    steps: [{{ run: cat lib/README }}]\n"
+    );
+    let work = srv.work_dir("app");
+    must(git(&work, &["init", "-q", "-b", "main"]).await);
+    std::fs::write(work.join(".gitmodules"), "[submodule \"lib\"]\n\tpath = lib\n\turl = ../lib.git\n").unwrap();
+    must(git(&work, &["update-index", "--add", "--cacheinfo", &format!("160000,{lib_head},lib")]).await);
+    must(git(&work, &["add", ".gitmodules"]).await);
+    commit_file(&work, ".forgust/workflows/ci.yml", &workflow, "ci").await;
+    must(git(&work, &["push", "-q", &srv.http_url("alice", "alice/app"), "main"]).await);
+    let (status, log) = only_job_log(&srv, &owner, project).await;
+    assert_eq!(status, "success", "{log}");
+    assert!(log.contains("from the submodule"), "{log}");
+}
+
+/// A SHA-256 project's job checks out its commit: the workspace is a
+/// SHA-256 repository too (a SHA-1 one can't fetch from it).
+#[sqlx::test(migrator = "forgust_db::MIGRATOR")]
+async fn a_sha256_project_is_checked_out(pool: sqlx::PgPool) {
+    if !enabled() {
+        return;
+    }
+    let _engine = ENGINE.lock().await;
+    let srv = TestServer::start(pool).await;
+    let owner = srv.user("alice", false).await;
+    let (project, path, work) = sha256_project(&srv, &owner, "sha").await;
+    let r = owner.ok_post(&format!("/api/v1/projects/{project}/runners"), json!({ "description": "docker", "run_untagged": true })).await;
+    let _runner = DockerRunner::start(&srv, r["id"].as_i64().unwrap(), r["token"].as_str().unwrap()).await;
+    let git_image = env_or("FORGUST_TEST_GIT_IMAGE", "buildpack-deps:trixie-scm");
+    let workflow = format!(
+        "on: push\ndefaults: {{ image: \"{git_image}\" }}\njobs:\n  t:\n    steps: [{{ run: 'git rev-parse --show-object-format HEAD; echo \"$CI_COMMIT_SHA\"' }}]\n"
+    );
+    commit_file(&work, ".forgust/workflows/ci.yml", &workflow, "ci").await;
+    let head = must(git(&work, &["rev-parse", "HEAD"]).await).trim().to_string();
+    assert_eq!(head.len(), 64);
+    must(git(&work, &["push", "-q", &srv.http_url("alice", &path), "main"]).await);
+    let (status, log) = only_job_log(&srv, &owner, project).await;
+    assert_eq!(status, "success", "{log}");
+    assert!(log.contains("sha256"), "{log}");
+    assert!(log.contains(&head), "{log}");
+}
+
+/// A job whose branch was deleted before a runner took it (merged, its
+/// branch removed) still checks out its commit, which the pipeline keeps.
+#[sqlx::test(migrator = "forgust_db::MIGRATOR")]
+async fn a_deleted_branch_still_checks_out(pool: sqlx::PgPool) {
+    if !enabled() {
+        return;
+    }
+    let _engine = ENGINE.lock().await;
+    let srv = TestServer::start(pool).await;
+    let owner = srv.user("alice", false).await;
+    let (project, runner_id, token) = project_runner(&owner, "docker").await;
+    let git_image = env_or("FORGUST_TEST_GIT_IMAGE", "buildpack-deps:trixie-scm");
+    let workflow =
+        format!("on: push\ndefaults: {{ image: \"{git_image}\" }}\njobs:\n  t:\n    steps: [{{ run: git log -1 --format=%s }}]\n");
+    let work = srv.work_dir("app");
+    must(git(&work, &["init", "-q", "-b", "main"]).await);
+    commit_file(&work, "README", "app\n", "readme").await;
+    let url = srv.http_url("alice", "alice/app");
+    must(git(&work, &["push", "-q", &url, "main"]).await);
+    must(git(&work, &["checkout", "-q", "-b", "topic"]).await);
+    commit_file(&work, ".forgust/workflows/ci.yml", &workflow, "from the gone branch").await;
+    must(git(&work, &["push", "-q", &url, "topic"]).await);
+    wait_jobs(&srv.state).await;
+    must(git(&work, &["push", "-q", &url, "--delete", "topic"]).await);
+    // only now a runner: the branch is gone when it fetches
+    let _runner = DockerRunner::start(&srv, runner_id, &token).await;
+    let (status, log) = only_job_log(&srv, &owner, project).await;
+    assert_eq!(status, "success", "{log}");
+    assert!(log.contains("from the gone branch"), "{log}");
 }

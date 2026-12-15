@@ -1,8 +1,9 @@
-import { request, type FullConfig } from "@playwright/test";
+import { request, type APIRequestContext, type FullConfig } from "@playwright/test";
 import { execFileSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { FakeForgustRunner } from "./forgust-runner";
 
 export const ADMIN = process.env.FORGUST_E2E_ADMIN ?? "root";
 export const PASSWORD = process.env.FORGUST_E2E_PASSWORD ?? "rootpassword";
@@ -58,9 +59,16 @@ export default async function setup(config: FullConfig) {
   w("web/app.ts", "export function greet(name: string): string {\n  return `Hello ${name}`;\n}\n");
   for (let i = 0; i < 12; i++) w(`docs/page-${String(i).padStart(2, "0")}.md`, `# Page ${i}\n`);
   w("long.txt", Array.from({ length: 120 }, (_, i) => `line ${i + 1}`).join("\n") + "\n");
-  w(".gitlab-ci.yml", "stages: [build, test]\nbuild:\n  stage: build\n  script: [cargo build]\ntest:\n  stage: test\n  script: [cargo test]\n");
+  w(".forgust/workflows/ci.yml", SEED_WORKFLOW);
   git(dir, "add", "-A");
   git(dir, "commit", "-q", "-m", "Initial commit");
+  const url = new URL(project.http_url);
+  url.username = ADMIN;
+  url.password = token;
+  // main alone first: a fake runner finishes the first job of its pipeline with a
+  // real-looking log, before the other branches' pipelines wait for a runner too
+  git(dir, "push", "-q", url.toString(), "main");
+  await runFirstJob(ctx, baseURL, post, project.id);
   // a feature branch with several changed files
   git(dir, "checkout", "-q", "-b", SEED.feature);
   w("src/cart.rs", "pub struct Cart {\n    items: Vec<u32>,\n    discount: u32,\n}\n\nimpl Cart {\n    pub fn total(&self) -> u32 {\n        let sum: u32 = self.items.iter().sum();\n        sum.saturating_sub(self.discount)\n    }\n}\n");
@@ -78,10 +86,7 @@ export default async function setup(config: FullConfig) {
   git(dir, "checkout", "-q", "-b", SEED.recent);
   w("README.md", "# Shop\n\nA fixture project with **Markdown** support.\n");
   git(dir, "commit", "-qam", "Fix typo");
-  const url = new URL(project.http_url);
-  url.username = ADMIN;
-  url.password = token;
-  git(dir, "push", "-q", url.toString(), "main", SEED.feature, SEED.stacked, SEED.recent);
+  git(dir, "push", "-q", url.toString(), SEED.feature, SEED.stacked, SEED.recent);
 
   const mr = await post(`/projects/${project.id}/merge_requests`, {
     source_branch: SEED.feature,
@@ -96,14 +101,26 @@ export default async function setup(config: FullConfig) {
     position: { version: detail.versions[0].version, old_path: "src/cart.rs", new_path: "src/cart.rs", new_line: 9 },
   });
   await post(`/projects/${project.id}/merge_requests`, { source_branch: SEED.stacked, title: "Checkout page", stack_on_iid: mr.iid });
-  // a fake runner finishes the first job of main's pipeline with a real-looking log
-  await runFirstJob(ctx, post, project.id);
   await ctx.dispose();
 }
 
+/** The shared project's CI: `build`, then `test`, on every push and from Run pipeline. */
+const SEED_WORKFLOW = `on: [push, manual]
+defaults:
+  image: rust:1.92
+jobs:
+  build:
+    steps:
+      - run: cargo build
+  test:
+    needs: [build]
+    steps:
+      - run: cargo test
+`;
+
 const ts = (s: number) => `2026-11-07T10:00:${String(s).padStart(2, "0")}.000000Z`;
 export const SAMPLE_LOG = [
-  `${ts(0)} 00O \x1b[0KRunning with gitlab-runner 19.5.3 (fake)\x1b[0;m`,
+  `${ts(0)} 00O \x1b[0KRunning with forgust-runner (fake)\x1b[0;m`,
   `${ts(1)} 00O section_start:1794045601:prepare_script\r\x1b[0K`,
   `${ts(1)} 00O+\x1b[0K\x1b[36;1mPreparing environment\x1b[0;m`,
   `${ts(2)} 01O Running on fake-host`,
@@ -117,18 +134,17 @@ export const SAMPLE_LOG = [
   `${ts(9)} 00O \x1b[32;1mJob succeeded\x1b[0;m`,
 ].join("\n") + "\n";
 
-async function runFirstJob(ctx: import("@playwright/test").APIRequestContext, post: (u: string, d: unknown) => Promise<any>, projectId: number) {
+async function runFirstJob(ctx: APIRequestContext, baseURL: string, post: (u: string, d: unknown) => Promise<any>, projectId: number) {
+  // a project runner the CI/CD settings list; it takes main's `build` (`test` needs it), then leaves
   const runner = await post(`/projects/${projectId}/runners`, { description: "e2e fake runner" });
-  let job: any = null;
-  for (let i = 0; i < 4 && !job; i++) {
-    const r = await ctx.post("/api/v4/jobs/request", { data: { token: runner.token, system_id: "e2e", info: { version: "19.5.3", executor: "docker" } } });
-    if (r.status() === 201) job = await r.json();
-    else if (r.status() !== 204) throw new Error(`fake runner: ${r.status()}`);
+  const fake = await FakeForgustRunner.start(ctx, baseURL, runner.token);
+  try {
+    const job = await fake.next();
+    if (job.name !== "build") throw new Error(`fake runner got ${job.name}, not build`);
+    fake.log(job, SAMPLE_LOG);
+    // its slot not given back: `test` waits for a runner, as the specs expect
+    await fake.finish(job, "success", { free: false });
+  } finally {
+    fake.close();
   }
-  if (!job) throw new Error("fake runner got no job");
-  const body = Buffer.from(SAMPLE_LOG);
-  const p = await ctx.patch(`/api/v4/jobs/${job.id}/trace`, { headers: { "JOB-TOKEN": job.token, "Content-Range": `0-${body.length - 1}` }, data: body });
-  if (p.status() !== 202) throw new Error(`trace: ${p.status()}`);
-  const done = await ctx.put(`/api/v4/jobs/${job.id}`, { data: { token: job.token, state: "success", exit_code: 0, output: { bytesize: body.length } } });
-  if (done.status() !== 200) throw new Error(`finish: ${done.status()}`);
 }

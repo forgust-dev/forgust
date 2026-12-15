@@ -657,11 +657,10 @@ pub async fn approved(state: &AppState, p: &Project, mr: &MergeRequest, by: &Use
 
 /// A pipeline failed, or passed where the one before on its ref failed (or
 /// where it failed itself before a retry): who started it hears about it, and
-/// the authors of the merge requests it runs for. Not a child pipeline (its
-/// parent says it), the instance's own (dependency updates, security scans),
+/// the authors of the merge requests it runs for. Not the instance's own (dependency updates, security scans),
 /// nor one canceled or skipped.
 pub async fn pipeline_finished(state: &AppState, pipeline: &forgust_db::ci::Pipeline, status: &str) {
-    if matches!(pipeline.source.as_str(), "parent_pipeline" | "renovate" | "security") || !matches!(status, "success" | "failed") {
+    if matches!(pipeline.source.as_str(), "renovate" | "security") || !matches!(status, "success" | "failed") {
         return;
     }
     // a job retried or played makes the pipeline end again: each outcome is said once

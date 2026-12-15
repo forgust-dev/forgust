@@ -33,8 +33,7 @@ pub async fn list(
 ) -> ApiResult<Response> {
     let p = project_for(&state, &v, &id, ProjectAction::ReadCode).await?;
     let list =
-        cidb::list_pipelines(&state.db, p.id, q.git_ref.as_deref(), q.status.as_deref(), q.sha.as_deref(), true, pg.probe(), pg.offset())
-            .await?;
+        cidb::list_pipelines(&state.db, p.id, q.git_ref.as_deref(), q.status.as_deref(), q.sha.as_deref(), pg.probe(), pg.offset()).await?;
     let items: Vec<Value> = list.iter().map(|pl| j::pipeline(&state.cfg, &p, pl)).collect();
     Ok(paged(&state, &uri, &pg, items, None))
 }
@@ -54,8 +53,7 @@ pub async fn latest(
     let p = project_for(&state, &v, &id, ProjectAction::ReadCode).await?;
     let r = q.git_ref.or(p.default_branch.clone()).ok_or(ApiError::NotFound)?;
     // as GitLab: a ref's latest is its own pipeline, never a child one
-    let pl =
-        cidb::list_pipelines(&state.db, p.id, Some(&r), None, None, false, 1, 0).await?.into_iter().next().ok_or(ApiError::NotFound)?;
+    let pl = cidb::list_pipelines(&state.db, p.id, Some(&r), None, None, 1, 0).await?.into_iter().next().ok_or(ApiError::NotFound)?;
     Ok(Json(j::pipeline(&state.cfg, &p, &pl)))
 }
 
@@ -99,7 +97,6 @@ pub async fn artifact_file(
 ) -> ApiResult<axum::response::Response> {
     let p = project_for(&state, &v, &id, ProjectAction::ReadCode).await?;
     let b = forgust_db::ci::build(&state.db, job_id).await?.filter(|b| b.project_id == p.id).ok_or(ApiError::NotFound)?;
-    crate::api::ci::may_download_artifacts(&state, &v, &p, &b).await?;
     let a = forgust_db::ci::artifact(&state.db, b.id, "archive").await?.filter(|a| a.file_format == "zip").ok_or(ApiError::NotFound)?;
     crate::api::ci::serve_artifact_file(&state, &a, path.trim_start_matches('/')).await
 }

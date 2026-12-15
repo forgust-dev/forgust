@@ -1497,13 +1497,13 @@ function Details({ ctx, gitRef, map, lay, b, jobs, pipeline, waits, chain, setCh
           <ul>
             {b.jobs.map((name) => {
               const j = jobs.get(name);
-              // its stage, and how long it took once done
+              // how long it took once done
               const done = j && j.duration != null && !["running", "pending", "created", "manual", "scheduled"].includes(j.status);
               return (
                 <li key={name}>
                   {j && <StatusIcon status={j.status} size={14} allowFailure={j.allow_failure} />}
                   <span className="grow">{j ? <Link to={`${ctx.web}/-/jobs/${j.id}`}>{name}</Link> : <code>{name}</code>}</span>
-                  <span className="meta">{j ? `${j.stage ? `${j.stage} · ` : ""}${done ? duration(j.duration!) : statusLabel(j.status, j.allow_failure)}` : pipeline && "not in this pipeline"}</span>
+                  <span className="meta">{j ? done ? duration(j.duration!) : statusLabel(j.status, j.allow_failure) : pipeline && "not in this pipeline"}</span>
                 </li>
               );
             })}
