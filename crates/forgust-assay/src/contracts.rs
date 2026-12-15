@@ -82,6 +82,17 @@ pub(crate) fn find(
     (found, unread)
 }
 
+/// A contract as another of its texts reads, its readers `like`'s: none when that text does not
+/// read (too large, a Git LFS pointer, no description, or one that does not parse).
+pub(crate) fn reread(like: &Contract, text: &str) -> Option<Contract> {
+    if text.len() > MAX_BYTES || lfs_pointer(text) {
+        return None;
+    }
+    let Ok(Some(elements)) = Cache::default().read(&like.path, text).clone() else { return None };
+    let count = |k: ElementKind| elements.iter().filter(|e| e.kind == k).count();
+    Some(Contract { operations: count(ElementKind::Operation), schemas: count(ElementKind::Schema), elements, ..like.clone() })
+}
+
 /// Whether a text is Git LFS's pointer to a file it keeps apart.
 fn lfs_pointer(text: &str) -> bool {
     text.len() < 1024 && text.starts_with("version https://git-lfs.github.com/spec/")
