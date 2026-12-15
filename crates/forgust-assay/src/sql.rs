@@ -80,7 +80,16 @@ pub(crate) fn read(text: &str) -> Reading {
     if up.len() > MAX_BYTES {
         return Reading { unread: 1, digest: hash_of(up), by_name, ..Default::default() };
     }
-    let (statements, digest, unended) = scan(up);
+    let mut scanned = scan(up, true);
+    // a backslash escapes a quote in MySQL's strings, not in the standard's (Postgres', SQLite's,
+    // SQL Server's): a text whose strings only close if it does not is read so
+    if scanned.2 {
+        let literal = scan(up, false);
+        if !literal.2 {
+            scanned = literal;
+        }
+    }
+    let (statements, digest, unended) = scanned;
     let mut out = Reading { digest, by_name, ..Default::default() };
     // a string or a name never closed runs to the end: the statement it starts is not read
     let ended = statements.len().saturating_sub(usize::from(unended));
@@ -112,8 +121,9 @@ struct Statement {
 
 /// The statements of a migration's text, a digest of what they say (comments out, spaces made
 /// one, capitals outside quotes and strings left aside), and whether its last statement runs to
-/// the end in a string, a quoted name or a body never closed.
-fn scan(text: &str) -> (Vec<Statement>, u64, bool) {
+/// the end in a string, a quoted name or a body never closed. A backslash escapes in its strings
+/// if `escapes` (MySQL's), else only in Postgres' `E''`.
+fn scan(text: &str, escapes: bool) -> (Vec<Statement>, u64, bool) {
     let b = text.as_bytes();
     let mut out = Vec::new();
     let mut digest = String::new();
@@ -224,7 +234,10 @@ fn scan(text: &str) -> (Vec<Statement>, u64, bool) {
         }
         match c {
             b'\'' => {
-                let (end, closed) = string_end(b, i).map_or((b.len(), false), |e| (e, true));
+                let word = |x: u8| x.is_ascii_alphanumeric() || x == b'_' || x >= 0x80;
+                let e = i > 0 && b[i - 1].eq_ignore_ascii_case(&b'e') && (i < 2 || !word(b[i - 2]));
+                let end = if escapes || e { string_end(b, i) } else { quoted_end(b, i, b'\'') };
+                let (end, closed) = end.map_or((b.len(), false), |e| (e, true));
                 unended |= !closed;
                 strings.push(text[i + 1..if closed { end - 1 } else { end }].to_string());
                 shape.push_str("''");
@@ -961,6 +974,21 @@ mod tests {
     }
 
     #[test]
+    fn a_backslash_escapes_a_quote_where_the_strings_close_so() {
+        // Postgres', SQLite's: the backslash is the string's, and what follows is read
+        let text = "UPDATE files SET path = replace(path, '\\', '/');\nDROP TABLE old;\n";
+        assert_eq!(said_of(text), (vec!["UpdateRows files".to_string(), "DropTable old".to_string()], 0));
+        // MySQL's escapes the quote
+        let text = "INSERT INTO t VALUES ('it\\'s');\nDROP TABLE old;\n";
+        assert_eq!(said_of(text), (vec!["InsertRows t".to_string(), "DropTable old".to_string()], 0));
+        // and Postgres' `E''` does, among strings that do not
+        let text = "INSERT INTO t VALUES (E'it\\'s', 'C:\\');\nDROP TABLE old;\n";
+        assert_eq!(said_of(text), (vec!["InsertRows t".to_string(), "DropTable old".to_string()], 0));
+        // a string never closed either way is still not read
+        assert_eq!(said_of("DROP TABLE a;\nINSERT INTO t VALUES ('C:\\b);\n"), (vec!["DropTable a".to_string()], 1));
+    }
+
+    #[test]
     fn sql_servers_batches_end_at_go() {
         let text = concat!(
             "CREATE TABLE dbo.Orders (Id int NOT NULL)\nGO\n",
@@ -1023,9 +1051,9 @@ mod tests {
         // a line of blanks is looked at for a delimiter once
         let (said, unread) = said_of(&format!("{}DROP TABLE t;", " ".repeat(1 << 20)));
         assert_eq!((said, unread), (vec!["DropTable t".to_string()], 0));
-        // a string a backslash leaves open runs to the end, past a character of two bytes: that
-        // statement is not read
-        let (said, unread) = said_of("DROP TABLE a;\nUPDATE t SET p = replace(p, '\\', '/');\n-- normalisé");
+        // a string never closed runs to the end, past a character of two bytes: that statement
+        // is not read
+        let (said, unread) = said_of("DROP TABLE a;\nUPDATE t SET p = 'C:\\x;\n-- normalisé");
         assert_eq!((said, unread), (vec!["DropTable a".to_string()], 1));
         let (said, unread) = said_of("DROP TABLE a;\nCREATE TABLE \"b (id int);");
         assert_eq!((said, unread), (vec!["DropTable a".to_string()], 1));
