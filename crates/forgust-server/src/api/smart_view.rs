@@ -706,15 +706,10 @@ pub struct MapFinding {
     pub file: String,
 }
 
-/// The pipelines with coverage a map's blocks are read from, at most: the newest.
-const COVERAGE_PIPELINES: i64 = 50;
+/// The pipelines with reports a map's blocks are read from, at most: the newest.
+const REPORT_PIPELINES: i64 = 50;
 /// The files their reports may name in all, at most: past it, the older pipelines are left out.
-const COVERAGE_FILES: i64 = 100_000;
-/// The pipelines with tests a map's blocks are read from, at most: the newest.
-const TEST_PIPELINES: i64 = 50;
-/// The files their reports may have tests in, in all, at most: past it, the older pipelines are
-/// left out.
-const TEST_FILES: i64 = 100_000;
+const REPORT_FILES: i64 = 100_000;
 /// The failing tests a block names.
 const FIRST_FAILURES: usize = 5;
 /// The findings a block names.
@@ -757,45 +752,23 @@ async fn open_findings(state: &AppState, v: &Principal, p: &Project, shown: &Sho
 /// Each block's coverage, from the newest pipeline whose reports name its files, and the files
 /// they name in no block alike.
 async fn coverage_by_block(state: &AppState, p: &Project, shown: &ShownMap) -> ApiResult<Option<MapCoverage>> {
-    let mut sources = cidb::coverage_sources(&state.db, p.id, &shown.map.commit, &shown.map.git_ref, COVERAGE_PIPELINES).await?;
+    let mut sources = cidb::coverage_sources(&state.db, p.id, &shown.map.commit, &shown.map.git_ref, REPORT_PIPELINES).await?;
     if sources.is_empty() {
         return Ok(None);
     }
-    // the newest, while their reports name few enough files (the newest one whatever it names)
-    let mut named = 0;
-    let kept = sources.iter().take_while(|s| {
-        named += s.files;
-        named <= COVERAGE_FILES
-    });
-    sources.truncate(kept.count().max(1));
+    sources.truncate(newest_kept(sources.iter().map(|s| s.files)));
     let ids: Vec<i64> = sources.iter().map(|s| s.id).collect();
-    // each file they name, its block (none: in no block), and the first of them to name it
-    let files: Vec<(String, Option<&str>, usize)> = cidb::coverage_first_named(&state.db, &ids)
-        .await?
-        .into_iter()
-        .map(|(path, n)| {
-            let b = shown.block_of(&path).map(|b| b.id.as_str());
-            (path, b, n)
-        })
-        .collect();
-    // a block's pipeline: the first to name any of its files; then only the files it names count
-    let mut from: HashMap<Option<&str>, usize> = HashMap::new();
-    for (_, b, n) in &files {
-        let at = from.entry(*b).or_insert(*n);
-        *at = (*at).min(*n);
-    }
-    let (pipelines, paths): (Vec<i64>, Vec<String>) =
-        files.iter().filter(|(_, b, n)| from.get(b) == Some(n)).filter_map(|(path, _, n)| Some((*ids.get(*n)?, path.clone()))).unzip();
-    let block: HashMap<&str, Option<&str>> = files.iter().map(|(path, b, _)| (path.as_str(), *b)).collect();
+    let placed = Placed::new(shown, cidb::coverage_first_named(&state.db, &ids).await?);
+    let (pipelines, paths) = placed.read(&ids);
     let mut by: HashMap<Option<&str>, (usize, i64, i64)> = HashMap::new();
     for c in cidb::coverage_counts(&state.db, &pipelines, &paths).await? {
-        let Some(b) = block.get(c.path.as_str()) else { continue };
-        let n = by.entry(*b).or_default();
+        let Some(b) = placed.block(&c.path) else { continue };
+        let n = by.entry(b).or_default();
         n.0 += 1;
         n.1 += c.lines;
         n.2 += c.covered;
     }
-    let source = |b: Option<&str>| from.get(&b).and_then(|n| sources.get(*n));
+    let source = |b: Option<&str>| placed.from.get(&b).and_then(|n| sources.get(*n));
     let blocks = shown
         .map
         .blocks
@@ -813,37 +786,16 @@ async fn coverage_by_block(state: &AppState, p: &Project, shown: &ShownMap) -> A
 /// Each block's tests, from the newest pipeline whose reports have tests in its files, and the
 /// newest pipeline's in no block.
 async fn tests_by_block(state: &AppState, p: &Project, shown: &ShownMap) -> ApiResult<Option<MapTests>> {
-    let mut sources = cidb::test_sources(&state.db, p.id, &shown.map.commit, &shown.map.git_ref, TEST_PIPELINES).await?;
+    let mut sources = cidb::test_sources(&state.db, p.id, &shown.map.commit, &shown.map.git_ref, REPORT_PIPELINES).await?;
     if sources.is_empty() {
         return Ok(None);
     }
-    // the newest, while their reports have tests in few enough files (the newest one whatever)
-    let mut named = 0;
-    let kept = sources.iter().take_while(|s| {
-        named += s.files;
-        named <= TEST_FILES
-    });
-    sources.truncate(kept.count().max(1));
+    sources.truncate(newest_kept(sources.iter().map(|s| s.files)));
     let ids: Vec<i64> = sources.iter().map(|s| s.id).collect();
-    // each file with tests, its block (none: in no block), and the first of them with tests in it
-    let files: Vec<(String, Option<&str>, usize)> = cidb::test_first_named(&state.db, &ids)
-        .await?
-        .into_iter()
-        .map(|(path, n)| {
-            let b = shown.block_of(&path).map(|b| b.id.as_str());
-            (path, b, n)
-        })
-        .collect();
-    // a block's pipeline: the first with tests in any of its files; then only its tests count.
-    // Those in no block are the newest pipeline's.
-    let mut from: HashMap<Option<&str>, usize> = HashMap::from([(None, 0)]);
-    for (_, b, n) in files.iter().filter(|(_, b, _)| b.is_some()) {
-        let at = from.entry(*b).or_insert(*n);
-        *at = (*at).min(*n);
-    }
-    let (pipelines, paths): (Vec<i64>, Vec<String>) =
-        files.iter().filter(|(_, b, n)| from.get(b) == Some(n)).filter_map(|(path, _, n)| Some((*ids.get(*n)?, path.clone()))).unzip();
-    let block: HashMap<&str, Option<&str>> = files.iter().map(|(path, b, _)| (path.as_str(), *b)).collect();
+    let mut placed = Placed::new(shown, cidb::test_first_named(&state.db, &ids).await?);
+    // those in no block are the newest pipeline's, with its tests whose file is not told
+    placed.from.insert(None, 0);
+    let (pipelines, paths) = placed.read(&ids);
     #[derive(Default)]
     struct Sum {
         total: i64,
@@ -855,14 +807,14 @@ async fn tests_by_block(state: &AppState, p: &Project, shown: &ShownMap) -> ApiR
     let mut by: HashMap<Option<&str>, Sum> = HashMap::new();
     let mut failing: HashSet<(i64, String, &str)> = HashSet::new();
     for c in cidb::test_counts(&state.db, &pipelines, &paths).await? {
-        let Some(b) = block.get(c.path.as_str()) else { continue };
-        let n = by.entry(*b).or_default();
+        let Some(b) = placed.block(&c.path) else { continue };
+        let n = by.entry(b).or_default();
         n.total += c.total;
         n.failed += c.failed;
         n.skipped += c.skipped;
         n.jobs.insert(c.build_id);
         if c.failed > 0
-            && let Some(id) = *b
+            && let Some(id) = b
         {
             failing.insert((c.pipeline_id, c.path, id));
         }
@@ -871,7 +823,7 @@ async fn tests_by_block(state: &AppState, p: &Project, shown: &ShownMap) -> ApiR
         let (pipelines, (paths, blocks)): (Vec<i64>, (Vec<String>, Vec<String>)) =
             failing.into_iter().map(|(pl, path, id)| (pl, (path, id.to_string()))).unzip();
         for f in cidb::test_failures(&state.db, &pipelines, &paths, &blocks, FIRST_FAILURES as i64).await? {
-            let Some(n) = block.get(f.path.as_str()).and_then(|b| by.get_mut(b)) else { continue };
+            let Some(n) = placed.block(&f.path).and_then(|b| by.get_mut(&b)) else { continue };
             if n.failures.len() >= FIRST_FAILURES {
                 continue;
             }
@@ -887,7 +839,7 @@ async fn tests_by_block(state: &AppState, p: &Project, shown: &ShownMap) -> ApiR
             });
         }
     }
-    let source = |b: Option<&str>| from.get(&b).and_then(|n| sources.get(*n));
+    let source = |b: Option<&str>| placed.from.get(&b).and_then(|n| sources.get(*n));
     let blocks = shown
         .map
         .blocks
@@ -913,6 +865,62 @@ async fn tests_by_block(state: &AppState, p: &Project, shown: &ShownMap) -> ApiR
         (tests > 0).then_some(TestsElsewhere { pipeline_iid: newest.iid, tests })
     });
     Ok(Some(MapTests { blocks, elsewhere }))
+}
+
+/// How many of the newest pipelines a map's blocks are read from, given what the reports of
+/// each name (`files`, the newest first): while they name few enough files in all, the newest
+/// one whatever it names.
+fn newest_kept(files: impl Iterator<Item = i64>) -> usize {
+    let mut named = 0;
+    files
+        .take_while(|n| {
+            named += n;
+            named <= REPORT_FILES
+        })
+        .count()
+        .max(1)
+}
+
+/// The files the reports of a map's pipelines name, by block.
+struct Placed<'a> {
+    /// Each file: its block (none: in no block), and the first pipeline naming it.
+    files: HashMap<String, (Option<&'a str>, usize)>,
+    /// Each block's pipeline: the first naming any of its files.
+    from: HashMap<Option<&'a str>, usize>,
+}
+
+impl<'a> Placed<'a> {
+    /// From each file named and the first pipeline naming it (by its place among them).
+    fn new(shown: &'a ShownMap, first: Vec<(String, usize)>) -> Self {
+        let files: HashMap<String, (Option<&str>, usize)> = first
+            .into_iter()
+            .map(|(path, n)| {
+                let b = shown.block_of(&path).map(|b| b.id.as_str());
+                (path, (b, n))
+            })
+            .collect();
+        let mut from: HashMap<Option<&str>, usize> = HashMap::new();
+        for (b, n) in files.values() {
+            let at = from.entry(*b).or_insert(*n);
+            *at = (*at).min(*n);
+        }
+        Placed { files, from }
+    }
+
+    /// The files a block is read from, side by side with its pipeline (of `ids`, by their
+    /// places): only those its pipeline names.
+    fn read(&self, ids: &[i64]) -> (Vec<i64>, Vec<String>) {
+        self.files
+            .iter()
+            .filter(|(_, (b, n))| self.from.get(b) == Some(n))
+            .filter_map(|(path, (_, n))| Some((*ids.get(*n)?, path.clone())))
+            .unzip()
+    }
+
+    /// A named file's block: none when it is in no block.
+    fn block(&self, path: &str) -> Option<Option<&'a str>> {
+        self.files.get(path).map(|(b, _)| *b)
+    }
 }
 
 /// The open findings, added up by the block of the file each names.
