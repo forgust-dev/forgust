@@ -29,6 +29,8 @@ const MAX_REPO_PATHS: usize = 500_000;
 /// The go.mod and Cargo.toml files read, at most each, and the bytes read of each.
 const MAX_MANIFESTS: usize = 500;
 const MAX_MANIFEST_BYTES: usize = 256 << 10;
+/// The deepest a pytest module is looked for in its dotted classname.
+const MAX_MODULE_DEPTH: usize = 32;
 
 /// What a report says of where a test case is.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Hash)]
@@ -206,7 +208,7 @@ impl TestFiles {
         if !parts.iter().all(|p| is_identifier(p)) {
             return None;
         }
-        for k in (1..=parts.len()).rev() {
+        for k in (1..=parts.len().min(MAX_MODULE_DEPTH)).rev() {
             match self.find(&format!("{}.py", parts[..k].join("/")), folders) {
                 Found::One(p) => return Some(p),
                 Found::Several => return None,
@@ -274,6 +276,19 @@ impl TestFiles {
 }
 
 impl Locator {
+    /// Without a suite or classname [`TestFiles::place`] does not read (Jest's classname is the
+    /// test's title): each case would be a place of its own.
+    pub fn trimmed(mut self) -> Self {
+        let reads = |v: &str| looks_like_path(v) || is_import_path(v);
+        if !((self.run == "nextest-run" && self.suite.is_empty()) || self.suite == "pytest" || reads(&self.classname)) {
+            self.classname.clear();
+        }
+        if !(self.run == "nextest-run" || self.suite == "pytest" || reads(&self.suite)) {
+            self.suite.clear();
+        }
+        self
+    }
+
     /// Whether it may tell a file: else the commit's files need not be listed.
     fn tells(&self) -> bool {
         self.run == "nextest-run"
@@ -303,7 +318,12 @@ pub async fn place_report(state: &AppState, b: &Build, s: &TestSummary) -> anyho
     let Some(pl) = forgust_db::ci::pipeline(&state.db, b.pipeline_id).await? else { return Ok(placed) };
     let Some(project) = forgust_db::projects::find(&state.db, b.project_id).await? else { return Ok(placed) };
     let paths = match state.storage.list_paths(b.project_id, &pl.sha, MAX_REPO_PATHS).await {
-        Ok((paths, _)) => paths,
+        Ok((paths, false)) => paths,
+        // a file left out of the list would make another of its name taken for it
+        Ok((_, true)) => {
+            tracing::info!(build_id = b.id, "tests not placed: the commit holds more files than are listed");
+            return Ok(placed);
+        }
         Err(e) => {
             tracing::warn!(build_id = b.id, error = %e, "tests not placed: the commit's files not listed");
             return Ok(placed);
@@ -450,6 +470,9 @@ mod tests {
         // parameters cut; a module of another tool's name is not read so
         assert_eq!(f.place(&at("", "pytest", "tests.test_x[a.b]", ""), none).as_deref(), Some("tests/test_x.py"));
         assert_eq!(f.place(&at("", "unit", "tests.test_x", ""), none), None);
+        // looked for in so many folders only
+        let deep = format!("{}test_x", "a.".repeat(200_000));
+        assert_eq!(f.place(&at("", "pytest", &deep, ""), none), None);
     }
 
     #[test]

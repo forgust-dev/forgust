@@ -848,7 +848,7 @@ async fn tests_by_block(state: &AppState, p: &Project, shown: &ShownMap) -> ApiR
         failures: Vec<BlockFailure>,
     }
     let mut by: HashMap<Option<&str>, Sum> = HashMap::new();
-    let mut failing: HashSet<(i64, String)> = HashSet::new();
+    let mut failing: HashSet<(i64, String, &str)> = HashSet::new();
     for c in cidb::test_counts(&state.db, &pipelines, &paths).await? {
         let Some(b) = block.get(c.path.as_str()) else { continue };
         let n = by.entry(*b).or_default();
@@ -856,13 +856,16 @@ async fn tests_by_block(state: &AppState, p: &Project, shown: &ShownMap) -> ApiR
         n.failed += c.failed;
         n.skipped += c.skipped;
         n.jobs.insert(c.build_id);
-        if c.failed > 0 && b.is_some() {
-            failing.insert((c.pipeline_id, c.path));
+        if c.failed > 0
+            && let Some(id) = *b
+        {
+            failing.insert((c.pipeline_id, c.path, id));
         }
     }
     if !failing.is_empty() {
-        let (pipelines, paths): (Vec<i64>, Vec<String>) = failing.into_iter().unzip();
-        for f in cidb::test_failures(&state.db, &pipelines, &paths).await? {
+        let (pipelines, (paths, blocks)): (Vec<i64>, (Vec<String>, Vec<String>)) =
+            failing.into_iter().map(|(pl, path, id)| (pl, (path, id.to_string()))).unzip();
+        for f in cidb::test_failures(&state.db, &pipelines, &paths, &blocks, FIRST_FAILURES as i64).await? {
             let Some(n) = block.get(f.path.as_str()).and_then(|b| by.get_mut(b)) else { continue };
             if n.failures.len() >= FIRST_FAILURES {
                 continue;

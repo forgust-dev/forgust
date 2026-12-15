@@ -947,6 +947,50 @@ async fn each_block_has_its_tests(pool: sqlx::PgPool) {
     assert_eq!(blocks, [api, core, web, worker], "{now}");
     assert!(now["tests"]["elsewhere"].is_null(), "{now}");
 
+    // a commit whose pipeline still runs (its web tests reported), then one without a pipeline of
+    // its own (its CI configuration gone) is mapped, and the next one goes through before its map:
+    // the map's tests are from the pipelines before it that went through, never a later commit's
+    let adds = r#"<testsuites name="vitest tests"><testsuite name="src/cart.test.ts"><testcase classname="src/cart.test.ts" name="cart &gt; adds"><failure message="expected 1">got 0</failure></testcase></testsuite></testsuites>"#;
+    std::fs::write(work.join("web/src/cart.test.ts"), "test('adds', () => {})\n").unwrap();
+    must(git(&work, &["commit", "-q", "-am", "adds only"]).await);
+    must(git(&work, &["push", "-q", &url, "main"]).await);
+    wait_jobs(&srv.state).await;
+    run_map_job(&srv, &maps, &work).await;
+    let mut running = Vec::new();
+    for _ in 0..3 {
+        let job = request(&srv, &runner).await.expect("a job of the third pipeline");
+        if job["job_info"]["name"] == "web-test" {
+            upload(&job, adds).await;
+            report_and_finish(&srv, &job, None, "failed").await;
+        } else {
+            running.push(job);
+        }
+    }
+    std::fs::rename(work.join(".gitlab-ci.yml"), work.join("ci.off")).unwrap();
+    must(git(&work, &["add", "-A"]).await);
+    must(git(&work, &["commit", "-q", "-m", "no ci"]).await);
+    must(git(&work, &["push", "-q", &url, "main"]).await);
+    wait_jobs(&srv.state).await;
+    run_map_job(&srv, &maps, &work).await;
+    let unpiped = must(git(&work, &["rev-parse", "HEAD"]).await).trim().to_string();
+    std::fs::rename(work.join("ci.off"), work.join(".gitlab-ci.yml")).unwrap();
+    must(git(&work, &["add", "-A"]).await);
+    must(git(&work, &["commit", "-q", "-m", "ci again"]).await);
+    must(git(&work, &["push", "-q", &url, "main"]).await);
+    wait_jobs(&srv.state).await;
+    for _ in 0..3 {
+        let job = request(&srv, &runner).await.expect("a job of the last commit's pipeline");
+        if job["job_info"]["name"] == "web-test" {
+            upload(&job, adds).await;
+            report_and_finish(&srv, &job, None, "failed").await;
+        } else {
+            report_and_finish(&srv, &job, None, "success").await;
+        }
+    }
+    let then = rep.ok_get(&base).await;
+    assert_eq!(then["commit"], unpiped.as_str());
+    assert_eq!(then["tests"], now["tests"], "the second pipeline's and the first's, the third running still: {then}");
+
     // who cannot read the code sees none of it
     let other = srv.user("mallory", false).await;
     assert_eq!(other.get(&base).await.0, 404);

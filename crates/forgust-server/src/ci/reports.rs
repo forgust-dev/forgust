@@ -292,13 +292,14 @@ pub fn parse_junit(data: &[u8]) -> Result<TestSummary, String> {
                             classname: classname.clone(),
                             file: attr(e, "file"),
                             suite_file: suites.iter().rev().map(|s| &s.1).find(|f| !f.is_empty()).cloned().unwrap_or_default(),
-                        };
+                        }
+                        .trimmed();
                         let c = TestCase {
                             suite,
                             classname,
                             name: attr(e, "name"),
                             status: "success".into(),
-                            time: attr(e, "time").parse().unwrap_or(0.0),
+                            time: attr(e, "time").parse().ok().filter(|t: &f64| t.is_finite() && *t >= 0.0).unwrap_or(0.0),
                             at,
                             ..TestCase::default()
                         };
@@ -407,7 +408,7 @@ mod junit_tests {
         // nextest names its document, pytest its suite; a case's file, or its nearest suite's
         let nextest = br#"<testsuites name="nextest-run"><testsuite name="store::orders"><testcase classname="store::orders" name="a"/><testcase classname="store::orders" name="b"><failure/></testcase></testsuite></testsuites>"#;
         let pytest = br#"<?xml version="1.0"?><testsuites name="pytest tests"><testsuite name="pytest"><testcase classname="tests.test_feed" name="c" file="tests/base.py"><skipped/></testcase></testsuite></testsuites>"#;
-        let mocha = br#"<testsuites><testsuite name="root" file="/w/spec/a.spec.js"><testsuite name="inner"><testcase classname="x" name="d"/></testsuite></testsuite></testsuites>"#;
+        let mocha = br#"<testsuites><testsuite name="root" file="/w/spec/a.spec.js"><testsuite name="inner"><testcase classname="x" name="d"/><testcase classname="Cart adds an item" name="e" time="NaN"/></testsuite></testsuite></testsuites>"#;
         let mut all = nextest.to_vec();
         all.extend_from_slice(pytest);
         all.extend_from_slice(mocha);
@@ -419,15 +420,18 @@ mod junit_tests {
             file: file.into(),
             suite_file: suite_file.into(),
         };
-        let crate_tests = at("nextest-run", "store::orders", "store::orders", "", "");
+        // what is not read to find the file is left out: the crate is its suite
+        let crate_tests = at("nextest-run", "store::orders", "", "", "");
         assert_eq!(s.located[&crate_tests], Tally { total: 2, failed: 1, skipped: 0 });
         assert_eq!(s.failures[0].at, crate_tests, "a failure keeps where it is, to find its file");
         assert_eq!(
             s.located[&at("pytest tests", "pytest", "tests.test_feed", "tests/base.py", "")],
             Tally { total: 1, failed: 0, skipped: 1 }
         );
-        assert_eq!(s.located[&at("", "inner", "x", "", "/w/spec/a.spec.js")], Tally { total: 1, failed: 0, skipped: 0 });
+        // a title as classname is no place of its own; a time that is no number, none
+        assert_eq!(s.located[&at("", "", "", "", "/w/spec/a.spec.js")], Tally { total: 2, failed: 0, skipped: 0 });
         assert_eq!(s.located.len(), 3);
+        assert!(s.duration.is_finite());
         assert!(serde_json::to_value(&s.failures[0]).unwrap().get("at").is_none(), "not kept");
     }
 }

@@ -2518,8 +2518,9 @@ pub struct TestSource {
 
 /// The pipelines whose test reports (of their latest jobs) were read for files and hold tests,
 /// `limit` at most, in the order `coverage_sources` gives: a commit's first (a finished one first,
-/// then the newest), then its branch's from before it (not a tag's), the newest first. The Smart
-/// View reads each block's tests from the first of them that has tests in its files.
+/// then the newest), then its branch's from before it (not a tag's, gone through, among its 200
+/// newest), the newest first. The Smart View reads each block's tests from the first of them that
+/// has tests in its files.
 pub async fn test_sources(e: impl PgExecutor<'_>, project_id: i64, sha: &str, branch: &str, limit: i64) -> Result<Vec<TestSource>> {
     Ok(sqlx::query!(
         r#"SELECT id AS "id!", iid AS "iid!", sha AS "sha!", files AS "files!", unplaced AS "unplaced!" FROM (
@@ -2533,17 +2534,20 @@ pub async fn test_sources(e: impl PgExecutor<'_>, project_id: i64, sha: &str, br
                WHERE p.project_id = $1 AND p.sha = $2 AND NOT is_system_source(p.source) AND (c.files > 0 OR c.unplaced > 0)
                ORDER BY done DESC, p.id DESC LIMIT $4)
              UNION ALL
-             -- before the commit's first pipeline: those of later commits are not the map's
+             -- before the commit's first pipeline (its map's own, when it has no other): those of
+             -- later commits are not the map's; among the branch's newest that went through
              (SELECT p.id, p.iid, p.sha, c.files, c.unplaced, 1, true
-                FROM ci_pipelines p
+                FROM (SELECT q.id, q.iid, q.sha FROM ci_pipelines q
+                       WHERE q.project_id = $1 AND q.ref = $3 AND NOT q.tag AND NOT is_system_source(q.source)
+                         AND q.status IN ('success', 'failed')
+                         AND q.id < COALESCE((SELECT min(m.id) FROM ci_pipelines m WHERE m.project_id = $1 AND m.sha = $2), 9223372036854775807)
+                       ORDER BY q.id DESC LIMIT 200) p
                CROSS JOIN LATERAL (SELECT count(*) AS files FROM ci_build_test_files f JOIN ci_builds b ON b.id = f.build_id
                                     WHERE f.pipeline_id = p.id AND NOT b.retried) c0
                CROSS JOIN LATERAL (SELECT c0.files, coalesce(sum(t.unplaced), 0)::bigint AS unplaced
                                      FROM ci_build_test_reports t JOIN ci_builds b ON b.id = t.build_id
                                     WHERE t.pipeline_id = p.id AND t.unplaced IS NOT NULL AND NOT b.retried) c
-               WHERE p.project_id = $1 AND p.ref = $3 AND NOT p.tag AND NOT is_system_source(p.source) AND (c.files > 0 OR c.unplaced > 0)
-                 AND p.id < COALESCE((SELECT min(q.id) FROM ci_pipelines q
-                                       WHERE q.project_id = $1 AND q.sha = $2 AND NOT is_system_source(q.source)), 9223372036854775807)
+               WHERE c.files > 0 OR c.unplaced > 0
                ORDER BY p.id DESC LIMIT $4)
            ) s ORDER BY rank, done DESC, id DESC LIMIT $4"#,
         project_id,
@@ -2616,20 +2620,32 @@ pub struct TestFailure {
     pub case: serde_json::Value,
 }
 
-/// The failing tests these files hold, each in its pipeline (the two lists side by side), in
-/// the pipeline's order of jobs, then the reports' (their latest jobs; the failures a report
-/// keeps, 200 at most).
-pub async fn test_failures(e: impl PgExecutor<'_>, pipelines: &[i64], paths: &[String]) -> Result<Vec<TestFailure>> {
+/// The failing tests these files hold, each in its pipeline and its block (the three lists side
+/// by side), `first` at most of a block, in the pipeline's order of jobs, then the reports' (their
+/// latest jobs; the failures a report keeps, 200 at most).
+pub async fn test_failures(
+    e: impl PgExecutor<'_>,
+    pipelines: &[i64],
+    paths: &[String],
+    blocks: &[String],
+    first: i64,
+) -> Result<Vec<TestFailure>> {
     Ok(sqlx::query!(
-        r#"SELECT t.pipeline_id, f.value->>'path' AS "path!", b.name AS job, f.value AS "case!"
-             FROM ci_build_test_reports t
-             JOIN ci_builds b ON b.id = t.build_id AND NOT b.retried
-            CROSS JOIN LATERAL jsonb_array_elements(t.failures) WITH ORDINALITY AS f(value, n)
-            WHERE t.pipeline_id = ANY($1) AND t.failed + t.errored > 0 AND f.value ? 'path'
-              AND (t.pipeline_id, f.value->>'path') IN (SELECT * FROM unnest($1::bigint[], $2::text[]))
-            ORDER BY b.stage_idx, b.name, f.n"#,
+        r#"SELECT pipeline_id AS "pipeline_id!", path AS "path!", job AS "job!", "case" AS "case!" FROM (
+             SELECT t.pipeline_id, w.path, b.name AS job, f.value AS "case", b.stage_idx, f.n,
+                    row_number() OVER (PARTITION BY w.block ORDER BY b.stage_idx, b.name, f.n) AS k
+               FROM ci_build_test_reports t
+               JOIN ci_builds b ON b.id = t.build_id AND NOT b.retried
+              CROSS JOIN LATERAL jsonb_array_elements(t.failures) WITH ORDINALITY AS f(value, n)
+               JOIN unnest($1::bigint[], $2::text[], $3::text[]) AS w(pipeline_id, path, block)
+                 ON w.pipeline_id = t.pipeline_id AND w.path = f.value->>'path'
+              WHERE t.pipeline_id = ANY($1) AND t.failed + t.errored > 0) x
+            WHERE k <= $4
+            ORDER BY stage_idx, job, n"#,
         pipelines,
-        paths
+        paths,
+        blocks,
+        first
     )
     .fetch_all(e)
     .await?

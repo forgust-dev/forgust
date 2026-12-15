@@ -11,7 +11,7 @@ CREATE TABLE ci_build_test_files (
     skipped     int    NOT NULL,
     PRIMARY KEY (build_id, path)
 );
-CREATE INDEX ci_build_test_files_pipeline ON ci_build_test_files (pipeline_id);
+CREATE INDEX ci_build_test_files_pipeline ON ci_build_test_files (pipeline_id, path);
 
 -- The tests the report does not tell the file of; NULL for reports read before files were found.
 ALTER TABLE ci_build_test_reports ADD COLUMN unplaced int;
