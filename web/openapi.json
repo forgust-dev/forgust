@@ -9704,6 +9704,47 @@
         }
       }
     },
+    "/api/v1/user/tokens/self": {
+      "get": {
+        "tags": [
+          "user"
+        ],
+        "summary": "The personal access token this request is made with: its name, scopes,\nexpiry and last use before this request (GitLab's `personal_access_tokens/self`). Any scope\nmay ask, so a CI script with a `read_repository` token can warn before it\nexpires; a browser session has no token to describe.",
+        "operationId": "token_self",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SelfToken"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The request was made without a personal access token"
+          },
+          "401": {
+            "description": "Authentication required. A revoked or expired personal access token returns invalid_token.",
+            "headers": {
+              "WWW-Authenticate": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "Bearer challenge for a revoked or expired token"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/user/tokens/{id}": {
       "delete": {
         "tags": [
@@ -15255,6 +15296,21 @@
             }
           }
         ]
+      },
+      "ErrorBody": {
+        "type": "object",
+        "required": [
+          "error",
+          "message"
+        ],
+        "properties": {
+          "error": {
+            "type": "string"
+          },
+          "message": {
+            "type": "string"
+          }
+        }
       },
       "EventType": {
         "type": "object",
@@ -24259,6 +24315,67 @@
           "trivy_java_db_source": {
             "type": "string",
             "default": "ghcr.io/aquasecurity/trivy-java-db:1"
+          }
+        }
+      },
+      "SelfToken": {
+        "type": "object",
+        "description": "A personal access token describing itself: what its holder may want to\ncheck (the owner's list says more: archive dates, OAuth refresh).",
+        "required": [
+          "id",
+          "user_id",
+          "name",
+          "scopes",
+          "created_at",
+          "revoked"
+        ],
+        "properties": {
+          "created_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "expires_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "id": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "last_used_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "The last use before this request."
+          },
+          "name": {
+            "type": "string"
+          },
+          "revoked": {
+            "type": "boolean",
+            "description": "Always false: a revoked token gets a 401 here (kept for GitLab's shape)."
+          },
+          "scopes": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "token_prefix": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The secret's first characters (`fgpat-` and 8 more); None for tokens made before it was kept."
+          },
+          "user_id": {
+            "type": "integer",
+            "format": "int64"
           }
         }
       },
