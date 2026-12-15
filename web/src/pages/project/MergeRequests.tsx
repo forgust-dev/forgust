@@ -1455,15 +1455,14 @@ function BlocksFact({ ctx, m, canEdit, onAsk }: { ctx: Ctx; m: S["MrDetail"]; ca
   );
 }
 
-/** What the merge request changes to the Smart View's map: the contracts it changes (an API's
- *  description) and who reads them, then blocks and links that come or go through the files it
- *  changes. Nothing when its architecture stays as it is. */
+/** What the merge request changes to the Smart View's map: blocks and links that come or go
+ *  through the files it changes, then the contracts it changes (an API's description, a `.proto`, a
+ *  GraphQL schema) and who reads them. Nothing when its architecture stays as it is. */
 function MapChangesFact({ ctx, m, c }: { ctx: Ctx; m: S["MrDetail"]; c: S["MapChanges"] }) {
   // eight lines, the others on asking: none is hidden for good
   const [all, setAll] = useState(false);
   const lines: ReactNode[] = [];
   const at = (id: string) => <Link to={`${ctx.web}/-/smart_view${qs({ mr: m.iid, block: id })}`}>{id}</Link>;
-  for (const k of c.contracts) lines.push(<ContractChange key={`k${k.path}`} k={k} at={at} />);
   for (const b of c.blocks_added) lines.push(<div key={`a${b.id}`} className="small">Adds the block {at(b.id)}</div>);
   for (const b of c.blocks_removed) lines.push(<div key={`r${b.id}`} className="small">Removes the block <b>{b.id}</b></div>);
   for (const r of c.blocks_renamed) lines.push(<div key={`n${r.to.id}`} className="small">Renames the block <b>{chapterTitle(r.from)}</b> to {at(r.to.id)}</div>);
@@ -1474,6 +1473,9 @@ function MapChangesFact({ ctx, m, c }: { ctx: Ctx; m: S["MrDetail"]; c: S["MapCh
   }
   for (const l of c.links_added) lines.push(<div key={`la ${l.from} ${l.kind} ${l.to}`} className="small" title={`Read in ${l.via}`}>{at(l.from)} now {LINK_VERB[l.kind]} {at(l.to)}</div>);
   for (const l of c.links_removed) lines.push(<div key={`lr ${l.from} ${l.kind} ${l.to}`} className="small" title={`Read in ${l.via}`}>{at(l.from)} no longer {LINK_VERB[l.kind]} {at(l.to)}</div>);
+  // the contracts last: a change to many (a `.proto` and the OpenAPI files generated from it) would
+  // leave the blocks out of the eight lines
+  for (const k of c.contracts) lines.push(<ContractChange key={`k${k.path}`} k={k} at={at} />);
   if (!lines.length) return null;
   const shown = all ? lines : lines.slice(0, 8);
   return (
@@ -1491,12 +1493,19 @@ function MapChangesFact({ ctx, m, c }: { ctx: Ctx; m: S["MrDetail"]; c: S["MapCh
   );
 }
 
-/** An element of a contract, named: `GET /pets`, the schema `Pet`, the field `Pet.name`. */
-function contractElement(e: S["MapContractElement"]): ReactNode {
+/** What a contract's types are called: an OpenAPI description's schemas; a `.proto`'s messages
+ *  and enums, a GraphQL schema's types. */
+const TYPES_WORD: Record<S["MapContractKind"], string> = { openapi: "schema", proto: "type", graphql: "type" };
+
+/** An element of a contract, named: `GET /pets`, `rpc Payments.Charge`, the schema `Pet`, the
+ *  type `Order.Line`, the field `Pet.name`. */
+function contractElement(e: S["MapContractElement"], of: S["MapContractKind"]): ReactNode {
   if (e.kind === "operation") return <PathCode text={e.name} />;
+  // a narrow column breaks a nested name after its dots, never inside a field's number
+  const name = (e.schema ? `${e.schema}.${e.name}` : e.name).replace(" = ", "\u00a0=\u00a0");
   return (
     <>
-      the {e.kind} <code>{e.schema ? `${e.schema}.${e.name}` : e.name}</code>
+      the {e.kind === "schema" ? TYPES_WORD[of] : e.kind} <PathCode text={name} at="." />
     </>
   );
 }
@@ -1530,17 +1539,17 @@ function ContractChange({ k, at }: { k: S["MapContractChange"]; at: (id: string)
   if (k.how === "removed") rows.push(<Change key="f" away>Removes the file</Change>);
   if (k.how === "added") rows.push(<Change key="f">Adds the file</Change>);
   if (k.how === "changed") {
-    k.removed.slice(0, SHOWN).forEach((e, i) => rows.push(<Change key={`r${i}`} away>Removes {contractElement(e)}</Change>));
+    k.removed.slice(0, SHOWN).forEach((e, i) => rows.push(<Change key={`r${i}`} away>Removes {contractElement(e, k.kind)}</Change>));
     const more = k.removed.length - Math.min(k.removed.length, SHOWN) + k.more_removed;
     if (more > 0) rows.push(<Change key="r+" away>Removes {more} more</Change>);
     const ops = k.added.filter((e) => e.kind === "operation");
-    ops.slice(0, SHOWN).forEach((e, i) => rows.push(<Change key={`o${i}`}>Adds {contractElement(e)}</Change>));
+    ops.slice(0, SHOWN).forEach((e, i) => rows.push(<Change key={`o${i}`}>Adds {contractElement(e, k.kind)}</Change>));
     const rest: ReactNode[] = [];
     if (ops.length > SHOWN) rest.push(plural(ops.length - SHOWN, "more operation"));
     for (const kind of ["schema", "field", "value"] as const) {
       const of = k.added.filter((e) => e.kind === kind);
-      if (of.length === 1) rest.push(contractElement(of[0]));
-      else if (of.length > 1) rest.push(plural(of.length, kind));
+      if (of.length === 1) rest.push(contractElement(of[0], k.kind));
+      else if (of.length > 1) rest.push(plural(of.length, kind === "schema" ? TYPES_WORD[k.kind] : kind));
     }
     if (k.more_added > 0) rest.push(`${k.more_added} more`);
     if (rest.length > 0) rows.push(<Change key="a">Adds {andList(rest)}</Change>);

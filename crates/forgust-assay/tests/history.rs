@@ -502,3 +502,62 @@ fn a_linked_description_is_compared_with_nothing() {
         [("an api", "crates/api/openapi.json", ContractHow::Added), ("owners", "crates/api/openapi.json", ContractHow::Changed)]
     );
 }
+
+/// A `.proto` and a GraphQL schema through the same history, read by the crate whose build.rs
+/// compiles the one and the web app whose codegen.yml names the other: a message removed takes
+/// its fields and the types nested in it, a field numbered again is one removed and one added,
+/// and a client's queries tell nothing.
+#[test]
+fn tells_what_each_commit_changed_to_a_proto_file_and_a_graphql_schema() {
+    const PROTO: &str = "proto/shop.proto";
+    const SCHEMA: &str = "schema.graphql";
+    let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("history-proto-graphql");
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    git(&dir, &["init", "-q", "-b", "main"], ADA);
+    let proto = |payment: &str, more: &str| {
+        format!(
+            "syntax = \"proto3\";\npackage shop.v1;\nservice Shop {{\n  rpc Pay(Payment) returns (Payment);\n}}\nmessage Payment {{\n{payment}}}\n{more}"
+        )
+    };
+    let refund = "message Refund {\n  string id = 1;\n  message Reason { string text = 1; }\n  enum Kind { KIND_UNSPECIFIED = 0; }\n}\n";
+    commit(
+        &dir,
+        "a shop",
+        &[
+            ("crates/api/Cargo.toml", "[package]\nname = \"api\"\n"),
+            ("crates/api/src/main.rs", "fn main() {}\n"),
+            ("crates/api/build.rs", "fn main() {\n    tonic_build::compile_protos(\"../../proto/shop.proto\").unwrap();\n}\n"),
+            (PROTO, &proto("  string id = 1;\n  int64 amount = 2;\n", refund)),
+            (SCHEMA, "type Query { orders: [Order] }\ntype Order { id: ID! }\n"),
+            ("web/package.json", "{\"name\": \"web\"}\n"),
+            ("web/codegen.yml", "schema: ../schema.graphql\ndocuments: src/**/*.graphql\n"),
+        ],
+        &[],
+        ADA,
+    );
+    commit(&dir, "refunds go", &[(PROTO, &proto("  string id = 1;\n  int64 amount = 3;\n", ""))], &[], ADA);
+    commit(&dir, "the web app's queries", &[("web/src/orders.graphql", "query Orders { orders { id } }\n")], &[], BOB);
+    commit(
+        &dir,
+        "an order's total",
+        &[(SCHEMA, "type Query { orders: [Order] order(id: ID!): Order }\ntype Order { id: ID! total: Int }\n")],
+        &[],
+        BOB,
+    );
+
+    let h = forgust_assay::history(&dir, &Options::default(), &HistoryOptions::default()).unwrap();
+    let titles: Vec<&str> = h.chapters.iter().map(|c| c.title.as_str()).collect();
+    assert_eq!(titles, ["a shop", "refunds go", "an order's total"], "nothing for the queries");
+    let added: Vec<(&str, ContractHow, &[String])> =
+        titled(&h, "a shop").changes.contracts.iter().map(|k| (k.path.as_str(), k.how, k.readers.as_slice())).collect();
+    assert_eq!(added, [(PROTO, ContractHow::Added, &["api".to_string()][..]), (SCHEMA, ContractHow::Added, &["web".to_string()][..])]);
+    let story = h.story();
+    assert!(
+        story.contains(
+            "  ~ the API proto/shop.proto: removes type Refund, field Payment.amount = 2; adds field Payment.amount = 3 (read by api)\n"
+        ),
+        "{story}"
+    );
+    assert!(story.contains("  ~ the API schema.graphql: adds query order, field Order.total (read by web)\n"), "{story}");
+}

@@ -769,7 +769,7 @@ function MapView({ ctx, gitRef, map, lay, found, words }: { ctx: Ctx; gitRef: st
                 {/* the contracts it changes, a row each: its kind, its file, who reads it */}
                 {apis.length > 0 && (
                   <ul className="smart-mr-contracts">
-                    {apis.map((k) => (
+                    {apis.slice(0, 8).map((k) => (
                       <li key={k.path}>
                         <Badge>{CONTRACT_KIND[k.kind]}</Badge> <PathCode text={k.path} />{" "}
                         {k.how === "added" && <span className="faint">added</span>}
@@ -800,6 +800,7 @@ function MapView({ ctx, gitRef, map, lay, found, words }: { ctx: Ctx; gitRef: st
                         )}
                       </li>
                     ))}
+                    {apis.length > 8 && <li className="faint">and {plural(apis.length - 8, "more contract")}</li>}
                   </ul>
                 )}
               </div>

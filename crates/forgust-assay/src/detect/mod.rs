@@ -227,10 +227,10 @@ pub(crate) fn detect<'a>(name: &'a str, files: &'a [String], texts: &'a HashMap<
 }
 
 /// Whether a file read may name a contract a block reads: a manifest, a Dockerfile, a
-/// deployment's file. Not a CI configuration: a job that checks a description reads it for no
-/// block.
+/// deployment's file, a generator's configuration (a build.rs, a codegen.yml). Not a CI
+/// configuration: a job that checks a contract reads it for no block.
 pub(crate) fn cites_contracts(path: &str) -> bool {
-    reads(path) && !ci::reads(path)
+    (reads(path) || crate::contracts::configures_generator(path)) && !ci::reads(path)
 }
 
 /// The folder of a path: "." at the top.

@@ -54,9 +54,9 @@ enum Command {
         /// With `--history`: the most maps to make, of the latest commits that could change it
         #[arg(long, requires = "history", default_value_t = forgust_assay::MAX_MAPS)]
         history_max: usize,
-        /// Add what the commit changes to the contracts (OpenAPI descriptions) since this earlier
-        /// commit, a merge request's base: a forge sets it in the environment, which an older
-        /// assay leaves aside
+        /// Add what the commit changes to the contracts (OpenAPI descriptions, `.proto` files,
+        /// GraphQL schemas) since this earlier commit, a merge request's base: a forge sets it in
+        /// the environment, which an older assay leaves aside
         #[arg(long, env = "ASSAY_BASE")]
         base: Option<String>,
     },
@@ -225,10 +225,8 @@ fn summary(map: &RepoMap) -> String {
         out.push_str(&format!("\n{} contracts\n", map.contracts.len()));
         for c in &map.contracts {
             let readers = if c.readers.is_empty() { String::new() } else { format!(", read by {}", c.readers.join(", ")) };
-            let kind = match c.kind {
-                forgust_assay::ContractKind::Openapi => "OpenAPI",
-            };
-            out.push_str(&format!("  {}  {kind}, {} operations, {} schemas{readers}\n", c.path, c.operations, c.schemas));
+            let (kind, types) = (c.kind.label(), c.kind.types_word());
+            out.push_str(&format!("  {}  {kind}, {} operations, {} {types}s{readers}\n", c.path, c.operations, c.schemas));
         }
     }
     if !map.warnings.is_empty() {

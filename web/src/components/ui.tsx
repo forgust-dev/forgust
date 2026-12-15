@@ -18,18 +18,25 @@ let lastGone = -Infinity;
 /** The wait on screen is a page's: the session, a page's code, then its data. */
 let pageWait = false;
 
-/** A path in code (a file, an API's operation): a narrow column breaks it after a slash rather
- * than inside a name, unless a name is too long for the line. */
-export function PathCode({ text }: { text: string }) {
+/** A path in code (a file, an API's operation), or a dotted name (`Order.Line`, with `at="."`):
+ * a narrow column breaks it after a slash (or what `at` holds) rather than inside a name, unless a
+ * name is too long for the line. */
+export function PathCode({ text, at = "/" }: { text: string; at?: string }) {
+  // each part ends with its separator, the line free to break after it
+  const parts: string[] = [];
+  let from = 0;
+  for (let i = 0; i < text.length; i++) {
+    if (at.includes(text[i])) {
+      parts.push(text.slice(from, i + 1));
+      from = i + 1;
+    }
+  }
+  parts.push(text.slice(from));
   return (
     <code className="path-code">
-      {text.split("/").map((part, i) => (
+      {parts.map((part, i) => (
         <Fragment key={i}>
-          {i > 0 && (
-            <>
-              /<wbr />
-            </>
-          )}
+          {i > 0 && <wbr />}
           {part}
         </Fragment>
       ))}

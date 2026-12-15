@@ -90,10 +90,10 @@ pub fn reads(path: &str) -> bool {
 }
 
 /// Whether assay gathers this file's text where it reads a clone itself (a folder, the
-/// history): those [`reads`] picks out, and the contracts it compares, which a forge's own maps
-/// do without.
+/// history): those [`reads`] picks out, and the contracts it compares and the generators'
+/// configurations naming them, which a forge's own maps do without.
 pub(crate) fn gathers(path: &str) -> bool {
-    reads(path) || contracts::named(path)
+    reads(path) || contracts::named(path) || contracts::configures_generator(path)
 }
 
 /// How many days of history a [`Snapshot`] needs: assay.toml's `[people] days` (`texts`: the

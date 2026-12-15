@@ -252,11 +252,16 @@ test("the Smart View maps the code into blocks and tells what each needs", async
         branch: "more-core",
         start_branch: "main",
         commit_message: "More core",
-        actions: [{ action: "create", file_path: "core/src/more.rs", content: "pub fn g() {}\n" }],
+        actions: [
+          { action: "create", file_path: "core/src/more.rs", content: "pub fn g() {}\n" },
+          { action: "update", file_path: "core/Cargo.toml", content: crate("core", '\n[dependencies]\nsqlx = "0.8"\n') },
+        ],
       });
       const mr = await api("post", `/projects/${project.id}/merge_requests`, { source_branch: "more-core", title: "More core" });
-      // its head's job carries its base, which assay compares the API's description with: the
-      // runner uploads what assay writes, an operation removed and some added, read by the app
+      // its head's job carries its base, which assay compares the contracts with: the runner
+      // uploads what assay writes, an operation removed and some added to the API's description,
+      // read by the app; a message gone from a .proto and a field numbered again; a GraphQL query
+      // and two types
       const job = await takeJob();
       expect(JSON.stringify(job.steps)).not.toContain("--history");
       const base = jobVar(job, "ASSAY_BASE");
@@ -272,27 +277,60 @@ test("the Smart View maps the code into blocks and tells what each needs", async
           removed: [{ kind: "operation", name: "DELETE /pets/{id}" }],
           added: [{ kind: "operation", name: "GET /owners" }, { kind: "schema", name: "Owner" }, field("born"), field("owner")],
         },
+        {
+          path: "proto/shop.proto",
+          kind: "proto",
+          how: "changed",
+          readers: ["core"],
+          removed: [
+            { kind: "schema", name: "Refund" },
+            { kind: "field", schema: "Payment", name: "amount = 2" },
+          ],
+          added: [{ kind: "field", schema: "Payment", name: "amount = 3" }],
+        },
+        {
+          path: "schema.graphql",
+          kind: "graphql",
+          how: "changed",
+          readers: [],
+          removed: [],
+          added: [{ kind: "operation", name: "query order" }, { kind: "schema", name: "Money" }, { kind: "schema", name: "Total" }],
+        },
       ];
-      const report = { ...REPORT, commit: head, map: { ...REPORT.map, commit: head }, base: { commit: base, contracts } };
+      // and six more files: the Smart View's banner names eight, then counts the others
+      for (let i = 1; i <= 6; i++) contracts.push({ path: `proto/more${i}.proto`, kind: "proto", how: "added", readers: [], removed: [], added: [] });
+      // its Cargo.toml now names the database: a link that comes with it
+      const connects = { from: "core", to: "db", kind: "connects", certainty: "declared", via: "core/Cargo.toml" };
+      const report = { ...REPORT, commit: head, map: { ...REPORT.map, commit: head, links: [...REPORT.map.links, connects] }, base: { commit: base, contracts } };
       await forgust.upload(job, "smart_view", Buffer.from(JSON.stringify(report)));
       await forgust.finish(job, "success");
       await settled(job.id);
       await page.goto(`${web}/-/merge_requests/${mr.iid}`);
       const blocks = page.locator(".fact").filter({ has: page.locator(".fact-label", { hasText: /^Blocks$/ }) });
       await expect(blocks.getByRole("link", { name: "core", exact: true })).toBeVisible();
-      await expect(blocks).toContainText("1 file");
+      await expect(blocks).toContainText("2 files");
+      const changes = page.locator(".fact").filter({ has: page.locator(".fact-label", { hasText: /^Map changes$/ }) });
+      // the link first: the contracts, however many, come after the blocks and links
+      await expect(changes.locator(".fact-value > div").first()).toHaveText("core now connects to db");
       // what it changes to the API: its kind and file, a row a change, removals first (marked), and
       // who reads it
-      const changes = page.locator(".fact").filter({ has: page.locator(".fact-label", { hasText: /^Map changes$/ }) });
       const contract = (path: string) => changes.locator(".map-change").filter({ has: page.locator(".map-change-head", { hasText: path }) });
       await expect(contract("api/openapi.json").locator(".map-change-head")).toHaveText("OpenAPI api/openapi.json");
       await expect(contract("api/openapi.json").locator("li")).toHaveText(["Removes DELETE /pets/{id}", "Adds GET /owners", "Adds the schema Owner and 2 fields"]);
       await expect(contract("api/openapi.json").locator("li.away")).toHaveCount(1);
       await expect(contract("api/openapi.json")).toContainText("Read by app");
+      // a .proto's messages and a GraphQL schema's types are types
+      await expect(contract("proto/shop.proto").locator("li")).toHaveText(["Removes the type Refund", "Removes the field Payment.amount = 2", "Adds the field Payment.amount = 3"]);
+      await expect(contract("proto/shop.proto")).toContainText("Read by core");
+      await expect(contract("schema.graphql").locator("li")).toHaveText(["Adds query order", "Adds 2 types"]);
       await blocks.getByRole("link", { name: "See them in the Smart View" }).click();
-      // the blocks it changes, then the contracts, a row each
+      // the blocks it changes, then the contracts, a row each: eight, then the others counted
       await expect(page.locator(".smart-mr")).toContainText("changes 1 block: core");
-      await expect(page.locator(".smart-mr-contracts li")).toHaveText(["OpenAPI api/openapi.json read by app"]);
+      const banner = page.locator(".smart-mr-contracts li");
+      await expect(banner.first()).toHaveText("OpenAPI api/openapi.json read by app");
+      await expect(banner.nth(7)).toHaveText("Protobuf proto/more5.proto added");
+      await expect(banner.last()).toHaveText("and 1 more contract");
+      await expect(page.locator(".smart-mr")).not.toContainText("more6");
       // the app reads it: lit up beside core, though unchanged
       await expect(card("app")).not.toHaveClass(/\bdim\b/);
       await expect(card("core")).not.toHaveClass(/\bdim\b/);
