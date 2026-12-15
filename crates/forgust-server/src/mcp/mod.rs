@@ -79,10 +79,17 @@ fn rpc_result(id: Value, result: Value) -> Value {
 }
 
 /// 401 that points clients at the OAuth metadata (MCP's authorization spec).
-fn unauthorized(state: &AppState, path: &str, message: &str) -> Response {
+/// With `refused`, a personal access token's reason (revoked, expired): the
+/// message, and after the metadata in the challenge too.
+fn unauthorized(state: &AppState, path: &str, message: &str, refused: Option<&str>) -> Response {
+    let message = refused.unwrap_or(message);
     let mut r = (StatusCode::UNAUTHORIZED, Json(json!({ "error": "invalid_token", "error_description": message }))).into_response();
     let meta = format!("{}/.well-known/oauth-protected-resource{path}", state.cfg.server.external_url);
-    if let Ok(v) = HeaderValue::from_str(&format!("Bearer resource_metadata=\"{meta}\"")) {
+    let mut challenge = format!("Bearer resource_metadata=\"{meta}\"");
+    if let Some(why) = refused {
+        challenge = format!("{challenge}, {}", crate::error::invalid_token_challenge(why));
+    }
+    if let Ok(v) = HeaderValue::from_str(&challenge) {
         r.headers_mut().insert(header::WWW_AUTHENTICATE, v);
     }
     r
@@ -105,11 +112,15 @@ async fn caller(
         .map(str::trim)
         .filter(|t| !t.is_empty());
     let Some(token) = token else {
-        return Err(unauthorized(state, path, "a personal, project or group access token is required (Bearer)"));
+        return Err(unauthorized(state, path, "a personal, project or group access token is required (Bearer)", None));
     };
-    let principal = match crate::auth::principal_from_token(state, token).await {
-        Ok(Some(p)) => p,
-        Ok(None) => return Err(unauthorized(state, path, "invalid or expired token")),
+    let principal = match crate::auth::resolve_token(state, token).await {
+        Ok(crate::auth::Resolved::Live(p, _)) => p,
+        Ok(crate::auth::Resolved::Refused(r)) => {
+            let why = r.reason(state, ip.text().as_deref()).await;
+            return Err(unauthorized(state, path, why, Some(why)));
+        }
+        Ok(crate::auth::Resolved::Unknown) => return Err(unauthorized(state, path, "invalid or expired token", None)),
         Err(e) => return Err(e.into_response()),
     };
     let Principal::User { user, .. } = &principal else {
