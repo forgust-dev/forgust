@@ -41,9 +41,13 @@ pub(crate) fn decode(bytes: &[u8]) -> String {
 /// A migration whose text assay could not have (a link): one statement not read, and a digest of
 /// its path, so that it is not taken for another.
 pub(crate) fn unreadable(path: &str) -> Reading {
+    Reading { effects: Vec::new(), unread: 1, digest: hash_of(("unreadable", path)) }
+}
+
+fn hash_of(v: impl Hash) -> u64 {
     let mut h = DefaultHasher::new();
-    ("unreadable", path).hash(&mut h);
-    Reading { effects: Vec::new(), unread: 1, digest: h.finish() }
+    v.hash(&mut h);
+    h.finish()
 }
 
 /// A migration's reading, its part that migrates up only: goose's and dbmate's files end with
@@ -62,9 +66,7 @@ pub(crate) fn read(text: &str) -> Reading {
     };
     let up = DOWN.find(text).map_or(text, |m| &text[..m.start()]);
     if up.len() > MAX_BYTES {
-        let mut h = DefaultHasher::new();
-        up.hash(&mut h);
-        return Reading { effects: Vec::new(), unread: 1, digest: h.finish() };
+        return Reading { effects: Vec::new(), unread: 1, digest: hash_of(up) };
     }
     let (statements, digest, unended) = scan(up);
     let mut out = Reading { digest, ..Default::default() };
@@ -129,14 +131,8 @@ fn scan(text: &str) -> (Vec<Statement>, u64, bool) {
     };
     while i < b.len() {
         let c = b[i];
-        if c == b'\n' {
-            line_start = true;
-            space(&mut shape);
-            space(&mut digest);
-            i += 1;
-            continue;
-        }
         if c.is_ascii_whitespace() {
+            line_start |= c == b'\n';
             space(&mut shape);
             space(&mut digest);
             i += 1;
@@ -184,6 +180,19 @@ fn scan(text: &str) -> (Vec<Statement>, u64, bool) {
             space(&mut digest);
             continue;
         }
+        if c == b'$'
+            && let Some(tag) = dollar_tag(text, i)
+        {
+            let body = i + tag.len();
+            let close = text[body..].find(tag);
+            unended |= close.is_none();
+            let end = close.map_or(b.len(), |n| body + n + tag.len());
+            space(&mut shape);
+            shape.push_str("$$ ");
+            put(&mut digest, &text[i..end]);
+            i = end;
+            continue;
+        }
         match c {
             b'\'' => {
                 let (end, closed) = string_end(b, i).map_or((b.len(), false), |e| (e, true));
@@ -201,22 +210,12 @@ fn scan(text: &str) -> (Vec<Statement>, u64, bool) {
                 put(&mut digest, &text[i..end]);
                 i = end;
             }
-            b'$' if dollar_tag(text, i).is_some() => {
-                let tag = dollar_tag(text, i).unwrap_or("$$");
-                let body = i + tag.len();
-                let close = text[body..].find(tag);
-                unended |= close.is_none();
-                let end = close.map_or(b.len(), |n| body + n + tag.len());
-                space(&mut shape);
-                shape.push_str("$$ ");
-                put(&mut digest, &text[i..end]);
-                i = end;
-            }
             _ => {
                 // a character as a whole (a name may hold any)
-                let n = text[i..].chars().next().map_or(1, char::len_utf8);
+                let ch = text[i..].chars().next().unwrap_or_default();
+                let n = ch.len_utf8();
                 shape.push_str(&text[i..i + n]);
-                put(&mut digest, &text[i..i + n].to_ascii_uppercase());
+                put(&mut digest, ch.to_ascii_uppercase().encode_utf8(&mut [0; 4]));
                 i += n;
             }
         }
@@ -227,9 +226,7 @@ fn scan(text: &str) -> (Vec<Statement>, u64, bool) {
     if let Some(o) = open {
         out.extend(o.parts);
     }
-    let mut h = DefaultHasher::new();
-    digest.trim().hash(&mut h);
-    (out, h.finish(), unended)
+    (out, hash_of(digest.trim()), unended)
 }
 
 /// A line that sets MySQL's delimiter (`DELIMITER $$`): the delimiter, and where the next line
@@ -359,8 +356,6 @@ fn re(pattern: &str) -> Regex {
     Regex::new(&format!("(?is){}", pattern.replace("{NAME}", NAME))).expect("valid")
 }
 
-/// Reads a statement: what it does, into `out`; whether it was read (what it does is told, or
-/// it changes nothing the code reads).
 /// A table created: `OR REPLACE` (1), temporary (2), its name (3).
 static CREATE_TABLE: LazyLock<Regex> = LazyLock::new(|| {
     re(
@@ -368,6 +363,8 @@ static CREATE_TABLE: LazyLock<Regex> = LazyLock::new(|| {
     )
 });
 
+/// Reads a statement: what it does, into `out`; whether it was read (what it does is told, or
+/// it changes nothing the code reads).
 fn said(s: &Statement, out: &mut Vec<Effect>) -> bool {
     static DROP_TABLE: LazyLock<Regex> =
         LazyLock::new(|| re(r"^DROP\s+(TEMPORARY\s+)?TABLE\s+(?:IF\s+EXISTS\s+)?(.+?)(?:\s+(?:CASCADE|RESTRICT))?$"));
@@ -441,11 +438,10 @@ fn said(s: &Statement, out: &mut Vec<Effect>) -> bool {
         return true;
     }
     if let Some(c) = RENAME_TABLES.captures(shape) {
-        let pairs: Vec<_> = split_top(&c[1], ',').into_iter().map(|p| RENAME_PAIR.captures(p)).collect();
-        if pairs.iter().any(Option::is_none) {
+        let Some(pairs) = split_top(&c[1], ',').into_iter().map(|p| RENAME_PAIR.captures(p)).collect::<Option<Vec<_>>>() else {
             return false;
-        }
-        for p in pairs.into_iter().flatten() {
+        };
+        for p in pairs {
             did(out, DbWhat::RenameTable, &p[1], None, Some(clean(&p[2])));
         }
         return true;
@@ -711,7 +707,7 @@ fn clean(raw: &str) -> String {
     let base = raw.trim_end_matches("[]");
     let arrays = &raw[base.len()..];
     let s: String = base.chars().filter(|c| !matches!(c, '"' | '`' | '[' | ']')).collect();
-    let s = s.split_whitespace().collect::<Vec<_>>().join(" ").replace(" . ", ".").replace(". ", ".").replace(" .", ".");
+    let s = s.split_whitespace().collect::<Vec<_>>().join(" ").replace(". ", ".").replace(" .", ".");
     let parts: Vec<&str> = s.split('.').collect();
     let last = parts.len() - 1;
     let named = |(i, p): &(usize, &&str)| *i == last || !["public", "dbo"].iter().any(|schema| p.eq_ignore_ascii_case(schema));

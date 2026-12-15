@@ -138,7 +138,7 @@ pub enum ContractHow {
     Changed,
 }
 
-fn is_zero(n: &usize) -> bool {
+pub(crate) fn is_zero(n: &usize) -> bool {
     *n == 0
 }
 
@@ -587,11 +587,8 @@ pub fn changes_since(root: &Path, opts: &Options, base: &str, head: &RepoMap) ->
     let Some(before) = Tree::at(&git, &mut blobs, &repo_name(&root, opts), &sha)?.map(&sha) else {
         anyhow::bail!("its {} does not read", crate::CONFIG_FILE)
     };
-    Ok(BaseChanges {
-        commit: sha,
-        contracts: contract_changes(&before, head).into_iter().map(ContractChange::capped).collect(),
-        migrations: crate::migrations::changes(&before.migrations, &head.migrations).into_iter().map(MigrationsChange::capped).collect(),
-    })
+    let Changes { contracts, migrations, .. } = changes(&before, head).capped();
+    Ok(BaseChanges { commit: sha, contracts, migrations })
 }
 
 /// The name of the block of the top folder: the one asked, else the folder's.
@@ -603,10 +600,6 @@ fn repo_name(root: &Path, opts: &Options) -> String {
 /// branch that made it first, and those none made by the merge itself.
 fn merged(git: &Git, blobs: &mut Blobs, name: &str, merge: &Commit, net: Changes) -> anyhow::Result<Vec<Chapter>> {
     let alone = |net: Changes| -> anyhow::Result<Vec<Chapter>> { Ok(vec![chapter(merge, None, merge.at, net)]) };
-    // what it did to the databases alone stays its own: no branch to read
-    if !net.told_alone() {
-        return alone(net);
-    }
     let (Some(first), Some(other)) = (merge.parents.first(), merge.parents.get(1)) else { return alone(net) };
     let not_first = format!("^{first}");
     let mut log = Log::new(git, &[other.as_str(), not_first.as_str()])?;

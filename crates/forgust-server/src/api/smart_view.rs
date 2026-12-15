@@ -454,11 +454,7 @@ fn migrations_change(c: forgust_assay::MigrationsChange) -> MapMigrationsChange 
     use forgust_assay::DbWhat as W;
     MapMigrationsChange {
         path: c.path,
-        how: match c.how {
-            forgust_assay::ContractHow::Added => MapContractHow::Added,
-            forgust_assay::ContractHow::Removed => MapContractHow::Removed,
-            forgust_assay::ContractHow::Changed => MapContractHow::Changed,
-        },
+        how: contract_how(c.how),
         readers: c.readers,
         done: c
             .done
@@ -587,11 +583,7 @@ fn contract_change(c: forgust_assay::ContractChange) -> MapContractChange {
             forgust_assay::ContractKind::Proto => MapContractKind::Proto,
             forgust_assay::ContractKind::Graphql => MapContractKind::Graphql,
         },
-        how: match c.how {
-            forgust_assay::ContractHow::Added => MapContractHow::Added,
-            forgust_assay::ContractHow::Removed => MapContractHow::Removed,
-            forgust_assay::ContractHow::Changed => MapContractHow::Changed,
-        },
+        how: contract_how(c.how),
         readers: c.readers,
         removed: elements(c.removed),
         added: elements(c.added),
@@ -1226,6 +1218,14 @@ fn block(b: forgust_assay::Block, accounts: &HashMap<String, String>, reviewers:
         reviewers,
         bus_factor: b.bus_factor,
         configured: b.source == forgust_assay::Source::Configured,
+    }
+}
+
+fn contract_how(h: forgust_assay::ContractHow) -> MapContractHow {
+    match h {
+        forgust_assay::ContractHow::Added => MapContractHow::Added,
+        forgust_assay::ContractHow::Removed => MapContractHow::Removed,
+        forgust_assay::ContractHow::Changed => MapContractHow::Changed,
     }
 }
 
