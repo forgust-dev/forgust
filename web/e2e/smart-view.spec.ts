@@ -353,6 +353,11 @@ test("the Smart View maps the code into blocks and tells what each needs", async
       await expect(db).toContainText("Run by db");
       // eleven entries, eight shown: the migration changed is told all the same
       await expect(changes).toContainText("and 3 more");
+      // the others on asking
+      await expect(changes).not.toContainText("proto/more6.proto");
+      await changes.getByRole("button", { name: "and 3 more" }).click();
+      await expect(changes).toContainText("proto/more6.proto");
+      await expect(changes.getByRole("button", { name: "and 3 more" })).toHaveCount(0);
       await expect(changes.locator(".migrations-alert")).toHaveText("Changes the migration 0001_init.sql already there: a database that ran it does not run it again");
       // what it changes to the API: its kind and file, a row a change, removals first (marked), and
       // who reads it
