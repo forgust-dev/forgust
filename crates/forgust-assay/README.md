@@ -50,7 +50,7 @@ smart-view:
 | `node` | a `package.json`, but a workspace's root | its folder |
 | `python` | a project's `pyproject.toml`, a `setup.py` or `setup.cfg` | its folder |
 | `go` | a `go.mod` | its folder |
-| `migrations` | a `migrations` folder (Rails: `db/migrate`) | that folder |
+| `migrations` | a `migrations` folder (Rails: `db/migrate`, Flyway: `db/migration`) | that folder |
 | `docker` | a `Dockerfile` (`Containerfile`, `x.Dockerfile`, `Dockerfile.x`) | the file and its `.dockerignore` |
 | `service` | a service of a compose file (not of a test stack) | none |
 | `helm` | a `Chart.yaml` | its folder |
