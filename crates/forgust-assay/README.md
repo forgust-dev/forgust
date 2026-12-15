@@ -14,7 +14,7 @@ cargo run -p forgust-assay -- map ../some-repo --pretty   # the JSON (schema 1)
 assay view [PATH] [-o FILE] [--open] [--no-people] [--days N]
 assay map [PATH] [--text | --pretty] [--no-people] [--days N]
 assay history [PATH] [--since COMMIT] [--max N] [--json]
-assay report [PATH] [-o FILE] [--name NAME] [--history [--since COMMIT] [--history-max N]]
+assay report [PATH] [-o FILE] [--name NAME] [--history [--since COMMIT] [--history-max N]] [--base COMMIT]
 ```
 
 `assay view` writes one HTML file (`<repository>.assay.html` by default), its map inside and nothing to fetch: the blocks as cards, from what needs to what is needed, left to right; a block clicked shows its links, its languages and the people to ask.
@@ -50,7 +50,7 @@ smart-view:
 | `node` | a `package.json`, but a workspace's root | its folder |
 | `python` | a project's `pyproject.toml`, a `setup.py` or `setup.cfg` | its folder |
 | `go` | a `go.mod` | its folder |
-| `migrations` | a `migrations` folder (Rails: `db/migrate`) | that folder |
+| `migrations` | a `migrations` folder (Rails: `db/migrate`, Flyway: `db/migration`) | that folder |
 | `docker` | a `Dockerfile` (`Containerfile`, `x.Dockerfile`, `Dockerfile.x`) | the file and its `.dockerignore` |
 | `service` | a service of a compose file (not of a test stack) | none |
 | `helm` | a `Chart.yaml` | its folder |
@@ -75,6 +75,30 @@ Links go from the block that needs to the one needed:
 | `calls` | declared in assay.toml |
 
 People: who changed each block within the last year of git history (`.mailmap` applied, bots left out, one person per name or address), its CODEOWNERS owners and assay.toml's referents; someone `[people] exclude` names, by one of their names or addresses, is left out under all of them. `bus_factor` is how many people made at least a fifth of its recent commits: 1, one person knows it; 0, no one did, so six people or more share it. CI jobs come with the blocks their `rules:changes` (GitLab, forgust; `extends` followed) or workflow `paths` filters (GitHub, Forgejo) name; a folder of charts or modules (`deploy/helm/**`) gives a job to each.
+
+## Contracts
+
+A contract is a file that blocks other than the one serving it are written against: an API's OpenAPI description (Swagger, for its version 2) in one JSON or YAML file, a Protocol Buffers file, a GraphQL schema. It is found by its name (`openapi` or `swagger` in it; `.proto`; `.graphql`, `.graphqls` or `.gql`), out of the folders left out of every map, and confirmed by its text (an `openapi` or `swagger` version and an `info`; a GraphQL document that declares a type, not a client's operations alone). Nothing to declare.
+
+- Its elements: its operations (a method on a path; a service's method, `rpc Payments.Charge`; a field of a GraphQL root type, `query orders`), its schemas or types (a `.proto`'s messages and enums, a nested one by its dotted name; a GraphQL schema's types but its roots), their fields and the values of their enums. An OpenAPI schema's fields are its properties, and those of the schemas written in it with `allOf`, `oneOf` or `anyOf`; a `.proto`'s fields and values carry their number (`amount = 2`), which the wire carries: a field numbered again is one removed and one added. Descriptions, examples, the API's version, a `.proto`'s package and options, a GraphQL field's arguments and directives are none, nor yet a field's type or an rpc's request and response. A GraphQL schema in several files is read file by file: what a file extends (`extend type Query`) is its own, and a root type whose `schema { }` is in another file is told as any type.
+- Its readers: the blocks whose manifest names its file (a `package.json` script that generates a client from it, a Dockerfile that copies it), or a generator's configuration (a `build.rs` that compiles a `.proto` with tonic or prost; a schema named by GraphQL Code Generator's `codegen.yml`, a `.graphqlrc`, genqlient's, Apollo's or Relay's configuration), from that file's folder or else the top (a path going up, `../`, from its folder only). A folder or a pattern names no file (buf's configuration, gqlgen's, `protoc proto/*.proto`), nor does a script or a source file, which are not read. A file that is no block's manifest speaks for the block holding it; one that several blocks share (a compose file) for none, nor a CI configuration; comments are left out. A contract is shown by its file and its readers, and tied to no block: a web app may keep the description of the API it calls.
+- `assay report --base COMMIT` (or `ASSAY_BASE`, which an older assay leaves aside) adds what the commit changes to them since that earlier one, a merge request's base: a contract added or removed whole, and the elements the others lost and gained. Forgust's Smart View sets it for a merge request's head, which then says so under "Map changes".
+- The history tells their changes too (`~`), though the map draws no contract: Forgust's keeps them for each merged merge request. A merge that changes only contracts is told by itself, its branch not mapped again; each version of a contract is read once.
+- A contract past 8 MiB, or one that does not parse (a `.proto` written in an edition, `edition = "2023"`, which assay does not read yet), is compared with nothing (a warning says why), and so is one git keeps as a link or Git LFS keeps apart (only its pointer is in the commit): its file is not told gone, nor new. Once it parses again, it is compared with its last reading, among its last 10 changes, so that what changed meanwhile is told. A client's GraphQL operations are no contract, whether they parse or not: nothing is said of them.
+
+Their texts, and the generators' configurations, are read where assay reads the clone itself (a folder, the history), not among the files `forgust_assay::reads` picks out for a forge. The `.proto` and GraphQL readers come with the `contracts` feature, which the command has (`cli`) and a forge's own build of the library does without: they are not read there.
+
+## Migrations
+
+The SQL migrations of a `migrations` block are read too, with nothing to declare: a `.sql` file whose name or folder starts with its version (`0001_init.sql`, `V2__users.sql`, `2024-01-01-000000_users/up.sql`), not one that undoes another (`down.sql`, `0001_init.down.sql`, `U2__users.sql`, postgrator's `0001.undo.sql`, yoyo's `0001.init.rollback.sql`; the down part of goose's, dbmate's, sql-migrate's, node-pg-migrate's and tern's files) nor Flyway's repeatable ones (`R__`), in the order of their versions.
+
+- `assay report --base COMMIT` adds what the migrations added since that commit do to the database, as one (`base.migrations`): a table created then altered is told as created, a rename undone not at all, a column dropped then added again as changed, a table rebuilt under its name (as Prisma does) as recreated. What takes away or changes what was there is listed first (`takes_away`): a table, a view or a column dropped or renamed, a table moved to another schema (`SET SCHEMA`, told as renamed), a column's type, a column made required, an enum's value renamed, rows deleted. Indexes, constraints, grants, comments, sequences and functions change no table nor column: nothing is said of them.
+- What assay does not read is counted (`unread`), never left out: a `DO` block, `CALL`, `EXECUTE`, a `SELECT` calling a function other than a computation (`count`, `now`, `setval`…), a `DROP TYPE … CASCADE`, which takes columns along without naming them, a view renamed or moved to another schema, a schema renamed; a migration past 8 MiB, or a link to one (git keeps a link as no text, and assay does not follow it in a folder either), counts as one. What other tools save is read all the same: UTF-16, told by its byte order mark (as SQL Server's tools write it), a UTF-8 byte order mark, bytes that are not UTF-8 (a comment in Latin-1), which are replaced; SQL Server's `GO` lines, which end a statement written without a semicolon; a backslash as MySQL reads it, escaping a quote, unless the file's strings only close with plain backslashes, as Postgres and SQLite read them.
+- The migrations already there that the commit changes or removes are listed apart (`edited`, `removed`): a database that ran one does not run it again. A migration is known by the name that carries its version, its file's, else its folder's (Diesel's `…/up.sql`, Prisma's `…/migration.sql`): moved with that name and its text, it is the same; numbered again, or its folder renamed, it is one removed and one added, as the tool running them knows it by that name. Renamed in its folder with its version kept (`0002_users.sql` to `0002_people.sql`), it is one already there, changed: sqlx and goose know it by its version, Flyway by its description too; not when sql-migrate or node-pg-migrate run it (their marks tell), as they know it by its whole name.
+- The package holding the folder, the block's parent, runs them (`readers`); no code is said to read a table.
+- The history tells them too (`~`), in their own field of each chapter, not as a kind of contract: an older reader leaves them aside and keeps the rest. A merge that brings only migrations is told by itself, its branch not mapped again; `forgust_assay::net_migrations` folds several chapters into one, as Forgust does for a merge request whose commits are told apart.
+
+Their texts are read where assay reads the clone itself (a folder, the history), not among the files `forgust_assay::reads` picks out for a forge. Other migrations (Django, Rails, Alembic, Laravel) are not read.
 
 ## assay.toml
 

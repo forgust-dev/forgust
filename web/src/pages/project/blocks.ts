@@ -18,5 +18,8 @@ export function whoKnows(b: S["MapBlock"], max: number): string[] {
   return names.filter((n) => !seen.has(n.toLowerCase()) && !!seen.add(n.toLowerCase())).slice(0, max);
 }
 
+/** A contract's kind, as a merge request's changes and the Smart View's banner name it. */
+export const CONTRACT_KIND: Record<S["MapContractKind"], string> = { openapi: "OpenAPI", proto: "Protobuf", graphql: "GraphQL" };
+
 /** What a link does, as a sentence says it: `web uses db`. */
 export const LINK_VERB: Record<S["MapLinkKind"], string> = { uses: "uses", builds: "builds", runs: "runs", depends_on: "depends on", connects: "connects to", calls: "calls" };

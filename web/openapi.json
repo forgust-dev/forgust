@@ -18549,14 +18549,16 @@
       },
       "MapChanges": {
         "type": "object",
-        "description": "What a merge request changes to the map: its head's against the default branch's, only what\nthe files it changes tell (a manifest, the file a link is read in, assay.toml). What the\ndefault branch changed since the merge request left it is not the merge request's.",
+        "description": "What a merge request changes to the map: its head's against the default branch's, only what\nthe files it changes tell (a manifest, the file a link is read in, assay.toml). What the\ndefault branch changed since the merge request left it is not the merge request's. And what\nit changes to the contracts and the databases, against its base.",
         "required": [
           "blocks_added",
           "blocks_removed",
           "blocks_changed",
           "blocks_renamed",
           "links_added",
-          "links_removed"
+          "links_removed",
+          "contracts",
+          "migrations"
         ],
         "properties": {
           "blocks_added": {
@@ -18585,6 +18587,13 @@
             },
             "description": "A block found again under another id: once merged, as the history tells it."
           },
+          "contracts": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/MapContractChange"
+            },
+            "description": "The contracts it adds, removes or changes (an API's OpenAPI description): since its base,\nas its diff is read; once merged, as the history tells it."
+          },
           "links_added": {
             "type": "array",
             "items": {
@@ -18596,6 +18605,13 @@
             "items": {
               "$ref": "#/components/schemas/MapLink"
             }
+          },
+          "migrations": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/MapMigrationsChange"
+            },
+            "description": "What it does to the databases, by the SQL migrations of each migrations folder: since its\nbase, as its diff is read; once merged, as the history tells it."
           }
         }
       },
@@ -18695,6 +18711,111 @@
           }
         }
       },
+      "MapContractChange": {
+        "type": "object",
+        "description": "What a merge request changes to a contract the repository keeps in a file, which blocks other\nthan the one serving it are written against: an API's OpenAPI description, a `.proto`, a\nGraphQL schema.",
+        "required": [
+          "path",
+          "kind",
+          "how",
+          "readers",
+          "removed",
+          "added",
+          "more_removed",
+          "more_added"
+        ],
+        "properties": {
+          "added": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/MapContractElement"
+            }
+          },
+          "how": {
+            "$ref": "#/components/schemas/MapContractHow"
+          },
+          "kind": {
+            "$ref": "#/components/schemas/MapContractKind"
+          },
+          "more_added": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "more_removed": {
+            "type": "integer",
+            "description": "How many more it removes than listed.",
+            "minimum": 0
+          },
+          "path": {
+            "type": "string",
+            "description": "Its file."
+          },
+          "readers": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "The blocks that read it: whose manifest names its file (a package.json script that\ngenerates a client from it), or a generator's configuration (a build.rs, a codegen.yml).\nFor one removed, those that read it before."
+          },
+          "removed": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/MapContractElement"
+            },
+            "description": "Of one changed, the elements it removes, by kind (operations first): at most 100 of each."
+          }
+        }
+      },
+      "MapContractElement": {
+        "type": "object",
+        "description": "A part of a contract its readers may count on.",
+        "required": [
+          "kind",
+          "name"
+        ],
+        "properties": {
+          "kind": {
+            "$ref": "#/components/schemas/MapContractElementKind"
+          },
+          "name": {
+            "type": "string",
+            "description": "An operation's method and path (`GET /pets/{id}`), or its kind and name (`rpc\nPayments.Charge`, `query orders`); a schema's name (a type's: `Order.Line`, nested in\n`Order`), a field's, a value's; a `.proto`'s fields and values with their number (`amount =\n2`)."
+          },
+          "schema": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The schema (the type) of a field or a value."
+          }
+        }
+      },
+      "MapContractElementKind": {
+        "type": "string",
+        "enum": [
+          "operation",
+          "schema",
+          "field",
+          "value"
+        ]
+      },
+      "MapContractHow": {
+        "type": "string",
+        "description": "Added or removed whole (its file), or changed.",
+        "enum": [
+          "added",
+          "removed",
+          "changed"
+        ]
+      },
+      "MapContractKind": {
+        "type": "string",
+        "enum": [
+          "openapi",
+          "proto",
+          "graphql"
+        ]
+      },
       "MapCoverage": {
         "type": "object",
         "description": "What coverage reports say of each block, each from the newest pipeline whose reports name its\nfiles: so a block whose tests run only when its files change keeps the coverage they gave.",
@@ -18721,6 +18842,64 @@
             ]
           }
         }
+      },
+      "MapDbChange": {
+        "type": "object",
+        "description": "One thing migrations do to a database.",
+        "required": [
+          "what",
+          "name",
+          "takes_away"
+        ],
+        "properties": {
+          "column": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The column; the value of a type renamed."
+          },
+          "name": {
+            "type": "string",
+            "description": "The table or the view; the type of a value."
+          },
+          "takes_away": {
+            "type": "boolean",
+            "description": "Whether code reading the database as it was may break: what goes, is renamed or changes."
+          },
+          "to": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "A table's or a column's new name, a column's new type, a type's value added or its new\nname."
+          },
+          "what": {
+            "$ref": "#/components/schemas/MapDbWhat"
+          }
+        }
+      },
+      "MapDbWhat": {
+        "type": "string",
+        "enum": [
+          "create_table",
+          "drop_table",
+          "recreate_table",
+          "rename_table",
+          "create_view",
+          "drop_view",
+          "change_view",
+          "add_column",
+          "drop_column",
+          "rename_column",
+          "change_column",
+          "require_column",
+          "add_value",
+          "rename_value",
+          "delete_rows",
+          "update_rows",
+          "insert_rows"
+        ]
       },
       "MapFinding": {
         "type": "object",
@@ -18885,6 +19064,86 @@
           "connects",
           "calls"
         ]
+      },
+      "MapMigrationsChange": {
+        "type": "object",
+        "description": "What a merge request does to a database by a folder's SQL migrations: what the migrations it\nadds do, net (a table it creates and then changes is created so), and those already there it\nchanges or removes, which a database that ran them does not run again.",
+        "required": [
+          "path",
+          "how",
+          "readers",
+          "done",
+          "more",
+          "unread",
+          "added",
+          "edited",
+          "removed",
+          "more_edited",
+          "more_removed"
+        ],
+        "properties": {
+          "added": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "The migrations it adds, in the order they run."
+          },
+          "done": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/MapDbChange"
+            },
+            "description": "What its new migrations do, in their order: at most 100, what takes something away kept\nfirst when cut."
+          },
+          "edited": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "The migrations already there it changes, beyond spaces, comments and capitals."
+          },
+          "how": {
+            "$ref": "#/components/schemas/MapContractHow",
+            "description": "Added: the folder is new. Never removed: a folder gone is its block gone."
+          },
+          "more": {
+            "type": "integer",
+            "description": "How many more than listed.",
+            "minimum": 0
+          },
+          "more_edited": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "more_removed": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "path": {
+            "type": "string",
+            "description": "The migrations' folder."
+          },
+          "readers": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "The block that runs them: the package their folder is in."
+          },
+          "removed": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "The migrations already there it removes."
+          },
+          "unread": {
+            "type": "integer",
+            "description": "How many of their statements assay does not read (a `DO` block, a procedure called): what\nthose do is not told.",
+            "minimum": 0
+          }
+        }
       },
       "MapPath": {
         "type": "object",
@@ -19833,7 +20092,8 @@
           "commit",
           "blocks",
           "unassigned",
-          "suggested_reviewers"
+          "suggested_reviewers",
+          "readers"
         ],
         "properties": {
           "blocks": {
@@ -19857,6 +20117,13 @@
           "commit": {
             "type": "string",
             "description": "The commit of the map they are read from: its head once a job mapped it, else the\ndefault branch's (empty without a map: the Smart View is off, or no job has run yet)."
+          },
+          "readers": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/MrReader"
+            },
+            "description": "While it is open, the blocks that read a contract's file it takes something from (an\noperation, a type, the file itself), as `changes` names them, each once, the first\ncontract's readers first: eight at most."
           },
           "suggested_reviewers": {
             "type": "array",
@@ -20151,6 +20418,26 @@
             }
           }
         ]
+      },
+      "MrReader": {
+        "type": "object",
+        "description": "A block that reads a contract's file a merge request takes something from.",
+        "required": [
+          "block",
+          "suggested_reviewers"
+        ],
+        "properties": {
+          "block": {
+            "$ref": "#/components/schemas/MapBlock"
+          },
+          "suggested_reviewers": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/UserBrief"
+            },
+            "description": "Who knows it and could review the merge request for it: its owners, then its reviewers,\nthen who changed it; not the merge request's author nor a reviewer yet."
+          }
+        }
       },
       "MrRef": {
         "type": "object",

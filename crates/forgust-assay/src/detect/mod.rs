@@ -22,6 +22,7 @@ use std::collections::{HashMap, HashSet};
 use serde_json::Value;
 
 pub(crate) use docker::is_dockerfile;
+pub(crate) use migrations::{sql_file as sql_migration, version_name as migration_name};
 
 use crate::model::{Certainty, Kind, LinkKind, Role};
 
@@ -224,6 +225,13 @@ pub(crate) fn detect<'a>(name: &'a str, files: &'a [String], texts: &'a HashMap<
     ci::detect(&mut cx);
     docs::detect(&mut cx);
     cx
+}
+
+/// Whether a file read may name a contract a block reads: a manifest, a Dockerfile, a
+/// deployment's file, a generator's configuration (a build.rs, a codegen.yml). Not a CI
+/// configuration: a job that checks a contract reads it for no block.
+pub(crate) fn cites_contracts(path: &str) -> bool {
+    (reads(path) || crate::contracts::configures_generator(path)) && !ci::reads(path)
 }
 
 /// The folder of a path: "." at the top.

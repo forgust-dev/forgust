@@ -8829,7 +8829,8 @@ export interface components {
         /**
          * @description What a merge request changes to the map: its head's against the default branch's, only what
          *     the files it changes tell (a manifest, the file a link is read in, assay.toml). What the
-         *     default branch changed since the merge request left it is not the merge request's.
+         *     default branch changed since the merge request left it is not the merge request's. And what
+         *     it changes to the contracts and the databases, against its base.
          */
         MapChanges: {
             blocks_added: components["schemas"]["MapBlock"][];
@@ -8838,8 +8839,18 @@ export interface components {
             blocks_removed: components["schemas"]["MapBlock"][];
             /** @description A block found again under another id: once merged, as the history tells it. */
             blocks_renamed: components["schemas"]["ChapterRename"][];
+            /**
+             * @description The contracts it adds, removes or changes (an API's OpenAPI description): since its base,
+             *     as its diff is read; once merged, as the history tells it.
+             */
+            contracts: components["schemas"]["MapContractChange"][];
             links_added: components["schemas"]["MapLink"][];
             links_removed: components["schemas"]["MapLink"][];
+            /**
+             * @description What it does to the databases, by the SQL migrations of each migrations folder: since its
+             *     base, as its diff is read; once merged, as the history tells it.
+             */
+            migrations: components["schemas"]["MapMigrationsChange"][];
         };
         /** @description A commit that changed the map, and what it changed. */
         MapChapter: {
@@ -8870,6 +8881,51 @@ export interface components {
             tests?: components["schemas"]["MapTests"] | null;
         };
         /**
+         * @description What a merge request changes to a contract the repository keeps in a file, which blocks other
+         *     than the one serving it are written against: an API's OpenAPI description, a `.proto`, a
+         *     GraphQL schema.
+         */
+        MapContractChange: {
+            added: components["schemas"]["MapContractElement"][];
+            how: components["schemas"]["MapContractHow"];
+            kind: components["schemas"]["MapContractKind"];
+            more_added: number;
+            /** @description How many more it removes than listed. */
+            more_removed: number;
+            /** @description Its file. */
+            path: string;
+            /**
+             * @description The blocks that read it: whose manifest names its file (a package.json script that
+             *     generates a client from it), or a generator's configuration (a build.rs, a codegen.yml).
+             *     For one removed, those that read it before.
+             */
+            readers: string[];
+            /** @description Of one changed, the elements it removes, by kind (operations first): at most 100 of each. */
+            removed: components["schemas"]["MapContractElement"][];
+        };
+        /** @description A part of a contract its readers may count on. */
+        MapContractElement: {
+            kind: components["schemas"]["MapContractElementKind"];
+            /**
+             * @description An operation's method and path (`GET /pets/{id}`), or its kind and name (`rpc
+             *     Payments.Charge`, `query orders`); a schema's name (a type's: `Order.Line`, nested in
+             *     `Order`), a field's, a value's; a `.proto`'s fields and values with their number (`amount =
+             *     2`).
+             */
+            name: string;
+            /** @description The schema (the type) of a field or a value. */
+            schema?: string | null;
+        };
+        /** @enum {string} */
+        MapContractElementKind: "operation" | "schema" | "field" | "value";
+        /**
+         * @description Added or removed whole (its file), or changed.
+         * @enum {string}
+         */
+        MapContractHow: "added" | "removed" | "changed";
+        /** @enum {string} */
+        MapContractKind: "openapi" | "proto" | "graphql";
+        /**
          * @description What coverage reports say of each block, each from the newest pipeline whose reports name its
          *     files: so a block whose tests run only when its files change keeps the coverage they gave.
          */
@@ -8878,6 +8934,23 @@ export interface components {
             blocks: components["schemas"]["BlockCoverage"][];
             elsewhere?: components["schemas"]["CoverageElsewhere"] | null;
         };
+        /** @description One thing migrations do to a database. */
+        MapDbChange: {
+            /** @description The column; the value of a type renamed. */
+            column?: string | null;
+            /** @description The table or the view; the type of a value. */
+            name: string;
+            /** @description Whether code reading the database as it was may break: what goes, is renamed or changes. */
+            takes_away: boolean;
+            /**
+             * @description A table's or a column's new name, a column's new type, a type's value added or its new
+             *     name.
+             */
+            to?: string | null;
+            what: components["schemas"]["MapDbWhat"];
+        };
+        /** @enum {string} */
+        MapDbWhat: "create_table" | "drop_table" | "recreate_table" | "rename_table" | "create_view" | "drop_view" | "change_view" | "add_column" | "drop_column" | "rename_column" | "change_column" | "require_column" | "add_value" | "rename_value" | "delete_rows" | "update_rows" | "insert_rows";
         MapFinding: {
             file: string;
             /** Format: int64 */
@@ -8929,6 +9002,39 @@ export interface components {
         };
         /** @enum {string} */
         MapLinkKind: "uses" | "builds" | "runs" | "depends_on" | "connects" | "calls";
+        /**
+         * @description What a merge request does to a database by a folder's SQL migrations: what the migrations it
+         *     adds do, net (a table it creates and then changes is created so), and those already there it
+         *     changes or removes, which a database that ran them does not run again.
+         */
+        MapMigrationsChange: {
+            /** @description The migrations it adds, in the order they run. */
+            added: string[];
+            /**
+             * @description What its new migrations do, in their order: at most 100, what takes something away kept
+             *     first when cut.
+             */
+            done: components["schemas"]["MapDbChange"][];
+            /** @description The migrations already there it changes, beyond spaces, comments and capitals. */
+            edited: string[];
+            /** @description Added: the folder is new. Never removed: a folder gone is its block gone. */
+            how: components["schemas"]["MapContractHow"];
+            /** @description How many more than listed. */
+            more: number;
+            more_edited: number;
+            more_removed: number;
+            /** @description The migrations' folder. */
+            path: string;
+            /** @description The block that runs them: the package their folder is in. */
+            readers: string[];
+            /** @description The migrations already there it removes. */
+            removed: string[];
+            /**
+             * @description How many of their statements assay does not read (a `DO` block, a procedure called): what
+             *     those do is not told.
+             */
+            unread: number;
+        };
         /** @description A path of the repository: `.` is its top. */
         MapPath: {
             /** @description A folder, not a file. */
@@ -9251,6 +9357,12 @@ export interface components {
              */
             commit: string;
             /**
+             * @description While it is open, the blocks that read a contract's file it takes something from (an
+             *     operation, a type, the file itself), as `changes` names them, each once, the first
+             *     contract's readers first: eight at most.
+             */
+            readers: components["schemas"]["MrReader"][];
+            /**
              * @description Who knows these blocks and could review it: its blocks' owners, then their reviewers, then
              *     who changed them; not its author nor a reviewer yet.
              */
@@ -9324,6 +9436,15 @@ export interface components {
             labels: components["schemas"]["Label"][];
             reviewers: components["schemas"]["Reviewer"][];
             stack?: components["schemas"]["StackBadge"] | null;
+        };
+        /** @description A block that reads a contract's file a merge request takes something from. */
+        MrReader: {
+            block: components["schemas"]["MapBlock"];
+            /**
+             * @description Who knows it and could review the merge request for it: its owners, then its reviewers,
+             *     then who changed it; not the merge request's author nor a reviewer yet.
+             */
+            suggested_reviewers: components["schemas"]["UserBrief"][];
         };
         /** @description A merge request as a link names it: `!12 Fix the login`, with its state. */
         MrRef: {

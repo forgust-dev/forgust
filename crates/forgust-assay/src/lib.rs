@@ -18,14 +18,17 @@
 
 mod codeowners;
 mod config;
+mod contracts;
 mod detect;
 mod files;
 mod history;
 pub mod install;
 mod lang;
+mod migrations;
 pub mod model;
 mod people;
 pub mod report;
+mod sql;
 mod view;
 mod yaml;
 
@@ -35,7 +38,11 @@ use std::path::Path;
 pub use config::{BlockConfig, Config, FILE as CONFIG_FILE, LinkConfig, PeopleConfig};
 use detect::{Job, To, literal_prefix};
 pub use files::{Patterns, excluded_by_default};
-pub use history::{BlockRef, Changes, Chapter, History, HistoryOptions, KindChanged, MAX_MAPS, Renamed, Start, changes, history};
+pub use history::{
+    BlockRef, Changes, Chapter, ContractChange, ContractHow, History, HistoryOptions, KindChanged, MAX_LISTED, MAX_MAPS, Renamed, Start,
+    changes, changes_since, history, net_contracts,
+};
+pub use migrations::{DbChange, DbWhat, MigrationsChange, net_migrations};
 pub use model::*;
 use model::{depth, holds};
 pub use people::Commit;
@@ -80,9 +87,29 @@ pub struct Snapshot {
 
 /// Whether assay reads this file's text: a manifest, a Dockerfile, a compose file, a CI
 /// configuration, CODEOWNERS, assay.toml. Those under the folders left out of every map
-/// (`node_modules`, `vendor`, fixtures…) are not.
+/// (`node_modules`, `vendor`, fixtures…) are not, nor a SQL migration named like one
+/// (`migrations/0001_x/Dockerfile.sql`): a forge's own maps read no SQL.
 pub fn reads(path: &str) -> bool {
-    (path == CONFIG_FILE || codeowners::LOCATIONS.contains(&path) || detect::reads(path)) && !files::excluded_by_default(path)
+    (path == CONFIG_FILE || codeowners::LOCATIONS.contains(&path) || detect::reads(path))
+        && !files::excluded_by_default(path)
+        && !detect::sql_migration(path)
+}
+
+/// Whether assay gathers this file's text where it reads a clone itself (a folder, the
+/// history): those [`reads`] picks out, the contracts it compares and the generators'
+/// configurations naming them, and the SQL migrations, which a forge's own maps do without.
+pub(crate) fn gathers(path: &str) -> bool {
+    reads(path) || contracts::named(path) || contracts::configures_generator(path) || detect::sql_migration(path)
+}
+
+/// The text of a file assay gathers: none when it is not UTF-8, but for a SQL migration, read
+/// all the same (UTF-16, a comment in Latin-1): what it does is told rather than left out.
+pub(crate) fn text_of(path: &str, bytes: Vec<u8>) -> Option<String> {
+    match String::from_utf8(bytes) {
+        Ok(text) => Some(text),
+        Err(e) if detect::sql_migration(path) => Some(sql::decode(e.as_bytes())),
+        Err(_) => None,
+    }
 }
 
 /// How many days of history a [`Snapshot`] needs: assay.toml's `[people] days` (`texts`: the
@@ -101,9 +128,17 @@ fn snapshot(root: &Path, opts: &Options) -> anyhow::Result<(Snapshot, u32)> {
     let root = root.canonicalize()?;
     let (files, in_git) = files::list(&root)?;
     let mut texts = HashMap::new();
-    for f in files.iter().filter(|f| reads(f)) {
+    for f in files.iter().filter(|f| gathers(f)) {
+        let path = root.join(f);
+        // a link to a migration is read as git keeps it, with no text: as its base is read, so
+        // that it is not told changed
+        if detect::sql_migration(f) && path.symlink_metadata().is_ok_and(|m| m.file_type().is_symlink()) {
+            continue;
+        }
         // one that cannot be read is reported as not read
-        if let Ok(t) = std::fs::read_to_string(root.join(f)) {
+        if let Ok(bytes) = std::fs::read(&path)
+            && let Some(t) = text_of(f, bytes)
+        {
             texts.insert(f.clone(), t);
         }
     }
@@ -117,6 +152,19 @@ fn snapshot(root: &Path, opts: &Options) -> anyhow::Result<(Snapshot, u32)> {
 /// The map of a repository gathered beforehand. Fails only on an assay.toml that cannot be
 /// read: what it says would be left out without a word.
 pub fn map_snapshot(s: &Snapshot) -> anyhow::Result<RepoMap> {
+    map_cached(s, &mut Caches::default())
+}
+
+/// What the contracts' and the migrations' texts were read as by the maps before: the history's,
+/// one commit after the other.
+#[derive(Default)]
+pub(crate) struct Caches {
+    contracts: contracts::Cache,
+    pub(crate) migrations: migrations::Cache,
+}
+
+/// [`map_snapshot`], with what the maps before read.
+pub(crate) fn map_cached(s: &Snapshot, cache: &mut Caches) -> anyhow::Result<RepoMap> {
     let config = match s.texts.get(CONFIG_FILE) {
         Some(text) => Config::parse(text)?,
         None if s.files.iter().any(|f| f == CONFIG_FILE) => anyhow::bail!("{CONFIG_FILE}: could not be read"),
@@ -242,8 +290,11 @@ pub fn map_snapshot(s: &Snapshot) -> anyhow::Result<RepoMap> {
         people::attach(&mut blocks, commits, |p| index.of(p), &config.people.exclude);
     }
 
+    let (contracts, unread_contracts) = contracts::find(&listed, &s.texts, &blocks, |p| index.of(p), &mut warnings, &mut cache.contracts);
+    let migrations = migrations::find(&listed, &s.texts, &blocks, &mut cache.migrations);
+
     links.sort_by(|a, b| (&a.from, &a.to, a.kind as u8).cmp(&(&b.from, &b.to, b.kind as u8)));
-    Ok(RepoMap { schema: SCHEMA, commit: s.commit.clone(), blocks, links, unassigned, warnings })
+    Ok(RepoMap { schema: SCHEMA, commit: s.commit.clone(), blocks, links, unassigned, warnings, contracts, unread_contracts, migrations })
 }
 
 /// Adds a link, unless the same one (ends and kind) is there; a declared one replaces a guess.
