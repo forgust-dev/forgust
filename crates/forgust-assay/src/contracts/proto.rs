@@ -96,21 +96,7 @@ mod tests {
     use super::*;
 
     fn names(text: &str) -> Vec<String> {
-        let read = read("shop.proto", text).unwrap().unwrap();
-        read.iter()
-            .map(|e| {
-                let word = match e.kind {
-                    ElementKind::Operation => "",
-                    ElementKind::Schema => "type ",
-                    ElementKind::Field => "field ",
-                    ElementKind::Value => "value ",
-                };
-                match &e.schema {
-                    Some(s) => format!("{word}{s}.{}", e.name),
-                    None => format!("{word}{}", e.name),
-                }
-            })
-            .collect()
+        crate::contracts::labels(&read("shop.proto", text).unwrap().unwrap())
     }
 
     #[test]

@@ -246,6 +246,11 @@ impl ContractKind {
             Self::Proto | Self::Graphql => "type",
         }
     }
+
+    /// Whether its types are declared in one another (a `.proto`'s messages: `Order.Line`).
+    pub fn nests_types(self) -> bool {
+        self == Self::Proto
+    }
 }
 
 /// A part of a contract that its readers may count on.

@@ -445,7 +445,7 @@ fn contract_changes(before: &RepoMap, after: &RepoMap) -> Vec<ContractChange> {
     for a in &after.contracts {
         match before.contracts.iter().find(|b| b.path == a.path) {
             Some(b) => {
-                let nests = a.kind == ContractKind::Proto;
+                let nests = a.kind.nests_types();
                 let removed = lacked(&b.elements, &a.elements, nests);
                 let added = lacked(&a.elements, &b.elements, nests);
                 if !removed.is_empty() || !added.is_empty() {
