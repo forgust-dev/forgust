@@ -1,6 +1,6 @@
 # Commands
 - Format and lint (CI's lint job): `cargo fmt --all` and `cargo clippy --workspace --all-targets -- -D warnings`
-- One crate's tests: `cargo test -p forgust-ci-config` (or any crate but the server)
+- One crate's tests: `cargo test -p forgust-workflows` (or any crate but the server)
 - Server unit tests of one module: `cargo test -p forgust-server --lib ci::reports`
 - One server integration test: `cargo test -p forgust-server --test m7_ci junit_reports_in_pipelines_and_merge_requests`
 - Web typecheck: `cd web && npm run typecheck`

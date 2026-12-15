@@ -1,3 +1,0 @@
-test:
-  script: rspec
-  parallel: 3

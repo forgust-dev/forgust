@@ -259,8 +259,6 @@ struct GVariable {
     protected: bool,
     #[serde(default)]
     masked: bool,
-    #[serde(default)]
-    raw: bool,
     environment_scope: Option<String>,
     description: Option<String>,
 }
@@ -553,7 +551,6 @@ impl Source for GitLab {
                 variable_type: v.variable_type.unwrap_or_else(|| "env_var".into()),
                 protected: v.protected,
                 masked: v.masked,
-                raw: v.raw,
                 environment_scope: v.environment_scope.unwrap_or_else(|| "*".into()),
                 description: v.description.unwrap_or_default(),
             })
@@ -657,8 +654,8 @@ impl Source for GitLab {
         }
         if let Some(branch) = &p.default_branch {
             let file = format!("{base}/repository/files/{}/raw", urlencode(".gitlab-ci.yml"));
-            if let Some(yaml) = self.http.get_text(&file, &[("ref", branch)]).await? {
-                w.extend(super::ci_warnings(&yaml));
+            if self.http.get_text(&file, &[("ref", branch)]).await?.is_some() {
+                w.push(super::GITLAB_CI_WARNING.into());
             }
         }
         Ok(r)

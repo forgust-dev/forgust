@@ -510,47 +510,16 @@ async fn contributions_calendar(pool: sqlx::PgPool) {
     assert_eq!(owner.get("/api/v1/users/nobody/contributions").await.0, 404);
 }
 
-/// A runner stand-in: takes pending jobs and finishes the ones of `sha` with
-/// `state` (others succeed), until a job of `sha` has been finished.
-async fn finish_jobs(srv: &TestServer, runner: &str, sha: &str, state: &str) {
-    let http = reqwest::Client::new();
-    for _ in 0..20 {
-        let r = http
-            .post(format!("{}/api/v4/jobs/request", srv.base))
-            .json(&json!({ "token": runner, "system_id": "s_m6", "info": { "version": "19.5.3", "executor": "docker" } }))
-            .send()
-            .await
-            .unwrap();
-        if r.status() != 201 {
-            tokio::time::sleep(std::time::Duration::from_millis(100)).await;
-            continue;
-        }
-        let job: Value = r.json().await.unwrap();
-        let mine = job["git_info"]["sha"] == sha;
-        let r = http
-            .put(format!("{}/api/v4/jobs/{}", srv.base, job["id"]))
-            .json(&json!({ "token": job["token"], "state": if mine { state } else { "success" } }))
-            .send()
-            .await
-            .unwrap();
-        assert!(r.status().is_success(), "{}", r.status());
-        if mine {
-            wait_jobs(&srv.state).await;
-            return;
-        }
-    }
-    panic!("no job for {sha}");
-}
-
 #[sqlx::test(migrator = "forgust_db::MIGRATOR")]
 async fn auto_merge_when_checks_pass(pool: sqlx::PgPool) {
-    let srv = TestServer::start_with(pool, |c| c.ci.long_poll_secs = 1).await;
+    let srv = TestServer::start(pool).await;
     let (owner, dev, _rep, proj, work) = setup(&srv).await;
     let mrs = format!("/api/v1/projects/{proj}/merge_requests");
-    let runner = owner.ok_post(&format!("/api/v1/projects/{proj}/runners"), json!({})).await["token"].as_str().unwrap().to_string();
+    let mut runner = project_runner_of(&srv, &owner, proj, &[], true).await;
     // a one-job pipeline on every branch
     must(git(&work, &["checkout", "-q", "main"]).await);
-    commit_file(&work, ".gitlab-ci.yml", "test:\n  script: [\"true\"]\n", "ci").await;
+    let ci = "on: push\njobs:\n  test: { image: alpine, steps: [{ run: \"true\" }] }\n";
+    commit_file(&work, ".forgust/workflows/ci.yml", ci, "ci").await;
     must(git(&work, &["push", "-q", &srv.http_url("olivia", REPO), "main"]).await);
     wait_jobs(&srv.state).await;
     let branch = |name: &'static str| {
@@ -572,7 +541,7 @@ async fn auto_merge_when_checks_pass(pool: sqlx::PgPool) {
     assert_eq!(r["outcome"], "waiting", "{r}");
     let d = dev.ok_get(&format!("{mrs}/1")).await;
     assert_eq!(d["auto_merge_user"]["username"], "olivia");
-    finish_jobs(&srv, &runner, &sha, "success").await;
+    runner.next_where(&srv, |j| j.value("CI_COMMIT_SHA") == Some(sha.as_str())).await.complete(&srv, &[], Outcome::Success).await;
     let d = dev.ok_get(&format!("{mrs}/1")).await;
     assert_eq!(d["state"], "merged", "{}", d);
     assert!(d["auto_merge_user"].is_null());
@@ -598,7 +567,7 @@ async fn auto_merge_when_checks_pass(pool: sqlx::PgPool) {
     wait_jobs(&srv.state).await;
     dev.ok_post(&mrs, json!({ "source_branch": "red", "title": "Red" })).await;
     owner.ok_post(&format!("{mrs}/3/auto_merge"), json!({ "sha": sha })).await;
-    finish_jobs(&srv, &runner, &sha, "failed").await;
+    runner.next_where(&srv, |j| j.value("CI_COMMIT_SHA") == Some(sha.as_str())).await.complete(&srv, &[], Outcome::Failed).await;
     let d = dev.ok_get(&format!("{mrs}/3")).await;
     assert_eq!(d["state"], "opened");
     assert!(dev.ok_get(&format!("{mrs}/3/notes")).await.to_string().contains("canceled auto-merge: the pipeline failed"));
@@ -613,7 +582,7 @@ async fn auto_merge_when_checks_pass(pool: sqlx::PgPool) {
     let sha = branch("approve").await;
     wait_jobs(&srv.state).await;
     dev.ok_post(&mrs, json!({ "source_branch": "approve", "title": "Approve" })).await;
-    finish_jobs(&srv, &runner, &sha, "success").await;
+    runner.next_where(&srv, |j| j.value("CI_COMMIT_SHA") == Some(sha.as_str())).await.complete(&srv, &[], Outcome::Success).await;
     // only someone who may merge into main can set it
     assert_eq!(dev.post(&format!("{mrs}/4/auto_merge"), json!({ "sha": sha })).await.0, 403);
     owner.ok_post(&format!("{mrs}/4/auto_merge"), json!({ "sha": sha })).await;
@@ -657,7 +626,7 @@ async fn auto_merge_when_checks_pass(pool: sqlx::PgPool) {
     owner.ok_post(&format!("{mrs}/6/auto_merge"), json!({ "sha": sha })).await;
     assert_eq!(dev.put(&format!("{mrs}/6"), json!({ "target_branch": "release" })).await.0, 200);
     wait_jobs(&srv.state).await;
-    finish_jobs(&srv, &runner, &sha, "success").await;
+    runner.next_where(&srv, |j| j.value("CI_COMMIT_SHA") == Some(sha.as_str())).await.complete(&srv, &[], Outcome::Success).await;
     let d = dev.ok_get(&format!("{mrs}/6")).await;
     assert_eq!(d["state"], "opened", "{d}");
     assert!(d["auto_merge_user"].is_null());

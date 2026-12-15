@@ -1,0 +1,22 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO ci_project_settings (project_id, instance_runners_enabled, default_timeout_secs, default_git_depth,\n                                          only_merge_if_pipeline_succeeds, job_token_scope_enabled, auto_cancel_redundant,\n                                          merge_trains_enabled, block_new_security_findings)\n         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)\n         ON CONFLICT (project_id) DO UPDATE SET instance_runners_enabled = $2, default_timeout_secs = $3,\n             default_git_depth = $4, only_merge_if_pipeline_succeeds = $5, job_token_scope_enabled = $6, auto_cancel_redundant = $7,\n             merge_trains_enabled = $8, block_new_security_findings = $9",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Int8",
+        "Bool",
+        "Int4",
+        "Int4",
+        "Bool",
+        "Bool",
+        "Bool",
+        "Bool",
+        "Bool"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "8e9f05172d28a4013a706aef2f09e63180b932a27ce358fa86ee922f54a61782"
+}

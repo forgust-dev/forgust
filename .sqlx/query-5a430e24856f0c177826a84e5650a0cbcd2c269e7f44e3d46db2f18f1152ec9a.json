@@ -1,0 +1,72 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT b.name AS \"name!\", count(*) AS \"runs!\",\n                  count(*) FILTER (WHERE b.status = 'failed' AND NOT b.allow_failure) AS \"failed!\",\n                  count(*) FILTER (WHERE b.status = 'failed' AND b.allow_failure) AS \"allowed!\",\n                  count(b.started_at) AS \"timed!\",\n                  percentile_cont(0.5) WITHIN GROUP (ORDER BY EXTRACT(EPOCH FROM b.finished_at - b.started_at)::float8) AS p50,\n                  percentile_cont(0.95) WITHIN GROUP (ORDER BY EXTRACT(EPOCH FROM b.finished_at - b.started_at)::float8) AS p95\n             FROM ci_builds b\n             JOIN ci_pipelines p ON p.id = b.pipeline_id\n             JOIN projects pr ON pr.id = p.project_id\n            WHERE b.project_id = ANY($1) AND b.created_at >= $2 AND NOT b.retried AND b.status IN ('success', 'failed')\n              AND analytics_pipeline(p.source, p.tag, p.merge_request_id, p.ref, pr.default_branch, $3)\n            GROUP BY b.name ORDER BY b.name",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "name!",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "ci_builds",
+            "name": "name"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "runs!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 2,
+        "name": "failed!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 3,
+        "name": "allowed!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 4,
+        "name": "timed!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 5,
+        "name": "p50",
+        "type_info": "Float8",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 6,
+        "name": "p95",
+        "type_info": "Float8",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Int8Array",
+        "Timestamptz",
+        "Text"
+      ]
+    },
+    "nullable": [
+      false,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null
+    ]
+  },
+  "hash": "5a430e24856f0c177826a84e5650a0cbcd2c269e7f44e3d46db2f18f1152ec9a"
+}

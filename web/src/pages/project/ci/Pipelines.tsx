@@ -1,7 +1,7 @@
 import { useLayoutEffect, useState, type FormEvent } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import { queryOptions, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Clock3, CornerDownRight, GitBranch, Play, RotateCcw, Server, ServerOff, Square, Tag, Timer, Plus, X, Shield } from "lucide-react";
+import { Clock3, GitBranch, Play, RotateCcw, Server, ServerOff, Square, Tag, Timer, Plus, X, Shield } from "lucide-react";
 import { api, qs, refLink, timeAgo, type S } from "../../../api/client";
 import { Empty, ErrorBox, Field, FieldGroup, FilterTabs, ListHead, Q, SearchField, useNamed } from "../../../components/ui";
 import { Select } from "../../../components/controls";
@@ -10,7 +10,7 @@ import { useAct } from "../../../shell/toast";
 import { useConfirmRun } from "../decisions";
 import type { Ctx } from "../Project";
 import { PipelineTests } from "./Tests";
-import { MiniPipeline, RETRYABLE, StatusBadge, StatusIcon, duration, isActive, statusLabel } from "./Status";
+import { MiniPipeline, RETRYABLE, StatusBadge, StatusIcon, duration, isActive } from "./Status";
 import { DecideCard } from "../../../components/decide";
 import { useBranches, useTags } from "../Code";
 import { usePageTitle } from "../../../shell/title";
@@ -22,9 +22,6 @@ export const SOURCE: Record<string, string> = {
   api: "API",
   schedule: "scheduled",
   merge_request_event: "merge request",
-  trigger: "trigger",
-  parent_pipeline: "parent pipeline",
-  pipeline: "upstream pipeline",
   renovate: "dependency updates",
   ai_review: "AI review",
   sbom: "SBOM",
@@ -32,17 +29,12 @@ export const SOURCE: Record<string, string> = {
 
 /** Forgust's own pipelines (the server's `is_system_source`): they run on a
  *  merge request's commit, but are not its CI. */
-const SYSTEM_SOURCES = new Set(["renovate", "security", "ai_review", "sbom"]);
+const SYSTEM_SOURCES = new Set(["renovate", "security", "ai_review", "sbom", "smart_view"]);
 export const isSystemPipeline = (p: { source: string }) => SYSTEM_SOURCES.has(p.source);
 
-/** Where a pipeline lives on this server (another project's for multi-project pipelines). */
-export function pipelineHref(ctx: Ctx, l: S["PipelineLink"]) {
-  return l.project_id === ctx.p.id ? `${ctx.web}/-/pipelines/${l.iid}` : `/${l.project_path}/-/pipelines/${l.iid}`;
-}
 
-/** A pipeline in the list; the child pipelines it started (`trigger: include`) go
- *  under it, rather than in rows of their own with the same title. */
-export function PipelineRow({ ctx, p, kids = [] }: { ctx: Ctx; p: S["PipelineSummary"]; kids?: S["PipelineSummary"][] }) {
+/** A pipeline in the list. */
+export function PipelineRow({ ctx, p }: { ctx: Ctx; p: S["PipelineSummary"] }) {
   const to = `${ctx.web}/-/pipelines/${p.iid}`;
   return (
     <div className="item pipeline-row">
@@ -67,31 +59,13 @@ export function PipelineRow({ ctx, p, kids = [] }: { ctx: Ctx; p: S["PipelineSum
           <Link to={`${ctx.web}/-/commit/${p.sha}`} className="sha">
             {p.sha.slice(0, 8)}
           </Link>
-          {/* a child whose parent is not listed here (another page, a filter) says whose it is */}
-          {p.parent_iid != null ? <Link to={`${ctx.web}/-/pipelines/${p.parent_iid}`}>child of #{p.parent_iid}</Link> : <span>{SOURCE[p.source] ?? p.source}</span>}
+          <span>{SOURCE[p.source] ?? p.source}</span>
           {p.username && <span>by {p.username}</span>}
           <span>{timeAgo(p.created_at)}</span>
         </div>
         {p.yaml_errors && <div className="small" style={{ color: "var(--danger)" }}>{p.yaml_errors}</div>}
-        {kids.length > 0 && (
-          <ul className="pipe-kids" aria-label="Child pipelines">
-            {kids.map((k) => (
-              <li key={k.id}>
-                <CornerDownRight size={13} aria-hidden className="faint" />
-                <span className={`st-${k.status}`}>
-                  <StatusIcon status={k.status} size={14} />
-                </span>
-                <Link to={`${ctx.web}/-/pipelines/${k.iid}`}>Child pipeline #{k.iid}</Link>
-                <span className="faint">
-                  {statusLabel(k.status).toLowerCase()}
-                  {k.duration != null && ` · ${duration(k.duration)}`}
-                </span>
-              </li>
-            ))}
-          </ul>
-        )}
       </div>
-      <MiniPipeline stages={p.stages} to={to} />
+      <MiniPipeline columns={p.columns} to={to} />
     </div>
   );
 }
@@ -114,15 +88,9 @@ function NoRunner({ ctx, list }: { ctx: Ctx; list: S["PipelineSummary"][] }) {
   });
   const rs = runners.data;
   if (!rs) return null;
-  // workflows run only on Forgust runners, `.gitlab-ci.yml` only on gitlab-runner
-  const kindOf = (p: S["PipelineSummary"]) => (p.workflow ? "forgust" : "gitlab");
-  const stuck = list.filter((p) => WAITING.includes(p.status) && !rs.some((r) => r.status === "online" && r.runner_type === kindOf(p)));
-  const waiting = stuck.length;
+  if (rs.some((r) => r.status === "online")) return null;
+  const waiting = list.filter((p) => WAITING.includes(p.status)).length;
   if (waiting === 0) return null;
-  const kinds = new Set(stuck.map(kindOf));
-  const only = kinds.size === 1 ? [...kinds][0] : null;
-  const ofKind = only ? rs.filter((r) => r.runner_type === only) : rs;
-  const kind = only === "forgust" ? "a Forgust runner" : only === "gitlab" ? "a GitLab Runner" : "a runner";
   return (
     <DecideCard
       label="No runner online"
@@ -132,22 +100,18 @@ function NoRunner({ ctx, list }: { ctx: Ctx; list: S["PipelineSummary"][] }) {
           <ServerOff size={14} aria-hidden /> Nothing runs
         </>
       }
-      title={`${waiting} pipeline${waiting === 1 ? " waits" : "s wait"} for ${kind}`}
+      title={`${waiting} pipeline${waiting === 1 ? " waits" : "s wait"} for a runner`}
       sub={
         rs.length === 0
           ? "This project has no runner: neither its own, nor its groups', nor the instance's. Jobs stay pending until one takes them."
-          : ofKind.length === 0
-            ? only === "forgust"
-              ? "Pipelines from .forgust/workflows run only on Forgust runners, and this project has none: its runners are GitLab Runners, for .gitlab-ci.yml."
-              : "Pipelines from .gitlab-ci.yml run only on GitLab Runner, and this project has none: its runners are Forgust runners, for .forgust/workflows."
-            : `${ofKind.length === 1 ? "Its runner is" : `Its ${ofKind.length} runners are`} offline or paused: jobs stay pending until one is back.`
+          : `${rs.length === 1 ? "Its runner is" : `Its ${rs.length} runners are`} offline or paused: jobs stay pending until one is back.`
       }
       actions={
         <Link className="btn run" to={`${ctx.web}/-/settings/ci_cd`}>
           <Server size={14} /> Set up a runner
         </Link>
       }
-      rows={(ofKind.length ? ofKind : rs).slice(0, 4).map((r) => ({
+      rows={rs.slice(0, 4).map((r) => ({
         key: String(r.id),
         tone: "warn" as const,
         icon: <Server size={15} className="row-ic" />,
@@ -206,31 +170,20 @@ export function PipelineList({ ctx }: { ctx: Ctx }) {
                 "No pipelines match."
               ) : (
                 <>
-                  No pipelines yet. Add a <code>.gitlab-ci.yml</code> to the repository and push, then register a runner in{" "}
+                  No pipelines yet. Add a workflow in <code>.forgust/workflows/</code> to the repository and push, then register a runner in{" "}
                   <Link to={`${ctx.web}/-/settings/ci_cd`}>CI/CD settings</Link>.
                 </>
               )}
             </Empty>
           ) : (
-            (() => {
-              // child pipelines go under their parent when it is listed too
-              const listed = new Set(list.map((p) => p.iid));
-              const kids = new Map<number, S["PipelineSummary"][]>();
-              for (const p of list) if (p.parent_iid != null && listed.has(p.parent_iid)) kids.set(p.parent_iid, [...(kids.get(p.parent_iid) ?? []), p]);
-              const rows = list.filter((p) => !(p.parent_iid != null && listed.has(p.parent_iid)));
-              return (
-                <>
-                  {/* counts every pipeline, children too: a parent that triggered
-                      one (without strategy: depend) is done while its child waits */}
-                  <NoRunner ctx={ctx} list={list} />
-                  <div className="list rows">
-                    {rows.map((p) => (
-                      <PipelineRow key={p.id} ctx={ctx} p={p} kids={kids.get(p.iid)} />
-                    ))}
-                  </div>
-                </>
-              );
-            })()
+            <>
+              <NoRunner ctx={ctx} list={list} />
+              <div className="list rows">
+                {list.map((p) => (
+                  <PipelineRow key={p.id} ctx={ctx} p={p} />
+                ))}
+              </div>
+            </>
           )
         }
       </Q>
@@ -322,12 +275,9 @@ export function pickJob(jobs: S["JobDto"][]): S["JobDto"] | undefined {
   );
 }
 
-/** Jobs `j` waits for: its `needs`, else every job of the closest earlier stage. */
-export function upstreamOf(j: S["JobDto"], jobs: S["JobDto"][]): Set<string> {
-  if (j.needs) return new Set(j.needs);
-  const before = jobs.filter((o) => o.stage_idx < j.stage_idx);
-  const last = Math.max(-1, ...before.map((o) => o.stage_idx));
-  return new Set(before.filter((o) => o.stage_idx === last).map((o) => o.name));
+/** Jobs `j` waits for: its `needs`. */
+export function upstreamOf(j: S["JobDto"]): Set<string> {
+  return new Set(j.needs);
 }
 
 /** The jobs that set how long a finished pipeline took, first to last: from the
@@ -341,7 +291,7 @@ export function criticalPath(jobs: S["JobDto"][]): S["JobDto"][] {
   let cur = ran.reduce((a, b) => (end(b) > end(a) ? b : a));
   const path = [cur];
   for (;;) {
-    const up = upstreamOf(cur, live);
+    const up = upstreamOf(cur);
     const before = ran.filter((j) => up.has(j.name) && !path.includes(j));
     if (before.length === 0) break;
     cur = before.reduce((a, b) => (end(b) > end(a) ? b : a));
@@ -350,8 +300,8 @@ export function criticalPath(jobs: S["JobDto"][]): S["JobDto"][] {
   return path.reverse();
 }
 
-/** The room between two stages, where the lines turn (styles.css: .stage-link). */
-const STAGE_GAP = 48;
+/** The room between two columns, where the lines turn (styles.css: .column-link). */
+const COLUMN_GAP = 48;
 
 type Edge = { from: string; to: string; d: string };
 
@@ -360,7 +310,7 @@ type Edge = { from: string; to: string; d: string };
 function GraphEdges({ graph, jobs, focus }: { graph: HTMLDivElement | null; jobs: S["JobDto"][]; focus?: string }) {
   const [geo, setGeo] = useState<{ w: number; h: number; edges: Edge[] }>();
   // the lines move only when the jobs or what they wait for do, not with a status
-  const shape = jobs.map((j) => `${j.name}:${j.stage_idx}:${j.needs?.join(",") ?? "-"}`).join("|");
+  const shape = jobs.map((j) => `${j.name}:${j.depth}:${j.needs.join(",")}`).join("|");
   // the graph comes as state, not a ref: a child's effects run before its parent's ref is set
   useLayoutEffect(() => {
     const el = graph;
@@ -377,20 +327,20 @@ function GraphEdges({ graph, jobs, focus }: { graph: HTMLDivElement | null; jobs
       for (const j of jobs) {
         const b = at.get(j.name);
         if (!b) continue;
-        for (const u of upstreamOf(j, jobs)) {
+        for (const u of upstreamOf(j)) {
           const a = at.get(u);
           if (!a) continue;
           const y1 = a.top + a.height / 2 + oy;
           const y2 = b.top + b.height / 2 + oy;
           let d: string;
           if (b.left > a.right) {
-            // out of the earlier card, turn in the gap after its stage, then straight on
+            // out of the earlier card, turn in the gap after its column, then straight on
             const x1 = a.right + ox;
             const x2 = b.left + ox;
-            const g = Math.min(STAGE_GAP, x2 - x1);
+            const g = Math.min(COLUMN_GAP, x2 - x1);
             d = `M${x1} ${y1}C${x1 + g * 0.6} ${y1} ${x1 + g * 0.4} ${y2} ${x1 + g} ${y2}H${x2}`;
           } else {
-            // a need inside one stage: a loop along the column's left side
+            // a need inside one column: a loop along the column's left side
             const x = Math.min(a.left, b.left) + ox;
             d = `M${a.left + ox} ${y1}C${x - 18} ${y1} ${x - 18} ${y2} ${b.left + ox} ${y2}`;
           }
@@ -402,7 +352,7 @@ function GraphEdges({ graph, jobs, focus }: { graph: HTMLDivElement | null; jobs
     measure();
     const ro = new ResizeObserver(measure);
     ro.observe(el);
-    el.querySelectorAll(".stage-col").forEach((c) => ro.observe(c));
+    el.querySelectorAll(".column-col").forEach((c) => ro.observe(c));
     return () => ro.disconnect();
   }, [graph, shape]);
   if (!geo) return null;
@@ -475,16 +425,19 @@ export function PipelineHeader({ ctx, p, tab }: { ctx: Ctx; p: S["PipelineDetail
               {p.username && <span className="muted"> by {p.username}</span>}
             </dd>
           </div>
-          {p.workflow && p.workflow_file && (
-            <div>
-              <dt>Workflow</dt>
-              <dd>
+          <div>
+            <dt>Workflow</dt>
+            <dd>
+              {/* Forgust's own workflows are no file of the repository */}
+              {p.workflow_file ? (
                 <Link to={refLink(ctx.web, "blob", p.sha, p.workflow_file)} title={p.workflow_file}>
                   {p.workflow}
                 </Link>
-              </dd>
-            </div>
-          )}
+              ) : (
+                p.workflow
+              )}
+            </dd>
+          </div>
           <div>
             <dt>Ref</dt>
             <dd className="row wrap" style={{ gap: 6 }}>
@@ -506,16 +459,6 @@ export function PipelineHeader({ ctx, p, tab }: { ctx: Ctx; p: S["PipelineDetail
             <dt>Created</dt>
             <dd>{timeAgo(p.created_at)}</dd>
           </div>
-          {p.upstream && (
-            <div>
-              <dt>Upstream</dt>
-              <dd>
-                <Link to={pipelineHref(ctx, p.upstream)}>
-                  {p.upstream.project_id === ctx.p.id ? "" : `${p.upstream.project_path} `}#{p.upstream.iid}
-                </Link>
-              </dd>
-            </div>
-          )}
           {p.coverage != null && (
             <div>
               <dt>Coverage</dt>
@@ -529,9 +472,9 @@ export function PipelineHeader({ ctx, p, tab }: { ctx: Ctx; p: S["PipelineDetail
             </dd>
           </div>
           <div className="grow">
-            <dt>{p.workflow ? "Jobs" : "Stages"}</dt>
+            <dt>Jobs</dt>
             <dd>
-              <StageDots p={p} />
+              <ColumnDots p={p} />
             </dd>
           </div>
         </dl>
@@ -540,11 +483,6 @@ export function PipelineHeader({ ctx, p, tab }: { ctx: Ctx; p: S["PipelineDetail
       {p.yaml_errors && (
         <div className="alert error">
           <strong>This pipeline could not run.</strong> {p.yaml_errors}
-        </div>
-      )}
-      {p.ignored_config && (
-        <div className="alert">
-          <code>{p.ignored_config}</code> is ignored: this commit has workflows in <code>.forgust/workflows/</code>, and a commit runs one or the other.
         </div>
       )}
       <nav className="tabs" style={{ marginBottom: 4 }}>
@@ -603,17 +541,16 @@ function ManualCard({ ctx, p }: { ctx: Ctx; p: S["PipelineDetail"] }) {
   );
 }
 
-/** One dot per job, grouped by stage. */
-function StageDots({ p }: { p: S["PipelineDetail"] }) {
+/** One dot per job, grouped by column. */
+function ColumnDots({ p }: { p: S["PipelineDetail"] }) {
   const live = p.jobs.filter((j) => !j.retried);
   return (
-    <span className="stage-dots">
-      {p.stages.map((stage, i) => (
-        <span key={stage.idx} className="row" style={{ gap: 4 }}>
-          {i > 0 && <span className="stage-dots-sep" />}
-          {stage.name && <span className="small">{stage.name}</span>}
+    <span className="column-dots">
+      {p.columns.map((depth, i) => (
+        <span key={depth} className="row" style={{ gap: 4 }}>
+          {i > 0 && <span className="column-dots-sep" />}
           {live
-            .filter((j) => j.stage_idx === stage.idx)
+            .filter((j) => j.depth === depth)
             .map((j) => (
               <span key={j.id} className={`dot st-${j.status === "failed" && j.allow_failure ? "warn" : j.status}`} title={`${j.name}: ${j.status}`} />
             ))}
@@ -660,14 +597,8 @@ export function JobCard({ ctx, j, canRun, rel, onHover }: { ctx: Ctx; j: S["JobD
         <Link to={`${ctx.web}/-/jobs/${j.id}`} className="job-name" title={j.name}>
           {j.name}
         </Link>
-        {(j.needs || j.downstream || (j.environment && j.environment.action === "start") || (j.duration != null && j.status !== "running")) && (
-          <div className="job-meta">
-            {j.needs && <span className="needs-mark" title={`needs: ${j.needs.join(", ") || "nothing"}`}>needs {j.needs.length}</span>}
-            {j.downstream && (
-              <Link className="needs-mark" to={pipelineHref(ctx, j.downstream)} title={`Downstream pipeline in ${j.downstream.project_path}`}>
-                #{j.downstream.iid}
-              </Link>
-            )}
+        <div className="job-meta">
+            <span className="needs-mark" title={`needs: ${j.needs.join(", ") || "nothing"}`}>needs {j.needs.length}</span>
             {j.environment && j.environment.action === "start" && (
               <span className="needs-mark env" title={`Deploys to ${j.environment.name}`}>
                 {j.environment.name}
@@ -675,14 +606,13 @@ export function JobCard({ ctx, j, canRun, rel, onHover }: { ctx: Ctx; j: S["JobD
             )}
             {j.duration != null && j.status !== "running" && <span className="faint mono">{duration(j.duration)}</span>}
           </div>
-        )}
       </div>
       {action}
     </div>
   );
 }
 
-function stageSummary(jobs: S["JobDto"][]) {
+function columnSummary(jobs: S["JobDto"][]) {
   const n = (f: (j: S["JobDto"]) => boolean) => jobs.filter(f).length;
   const parts: string[] = [];
   const ok = n((j) => j.status === "success");
@@ -714,7 +644,7 @@ export function PipelinePage({ ctx, iid }: { ctx: Ctx; iid: number }) {
         const retried = p.jobs.filter((j) => j.retried);
         // dependencies of the hovered job, both ways
         const focus = hover ? live.find((j) => j.name === hover) : undefined;
-        const up = focus ? upstreamOf(focus, live) : new Set<string>();
+        const up = focus ? upstreamOf(focus) : new Set<string>();
         const critical = criticalPath(p.jobs);
         // only while there is a path: a job run again empties it (and hides the button)
         const marking = showCritical && critical.length > 1;
@@ -724,7 +654,7 @@ export function PipelinePage({ ctx, iid }: { ctx: Ctx; iid: number }) {
           if (!focus) return undefined;
           if (j.name === focus.name) return "focus";
           if (up.has(j.name)) return "up";
-          if (upstreamOf(j, live).has(focus.name)) return "down";
+          if (upstreamOf(j).has(focus.name)) return "down";
           return "dim";
         };
         return (
@@ -732,17 +662,16 @@ export function PipelinePage({ ctx, iid }: { ctx: Ctx; iid: number }) {
             <PipelineHeader ctx={ctx} p={p} tab="graph" />
             <PipelineTests ctx={ctx} iid={iid} />
             {live.length > 0 && (
-              <div className="pipeline-graph" role="list" aria-label="Stages" ref={setGraph}>
+              <div className="pipeline-graph" role="list" aria-label="Pipeline graph" ref={setGraph}>
                 <GraphEdges graph={graph} jobs={live} focus={focus?.name} />
-                {p.stages.map((stage, i) => {
-                  const jobs = live.filter((j) => j.stage_idx === stage.idx);
+                {p.columns.map((depth, i) => {
+                  const jobs = live.filter((j) => j.depth === depth);
                   return (
-                    <div className="stage-wrap" key={stage.idx} role="listitem">
-                      {i > 0 && <span className="stage-link" aria-hidden="true" />}
-                      <div className="stage-col">
-                        <div className="stage-name">
-                          {stage.name && `${stage.name} `}
-                          <span className="stage-sum">{stageSummary(jobs)}</span>
+                    <div className="column-wrap" key={depth} role="listitem">
+                      {i > 0 && <span className="column-link" aria-hidden="true" />}
+                      <div className="column-col">
+                        <div className="column-head">
+                          <span className="column-sum">{columnSummary(jobs)}</span>
                         </div>
                         {jobs.map((j) => (
                           <JobCard key={j.id} ctx={ctx} j={j} canRun={p.can_run} rel={rel(j)} onHover={setHover} />

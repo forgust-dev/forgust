@@ -18,19 +18,21 @@ pub struct JobResult {
     pub failure_reason: Option<FailureReason>,
     /// Exit code of the step that failed the job, if it was a script.
     pub exit_code: Option<i32>,
+    /// The job's outputs.
+    pub outputs: std::collections::BTreeMap<String, String>,
 }
 
 impl JobResult {
     pub fn success() -> Self {
-        Self { outcome: Outcome::Success, failure_reason: None, exit_code: None }
+        Self { outcome: Outcome::Success, failure_reason: None, exit_code: None, outputs: Default::default() }
     }
 
     pub fn failed(reason: FailureReason, exit_code: Option<i32>) -> Self {
-        Self { outcome: Outcome::Failed, failure_reason: Some(reason), exit_code }
+        Self { outcome: Outcome::Failed, failure_reason: Some(reason), exit_code, outputs: Default::default() }
     }
 
     pub fn canceled() -> Self {
-        Self { outcome: Outcome::Canceled, failure_reason: None, exit_code: None }
+        Self { outcome: Outcome::Canceled, failure_reason: None, exit_code: None, outputs: Default::default() }
     }
 }
 
@@ -53,6 +55,8 @@ pub trait Executor: Send + Sync + 'static {
     fn cache_usage(&self) -> Option<CacheUsage> {
         None
     }
+    /// The server recorded `job`'s end: its pipeline has moved on.
+    fn recorded(&self, _job: JobId) {}
 }
 
 /// What a running job tells the connection.
@@ -86,8 +90,8 @@ impl JobEvent {
 /// Where a running job writes its log. Never blocks: the connection sends it
 /// on, keeping it while the server is unreachable.
 ///
-/// Each line gets GitLab's timestamp prefix (what gitlab-runner 17+ writes,
-/// and what the log view reads): `<RFC3339> 00<O|E><+| >`, `+` when the line
+/// Each line gets its timestamp prefix (what the log view reads, in
+/// GitLab's format for glab): `<RFC3339> 00<O|E><+| >`, `+` when the line
 /// continues one written in an earlier piece. Stamped here, as the output
 /// comes, so times stay right when the connection is down.
 #[derive(Clone)]

@@ -1,0 +1,28 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT public_key AS \"public_key!\" FROM ci_runners\n           WHERE id = $1 AND public_key IS NOT NULL",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "public_key!",
+        "type_info": "Bytea",
+        "origin": {
+          "Table": {
+            "table": "ci_runners",
+            "name": "public_key"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Int8"
+      ]
+    },
+    "nullable": [
+      true
+    ]
+  },
+  "hash": "7f77b86e9513bf4212b9ffcb670094048a9fbf3b7c00ca86274d181a7bfb1881"
+}

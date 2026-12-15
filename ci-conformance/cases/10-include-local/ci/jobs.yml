@@ -1,3 +1,0 @@
-test:
-  extends: .base
-  script: [npm test]

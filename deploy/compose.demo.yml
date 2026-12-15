@@ -1,17 +1,20 @@
 # A Forgust instance to try every feature, built from this checkout:
 #   FORGUST_HOST=192.0.2.10 docker compose -f deploy/compose.demo.yml up -d --build   # your machine's address
-#   FORGUST_HOST=192.0.2.10 python3 deploy/seed.py   # first admin, a runner, users, projects, MRs, CI...
+#   FORGUST_HOST=192.0.2.10 python3 deploy/seed.py   # first admin, the runner, users, projects, MRs, CI...
 #   (SEED_HISTORY=1 python3 deploy/seed.py adds twelve weeks of history to acme/shop, for Analytics)
 # (to run the released image alone, use ../compose.yml)
 #
-# FORGUST_HOST is the address browsers, git clients and CI jobs use to reach this
-# machine (not localhost: job containers must reach it too). It is required.
+# FORGUST_HOST is the address browsers, git clients, the runner and CI jobs use to
+# reach this machine (not localhost: the runner and job containers must reach it too).
+# It is required.
 #
 #   http://$FORGUST_HOST:8080   Forgust (web, API, git over HTTP, container registry)
 #   ssh://$FORGUST_HOST:2222    git over SSH
 #   http://$FORGUST_HOST:8027   mailpit: every email Forgust sends
 #   http://$FORGUST_HOST:9020   maxio (S3): blobs (LFS, artifacts, uploads, registry)
 #   webhooks go to http://hooks:8000 (docker compose -f deploy/compose.demo.yml logs -f hooks)
+#   CI runs on Forgust's runner (service runner): the jobs of .forgust/workflows, in
+#   containers of this machine's Docker
 name: forgust-demo
 
 services:
@@ -98,13 +101,33 @@ services:
     restart: "no"
     command: ["assay", "--version"]
 
-  # CI: a stock gitlab-runner (docker executor), registered by deploy/seed.py
+  # CI: Forgust's runner (crates/forgust-runner), built from this checkout, with the
+  # Docker executor: each job runs in a container of this machine's Docker, through its
+  # socket (which gives root on this machine: a demo's). deploy/seed.py registers it
+  # (`forgust-runner register`, which writes its config and key into the volume); until
+  # then it waits for them, then connects to Forgust over $FORGUST_HOST:8080. Jobs run
+  # on networks of their own, and reach Forgust and its registry there too.
   runner:
-    image: gitlab/gitlab-runner:v19.6.2
+    image: forgust-runner:local
+    build:
+      context: ..
+      dockerfile: crates/forgust-runner/Dockerfile
     restart: unless-stopped
     depends_on: [forgust]
+    entrypoint:
+      - /sbin/tini
+      - --
+      - sh
+      - -c
+      - |
+        until [ -f /etc/forgust-runner/config.toml ]; do sleep 2; done
+        exec forgust-runner run
+    environment:
+      FORGUST_RUNNER_DOCKER__SLOTS: "4"   # jobs at once
+    # the first SIGTERM drains it: running jobs finish before it stops
+    stop_grace_period: 10m
     volumes:
-      - runner-config:/etc/gitlab-runner
+      - runner-config:/etc/forgust-runner
       - /var/run/docker.sock:/var/run/docker.sock
 
   # answers every webhook with 200 and logs it

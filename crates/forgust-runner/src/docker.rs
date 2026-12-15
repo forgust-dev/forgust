@@ -612,6 +612,8 @@ impl Inner {
             token: job.token.clone(),
             user: image_user,
             steps: job.steps.clone(),
+            outputs: job.outputs.clone(),
+            needs: job.needs.clone(),
         });
         let (to_agent, stdin_rx) = tokio::sync::mpsc::channel::<ToStdin>(8);
         let writer = tokio::spawn(stdin_writer(input, stdin_rx));
@@ -721,10 +723,10 @@ impl Inner {
         drop(to_agent);
         let _ = tokio::time::timeout(Duration::from_secs(5), writer).await;
         match done {
-            Some(FromAgent::Done { outcome: Outcome::Success, .. }) => Ok(JobResult::success()),
+            Some(FromAgent::Done { outcome: Outcome::Success, outputs, .. }) => Ok(JobResult { outputs, ..JobResult::success() }),
             Some(FromAgent::Done { outcome: Outcome::Canceled, .. }) => Ok(JobResult::canceled()),
-            Some(FromAgent::Done { outcome: Outcome::Failed, failure_reason, exit_code }) => {
-                Ok(JobResult::failed(failure_reason.unwrap_or(FailureReason::ScriptFailure), exit_code))
+            Some(FromAgent::Done { outcome: Outcome::Failed, failure_reason, exit_code, outputs }) => {
+                Ok(JobResult { outputs, ..JobResult::failed(failure_reason.unwrap_or(FailureReason::ScriptFailure), exit_code) })
             }
             _ => {
                 // the container ended without the agent's word: say what we know

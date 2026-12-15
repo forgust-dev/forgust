@@ -1,8 +1,6 @@
 //! Pipelines from `.forgust/workflows`, for Forgust runners.
 //!
-//! One source of CI per commit: when the commit has a workflow file, its
-//! workflows are the only CI (`.gitlab-ci.yml` is ignored); each workflow the
-//! event triggers becomes a pipeline of its own. A file that doesn't read, or
+//! Each workflow the event triggers becomes a pipeline of its own. A file that doesn't read, or
 //! a workflow that doesn't plan, still makes a failed pipeline that says why.
 
 use anyhow::Context as _;
@@ -20,17 +18,22 @@ use crate::ci::pipeline::{Created, Trigger};
 use crate::events::Event as AppEvent;
 use crate::state::AppState;
 
-/// Where a workflow job sits in `ci_builds.spec`: a key of its own, so it is
-/// never read as a `.gitlab-ci.yml` job.
+/// Where a workflow job sits in `ci_builds.spec`.
 const SPEC_KEY: &str = "forgust_workflow";
 /// Largest workflow file read.
 const MAX_FILE: usize = 512 * 1024;
 /// Most workflow files read from one commit.
 const MAX_FILES: usize = 50;
 
-/// The planned job of a workflow build; None for a `.gitlab-ci.yml` one.
+/// The planned job of a build (None only for a spec that no longer reads).
 pub fn planned_job(b: &Build) -> Option<PlannedJob> {
     b.spec.get(SPEC_KEY).and_then(|v| PlannedJob::deserialize(v).ok())
+}
+
+/// One field of a build's planned job, read without the rest (job lists
+/// read a few fields of every job).
+pub fn planned_field<'a>(b: &'a Build, field: &str) -> Option<&'a serde_json::Value> {
+    b.spec.get(SPEC_KEY)?.get(field)
 }
 
 /// A workflow file at the commit: its path and its text (or why it can't be read).
@@ -83,12 +86,27 @@ fn git_ref(t: &Trigger<'_>) -> GitRef {
 }
 
 /// The event a trigger is, for `on:`; or why workflows don't run for it.
-async fn event(state: &AppState, t: &Trigger<'_>, mr: Option<&MergeRequest>) -> anyhow::Result<Result<Event, String>> {
+/// `cron`: the line of the workflow file's schedule that started it, if any.
+async fn event(
+    state: &AppState,
+    t: &Trigger<'_>,
+    mr: Option<&MergeRequest>,
+    cron: Option<String>,
+) -> anyhow::Result<Result<Event, String>> {
+    if t.config.is_some() {
+        // Forgust's own: started by the server, for a merge request's head or a ref
+        return Ok(Ok(match mr {
+            Some(mr) => Event::MergeRequest { target_branch: mr.target_branch.clone(), action: MergeRequestAction::Updated, changed: None },
+            None => Event::Push { git_ref: git_ref(t), changed: None },
+        }));
+    }
     Ok(Ok(match event_name(t.source, t.tag) {
         Some("push" | "tag") => Event::Push { git_ref: git_ref(t), changed: None },
         Some("merge_request") => {
             let Some(mr) = mr else { return Ok(Err("the merge request is gone".into())) };
-            let action = if forgust_db::ci::mr_has_pipeline(&state.db, mr.id).await? {
+            let action = if t.reopened {
+                MergeRequestAction::Reopened
+            } else if forgust_db::ci::mr_has_pipeline(&state.db, mr.id).await? {
                 MergeRequestAction::Updated
             } else {
                 MergeRequestAction::Opened
@@ -97,11 +115,68 @@ async fn event(state: &AppState, t: &Trigger<'_>, mr: Option<&MergeRequest>) -> 
         }
         Some("manual") => Event::Manual,
         Some("api") => Event::Api,
-        Some("schedule") => {
-            return Ok(Err(format!("pipeline schedules don't run the workflows of {} yet", forgust_workflows::DIR)));
-        }
+        // a file's schedule runs its workflow; one made in the UI is
+        // pressing Run on a timer: the `on: manual` workflows
+        Some("schedule") => match cron {
+            Some(cron) => Event::Schedule { cron },
+            None => Event::Manual,
+        },
         _ => return Ok(Err(format!("`{}` pipelines don't run workflows", t.source))),
     }))
+}
+
+/// The workflow file and cron line of the schedule that started `t`, when
+/// a workflow file declares it.
+async fn schedule_of(state: &AppState, t: &Trigger<'_>) -> anyhow::Result<Option<(String, String)>> {
+    let Some(id) = t.schedule_id else { return Ok(None) };
+    let s = forgust_db::ci::schedule(&state.db, t.project_id, id).await?;
+    Ok(s.and_then(|s| s.workflow_file.map(|f| (f, s.cron))))
+}
+
+/// Keep the project's file schedules in step with the workflow files of its
+/// default branch at `sha` (`git_ref`): a new cron line is a schedule run as
+/// whoever pushed it (`pusher`), one gone is removed, the others stay as
+/// they were (their owner too).
+pub async fn sync_schedules(state: &AppState, project_id: i64, git_ref: &str, sha: &str, pusher: Option<i64>) -> anyhow::Result<()> {
+    let mut wanted: Vec<(String, String, String, String)> = Vec::new();
+    for f in files(state, project_id, sha).await? {
+        let Ok(src) = &f.source else { continue };
+        // a file that doesn't read keeps no schedule (its pipeline says why)
+        let Ok(wf) = forgust_workflows::parse(src, &f.path) else { continue };
+        for c in &wf.on.schedule {
+            if crate::ci::schedule::validate(&c.cron, &c.timezone).is_ok() {
+                wanted.push((f.path.clone(), c.cron.clone(), c.timezone.clone(), wf.name.clone()));
+            }
+        }
+    }
+    let have = forgust_db::ci::file_schedules(&state.db, project_id).await?;
+    let same = |h: &forgust_db::ci::FileSchedule, (f, c, z): (&String, &String, &String)| &h.file == f && &h.cron == c && &h.timezone == z;
+    let gone: Vec<i64> = have.iter().filter(|h| !wanted.iter().any(|(f, c, z, _)| same(h, (f, c, z)))).map(|h| h.id).collect();
+    let moved = have.iter().any(|h| h.git_ref != git_ref);
+    let to_write = pusher.is_some() && wanted.iter().any(|(f, c, z, _)| have.iter().find(|h| same(h, (f, c, z))).is_none_or(|h| !h.active));
+    // most pushes change none of them
+    if gone.is_empty() && !moved && !to_write {
+        return Ok(());
+    }
+    let mut tx = state.db.begin().await?;
+    forgust_db::ci::delete_schedules(&mut *tx, project_id, &gone).await?;
+    if moved {
+        forgust_db::ci::move_file_schedules(&mut *tx, project_id, git_ref).await?;
+    }
+    if let Some(owner) = pusher {
+        let now = chrono::Utc::now();
+        for (file, cron, tz, name) in &wanted {
+            let next = crate::ci::schedule::next_run(cron, tz, now);
+            match have.iter().find(|h| same(h, (file, cron, tz))) {
+                // turned off (its owner could no longer run it): on again, as whoever pushed now
+                Some(h) if !h.active => forgust_db::ci::revive_schedule(&mut *tx, h.id, owner, next).await?,
+                Some(_) => {}
+                None => forgust_db::ci::create_file_schedule(&mut *tx, project_id, owner, file, name, git_ref, cron, tz, next).await?,
+            }
+        }
+    }
+    tx.commit().await?;
+    Ok(())
 }
 
 /// The event (by [`Event::name`], `on:`'s name) a pipeline of `source` runs
@@ -112,25 +187,41 @@ fn event_name(source: &str, tag: bool) -> Option<&'static str> {
         "push" => "push",
         "merge_request_event" => "merge_request",
         "web" => "manual",
-        "api" | "trigger" => "api",
+        "api" => "api",
         "schedule" => "schedule",
         _ => return None,
     })
 }
 
+/// Whether a filter of the workflow or of one of its jobs needs the changed files.
 fn uses_paths(wf: &Workflow, event: &Event) -> bool {
-    match event {
-        Event::Push { git_ref: GitRef::Branch(_), .. } => {
-            wf.on.push.as_ref().is_some_and(|f| f.paths.is_some() || f.paths_ignore.is_some())
-        }
-        Event::MergeRequest { .. } => wf.on.merge_request.as_ref().is_some_and(|f| f.paths.is_some() || f.paths_ignore.is_some()),
-        _ => false,
-    }
+    let filters = |paths: &Option<Vec<String>>, ignore: &Option<Vec<String>>| paths.is_some() || ignore.is_some();
+    let workflow = match event {
+        Event::Push { git_ref: GitRef::Branch(_), .. } => wf.on.push.as_ref().is_some_and(|f| filters(&f.paths, &f.paths_ignore)),
+        Event::MergeRequest { .. } => wf.on.merge_request.as_ref().is_some_and(|f| filters(&f.paths, &f.paths_ignore)),
+        _ => return false,
+    };
+    workflow || wf.jobs.values().any(|j| filters(&j.paths, &j.paths_ignore))
 }
 
-/// The pipelines of the triggered workflows.
+/// The pipelines of the triggered workflows. Forgust's own (`t.config`): its
+/// one workflow, whatever its `on:`, without the project's variables.
 pub async fn create(state: &AppState, t: &Trigger<'_>, files: Vec<File>, s: Setup) -> anyhow::Result<Created> {
-    let mut event = match event(state, t, s.mr.as_ref()).await? {
+    let builtin = t.config.is_some();
+    // what makes a pipeline Forgust's own once stored (no project variables,
+    // its own caches, the reports trusted) is its source: the two agree
+    anyhow::ensure!(
+        builtin == crate::ci::pipeline::is_system(t.source),
+        "a `{}` pipeline with Forgust's own workflow, or the reverse",
+        t.source
+    );
+    // a file's schedule starts its own workflow, not another with the same line
+    let schedule = schedule_of(state, t).await?;
+    let mut files = files;
+    if let Some((file, _)) = &schedule {
+        files.retain(|f| &f.path == file);
+    }
+    let mut event = match event(state, t, s.mr.as_ref(), schedule.map(|(_, cron)| cron)).await? {
         Ok(e) => e,
         Err(why) => return Ok(Created::Skipped(why)),
     };
@@ -138,7 +229,10 @@ pub async fn create(state: &AppState, t: &Trigger<'_>, files: Vec<File>, s: Setu
     // read every file; the broken ones become failed pipelines
     let mut read: Vec<(String, Result<Workflow, String>)> = Vec::with_capacity(files.len());
     for f in files {
-        let wf = f.source.and_then(|src| forgust_workflows::parse(&src, &f.path).map_err(|e| e.to_string()));
+        let wf = f.source.and_then(|src| {
+            if builtin { forgust_workflows::parse_builtin(&src, &f.path) } else { forgust_workflows::parse(&src, &f.path) }
+                .map_err(|e| e.to_string())
+        });
         read.push((f.path, wf));
     }
     if read.iter().any(|(_, wf)| wf.as_ref().is_ok_and(|w| uses_paths(w, &event))) {
@@ -149,7 +243,9 @@ pub async fn create(state: &AppState, t: &Trigger<'_>, files: Vec<File>, s: Setu
         }
     }
 
-    let settings_vars = crate::ci::settings_variables(state, &s.project, s.protected).await?;
+    // built-in Renovate and scanners (ADR-0023, ADR-0024): none of the
+    // project's, groups' or instance's variables
+    let settings_vars = if builtin { Vec::new() } else { crate::ci::settings_variables(state, &s.project, s.protected).await? };
     // to pin functions from private registries (the run's own variables win)
     let docker_auth = t
         .variables
@@ -179,13 +275,28 @@ pub async fn create(state: &AppState, t: &Trigger<'_>, files: Vec<File>, s: Setu
     for (path, wf) in read {
         let stem = path.rsplit('/').next().unwrap_or(&path);
         let stem = stem.strip_suffix(".yml").or_else(|| stem.strip_suffix(".yaml")).unwrap_or(stem).to_owned();
+        let mut concurrency = None;
         let (name, planned) = match wf {
             Err(e) => (stem, Err(e)),
             Ok(wf) => {
-                if !wf.triggered_by(&event) {
+                if !builtin && !wf.triggered_by(&event) {
                     continue;
                 }
-                let planned = forgust_workflows::plan(&wf, &with_inputs(&ctx, &wf, t)).map_err(|e| e.to_string());
+                // a schedule made in the UI runs only the manual workflows it gives every
+                // required input: the others would fail at each tick
+                if t.source == "schedule"
+                    && event == Event::Manual
+                    && wf.on.manual.as_ref().is_some_and(|m| {
+                        m.inputs.iter().any(|(k, i)| i.required && i.default.is_none() && !t.variables.iter().any(|(n, _)| n == k))
+                    })
+                {
+                    continue;
+                }
+                let wf_ctx = with_inputs(&ctx, &wf, t);
+                let planned = forgust_workflows::plan::concurrency(&wf, &wf_ctx)
+                    .map(|c| concurrency = c)
+                    .and_then(|()| forgust_workflows::plan(&wf, &wf_ctx))
+                    .map_err(|e| e.to_string());
                 if matches!(&planned, Ok(jobs) if jobs.is_empty()) {
                     // every job's `if:` was false: nothing to run
                     continue;
@@ -200,9 +311,11 @@ pub async fn create(state: &AppState, t: &Trigger<'_>, files: Vec<File>, s: Setu
                 (wf.name.clone(), planned)
             }
         };
-        let id = insert(state, t, &s, &name, &path, planned).await?;
+        // Forgust's own workflow is no file of the repository
+        let file = if builtin { "" } else { path.as_str() };
+        let id = insert(state, t, &s, &name, file, planned).await?;
         // at once: a later insert that fails must not leave this one unstarted
-        after_insert(state, &s.settings, t, id).await?;
+        after_insert(state, &s.settings, t, id, concurrency).await?;
         ids.push(id);
     }
     if ids.is_empty() {
@@ -341,8 +454,8 @@ impl<'a> Pinner<'a> {
 }
 
 /// `ctx` for `wf`: on a manual run, the run's variables that `wf` declares
-/// as inputs are its inputs; every variable stays a pipeline variable too
-/// (as for `.gitlab-ci.yml`), so one `wf` doesn't declare isn't an error.
+/// as inputs are its inputs; every variable stays a pipeline variable too,
+/// so one `wf` doesn't declare isn't an error.
 fn with_inputs(ctx: &forgust_workflows::Context, wf: &Workflow, t: &Trigger<'_>) -> forgust_workflows::Context {
     let mut ctx = ctx.clone();
     if let (Event::Manual, Some(manual)) = (&ctx.event, &wf.on.manual) {
@@ -400,10 +513,7 @@ async fn insert(
             yaml_errors: planned.as_ref().err().map(String::as_str),
             variables_enc: variables_enc.as_deref(),
             commit_title: s.commit.as_ref().map(|c| c.subject.as_str()),
-            auto_cancel: "conservative",
-            auto_cancel_on_job_failure: "none",
-            upstream_build_id: None,
-            workflow: Some((name, file)),
+            workflow: (name, file),
         },
     )
     .await?;
@@ -411,47 +521,128 @@ async fn insert(
         let depth = depths(jobs);
         for (job, depth) in jobs.iter().zip(depth) {
             let spec = serde_json::json!({ SPEC_KEY: job });
-            // workflows have no stages: no stage name, and a column per depth in
-            // `needs` (pages group jobs by `stage_idx`)
-            forgust_db::ci::insert_build(
+            // a column per depth in `needs` (pages group jobs by `depth`)
+            let id = forgust_db::ci::insert_build(
                 &mut *tx,
                 NewBuild {
                     pipeline_id,
                     project_id: t.project_id,
                     name: &job.name,
-                    stage: "",
-                    stage_idx: depth,
+                    depth,
                     status: "created",
                     when_: when_str(job.when),
                     allow_failure: job.allow_failure == AllowFailure::Yes,
-                    needs: Some(&job.needs),
+                    needs: &job.needs,
                     spec: &spec,
                     retry_max: i32::from(job.retry.max),
-                    retry_when: &job.retry.when,
+                    retry_when: &crate::ci::pipeline::retry_rules(&job.retry.when, &job.retry.exit_codes),
                     attempt: 1,
                     tags: &job.runs_on,
                     timeout_secs: job.timeout_secs.clamp(60, 30 * 86400) as i32,
                     user_id: t.user_id,
-                    resource_group: None,
+                    resource_group: job.resource_group.as_deref(),
                 },
             )
             .await?;
+            if let Some(env) = &job.environment {
+                crate::ci::environments::on_job_created(&mut tx, &s.project, id, env, t.git_ref, t.tag, t.sha, t.user_id).await?;
+            }
         }
     }
     tx.commit().await.context("pipeline not stored")?;
     Ok(pipeline_id)
 }
 
-async fn after_insert(state: &AppState, settings: &Settings, t: &Trigger<'_>, pipeline_id: i64) -> anyhow::Result<()> {
+async fn after_insert(
+    state: &AppState,
+    settings: &Settings,
+    t: &Trigger<'_>,
+    pipeline_id: i64,
+    concurrency: Option<(String, bool)>,
+) -> anyhow::Result<()> {
     let Some(pipeline) = forgust_db::ci::pipeline(&state.db, pipeline_id).await? else { return Ok(()) };
     state.events.publish(AppEvent::Pipeline { project_id: t.project_id, pipeline_id, status: pipeline.status.clone() });
     if pipeline.status == "failed" {
         crate::services::notify::pipeline_finished(state, &pipeline, "failed").await;
         return Ok(());
     }
+    if let Some((group, cancel)) = concurrency
+        && !join_group(state, &pipeline, &group, cancel).await?
+    {
+        // it waits for the group's running pipeline
+        return Ok(());
+    }
     crate::ci::pipeline::process(state, pipeline_id).await?;
     if settings.auto_cancel_redundant && !t.tag && matches!(t.source, "push" | "merge_request_event") {
         crate::ci::pipeline::auto_cancel_redundant(state, pipeline_id).await?;
+    }
+    Ok(())
+}
+
+/// Decide for one group at a time (until `tx` ends): two pushes at once
+/// must not both run.
+async fn lock_group(tx: &mut sqlx::PgConnection, project_id: i64, group: &str) -> anyhow::Result<()> {
+    sqlx::query("SELECT pg_advisory_xact_lock(hashtextextended($1, 0))")
+        .bind(format!("ci-concurrency:{project_id}:{group}"))
+        .execute(&mut *tx)
+        .await?;
+    Ok(())
+}
+
+/// Whether another pipeline of the group holds it: it runs (not one that
+/// waits for the group, nor one only a manual job is left to: nobody may
+/// ever play it).
+fn holds_group(p: &forgust_db::ci::GroupPipeline) -> bool {
+    !p.waits && p.status != "manual"
+}
+
+/// Put a new pipeline in its workflow's `concurrency` group, GitHub's way:
+/// with `cancel` the others of the group are canceled and it runs; otherwise
+/// it waits while one runs, and replaces the one that waited (canceled).
+/// Whether it may start now.
+async fn join_group(state: &AppState, pipeline: &forgust_db::ci::Pipeline, group: &str, cancel: bool) -> anyhow::Result<bool> {
+    let mut tx = state.db.begin().await?;
+    lock_group(&mut tx, pipeline.project_id, group).await?;
+    forgust_db::ci::set_concurrency_group(&mut *tx, pipeline.id, group).await?;
+    let others = forgust_db::ci::group_pipelines(&mut *tx, pipeline.project_id, group, pipeline.id).await?;
+    let waits = !cancel && others.iter().any(holds_group);
+    let to_cancel: Vec<i64> = others.iter().filter(|o| cancel || o.waits).map(|o| o.id).collect();
+    for o in others.iter().filter(|o| o.waits) {
+        // canceled like any other (`process` leaves waiting ones alone)
+        forgust_db::ci::set_group_wait(&mut *tx, o.id, false).await?;
+    }
+    if waits {
+        forgust_db::ci::set_group_wait(&mut *tx, pipeline.id, true).await?;
+    }
+    tx.commit().await?;
+    for id in to_cancel {
+        crate::ci::pipeline::cancel(state, id).await?;
+    }
+    if waits {
+        state.events.publish(AppEvent::Pipeline {
+            project_id: pipeline.project_id,
+            pipeline_id: pipeline.id,
+            status: "waiting_for_resource".into(),
+        });
+    }
+    Ok(!waits)
+}
+
+/// A pipeline of a `concurrency` group ended, or only a manual job is left to
+/// it: the one that waited starts.
+pub async fn group_moves_on(state: &AppState, pipeline: &forgust_db::ci::Pipeline) -> anyhow::Result<()> {
+    let Some(group) = forgust_db::ci::concurrency_group(&state.db, pipeline.id).await? else { return Ok(()) };
+    let mut tx = state.db.begin().await?;
+    lock_group(&mut tx, pipeline.project_id, &group).await?;
+    let others = forgust_db::ci::group_pipelines(&mut *tx, pipeline.project_id, &group, pipeline.id).await?;
+    // another one runs (one that canceled this one): it'll hand over itself
+    let next = if others.iter().any(holds_group) { None } else { others.iter().find(|o| o.waits).map(|o| o.id) };
+    if let Some(id) = next {
+        forgust_db::ci::set_group_wait(&mut *tx, id, false).await?;
+    }
+    tx.commit().await?;
+    if let Some(id) = next {
+        crate::ci::pipeline::process(state, id).await?;
     }
     Ok(())
 }
@@ -492,7 +683,6 @@ pub async fn runner_job(
     let planned = planned_job(build).context("not a workflow job")?;
     let pipeline = forgust_db::ci::pipeline(db, build.pipeline_id).await?.context("pipeline missing")?;
     let project = forgust_db::projects::find(db, build.project_id).await?.context("project missing")?;
-    let workflow_file = pipeline.workflow_file.clone().unwrap_or_default();
     let user = match build.user_id {
         Some(u) => forgust_db::users::find(db, u).await?,
         None => None,
@@ -506,26 +696,34 @@ pub async fn runner_job(
         Some(enc) => state.secrets.decrypt_json(&enc)?,
         None => Vec::new(),
     };
-    let settings_vars = crate::ci::settings_variables(state, &project, pipeline.protected).await?;
+    let builtin = crate::ci::pipeline::is_system(&pipeline.source);
+    // built-in Renovate and scanners (ADR-0023, ADR-0024): none of the
+    // project's, groups' or instance's variables
+    let settings_vars = if builtin { Vec::new() } else { crate::ci::settings_variables(state, &project, pipeline.protected).await? };
 
     let mut predefined = crate::ci::variables::pipeline_vars(
         state,
         &crate::ci::variables::PipelineInfo {
             project: &project,
-            git_ref: &pipeline.git_ref,
-            tag: pipeline.tag,
-            sha: &pipeline.sha,
-            before_sha: &pipeline.before_sha,
-            source: &pipeline.source,
-            protected: pipeline.protected,
-            pipeline: Some(&pipeline),
-            config_path: &workflow_file,
+            pipeline: &pipeline,
             user: user.as_ref(),
             commit: commit.as_ref(),
             mr: mr.as_ref(),
         },
     );
-    predefined.extend(crate::ci::variables::job_vars(state, &project, build, runner, token));
+    predefined.extend(crate::ci::variables::job_vars(state, &project, build, runner, token, planned.node));
+    predefined.extend(crate::ci::builtin_job_variables(state, &project, &pipeline, user.as_ref(), i64::from(build.timeout_secs)).await?);
+    // where it deploys, and its OIDC tokens
+    let deploys = crate::ci::environments::Deploys {
+        project: &project,
+        pipeline: &pipeline,
+        build,
+        user: user.as_ref(),
+        runner_id: runner.id,
+        environment: planned.environment.as_ref(),
+        id_tokens: &planned.id_tokens,
+    };
+    predefined.extend(deploys.variables(state).await?);
 
     let var = |v: crate::ci::variables::Var| EnvVar { name: v.key, value: v.value, masked: v.masked, file: v.file };
     let mut env: Vec<EnvVar> = predefined.into_iter().map(var).collect();
@@ -543,11 +741,18 @@ pub async fn runner_job(
         }
     }
     env.extend(planned.env.iter().cloned());
+    // the jobs it needs (their latest tries): what they give it
+    let builds = if planned.needs.is_empty() { vec![] } else { forgust_db::ci::builds_of_pipeline(db, build.pipeline_id).await? };
+    // the dotenv reports of the jobs whose artifacts it downloads, earlier jobs
+    // first, over its own variables
+    let downloads: Vec<&Build> = planned.artifacts_from.iter().filter_map(|n| latest(&builds, n)).collect();
+    env.extend(crate::ci::variables::dotenv_of(db, &downloads).await?.into_iter().map(var));
     // file variables are written out by the step agent
     env.extend(settings_vars.into_iter().map(var));
     env.extend(pipeline_vars.into_iter().map(|(name, value)| EnvVar { name, value, masked: false, file: false }));
 
     let cache_files = planned.cache_files.clone();
+    let needs = if planned.needs.is_empty() { Default::default() } else { needs_of(state, build, &builds, &planned.needs).await? };
     let mut job =
         planned.into_job(JobId(build.id), pipeline.id, ProjectRef { id: project.id, path: project.full_path.clone() }, token.to_owned());
     // the runner's own limit may have shortened it at claim time
@@ -563,8 +768,67 @@ pub async fn runner_job(
         s.image.credentials = credentials_for(&job.registry_credentials, &s.image.name);
     }
     job.action_sources = state.cfg.ci.action_sources.clone();
-    resolve_transfers(state, &mut job, build, &pipeline, &cache_files).await?;
+    job.needs = needs;
+    resolve_transfers(state, &mut job, build, &builds, &pipeline, &cache_files).await?;
     Ok(job)
+}
+
+/// The latest try of the job named `name` (a retry replaces it).
+fn latest<'a>(builds: &'a [Build], name: &str) -> Option<&'a Build> {
+    builds.iter().filter(|b| b.name == name).max_by_key(|b| b.id)
+}
+
+/// Most outputs a job keeps, and their sizes (GitHub's 1 MiB in all).
+const MAX_OUTPUTS: usize = 64;
+const MAX_OUTPUT_BYTES: usize = 64 * 1024;
+const MAX_OUTPUTS_BYTES: usize = 1024 * 1024;
+
+/// The outputs a runner reported, within bounds: the first ones by name,
+/// each value whole or left out.
+pub fn bounded_outputs(outputs: std::collections::BTreeMap<String, String>) -> serde_json::Value {
+    let mut kept = serde_json::Map::new();
+    let mut total = 0;
+    for (k, v) in outputs.into_iter().take(MAX_OUTPUTS) {
+        if k.len() > 256 || v.len() > MAX_OUTPUT_BYTES || total + v.len() > MAX_OUTPUTS_BYTES {
+            continue;
+        }
+        total += v.len();
+        kept.insert(k, v.into());
+    }
+    serde_json::Value::Object(kept)
+}
+
+/// What `needs.<job>` reads for the jobs `build` needs (by name), by their
+/// key: the latest try of each; a matrix's jobs as one, failed when one
+/// failed, their outputs merged (GitHub's rules).
+async fn needs_of(
+    state: &AppState,
+    build: &Build,
+    builds: &[Build],
+    needs: &[String],
+) -> anyhow::Result<std::collections::BTreeMap<String, forgust_runner_protocol::job::Need>> {
+    use forgust_runner_protocol::job::Need;
+    let outputs = forgust_db::ci::pipeline_outputs(&state.db, build.pipeline_id).await?;
+    let outputs: std::collections::HashMap<i64, serde_json::Value> = outputs.into_iter().collect();
+    let rank = |r: &str| ["success", "skipped", "cancelled", "failure"].iter().position(|x| *x == r).unwrap_or(0);
+    let mut out: std::collections::BTreeMap<String, Need> = Default::default();
+    for b in builds.iter().filter(|b| !b.retried && needs.contains(&b.name)) {
+        let Some(key) = planned_job(b).map(|p| p.key) else { continue };
+        let result = match b.status.as_str() {
+            "success" => "success",
+            "failed" => "failure",
+            "canceled" | "canceling" => "cancelled",
+            _ => "skipped",
+        };
+        let need = out.entry(key).or_insert_with(|| Need { result: result.into(), outputs: Default::default() });
+        if rank(result) > rank(&need.result) {
+            need.result = result.into();
+        }
+        if let Some(o) = outputs.get(&b.id).and_then(|o| o.as_object()) {
+            need.outputs.extend(o.iter().filter_map(|(k, v)| Some((k.clone(), v.as_str()?.to_owned()))));
+        }
+    }
+    Ok(out)
 }
 
 /// The variables GitHub's actions read (`GITHUB_*`), with Forgust's values:
@@ -633,8 +897,8 @@ impl GitHubVars<'_> {
             plain("GITHUB_RUN_NUMBER", pl.iid.to_string()),
             plain("GITHUB_RUN_ATTEMPT", self.build.attempt.to_string()),
             plain("GITHUB_JOB", self.build.name.clone()),
-            plain("GITHUB_WORKFLOW", pl.workflow.clone().unwrap_or_default()),
-            plain("GITHUB_WORKFLOW_REF", format!("{}/{}@{}", p.full_path, pl.workflow_file.clone().unwrap_or_default(), git_ref.full())),
+            plain("GITHUB_WORKFLOW", pl.workflow.clone()),
+            plain("GITHUB_WORKFLOW_REF", format!("{}/{}@{}", p.full_path, pl.workflow_file, git_ref.full())),
         ]);
         out.push(forgust_runner_protocol::job::EnvVar {
             name: "GITHUB_EVENT_PATH".into(),
@@ -648,17 +912,16 @@ impl GitHubVars<'_> {
 
 /// What only the server knows in transfer steps: the ids of the jobs whose
 /// artifacts come down, and the cache keys (files hashed at the commit, then
-/// scoped to whether the ref is protected).
+/// scoped to whether the ref is protected, or to the built-in pipeline).
 async fn resolve_transfers(
     state: &AppState,
     job: &mut forgust_runner_protocol::job::Job,
     build: &Build,
+    builds: &[Build],
     pipeline: &forgust_db::ci::Pipeline,
     cache_files: &[(String, Vec<String>)],
 ) -> anyhow::Result<()> {
     use forgust_runner_protocol::job::StepKind;
-    let needs_ids = job.steps.iter().any(|s| matches!(s.kind, StepKind::DownloadArtifacts { .. }));
-    let builds = if needs_ids { forgust_db::ci::builds_of_pipeline(&state.db, build.pipeline_id).await? } else { vec![] };
     // a cache's restore and save hash the same files: once; the commit's
     // files are listed once, for every cache's patterns
     let mut hashes: std::collections::HashMap<&[String], String> = std::collections::HashMap::new();
@@ -667,8 +930,7 @@ async fn resolve_transfers(
         match &mut step.kind {
             StepKind::DownloadArtifacts { from } => {
                 for f in from.iter_mut() {
-                    // the latest try of that job (a retry replaces it)
-                    f.id = builds.iter().filter(|b| b.name == f.name).map(|b| b.id).max().unwrap_or(0);
+                    f.id = latest(builds, &f.name).map_or(0, |b| b.id);
                 }
                 from.retain(|f| f.id != 0);
             }
@@ -684,12 +946,26 @@ async fn resolve_transfers(
                     };
                     c.key = if c.key.is_empty() { hash } else { format!("{}-{hash}", c.key) };
                 }
-                c.key = forgust_runner_protocol::transfer::scoped_cache_key(&c.key, pipeline.protected);
+                c.key = cache_key(&c.key, pipeline);
             }
             _ => {}
         }
     }
     Ok(())
+}
+
+/// A cache key as `pipeline`'s jobs use it: protected refs never share a
+/// cache with the rest (any Developer can fill an unprotected one, and
+/// protected jobs run with protected variables), and Forgust's own pipelines
+/// have caches no project job can name (a job could otherwise plant files, a
+/// Renovate `config.js`, that run with the instance's credentials).
+pub fn cache_key(key: &str, pipeline: &forgust_db::ci::Pipeline) -> String {
+    use forgust_runner_protocol::transfer::{builtin_cache_key, scoped_cache_key};
+    if crate::ci::pipeline::is_system(&pipeline.source) {
+        builtin_cache_key(key, &pipeline.source)
+    } else {
+        scoped_cache_key(key, pipeline.protected)
+    }
 }
 
 /// Most files of a commit `hashFiles` patterns look through.

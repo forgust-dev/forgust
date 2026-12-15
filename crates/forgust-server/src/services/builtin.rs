@@ -109,3 +109,81 @@ pub(crate) async fn on_project_created<B: Builtin>(state: &AppState, principal: 
         tracing::warn!(project_id = project.id, error = ?e, "{} not turned on for a new project", B::FEATURE);
     }
 }
+
+/// A job of Forgust's own workflows (`pipeline::Trigger::config`): `image`,
+/// on the instance's runners with `tags`, at most `timeout_secs` (in whole
+/// minutes), running `script` in one `sh` step. `extra` sets more keys
+/// (`checkout`, `env`, `cache`, `artifacts`).
+pub(crate) fn workflow_job(image: &str, tags: &[String], timeout_secs: u64, script: &str, extra: serde_json::Value) -> serde_json::Value {
+    let job = json!({
+        "image": image,
+        "runs-on": tags,
+        "timeout-minutes": timeout_secs.div_ceil(60).max(1),
+        "steps": [{ "run": script }],
+    });
+    with(job, extra)
+}
+
+/// `job` with the keys of `extra` set (replacing those it had).
+pub(crate) fn with(mut job: serde_json::Value, extra: serde_json::Value) -> serde_json::Value {
+    if let serde_json::Value::Object(extra) = extra {
+        for (k, v) in extra {
+            job[k] = v;
+        }
+    }
+    job
+}
+
+/// The workflow `jobs` (a map of [`workflow_job`]s) make, named `name`, as
+/// `pipeline::Trigger::config` takes it.
+pub(crate) fn workflow(name: &str, jobs: serde_json::Value) -> String {
+    // JSON is YAML
+    json!({ "name": name, "jobs": jobs }).to_string()
+}
+
+/// `yaml`'s jobs as the server plans them for a branch's head (the tests of
+/// each feature's workflow).
+#[cfg(test)]
+pub(crate) fn planned(yaml: &str) -> Vec<forgust_workflows::PlannedJob> {
+    let wf = forgust_workflows::parse_builtin(yaml, "builtin").unwrap_or_else(|e| panic!("{e}\n{yaml}"));
+    let main = forgust_workflows::GitRef::Branch("main".into());
+    let ctx = forgust_workflows::Context {
+        event: forgust_workflows::Event::Push { git_ref: main.clone(), changed: None },
+        git_ref: main,
+        sha: "abc".into(),
+        repository: "o/r".into(),
+        server_url: "https://f.example".into(),
+        clone_url: "https://f.example/o/r.git".into(),
+        actor: "bot".into(),
+        vars: Default::default(),
+        inputs: Default::default(),
+        base_ref: None,
+        head_ref: None,
+        runs_on_images: Default::default(),
+    };
+    forgust_workflows::plan(&wf, &ctx).unwrap_or_else(|e| panic!("{e}\n{yaml}"))
+}
+
+/// A planned job's variable `name` (tests).
+#[cfg(test)]
+pub(crate) fn env_of<'a>(job: &'a forgust_workflows::PlannedJob, name: &str) -> Option<&'a str> {
+    job.env.iter().rev().find(|e| e.name == name).map(|e| e.value.as_str())
+}
+
+/// A planned job's checkout, if it has one (tests).
+#[cfg(test)]
+pub(crate) fn checkout_of(job: &forgust_workflows::PlannedJob) -> Option<&forgust_runner_protocol::job::Checkout> {
+    job.steps.iter().find_map(|s| match &s.kind {
+        forgust_runner_protocol::job::StepKind::Checkout(c) => Some(c),
+        _ => None,
+    })
+}
+
+/// What a planned job uploads, if anything (tests).
+#[cfg(test)]
+pub(crate) fn uploads_of(job: &forgust_workflows::PlannedJob) -> Option<&forgust_runner_protocol::job::Artifacts> {
+    job.steps.iter().find_map(|s| match &s.kind {
+        forgust_runner_protocol::job::StepKind::UploadArtifacts(a) => Some(a),
+        _ => None,
+    })
+}

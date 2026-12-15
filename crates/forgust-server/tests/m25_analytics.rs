@@ -326,10 +326,12 @@ async fn ci_and_coverage(pool: sqlx::PgPool) {
     // a pipeline that ran `secs` and finished `days` ago
     let pipeline = |iid: i64, git_ref: &'static str, tag: bool, source: &'static str, status: &'static str, secs: f64, days: i32| async move {
         sqlx::query_scalar::<_, i64>(
-            "INSERT INTO ci_pipelines (project_id, iid, ref, tag, sha, source, status, merge_request_id, created_at, started_at, finished_at)
+            "INSERT INTO ci_pipelines (project_id, iid, ref, tag, sha, source, status, merge_request_id, created_at, started_at, finished_at,
+                                       workflow, workflow_file)
              VALUES ($1, $2, $3, $4, 'abc', $5, $6, CASE WHEN $5 = 'merge_request_event' THEN $9::bigint END,
                      now() - make_interval(days => $8) - make_interval(secs => $7 + 60),
-                     now() - make_interval(days => $8) - make_interval(secs => $7), now() - make_interval(days => $8))
+                     now() - make_interval(days => $8) - make_interval(secs => $7), now() - make_interval(days => $8),
+                     'ci', '.forgust/workflows/ci.yml')
              RETURNING id",
         )
         .bind(proj)
@@ -354,7 +356,6 @@ async fn ci_and_coverage(pool: sqlx::PgPool) {
     struct Job {
         pl: i64,
         name: &'static str,
-        stage: &'static str,
         idx: i32,
         status: &'static str,
         allow: bool,
@@ -366,16 +367,15 @@ async fn ci_and_coverage(pool: sqlx::PgPool) {
     }
     let job = |j: Job| async move {
         sqlx::query_scalar::<_, i64>(
-            "INSERT INTO ci_builds (pipeline_id, project_id, name, stage, stage_idx, spec, status, allow_failure, retried, tags, runner_id,
+            "INSERT INTO ci_builds (pipeline_id, project_id, name, depth, spec, status, allow_failure, retried, tags, runner_id,
                                     coverage, created_at, queued_at, started_at, finished_at)
-             VALUES ($1, $2, $3, $4, $5, '{}', $6, $7, $8, $9, $10, $11, now() - interval '1 hour', now() - interval '1 hour',
-                     now() - interval '1 hour' + make_interval(secs => $12), now() - interval '1 hour' + make_interval(secs => $12 + $13))
+             VALUES ($1, $2, $3, $4, '{}', $5, $6, $7, $8, $9, $10, now() - interval '1 hour', now() - interval '1 hour',
+                     now() - interval '1 hour' + make_interval(secs => $11), now() - interval '1 hour' + make_interval(secs => $11 + $12))
              RETURNING id",
         )
         .bind(j.pl)
         .bind(proj)
         .bind(j.name)
-        .bind(j.stage)
         .bind(j.idx)
         .bind(j.status)
         .bind(j.allow)
@@ -389,10 +389,9 @@ async fn ci_and_coverage(pool: sqlx::PgPool) {
         .await
         .unwrap()
     };
-    let j = |pl, name, stage, idx, status, secs| Job {
+    let j = |pl, name, idx, status, secs| Job {
         pl,
         name,
-        stage,
         idx,
         status,
         allow: false,
@@ -402,14 +401,14 @@ async fn ci_and_coverage(pool: sqlx::PgPool) {
         secs,
         coverage: None,
     };
-    let b1 = job(Job { coverage: Some(90.0), ..j(p1, "build", "build", 0, "success", 120.0) }).await;
-    let t1 = job(Job { coverage: Some(80.0), tags: &["docker"], wait: 60.0, ..j(p1, "test", "test", 1, "success", 300.0) }).await;
-    job(Job { retried: true, ..j(p1, "test", "test", 1, "failed", 999.0) }).await;
-    job(j(p2, "build", "build", 0, "success", 100.0)).await;
-    job(Job { coverage: Some(70.0), tags: &["docker"], wait: 60.0, ..j(p2, "test", "test", 1, "failed", 150.0) }).await;
-    job(Job { allow: true, ..j(p2, "lint", "test", 1, "failed", 10.0) }).await;
-    job(Job { coverage: Some(60.0), ..j(p3, "build", "build", 0, "success", 80.0) }).await;
-    job(j(p4, "build", "build", 0, "success", 90.0)).await;
+    let b1 = job(Job { coverage: Some(90.0), ..j(p1, "build", 0, "success", 120.0) }).await;
+    let t1 = job(Job { coverage: Some(80.0), tags: &["docker"], wait: 60.0, ..j(p1, "test", 1, "success", 300.0) }).await;
+    job(Job { retried: true, ..j(p1, "test", 1, "failed", 999.0) }).await;
+    job(j(p2, "build", 0, "success", 100.0)).await;
+    job(Job { coverage: Some(70.0), tags: &["docker"], wait: 60.0, ..j(p2, "test", 1, "failed", 150.0) }).await;
+    job(Job { allow: true, ..j(p2, "lint", 1, "failed", 10.0) }).await;
+    job(Job { coverage: Some(60.0), ..j(p3, "build", 0, "success", 80.0) }).await;
+    job(j(p4, "build", 0, "success", 90.0)).await;
     // coverage reports of p1: two jobs, one file; line 2 is covered by the build job only
     for (b, lines, hits) in [(t1, vec![1, 2, 3, 4], vec![1, 0, 2, 0]), (b1, vec![2], vec![5])] {
         sqlx::query("INSERT INTO ci_build_coverage_reports (build_id, pipeline_id, files) VALUES ($1, $2, 1)")
@@ -446,8 +445,6 @@ async fn ci_and_coverage(pool: sqlx::PgPool) {
     );
     assert_eq!((named("lint")["failed"].as_i64(), named("lint")["allowed_failures"].as_i64()), (Some(0), Some(1)));
     assert!((secs(&named("test")["duration"], "p50") - 225.0).abs() < 1.0, "{}", named("test"));
-    let stages: Vec<&str> = all["stages"].as_array().unwrap().iter().map(|s| s["stage"].as_str().unwrap()).collect();
-    assert_eq!(stages, ["build", "test"]);
     // no Forgust runner's job, no phases; then one: a phase lasts until the next,
     // the last until the job ends, and a job's steps count together
     assert_eq!(all["phases"], json!([]));
@@ -696,7 +693,7 @@ async fn group_analytics(pool: sqlx::PgPool) {
         .await
         .unwrap();
     }
-    sqlx::query("INSERT INTO ci_pipelines (project_id, iid, ref, sha, source, status) VALUES ($1, 1, 'main', 'abc', 'push', 'success')")
+    sqlx::query("INSERT INTO ci_pipelines (project_id, iid, ref, sha, source, status, workflow, workflow_file) VALUES ($1, 1, 'main', 'abc', 'push', 'success', 'ci', '.forgust/workflows/ci.yml')")
         .bind(web)
         .execute(db)
         .await

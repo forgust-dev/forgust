@@ -1,0 +1,124 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT project_id, instance_runners_enabled, default_timeout_secs, default_git_depth,\n                only_merge_if_pipeline_succeeds, job_token_scope_enabled, auto_cancel_redundant, merge_trains_enabled,\n                block_new_security_findings\n         FROM ci_project_settings WHERE project_id = $1",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "project_id",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "ci_project_settings",
+            "name": "project_id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "instance_runners_enabled",
+        "type_info": "Bool",
+        "origin": {
+          "Table": {
+            "table": "ci_project_settings",
+            "name": "instance_runners_enabled"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "default_timeout_secs",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "ci_project_settings",
+            "name": "default_timeout_secs"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "default_git_depth",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "ci_project_settings",
+            "name": "default_git_depth"
+          }
+        }
+      },
+      {
+        "ordinal": 4,
+        "name": "only_merge_if_pipeline_succeeds",
+        "type_info": "Bool",
+        "origin": {
+          "Table": {
+            "table": "ci_project_settings",
+            "name": "only_merge_if_pipeline_succeeds"
+          }
+        }
+      },
+      {
+        "ordinal": 5,
+        "name": "job_token_scope_enabled",
+        "type_info": "Bool",
+        "origin": {
+          "Table": {
+            "table": "ci_project_settings",
+            "name": "job_token_scope_enabled"
+          }
+        }
+      },
+      {
+        "ordinal": 6,
+        "name": "auto_cancel_redundant",
+        "type_info": "Bool",
+        "origin": {
+          "Table": {
+            "table": "ci_project_settings",
+            "name": "auto_cancel_redundant"
+          }
+        }
+      },
+      {
+        "ordinal": 7,
+        "name": "merge_trains_enabled",
+        "type_info": "Bool",
+        "origin": {
+          "Table": {
+            "table": "ci_project_settings",
+            "name": "merge_trains_enabled"
+          }
+        }
+      },
+      {
+        "ordinal": 8,
+        "name": "block_new_security_findings",
+        "type_info": "Bool",
+        "origin": {
+          "Table": {
+            "table": "ci_project_settings",
+            "name": "block_new_security_findings"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Int8"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false
+    ]
+  },
+  "hash": "f1b5e973d5336eb317c32aeffd3afd1ff0a2b2d958f16a39657369574718d33b"
+}

@@ -594,35 +594,6 @@ impl TaskHandler for Cleanup {
     }
 }
 
-/// Start the downstream pipeline of a `trigger` job, out of the
-/// upstream pipeline's processing.
-#[derive(Debug, Serialize, Deserialize)]
-pub struct StartBridge {
-    pub build_id: i64,
-}
-
-impl StartBridge {
-    pub fn request(self) -> JobRequest {
-        JobRequest {
-            task: Self::IDENTIFIER,
-            payload: serde_json::to_value(&self).unwrap_or_default(),
-            queue: None,
-            job_key: Some(format!("bridge-{}", self.build_id)),
-            max_attempts: Some(3),
-        }
-    }
-}
-
-impl TaskHandler for StartBridge {
-    const IDENTIFIER: &'static str = "start_bridge";
-
-    async fn run(self, ctx: WorkerContext) -> impl IntoTaskHandlerResult {
-        let state = ctx.get_ext::<AppState>().ok_or("no app state")?;
-        crate::ci::bridge::start(state, self.build_id).await.map_err(|e| format!("{e:#}"))?;
-        Ok::<(), String>(())
-    }
-}
-
 /// Deliver one webhook; retries with graphile_worker's backoff.
 #[derive(Debug, Serialize, Deserialize)]
 pub struct DeliverWebhook {
@@ -1125,7 +1096,6 @@ pub async fn start_worker(state: AppState, concurrency: usize) -> anyhow::Result
         .define_job::<AskRegistries>()
         .define_job::<RefreshProjectMetrics>()
         .define_job::<DeliverWebhook>()
-        .define_job::<StartBridge>()
         .define_job::<SendEmail>()
         .define_job::<CiSweep>()
         .define_job::<UpdateCheck>()

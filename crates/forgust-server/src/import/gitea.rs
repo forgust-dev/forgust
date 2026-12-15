@@ -595,7 +595,6 @@ impl Source for Gitea {
                 variable_type: "env_var".into(),
                 protected: false,
                 masked: false,
-                raw: true,
                 environment_scope: "*".into(),
                 description: v.description,
             })
@@ -687,7 +686,7 @@ impl Source for Gitea {
             workflows += count(format!("{}/contents/{dir}", repo(p)), &[]).await?.unwrap_or(0);
         }
         if workflows > 0 {
-            w.push(format!("{workflows} Actions workflow file(s) do not run here: pipelines come from a .gitlab-ci.yml."));
+            w.push(super::actions_warning(workflows));
         }
         w.push("Actions secrets cannot be read through the API; add them as CI/CD variables after the import.".into());
         if full.has_wiki && count(format!("{}/wiki/pages", repo(p)), &[]).await?.unwrap_or(0) > 0 {
@@ -702,8 +701,8 @@ impl Source for Gitea {
             {
                 w.push("The repository uses Git LFS.".into());
             }
-            if let Some(yaml) = self.http.get_text(&format!("{}/raw/.gitlab-ci.yml", repo(p)), &[("ref", branch)]).await? {
-                w.extend(super::ci_warnings(&yaml));
+            if self.http.get_text(&format!("{}/raw/.gitlab-ci.yml", repo(p)), &[("ref", branch)]).await?.is_some() {
+                w.push(super::GITLAB_CI_WARNING.into());
             }
         }
         if r.members.is_none() {
