@@ -469,11 +469,7 @@ fn migrations_change(c: forgust_assay::MigrationsChange) -> MapMigrationsChange 
     use forgust_assay::DbWhat as W;
     MapMigrationsChange {
         path: c.path,
-        how: match c.how {
-            forgust_assay::ContractHow::Added => MapContractHow::Added,
-            forgust_assay::ContractHow::Removed => MapContractHow::Removed,
-            forgust_assay::ContractHow::Changed => MapContractHow::Changed,
-        },
+        how: contract_how(c.how),
         readers: c.readers,
         done: c
             .done
@@ -602,11 +598,7 @@ fn contract_change(c: forgust_assay::ContractChange) -> MapContractChange {
             forgust_assay::ContractKind::Proto => MapContractKind::Proto,
             forgust_assay::ContractKind::Graphql => MapContractKind::Graphql,
         },
-        how: match c.how {
-            forgust_assay::ContractHow::Added => MapContractHow::Added,
-            forgust_assay::ContractHow::Removed => MapContractHow::Removed,
-            forgust_assay::ContractHow::Changed => MapContractHow::Changed,
-        },
+        how: contract_how(c.how),
         readers: c.readers,
         removed: elements(c.removed),
         added: elements(c.added),
@@ -707,14 +699,16 @@ pub async fn mr_blocks(
     // tells it changed (its own map goes, and the default branch's has its changes already)
     // (`map` is its own, else the default branch's: the same commit as `base` then)
     let base = kept(&state, &p, None).await?;
+    // what its job compared the contracts and the migrations with is its own, whatever the
+    // default branch has: no map yet, or one of the same commit (a merge request from it, into
+    // production)
+    let (contracts, migrations) = own_changes(&map, &diff.base_sha, &diff.head_sha);
     let changes = match &base {
         Some(now) if mr.state == "merged" => merged_changes(&state, &p, &mr, &now.map).await?,
         Some(base) if base.map.commit != map.map.commit => {
-            let mut c = map_changes(&base.map, &map.map, &changed);
-            (c.contracts, c.migrations) = own_changes(&map, &diff.base_sha, &diff.head_sha);
-            Some(c)
+            Some(MapChanges { contracts, migrations, ..map_changes(&base.map, &map.map, &changed) })
         }
-        _ => None,
+        _ => (!contracts.is_empty() || !migrations.is_empty()).then(|| MapChanges { contracts, migrations, ..MapChanges::default() }),
     };
     // a reader the head's map no longer has (its contract removed with it) as the default
     // branch's has it
@@ -1268,6 +1262,14 @@ fn block(b: forgust_assay::Block, accounts: &HashMap<String, String>, reviewers:
         reviewers,
         bus_factor: b.bus_factor,
         configured: b.source == forgust_assay::Source::Configured,
+    }
+}
+
+fn contract_how(h: forgust_assay::ContractHow) -> MapContractHow {
+    match h {
+        forgust_assay::ContractHow::Added => MapContractHow::Added,
+        forgust_assay::ContractHow::Removed => MapContractHow::Removed,
+        forgust_assay::ContractHow::Changed => MapContractHow::Changed,
     }
 }
 

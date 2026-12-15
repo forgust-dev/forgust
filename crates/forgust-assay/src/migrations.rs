@@ -12,7 +12,7 @@ use std::sync::Arc;
 use serde::{Deserialize, Serialize};
 
 use crate::detect::{migration_name, sql_migration};
-use crate::history::{ContractHow, MAX_LISTED};
+use crate::history::{ContractHow, MAX_LISTED, is_zero};
 use crate::model::holds;
 use crate::sql;
 use crate::{Block, Kind};
@@ -52,10 +52,6 @@ pub struct MigrationsChange {
     pub more_edited: usize,
     #[serde(default, skip_serializing_if = "is_zero")]
     pub more_removed: usize,
-}
-
-fn is_zero(n: &usize) -> bool {
-    *n == 0
 }
 
 /// One thing migrations do to a database.
@@ -101,7 +97,7 @@ pub enum DbWhat {
 impl DbChange {
     /// In words: "drops the column users.email".
     pub fn text(&self) -> String {
-        let of = |c: &Option<String>| format!("{}.{}", self.name, c.as_deref().unwrap_or(""));
+        let of = || format!("{}.{}", self.name, self.column.as_deref().unwrap_or(""));
         let to = self.to.as_deref().unwrap_or("");
         match self.what {
             DbWhat::CreateTable => format!("creates the table {}", self.name),
@@ -111,12 +107,12 @@ impl DbChange {
             DbWhat::CreateView => format!("creates the view {}", self.name),
             DbWhat::DropView => format!("drops the view {}", self.name),
             DbWhat::ChangeView => format!("changes the view {}", self.name),
-            DbWhat::AddColumn => format!("adds the column {}", of(&self.column)),
-            DbWhat::DropColumn => format!("drops the column {}", of(&self.column)),
-            DbWhat::RenameColumn => format!("renames the column {} to {to}", of(&self.column)),
-            DbWhat::ChangeColumn if self.to.is_some() => format!("changes the type of {} to {to}", of(&self.column)),
-            DbWhat::ChangeColumn => format!("changes the column {}", of(&self.column)),
-            DbWhat::RequireColumn => format!("makes {} required", of(&self.column)),
+            DbWhat::AddColumn => format!("adds the column {}", of()),
+            DbWhat::DropColumn => format!("drops the column {}", of()),
+            DbWhat::RenameColumn => format!("renames the column {} to {to}", of()),
+            DbWhat::ChangeColumn if self.to.is_some() => format!("changes the type of {} to {to}", of()),
+            DbWhat::ChangeColumn => format!("changes the column {}", of()),
+            DbWhat::RequireColumn => format!("makes {} required", of()),
             DbWhat::AddValue => format!("adds the value {to} to the type {}", self.name),
             DbWhat::RenameValue => format!("renames the value {} of the type {} to {to}", self.column.as_deref().unwrap_or(""), self.name),
             DbWhat::DeleteRows => format!("deletes rows of {}", self.name),
@@ -133,6 +129,7 @@ impl DbChange {
                 | DbWhat::RecreateTable
                 | DbWhat::RenameTable
                 | DbWhat::DropView
+                | DbWhat::ChangeView
                 | DbWhat::DropColumn
                 | DbWhat::RenameColumn
                 | DbWhat::ChangeColumn
@@ -728,6 +725,8 @@ mod tests {
                 "changes the view AttributeView",
             ]
         );
+        // a view made again may lose a column the code reads, as a table's column changed
+        assert!(done.iter().find(|c| c.what == ChangeView).is_some_and(DbChange::takes_away));
     }
 
     #[test]

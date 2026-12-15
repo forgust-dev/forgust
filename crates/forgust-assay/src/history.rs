@@ -138,7 +138,7 @@ pub enum ContractHow {
     Changed,
 }
 
-fn is_zero(n: &usize) -> bool {
+pub(crate) fn is_zero(n: &usize) -> bool {
     *n == 0
 }
 
@@ -289,22 +289,8 @@ pub fn net_contracts(changes: impl IntoIterator<Item = ContractChange>) -> Vec<C
             // back after it went: what it lost and gained in between is not told
             (ContractHow::Removed, ContractHow::Added) => *o = ContractChange { how: ContractHow::Changed, ..c },
             (ContractHow::Changed, ContractHow::Changed) => {
-                for e in c.removed {
-                    match o.added.iter().position(|a| *a == e) {
-                        Some(j) => {
-                            o.added.remove(j);
-                        }
-                        None => o.removed.push(e),
-                    }
-                }
-                for e in c.added {
-                    match o.removed.iter().position(|r| *r == e) {
-                        Some(j) => {
-                            o.removed.remove(j);
-                        }
-                        None => o.added.push(e),
-                    }
-                }
+                cancel(&mut o.added, &mut o.removed, c.removed);
+                cancel(&mut o.removed, &mut o.added, c.added);
                 o.removed.sort();
                 o.added.sort();
                 o.more_removed += c.more_removed;
@@ -318,6 +304,19 @@ pub fn net_contracts(changes: impl IntoIterator<Item = ContractChange>) -> Vec<C
         }
     }
     out
+}
+
+/// Each element of `new` takes its like out of `gone` (added then removed, or removed then added
+/// back: nothing to tell), else joins `kept`.
+fn cancel(gone: &mut Vec<Element>, kept: &mut Vec<Element>, new: Vec<Element>) {
+    for e in new {
+        match gone.iter().position(|g| *g == e) {
+            Some(j) => {
+                gone.remove(j);
+            }
+            None => kept.push(e),
+        }
+    }
 }
 
 /// A change of the same contract as `c`, and of the same kind, with nothing listed yet.
@@ -379,10 +378,11 @@ impl ContractChange {
                     let mut names: Vec<String> = ops.iter().take(NAMED).map(|e| text(e)).collect();
                     let mut counted = ops.len().saturating_sub(NAMED);
                     for (kind, word) in [(ElementKind::Schema, types), (ElementKind::Field, "field"), (ElementKind::Value, "value")] {
-                        match self.added.iter().filter(|e| e.kind == kind).count() {
-                            0 => {}
-                            1 => names.push(self.added.iter().find(|e| e.kind == kind).map(text).unwrap_or_default()),
-                            n => names.push(format!("{n} {word}s")),
+                        let of: Vec<&Element> = self.added.iter().filter(|e| e.kind == kind).collect();
+                        match of[..] {
+                            [] => {}
+                            [e] => names.push(text(e)),
+                            _ => names.push(format!("{} {word}s", of.len())),
                         }
                     }
                     counted += self.more_added;
@@ -404,15 +404,15 @@ impl ContractChange {
 /// An element as a change names it: `GET /pets`, `schema Pet`, `field Pet.name`, `value Kind.cat`;
 /// a `.proto`'s or a GraphQL schema's types are `type Order` (`types`).
 fn element_text(e: &Element, types: &str) -> String {
-    let of = |s: &Option<String>, n: &str| match s {
-        Some(s) => format!("{s}.{n}"),
-        None => n.to_string(),
+    let of = || match &e.schema {
+        Some(s) => format!("{s}.{}", e.name),
+        None => e.name.clone(),
     };
     match e.kind {
         ElementKind::Operation => e.name.clone(),
         ElementKind::Schema => format!("{types} {}", e.name),
-        ElementKind::Field => format!("field {}", of(&e.schema, &e.name)),
-        ElementKind::Value => format!("value {}", of(&e.schema, &e.name)),
+        ElementKind::Field => format!("field {}", of()),
+        ElementKind::Value => format!("value {}", of()),
     }
 }
 
@@ -460,7 +460,7 @@ fn contract_changes(before: &RepoMap, after: &RepoMap) -> Vec<ContractChange> {
     for a in &after.contracts {
         match before.contracts.iter().find(|b| b.path == a.path) {
             Some(b) => {
-                let nests = a.kind == ContractKind::Proto;
+                let nests = a.kind.nests_types();
                 let removed = lacked(&b.elements, &a.elements, nests);
                 let added = lacked(&a.elements, &b.elements, nests);
                 if !removed.is_empty() || !added.is_empty() {
@@ -587,11 +587,8 @@ pub fn changes_since(root: &Path, opts: &Options, base: &str, head: &RepoMap) ->
     let Some(before) = Tree::at(&git, &mut blobs, &repo_name(&root, opts), &sha)?.map(&sha) else {
         anyhow::bail!("its {} does not read", crate::CONFIG_FILE)
     };
-    Ok(BaseChanges {
-        commit: sha,
-        contracts: contract_changes(&before, head).into_iter().map(ContractChange::capped).collect(),
-        migrations: crate::migrations::changes(&before.migrations, &head.migrations).into_iter().map(MigrationsChange::capped).collect(),
-    })
+    let Changes { contracts, migrations, .. } = changes(&before, head).capped();
+    Ok(BaseChanges { commit: sha, contracts, migrations })
 }
 
 /// The name of the block of the top folder: the one asked, else the folder's.
@@ -603,10 +600,6 @@ fn repo_name(root: &Path, opts: &Options) -> String {
 /// branch that made it first, and those none made by the merge itself.
 fn merged(git: &Git, blobs: &mut Blobs, name: &str, merge: &Commit, net: Changes) -> anyhow::Result<Vec<Chapter>> {
     let alone = |net: Changes| -> anyhow::Result<Vec<Chapter>> { Ok(vec![chapter(merge, None, merge.at, net)]) };
-    // what it did to the databases alone stays its own: no branch to read
-    if !net.told_alone() {
-        return alone(net);
-    }
     let (Some(first), Some(other)) = (merge.parents.first(), merge.parents.get(1)) else { return alone(net) };
     let not_first = format!("^{first}");
     let mut log = Log::new(git, &[other.as_str(), not_first.as_str()])?;
@@ -811,7 +804,7 @@ impl Tree {
             let path = String::from_utf8_lossy(&entry[tab + 1..]).into_owned();
             if mode != SYMLINK
                 && crate::gathers(&path)
-                && let Some(text) = blobs.text(object, &path)?
+                && let Some(text) = blobs.text(&path, object)?
             {
                 tree.snapshot.texts.insert(path.clone(), text);
             }
@@ -832,7 +825,7 @@ impl Tree {
                 continue;
             }
             self.stale |= self.files.insert(c.path.clone());
-            let text = if c.mode != SYMLINK && crate::gathers(&c.path) { blobs.text(&c.blob, &c.path)? } else { None };
+            let text = if c.mode != SYMLINK && crate::gathers(&c.path) { blobs.text(&c.path, &c.blob)? } else { None };
             match text {
                 Some(t) => self.snapshot.texts.insert(c.path.clone(), t),
                 None => self.snapshot.texts.remove(&c.path),
@@ -973,7 +966,8 @@ fn parse_commit(chunk: &[u8]) -> anyhow::Result<Commit> {
     })
 }
 
-/// The text of blobs, by `git cat-file --batch`.
+/// The text of blobs, by `git cat-file --batch-command`: a blob's size first (`info`), when it may
+/// be too large to read, then its text (`contents`).
 struct Blobs {
     child: Child,
     input: Option<ChildStdin>,
@@ -983,25 +977,36 @@ struct Blobs {
 impl Blobs {
     fn new(git: &Git) -> anyhow::Result<Self> {
         let mut child =
-            git.cmd().args(["cat-file", "--batch"]).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null()).spawn()?;
+            git.cmd().args(["cat-file", "--batch-command"]).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null()).spawn()?;
         let input = child.stdin.take();
         let out = BufReader::new(child.stdout.take().ok_or_else(|| anyhow::anyhow!("git cat-file: no output"))?);
         Ok(Self { child, input, out })
     }
 
-    /// The text of `path`'s blob, as [`crate::text_of`] has it; none when it is not there.
-    fn text(&mut self, blob: &str, path: &str) -> anyhow::Result<Option<String>> {
-        let input = self.input.as_mut().ok_or_else(|| anyhow::anyhow!("git cat-file: closed"))?;
-        writeln!(input, "{blob}")?;
-        input.flush()?;
-        let mut head = String::new();
-        self.out.read_line(&mut head)?;
-        // `<blob> <type> <size>`, or `<blob> missing`
-        let [_, _, size] = head.trim_end().split(' ').collect::<Vec<_>>()[..] else { return Ok(None) };
-        let mut data = vec![0; size.parse::<usize>()? + 1];
+    /// The text of `path`'s blob, as [`crate::text_of`] has it; none when it is not there, or a
+    /// contract too large to compare: read, it would only be left unread, and a history may hold
+    /// thousands of its versions.
+    fn text(&mut self, path: &str, blob: &str) -> anyhow::Result<Option<String>> {
+        if crate::contracts::named(path) && self.ask("info", blob)?.is_none_or(|n| n > crate::contracts::MAX_BYTES) {
+            return Ok(None);
+        }
+        let Some(size) = self.ask("contents", blob)? else { return Ok(None) };
+        let mut data = vec![0; size + 1];
         self.out.read_exact(&mut data)?;
         data.pop();
         Ok(crate::text_of(path, data))
+    }
+
+    /// Asks `command` of a blob, and reads the head of the answer (`<blob> <type> <size>`): its
+    /// size; none when it is not there (`<blob> missing`).
+    fn ask(&mut self, command: &str, blob: &str) -> anyhow::Result<Option<usize>> {
+        let input = self.input.as_mut().ok_or_else(|| anyhow::anyhow!("git cat-file: closed"))?;
+        writeln!(input, "{command} {blob}")?;
+        input.flush()?;
+        let mut head = String::new();
+        self.out.read_line(&mut head)?;
+        let [_, _, size] = head.trim_end().split(' ').collect::<Vec<_>>()[..] else { return Ok(None) };
+        Ok(Some(size.parse()?))
     }
 }
 
@@ -1035,5 +1040,30 @@ impl Git<'_> {
     /// A commit's commit time.
     fn time(&self, commit: &str) -> anyhow::Result<i64> {
         Ok(String::from_utf8_lossy(&self.out(&["log", "-1", "--format=%ct", commit])?).trim().parse()?)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A contract too large to compare is not read from git, while another file of the same size
+    /// is.
+    #[test]
+    fn a_contract_too_large_is_not_read() {
+        let dir = std::env::temp_dir().join(format!("assay-blobs-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let git = Git(&dir);
+        git.out(&["init", "-q"]).unwrap();
+        let big = "x".repeat(crate::contracts::MAX_BYTES + 1);
+        let mut put = git.cmd().args(["hash-object", "-w", "--stdin"]).stdin(Stdio::piped()).stdout(Stdio::piped()).spawn().unwrap();
+        put.stdin.take().unwrap().write_all(big.as_bytes()).unwrap();
+        let blob = String::from_utf8(put.wait_with_output().unwrap().stdout).unwrap().trim().to_string();
+        let mut blobs = Blobs::new(&git).unwrap();
+        assert_eq!(blobs.text("api/openapi.json", &blob).unwrap(), None);
+        assert_eq!(blobs.text("package.json", &blob).unwrap().map(|t| t.len()), Some(big.len()));
+        assert_eq!(blobs.text("api/openapi.json", "0000000000000000000000000000000000000000").unwrap(), None, "not there");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

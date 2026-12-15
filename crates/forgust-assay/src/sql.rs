@@ -41,9 +41,13 @@ pub(crate) fn decode(bytes: &[u8]) -> String {
 /// A migration whose text assay could not have (a link): one statement not read, and a digest of
 /// its path, so that it is not taken for another.
 pub(crate) fn unreadable(path: &str) -> Reading {
+    Reading { effects: Vec::new(), unread: 1, digest: hash_of(("unreadable", path)) }
+}
+
+fn hash_of(v: impl Hash) -> u64 {
     let mut h = DefaultHasher::new();
-    ("unreadable", path).hash(&mut h);
-    Reading { effects: Vec::new(), unread: 1, digest: h.finish() }
+    v.hash(&mut h);
+    h.finish()
 }
 
 /// A migration's reading, its part that migrates up only: goose's and dbmate's files end with
@@ -51,20 +55,36 @@ pub(crate) fn unreadable(path: &str) -> Reading {
 pub(crate) fn read(text: &str) -> Reading {
     static DOWN: LazyLock<Regex> =
         LazyLock::new(|| Regex::new(r"(?im)^[ \t]*--[ \t]*(?:\+goose[ \t]+down|migrate:down)\b").expect("valid"));
-    // a byte order mark is no statement's
+    // a byte order mark is no statement's; a checkout's line ends (`eol=crlf`) are the commit's
     let text = text.strip_prefix('\u{feff}').unwrap_or(text);
+    let lf;
+    let text = if text.contains("\r\n") {
+        lf = text.replace("\r\n", "\n");
+        lf.as_str()
+    } else {
+        text
+    };
     let up = DOWN.find(text).map_or(text, |m| &text[..m.start()]);
     if up.len() > MAX_BYTES {
-        let mut h = DefaultHasher::new();
-        up.hash(&mut h);
-        return Reading { effects: Vec::new(), unread: 1, digest: h.finish() };
+        return Reading { effects: Vec::new(), unread: 1, digest: hash_of(up) };
     }
-    let (statements, digest) = scan(up);
+    let (statements, digest, unended) = scan(up);
     let mut out = Reading { digest, ..Default::default() };
-    for s in &statements {
+    // a string or a name never closed runs to the end: the statement it starts is not read
+    let ended = statements.len().saturating_sub(usize::from(unended));
+    for s in &statements[..ended] {
         if !said(s, &mut out.effects) {
             out.unread += 1;
         }
+    }
+    out.unread += statements.len() - ended;
+    // a migration's temporary tables go with its session: what it does to them changes nothing
+    let temporary: Vec<String> = statements
+        .iter()
+        .filter_map(|s| CREATE_TABLE.captures(&s.shape).filter(|c| c.get(2).is_some()).map(|c| clean(&c[3]).to_lowercase()))
+        .collect();
+    if !temporary.is_empty() {
+        out.effects.retain(|e| !matches!(e, Effect::Did(c) if temporary.contains(&c.name.to_lowercase())));
     }
     out
 }
@@ -78,9 +98,10 @@ struct Statement {
     strings: Vec<String>,
 }
 
-/// The statements of a migration's text, and a digest of what they say: comments out, spaces
-/// made one, capitals outside quotes and strings left aside.
-fn scan(text: &str) -> (Vec<Statement>, u64) {
+/// The statements of a migration's text, a digest of what they say (comments out, spaces made
+/// one, capitals outside quotes and strings left aside), and whether its last statement runs to
+/// the end in a string, a quoted name or a body never closed.
+fn scan(text: &str) -> (Vec<Statement>, u64, bool) {
     let b = text.as_bytes();
     let mut out = Vec::new();
     let mut digest = String::new();
@@ -90,6 +111,7 @@ fn scan(text: &str) -> (Vec<Statement>, u64) {
     let mut open: Option<Open> = None;
     let mut delimiter = ";".to_string();
     let mut line_start = true;
+    let mut unended = false;
     let mut i = 0;
     let space = |s: &mut String| {
         if !s.is_empty() && !s.ends_with(' ') {
@@ -109,25 +131,23 @@ fn scan(text: &str) -> (Vec<Statement>, u64) {
     };
     while i < b.len() {
         let c = b[i];
-        if line_start && let Some((d, next)) = delimiter_line(text, i) {
+        if c.is_ascii_whitespace() {
+            line_start |= c == b'\n';
+            space(&mut shape);
+            space(&mut digest);
+            i += 1;
+            continue;
+        }
+        // MySQL's `DELIMITER $$`: a line of its own, between two statements (not a column so named)
+        if std::mem::take(&mut line_start)
+            && shape.is_empty()
+            && let Some((d, next)) = delimiter_line(text, i)
+        {
             delimiter = d;
             i = next;
-            continue;
-        }
-        if c == b'\n' {
             line_start = true;
-            space(&mut shape);
-            space(&mut digest);
-            i += 1;
             continue;
         }
-        if c.is_ascii_whitespace() {
-            space(&mut shape);
-            space(&mut digest);
-            i += 1;
-            continue;
-        }
-        line_start = false;
         if text[i..].starts_with(delimiter.as_str()) {
             i += delimiter.len();
             put(&mut digest, ";");
@@ -160,34 +180,42 @@ fn scan(text: &str) -> (Vec<Statement>, u64) {
             space(&mut digest);
             continue;
         }
+        if c == b'$'
+            && let Some(tag) = dollar_tag(text, i)
+        {
+            let body = i + tag.len();
+            let close = text[body..].find(tag);
+            unended |= close.is_none();
+            let end = close.map_or(b.len(), |n| body + n + tag.len());
+            space(&mut shape);
+            shape.push_str("$$ ");
+            put(&mut digest, &text[i..end]);
+            i = end;
+            continue;
+        }
         match c {
             b'\'' => {
-                let end = string_end(b, i);
-                strings.push(text[i + 1..end.saturating_sub(1).max(i + 1)].to_string());
+                let (end, closed) = string_end(b, i).map_or((b.len(), false), |e| (e, true));
+                unended |= !closed;
+                strings.push(text[i + 1..if closed { end - 1 } else { end }].to_string());
                 shape.push_str("''");
                 put(&mut digest, &text[i..end]);
                 i = end;
             }
             b'"' | b'`' => {
                 let end = quoted_end(b, i, c);
+                unended |= end.is_none();
+                let end = end.unwrap_or(b.len());
                 shape.push_str(&text[i..end]);
-                put(&mut digest, &text[i..end]);
-                i = end;
-            }
-            b'$' if dollar_tag(text, i).is_some() => {
-                let tag = dollar_tag(text, i).unwrap_or("$$");
-                let body = i + tag.len();
-                let end = text[body..].find(tag).map_or(b.len(), |n| body + n + tag.len());
-                space(&mut shape);
-                shape.push_str("$$ ");
                 put(&mut digest, &text[i..end]);
                 i = end;
             }
             _ => {
                 // a character as a whole (a name may hold any)
-                let n = text[i..].chars().next().map_or(1, char::len_utf8);
+                let ch = text[i..].chars().next().unwrap_or_default();
+                let n = ch.len_utf8();
                 shape.push_str(&text[i..i + n]);
-                put(&mut digest, &text[i..i + n].to_ascii_uppercase());
+                put(&mut digest, ch.to_ascii_uppercase().encode_utf8(&mut [0; 4]));
                 i += n;
             }
         }
@@ -198,9 +226,7 @@ fn scan(text: &str) -> (Vec<Statement>, u64) {
     if let Some(o) = open {
         out.extend(o.parts);
     }
-    let mut h = DefaultHasher::new();
-    digest.trim().hash(&mut h);
-    (out, h.finish())
+    (out, hash_of(digest.trim()), unended)
 }
 
 /// A line that sets MySQL's delimiter (`DELIMITER $$`): the delimiter, and where the next line
@@ -217,22 +243,23 @@ fn delimiter_line(text: &str, at: usize) -> Option<(String, usize)> {
 }
 
 /// Where a string starting at `at` (its quote) ends, past its closing quote: a quote doubled,
-/// or after a backslash (MySQL's, Postgres' `E''`), is in it.
-fn string_end(b: &[u8], at: usize) -> usize {
+/// or after a backslash (MySQL's, Postgres' `E''`), is in it. None when it is never closed.
+fn string_end(b: &[u8], at: usize) -> Option<usize> {
     let mut i = at + 1;
     while i < b.len() {
         match b[i] {
             b'\\' => i += 2,
             b'\'' if b.get(i + 1) == Some(&b'\'') => i += 2,
-            b'\'' => return i + 1,
+            b'\'' => return Some(i + 1),
             _ => i += 1,
         }
     }
-    b.len()
+    None
 }
 
 /// Where a quoted name starting at `at` ends, past its closing quote (a quote doubled is in it).
-fn quoted_end(b: &[u8], at: usize, q: u8) -> usize {
+/// None when it is never closed.
+fn quoted_end(b: &[u8], at: usize, q: u8) -> Option<usize> {
     let mut i = at + 1;
     while i < b.len() {
         if b[i] == q {
@@ -240,11 +267,11 @@ fn quoted_end(b: &[u8], at: usize, q: u8) -> usize {
                 i += 2;
                 continue;
             }
-            return i + 1;
+            return Some(i + 1);
         }
         i += 1;
     }
-    b.len()
+    None
 }
 
 /// A dollar quote's tag at `at` (`$$`, `$body$`), which its body ends with too; not a
@@ -329,16 +356,18 @@ fn re(pattern: &str) -> Regex {
     Regex::new(&format!("(?is){}", pattern.replace("{NAME}", NAME))).expect("valid")
 }
 
+/// A table created: `OR REPLACE` (1), temporary (2), its name (3).
+static CREATE_TABLE: LazyLock<Regex> = LazyLock::new(|| {
+    re(
+        r"^CREATE\s+(OR\s+REPLACE\s+)?(?:(?:GLOBAL|LOCAL)\s+)?(TEMP(?:ORARY)?\s+)?(?:UNLOGGED\s+)?(?:VIRTUAL\s+)?TABLE\s+(?:IF\s+NOT\s+EXISTS\s+)?({NAME})",
+    )
+});
+
 /// Reads a statement: what it does, into `out`; whether it was read (what it does is told, or
 /// it changes nothing the code reads).
 fn said(s: &Statement, out: &mut Vec<Effect>) -> bool {
-    static CREATE_TABLE: LazyLock<Regex> = LazyLock::new(|| {
-        re(
-            r"^CREATE\s+(?:OR\s+REPLACE\s+)?(?:(?:GLOBAL|LOCAL)\s+)?(TEMP(?:ORARY)?\s+)?(?:UNLOGGED\s+)?(?:VIRTUAL\s+)?TABLE\s+(?:IF\s+NOT\s+EXISTS\s+)?({NAME})",
-        )
-    });
     static DROP_TABLE: LazyLock<Regex> =
-        LazyLock::new(|| re(r"^DROP\s+(?:TEMPORARY\s+)?TABLE\s+(?:IF\s+EXISTS\s+)?(.+?)(?:\s+(?:CASCADE|RESTRICT))?$"));
+        LazyLock::new(|| re(r"^DROP\s+(TEMPORARY\s+)?TABLE\s+(?:IF\s+EXISTS\s+)?(.+?)(?:\s+(?:CASCADE|RESTRICT))?$"));
     static CREATE_VIEW: LazyLock<Regex> = LazyLock::new(|| {
         re(
             r"^CREATE\s+(?:OR\s+REPLACE\s+)?(?:(?:ALGORITHM|DEFINER|SQL\s+SECURITY)\s*=?\s*\S+\s+)*(TEMP(?:ORARY)?\s+)?(?:RECURSIVE\s+)?(?:MATERIALIZED\s+)?VIEW\s+(?:IF\s+NOT\s+EXISTS\s+)?({NAME})",
@@ -380,14 +409,19 @@ fn said(s: &Statement, out: &mut Vec<Effect>) -> bool {
         out.push(Effect::Did(DbChange { what, name: clean(name), column: column.map(clean), to }));
     };
     if let Some(c) = CREATE_TABLE.captures(shape) {
-        if c.get(1).is_none() {
-            did(out, DbWhat::CreateTable, &c[2], None, None);
+        // a temporary table is the migration's own; one replaced (MariaDB's, DuckDB's) is dropped
+        // first, its rows with it
+        if c.get(2).is_none() {
+            did(out, if c.get(1).is_some() { DbWhat::RecreateTable } else { DbWhat::CreateTable }, &c[3], None, None);
         }
         return true;
     }
     if let Some(c) = DROP_TABLE.captures(shape) {
-        for t in split_top(&c[1], ',') {
-            did(out, DbWhat::DropTable, t, None, None);
+        // MySQL's temporary tables only
+        if c.get(1).is_none() {
+            for t in split_top(&c[2], ',') {
+                did(out, DbWhat::DropTable, t, None, None);
+            }
         }
         return true;
     }
@@ -404,11 +438,10 @@ fn said(s: &Statement, out: &mut Vec<Effect>) -> bool {
         return true;
     }
     if let Some(c) = RENAME_TABLES.captures(shape) {
-        let pairs: Vec<_> = split_top(&c[1], ',').into_iter().map(|p| RENAME_PAIR.captures(p)).collect();
-        if pairs.iter().any(Option::is_none) {
+        let Some(pairs) = split_top(&c[1], ',').into_iter().map(|p| RENAME_PAIR.captures(p)).collect::<Option<Vec<_>>>() else {
             return false;
-        }
-        for p in pairs.into_iter().flatten() {
+        };
+        for p in pairs {
             did(out, DbWhat::RenameTable, &p[1], None, Some(clean(&p[2])));
         }
         return true;
@@ -464,6 +497,10 @@ fn said(s: &Statement, out: &mut Vec<Effect>) -> bool {
         return true;
     }
     if let Some((bodies, main)) = with_queries(shape) {
+        // a WITH after a WITH is no statement: not read (nor read deeper at each)
+        if main.split_whitespace().next().is_some_and(|w| w.eq_ignore_ascii_case("WITH")) {
+            return false;
+        }
         // a query's own (`WITH gone AS (DELETE FROM … RETURNING id) INSERT INTO …`) are run too
         let mut read = true;
         for part in bodies.into_iter().chain([main]) {
@@ -670,17 +707,11 @@ fn clean(raw: &str) -> String {
     let base = raw.trim_end_matches("[]");
     let arrays = &raw[base.len()..];
     let s: String = base.chars().filter(|c| !matches!(c, '"' | '`' | '[' | ']')).collect();
-    let s = s.split_whitespace().collect::<Vec<_>>().join(" ").replace(" . ", ".").replace(". ", ".").replace(" .", ".");
-    let mut out = s.clone();
-    for schema in ["public.", "dbo."] {
-        while let Some(i) = out.to_ascii_lowercase().find(schema) {
-            // only a whole name's start
-            if i > 0 && out[..i].ends_with(|c: char| c.is_alphanumeric() || c == '_') {
-                break;
-            }
-            out.replace_range(i..i + schema.len(), "");
-        }
-    }
+    let s = s.split_whitespace().collect::<Vec<_>>().join(" ").replace(". ", ".").replace(" .", ".");
+    let parts: Vec<&str> = s.split('.').collect();
+    let last = parts.len() - 1;
+    let named = |(i, p): &(usize, &&str)| *i == last || !["public", "dbo"].iter().any(|schema| p.eq_ignore_ascii_case(schema));
+    let mut out = parts.iter().enumerate().filter(named).map(|(_, p)| *p).collect::<Vec<_>>().join(".");
     out.push_str(arrays);
     out
 }
@@ -873,11 +904,56 @@ mod tests {
         assert_ne!(base, d("CREATE TABLE a (id int DEFAULT 'y');"));
         assert_ne!(base, d("CREATE TABLE \"A\" (id int DEFAULT 'x');"));
         assert_ne!(d("CREATE FUNCTION f() AS $$ select 1 $$;"), d("CREATE FUNCTION f() AS $$ select 2 $$;"));
+        // a checkout's line ends are the commit's
+        let body = "CREATE FUNCTION f() RETURNS int AS $$\nBEGIN\n  RETURN 'a\nb';\nEND\n$$ LANGUAGE plpgsql;\n";
+        assert_eq!(d(body), d(&body.replace('\n', "\r\n")));
         // what undoes it is not run where it was
         assert_eq!(
             d("CREATE TABLE a (id int);\n-- +goose Down\nDROP TABLE a;"),
             d("CREATE TABLE a (id int);\n-- +goose Down\nDROP TABLE a CASCADE;")
         );
+    }
+
+    #[test]
+    fn what_a_file_holds_cannot_make_it_slow_nor_stop_it() {
+        // a WITH after a WITH, thousands of times: no statement, read once
+        let (said, unread) = said_of(&format!("{}SELECT 1;", "WITH a AS () ".repeat(20_000)));
+        assert!(said.is_empty());
+        assert_eq!(unread, 1);
+        // a line of blanks is looked at for a delimiter once
+        let (said, unread) = said_of(&format!("{}DROP TABLE t;", " ".repeat(1 << 20)));
+        assert_eq!((said, unread), (vec!["DropTable t".to_string()], 0));
+        // a string a backslash leaves open runs to the end, past a character of two bytes: that
+        // statement is not read
+        let (said, unread) = said_of("DROP TABLE a;\nUPDATE t SET p = replace(p, '\\', '/');\n-- normalisé");
+        assert_eq!((said, unread), (vec!["DropTable a".to_string()], 1));
+        let (said, unread) = said_of("DROP TABLE a;\nCREATE TABLE \"b (id int);");
+        assert_eq!((said, unread), (vec!["DropTable a".to_string()], 1));
+        let (said, unread) = said_of("DROP TABLE a;\nCREATE FUNCTION f() AS $$ select 1;");
+        assert_eq!((said, unread), (vec!["DropTable a".to_string()], 1));
+    }
+
+    #[test]
+    fn a_delimiter_is_set_between_statements_only() {
+        let (said, unread) = said_of(
+            "CREATE TABLE csv_formats (\n  id bigserial PRIMARY KEY,\n  delimiter varchar(1) NOT NULL DEFAULT ',',\n  quote char(1)\n);\n\
+             ALTER TABLE users DROP COLUMN legacy;",
+        );
+        assert_eq!(said, ["CreateTable csv_formats", "DropColumn users.legacy"]);
+        assert_eq!(unread, 0);
+    }
+
+    #[test]
+    fn a_table_replaced_is_made_again_and_a_temporary_one_is_the_migrations() {
+        let (said, _) = said_of("CREATE OR REPLACE TABLE users (id int primary key, name text);");
+        assert_eq!(said, ["RecreateTable users"]);
+        let (said, unread) = said_of(
+            "CREATE TEMP TABLE stale_ids AS SELECT id FROM sessions WHERE expires_at < now();\n\
+             DELETE FROM sessions WHERE id IN (SELECT id FROM stale_ids);\nUPDATE stale_ids SET id = 0;\nDROP TABLE stale_ids;\n\
+             DROP TEMPORARY TABLE IF EXISTS tmp_import;",
+        );
+        assert_eq!(said, ["DeleteRows sessions"]);
+        assert_eq!(unread, 0);
     }
 
     #[test]
@@ -888,5 +964,8 @@ mod tests {
         assert_eq!(clean("`db`.`t`"), "db.t");
         assert_eq!(clean(r#""public"."Role_new"[]"#), "Role_new[]");
         assert_eq!(clean("republic.x"), "republic.x");
+        assert_eq!(clean("shop.dbo.Orders"), "shop.Orders");
+        // in one pass, however long
+        assert_eq!(clean(&format!("{}t", "public.".repeat(200_000))), "t");
     }
 }

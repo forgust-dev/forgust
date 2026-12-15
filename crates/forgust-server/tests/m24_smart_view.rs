@@ -578,6 +578,55 @@ async fn the_default_branch_keeps_its_history(pool: sqlx::PgPool) {
     assert_eq!(left.0, 0);
 }
 
+/// A merge request from the default branch (main into production) tells what it changes to an
+/// API all the same, though the default branch's map is of its own head.
+#[sqlx::test(migrator = "forgust_db::MIGRATOR")]
+async fn a_merge_request_from_the_default_branch_tells_what_it_changes_to_an_api(pool: sqlx::PgPool) {
+    let srv = TestServer::start_with(pool, |c| c.ci.long_poll_secs = 1).await;
+    let owner = srv.user("olivia", false).await;
+    let (_org, _sub, p) = org_project(&owner).await;
+    let admin = srv.user("root", true).await;
+    let runner = admin.ok_post("/api/v1/admin/runners", json!({ "description": "shared" })).await["token"].as_str().unwrap().to_string();
+    let work = srv.work_dir("map-release");
+    must(git(&work, &["init", "-q", "-b", "main"]).await);
+    let spec = |paths: Value| {
+        let doc = json!({ "openapi": "3.1.0", "info": { "title": "Pets", "version": "1" }, "paths": paths });
+        serde_json::to_string_pretty(&doc).unwrap()
+    };
+    for (path, text) in [
+        ("api/Cargo.toml", "[package]\nname = \"api\"\n".to_string()),
+        ("api/src/main.rs", "fn main() {}\n".to_string()),
+        ("api/openapi.json", spec(json!({ "/pets/{id}": { "get": {}, "delete": {} } }))),
+    ] {
+        std::fs::create_dir_all(work.join(path).parent().unwrap()).unwrap();
+        std::fs::write(work.join(path), text).unwrap();
+    }
+    must(git(&work, &["add", "."]).await);
+    must(git(&work, &["commit", "-q", "-m", "an api"]).await);
+    let url = srv.http_url("olivia", "acme/platform/api");
+    must(git(&work, &["push", "-q", &url, "main", "main:production"]).await);
+    wait_jobs(&srv.state).await;
+    owner.ok_put(&format!("/api/v1/projects/{p}/smart_view"), json!({ "enabled": true })).await;
+    run_map_job(&srv, &runner, &work).await;
+
+    // main stops pets being deleted, is mapped, then goes to production
+    std::fs::write(work.join("api/openapi.json"), spec(json!({ "/pets/{id}": { "get": {} } }))).unwrap();
+    must(git(&work, &["commit", "-q", "-am", "pets stay"]).await);
+    must(git(&work, &["push", "-q", &url, "main"]).await);
+    wait_jobs(&srv.state).await;
+    run_map_job(&srv, &runner, &work).await;
+    let body = json!({ "source_branch": "main", "target_branch": "production", "title": "Release" });
+    owner.ok_post(&format!("/api/v1/projects/{p}/merge_requests"), body).await;
+    wait_jobs(&srv.state).await;
+    run_map_job(&srv, &runner, &work).await;
+    let changes = owner.ok_get(&format!("/api/v1/projects/{p}/merge_requests/1/blocks")).await["changes"].clone();
+    assert_eq!(
+        changes["contracts"][0]["removed"],
+        json!([{ "kind": "operation", "name": "DELETE /pets/{id}", "schema": null }]),
+        "{changes}"
+    );
+}
+
 /// A merge request that changes an API's description says what it changes to it, against its
 /// base: not what the default branch changed since. Merged, the history tells it, while the map's
 /// history leaves out the commits that changed no block nor link.
