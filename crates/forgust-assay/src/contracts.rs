@@ -93,10 +93,12 @@ type Read = Result<Option<BTreeSet<Element>>, String>;
 impl Cache {
     fn read(&mut self, path: &str, text: &str) -> &Read {
         if !self.0.get(path).is_some_and(|(kept, _)| kept == text) {
+            // a byte order mark first (as Visual Studio saves files) is no part of the text
+            let bare = text.strip_prefix('\u{feff}').unwrap_or(text);
             let parsed = if path.to_ascii_lowercase().ends_with(".json") {
-                serde_json::from_str(text).map_err(|e| e.to_string())
+                serde_json::from_str(bare).map_err(|e| e.to_string())
             } else {
-                crate::yaml::parse(text)
+                crate::yaml::parse(bare)
             };
             self.0.insert(path.to_string(), (text.to_string(), parsed.map(|v| openapi(&v))));
         }
@@ -280,6 +282,18 @@ mod tests {
         assert_eq!(names(&e, ElementKind::Schema), ["Either", "Kind", "Pet", "Puppy"]);
         assert_eq!(names(&e, ElementKind::Field), ["Either.some", "Pet.id", "Pet.name", "Puppy.age"]);
         assert_eq!(names(&e, ElementKind::Value), ["Either.none", "Kind.3", "Kind.cat", "Kind.dog"]);
+    }
+
+    #[test]
+    fn a_byte_order_mark_is_no_part_of_the_text() {
+        let mut cache = Cache::default();
+        for (path, text) in [
+            ("openapi.json", r#"{"openapi": "3.0.0", "info": {}, "paths": {"/a": {"get": {}}}}"#),
+            ("openapi.yaml", "openapi: 3.0.0\ninfo: {}\npaths:\n  /a:\n    get: {}\n"),
+        ] {
+            let read = cache.read(path, &format!("\u{feff}{text}")).clone();
+            assert_eq!(names(&read.unwrap().unwrap(), ElementKind::Operation), ["GET /a"], "{path}");
+        }
     }
 
     #[test]
