@@ -9222,6 +9222,12 @@ export interface components {
              */
             commit: string;
             /**
+             * @description While it is open, the blocks that read a contract's file it takes something from (an
+             *     operation, a type, the file itself), as `changes` names them, each once, the first
+             *     contract's readers first: eight at most.
+             */
+            readers: components["schemas"]["MrReader"][];
+            /**
              * @description Who knows these blocks and could review it: its blocks' owners, then their reviewers, then
              *     who changed them; not its author nor a reviewer yet.
              */
@@ -9295,6 +9301,15 @@ export interface components {
             labels: components["schemas"]["Label"][];
             reviewers: components["schemas"]["Reviewer"][];
             stack?: components["schemas"]["StackBadge"] | null;
+        };
+        /** @description A block that reads a contract's file a merge request takes something from. */
+        MrReader: {
+            block: components["schemas"]["MapBlock"];
+            /**
+             * @description Who knows it and could review the merge request for it: its owners, then its reviewers,
+             *     then who changed it; not the merge request's author nor a reviewer yet.
+             */
+            suggested_reviewers: components["schemas"]["UserBrief"][];
         };
         /** @description A merge request as a link names it: `!12 Fix the login`, with its state. */
         MrRef: {

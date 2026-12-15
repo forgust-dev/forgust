@@ -9703,6 +9703,39 @@ span.ide-deleted {
 }
 
 /* ---------------------------------------------------------------- test reports (M7) */
+/* An open merge request's blocks that read what it removes: a row a block and a file */
+.mr-readers {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 12px 14px;
+}
+.mr-readers header > a {
+  margin-left: auto;
+}
+.mr-readers ul {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.mr-readers li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  gap: 6px 10px;
+  padding: 10px 0 4px;
+  border-top: 1px solid var(--border);
+}
+.mr-readers li > svg {
+  flex: none;
+  margin-top: 3px;
+  color: var(--warn);
+}
+.mr-readers li > .grow {
+  flex: 1 1 240px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
 .test-report {
   display: flex;
   flex-direction: column;

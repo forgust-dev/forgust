@@ -670,9 +670,23 @@ async fn a_merge_request_tells_what_it_changes_to_an_api(pool: sqlx::PgPool) {
         "added": [{ "kind": "operation", "name": "GET /owners", "schema": null }],
         "more_removed": 0, "more_added": 0,
     }]);
-    let changes = dev.ok_get(&format!("{mr}/blocks")).await["changes"].clone();
+    let blocks = dev.ok_get(&format!("{mr}/blocks")).await;
+    let changes = &blocks["changes"];
     assert_eq!(changes["contracts"], told, "{changes}");
     assert_eq!(changes["blocks_added"], json!([]), "its map changes no block");
+    // the web app reads the file it takes DELETE /pets/{id} from: Olivia, who wrote it, could
+    // review it for them
+    let readers = &blocks["readers"];
+    let named: Vec<(&str, Vec<&str>)> = readers
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|r| {
+            let who = r["suggested_reviewers"].as_array().unwrap().iter().map(|u| u["username"].as_str().unwrap()).collect();
+            (r["block"]["id"].as_str().unwrap(), who)
+        })
+        .collect();
+    assert_eq!(named, [("web", vec!["olivia"])], "{readers}");
 
     // merged: the history tells the same, its commits as one; the map's history shows only what
     // changed a block or a link
@@ -683,8 +697,9 @@ async fn a_merge_request_tells_what_it_changes_to_an_api(pool: sqlx::PgPool) {
     must(git(&work, &["pull", "-q", "--ff-only", &url, "main"]).await);
     run_map_job(&srv, &mut runner, &work).await;
     forgust_server::services::smart_view::sweep(&srv.state).await.unwrap();
-    let changes = owner.ok_get(&format!("{mr}/blocks")).await["changes"].clone();
-    assert_eq!(changes["contracts"], told, "{changes}");
+    let blocks = owner.ok_get(&format!("{mr}/blocks")).await;
+    assert_eq!(blocks["changes"]["contracts"], told, "{blocks}");
+    assert_eq!(blocks["readers"], json!([]), "merged, it names no block that reads it: nothing to ask");
     let h = owner.ok_get(&format!("/api/v1/projects/{p}/repository/map/history")).await;
     assert_eq!(titles(&h), ["an api and its web app"], "{h}");
     let kept: (i64,) = sqlx::query_as("SELECT count(*) FROM smart_view_chapters").fetch_one(&srv.state.db).await.unwrap();
