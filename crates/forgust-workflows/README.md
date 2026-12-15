@@ -90,13 +90,13 @@ and jobs without `needs:` start at once.
 | `push` | a push to a branch, or of a tag when it has tag filters | `branches`, `branches-ignore`, `tags`, `tags-ignore`, `paths`, `paths-ignore` |
 | `tag` | a pushed tag (any, without filters) | `tags`, `tags-ignore` |
 | `merge_request` | a merge request opened, updated or reopened | `branches` (its target), `branches-ignore`, `paths`, `paths-ignore`, `types` (`opened`, `updated`, `reopened`) |
-| `manual` | Run pipeline, in the web, and the schedules made in CI/CD > Schedules (their variables are the inputs) | `inputs` (`type`: `string`, `boolean`, `number`, `choice`; `description`, `required`, `default`, `options`) |
-| `api` | a pipeline created through the API or a trigger token | none |
+| `manual` | Run pipeline, in the web, and the schedules made in Pipelines > Schedules (their variables are the inputs) | `inputs` (`type`: `string`, `boolean`, `number`, `choice`; `description`, `required`, `default`, `options`) |
+| `api` | reserved for pipelines created through the API: nothing creates them yet | none |
 | `schedule` | its times, on the default branch | a list of `{ cron, timezone }` (5-field cron; `UTC` by default) or cron lines |
 
 `on: push` alone, or `on: [push, merge_request]`, takes every branch.
 The default branch's `schedule:` lines are schedules of the project
-(CI/CD > Schedules lists them): each runs its own workflow, as the person
+(Pipelines > Schedules lists them): each runs its own workflow, as the person
 who pushed the line, and changes with the file only. `workflow` is read and
 checked, then refused: it comes in a later version.
 
@@ -120,7 +120,7 @@ checked, then refused: it comes in a later version.
 | `env` | The job's variables. |
 | `checkout` | `true` (default), `false`, or `{ depth: N, lfs: true, submodules: true }` (`depth: 0`: the whole history; `lfs`: the Git LFS files too, with git-lfs in the image; `submodules`: `true`, or `recursive` for theirs too; those on this instance with the job's token). |
 | `steps` | What the job runs, in order (at most 256). |
-| `after` | Steps run after `steps` whatever happened, even when the job failed or was canceled. |
+| `after` | Steps run after `steps` whatever happened, even when the job failed or was canceled; `if: success()`, `failure()` or `always()` picks the job's outcome a step is for. |
 | `artifacts` | Files to keep: `{ paths, exclude, when, expire-in, reports }`. |
 | `cache` | Files kept between pipelines: one `{ key, paths, exclude, policy, when }`, or a list of up to 4. |
 | `outputs` | Values the jobs that need it read as `needs.<job>.outputs.NAME` (below). |
@@ -275,9 +275,11 @@ pipeline is created, from `github` (`ref`, `ref_name`, `ref_type`, `sha`,
 `event_name`, `repository`, `repository_owner`, `server_url`, `actor`,
 `base_ref`, `head_ref`), `vars`, `inputs` and `matrix`, with the operators
 `== != < <= > >= && || !` and the functions `contains`, `startsWith`,
-`endsWith`, `format`, `join`, `toJSON`, `fromJSON`, `hash`, `hashFiles`,
-and `matches(text, 'regex')`: GitLab's `=~`, a search with RE2's syntax
+`endsWith`, `format`, `join` (of a string: there are no arrays yet), and
+`matches(text, 'regex')`: GitLab's `=~`, a search with RE2's syntax
 (flags inline: `(?i)^release/`), for these only, not while the job runs.
+`hashFiles(…)` ends an `actions/cache` key (a `cache:` key takes `files:`);
+`toJSON`, `fromJSON` and `hash` are refused as not supported yet.
 
 Some expressions are evaluated by the runner, while the job runs, in a
 step's `run`, `env` and `if:`, and in the workflow's and job's `env`

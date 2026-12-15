@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT c.id, c.project_id, c.target_branch, c.merge_request_id, m.iid, m.title, c.user_id, c.base_sha, c.head_sha,\n                  c.train_sha, c.pipeline_id, p.status AS \"pipeline_status?\", c.squash, c.rebase, c.remove_source_branch, c.created_at, c.updated_at\n             FROM merge_train_cars c JOIN merge_requests m ON m.id = c.merge_request_id\n             LEFT JOIN ci_pipelines p ON p.id = c.pipeline_id\n            WHERE c.project_id = $1 AND ($2::text IS NULL OR c.target_branch = $2) ORDER BY c.target_branch, c.id",
+  "query": "SELECT c.id, c.project_id, c.target_branch, c.merge_request_id, m.iid, m.title, c.user_id, c.base_sha, c.head_sha,\n                  c.train_sha, c.pipeline_id, c.squash, c.rebase, c.remove_source_branch, c.created_at, c.updated_at,\n                  ARRAY(SELECT DISTINCT ON (coalesce(q.workflow_file, '')) q.status FROM ci_pipelines q\n                         WHERE c.pipeline_id IS NOT NULL AND q.merge_request_id = c.merge_request_id AND q.sha = c.train_sha\n                           AND q.source = 'merge_request_event'\n                         ORDER BY coalesce(q.workflow_file, ''), q.id DESC) AS \"pipeline_statuses!\"\n             FROM merge_train_cars c JOIN merge_requests m ON m.id = c.merge_request_id\n            WHERE c.project_id = $1 AND ($2::text IS NULL OR c.target_branch = $2) ORDER BY c.target_branch, c.id",
   "describe": {
     "columns": [
       {
@@ -126,17 +126,6 @@
       },
       {
         "ordinal": 11,
-        "name": "pipeline_status?",
-        "type_info": "Text",
-        "origin": {
-          "Table": {
-            "table": "ci_pipelines",
-            "name": "status"
-          }
-        }
-      },
-      {
-        "ordinal": 12,
         "name": "squash",
         "type_info": "Bool",
         "origin": {
@@ -147,7 +136,7 @@
         }
       },
       {
-        "ordinal": 13,
+        "ordinal": 12,
         "name": "rebase",
         "type_info": "Bool",
         "origin": {
@@ -158,7 +147,7 @@
         }
       },
       {
-        "ordinal": 14,
+        "ordinal": 13,
         "name": "remove_source_branch",
         "type_info": "Bool",
         "origin": {
@@ -169,7 +158,7 @@
         }
       },
       {
-        "ordinal": 15,
+        "ordinal": 14,
         "name": "created_at",
         "type_info": "Timestamptz",
         "origin": {
@@ -180,7 +169,7 @@
         }
       },
       {
-        "ordinal": 16,
+        "ordinal": 15,
         "name": "updated_at",
         "type_info": "Timestamptz",
         "origin": {
@@ -189,6 +178,12 @@
             "name": "updated_at"
           }
         }
+      },
+      {
+        "ordinal": 16,
+        "name": "pipeline_statuses!",
+        "type_info": "TextArray",
+        "origin": "Expression"
       }
     ],
     "parameters": {
@@ -214,8 +209,8 @@
       false,
       false,
       false,
-      false
+      null
     ]
   },
-  "hash": "79dac2b5d61a2ba7fc3a63942045a1e1b5f7521952c0f1ba4b3a8d873d6521e6"
+  "hash": "976b2eedbb037201a71b83910600173ab313cd78e134f7a203591ed302aec773"
 }

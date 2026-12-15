@@ -3965,7 +3965,7 @@
         "tags": [
           "ci"
         ],
-        "summary": "Change the project's CI/CD settings: timeout, git depth, merge checks, job token scope (Maintainers).",
+        "summary": "Change the project's CI/CD settings: instance runners, older pipelines, merge checks, job token scope (Maintainers).",
         "operationId": "update_ci_settings",
         "requestBody": {
           "content": {
@@ -13048,8 +13048,6 @@
         "type": "object",
         "required": [
           "instance_runners_enabled",
-          "default_timeout_secs",
-          "default_git_depth",
           "only_merge_if_pipeline_succeeds",
           "job_token_scope_enabled"
         ],
@@ -13061,14 +13059,6 @@
           "block_new_security_findings": {
             "type": "boolean",
             "description": "No new critical or high security finding left undismissed (a merge check)."
-          },
-          "default_git_depth": {
-            "type": "integer",
-            "format": "int32"
-          },
-          "default_timeout_secs": {
-            "type": "integer",
-            "format": "int32"
           },
           "instance_runners_enabled": {
             "type": "boolean"
@@ -22137,8 +22127,6 @@
         "required": [
           "project_id",
           "instance_runners_enabled",
-          "default_timeout_secs",
-          "default_git_depth",
           "only_merge_if_pipeline_succeeds",
           "job_token_scope_enabled",
           "auto_cancel_redundant",
@@ -22153,14 +22141,6 @@
           "block_new_security_findings": {
             "type": "boolean",
             "description": "Merge check: no new critical or high security finding left\nundismissed."
-          },
-          "default_git_depth": {
-            "type": "integer",
-            "format": "int32"
-          },
-          "default_timeout_secs": {
-            "type": "integer",
-            "format": "int32"
           },
           "instance_runners_enabled": {
             "type": "boolean"

@@ -244,7 +244,8 @@ function EnvironmentView({ ctx, e }: { ctx: Ctx; e: S["EnvironmentDetail"] }) {
               <Square size={13} /> Stop
             </button>
           )}
-          {e.state === "stopped" && e.can_stop && (
+          {/* deleting history is a maintainer's, as the API has it */}
+          {e.state === "stopped" && ctx.p.can_admin && (
             <button className="btn danger" onClick={remove}>
               <Trash2 size={14} /> Delete
             </button>

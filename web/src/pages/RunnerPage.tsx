@@ -1,11 +1,12 @@
 import { useState } from "react";
 import { Link, useLocation, useNavigate, useParams } from "react-router-dom";
 import { useInfiniteQuery, useQuery, useQueryClient } from "@tanstack/react-query";
-import { ArrowLeft, Pencil, Trash2 } from "lucide-react";
+import { ArrowLeft, KeyRound, Pencil, Trash2 } from "lucide-react";
 import { api, qs, timeAgo, type S } from "../api/client";
 import { Empty, ListHead, Q, Section } from "../components/ui";
 import { span } from "../components/numbers";
-import { EditRunnerDialog, MachineLine, RUNNER_REFRESH, RunnerStatus, slotsOf, useRunnerActions } from "./project/ci/Runners";
+import { EditRunnerDialog, MachineLine, RegisterHelp, RUNNER_REFRESH, RunnerStatus, slotsOf, useRunnerActions } from "./project/ci/Runners";
+import { FormDialog } from "../components/FormDialog";
 import { StatusBadge, duration, isActive } from "./project/ci/Status";
 
 // One runner (who may manage it): its settings, its machines, the jobs it ran.
@@ -16,6 +17,7 @@ export function RunnerPage() {
   const navigate = useNavigate();
   const qc = useQueryClient();
   const [editing, setEditing] = useState(false);
+  const [token, setToken] = useState<string | null>(null);
   const q = useQuery({ queryKey: ["runner", id], queryFn: () => api.get<S["RunnerDto"]>(`/runners/${id}`), refetchInterval: RUNNER_REFRESH });
   // where the list was: back there (a runner of a project or group doesn't know its page)
   const from = (loc.state as { from?: string } | null)?.from ?? (q.data?.kind === "instance" ? "/admin/runners" : undefined);
@@ -24,7 +26,7 @@ export function RunnerPage() {
     qc.invalidateQueries({ queryKey: ["runners"] });
     qc.invalidateQueries({ queryKey: ["runner-jobs", id] });
   };
-  const { pause, remove } = useRunnerActions(refresh, () => {
+  const { pause, remove, resetToken } = useRunnerActions(refresh, () => {
     qc.invalidateQueries({ queryKey: ["runners"] });
     navigate(from ?? "/", { replace: true });
   });
@@ -55,6 +57,9 @@ export function RunnerPage() {
                   <button className="btn" onClick={() => setEditing(true)}>
                     <Pencil size={14} /> Edit
                   </button>
+                  <button className="btn" onClick={async () => setToken(await resetToken(r))}>
+                    <KeyRound size={14} /> Reset token
+                  </button>
                   <button className="btn danger" onClick={() => remove(r)}>
                     <Trash2 size={14} /> Delete
                   </button>
@@ -62,6 +67,9 @@ export function RunnerPage() {
               )}
             </ListHead>
             <EditRunnerDialog r={editing ? r : null} onClose={() => setEditing(false)} onSaved={refresh} />
+            <FormDialog open={token != null} onClose={() => setToken(null)} title="New token" result={token && <RegisterHelp token={token} />}>
+              {null}
+            </FormDialog>
             <dl className="facts-bar">
               <div>
                 <dt>Running now</dt>

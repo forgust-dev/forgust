@@ -2221,7 +2221,7 @@ export interface paths {
         };
         /** The project's CI/CD settings (Maintainers). */
         get: operations["ci_settings"];
-        /** Change the project's CI/CD settings: timeout, git depth, merge checks, job token scope (Maintainers). */
+        /** Change the project's CI/CD settings: instance runners, older pipelines, merge checks, job token scope (Maintainers). */
         put: operations["update_ci_settings"];
         post?: never;
         delete?: never;
@@ -6991,10 +6991,6 @@ export interface components {
             auto_cancel_redundant?: boolean;
             /** @description No new critical or high security finding left undismissed (a merge check). */
             block_new_security_findings?: boolean;
-            /** Format: int32 */
-            default_git_depth: number;
-            /** Format: int32 */
-            default_timeout_secs: number;
             instance_runners_enabled: boolean;
             job_token_scope_enabled: boolean;
             /** @description Merge requests merge through a merge train (needs pipelines to succeed). */
@@ -10078,10 +10074,6 @@ export interface components {
              *     undismissed.
              */
             block_new_security_findings: boolean;
-            /** Format: int32 */
-            default_git_depth: number;
-            /** Format: int32 */
-            default_timeout_secs: number;
             instance_runners_enabled: boolean;
             job_token_scope_enabled: boolean;
             /**
