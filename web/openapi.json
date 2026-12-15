@@ -19716,7 +19716,8 @@
           "commit",
           "blocks",
           "unassigned",
-          "suggested_reviewers"
+          "suggested_reviewers",
+          "readers"
         ],
         "properties": {
           "blocks": {
@@ -19740,6 +19741,13 @@
           "commit": {
             "type": "string",
             "description": "The commit of the map they are read from: its head once a job mapped it, else the\ndefault branch's (empty without a map: the Smart View is off, or no job has run yet)."
+          },
+          "readers": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/MrReader"
+            },
+            "description": "While it is open, the blocks that read a contract's file it takes something from (an\noperation, a type, the file itself), as `changes` names them, each once, the first\ncontract's readers first: eight at most."
           },
           "suggested_reviewers": {
             "type": "array",
@@ -20034,6 +20042,26 @@
             }
           }
         ]
+      },
+      "MrReader": {
+        "type": "object",
+        "description": "A block that reads a contract's file a merge request takes something from.",
+        "required": [
+          "block",
+          "suggested_reviewers"
+        ],
+        "properties": {
+          "block": {
+            "$ref": "#/components/schemas/MapBlock"
+          },
+          "suggested_reviewers": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/UserBrief"
+            },
+            "description": "Who knows it and could review the merge request for it: its owners, then its reviewers,\nthen who changed it; not the merge request's author nor a reviewer yet."
+          }
+        }
       },
       "MrRef": {
         "type": "object",

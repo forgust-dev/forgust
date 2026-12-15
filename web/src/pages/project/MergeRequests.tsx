@@ -33,6 +33,9 @@ import { Ring } from "../../components/decide";
 import { readinessChecks, readinessScore } from "../../components/readiness";
 import { Timeline, type LogEntry } from "../../components/timeline";
 import { CONTRACT_KIND, LINK_VERB, blockTitle, whoKnows } from "./blocks";
+import { ReadersCard, useReadersCount } from "./MrReaders";
+import { useMrAct, useMrBlocks, useMrCodeOwners } from "./mrQueries";
+import { TYPES_WORD, andList, contractElement } from "./mapWords";
 import { chapterTitle } from "./mapHistory";
 import { usePageTitle } from "../../shell/title";
 
@@ -452,6 +455,7 @@ function Overview({ ctx, m, editing, setEditing }: { ctx: Ctx; m: S["MrDetail"];
         </section>
       )}
       <ReactionBar base={path} />
+      <ReadersCard ctx={ctx} m={m} />
       <MrTestSummary ctx={ctx} iid={m.iid} />
       <MrCoverage ctx={ctx} iid={m.iid} target={m.target_branch} />
       <MrSecurity ctx={ctx} iid={m.iid} />
@@ -462,14 +466,8 @@ function Overview({ ctx, m, editing, setEditing }: { ctx: Ctx; m: S["MrDetail"];
 
 /** Right column: merge readiness (open MRs) or outcome, then facts and actions. */
 function MrAside({ ctx, m }: { ctx: Ctx; m: S["MrDetail"] }) {
-  const qc = useQueryClient();
   const path = `/projects/${ctx.p.id}/merge_requests/${m.iid}`;
-  const act = useAct(() => {
-    qc.invalidateQueries({ queryKey: ["mr", ctx.p.id, m.iid] });
-    qc.invalidateQueries({ queryKey: ["mrs", ctx.p.id] });
-    // a review given or asked changes what waits for whom: Home, and the menu's "N to review"
-    qc.invalidateQueries({ queryKey: ["work"] });
-  });
+  const act = useMrAct(ctx, m.iid);
   return (
     <aside className="mr-aside" aria-label="Merge request details">
       {m.state === "opened" ? (
@@ -795,6 +793,7 @@ function Readiness({ ctx, m }: { ctx: Ctx; m: S["MrDetail"] }) {
   const path = `/projects/${ctx.p.id}/merge_requests/${m.iid}`;
   const st = useQuery({ queryKey: ["mr", ctx.p.id, m.iid, "status"], queryFn: () => api.get<S["MergeStatus"]>(`${path}/merge_status`) });
   const pipelines = useMrPipelines(ctx, m);
+  const readers = useReadersCount(ctx, m);
   const [method, setMethod] = useState<S["MergeMethod"]>(m.squash ? "squash" : "merge");
   const [removeSource, setRemoveSource] = useState(m.remove_source_branch);
   const [busy, setBusy] = useState(false);
@@ -888,6 +887,17 @@ function Readiness({ ctx, m }: { ctx: Ctx; m: S["MrDetail"] }) {
                       {c.action}
                     </li>
                   ))}
+                  {readers > 0 && (
+                    <li className="warn">
+                      <CheckIcon tone="warn" />
+                      <span className="grow">
+                        {plural(readers, "block")} read{readers === 1 ? "s" : ""} a file that loses something
+                      </span>
+                      <button className="link-btn small" onClick={() => document.getElementById("mr-readers")?.scrollIntoView({ block: "center" })}>
+                        See
+                      </button>
+                    </li>
+                  )}
                 </ul>
                 {p && <MrJobs ctx={ctx} iid={p.iid} />}
                 {other.length > 0 && (
@@ -1364,11 +1374,7 @@ function Activity({ ctx, m, notes }: { ctx: Ctx; m: S["MrDetail"]; notes: S["Not
 /** Who owns the changed files (CODEOWNERS), whether they approved, and a
  *  way to ask the ones who are not reviewers yet. */
 function CodeOwnersFact({ ctx, iid, canEdit, onAsk }: { ctx: Ctx; iid: number; canEdit: boolean; onAsk: (ids: number[]) => void }) {
-  const q = useQuery({
-    queryKey: ["mr", ctx.p.id, iid, "code-owners"],
-    queryFn: () => api.get<S["CodeOwners"]>(`/projects/${ctx.p.id}/merge_requests/${iid}/code_owners`),
-    enabled: ctx.p.can_read_code,
-  });
+  const q = useMrCodeOwners(ctx, iid);
   const co = q.data;
   if (!co?.file || co.sections.length === 0) return null;
   return (
@@ -1401,19 +1407,9 @@ function CodeOwnersFact({ ctx, iid, canEdit, onAsk }: { ctx: Ctx; iid: number; c
 /** The Smart View's blocks the merge request changes, who knows them, and a way to ask them to
  *  review it; in the Smart View, lit up. */
 function BlocksFact({ ctx, m, canEdit, onAsk }: { ctx: Ctx; m: S["MrDetail"]; canEdit: boolean; onAsk: (ids: number[]) => void }) {
-  const head = m.versions.reduce<S["MrDetail"]["versions"][number] | undefined>((a, v) => (!a || v.version > a.version ? v : a), undefined)?.head_sha;
-  const q = useQuery({
-    queryKey: ["mr", ctx.p.id, m.iid, "blocks", head],
-    queryFn: () => api.get<S["MrBlocks"]>(`/projects/${ctx.p.id}/merge_requests/${m.iid}/blocks`),
-    enabled: ctx.p.can_read_code && !!head,
-    staleTime: 60_000,
-  });
-  // who CODEOWNERS has it suggest already is asked by its own button (same query as its fact)
-  const co = useQuery({
-    queryKey: ["mr", ctx.p.id, m.iid, "code-owners"],
-    queryFn: () => api.get<S["CodeOwners"]>(`/projects/${ctx.p.id}/merge_requests/${m.iid}/code_owners`),
-    enabled: ctx.p.can_read_code,
-  });
+  const q = useMrBlocks(ctx, m);
+  // who CODEOWNERS has it suggest already is asked by its own button
+  const co = useMrCodeOwners(ctx, m.iid);
   const mb = q.data;
   if (!mb) return null;
   const changes = mb.changes && <MapChangesFact ctx={ctx} m={m} c={mb.changes} />;
@@ -1617,32 +1613,6 @@ function MigrationsAlert({ groups }: { groups: S["MapMigrationsChange"][] }) {
     </div>
   );
 }
-
-/** What a contract's types are called: an OpenAPI description's schemas; a `.proto`'s messages
- *  and enums, a GraphQL schema's types. */
-const TYPES_WORD: Record<S["MapContractKind"], string> = { openapi: "schema", proto: "type", graphql: "type" };
-
-/** An element of a contract, named: `GET /pets`, `rpc Payments.Charge`, the schema `Pet`, the
- *  type `Order.Line`, the field `Pet.name`. */
-function contractElement(e: S["MapContractElement"], of: S["MapContractKind"]): ReactNode {
-  if (e.kind === "operation") return <PathCode text={e.name} />;
-  // a narrow column breaks a nested name after its dots, never inside a field's number
-  const name = (e.schema ? `${e.schema}.${e.name}` : e.name).replace(" = ", "\u00a0=\u00a0");
-  return (
-    <>
-      the {e.kind === "schema" ? TYPES_WORD[of] : e.kind} <PathCode text={name} at="." />
-    </>
-  );
-}
-
-/** Words as a sentence lists them: "a, b and c". */
-const andList = (items: ReactNode[]) =>
-  items.map((n, i) => (
-    <span key={i}>
-      {i > 0 && (i === items.length - 1 ? " and " : ", ")}
-      {n}
-    </span>
-  ));
 
 /** What a merge request changes to a contract: its kind and file, then a row a change, what it
  *  removes first, each named (a reader may count on it), then its operations added, named, and the

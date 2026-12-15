@@ -36,6 +36,8 @@ const SHOWN_REVIEWERS: usize = 5;
 /// Who a merge request is suggested to: at most two per block, and five in all.
 const SUGGESTED_PER_BLOCK: usize = 2;
 const MAX_SUGGESTED: usize = 5;
+/// The blocks that read what a merge request removes, named with who to ask: a query each name.
+const MAX_READERS: usize = 8;
 
 /// The map of a commit: its blocks, the links between them, and who knows each.
 #[derive(Serialize, Deserialize, ToSchema, Clone)]
@@ -356,6 +358,19 @@ pub struct MrBlocks {
     /// What it changes to the map: none until a job mapped its head (or when it is the default
     /// branch's commit).
     pub changes: Option<MapChanges>,
+    /// While it is open, the blocks that read a contract's file it takes something from (an
+    /// operation, a type, the file itself), as `changes` names them, each once, the first
+    /// contract's readers first: eight at most.
+    pub readers: Vec<MrReader>,
+}
+
+/// A block that reads a contract's file a merge request takes something from.
+#[derive(Serialize, ToSchema)]
+pub struct MrReader {
+    pub block: MapBlock,
+    /// Who knows it and could review the merge request for it: its owners, then its reviewers,
+    /// then who changed it; not the merge request's author nor a reviewer yet.
+    pub suggested_reviewers: Vec<pdb::UserBrief>,
 }
 
 /// What a merge request changes to the map: its head's against the default branch's, only what
@@ -663,8 +678,16 @@ pub async fn mr_blocks(
 ) -> ApiResult<Json<MrBlocks>> {
     let p = readable(&state, &v, &id).await?;
     let mr = mrdb::find(&state.db, p.id, iid).await?.ok_or(ApiError::NotFound)?;
-    let none =
-        || Json(MrBlocks { commit: String::new(), blocks: Vec::new(), unassigned: 0, suggested_reviewers: Vec::new(), changes: None });
+    let none = || {
+        Json(MrBlocks {
+            commit: String::new(),
+            blocks: Vec::new(),
+            unassigned: 0,
+            suggested_reviewers: Vec::new(),
+            changes: None,
+            readers: Vec::new(),
+        })
+    };
     let Some(map) = kept_if_on(&state, &p, Some(mr.id)).await? else { return Ok(none()) };
     let Some(diff) = mrdb::latest_diff(&state.db, mr.id).await? else { return Ok(none()) };
     let changed = state.storage.changed_paths(p.id, None, &diff.base_sha, &diff.head_sha).await?;
@@ -684,7 +707,7 @@ pub async fn mr_blocks(
     // tells it changed (its own map goes, and the default branch's has its changes already)
     // (`map` is its own, else the default branch's: the same commit as `base` then)
     let base = kept(&state, &p, None).await?;
-    let changes = match base {
+    let changes = match &base {
         Some(now) if mr.state == "merged" => merged_changes(&state, &p, &mr, &now.map).await?,
         Some(base) if base.map.commit != map.map.commit => {
             let mut c = map_changes(&base.map, &map.map, &changed);
@@ -693,7 +716,28 @@ pub async fn mr_blocks(
         }
         _ => None,
     };
-    Ok(Json(MrBlocks { commit: map.map.commit.clone(), blocks, unassigned, suggested_reviewers, changes }))
+    // a reader the head's map no longer has (its contract removed with it) as the default
+    // branch's has it
+    let mut readers: Vec<MrReader> = Vec::new();
+    let open = changes.as_ref().filter(|_| mr.state == "opened");
+    for id in open.iter().flat_map(|c| &c.contracts).filter(|k| takes_away(k)).flat_map(|k| &k.readers) {
+        if readers.len() == MAX_READERS {
+            break;
+        }
+        if readers.iter().any(|r| &r.block.id == id) {
+            continue;
+        }
+        let known = map.map.blocks.iter().chain(base.iter().flat_map(|b| &b.map.blocks)).find(|b| &b.id == id);
+        let Some(block) = known.cloned() else { continue };
+        let suggested_reviewers = suggest(&state, &p, &mr, &[MrBlock { block: block.clone(), files: 0 }]).await?;
+        readers.push(MrReader { block, suggested_reviewers });
+    }
+    Ok(Json(MrBlocks { commit: map.map.commit.clone(), blocks, unassigned, suggested_reviewers, changes, readers }))
+}
+
+/// A contract change its readers may miss something from: its file gone, or an element.
+fn takes_away(k: &MapContractChange) -> bool {
+    k.how == MapContractHow::Removed || !k.removed.is_empty() || k.more_removed > 0
 }
 
 /// What a merged merge request changed to the map, as the default branch's history tells it: the

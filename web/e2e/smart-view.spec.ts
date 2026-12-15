@@ -14,6 +14,7 @@ test("the Smart View maps the code into blocks and tells what each needs", async
   const tag = `e2e-map-${Date.now() % 100000}`;
   let before: any = null;
   let runnerId: number | null = null;
+  let patId: number | null = null;
   const { project, web, api, remove } = await freshProject(page, "map", {
     "Cargo.toml": '[workspace]\nmembers = ["api", "core"]\n',
     Dockerfile: "FROM rust\nCOPY . .\nRUN cargo build --release -p api\n",
@@ -318,10 +319,16 @@ test("the Smart View maps the code into blocks and tells what each needs", async
       ];
       // its Cargo.toml now names the database: a link that comes with it
       const connects = { from: "core", to: "db", kind: "connects", certainty: "declared", via: "core/Cargo.toml" };
+      // Pat, a developer here, wrote the app: who to ask for it
+      const pat = `pat-${Date.now() % 100000}`;
+      patId = (await api("post", "/admin/users", { username: pat, email: `${pat}@example.com`, password: `${pat}-Pass-2026!` })).id;
+      await api("post", `/projects/${project.id}/members`, { username: pat, access_level: "developer" });
+      const wrote = { name: "Pat", email: `${pat}@example.com`, commits: 3, last: "2026-11-23" };
+      const mapped = REPORT.map.blocks.map((b: any) => (b.id === "app" ? { ...b, people: [wrote] } : b));
       const report = {
         ...REPORT,
         commit: head,
-        map: { ...REPORT.map, commit: head, links: [...REPORT.map.links, connects] },
+        map: { ...REPORT.map, commit: head, blocks: mapped, links: [...REPORT.map.links, connects] },
         base: { commit: base, contracts, migrations },
       };
       const up = await page.request.post(`/api/v4/jobs/${job.id}/artifacts?artifact_type=smart_view&artifact_format=raw`, {
@@ -358,6 +365,23 @@ test("the Smart View maps the code into blocks and tells what each needs", async
       await expect(contract("proto/shop.proto").locator("li")).toHaveText(["Removes the type Refund", "Removes the field Payment.amount = 2", "Adds the field Payment.amount = 3"]);
       await expect(contract("proto/shop.proto")).toContainText("Read by core");
       await expect(contract("schema.graphql").locator("li")).toHaveText(["Adds query order", "Adds 2 types"]);
+      // the blocks that read a file it takes something from, a row each file, core though it changes
+      // it too; the merge box counts them, a warning that blocks nothing
+      const readers = page.locator(".mr-readers li");
+      await expect(readers).toHaveCount(2);
+      await expect(readers.first()).toContainText("app reads api/openapi.json, which loses DELETE /pets/{id}.");
+      await expect(readers.first()).toContainText(`Known by ${pat}`);
+      await expect(readers.nth(1)).toContainText("core reads proto/shop.proto, which loses the type Refund and 1 more.");
+      await expect(readers.nth(1)).toContainText("this changes it too");
+      const told = page.locator(".ready-card .checks li.warn", { hasText: "read a file" });
+      await expect(told).toContainText("2 blocks read a file that loses something");
+      await told.getByRole("button", { name: "See" }).click();
+      await expect(page.locator("#mr-readers")).toBeInViewport();
+      // asked from the card, Pat is a reviewer: the card offers nobody else
+      await readers.first().getByRole("button", { name: `Ask @${pat} to review` }).click();
+      await expect(page.getByText("Asked to review")).toBeVisible();
+      await expect(page.locator(".fact").filter({ has: page.locator(".fact-label", { hasText: /^Reviewers$/ }) })).toContainText(pat);
+      await expect(page.locator(".mr-readers button")).toHaveCount(0);
       await blocks.getByRole("link", { name: "See them in the Smart View" }).click();
       // the blocks it changes, then the contracts, a row each: eight, then the others counted
       await expect(page.locator(".smart-mr")).toContainText("changes 1 block: core");
@@ -375,5 +399,6 @@ test("the Smart View maps the code into blocks and tells what each needs", async
     if (before) await api("put", "/admin/smart_view", before);
     if (runnerId) await api("delete", `/runners/${runnerId}`);
     await remove();
+    if (patId) await api("delete", `/admin/users/${patId}`);
   }
 });
