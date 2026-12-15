@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT t.id AS tid, t.user_id, t.name AS token_name, t.token_prefix, t.scopes, t.expires_at, t.revoked, t.revoked_at, t.last_used_at, t.created_at AS token_created_at,\n                  t.mcp_used_at, u.id, u.username, u.email, u.name, u.user_type, u.is_admin, u.is_external, u.state, u.namespace_id,\n                  u.totp_enabled, u.security_keys_enabled, u.created_at, u.email_verified_at, u.unconfirmed_email, u.avatar_at\n             FROM personal_access_tokens t JOIN users u ON u.id = t.user_id\n            WHERE t.token_hash = $1 AND NOT t.revoked AND (t.expires_at IS NULL OR t.expires_at > now())",
+  "query": "SELECT t.id AS tid, t.user_id, t.name AS token_name, t.token_prefix, t.scopes, t.expires_at, t.revoked, t.revoked_at, t.last_used_at, t.created_at AS token_created_at,\n                  t.mcp_used_at, coalesce(t.expires_at <= now(), false) AS \"expired!\", u.id, u.username, u.email, u.name, u.user_type, u.is_admin, u.is_external, u.state, u.namespace_id,\n                  u.totp_enabled, u.security_keys_enabled, u.created_at, u.email_verified_at, u.unconfirmed_email, u.avatar_at\n             FROM personal_access_tokens t JOIN users u ON u.id = t.user_id\n            WHERE t.token_hash = $1",
   "describe": {
     "columns": [
       {
@@ -126,6 +126,12 @@
       },
       {
         "ordinal": 11,
+        "name": "expired!",
+        "type_info": "Bool",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 12,
         "name": "id",
         "type_info": "Int8",
         "origin": {
@@ -136,7 +142,7 @@
         }
       },
       {
-        "ordinal": 12,
+        "ordinal": 13,
         "name": "username",
         "type_info": "Text",
         "origin": {
@@ -147,7 +153,7 @@
         }
       },
       {
-        "ordinal": 13,
+        "ordinal": 14,
         "name": "email",
         "type_info": "Text",
         "origin": {
@@ -158,7 +164,7 @@
         }
       },
       {
-        "ordinal": 14,
+        "ordinal": 15,
         "name": "name",
         "type_info": "Text",
         "origin": {
@@ -169,7 +175,7 @@
         }
       },
       {
-        "ordinal": 15,
+        "ordinal": 16,
         "name": "user_type",
         "type_info": "Text",
         "origin": {
@@ -180,7 +186,7 @@
         }
       },
       {
-        "ordinal": 16,
+        "ordinal": 17,
         "name": "is_admin",
         "type_info": "Bool",
         "origin": {
@@ -191,7 +197,7 @@
         }
       },
       {
-        "ordinal": 17,
+        "ordinal": 18,
         "name": "is_external",
         "type_info": "Bool",
         "origin": {
@@ -202,7 +208,7 @@
         }
       },
       {
-        "ordinal": 18,
+        "ordinal": 19,
         "name": "state",
         "type_info": "Text",
         "origin": {
@@ -213,7 +219,7 @@
         }
       },
       {
-        "ordinal": 19,
+        "ordinal": 20,
         "name": "namespace_id",
         "type_info": "Int8",
         "origin": {
@@ -224,7 +230,7 @@
         }
       },
       {
-        "ordinal": 20,
+        "ordinal": 21,
         "name": "totp_enabled",
         "type_info": "Bool",
         "origin": {
@@ -235,7 +241,7 @@
         }
       },
       {
-        "ordinal": 21,
+        "ordinal": 22,
         "name": "security_keys_enabled",
         "type_info": "Bool",
         "origin": {
@@ -246,7 +252,7 @@
         }
       },
       {
-        "ordinal": 22,
+        "ordinal": 23,
         "name": "created_at",
         "type_info": "Timestamptz",
         "origin": {
@@ -257,7 +263,7 @@
         }
       },
       {
-        "ordinal": 23,
+        "ordinal": 24,
         "name": "email_verified_at",
         "type_info": "Timestamptz",
         "origin": {
@@ -268,7 +274,7 @@
         }
       },
       {
-        "ordinal": 24,
+        "ordinal": 25,
         "name": "unconfirmed_email",
         "type_info": "Text",
         "origin": {
@@ -279,7 +285,7 @@
         }
       },
       {
-        "ordinal": 25,
+        "ordinal": 26,
         "name": "avatar_at",
         "type_info": "Timestamptz",
         "origin": {
@@ -307,6 +313,7 @@
       true,
       false,
       true,
+      null,
       false,
       false,
       false,
@@ -324,5 +331,5 @@
       true
     ]
   },
-  "hash": "59dc16ade0447f74207f2092d65e9f39d12e9bc14213b275fc21bed3e58fbdc1"
+  "hash": "1e81b96b4338d880b6af47072f5d6b3290c5edd18a5c6735154bf1f682bbffad"
 }

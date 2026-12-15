@@ -16,6 +16,61 @@ async fn token(c: &Client, name: &str, scopes: &[&str]) -> String {
 }
 
 #[sqlx::test(migrator = "forgust_db::MIGRATOR")]
+async fn refused_personal_tokens_keep_oauth_discovery_and_are_audited(pool: sqlx::PgPool) {
+    let srv = TestServer::start(pool).await;
+    let owner = srv.user("olivia", false).await;
+    let user_id = srv.user_id("olivia").await;
+    let initialize = json!({ "jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {} });
+    let revoked = owner.ok_post("/api/v1/user/tokens", json!({ "name": "revoked", "scopes": ["mcp"] })).await;
+    let expired = owner.ok_post("/api/v1/user/tokens", json!({ "name": "expired", "scopes": ["mcp"] })).await;
+    let revoked_id = revoked["id"].as_i64().unwrap();
+    let expired_id = expired["id"].as_i64().unwrap();
+    assert_eq!(owner.delete(&format!("/api/v1/user/tokens/{revoked_id}")).await.0, 200);
+    sqlx::query("UPDATE personal_access_tokens SET expires_at = now() - interval '1 minute' WHERE id = $1")
+        .bind(expired_id)
+        .execute(&srv.state.db)
+        .await
+        .unwrap();
+
+    let revoked_secret = revoked["token"].as_str().unwrap();
+    let rest = Client::with_token(&srv.base, revoked_secret);
+    assert_eq!(rest.get("/api/v1/user/tokens/self").await.0, 401);
+
+    let metadata = format!("Bearer resource_metadata=\"{}/.well-known/oauth-protected-resource/api/v4/mcp\"", srv.base);
+    for (token, reason) in [(&revoked, "revoked"), (&expired, "expired")] {
+        let response = Mcp::new(&srv, token["token"].as_str()).raw(initialize.clone()).await;
+        assert_eq!(response.status(), 401);
+        let message = format!("token {reason}");
+        assert_eq!(
+            response.headers()["www-authenticate"].to_str().unwrap(),
+            format!("{metadata}, error=\"invalid_token\", error_description=\"{message}\"")
+        );
+        assert_eq!(response.json::<Value>().await.unwrap(), json!({ "error": "invalid_token", "error_description": message }));
+    }
+
+    // Blocked owners and unknown tokens retain the generic refusal.
+    forgust_db::users::set_state(&srv.state.db, user_id, "blocked").await.unwrap();
+    for secret in [revoked_secret, &format!("{}never-issued", forgust_server::crypto::prefix::PERSONAL)] {
+        let response = Mcp::new(&srv, Some(secret)).raw(initialize.clone()).await;
+        assert_eq!(response.status(), 401);
+        assert_eq!(response.headers()["www-authenticate"].to_str().unwrap(), metadata);
+        assert_eq!(response.json::<Value>().await.unwrap()["error_description"], "invalid or expired token");
+    }
+    let (status, body) = rest.get("/api/v1/user/tokens/self").await;
+    assert_eq!((status, body["error"].as_str()), (401, Some("unauthorized")));
+
+    // REST and MCP share a throttle for the same token and reason.
+    let events = srv.audit_events("token_refused").await;
+    assert_eq!(
+        events,
+        [
+            ("anonymous".into(), Some(user_id), json!({ "reason": "revoked", "token_id": revoked_id })),
+            ("anonymous".into(), Some(user_id), json!({ "reason": "expired", "token_id": expired_id })),
+        ]
+    );
+}
+
+#[sqlx::test(migrator = "forgust_db::MIGRATOR")]
 async fn tools_act_as_the_token_user(pool: sqlx::PgPool) {
     let srv = TestServer::start(pool).await;
     let admin = srv.user("root", true).await;

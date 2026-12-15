@@ -447,6 +447,51 @@ pub async fn list_tokens(State(state): State<AppState>, SignedIn(u, _): SignedIn
     Ok(Json(forgust_db::tokens::list_pats(&state.db, u.id).await?))
 }
 
+/// A personal access token describing itself: what its holder may want to
+/// check (the owner's list says more: archive dates, OAuth refresh).
+#[derive(Serialize, utoipa::ToSchema)]
+pub struct SelfToken {
+    pub id: i64,
+    pub user_id: i64,
+    pub name: String,
+    /// The secret's first characters (`fgpat-` and 8 more); None for tokens made before it was kept.
+    pub token_prefix: Option<String>,
+    pub scopes: Vec<String>,
+    pub expires_at: Option<chrono::DateTime<chrono::Utc>>,
+    /// The last use before this request.
+    pub last_used_at: Option<chrono::DateTime<chrono::Utc>>,
+    pub created_at: chrono::DateTime<chrono::Utc>,
+    /// Always false: a revoked token gets a 401 here (kept for GitLab's shape).
+    pub revoked: bool,
+}
+
+/// The personal access token this request is made with: its name, scopes,
+/// expiry and last use before this request (GitLab's `personal_access_tokens/self`). Any scope
+/// may ask, so a CI script with a `read_repository` token can warn before it
+/// expires; a browser session has no token to describe.
+#[utoipa::path(
+    get, path = "/api/v1/user/tokens/self", tag = "user",
+    responses(
+        (status = 200, body = SelfToken),
+        (status = 400, description = "The request was made without a personal access token"),
+        (status = 401, description = "Authentication required. A revoked or expired personal access token returns invalid_token.",
+            body = crate::error::ErrorBody, headers(("WWW-Authenticate" = String, description = "Bearer challenge for a revoked or expired token")))
+    )
+)]
+pub(crate) async fn token_self(crate::auth::PersonalToken(t): crate::auth::PersonalToken) -> Json<SelfToken> {
+    Json(SelfToken {
+        id: t.id,
+        user_id: t.user_id,
+        name: t.name,
+        token_prefix: t.token_prefix,
+        scopes: t.scopes,
+        expires_at: t.expires_at,
+        last_used_at: t.last_used_at,
+        created_at: t.created_at,
+        revoked: t.revoked,
+    })
+}
+
 /// Create a personal access token, shown this once (needs a signed-in browser session of the account and, with email on, a confirmed address); `admin_mode` is for administrators.
 #[utoipa::path(post, path = "/api/v1/user/tokens", request_body = CreateToken, responses((status = 200, body = NewToken)), tag = "user")]
 pub async fn create_token(

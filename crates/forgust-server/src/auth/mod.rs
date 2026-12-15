@@ -173,32 +173,83 @@ impl Principal {
 
 /// Resolve a token presented as a password or bearer token.
 pub async fn principal_from_token(state: &AppState, token: &str) -> Result<Option<Principal>, ApiError> {
+    Ok(match resolve_token(state, token).await? {
+        Resolved::Live(p, _) => Some(p),
+        Resolved::Refused(_) | Resolved::Unknown => None,
+    })
+}
+
+/// What a presented token turned out to be.
+#[allow(clippy::large_enum_variant)] // one per request, matched at once
+pub(crate) enum Resolved {
+    /// It works; a personal access token comes with its row, as it was before
+    /// this use was recorded.
+    Live(Principal, Option<forgust_db::tokens::AccessToken>),
+    /// A personal access token of an active account, revoked or expired: its
+    /// holder knows it was real, so the 401 may say why ([`Refusal::reason`]).
+    Refused(Refusal),
+    /// Never issued, deleted, of a blocked account: nothing to say.
+    Unknown,
+}
+
+pub(crate) struct Refusal {
+    token_id: i64,
+    user_id: i64,
+    revoked: bool,
+}
+
+impl Refusal {
+    /// Why, for the 401 (`token revoked`, `token expired`), recorded against the
+    /// token's owner (throttled): a revoked token still in use may have leaked.
+    pub(crate) async fn reason(&self, state: &AppState, ip: Option<&str>) -> &'static str {
+        let (reason, message) = if self.revoked { ("revoked", "token revoked") } else { ("expired", "token expired") };
+        let details = serde_json::json!({ "reason": reason, "token_id": self.token_id });
+        crate::services::audit_throttled(state, &Principal::Anonymous, "token_refused", Some(("user", self.user_id)), details, ip).await;
+        message
+    }
+}
+
+pub(crate) async fn resolve_token(state: &AppState, token: &str) -> Result<Resolved, ApiError> {
     let hash = crypto::token_hash(token);
     if token.starts_with(crypto::prefix::PERSONAL) {
         if let Some((t, user)) = forgust_db::tokens::find_pat_with_user(&state.db, &hash).await? {
             if !user.is_active() {
-                return Ok(None);
+                return Ok(Resolved::Unknown);
+            }
+            if t.revoked || t.expired {
+                return Ok(Resolved::Refused(Refusal { token_id: t.id, user_id: t.user_id, revoked: t.revoked }));
             }
             // a write only when the last use is a minute old (as the query checks too)
             if t.last_used_at.is_none_or(|at| chrono::Utc::now() - at > chrono::Duration::minutes(1)) {
                 forgust_db::tokens::touch_pat(&state.db, t.id).await?;
             }
-            return Ok(Some(Principal::User { user, scopes: Some(t.scopes) }));
+            return Ok(Resolved::Live(Principal::User { user, scopes: Some(t.scopes.clone()) }, Some(t)));
         }
     } else if token.starts_with(crypto::prefix::DEPLOY) {
         if let Some(t) = forgust_db::tokens::find_deploy_token(&state.db, &hash).await? {
-            return Ok(Some(Principal::DeployToken { token: t }));
+            return Ok(Resolved::Live(Principal::DeployToken { token: t }, None));
         }
     } else if token.starts_with(crypto::prefix::JOB)
         && let Some((t, user)) = forgust_db::tokens::find_job_token(&state.db, &hash).await?
     {
         // the job acts as its user: a blocked user's jobs lose access too
         if !user.is_active() {
-            return Ok(None);
+            return Ok(Resolved::Unknown);
         }
-        return Ok(Some(Principal::Job { token_id: t.id, project_id: t.project_id, user }));
+        return Ok(Resolved::Live(Principal::Job { token_id: t.id, project_id: t.project_id, user }, None));
     }
-    Ok(None)
+    Ok(Resolved::Unknown)
+}
+
+/// The 401 for a token that did not resolve, saying why when it may.
+async fn token_rejection(state: &AppState, parts: &Parts, resolved: Resolved) -> ApiError {
+    match resolved {
+        Resolved::Refused(r) => {
+            let ip = ClientIp::of(state, &parts.headers, &parts.extensions).text();
+            ApiError::TokenRefused(r.reason(state, ip.as_deref()).await)
+        }
+        Resolved::Live(..) | Resolved::Unknown => ApiError::Unauthorized,
+    }
 }
 
 /// Sent by the web app on requests made within a minute of the person's last
@@ -217,6 +268,7 @@ fn header_token(headers: &axum::http::HeaderMap) -> Option<&str> {
         .get("private-token")
         .and_then(|v| v.to_str().ok())
         .or_else(|| headers.get(axum::http::header::AUTHORIZATION).and_then(|v| v.to_str().ok()).and_then(|v| v.strip_prefix("Bearer ")))
+        .map(str::trim)
 }
 
 enum Credential {
@@ -229,8 +281,10 @@ async fn identify(parts: &Parts, state: &AppState) -> Result<Option<Credential>,
         return Ok(Some(Credential::Token(p.clone())));
     }
     if let Some(token) = header_token(&parts.headers) {
-        let p = principal_from_token(state, token.trim()).await?.ok_or(ApiError::Unauthorized)?;
-        return Ok(Some(Credential::Token(p)));
+        return match resolve_token(state, token).await? {
+            Resolved::Live(p, _) => Ok(Some(Credential::Token(p))),
+            other => Err(token_rejection(state, parts, other).await),
+        };
     }
     let jar = CookieJar::from_headers(&parts.headers);
     if let Some(c) = session_cookie(&state.cfg, &jar)
@@ -347,6 +401,27 @@ impl FromRequestParts<AppState> for SignedIn {
         match p.direct_user() {
             Some(u) => Ok(SignedIn(u.clone(), p)),
             None => Err(ApiError::Unauthorized),
+        }
+    }
+}
+
+/// Extractor for the route where a personal access token describes itself:
+/// its row, whatever its scopes (it reads only about itself). A browser
+/// session has no token to describe (400); no credentials at all is a 401.
+pub struct PersonalToken(pub forgust_db::tokens::AccessToken);
+
+impl FromRequestParts<AppState> for PersonalToken {
+    type Rejection = ApiError;
+
+    async fn from_request_parts(parts: &mut Parts, state: &AppState) -> Result<Self, Self::Rejection> {
+        let not_one = || ApiError::bad("this request is not made with a personal access token");
+        let Some(token) = header_token(&parts.headers) else {
+            return Err(if identify(parts, state).await?.is_some() { not_one() } else { ApiError::Unauthorized });
+        };
+        match resolve_token(state, token).await? {
+            Resolved::Live(_, Some(t)) => Ok(PersonalToken(t)),
+            Resolved::Live(_, None) => Err(not_one()),
+            other => Err(token_rejection(state, parts, other).await),
         }
     }
 }
