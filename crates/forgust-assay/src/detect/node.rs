@@ -5,6 +5,7 @@ use serde_json::Value;
 
 use super::{Ctx, Draft, To, described, dir_of, join};
 use crate::model::{Certainty, Kind, LinkKind, Role};
+use crate::yaml;
 
 /// Packages a web front end is built with.
 const FRONTENDS: &[&str] = &[
@@ -29,6 +30,17 @@ const SECTIONS: &[&str] = &["dependencies", "devDependencies", "peerDependencies
 /// The fields that say what another package imports from it.
 const ENTRIES: &[&str] = &["main", "module", "exports", "types", "typings"];
 
+/// Whether a pnpm-workspace.yaml gathers packages other than the one in its folder: its `packages`,
+/// unless they name that folder, `.` (saleor-dashboard lists only `.`, its app at the top). Without
+/// `packages` it holds only pnpm's settings, which pnpm 10 keeps there. One that does not parse is
+/// taken to gather, as before.
+fn pnpm_gathers(text: &str) -> bool {
+    match yaml::parse(text) {
+        Ok(v) => v.get("packages").is_some_and(|ps| !yaml::strings(Some(ps)).iter().any(|p| matches!(p.as_str(), "." | "./"))),
+        Err(_) => true,
+    }
+}
+
 pub(super) fn detect(cx: &mut Ctx) {
     for path in cx.named("package.json") {
         let Some(text) = cx.read(path) else { continue };
@@ -40,9 +52,12 @@ pub(super) fn detect(cx: &mut Ctx) {
             }
         };
         // a workspace's root (npm, Yarn, pnpm, Lerna): it gathers packages, it is none, unless
-        // it says it is published
+        // it says it is published, or is one of pnpm's (one it cannot read is taken to gather)
         let dir = dir_of(path);
-        let gathers = pkg.get("workspaces").is_some() || ["pnpm-workspace.yaml", "lerna.json"].iter().any(|f| cx.exists(&join(&dir, f)));
+        let pnpm = join(&dir, "pnpm-workspace.yaml");
+        let gathers = pkg.get("workspaces").is_some()
+            || (cx.exists(&pnpm) && cx.read(&pnpm).is_none_or(|t| pnpm_gathers(&t)))
+            || cx.exists(&join(&dir, "lerna.json"));
         if gathers && pkg.get("private").and_then(Value::as_bool) != Some(false) {
             continue;
         }

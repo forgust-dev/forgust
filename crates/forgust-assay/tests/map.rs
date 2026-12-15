@@ -296,7 +296,7 @@ fn says_what_it_reads() {
     for path in ["Cargo.toml", "web/package.json", "Dockerfile", "deploy/api.Dockerfile", "compose.yaml", ".gitlab-ci.yml"] {
         assert!(forgust_assay::reads(path), "{path}");
     }
-    for path in [".github/workflows/ci.yml", ".github/CODEOWNERS", "assay.toml", "py/pyproject.toml", "go.mod"] {
+    for path in [".github/workflows/ci.yml", ".github/CODEOWNERS", "assay.toml", "py/pyproject.toml", "go.mod", "pnpm-workspace.yaml"] {
         assert!(forgust_assay::reads(path), "{path}");
     }
     for path in [
@@ -380,6 +380,31 @@ fn follows_what_assay_toml_corrects() {
 
     // Eve opted out under one of her addresses: she is left out under both
     assert_eq!(block("d").people.iter().map(|p| p.name.as_str()).collect::<Vec<_>>(), ["Ada"]);
+}
+
+/// A pnpm-workspace.yaml makes its folder a workspace's root, which only gathers packages, when it
+/// lists others: without `packages` it holds a lone package's settings (pnpm 10 keeps them there),
+/// and saleor-dashboard's lists only `.`, its app at the top. That package is a block.
+#[test]
+fn a_package_at_the_top_of_its_own_pnpm_workspace_is_a_block() {
+    let blocks = |workspace: &str| -> Vec<String> {
+        let files: &[(&str, &str)] = &[
+            ("package.json", r#"{"name": "dashboard", "dependencies": {"react": "19"}}"#),
+            ("pnpm-workspace.yaml", workspace),
+            ("src/index.tsx", "export {};\n"),
+        ];
+        let map = forgust_assay::map_snapshot(&Snapshot {
+            name: "pnpm".to_string(),
+            files: files.iter().map(|(p, _)| p.to_string()).collect(),
+            texts: files.iter().filter(|(p, _)| forgust_assay::reads(p)).map(|(p, t)| (p.to_string(), t.to_string())).collect(),
+            ..Default::default()
+        })
+        .unwrap();
+        map.blocks.iter().map(|b| b.id.clone()).collect()
+    };
+    assert_eq!(blocks("shamefullyHoist: true\nminimumReleaseAge: 30240\n"), ["dashboard"], "its settings only");
+    assert_eq!(blocks("shamefullyHoist: true\npackages:\n  - \".\"\nrecursiveInstall: false\n"), ["dashboard"], "itself only");
+    assert!(blocks("packages:\n  - packages/*\n").is_empty(), "the root of its packages, which gathers them");
 }
 
 /// What each block is for, in a line: its manifest's, else assay.toml's.
