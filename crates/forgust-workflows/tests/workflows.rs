@@ -1227,3 +1227,29 @@ fn regexes_in_if() {
     let e = plan(&wf, &push("main")).unwrap_err().to_string();
     assert!(e.contains("decided when the pipeline is created"), "{e}");
 }
+
+#[test]
+fn job_paths() {
+    let wf = ok(r#"
+on: push
+defaults: { image: alpine }
+jobs:
+  web: { paths: ["web/**"], steps: [{ run: npm test }] }
+  server: { paths-ignore: ["web/**", "**/*.md"], steps: [{ run: cargo test }] }
+  e2e: { needs: [web, server], steps: [{ run: x }] }
+  lint: { needs: [{ job: web, optional: true }], steps: [{ run: x }] }
+"#);
+    let changed = |files: &[&str]| {
+        let r = GitRef::Branch("main".into());
+        let mut c = push("main");
+        c.event = Event::Push { git_ref: r, changed: Some(files.iter().map(|f| f.to_string()).collect()) };
+        names(&plan(&wf, &c).unwrap_or_else(|e| panic!("{e}"))).into_iter().map(String::from).collect::<Vec<_>>()
+    };
+    assert_eq!(changed(&["web/app.ts"]), ["web", "lint"], "server skipped, so e2e too");
+    assert_eq!(changed(&["src/main.rs", "README.md"]), ["server", "lint"]);
+    assert_eq!(changed(&["web/a.ts", "src/b.rs"]), ["web", "server", "e2e", "lint"]);
+    // not known (a new branch, a tag, a manual run): every job
+    assert_eq!(names(&plan(&wf, &push("main")).unwrap()), ["web", "server", "e2e", "lint"]);
+    let e = errs("on: push\ndefaults: { image: alpine }\njobs:\n  t: { changes: [a], steps: [{ run: x }] }\n");
+    assert!(e.to_string().contains("use `paths:`"), "{e}");
+}

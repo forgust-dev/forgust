@@ -965,6 +965,10 @@ pub fn plan(wf: &Workflow, ctx: &Context) -> Result<Vec<PlannedJob>, Errors> {
     let mut uploads: std::collections::HashMap<String, Vec<String>> = std::collections::HashMap::new();
     let mut out: Vec<PlannedJob> = Vec::new();
     for job in order {
+        // its paths let none of the changed files through: like a false `if:`
+        if !crate::trigger::paths_ok(job.paths.as_deref(), job.paths_ignore.as_deref(), ctx.event.changed()) {
+            continue;
+        }
         let combos: Vec<Option<Vec<(String, String)>>> = match &job.matrix {
             None => vec![None],
             Some(m) => match expand(m) {

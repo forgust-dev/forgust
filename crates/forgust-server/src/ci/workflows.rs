@@ -196,14 +196,15 @@ fn event_name(source: &str, tag: bool) -> Option<&'static str> {
     })
 }
 
+/// Whether a filter of the workflow or of one of its jobs needs the changed files.
 fn uses_paths(wf: &Workflow, event: &Event) -> bool {
-    match event {
-        Event::Push { git_ref: GitRef::Branch(_), .. } => {
-            wf.on.push.as_ref().is_some_and(|f| f.paths.is_some() || f.paths_ignore.is_some())
-        }
-        Event::MergeRequest { .. } => wf.on.merge_request.as_ref().is_some_and(|f| f.paths.is_some() || f.paths_ignore.is_some()),
-        _ => false,
-    }
+    let filters = |paths: &Option<Vec<String>>, ignore: &Option<Vec<String>>| paths.is_some() || ignore.is_some();
+    let workflow = match event {
+        Event::Push { git_ref: GitRef::Branch(_), .. } => wf.on.push.as_ref().is_some_and(|f| filters(&f.paths, &f.paths_ignore)),
+        Event::MergeRequest { .. } => wf.on.merge_request.as_ref().is_some_and(|f| filters(&f.paths, &f.paths_ignore)),
+        _ => return false,
+    };
+    workflow || wf.jobs.values().any(|j| filters(&j.paths, &j.paths_ignore))
 }
 
 /// The pipelines of the triggered workflows. Forgust's own (`t.config`): its

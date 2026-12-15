@@ -855,3 +855,33 @@ async fn manual_confirmation_of_a_workflow_job(pool: sqlx::PgPool) {
     let job = owner.ok_get(&format!("/api/v1/projects/{project}/jobs/{id}")).await;
     assert_eq!((job["status"].as_str(), job["manual_confirmation"].as_str()), (Some("manual"), Some("Deploy to production?")), "{job}");
 }
+
+/// A job's `paths:`: planned only when the push changed a file they let
+/// through; a branch's first push has no changes to compare, so all run.
+#[sqlx::test(migrator = "forgust_db::MIGRATOR")]
+async fn job_paths_of_a_push(pool: sqlx::PgPool) {
+    let srv = TestServer::start(pool).await;
+    let owner = srv.user("alice", false).await;
+    let (project, ..) = project_runner(&owner, "forgust").await;
+    let work = srv.work_dir("app");
+    must(git(&work, &["init", "-q", "-b", "main"]).await);
+    let ci = "on: push\ndefaults: { image: alpine }\njobs:\n  web: { paths: [\"web/**\"], steps: [{ run: x }] }\n  docs: { paths: [\"**/*.md\"], steps: [{ run: x }] }\n";
+    commit_file(&work, ".forgust/workflows/ci.yml", ci, "ci").await;
+    let url = srv.http_url("alice", "alice/app");
+    must(git(&work, &["push", "-q", &url, "main"]).await);
+    wait_jobs(&srv.state).await;
+    commit_file(&work, "web/app.ts", "x\n", "web").await;
+    must(git(&work, &["push", "-q", &url, "main"]).await);
+    wait_jobs(&srv.state).await;
+    let jobs: Vec<(i64, String)> =
+        sqlx::query_as("SELECT pipeline_id, name FROM ci_builds WHERE project_id = $1 ORDER BY pipeline_id, name")
+            .bind(project)
+            .fetch_all(&srv.state.db)
+            .await
+            .unwrap();
+    let first = jobs[0].0;
+    let of =
+        |first_push: bool| -> Vec<&str> { jobs.iter().filter(|(p, _)| (*p == first) == first_push).map(|(_, n)| n.as_str()).collect() };
+    assert_eq!(of(true), ["docs", "web"], "{jobs:?}");
+    assert_eq!(of(false), ["web"], "{jobs:?}");
+}

@@ -160,6 +160,10 @@ pub struct Job {
     /// `if:` was false): `{ job: lint, optional: true }`.
     pub needs_optional: Vec<String>,
     pub condition: Option<Condition>,
+    /// `paths:` / `paths-ignore:`: planned only when the push or merge
+    /// request changed a file they let through (GitLab's `rules:changes`).
+    pub paths: Option<Vec<String>>,
+    pub paths_ignore: Option<Vec<String>>,
     pub when: JobWhen,
     pub allow_failure: AllowFailure,
     pub timeout_secs: Option<u64>,

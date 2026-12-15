@@ -769,6 +769,8 @@ impl Reader {
                 "name",
                 "needs",
                 "if",
+                "paths",
+                "paths-ignore",
                 "when",
                 "start-in",
                 "allow-failure",
@@ -809,6 +811,7 @@ impl Reader {
                 ("stage", "there are no stages: order jobs with `needs:`"),
                 ("variables", "use `env:`"),
                 ("tags", "use `runs-on:`"),
+                ("changes", "use `paths:` (and `paths-ignore:`)"),
                 ("manual_confirmation", "write `manual-confirmation`"),
                 ("resource_group", "use `concurrency: { group: NAME }`"),
                 ("resource-group", "use `concurrency: { group: NAME }`"),
@@ -841,6 +844,9 @@ impl Reader {
             }
         }
         let condition = get(m, "if").and_then(|v| self.condition(v, &join(path, "if"), true));
+        self.exclusive(m, path, "paths", "paths-ignore");
+        let paths = self.patterns(m, "paths", path);
+        let paths_ignore = self.patterns(m, "paths-ignore", path);
 
         let start_in = get(m, "start-in").and_then(|v| self.duration_secs(v, &join(path, "start-in")));
         let mut when = JobWhen::OnSuccess;
@@ -996,6 +1002,8 @@ impl Reader {
             needs,
             needs_no_artifacts,
             needs_optional,
+            paths,
+            paths_ignore,
             condition,
             when,
             allow_failure,

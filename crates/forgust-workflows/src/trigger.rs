@@ -70,6 +70,14 @@ pub enum Event {
 }
 
 impl Event {
+    /// The files a push or merge request changed, when they were read.
+    pub fn changed(&self) -> Option<&[String]> {
+        match self {
+            Event::Push { changed, .. } | Event::MergeRequest { changed, .. } => changed.as_deref(),
+            _ => None,
+        }
+    }
+
     /// The `event` expressions see.
     pub fn name(&self) -> &'static str {
         match self {
@@ -167,7 +175,7 @@ fn matches_list(patterns: &[String], s: &str) -> bool {
     Patterns::new(patterns).is_match(s)
 }
 
-fn paths_ok(paths: Option<&[String]>, ignore: Option<&[String]>, changed: Option<&[String]>) -> bool {
+pub(crate) fn paths_ok(paths: Option<&[String]>, ignore: Option<&[String]>, changed: Option<&[String]>) -> bool {
     let Some(changed) = changed else { return true };
     match (paths, ignore) {
         (Some(p), _) => {
