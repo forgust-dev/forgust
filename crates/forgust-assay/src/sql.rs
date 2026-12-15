@@ -19,6 +19,9 @@ pub(crate) struct Reading {
     pub(crate) effects: Vec<Effect>,
     pub(crate) unread: usize,
     pub(crate) digest: u64,
+    /// Its tool knows it by its whole name, not its version alone, as its marks tell
+    /// (sql-migrate's, node-pg-migrate's): renamed, it is another.
+    pub(crate) by_name: bool,
 }
 
 /// A migration past this size is not read: it holds data more than a schema.
@@ -41,7 +44,7 @@ pub(crate) fn decode(bytes: &[u8]) -> String {
 /// A migration whose text assay could not have (a link): one statement not read, and a digest of
 /// its path, so that it is not taken for another.
 pub(crate) fn unreadable(path: &str) -> Reading {
-    Reading { effects: Vec::new(), unread: 1, digest: hash_of(("unreadable", path)) }
+    Reading { unread: 1, digest: hash_of(("unreadable", path)), ..Default::default() }
 }
 
 fn hash_of(v: impl Hash) -> u64 {
@@ -50,11 +53,17 @@ fn hash_of(v: impl Hash) -> u64 {
     h.finish()
 }
 
-/// A migration's reading, its part that migrates up only: goose's and dbmate's files end with
-/// the part that undoes it.
+/// A migration's reading, its part that migrates up only: goose's, dbmate's, sql-migrate's,
+/// node-pg-migrate's and tern's files end with the part that undoes it.
 pub(crate) fn read(text: &str) -> Reading {
-    static DOWN: LazyLock<Regex> =
-        LazyLock::new(|| Regex::new(r"(?im)^[ \t]*--[ \t]*(?:\+goose[ \t]+down|migrate:down)\b").expect("valid"));
+    static DOWN: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(concat!(
+            r"(?im)^[ \t]*--[ \t]*(?:\+goose[ \t]+down|migrate:down|\+migrate[ \t]+down)\b",
+            r"|^[ \t]*--[ \t]*down[ \t]+migration[ \t]*$",
+            r"|^[ \t]*----[ \t]*create[ \t]+above[ \t]*/[ \t]*drop[ \t]+below\b",
+        ))
+        .expect("valid")
+    });
     // a byte order mark is no statement's; a checkout's line ends (`eol=crlf`) are the commit's
     let text = text.strip_prefix('\u{feff}').unwrap_or(text);
     let lf;
@@ -64,12 +73,24 @@ pub(crate) fn read(text: &str) -> Reading {
     } else {
         text
     };
+    static BY_NAME: LazyLock<Regex> =
+        LazyLock::new(|| Regex::new(r"(?im)^[ \t]*--[ \t]*(?:\+migrate[ \t]+up\b|up[ \t]+migration[ \t]*$)").expect("valid"));
+    let by_name = BY_NAME.is_match(text);
     let up = DOWN.find(text).map_or(text, |m| &text[..m.start()]);
     if up.len() > MAX_BYTES {
-        return Reading { effects: Vec::new(), unread: 1, digest: hash_of(up) };
+        return Reading { unread: 1, digest: hash_of(up), by_name, ..Default::default() };
     }
-    let (statements, digest, unended) = scan(up);
-    let mut out = Reading { digest, ..Default::default() };
+    let mut scanned = scan(up, true);
+    // a backslash escapes a quote in MySQL's strings, not in the standard's (Postgres', SQLite's,
+    // SQL Server's): a text whose strings only close if it does not is read so
+    if scanned.2 {
+        let literal = scan(up, false);
+        if !literal.2 {
+            scanned = literal;
+        }
+    }
+    let (statements, digest, unended) = scanned;
+    let mut out = Reading { digest, by_name, ..Default::default() };
     // a string or a name never closed runs to the end: the statement it starts is not read
     let ended = statements.len().saturating_sub(usize::from(unended));
     for s in &statements[..ended] {
@@ -100,8 +121,9 @@ struct Statement {
 
 /// The statements of a migration's text, a digest of what they say (comments out, spaces made
 /// one, capitals outside quotes and strings left aside), and whether its last statement runs to
-/// the end in a string, a quoted name or a body never closed.
-fn scan(text: &str) -> (Vec<Statement>, u64, bool) {
+/// the end in a string, a quoted name or a body never closed. A backslash escapes in its strings
+/// if `escapes` (MySQL's), else only in Postgres' `E''`.
+fn scan(text: &str, escapes: bool) -> (Vec<Statement>, u64, bool) {
     let b = text.as_bytes();
     let mut out = Vec::new();
     let mut digest = String::new();
@@ -138,12 +160,29 @@ fn scan(text: &str) -> (Vec<Statement>, u64, bool) {
             i += 1;
             continue;
         }
+        let at_line = std::mem::take(&mut line_start);
         // MySQL's `DELIMITER $$`: a line of its own, between two statements (not a column so named)
-        if std::mem::take(&mut line_start)
+        if at_line
             && shape.is_empty()
             && let Some((d, next)) = delimiter_line(text, i)
         {
             delimiter = d;
+            i = next;
+            line_start = true;
+            continue;
+        }
+        // SQL Server's `GO`: a line of its own, out of any parenthesis, that ends a batch and the
+        // statement in it (a routine's body too)
+        if at_line
+            && let Some(next) = go_line(text, i)
+            && shape.matches('(').count() <= shape.matches(')').count()
+        {
+            put(&mut digest, ";");
+            let s = Statement { shape: std::mem::take(&mut shape).trim().to_string(), strings: std::mem::take(&mut strings) };
+            ended(s, &mut open, &mut out);
+            if let Some(o) = open.take() {
+                out.push(whole(o.parts));
+            }
             i = next;
             line_start = true;
             continue;
@@ -195,7 +234,10 @@ fn scan(text: &str) -> (Vec<Statement>, u64, bool) {
         }
         match c {
             b'\'' => {
-                let (end, closed) = string_end(b, i).map_or((b.len(), false), |e| (e, true));
+                let word = |x: u8| x.is_ascii_alphanumeric() || x == b'_' || x >= 0x80;
+                let e = i > 0 && b[i - 1].eq_ignore_ascii_case(&b'e') && (i < 2 || !word(b[i - 2]));
+                let end = if escapes || e { string_end(b, i) } else { quoted_end(b, i, b'\'') };
+                let (end, closed) = end.map_or((b.len(), false), |e| (e, true));
                 unended |= !closed;
                 strings.push(text[i + 1..if closed { end - 1 } else { end }].to_string());
                 shape.push_str("''");
@@ -240,6 +282,17 @@ fn delimiter_line(text: &str, at: usize) -> Option<(String, usize)> {
     }
     let d = rest.split_whitespace().next()?;
     Some((d.to_string(), (line_end + 1).min(text.len())))
+}
+
+/// A line that is SQL Server's `GO` (`GO 5` runs the batch five times), from `at`, its first
+/// character: where the next line starts.
+fn go_line(text: &str, at: usize) -> Option<usize> {
+    let line_end = text[at..].find('\n').map_or(text.len(), |n| at + n);
+    let line = text[at..line_end].split("--").next().unwrap_or("").trim_end();
+    let rest = line.get(..2).filter(|w| w.eq_ignore_ascii_case("go")).map(|_| &line[2..])?;
+    let count = rest.trim_start();
+    let counted = rest.starts_with([' ', '\t']) && count.bytes().all(|b| b.is_ascii_digit());
+    (rest.is_empty() || counted).then_some((line_end + 1).min(text.len()))
 }
 
 /// Where a string starting at `at` (its quote) ends, past its closing quote: a quote doubled,
@@ -291,6 +344,19 @@ struct Open {
 
 /// A statement ended by its delimiter: one of its own, or the next part of one whose body runs
 /// over several, until its `END`.
+/// A body's statements as one.
+fn whole(parts: Vec<Statement>) -> Statement {
+    let mut whole = Statement { shape: String::new(), strings: Vec::new() };
+    for (i, p) in parts.into_iter().enumerate() {
+        if i > 0 {
+            whole.shape.push_str("; ");
+        }
+        whole.shape.push_str(&p.shape);
+        whole.strings.extend(p.strings);
+    }
+    whole
+}
+
 fn ended(s: Statement, open: &mut Option<Open>, out: &mut Vec<Statement>) {
     if let Some(o) = open {
         o.depth += depth_of(&s.shape);
@@ -298,15 +364,7 @@ fn ended(s: Statement, open: &mut Option<Open>, out: &mut Vec<Statement>) {
         if o.depth <= 0 {
             let parts = std::mem::take(&mut o.parts);
             *open = None;
-            let mut whole = Statement { shape: String::new(), strings: Vec::new() };
-            for (i, p) in parts.into_iter().enumerate() {
-                if i > 0 {
-                    whole.shape.push_str("; ");
-                }
-                whole.shape.push_str(&p.shape);
-                whole.strings.extend(p.strings);
-            }
-            out.push(whole);
+            out.push(whole(parts));
         }
         return;
     }
@@ -521,7 +579,15 @@ fn said(s: &Statement, out: &mut Vec<Effect>) -> bool {
     static TAKES_ALONG: LazyLock<Regex> = LazyLock::new(|| {
         re(r"^DROP\s+(?:DATABASE\b|OWNED\b|(?:TYPE|DOMAIN|SCHEMA|EXTENSION|SERVER|FOREIGN\s+DATA\s+WRAPPER|COLLATION)\b.*\bCASCADE$)")
     });
-    QUIET.is_match(shape) && !TAKES_ALONG.is_match(shape)
+    // a view renamed or moved, an object moved to another schema (SQL Server's `TRANSFER`), a schema
+    // renamed with its tables: what reads them by their names no longer finds them, and assay keeps
+    // no view's columns nor a schema's tables to tell it with
+    static MOVES: LazyLock<Regex> = LazyLock::new(|| {
+        re(
+            r"^ALTER\s+(?:(?:MATERIALIZED\s+)?VIEW\s+(?:IF\s+EXISTS\s+)?{NAME}\s+(?:RENAME|SET\s+SCHEMA)\b|SCHEMA\s+{NAME}\s+(?:TRANSFER|RENAME)\b)",
+        )
+    });
+    QUIET.is_match(shape) && !TAKES_ALONG.is_match(shape) && !MOVES.is_match(shape)
 }
 
 /// Whether a table is one of the database's own: Postgres' catalog, MySQL's, SQLite's.
@@ -601,6 +667,14 @@ fn action(table: &str, a: &str, out: &mut Vec<Effect>) -> bool {
     let did = |out: &mut Vec<Effect>, what: DbWhat, column: Option<&str>, to: Option<String>| {
         out.push(Effect::Did(DbChange { what, name: clean(table), column: column.map(clean), to }));
     };
+    // moved to another schema: what names it as before no longer finds it
+    static SET_SCHEMA: LazyLock<Regex> = LazyLock::new(|| re(r"^SET\s+SCHEMA\s+({NAME})$"));
+    if let Some(c) = SET_SCHEMA.captures(a) {
+        let name = clean(table);
+        let last = name.rsplit('.').next().unwrap_or(&name);
+        did(out, DbWhat::RenameTable, None, Some(format!("{}.{last}", clean(&c[1]))));
+        return true;
+    }
     if QUIET.is_match(a) {
         return true;
     }
@@ -889,11 +963,69 @@ mod tests {
     }
 
     #[test]
+    fn a_table_moved_to_another_schema_is_renamed_and_a_view_renamed_is_not_read() {
+        let (said, unread) = said_of("ALTER TABLE public.orders SET SCHEMA archive;\nALTER VIEW totals OWNER TO bob;");
+        assert_eq!((said, unread), (vec!["RenameTable orders -> archive.orders".to_string()], 0));
+        for moved in [
+            "ALTER VIEW totals RENAME TO sums;",
+            "ALTER VIEW totals RENAME COLUMN n TO total;",
+            "ALTER MATERIALIZED VIEW IF EXISTS totals SET SCHEMA archive;",
+            "ALTER SCHEMA archive TRANSFER dbo.Orders;",
+            "ALTER SCHEMA archive RENAME TO old;",
+        ] {
+            assert_eq!(said_of(moved), (Vec::new(), 1), "{moved}");
+        }
+    }
+
+    #[test]
+    fn a_backslash_escapes_a_quote_where_the_strings_close_so() {
+        // Postgres', SQLite's: the backslash is the string's, and what follows is read
+        let text = "UPDATE files SET path = replace(path, '\\', '/');\nDROP TABLE old;\n";
+        assert_eq!(said_of(text), (vec!["UpdateRows files".to_string(), "DropTable old".to_string()], 0));
+        // MySQL's escapes the quote
+        let text = "INSERT INTO t VALUES ('it\\'s');\nDROP TABLE old;\n";
+        assert_eq!(said_of(text), (vec!["InsertRows t".to_string(), "DropTable old".to_string()], 0));
+        // and Postgres' `E''` does, among strings that do not
+        let text = "INSERT INTO t VALUES (E'it\\'s', 'C:\\');\nDROP TABLE old;\n";
+        assert_eq!(said_of(text), (vec!["InsertRows t".to_string(), "DropTable old".to_string()], 0));
+        // a string never closed either way is still not read
+        assert_eq!(said_of("DROP TABLE a;\nINSERT INTO t VALUES ('C:\\b);\n"), (vec!["DropTable a".to_string()], 1));
+    }
+
+    #[test]
+    fn sql_servers_batches_end_at_go() {
+        let text = concat!(
+            "CREATE TABLE dbo.Orders (Id int NOT NULL)\nGO\n",
+            "ALTER TABLE dbo.Orders ADD Total money NULL\n  go 2\n",
+            "CREATE PROCEDURE dbo.Touch AS\nBEGIN\n  UPDATE dbo.Orders SET Total = 0;\n  DELETE FROM dbo.Orders\nEND\nGO -- done\n",
+            "CREATE TABLE dbo.Legs (\n  go int,\n  Leg int)\nGO\n",
+            "DROP TABLE dbo.Legacy\n",
+        );
+        let (said, unread) = said_of(text);
+        assert_eq!(said, ["CreateTable Orders", "AddColumn Orders.Total", "CreateTable Legs", "DropTable Legacy"]);
+        assert_eq!(unread, 0);
+        // a word starting so is no batch's end
+        let (said, _) = said_of("CREATE TABLE a (\n  id int,\n  goal int\n)\nGO\nCREATE TABLE b (id int)\n");
+        assert_eq!(said, ["CreateTable a", "CreateTable b"]);
+    }
+
+    #[test]
     fn reads_only_what_migrates_up() {
         let (said, _) = said_of("-- +goose Up\nCREATE TABLE a (id int);\n-- +goose Down\nDROP TABLE a;\n");
         assert_eq!(said, ["CreateTable a"]);
         let (said, _) = said_of("-- migrate:up\nALTER TABLE a ADD b int;\n\n-- migrate:down\nALTER TABLE a DROP b;\n");
         assert_eq!(said, ["AddColumn a.b"]);
+        // sql-migrate's, node-pg-migrate's, tern's
+        for text in [
+            "-- +migrate Up\nCREATE TABLE a (id int);\n-- +migrate Down\nDROP TABLE a;\n",
+            "-- Up Migration\nCREATE TABLE a (id int);\n-- Down Migration\nDROP TABLE a;\n",
+            "CREATE TABLE a (id int);\n---- create above / drop below ----\nDROP TABLE a;\n",
+        ] {
+            assert_eq!(said_of(text).0, ["CreateTable a"], "{text}");
+        }
+        // a comment that only speaks of it
+        let (said, _) = said_of("-- down migration: none, the table stays\nCREATE TABLE a (id int);\n");
+        assert_eq!(said, ["CreateTable a"]);
     }
 
     #[test]
@@ -923,9 +1055,9 @@ mod tests {
         // a line of blanks is looked at for a delimiter once
         let (said, unread) = said_of(&format!("{}DROP TABLE t;", " ".repeat(1 << 20)));
         assert_eq!((said, unread), (vec!["DropTable t".to_string()], 0));
-        // a string a backslash leaves open runs to the end, past a character of two bytes: that
-        // statement is not read
-        let (said, unread) = said_of("DROP TABLE a;\nUPDATE t SET p = replace(p, '\\', '/');\n-- normalisé");
+        // a string never closed runs to the end, past a character of two bytes: that statement
+        // is not read
+        let (said, unread) = said_of("DROP TABLE a;\nUPDATE t SET p = 'C:\\x;\n-- normalisé");
         assert_eq!((said, unread), (vec!["DropTable a".to_string()], 1));
         let (said, unread) = said_of("DROP TABLE a;\nCREATE TABLE \"b (id int);");
         assert_eq!((said, unread), (vec!["DropTable a".to_string()], 1));
