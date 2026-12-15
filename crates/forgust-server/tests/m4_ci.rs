@@ -4,12 +4,10 @@
 
 mod common;
 
-use std::path::Path;
 use std::time::Duration;
 
 use common::*;
 use forgust_runner_protocol::job::StepKind;
-use forgust_runner_protocol::transfer::{JOB_TOKEN_HEADER, UploadTicket};
 use serde_json::{Value, json};
 
 const CI: &str = r#"on: [push, manual]
@@ -55,15 +53,10 @@ async fn fixture(pool: sqlx::PgPool) -> Fixture {
     Fixture { srv, owner, project, sha }
 }
 
-/// Connect a runner made through the API (its id and token).
-async fn connect(srv: &TestServer, r: &Value) -> ScriptedRunner {
-    ScriptedRunner::start(srv, r["id"].as_i64().unwrap(), r["token"].as_str().unwrap()).await
-}
-
 /// A runner of the fixture's project with `body`'s settings, connected.
 async fn new_runner(f: &Fixture, body: Value) -> ScriptedRunner {
     let r = f.owner.ok_post(&format!("/api/v1/projects/{}/runners", f.project), body).await;
-    connect(&f.srv, &r).await
+    ScriptedRunner::from_api(&f.srv, &r).await
 }
 
 /// The ref the job checks out (`refs/heads/main`).
@@ -76,19 +69,6 @@ fn job_url(srv: &TestServer, token: &str, path: &str) -> String {
     format!("http://gitlab-ci-token:{token}@{}/{path}.git", srv.host())
 }
 
-/// Commit `files` in `dir` and push it to `branch` of `path` as `user`.
-async fn push_files(srv: &TestServer, dir: &Path, user: &str, path: &str, branch: &str, files: &[(&str, &str)], msg: &str) {
-    for (p, c) in files {
-        let f = dir.join(p);
-        std::fs::create_dir_all(f.parent().unwrap()).unwrap();
-        std::fs::write(f, c).unwrap();
-    }
-    must(git(dir, &["add", "-A"]).await);
-    must(git(dir, &["commit", "-q", "-m", msg]).await);
-    must(git(dir, &["push", "-q", &srv.http_url(user, path), &format!("HEAD:refs/heads/{branch}")]).await);
-    wait_jobs(&srv.state).await;
-}
-
 /// The jobs of pipeline `iid` (latest tries): (name, status).
 async fn jobs_of(c: &Client, project: i64, iid: i64) -> Vec<(String, String)> {
     let p = c.ok_get(&format!("/api/v1/projects/{project}/pipelines/{iid}")).await;
@@ -99,25 +79,6 @@ async fn jobs_of(c: &Client, project: i64, iid: i64) -> Vec<(String, String)> {
         .filter(|j| j["retried"] == false)
         .map(|j| (j["name"].as_str().unwrap().into(), j["status"].as_str().unwrap().into()))
         .collect()
-}
-
-/// Pipeline `iid`'s page once it has `status` (the server moves a pipeline
-/// on right after the job that ended: maybe after the job looks settled).
-async fn pipeline_reaches(c: &Client, project: i64, iid: i64, status: &str) -> Value {
-    eventually(&format!("pipeline {iid} to be {status}"), Duration::from_secs(20), || async {
-        Some(c.ok_get(&format!("/api/v1/projects/{project}/pipelines/{iid}")).await).filter(|p| p["status"] == status)
-    })
-    .await
-}
-
-/// Wait until what the end of pipeline `pipeline_id` sets off is done: its
-/// commit is unpinned last, after the notifications.
-async fn pipeline_done(srv: &TestServer, project: i64, pipeline_id: i64) {
-    let pin = format!("refs/pipelines/{pipeline_id}");
-    eventually("the pipeline's commit to be unpinned", Duration::from_secs(20), || async {
-        srv.state.storage.resolve(project, &pin).await.unwrap().is_none().then_some(())
-    })
-    .await;
 }
 
 /// A job's status, as the API gives it.
@@ -156,7 +117,7 @@ async fn jobs_end_to_end(pool: sqlx::PgPool) {
     let url = job_url(&f.srv, &jt, "acme/platform/api");
     let clone = f.srv.work_dir("clone");
     must(git(&clone, &["init", "-q"]).await);
-    must(git(&clone, &["fetch", "-q", &url, &format!("+{}:refs/pipelines/{pipeline_id}", f.sha)]).await);
+    must(git(&clone, &["fetch", "-q", &url, &format!("+{}:{}", f.sha, forgust_server::ci::pipeline_ref(pipeline_id))]).await);
 
     // its log and its artifacts
     build.line("hello world");
@@ -219,8 +180,8 @@ async fn jobs_end_to_end(pool: sqlx::PgPool) {
     assert!(statuses.contains(&("tagged".into(), "failed".into())), "{statuses:?}");
 
     // the finished pipeline no longer pins its commit; a retry pins it again
-    pipeline_done(&f.srv, f.project, pipeline_id).await;
-    let pin = format!("refs/pipelines/{pipeline_id}");
+    let pin = forgust_server::ci::pipeline_ref(pipeline_id);
+    assert!(f.srv.state.storage.resolve(f.project, &pin).await.unwrap().is_none());
 
     // retry the canceled job: a new attempt, queued again
     let retry = f.owner.ok_post(&format!("/api/v1/projects/{}/jobs/{tid}/retry", f.project), json!({})).await;
@@ -237,12 +198,10 @@ async fn runner_scopes(pool: sqlx::PgPool) {
     // a runner of another organization never sees this project's jobs
     let other = f.owner.ok_post("/api/v1/groups", json!({ "name": "Other", "path": "other" })).await;
     let r = f.owner.ok_post(&format!("/api/v1/groups/{}/runners", other["id"]), json!({})).await;
-    let mut stranger = connect(&f.srv, &r).await;
-    assert!(stranger.idle().await);
-
+    let mut stranger = ScriptedRunner::from_api(&f.srv, &r).await;
     // a paused runner gets nothing
     let mut paused = new_runner(&f, json!({ "paused": true })).await;
-    assert!(paused.idle().await);
+    assert_eq!(tokio::join!(stranger.idle(), paused.idle()), (true, true));
 
     // instance runners need an admin to create, and can be turned off per project
     let admin = f.srv.user("root", true).await;
@@ -261,7 +220,7 @@ async fn runner_scopes(pool: sqlx::PgPool) {
     let groups = f.owner.ok_get("/api/v1/groups").await;
     let acme = groups.as_array().unwrap().iter().find(|g| g["path"] == "acme").unwrap()["id"].clone();
     let g = f.owner.ok_post(&format!("/api/v1/groups/{acme}/runners"), json!({ "protected_only": true })).await;
-    let mut group = connect(&f.srv, &g).await;
+    let mut group = ScriptedRunner::from_api(&f.srv, &g).await;
     let job = group.next().await;
     assert_eq!(job.job.name, "build");
 
@@ -406,7 +365,7 @@ jobs:
         }
     }
     let r = owner.ok_post(&format!("/api/v1/projects/{project}/runners"), json!({})).await;
-    let mut runner = connect(&srv, &r).await;
+    let mut runner = ScriptedRunner::from_api(&srv, &r).await;
     let build = runner.next().await;
     assert_eq!(build.job.name, "build");
     build.complete(&srv, &[], Outcome::Success).await;
@@ -427,7 +386,8 @@ jobs:
     let f2 = runner.next().await;
     assert_eq!(f2.job.name, "flaky");
     f2.complete(&srv, &[], Outcome::ExitCode(3)).await;
-    let p = pipeline_reaches(&owner, project, 2, "success").await;
+    let p = owner.ok_get(&format!("/api/v1/projects/{project}/pipelines/2")).await;
+    assert_eq!(p["status"], "success", "{p}");
     let flaky: Vec<&Value> = p["jobs"].as_array().unwrap().iter().filter(|j| j["name"] == "flaky").collect();
     assert_eq!(flaky.len(), 2, "one automatic retry");
     let latest = flaky.iter().find(|j| j["retried"] == false).unwrap();
@@ -440,7 +400,8 @@ jobs:
     let d = runner.next().await;
     assert_eq!(d.job.name, "deploy");
     d.complete(&srv, &[], Outcome::Success).await;
-    let p = pipeline_reaches(&owner, project, 2, "success").await;
+    let p = owner.ok_get(&format!("/api/v1/projects/{project}/pipelines/2")).await;
+    assert_eq!(p["status"], "success", "{p}");
     assert!(p["jobs"].as_array().unwrap().iter().any(|j| j["name"] == "deploy" && j["status"] == "success"), "{p}");
 }
 
@@ -549,23 +510,6 @@ fn chrono_now() -> String {
     chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Micros, true)
 }
 
-/// Announce the job's archive with `expire_in`, as the runner does, and send it.
-async fn upload_with_expiry(srv: &TestServer, job: &RunningJob, data: &[u8], expire_in: &str) -> u16 {
-    let http = reqwest::Client::new();
-    let url = |rest: &str| format!("{}/api/runner/v1/jobs/{}/{rest}", srv.base, job.job.id);
-    let req = json!({
-        "kind": "artifact", "file_type": "archive", "file_format": "zip", "filename": "artifacts.zip",
-        "size": data.len(), "expire_in": expire_in,
-    });
-    let r = http.post(url("uploads")).header(JOB_TOKEN_HEADER, &job.job.token).json(&req).send().await.unwrap();
-    assert_eq!(r.status(), 201);
-    let t: UploadTicket = r.json().await.unwrap();
-    let r = http.put(format!("{}{}", srv.base, t.url)).header(JOB_TOKEN_HEADER, &job.job.token).body(data.to_vec()).send().await.unwrap();
-    assert_eq!(r.status(), 204);
-    let r = http.post(url(&format!("uploads/{}/done", t.id))).header(JOB_TOKEN_HEADER, &job.job.token).send().await.unwrap();
-    r.status().as_u16()
-}
-
 /// Regressions from the M4 review.
 #[sqlx::test(migrator = "forgust_db::MIGRATOR")]
 async fn review_regressions(pool: sqlx::PgPool) {
@@ -608,15 +552,10 @@ async fn review_regressions(pool: sqlx::PgPool) {
     let pipeline_id = list[0]["id"].as_i64().unwrap();
     let mut runner = new_runner(&f, json!({})).await;
     // finish build so deploy becomes manual (the other pipelines' jobs pass too)
-    loop {
-        let j = runner.next().await;
-        let done = j.job.pipeline_id == pipeline_id && j.job.name == "build";
-        j.complete(&f.srv, &[], Outcome::Success).await;
-        if done {
-            break;
-        }
-    }
-    let p = pipeline_reaches(&f.owner, pid, iid, "manual").await;
+    let build = runner.next_where(&f.srv, |j| j.job.pipeline_id == pipeline_id && j.job.name == "build").await;
+    build.complete(&f.srv, &[], Outcome::Success).await;
+    let p = f.owner.ok_get(&format!("/api/v1/projects/{pid}/pipelines/{iid}")).await;
+    assert_eq!(p["status"], "manual", "{p}");
     assert!(p["jobs"].as_array().unwrap().iter().any(|j| j["name"] == "deploy" && j["status"] == "manual"), "{p}");
     f.owner.ok_post(&format!("/api/v1/projects/{pid}/pipelines/{iid}/cancel"), json!({})).await;
     f.owner.ok_post(&format!("/api/v1/projects/{pid}/pipelines/{iid}/retry"), json!({})).await;
@@ -631,21 +570,15 @@ async fn review_regressions(pool: sqlx::PgPool) {
     wait_jobs(&f.srv.state).await;
     let list = f.owner.ok_get(&format!("/api/v1/projects/{pid}/pipelines?ref=dev-branch")).await;
     assert_eq!(list[0]["status"], "failed");
-    let pin = format!("refs/pipelines/{}", list[0]["id"]);
+    let pin = forgust_server::ci::pipeline_ref(list[0]["id"].as_i64().unwrap());
     assert!(f.srv.state.storage.resolve(pid, &pin).await.unwrap().is_none());
 
     // an expiry in units the server doesn't know gets the default, not "forever"
     let r = f.owner.ok_post(&format!("/api/v1/projects/{pid}/pipelines"), json!({ "ref": "main" })).await;
-    let job = loop {
-        let j = runner.next().await;
-        if j.job.pipeline_id == r["id"].as_i64().unwrap() {
-            break j;
-        }
-        j.complete(&f.srv, &[], Outcome::Success).await;
-    };
+    let job = runner.next_where(&f.srv, |j| j.job.pipeline_id == r["id"].as_i64().unwrap()).await;
     let id = job.job.id.0;
     let zip = zip_of(&f.srv.work_dir("zip"), &[("out.txt", "x")]).await;
-    assert_eq!(upload_with_expiry(&f.srv, &job, &zip, "2 fortnights").await, 201);
+    assert_eq!(job.upload_with("archive", "zip", zip, Some("2 fortnights")).await.0, 201);
     let days: f64 =
         sqlx::query_scalar("SELECT extract(epoch FROM expire_at - now())::float8 / 86400 FROM ci_job_artifacts WHERE build_id = $1")
             .bind(id)
@@ -735,18 +668,12 @@ async fn a_failed_pipeline_and_the_one_that_fixes_it_reach_who_started_them(pool
     let work = srv.work_dir("notify");
     must(git(&work, &["init", "-q", "-b", "main"]).await);
     let r = owner.ok_post(&format!("/api/v1/projects/{project}/runners"), json!({})).await;
-    let mut runner = connect(&srv, &r).await;
+    let mut runner = ScriptedRunner::from_api(&srv, &r).await;
     // a push, then its only job ends with `outcome`
     let mut run = async |n: usize, outcome: Outcome| {
         let ci = format!("on: push\njobs:\n  job: {{ image: alpine, steps: [{{ run: make v{n} }}] }}\n");
-        commit_file(&work, WORKFLOW, &ci, &format!("v{n}")).await;
-        must(git(&work, &["push", "-q", &srv.http_url("olivia", "acme/platform/api"), "main"]).await);
-        wait_jobs(&srv.state).await;
-        let job = runner.next().await;
-        let pipeline_id = job.job.pipeline_id;
-        job.complete(&srv, &[], outcome).await;
-        pipeline_done(&srv, project, pipeline_id).await;
-        wait_jobs(&srv.state).await;
+        push_files(&srv, &work, "olivia", "acme/platform/api", "main", &[(WORKFLOW, &ci)], &format!("v{n}")).await;
+        runner.next().await.complete(&srv, &[], outcome).await;
     };
     let inbox = || async {
         let got = owner.ok_get("/api/v1/user/notifications").await;

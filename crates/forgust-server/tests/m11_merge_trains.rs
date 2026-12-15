@@ -5,29 +5,12 @@
 mod common;
 
 use std::collections::BTreeMap;
-use std::time::Duration;
 
 use common::*;
 use serde_json::json;
 
 const REPO: &str = "acme/platform/api";
 const CI: &str = "on: merge_request\njobs:\n  test: { image: alpine, steps: [{ run: make test }] }\n";
-
-/// End `job` as passed or failed, and wait until what its pipeline's end
-/// sets off (a car merging or leaving) is done: its commit is unpinned last.
-async fn finish(srv: &TestServer, job: RunningJob, ok: bool) {
-    let (project, pipeline) = (job.job.project.id, job.job.pipeline_id);
-    job.complete(srv, &[], if ok { Outcome::Success } else { Outcome::Failed }).await;
-    let p = forgust_db::ci::pipeline(&srv.state.db, pipeline).await.unwrap().unwrap();
-    if matches!(p.status.as_str(), "success" | "failed" | "canceled") {
-        let pin = format!("refs/pipelines/{pipeline}");
-        eventually("the pipeline's end to be handled", Duration::from_secs(20), || async {
-            srv.state.storage.resolve(project, &pin).await.unwrap().is_none().then_some(())
-        })
-        .await;
-    }
-    wait_jobs(&srv.state).await;
-}
 
 /// The project's runner, and the train jobs it was given before the test
 /// asked for them (by merge request).
@@ -42,33 +25,22 @@ impl Runner {
     }
 }
 
-/// Whether the server canceled `job` since it was given (a car rebuilt).
-async fn canceled(srv: &TestServer, job: &RunningJob) -> bool {
-    let b = forgust_db::ci::build(&srv.state.db, job.job.id.0).await.unwrap().unwrap();
-    matches!(b.status.as_str(), "canceling" | "canceled")
-}
-
 /// Take jobs until the train job of MR `iid` comes; other jobs (the MRs' own
 /// pipelines) pass, other cars' train jobs wait their turn.
 async fn train_job(srv: &TestServer, r: &mut Runner, iid: i64) -> RunningJob {
     if let Some(job) = r.early.remove(&iid)
-        && !canceled(srv, &job).await
+        && !job.canceled(srv).await
     {
         return job;
     }
-    for _ in 0..20 {
-        let job = r.runner.next().await;
-        if job.value("CI_MERGE_REQUEST_EVENT_TYPE") == Some("merge_train") {
-            let car: i64 = job.value("CI_MERGE_REQUEST_IID").unwrap().parse().unwrap();
-            if car == iid {
-                return job;
-            }
-            r.early.insert(car, job);
-            continue;
+    loop {
+        let job = r.runner.next_where(srv, |j| j.value("CI_MERGE_REQUEST_EVENT_TYPE") == Some("merge_train")).await;
+        let car: i64 = job.value("CI_MERGE_REQUEST_IID").unwrap().parse().unwrap();
+        if car == iid {
+            return job;
         }
-        finish(srv, job, true).await;
+        r.early.insert(car, job);
     }
-    panic!("no train job for !{iid}");
 }
 
 #[sqlx::test(migrator = "forgust_db::MIGRATOR")]
@@ -78,15 +50,8 @@ async fn merge_trains_merge_in_order_and_drop_failures(pool: sqlx::PgPool) {
     let (_org, _sub, project) = org_project(&owner).await;
     let mut runner = Runner::start(&srv, &owner, project).await;
     let work = srv.work_dir("mt");
-    must(git(&work, &["init", "-q", "-b", "main"]).await);
-    std::fs::create_dir_all(work.join(".forgust/workflows")).unwrap();
-    std::fs::write(work.join(".forgust/workflows/ci.yml"), CI).unwrap();
-    std::fs::write(work.join("README.md"), "x\n").unwrap();
-    must(git(&work, &["add", "."]).await);
-    must(git(&work, &["commit", "-q", "-m", "init"]).await);
+    push_ci(&srv, &work, REPO, CI, "sha1").await;
     let url = srv.http_url("olivia", REPO);
-    must(git(&work, &["push", "-q", &url, "main"]).await);
-    wait_jobs(&srv.state).await;
     let settings = |trains: bool| {
         json!({ "instance_runners_enabled": true, "default_timeout_secs": 3600, "default_git_depth": 20,
                 "only_merge_if_pipeline_succeeds": true, "job_token_scope_enabled": true, "auto_cancel_redundant": false,
@@ -145,10 +110,10 @@ async fn merge_trains_merge_in_order_and_drop_failures(pool: sqlx::PgPool) {
     // car 2 passes first: it waits for car 1
     let j1 = train_job(&srv, &mut runner, 1).await;
     let j2 = train_job(&srv, &mut runner, 2).await;
-    finish(&srv, j2, true).await;
+    j2.complete(&srv, &[], Outcome::Success).await;
     assert_eq!(owner.ok_get(&mrp(2)).await["state"], "opened");
     // car 1 passes: both merge, the target moves to exactly the tested commits
-    finish(&srv, j1, true).await;
+    j1.complete(&srv, &[], Outcome::Success).await;
     assert_eq!(owner.ok_get(&mrp(1)).await["state"], "merged");
     assert_eq!(owner.ok_get(&mrp(2)).await["state"], "merged");
     let main_now = srv.state.storage.resolve(project, "refs/heads/main").await.unwrap().unwrap();
@@ -160,7 +125,7 @@ async fn merge_trains_merge_in_order_and_drop_failures(pool: sqlx::PgPool) {
     owner.ok_post(&format!("{}/merge_train", mrp(4)), json!({})).await;
     let before = owner.ok_get(&format!("/api/v1/projects/{project}/merge_trains")).await;
     let j3 = train_job(&srv, &mut runner, 3).await;
-    finish(&srv, j3, false).await;
+    j3.complete(&srv, &[], Outcome::Failed).await;
     assert_eq!(owner.ok_get(&mrp(3)).await["state"], "opened");
     let notes = owner.ok_get(&format!("{}/notes", mrp(3))).await;
     assert!(notes.as_array().unwrap().iter().any(|n| n["body"].as_str().unwrap_or("").contains("its pipeline failed")), "{notes}");
@@ -169,7 +134,7 @@ async fn merge_trains_merge_in_order_and_drop_failures(pool: sqlx::PgPool) {
     assert_eq!(after[0]["base_sha"], main_now.as_str(), "rebuilt on main");
     assert_ne!(after[0]["train_sha"], before[1]["train_sha"]);
     let j4 = train_job(&srv, &mut runner, 4).await;
-    finish(&srv, j4, true).await;
+    j4.complete(&srv, &[], Outcome::Success).await;
     assert_eq!(owner.ok_get(&mrp(4)).await["state"], "merged");
 
     // the target moves outside the train while a car waits: the car is rebuilt
@@ -189,7 +154,7 @@ async fn merge_trains_merge_in_order_and_drop_failures(pool: sqlx::PgPool) {
     let cars = owner.ok_get(&format!("/api/v1/projects/{project}/merge_trains")).await;
     assert_eq!(cars[0]["base_sha"], pushed.as_str(), "rebuilt on the pushed commit: {cars}");
     let j5 = train_job(&srv, &mut runner, 5).await;
-    finish(&srv, j5, true).await;
+    j5.complete(&srv, &[], Outcome::Success).await;
     assert_eq!(owner.ok_get(&mrp(5)).await["state"], "merged");
     let main_end = srv.state.storage.resolve(project, "refs/heads/main").await.unwrap().unwrap();
     assert_eq!(main_end, cars[0]["train_sha"].as_str().unwrap());
@@ -214,7 +179,7 @@ async fn merge_trains_merge_in_order_and_drop_failures(pool: sqlx::PgPool) {
     let c = srv.state.storage.commit(project, &tested).await.unwrap().unwrap();
     assert_eq!((c.parents.clone(), c.subject.as_str()), (vec![main_end.clone()], "Add f"), "one squashed commit on main");
     let j6 = train_job(&srv, &mut runner, 6).await;
-    finish(&srv, j6, true).await;
+    j6.complete(&srv, &[], Outcome::Success).await;
     assert_eq!(owner.ok_get(&mrp(6)).await["state"], "merged");
     assert_eq!(srv.state.storage.resolve(project, "refs/heads/main").await.unwrap().unwrap(), tested);
     assert!(srv.state.storage.resolve(project, "refs/heads/f").await.unwrap().is_none(), "the source branch is deleted");
@@ -227,7 +192,7 @@ async fn merge_trains_merge_in_order_and_drop_failures(pool: sqlx::PgPool) {
     owner.ok_post(&format!("/api/v1/projects/{project}/merge_requests"), json!({ "source_branch": "g", "title": "Add g" })).await;
     wait_jobs(&srv.state).await;
     let job = runner.runner.next().await;
-    finish(&srv, job, false).await;
+    job.complete(&srv, &[], Outcome::Failed).await;
     let pipes: i64 =
         sqlx::query_scalar("SELECT count(*) FROM ci_pipelines WHERE merge_request_id = (SELECT id FROM merge_requests WHERE iid = 7)")
             .fetch_one(&srv.state.db)
@@ -245,7 +210,7 @@ async fn merge_trains_merge_in_order_and_drop_failures(pool: sqlx::PgPool) {
         wait_jobs(&srv.state).await;
         runner.runner.next().await
     };
-    finish(&srv, job, true).await;
+    job.complete(&srv, &[], Outcome::Success).await;
     rita.ok_post(&format!("{}/request_changes", mrp(7)), json!({ "body": "not yet" })).await;
     let (s, body) = owner.post(&format!("{}/merge_train", mrp(7)), json!({})).await;
     assert_eq!((s, body.to_string().contains("requested changes")), (409, true), "{body}");
@@ -283,9 +248,9 @@ async fn merge_trains_merge_in_order_and_drop_failures(pool: sqlx::PgPool) {
     let add_i = c(t9.clone()).await;
     assert_eq!((add_i.subject.as_str(), add_i.parents.clone()), ("add i", vec![t8.clone()]), "i's commit on h's");
     let j8 = train_job(&srv, &mut runner, 8).await;
-    finish(&srv, j8, true).await;
+    j8.complete(&srv, &[], Outcome::Success).await;
     let j9 = train_job(&srv, &mut runner, 9).await;
-    finish(&srv, j9, true).await;
+    j9.complete(&srv, &[], Outcome::Success).await;
     assert_eq!(
         (owner.ok_get(&mrp(8)).await["state"].as_str(), owner.ok_get(&mrp(9)).await["state"].as_str()),
         (Some("merged"), Some("merged"))
@@ -302,18 +267,10 @@ async fn a_car_without_a_train_pipeline_waits_for_the_branch_pipeline(pool: sqlx
     let (_org, _sub, project) = org_project(&owner).await;
     let mut runner = Runner::start(&srv, &owner, project).await;
     let work = srv.work_dir("mt2");
-    must(git(&work, &["init", "-q", "-b", "main"]).await);
-    std::fs::create_dir_all(work.join(".forgust/workflows")).unwrap();
     let ci = "on: push\njobs:\n  test: { image: alpine, steps: [{ run: make test }] }\n";
-    std::fs::write(work.join(".forgust/workflows/ci.yml"), ci).unwrap();
-    must(git(&work, &["add", "."]).await);
-    must(git(&work, &["commit", "-q", "-m", "init"]).await);
+    push_ci(&srv, &work, REPO, ci, "sha1").await;
     let url = srv.http_url("olivia", REPO);
-    must(git(&work, &["push", "-q", &url, "main"]).await);
-    wait_jobs(&srv.state).await;
-    while let Some(job) = runner.runner.next_within(Duration::from_millis(1500)).await {
-        finish(&srv, job, true).await;
-    }
+    runner.runner.next().await.complete(&srv, &[], Outcome::Success).await;
     let (s, body) = owner
         .put(
             &format!("/api/v1/projects/{project}/ci/settings"),
@@ -334,7 +291,7 @@ async fn a_car_without_a_train_pipeline_waits_for_the_branch_pipeline(pool: sqlx
     assert_eq!(owner.ok_get(&mr).await["state"], "opened");
     let job = runner.runner.next().await;
     assert_eq!(job.value("CI_COMMIT_REF_NAME"), Some("f"));
-    finish(&srv, job, true).await;
+    job.complete(&srv, &[], Outcome::Success).await;
     assert_eq!(owner.ok_get(&mr).await["state"], "merged");
 
     // the branch pipeline of a car without a train pipeline fails: the car
@@ -348,14 +305,8 @@ async fn a_car_without_a_train_pipeline_waits_for_the_branch_pipeline(pool: sqlx
         owner.ok_post(&format!("/api/v1/projects/{project}/merge_requests"), json!({ "source_branch": "h", "title": "Add h" })).await;
     let mrh = format!("/api/v1/projects/{project}/merge_requests/{}", mr_h["iid"]);
     owner.ok_post(&format!("{mrh}/merge_train"), json!({})).await;
-    loop {
-        let job = runner.runner.next().await;
-        if job.value("CI_COMMIT_REF_NAME") == Some("h") {
-            finish(&srv, job, false).await;
-            break;
-        }
-        finish(&srv, job, true).await;
-    }
+    let job = runner.runner.next_where(&srv, |j| j.value("CI_COMMIT_REF_NAME") == Some("h")).await;
+    job.complete(&srv, &[], Outcome::Failed).await;
     assert!(owner.ok_get(&format!("{mrh}/merge_status")).await["train_position"].is_null(), "off the train");
     let notes = owner.ok_get(&format!("{mrh}/notes")).await;
     assert!(notes.as_array().unwrap().iter().any(|n| n["body"].as_str().unwrap_or("").contains("its pipeline failed")), "{notes}");
@@ -388,15 +339,8 @@ async fn closing_a_car_takes_it_off_the_train(pool: sqlx::PgPool) {
     let (_org, _sub, project) = org_project(&owner).await;
     let mut runner = Runner::start(&srv, &owner, project).await;
     let work = srv.work_dir("mt-close");
-    must(git(&work, &["init", "-q", "-b", "main"]).await);
-    std::fs::create_dir_all(work.join(".forgust/workflows")).unwrap();
-    std::fs::write(work.join(".forgust/workflows/ci.yml"), CI).unwrap();
-    std::fs::write(work.join("README.md"), "x\n").unwrap();
-    must(git(&work, &["add", "."]).await);
-    must(git(&work, &["commit", "-q", "-m", "init"]).await);
+    push_ci(&srv, &work, REPO, CI, "sha1").await;
     let url = srv.http_url("olivia", REPO);
-    must(git(&work, &["push", "-q", &url, "main"]).await);
-    wait_jobs(&srv.state).await;
     let (s, body) = owner
         .put(
             &format!("/api/v1/projects/{project}/ci/settings"),
@@ -438,7 +382,7 @@ async fn closing_a_car_takes_it_off_the_train(pool: sqlx::PgPool) {
     assert!(notes.as_array().unwrap().iter().any(|n| n["body"].as_str().unwrap_or("").contains("it was closed")), "{notes}");
     // 2 merges, without 1's changes
     let j2 = train_job(&srv, &mut runner, 2).await;
-    finish(&srv, j2, true).await;
+    j2.complete(&srv, &[], Outcome::Success).await;
     assert_eq!(owner.ok_get(&mrp(2)).await["state"], "merged");
     must(git(&work, &["fetch", "-q", &url, "main"]).await);
     let files = must(git(&work, &["ls-tree", "--name-only", "FETCH_HEAD"]).await);

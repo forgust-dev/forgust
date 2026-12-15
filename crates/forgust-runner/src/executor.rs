@@ -55,6 +55,8 @@ pub trait Executor: Send + Sync + 'static {
     fn cache_usage(&self) -> Option<CacheUsage> {
         None
     }
+    /// The server recorded `job`'s end: its pipeline has moved on.
+    fn recorded(&self, _job: JobId) {}
 }
 
 /// What a running job tells the connection.

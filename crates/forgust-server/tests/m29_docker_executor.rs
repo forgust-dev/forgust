@@ -18,6 +18,7 @@ use std::time::{Duration, Instant};
 
 use common::*;
 use forgust_runner::config::{Config as RunnerConfig, PullPolicy};
+use forgust_server::ci::pipeline::is_complete;
 use serde_json::json;
 
 const LABEL_RUNNER: &str = "dev.forgust.runner";
@@ -58,7 +59,23 @@ async fn non_root_image(service: &str) -> String {
 
 /// The job is over (`created`, `pending` and `running` aren't).
 fn ended(b: &forgust_db::ci::Build) -> bool {
-    matches!(b.status.as_str(), "success" | "failed" | "canceled" | "skipped")
+    is_complete(&b.status)
+}
+
+/// The project's only job, once it ended: its status and its log, as the
+/// log view shows it.
+async fn only_job_log(srv: &TestServer, owner: &Client, project: i64) -> (String, String) {
+    let (id, status) = eventually("the job to end", Duration::from_secs(120), || async {
+        let b: Option<(i64, String)> = sqlx::query_as("SELECT id, status FROM ci_builds WHERE project_id = $1")
+            .bind(project)
+            .fetch_optional(&srv.state.db)
+            .await
+            .unwrap();
+        b.filter(|(_, s)| is_complete(s))
+    })
+    .await;
+    let log = owner.ok_get(&format!("/api/v1/projects/{project}/jobs/{id}/trace")).await;
+    (status, plain_log(log["content"].as_str().unwrap()))
 }
 
 fn free_port() -> u16 {
@@ -754,7 +771,7 @@ jobs:
             .fetch_all(&srv.state.db)
             .await
             .unwrap();
-        (builds.len() == 2 && builds.iter().all(|(_, _, s)| s == "success" || s == "failed"))
+        (builds.len() == 2 && builds.iter().all(|(_, _, s)| is_complete(s)))
             .then(|| builds.into_iter().find(|(_, n, _)| n == "test").unwrap())
     })
     .await;
@@ -796,17 +813,7 @@ async fn submodules_are_checked_out(pool: sqlx::PgPool) {
     must(git(&work, &["add", ".gitmodules"]).await);
     commit_file(&work, ".forgust/workflows/ci.yml", &workflow, "ci").await;
     must(git(&work, &["push", "-q", &srv.http_url("alice", "alice/app"), "main"]).await);
-    let (id, status) = eventually("the job to end", Duration::from_secs(120), || async {
-        let b: Option<(i64, String)> = sqlx::query_as("SELECT id, status FROM ci_builds WHERE project_id = $1")
-            .bind(project)
-            .fetch_optional(&srv.state.db)
-            .await
-            .unwrap();
-        b.filter(|(_, s)| s == "success" || s == "failed")
-    })
-    .await;
-    let log = owner.ok_get(&format!("/api/v1/projects/{project}/jobs/{id}/trace")).await;
-    let log = plain_log(log["content"].as_str().unwrap());
+    let (status, log) = only_job_log(&srv, &owner, project).await;
     assert_eq!(status, "success", "{log}");
     assert!(log.contains("from the submodule"), "{log}");
 }
@@ -832,17 +839,7 @@ async fn a_sha256_project_is_checked_out(pool: sqlx::PgPool) {
     let head = must(git(&work, &["rev-parse", "HEAD"]).await).trim().to_string();
     assert_eq!(head.len(), 64);
     must(git(&work, &["push", "-q", &srv.http_url("alice", &path), "main"]).await);
-    let (id, status) = eventually("the job to end", Duration::from_secs(120), || async {
-        let b: Option<(i64, String)> = sqlx::query_as("SELECT id, status FROM ci_builds WHERE project_id = $1")
-            .bind(project)
-            .fetch_optional(&srv.state.db)
-            .await
-            .unwrap();
-        b.filter(|(_, s)| s == "success" || s == "failed")
-    })
-    .await;
-    let log = owner.ok_get(&format!("/api/v1/projects/{project}/jobs/{id}/trace")).await;
-    let log = plain_log(log["content"].as_str().unwrap());
+    let (status, log) = only_job_log(&srv, &owner, project).await;
     assert_eq!(status, "success", "{log}");
     assert!(log.contains("sha256"), "{log}");
     assert!(log.contains(&head), "{log}");
@@ -874,17 +871,7 @@ async fn a_deleted_branch_still_checks_out(pool: sqlx::PgPool) {
     must(git(&work, &["push", "-q", &url, "--delete", "topic"]).await);
     // only now a runner: the branch is gone when it fetches
     let _runner = DockerRunner::start(&srv, runner_id, &token).await;
-    let (id, status) = eventually("the job to end", Duration::from_secs(120), || async {
-        let b: Option<(i64, String)> = sqlx::query_as("SELECT id, status FROM ci_builds WHERE project_id = $1")
-            .bind(project)
-            .fetch_optional(&srv.state.db)
-            .await
-            .unwrap();
-        b.filter(|(_, s)| forgust_server::ci::pipeline::is_complete(s))
-    })
-    .await;
-    let log = owner.ok_get(&format!("/api/v1/projects/{project}/jobs/{id}/trace")).await;
-    let log = plain_log(log["content"].as_str().unwrap());
+    let (status, log) = only_job_log(&srv, &owner, project).await;
     assert_eq!(status, "success", "{log}");
     assert!(log.contains("from the gone branch"), "{log}");
 }

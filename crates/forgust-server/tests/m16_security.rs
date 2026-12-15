@@ -169,14 +169,7 @@ async fn a_broken_report_is_recorded_and_resolves_nothing(pool: sqlx::PgPool) {
     let (_org, _sub, p) = org_project(&owner).await;
     let mut runner = project_runner_of(&srv, &owner, p, &["scan"], false).await;
     let work = srv.work_dir("sec2");
-    must(git(&work, &["init", "-q", "-b", "main"]).await);
-    std::fs::create_dir_all(work.join(".forgust/workflows")).unwrap();
-    std::fs::write(work.join(".forgust/workflows/ci.yml"), SCAN_CI).unwrap();
-    must(git(&work, &["add", "."]).await);
-    must(git(&work, &["commit", "-q", "-m", "init"]).await);
-    let url = srv.http_url("olivia", REPO);
-    must(git(&work, &["push", "-q", &url, "main"]).await);
-    wait_jobs(&srv.state).await;
+    push_ci(&srv, &work, REPO, SCAN_CI, "sha1").await;
     run_job(&srv, &mut runner, &[("secret_detection", fixture("secrets.json"))]).await;
     let base = format!("/api/v1/projects/{p}/security/findings");
     assert_eq!(owner.ok_get(&base).await["counts"]["critical"], 1);
@@ -188,9 +181,7 @@ async fn a_broken_report_is_recorded_and_resolves_nothing(pool: sqlx::PgPool) {
     let admin = srv.user("root", true).await;
     let a = admin.ok_get("/api/v1/admin/security/scanning").await;
     assert_eq!((a["exposed"][0]["full_path"].as_str(), a["exposed"][0]["critical"].as_i64()), (Some(REPO), Some(1)), "{a}");
-    commit_file(&work, "x.txt", "x\n", "x").await;
-    must(git(&work, &["push", "-q", &url, "main"]).await);
-    wait_jobs(&srv.state).await;
+    push_files(&srv, &work, "olivia", REPO, "main", &[("x.txt", "x\n")], "x").await;
     run_job(&srv, &mut runner, &[("secret_detection", b"{ not json".to_vec())]).await;
     let errors: Vec<Option<String>> =
         sqlx::query_scalar("SELECT error FROM security_scans ORDER BY created_at").fetch_all(&srv.state.db).await.unwrap();

@@ -365,15 +365,9 @@ jobs:
     .await;
     let id = job.job.id.0;
     job.complete(&srv, &[], Outcome::Success).await;
-    // its pipeline waits on the manual stop job: the deployment is done a moment after the job
-    let envs = eventually("the deployment done", std::time::Duration::from_secs(10), || async {
-        let envs = owner.ok_get(&format!("/api/v1/projects/{project}/environments")).await;
-        let e = &envs[0];
-        let done = e["last_deployment"]["status"] == "success" && e["state"] == "available";
-        (done && e["auto_stop_at"].is_string() && e["stop_build_id"].is_i64()).then_some(envs)
-    })
-    .await;
+    let envs = owner.ok_get(&format!("/api/v1/projects/{project}/environments")).await;
     let env = &envs[0];
+    assert_eq!(env["last_deployment"]["status"], "success", "{env}");
     assert_eq!((env["state"].as_str(), env["external_url"].as_str()), (Some("available"), Some("https://main.example.com")));
     assert!(env["auto_stop_at"].is_string() && env["stop_build_id"].is_i64(), "{env}");
     let eid = env["id"].as_i64().unwrap();
@@ -422,11 +416,7 @@ jobs:
     job.complete(&srv, &[("archive", &zip)], Outcome::Success).await;
     let info = owner.ok_get(&format!("/api/v1/projects/{project}/pages")).await;
     assert_eq!(info["deployment"]["publish"], "public", "{info}");
-    let release = eventually("the release", std::time::Duration::from_secs(10), || async {
-        let (s, r) = owner.get(&format!("/api/v1/projects/{project}/releases/v1.0")).await;
-        (s == 200).then_some(r)
-    })
-    .await;
+    let release = owner.ok_get(&format!("/api/v1/projects/{project}/releases/v1.0")).await;
     assert_eq!(release["name"], "Release main", "{release}");
     assert_eq!(release["links"][0]["name"], "site", "{release}");
 }

@@ -532,6 +532,9 @@ async fn session(
                     }
                     ServerMsg::Recorded { job } => {
                         jobs.running.remove(&job);
+                        if let Some(e) = &jobs.executor {
+                            e.recorded(job);
+                        }
                         if jobs.draining && jobs.idle() {
                             return Ok(End::Drained);
                         }

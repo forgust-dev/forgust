@@ -71,10 +71,6 @@ async fn fixture(pool: sqlx::PgPool, files: &[(&str, &str)]) -> Fx {
     Fx { srv, owner, project, work, runner: None }
 }
 
-async fn finish(fx: &Fx, job: RunningJob, outcome: Outcome) {
-    job.complete(&fx.srv, &[], outcome).await;
-}
-
 async fn pipeline(fx: &Fx, iid: i64) -> Value {
     fx.owner.ok_get(&format!("/api/v1/projects/{}/pipelines/{iid}", fx.project)).await
 }
@@ -87,15 +83,6 @@ fn job_named<'a>(p: &'a Value, name: &str) -> &'a Value {
         .rev()
         .find(|j| j["name"] == name && j["retried"] == false)
         .unwrap_or_else(|| panic!("no job {name} in {p}"))
-}
-
-async fn push_ci(fx: &Fx, ci: &str) {
-    std::fs::create_dir_all(fx.work.join(".forgust/workflows")).unwrap();
-    std::fs::write(fx.work.join(CI_FILE), ci).unwrap();
-    must(git(&fx.work, &["add", "."]).await);
-    must(git(&fx.work, &["commit", "-q", "-m", "ci change"]).await);
-    must(git(&fx.work, &["push", "-q", &fx.srv.http_url("olivia", REPO), "main"]).await);
-    wait_jobs(&fx.srv.state).await;
 }
 
 async fn srv_member(fx: &Fx, user: &str, role: &str) {
@@ -145,15 +132,10 @@ async fn environments_deployments_and_stopping(pool: sqlx::PgPool) {
     })
     .await;
     let id = job.job.id.0;
-    finish(&fx, job, Outcome::Success).await;
-    let envs = eventually("the deployment done", std::time::Duration::from_secs(10), || async {
-        let envs = fx.owner.ok_get(&envs_path).await;
-        let e = &envs[0];
-        let done = e["last_deployment"]["status"] == "success" && e["state"] == "available" && e["external_url"].is_string();
-        (done && e["auto_stop_at"].is_string() && e["stop_build_id"].is_i64()).then_some(envs)
-    })
-    .await;
+    job.complete(&fx.srv, &[], Outcome::Success).await;
+    let envs = fx.owner.ok_get(&envs_path).await;
     let env = &envs[0];
+    assert_eq!(env["last_deployment"]["status"], "success", "{env}");
     assert_eq!((env["state"].as_str(), env["external_url"].as_str()), (Some("available"), Some("https://main.example.com")));
     assert!(env["auto_stop_at"].is_string() && env["stop_build_id"].is_i64(), "{env}");
     // the job leads to its environment, the deployment to its pipeline
@@ -172,7 +154,7 @@ async fn environments_deployments_and_stopping(pool: sqlx::PgPool) {
     assert_eq!(detail["state"], "stopping");
     let stop = fx.next().await;
     assert_eq!((stop.job.name.as_str(), stop.value("CI_ENVIRONMENT_ACTION")), ("stop", Some("stop")));
-    finish(&fx, stop, Outcome::Success).await;
+    stop.complete(&fx.srv, &[], Outcome::Success).await;
     let detail = fx.owner.ok_get(&format!("{envs_path}/{eid}")).await;
     assert_eq!(detail["state"], "stopped");
     assert_eq!(detail["deployments"].as_array().unwrap().len(), 1);
@@ -208,7 +190,7 @@ async fn protected_environments_and_resource_groups(pool: sqlx::PgPool) {
     // production is up: a Developer may not stop it, and the list and its page say so
     let deploy = fx.next().await;
     assert_eq!(deploy.job.pipeline_id, p3["id"].as_i64().unwrap(), "pipeline 3's deploy");
-    finish(&fx, deploy, Outcome::Success).await;
+    deploy.complete(&fx.srv, &[], Outcome::Success).await;
     let mut dave = Client::new(&fx.srv.base);
     dave.login("dave", &password("dave")).await;
     let path = format!("/api/v1/projects/{}/environments", fx.project);
@@ -237,7 +219,7 @@ async fn a_resource_group_runs_one_job_at_a_time(pool: sqlx::PgPool) {
     assert_eq!(names, ["a", "c"]);
     assert!(fx.idle().await, "b waits");
     let a = if first.job.name == "a" { first } else { second };
-    finish(&fx, a, Outcome::Success).await;
+    a.complete(&fx.srv, &[], Outcome::Success).await;
     let b = fx.next().await;
     assert_eq!(b.job.name, "b", "b runs now");
 }
@@ -293,19 +275,15 @@ async fn coverage_and_release(pool: sqlx::PgPool) {
     assert_eq!(test.job.name, "test");
     test.line("running tests");
     test.line("TOTAL    120    18    85.50%");
-    finish(&fx, test, Outcome::Success).await;
+    test.complete(&fx.srv, &[], Outcome::Success).await;
     // the release job runs once the test job's log was read
     let rel = fx.next().await;
     assert_eq!(rel.job.name, "release");
     let p = pipeline(&fx, 1).await;
     assert_eq!(job_named(&p, "test")["coverage"], 85.5);
     assert_eq!(p["coverage"], 85.5);
-    finish(&fx, rel, Outcome::Success).await;
-    let r = eventually("the release", std::time::Duration::from_secs(10), || async {
-        let (s, r) = fx.owner.get(&format!("/api/v1/projects/{}/releases/v1.0", fx.project)).await;
-        (s == 200).then_some(r)
-    })
-    .await;
+    rel.complete(&fx.srv, &[], Outcome::Success).await;
+    let r = fx.owner.ok_get(&format!("/api/v1/projects/{}/releases/v1.0", fx.project)).await;
     assert_eq!((r["name"].as_str(), r["description"].as_str()), (Some("Release main"), Some("Built by the release job")), "{r}");
     assert!(fx.srv.state.storage.resolve(fx.project, "refs/tags/v1.0").await.unwrap().is_some(), "the tag was created");
     let pipelines = fx.owner.ok_get(&format!("/api/v1/projects/{}/pipelines", fx.project)).await;
@@ -318,7 +296,7 @@ async fn coverage_change_on_merge_requests(pool: sqlx::PgPool) {
     let mut fx = fixture(pool, &[(CI_FILE, &ci)]).await;
     let main = fx.next().await;
     main.line("TOTAL    120    19    84.20%");
-    finish(&fx, main, Outcome::Success).await;
+    main.complete(&fx.srv, &[], Outcome::Success).await;
 
     must(git(&fx.work, &["checkout", "-q", "-b", "topic"]).await);
     std::fs::write(fx.work.join("t.txt"), "t\n").unwrap();
@@ -334,7 +312,7 @@ async fn coverage_change_on_merge_requests(pool: sqlx::PgPool) {
 
     let topic = fx.next().await;
     topic.line("TOTAL    120    18    85.10%");
-    finish(&fx, topic, Outcome::Success).await;
+    topic.complete(&fx.srv, &[], Outcome::Success).await;
     let c = fx.owner.ok_get(&url).await;
     assert_eq!(c, json!({ "head": { "pipeline_iid": 2, "coverage": 85.1 }, "base": { "pipeline_iid": 1, "coverage": 84.2 } }));
 }
@@ -364,7 +342,7 @@ async fn coverage_badge(pool: sqlx::PgPool) {
         if job.job.name == "test" {
             job.line("TOTAL    120    19    84.20%");
         }
-        finish(&fx, job, Outcome::Success).await;
+        job.complete(&fx.srv, &[], Outcome::Success).await;
     }
     let (_, svg) = badge(&url).await;
     assert!(svg.contains("84.20%") && svg.contains("#dfb317"), "{svg}");
@@ -533,7 +511,7 @@ async fn a_refused_deploy_does_not_strand_the_jobs_after_it(pool: sqlx::PgPool) 
     // and it ends with the last of them
     let alert = fx.next().await;
     assert_eq!(alert.job.name, "alert", "the on_failure job runs");
-    finish(&fx, alert, Outcome::Success).await;
+    alert.complete(&fx.srv, &[], Outcome::Success).await;
     assert_eq!(pipeline(&fx, 1).await["status"], "failed");
 }
 
@@ -565,7 +543,7 @@ async fn a_refused_job_passes_its_resource_group_on(pool: sqlx::PgPool) {
     assert_eq!(job_named(&pipeline(&fx, 3).await, "deploy")["status"], "waiting_for_resource");
     // dave may no longer deploy there when his turn comes
     fx.owner.ok_post(&format!("/api/v1/projects/{}/members", fx.project), json!({ "username": "dave", "access_level": "developer" })).await;
-    finish(&fx, first, Outcome::Success).await;
+    first.complete(&fx.srv, &[], Outcome::Success).await;
     let next = fx.next().await;
     assert_eq!(next.job.pipeline_id, pipeline(&fx, 3).await["id"].as_i64().unwrap(), "the group went on to the next job");
     let p2 = pipeline(&fx, 2).await;
@@ -583,34 +561,29 @@ async fn a_retried_attempt_is_not_the_jobs_failure(pool: sqlx::PgPool) {
     let mut fx = fixture(pool, &[(CI_FILE, &ci)]).await;
     let first = fx.next().await;
     assert_eq!(first.job.name, "flaky");
-    finish(&fx, first, Outcome::ExitCode(137)).await;
+    first.complete(&fx.srv, &[], Outcome::ExitCode(137)).await;
     let p = pipeline(&fx, 1).await;
     assert_eq!(job_named(&p, "later")["status"], "created", "nothing skipped: {p}");
     let second = fx.next().await;
     assert_eq!(second.job.name, "flaky", "the retry runs");
-    finish(&fx, second, Outcome::Success).await;
+    second.complete(&fx.srv, &[], Outcome::Success).await;
     let later = fx.next().await;
     assert_eq!(later.job.name, "later");
-    finish(&fx, later, Outcome::Success).await;
+    later.complete(&fx.srv, &[], Outcome::Success).await;
     assert_eq!(pipeline(&fx, 1).await["status"], "success");
 
     // killed (137), allowed to fail and retried; the retry fails otherwise: a failure
     let ci = workflow(
         "  flaky:\n    retry: { max: 1, exit-codes: [137] }\n    allow-failure: { exit-codes: [137] }\n    steps: [{ run: x }]\n  later:\n    needs: [flaky]\n    steps: [{ run: y }]\n",
     );
-    push_ci(&fx, &ci).await;
+    push_files(&fx.srv, &fx.work, "olivia", REPO, "main", &[(CI_FILE, &ci)], "ci change").await;
     let first = fx.next().await;
     assert_eq!(first.job.name, "flaky");
-    finish(&fx, first, Outcome::ExitCode(137)).await;
+    first.complete(&fx.srv, &[], Outcome::ExitCode(137)).await;
     let second = fx.next().await;
     assert_eq!(second.job.name, "flaky", "the retry runs");
-    finish(&fx, second, Outcome::ExitCode(1)).await;
-    // the job settles as soon as it ended (`later` is still to go): the pipeline moves on a moment after
-    let p = eventually("the pipeline to end", std::time::Duration::from_secs(10), || async {
-        let p = pipeline(&fx, 2).await;
-        (p["status"] == "failed").then_some(p)
-    })
-    .await;
+    second.complete(&fx.srv, &[], Outcome::ExitCode(1)).await;
+    let p = pipeline(&fx, 2).await;
     let flaky = job_named(&p, "flaky");
     assert_eq!((flaky["status"].as_str(), flaky["allow_failure"].as_bool()), (Some("failed"), Some(false)), "{p}");
     assert_eq!(job_named(&p, "later")["status"], "skipped", "{p}");
@@ -681,7 +654,7 @@ async fn your_project_states_come_in_one_request(pool: sqlx::PgPool) {
 async fn a_blocked_users_jobs_are_canceled(pool: sqlx::PgPool) {
     let mut fx = fixture(pool, &[(CI_FILE, &workflow("  job: { steps: [{ run: x }] }\n"))]).await;
     let first = fx.next().await;
-    finish(&fx, first, Outcome::Success).await;
+    first.complete(&fx.srv, &[], Outcome::Success).await;
     // no runner connected while dave's job waits: it stays pending
     fx.disconnect().await;
     srv_member(&fx, "dave", "maintainer").await;

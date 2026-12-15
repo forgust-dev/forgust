@@ -252,13 +252,7 @@ async fn air_gapped_installs_import_from_a_file(pool: sqlx::PgPool) {
 
 /// The next `sbom` job (others the runner gets pass with nothing).
 async fn sbom_job(srv: &TestServer, runner: &mut ScriptedRunner) -> Option<RunningJob> {
-    while let Some(j) = runner.next_within(std::time::Duration::from_secs(3)).await {
-        if j.job.name == "sbom" {
-            return Some(j);
-        }
-        finish(srv, j, None).await;
-    }
-    None
+    runner.next_where_within(srv, std::time::Duration::from_secs(3), |j| j.job.name == "sbom").await
 }
 
 /// Upload `archive` (a zip) as the job's artifacts, and pass.

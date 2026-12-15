@@ -95,25 +95,40 @@ impl RunningJob {
             gz.write_all(data).unwrap();
             ("gzip", gz.finish().unwrap())
         };
+        self.upload_with(file_type, format, body, None).await.0
+    }
+
+    /// Upload an artifact of `file_type` as the runner does, `body` as it is
+    /// in `format` (`gzip`: members one after the other, or a `zip`), kept for
+    /// `expire_in` if given: the status and body of the server's last answer.
+    pub async fn upload_with(&self, file_type: &str, format: &str, body: Vec<u8>, expire_in: Option<&str>) -> (u16, String) {
         let http = reqwest::Client::new();
         let url = |rest: &str| format!("{}/api/runner/v1/jobs/{}/{rest}", self.base, self.job.id);
-        let req = json!({
+        let mut req = json!({
             "kind": "artifact",
             "file_type": file_type,
             "file_format": format,
             "filename": forgust_runner_protocol::job::report_file_name(file_type),
             "size": body.len(),
         });
+        if let Some(e) = expire_in {
+            req["expire_in"] = json!(e);
+        }
         let r = http.post(url("uploads")).header(JOB_TOKEN_HEADER, &self.job.token).json(&req).send().await.unwrap();
         // 201 and a ticket: send the bytes; anything else is the answer
         if r.status() != 201 {
-            return r.status().as_u16();
+            return (r.status().as_u16(), r.text().await.unwrap_or_default());
         }
         let t: UploadTicket = r.json().await.unwrap();
         let r = http.put(format!("{}{}", self.base, t.url)).header(JOB_TOKEN_HEADER, &self.job.token).body(body).send().await.unwrap();
         assert_eq!(r.status(), 204, "the upload's bytes");
         let r = http.post(url(&format!("uploads/{}/done", t.id))).header(JOB_TOKEN_HEADER, &self.job.token).send().await.unwrap();
-        r.status().as_u16()
+        (r.status().as_u16(), r.text().await.unwrap_or_default())
+    }
+
+    /// Whether the server canceled the job since it was given (a run given up).
+    pub async fn canceled(&self, srv: &TestServer) -> bool {
+        canceled(&srv.state.db, self.job.id.0).await
     }
 
     /// The job ends: the runner reports it.
@@ -128,15 +143,32 @@ impl RunningJob {
     }
 }
 
+/// Whether the server canceled job `id` (or is canceling it).
+async fn canceled(db: &sqlx::PgPool, id: i64) -> bool {
+    let status: Option<String> =
+        sqlx::query_scalar("SELECT status FROM ci_builds WHERE id = $1").bind(id).fetch_optional(db).await.unwrap();
+    matches!(status.as_deref(), Some("canceling" | "canceled"))
+}
+
 /// Hands each job to the test, then waits for its outcome (or a cancel).
 struct Scripted {
     jobs: mpsc::UnboundedSender<RunningJob>,
     base: String,
 }
 
+/// The jobs scripted runners were given, and those whose end the server
+/// recorded (its `Recorded` came: the pipeline has moved on), by server.
+static GIVEN: std::sync::LazyLock<std::sync::Mutex<std::collections::HashSet<(String, i64)>>> = std::sync::LazyLock::new(Default::default);
+static RECORDED: std::sync::LazyLock<std::sync::Mutex<std::collections::HashSet<(String, i64)>>> =
+    std::sync::LazyLock::new(Default::default);
+
 impl Executor for Scripted {
     fn kind(&self) -> ExecutorKind {
         ExecutorKind::Docker
+    }
+
+    fn recorded(&self, job: forgust_runner_protocol::job::JobId) {
+        RECORDED.lock().unwrap().insert((self.base.clone(), job.0));
     }
 
     fn slots(&self) -> u32 {
@@ -145,6 +177,7 @@ impl Executor for Scripted {
 
     fn run(&self, job: Job, log: Log, mut cancel: Cancel) -> std::pin::Pin<Box<dyn std::future::Future<Output = JobResult> + Send>> {
         let (done, outcome) = oneshot::channel();
+        GIVEN.lock().unwrap().insert((self.base.clone(), job.id.0));
         let sent = self.jobs.send(RunningJob { job, log, base: self.base.clone(), done });
         Box::pin(async move {
             if sent.is_err() {
@@ -189,15 +222,18 @@ impl ScriptedRunner {
         ScriptedRunner { runner_id, db: srv.state.db.clone(), jobs, stop: Some(stop), task: Some(task), _dir: dir }
     }
 
+    /// Connect the runner the API made (`r`: its `id` and `token`).
+    pub async fn from_api(srv: &TestServer, r: &serde_json::Value) -> ScriptedRunner {
+        ScriptedRunner::start(srv, r["id"].as_i64().unwrap(), r["token"].as_str().unwrap()).await
+    }
+
     /// The next job given to this runner, within `wait`; one the server has
     /// canceled since (a run given up) is passed over: it ends canceled.
     pub async fn next_within(&mut self, wait: Duration) -> Option<RunningJob> {
         let deadline = tokio::time::Instant::now() + wait;
         loop {
             let job = tokio::time::timeout_at(deadline, self.jobs.recv()).await.ok().flatten()?;
-            let status: Option<String> =
-                sqlx::query_scalar("SELECT status FROM ci_builds WHERE id = $1").bind(job.job.id.0).fetch_optional(&self.db).await.unwrap();
-            if !matches!(status.as_deref(), Some("canceling" | "canceled")) {
+            if !canceled(&self.db, job.job.id.0).await {
                 return Some(job);
             }
         }
@@ -206,6 +242,29 @@ impl ScriptedRunner {
     /// The next job given to this runner (panics after 20 s).
     pub async fn next(&mut self) -> RunningJob {
         self.next_within(Duration::from_secs(20)).await.expect("a job for the runner")
+    }
+
+    /// The next job that matches `pred`; the jobs given before it pass
+    /// ([`RunningJob::complete`]). None when no job comes within `wait`.
+    pub async fn next_where_within(
+        &mut self,
+        srv: &TestServer,
+        wait: Duration,
+        mut pred: impl FnMut(&RunningJob) -> bool,
+    ) -> Option<RunningJob> {
+        loop {
+            let job = self.next_within(wait).await?;
+            if pred(&job) {
+                return Some(job);
+            }
+            job.complete(srv, &[], Outcome::Success).await;
+        }
+    }
+
+    /// The next job that matches `pred`, the others passing (panics when no
+    /// job comes for 20 s).
+    pub async fn next_where(&mut self, srv: &TestServer, pred: impl FnMut(&RunningJob) -> bool) -> RunningJob {
+        self.next_where_within(srv, Duration::from_secs(20), pred).await.expect("a matching job for the runner")
     }
 
     /// Whether the runner gets no job for a moment.
@@ -236,7 +295,7 @@ impl Drop for ScriptedRunner {
 /// too when `untagged`), connected: what Forgust's own pipelines run on.
 pub async fn instance_runner(srv: &TestServer, admin: &super::Client, tags: &[&str], untagged: bool) -> ScriptedRunner {
     let r = admin.ok_post("/api/v1/admin/runners", json!({ "description": "shared", "tags": tags, "run_untagged": untagged })).await;
-    ScriptedRunner::start(srv, r["id"].as_i64().unwrap(), r["token"].as_str().unwrap()).await
+    ScriptedRunner::from_api(srv, &r).await
 }
 
 /// A runner of `project` only, made by its owner, connected.
@@ -244,7 +303,7 @@ pub async fn project_runner_of(srv: &TestServer, owner: &super::Client, project:
     let r = owner
         .ok_post(&format!("/api/v1/projects/{project}/runners"), json!({ "description": "mine", "tags": tags, "run_untagged": untagged }))
         .await;
-    ScriptedRunner::start(srv, r["id"].as_i64().unwrap(), r["token"].as_str().unwrap()).await
+    ScriptedRunner::from_api(srv, &r).await
 }
 
 /// The step agent, built static so it runs in any image (or
@@ -347,13 +406,24 @@ pub async fn builtin_pipeline_ended(srv: &TestServer, source: &str, wait: Durati
     (id, status)
 }
 
-/// Wait until the server is done with the ended job `id`: its pipeline
-/// moved on (finished, or another of its jobs still to go: the server reads
-/// a job's reports before it moves the pipeline on), and the work it queued
-/// done. What a finished pipeline starts (a built-in feature's
-/// `on_pipeline_finished`) may still be going: tests poll for its effects.
+/// Wait until the server is done with the ended job `id`, and the work it
+/// queued done. A scripted runner's job: until the server said it recorded
+/// its end (everything its end sets off, the pipeline moving on included,
+/// has run then). Another runner's: until its pipeline moved on (finished,
+/// or another of its jobs still to go). What a finished pipeline starts (a
+/// built-in feature's `on_pipeline_finished`) may still be going: tests poll
+/// for its effects.
 pub async fn job_settled(srv: &TestServer, id: i64) {
-    let ended = |s: &str| matches!(s, "success" | "failed" | "canceled" | "skipped");
+    let key = (srv.base.trim_end_matches('/').to_owned(), id);
+    if GIVEN.lock().unwrap().contains(&key) {
+        eventually("the server to record the job's end", Duration::from_secs(20), || async {
+            RECORDED.lock().unwrap().contains(&key).then_some(())
+        })
+        .await;
+        super::wait_jobs(&srv.state).await;
+        return;
+    }
+    let ended = forgust_server::ci::pipeline::is_complete;
     eventually("the job to settle", Duration::from_secs(20), || async {
         let b = forgust_db::ci::build(&srv.state.db, id).await.unwrap()?;
         if !ended(&b.status) {

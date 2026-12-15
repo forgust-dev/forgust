@@ -307,6 +307,21 @@ pub async fn commit_file(dir: &Path, file: &str, content: &str, msg: &str) {
     must(git(dir, &["commit", "-q", "-m", msg]).await);
 }
 
+/// Write `files` (path, content; creating their folders) in the work tree
+/// `dir`, commit them as `msg` and push that to `branch` of `path` as `user`,
+/// then wait for what the push queued.
+pub async fn push_files(srv: &TestServer, dir: &Path, user: &str, path: &str, branch: &str, files: &[(&str, &str)], msg: &str) {
+    for (p, c) in files {
+        let f = dir.join(p);
+        std::fs::create_dir_all(f.parent().unwrap()).unwrap();
+        std::fs::write(f, c).unwrap();
+    }
+    must(git(dir, &["add", "-A"]).await);
+    must(git(dir, &["commit", "-q", "-m", msg]).await);
+    must(git(dir, &["push", "-q", &srv.http_url(user, path), &format!("HEAD:refs/heads/{branch}")]).await);
+    wait_jobs(&srv.state).await;
+}
+
 pub async fn seed_repo(dir: &Path) {
     seed_repo_as(dir, "sha1").await
 }
