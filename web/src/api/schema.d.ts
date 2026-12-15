@@ -9510,18 +9510,18 @@ export interface components {
         MrTests: {
             base?: components["schemas"]["Totals"] | null;
             /**
-             * Format: int64
-             * @description The target branch's latest finished pipeline with test reports.
+             * @description The target branch's latest finished pipelines with test reports, one
+             *     per workflow, newest first.
              */
-            base_pipeline_iid?: number | null;
+            base_pipeline_iids: number[];
             /** @description Failing here and on the target branch. */
             existing_failures: components["schemas"]["ComparedFailure"][];
             head?: components["schemas"]["Totals"] | null;
             /**
-             * Format: int64
-             * @description The merge request's head pipeline with test reports.
+             * @description The merge request's head pipelines with test reports, one per workflow
+             *     (the newest of each), newest first.
              */
-            head_pipeline_iid?: number | null;
+            head_pipeline_iids: number[];
             /** @description Failing here, not on the target branch (or no comparison possible). */
             new_failures: components["schemas"]["ComparedFailure"][];
             /** @description Failing on the target branch, passing here: `classname::name`. */

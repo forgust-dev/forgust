@@ -48,7 +48,7 @@ export function Failure({ c, job }: { c: Case; job?: string }) {
 
 /** Every test of a pipeline, by job and suite, filterable; a failing one opens
  *  on its message and output (from the report's failures). */
-export function TestCaseList({ ctx, iid }: { ctx: Ctx; iid: number }) {
+export function TestCaseList({ ctx, iid, label }: { ctx: Ctx; iid: number; label?: string }) {
   const [open, setOpen] = useState(false);
   const [show, setShow] = useState<"all" | "failed" | "skipped">("all");
   const [search, setSearch] = useState("");
@@ -68,6 +68,7 @@ export function TestCaseList({ ctx, iid }: { ctx: Ctx; iid: number }) {
     <div className="test-cases">
       <button type="button" className="link-btn small" aria-expanded={open} onClick={() => setOpen(!open)}>
         {open ? <ChevronDown size={14} /> : <ChevronRight size={14} />} {open ? "Hide the tests" : "Show all tests"}
+        {label && ` of ${label}`}
       </button>
       {open && (
         <div className="stack" style={{ gap: 8, marginTop: 8 }}>
@@ -191,6 +192,24 @@ export function PipelineTests({ ctx, iid }: { ctx: Ctx; iid: number }) {
   );
 }
 
+/** "pipeline #4" or "pipelines #4, #3". */
+const pipelinesText = (iids: number[]) => `pipeline${iids.length === 1 ? "" : "s"} ${iids.map((i) => `#${i}`).join(", ")}`;
+
+/** Links to the pipelines a summary reads (one per workflow). */
+function PipelineLinks({ ctx, iids }: { ctx: Ctx; iids: number[] }) {
+  return (
+    <span className="small">
+      {iids.length === 1 ? "pipeline " : "pipelines "}
+      {iids.map((i, n) => (
+        <span key={i}>
+          {n > 0 && ", "}
+          <Link to={`${ctx.web}/-/pipelines/${i}`}>#{i}</Link>
+        </span>
+      ))}
+    </span>
+  );
+}
+
 /** A merge request's tests, compared with the target branch. */
 export function MrTestSummary({ ctx, iid }: { ctx: Ctx; iid: number }) {
   const q = useQuery({ queryKey: ["mr-tests", ctx.p.id, iid], queryFn: () => api.get<S["MrTests"]>(`/projects/${ctx.p.id}/merge_requests/${iid}/test_summary`) });
@@ -203,15 +222,11 @@ export function MrTestSummary({ ctx, iid }: { ctx: Ctx; iid: number }) {
         <FlaskConical size={16} />
         <strong>Test summary</strong>
         <span className="muted small">{line(s.head)}</span>
-        {s.head_pipeline_iid && (
-          <Link className="small" to={`${ctx.web}/-/pipelines/${s.head_pipeline_iid}`}>
-            pipeline #{s.head_pipeline_iid}
-          </Link>
-        )}
+        <PipelineLinks ctx={ctx} iids={s.head_pipeline_iids} />
       </header>
       {s.base ? (
         <p className="small muted" style={{ margin: 0 }}>
-          Against the target branch (pipeline #{s.base_pipeline_iid}): {s.new_failures.length} new failure{s.new_failures.length === 1 ? "" : "s"},{" "}
+          Against the target branch ({pipelinesText(s.base_pipeline_iids)}): {s.new_failures.length} new failure{s.new_failures.length === 1 ? "" : "s"},{" "}
           {s.existing_failures.length} already failing, {s.resolved.length} fixed.
         </p>
       ) : (
@@ -249,7 +264,10 @@ export function MrTestSummary({ ctx, iid }: { ctx: Ctx; iid: number }) {
           </ul>
         </div>
       )}
-      {s.head_pipeline_iid != null && <TestCaseList ctx={ctx} iid={s.head_pipeline_iid} />}
+      {/* one list per workflow's pipeline: each has its own tests */}
+      {s.head_pipeline_iids.map((p) => (
+        <TestCaseList key={p} ctx={ctx} iid={p} label={s.head_pipeline_iids.length > 1 ? `pipeline #${p}` : undefined} />
+      ))}
     </section>
   );
 }

@@ -69,11 +69,14 @@ pub struct ComparedFailure {
 
 #[derive(Serialize, ToSchema)]
 pub struct MrTests {
-    /// The merge request's head pipeline with test reports.
-    pub head_pipeline_iid: Option<i64>,
+    /// The merge request's head pipelines with test reports, one per workflow
+    /// (the newest of each), newest first.
+    pub head_pipeline_iids: Vec<i64>,
+    /// Every head pipeline's tests together.
     pub head: Option<Totals>,
-    /// The target branch's latest finished pipeline with test reports.
-    pub base_pipeline_iid: Option<i64>,
+    /// The target branch's latest finished pipelines with test reports, one
+    /// per workflow, newest first.
+    pub base_pipeline_iids: Vec<i64>,
     pub base: Option<Totals>,
     /// Failing here, not on the target branch (or no comparison possible).
     pub new_failures: Vec<ComparedFailure>,
@@ -154,31 +157,40 @@ pub async fn mr_tests(State(state): State<AppState>, Viewer(v): Viewer, Path((id
     let m = forgust_db::merge_requests::find(&state.db, p.id, iid).await?.ok_or(ApiError::NotFound)?;
     let head_sha = forgust_db::merge_requests::latest_diff(&state.db, m.id).await?.map(|d| d.head_sha);
     let mut out = MrTests {
-        head_pipeline_iid: None,
+        head_pipeline_iids: vec![],
         head: None,
-        base_pipeline_iid: None,
+        base_pipeline_iids: vec![],
         base: None,
         new_failures: vec![],
         existing_failures: vec![],
         resolved: vec![],
     };
-    let Some(head_id) = (match &head_sha {
-        Some(sha) => cidb::pipeline_with_tests(&state.db, p.id, Some(sha), None).await?,
-        None => None,
-    }) else {
+    let Some(sha) = &head_sha else { return Ok(Json(out)) };
+    // every workflow's tests count, as for the merge check
+    let head_pipelines = cidb::pipelines_with_tests(&state.db, p.id, Some(sha), None).await?;
+    if head_pipelines.is_empty() {
         return Ok(Json(out));
-    };
-    let head = cidb::test_reports(&state.db, head_id).await?;
-    out.head_pipeline_iid = cidb::pipeline(&state.db, head_id).await?.map(|pl| pl.iid);
+    }
+    let mut head = Vec::new();
+    for (id, iid) in &head_pipelines {
+        head.extend(cidb::test_reports(&state.db, *id).await?);
+        out.head_pipeline_iids.push(*iid);
+    }
     out.head = Some(totals(&head));
-    let base = match cidb::pipeline_with_tests(&state.db, p.id, None, Some(&m.target_branch)).await? {
-        Some(id) if id != head_id => {
-            out.base_pipeline_iid = cidb::pipeline(&state.db, id).await?.map(|pl| pl.iid);
-            let b = cidb::test_reports(&state.db, id).await?;
-            out.base = Some(totals(&b));
-            Some(cases(&b))
+    // the target's pipelines the head also has (its very commit) compare to nothing
+    let mut b = Vec::new();
+    for (id, iid) in cidb::pipelines_with_tests(&state.db, p.id, None, Some(&m.target_branch)).await? {
+        if head_pipelines.iter().any(|(h, _)| *h == id) {
+            continue;
         }
-        _ => None,
+        b.extend(cidb::test_reports(&state.db, id).await?);
+        out.base_pipeline_iids.push(iid);
+    }
+    let base = if out.base_pipeline_iids.is_empty() {
+        None
+    } else {
+        out.base = Some(totals(&b));
+        Some(cases(&b))
     };
     let head_cases = cases(&head);
     for r in &head {
