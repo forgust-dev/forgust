@@ -87,9 +87,12 @@ pub struct Snapshot {
 
 /// Whether assay reads this file's text: a manifest, a Dockerfile, a compose file, a CI
 /// configuration, CODEOWNERS, assay.toml. Those under the folders left out of every map
-/// (`node_modules`, `vendor`, fixtures…) are not.
+/// (`node_modules`, `vendor`, fixtures…) are not, nor a SQL migration named like one
+/// (`migrations/0001_x/Dockerfile.sql`): a forge's own maps read no SQL.
 pub fn reads(path: &str) -> bool {
-    (path == CONFIG_FILE || codeowners::LOCATIONS.contains(&path) || detect::reads(path)) && !files::excluded_by_default(path)
+    (path == CONFIG_FILE || codeowners::LOCATIONS.contains(&path) || detect::reads(path))
+        && !files::excluded_by_default(path)
+        && !detect::sql_migration(path)
 }
 
 /// Whether assay gathers this file's text where it reads a clone itself (a folder, the

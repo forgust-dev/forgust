@@ -712,16 +712,10 @@ fn clean(raw: &str) -> String {
     let arrays = &raw[base.len()..];
     let s: String = base.chars().filter(|c| !matches!(c, '"' | '`' | '[' | ']')).collect();
     let s = s.split_whitespace().collect::<Vec<_>>().join(" ").replace(" . ", ".").replace(". ", ".").replace(" .", ".");
-    let mut out = s.clone();
-    for schema in ["public.", "dbo."] {
-        while let Some(i) = out.to_ascii_lowercase().find(schema) {
-            // only a whole name's start
-            if i > 0 && out[..i].ends_with(|c: char| c.is_alphanumeric() || c == '_') {
-                break;
-            }
-            out.replace_range(i..i + schema.len(), "");
-        }
-    }
+    let parts: Vec<&str> = s.split('.').collect();
+    let last = parts.len() - 1;
+    let named = |(i, p): &(usize, &&str)| *i == last || !["public", "dbo"].iter().any(|schema| p.eq_ignore_ascii_case(schema));
+    let mut out = parts.iter().enumerate().filter(named).map(|(_, p)| *p).collect::<Vec<_>>().join(".");
     out.push_str(arrays);
     out
 }
@@ -974,5 +968,8 @@ mod tests {
         assert_eq!(clean("`db`.`t`"), "db.t");
         assert_eq!(clean(r#""public"."Role_new"[]"#), "Role_new[]");
         assert_eq!(clean("republic.x"), "republic.x");
+        assert_eq!(clean("shop.dbo.Orders"), "shop.Orders");
+        // in one pass, however long
+        assert_eq!(clean(&format!("{}t", "public.".repeat(200_000))), "t");
     }
 }
