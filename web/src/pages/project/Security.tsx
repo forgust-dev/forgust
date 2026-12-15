@@ -8,6 +8,7 @@ import { DecisionCard, useTriageDecision } from "./decisions";
 import { Select } from "../../components/controls";
 import { useAct } from "../../shell/toast";
 import type { Ctx } from "./Project";
+import { SeverityBadge } from "./severity";
 
 /** What the report types are called. */
 export const KIND: Record<string, string> = {
@@ -26,10 +27,6 @@ const REASONS = [
   { value: "mitigating_control", label: "Mitigated elsewhere" },
   { value: "not_applicable", label: "Does not apply" },
 ];
-
-export function SeverityBadge({ severity }: { severity: string }) {
-  return <span className={`sev sev-${severity}`}>{severity[0].toUpperCase() + severity.slice(1)}</span>;
-}
 
 type Finding = S["Finding"];
 
@@ -280,6 +277,8 @@ export function FindingDetail({ ctx, id }: { ctx: Ctx; id: number }) {
     qc.invalidateQueries({ queryKey: ["security", ctx.p.id] });
     qc.invalidateQueries({ queryKey: ["finding", ctx.p.id, id] });
     qc.invalidateQueries({ queryKey: ["mr-security", ctx.p.id] });
+    // the Smart View's open findings of each block
+    qc.invalidateQueries({ queryKey: ["map-ci", ctx.p.id] });
   });
   const act = (path: string, body: unknown, done: string) => run(() => api.post(`/projects/${ctx.p.id}/security/findings/${id}/${path}`, body), done);
   return (

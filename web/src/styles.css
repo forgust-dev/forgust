@@ -11028,6 +11028,32 @@ a.chart-timeline-mark:focus-visible {
   font-size: 12px;
   color: var(--text-muted);
 }
+/* a block's coverage, at the top of its CI part: the share, then where it comes from */
+.smart-panel section > p.smart-coverage {
+  margin: 0 0 4px;
+  font-size: 13.5px;
+}
+.smart-coverage .smart-sub {
+  display: block;
+  margin-top: 2px;
+}
+/* a finding: its title on two lines at most, its file on one, its badge at the title's first line */
+.smart-panel .smart-findings li {
+  align-items: flex-start;
+}
+.smart-panel .smart-findings .grow {
+  white-space: normal;
+}
+.smart-panel .smart-findings .smart-line {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  line-clamp: 2;
+  overflow: hidden;
+}
+.smart-panel .smart-findings .smart-sub {
+  white-space: nowrap;
+}
 .smart-panel .meta {
   flex: none;
   font-size: 12.5px;

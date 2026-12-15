@@ -795,3 +795,199 @@ async fn a_merge_request_tells_what_it_does_to_a_database(pool: sqlx::PgPool) {
     let h = owner.ok_get(&format!("/api/v1/projects/{p}/repository/map/history")).await;
     assert_eq!(titles(&h), ["a database"], "{h}");
 }
+
+/// What the CI says of each block, by the files the reports name: the coverage a pipeline's
+/// reports give its files (of the map's commit, else of its branch's newest pipeline with some; a
+/// line two jobs report counts once), and, for Developers and above, the default branch's open
+/// findings in them.
+#[sqlx::test(migrator = "forgust_db::MIGRATOR")]
+async fn each_block_has_its_coverage_and_its_findings(pool: sqlx::PgPool) {
+    let srv = TestServer::start(pool).await;
+    let owner = srv.user("olivia", false).await;
+    let dev = srv.user("dave", false).await;
+    let rep = srv.user("rita", false).await;
+    let (_org, _sub, p) = org_project(&owner).await;
+    owner.ok_post(&format!("/api/v1/projects/{p}/members"), json!({ "username": "dave", "access_level": "developer" })).await;
+    owner.ok_post(&format!("/api/v1/projects/{p}/members"), json!({ "username": "rita", "access_level": "reporter" })).await;
+    let work = srv.work_dir("ci-layer");
+    must(git(&work, &["init", "-q", "-b", "main"]).await);
+    for (path, text) in [
+        ("Cargo.toml", "[workspace]\nmembers = [\"crates/*\"]\n"),
+        ("crates/api/Cargo.toml", "[package]\nname = \"api\"\n\n[dependencies]\ncore = { path = \"../core\" }\n"),
+        ("crates/api/src/main.rs", "fn main() {\n    let a = 1;\n    run(a);\n}\n"),
+        ("crates/core/Cargo.toml", "[package]\nname = \"core\"\n"),
+        ("crates/core/src/lib.rs", "pub fn run(_: i32) {}\n"),
+        ("crates/core/src/util.rs", "pub fn two() -> i32 {\n    2\n}\n"),
+        ("scripts/gen.py", "import yaml\n"),
+        (
+            ".forgust/workflows/ci.yml",
+            "on: push\ndefaults: { image: alpine }\njobs:\n  test:\n    steps: [{ run: make test }]\n    artifacts:\n      reports: { coverage: coverage.xml, sast: sast.json, container-scanning: image.sarif }\n  \
+             slow-test:\n    steps: [{ run: make slow-test }]\n    artifacts: { reports: { coverage: coverage.xml } }\n",
+        ),
+    ] {
+        std::fs::create_dir_all(work.join(path).parent().unwrap()).unwrap();
+        std::fs::write(work.join(path), text).unwrap();
+    }
+    must(git(&work, &["add", "."]).await);
+    must(git(&work, &["commit", "-q", "-m", "first"]).await);
+    let url = srv.http_url("olivia", "acme/platform/api");
+    must(git(&work, &["push", "-q", &url, "main"]).await);
+    wait_jobs(&srv.state).await;
+    let head = must(git(&work, &["rev-parse", "HEAD"]).await).trim().to_string();
+    let base = format!("/api/v1/projects/{p}/repository/map/ci");
+    assert_eq!(owner.ok_get(&base).await, json!({ "commit": "", "coverage": null, "findings": null }), "no map: nothing to tell");
+
+    // the tests: api's file, core's two, and a script in no block; the scan: two findings in api,
+    // one in the script; the slow tests: two lines of api's file the first job reported too, one of
+    // them run
+    let mut runner = project_runner_of(&srv, &owner, p, &[], true).await;
+    let job = runner.next().await;
+    assert_eq!(job.job.name, "test");
+    let coverage = r#"<?xml version="1.0" ?><coverage><sources><source>/workspace</source></sources><packages><package name="."><classes>
+<class name="main" filename="crates/api/src/main.rs"><lines><line number="1" hits="3"/><line number="2" hits="0"/><line number="3" hits="1"/><line number="4" hits="0"/></lines></class>
+<class name="lib" filename="crates/core/src/lib.rs"><lines><line number="1" hits="1"/></lines></class>
+<class name="util" filename="crates/core/src/util.rs"><lines><line number="2" hits="0"/></lines></class>
+<class name="gen" filename="scripts/gen.py"><lines><line number="1" hits="0"/></lines></class>
+</classes></package></packages></coverage>"#;
+    let finding = |name: &str, severity: &str, file: &str, line: u32| {
+        json!({
+            "id": name, "category": "sast", "name": name, "description": name, "severity": severity,
+            "scanner": { "id": "semgrep", "name": "Semgrep" },
+            "location": { "file": file, "start_line": line, "end_line": line },
+            "identifiers": [{ "type": "semgrep_id", "name": name, "value": name }]
+        })
+    };
+    let semgrep = json!({ "id": "semgrep", "name": "Semgrep", "version": "1.86.0", "vendor": { "name": "GitLab" } });
+    let sast = json!({
+        "version": "15.1.4",
+        "scan": { "analyzer": semgrep, "scanner": semgrep, "type": "sast", "start_time": "2026-11-10T10:00:00", "end_time": "2026-11-10T10:00:30", "status": "success" },
+        "vulnerabilities": [
+            finding("Weak random", "Low", "crates/api/src/main.rs", 2),
+            finding("Command injection", "Critical", "crates/api/src/main.rs", 3),
+            finding("Unsafe YAML load", "Medium", "scripts/gen.py", 1),
+        ]
+    });
+    // and an image's scan: its paths are the image's, whatever they look like (here one of api's,
+    // the repository's files copied in it)
+    let trivy = json!({
+        "version": "2.1.0",
+        "runs": [{
+            "tool": { "driver": { "name": "Trivy", "rules": [{ "id": "CVE-2026-0001", "name": "OpenSSL", "properties": { "security-severity": "7.5" } }] } },
+            "results": [{
+                "ruleId": "CVE-2026-0001", "level": "error", "message": { "text": "openssl 3.0.1" },
+                "locations": [{ "physicalLocation": { "artifactLocation": { "uri": "crates/api/Cargo.toml" } } }]
+            }]
+        }]
+    });
+    let (sast, trivy) = (serde_json::to_vec(&sast).unwrap(), serde_json::to_vec(&trivy).unwrap());
+    let reports: [(&str, &[u8]); 3] = [("coverage_report", coverage.as_bytes()), ("sast", &sast), ("container_scanning", &trivy)];
+    job.complete(&srv, &reports, Outcome::Success).await;
+    let slow = runner.next().await;
+    assert_eq!(slow.job.name, "slow-test");
+    let more = r#"<?xml version="1.0" ?><coverage><sources><source>/workspace</source></sources><packages><package name="."><classes>
+<class name="main" filename="crates/api/src/main.rs"><lines><line number="2" hits="5"/><line number="4" hits="0"/></lines></class>
+</classes></package></packages></coverage>"#;
+    slow.complete(&srv, &[("coverage_report", more.as_bytes())], Outcome::Success).await;
+
+    // then the Smart View maps the commit
+    let admin = srv.user("root", true).await;
+    let mut maps = instance_runner(&srv, &admin, &["maps"], false).await;
+    admin.ok_put("/api/v1/admin/smart_view", json!({ "enabled": true, "image": "", "tags": ["maps"], "timeout_secs": 300 })).await;
+    owner.ok_put(&format!("/api/v1/projects/{p}/smart_view"), json!({ "enabled": true })).await;
+    run_map_job(&srv, &mut maps, &work).await;
+
+    let ci = dev.ok_get(&base).await;
+    assert_eq!(ci["commit"], head.as_str());
+    // api's lines 2 and 4 in both reports, counted once: line 2 run by the slow tests, 4 by none
+    let first = |block: &str, files: usize, lines: i64, covered: i64| json!({ "block": block, "pipeline_iid": 1, "commit": head, "files": files, "lines": lines, "covered": covered });
+    assert_eq!(ci["coverage"]["blocks"], json!([first("api", 1, 4, 3), first("core", 2, 2, 1)]), "{ci}");
+    assert_eq!(ci["coverage"]["elsewhere"], json!({ "pipeline_iid": 1, "files": 1 }), "the script is in no block");
+    let api = &ci["findings"]["blocks"];
+    assert_eq!(api.as_array().unwrap().len(), 1, "{ci}");
+    assert_eq!(api[0]["block"], "api");
+    assert_eq!(api[0]["severities"], json!([{ "severity": "critical", "count": 1 }, { "severity": "low", "count": 1 }]));
+    let named: Vec<(&str, &str, &str)> = api[0]["first"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|f| (f["severity"].as_str().unwrap(), f["title"].as_str().unwrap(), f["file"].as_str().unwrap()))
+        .collect();
+    assert_eq!(named, [("critical", "Command injection", "crates/api/src/main.rs"), ("low", "Weak random", "crates/api/src/main.rs")]);
+    assert_eq!(ci["findings"]["elsewhere"], 2, "the script's finding and the image's are in no block");
+    // what the Security page says of the same finding
+    let id = api[0]["first"][0]["id"].as_i64().unwrap();
+    let detail = dev.ok_get(&format!("/api/v1/projects/{p}/security/findings/{id}")).await;
+    assert_eq!((&detail["title"], &detail["state"]), (&json!("Command injection"), &json!("detected")), "{detail}");
+
+    // a Reporter sees the coverage, not the findings
+    let seen = rep.ok_get(&base).await;
+    assert_eq!(seen["coverage"], ci["coverage"]);
+    assert!(seen["findings"].is_null(), "{seen}");
+    // a finding dismissed is no longer open
+    let low = api[0]["first"][1]["id"].as_i64().unwrap();
+    dev.ok_post(&format!("/api/v1/projects/{p}/security/findings/{low}/dismiss"), json!({ "reason": "used_in_tests" })).await;
+    let after = dev.ok_get(&base).await;
+    assert_eq!(after["findings"]["blocks"][0]["severities"], json!([{ "severity": "critical", "count": 1 }]));
+    assert_eq!(after["findings"]["blocks"][0]["first"].as_array().unwrap().len(), 1);
+
+    // a new commit, its tests not run yet: each block's coverage is still the commit before's
+    std::fs::write(work.join("crates/core/src/lib.rs"), "pub fn run(_: i32) {}\npub fn stop() {}\n").unwrap();
+    must(git(&work, &["commit", "-q", "-am", "stop"]).await);
+    must(git(&work, &["push", "-q", &url, "main"]).await);
+    wait_jobs(&srv.state).await;
+    run_map_job(&srv, &mut maps, &work).await;
+    let second = must(git(&work, &["rev-parse", "HEAD"]).await).trim().to_string();
+    let later = dev.ok_get(&base).await;
+    assert_eq!(later["commit"], second.as_str());
+    assert_eq!(later["coverage"], ci["coverage"], "{later}");
+
+    // then a job of its pipeline reports on core's changed file alone (as when only the tests of
+    // what changed run): core is read from that pipeline, its file only; api keeps the first's
+    let job = runner.next().await;
+    let iid: i64 = job.get("CI_PIPELINE_IID").unwrap().parse().unwrap();
+    assert_ne!(iid, 1);
+    let core = r#"<?xml version="1.0" ?><coverage><sources><source>/workspace</source></sources><packages><package name="."><classes>
+<class name="lib" filename="crates/core/src/lib.rs"><lines><line number="1" hits="1"/><line number="2" hits="0"/></lines></class>
+</classes></package></packages></coverage>"#;
+    job.complete(&srv, &[("coverage_report", core.as_bytes())], Outcome::Success).await;
+    let now = dev.ok_get(&base).await;
+    assert_eq!(
+        now["coverage"]["blocks"],
+        json!([first("api", 1, 4, 3), { "block": "core", "pipeline_iid": iid, "commit": second, "files": 1, "lines": 2, "covered": 1 }]),
+        "{now}"
+    );
+    assert_eq!(now["coverage"]["elsewhere"], ci["coverage"]["elsewhere"], "the script, from the first pipeline still");
+
+    // that pipeline still runs its other job; then a commit without a pipeline of its own (its
+    // workflow gone) is mapped, and the next one runs its tests before its map: the map's
+    // coverage is from a pipeline before it that went through, never from a later commit's
+    let running = runner.next().await;
+    assert_eq!((running.get("CI_PIPELINE_IID"), running.job.name.as_str()), (Some(iid.to_string()), "slow-test"));
+    let workflow = work.join(".forgust/workflows/ci.yml");
+    std::fs::rename(&workflow, work.join("ci.off")).unwrap();
+    must(git(&work, &["add", "-A"]).await);
+    must(git(&work, &["commit", "-q", "-m", "no ci"]).await);
+    must(git(&work, &["push", "-q", &url, "main"]).await);
+    wait_jobs(&srv.state).await;
+    run_map_job(&srv, &mut maps, &work).await;
+    let third = must(git(&work, &["rev-parse", "HEAD"]).await).trim().to_string();
+    std::fs::create_dir_all(workflow.parent().unwrap()).unwrap();
+    std::fs::rename(work.join("ci.off"), &workflow).unwrap();
+    must(git(&work, &["add", "-A"]).await);
+    must(git(&work, &["commit", "-q", "-m", "ci again"]).await);
+    must(git(&work, &["push", "-q", &url, "main"]).await);
+    wait_jobs(&srv.state).await;
+    let job = runner.next().await;
+    assert_ne!(job.get("CI_PIPELINE_IID"), running.get("CI_PIPELINE_IID"), "a job of the last commit's pipeline");
+    let all = r#"<?xml version="1.0" ?><coverage><sources><source>/workspace</source></sources><packages><package name="."><classes>
+<class name="main" filename="crates/api/src/main.rs"><lines><line number="1" hits="1"/><line number="2" hits="1"/><line number="3" hits="1"/><line number="4" hits="1"/></lines></class>
+</classes></package></packages></coverage>"#;
+    job.complete(&srv, &[("coverage_report", all.as_bytes())], Outcome::Success).await;
+    let unpiped = dev.ok_get(&base).await;
+    assert_eq!(unpiped["commit"], third.as_str());
+    assert_eq!(unpiped["coverage"], ci["coverage"], "the first pipeline's, the second running still: {unpiped}");
+
+    // who cannot read the code sees none of it
+    let other = srv.user("mallory", false).await;
+    assert_eq!(other.get(&base).await.0, 404);
+}

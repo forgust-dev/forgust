@@ -2379,6 +2379,112 @@ pub async fn coverage_files(e: impl PgExecutor<'_>, pipeline_id: i64, paths: &[S
     .collect())
 }
 
+/// A pipeline the Smart View may read coverage from.
+#[derive(Debug, Clone)]
+pub struct CoverageSource {
+    pub id: i64,
+    pub iid: i64,
+    pub sha: String,
+    /// The files its coverage reports name, the reports added up.
+    pub files: i64,
+}
+
+/// The pipelines whose coverage reports (of their latest jobs) name files, `limit` at most: a
+/// commit's first (a finished one first, then the newest), then its branch's from before it (not
+/// a tag's, gone through, among its 200 newest), the newest first. The Smart View reads each
+/// block's coverage from the first of them that names its files.
+pub async fn coverage_sources(e: impl PgExecutor<'_>, project_id: i64, sha: &str, branch: &str, limit: i64) -> Result<Vec<CoverageSource>> {
+    Ok(sqlx::query!(
+        r#"SELECT id AS "id!", iid AS "iid!", sha AS "sha!", files AS "files!" FROM (
+             (SELECT p.id, p.iid, p.sha, c.files, 0 AS rank, p.status IN ('success', 'failed', 'canceled', 'skipped') AS done
+                FROM ci_pipelines p
+               CROSS JOIN LATERAL (SELECT sum(r.files)::bigint AS files FROM ci_build_coverage_reports r JOIN ci_builds b ON b.id = r.build_id
+                                    WHERE r.pipeline_id = p.id AND r.files > 0 AND NOT b.retried) c
+               WHERE p.project_id = $1 AND p.sha = $2 AND NOT is_system_source(p.source) AND c.files > 0
+               ORDER BY done DESC, p.id DESC LIMIT $4)
+             UNION ALL
+             -- before the commit's first pipeline (its map's own, when it has no other): those of
+             -- later commits are not the map's; among the branch's newest that went through
+             (SELECT p.id, p.iid, p.sha, c.files, 1, true
+                FROM (SELECT q.id, q.iid, q.sha FROM ci_pipelines q
+                       WHERE q.project_id = $1 AND q.ref = $3 AND NOT q.tag AND NOT is_system_source(q.source)
+                         AND q.status IN ('success', 'failed')
+                         AND q.id < COALESCE((SELECT min(m.id) FROM ci_pipelines m WHERE m.project_id = $1 AND m.sha = $2), 9223372036854775807)
+                       ORDER BY q.id DESC LIMIT 200) p
+               CROSS JOIN LATERAL (SELECT sum(r.files)::bigint AS files FROM ci_build_coverage_reports r JOIN ci_builds b ON b.id = r.build_id
+                                    WHERE r.pipeline_id = p.id AND r.files > 0 AND NOT b.retried) c
+               WHERE c.files > 0
+               ORDER BY p.id DESC LIMIT $4)
+           ) s ORDER BY rank, done DESC, id DESC LIMIT $4"#,
+        project_id,
+        sha,
+        branch,
+        limit
+    )
+    .fetch_all(e)
+    .await?
+    .into_iter()
+    .map(|r| CoverageSource { id: r.id, iid: r.iid, sha: r.sha, files: r.files })
+    .collect())
+}
+
+/// Each file the coverage reports of these pipelines (of their latest jobs) name, with the
+/// first of them, by its place in `pipelines` (from 0), whose reports name it.
+pub async fn coverage_first_named(e: impl PgExecutor<'_>, pipelines: &[i64]) -> Result<Vec<(String, usize)>> {
+    Ok(sqlx::query!(
+        r#"SELECT f.path AS "path!", min(c.n) AS "n!"
+             FROM unnest($1::bigint[]) WITH ORDINALITY AS c(id, n)
+             JOIN ci_build_coverage_reports r ON r.pipeline_id = c.id AND r.files > 0
+             JOIN ci_builds b ON b.id = r.build_id AND NOT b.retried
+             JOIN ci_build_coverage_files f ON f.build_id = r.build_id
+            GROUP BY f.path"#,
+        pipelines
+    )
+    .fetch_all(e)
+    .await?
+    .into_iter()
+    .filter_map(|r| Some((r.path, usize::try_from(r.n - 1).ok()?)))
+    .collect())
+}
+
+/// What a pipeline's coverage reports tell of one of its files: the lines they tell (those its
+/// tests can run) and those they ran.
+#[derive(Debug, Clone, PartialEq)]
+pub struct CoverageCount {
+    pub path: String,
+    pub lines: i64,
+    pub covered: i64,
+}
+
+/// These files, each in a pipeline whose coverage reports (of its latest jobs) name it, the
+/// two lists side by side: a line two jobs report counts once, covered when either ran it.
+pub async fn coverage_counts(e: impl PgExecutor<'_>, pipelines: &[i64], paths: &[String]) -> Result<Vec<CoverageCount>> {
+    Ok(sqlx::query!(
+        r#"WITH f AS (
+             SELECT f.pipeline_id, f.path, f.lines, f.hits, count(*) OVER (PARTITION BY f.pipeline_id, f.path) AS reports
+               FROM unnest($1::bigint[], $2::text[]) AS w(pipeline_id, path)
+               JOIN ci_build_coverage_files f ON f.pipeline_id = w.pipeline_id AND f.path = w.path
+               JOIN ci_builds b ON b.id = f.build_id
+              WHERE NOT b.retried)
+           SELECT path AS "path!", cardinality(lines)::bigint AS "lines!", (SELECT count(*) FROM unnest(hits) h WHERE h > 0) AS "covered!"
+             FROM f WHERE reports = 1
+           UNION ALL
+           SELECT path, count(*), count(*) FILTER (WHERE hit)
+             FROM (SELECT f.pipeline_id, f.path, l.n, bool_or(l.h > 0) AS hit
+                     FROM f CROSS JOIN LATERAL unnest(f.lines, f.hits) AS l(n, h)
+                    WHERE reports > 1
+                    GROUP BY f.pipeline_id, f.path, l.n) u
+            GROUP BY pipeline_id, path"#,
+        pipelines,
+        paths
+    )
+    .fetch_all(e)
+    .await?
+    .into_iter()
+    .map(|r| CoverageCount { path: r.path, lines: r.lines, covered: r.covered })
+    .collect())
+}
+
 /// What a job's coverage report holds, for its page.
 #[derive(Debug, Clone, Serialize, utoipa::ToSchema)]
 pub struct CoverageReportInfo {

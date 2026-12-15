@@ -4399,6 +4399,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/projects/{id}/repository/map/ci": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** What the CI says of each block of the Smart View's map (the default branch's, or a merge request's): the coverage the newest pipeline whose reports name its files gives them, and, for Developers and above, the default branch's open findings in them. */
+        get: operations["map_ci"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/projects/{id}/repository/map/history": {
         parameters: {
             query?: never;
@@ -6650,6 +6667,32 @@ export interface components {
             kind_before: components["schemas"]["MapKind"];
             role_before?: components["schemas"]["MapRole"] | null;
         };
+        BlockCoverage: {
+            block: string;
+            /** @description The pipeline's commit: the map's, or an earlier one of its branch. */
+            commit: string;
+            /** Format: int64 */
+            covered: number;
+            /** @description Its files that pipeline's reports name. */
+            files: number;
+            /**
+             * Format: int64
+             * @description The lines of those files the reports tell (those its tests can run), and those they ran.
+             */
+            lines: number;
+            /**
+             * Format: int64
+             * @description The pipeline its coverage is read from.
+             */
+            pipeline_iid: number;
+        };
+        BlockFindings: {
+            block: string;
+            /** @description The most severe, three at most. */
+            first: components["schemas"]["MapFinding"][];
+            /** @description How many of each severity, the most severe first; none of those it has none of. */
+            severities: components["schemas"]["SeverityCount"][];
+        };
         BotCommand: {
             /** @description How its arguments are written (`~label …`; in brackets: optional), or "". */
             arguments: string;
@@ -7269,6 +7312,15 @@ export interface components {
         CoverageDay: components["schemas"]["CoveragePoint"] & {
             /** Format: date */
             day: string;
+        };
+        CoverageElsewhere: {
+            /** @description How many it names. */
+            files: number;
+            /**
+             * Format: int64
+             * @description The newest pipeline whose reports name files in no block.
+             */
+            pipeline_iid: number;
         };
         CoverageHistory: {
             /** @description The default branch: per day, its last finished pipeline with a coverage, oldest first. */
@@ -8782,6 +8834,16 @@ export interface components {
             title: string;
         };
         /**
+         * @description What the CI says of each block of a map: how much of its code the tests run, and what the
+         *     security scans found in it, by the files the reports name.
+         */
+        MapCi: {
+            /** @description The commit of the map the blocks are read from (empty without a map). */
+            commit: string;
+            coverage?: components["schemas"]["MapCoverage"] | null;
+            findings?: components["schemas"]["MapFindings"] | null;
+        };
+        /**
          * @description What a merge request changes to a contract the repository keeps in a file, which blocks other
          *     than the one serving it are written against: an API's OpenAPI description, a `.proto`, a
          *     GraphQL schema.
@@ -8826,6 +8888,15 @@ export interface components {
         MapContractHow: "added" | "removed" | "changed";
         /** @enum {string} */
         MapContractKind: "openapi" | "proto" | "graphql";
+        /**
+         * @description What coverage reports say of each block, each from the newest pipeline whose reports name its
+         *     files: so a block whose tests run only when its files change keeps the coverage they gave.
+         */
+        MapCoverage: {
+            /** @description The blocks reports name files of, in the map's order. */
+            blocks: components["schemas"]["BlockCoverage"][];
+            elsewhere?: components["schemas"]["CoverageElsewhere"] | null;
+        };
         /** @description One thing migrations do to a database. */
         MapDbChange: {
             /** @description The column; the value of a type renamed. */
@@ -8843,6 +8914,23 @@ export interface components {
         };
         /** @enum {string} */
         MapDbWhat: "create_table" | "drop_table" | "recreate_table" | "rename_table" | "create_view" | "drop_view" | "change_view" | "add_column" | "drop_column" | "rename_column" | "change_column" | "require_column" | "add_value" | "rename_value" | "delete_rows" | "update_rows" | "insert_rows";
+        MapFinding: {
+            file: string;
+            /** Format: int64 */
+            id: number;
+            severity: string;
+            title: string;
+        };
+        /** @description The default branch's open findings, by the block of the file each names. */
+        MapFindings: {
+            /** @description The blocks with some, in the map's order. */
+            blocks: components["schemas"]["BlockFindings"][];
+            /**
+             * Format: int64
+             * @description How many are in no block: in a file out of them, or in an image.
+             */
+            elsewhere: number;
+        };
         /**
          * @description What the commits of the default branch changed to the map, as the map jobs read it. Empty
          *     until one has (the Smart View off, or no job of the default branch since it came).
@@ -10919,6 +11007,12 @@ export interface components {
              *     page offers passkeys.
              */
             webauthn: boolean;
+        };
+        SeverityCount: {
+            /** Format: int64 */
+            count: number;
+            /** @description `critical`, `high`, `medium`, `low`, `info` or `unknown`. */
+            severity: string;
         };
         ShareDto: {
             /** Format: date-time */
@@ -18360,6 +18454,28 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["PathBlock"];
+                };
+            };
+        };
+    };
+    map_ci: {
+        parameters: {
+            query?: {
+                /** @description A merge request's iid: its head's map, when it has one */
+                merge_request?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MapCi"];
                 };
             };
         };

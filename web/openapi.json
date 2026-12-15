@@ -7678,6 +7678,38 @@
         }
       }
     },
+    "/api/v1/projects/{id}/repository/map/ci": {
+      "get": {
+        "tags": [
+          "repository"
+        ],
+        "summary": "What the CI says of each block of the Smart View's map (the default branch's, or a merge request's): the coverage the newest pipeline whose reports name its files gives them, and, for Developers and above, the default branch's open findings in them.",
+        "operationId": "map_ci",
+        "parameters": [
+          {
+            "name": "merge_request",
+            "in": "query",
+            "description": "A merge request's iid: its head's map, when it has one",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MapCi"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/projects/{id}/repository/map/history": {
       "get": {
         "tags": [
@@ -12084,6 +12116,72 @@
           }
         }
       },
+      "BlockCoverage": {
+        "type": "object",
+        "required": [
+          "block",
+          "pipeline_iid",
+          "commit",
+          "files",
+          "lines",
+          "covered"
+        ],
+        "properties": {
+          "block": {
+            "type": "string"
+          },
+          "commit": {
+            "type": "string",
+            "description": "The pipeline's commit: the map's, or an earlier one of its branch."
+          },
+          "covered": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "files": {
+            "type": "integer",
+            "description": "Its files that pipeline's reports name.",
+            "minimum": 0
+          },
+          "lines": {
+            "type": "integer",
+            "format": "int64",
+            "description": "The lines of those files the reports tell (those its tests can run), and those they ran."
+          },
+          "pipeline_iid": {
+            "type": "integer",
+            "format": "int64",
+            "description": "The pipeline its coverage is read from."
+          }
+        }
+      },
+      "BlockFindings": {
+        "type": "object",
+        "required": [
+          "block",
+          "severities",
+          "first"
+        ],
+        "properties": {
+          "block": {
+            "type": "string"
+          },
+          "first": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/MapFinding"
+            },
+            "description": "The most severe, three at most."
+          },
+          "severities": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/SeverityCount"
+            },
+            "description": "How many of each severity, the most severe first; none of those it has none of."
+          }
+        }
+      },
       "BotCommand": {
         "type": "object",
         "required": [
@@ -13779,6 +13877,25 @@
             }
           }
         ]
+      },
+      "CoverageElsewhere": {
+        "type": "object",
+        "required": [
+          "pipeline_iid",
+          "files"
+        ],
+        "properties": {
+          "files": {
+            "type": "integer",
+            "description": "How many it names.",
+            "minimum": 0
+          },
+          "pipeline_iid": {
+            "type": "integer",
+            "format": "int64",
+            "description": "The newest pipeline whose reports name files in no block."
+          }
+        }
       },
       "CoverageHistory": {
         "type": "object",
@@ -18458,6 +18575,41 @@
           }
         }
       },
+      "MapCi": {
+        "type": "object",
+        "description": "What the CI says of each block of a map: how much of its code the tests run, and what the\nsecurity scans found in it, by the files the reports name.",
+        "required": [
+          "commit"
+        ],
+        "properties": {
+          "commit": {
+            "type": "string",
+            "description": "The commit of the map the blocks are read from (empty without a map)."
+          },
+          "coverage": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/MapCoverage",
+                "description": "Each block's from the newest pipeline whose coverage reports name its files (of that\ncommit first, else of its branch before it); none without such a pipeline."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "findings": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/MapFindings",
+                "description": "The default branch's open findings; none for who may not see findings (below Developer)."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        }
+      },
       "MapContractChange": {
         "type": "object",
         "description": "What a merge request changes to a contract the repository keeps in a file, which blocks other\nthan the one serving it are written against: an API's OpenAPI description, a `.proto`, a\nGraphQL schema.",
@@ -18563,6 +18715,33 @@
           "graphql"
         ]
       },
+      "MapCoverage": {
+        "type": "object",
+        "description": "What coverage reports say of each block, each from the newest pipeline whose reports name its\nfiles: so a block whose tests run only when its files change keeps the coverage they gave.",
+        "required": [
+          "blocks"
+        ],
+        "properties": {
+          "blocks": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/BlockCoverage"
+            },
+            "description": "The blocks reports name files of, in the map's order."
+          },
+          "elsewhere": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/CoverageElsewhere",
+                "description": "The files reports name in no block, the same way; none when they name none."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        }
+      },
       "MapDbChange": {
         "type": "object",
         "description": "One thing migrations do to a database.",
@@ -18620,6 +18799,52 @@
           "update_rows",
           "insert_rows"
         ]
+      },
+      "MapFinding": {
+        "type": "object",
+        "required": [
+          "id",
+          "severity",
+          "title",
+          "file"
+        ],
+        "properties": {
+          "file": {
+            "type": "string"
+          },
+          "id": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "severity": {
+            "type": "string"
+          },
+          "title": {
+            "type": "string"
+          }
+        }
+      },
+      "MapFindings": {
+        "type": "object",
+        "description": "The default branch's open findings, by the block of the file each names.",
+        "required": [
+          "blocks",
+          "elsewhere"
+        ],
+        "properties": {
+          "blocks": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/BlockFindings"
+            },
+            "description": "The blocks with some, in the map's order."
+          },
+          "elsewhere": {
+            "type": "integer",
+            "format": "int64",
+            "description": "How many are in no block: in a file out of them, or in an image."
+          }
+        }
       },
       "MapHistory": {
         "type": "object",
@@ -24549,6 +24774,23 @@
           "webauthn": {
             "type": "boolean",
             "description": "Security keys and passkeys work here (served over https): the sign-in\npage offers passkeys."
+          }
+        }
+      },
+      "SeverityCount": {
+        "type": "object",
+        "required": [
+          "severity",
+          "count"
+        ],
+        "properties": {
+          "count": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "severity": {
+            "type": "string",
+            "description": "`critical`, `high`, `medium`, `low`, `info` or `unknown`."
           }
         }
       },

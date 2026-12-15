@@ -963,8 +963,10 @@ services:
 """
 
 MARKET_CI = """# Each part is tested and built when its files change (the jobs' `paths:`):
-# the Smart View shows each job on its part. A newer push to the same branch
-# or merge request cancels the pipeline that's running.
+# the Smart View shows each job on its part, and the coverage the tests report
+# (canned Cobertura reports, in ci/coverage/) on the part of each file, from the
+# last pipeline that ran its tests. A newer push to the same branch or merge
+# request cancels the pipeline that's running.
 name: parts
 on: [push, merge_request]
 concurrency:
@@ -979,6 +981,9 @@ jobs:
     paths: ["services/api/**", "crates/**", "Cargo.toml"]
     steps:
       - run: echo "cargo test --workspace (demo)"
+    artifacts:
+      reports:
+        coverage: ci/coverage/rust.xml
 
   schema-check:
     paths: ["crates/store/migrations/**"]
@@ -998,11 +1003,18 @@ jobs:
           echo "--- FAIL: TestRetryBackoff (0.02s)"
           echo "    orders_test.go:18: backoff after 3 tries = 8s, want 4s"
           exit 1
+    artifacts:
+      when: always
+      reports:
+        coverage: ci/coverage/worker.xml
 
   indexer-test:
     paths: ["services/indexer/**"]
     steps:
       - run: echo "pytest (demo)"
+    artifacts:
+      reports:
+        coverage: ci/coverage/indexer.xml
 
   api-image:
     needs: [api-test]
@@ -1020,6 +1032,41 @@ jobs:
     steps:
       - run: echo "npm run build -w apps/backoffice (demo)"
 """
+
+# What the demo's tests would report: the lines each file has that a test can run, and how many
+# times they ran (as cargo llvm-cov --cobertura, coverage.py and gocover-cobertura write it).
+def cobertura(source: str, files: dict) -> str:
+    classes = "".join(
+        f'<class name="{f.rsplit("/", 1)[-1]}" filename="{f}"><lines>'
+        + "".join(f'<line number="{n}" hits="{h}"/>' for n, h in lines)
+        + "</lines></class>"
+        for f, lines in files.items()
+    )
+    return (f'<?xml version="1.0" ?>\n<coverage version="7.6"><sources><source>/workspace{source}</source></sources>'
+            f'<packages><package name="."><classes>{classes}</classes></package></packages></coverage>\n')
+
+
+MARKET_COVERAGE = {
+    "ci/coverage/rust.xml": cobertura("", {
+        "services/api/src/main.rs": [(4, 0), (5, 0), (6, 0), (7, 0)],
+        "services/api/src/routes.rs": [(3, 4), (4, 4), (5, 4), (6, 2)],
+        "services/api/src/health.rs": [(1, 2), (2, 2)],
+        "crates/domain/src/discount.rs": [(3, 3), (4, 3)],
+        "crates/domain/src/money.rs": [(3, 0), (4, 0)],
+        "crates/store/src/orders.rs": [(1, 0)],
+        "crates/store/src/products.rs": [(3, 1), (4, 1)],
+    }),
+    "ci/coverage/indexer.xml": cobertura("/services/indexer", {"indexer/main.py": [(1, 1), (4, 1), (5, 1)]}),
+    # the merge of the mail merge request runs only the worker's tests: the Smart View reads the
+    # worker's coverage from that pipeline, the others' from main's first
+    "ci/coverage/worker.xml": cobertura("/services/worker", {
+        "cmd/worker/main.go": [(5, 0), (6, 0)],
+        "internal/orders/orders.go": [(4, 0)],
+        "internal/orders/retry.go": [(6, 1), (7, 1)],
+        "internal/orders/dead.go": [(4, 0)],
+        "internal/orders/metrics.go": [(13, 0), (14, 0), (16, 0)],
+    }),
+}
 
 MARKET_ASSAY = """# The Smart View's corrections: names to read, and what no file says.
 version = 1
@@ -1368,6 +1415,81 @@ API (`infra/pulumi`).
 """
 
 
+# A scan of main, canned (as Semgrep, Gitleaks and KICS write their GitLab reports), for the Smart
+# View's findings of each block: the worker's metrics server, the images that run as root, the
+# worker's memory, the public cluster; and a password in compose.yml, in no block.
+MARKET_CI_SECURITY = """# What scans main's code and what deploys it (demo: canned reports, in ci/security/).
+name: scan
+on:
+  push:
+    branches: [main]
+
+defaults:
+  image: buildpack-deps:trixie-scm
+
+jobs:
+  code-scan:
+    steps:
+      - run: echo "semgrep and gitleaks (demo)"
+    artifacts:
+      reports:
+        sast: ci/security/semgrep.json
+        secret-detection: ci/security/gitleaks.json
+
+  iac-scan:
+    steps:
+      - run: echo "kics (demo)"
+    artifacts:
+      reports:
+        sast: ci/security/kics.json
+"""
+
+
+def market_security(r):
+    """main's scan reports, each finding at its line in the working copy."""
+    def finding(key, name, severity, path, text, rule, cwe, description):
+        n = next(i for i, l in enumerate((r.dir / path).read_text().splitlines(), 1) if text in l)
+        return {"id": key, "name": name, "severity": severity, "description": description,
+                "location": {"file": path, "start_line": n, "end_line": n},
+                "identifiers": [rule, {"type": "cwe", "name": f"CWE-{cwe}", "value": str(cwe), "url": f"https://cwe.mitre.org/data/definitions/{cwe}.html"}]}
+
+    def report(kind, scanner, found):
+        return json.dumps({"version": "15.1.4", "scan": {"type": kind, "status": "success", "scanner": scanner, "analyzer": scanner,
+                                                         "start_time": "2026-11-10T10:00:00", "end_time": "2026-11-10T10:00:30"},
+                           "vulnerabilities": found}, indent=2) + "\n"
+
+    def tool(key, name, version):
+        return {"id": key, "name": name, "version": version, "vendor": {"name": "GitLab"}}
+
+    def kics(name):
+        return {"type": "kics_id", "name": name, "value": name.lower().replace(" ", "-")}
+
+    root = "No USER instruction: the container runs as root."
+    return {
+        "ci/security/semgrep.json": report("sast", tool("semgrep", "Semgrep", "1.86.0"), [
+            finding("s1", "Use of net/http serve function that has no support for setting timeouts", "Medium",
+                    "services/worker/internal/orders/metrics.go", "http.ListenAndServe(",
+                    {"type": "semgrep_id", "name": "gosec.G114-1", "value": "gosec.G114-1"}, 676,
+                    "http.ListenAndServe sets no timeout: a slow client holds its connection open for good."),
+        ]),
+        "ci/security/gitleaks.json": report("secret_detection", tool("gitleaks", "Gitleaks", "8.27.2"), [
+            finding("g1", "Password in URL", "Critical", "compose.yml", "DATABASE_URL: postgres://market:market@",
+                    {"type": "gitleaks_rule_id", "name": "Password in URL", "value": "Password in URL"}, 798,
+                    "A password in a connection URL, committed with the code."),
+        ]),
+        "ci/security/kics.json": report("sast", tool("kics", "KICS", "2.1.3"), [
+            finding("k1", "Missing User Instruction", "High", "services/api/Dockerfile", "FROM debian", kics("Missing User Instruction"), 250, root),
+            finding("k2", "Missing User Instruction", "High", "apps/storefront/Dockerfile", "FROM nginx", kics("Missing User Instruction"), 250, root),
+            finding("k3", "Missing User Instruction", "High", "services/worker/Dockerfile", "FROM alpine", kics("Missing User Instruction"), 250, root),
+            finding("k4", "Missing User Instruction", "High", "services/indexer/Dockerfile", "FROM python", kics("Missing User Instruction"), 250, root),
+            finding("k5", "Memory Limits Not Defined", "Medium", "deploy/k8s/base/worker.yaml", "- name: worker", kics("Memory Limits Not Defined"), 770,
+                    "The worker's container sets no memory limit: it may take the node's memory."),
+            finding("k6", "Private Cluster Disabled", "Medium", "infra/terraform/modules/cluster/main.tf", 'resource "google_container_cluster"',
+                    kics("Private Cluster Disabled"), 284, "The cluster's nodes have public addresses: set private_cluster_config."),
+        ]),
+    }
+
+
 # a merge request's: the storefront reads the stock straight from the database
 MARKET_DB_CLIENT = {
     "packages/db-client/package.json": json.dumps({"name": "@acme/db-client", "description": "Queries the catalog's tables straight from Postgres",
@@ -1418,6 +1540,12 @@ def market_mail_mr(r, apis, pid):
     alice.post(f"/projects/{pid}/merge_requests/{iid}/merge", {"method": "merge", "sha": st["head_sha"]})
     # the working copy follows the merge
     r.git("pull", "-q", "--ff-only", r.url, "main")
+
+
+def pipelines_done(api, pid, ref):
+    """Whether the ref has pipelines, all ended."""
+    ps = api.get(f"/projects/{pid}/pipelines?ref={ref}")
+    return ps and all(p["status"] in ("success", "failed", "canceled", "skipped") for p in ps)
 
 
 def market_deploy(r):
@@ -1508,7 +1636,7 @@ def market_history(r):
     r.commit("carol", "storefront: an image", {"apps/storefront/Dockerfile": "FROM node:22-alpine AS build\nWORKDIR /src\nCOPY package.json ./\nCOPY packages packages\nCOPY apps/storefront apps/storefront\nRUN npm install && npm run build -w apps/storefront\n\nFROM nginx:1.27-alpine\nCOPY --from=build /src/apps/storefront/dist /usr/share/nginx/html\n"})
     r.commit("frank", "worker: an image", {"services/worker/Dockerfile": "FROM golang:1.24-alpine AS build\nWORKDIR /src\nCOPY . .\nRUN go build -o /out/worker ./cmd/worker\n\nFROM alpine:3.20\nCOPY --from=build /out/worker /usr/local/bin/worker\nCMD [\"worker\"]\n"})
     r.commit("alice", "indexer: an image", {"services/indexer/Dockerfile": "FROM python:3.13-slim\nWORKDIR /app\nCOPY . .\nRUN pip install --no-cache-dir .\nCMD [\"market-indexer\"]\n"})
-    r.commit("bob", "CI: test and build each part when it changes", {".forgust/workflows/parts.yml": MARKET_CI})
+    r.commit("bob", "CI: test and build each part when it changes", {".forgust/workflows/parts.yml": MARKET_CI, **MARKET_COVERAGE})
     r.commit("alice", "CODEOWNERS, and names for the Smart View", {"CODEOWNERS": MARKET_CODEOWNERS, "assay.toml": MARKET_ASSAY})
     r.commit("erin", "docs: how the parts fit", {"docs/architecture.md": "# Architecture\n\nThe apps call the API; the API writes orders, the worker ships them, the indexer\nfeeds search. Open the project's Smart View for the map.\n"})
     r.commit("frank", "worker: a dead-letter queue", {"services/worker/internal/orders/dead.go": "package orders\n\n// DeadLetter parks an event that failed too often.\nfunc DeadLetter() {}\n"})
@@ -1521,7 +1649,9 @@ def market_history(r):
                                           "crates/domain/src/lib.rs": "//! Products, carts and orders.\npub mod discount;\npub mod money;\n\npub struct Product {\n    pub sku: String,\n    pub name: String,\n    pub price: money::Cents,\n}\n"})
     r.commit("erin", "docs: the runbook", {"docs/runbook.md": "# Runbook\n\n- Orders stuck: look at the worker's dead-letter queue.\n- Search stale: run `market-indexer`.\n"})
     market_deploy(r)
-    r.commit("frank", "worker: metrics", {"services/worker/internal/orders/metrics.go": "package orders\n\n// Handled counts the events handled.\nvar Handled int\n"}, days_ago=9)
+    r.commit("frank", "worker: metrics", {"services/worker/internal/orders/metrics.go": "package orders\n\nimport (\n\t\"fmt\"\n\t\"net/http\"\n)\n\n// Handled counts the events handled.\nvar Handled int\n\n// ServeMetrics answers Prometheus's scrapes on :9090.\nfunc ServeMetrics() {\n\thttp.HandleFunc(\"/metrics\", func(w http.ResponseWriter, _ *http.Request) {\n\t\tfmt.Fprintf(w, \"orders_handled_total %d\\n\", Handled)\n\t})\n\thttp.ListenAndServe(\":9090\", nil)\n}\n"}, days_ago=9)
+    # once every file it names is there
+    r.commit("alice", "CI: scan main's code and what deploys it", {".forgust/workflows/scan.yml": MARKET_CI_SECURITY, **market_security(r)}, days_ago=8)
     r.commit("dave", "storefront: search the catalog", {"apps/storefront/src/Search.tsx": "import { products } from \"@acme/api-client\";\n\nexport function Search() {\n  void products;\n  return <input type=\"search\" />;\n}\n"}, days_ago=6)
     r.commit("alice", "indexer: a full reindex", {"services/indexer/indexer/main.py": "\"\"\"Pushes the catalog to the search index.\"\"\"\n\n\ndef run(full: bool = False):\n    print(\"indexed 0 products\" + (\" (full)\" if full else \"\"))\n"}, days_ago=4)
     r.commit("bob", "api: health and readiness", {"services/api/src/health.rs": "pub async fn health() -> &'static str {\n    \"ok\"\n}\n"}, days_ago=2)
@@ -1538,6 +1668,8 @@ def seed_marketplace(apis, platform):
     r = Repo("marketplace", "bob", bob.token, "acme/platform/marketplace")
     market_history(r)
     r.push("main")
+    # the merge would cancel it while it runs (its `concurrency:`): the Smart View shows its tests' coverage
+    wait_until("the marketplace's first pipelines", lambda: pipelines_done(bob, p["id"], "main"), timeout=1200, every=5)
     market_mail_mr(r, apis, p["id"])
     # a job on the compose runner maps it with the assay image (built with the stack), and reads
     # its history

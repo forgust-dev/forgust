@@ -1,0 +1,35 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT f.path AS \"path!\", min(c.n) AS \"n!\"\n             FROM unnest($1::bigint[]) WITH ORDINALITY AS c(id, n)\n             JOIN ci_build_coverage_reports r ON r.pipeline_id = c.id AND r.files > 0\n             JOIN ci_builds b ON b.id = r.build_id AND NOT b.retried\n             JOIN ci_build_coverage_files f ON f.build_id = r.build_id\n            GROUP BY f.path",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "path!",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "ci_build_coverage_files",
+            "name": "path"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "n!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Int8Array"
+      ]
+    },
+    "nullable": [
+      false,
+      null
+    ]
+  },
+  "hash": "282b0c027dd68bcdbd40f48f145859c39a242ab2af1bb2a3e5c25bc9a3f2511e"
+}
