@@ -15,7 +15,7 @@
 //! report in, or one of that folder's parents, holds at that name: the real file is among those
 //! that end with the name, so the only one is it. Nothing found: the test is in no block.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 
 use forgust_db::ci::{Build, TestFileCount};
 use forgust_storage::EntryKind;
@@ -133,14 +133,10 @@ impl TestFiles {
         }
     }
 
-    /// The go.mod files: read them (`add_go_module`) when a report names Go packages.
-    pub fn go_mods(&self) -> Vec<String> {
-        self.by_name.get("go.mod").cloned().unwrap_or_default()
-    }
-
-    /// The Cargo.toml manifests: read them (`add_crate`) when a report is cargo-nextest's.
-    pub fn cargo_manifests(&self) -> Vec<String> {
-        self.by_name.get("Cargo.toml").cloned().unwrap_or_default()
+    /// The files of this name: the go.mod files to read (`add_go_module`) when a report names Go
+    /// packages, the Cargo.toml manifests (`add_crate`) when a report is cargo-nextest's.
+    pub fn named(&self, name: &str) -> &[String] {
+        self.by_name.get(name).map_or(&[], Vec::as_slice)
     }
 
     pub fn add_go_module(&mut self, go_mod: &str, text: &str) {
@@ -333,10 +329,10 @@ pub async fn place_report(state: &AppState, b: &Build, s: &TestSummary) -> anyho
     let named = |f: fn(&Locator) -> bool| s.located.keys().any(f);
     let mut manifests = Vec::new();
     if named(|l| is_import_path(&l.classname) || is_import_path(&l.suite)) {
-        manifests.extend(files.go_mods().into_iter().take(MAX_MANIFESTS));
+        manifests.extend(files.named("go.mod").iter().take(MAX_MANIFESTS).cloned());
     }
     if named(|l| l.run == "nextest-run") {
-        manifests.extend(files.cargo_manifests().into_iter().take(MAX_MANIFESTS));
+        manifests.extend(files.named("Cargo.toml").iter().take(MAX_MANIFESTS).cloned());
     }
     for m in manifests {
         let Ok(blob) = state.storage.blob(b.project_id, &pl.sha, &m, MAX_MANIFEST_BYTES).await else { continue };
@@ -351,7 +347,7 @@ pub async fn place_report(state: &AppState, b: &Build, s: &TestSummary) -> anyho
         }
     }
     let folders = report_folders(&b.spec);
-    let mut by: HashMap<String, TestFileCount> = HashMap::new();
+    let mut by: BTreeMap<String, TestFileCount> = BTreeMap::new();
     for (l, t) in &s.located {
         let Some(path) = files.place(l, &folders) else { continue };
         let f = by.entry(path.clone()).or_insert_with(|| TestFileCount { path, total: 0, failed: 0, skipped: 0 });
@@ -361,7 +357,6 @@ pub async fn place_report(state: &AppState, b: &Build, s: &TestSummary) -> anyho
         placed.unplaced -= t.total;
     }
     placed.files = by.into_values().collect();
-    placed.files.sort_by(|a, b| a.path.cmp(&b.path));
     placed.failures = s.failures.iter().map(|c| files.place(&c.at, &folders)).collect();
     Ok(placed)
 }
@@ -377,13 +372,7 @@ pub fn report_folders(spec: &serde_json::Value) -> Vec<String> {
     let mut out = Vec::new();
     for p in paths {
         let p = ["${CI_PROJECT_DIR}/", "$CI_PROJECT_DIR/"].iter().find_map(|v| p.strip_prefix(v)).unwrap_or(p);
-        let mut kept = Vec::new();
-        for seg in folder(p).split('/') {
-            if seg.contains(['*', '?', '[', '{', '$']) {
-                break;
-            }
-            kept.push(seg);
-        }
+        let kept: Vec<&str> = folder(p).split('/').take_while(|seg| !seg.contains(['*', '?', '[', '{', '$'])).collect();
         let f = normalize(&kept.join("/"));
         if !f.is_empty() && !is_absolute(&f) && !out.contains(&f) {
             out.push(f);

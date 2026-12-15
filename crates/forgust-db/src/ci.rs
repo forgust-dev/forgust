@@ -2522,30 +2522,30 @@ pub struct TestSource {
 pub async fn test_sources(e: impl PgExecutor<'_>, project_id: i64, sha: &str, branch: &str, limit: i64) -> Result<Vec<TestSource>> {
     Ok(sqlx::query!(
         r#"SELECT id AS "id!", iid AS "iid!", sha AS "sha!", files AS "files!", unplaced AS "unplaced!" FROM (
-             (SELECT p.id, p.iid, p.sha, c.files, c.unplaced, 0 AS rank, p.status IN ('success', 'failed', 'canceled', 'skipped') AS done
+             (SELECT p.id, p.iid, p.sha, c.files, u.unplaced, 0 AS rank, p.status IN ('success', 'failed', 'canceled', 'skipped') AS done
                 FROM ci_pipelines p
                CROSS JOIN LATERAL (SELECT count(*) AS files FROM ci_build_test_files f JOIN ci_builds b ON b.id = f.build_id
-                                    WHERE f.pipeline_id = p.id AND NOT b.retried) c0
-               CROSS JOIN LATERAL (SELECT c0.files, coalesce(sum(t.unplaced), 0)::bigint AS unplaced
+                                    WHERE f.pipeline_id = p.id AND NOT b.retried) c
+               CROSS JOIN LATERAL (SELECT coalesce(sum(t.unplaced), 0)::bigint AS unplaced
                                      FROM ci_build_test_reports t JOIN ci_builds b ON b.id = t.build_id
-                                    WHERE t.pipeline_id = p.id AND t.unplaced IS NOT NULL AND NOT b.retried) c
-               WHERE p.project_id = $1 AND p.sha = $2 AND NOT is_system_source(p.source) AND (c.files > 0 OR c.unplaced > 0)
+                                    WHERE t.pipeline_id = p.id AND t.unplaced IS NOT NULL AND NOT b.retried) u
+               WHERE p.project_id = $1 AND p.sha = $2 AND NOT is_system_source(p.source) AND (c.files > 0 OR u.unplaced > 0)
                ORDER BY done DESC, p.id DESC LIMIT $4)
              UNION ALL
              -- before the commit's first pipeline (its map's own, when it has no other): those of
              -- later commits are not the map's; among the branch's newest that went through
-             (SELECT p.id, p.iid, p.sha, c.files, c.unplaced, 1, true
+             (SELECT p.id, p.iid, p.sha, c.files, u.unplaced, 1, true
                 FROM (SELECT q.id, q.iid, q.sha FROM ci_pipelines q
                        WHERE q.project_id = $1 AND q.ref = $3 AND NOT q.tag AND NOT is_system_source(q.source)
                          AND q.status IN ('success', 'failed')
                          AND q.id < COALESCE((SELECT min(m.id) FROM ci_pipelines m WHERE m.project_id = $1 AND m.sha = $2), 9223372036854775807)
                        ORDER BY q.id DESC LIMIT 200) p
                CROSS JOIN LATERAL (SELECT count(*) AS files FROM ci_build_test_files f JOIN ci_builds b ON b.id = f.build_id
-                                    WHERE f.pipeline_id = p.id AND NOT b.retried) c0
-               CROSS JOIN LATERAL (SELECT c0.files, coalesce(sum(t.unplaced), 0)::bigint AS unplaced
+                                    WHERE f.pipeline_id = p.id AND NOT b.retried) c
+               CROSS JOIN LATERAL (SELECT coalesce(sum(t.unplaced), 0)::bigint AS unplaced
                                      FROM ci_build_test_reports t JOIN ci_builds b ON b.id = t.build_id
-                                    WHERE t.pipeline_id = p.id AND t.unplaced IS NOT NULL AND NOT b.retried) c
-               WHERE c.files > 0 OR c.unplaced > 0
+                                    WHERE t.pipeline_id = p.id AND t.unplaced IS NOT NULL AND NOT b.retried) u
+               WHERE c.files > 0 OR u.unplaced > 0
                ORDER BY p.id DESC LIMIT $4)
            ) s ORDER BY rank, done DESC, id DESC LIMIT $4"#,
         project_id,
@@ -2611,7 +2611,6 @@ pub async fn test_counts(e: impl PgExecutor<'_>, pipelines: &[i64], paths: &[Str
 /// A failing test of a pipeline in one of its files.
 #[derive(Debug, Clone)]
 pub struct TestFailure {
-    pub pipeline_id: i64,
     pub path: String,
     pub job: String,
     /// As the report kept it (suite, classname, name, status, message, output, path).
@@ -2629,8 +2628,8 @@ pub async fn test_failures(
     first: i64,
 ) -> Result<Vec<TestFailure>> {
     Ok(sqlx::query!(
-        r#"SELECT pipeline_id AS "pipeline_id!", path AS "path!", job AS "job!", "case" AS "case!" FROM (
-             SELECT t.pipeline_id, w.path, b.name AS job, f.value AS "case", b.stage_idx, f.n,
+        r#"SELECT path AS "path!", job AS "job!", "case" AS "case!" FROM (
+             SELECT w.path, b.name AS job, f.value AS "case", b.stage_idx, f.n,
                     row_number() OVER (PARTITION BY w.block ORDER BY b.stage_idx, b.name, f.n) AS k
                FROM ci_build_test_reports t
                JOIN ci_builds b ON b.id = t.build_id AND NOT b.retried
@@ -2648,7 +2647,7 @@ pub async fn test_failures(
     .fetch_all(e)
     .await?
     .into_iter()
-    .map(|r| TestFailure { pipeline_id: r.pipeline_id, path: r.path, job: r.job, case: r.case })
+    .map(|r| TestFailure { path: r.path, job: r.job, case: r.case })
     .collect())
 }
 

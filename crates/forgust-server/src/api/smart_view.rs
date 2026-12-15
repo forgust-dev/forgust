@@ -824,9 +824,6 @@ async fn tests_by_block(state: &AppState, p: &Project, shown: &ShownMap) -> ApiR
             failing.into_iter().map(|(pl, path, id)| (pl, (path, id.to_string()))).unzip();
         for f in cidb::test_failures(&state.db, &pipelines, &paths, &blocks, FIRST_FAILURES as i64).await? {
             let Some(n) = placed.block(&f.path).and_then(|b| by.get_mut(&b)) else { continue };
-            if n.failures.len() >= FIRST_FAILURES {
-                continue;
-            }
             let Ok(c) = serde_json::from_value::<crate::ci::reports::TestCase>(f.case) else { continue };
             n.failures.push(BlockFailure {
                 job: f.job,
