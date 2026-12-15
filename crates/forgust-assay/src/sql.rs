@@ -19,6 +19,9 @@ pub(crate) struct Reading {
     pub(crate) effects: Vec<Effect>,
     pub(crate) unread: usize,
     pub(crate) digest: u64,
+    /// Its tool knows it by its whole name, not its version alone, as its marks tell
+    /// (sql-migrate's, node-pg-migrate's): renamed, it is another.
+    pub(crate) by_name: bool,
 }
 
 /// A migration past this size is not read: it holds data more than a schema.
@@ -41,7 +44,7 @@ pub(crate) fn decode(bytes: &[u8]) -> String {
 /// A migration whose text assay could not have (a link): one statement not read, and a digest of
 /// its path, so that it is not taken for another.
 pub(crate) fn unreadable(path: &str) -> Reading {
-    Reading { effects: Vec::new(), unread: 1, digest: hash_of(("unreadable", path)) }
+    Reading { unread: 1, digest: hash_of(("unreadable", path)), ..Default::default() }
 }
 
 fn hash_of(v: impl Hash) -> u64 {
@@ -70,12 +73,15 @@ pub(crate) fn read(text: &str) -> Reading {
     } else {
         text
     };
+    static BY_NAME: LazyLock<Regex> =
+        LazyLock::new(|| Regex::new(r"(?im)^[ \t]*--[ \t]*(?:\+migrate[ \t]+up\b|up[ \t]+migration[ \t]*$)").expect("valid"));
+    let by_name = BY_NAME.is_match(text);
     let up = DOWN.find(text).map_or(text, |m| &text[..m.start()]);
     if up.len() > MAX_BYTES {
-        return Reading { effects: Vec::new(), unread: 1, digest: hash_of(up) };
+        return Reading { unread: 1, digest: hash_of(up), by_name, ..Default::default() };
     }
     let (statements, digest, unended) = scan(up);
-    let mut out = Reading { digest, ..Default::default() };
+    let mut out = Reading { digest, by_name, ..Default::default() };
     // a string or a name never closed runs to the end: the statement it starts is not read
     let ended = statements.len().saturating_sub(usize::from(unended));
     for s in &statements[..ended] {

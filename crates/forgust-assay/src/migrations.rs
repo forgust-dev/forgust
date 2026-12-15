@@ -204,8 +204,10 @@ pub(crate) fn find(listed: &[String], texts: &HashMap<String, String>, blocks: &
 
 /// What changed to the databases from the migrations `before` to `after`: in each folder, what the
 /// migrations it adds do, and those already there it changes or removes. A migration moved with
-/// its name and text (its folder moved) is the same; a folder gone says nothing more than its
-/// block does.
+/// its name and text (its folder moved) is the same; one renamed in its folder with its version
+/// kept is the one already there, changed (sqlx and goose know it by its version, Flyway by its
+/// description too), not one removed and one doing it all again; a folder gone says nothing more
+/// than its block does.
 pub(crate) fn changes(before: &[Folder], after: &[Folder]) -> Vec<MigrationsChange> {
     // the same migrations read the same (most commits): nothing more to compare
     let same = |b: &Folder, a: &Folder| {
@@ -220,7 +222,8 @@ pub(crate) fn changes(before: &[Folder], after: &[Folder]) -> Vec<MigrationsChan
     let mut out = Vec::new();
     for a in after {
         let was = before.iter().find(|b| b.path == a.path);
-        let old = |p: &str| was.and_then(|b| b.files.get(p));
+        let renamed = was.map_or_else(HashMap::new, |b| renamed(b, a));
+        let old = |p: &str| was?.files.get_key_value(renamed.get(p).copied().unwrap_or(p));
         let mut added: Vec<(&str, &Arc<sql::Reading>)> = a
             .files
             .iter()
@@ -228,12 +231,19 @@ pub(crate) fn changes(before: &[Folder], after: &[Folder]) -> Vec<MigrationsChan
             .map(|(p, r)| (&**p, r))
             .collect();
         added.sort_by(|x, y| in_order(x.0, y.0));
-        let edited = a.files.iter().filter(|(p, r)| old(p).is_some_and(|o| o.digest != r.digest)).map(|(p, _)| p.to_string()).collect();
+        let edited = a
+            .files
+            .iter()
+            .filter(|(p, r)| old(p).is_some_and(|(q, o)| o.digest != r.digest || migration_name(q) != migration_name(p)))
+            .map(|(p, _)| p.to_string())
+            .collect();
         let removed = match was {
             Some(b) => b
                 .files
                 .iter()
-                .filter(|(p, r)| !a.files.contains_key(*p) && !has.contains(&(migration_name(p), r.digest)))
+                .filter(|&(p, r)| {
+                    !a.files.contains_key(p) && !renamed.values().any(|q| *q == &**p) && !has.contains(&(migration_name(p), r.digest))
+                })
                 .map(|(p, _)| p.to_string())
                 .collect(),
             None => Vec::new(),
@@ -256,6 +266,44 @@ pub(crate) fn changes(before: &[Folder], after: &[Folder]) -> Vec<MigrationsChan
         }
     }
     out
+}
+
+/// The migrations of `after` named otherwise in `before`, the same folder, with their version
+/// kept, each with its name there: those of a version no other migration of either has (a folder
+/// per database holds one of each version in each).
+fn renamed<'a>(before: &'a Folder, after: &'a Folder) -> HashMap<&'a str, &'a str> {
+    let once = |f: &'a Folder| {
+        let mut by: HashMap<&'a str, Option<&'a str>> = HashMap::new();
+        for (p, r) in &f.files {
+            if let Some(v) = version_of(p, r) {
+                by.entry(v).and_modify(|e| *e = None).or_insert(Some(&**p));
+            }
+        }
+        by
+    };
+    let had = once(before);
+    once(after)
+        .into_iter()
+        .filter_map(|(v, p)| {
+            let (p, q) = (p?, (*had.get(v)?)?);
+            (!before.files.contains_key(p) && !after.files.contains_key(q)).then_some((p, q))
+        })
+        .collect()
+}
+
+/// The version a migration's tool knows it by, its file name's first part: `0002` of
+/// `0002_users.sql`, Flyway's `2_1` of `V2_1__users.sql`. None for one named by its folder
+/// (Prisma knows it by that folder's whole name) and for one its tool knows by its whole name.
+fn version_of<'p>(path: &'p str, r: &sql::Reading) -> Option<&'p str> {
+    let name = migration_name(path);
+    if name.contains('/') || r.by_name {
+        return None;
+    }
+    let v = match name.strip_prefix(['V', 'v']).filter(|rest| rest.starts_with(|c: char| c.is_ascii_digit())) {
+        Some(rest) => rest.split_once("__")?.0,
+        None => name[..name.find(|c: char| !(c.is_ascii_digit() || c == '-')).unwrap_or(name.len())].trim_end_matches('-'),
+    };
+    (!v.is_empty()).then_some(v)
 }
 
 /// Each migration of `folders` by the name that carries its version and what it does: one moved
@@ -856,6 +904,61 @@ mod tests {
         let renumbered = folder("m", &[("m/2021-01-02-000000_a/up.sql", drop)]);
         let [c] = &changes(std::slice::from_ref(&base), std::slice::from_ref(&renumbered))[..] else { panic!("nothing told") };
         assert_eq!((c.added.len(), c.removed.clone()), (1, vec!["m/2021-01-01-000000_a/up.sql".to_string()]));
+    }
+
+    #[test]
+    fn a_migration_renamed_with_its_version_kept_is_the_one_already_there() {
+        let base = folder(
+            "db/migrations",
+            &[("db/migrations/0001_init.sql", "CREATE TABLE a (id int);"), ("db/migrations/V2__users.sql", "CREATE TABLE users (id int);")],
+        );
+        // its words, or its text too: changed, not removed and creating its tables again
+        let head = folder(
+            "db/migrations",
+            &[
+                ("db/migrations/0001_start.sql", "CREATE TABLE a (id int);"),
+                ("db/migrations/V2__people.sql", "CREATE TABLE people (id int);"),
+            ],
+        );
+        let c = changes(std::slice::from_ref(&base), &[head]);
+        assert_eq!(c[0].edited, ["db/migrations/0001_start.sql", "db/migrations/V2__people.sql"]);
+        assert!(c[0].added.is_empty() && c[0].removed.is_empty() && c[0].done.is_empty());
+        // one untouched stays so, whatever the merge request adds, a migration of its version too
+        let head = folder(
+            "db/migrations",
+            &[
+                ("db/migrations/0001_init.sql", "CREATE TABLE a (id int);"),
+                ("db/migrations/0001_other.sql", "CREATE TABLE b (id int);"),
+                ("db/migrations/V2__users.sql", "CREATE TABLE users (id int);"),
+            ],
+        );
+        let c = changes(std::slice::from_ref(&base), &[head]);
+        assert_eq!(
+            (c[0].added.as_slice(), c[0].edited.len(), c[0].removed.len()),
+            (["db/migrations/0001_other.sql".to_string()].as_slice(), 0, 0)
+        );
+        // one sql-migrate knows by its whole name: another
+        let base = folder("db/migrations", &[("db/migrations/1_init.sql", "-- +migrate Up\nCREATE TABLE a (id int);")]);
+        let head = folder("db/migrations", &[("db/migrations/1_start.sql", "-- +migrate Up\nCREATE TABLE a (id int);")]);
+        let c = changes(std::slice::from_ref(&base), &[head]);
+        assert_eq!((c[0].added.len(), c[0].edited.len(), c[0].removed.len()), (1, 0, 1));
+        // a version kept twice, a migration per database: each known by its name
+        let base = folder(
+            "db/migrations",
+            &[
+                ("db/migrations/mysql/0002_a.sql", "CREATE TABLE a (id int);"),
+                ("db/migrations/postgres/0002_a.sql", "CREATE TABLE a (id int);"),
+            ],
+        );
+        let head = folder(
+            "db/migrations",
+            &[
+                ("db/migrations/mysql/0002_b.sql", "CREATE TABLE b (id int);"),
+                ("db/migrations/postgres/0002_b.sql", "CREATE TABLE b (id int);"),
+            ],
+        );
+        let c = changes(std::slice::from_ref(&base), &[head]);
+        assert_eq!((c[0].added.len(), c[0].edited.len(), c[0].removed.len()), (2, 0, 2));
     }
 
     #[test]
