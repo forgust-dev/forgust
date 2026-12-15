@@ -291,6 +291,17 @@ fn expand_with(s: &str, vars: &std::collections::HashMap<String, String>, keep_u
     out
 }
 
+/// The variables of the dotenv reports of `deps`, the jobs whose artifacts a
+/// job downloads: earlier jobs first (by stage, then id), so later ones win.
+pub async fn dotenv_of(db: &sqlx::PgPool, deps: &[&forgust_db::ci::Build]) -> anyhow::Result<Vec<Var>> {
+    let mut deps = deps.to_vec();
+    deps.sort_by_key(|d| (d.stage_idx, d.id));
+    let ids: Vec<i64> = deps.iter().map(|d| d.id).collect();
+    let mut found = forgust_db::ci::dotenv_of(db, &ids).await?;
+    found.sort_by_key(|(id, _, _)| ids.iter().position(|d| d == id));
+    Ok(found.into_iter().map(|(_, k, v)| Var::public(&k, v)).collect())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -308,15 +319,4 @@ mod tests {
         assert_eq!(expand("$A-$B-${A}", &vars), "1--1");
         assert_eq!(expand_known("$A-$B-${A}-${C}-$", &vars), "1-$B-1-${C}-$");
     }
-}
-
-/// The variables of the dotenv reports of `deps`, the jobs whose artifacts a
-/// job downloads: earlier jobs first (by stage, then id), so later ones win.
-pub async fn dotenv_of(db: &sqlx::PgPool, deps: &[&forgust_db::ci::Build]) -> anyhow::Result<Vec<Var>> {
-    let mut deps = deps.to_vec();
-    deps.sort_by_key(|d| (d.stage_idx, d.id));
-    let ids: Vec<i64> = deps.iter().map(|d| d.id).collect();
-    let mut found = forgust_db::ci::dotenv_of(db, &ids).await?;
-    found.sort_by_key(|(id, _, _)| ids.iter().position(|d| d == id));
-    Ok(found.into_iter().map(|(_, k, v)| Var::public(&k, v)).collect())
 }
