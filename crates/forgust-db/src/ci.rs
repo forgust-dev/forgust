@@ -2468,7 +2468,6 @@ pub async fn coverage_first_named(e: impl PgExecutor<'_>, pipelines: &[i64]) -> 
 /// tests can run) and those they ran.
 #[derive(Debug, Clone, PartialEq)]
 pub struct CoverageCount {
-    pub pipeline_id: i64,
     pub path: String,
     pub lines: i64,
     pub covered: i64,
@@ -2484,11 +2483,10 @@ pub async fn coverage_counts(e: impl PgExecutor<'_>, pipelines: &[i64], paths: &
                JOIN ci_build_coverage_files f ON f.pipeline_id = w.pipeline_id AND f.path = w.path
                JOIN ci_builds b ON b.id = f.build_id
               WHERE NOT b.retried)
-           SELECT pipeline_id AS "pipeline_id!", path AS "path!", cardinality(lines)::bigint AS "lines!",
-                  (SELECT count(*) FROM unnest(hits) h WHERE h > 0) AS "covered!"
+           SELECT path AS "path!", cardinality(lines)::bigint AS "lines!", (SELECT count(*) FROM unnest(hits) h WHERE h > 0) AS "covered!"
              FROM f WHERE reports = 1
            UNION ALL
-           SELECT pipeline_id, path, count(*), count(*) FILTER (WHERE hit)
+           SELECT path, count(*), count(*) FILTER (WHERE hit)
              FROM (SELECT f.pipeline_id, f.path, l.n, bool_or(l.h > 0) AS hit
                      FROM f CROSS JOIN LATERAL unnest(f.lines, f.hits) AS l(n, h)
                     WHERE reports > 1
@@ -2500,7 +2498,7 @@ pub async fn coverage_counts(e: impl PgExecutor<'_>, pipelines: &[i64], paths: &
     .fetch_all(e)
     .await?
     .into_iter()
-    .map(|r| CoverageCount { pipeline_id: r.pipeline_id, path: r.path, lines: r.lines, covered: r.covered })
+    .map(|r| CoverageCount { path: r.path, lines: r.lines, covered: r.covered })
     .collect())
 }
 

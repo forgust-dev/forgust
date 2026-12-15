@@ -665,9 +665,7 @@ function MapView({ ctx, gitRef, map, lay, found, words }: { ctx: Ctx; gitRef: st
       b={byId.get(chosen)!}
       jobs={jobs}
       pipeline={pipeline}
-      coverage={checks.data?.coverage ?? undefined}
-      tests={checks.data?.tests ?? undefined}
-      findings={checks.data?.findings ?? undefined}
+      checks={checks.data}
       waits={waiting.get(chosen)}
       chain={chain}
       setChain={setChain}
@@ -1223,12 +1221,9 @@ type DetailsProps = {
   b: Block;
   jobs: Map<string, Job>;
   pipeline?: S["PipelineDetail"];
-  /** What coverage reports say of each block, each from the newest pipeline naming its files. */
-  coverage?: S["MapCoverage"];
-  /** What test reports say of each block, each from the newest pipeline with tests in its files. */
-  tests?: S["MapTests"];
-  /** The default branch's open findings in each block; none for who may not see them. */
-  findings?: S["MapFindings"];
+  /** What the CI says of each block: the coverage and the tests of the newest pipeline naming its
+   *  files, and the default branch's open findings (none for who may not see them). */
+  checks?: S["MapCi"];
   /** The block whose failed jobs hold this one up. */
   waits?: string;
   chain: boolean;
@@ -1243,7 +1238,7 @@ type DetailsProps = {
   history?: { told: Told[]; since?: Map<string, Chapter>; start?: S["HistoryStart"] | null; open: (commit: string) => void };
 };
 
-function Details({ ctx, gitRef, map, lay, b, jobs, pipeline, coverage, tests, findings, waits, chain, setChain, select, me, fix, history }: DetailsProps) {
+function Details({ ctx, gitRef, map, lay, b, jobs, pipeline, checks, waits, chain, setChain, select, me, fix, history }: DetailsProps) {
   const byId = new Map(map.blocks.map((x) => [x.id, x]));
   const [kind, color] = [kindName(b), KIND[b.kind][1]];
   // once it scrolls, a line parts the name, which stays, from what goes under it
@@ -1282,6 +1277,11 @@ function Details({ ctx, gitRef, map, lay, b, jobs, pipeline, coverage, tests, fi
   const needs = lay.edges.filter((e) => e.from === b.id && e.kind !== "part");
   const holds = lay.edges.filter((e) => e.from === b.id && e.kind === "part");
   const neededBy = lay.edges.filter((e) => e.to === b.id && e.kind !== "part");
+  // a file by its path in the block
+  const inBlock = (path: string) => {
+    const r = b.roots.find((r) => r.dir && r.path !== "." && path.startsWith(`${r.path}/`));
+    return r ? path.slice(r.path.length + 1) : path;
+  };
   // where it is: its image, its folders or files, and the manifest it was found in (by its name, in one of them)
   const spots = [
     ...(b.image ? [<span key="image">{b.image}</span>] : []),
@@ -1292,28 +1292,20 @@ function Details({ ctx, gitRef, map, lay, b, jobs, pipeline, coverage, tests, fi
     )),
     ...b.manifests
       .filter((m) => !b.roots.some((r) => r.path === m.path))
-      .map((m) => {
-        const r = b.roots.find((r) => r.dir && r.path !== "." && m.path.startsWith(`${r.path}/`));
-        return (
-          <Link key={m.path} to={at(m)} title={`Found in ${m.path}`}>
-            {r ? m.path.slice(r.path.length + 1) : m.path}
-          </Link>
-        );
-      }),
+      .map((m) => (
+        <Link key={m.path} to={at(m)} title={`Found in ${m.path}`}>
+          {inBlock(m.path)}
+        </Link>
+      )),
   ];
   const own = blockStatus(b, jobs);
   // what its tests run of its files, how its tests went, and what the security scans found in them
-  const covered = coverage?.blocks.find((c) => c.block === b.id && c.lines > 0);
-  const tested = tests?.blocks.find((t) => t.block === b.id && t.total > 0);
-  const found = findings?.blocks.find((f) => f.block === b.id);
+  const covered = checks?.coverage?.blocks.find((c) => c.block === b.id && c.lines > 0);
+  const tested = checks?.tests?.blocks.find((t) => t.block === b.id && t.total > 0);
+  const found = checks?.findings?.blocks.find((f) => f.block === b.id);
   const open = found ? found.severities.reduce((n, x) => n + x.count, 0) : 0;
   // the pipeline the CI part's foot names, under its jobs
   const footPipeline = pipeline && b.jobs.length > 0 ? pipeline.iid : undefined;
-  // a file by its path in the block
-  const inBlock = (path: string) => {
-    const r = b.roots.find((r) => r.dir && r.path !== "." && path.startsWith(`${r.path}/`));
-    return r ? path.slice(r.path.length + 1) : path;
-  };
   // the people to ask: those named for it first, on the line of their commits or reviews when they made some
   const reviews = new Map(b.reviewers.map((r) => [r.username, r]));
   const committers = new Set(b.people.flatMap((p) => (p.username ? [p.username] : [])));
