@@ -431,7 +431,7 @@ mod tests {
         let path = "api/openapi.yaml".to_string();
         let pointer = "version https://git-lfs.github.com/spec/v1\noid sha256:4d7a214614ab2935c943f9e0ff69d22eadbb8f32b1258daaa5e2ca24d17e2393\nsize 12345\n";
         let texts = HashMap::from([(path.clone(), pointer.to_string())]);
-        let (found, unread) = find(&[path.clone()], &texts, &[], |_| None, &mut Vec::new(), &mut Cache::default());
+        let (found, unread) = find(std::slice::from_ref(&path), &texts, &[], |_| None, &mut Vec::new(), &mut Cache::default());
         assert!(found.is_empty());
         assert_eq!(unread, [path], "compared with nothing, rather than told new against the file itself");
     }
