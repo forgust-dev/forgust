@@ -416,6 +416,13 @@ pub const EVENTS: &[EventType] = &[
     ),
     // refusals
     e(
+        "token_refused",
+        REFUSED,
+        U,
+        &["reason", "token_id"],
+        "A personal access token was refused by the REST API or MCP (`reason`: revoked or expired; throttled).",
+    ),
+    e(
         "token_scope_refused",
         REFUSED,
         U,

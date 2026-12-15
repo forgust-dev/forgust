@@ -131,7 +131,31 @@ pub struct AuditThrottle {
 struct Window {
     started: std::time::Instant,
     held_back: u32,
+    /// Addresses of held-back events other than the first's, at most [`ALSO_FROM`].
+    also_from: Vec<String>,
     first: HeldEvent,
+}
+
+/// How many other addresses a window keeps: enough to see a second source
+/// (a leaked token tried elsewhere), bounded whatever a spray does.
+const ALSO_FROM: usize = 5;
+
+/// What a window held back, for the row that says so.
+#[derive(Debug, Default, PartialEq)]
+pub struct HeldBack {
+    pub repeated: u32,
+    /// Other addresses its events came from, the first [`ALSO_FROM`] of them.
+    pub also_from: Vec<String>,
+}
+
+impl Window {
+    fn new(started: std::time::Instant, first: HeldEvent) -> Self {
+        Window { started, held_back: 0, also_from: Vec::new(), first }
+    }
+
+    fn take(&mut self) -> HeldBack {
+        HeldBack { repeated: std::mem::take(&mut self.held_back), also_from: std::mem::take(&mut self.also_from) }
+    }
 }
 
 impl AuditThrottle {
@@ -139,10 +163,10 @@ impl AuditThrottle {
         AuditThrottle { window, seen: Mutex::new(HashMap::new()) }
     }
 
-    /// `Some(repeats held back and not yet written)` when the event is to be
-    /// written now, `None` when it is only counted. `event` is called only
-    /// when a window starts.
-    pub fn admit(&self, key: String, event: impl FnOnce() -> HeldEvent) -> Option<u32> {
+    /// `Some(what was held back and not yet written)` when the event is to be
+    /// written now, `None` when it is only counted (its address kept when new).
+    /// `event` is called only when a window starts.
+    pub fn admit(&self, key: String, ip: Option<&str>, event: impl FnOnce() -> HeldEvent) -> Option<HeldBack> {
         let mut seen = self.seen.lock().unwrap();
         let now = std::time::Instant::now();
         // a flood of distinct keys must not grow the map without bound: past
@@ -155,13 +179,20 @@ impl AuditThrottle {
                 let w = o.get_mut();
                 if now.duration_since(w.started) < self.window {
                     w.held_back += 1;
+                    if let Some(ip) = ip
+                        && w.first.ip.as_deref() != Some(ip)
+                        && w.also_from.len() < ALSO_FROM
+                        && !w.also_from.iter().any(|a| a == ip)
+                    {
+                        w.also_from.push(ip.to_string());
+                    }
                     return None;
                 }
-                Some(std::mem::replace(w, Window { started: now, held_back: 0, first: event() }).held_back)
+                Some(std::mem::replace(w, Window::new(now, event())).take())
             }
             std::collections::hash_map::Entry::Vacant(v) => {
-                v.insert(Window { started: now, held_back: 0, first: event() });
-                Some(0)
+                v.insert(Window::new(now, event()));
+                Some(HeldBack::default())
             }
         }
     }
@@ -169,7 +200,7 @@ impl AuditThrottle {
     /// Windows that ended with events held back, with their count, for a row
     /// saying so: they start again from now (a burst still going stays at a
     /// row a minute). Windows that ended with nothing held back go.
-    pub fn overdue(&self) -> Vec<(HeldEvent, u32)> {
+    pub fn overdue(&self) -> Vec<(HeldEvent, HeldBack)> {
         let now = std::time::Instant::now();
         let mut seen = self.seen.lock().unwrap();
         seen.retain(|_, w| w.held_back > 0 || now.duration_since(w.started) < self.window);
@@ -177,7 +208,7 @@ impl AuditThrottle {
             .filter(|w| now.duration_since(w.started) >= self.window)
             .map(|w| {
                 w.started = now;
-                (w.first.clone(), std::mem::take(&mut w.held_back))
+                (w.first.clone(), w.take())
             })
             .collect()
     }
@@ -324,31 +355,51 @@ mod tests {
     #[test]
     fn the_throttle_counts_what_it_holds_back() {
         let t = AuditThrottle::new(Duration::from_millis(100));
-        assert_eq!(t.admit("a".into(), event), Some(0));
-        assert_eq!(t.admit("a".into(), event), None);
-        assert_eq!(t.admit("a".into(), event), None);
-        assert_eq!(t.admit("b".into(), event), Some(0), "keys are apart");
+        let held = |n| Some(super::HeldBack { repeated: n, also_from: vec![] });
+        assert_eq!(t.admit("a".into(), None, event), held(0));
+        assert_eq!(t.admit("a".into(), None, event), None);
+        assert_eq!(t.admit("a".into(), None, event), None);
+        assert_eq!(t.admit("b".into(), None, event), held(0), "keys are apart");
         assert!(t.overdue().is_empty(), "windows still open");
         std::thread::sleep(Duration::from_millis(120));
-        assert_eq!(t.admit("a".into(), event), Some(2), "the next row says how many were held back");
-        assert_eq!(t.admit("a".into(), event), None);
+        assert_eq!(t.admit("a".into(), None, event), held(2), "the next row says how many were held back");
+        assert_eq!(t.admit("a".into(), None, event), None);
     }
 
     #[test]
     fn a_burst_that_stops_is_still_counted() {
         let t = AuditThrottle::new(Duration::from_millis(50));
-        t.admit("a".into(), event);
-        t.admit("a".into(), event);
-        t.admit("b".into(), event);
+        t.admit("a".into(), None, event);
+        t.admit("a".into(), None, event);
+        t.admit("b".into(), None, event);
         std::thread::sleep(Duration::from_millis(70));
         let overdue = t.overdue();
-        assert_eq!(overdue.iter().map(|(_, n)| *n).collect::<Vec<_>>(), [1], "b held nothing back");
+        assert_eq!(overdue.iter().map(|(_, h)| h.repeated).collect::<Vec<_>>(), [1], "b held nothing back");
         assert!(t.overdue().is_empty(), "written once");
-        assert_eq!(t.admit("a".into(), event), None, "a burst still going: counted in the window that started again");
+        assert_eq!(t.admit("a".into(), None, event), None, "a burst still going: counted in the window that started again");
         std::thread::sleep(Duration::from_millis(70));
-        assert_eq!(t.overdue().iter().map(|(_, n)| *n).collect::<Vec<_>>(), [1]);
+        assert_eq!(t.overdue().iter().map(|(_, h)| h.repeated).collect::<Vec<_>>(), [1]);
         std::thread::sleep(Duration::from_millis(70));
         assert!(t.overdue().is_empty());
-        assert_eq!(t.admit("a".into(), event), Some(0), "quiet for a window: a fresh one");
+        assert_eq!(t.admit("a".into(), None, event), Some(Default::default()), "quiet for a window: a fresh one");
+    }
+
+    #[test]
+    fn a_window_keeps_a_few_other_addresses() {
+        let t = AuditThrottle::new(Duration::from_millis(50));
+        let from = |ip: &str| super::HeldEvent { ip: Some(ip.into()), ..event() };
+        t.admit("a".into(), Some("10.0.0.5"), || from("10.0.0.5"));
+        for ip in ["10.0.0.5", "203.0.113.9", "203.0.113.9", "2001:db8::1", "2001:db8::2", "2001:db8::3", "2001:db8::4", "2001:db8::5"] {
+            assert_eq!(t.admit("a".into(), Some(ip), || from(ip)), None);
+        }
+        std::thread::sleep(Duration::from_millis(70));
+        let (first, held) = t.overdue().pop().unwrap();
+        assert_eq!(first.ip.as_deref(), Some("10.0.0.5"));
+        assert_eq!(held.repeated, 8);
+        assert_eq!(
+            held.also_from,
+            ["203.0.113.9", "2001:db8::1", "2001:db8::2", "2001:db8::3", "2001:db8::4"],
+            "the first's left out, each once, five at most"
+        );
     }
 }
