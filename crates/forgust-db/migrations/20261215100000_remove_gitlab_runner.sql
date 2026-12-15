@@ -1,11 +1,32 @@
 -- gitlab-runner support is gone (RUN-24): `.gitlab-ci.yml` no longer runs,
 -- CI comes from `.forgust/workflows` only, run by Forgust runners.
 
+-- Forgust's own pipelines (Renovate, scans, AI review, SBOMs, the Smart
+-- View) from before they were workflows stay, with what hangs on them (an
+-- MR's reviews, the findings' history): named as the workflows they now are,
+-- and those that never ended canceled (no runner takes their jobs now).
+CREATE TEMPORARY TABLE old_builtin AS
+    SELECT id FROM ci_pipelines WHERE workflow IS NULL AND is_system_source(source);
+DELETE FROM ci_pending_jobs WHERE build_id IN (SELECT b.id FROM ci_builds b WHERE b.pipeline_id IN (SELECT id FROM old_builtin));
+UPDATE ci_builds SET status = 'canceled', finished_at = coalesce(finished_at, now()), updated_at = now()
+ WHERE pipeline_id IN (SELECT id FROM old_builtin)
+   AND status NOT IN ('success', 'failed', 'canceled', 'skipped');
+UPDATE ci_pipelines SET status = 'canceled', finished_at = coalesce(finished_at, now()), updated_at = now()
+ WHERE id IN (SELECT id FROM old_builtin)
+   AND status NOT IN ('success', 'failed', 'canceled', 'skipped');
+UPDATE ci_pipelines SET workflow = source, workflow_file = '' WHERE id IN (SELECT id FROM old_builtin);
+DROP TABLE old_builtin;
+
 -- The pipelines `.gitlab-ci.yml` made (a workflow's pipeline names its
 -- workflow), with their jobs, reports and coverage: the cascade takes them,
 -- and the trigger on ci_job_artifacts queues their artifacts and archived
 -- logs for deletion from the blob store.
 DELETE FROM ci_pipelines WHERE workflow IS NULL;
+
+-- A schedule made in the UI was made for `.gitlab-ci.yml`; one now runs the
+-- `on: manual` workflows, which may deploy: off, until its owner turns it
+-- on again for them.
+UPDATE ci_pipeline_schedules SET active = false WHERE workflow_file IS NULL AND active;
 
 -- Child and multi-project pipelines (`trigger:`) and `workflow:auto_cancel`
 -- were `.gitlab-ci.yml`'s only (a workflow's pipeline is always canceled
