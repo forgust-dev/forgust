@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT id AS \"id!\", severity AS \"severity!\", title AS \"title!\", file AS \"file!\" FROM (\n             SELECT id, severity, title, file, last_seen_at,\n                    row_number() OVER (PARTITION BY file ORDER BY array_position(ARRAY['critical', 'high', 'medium', 'low', 'info', 'unknown'], severity),\n                                                                 last_seen_at DESC, id) AS n\n               FROM security_findings\n              WHERE project_id = $1 AND on_default AND state = 'detected' AND file IS NOT NULL\n                AND report_type <> 'container_scanning') f\n            WHERE n <= 3\n            ORDER BY array_position(ARRAY['critical', 'high', 'medium', 'low', 'info', 'unknown'], severity), last_seen_at DESC, id",
+  "query": "SELECT id AS \"id!\", severity AS \"severity!\", title AS \"title!\", file AS \"file!\" FROM (\n             SELECT id, severity, title, file, last_seen_at,\n                    row_number() OVER (PARTITION BY file ORDER BY array_position(ARRAY['critical', 'high', 'medium', 'low', 'info', 'unknown'], severity),\n                                                                 last_seen_at DESC, id) AS n\n               FROM security_findings\n              WHERE project_id = $1 AND on_default AND state = 'detected' AND file IS NOT NULL\n                AND report_type <> 'container_scanning') f\n            WHERE n <= $2\n            ORDER BY array_position(ARRAY['critical', 'high', 'medium', 'low', 'info', 'unknown'], severity), last_seen_at DESC, id",
   "describe": {
     "columns": [
       {
@@ -50,6 +50,7 @@
     ],
     "parameters": {
       "Left": [
+        "Int8",
         "Int8"
       ]
     },
@@ -60,5 +61,5 @@
       true
     ]
   },
-  "hash": "d9f3cd148281c17e8c6fd6f27dee0d3ea2d17b57a43ec1cf91e9fdd2105ef50e"
+  "hash": "0333522986e00859fcb9040a80c49a6be3066a8692c2215c97fb993b352d1193"
 }

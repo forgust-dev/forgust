@@ -21,7 +21,8 @@ use utoipa::ToSchema;
 use super::project_for;
 use super::repo::readable;
 use crate::auth::authz::{ProjectAction, project_role};
-use crate::auth::{Admin, SignedIn, Viewer};
+use crate::auth::{Admin, Principal, SignedIn, Viewer};
+use crate::ci::security::SEVERITIES;
 use crate::error::{ApiError, ApiResult};
 use crate::services::smart_view as svc;
 use crate::state::AppState;
@@ -249,10 +250,7 @@ pub async fn map(
     if !svc::is_on(&state, p.id).await? {
         return Ok(Json(SmartView { enabled: false, map: None, run: None }));
     }
-    let mr_id = match q.merge_request {
-        Some(iid) => mrdb::find(&state.db, p.id, iid).await?.map(|mr| mr.id),
-        None => None,
-    };
+    let mr_id = mr_id(&state, &p, q.merge_request).await?;
     let map = kept_or_default(&state, &p, mr_id).await?.map(|m| m.map.clone());
     // what goes on: with the merge request's own map once a job of its head was started
     let mut latest = None;
@@ -657,8 +655,6 @@ pub struct MapFinding {
 const COVERAGE_PIPELINES: i64 = 50;
 /// The files their reports may name in all, at most: past it, the older pipelines are left out.
 const COVERAGE_FILES: i64 = 100_000;
-/// The severities of findings, the most severe first.
-const SEVERITIES: [&str; 6] = ["critical", "high", "medium", "low", "info", "unknown"];
 /// The findings a block names.
 const FIRST_FINDINGS: usize = 3;
 
@@ -671,19 +667,28 @@ pub async fn map_ci(
     Query(q): Query<MapQuery>,
 ) -> ApiResult<Json<MapCi>> {
     let p = readable(&state, &v, &id).await?;
-    let mr_id = match q.merge_request {
+    let Some(shown) = kept_if_on(&state, &p, mr_id(&state, &p, q.merge_request).await?).await? else {
+        return Ok(Json(MapCi::default()));
+    };
+    let (coverage, findings) = tokio::try_join!(coverage_by_block(&state, &p, &shown), open_findings(&state, &v, &p, &shown))?;
+    Ok(Json(MapCi { commit: shown.map.commit.clone(), coverage, findings }))
+}
+
+/// A merge request's id, by its iid when one is asked.
+async fn mr_id(state: &AppState, p: &Project, iid: Option<i64>) -> ApiResult<Option<i64>> {
+    Ok(match iid {
         Some(iid) => mrdb::find(&state.db, p.id, iid).await?.map(|mr| mr.id),
         None => None,
-    };
-    let Some(shown) = kept_if_on(&state, &p, mr_id).await? else { return Ok(Json(MapCi::default())) };
-    let coverage = coverage_by_block(&state, &p, &shown).await?;
-    let role = project_role(&state, &v, &p).await?;
-    let findings = if role.bypass || role.level >= forgust_db::access::DEVELOPER {
-        Some(findings_by_block(&shown, sdb::open_counts(&state.db, p.id).await?, sdb::open_first(&state.db, p.id).await?))
-    } else {
-        None
-    };
-    Ok(Json(MapCi { commit: shown.map.commit.clone(), coverage, findings }))
+    })
+}
+
+/// The default branch's open findings in each block, for who may see them (Developers and above).
+async fn open_findings(state: &AppState, v: &Principal, p: &Project, shown: &ShownMap) -> ApiResult<Option<MapFindings>> {
+    if !super::security::sees_findings(&project_role(state, v, p).await?) {
+        return Ok(None);
+    }
+    let (counts, first) = tokio::try_join!(sdb::open_counts(&state.db, p.id), sdb::open_first(&state.db, p.id, FIRST_FINDINGS as i64))?;
+    Ok(Some(findings_by_block(shown, counts, first)))
 }
 
 /// Each block's coverage, from the newest pipeline whose reports name its files, and the files

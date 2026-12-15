@@ -445,9 +445,9 @@ pub struct OpenFinding {
     pub file: String,
 }
 
-/// The most severe open findings of the default branch in each file, three at most per file:
+/// The most severe open findings of the default branch in each file, `per_file` at most:
 /// most severe first, then the latest seen. Not an image's.
-pub async fn open_first(e: impl PgExecutor<'_>, project_id: i64) -> Result<Vec<OpenFinding>> {
+pub async fn open_first(e: impl PgExecutor<'_>, project_id: i64, per_file: i64) -> Result<Vec<OpenFinding>> {
     sqlx::query_as!(
         OpenFinding,
         r#"SELECT id AS "id!", severity AS "severity!", title AS "title!", file AS "file!" FROM (
@@ -457,9 +457,10 @@ pub async fn open_first(e: impl PgExecutor<'_>, project_id: i64) -> Result<Vec<O
                FROM security_findings
               WHERE project_id = $1 AND on_default AND state = 'detected' AND file IS NOT NULL
                 AND report_type <> 'container_scanning') f
-            WHERE n <= 3
+            WHERE n <= $2
             ORDER BY array_position(ARRAY['critical', 'high', 'medium', 'low', 'info', 'unknown'], severity), last_seen_at DESC, id"#,
-        project_id
+        project_id,
+        per_file
     )
     .fetch_all(e)
     .await

@@ -11,17 +11,21 @@ use serde_json::json;
 use utoipa::ToSchema;
 
 use super::project_for;
-use crate::auth::authz::{ProjectAction, project_role};
+use crate::auth::authz::{ProjectAction, ProjectRole, project_role};
 use crate::auth::{Principal, Viewer};
 use crate::error::{ApiError, ApiResult};
 use crate::services;
 use crate::state::AppState;
 
+/// Whether a role sees the security findings: Developers and above.
+pub(crate) fn sees_findings(role: &ProjectRole) -> bool {
+    role.bypass || role.level >= forgust_db::access::DEVELOPER
+}
+
 /// The project, for a Developer (or above) of it.
 async fn developer_of(state: &AppState, v: &Principal, id: &str) -> ApiResult<Project> {
     let p = project_for(state, v, id, ProjectAction::ReadCode).await?;
-    let role = project_role(state, v, &p).await?;
-    if !(role.bypass || role.level >= forgust_db::access::DEVELOPER) {
+    if !sees_findings(&project_role(state, v, &p).await?) {
         return Err(ApiError::forbidden("security findings are for Developers and above"));
     }
     Ok(p)
