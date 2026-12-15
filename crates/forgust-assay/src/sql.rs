@@ -560,7 +560,12 @@ fn said(s: &Statement, out: &mut Vec<Effect>) -> bool {
     static TAKES_ALONG: LazyLock<Regex> = LazyLock::new(|| {
         re(r"^DROP\s+(?:DATABASE\b|OWNED\b|(?:TYPE|DOMAIN|SCHEMA|EXTENSION|SERVER|FOREIGN\s+DATA\s+WRAPPER|COLLATION)\b.*\bCASCADE$)")
     });
-    QUIET.is_match(shape) && !TAKES_ALONG.is_match(shape)
+    // a view renamed or moved, or an object moved to another schema (SQL Server's `TRANSFER`): what
+    // reads it by its name no longer finds it, and assay keeps no view's columns to tell it with
+    static MOVES: LazyLock<Regex> = LazyLock::new(|| {
+        re(r"^ALTER\s+(?:(?:MATERIALIZED\s+)?VIEW\s+(?:IF\s+EXISTS\s+)?{NAME}\s+(?:RENAME|SET\s+SCHEMA)\b|SCHEMA\s+{NAME}\s+TRANSFER\b)")
+    });
+    QUIET.is_match(shape) && !TAKES_ALONG.is_match(shape) && !MOVES.is_match(shape)
 }
 
 /// Whether a table is one of the database's own: Postgres' catalog, MySQL's, SQLite's.
@@ -640,6 +645,14 @@ fn action(table: &str, a: &str, out: &mut Vec<Effect>) -> bool {
     let did = |out: &mut Vec<Effect>, what: DbWhat, column: Option<&str>, to: Option<String>| {
         out.push(Effect::Did(DbChange { what, name: clean(table), column: column.map(clean), to }));
     };
+    // moved to another schema: what names it as before no longer finds it
+    static SET_SCHEMA: LazyLock<Regex> = LazyLock::new(|| re(r"^SET\s+SCHEMA\s+({NAME})$"));
+    if let Some(c) = SET_SCHEMA.captures(a) {
+        let name = clean(table);
+        let last = name.rsplit('.').next().unwrap_or(&name);
+        did(out, DbWhat::RenameTable, None, Some(format!("{}.{last}", clean(&c[1]))));
+        return true;
+    }
     if QUIET.is_match(a) {
         return true;
     }
@@ -925,6 +938,20 @@ mod tests {
                 "RenameType Role_new -> Role"
             ]
         );
+    }
+
+    #[test]
+    fn a_table_moved_to_another_schema_is_renamed_and_a_view_renamed_is_not_read() {
+        let (said, unread) = said_of("ALTER TABLE public.orders SET SCHEMA archive;\nALTER VIEW totals OWNER TO bob;");
+        assert_eq!((said, unread), (vec!["RenameTable orders -> archive.orders".to_string()], 0));
+        for moved in [
+            "ALTER VIEW totals RENAME TO sums;",
+            "ALTER VIEW totals RENAME COLUMN n TO total;",
+            "ALTER MATERIALIZED VIEW IF EXISTS totals SET SCHEMA archive;",
+            "ALTER SCHEMA archive TRANSFER dbo.Orders;",
+        ] {
+            assert_eq!(said_of(moved), (Vec::new(), 1), "{moved}");
+        }
     }
 
     #[test]
