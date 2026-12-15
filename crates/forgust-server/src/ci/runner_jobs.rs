@@ -25,11 +25,9 @@ pub(crate) fn internal(e: impl std::fmt::Display) -> Response {
     plain(StatusCode::INTERNAL_SERVER_ERROR, "500 Internal Server Error")
 }
 
-pub const RUNNER_TOKEN_PREFIX: &str = "glrt-";
-
-/// A new `glrt-` token and its last four characters (shown to tell tokens apart).
+/// A new runner token and its last four characters (shown to tell tokens apart).
 pub fn new_runner_token() -> (String, String) {
-    let token = crypto::random_token(RUNNER_TOKEN_PREFIX);
+    let token = crypto::random_token(crypto::prefix::RUNNER);
     let last4 = token[token.len() - 4..].to_string();
     (token, last4)
 }

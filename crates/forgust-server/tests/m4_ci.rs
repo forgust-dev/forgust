@@ -271,7 +271,7 @@ async fn runner_scopes(pool: sqlx::PgPool) {
         list.as_array().unwrap().iter().find(|r| r["kind"] == "group" && r["status"] == "online").cloned()
     })
     .await;
-    assert_eq!(group_runner["managers"][0]["system_id"], "forgust-runner", "{group_runner}");
+    assert_eq!(group_runner["managers"].as_array().map(Vec::len), Some(1), "{group_runner}");
     assert_eq!(group_runner["managers"][0]["version"], env!("CARGO_PKG_VERSION"));
     job.complete(&f.srv, &[], Outcome::Success).await;
 }

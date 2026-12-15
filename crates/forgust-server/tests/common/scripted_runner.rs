@@ -176,7 +176,7 @@ pub struct ScriptedRunner {
 }
 
 impl ScriptedRunner {
-    /// Register a runner with its token (`glrt-…`, from the UI or the
+    /// Register a runner with its token (`fgrt-…`, from the UI or the
     /// admin's API), and wait until it's connected.
     pub async fn start(srv: &TestServer, runner_id: i64, token: &str) -> ScriptedRunner {
         let dir = tempfile::tempdir().unwrap();

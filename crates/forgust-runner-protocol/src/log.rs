@@ -1,6 +1,6 @@
-//! Job log lines as the runner writes them and the server stores them, in
-//! gitlab-runner's timestamped format so both runner types' logs read alike
-//! (the web's `log.ts` parses the same):
+//! Job log lines as the runner writes them and the server stores them, each
+//! with its time (the web's `log.ts` parses the same, and `/api/v4` hands it
+//! to glab as GitLab's own log format):
 //!
 //! `<RFC 3339 time, UTC> <stream: 2 hex digits><O|E><' '|'+'><content>`
 //!
@@ -45,7 +45,7 @@ pub struct Line<'a> {
 }
 
 /// `line` (one line of a log, newline included) split up; None when it has no
-/// prefix (a log from before timestamps, or a gitlab-runner without them).
+/// prefix (a log from before timestamps).
 pub fn decode(line: &str) -> Option<Line<'_>> {
     let (time, rest) = line.split_once(' ')?;
     let t = time.as_bytes();

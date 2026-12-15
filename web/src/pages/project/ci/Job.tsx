@@ -347,7 +347,7 @@ function JobList({ ctx, p, current }: { ctx: Ctx; p: S["PipelineDetail"]; curren
         return (
           <div key={stage.idx} className="job-list-stage">
             <div className="job-list-head">
-              <span>{stage.name}</span>
+              <span />
               {secs > 0 && <span className="mono">{duration(secs)}</span>}
             </div>
             {jobs.map((j) => (
@@ -454,12 +454,6 @@ export function JobPage({ ctx, jobId }: { ctx: Ctx; jobId: number }) {
                       <StatusBadge status={j.status} />
                     </dd>
                   </div>
-                  {j.stage && (
-                    <div>
-                      <dt>Stage</dt>
-                      <dd>{j.stage}</dd>
-                    </div>
-                  )}
                   {j.runner_description && (
                     <div>
                       <dt>Runner</dt>

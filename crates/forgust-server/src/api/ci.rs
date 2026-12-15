@@ -377,7 +377,7 @@ pub struct JobDto {
     pub id: i64,
     pub pipeline_id: i64,
     pub name: String,
-    pub stage: String,
+    /// Its column in the pipeline's graph: its depth in `needs`.
     pub stage_idx: i32,
     pub status: String,
     #[serde(rename = "when")]
@@ -431,7 +431,6 @@ impl From<&Build> for JobDto {
             id: b.id,
             pipeline_id: b.pipeline_id,
             name: b.name.clone(),
-            stage: b.stage.clone(),
             stage_idx: b.stage_idx,
             status: b.status.clone(),
             when_: b.when_.clone(),
@@ -490,8 +489,8 @@ async fn enrich(state: &AppState, jobs: &mut [JobDto], project_id: i64) -> ApiRe
 pub struct PipelineDetail {
     #[serde(flatten)]
     pub pipeline: Pipeline,
-    /// Stages in order (only stages that have jobs); jobs belong to the stage
-    /// with their `stage_idx`.
+    /// The graph's columns in order (only those that have jobs); jobs belong
+    /// to the column of their `stage_idx`, their depth in `needs`.
     pub stages: Vec<StageDto>,
     /// Latest attempt of each job, plus older attempts with `retried: true`.
     pub jobs: Vec<JobDto>,
@@ -520,8 +519,8 @@ pub struct PipelineQuery {
 pub struct PipelineSummary {
     #[serde(flatten)]
     pub pipeline: Pipeline,
-    /// `[stage, status]` for the mini graph.
-    pub stages: Vec<(String, String)>,
+    /// Each column's status, in order, for the mini graph.
+    pub stages: Vec<String>,
     pub duration: Option<f64>,
 }
 
@@ -529,23 +528,18 @@ pub struct PipelineSummary {
 #[derive(Serialize, ToSchema)]
 pub struct StageDto {
     pub idx: i32,
-    /// Empty for a workflow's columns: workflows have no stages, only `needs`.
-    pub name: String,
 }
 
-/// Stage names in order (only stages that have jobs).
-fn stage_names(builds: &[&Build]) -> Vec<(i32, String)> {
-    let mut stages: Vec<(i32, String)> = builds.iter().map(|b| (b.stage_idx, b.stage.clone())).collect();
-    stages.sort();
-    stages.dedup();
-    stages
+/// The columns in order (only those that have jobs).
+fn columns(builds: &[&Build]) -> Vec<i32> {
+    let mut idx: Vec<i32> = builds.iter().map(|b| b.stage_idx).collect();
+    idx.sort();
+    idx.dedup();
+    idx
 }
 
-fn stage_statuses(builds: &[&Build]) -> Vec<(String, String)> {
-    stage_names(builds)
-        .into_iter()
-        .map(|(idx, name)| (name, pl::pipeline_status(builds.iter().copied().filter(|b| b.stage_idx == idx)).to_string()))
-        .collect()
+fn stage_statuses(builds: &[&Build]) -> Vec<String> {
+    columns(builds).into_iter().map(|idx| pl::pipeline_status(builds.iter().copied().filter(|b| b.stage_idx == idx)).to_string()).collect()
 }
 
 /// The project's pipelines, newest first, by ref, status, sha or schedule (anyone who can read the code).
@@ -608,7 +602,7 @@ async fn pipeline_detail(state: &AppState, p: &Principal, proj: &Project, pipeli
     .await?;
     Ok(PipelineDetail {
         merge_request,
-        stages: stage_names(&live).into_iter().map(|(idx, name)| StageDto { idx, name }).collect(),
+        stages: columns(&live).into_iter().map(|idx| StageDto { idx }).collect(),
         jobs,
         duration: secs_between(pipeline.started_at, pipeline.finished_at),
         can_run,

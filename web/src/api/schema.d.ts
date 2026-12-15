@@ -1977,7 +1977,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** A project's CI over a period: pipeline durations (median, 95th percentile) and outcomes per week, the jobs that run most with their failures and durations, stage durations, how long jobs wait for a runner by tags, artifact bytes per week. Forgust's own pipelines and child pipelines are left out; a job counts by its latest attempt. */
+        /** A project's CI over a period: pipeline durations (median, 95th percentile) and outcomes per week, the jobs that run most with their failures and durations, how long jobs wait for a runner by tags, artifact bytes per week. Forgust's own pipelines and child pipelines are left out; a job counts by its latest attempt. */
         get: operations["project_ci"];
         put?: never;
         post?: never;
@@ -6882,7 +6882,6 @@ export interface components {
             since: string;
             /** @description The jobs with the longest median duration, at most 10. */
             slowest: components["schemas"]["JobStats"][];
-            stages: components["schemas"]["StageStats"][];
             /** @description Every week of the period, oldest first, named by its Monday. */
             weeks: components["schemas"]["CiWeek"][];
         };
@@ -8473,8 +8472,10 @@ export interface components {
              * @description A delayed job (`scheduled`) starts then.
              */
             scheduled_at?: string | null;
-            stage: string;
-            /** Format: int32 */
+            /**
+             * Format: int32
+             * @description Its column in the pipeline's graph: its depth in `needs`.
+             */
             stage_idx: number;
             /** Format: date-time */
             started_at?: string | null;
@@ -8511,7 +8512,6 @@ export interface components {
              * @description Latest attempts that passed or failed.
              */
             runs: number;
-            stage: string;
         };
         JobTestCases: {
             /** Format: int64 */
@@ -9659,19 +9659,16 @@ export interface components {
             jobs: components["schemas"]["JobDto"][];
             merge_request?: components["schemas"]["MrRef"] | null;
             /**
-             * @description Stages in order (only stages that have jobs); jobs belong to the stage
-             *     with their `stage_idx`.
+             * @description The graph's columns in order (only those that have jobs); jobs belong
+             *     to the column of their `stage_idx`, their depth in `needs`.
              */
             stages: components["schemas"]["StageDto"][];
         };
         PipelineSummary: components["schemas"]["Pipeline"] & {
             /** Format: double */
             duration?: number | null;
-            /** @description `[stage, status]` for the mini graph. */
-            stages: [
-                string,
-                string
-            ][];
+            /** @description Each column's status, in order, for the mini graph. */
+            stages: string[];
         };
         PipelineTests: components["schemas"]["Totals"] & {
             /** @description One per job that uploaded a report. */
@@ -10514,10 +10511,8 @@ export interface components {
             /** @description Forgust runners: the name in its config (the host's by default). */
             name: string;
             platform: string;
-            revision: string;
             /** Format: int64 */
             runner_id: number;
-            system_id: string;
             version: string;
         };
         ScanningBody: {
@@ -10913,13 +10908,6 @@ export interface components {
         StageDto: {
             /** Format: int32 */
             idx: number;
-            /** @description Empty for a workflow's columns: workflows have no stages, only `needs`. */
-            name: string;
-        };
-        /** @description A stage, by name: from its first job's start to its last job's end, per pipeline. */
-        StageStats: {
-            duration: components["schemas"]["Spread"];
-            stage: string;
         };
         StarDto: {
             /**
@@ -11098,7 +11086,6 @@ export interface components {
             job_name: string;
             /** Format: int32 */
             skipped: number;
-            stage: string;
             /** Format: int32 */
             total: number;
         };

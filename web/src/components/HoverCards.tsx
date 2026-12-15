@@ -353,7 +353,7 @@ function CiCard({ t }: { t: Item }) {
             const st = failed ? "failed" : jobs.every((j) => j.status === "success" || j.status === "skipped") ? "success" : (jobs[0]?.status ?? "created");
             return (
               <span key={s.idx} className="small">
-                <StatusIcon status={st} size={12} /> {s.name}
+                <StatusIcon status={st} size={12} />
               </span>
             );
           })}
@@ -386,7 +386,7 @@ function CiCard({ t }: { t: Item }) {
         <span>{j.name}</span>
       </div>
       <div className="hover-card-refs">
-        <span className="small faint">{j.stage && `stage ${j.stage} · `}pipeline #{j.pipeline_iid}</span>
+        <span className="small faint">pipeline #{j.pipeline_iid}</span>
         <span className="ref-chip small">{j.ref}</span>
       </div>
       <div className="hover-card-meta faint small">

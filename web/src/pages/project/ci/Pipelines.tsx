@@ -555,7 +555,6 @@ function StageDots({ p }: { p: S["PipelineDetail"] }) {
       {p.stages.map((stage, i) => (
         <span key={stage.idx} className="row" style={{ gap: 4 }}>
           {i > 0 && <span className="stage-dots-sep" />}
-          {stage.name && <span className="small">{stage.name}</span>}
           {live
             .filter((j) => j.stage_idx === stage.idx)
             .map((j) => (
@@ -680,7 +679,6 @@ export function PipelinePage({ ctx, iid }: { ctx: Ctx; iid: number }) {
                       {i > 0 && <span className="stage-link" aria-hidden="true" />}
                       <div className="stage-col">
                         <div className="stage-name">
-                          {stage.name && `${stage.name} `}
                           <span className="stage-sum">{stageSummary(jobs)}</span>
                         </div>
                         {jobs.map((j) => (

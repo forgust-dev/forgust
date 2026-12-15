@@ -88,8 +88,8 @@ impl JobEvent {
 /// Where a running job writes its log. Never blocks: the connection sends it
 /// on, keeping it while the server is unreachable.
 ///
-/// Each line gets GitLab's timestamp prefix (what gitlab-runner 17+ writes,
-/// and what the log view reads): `<RFC3339> 00<O|E><+| >`, `+` when the line
+/// Each line gets its timestamp prefix (what the log view reads, in
+/// GitLab's format for glab): `<RFC3339> 00<O|E><+| >`, `+` when the line
 /// continues one written in an earlier piece. Stamped here, as the output
 /// comes, so times stay right when the connection is down.
 #[derive(Clone)]

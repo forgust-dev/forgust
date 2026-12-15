@@ -174,7 +174,7 @@ pub struct EnvVar {
     #[serde(default)]
     pub masked: bool,
     /// A file variable: the agent writes `value` to a file of its own and
-    /// sets the variable to that file's path (as gitlab-runner does).
+    /// sets the variable to that file's path.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub file: bool,
 }

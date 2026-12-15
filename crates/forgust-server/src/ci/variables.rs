@@ -189,10 +189,6 @@ pub fn job_vars(state: &AppState, project: &Project, build: &Build, runner: &Run
     if let Some((index, _)) = node {
         v.push(Var::public("CI_NODE_INDEX", index.to_string()));
     }
-    // a workflow job has no stage
-    if !b.stage.is_empty() {
-        v.push(Var::public("CI_JOB_STAGE", b.stage.clone()));
-    }
     if state.cfg.registry.enabled {
         // the registry (ADR-0022): log in with the job token
         v.extend([
@@ -206,7 +202,7 @@ pub fn job_vars(state: &AppState, project: &Project, build: &Build, runner: &Run
 }
 
 /// `http://gitlab-ci-token:<token>@host/path.git`
-pub fn repo_url_with_token(state: &AppState, full_path: &str, token: &str) -> String {
+fn repo_url_with_token(state: &AppState, full_path: &str, token: &str) -> String {
     let url = state.cfg.http_clone_url(full_path);
     match url.split_once("://") {
         Some((scheme, rest)) => format!("{scheme}://gitlab-ci-token:{token}@{rest}"),

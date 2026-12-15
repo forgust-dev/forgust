@@ -3455,7 +3455,7 @@
         "tags": [
           "projects"
         ],
-        "summary": "A project's CI over a period: pipeline durations (median, 95th percentile) and outcomes per week, the jobs that run most with their failures and durations, stage durations, how long jobs wait for a runner by tags, artifact bytes per week. Forgust's own pipelines and child pipelines are left out; a job counts by its latest attempt.",
+        "summary": "A project's CI over a period: pipeline durations (median, 95th percentile) and outcomes per week, the jobs that run most with their failures and durations, how long jobs wait for a runner by tags, artifact bytes per week. Forgust's own pipelines and child pipelines are left out; a job counts by its latest attempt.",
         "operationId": "project_ci",
         "parameters": [
           {
@@ -12746,7 +12746,6 @@
           "weeks",
           "failing",
           "slowest",
-          "stages",
           "phases",
           "queue"
         ],
@@ -12806,12 +12805,6 @@
               "$ref": "#/components/schemas/JobStats"
             },
             "description": "The jobs with the longest median duration, at most 10."
-          },
-          "stages": {
-            "type": "array",
-            "items": {
-              "$ref": "#/components/schemas/StageStats"
-            }
           },
           "weeks": {
             "type": "array",
@@ -17429,7 +17422,6 @@
           "id",
           "pipeline_id",
           "name",
-          "stage",
           "stage_idx",
           "status",
           "when",
@@ -17558,12 +17550,10 @@
             "format": "date-time",
             "description": "A delayed job (`scheduled`) starts then."
           },
-          "stage": {
-            "type": "string"
-          },
           "stage_idx": {
             "type": "integer",
-            "format": "int32"
+            "format": "int32",
+            "description": "Its column in the pipeline's graph: its depth in `needs`."
           },
           "started_at": {
             "type": [
@@ -17625,7 +17615,6 @@
         "description": "A job, by name, over the period.",
         "required": [
           "name",
-          "stage",
           "runs",
           "failed",
           "allowed_failures",
@@ -17651,9 +17640,6 @@
             "type": "integer",
             "format": "int64",
             "description": "Latest attempts that passed or failed."
-          },
-          "stage": {
-            "type": "string"
           }
         }
       },
@@ -21104,7 +21090,7 @@
                 "items": {
                   "$ref": "#/components/schemas/StageDto"
                 },
-                "description": "Stages in order (only stages that have jobs); jobs belong to the stage\nwith their `stage_idx`."
+                "description": "The graph's columns in order (only those that have jobs); jobs belong\nto the column of their `stage_idx`, their depth in `needs`."
               }
             }
           }
@@ -21131,18 +21117,9 @@
               "stages": {
                 "type": "array",
                 "items": {
-                  "type": "array",
-                  "items": false,
-                  "prefixItems": [
-                    {
-                      "type": "string"
-                    },
-                    {
-                      "type": "string"
-                    }
-                  ]
+                  "type": "string"
                 },
-                "description": "`[stage, status]` for the mini graph."
+                "description": "Each column's status, in order, for the mini graph."
               }
             }
           }
@@ -23470,9 +23447,7 @@
         "required": [
           "id",
           "runner_id",
-          "system_id",
           "version",
-          "revision",
           "platform",
           "architecture",
           "executor",
@@ -23546,15 +23521,9 @@
           "platform": {
             "type": "string"
           },
-          "revision": {
-            "type": "string"
-          },
           "runner_id": {
             "type": "integer",
             "format": "int64"
-          },
-          "system_id": {
-            "type": "string"
           },
           "version": {
             "type": "string"
@@ -24661,33 +24630,12 @@
         "type": "object",
         "description": "A column of a pipeline's graph.",
         "required": [
-          "idx",
-          "name"
+          "idx"
         ],
         "properties": {
           "idx": {
             "type": "integer",
             "format": "int32"
-          },
-          "name": {
-            "type": "string",
-            "description": "Empty for a workflow's columns: workflows have no stages, only `needs`."
-          }
-        }
-      },
-      "StageStats": {
-        "type": "object",
-        "description": "A stage, by name: from its first job's start to its last job's end, per pipeline.",
-        "required": [
-          "stage",
-          "duration"
-        ],
-        "properties": {
-          "duration": {
-            "$ref": "#/components/schemas/Spread"
-          },
-          "stage": {
-            "type": "string"
           }
         }
       },
@@ -25076,7 +25024,6 @@
         "required": [
           "build_id",
           "job_name",
-          "stage",
           "total",
           "failed",
           "errored",
@@ -25117,9 +25064,6 @@
           "skipped": {
             "type": "integer",
             "format": "int32"
-          },
-          "stage": {
-            "type": "string"
           },
           "total": {
             "type": "integer",

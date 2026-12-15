@@ -206,25 +206,17 @@ pub async fn create(state: &AppState, mut t: Trigger<'_>) -> anyhow::Result<Crea
     crate::ci::workflows::create(state, &t, workflow_files, setup).await
 }
 
-/// GitLab's auto-cancel of redundant pipelines, run when a pipeline for a new
-/// commit starts: older unfinished pipelines of the branch (same kind) go, by
-/// their own `auto_cancel` (the project's setting, stored on each pipeline):
-/// - `conservative` (default): the whole pipeline, unless one of its jobs
-///   has started;
-/// - `none`: nothing.
+/// Auto-cancel of redundant pipelines, run when a pipeline for a new commit
+/// starts (if the project's setting says so): older unfinished pipelines of
+/// the branch (same kind, same workflow) go, unless one of their jobs has
+/// started.
 pub(crate) async fn auto_cancel_redundant(state: &AppState, newer_id: i64) -> anyhow::Result<()> {
     let Some(newer) = forgust_db::ci::pipeline(&state.db, newer_id).await? else { return Ok(()) };
-    for (id, mode) in forgust_db::ci::redundant_pipelines(&state.db, &newer).await? {
-        let builds: Vec<Build> = forgust_db::ci::builds_of_pipeline(&state.db, id).await?.into_iter().filter(|b| !b.retried).collect();
-        match mode.as_str() {
-            "none" => {}
-            _ => {
-                let pinned = builds.iter().any(|b| b.started_at.is_some());
-                if !pinned {
-                    cancel(state, id).await?;
-                    tracing::info!(pipeline = id, by = newer_id, "redundant pipeline canceled");
-                }
-            }
+    for id in forgust_db::ci::redundant_pipelines(&state.db, &newer).await? {
+        let builds = forgust_db::ci::builds_of_pipeline(&state.db, id).await?;
+        if !builds.iter().any(|b| !b.retried && b.started_at.is_some()) {
+            cancel(state, id).await?;
+            tracing::info!(pipeline = id, by = newer_id, "redundant pipeline canceled");
         }
     }
     Ok(())
@@ -651,7 +643,6 @@ pub async fn retry_job(state: &AppState, build: &Build, user_id: Option<i64>) ->
             pipeline_id: b.pipeline_id,
             project_id: b.project_id,
             name: &b.name,
-            stage: &b.stage,
             stage_idx: b.stage_idx,
             status: "created",
             // a manual job that was played runs again; one never played stays manual

@@ -7,11 +7,18 @@
 -- logs for deletion from the blob store.
 DELETE FROM ci_pipelines WHERE workflow IS NULL;
 
--- Child and multi-project pipelines (`trigger:`), and
--- `workflow:auto_cancel:on_job_failure`, were `.gitlab-ci.yml`'s only.
+-- Child and multi-project pipelines (`trigger:`) and `workflow:auto_cancel`
+-- were `.gitlab-ci.yml`'s only (a workflow's pipeline is always canceled
+-- the same way, when the project's setting says so); gitlab-runner rewound
+-- logs and said its revision.
 DROP INDEX IF EXISTS ci_pipelines_upstream_idx;
-ALTER TABLE ci_pipelines DROP COLUMN upstream_build_id, DROP COLUMN auto_cancel_on_job_failure;
-ALTER TABLE ci_builds DROP COLUMN downstream_pipeline_id;
+ALTER TABLE ci_pipelines DROP COLUMN upstream_build_id, DROP COLUMN auto_cancel_on_job_failure, DROP COLUMN auto_cancel;
+ALTER TABLE ci_builds DROP COLUMN downstream_pipeline_id, DROP COLUMN trace_rewinds;
+ALTER TABLE ci_runner_managers DROP COLUMN revision;
+
+-- Stages were `.gitlab-ci.yml`'s: a workflow's job sits at its depth in
+-- `needs` (`stage_idx`), and its stage name was always empty.
+ALTER TABLE ci_builds DROP COLUMN stage;
 
 -- The CI configuration path was the `.gitlab-ci.yml` to read.
 ALTER TABLE ci_project_settings DROP COLUMN ci_config_path;
@@ -21,6 +28,11 @@ ALTER TABLE ci_project_settings DROP COLUMN ci_config_path;
 DELETE FROM ci_runners r
  WHERE r.runner_type = 'gitlab'
    AND EXISTS (SELECT 1 FROM ci_runner_managers m WHERE m.runner_id = r.id AND m.system_id <> 'forgust-runner');
+
+-- A runner's machine was keyed by gitlab-runner's system id; a Forgust
+-- runner is one key, one machine.
+DELETE FROM ci_runner_managers WHERE system_id <> 'forgust-runner';
+ALTER TABLE ci_runner_managers DROP COLUMN system_id, ADD UNIQUE (runner_id);
 
 -- One kind of runner: registered once it has a key.
 ALTER TABLE ci_runners DROP CONSTRAINT ci_runners_forgust_key;

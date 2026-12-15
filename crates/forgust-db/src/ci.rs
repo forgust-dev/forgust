@@ -166,18 +166,6 @@ pub async fn create_runner(e: impl PgExecutor<'_>, r: NewRunner<'_>) -> Result<i
     .await
 }
 
-pub async fn runner_by_token(e: impl PgExecutor<'_>, hash: &[u8]) -> Result<Option<Runner>> {
-    sqlx::query_as!(
-        Runner,
-        "SELECT id, kind, group_id, project_id, description, token_last4, tags, run_untagged, protected_only, paused,
-                maximum_timeout_secs, created_at, contacted_at, public_key IS NOT NULL AS \"registered!\"
-         FROM ci_runners WHERE token_hash = $1",
-        hash
-    )
-    .fetch_optional(e)
-    .await
-}
-
 pub async fn runner(e: impl PgExecutor<'_>, id: i64) -> Result<Option<Runner>> {
     sqlx::query_as!(
         Runner,
@@ -286,9 +274,7 @@ pub async fn delete_runner(e: impl PgExecutor<'_>, id: i64) -> Result<()> {
 pub struct RunnerManager {
     pub id: i64,
     pub runner_id: i64,
-    pub system_id: String,
     pub version: String,
-    pub revision: String,
     pub platform: String,
     pub architecture: String,
     pub executor: String,
@@ -311,32 +297,28 @@ pub struct RunnerManager {
 #[derive(Default)]
 pub struct ManagerInfo<'a> {
     pub version: &'a str,
-    pub revision: &'a str,
     pub platform: &'a str,
     pub architecture: &'a str,
     pub executor: &'a str,
     pub ip_address: &'a str,
 }
 
-/// Create or refresh the runner manager for `(runner, system_id)` and mark the
+/// Create or refresh the runner's machine and mark the
 /// runner as contacted. Empty info fields keep the stored values.
-pub async fn touch_manager(e: impl PgExecutor<'_>, runner_id: i64, system_id: &str, i: ManagerInfo<'_>) -> Result<i64> {
+pub async fn touch_manager(e: impl PgExecutor<'_>, runner_id: i64, i: ManagerInfo<'_>) -> Result<i64> {
     sqlx::query_scalar!(
         "WITH r AS (UPDATE ci_runners SET contacted_at = now() WHERE id = $1)
-         INSERT INTO ci_runner_managers (runner_id, system_id, version, revision, platform, architecture, executor, ip_address)
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
-         ON CONFLICT (runner_id, system_id) DO UPDATE SET contacted_at = now(),
-             version = CASE WHEN $3 = '' THEN ci_runner_managers.version ELSE $3 END,
-             revision = CASE WHEN $4 = '' THEN ci_runner_managers.revision ELSE $4 END,
-             platform = CASE WHEN $5 = '' THEN ci_runner_managers.platform ELSE $5 END,
-             architecture = CASE WHEN $6 = '' THEN ci_runner_managers.architecture ELSE $6 END,
-             executor = CASE WHEN $7 = '' THEN ci_runner_managers.executor ELSE $7 END,
-             ip_address = CASE WHEN $8 = '' THEN ci_runner_managers.ip_address ELSE $8 END
+         INSERT INTO ci_runner_managers (runner_id, version, platform, architecture, executor, ip_address)
+         VALUES ($1, $2, $3, $4, $5, $6)
+         ON CONFLICT (runner_id) DO UPDATE SET contacted_at = now(),
+             version = CASE WHEN $2 = '' THEN ci_runner_managers.version ELSE $2 END,
+             platform = CASE WHEN $3 = '' THEN ci_runner_managers.platform ELSE $3 END,
+             architecture = CASE WHEN $4 = '' THEN ci_runner_managers.architecture ELSE $4 END,
+             executor = CASE WHEN $5 = '' THEN ci_runner_managers.executor ELSE $5 END,
+             ip_address = CASE WHEN $6 = '' THEN ci_runner_managers.ip_address ELSE $6 END
          RETURNING id",
         runner_id,
-        system_id,
         i.version,
-        i.revision,
         i.platform,
         i.architecture,
         i.executor,
@@ -349,7 +331,7 @@ pub async fn touch_manager(e: impl PgExecutor<'_>, runner_id: i64, system_id: &s
 pub async fn managers(e: impl PgExecutor<'_>, runner_id: i64) -> Result<Vec<RunnerManager>> {
     sqlx::query_as!(
         RunnerManager,
-        "SELECT id, runner_id, system_id, version, revision, platform, architecture, executor, ip_address, created_at, contacted_at,
+        "SELECT id, runner_id, version, platform, architecture, executor, ip_address, created_at, contacted_at,
                 name, executors AS \"executors: sqlx::types::Json<Vec<ExecutorSlots>>\", connected_at, disconnected_at,
                 cache AS \"cache: sqlx::types::Json<HostCache>\"
          FROM ci_runner_managers WHERE runner_id = $1 ORDER BY contacted_at DESC",
@@ -363,7 +345,7 @@ pub async fn managers(e: impl PgExecutor<'_>, runner_id: i64) -> Result<Vec<Runn
 pub async fn managers_of(e: impl PgExecutor<'_>, runner_ids: &[i64]) -> Result<Vec<RunnerManager>> {
     sqlx::query_as!(
         RunnerManager,
-        "SELECT id, runner_id, system_id, version, revision, platform, architecture, executor, ip_address, created_at, contacted_at,
+        "SELECT id, runner_id, version, platform, architecture, executor, ip_address, created_at, contacted_at,
                 name, executors AS \"executors: sqlx::types::Json<Vec<ExecutorSlots>>\", connected_at, disconnected_at,
                 cache AS \"cache: sqlx::types::Json<HostCache>\"
          FROM ci_runner_managers WHERE runner_id = ANY($1) ORDER BY contacted_at DESC",
@@ -463,17 +445,9 @@ pub async fn runner_jobs(e: impl PgExecutor<'_>, runner_id: i64, before: Option<
     .await
 }
 
-pub async fn delete_manager(e: impl PgExecutor<'_>, runner_id: i64, system_id: &str) -> Result<bool> {
-    let n = sqlx::query!("DELETE FROM ci_runner_managers WHERE runner_id = $1 AND system_id = $2", runner_id, system_id)
-        .execute(e)
-        .await?
-        .rows_affected();
-    Ok(n > 0)
-}
-
 // ---------------------------------------------------------------- Forgust runners
 
-/// What registering a Forgust runner with a `glrt-` token did.
+/// What registering a Forgust runner with its token did.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Registration {
     Registered(i64),
@@ -571,19 +545,16 @@ pub struct NewPipeline<'a> {
     pub yaml_errors: Option<&'a str>,
     pub variables_enc: Option<&'a str>,
     pub commit_title: Option<&'a str>,
-    /// What a newer commit's pipeline does to it: `conservative` or `none`.
-    pub auto_cancel: &'a str,
     /// A `.forgust/workflows` pipeline: the workflow's name and file (empty
     /// for a workflow Forgust writes itself).
     pub workflow: Option<(&'a str, &'a str)>,
 }
 
 /// Older unfinished pipelines a new one makes redundant: same branch, same kind
-/// (pushes, or the same merge request's), another commit. With their
-/// `auto_cancel` mode.
-pub async fn redundant_pipelines(e: impl PgExecutor<'_>, newer: &Pipeline) -> Result<Vec<(i64, String)>> {
-    Ok(sqlx::query!(
-        "SELECT id, auto_cancel FROM ci_pipelines
+/// (pushes, or the same merge request's), another commit.
+pub async fn redundant_pipelines(e: impl PgExecutor<'_>, newer: &Pipeline) -> Result<Vec<i64>> {
+    sqlx::query_scalar!(
+        "SELECT id FROM ci_pipelines
           WHERE project_id = $1 AND ref = $2 AND NOT tag AND id < $3 AND sha <> $4 AND source = $5
             AND merge_request_id IS NOT DISTINCT FROM $6
             -- one workflow's pipelines never cancel another's
@@ -598,18 +569,15 @@ pub async fn redundant_pipelines(e: impl PgExecutor<'_>, newer: &Pipeline) -> Re
         newer.merge_request_id
     )
     .fetch_all(e)
-    .await?
-    .into_iter()
-    .map(|r| (r.id, r.auto_cancel))
-    .collect())
+    .await
 }
 
 pub async fn insert_pipeline(e: impl PgExecutor<'_>, p: NewPipeline<'_>) -> Result<i64> {
     sqlx::query_scalar!(
         "INSERT INTO ci_pipelines (project_id, iid, ref, tag, sha, before_sha, source, protected, merge_request_id, schedule_id,
-                                   user_id, yaml_errors, variables_enc, commit_title, status, auto_cancel, workflow, workflow_file)
+                                   user_id, yaml_errors, variables_enc, commit_title, status, workflow, workflow_file)
          VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14,
-                 CASE WHEN $12::text IS NULL THEN 'created' ELSE 'failed' END, $15, $16, $17)
+                 CASE WHEN $12::text IS NULL THEN 'created' ELSE 'failed' END, $15, $16)
          RETURNING id",
         p.project_id,
         p.iid,
@@ -625,7 +593,6 @@ pub async fn insert_pipeline(e: impl PgExecutor<'_>, p: NewPipeline<'_>) -> Resu
         p.yaml_errors,
         p.variables_enc,
         p.commit_title,
-        p.auto_cancel,
         p.workflow.map(|w| w.0),
         p.workflow.map(|w| w.1)
     )
@@ -881,7 +848,7 @@ pub struct Build {
     pub pipeline_id: i64,
     pub project_id: i64,
     pub name: String,
-    pub stage: String,
+    /// Its depth in `needs`: the pipeline graph's column.
     pub stage_idx: i32,
     pub status: String,
     #[serde(rename = "when")]
@@ -915,7 +882,6 @@ pub struct NewBuild<'a> {
     pub pipeline_id: i64,
     pub project_id: i64,
     pub name: &'a str,
-    pub stage: &'a str,
     pub stage_idx: i32,
     pub status: &'a str,
     pub when_: &'a str,
@@ -939,22 +905,21 @@ pub struct NewBuild<'a> {
 /// its spec in its own row, and the CI sweep moves it (`move_inline_specs`).
 pub async fn insert_build(e: impl PgExecutor<'_>, b: NewBuild<'_>) -> Result<i64> {
     sqlx::query_scalar!(
-        "WITH k AS (SELECT ci_spec_checksum($10::jsonb) AS checksum),
+        "WITH k AS (SELECT ci_spec_checksum($9::jsonb) AS checksum),
               found AS (SELECT d.id FROM ci_job_definitions d, k WHERE d.project_id = $2 AND d.checksum = k.checksum),
               added AS (INSERT INTO ci_job_definitions (project_id, checksum, spec)
-                        SELECT $2, k.checksum, $10::jsonb FROM k WHERE NOT EXISTS (SELECT 1 FROM found)
+                        SELECT $2, k.checksum, $9::jsonb FROM k WHERE NOT EXISTS (SELECT 1 FROM found)
                         ON CONFLICT (project_id, checksum) DO NOTHING RETURNING id),
               def AS (SELECT (SELECT id FROM found UNION ALL SELECT id FROM added LIMIT 1) AS id)
-         INSERT INTO ci_builds (pipeline_id, project_id, name, stage, stage_idx, status, when_, allow_failure, needs, spec,
+         INSERT INTO ci_builds (pipeline_id, project_id, name, stage_idx, status, when_, allow_failure, needs, spec,
                                 definition_id, retry_max, retry_when, attempt, tags, timeout_secs, user_id, resource_group)
-         SELECT $1, $2, $3, $4, $5, $6, $7, $8, $9, CASE WHEN def.id IS NULL THEN $10::jsonb END,
-                def.id, $11, $12, $13, $14, $15, $16, $17
+         SELECT $1, $2, $3, $4, $5, $6, $7, $8, CASE WHEN def.id IS NULL THEN $9::jsonb END,
+                def.id, $10, $11, $12, $13, $14, $15, $16
            FROM def
          RETURNING id",
         b.pipeline_id,
         b.project_id,
         b.name,
-        b.stage,
         b.stage_idx,
         b.status,
         b.when_,
@@ -1030,50 +995,12 @@ pub async fn move_inline_specs(pool: &sqlx::PgPool, limit: i64) -> Result<u64> {
     Ok(moved.rows_affected())
 }
 
-/// The newest successful run of job `name` on `git_ref` of a project
-/// (`needs:project`): the job of the newest pipeline that has it passed.
-pub async fn latest_successful_job(e: impl PgExecutor<'_>, project_id: i64, git_ref: &str, name: &str) -> Result<Option<Build>> {
-    sqlx::query_as!(
-        Build,
-        "SELECT b.id, b.pipeline_id, b.project_id, b.name, b.stage, b.stage_idx, b.status, b.when_, b.allow_failure, b.needs,
-                coalesce(b.spec, (SELECT d.spec FROM ci_job_definitions d WHERE d.id = b.definition_id)) AS \"spec!\",
-                b.retry_max, b.retry_when, b.attempt, b.retried, b.tags, b.timeout_secs, b.user_id, b.runner_id, b.runner_manager_id,
-                b.failure_reason, b.exit_code, b.trace_size, b.trace_archived, b.created_at, b.queued_at, b.started_at, b.finished_at,
-                b.contacted_at, b.cancel_requested_at
-           FROM ci_builds b JOIN ci_pipelines p ON p.id = b.pipeline_id
-          WHERE b.project_id = $1 AND p.ref = $2 AND b.name = $3 AND b.status = 'success' AND NOT b.retried
-          ORDER BY p.id DESC, b.id DESC LIMIT 1",
-        project_id,
-        git_ref,
-        name
-    )
-    .fetch_optional(e)
-    .await
-}
-
-/// Job `name` of a pipeline, when it passed (`needs:pipeline`).
-pub async fn successful_job_in(e: impl PgExecutor<'_>, pipeline_id: i64, name: &str) -> Result<Option<Build>> {
-    sqlx::query_as!(
-        Build,
-        "SELECT id, pipeline_id, project_id, name, stage, stage_idx, status, when_, allow_failure, needs,
-                coalesce(spec, (SELECT d.spec FROM ci_job_definitions d WHERE d.id = ci_builds.definition_id)) AS \"spec!\", retry_max,
-                retry_when, attempt, retried, tags, timeout_secs, user_id, runner_id, runner_manager_id, failure_reason,
-                exit_code, trace_size, trace_archived, created_at, queued_at, started_at, finished_at, contacted_at,
-                cancel_requested_at
-           FROM ci_builds WHERE pipeline_id = $1 AND name = $2 AND status = 'success' AND NOT retried ORDER BY id DESC LIMIT 1",
-        pipeline_id,
-        name
-    )
-    .fetch_optional(e)
-    .await
-}
-
 /// The job a live job token belongs to (one query: every trace update and
 /// keep-alive asks).
 pub async fn build_by_token(e: impl PgExecutor<'_>, hash: &[u8]) -> Result<Option<Build>> {
     sqlx::query_as!(
         Build,
-        "SELECT b.id, b.pipeline_id, b.project_id, b.name, b.stage, b.stage_idx, b.status, b.when_, b.allow_failure, b.needs,
+        "SELECT b.id, b.pipeline_id, b.project_id, b.name, b.stage_idx, b.status, b.when_, b.allow_failure, b.needs,
                 coalesce(b.spec, (SELECT d.spec FROM ci_job_definitions d WHERE d.id = b.definition_id)) AS \"spec!\", b.retry_max,
                 b.retry_when, b.attempt, b.retried, b.tags, b.timeout_secs, b.user_id, b.runner_id, b.runner_manager_id, b.failure_reason,
                 b.exit_code, b.trace_size, b.trace_archived, b.created_at, b.queued_at, b.started_at, b.finished_at, b.contacted_at,
@@ -1089,7 +1016,7 @@ pub async fn build_by_token(e: impl PgExecutor<'_>, hash: &[u8]) -> Result<Optio
 pub async fn build(e: impl PgExecutor<'_>, id: i64) -> Result<Option<Build>> {
     sqlx::query_as!(
         Build,
-        "SELECT id, pipeline_id, project_id, name, stage, stage_idx, status, when_, allow_failure, needs,
+        "SELECT id, pipeline_id, project_id, name, stage_idx, status, when_, allow_failure, needs,
                 coalesce(spec, (SELECT d.spec FROM ci_job_definitions d WHERE d.id = ci_builds.definition_id)) AS \"spec!\", retry_max,
                     retry_when, attempt, retried, tags, timeout_secs, user_id, runner_id, runner_manager_id, failure_reason,
                     exit_code, trace_size, trace_archived, created_at, queued_at, started_at, finished_at, contacted_at,
@@ -1118,7 +1045,7 @@ pub async fn live_builds_of(e: impl PgExecutor<'_>, user_id: i64) -> Result<Vec<
 pub async fn build_for_update(c: &mut PgConnection, id: i64) -> Result<Option<Build>> {
     sqlx::query_as!(
         Build,
-        "SELECT id, pipeline_id, project_id, name, stage, stage_idx, status, when_, allow_failure, needs,
+        "SELECT id, pipeline_id, project_id, name, stage_idx, status, when_, allow_failure, needs,
                 coalesce(spec, (SELECT d.spec FROM ci_job_definitions d WHERE d.id = ci_builds.definition_id)) AS \"spec!\", retry_max,
                     retry_when, attempt, retried, tags, timeout_secs, user_id, runner_id, runner_manager_id, failure_reason,
                     exit_code, trace_size, trace_archived, created_at, queued_at, started_at, finished_at, contacted_at,
@@ -1141,7 +1068,7 @@ pub async fn attempt_ids(e: impl PgExecutor<'_>, pipeline_id: i64, name: &str) -
 pub async fn builds_of_pipeline(e: impl PgExecutor<'_>, pipeline_id: i64) -> Result<Vec<Build>> {
     sqlx::query_as!(
         Build,
-        "SELECT id, pipeline_id, project_id, name, stage, stage_idx, status, when_, allow_failure, needs,
+        "SELECT id, pipeline_id, project_id, name, stage_idx, status, when_, allow_failure, needs,
                 coalesce(spec, (SELECT d.spec FROM ci_job_definitions d WHERE d.id = ci_builds.definition_id)) AS \"spec!\", retry_max,
                     retry_when, attempt, retried, tags, timeout_secs, user_id, runner_id, runner_manager_id, failure_reason,
                     exit_code, trace_size, trace_archived, created_at, queued_at, started_at, finished_at, contacted_at,
@@ -1157,7 +1084,7 @@ pub async fn builds_of_pipeline(e: impl PgExecutor<'_>, pipeline_id: i64) -> Res
 pub async fn live_builds_of_pipelines(e: impl PgExecutor<'_>, pipeline_ids: &[i64]) -> Result<Vec<Build>> {
     sqlx::query_as!(
         Build,
-        "SELECT id, pipeline_id, project_id, name, stage, stage_idx, status, when_, allow_failure, needs,
+        "SELECT id, pipeline_id, project_id, name, stage_idx, status, when_, allow_failure, needs,
                 coalesce(spec, (SELECT d.spec FROM ci_job_definitions d WHERE d.id = ci_builds.definition_id)) AS \"spec!\", retry_max,
                 retry_when, attempt, retried, tags, timeout_secs, user_id, runner_id, runner_manager_id, failure_reason,
                 exit_code, trace_size, trace_archived, created_at, queued_at, started_at, finished_at, contacted_at,
@@ -1172,7 +1099,7 @@ pub async fn live_builds_of_pipelines(e: impl PgExecutor<'_>, pipeline_ids: &[i6
 pub async fn lock_pipeline_builds(c: &mut PgConnection, pipeline_id: i64) -> Result<Vec<Build>> {
     sqlx::query_as!(
         Build,
-        "SELECT id, pipeline_id, project_id, name, stage, stage_idx, status, when_, allow_failure, needs,
+        "SELECT id, pipeline_id, project_id, name, stage_idx, status, when_, allow_failure, needs,
                 coalesce(spec, (SELECT d.spec FROM ci_job_definitions d WHERE d.id = ci_builds.definition_id)) AS \"spec!\", retry_max,
                     retry_when, attempt, retried, tags, timeout_secs, user_id, runner_id, runner_manager_id, failure_reason,
                     exit_code, trace_size, trace_archived, created_at, queued_at, started_at, finished_at, contacted_at,
@@ -1222,13 +1149,6 @@ pub async fn finish_running(
     .await?
     .rows_affected();
     Ok(n > 0)
-}
-
-/// One more refused final update for missing log bytes; returns the count.
-pub async fn bump_trace_rewinds(e: impl PgExecutor<'_>, id: i64) -> Result<i16> {
-    sqlx::query_scalar!("UPDATE ci_builds SET trace_rewinds = trace_rewinds + 1 WHERE id = $1 RETURNING trace_rewinds", id)
-        .fetch_one(e)
-        .await
 }
 
 /// Most phases kept per job: a step is a phase, and a job has at most a few
@@ -1682,18 +1602,6 @@ pub async fn artifacts_of_build(e: impl PgExecutor<'_>, build_id: i64) -> Result
     .await
 }
 
-/// Unexpired archives of several jobs (a job's dependencies), in one query.
-pub async fn archives_of(e: impl PgExecutor<'_>, build_ids: &[i64]) -> Result<Vec<Artifact>> {
-    sqlx::query_as!(
-        Artifact,
-        "SELECT id, build_id, project_id, file_type, file_format, filename, size, blob_key, expire_at, created_at
-         FROM ci_job_artifacts WHERE build_id = ANY ($1) AND file_type = 'archive' AND (expire_at IS NULL OR expire_at > now())",
-        build_ids
-    )
-    .fetch_all(e)
-    .await
-}
-
 pub async fn artifact(e: impl PgExecutor<'_>, build_id: i64, file_type: &str) -> Result<Option<Artifact>> {
     sqlx::query_as!(
         Artifact,
@@ -2040,7 +1948,7 @@ pub async fn create_build_token(
 pub async fn build_by_ended_token(e: impl PgExecutor<'_>, hash: &[u8], grace_secs: i64) -> Result<Option<Build>> {
     sqlx::query_as!(
         Build,
-        "SELECT b.id, b.pipeline_id, b.project_id, b.name, b.stage, b.stage_idx, b.status, b.when_, b.allow_failure, b.needs,
+        "SELECT b.id, b.pipeline_id, b.project_id, b.name, b.stage_idx, b.status, b.when_, b.allow_failure, b.needs,
                 coalesce(b.spec, (SELECT d.spec FROM ci_job_definitions d WHERE d.id = b.definition_id)) AS \"spec!\", b.retry_max,
                 b.retry_when, b.attempt, b.retried, b.tags, b.timeout_secs, b.user_id, b.runner_id, b.runner_manager_id, b.failure_reason,
                 b.exit_code, b.trace_size, b.trace_archived, b.created_at, b.queued_at, b.started_at, b.finished_at, b.contacted_at,
@@ -2053,14 +1961,6 @@ pub async fn build_by_ended_token(e: impl PgExecutor<'_>, hash: &[u8], grace_sec
     )
     .fetch_optional(e)
     .await
-}
-
-/// The build a job token belongs to (any state; callers check it is running).
-pub async fn build_id_for_token(e: impl PgExecutor<'_>, hash: &[u8]) -> Result<Option<i64>> {
-    Ok(sqlx::query_scalar!("SELECT build_id FROM ci_job_tokens WHERE token_hash = $1 AND expires_at > now()", hash)
-        .fetch_optional(e)
-        .await?
-        .flatten())
 }
 
 /// Job tokens stop working when their job ends.
@@ -2198,7 +2098,6 @@ pub async fn set_test_report(e: impl PgExecutor<'_>, r: NewTestReport<'_>) -> Re
 pub struct TestReport {
     pub build_id: i64,
     pub job_name: String,
-    pub stage: String,
     pub total: i32,
     pub failed: i32,
     pub errored: i32,
@@ -2216,7 +2115,7 @@ pub struct TestReport {
 pub async fn test_reports(e: impl PgExecutor<'_>, pipeline_id: i64) -> Result<Vec<TestReport>> {
     sqlx::query_as!(
         TestReport,
-        "SELECT t.build_id, b.name AS job_name, b.stage, t.total, t.failed, t.errored, t.skipped, t.duration, t.failures, t.cases, t.error
+        "SELECT t.build_id, b.name AS job_name, t.total, t.failed, t.errored, t.skipped, t.duration, t.failures, t.cases, t.error
            FROM ci_build_test_reports t JOIN ci_builds b ON b.id = t.build_id
           WHERE t.pipeline_id = $1 AND NOT b.retried
           ORDER BY b.stage_idx, b.name",
@@ -2501,12 +2400,6 @@ pub async fn put_instance_key(e: impl PgExecutor<'_>, name: &str, value_enc: &st
     )
     .fetch_one(e)
     .await
-}
-
-/// A job without a runner (a bridge) starts now.
-pub async fn mark_started(e: impl PgExecutor<'_>, build_id: i64) -> Result<()> {
-    sqlx::query!("UPDATE ci_builds SET started_at = coalesce(started_at, now()) WHERE id = $1", build_id).execute(e).await?;
-    Ok(())
 }
 
 /// The latest pipeline of each of these branches: (branch, iid, status), never one Forgust

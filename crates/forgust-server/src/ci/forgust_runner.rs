@@ -2,7 +2,7 @@
 //!
 //! - `POST /register`: a runner made in Forgust (Admin > Runners, group or
 //!   project settings) becomes a Forgust runner bound to the key the runner
-//!   sends. Its `glrt-` token is spent: it no longer works anywhere.
+//!   sends. Its token is spent: it no longer works anywhere.
 //! - `GET /connect`: one WebSocket per runner process. The runner proves it
 //!   holds its key (a signed challenge), then stays connected: heartbeats,
 //!   and the jobs of `.forgust/workflows` pipelines pushed to it while it
@@ -40,8 +40,6 @@ use crate::state::AppState;
 const VERSION: &str = env!("CARGO_PKG_VERSION");
 /// Each handshake step must come within this.
 const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(10);
-/// `ci_runner_managers.system_id` of a Forgust runner: one key, one machine.
-pub const SYSTEM_ID: &str = "forgust-runner";
 /// Largest message a runner may send (log frames are far smaller).
 const MAX_MESSAGE: usize = 16 << 20;
 
@@ -128,7 +126,7 @@ async fn register(State(state): State<AppState>, Json(req): Json<RegisterRequest
                 architecture: &req.platform.arch,
                 ..Default::default()
             };
-            if let Err(e) = forgust_db::ci::touch_manager(&state.db, id, SYSTEM_ID, info).await {
+            if let Err(e) = forgust_db::ci::touch_manager(&state.db, id, info).await {
                 tracing::warn!(error = %e, runner = id, "recording the new Forgust runner's details");
             }
             tracing::info!(runner = id, name = %req.name, "Forgust runner registered");
@@ -429,7 +427,7 @@ impl Session {
         match msg {
             RunnerMsg::Heartbeat { cache } => {
                 let info = forgust_db::ci::ManagerInfo::default();
-                if let Err(e) = forgust_db::ci::touch_manager(db, self.runner, SYSTEM_ID, info).await {
+                if let Err(e) = forgust_db::ci::touch_manager(db, self.runner, info).await {
                     tracing::warn!(error = %e, runner = self.runner, "recording a heartbeat");
                 }
                 if let Err(e) = forgust_db::ci::touch_runner_builds(db, self.runner).await {
@@ -712,9 +710,8 @@ async fn handshake(state: &AppState, socket: &mut WebSocket, ip: &str) -> Result
         architecture: &hello.platform.arch,
         executor: &executors,
         ip_address: ip,
-        ..Default::default()
     };
-    let manager_id = forgust_db::ci::touch_manager(&state.db, hello.runner_id, SYSTEM_ID, info).await.map_err(|e| {
+    let manager_id = forgust_db::ci::touch_manager(&state.db, hello.runner_id, info).await.map_err(|e| {
         tracing::error!(error = %e, runner = hello.runner_id, "recording a Forgust runner's details");
         (RefuseReason::Unavailable, "internal error".to_owned())
     })?;

@@ -371,8 +371,8 @@ impl Phase {
 pub struct Finished {
     pub job: JobId,
     pub outcome: Outcome,
-    /// Set when `outcome` is `failed`. Same names as GitLab's, so retry
-    /// rules and the UI treat both runner kinds alike.
+    /// Set when `outcome` is `failed`. GitLab's names, which `retry: when`
+    /// and `/api/v4` (glab) use.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub failure_reason: Option<FailureReason>,
     /// Exit code of the step that failed the job, if it was a script.

@@ -42,7 +42,7 @@ async fn register_then_connect(pool: sqlx::PgPool) {
     let managers = forgust_db::ci::managers(&srv.state.db, runner_id).await.unwrap();
     assert_eq!(managers.len(), 1, "{managers:?}");
     let m = &managers[0];
-    assert_eq!((m.system_id.as_str(), m.version.as_str()), ("forgust-runner", env!("CARGO_PKG_VERSION")));
+    assert_eq!(m.version, env!("CARGO_PKG_VERSION"));
     assert_eq!((m.platform.as_str(), m.executor.as_str()), (std::env::consts::OS, "docker"));
 
     // what the runner pages show: registered, online, its machine and slots

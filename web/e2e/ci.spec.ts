@@ -70,7 +70,7 @@ test("CI/CD settings: runner token, variables", async ({ page }) => {
   // the commands for a Forgust runner, with the token; no other kind of runner offered
   await expect(created.locator("pre code")).toContainText("forgust-runner");
   await expect(created.locator("pre code")).toContainText("register --url");
-  await expect(created.locator("pre code")).toContainText("glrt-");
+  await expect(created.locator("pre code")).toContainText("fgrt-");
   await expect(created).not.toContainText("gitlab-runner");
   await created.getByRole("button", { name: "Done" }).click();
   await expect(created).toHaveCount(0);

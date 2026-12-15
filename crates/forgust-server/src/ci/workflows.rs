@@ -513,7 +513,6 @@ async fn insert(
             yaml_errors: planned.as_ref().err().map(String::as_str),
             variables_enc: variables_enc.as_deref(),
             commit_title: s.commit.as_ref().map(|c| c.subject.as_str()),
-            auto_cancel: "conservative",
             workflow: Some((name, file)),
         },
     )
@@ -522,15 +521,13 @@ async fn insert(
         let depth = depths(jobs);
         for (job, depth) in jobs.iter().zip(depth) {
             let spec = serde_json::json!({ SPEC_KEY: job });
-            // workflows have no stages: no stage name, and a column per depth in
-            // `needs` (pages group jobs by `stage_idx`)
+            // a column per depth in `needs` (pages group jobs by `stage_idx`)
             let id = forgust_db::ci::insert_build(
                 &mut *tx,
                 NewBuild {
                     pipeline_id,
                     project_id: t.project_id,
                     name: &job.name,
-                    stage: "",
                     stage_idx: depth,
                     status: "created",
                     when_: when_str(job.when),

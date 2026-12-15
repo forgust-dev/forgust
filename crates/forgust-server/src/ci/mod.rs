@@ -198,7 +198,7 @@ pub async fn unpin_commit(state: &AppState, project_id: i64, pipeline_id: i64) {
     }
 }
 
-/// What only Forgust's own jobs get, from either kind of runner: built-in
+/// What only Forgust's own jobs get: built-in
 /// Renovate's token and settings, AI review's model. Only ever for the
 /// project's own bot of that feature, with the feature on (an error otherwise).
 pub async fn builtin_job_variables(

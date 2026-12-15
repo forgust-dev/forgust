@@ -16,7 +16,7 @@ The image ships both binaries, static:
 ```sh
 # 1. register: makes the runner's key and writes its config into the volume
 docker run --rm -v forgust-runner:/etc/forgust-runner ghcr.io/forgust-dev/forgust-runner \
-  register --url https://git.example.com --token glrt-…
+  register --url https://git.example.com --token fgrt-…
 
 # 2. run: jobs go to the engine whose socket is mounted
 docker run -d --name forgust-runner --restart unless-stopped --stop-timeout 3600 \

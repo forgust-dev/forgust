@@ -1065,7 +1065,6 @@ function MrJobs({ ctx, iid }: { ctx: Ctx; iid: number }) {
               <Link className="grow ellipsis" to={`${ctx.web}/-/jobs/${j.id}`} title={`${j.name}: ${statusLabel(j.status)}`}>
                 {j.name}
               </Link>
-              <span className="faint small nowrap hide-narrow">{j.stage}</span>
               <span className="mono small muted nowrap">{j.duration != null ? duration(j.duration) : isActive(j.status) ? "…" : ""}</span>
             </li>
           ))}
