@@ -144,12 +144,29 @@ fn scan(text: &str) -> (Vec<Statement>, u64, bool) {
             i += 1;
             continue;
         }
+        let at_line = std::mem::take(&mut line_start);
         // MySQL's `DELIMITER $$`: a line of its own, between two statements (not a column so named)
-        if std::mem::take(&mut line_start)
+        if at_line
             && shape.is_empty()
             && let Some((d, next)) = delimiter_line(text, i)
         {
             delimiter = d;
+            i = next;
+            line_start = true;
+            continue;
+        }
+        // SQL Server's `GO`: a line of its own, out of any parenthesis, that ends a batch and the
+        // statement in it (a routine's body too)
+        if at_line
+            && let Some(next) = go_line(text, i)
+            && shape.matches('(').count() <= shape.matches(')').count()
+        {
+            put(&mut digest, ";");
+            let s = Statement { shape: std::mem::take(&mut shape).trim().to_string(), strings: std::mem::take(&mut strings) };
+            ended(s, &mut open, &mut out);
+            if let Some(o) = open.take() {
+                out.push(whole(o.parts));
+            }
             i = next;
             line_start = true;
             continue;
@@ -248,6 +265,17 @@ fn delimiter_line(text: &str, at: usize) -> Option<(String, usize)> {
     Some((d.to_string(), (line_end + 1).min(text.len())))
 }
 
+/// A line that is SQL Server's `GO` (`GO 5` runs the batch five times), from `at`, its first
+/// character: where the next line starts.
+fn go_line(text: &str, at: usize) -> Option<usize> {
+    let line_end = text[at..].find('\n').map_or(text.len(), |n| at + n);
+    let line = text[at..line_end].split("--").next().unwrap_or("").trim_end();
+    let rest = line.get(..2).filter(|w| w.eq_ignore_ascii_case("go")).map(|_| &line[2..])?;
+    let count = rest.trim_start();
+    let counted = rest.starts_with([' ', '\t']) && count.bytes().all(|b| b.is_ascii_digit());
+    (rest.is_empty() || counted).then_some((line_end + 1).min(text.len()))
+}
+
 /// Where a string starting at `at` (its quote) ends, past its closing quote: a quote doubled,
 /// or after a backslash (MySQL's, Postgres' `E''`), is in it. None when it is never closed.
 fn string_end(b: &[u8], at: usize) -> Option<usize> {
@@ -297,6 +325,19 @@ struct Open {
 
 /// A statement ended by its delimiter: one of its own, or the next part of one whose body runs
 /// over several, until its `END`.
+/// A body's statements as one.
+fn whole(parts: Vec<Statement>) -> Statement {
+    let mut whole = Statement { shape: String::new(), strings: Vec::new() };
+    for (i, p) in parts.into_iter().enumerate() {
+        if i > 0 {
+            whole.shape.push_str("; ");
+        }
+        whole.shape.push_str(&p.shape);
+        whole.strings.extend(p.strings);
+    }
+    whole
+}
+
 fn ended(s: Statement, open: &mut Option<Open>, out: &mut Vec<Statement>) {
     if let Some(o) = open {
         o.depth += depth_of(&s.shape);
@@ -304,15 +345,7 @@ fn ended(s: Statement, open: &mut Option<Open>, out: &mut Vec<Statement>) {
         if o.depth <= 0 {
             let parts = std::mem::take(&mut o.parts);
             *open = None;
-            let mut whole = Statement { shape: String::new(), strings: Vec::new() };
-            for (i, p) in parts.into_iter().enumerate() {
-                if i > 0 {
-                    whole.shape.push_str("; ");
-                }
-                whole.shape.push_str(&p.shape);
-                whole.strings.extend(p.strings);
-            }
-            out.push(whole);
+            out.push(whole(parts));
         }
         return;
     }
@@ -892,6 +925,23 @@ mod tests {
                 "RenameType Role_new -> Role"
             ]
         );
+    }
+
+    #[test]
+    fn sql_servers_batches_end_at_go() {
+        let text = concat!(
+            "CREATE TABLE dbo.Orders (Id int NOT NULL)\nGO\n",
+            "ALTER TABLE dbo.Orders ADD Total money NULL\n  go 2\n",
+            "CREATE PROCEDURE dbo.Touch AS\nBEGIN\n  UPDATE dbo.Orders SET Total = 0;\n  DELETE FROM dbo.Orders\nEND\nGO -- done\n",
+            "CREATE TABLE dbo.Legs (\n  go int,\n  Leg int)\nGO\n",
+            "DROP TABLE dbo.Legacy\n",
+        );
+        let (said, unread) = said_of(text);
+        assert_eq!(said, ["CreateTable Orders", "AddColumn Orders.Total", "CreateTable Legs", "DropTable Legacy"]);
+        assert_eq!(unread, 0);
+        // a word starting so is no batch's end
+        let (said, _) = said_of("CREATE TABLE a (\n  id int,\n  goal int\n)\nGO\nCREATE TABLE b (id int)\n");
+        assert_eq!(said, ["CreateTable a", "CreateTable b"]);
     }
 
     #[test]
