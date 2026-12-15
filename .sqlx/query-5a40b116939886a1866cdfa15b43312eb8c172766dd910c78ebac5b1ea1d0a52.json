@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT id, status FROM ci_pipelines\n         WHERE project_id = $1 AND sha = $2 AND (merge_request_id = $3 OR (merge_request_id IS NULL AND NOT tag)) AND NOT is_system_source(source)\n         ORDER BY id DESC LIMIT 1",
+  "query": "SELECT DISTINCT ON (coalesce(workflow_file, '')) id, status FROM ci_pipelines\n            WHERE merge_request_id = $1 AND sha = $2 AND source = 'merge_request_event'\n            ORDER BY coalesce(workflow_file, ''), id DESC",
   "describe": {
     "columns": [
       {
@@ -29,8 +29,7 @@
     "parameters": {
       "Left": [
         "Int8",
-        "Text",
-        "Int8"
+        "Text"
       ]
     },
     "nullable": [
@@ -38,5 +37,5 @@
       false
     ]
   },
-  "hash": "cd3ab538fba39e6e61eabcfb32f03e9e58b1303e693de6d08c82d51855488bfd"
+  "hash": "5a40b116939886a1866cdfa15b43312eb8c172766dd910c78ebac5b1ea1d0a52"
 }

@@ -167,11 +167,11 @@ export function VariablesPanel({ base }: { base: string }) {
 
 // ---------------------------------------------------------------- runners
 
-/** Where the configuration lives, how long a job may run, how deep it clones, older pipelines. */
+/** What happens to older pipelines (a job's timeout and clone depth are its workflow's). */
 function Pipelines({ ctx }: { ctx: Ctx }) {
   const q = useCiSettings(ctx.p.id);
   return (
-    <Section id="pipelines" title="Pipelines" description="How long a job may run, how deep it clones, and what happens to older pipelines.">
+    <Section id="pipelines" title="Pipelines" description="What happens to older pipelines. A job's timeout and clone depth are set in its workflow.">
       <Q q={q}>{(s) => <PipelinesForm ctx={ctx} initial={s} />}</Q>
     </Section>
   );
@@ -180,8 +180,6 @@ function Pipelines({ ctx }: { ctx: Ctx }) {
 function PipelinesForm({ ctx, initial }: { ctx: Ctx; initial: S["ProjectCiSettings"] }) {
   const qc = useQueryClient();
   const form = useSaved({
-    default_timeout_secs: initial.default_timeout_secs,
-    default_git_depth: initial.default_git_depth,
     auto_cancel_redundant: initial.auto_cancel_redundant,
   });
   const s = form.value;
@@ -203,14 +201,6 @@ function PipelinesForm({ ctx, initial }: { ctx: Ctx; initial: S["ProjectCiSettin
   return (
     <form className="stack" onSubmit={save}>
       <ErrorBox error={error} />
-      <div className="grid2">
-        <Field label="Job timeout (minutes)">
-          <input type="number" min={10} value={Math.round(s.default_timeout_secs / 60)} onChange={(e) => form.set({ ...s, default_timeout_secs: Number(e.target.value) * 60 })} />
-        </Field>
-        <Field label="Git shallow clone depth" hint="0 fetches everything">
-          <input type="number" min={0} max={1000} value={s.default_git_depth} onChange={(e) => form.set({ ...s, default_git_depth: Number(e.target.value) })} />
-        </Field>
-      </div>
       <label className="check">
         <input type="checkbox" checked={s.auto_cancel_redundant} onChange={(e) => form.set({ ...s, auto_cancel_redundant: e.target.checked })} />
         <span>
@@ -327,7 +317,7 @@ export function CiSettings({ ctx }: { ctx: Ctx }) {
       </RunnersPanel>
       <VariablesPanel base={`/projects/${ctx.p.id}`} />
       <ProtectedEnvironments ctx={ctx} />
-      <Section id="pages" title="Pages" description="A static site built by CI: a job named pages (or with pages: true) publishes the public/ folder of its artifacts.">
+      <Section id="pages" title="Pages" description="A static site built by CI: a job of the default branch with pages: true publishes the public/ folder of its artifacts (pages: { publish: dir } another one).">
         <PagesSite ctx={ctx} />
       </Section>
       <CoverageBadge ctx={ctx} />

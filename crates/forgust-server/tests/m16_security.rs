@@ -126,8 +126,7 @@ async fn findings_states_and_merge_requests(pool: sqlx::PgPool) {
 
     // the merge check: a new high finding blocks until dismissed
     let settings = |block: bool| {
-        json!({ "instance_runners_enabled": true, "default_timeout_secs": 3600, "default_git_depth": 20,
-                "only_merge_if_pipeline_succeeds": false, "job_token_scope_enabled": true, "auto_cancel_redundant": true,
+        json!({ "instance_runners_enabled": true, "only_merge_if_pipeline_succeeds": false, "job_token_scope_enabled": true, "auto_cancel_redundant": true,
                 "merge_trains_enabled": false, "block_new_security_findings": block })
     };
     owner.ok_put(&format!("/api/v1/projects/{p}/ci/settings"), settings(true)).await;

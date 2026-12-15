@@ -17,8 +17,6 @@ pub const TRACE_CHUNK: i64 = 128 * 1024;
 pub struct ProjectCiSettings {
     pub project_id: i64,
     pub instance_runners_enabled: bool,
-    pub default_timeout_secs: i32,
-    pub default_git_depth: i32,
     pub only_merge_if_pipeline_succeeds: bool,
     pub job_token_scope_enabled: bool,
     /// Cancel older pipelines of a branch when a new commit's pipeline starts.
@@ -37,8 +35,6 @@ impl ProjectCiSettings {
         ProjectCiSettings {
             project_id,
             instance_runners_enabled: true,
-            default_timeout_secs: 3600,
-            default_git_depth: 20,
             only_merge_if_pipeline_succeeds: false,
             job_token_scope_enabled: true,
             auto_cancel_redundant: true,
@@ -52,8 +48,7 @@ impl ProjectCiSettings {
 pub async fn settings(e: impl PgExecutor<'_>, project_id: i64) -> Result<ProjectCiSettings> {
     Ok(sqlx::query_as!(
         ProjectCiSettings,
-        "SELECT project_id, instance_runners_enabled, default_timeout_secs, default_git_depth,
-                only_merge_if_pipeline_succeeds, job_token_scope_enabled, auto_cancel_redundant, merge_trains_enabled,
+        "SELECT project_id, instance_runners_enabled, only_merge_if_pipeline_succeeds, job_token_scope_enabled, auto_cancel_redundant, merge_trains_enabled,
                 block_new_security_findings
          FROM ci_project_settings WHERE project_id = $1",
         project_id
@@ -65,17 +60,15 @@ pub async fn settings(e: impl PgExecutor<'_>, project_id: i64) -> Result<Project
 
 pub async fn update_settings(e: impl PgExecutor<'_>, s: &ProjectCiSettings) -> Result<()> {
     sqlx::query!(
-        "INSERT INTO ci_project_settings (project_id, instance_runners_enabled, default_timeout_secs, default_git_depth,
-                                          only_merge_if_pipeline_succeeds, job_token_scope_enabled, auto_cancel_redundant,
-                                          merge_trains_enabled, block_new_security_findings)
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
-         ON CONFLICT (project_id) DO UPDATE SET instance_runners_enabled = $2, default_timeout_secs = $3,
-             default_git_depth = $4, only_merge_if_pipeline_succeeds = $5, job_token_scope_enabled = $6, auto_cancel_redundant = $7,
-             merge_trains_enabled = $8, block_new_security_findings = $9",
+        "INSERT INTO ci_project_settings (project_id, instance_runners_enabled, only_merge_if_pipeline_succeeds,
+                                          job_token_scope_enabled, auto_cancel_redundant, merge_trains_enabled,
+                                          block_new_security_findings)
+         VALUES ($1, $2, $3, $4, $5, $6, $7)
+         ON CONFLICT (project_id) DO UPDATE SET instance_runners_enabled = $2, only_merge_if_pipeline_succeeds = $3,
+             job_token_scope_enabled = $4, auto_cancel_redundant = $5, merge_trains_enabled = $6,
+             block_new_security_findings = $7",
         s.project_id,
         s.instance_runners_enabled,
-        s.default_timeout_secs,
-        s.default_git_depth,
         s.only_merge_if_pipeline_succeeds,
         s.job_token_scope_enabled,
         s.auto_cancel_redundant,
@@ -794,17 +787,61 @@ pub async fn pipelines_of_mr(
     .await
 }
 
-/// Latest pipeline status per sha, for commit lists.
+/// What a commit's pipelines say together, one per workflow (the newest of
+/// each): failed when one failed, canceled when one was, still going while
+/// one is, success once all passed. Skipped pipelines count only when every
+/// one was skipped. None for no pipeline.
+pub fn combined_status<'a>(statuses: impl IntoIterator<Item = &'a str>) -> Option<&'static str> {
+    let statuses: Vec<&str> = statuses.into_iter().collect();
+    let has = |s: &str| statuses.contains(&s);
+    Some(match () {
+        _ if statuses.is_empty() => return None,
+        _ if has("failed") => "failed",
+        _ if has("canceled") => "canceled",
+        _ if has("running") || has("canceling") => "running",
+        _ if has("pending") || has("preparing") || has("created") => "pending",
+        _ if has("waiting_for_resource") => "waiting_for_resource",
+        _ if has("scheduled") => "scheduled",
+        _ if has("manual") => "manual",
+        _ if has("success") => "success",
+        _ => "skipped",
+    })
+}
+
+/// A commit's pipelines, combined ([`combined_status`]): its status, and the
+/// newest pipeline's iid (where a link leads).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CommitCi {
+    pub status: String,
+    pub newest_iid: i64,
+    /// The newest pipeline of each workflow, newest first.
+    pub pipeline_ids: Vec<i64>,
+}
+
+/// One status per sha, for commit lists: its pipelines combined, one per
+/// workflow (merge request and branch pipelines alike; Forgust's own aside).
 pub async fn statuses_for_shas(e: impl PgExecutor<'_>, project_id: i64, shas: &[String]) -> Result<Vec<(String, String, i64)>> {
     let rows = sqlx::query!(
-        "SELECT DISTINCT ON (sha) sha, status, iid FROM ci_pipelines WHERE project_id = $1 AND sha = ANY ($2) AND NOT is_system_source(source)
-         ORDER BY sha, id DESC",
+        r#"SELECT DISTINCT ON (sha, coalesce(workflow_file, '')) sha, status, iid, id
+             FROM ci_pipelines WHERE project_id = $1 AND sha = ANY ($2) AND NOT is_system_source(source)
+            ORDER BY sha, coalesce(workflow_file, ''), id DESC"#,
         project_id,
         shas
     )
     .fetch_all(e)
     .await?;
-    Ok(rows.into_iter().map(|r| (r.sha, r.status, r.iid)).collect())
+    let mut by_sha: std::collections::BTreeMap<String, Vec<(i64, i64, String)>> = Default::default();
+    for r in rows {
+        by_sha.entry(r.sha).or_default().push((r.id, r.iid, r.status));
+    }
+    Ok(by_sha
+        .into_iter()
+        .filter_map(|(sha, pls)| {
+            let status = combined_status(pls.iter().map(|(_, _, s)| s.as_str()))?;
+            let newest = pls.iter().max_by_key(|(id, _, _)| *id)?.1;
+            Some((sha, status.to_owned(), newest))
+        })
+        .collect())
 }
 
 /// A workflow's job as it last ran, and the pipeline that ran it.
@@ -913,24 +950,27 @@ pub async fn has_mr_pipeline(e: impl PgExecutor<'_>, mr_id: i64, sha: &str) -> R
     .await
 }
 
-pub async fn latest_status_for_sha(e: impl PgExecutor<'_>, project_id: i64, sha: &str, mr_id: i64) -> Result<Option<String>> {
-    Ok(latest_for_sha(e, project_id, sha, mr_id).await?.map(|(_, status)| status))
-}
-
-/// The pipeline that counts for a merge request at `sha` (its own, or the
-/// branch's): its id and status.
-pub async fn latest_for_sha(e: impl PgExecutor<'_>, project_id: i64, sha: &str, mr_id: i64) -> Result<Option<(i64, String)>> {
-    let row = sqlx::query!(
-        "SELECT id, status FROM ci_pipelines
-         WHERE project_id = $1 AND sha = $2 AND (merge_request_id = $3 OR (merge_request_id IS NULL AND NOT tag)) AND NOT is_system_source(source)
-         ORDER BY id DESC LIMIT 1",
+/// The pipelines that count for a merge request at `sha` (its own, or the
+/// branch's), combined: every workflow's newest must pass.
+pub async fn ci_for_merge_request(e: impl PgExecutor<'_>, project_id: i64, sha: &str, mr_id: i64) -> Result<Option<CommitCi>> {
+    let rows = sqlx::query!(
+        r#"SELECT DISTINCT ON (coalesce(workflow_file, '')) id, iid, status FROM ci_pipelines
+            WHERE project_id = $1 AND sha = $2 AND (merge_request_id = $3 OR (merge_request_id IS NULL AND NOT tag)) AND NOT is_system_source(source)
+            ORDER BY coalesce(workflow_file, ''), id DESC"#,
         project_id,
         sha,
         mr_id
     )
-    .fetch_optional(e)
+    .fetch_all(e)
     .await?;
-    Ok(row.map(|r| (r.id, r.status)))
+    let Some(status) = combined_status(rows.iter().map(|r| r.status.as_str())) else { return Ok(None) };
+    let mut rows = rows;
+    rows.sort_by_key(|r| std::cmp::Reverse(r.id));
+    Ok(Some(CommitCi { status: status.to_owned(), newest_iid: rows[0].iid, pipeline_ids: rows.iter().map(|r| r.id).collect() }))
+}
+
+pub async fn latest_status_for_sha(e: impl PgExecutor<'_>, project_id: i64, sha: &str, mr_id: i64) -> Result<Option<String>> {
+    Ok(ci_for_merge_request(e, project_id, sha, mr_id).await?.map(|c| c.status))
 }
 
 pub async fn set_pipeline_status(e: impl PgExecutor<'_>, id: i64, status: &str) -> Result<bool> {
@@ -2813,4 +2853,22 @@ pub async fn latest_per_branch(e: impl PgExecutor<'_>, project_id: i64, branches
     .fetch_all(e)
     .await?;
     rows.into_iter().map(|r| Ok((r.try_get("ref")?, r.try_get("iid")?, r.try_get("status")?))).collect()
+}
+
+#[cfg(test)]
+mod combined_tests {
+    use super::combined_status;
+
+    #[test]
+    fn a_commit_passes_once_every_workflow_passed() {
+        assert_eq!(combined_status([]), None);
+        assert_eq!(combined_status(["success", "success"]), Some("success"));
+        assert_eq!(combined_status(["success", "running"]), Some("running"));
+        assert_eq!(combined_status(["running", "failed"]), Some("failed"));
+        assert_eq!(combined_status(["success", "canceled"]), Some("canceled"));
+        assert_eq!(combined_status(["success", "manual"]), Some("manual"));
+        // a workflow that skipped all its jobs does not hold the others back
+        assert_eq!(combined_status(["success", "skipped"]), Some("success"));
+        assert_eq!(combined_status(["skipped"]), Some("skipped"));
+    }
 }
