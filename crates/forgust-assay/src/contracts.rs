@@ -67,7 +67,8 @@ pub(crate) fn configures_generator(path: &str) -> bool {
 
 /// The contracts among `listed` (the files not left out), and the files named as contracts that
 /// could not be read: too large, a text that does not parse, or none at hand (a link, which git
-/// keeps as no text while a folder's reader follows it; a forge's own map, whose assay reads no
+/// keeps as no text while a folder's reader follows it; a file Git LFS keeps apart, of which a
+/// commit holds a pointer while a checkout holds the file; a forge's own map, whose assay reads no
 /// `.proto` nor GraphQL either). Those are compared with nothing, rather than told gone or new.
 pub(crate) fn find(
     listed: &[String],
@@ -87,7 +88,7 @@ pub(crate) fn find(
         let Some(kind) = kind_named(path) else { continue };
         // a forge's own build reads no `.proto` nor GraphQL: unread, as a file without text
         let readable = kind == ContractKind::Openapi || cfg!(feature = "contracts");
-        let Some(text) = texts.get(path).filter(|_| readable) else {
+        let Some(text) = texts.get(path).filter(|t| readable && !lfs_pointer(t)) else {
             unread.push(path.clone());
             continue;
         };
@@ -120,6 +121,22 @@ pub(crate) fn find(
         c.readers = read_by.remove(&c.path).unwrap_or_default();
     }
     (found, unread)
+}
+
+/// A contract as another of its texts reads, its readers `like`'s: none when that text does not
+/// read (too large, a Git LFS pointer, no contract, or one that does not parse).
+pub(crate) fn reread(like: &Contract, text: &str) -> Option<Contract> {
+    if text.len() > MAX_BYTES || lfs_pointer(text) {
+        return None;
+    }
+    let Ok(Some(elements)) = Cache::default().read(&like.path, like.kind, text).clone() else { return None };
+    let count = |k: ElementKind| elements.iter().filter(|e| e.kind == k).count();
+    Some(Contract { operations: count(ElementKind::Operation), schemas: count(ElementKind::Schema), elements, ..like.clone() })
+}
+
+/// Whether a text is Git LFS's pointer to a file it keeps apart.
+fn lfs_pointer(text: &str) -> bool {
+    text.len() < 1024 && text.starts_with("version https://git-lfs.github.com/spec/")
 }
 
 /// What each contract's text was read as, kept while the text stays the same: the history maps
@@ -407,6 +424,16 @@ mod tests {
         let e = openapi(&v).unwrap();
         assert_eq!(names(&e, ElementKind::Operation), ["GET /a"]);
         assert_eq!(names(&e, ElementKind::Field), ["A.x"]);
+    }
+
+    #[test]
+    fn a_file_git_lfs_keeps_apart_is_not_at_hand() {
+        let path = "api/openapi.yaml".to_string();
+        let pointer = "version https://git-lfs.github.com/spec/v1\noid sha256:4d7a214614ab2935c943f9e0ff69d22eadbb8f32b1258daaa5e2ca24d17e2393\nsize 12345\n";
+        let texts = HashMap::from([(path.clone(), pointer.to_string())]);
+        let (found, unread) = find(&[path.clone()], &texts, &[], |_| None, &mut Vec::new(), &mut Cache::default());
+        assert!(found.is_empty());
+        assert_eq!(unread, [path], "compared with nothing, rather than told new against the file itself");
     }
 
     #[test]
