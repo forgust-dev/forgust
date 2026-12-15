@@ -39,8 +39,10 @@ pub trait Executor: Send + Sync + 'static {
     fn kind(&self) -> ExecutorKind;
     /// How many jobs it runs at once.
     fn slots(&self) -> u32;
-    /// Run `job` to its end. Stop soon after `cancel` fires, and return
-    /// [`JobResult::canceled`] then.
+    /// Run `job` to its end, its environment removed. Stop soon after
+    /// `cancel` fires, and return [`JobResult::canceled`] then. The job holds
+    /// its slot until this resolves; its result may go out before, with
+    /// [`Log::finished`], while what it left behind is being removed.
     fn run(&self, job: Job, log: Log, cancel: Cancel) -> Pin<Box<dyn Future<Output = JobResult> + Send>>;
     /// How long a canceled job may take to stop and clean up after itself:
     /// a stopping runner waits this long for its jobs.
@@ -62,7 +64,10 @@ pub(crate) enum JobEvent {
     Transfer(JobId, TransferReport),
     /// A function called by tag was pinned: (reference, digest).
     Pinned(JobId, String, String),
+    /// The job's result, sent early by its executor ([`Log::finished`]).
     Done(JobId, JobResult),
+    /// The job's `run` resolved, with its result: its slot is free.
+    Freed(JobId, JobResult),
 }
 
 impl JobEvent {
@@ -72,7 +77,8 @@ impl JobEvent {
             | JobEvent::Phase(job, ..)
             | JobEvent::Transfer(job, _)
             | JobEvent::Pinned(job, ..)
-            | JobEvent::Done(job, _) => *job,
+            | JobEvent::Done(job, _)
+            | JobEvent::Freed(job, _) => *job,
         }
     }
 }
@@ -95,6 +101,11 @@ pub struct Log {
 impl Log {
     pub(crate) fn new(job: JobId, tx: mpsc::UnboundedSender<JobEvent>) -> Self {
         Self { job, tx, mid_line: Arc::new(Mutex::new(false)) }
+    }
+
+    /// The job's result, to report before its environment is removed.
+    pub fn finished(&self, result: JobResult) {
+        let _ = self.tx.send(JobEvent::Done(self.job, result));
     }
 
     /// Output of the job (its stdout).

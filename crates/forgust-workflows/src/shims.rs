@@ -224,10 +224,19 @@ impl Planner<'_> {
                         if let Some(f) = files {
                             out.cache_files.push((save_id.clone(), f));
                         }
-                        // GitHub's post step: when the job succeeded, if this step ran
+                        // GitHub's post step: when the job succeeded, if this step ran,
+                        // and not after a hit on its own key (a fallback's doesn't count)
                         let save = StepKind::SaveCache(proto::Cache { fallback_keys: vec![], ..cache.clone() });
+                        let missed = format!("steps.{id}.outputs.cache-hit != 'true'");
+                        let condition = match condition.map(str::trim) {
+                            Some(c) => {
+                                let inner = c.strip_prefix("${{").and_then(|r| r.strip_suffix("}}")).map_or(c, str::trim);
+                                format!("({inner}) && {missed}")
+                            }
+                            None => missed,
+                        };
                         out.saves.push(proto::Step {
-                            condition: condition.map(str::to_owned),
+                            condition: Some(condition),
                             ..crate::plan::transfer_step(save_id, save_label, save, When::Success)
                         });
                         Some(Planned::Step(StepKind::RestoreCache(cache), label))

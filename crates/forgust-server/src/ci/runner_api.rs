@@ -624,6 +624,26 @@ pub(crate) async fn running_job(state: &AppState, id: i64, token: Option<&str>) 
     }
 }
 
+/// How long after its end a job may still send the cache it saved: its
+/// runner uploads a shared cache after reporting the result.
+pub(crate) const CACHE_UPLOAD_GRACE_SECS: i64 = 600;
+
+/// The job `id` for a cache upload: running, or ended within
+/// [`CACHE_UPLOAD_GRACE_SECS`] with the token it had then. The flag says
+/// it has ended: the caller then takes nothing but a cache.
+pub(crate) async fn cache_upload_job(state: &AppState, id: i64, token: Option<&str>) -> Result<(Box<Build>, bool), Response> {
+    let refused = match running_job(state, id, token).await {
+        Ok(b) => return Ok((b, false)),
+        Err(r) => r,
+    };
+    let Some(token) = token else { return Err(refused) };
+    match forgust_db::ci::build_by_ended_token(&state.db, &crypto::token_hash(token), CACHE_UPLOAD_GRACE_SECS).await {
+        Ok(Some(b)) if b.id == id => Ok((Box::new(b), true)),
+        Ok(_) => Err(refused),
+        Err(e) => Err(internal(e)),
+    }
+}
+
 fn with_status(mut r: Response, status: &str, interval: Option<u64>) -> Response {
     if let Ok(v) = HeaderValue::from_str(status) {
         r.headers_mut().insert("Job-Status", v);

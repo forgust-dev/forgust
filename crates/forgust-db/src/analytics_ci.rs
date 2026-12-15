@@ -111,9 +111,10 @@ pub struct StageStats {
     pub duration: Spread,
 }
 
-/// A phase of Forgust runners' jobs (`prepare`, `image_pull`, `services`,
+/// A phase of Forgust runners' jobs (`prepare`, `image_pull`, `services`, `container_start`,
 /// `cache_restore`, `artifacts_download`, `step`: all of a job's script
-/// steps together, `cache_save`, `artifacts_upload`, `cleanup`), per job.
+/// steps together, `cache_save`, `artifacts_upload`; `cleanup` from runners
+/// before 0.13), per job.
 #[derive(Debug, Clone, Serialize, utoipa::ToSchema)]
 pub struct PhaseStats {
     pub phase: String,
@@ -329,8 +330,18 @@ pub async fn job_stats(e: impl PgExecutor<'_>, projects: &[i64], since: DateTime
 }
 
 /// The order phases happen in, for the page.
-const PHASES: [&str; 9] =
-    ["prepare", "image_pull", "services", "cache_restore", "artifacts_download", "step", "cache_save", "artifacts_upload", "cleanup"];
+const PHASES: [&str; 10] = [
+    "prepare",
+    "image_pull",
+    "services",
+    "container_start",
+    "cache_restore",
+    "artifacts_download",
+    "step",
+    "cache_save",
+    "artifacts_upload",
+    "cleanup",
+];
 
 pub async fn phase_stats(e: impl PgExecutor<'_>, projects: &[i64], since: DateTime<Utc>, kind: &str) -> Result<Vec<PhaseStats>> {
     // a phase ends when the next starts, the last one when the job finishes

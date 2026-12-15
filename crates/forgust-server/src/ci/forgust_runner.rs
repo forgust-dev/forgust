@@ -187,10 +187,6 @@ struct Session {
     /// Free slots, as the runner last said, less the jobs sent since.
     free: u32,
     offered: HashMap<i64, Offered>,
-    /// Jobs that hold one of the free slots counted above: sent on this
-    /// connection, or resumed while still running. Only their end gives a
-    /// slot back (a job that ended while disconnected was free in the Hello).
-    busy: HashSet<i64>,
     /// Jobs back in the queue after no answer to their assignment, and
     /// canceled on the runner, until it says it doesn't run them (`Reject`,
     /// or `Finished` after a late `Accept`). Nothing more is sent to it
@@ -240,7 +236,6 @@ async fn session(state: AppState, mut socket: WebSocket, ip: String) {
         manager_id: admitted.manager_id,
         free: admitted.free,
         offered: HashMap::new(),
-        busy: HashSet::new(),
         revoked: HashSet::new(),
         cancels: HashSet::new(),
         look: true,
@@ -399,7 +394,6 @@ impl Session {
             }
             tracing::info!(runner = self.runner, job = build.id, "job assigned");
             self.free -= 1;
-            self.busy.insert(build.id);
             self.offered.insert(build.id, offered);
             if let Err(e) = runner_api::started(&self.state, &build).await {
                 tracing::warn!(job = build.id, error = %e, "job start not announced");
@@ -482,7 +476,6 @@ impl Session {
                 }
             }
             RunnerMsg::Reject { job, reason } => {
-                self.busy.remove(&job.0);
                 if self.revoked.remove(&job.0) {
                     self.look = true;
                 }
@@ -560,10 +553,6 @@ impl Session {
             let (action, offset) = match self.holds(j.job).await {
                 Some(b) if b.status == "running" || b.status == "canceling" => {
                     let _ = forgust_db::ci::touch_build(&self.state.db, b.id).await;
-                    if !j.finished {
-                        // counted busy in the Hello: its end frees a slot
-                        self.busy.insert(b.id);
-                    }
                     if b.status == "canceling" {
                         self.cancels.insert(b.id);
                         (ResumeAction::Cancel, b.trace_size)
@@ -584,10 +573,8 @@ impl Session {
         if self.revoked.remove(&f.job.0) {
             self.look = true;
         }
-        if self.busy.remove(&f.job.0) {
-            self.free += 1;
-            self.look = true;
-        }
+        // its slot comes back with the runner's `Capacity`, not here: the
+        // runner may hold it a while longer (removing the job's environment)
         let Some(b) = self.holds(f.job).await else {
             tracing::debug!(runner = self.runner, job = f.job.0, "finished: not a job of this runner");
             return;
@@ -655,7 +642,6 @@ impl Session {
                 tracing::info!(runner = self.runner, job = id, "no answer to the assignment: back in the queue");
                 self.requeue(id, &o).await;
                 self.free = 0;
-                self.busy.remove(&id);
                 // should the runner accept it after all, it must not run it
                 self.revoked.insert(id);
                 out.push(ServerMsg::Cancel { job: JobId(id) });
