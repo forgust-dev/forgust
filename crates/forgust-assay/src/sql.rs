@@ -50,11 +50,17 @@ fn hash_of(v: impl Hash) -> u64 {
     h.finish()
 }
 
-/// A migration's reading, its part that migrates up only: goose's and dbmate's files end with
-/// the part that undoes it.
+/// A migration's reading, its part that migrates up only: goose's, dbmate's, sql-migrate's,
+/// node-pg-migrate's and tern's files end with the part that undoes it.
 pub(crate) fn read(text: &str) -> Reading {
-    static DOWN: LazyLock<Regex> =
-        LazyLock::new(|| Regex::new(r"(?im)^[ \t]*--[ \t]*(?:\+goose[ \t]+down|migrate:down)\b").expect("valid"));
+    static DOWN: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(concat!(
+            r"(?im)^[ \t]*--[ \t]*(?:\+goose[ \t]+down|migrate:down|\+migrate[ \t]+down)\b",
+            r"|^[ \t]*--[ \t]*down[ \t]+migration[ \t]*$",
+            r"|^[ \t]*----[ \t]*create[ \t]+above[ \t]*/[ \t]*drop[ \t]+below\b",
+        ))
+        .expect("valid")
+    });
     // a byte order mark is no statement's; a checkout's line ends (`eol=crlf`) are the commit's
     let text = text.strip_prefix('\u{feff}').unwrap_or(text);
     let lf;
@@ -894,6 +900,17 @@ mod tests {
         assert_eq!(said, ["CreateTable a"]);
         let (said, _) = said_of("-- migrate:up\nALTER TABLE a ADD b int;\n\n-- migrate:down\nALTER TABLE a DROP b;\n");
         assert_eq!(said, ["AddColumn a.b"]);
+        // sql-migrate's, node-pg-migrate's, tern's
+        for text in [
+            "-- +migrate Up\nCREATE TABLE a (id int);\n-- +migrate Down\nDROP TABLE a;\n",
+            "-- Up Migration\nCREATE TABLE a (id int);\n-- Down Migration\nDROP TABLE a;\n",
+            "CREATE TABLE a (id int);\n---- create above / drop below ----\nDROP TABLE a;\n",
+        ] {
+            assert_eq!(said_of(text).0, ["CreateTable a"], "{text}");
+        }
+        // a comment that only speaks of it
+        let (said, _) = said_of("-- down migration: none, the table stays\nCREATE TABLE a (id int);\n");
+        assert_eq!(said, ["CreateTable a"]);
     }
 
     #[test]

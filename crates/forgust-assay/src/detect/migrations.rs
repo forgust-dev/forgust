@@ -45,8 +45,9 @@ pub(crate) fn folder(path: &str) -> Option<&str> {
 /// Whether a file is a SQL migration, by its path: a `.sql` file in a migrations folder whose
 /// name, or its folder's in there, starts with its version (`20261208200000_x.sql`, Prisma's
 /// `20230420222915_x/migration.sql`, Diesel's `2021-08-16-004209_x/up.sql`, Flyway's `V2__x.sql`);
-/// not one that undoes another (`down.sql`, `0002_x.down.sql`, Flyway's `U2__x.sql`), nor
-/// Flyway's repeatable ones (`R__x.sql`), run again whenever they change.
+/// not one that undoes another (`down.sql`, `0002_x.down.sql`, Flyway's `U2__x.sql`, postgrator's
+/// `002.undo.sql`, yoyo's `0002.x.rollback.sql`), nor Flyway's repeatable ones (`R__x.sql`), run
+/// again whenever they change.
 pub(crate) fn sql_file(path: &str) -> bool {
     let Some(dir) = folder(path) else { return false };
     let rel = &path[dir.len() + 1..];
@@ -59,7 +60,12 @@ pub(crate) fn sql_file(path: &str) -> bool {
         return false;
     }
     let stem = &name[..name.len() - 4];
-    if stem.eq_ignore_ascii_case("down") || ends(stem, ".down") || ends(stem, "_down") {
+    if stem.eq_ignore_ascii_case("down")
+        || ends(stem, ".down")
+        || ends(stem, "_down")
+        || ends(stem, ".rollback")
+        || stem.split('.').nth(1).is_some_and(|action| action.eq_ignore_ascii_case("undo"))
+    {
         return false;
     }
     let undoes = |s: &str| s.starts_with(['U', 'u']) && s[1..].starts_with(|c: char| c.is_ascii_digit());
@@ -106,6 +112,10 @@ mod tests {
             ("db/migrations/V2__add_users.sql", true),
             ("db/migrations/U2__add_users.sql", false),
             ("db/migrations/R__views.sql", false),
+            ("migrations/002.do.add-users.sql", true),
+            ("migrations/002.undo.add-users.sql", false),
+            ("migrations/0002.add-users.sql", true),
+            ("migrations/0002.add-users.rollback.sql", false),
             ("migrations/seed.sql", false),
             ("migrations/0001_initial.py", false),
             ("src/schema.sql", false),
