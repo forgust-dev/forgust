@@ -1,18 +1,13 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT file, severity, count(*) AS \"n!\" FROM security_findings\n            WHERE project_id = $1 AND on_default AND state = 'detected'\n            GROUP BY file, severity",
+  "query": "SELECT CASE WHEN report_type = 'container_scanning' THEN NULL ELSE file END AS file, severity, count(*) AS \"n!\"\n             FROM security_findings\n            WHERE project_id = $1 AND on_default AND state = 'detected'\n            GROUP BY 1, severity",
   "describe": {
     "columns": [
       {
         "ordinal": 0,
         "name": "file",
         "type_info": "Text",
-        "origin": {
-          "Table": {
-            "table": "security_findings",
-            "name": "file"
-          }
-        }
+        "origin": "Expression"
       },
       {
         "ordinal": 1,
@@ -38,10 +33,10 @@
       ]
     },
     "nullable": [
-      true,
+      null,
       false,
       null
     ]
   },
-  "hash": "20fdb4adc9acb62c7c61bb5e3f80940f149a9351bc93bf51b234ddd6735b3472"
+  "hash": "fd914e80f7c38b44009befdc71e330a10076f35f39b837d5e51937c0af45e465"
 }

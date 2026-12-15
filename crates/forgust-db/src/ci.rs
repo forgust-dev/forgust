@@ -2375,8 +2375,8 @@ pub struct CoverageSource {
 
 /// The pipelines whose coverage reports (of their latest jobs) name files, `limit` at most: a
 /// commit's first (a finished one first, then the newest), then its branch's from before it (not
-/// a tag's), the newest first. The Smart View reads each block's coverage from the first of them
-/// that names its files.
+/// a tag's, gone through, among its 200 newest), the newest first. The Smart View reads each
+/// block's coverage from the first of them that names its files.
 pub async fn coverage_sources(e: impl PgExecutor<'_>, project_id: i64, sha: &str, branch: &str, limit: i64) -> Result<Vec<CoverageSource>> {
     Ok(sqlx::query!(
         r#"SELECT id AS "id!", iid AS "iid!", sha AS "sha!", files AS "files!" FROM (
@@ -2387,14 +2387,17 @@ pub async fn coverage_sources(e: impl PgExecutor<'_>, project_id: i64, sha: &str
                WHERE p.project_id = $1 AND p.sha = $2 AND NOT is_system_source(p.source) AND c.files > 0
                ORDER BY done DESC, p.id DESC LIMIT $4)
              UNION ALL
-             -- before the commit's first pipeline: those of later commits are not the map's
+             -- before the commit's first pipeline (its map's own, when it has no other): those of
+             -- later commits are not the map's; among the branch's newest that went through
              (SELECT p.id, p.iid, p.sha, c.files, 1, true
-                FROM ci_pipelines p
+                FROM (SELECT q.id, q.iid, q.sha FROM ci_pipelines q
+                       WHERE q.project_id = $1 AND q.ref = $3 AND NOT q.tag AND NOT is_system_source(q.source)
+                         AND q.status IN ('success', 'failed')
+                         AND q.id < COALESCE((SELECT min(m.id) FROM ci_pipelines m WHERE m.project_id = $1 AND m.sha = $2), 9223372036854775807)
+                       ORDER BY q.id DESC LIMIT 200) p
                CROSS JOIN LATERAL (SELECT sum(r.files)::bigint AS files FROM ci_build_coverage_reports r JOIN ci_builds b ON b.id = r.build_id
                                     WHERE r.pipeline_id = p.id AND r.files > 0 AND NOT b.retried) c
-               WHERE p.project_id = $1 AND p.ref = $3 AND NOT p.tag AND NOT is_system_source(p.source) AND c.files > 0
-                 AND p.id < COALESCE((SELECT min(q.id) FROM ci_pipelines q
-                                       WHERE q.project_id = $1 AND q.sha = $2 AND NOT is_system_source(q.source)), 9223372036854775807)
+               WHERE c.files > 0
                ORDER BY p.id DESC LIMIT $4)
            ) s ORDER BY rank, done DESC, id DESC LIMIT $4"#,
         project_id,
