@@ -4406,7 +4406,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** What the CI says of each block of the Smart View's map (the default branch's, or a merge request's): the coverage the newest pipeline whose reports name its files gives them, and, for Developers and above, the default branch's open findings in them. */
+        /** What the CI says of each block of the Smart View's map (the default branch's, or a merge request's): the coverage and the tests of the newest pipeline whose reports name its files, and, for Developers and above, the default branch's open findings in them. */
         get: operations["map_ci"];
         put?: never;
         post?: never;
@@ -6686,12 +6686,48 @@ export interface components {
              */
             pipeline_iid: number;
         };
+        BlockFailure: {
+            classname: string;
+            /** @description The job that ran it. */
+            job: string;
+            message: string;
+            name: string;
+            output: string;
+            /** @description Its file, or its Go package's or crate's folder. */
+            path: string;
+            /** @description `failed` or `error`. */
+            status: string;
+        };
         BlockFindings: {
             block: string;
             /** @description The most severe, three at most. */
             first: components["schemas"]["MapFinding"][];
             /** @description How many of each severity, the most severe first; none of those it has none of. */
             severities: components["schemas"]["SeverityCount"][];
+        };
+        BlockTests: {
+            block: string;
+            /** @description The pipeline's commit: the map's, or an earlier one of its branch. */
+            commit: string;
+            /** Format: int64 */
+            failed: number;
+            /** @description The first failing ones, five at most, in the pipeline's order of jobs. */
+            failures: components["schemas"]["BlockFailure"][];
+            /** @description The jobs that ran them. */
+            jobs: number;
+            /**
+             * Format: int64
+             * @description The pipeline its tests are read from.
+             */
+            pipeline_iid: number;
+            /** Format: int64 */
+            skipped: number;
+            /**
+             * Format: int64
+             * @description Its tests that pipeline's jobs ran (a test two jobs run counts twice, as in the pipeline's
+             *     tests), those failing (failed or errored) and those skipped.
+             */
+            total: number;
         };
         BotCommand: {
             /** @description How its arguments are written (`~label …`; in brackets: optional), or "". */
@@ -8842,6 +8878,7 @@ export interface components {
             commit: string;
             coverage?: components["schemas"]["MapCoverage"] | null;
             findings?: components["schemas"]["MapFindings"] | null;
+            tests?: components["schemas"]["MapTests"] | null;
         };
         /**
          * @description What a merge request changes to a contract the repository keeps in a file, which blocks other
@@ -9040,6 +9077,16 @@ export interface components {
         };
         /** @enum {string} */
         MapRunState: "pending" | "failed";
+        /**
+         * @description What test reports say of each block, each from the newest pipeline whose reports have tests
+         *     in its files: so a block whose tests run only when its files change keeps their results. A
+         *     test is in the block of the file it is written in, as its report tells it.
+         */
+        MapTests: {
+            /** @description The blocks reports have tests in, in the map's order. */
+            blocks: components["schemas"]["BlockTests"][];
+            elsewhere?: components["schemas"]["TestsElsewhere"] | null;
+        };
         /** @description A note's position on another version of the MR. */
         MappedPosition: {
             /** Format: int32 */
@@ -11344,6 +11391,18 @@ export interface components {
             skipped: number;
             /** Format: int32 */
             total: number;
+        };
+        TestsElsewhere: {
+            /**
+             * Format: int64
+             * @description The newest pipeline with tests.
+             */
+            pipeline_iid: number;
+            /**
+             * Format: int64
+             * @description How many of its tests are in no block.
+             */
+            tests: number;
         };
         /** @description How long something took, over the items it happened to. */
         Timing: {

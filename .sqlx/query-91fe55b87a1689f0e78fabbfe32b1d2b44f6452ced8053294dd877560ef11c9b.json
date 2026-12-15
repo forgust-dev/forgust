@@ -1,0 +1,74 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT f.pipeline_id, f.path, f.build_id, f.total::bigint AS \"total!\", f.failed::bigint AS \"failed!\", f.skipped::bigint AS \"skipped!\"\n             FROM unnest($1::bigint[], $2::text[]) AS w(pipeline_id, path)\n             JOIN ci_build_test_files f ON f.pipeline_id = w.pipeline_id AND f.path = w.path\n             JOIN ci_builds b ON b.id = f.build_id\n            WHERE NOT b.retried",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "pipeline_id",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "ci_build_test_files",
+            "name": "pipeline_id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "path",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "ci_build_test_files",
+            "name": "path"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "build_id",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "ci_build_test_files",
+            "name": "build_id"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "total!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 4,
+        "name": "failed!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 5,
+        "name": "skipped!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Int8Array",
+        "TextArray"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      null,
+      null,
+      null
+    ]
+  },
+  "hash": "91fe55b87a1689f0e78fabbfe32b1d2b44f6452ced8053294dd877560ef11c9b"
+}

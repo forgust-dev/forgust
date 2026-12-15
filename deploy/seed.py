@@ -963,10 +963,10 @@ services:
 """
 
 MARKET_CI = """# Each part is tested and built when its files change (the jobs' `paths:`):
-# the Smart View shows each job on its part, and the coverage the tests report
-# (canned Cobertura reports, in ci/coverage/) on the part of each file, from the
-# last pipeline that ran its tests. A newer push to the same branch or merge
-# request cancels the pipeline that's running.
+# the Smart View shows each job on its part, and the coverage and the results the
+# tests report (canned Cobertura and JUnit reports, in ci/coverage/ and ci/junit/)
+# on the part of each file, from the last pipeline that ran its tests. A newer
+# push to the same branch or merge request cancels the pipeline that's running.
 name: parts
 on: [push, merge_request]
 concurrency:
@@ -980,9 +980,10 @@ jobs:
   api-test:
     paths: ["services/api/**", "crates/**", "Cargo.toml"]
     steps:
-      - run: echo "cargo test --workspace (demo)"
+      - run: echo "cargo nextest run --workspace (demo)"
     artifacts:
       reports:
+        junit: ci/junit/rust.xml
         coverage: ci/coverage/rust.xml
 
   schema-check:
@@ -994,26 +995,31 @@ jobs:
     paths: ["packages/ui/**"]
     steps:
       - run: echo "npm test -w packages/ui (demo)"
+    artifacts:
+      reports:
+        junit: ci/junit/ui.xml
 
   worker-test:
     paths: ["services/worker/**"]
     steps:
-      - run: echo "go test ./... (demo)"
+      - run: echo "gotestsum --junitfile junit.xml ./... (demo)"
       - run: |
           echo "--- FAIL: TestRetryBackoff (0.02s)"
-          echo "    orders_test.go:18: backoff after 3 tries = 8s, want 4s"
+          echo "    orders_test.go:16: backoff after 3 tries = 8s, want 4s"
           exit 1
     artifacts:
       when: always
       reports:
+        junit: ci/junit/worker.xml
         coverage: ci/coverage/worker.xml
 
   indexer-test:
     paths: ["services/indexer/**"]
     steps:
-      - run: echo "pytest (demo)"
+      - run: echo "pytest --junitxml=junit.xml (demo)"
     artifacts:
       reports:
+        junit: ci/junit/indexer.xml
         coverage: ci/coverage/indexer.xml
 
   api-image:
@@ -1058,7 +1064,7 @@ MARKET_COVERAGE = {
     }),
     "ci/coverage/indexer.xml": cobertura("/services/indexer", {"indexer/main.py": [(1, 1), (4, 1), (5, 1)]}),
     # the merge of the mail merge request runs only the worker's tests: the Smart View reads the
-    # worker's coverage from that pipeline, the others' from main's first
+    # worker's coverage and tests from that pipeline, the others' from main's first
     "ci/coverage/worker.xml": cobertura("/services/worker", {
         "cmd/worker/main.go": [(5, 0), (6, 0)],
         "internal/orders/orders.go": [(4, 0)],
@@ -1066,6 +1072,43 @@ MARKET_COVERAGE = {
         "internal/orders/dead.go": [(4, 0)],
         "internal/orders/metrics.go": [(13, 0), (14, 0), (16, 0)],
     }),
+}
+
+# What the demo's tests would report, as each tool writes it by default: cargo-nextest names each
+# test binary after its crate, gotestsum a Go package by its import path, pytest a module by its
+# dotted path, vitest a file by its path from the package's folder (each is the part of its file).
+def junit_case(classname: str, name: str, failure: str = "") -> str:
+    body = f'<failure message="Failed">{failure}</failure>' if failure else ""
+    return f'<testcase classname="{classname}" name="{name}" time="0.01">{body}</testcase>'
+
+
+def junit_suite(name: str, cases: list) -> str:
+    failed = sum("<failure" in c for c in cases)
+    return f'<testsuite name="{name}" tests="{len(cases)}" failures="{failed}" errors="0">{"".join(cases)}</testsuite>'
+
+
+def nextest_binary(binary: str, names: list) -> str:
+    return junit_suite(binary, [junit_case(binary, n) for n in names])
+
+
+WORKER_PACKAGE = "github.com/acme/marketplace/order-worker/internal/orders"
+MARKET_JUNIT = {
+    "ci/junit/rust.xml": '<?xml version="1.0" encoding="UTF-8"?>\n<testsuites name="nextest-run" tests="9" failures="0" errors="0">'
+    + nextest_binary("market-domain", ["money::tests::adds_vat", "money::tests::rounds_down", "discount::tests::percent_off", "discount::tests::never_below_zero"])
+    + nextest_binary("market-store", ["products::tests::lists_all", "orders::tests::places_one"])
+    + nextest_binary("marketplace-api::bin/marketplace-api", ["routes::tests::lists_products", "routes::tests::places_an_order", "health::tests::answers"])
+    + "</testsuites>\n",
+    "ci/junit/worker.xml": '<?xml version="1.0" encoding="UTF-8"?>\n<testsuites tests="2" failures="1" errors="0">'
+    + junit_suite(WORKER_PACKAGE, [
+        junit_case(WORKER_PACKAGE, "TestBackoffStartsAtOneSecond"),
+        junit_case(WORKER_PACKAGE, "TestRetryBackoff", "=== RUN   TestRetryBackoff\n    orders_test.go:16: backoff after 3 tries = 8s, want 4s\n--- FAIL: TestRetryBackoff (0.02s)\n"),
+    ])
+    + "</testsuites>\n",
+    "ci/junit/indexer.xml": '<?xml version="1.0" encoding="utf-8"?>\n<testsuites name="pytest tests">'
+    + junit_suite("pytest", [junit_case("tests.test_main", "test_runs")]) + "</testsuites>\n",
+    "ci/junit/ui.xml": '<?xml version="1.0" encoding="UTF-8"?>\n<testsuites name="vitest tests">'
+    + junit_suite("src/Price.test.tsx", [junit_case("src/Price.test.tsx", "Price &gt; shows euros"), junit_case("src/Price.test.tsx", "Price &gt; rounds to cents")])
+    + "</testsuites>\n",
 }
 
 MARKET_ASSAY = """# The Smart View's corrections: names to read, and what no file says.
@@ -1597,7 +1640,8 @@ def market_history(r):
         "packages/ui/package.json": market_package("@acme/ui", "Buttons, forms and prices, shared by both apps", main="src/index.ts", peerDependencies={"react": "*"}),
         "packages/ui/src/index.ts": "export { Button } from \"./Button\";\nexport { Price } from \"./Price\";\n",
         "packages/ui/src/Button.tsx": "export function Button(props: { children: React.ReactNode; onClick?: () => void }) {\n  return <button className=\"btn\" {...props} />;\n}\n",
-        "packages/ui/src/Price.tsx": "export function Price({ cents }: { cents: number }) {\n  return <span className=\"price\">{(cents / 100).toFixed(2)} €</span>;\n}\n"})
+        "packages/ui/src/Price.tsx": "export function Price({ cents }: { cents: number }) {\n  return <span className=\"price\">{(cents / 100).toFixed(2)} €</span>;\n}\n",
+        "packages/ui/src/Price.test.tsx": "import { render } from \"@testing-library/react\";\nimport { Price } from \"./Price\";\n\ntest(\"shows euros\", () => {\n  expect(render(<Price cents={1200} />).container.textContent).toBe(\"12.00 €\");\n});\n\ntest(\"rounds to cents\", () => {\n  expect(render(<Price cents={1} />).container.textContent).toBe(\"0.01 €\");\n});\n"})
     r.commit("carol", "api-client: typed calls to the API", {
         "packages/api-client/package.json": market_package("@acme/api-client", "The API's client, typed", main="src/index.ts"),
         "packages/api-client/src/index.ts": "export type Product = { sku: string; name: string; price_cents: number };\n\nexport const products = (base: string): Promise<Product[]> => fetch(`${base}/products`).then((r) => r.json());\n"})
@@ -1620,7 +1664,7 @@ def market_history(r):
     r.commit("bob", "api: orders", {"services/api/src/routes.rs": "use axum::{Router, routing::{get, post}};\n\npub fn all() -> Router {\n    Router::new()\n        .route(\"/products\", get(|| async { \"[]\" }))\n        .route(\"/orders\", post(|| async { \"{}\" }))\n}\n"})
     r.commit("frank", "worker: retry with a backoff", {
         "services/worker/internal/orders/retry.go": "package orders\n\nimport \"time\"\n\n// Backoff doubles from one second, after each failed try.\nfunc Backoff(tries int) time.Duration {\n\treturn time.Second << tries\n}\n",
-        "services/worker/internal/orders/orders_test.go": "package orders\n\nimport (\n\t\"testing\"\n\t\"time\"\n)\n\nfunc TestRetryBackoff(t *testing.T) {\n\tif got := Backoff(2); got != 4*time.Second {\n\t\tt.Fatalf(\"backoff after 3 tries = %v, want 4s\", got)\n\t}\n}\n"})
+        "services/worker/internal/orders/orders_test.go": "package orders\n\nimport (\n\t\"testing\"\n\t\"time\"\n)\n\nfunc TestBackoffStartsAtOneSecond(t *testing.T) {\n\tif got := Backoff(0); got != time.Second {\n\t\tt.Fatalf(\"first backoff = %v, want 1s\", got)\n\t}\n}\n\nfunc TestRetryBackoff(t *testing.T) {\n\tif got := Backoff(2); got != 4*time.Second {\n\t\tt.Fatalf(\"backoff after 3 tries = %v, want 4s\", got)\n\t}\n}\n"})
     r.commit("alice", "indexer: keep search in step with the catalog", {
         "services/indexer/pyproject.toml": '[project]\nname = "market-indexer"\nversion = "0.1.0"\ndescription = "Keeps the search index in step with the catalog"\nrequires-python = ">=3.12"\ndependencies = ["meilisearch>=0.31", "psycopg[binary]>=3.2"]\n\n[project.scripts]\nmarket-indexer = "indexer.main:run"\n',
         "services/indexer/indexer/__init__.py": "",
@@ -1636,7 +1680,7 @@ def market_history(r):
     r.commit("carol", "storefront: an image", {"apps/storefront/Dockerfile": "FROM node:22-alpine AS build\nWORKDIR /src\nCOPY package.json ./\nCOPY packages packages\nCOPY apps/storefront apps/storefront\nRUN npm install && npm run build -w apps/storefront\n\nFROM nginx:1.27-alpine\nCOPY --from=build /src/apps/storefront/dist /usr/share/nginx/html\n"})
     r.commit("frank", "worker: an image", {"services/worker/Dockerfile": "FROM golang:1.24-alpine AS build\nWORKDIR /src\nCOPY . .\nRUN go build -o /out/worker ./cmd/worker\n\nFROM alpine:3.20\nCOPY --from=build /out/worker /usr/local/bin/worker\nCMD [\"worker\"]\n"})
     r.commit("alice", "indexer: an image", {"services/indexer/Dockerfile": "FROM python:3.13-slim\nWORKDIR /app\nCOPY . .\nRUN pip install --no-cache-dir .\nCMD [\"market-indexer\"]\n"})
-    r.commit("bob", "CI: test and build each part when it changes", {".forgust/workflows/parts.yml": MARKET_CI, **MARKET_COVERAGE})
+    r.commit("bob", "CI: test and build each part when it changes", {".forgust/workflows/parts.yml": MARKET_CI, **MARKET_COVERAGE, **MARKET_JUNIT})
     r.commit("alice", "CODEOWNERS, and names for the Smart View", {"CODEOWNERS": MARKET_CODEOWNERS, "assay.toml": MARKET_ASSAY})
     r.commit("erin", "docs: how the parts fit", {"docs/architecture.md": "# Architecture\n\nThe apps call the API; the API writes orders, the worker ships them, the indexer\nfeeds search. Open the project's Smart View for the map.\n"})
     r.commit("frank", "worker: a dead-letter queue", {"services/worker/internal/orders/dead.go": "package orders\n\n// DeadLetter parks an event that failed too often.\nfunc DeadLetter() {}\n"})
@@ -1668,7 +1712,7 @@ def seed_marketplace(apis, platform):
     r = Repo("marketplace", "bob", bob.token, "acme/platform/marketplace")
     market_history(r)
     r.push("main")
-    # the merge would cancel it while it runs (its `concurrency:`): the Smart View shows its tests' coverage
+    # the merge would cancel it while it runs (its `concurrency:`): the Smart View shows its tests' results and coverage
     wait_until("the marketplace's first pipelines", lambda: pipelines_done(bob, p["id"], "main"), timeout=1200, every=5)
     market_mail_mr(r, apis, p["id"])
     # a job on the compose runner maps it with the assay image (built with the stack), and reads

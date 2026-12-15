@@ -72,6 +72,7 @@ import type { AssayEdit } from "./assayToml";
 import { CONTRACT_KIND, LINK_VERB, blockTitle } from "./blocks";
 import { useTags } from "./Code";
 import { StatusIcon, duration, statusLabel } from "./ci/Status";
+import { Failure } from "./ci/Tests";
 import { LOGOS, type Brand, type Logo } from "./logos";
 import { SeverityBadge } from "./severity";
 import { chapterTitle, linkKey, replay, size, stories, storyOf, type Chapter, type Event, type Step, type Told } from "./mapHistory";
@@ -538,8 +539,8 @@ function MapView({ ctx, gitRef, map, lay, found, words }: { ctx: Ctx; gitRef: st
     () => [...new Set((touched.data?.changes?.contracts ?? []).flatMap((k) => k.readers).filter((id) => byId.has(id)))],
     [touched.data, byId],
   );
-  // what the CI says of each block, by the files its reports name: the coverage, and the open
-  // findings (for Developers and above)
+  // what the CI says of each block, by the files its reports name: the coverage, the tests, and
+  // the open findings (for Developers and above)
   const checks = useQuery({
     queryKey: ["map-ci", ctx.p.id, mr ?? "", map.commit],
     queryFn: () => api.get<S["MapCi"]>(`${ctx.base}/map/ci${qs({ merge_request: mr && /^\d+$/.test(mr) ? mr : undefined })}`),
@@ -1265,8 +1266,8 @@ type DetailsProps = {
   b: Block;
   jobs: Map<string, Job>;
   pipeline?: S["PipelineDetail"];
-  /** What the CI says of each block: the coverage of the newest pipeline naming its files, and
-   *  the default branch's open findings (none for who may not see them). */
+  /** What the CI says of each block: the coverage and the tests of the newest pipeline naming its
+   *  files, and the default branch's open findings (none for who may not see them). */
   checks?: S["MapCi"];
   /** The block whose failed jobs hold this one up. */
   waits?: string;
@@ -1343,8 +1344,9 @@ function Details({ ctx, gitRef, map, lay, b, jobs, pipeline, checks, waits, chai
       )),
   ];
   const own = blockStatus(b, jobs);
-  // what its tests run of its files, and what the security scans found in them
+  // what its tests run of its files, how its tests went, and what the security scans found in them
   const covered = checks?.coverage?.blocks.find((c) => c.block === b.id && c.lines > 0);
+  const tested = checks?.tests?.blocks.find((t) => t.block === b.id && t.total > 0);
   const found = checks?.findings?.blocks.find((f) => f.block === b.id);
   const open = found ? found.severities.reduce((n, x) => n + x.count, 0) : 0;
   // the pipeline the CI part's foot names, under its jobs
@@ -1515,9 +1517,9 @@ function Details({ ctx, gitRef, map, lay, b, jobs, pipeline, checks, waits, chai
           )}
         </Part>
       )}
-      {(b.jobs.length > 0 || covered) && (
+      {(b.jobs.length > 0 || covered || tested) && (
         <Part icon={Workflow} title="CI" count={b.jobs.length || undefined} at={ci}>
-          {/* the foot names the jobs' pipeline: the coverage names its own only when it is another */}
+          {/* the foot names the jobs' pipeline: the coverage and the tests name theirs only when it is another */}
           {covered && (
             <p className="smart-coverage">
               <strong>{percent(covered.covered, covered.lines)}</strong> of its lines covered
@@ -1527,6 +1529,7 @@ function Details({ ctx, gitRef, map, lay, b, jobs, pipeline, checks, waits, chai
               </span>
             </p>
           )}
+          {tested && <BlockTests ctx={ctx} t={tested} commit={map.commit} named={footPipeline} />}
           {b.jobs.length > 0 && (
             <ul>
               {b.jobs.map((name) => {
@@ -2437,8 +2440,8 @@ function ToShare({
   );
 }
 
-/** Where a block's coverage was read: the pipeline, when it is not the one the CI part's foot names
- *  (`named`), and whether it ran an earlier commit than the map's. */
+/** Where a block's coverage or tests were read: the pipeline, when it is not the one the CI part's
+ *  foot names (`named`), and whether it ran an earlier commit than the map's. */
 function ReadFrom({ ctx, r, commit, named }: { ctx: Ctx; r: { pipeline_iid: number; commit: string }; commit: string; named?: number }) {
   if (r.pipeline_iid === named) return null;
   return (
@@ -2446,6 +2449,44 @@ function ReadFrom({ ctx, r, commit, named }: { ctx: Ctx; r: { pipeline_iid: numb
       {" · "}
       <Link to={`${ctx.web}/-/pipelines/${r.pipeline_iid}`}>pipeline #{r.pipeline_iid}</Link>
       {r.commit !== commit && ", of an earlier commit"}
+    </>
+  );
+}
+
+/** How a block's tests went, in the pipeline they are read from, and the first that failed. */
+function BlockTests({ ctx, t, commit, named }: { ctx: Ctx; t: S["BlockTests"]; commit: string; named?: number }) {
+  const passed = t.total - t.failed - t.skipped;
+  const pipeline = <Link to={`${ctx.web}/-/pipelines/${t.pipeline_iid}`}>pipeline #{t.pipeline_iid}</Link>;
+  return (
+    <>
+      <p className="smart-coverage">
+        {t.failed > 0 ? (
+          <>
+            <strong>{t.failed.toLocaleString()}</strong> of {plural(t.total, "test")} failing
+          </>
+        ) : (
+          <>
+            <strong>{passed.toLocaleString()}</strong> {passed === 1 ? "test" : "tests"} passing
+          </>
+        )}
+        <span className="smart-sub">
+          In {plural(t.jobs, "job")}
+          <ReadFrom ctx={ctx} r={t} commit={commit} named={named} />
+          {t.skipped > 0 && ` · ${t.skipped.toLocaleString()} skipped`}
+        </span>
+      </p>
+      {t.failures.length > 0 && (
+        <ul className="test-failures smart-failures">
+          {t.failures.map((f, i) => (
+            <Failure key={i} c={f} job={f.job} />
+          ))}
+        </ul>
+      )}
+      {t.failed > t.failures.length && (
+        <p className="muted small">
+          {(t.failed - t.failures.length).toLocaleString()} more failing in {pipeline}
+        </p>
+      )}
     </>
   );
 }
@@ -2476,6 +2517,13 @@ function Notes({ ctx, gitRef, map, checks }: { ctx: Ctx; gitRef: string; map: S[
       {coverage?.elsewhere && (
         <p>
           The coverage report of <Link to={`${ctx.web}/-/pipelines/${coverage.elsewhere.pipeline_iid}`}>pipeline #{coverage.elsewhere.pipeline_iid}</Link> also names {plural(coverage.elsewhere.files, "file")} in no block.
+        </p>
+      )}
+      {checks?.tests?.elsewhere && (
+        <p>
+          {plural(checks.tests.elsewhere.tests, "test")} of{" "}
+          <Link to={`${ctx.web}/-/pipelines/${checks.tests.elsewhere.pipeline_iid}`}>pipeline #{checks.tests.elsewhere.pipeline_iid}</Link>{" "}
+          {checks.tests.elsewhere.tests === 1 ? "is" : "are"} in no block: in a file out of them, or their report does not say which file holds them.
         </p>
       )}
       {findings && findings.elsewhere > 0 && (

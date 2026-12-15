@@ -7683,7 +7683,7 @@
         "tags": [
           "repository"
         ],
-        "summary": "What the CI says of each block of the Smart View's map (the default branch's, or a merge request's): the coverage the newest pipeline whose reports name its files gives them, and, for Developers and above, the default branch's open findings in them.",
+        "summary": "What the CI says of each block of the Smart View's map (the default branch's, or a merge request's): the coverage and the tests of the newest pipeline whose reports name its files, and, for Developers and above, the default branch's open findings in them.",
         "operationId": "map_ci",
         "parameters": [
           {
@@ -12155,6 +12155,44 @@
           }
         }
       },
+      "BlockFailure": {
+        "type": "object",
+        "required": [
+          "job",
+          "classname",
+          "name",
+          "status",
+          "message",
+          "output",
+          "path"
+        ],
+        "properties": {
+          "classname": {
+            "type": "string"
+          },
+          "job": {
+            "type": "string",
+            "description": "The job that ran it."
+          },
+          "message": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "output": {
+            "type": "string"
+          },
+          "path": {
+            "type": "string",
+            "description": "Its file, or its Go package's or crate's folder."
+          },
+          "status": {
+            "type": "string",
+            "description": "`failed` or `error`."
+          }
+        }
+      },
       "BlockFindings": {
         "type": "object",
         "required": [
@@ -12179,6 +12217,58 @@
               "$ref": "#/components/schemas/SeverityCount"
             },
             "description": "How many of each severity, the most severe first; none of those it has none of."
+          }
+        }
+      },
+      "BlockTests": {
+        "type": "object",
+        "required": [
+          "block",
+          "pipeline_iid",
+          "commit",
+          "total",
+          "failed",
+          "skipped",
+          "jobs",
+          "failures"
+        ],
+        "properties": {
+          "block": {
+            "type": "string"
+          },
+          "commit": {
+            "type": "string",
+            "description": "The pipeline's commit: the map's, or an earlier one of its branch."
+          },
+          "failed": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "failures": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/BlockFailure"
+            },
+            "description": "The first failing ones, five at most, in the pipeline's order of jobs."
+          },
+          "jobs": {
+            "type": "integer",
+            "description": "The jobs that ran them.",
+            "minimum": 0
+          },
+          "pipeline_iid": {
+            "type": "integer",
+            "format": "int64",
+            "description": "The pipeline its tests are read from."
+          },
+          "skipped": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "total": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Its tests that pipeline's jobs ran (a test two jobs run counts twice, as in the pipeline's\ntests), those failing (failed or errored) and those skipped."
           }
         }
       },
@@ -18607,6 +18697,17 @@
                 "type": "null"
               }
             ]
+          },
+          "tests": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/MapTests",
+                "description": "Each block's tests from the newest pipeline whose test reports have tests in its files\n(of that commit first, else of its branch before it); none without such a pipeline."
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         }
       },
@@ -19168,6 +19269,33 @@
           "pending",
           "failed"
         ]
+      },
+      "MapTests": {
+        "type": "object",
+        "description": "What test reports say of each block, each from the newest pipeline whose reports have tests\nin its files: so a block whose tests run only when its files change keeps their results. A\ntest is in the block of the file it is written in, as its report tells it.",
+        "required": [
+          "blocks"
+        ],
+        "properties": {
+          "blocks": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/BlockTests"
+            },
+            "description": "The blocks reports have tests in, in the map's order."
+          },
+          "elsewhere": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/TestsElsewhere",
+                "description": "The newest pipeline's tests in no block: in a file out of them, or whose report does not\ntell their file; none when there are none."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        }
       },
       "MappedPosition": {
         "type": "object",
@@ -25693,6 +25821,25 @@
           "total": {
             "type": "integer",
             "format": "int32"
+          }
+        }
+      },
+      "TestsElsewhere": {
+        "type": "object",
+        "required": [
+          "pipeline_iid",
+          "tests"
+        ],
+        "properties": {
+          "pipeline_iid": {
+            "type": "integer",
+            "format": "int64",
+            "description": "The newest pipeline with tests."
+          },
+          "tests": {
+            "type": "integer",
+            "format": "int64",
+            "description": "How many of its tests are in no block."
           }
         }
       },

@@ -2084,14 +2084,27 @@ pub struct NewTestReport<'a> {
     pub failures: &'a serde_json::Value,
     pub cases: &'a serde_json::Value,
     pub error: Option<&'a str>,
+    /// The tests whose file the report does not tell.
+    pub unplaced: i32,
 }
 
-pub async fn set_test_report(e: impl PgExecutor<'_>, r: NewTestReport<'_>) -> Result<()> {
+/// A job's tests in one file (or a Go package's or a crate's folder).
+#[derive(Debug, Clone, PartialEq)]
+pub struct TestFileCount {
+    pub path: String,
+    pub total: i32,
+    /// Failed or errored.
+    pub failed: i32,
+    pub skipped: i32,
+}
+
+/// A job's JUnit report, and its tests by file (those it had before are replaced).
+pub async fn set_test_report(tx: &mut sqlx::PgConnection, r: NewTestReport<'_>, files: &[TestFileCount]) -> Result<()> {
     sqlx::query!(
-        "INSERT INTO ci_build_test_reports (build_id, pipeline_id, total, failed, errored, skipped, duration, failures, cases, error)
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
+        "INSERT INTO ci_build_test_reports (build_id, pipeline_id, total, failed, errored, skipped, duration, failures, cases, error, unplaced)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
          ON CONFLICT (build_id) DO UPDATE SET total = $3, failed = $4, errored = $5, skipped = $6, duration = $7, failures = $8,
-             cases = $9, error = $10, created_at = now()",
+             cases = $9, error = $10, unplaced = $11, created_at = now()",
         r.build_id,
         r.pipeline_id,
         r.total,
@@ -2101,10 +2114,30 @@ pub async fn set_test_report(e: impl PgExecutor<'_>, r: NewTestReport<'_>) -> Re
         r.duration,
         r.failures,
         r.cases,
-        r.error
+        r.error,
+        r.unplaced
     )
-    .execute(e)
+    .execute(&mut *tx)
     .await?;
+    sqlx::query!("DELETE FROM ci_build_test_files WHERE build_id = $1", r.build_id).execute(&mut *tx).await?;
+    for chunk in files.chunks(5000) {
+        let paths: Vec<&str> = chunk.iter().map(|f| f.path.as_str()).collect();
+        let total: Vec<i32> = chunk.iter().map(|f| f.total).collect();
+        let failed: Vec<i32> = chunk.iter().map(|f| f.failed).collect();
+        let skipped: Vec<i32> = chunk.iter().map(|f| f.skipped).collect();
+        sqlx::query!(
+            "INSERT INTO ci_build_test_files (build_id, pipeline_id, path, total, failed, skipped)
+             SELECT $1, $2, * FROM unnest($3::text[], $4::int[], $5::int[], $6::int[])",
+            r.build_id,
+            r.pipeline_id,
+            &paths as &[&str],
+            &total,
+            &failed,
+            &skipped
+        )
+        .execute(&mut *tx)
+        .await?;
+    }
     Ok(())
 }
 
@@ -2482,6 +2515,155 @@ pub async fn coverage_counts(e: impl PgExecutor<'_>, pipelines: &[i64], paths: &
     .await?
     .into_iter()
     .map(|r| CoverageCount { path: r.path, lines: r.lines, covered: r.covered })
+    .collect())
+}
+
+/// A pipeline the Smart View may read tests from.
+#[derive(Debug, Clone)]
+pub struct TestSource {
+    pub id: i64,
+    pub iid: i64,
+    pub sha: String,
+    /// The files its test reports put tests in, the reports added up.
+    pub files: i64,
+    /// Its tests whose file the reports do not tell.
+    pub unplaced: i64,
+}
+
+/// The pipelines whose test reports (of their latest jobs) were read for files and hold tests,
+/// `limit` at most, in the order `coverage_sources` gives: a commit's first (a finished one first,
+/// then the newest), then its branch's from before it (not a tag's, gone through, among its 200
+/// newest), the newest first. The Smart View reads each block's tests from the first of them that
+/// has tests in its files.
+pub async fn test_sources(e: impl PgExecutor<'_>, project_id: i64, sha: &str, branch: &str, limit: i64) -> Result<Vec<TestSource>> {
+    Ok(sqlx::query!(
+        r#"SELECT id AS "id!", iid AS "iid!", sha AS "sha!", files AS "files!", unplaced AS "unplaced!" FROM (
+             (SELECT p.id, p.iid, p.sha, c.files, u.unplaced, 0 AS rank, p.status IN ('success', 'failed', 'canceled', 'skipped') AS done
+                FROM ci_pipelines p
+               CROSS JOIN LATERAL (SELECT count(*) AS files FROM ci_build_test_files f JOIN ci_builds b ON b.id = f.build_id
+                                    WHERE f.pipeline_id = p.id AND NOT b.retried) c
+               CROSS JOIN LATERAL (SELECT coalesce(sum(t.unplaced), 0)::bigint AS unplaced
+                                     FROM ci_build_test_reports t JOIN ci_builds b ON b.id = t.build_id
+                                    WHERE t.pipeline_id = p.id AND t.unplaced IS NOT NULL AND NOT b.retried) u
+               WHERE p.project_id = $1 AND p.sha = $2 AND NOT is_system_source(p.source) AND (c.files > 0 OR u.unplaced > 0)
+               ORDER BY done DESC, p.id DESC LIMIT $4)
+             UNION ALL
+             -- before the commit's first pipeline (its map's own, when it has no other): those of
+             -- later commits are not the map's; among the branch's newest that went through
+             (SELECT p.id, p.iid, p.sha, c.files, u.unplaced, 1, true
+                FROM (SELECT q.id, q.iid, q.sha FROM ci_pipelines q
+                       WHERE q.project_id = $1 AND q.ref = $3 AND NOT q.tag AND NOT is_system_source(q.source)
+                         AND q.status IN ('success', 'failed')
+                         AND q.id < COALESCE((SELECT min(m.id) FROM ci_pipelines m WHERE m.project_id = $1 AND m.sha = $2), 9223372036854775807)
+                       ORDER BY q.id DESC LIMIT 200) p
+               CROSS JOIN LATERAL (SELECT count(*) AS files FROM ci_build_test_files f JOIN ci_builds b ON b.id = f.build_id
+                                    WHERE f.pipeline_id = p.id AND NOT b.retried) c
+               CROSS JOIN LATERAL (SELECT coalesce(sum(t.unplaced), 0)::bigint AS unplaced
+                                     FROM ci_build_test_reports t JOIN ci_builds b ON b.id = t.build_id
+                                    WHERE t.pipeline_id = p.id AND t.unplaced IS NOT NULL AND NOT b.retried) u
+               WHERE c.files > 0 OR u.unplaced > 0
+               ORDER BY p.id DESC LIMIT $4)
+           ) s ORDER BY rank, done DESC, id DESC LIMIT $4"#,
+        project_id,
+        sha,
+        branch,
+        limit
+    )
+    .fetch_all(e)
+    .await?
+    .into_iter()
+    .map(|r| TestSource { id: r.id, iid: r.iid, sha: r.sha, files: r.files, unplaced: r.unplaced })
+    .collect())
+}
+
+/// Each file the test reports of these pipelines (of their latest jobs) put tests in, with the
+/// first of them, by its place in `pipelines` (from 0), whose reports do.
+pub async fn test_first_named(e: impl PgExecutor<'_>, pipelines: &[i64]) -> Result<Vec<(String, usize)>> {
+    Ok(sqlx::query!(
+        r#"SELECT f.path AS "path!", min(c.n) AS "n!"
+             FROM unnest($1::bigint[]) WITH ORDINALITY AS c(id, n)
+             JOIN ci_build_test_files f ON f.pipeline_id = c.id
+             JOIN ci_builds b ON b.id = f.build_id AND NOT b.retried
+            GROUP BY f.path"#,
+        pipelines
+    )
+    .fetch_all(e)
+    .await?
+    .into_iter()
+    .filter_map(|r| Some((r.path, usize::try_from(r.n - 1).ok()?)))
+    .collect())
+}
+
+/// A job's tests in one of a pipeline's files.
+#[derive(Debug, Clone, PartialEq)]
+pub struct TestCount {
+    pub pipeline_id: i64,
+    pub path: String,
+    pub build_id: i64,
+    pub total: i64,
+    pub failed: i64,
+    pub skipped: i64,
+}
+
+/// These files, each in a pipeline whose test reports (of its latest jobs) put tests in it, the
+/// two lists side by side: each job's tests in each.
+pub async fn test_counts(e: impl PgExecutor<'_>, pipelines: &[i64], paths: &[String]) -> Result<Vec<TestCount>> {
+    Ok(sqlx::query!(
+        r#"SELECT f.pipeline_id, f.path, f.build_id, f.total::bigint AS "total!", f.failed::bigint AS "failed!", f.skipped::bigint AS "skipped!"
+             FROM unnest($1::bigint[], $2::text[]) AS w(pipeline_id, path)
+             JOIN ci_build_test_files f ON f.pipeline_id = w.pipeline_id AND f.path = w.path
+             JOIN ci_builds b ON b.id = f.build_id
+            WHERE NOT b.retried"#,
+        pipelines,
+        paths
+    )
+    .fetch_all(e)
+    .await?
+    .into_iter()
+    .map(|r| TestCount { pipeline_id: r.pipeline_id, path: r.path, build_id: r.build_id, total: r.total, failed: r.failed, skipped: r.skipped })
+    .collect())
+}
+
+/// A failing test of a pipeline in one of its files.
+#[derive(Debug, Clone)]
+pub struct TestFailure {
+    pub path: String,
+    pub job: String,
+    /// As the report kept it (suite, classname, name, status, message, output, path).
+    pub case: serde_json::Value,
+}
+
+/// The failing tests these files hold, each in its pipeline and its block (the three lists side
+/// by side), `first` at most of a block, in the pipeline's order of jobs, then the reports' (their
+/// latest jobs; the failures a report keeps, 200 at most).
+pub async fn test_failures(
+    e: impl PgExecutor<'_>,
+    pipelines: &[i64],
+    paths: &[String],
+    blocks: &[String],
+    first: i64,
+) -> Result<Vec<TestFailure>> {
+    Ok(sqlx::query!(
+        r#"SELECT path AS "path!", job AS "job!", "case" AS "case!" FROM (
+             SELECT w.path, b.name AS job, f.value AS "case", b.depth, f.n,
+                    row_number() OVER (PARTITION BY w.block ORDER BY b.depth, b.name, f.n) AS k
+               FROM ci_build_test_reports t
+               JOIN ci_builds b ON b.id = t.build_id AND NOT b.retried
+              CROSS JOIN LATERAL jsonb_array_elements(t.failures) WITH ORDINALITY AS f(value, n)
+               JOIN unnest($1::bigint[], $2::text[], $3::text[]) AS w(pipeline_id, path, block)
+                 ON w.pipeline_id = t.pipeline_id AND w.path = f.value->>'path'
+              WHERE t.pipeline_id = ANY($1) AND t.failed + t.errored > 0) x
+            WHERE k <= $4
+            ORDER BY depth, job, n"#,
+        pipelines,
+        paths,
+        blocks,
+        first
+    )
+    .fetch_all(e)
+    .await?
+    .into_iter()
+    .map(|r| TestFailure { path: r.path, job: r.job, case: r.case })
     .collect())
 }
 

@@ -11037,6 +11037,32 @@ a.chart-timeline-mark:focus-visible {
   display: block;
   margin-top: 2px;
 }
+/* its tests' line under it, then the first that failed: each opens on its message and output */
+.smart-panel section > p.smart-coverage + p.smart-coverage {
+  margin-top: 8px;
+}
+.smart-panel .smart-failures {
+  gap: 2px;
+  margin: 2px 0 4px;
+}
+.smart-panel .smart-failures li {
+  display: block;
+  padding: 3px 0;
+}
+.smart-panel .smart-failures .test-output {
+  max-height: 240px;
+}
+/* a failure: in its row's size, its class muted before its name, the icons at its first line */
+.smart-panel .smart-failures .link-btn {
+  align-items: flex-start;
+  font-size: 12.5px;
+}
+.smart-panel .smart-failures .link-btn > svg {
+  margin-top: 2px;
+}
+.smart-panel .smart-failures .test-class {
+  color: var(--text-muted);
+}
 /* a finding: its title on two lines at most, its file on one, its badge at the title's first line */
 .smart-panel .smart-findings li {
   align-items: flex-start;
