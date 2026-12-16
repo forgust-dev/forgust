@@ -1,14 +1,13 @@
 import { useState, type ReactNode } from "react";
 import { Link } from "react-router-dom";
-import { ChevronDown, CircleAlert, CircleMinus, CirclePlus, PencilLine, X, type LucideIcon } from "lucide-react";
+import { ChevronDown, CircleAlert, CirclePlus, PencilLine, X } from "lucide-react";
 import { nameOf, plural, type S } from "../../api/client";
 import { StateMark, mrLook } from "../../components/states";
-import { BlockMark, BlockName, KIND, ROLE } from "./blockMark";
-import { blockTitle } from "./blocks";
-import { andList } from "./mapWords";
+import { BlockName, ChipName, kindBefore } from "./blockMark";
+import { andList, andSome } from "./mapWords";
 import { useAskToReview } from "./mrQueries";
-import { Approved, Ask, Lines, Note, PartBody, Path, contractLines, smartTo } from "./MrSmartCard";
-import { askable, toBlock, waitedFor, type Alone, type MrSmart, type Said, type Target } from "./mrSmart";
+import { Approved, Ask, FACT, Lines, Note, PartBody, Path, contractLines, cut, smartTo } from "./MrSmartCard";
+import { askable, mayBreak, toBlock, waitedFor, type Alone, type MrSmart, type Said, type Target } from "./mrSmart";
 import type { Ctx } from "./Project";
 
 // A merge request over the Smart View's map: the sentence on top of it (what it changes, what it may
@@ -17,12 +16,13 @@ import type { Ctx } from "./Project";
 
 type Block = S["MapBlock"];
 
-const SAYS: Record<Said["kind"], { verb: string; tone: "" | "ok" | "danger" | "warn"; icon?: LucideIcon; chip: string }> = {
-  changes: { verb: "Changes", tone: "", chip: "" },
-  adds: { verb: "Adds", tone: "ok", icon: CirclePlus, chip: " new" },
-  removes: { verb: "Removes", tone: "danger", icon: CircleMinus, chip: " gone" },
-  break: { verb: "May break", tone: "warn", icon: CircleAlert, chip: " risk" },
-  data: { verb: "Deletes data in", tone: "warn", icon: CircleAlert, chip: " risk" },
+/** Each part of the sentence, and the edge of its blocks' chips. */
+const SAYS: Record<Said["kind"], { verb: string; chip: string }> = {
+  changes: { verb: "Changes", chip: "" },
+  adds: { verb: "Adds", chip: " new" },
+  removes: { verb: "Removes", chip: " gone" },
+  break: { verb: "May break", chip: " risk" },
+  data: { verb: "Deletes data in", chip: " risk" },
 };
 /** This many blocks of a kind are named; past one more, the others on asking. */
 const NAMED = 4;
@@ -61,8 +61,9 @@ export function MrSays({ m, to, said, has, chosen, select, close }: SaysProps) {
 
 function Says({ x, has, chosen, select }: { x: Said } & Pick<SaysProps, "has" | "chosen" | "select">) {
   const [all, setAll] = useState(false);
-  const { verb, tone, icon: Icon, chip } = SAYS[x.kind];
-  const shown = all || x.blocks.length <= NAMED + 1 ? x.blocks : x.blocks.slice(0, NAMED);
+  const { verb, chip } = SAYS[x.kind];
+  const { tone, icon: Icon } = FACT[x.kind];
+  const shown = cut(x.blocks, all, NAMED);
   return (
     <span className="smart-says-set">
       <span className={`smart-says-verb ${tone}`}>
@@ -70,23 +71,17 @@ function Says({ x, has, chosen, select }: { x: Said } & Pick<SaysProps, "has" | 
         {/* a database nobody is known to run */}
         {x.blocks.length ? verb : "Deletes data"}
       </span>
-      {shown.map((b) => {
-        const name = (
-          <>
-            <BlockMark b={b} />
-            <span className="block-chip-name">{blockTitle(b)}</span>
-          </>
-        );
-        return has(b.id) ? (
+      {shown.map((b) =>
+        has(b.id) ? (
           <button key={b.id} type="button" className={`block-chip${chip}`} aria-pressed={chosen === b.id} onClick={() => select(b.id)}>
-            {name}
+            <ChipName b={b} />
           </button>
         ) : (
           <span key={b.id} className={`block-chip${chip}`}>
-            {name}
+            <ChipName b={b} />
           </span>
-        );
-      })}
+        ),
+      )}
       {x.blocks.length > shown.length && (
         <button type="button" className="smart-says-more" onClick={() => setAll(true)}>
           and {x.blocks.length - shown.length} more
@@ -108,7 +103,7 @@ export function MrDoes({ ctx, m, s, b }: { ctx: Ctx; m: S["MrDetail"]; s: MrSmar
   // a file of its own, or one that says what it is or needs
   const own = x.files > 0 || isNew || x.parts.length > 0 || (!!x.alone && !x.alone.state);
   if (!own && !x.reached.length) return null;
-  const risk = x.reached.find(({ t }) => t.reads?.risk && !t.ok)?.t;
+  const risk = x.reached.some(({ t }) => mayBreak(t));
   const ok = x.reached.find(({ t }) => t.ok)?.t.ok;
   const iid = `!${m.iid}`;
   const { title, tone, icon: Icon } = isNew
@@ -177,18 +172,17 @@ export function MrDoes({ ctx, m, s, b }: { ctx: Ctx; m: S["MrDetail"]; s: MrSmar
           {of.length > 0 && <> of {andList(of.map(name))}</>}, also changed here
         </p>
       ))}
-      {ok && !risk && <Approved by={ok} />}
-      {risk && (who.length > 0 || waited.length > 0) && <Ask who={who} waited={waited} onAsk={() => askToReview(who)} />}
+      {ok && <Approved by={ok} />}
+      {who.length + waited.length > 0 && <Ask who={who} waited={waited} onAsk={() => askToReview(who)} />}
     </section>
   );
 }
 
 /** Who a change to a block reaches: what it may break, the data that goes, what it needs now. */
 function Hits({ hits, name }: { hits: Target[]; name: (b: Block) => ReactNode }) {
-  const blocks = (of: Target[]) => andList([...of.slice(0, 3).map((t) => name(t.block!)), ...(of.length > 3 ? [`${of.length - 3} more`] : [])]);
-  const reads = hits.filter((t) => t.reads);
-  const risky = reads.filter((t) => t.reads!.risk && !t.ok);
-  const fine = reads.filter((t) => !risky.includes(t));
+  const blocks = (of: Target[]) => andSome(of.map((t) => name(t.block!)), 3);
+  const risky = hits.filter(mayBreak);
+  const fine = hits.filter((t) => t.reads && !mayBreak(t));
   return (
     <>
       {risky.length > 0 && <Note care>May break {blocks(risky)}</Note>}
@@ -220,6 +214,6 @@ function Hits({ hits, name }: { hits: Target[]; name: (b: Block) => ReactNode })
 /** A block renamed, or of another kind or role. */
 function Became({ a }: { a: Alone }) {
   if (a.renamed) return <p>It was called {a.renamed}</p>;
-  const was = a.before && (a.block.kind !== a.before.kind_before ? KIND[a.before.kind_before][0] : a.before.role_before && ROLE[a.before.role_before]);
+  const was = a.before && kindBefore(a.before);
   return was ? <p>It was: {was}</p> : null;
 }

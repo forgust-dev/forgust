@@ -53,6 +53,7 @@ import { Select } from "../../components/controls";
 import { percent } from "../../components/numbers";
 import { fetchers, keys } from "../../prefetch";
 import { useProjectEvents } from "../../shell/live";
+import { useNarrow } from "../../shell/media";
 import { useSession } from "../../session";
 import { composing } from "../../shell/platform";
 import type { AssayEdit } from "./assayToml";
@@ -64,7 +65,7 @@ import { Failure } from "./ci/Tests";
 import { SeverityBadge } from "./severity";
 import { MrDoes, MrSays } from "./MrSmartMap";
 import { mrMap, useLiveUpdates, useMrBlocks, useMrSmart } from "./mrQueries";
-import { onMap, type MapMark, type MapWire, type MrSmart } from "./mrSmart";
+import { onMap, type MapMark, type MapWire, type MrSmart, type OnMap } from "./mrSmart";
 import { chapterTitle, linkKey, replay, size, stories, storyOf, type Chapter, type Event, type Step, type Told } from "./mapHistory";
 import type { Ctx } from "./Project";
 
@@ -171,13 +172,12 @@ export function SmartView({ ctx }: { ctx: Ctx }) {
   const mr = params.get("mr");
   const of = mr && /^\d+$/.test(mr) ? mr : undefined;
   const iid = of ? Number(of) : undefined;
-  const qc = useQueryClient();
   // the map, and where its blocks go: laid out with it, so that the page comes in at once
   const q = useQuery({
     queryKey: ["map", ctx.p.id, of ?? ""],
-    queryFn: async () => {
+    queryFn: async ({ client }) => {
       // a merge request's blocks may ask for its map too: one download
-      const map = iid === undefined ? api.get<S["SmartView"]>(`${ctx.base}/map`) : qc.fetchQuery({ ...mrMap(ctx, iid), staleTime: 0 });
+      const map = iid === undefined ? api.get<S["SmartView"]>(`${ctx.base}/map`) : client.fetchQuery({ ...mrMap(ctx, iid), staleTime: 0 });
       // with the blocks' logos, a chunk of their own
       const [view] = await Promise.all([map, preloadLogos()]);
       return { view, map: view.map ?? null, lay: view.map ? await plan(view.map) : null };
@@ -188,6 +188,7 @@ export function SmartView({ ctx }: { ctx: Ctx }) {
   });
   // the server says the map changed (a commit started being mapped, its map was kept, or it
   // could not be): read it again, though the page was shown before the job started
+  const qc = useQueryClient();
   useProjectEvents(ctx.p.id, (ev) => {
     if (ev.type !== "smart_view") return;
     void qc.invalidateQueries({ queryKey: ["map", ctx.p.id] });
@@ -677,8 +678,7 @@ function MapView({ ctx, gitRef, map, lay, found, words, mr, over }: MapViewProps
                   panel={details}
                   states={news?.blocks}
                   edgeStates={news?.edges}
-                  marks={on?.marks}
-                  wires={on?.wires}
+                  on={on}
                 />
               )}
               {list && found?.length === 0 && <Empty>No block has “{words.trim()}” in its name, what it is for or where it is.</Empty>}
@@ -781,9 +781,8 @@ type CanvasProps = {
    *  since the last visit. None: all there, none marked. */
   states?: Map<string, NodeState>;
   edgeStates?: Map<string, NodeState>;
-  /** What a merge request shown over the map does to each block, and the links it tells apart. */
-  marks?: Map<string, MapMark>;
-  wires?: MapWire[];
+  /** What a merge request shown over the map says there. */
+  on?: OnMap;
   /** A history's: the blocks of `fit` are brought into view only when out of it, gliding there. */
   follow?: boolean;
 };
@@ -799,7 +798,7 @@ function Canvas(props: CanvasProps) {
   );
 }
 
-function Flow({ lay, byId, jobs, waitsOn, chosen, joined, lit, fit: shown, select, room, panel, states, edgeStates, marks, wires, follow }: CanvasProps) {
+function Flow({ lay, byId, jobs, waitsOn, chosen, joined, lit, fit: shown, select, room, panel, states, edgeStates, on, follow }: CanvasProps) {
   const flow = useReactFlow();
   const arrow = useId();
   // the frame's border takes 2px; its height: the graph's, within FRAME_MIN and FRAME_MAX
@@ -812,7 +811,8 @@ function Flow({ lay, byId, jobs, waitsOn, chosen, joined, lit, fit: shown, selec
   // the minimap shows once the graph overflows the frame, beside the zoom buttons
   const corner = fitsAcross && fitsDown ? CORNER : CORNER_MAP;
   // what the panel covers of the frame's right side, unless it rises from the bottom (styles.css)
-  const side = panel && !window.matchMedia("(max-width: 900px)").matches ? PANEL + INSET : 0;
+  const narrow = useNarrow();
+  const side = panel && !narrow ? PANEL + INSET : 0;
   // where the canvas opens, read once: on the blocks of `fit`, else on the graph. A block the
   // corner's buttons would cover moves the graph right of them; a graph that fits across without
   // room for that gets the frame taller instead, the buttons below it
@@ -848,11 +848,11 @@ function Flow({ lay, byId, jobs, waitsOn, chosen, joined, lit, fit: shown, selec
             chosen: chosen === id,
             dim: !!lit && !lit.has(id),
             onSelect: () => select(id),
-            mark: marks?.get(id) ?? markOf(states?.get(id)),
+            mark: on?.marks.get(id) ?? markOf(states?.get(id)),
           },
         };
       }),
-    [lay, byId, jobs, waitsOn, chosen, lit, select, states, marks],
+    [lay, byId, jobs, waitsOn, chosen, lit, select, states, on],
   );
   const edges = useMemo<LinkEdge[]>(() => {
     const both = (l: { from: string; to: string }) => !lit || (lit.has(l.from) && lit.has(l.to));
@@ -860,7 +860,7 @@ function Flow({ lay, byId, jobs, waitsOn, chosen, joined, lit, fit: shown, selec
     // of its own (a block that reads a file of another it does not need, a link that goes)
     const told = new Map<string, MapWire>();
     const others: MapWire[] = [];
-    for (const w of wires ?? []) {
+    for (const w of on?.wires ?? []) {
       if (!lay.at.has(w.from) || !lay.at.has(w.to) || !both(w)) continue;
       const line = w.tone === "gone" ? undefined : lay.drawn.find((e) => e.from === w.from && e.to === w.to && e.kind !== "part");
       if (line && !told.has(edgeId(line))) told.set(edgeId(line), w);
@@ -885,7 +885,7 @@ function Flow({ lay, byId, jobs, waitsOn, chosen, joined, lit, fit: shown, selec
         const w = told.get(edgeId(e));
         const own = !!chosen && (e.from === chosen || e.to === chosen);
         // beside a merge request's, the chosen block's own lines stay quiet
-        const quiet = !!wires && !joined;
+        const quiet = !!on && !joined;
         const look = w ? w.tone : own || (joined && both(e)) ? (quiet ? "near" : "hl") : lit ? "dim" : "";
         return line(
           edgeId(e),
@@ -904,7 +904,7 @@ function Flow({ lay, byId, jobs, waitsOn, chosen, joined, lit, fit: shown, selec
         }),
       ),
     ];
-  }, [lay, chosen, joined, lit, byId, arrow, edgeStates, wires]);
+  }, [lay, chosen, joined, lit, byId, arrow, edgeStates, on]);
 
   // a block chosen out of sight, or under the panel: brought to the middle of what is in view. Over a
   // merge request, with those its links tie to it, and only as far as the panel covers them
@@ -913,19 +913,11 @@ function Flow({ lay, byId, jobs, waitsOn, chosen, joined, lit, fit: shown, selec
     const frame = requestAnimationFrame(() => {
       const vp = flow.getViewport();
       const free = width - side;
-      const card = (id: string) => {
-        const at = absolute(lay, id);
-        // a block holding others: its card, at the top of its frame
-        const inset = lay.holders.has(id) ? INSET : 0;
-        const left = (at.x + inset) * vp.zoom + vp.x;
-        const top = (at.y + inset) * vp.zoom + vp.y;
-        return { left, top, right: left + W * vp.zoom, bottom: top + H * vp.zoom };
-      };
-      const c = card(chosen);
-      const tied = (wires ?? []).filter((w) => w.from === chosen || w.to === chosen).flatMap((w) => [w.from, w.to]);
-      const all = [c, ...tied.filter((id) => lay.at.has(id)).map(card)];
+      const c = cardIn(lay, chosen, vp);
+      const tied = (on?.wires ?? []).filter((w) => w.from === chosen || w.to === chosen).flatMap((w) => [w.from, w.to]);
+      const all = [c, ...tied.filter((id) => lay.at.has(id)).map((id) => cardIn(lay, id, vp))];
       const covered = Math.max(...all.map((x) => x.right)) + MARGIN - free;
-      const by = wires ? Math.max(0, Math.min(covered, Math.min(...all.map((x) => x.left)) - MARGIN)) : 0;
+      const by = on ? Math.max(0, Math.min(covered, Math.min(...all.map((x) => x.left)) - MARGIN)) : 0;
       if (c.left >= by && c.top >= 0 && c.right - by <= free && c.bottom <= height) {
         if (by) void flow.setViewport({ ...vp, x: vp.x - by });
       } else {
@@ -962,7 +954,7 @@ function Flow({ lay, byId, jobs, waitsOn, chosen, joined, lit, fit: shown, selec
   }, [fitKey, lay, flow, follow, follow && width, follow && height]);
 
   return (
-    <div className={`smart-frame${wires ? " over" : ""}`} style={{ height }}>
+    <div className={`smart-frame${on ? " over" : ""}`} style={{ height }}>
       <svg className="smart-defs" aria-hidden>
         <defs>
           {["", "-hl", "-near", "-warn", "-ok", "-gone"].map((v) => (
@@ -2490,6 +2482,16 @@ function absolute(lay: Plan, id: string): { x: number; y: number } {
   return { x: o.x + p.x, y: o.y + p.y };
 }
 
+/** Where a block's card is in the frame, seen at `view`: of one holding others, at the top of its
+ *  frame. */
+function cardIn(lay: Plan, id: string, view: { x: number; y: number; zoom: number }) {
+  const at = absolute(lay, id);
+  const inset = lay.holders.has(id) ? INSET : 0;
+  const left = view.x + (at.x + inset) * view.zoom;
+  const top = view.y + (at.y + inset) * view.zoom;
+  return { left, top, right: left + W * view.zoom, bottom: top + H * view.zoom };
+}
+
 /** The view that shows the blocks of `fit` whole, in a frame `width` by `height` (its border within)
  *  whose right `side` is covered: clear of the `corner`'s buttons, no closer than it asks, else than
  *  the cards are now. */
@@ -2503,16 +2505,13 @@ function viewOf(lay: Plan, { ids, closest }: Fit, now: number, width: number, he
 }
 
 /** How far right the graph must move, opening at `at` in a frame `height` tall, for no card to
- *  be under the frame's bottom-left `corner`: 0 when none is. A holder's card is at the top of
- *  its frame; the room around what it holds may go under. */
+ *  be under the frame's bottom-left `corner`: 0 when none is. The room around what a block holds
+ *  may go under. */
 function cornerShift(lay: Plan, at: { x: number; y: number; zoom: number }, height: number, corner: { w: number; h: number }): number {
   let shift = 0;
   for (const id of lay.graph) {
-    const o = absolute(lay, id);
-    const inset = lay.holders.has(id) ? INSET : 0;
-    const left = at.x + (o.x + inset) * at.zoom;
-    const top = at.y + (o.y + inset) * at.zoom;
-    if (left < corner.w && top < height && top + H * at.zoom > height - corner.h) shift = Math.max(shift, corner.w - left);
+    const { left, top, bottom } = cardIn(lay, id, at);
+    if (left < corner.w && top < height && bottom > height - corner.h) shift = Math.max(shift, corner.w - left);
   }
   return shift;
 }

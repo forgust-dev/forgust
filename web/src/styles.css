@@ -11999,7 +11999,6 @@ a.chart-timeline-mark:focus-visible {
 .smart-does > * {
   max-width: 100%;
 }
-.smart-does > .smart-part-head,
 .smart-does > div {
   align-self: stretch;
 }
@@ -12028,7 +12027,6 @@ a.chart-timeline-mark:focus-visible {
 }
 /* from side to side of the panel, as a diff */
 .smart-panel .smart-does .map-diff {
-  display: block;
   margin: 6px -18px 0;
 }
 .smart-panel .smart-does .map-diff li {
