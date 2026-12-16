@@ -402,9 +402,22 @@ test("the Smart View maps the code into blocks and tells what each needs", async
           { action: "update", file_path: "assay.toml", content: `${assayToml}\n[[links]]\nfrom = "core"\nto = "db"\nkind = "connects"\n` },
         ],
       });
-      const mr = await api("post", `/projects/${project.id}/merge_requests`, { source_branch: "more-core", title: "More core" });
-      await mapped(head, mr.iid);
-      await page.goto(`${web}/-/merge_requests/${mr.iid}`);
+      // created in the page, which first asks for its blocks while its map is being made: an answer
+      // from before the map, that comes after it, is not what the page stays on
+      await page.route(
+        "**/merge_requests/*/blocks",
+        async (route) => {
+          const before = await route.fetch();
+          await mapped(head, Number(/merge_requests\/(\d+)/.exec(route.request().url())?.[1]));
+          await page.waitForTimeout(500);
+          await route.fulfill({ response: before });
+        },
+        { times: 1 },
+      );
+      await page.goto(`${web}/-/merge_requests/new?source=more-core&target=main`);
+      await page.getByRole("button", { name: "Create merge request" }).click();
+      await page.waitForURL(/\/merge_requests\/\d+$/);
+      const mr = { iid: Number(page.url().split("/").pop()) };
       const fact = (label: RegExp) => page.locator(".fact").filter({ has: page.locator(".fact-label", { hasText: label }) });
       // the blocks it changes, the most changed first
       await expect(fact(/^Blocks changed$/).locator(".block-chip-name")).toHaveText(["core", "core-migrations"]);

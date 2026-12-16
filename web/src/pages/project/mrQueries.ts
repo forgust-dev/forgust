@@ -1,5 +1,5 @@
 import { useMemo } from "react";
-import { queryOptions, useQuery, useQueryClient } from "@tanstack/react-query";
+import { queryOptions, useQuery, useQueryClient, type Query } from "@tanstack/react-query";
 import { api, qs, type S } from "../../api/client";
 import { useProjectEvents } from "../../shell/live";
 import { useAct } from "../../shell/toast";
@@ -18,10 +18,13 @@ export function useLiveUpdates(projectId: number) {
     // a push to a source branch arrives as a merge_request event; one to a target
     // branch only changes whether MRs can merge: refresh just their status
     if (ev.type === "push") qc.invalidateQueries({ predicate: (q) => q.queryKey[0] === "mr" && q.queryKey[1] === projectId && q.queryKey[3] === "status" });
-    // a Smart View map came in (or its job failed): the blocks a merge request changes are read from it
+    // a Smart View map came in (or its job failed): the blocks a merge request changes are read from
+    // it. A first read still running (a merge request just created) starts again: invalidateQueries
+    // would let it end, on an answer from before the map
     if (ev.type === "smart_view") {
       qc.invalidateQueries({ queryKey: ["mr-map", projectId] });
-      qc.invalidateQueries({ predicate: (q) => q.queryKey[0] === "mr" && q.queryKey[1] === projectId && q.queryKey[3] === "blocks" });
+      const blocks = { predicate: (q: Query) => q.queryKey[0] === "mr" && q.queryKey[1] === projectId && q.queryKey[3] === "blocks" };
+      void qc.cancelQueries(blocks).then(() => qc.invalidateQueries(blocks));
     }
   });
 }
