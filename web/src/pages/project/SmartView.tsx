@@ -563,11 +563,12 @@ function MapView({ ctx, gitRef, map, lay, found, words, mr, over }: MapViewProps
       history={read?.head ? { told: told?.of.get(chosen) ?? [], since: told?.since, start: read.start, open: setAt } : undefined}
     />
   ) : null;
-  // a phone's list keeps only the blocks found, else those a merge request does something to; so do
-  // the blocks linked to none, under the canvas
+  // a phone's list keeps only the blocks found, else those a merge request does something to
   const marked = !found && on?.marks.size ? on.marks : null;
-  const shown = (b: Block) => (found && list ? found.includes(b.id) : !marked || marked.has(b.id));
-  const loose = lay.loose.filter((id) => shown(byId.get(id)!));
+  const shown = (b: Block) => (found ? found.includes(b.id) : !marked || marked.has(b.id));
+  // the blocks linked to none, under the canvas: over a merge request, those it is about (the one
+  // whose last link it takes away too)
+  const loose = lay.loose.filter((id) => !!found || !about || about.has(id));
   const alone = map.blocks.filter(solo).length;
   // a phone's list: what each needs, what uses it and what holds it, since no line shows it
   const counts = (id: string) => {
