@@ -30,6 +30,24 @@ pub fn planned_job(b: &Build) -> Option<PlannedJob> {
     b.spec.get(SPEC_KEY).and_then(|v| PlannedJob::deserialize(v).ok())
 }
 
+/// A planned job as its definition holds it: its checkouts name no commit (filled in by
+/// [`runner_job`]), so the jobs of a workflow share their definitions from commit to commit.
+fn without_commit(job: &PlannedJob) -> PlannedJob {
+    let mut job = job.clone();
+    for c in checkouts(&mut job.steps) {
+        c.sha.clear();
+        c.git_ref.clear();
+    }
+    job
+}
+
+fn checkouts(steps: &mut [forgust_runner_protocol::job::Step]) -> impl Iterator<Item = &mut forgust_runner_protocol::job::Checkout> {
+    steps.iter_mut().filter_map(|s| match &mut s.kind {
+        forgust_runner_protocol::job::StepKind::Checkout(c) => Some(c),
+        _ => None,
+    })
+}
+
 /// One field of a build's planned job, read without the rest (job lists
 /// read a few fields of every job).
 pub fn planned_field<'a>(b: &'a Build, field: &str) -> Option<&'a serde_json::Value> {
@@ -520,7 +538,7 @@ async fn insert(
     if let Ok(jobs) = &planned {
         let depth = depths(jobs);
         for (job, depth) in jobs.iter().zip(depth) {
-            let spec = serde_json::json!({ SPEC_KEY: job });
+            let spec = serde_json::json!({ SPEC_KEY: without_commit(job) });
             // a column per depth in `needs` (pages group jobs by `depth`)
             let id = forgust_db::ci::insert_build(
                 &mut *tx,
@@ -755,6 +773,12 @@ pub async fn runner_job(
     let needs = if planned.needs.is_empty() { Default::default() } else { needs_of(state, build, &builds, &planned.needs).await? };
     let mut job =
         planned.into_job(JobId(build.id), pipeline.id, ProjectRef { id: project.id, path: project.full_path.clone() }, token.to_owned());
+    // the pipeline's commit, which its definition leaves out
+    let git_ref = if pipeline.tag { GitRef::Tag(pipeline.git_ref.clone()) } else { GitRef::Branch(pipeline.git_ref.clone()) };
+    for c in checkouts(&mut job.steps) {
+        c.sha.clone_from(&pipeline.sha);
+        c.git_ref = git_ref.full();
+    }
     // the runner's own limit may have shortened it at claim time
     job.timeout_secs = u64::try_from(build.timeout_secs).unwrap_or(job.timeout_secs);
     job.env = env;

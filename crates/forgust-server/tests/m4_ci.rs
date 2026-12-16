@@ -931,6 +931,17 @@ async fn job_definitions_are_stored_once(pool: sqlx::PgPool) {
         assert_eq!(greeting, Some("hello"), "{}", b.name);
     }
 
+    // a new commit adds no definition either: its jobs check it out all the same
+    push_files(&f.srv, &f.srv.work_dir("ci"), "olivia", "acme/platform/api", "main", &[("NOTES.md", "notes\n")], "notes").await;
+    let sha = must(git(&f.srv.work_dir("ci"), &["rev-parse", "HEAD"]).await);
+    assert_eq!((count(jobs).await, count(definitions).await), (10, 3), "the same workflow at another commit");
+    let mut runner = new_runner(&f, json!({ "description": "scripted" })).await;
+    let job = runner.next_where(&f.srv, |j| j.get("CI_COMMIT_SHA").as_deref() == Some(sha.as_str())).await;
+    let checkout = job.checkout().expect("a checkout");
+    assert_eq!((checkout.sha.as_str(), checkout.git_ref.as_str()), (sha.as_str(), "refs/heads/main"));
+    job.complete(&f.srv, &[], Outcome::Success).await;
+    runner.stop().await;
+
     // a project's definitions go with it
     let (s, b) = f.owner.delete(&format!("/api/v1/projects/{}", f.project)).await;
     assert!(s < 300, "{s} {b}");
