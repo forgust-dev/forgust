@@ -1,5 +1,5 @@
 import { useMemo } from "react";
-import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useQuery, useQueryClient, type QueryClient } from "@tanstack/react-query";
 import { api, qs, type S } from "../../api/client";
 import { awaiting } from "../../components/ui";
 import { useAct } from "../../shell/toast";
@@ -22,17 +22,35 @@ export function useMrAct(ctx: Ctx, iid: number) {
 const headOf = (m: S["MrDetail"] | undefined) => m?.versions.reduce<S["MrDetail"]["versions"][number] | undefined>((a, v) => (!a || v.version > a.version ? v : a), undefined)?.head_sha;
 
 /** A merge request's blocks of the Smart View, at its latest version: one query for its Blocks
- *  fact, the Smart View's card and its merge box. After a push, the last answer stays while the
- *  next one comes: what is on the page (a comment being written) is not taken away by a loader. */
+ *  fact, the Smart View's card and its merge box. After a push or the merge, the last answer stays
+ *  while the next one comes, and what it said of the changes until a job mapped the new commit: what
+ *  is on the page (a comment being written) is not taken away by a loader, nor moved twice. */
 export function useMrBlocks(ctx: Ctx, m: S["MrDetail"] | undefined) {
+  const qc = useQueryClient();
   const head = headOf(m);
   return useQuery({
     queryKey: ["mr", ctx.p.id, m?.iid, "blocks", head],
-    queryFn: () => api.get<S["MrBlocks"]>(`/projects/${ctx.p.id}/merge_requests/${m!.iid}/blocks`),
+    queryFn: async () => {
+      const mb = await api.get<S["MrBlocks"]>(`/projects/${ctx.p.id}/merge_requests/${m!.iid}/blocks`);
+      const last = lastSaid(qc, ctx, m!.iid);
+      // none yet (just merged), or the same map saying less than it did: it is not this version's
+      const behind = !mb.changes || (mb.commit === last?.commit && !compared(mb) && compared(last));
+      return last && mb.commit && behind ? { ...mb, changes: last.changes, readers: last.readers } : mb;
+    },
     enabled: ctx.p.can_read_code && !!head,
     staleTime: 60_000,
     placeholderData: ofTheSame(ctx, m),
   });
+}
+
+/** Whether an answer says what becomes of the contracts and the databases: what a map's job compares
+ *  for the version it maps, and the server tells for that one only. */
+const compared = (mb: S["MrBlocks"]) => !!mb.changes && mb.changes.contracts.length + mb.changes.migrations.length > 0;
+
+/** The last answer that told what a merge request changes, at whichever version. */
+function lastSaid(qc: QueryClient, ctx: Ctx, iid: number): S["MrBlocks"] | undefined {
+  const answers = qc.getQueryCache().findAll({ queryKey: ["mr", ctx.p.id, iid, "blocks"] }).filter((q) => q.queryKey.length === 5 && !!(q.state.data as S["MrBlocks"] | undefined)?.changes);
+  return answers.sort((a, b) => b.state.dataUpdatedAt - a.state.dataUpdatedAt)[0]?.state.data as S["MrBlocks"] | undefined;
 }
 
 /** The last answer to the same question about the same merge request, at another version. */
