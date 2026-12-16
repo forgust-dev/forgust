@@ -1,7 +1,7 @@
 import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { Link } from "react-router-dom";
 import { Boxes, ChevronDown, CircleAlert, CircleCheck, CircleMinus, CirclePlus, Clock3, Database, FileBraces, PencilLine, UserRoundPlus } from "lucide-react";
-import { api, listAnd, plural, qs, type S } from "../../api/client";
+import { api, plural, qs, type S } from "../../api/client";
 import { PathCode } from "../../components/ui";
 import { BlockFaces, BlockMark, BlockName, Faces, KIND, ROLE, kindAndRole } from "./blockMark";
 import { blockTitle, experts } from "./blocks";
@@ -591,21 +591,21 @@ export function SmartCard({ ctx, m, said }: { ctx: Ctx; m: S["MrDetail"]; said?:
     if (!who.length && !waited.length) return null;
     return (
       <div className="map-do">
-        {who.length ? (
+        {waited.length ? (
+          <>
+            <Faces people={experts(t.block, 99).filter((p) => p.username && waited.includes(p.username))} />
+            <span className="map-wait">
+              <Clock3 size={13} aria-hidden />
+              Waiting for {waited.map((u) => `@${u}`).join(" or ")}
+            </span>
+          </>
+        ) : (
           <>
             <Faces people={who} />
             <button className="btn small" onClick={() => act(() => api.put(`/projects/${ctx.p.id}/merge_requests/${m.iid}`, { reviewer_ids: [...m.reviewers.map((r) => r.id), ...who.map((u) => u.id)] }), "Asked to review")}>
               <UserRoundPlus size={13} aria-hidden />
               Ask {who.map((u) => `@${u.username}`).join(", ")} to review
             </button>
-          </>
-        ) : (
-          <>
-            <Faces people={experts(t.block, 99).filter((p) => p.username && waited.includes(p.username))} />
-            <span className="map-wait">
-              <Clock3 size={13} aria-hidden />
-              {listAnd(waited.map((u) => `@${u}`))} asked to review
-            </span>
           </>
         )}
       </div>

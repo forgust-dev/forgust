@@ -18,6 +18,7 @@ import { usePref } from "../../shell/theme";
 import { useAct, useToast } from "../../shell/toast";
 import { useConfirm } from "../../shell/dialog";
 import { useCiLive, useProjectEvents } from "../../shell/live";
+import { useNarrow } from "../../shell/media";
 import { PagedDiff, lineKey, type Coverage, type LineKey, type NewComment, type Review } from "./Diff";
 import { CommitList, CommitRow } from "./History";
 import { useSignatures } from "./Signatures";
@@ -312,6 +313,7 @@ export function MergeRequestPage({ ctx, iid, tab }: { ctx: Ctx; iid: number; tab
   const base = `${ctx.web}/-/merge_requests/${iid}`;
   const nav = useNavigate();
   const [panel, setPanel] = usePref("mr.panel", true);
+  const narrow = useNarrow();
   const [editing, setEditing] = useState(false);
   return (
     <Q q={q}>
@@ -320,6 +322,10 @@ export function MergeRequestPage({ ctx, iid, tab }: { ctx: Ctx; iid: number; tab
         const v = m.versions[0];
         const canEdit = m.can_edit && m.state !== "merged";
         const aside = panel && tab === "overview";
+        // what it does to the Smart View's blocks comes before what it says of itself; in one
+        // column, the details first, right under what the merge box says of it
+        const under = aside && narrow;
+        const card = <SmartCard ctx={ctx} m={m} said={under && m.state === "opened"} />;
         return (
           <div className="stack" style={{ gap: 0 }}>
             <header className="mr-head">
@@ -391,11 +397,11 @@ export function MergeRequestPage({ ctx, iid, tab }: { ctx: Ctx; iid: number; tab
             {/* readiness and details belong to the overview; commits and changes get the full width */}
             <div className={`mr-layout ${aside ? "with-panel" : ""} ${tab === "diffs" ? "wide" : ""}`}>
               <div className="mr-main">
-                {tab === "overview" && <Overview ctx={ctx} m={m} editing={editing && canEdit} setEditing={setEditing} />}
+                {tab === "overview" && <Overview ctx={ctx} m={m} card={!under && card} editing={editing && canEdit} setEditing={setEditing} />}
                 {tab === "commits" && <MrCommits ctx={ctx} iid={iid} />}
                 {tab === "diffs" && <Changes ctx={ctx} m={m} />}
               </div>
-              {aside && <MrAside ctx={ctx} m={m} />}
+              {aside && <MrAside ctx={ctx} m={m} card={under && card} />}
             </div>
           </div>
         );
@@ -434,7 +440,7 @@ function useMrPipelines(ctx: Ctx, m: S["MrDetail"]) {
   });
 }
 
-function Overview({ ctx, m, editing, setEditing }: { ctx: Ctx; m: S["MrDetail"]; editing: boolean; setEditing: (e: boolean) => void }) {
+function Overview({ ctx, m, card, editing, setEditing }: { ctx: Ctx; m: S["MrDetail"]; card: ReactNode; editing: boolean; setEditing: (e: boolean) => void }) {
   const notes = useNotes(ctx, m.iid);
   const qc = useQueryClient();
   const refresh = () => qc.invalidateQueries({ queryKey: ["mr", ctx.p.id, m.iid] });
@@ -442,6 +448,7 @@ function Overview({ ctx, m, editing, setEditing }: { ctx: Ctx; m: S["MrDetail"];
   return (
     <div className="stack" style={{ gap: 28 }}>
       <StackMap ctx={ctx} m={m} />
+      {card}
       {editing ? (
         <EditMr
           projectId={ctx.p.id}
@@ -458,7 +465,6 @@ function Overview({ ctx, m, editing, setEditing }: { ctx: Ctx; m: S["MrDetail"];
         </section>
       )}
       <ReactionBar base={path} />
-      <SmartCard ctx={ctx} m={m} />
       <MrTestSummary ctx={ctx} iid={m.iid} />
       <MrCoverage ctx={ctx} iid={m.iid} target={m.target_branch} />
       <MrSecurity ctx={ctx} iid={m.iid} />
@@ -467,14 +473,15 @@ function Overview({ ctx, m, editing, setEditing }: { ctx: Ctx; m: S["MrDetail"];
   );
 }
 
-/** Right column: merge readiness (open MRs) or outcome, then facts and actions. */
-function MrAside({ ctx, m }: { ctx: Ctx; m: S["MrDetail"] }) {
+/** Right column: merge readiness (open MRs) or outcome, then facts and actions; `card`, what goes
+ *  under the first. */
+function MrAside({ ctx, m, card }: { ctx: Ctx; m: S["MrDetail"]; card: ReactNode }) {
   const path = `/projects/${ctx.p.id}/merge_requests/${m.iid}`;
   const act = useMrAct(ctx, m.iid);
   return (
     <aside className="mr-aside" aria-label="Merge request details">
       {m.state === "opened" ? (
-        <Readiness ctx={ctx} m={m} />
+        <Readiness ctx={ctx} m={m} card={card} />
       ) : (
         <section className="mr-card">
           <h2 className="mr-card-title">{m.state === "merged" ? "Merged" : "Closed"}</h2>
@@ -496,6 +503,7 @@ function MrAside({ ctx, m }: { ctx: Ctx; m: S["MrDetail"] }) {
           </p>
         </section>
       )}
+      {m.state !== "opened" && card}
       <section className="mr-facts">
         <div className="fact">
           <span className="fact-label">Approvals</span>
@@ -789,8 +797,8 @@ const METHODS: { value: S["MergeMethod"]; label: string }[] = [
   { value: "fast_forward", label: "FF" },
 ];
 
-/** What stands between this MR and a merge, and the merge itself. */
-function Readiness({ ctx, m }: { ctx: Ctx; m: S["MrDetail"] }) {
+/** What stands between this MR and a merge, and the merge itself; `card`, between the two. */
+function Readiness({ ctx, m, card }: { ctx: Ctx; m: S["MrDetail"]; card: ReactNode }) {
   const qc = useQueryClient();
   const toast = useToast();
   const path = `/projects/${ctx.p.id}/merge_requests/${m.iid}`;
@@ -917,6 +925,7 @@ function Readiness({ ctx, m }: { ctx: Ctx; m: S["MrDetail"] }) {
                   </ul>
                 )}
               </section>
+              {card}
               {m.auto_merge_user ? (
                 <div className="auto-merge-on">
                   <Clock3 size={15} />

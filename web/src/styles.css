@@ -5073,8 +5073,8 @@ kbd {
 .map-fact .map-fact-count {
   color: var(--text);
 }
-.map-fact .block-name:not(:first-child),
-.mr-card-title .block-name {
+/* a logo after a word: a little more than a space */
+.map-fact > span > span + span > .block-name {
   margin-left: 3px;
 }
 .map-open {
@@ -5220,10 +5220,11 @@ kbd {
   height: 20px;
 }
 /* a file of no block; a database's data */
-.smart-mark.map-file {
+.smart-mark.map-file,
+.smart-mark.map-data {
   color: var(--text-faint);
 }
-.smart-mark.map-data {
+.risk .smart-mark.map-data {
   color: var(--warn);
 }
 .map-tile-words {

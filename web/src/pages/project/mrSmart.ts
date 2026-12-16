@@ -292,12 +292,14 @@ export function drawing(s: MrSmart): Drawing {
 export const offered = (mb: S["MrBlocks"] | undefined, co: S["CodeOwners"] | undefined): { owners: boolean; people: S["UserBrief"][] } =>
   co?.sections.some((x) => x.owners.length > 0) ? { owners: true, people: co.suggested_reviewers } : { owners: false, people: mb?.suggested_reviewers ?? [] };
 
-/** Who to name for each block it may break, beside the button that asks them: a person once, and
- *  not those the details panel offers (`already`, by id). */
+/** Who to name for each block it may break, beside the button that asks them: a person once, not
+ *  those the details panel offers (`already`, by id), nor who is asked by now (the answer that
+ *  suggests them comes after the one that says so). */
 export function asksFor(s: MrSmart, d: Drawing, already: Iterable<number>): Map<string, S["UserBrief"][]> {
   const seen = new Set(already);
-  return new Map(d.groups.flatMap((g) => g.targets).flatMap((t) => (t.reads?.risk && !t.ok && t.block ? [[t.key, (s.asks.get(t.block.id) ?? []).filter((u) => !seen.has(u.id) && !!seen.add(u.id))]] : [])));
+  const free = (u: S["UserBrief"]) => !s.asked.has(u.username.toLowerCase()) && !seen.has(u.id) && !!seen.add(u.id);
+  return new Map(d.groups.flatMap((g) => g.targets).flatMap((t) => (t.reads?.risk && !t.ok && t.block ? [[t.key, (s.asks.get(t.block.id) ?? []).filter(free)]] : [])));
 }
 
-/** Who knows a block and is asked to review already, by username. */
+/** Who knows a block and is asked to review already, by username: one of them is enough. */
 export const waitedFor = (s: MrSmart, b: Block) => experts(b, 99).flatMap((p) => (p.username && s.asked.has(p.username.toLowerCase()) ? [p.username] : []));
