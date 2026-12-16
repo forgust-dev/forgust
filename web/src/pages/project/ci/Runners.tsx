@@ -55,7 +55,7 @@ export function MachineLine({ m }: { m: S["MachineDto"] }) {
   );
 }
 
-function RegisterHelp({ token }: { token: string }) {
+export function RegisterHelp({ token }: { token: string }) {
   const url = window.location.origin;
   const image = "ghcr.io/forgust-dev/forgust-runner";
   const cmd = `docker run --rm -v forgust-runner:/etc/forgust-runner ${image} \\\n  register --url ${url} --token ${token}\n\ndocker run -d --name forgust-runner --restart unless-stopped --stop-timeout 3600 \\\n  -v /var/run/docker.sock:/var/run/docker.sock \\\n  -v forgust-runner:/etc/forgust-runner ${image}`;
@@ -86,7 +86,7 @@ function RunnerFields({ form, setForm }: { form: RunnerForm; setForm: (f: Runner
       <Field label="Tags" hint="Comma-separated; jobs with these tags can run here">
         <input value={form.tags} {...AS_TYPED} onChange={(e) => setForm({ ...form, tags: e.target.value })} placeholder="docker, linux" />
       </Field>
-      <Field label="Maximum job timeout" hint="In minutes, at least 10; jobs that ask for longer stop then. Empty: the project's timeout">
+      <Field label="Maximum job timeout" hint="In minutes, at least 10; jobs that ask for longer stop then. Empty: each job's own timeout">
         <input type="number" min={10} value={form.timeout} onChange={(e) => setForm({ ...form, timeout: e.target.value })} placeholder="none" style={{ maxWidth: 140 }} />
       </Field>
       <div className="row wrap" style={{ gap: 18 }}>
@@ -207,7 +207,25 @@ export function useRunnerActions(onChanged: () => void, onDeleted?: () => void) 
       toast.error(e);
     }
   };
-  return { pause, remove };
+  /** A new token, shown once; the runner's machine loses its key and must register again. */
+  const resetToken = async (r: S["RunnerDto"]): Promise<string | null> => {
+    const ok = await confirm({
+      title: `Reset the token of runner #${r.id}?`,
+      body: "Its machine is disconnected and its key stops working: register it again with the new token. Its jobs in progress fail.",
+      action: "Reset token",
+      danger: true,
+    });
+    if (!ok) return null;
+    try {
+      const t = await api.post<S["NewRunnerToken"]>(`/runners/${r.id}/reset_token`, {});
+      onChanged();
+      return t.token;
+    } catch (e) {
+      toast.error(e);
+      return null;
+    }
+  };
+  return { pause, remove, resetToken };
 }
 
 /** Runners at one level: `list` and `create` are API paths. */

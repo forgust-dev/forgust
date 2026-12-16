@@ -62,8 +62,7 @@ async fn built_in_renovate_runs_as_a_bot_of_the_project(pool: sqlx::PgPool) {
     let (s, b) = owner
         .put(
             &format!("/api/v1/projects/{project}/ci/settings"),
-            json!({ "instance_runners_enabled": false, "default_timeout_secs": 3600, "default_git_depth": 20,
-                    "only_merge_if_pipeline_succeeds": false, "job_token_scope_enabled": true }),
+            json!({ "instance_runners_enabled": false, "only_merge_if_pipeline_succeeds": false, "job_token_scope_enabled": true }),
         )
         .await;
     assert_eq!(s, 200, "{b}");

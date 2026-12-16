@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT DISTINCT ON (sha) sha, status, iid FROM ci_pipelines WHERE project_id = $1 AND sha = ANY ($2) AND NOT is_system_source(source)\n         ORDER BY sha, id DESC",
+  "query": "SELECT DISTINCT ON (sha, coalesce(workflow_file, '')) sha, status, iid, id\n             FROM ci_pipelines WHERE project_id = $1 AND sha = ANY ($2) AND NOT is_system_source(source)\n            ORDER BY sha, coalesce(workflow_file, ''), id DESC",
   "describe": {
     "columns": [
       {
@@ -35,6 +35,17 @@
             "name": "iid"
           }
         }
+      },
+      {
+        "ordinal": 3,
+        "name": "id",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "ci_pipelines",
+            "name": "id"
+          }
+        }
       }
     ],
     "parameters": {
@@ -46,8 +57,9 @@
     "nullable": [
       false,
       false,
+      false,
       false
     ]
   },
-  "hash": "13693e17c86f5ab9720d2d817f6d1fc1bdc33a9963fc1996ad00d9272d20fa65"
+  "hash": "1c6d6e284a5703b8f518d56694a8e4a5739fe95422bba748fedf89c7b2f9bba4"
 }

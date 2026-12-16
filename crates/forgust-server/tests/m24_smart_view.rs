@@ -837,7 +837,7 @@ async fn each_block_has_its_coverage_and_its_findings(pool: sqlx::PgPool) {
     let base = format!("/api/v1/projects/{p}/repository/map/ci");
     assert_eq!(
         owner.ok_get(&base).await,
-        json!({ "commit": "", "coverage": null, "tests": null, "findings": null }),
+        json!({ "commit": "", "pipelines": [], "coverage": null, "tests": null, "findings": null }),
         "no map: nothing to tell"
     );
 
@@ -994,6 +994,254 @@ async fn each_block_has_its_coverage_and_its_findings(pool: sqlx::PgPool) {
     // who cannot read the code sees none of it
     let other = srv.user("mallory", false).await;
     assert_eq!(other.get(&base).await.0, 404);
+}
+
+/// Each block's jobs as they last ran: every workflow has its own pipeline, and a job runs only
+/// when its paths change. By their workflow's file and their key, whatever they are called: two
+/// workflows have a `test`, one of them a matrix with a `name:`.
+#[sqlx::test(migrator = "forgust_db::MIGRATOR")]
+async fn each_block_has_its_jobs_last_run(pool: sqlx::PgPool) {
+    let srv = TestServer::start(pool).await;
+    let owner = srv.user("olivia", false).await;
+    let (_org, _sub, p) = org_project(&owner).await;
+    let work = srv.work_dir("block-jobs");
+    must(git(&work, &["init", "-q", "-b", "main"]).await);
+    let ci = |toolchains: &str| {
+        format!(
+            "name: Everything\non: push\ndefaults: {{ image: alpine }}\njobs:\n  \
+             test:\n    name: Tests on ${{{{ matrix.toolchain }}}}\n    matrix: {{ toolchain: [{toolchains}] }}\n    paths: [\"crates/core/**\"]\n    steps: [{{ run: cargo test }}]\n  \
+             web:\n    paths: [\"web/**\"]\n    steps: [{{ run: npm test }}]\n"
+        )
+    };
+    let api = "on:\n  push: { paths: [\"crates/api/**\"] }\ndefaults: { image: alpine }\njobs:\n  test:\n    steps: [{ run: cargo test -p api }]\n";
+    let write = |path: &str, text: &str| {
+        std::fs::create_dir_all(work.join(path).parent().unwrap()).unwrap();
+        std::fs::write(work.join(path), text).unwrap();
+    };
+    write("Cargo.toml", "[workspace]\nmembers = [\"crates/*\"]\n");
+    write("crates/api/Cargo.toml", "[package]\nname = \"api\"\n");
+    write("crates/core/Cargo.toml", "[package]\nname = \"core\"\n");
+    write("web/package.json", "{\"name\": \"web\"}\n");
+    write(".forgust/workflows/ci.yml", &ci("stable, beta"));
+    write(".forgust/workflows/api.yml", api);
+    // another forge's, which runs no job here
+    write(".github/workflows/site.yml", "on:\n  push:\n    paths: [\"web/**\"]\njobs:\n  deploy:\n    runs-on: ubuntu-latest\n");
+    // a job named as its pipeline names it
+    write("assay.toml", "[blocks.web]\njobs = [\"Tests on beta\"]\n");
+    must(git(&work, &["add", "."]).await);
+    must(git(&work, &["commit", "-q", "-m", "first"]).await);
+    let url = srv.http_url("olivia", "acme/platform/api");
+    must(git(&work, &["push", "-q", &url, "main"]).await);
+    wait_jobs(&srv.state).await;
+    let first = must(git(&work, &["rev-parse", "HEAD"]).await).trim().to_string();
+
+    let admin = srv.user("root", true).await;
+    let mut maps = instance_runner(&srv, &admin, &["maps"], false).await;
+    admin.ok_put("/api/v1/admin/smart_view", json!({ "enabled": true, "image": "", "tags": ["maps"], "timeout_secs": 300 })).await;
+    owner.ok_put(&format!("/api/v1/projects/{p}/smart_view"), json!({ "enabled": true })).await;
+    run_map_job(&srv, &mut maps, &work).await;
+
+    let map = owner.ok_get(&format!("/api/v1/projects/{p}/repository/map")).await;
+    let jobs_of = |id: &str| map["map"]["blocks"].as_array().unwrap().iter().find(|b| b["id"] == id).unwrap()["jobs"].clone();
+    assert_eq!(jobs_of("api"), json!(["api/test"]), "{map}");
+    assert_eq!(jobs_of("core"), json!(["ci/test"]));
+    assert_eq!(jobs_of("web"), json!(["ci/web", "site/deploy", "Tests on beta"]));
+
+    // (workflow, commit, pipeline's status, [(block's name of the job, its name, status)])
+    let base = format!("/api/v1/projects/{p}/repository/map/ci");
+    type Run = (String, String, String, Vec<(String, String, String)>);
+    let runs = |ci: &Value| -> Vec<Run> {
+        let text = |v: &Value| v.as_str().unwrap().to_string();
+        let job = |j: &Value| (text(&j["job"]), text(&j["name"]), text(&j["status"]));
+        ci["pipelines"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|p| {
+                let mut jobs: Vec<_> = p["jobs"].as_array().unwrap().iter().map(job).collect();
+                jobs.sort();
+                (text(&p["workflow"]), text(&p["commit"]), text(&p["status"]), jobs)
+            })
+            .collect()
+    };
+    let run = |workflow: &str, commit: &str, status: &str, jobs: &[(&str, &str, &str)]| -> Run {
+        let jobs = jobs.iter().map(|(j, n, s)| (j.to_string(), n.to_string(), s.to_string())).collect();
+        (workflow.to_string(), commit.to_string(), status.to_string(), jobs)
+    };
+    let sorted = |mut r: Vec<Run>| {
+        r.sort();
+        r
+    };
+    // they wait for a runner
+    let waiting = owner.ok_get(&base).await;
+    assert_eq!(waiting["pipelines"].as_array().unwrap().len(), 2, "{waiting}");
+    assert!(runs(&waiting).iter().flat_map(|r| &r.3).all(|j| j.2 == "pending"), "{waiting}");
+
+    // the first push runs them all; the matrix's beta fails
+    let mut runner = project_runner_of(&srv, &owner, p, &[], true).await;
+    for _ in 0..4 {
+        let job = runner.next().await;
+        let ok = job.job.name != "Tests on beta";
+        job.complete(&srv, &[], if ok { Outcome::Success } else { Outcome::Failed }).await;
+    }
+    let ci_first = [
+        ("Tests on beta", "Tests on beta", "failed"),
+        ("ci/test", "Tests on beta", "failed"),
+        ("ci/test", "Tests on stable", "success"),
+        ("ci/web", "web", "success"),
+    ];
+    let now = owner.ok_get(&base).await;
+    assert_eq!(now["commit"], first.as_str());
+    assert_eq!(
+        sorted(runs(&now)),
+        [run("Everything", &first, "failed", &ci_first), run("api", &first, "success", &[("api/test", "test", "success")])],
+        "site/deploy never ran: {now}"
+    );
+    assert!(now["pipelines"][0]["jobs"][0]["duration"].is_number(), "{now}");
+
+    // a commit that changes the web alone runs its job alone: the others keep their last run
+    write("web/index.html", "<p>\n");
+    must(git(&work, &["add", "."]).await);
+    must(git(&work, &["commit", "-q", "-m", "web"]).await);
+    must(git(&work, &["push", "-q", &url, "main"]).await);
+    wait_jobs(&srv.state).await;
+    run_map_job(&srv, &mut maps, &work).await;
+    let job = runner.next().await;
+    assert_eq!(job.job.name, "web");
+    let second = job.get("CI_COMMIT_SHA").unwrap();
+    job.complete(&srv, &[], Outcome::Failed).await;
+    let now = owner.ok_get(&base).await;
+    assert_eq!(now["commit"], second.as_str());
+    let newest = runs(&now).remove(0);
+    assert_eq!(newest, run("Everything", &second, "failed", &[("ci/web", "web", "failed")]), "the newest first: {now}");
+    assert_eq!(
+        sorted(runs(&now).split_off(1)),
+        [run("Everything", &first, "failed", &ci_first[..3]), run("api", &first, "success", &[("api/test", "test", "success")])],
+        "{now}"
+    );
+
+    // the matrix loses a value: its job is no longer there, though an earlier pipeline ran it
+    write(".forgust/workflows/ci.yml", &ci("stable"));
+    write("crates/core/src/lib.rs", "pub fn run() {}\n");
+    must(git(&work, &["add", "."]).await);
+    must(git(&work, &["commit", "-q", "-m", "core"]).await);
+    must(git(&work, &["push", "-q", &url, "main"]).await);
+    wait_jobs(&srv.state).await;
+    run_map_job(&srv, &mut maps, &work).await;
+    let job = runner.next().await;
+    assert_eq!(job.job.name, "Tests on stable");
+    let third = job.get("CI_COMMIT_SHA").unwrap();
+    job.complete(&srv, &[], Outcome::Success).await;
+    let now = owner.ok_get(&base).await;
+    assert_eq!(
+        sorted(runs(&now)),
+        sorted(vec![
+            run("Everything", &third, "success", &[("ci/test", "Tests on stable", "success")]),
+            run("Everything", &second, "failed", &[("ci/web", "web", "failed")]),
+            run("api", &first, "success", &[("api/test", "test", "success")]),
+        ]),
+        "{now}"
+    );
+
+    let api_first = run("api", &first, "success", &[("api/test", "test", "success")]);
+
+    // a job that did not run on the commit (canceled, as one whose `needs` failed is skipped)
+    // is as it last went through: the matrix's beta, and the web
+    let both = ci("stable, beta");
+    let files =
+        [(".forgust/workflows/ci.yml", both.as_str()), ("crates/core/src/lib.rs", "pub fn run() { }\n"), ("web/index.html", "<p>4\n")];
+    push_files(&srv, &work, "olivia", "acme/platform/api", "main", &files, "core and web").await;
+    let fourth = must(git(&work, &["rev-parse", "HEAD"]).await);
+    run_map_job(&srv, &mut maps, &work).await;
+    cancel(&srv, &owner, p, &fourth, "main", &["Tests on beta", "web"]).await;
+    let job = runner.next().await;
+    assert_eq!(job.job.name, "Tests on stable");
+    job.complete(&srv, &[], Outcome::Success).await;
+    let now = owner.ok_get(&base).await;
+    assert_eq!(now["commit"], fourth.as_str());
+    let fourth_run = runs(&now).remove(0);
+    assert_eq!(fourth_run.3, [("ci/test".to_string(), "Tests on stable".to_string(), "success".to_string())], "{now}");
+    assert_eq!(
+        sorted(runs(&now)),
+        sorted(vec![
+            fourth_run.clone(),
+            run("Everything", &second, "failed", &[("ci/web", "web", "failed")]),
+            run("Everything", &first, "failed", &ci_first[..2]),
+            api_first.clone(),
+        ]),
+        "{now}"
+    );
+
+    // and in a pipeline before the commit's: the matrix's beta canceled there is as it last went through
+    push_files(&srv, &work, "olivia", "acme/platform/api", "main", &[("web/index.html", "<p>5\n")], "web").await;
+    let fifth = must(git(&work, &["rev-parse", "HEAD"]).await);
+    run_map_job(&srv, &mut maps, &work).await;
+    let job = runner.next().await;
+    assert_eq!(job.job.name, "web");
+    job.complete(&srv, &[], Outcome::Success).await;
+    let now = owner.ok_get(&base).await;
+    assert_eq!(now["commit"], fifth.as_str());
+    assert_eq!(
+        sorted(runs(&now)),
+        sorted(vec![
+            run("Everything", &fifth, "success", &[("ci/web", "web", "success")]),
+            fourth_run,
+            run("Everything", &first, "failed", &ci_first[..2]),
+            api_first.clone(),
+        ]),
+        "{now}"
+    );
+
+    // a commit that ran on another branch first, then lands after its parent: the branch's
+    // pipeline of the parent, though newer than the other branch's, is before it
+    commit_file(&work, "crates/api/src/lib.rs", "pub fn serve() {}\n", "api").await;
+    let parent = must(git(&work, &["rev-parse", "HEAD"]).await);
+    push_files(&srv, &work, "olivia", "acme/platform/api", "feature", &[("web/index.html", "<p>6\n")], "web on api").await;
+    let landed = must(git(&work, &["rev-parse", "HEAD"]).await);
+    cancel(&srv, &owner, p, &landed, "feature", &[]).await;
+    must(git(&work, &["checkout", "-q", "--detach", &parent]).await);
+    must(git(&work, &["push", "-q", &url, "HEAD:refs/heads/main"]).await);
+    wait_jobs(&srv.state).await;
+    run_map_job(&srv, &mut maps, &work).await;
+    let job = runner.next().await;
+    assert_eq!((job.job.name.as_str(), job.get("CI_COMMIT_SHA").unwrap()), ("test", parent.clone()));
+    job.complete(&srv, &[], Outcome::Failed).await;
+    must(git(&work, &["checkout", "-q", "main"]).await);
+    must(git(&work, &["push", "-q", &url, "main"]).await);
+    wait_jobs(&srv.state).await;
+    run_map_job(&srv, &mut maps, &work).await;
+    let job = runner.next().await;
+    assert_eq!((job.job.name.as_str(), job.get("CI_COMMIT_SHA").unwrap()), ("web", landed.clone()));
+    job.complete(&srv, &[], Outcome::Success).await;
+    let now = owner.ok_get(&base).await;
+    assert_eq!(now["commit"], landed.as_str());
+    let api = runs(&now).into_iter().find(|r| r.0 == "api");
+    assert_eq!(api, Some(run("api", &parent, "failed", &[("api/test", "test", "failed")])), "{now}");
+}
+
+/// Cancel the jobs named `names` (all when none) of the commit's pipelines on `git_ref` that have
+/// not ended, and wait until the server is done with them (a runner given one says it stopped).
+async fn cancel(srv: &TestServer, owner: &Client, p: i64, sha: &str, git_ref: &str, names: &[&str]) {
+    let names: Vec<String> = names.iter().map(|n| n.to_string()).collect();
+    let ids: Vec<i64> = sqlx::query_scalar(
+        "SELECT b.id FROM ci_builds b JOIN ci_pipelines pl ON pl.id = b.pipeline_id
+          WHERE pl.project_id = $1 AND pl.sha = $2 AND pl.ref = $3 AND NOT is_system_source(pl.source) AND b.status NOT IN ('success', 'failed', 'canceled', 'skipped')
+            AND (cardinality($4::text[]) = 0 OR b.name = ANY ($4))",
+    )
+    .bind(p)
+    .bind(sha)
+    .bind(git_ref)
+    .bind(&names)
+    .fetch_all(&srv.state.db)
+    .await
+    .unwrap();
+    assert!(!ids.is_empty() && (names.is_empty() || ids.len() == names.len()), "pending {names:?} of {sha} on {git_ref}: {ids:?}");
+    for id in &ids {
+        owner.ok_post(&format!("/api/v1/projects/{p}/jobs/{id}/cancel"), json!({})).await;
+    }
+    for id in &ids {
+        job_settled(srv, *id).await;
+    }
 }
 
 /// What the test reports say of each block: a test is in the block of the file it is written in,

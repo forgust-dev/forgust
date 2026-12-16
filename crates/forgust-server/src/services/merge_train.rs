@@ -119,12 +119,17 @@ async fn note(state: &AppState, mr_id: i64, user_id: Option<i64>, body: &str) {
     }
 }
 
-/// A car leaves: its pipeline stops, and the train behind it is rebuilt.
+/// The pipelines of a car's train commit that still run (one per workflow).
+async fn unfinished(state: &AppState, car: &Car) -> anyhow::Result<Vec<i64>> {
+    let pipelines = tdb::car_pipelines(&state.db, car).await?;
+    Ok(pipelines.into_iter().filter(|(_, s)| !crate::ci::pipeline::is_complete(s)).map(|(id, _)| id).collect())
+}
+
+/// A car leaves: its pipelines stop, and the train behind it is rebuilt.
 async fn leave(state: &AppState, p: &Project, car: &Car, user_id: Option<i64>, why: &str) -> anyhow::Result<()> {
+    let running = unfinished(state, car).await?;
     tdb::remove(&state.db, car.merge_request_id).await?;
-    if let Some(pid) = car.pipeline_id
-        && car.pipeline_status.as_deref().is_some_and(|s| !crate::ci::pipeline::is_complete(s))
-    {
+    for pid in running {
         crate::ci::pipeline::cancel(state, pid).await?;
     }
     let _ = state.storage.delete_ref(p.id, &train_ref(car.iid), None).await;
@@ -156,11 +161,7 @@ pub async fn refresh(state: &AppState, p: &Project, target: &str) -> anyhow::Res
             if m.state != "opened" {
                 tdb::remove(&mut *tx, m.id).await?;
                 // what it tested will not merge
-                if let Some(old) = car.pipeline_id
-                    && car.pipeline_status.as_deref().is_some_and(|s| !crate::ci::pipeline::is_complete(s))
-                {
-                    stale_pipelines.push(old);
-                }
+                stale_pipelines.extend(unfinished(state, &car).await?);
                 continue;
             }
             let Some(head) = state.storage.resolve(p.id, &format!("refs/heads/{}", m.source_branch)).await? else {
@@ -263,11 +264,7 @@ async fn start_car_pipeline(
     commit: &str,
 ) -> anyhow::Result<Option<i64>> {
     state.storage.update_ref(p.id, &train_ref(m.iid), commit, None).await?;
-    if let Some(old) = car.pipeline_id
-        && car.pipeline_status.as_deref().is_some_and(|s| !crate::ci::pipeline::is_complete(s))
-    {
-        stale_pipelines.push(old);
-    }
+    stale_pipelines.extend(unfinished(state, car).await?);
     let created = crate::ci::pipeline::create(
         state,
         crate::ci::pipeline::Trigger {
@@ -277,8 +274,8 @@ async fn start_car_pipeline(
         },
     )
     .await?;
-    // with several workflows, the train follows the first one's pipeline
-    // until merge checks wait for every pipeline of the commit
+    // the car keeps the first; with several workflows, it waits for the
+    // pipeline of each (`Car::pipeline_status` combines them)
     Ok(created.id())
 }
 
@@ -360,8 +357,8 @@ async fn merge_ready(state: &AppState, p: &Project, target: &str) -> anyhow::Res
     }
 }
 
-/// A pipeline's status changed: a train car that passed may merge; one that
-/// failed leaves.
+/// A pipeline's status changed: a train car whose pipelines all passed may
+/// merge; one whose pipeline failed leaves.
 pub async fn pipeline_changed(state: &AppState, pipeline_id: i64, status: &str) -> anyhow::Result<()> {
     if !crate::ci::pipeline::is_complete(status) {
         return Ok(());
@@ -374,38 +371,46 @@ pub async fn pipeline_changed(state: &AppState, pipeline_id: i64, status: &str) 
             return Ok(());
         }
         let Some(p) = forgust_db::projects::find(&state.db, pl.project_id).await?.filter(|p| !p.archived()) else { return Ok(()) };
-        if status == "success" {
-            let mut targets: Vec<String> = tdb::cars(&state.db, p.id, None).await?.into_iter().map(|c| c.target_branch).collect();
-            targets.dedup();
-            for target in targets {
-                try_merge(state, &p, &target).await?;
-            }
-            return Ok(());
-        }
         for car in tdb::cars(&state.db, p.id, None).await? {
             if car.pipeline_id.is_some() || car.head_sha.as_deref() != Some(pl.sha.as_str()) {
                 continue;
             }
             let Some(m) = mrdb::find_by_id(&state.db, car.merge_request_id).await? else { continue };
-            if pl.merge_request_id == Some(m.id) || (pl.merge_request_id.is_none() && !pl.tag && pl.git_ref == m.source_branch) {
-                let why = format!("removed this merge request from the merge train: its pipeline {status}");
-                leave(state, &p, &car, None, &why).await?;
-                // leaving rebuilt the train: other cars are read again next time
-                return Ok(());
+            if !(pl.merge_request_id == Some(m.id) || (pl.merge_request_id.is_none() && !pl.tag && pl.git_ref == m.source_branch)) {
+                continue;
             }
+            // every workflow's pipeline of its head counts, as for the merge check
+            let ci = forgust_db::ci::ci_for_merge_request(&state.db, p.id, &pl.sha, m.id).await?;
+            match ci.as_ref().map(|c| c.status.as_str()) {
+                Some("success") => try_merge(state, &p, &car.target_branch).await?,
+                Some(s) if crate::ci::pipeline::is_complete(s) => {
+                    let why = format!("removed this merge request from the merge train: its pipeline {s}");
+                    leave(state, &p, &car, None, &why).await?;
+                }
+                _ => continue,
+            }
+            // merging or leaving rebuilt the train: other cars are read again next time
+            return Ok(());
         }
         return Ok(());
     };
     // an archived project's trains stand still: no merge, no car leaves
     let Some(p) = forgust_db::projects::find(&state.db, project_id).await?.filter(|p| !p.archived()) else { return Ok(()) };
-    if status == "success" {
-        return try_merge(state, &p, &target).await;
-    }
+    let Some(pl) = forgust_db::ci::pipeline(&state.db, pipeline_id).await? else { return Ok(()) };
     let cars = tdb::cars(&state.db, project_id, Some(&target)).await?;
-    if let Some(car) = cars.into_iter().find(|c| c.pipeline_id == Some(pipeline_id)) {
-        leave(state, &p, &car, None, &format!("removed this merge request from the merge train: its pipeline {status}")).await?;
+    let Some(car) =
+        cars.into_iter().find(|c| Some(c.merge_request_id) == pl.merge_request_id && c.train_sha.as_deref() == Some(pl.sha.as_str()))
+    else {
+        return Ok(());
+    };
+    // every workflow's pipeline of the train commit counts
+    match car.pipeline_status.as_deref() {
+        Some("success") => try_merge(state, &p, &target).await,
+        Some(s) if crate::ci::pipeline::is_complete(s) => {
+            leave(state, &p, &car, None, &format!("removed this merge request from the merge train: its pipeline {s}")).await
+        }
+        _ => Ok(()),
     }
-    Ok(())
 }
 
 /// After a push: trains of the project follow their targets and sources.

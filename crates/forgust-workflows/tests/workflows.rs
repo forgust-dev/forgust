@@ -358,12 +358,16 @@ jobs:
     after:
       - run: echo ${{ job.status }}
         if: steps.v.outcome == 'failure'
+      - run: ./collect-logs.sh
+        if: failure()
+      - run: ./report.sh
+        if: success()
 "#);
     let jobs = plan(&wf, &push("main")).unwrap_or_else(|e| panic!("{e}"));
     let j = &jobs[0];
     // what the server knows is filled in; a variable with a runtime part is the agent's
     assert_eq!(j.env.iter().map(|e| (e.name.as_str(), e.value.as_str())).collect::<Vec<_>>(), [("WHERE", "main")]);
-    let [_, v, echo, stopped, after] = j.steps.as_slice() else { panic!("{:?}", j.steps) };
+    let [_, v, echo, stopped, after, on_failure, on_success] = j.steps.as_slice() else { panic!("{:?}", j.steps) };
     let token = StepVar { name: "TOKEN".into(), value: Text::Parts(vec![Piece::Expr("secrets.TOKEN".into())]) };
     assert_eq!(j.runtime_env, [token]);
     assert!(v.env.is_empty());
@@ -387,6 +391,9 @@ jobs:
     assert_eq!((echo.when, echo.condition.as_deref()), (When::Success, Some("steps.v.outputs.version != ''")));
     assert_eq!(stopped.condition.as_deref(), Some("${{ cancelled() }}"));
     assert_eq!((after.when, after.condition.as_deref()), (When::Always, Some("steps.v.outcome == 'failure'")));
+    // a status call picks the job's outcome an `after:` step is for
+    assert_eq!((on_failure.when, on_failure.condition.as_deref()), (When::Failure, None));
+    assert_eq!((on_success.when, on_success.condition.as_deref()), (When::Success, None));
 
     // checked when the pipeline is created
     let bad = |steps: &str| {

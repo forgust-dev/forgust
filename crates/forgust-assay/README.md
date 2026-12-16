@@ -29,17 +29,18 @@ docker run --rm -v "$PWD:/repo" ghcr.io/forgust-dev/forgust-assay:0.12.0
 
 Forgust's Smart View runs it by itself: a project that turns the Smart View on (Settings > Automation) has each new commit of its default branch and of its open merge requests mapped by a job of Forgust's, on the instance's runners, that runs `assay report` in this image and uploads what it writes (`assay-report.json`: the map, which of its paths are files, who opted out) as the job's `smart_view` report. The server keeps the latest map of each and shows it; an administrator sets the image and the runners' tags (Admin > Smart View, or `[smart_view]` in the config file).
 
-A job of your own, on Forgust or GitLab, that keeps the page of the map. The whole history tells who knows each block: a shallow clone only knows its last commits.
+A workflow of your own that keeps the page of the map, `.forgust/workflows/smart-view.yml`. The whole history (`depth: 0`; `GIT_DEPTH: 0` on GitLab) tells who knows each block: a shallow clone only knows its last commits.
 
 ```yaml
-smart-view:
-  image: ghcr.io/forgust-dev/forgust-assay:0.12.0
-  variables:
-    GIT_DEPTH: 0
-  script:
-    - assay view -o smart-view.html
-  artifacts:
-    paths: [smart-view.html]
+on: push
+jobs:
+  map:
+    image: ghcr.io/forgust-dev/forgust-assay:0.12.0
+    checkout: { depth: 0 }
+    steps:
+      - run: assay view -o smart-view.html
+    artifacts:
+      paths: [smart-view.html]
 ```
 
 ## What it finds
@@ -58,7 +59,7 @@ smart-view:
 | `ansible` | a role (`roles/<name>/`, with its `tasks/main.yml` or `meta/main.yml`), a collection (`galaxy.yml`), the playbooks around roles (the folder of `ansible.cfg`, else the one holding `roles/`) | its folder |
 | `terraform` | a folder of `.tf` (or `.tofu`) files: a module | its folder |
 | `pulumi` | a `Pulumi.yaml`: it stands for the package its folder makes (`package.json`, `pyproject.toml`, `go.mod`) | its folder |
-| `ci` | `.gitlab-ci.yml`, `.github/workflows/`, and other CI configurations | those files |
+| `ci` | `.forgust/workflows/`, `.gitlab-ci.yml`, `.github/workflows/`, and other CI configurations | those files |
 | `docs` | the top-level `docs/` folder | that folder |
 
 A file belongs to the block with the deepest root holding it; the rest is reported as in no block. Left out of every map: `fixtures`, `testdata`, `examples`, `vendor`, `node_modules`, `third_party` and `.terraform` folders and the `.sqlx` cache, plus what assay.toml excludes. A block's `role` (`web`, `api`, `cli`, `library`, `database`, `cache`, `queue`, `search`, `storage`, `mail`) is a guess from its manifest (what it depends on, a binary, what it exports, a library chart) or its image (an Ansible role, from its name: `postgres` is a `database`); without a clue, it has none. Its `description` is its manifest's (a package's, a chart's, a Pulumi project's, an Ansible role's `meta/main.yml`, an image's `org.opencontainers.image.description` label) or assay.toml's.
@@ -74,7 +75,7 @@ Links go from the block that needs to the one needed:
 | `connects` | a guess (`certainty: inferred`): a service's environment names another as a host (`postgres://app@db:5432`); assay.toml confirms it by declaring it with `kind = "connects"` |
 | `calls` | declared in assay.toml |
 
-People: who changed each block within the last year of git history (`.mailmap` applied, bots left out, one person per name or address), its CODEOWNERS owners and assay.toml's referents; someone `[people] exclude` names, by one of their names or addresses, is left out under all of them. `bus_factor` is how many people made at least a fifth of its recent commits: 1, one person knows it; 0, no one did, so six people or more share it. CI jobs come with the blocks their `rules:changes` (GitLab, forgust; `extends` followed) or workflow `paths` filters (GitHub, Forgejo) name; a folder of charts or modules (`deploy/helm/**`) gives a job to each.
+People: who changed each block within the last year of git history (`.mailmap` applied, bots left out, one person per name or address), its CODEOWNERS owners and assay.toml's referents; someone `[people] exclude` names, by one of their names or addresses, is left out under all of them. `bus_factor` is how many people made at least a fifth of its recent commits: 1, one person knows it; 0, no one did, so six people or more share it. CI jobs come with the blocks their path filter names: a workflow job's own `paths` (Forgust), else its workflow's (Forgust, GitHub, Forgejo), or `rules:changes` (GitLab; `extends` followed); a folder of charts or modules (`deploy/helm/**`) gives a job to each. A workflow's job is `ci/test`: its file's name, then its key in it, since two workflows may each have a `test`. assay.toml's `jobs` may leave the file out: `rust-*` is also `ci/rust-test`.
 
 ## Contracts
 
@@ -178,4 +179,4 @@ docker build -f crates/forgust-assay/Dockerfile -t forgust-assay:local .
 
 CI builds the image on main when what it is built from changes, and checks that it maps a clone of another user's, as its user.
 
-The integration tests write small repositories (a Cargo workspace, an npm one, Dockerfiles, compose services, a GitLab CI, CODEOWNERS, assay.toml; charts, Kustomize, manifests, Ansible, Terraform and Pulumi deploying the images) with a git history, and map them; then map the same one as a forge hands it over, and smaller ones for what assay.toml corrects and for the roles assay guesses.
+The integration tests write small repositories (a Cargo workspace, an npm one, Dockerfiles, compose services, a GitLab CI, Forgust's workflows, CODEOWNERS, assay.toml; charts, Kustomize, manifests, Ansible, Terraform and Pulumi deploying the images) with a git history, and map them; then map the same one as a forge hands it over, and smaller ones for what assay.toml corrects and for the roles assay guesses.

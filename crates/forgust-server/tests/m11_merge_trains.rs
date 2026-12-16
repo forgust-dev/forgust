@@ -53,12 +53,11 @@ async fn merge_trains_merge_in_order_and_drop_failures(pool: sqlx::PgPool) {
     push_ci(&srv, &work, REPO, CI, "sha1").await;
     let url = srv.http_url("olivia", REPO);
     let settings = |trains: bool| {
-        json!({ "instance_runners_enabled": true, "default_timeout_secs": 3600, "default_git_depth": 20,
-                "only_merge_if_pipeline_succeeds": true, "job_token_scope_enabled": true, "auto_cancel_redundant": false,
+        json!({ "instance_runners_enabled": true, "only_merge_if_pipeline_succeeds": true, "job_token_scope_enabled": true, "auto_cancel_redundant": false,
                 "merge_trains_enabled": trains })
     };
     let (s, body) = owner
-        .put(&format!("/api/v1/projects/{project}/ci/settings"), json!({ "only_merge_if_pipeline_succeeds": false, "merge_trains_enabled": true, "instance_runners_enabled": true, "default_timeout_secs": 3600, "default_git_depth": 20, "job_token_scope_enabled": true }))
+        .put(&format!("/api/v1/projects/{project}/ci/settings"), json!({ "only_merge_if_pipeline_succeeds": false, "merge_trains_enabled": true, "instance_runners_enabled": true, "job_token_scope_enabled": true }))
         .await;
     assert_eq!(s, 400, "trains need pipelines to succeed: {body}");
     let (s, body) = owner.put(&format!("/api/v1/projects/{project}/ci/settings"), settings(true)).await;
@@ -274,8 +273,7 @@ async fn a_car_without_a_train_pipeline_waits_for_the_branch_pipeline(pool: sqlx
     let (s, body) = owner
         .put(
             &format!("/api/v1/projects/{project}/ci/settings"),
-            json!({ "instance_runners_enabled": true, "default_timeout_secs": 3600, "default_git_depth": 20,
-                    "only_merge_if_pipeline_succeeds": true, "job_token_scope_enabled": true, "merge_trains_enabled": true }),
+            json!({ "instance_runners_enabled": true, "only_merge_if_pipeline_succeeds": true, "job_token_scope_enabled": true, "merge_trains_enabled": true }),
         )
         .await;
     assert_eq!(s, 200, "{body}");
@@ -344,8 +342,7 @@ async fn closing_a_car_takes_it_off_the_train(pool: sqlx::PgPool) {
     let (s, body) = owner
         .put(
             &format!("/api/v1/projects/{project}/ci/settings"),
-            json!({ "instance_runners_enabled": true, "default_timeout_secs": 3600, "default_git_depth": 20,
-                    "only_merge_if_pipeline_succeeds": true, "job_token_scope_enabled": true, "auto_cancel_redundant": false,
+            json!({ "instance_runners_enabled": true, "only_merge_if_pipeline_succeeds": true, "job_token_scope_enabled": true, "auto_cancel_redundant": false,
                     "merge_trains_enabled": true }),
         )
         .await;
@@ -388,4 +385,65 @@ async fn closing_a_car_takes_it_off_the_train(pool: sqlx::PgPool) {
     let files = must(git(&work, &["ls-tree", "--name-only", "FETCH_HEAD"]).await);
     assert!(files.lines().any(|f| f == "b.txt") && !files.lines().any(|f| f == "a.txt"), "{files}");
     assert!(srv.state.storage.resolve(project, "refs/heads/b").await.unwrap().is_some(), "its source branch was kept");
+}
+
+/// With several workflows, a commit's CI is every workflow's pipeline: the
+/// merge check and the train wait for each of them.
+#[sqlx::test(migrator = "forgust_db::MIGRATOR")]
+async fn every_workflow_must_pass(pool: sqlx::PgPool) {
+    let srv = TestServer::start(pool).await;
+    let owner = srv.user("olivia", false).await;
+    let (_org, _sub, project) = org_project(&owner).await;
+    let mut runner = project_runner_of(&srv, &owner, project, &[], true).await;
+    let work = srv.work_dir("wf");
+    push_ci(&srv, &work, REPO, CI, "sha1").await;
+    let url = srv.http_url("olivia", REPO);
+    let lint = "on: merge_request\njobs:\n  lint: { image: alpine, steps: [{ run: make lint }] }\n";
+    commit_file(&work, ".forgust/workflows/lint.yml", lint, "add lint").await;
+    must(git(&work, &["push", "-q", &url, "main"]).await);
+    owner
+        .ok_put(
+            &format!("/api/v1/projects/{project}/ci/settings"),
+            json!({ "instance_runners_enabled": true, "only_merge_if_pipeline_succeeds": true, "job_token_scope_enabled": true,
+                    "auto_cancel_redundant": false, "merge_trains_enabled": true }),
+        )
+        .await;
+    must(git(&work, &["checkout", "-q", "-b", "a", "main"]).await);
+    commit_file(&work, "a.txt", "a\n", "add a").await;
+    must(git(&work, &["push", "-q", &url, "a"]).await);
+    wait_jobs(&srv.state).await;
+    owner.ok_post(&format!("/api/v1/projects/{project}/merge_requests"), json!({ "source_branch": "a", "title": "Add a" })).await;
+    let mrp = format!("/api/v1/projects/{project}/merge_requests/1");
+    let pipeline_blocker = |status: &serde_json::Value| {
+        status["blockers"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter_map(|b| b.as_str())
+            .find(|b| b.starts_with("the pipeline must succeed"))
+            .map(str::to_owned)
+    };
+
+    // the merge request's own pipelines: one per workflow
+    let not_train = |j: &RunningJob| j.value("CI_MERGE_REQUEST_EVENT_TYPE") != Some("merge_train");
+    let first = runner.next_where(&srv, not_train).await;
+    let second = runner.next_where(&srv, not_train).await;
+    let mut names = [first.job.name.clone(), second.job.name.clone()];
+    names.sort();
+    assert_eq!(names, ["lint", "test"]);
+    first.complete(&srv, &[], Outcome::Success).await;
+    let blocker = pipeline_blocker(&owner.ok_get(&format!("{mrp}/merge_status")).await);
+    assert!(blocker.is_some(), "one workflow passed, the other still runs");
+    second.complete(&srv, &[], Outcome::Success).await;
+    assert_eq!(pipeline_blocker(&owner.ok_get(&format!("{mrp}/merge_status")).await), None, "both passed");
+
+    // on the train, the car merges once both train pipelines passed
+    owner.ok_post(&format!("{mrp}/merge_train"), json!({})).await;
+    let is_train = |j: &RunningJob| j.value("CI_MERGE_REQUEST_EVENT_TYPE") == Some("merge_train");
+    let t1 = runner.next_where(&srv, is_train).await;
+    let t2 = runner.next_where(&srv, is_train).await;
+    t1.complete(&srv, &[], Outcome::Success).await;
+    assert_eq!(owner.ok_get(&mrp).await["state"], "opened", "the other workflow's train pipeline still runs");
+    t2.complete(&srv, &[], Outcome::Success).await;
+    assert_eq!(owner.ok_get(&mrp).await["state"], "merged");
 }

@@ -23,15 +23,40 @@ test("the Smart View maps the code into blocks and tells what each needs", async
     "compose.yml": "services:\n  app:\n    build: .\n    depends_on: [db]\n  db:\n    image: postgres:17\n",
     "README.md": "# Map\n",
   });
-  // what the CI says of each block: the server's answer, with coverage, tests and findings put in
-  // (the server's reading of real reports is the integration tests'), for the map shown: api's
-  // from a pipeline of its commit, core's from an earlier one
+  // what the CI says of each block: the server's answer, with jobs, coverage, tests and findings
+  // put in (the server's reading of real pipelines and reports is the integration tests'), for the
+  // map shown: api's from a pipeline of its commit, core's from an earlier one
   await page.route("**/repository/map/ci**", async (route) => {
     const real = await (await route.fetch()).json();
     const finding = (id: number, severity: string, title: string, file: string) => ({ id, severity, title, file });
     await route.fulfill({
       json: {
         ...real,
+        // api's: a workflow's matrix, and another workflow's job from an earlier commit, its paths
+        // unchanged since; its third job is another forge's, which never runs here
+        pipelines: real.commit
+          ? [
+              {
+                iid: 7,
+                workflow: "ci",
+                commit: real.commit,
+                status: "failed",
+                created_at: new Date().toISOString(),
+                jobs: [
+                  { job: "ci/test", id: 71, name: "Tests on stable", status: "success", allow_failure: false, duration: 62 },
+                  { job: "ci/test", id: 72, name: "Tests on beta", status: "failed", allow_failure: false, duration: 8 },
+                ],
+              },
+              {
+                iid: 5,
+                workflow: "api",
+                commit: "e".repeat(40),
+                status: "failed",
+                created_at: new Date(Date.now() - 86_400_000).toISOString(),
+                jobs: [{ job: "api/test", id: 51, name: "test", status: "success", allow_failure: false, duration: 12 }],
+              },
+            ]
+          : [],
         coverage: real.commit
           ? {
               blocks: [
@@ -233,6 +258,15 @@ test("the Smart View maps the code into blocks and tells what each needs", async
     await expect(failure).toHaveAttribute("aria-expanded", "true");
     await expect(checks.locator(".test-output")).toHaveText("assertion failed\n\nleft: 1\nright: 2");
     await expect(checks).toContainText("1 more failing in pipeline #7");
+    // its jobs, under the pipeline that last ran each: the matrix's two, the other workflow's from an
+    // earlier commit, then the one that has not run here
+    await expect(checks.locator(".smart-count")).toHaveText("4");
+    await expect(checks.getByRole("link", { name: "Tests on beta" })).toHaveAttribute("href", `${web}/-/jobs/72`);
+    await expect(checks.locator(".smart-from")).toContainText([/^From pipeline #7 \(ci\) · failed · /, /^From pipeline #5 \(api\), of an earlier commit · failed on other jobs · /]);
+    await expect(checks.locator("li").filter({ hasText: "site/deploy" })).toContainText("not run on this branch");
+    // a job that failed lights its block, and what depends on it waits
+    await expect(panel.getByRole("button", { name: "CI failed" })).toBeVisible();
+    await expect(card("image").getByLabel("Waits on api")).toBeAttached();
     // the open findings in its files, the most severe first, each opening on the Security page
     const findings = panel.locator("section").filter({ has: page.getByRole("heading", { name: /^Findings/ }) });
     await expect(findings.locator(".smart-count")).toHaveText("4");

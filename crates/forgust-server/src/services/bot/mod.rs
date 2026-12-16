@@ -671,15 +671,21 @@ impl Ctx<'_> {
                 }
                 let head = state.storage.resolve(p.id, &format!("refs/heads/{}", m.source_branch)).await?;
                 let Some(head) = head else { return refused(format!("source branch `{}` no longer exists", m.source_branch)) };
-                let Some((id, _)) = forgust_db::ci::latest_for_sha(&state.db, p.id, &head, m.id).await? else {
+                let Some(ci) = forgust_db::ci::ci_for_merge_request(&state.db, p.id, &head, m.id).await? else {
                     return refused("no pipeline ran for the latest commit");
                 };
-                let pipeline = forgust_db::ci::pipeline(&state.db, id).await?.ok_or(ApiError::NotFound)?;
-                if !crate::ci::may_run(state, principal, p, &pipeline.git_ref, pipeline.tag).await? {
-                    return refused("you cannot run pipelines for this ref");
+                // the failed jobs of every workflow's pipeline of the head
+                let mut retried = 0;
+                for id in ci.pipeline_ids {
+                    let pipeline = forgust_db::ci::pipeline(&state.db, id).await?.ok_or(ApiError::NotFound)?;
+                    if !crate::ci::may_run(state, principal, p, &pipeline.git_ref, pipeline.tag).await? {
+                        return refused("you cannot run pipelines for this ref");
+                    }
+                    retried +=
+                        crate::ci::pipeline::retry_failed(state, pipeline.id, Some(self.user.id)).await.map_err(ApiError::Internal)?;
                 }
-                if crate::ci::pipeline::retry_failed(state, pipeline.id, Some(self.user.id)).await.map_err(ApiError::Internal)? == 0 {
-                    return refused(format!("pipeline #{} has no failed job to run again (it is {})", pipeline.iid, pipeline.status));
+                if retried == 0 {
+                    return refused(format!("the pipelines of the latest commit have no failed job to run again (they are {})", ci.status));
                 }
             }
             _ => unreachable!("only the commands that run as the commenter"),

@@ -256,7 +256,7 @@ async fn junit_reports_in_pipelines_and_merge_requests(pool: sqlx::PgPool) {
     let s = f.owner.ok_get(&format!("/api/v1/projects/{}/merge_requests/1/test_summary", f.project)).await;
     assert_eq!(s["head"]["failed"], 1, "{s}");
     assert_eq!(s["base"]["failed"], 1);
-    assert_eq!(s["base_pipeline_iid"], 1);
+    assert_eq!(s["base_pipeline_iids"], json!([1]));
     assert_eq!(s["new_failures"].as_array().unwrap().len(), 1);
     assert_eq!(s["new_failures"][0]["case"]["name"], "adds");
     assert_eq!(s["existing_failures"], json!([]));
@@ -278,6 +278,54 @@ async fn junit_reports_in_pipelines_and_merge_requests(pool: sqlx::PgPool) {
     let last = list.as_array().unwrap().iter().map(|p| p["iid"].as_i64().unwrap()).max().unwrap();
     let t = f.owner.ok_get(&format!("/api/v1/projects/{}/pipelines/{last}/test_report", f.project)).await;
     assert!(t["jobs"][0]["error"].is_string() || t["total"] == 0, "{t}");
+}
+
+/// With several workflows, a merge request's test summary reads each one's
+/// newest pipeline, on its head and on its target.
+#[sqlx::test(migrator = "forgust_db::MIGRATOR")]
+async fn test_summary_of_every_workflow(pool: sqlx::PgPool) {
+    let workflow = |job: &str| {
+        format!(
+            "on: push\ndefaults: {{ image: alpine }}\njobs:\n  {job}:\n    steps: [{{ run: make {job} }}]\n    artifacts: {{ reports: {{ junit: t.xml }} }}\n"
+        )
+    };
+    let f = fixture(pool, &workflow("unit"), |_, _| async {}).await;
+    let mut runner = project_runner_of(&f.srv, &f.owner, f.project, &[], true).await;
+    let url = f.srv.http_url("olivia", "acme/platform/api");
+    runner.next().await.complete(&f.srv, &[("junit", junit(&[("adds", true)]).as_bytes())], Outcome::Success).await;
+
+    // main: a second workflow, whose `login` fails
+    commit_file(&f.work, ".forgust/workflows/e2e.yml", &workflow("e2e"), "e2e").await;
+    must(git(&f.work, &["push", "-q", &url, "main"]).await);
+    let report = |j: &RunningJob, fixed: bool| {
+        if j.job.name == "e2e" { junit(&[("login", fixed)]) } else { junit(&[("adds", true)]) }
+    };
+    for _ in 0..2 {
+        let j = runner.next().await;
+        let (r, outcome) = (report(&j, false), if j.job.name == "e2e" { Outcome::Failed } else { Outcome::Success });
+        j.complete(&f.srv, &[("junit", r.as_bytes())], outcome).await;
+    }
+    wait_jobs(&f.srv.state).await;
+
+    // a merge request fixes `login`
+    must(git(&f.work, &["checkout", "-q", "-b", "topic"]).await);
+    commit_file(&f.work, "t.txt", "t\n", "topic").await;
+    must(git(&f.work, &["push", "-q", &url, "topic"]).await);
+    wait_jobs(&f.srv.state).await;
+    f.owner.ok_post(&format!("/api/v1/projects/{}/merge_requests", f.project), json!({ "source_branch": "topic", "title": "Topic" })).await;
+    for _ in 0..2 {
+        let j = runner.next().await;
+        let r = report(&j, true);
+        j.complete(&f.srv, &[("junit", r.as_bytes())], Outcome::Success).await;
+    }
+    wait_jobs(&f.srv.state).await;
+    let s = f.owner.ok_get(&format!("/api/v1/projects/{}/merge_requests/1/test_summary", f.project)).await;
+    assert_eq!(s["head_pipeline_iids"].as_array().unwrap().len(), 2, "{s}");
+    assert_eq!((s["head"]["total"].as_i64(), s["head"]["failed"].as_i64()), (Some(2), Some(0)), "{s}");
+    assert_eq!(s["base_pipeline_iids"].as_array().unwrap().len(), 2, "{s}");
+    assert_eq!(s["base"]["failed"], 1, "{s}");
+    assert_eq!(s["new_failures"], json!([]));
+    assert_eq!(s["resolved"], json!(["cart::login"]));
 }
 
 #[sqlx::test(migrator = "forgust_db::MIGRATOR")]
