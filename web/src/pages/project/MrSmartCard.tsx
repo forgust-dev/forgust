@@ -117,8 +117,8 @@ function elements(k: S["MapContractChange"], list: S["MapContractElement"][], mo
     text: (
       <>
         {e.kind === "schema" && <i>{TYPES_WORD[k.kind]} </i>}
-        {/* a nested name breaks after its dots, a route after its slashes */}
-        {e.kind === "operation" ? <PathCode text={e.name} /> : <PathCode text={(e.schema ? `${e.schema}.${e.name}` : e.name).replace(" = ", " = ")} at="." />}
+        {/* a nested name breaks after its dots, never inside a field's number; a route after its slashes */}
+        {e.kind === "operation" ? <PathCode text={e.name} /> : <PathCode text={(e.schema ? `${e.schema}.${e.name}` : e.name).replace(" = ", "\u00a0=\u00a0")} at="." />}
       </>
     ),
   });
