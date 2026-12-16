@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT id, git_ref, sha, pipeline_id, state, error FROM smart_view_maps WHERE pipeline_id = $1",
+  "query": "SELECT id, project_id, merge_request_id, git_ref, sha, state, error, created_at FROM smart_view_maps\n          WHERE project_id = $1 AND coalesce(merge_request_id, 0) = coalesce($2::bigint, 0) AND state = 'ready'\n          ORDER BY id DESC LIMIT 1",
   "describe": {
     "columns": [
       {
@@ -16,6 +16,28 @@
       },
       {
         "ordinal": 1,
+        "name": "project_id",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "smart_view_maps",
+            "name": "project_id"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "merge_request_id",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "smart_view_maps",
+            "name": "merge_request_id"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
         "name": "git_ref",
         "type_info": "Text",
         "origin": {
@@ -26,7 +48,7 @@
         }
       },
       {
-        "ordinal": 2,
+        "ordinal": 4,
         "name": "sha",
         "type_info": "Text",
         "origin": {
@@ -37,18 +59,7 @@
         }
       },
       {
-        "ordinal": 3,
-        "name": "pipeline_id",
-        "type_info": "Int8",
-        "origin": {
-          "Table": {
-            "table": "smart_view_maps",
-            "name": "pipeline_id"
-          }
-        }
-      },
-      {
-        "ordinal": 4,
+        "ordinal": 5,
         "name": "state",
         "type_info": "Text",
         "origin": {
@@ -59,7 +70,7 @@
         }
       },
       {
-        "ordinal": 5,
+        "ordinal": 6,
         "name": "error",
         "type_info": "Text",
         "origin": {
@@ -68,21 +79,35 @@
             "name": "error"
           }
         }
+      },
+      {
+        "ordinal": 7,
+        "name": "created_at",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "smart_view_maps",
+            "name": "created_at"
+          }
+        }
       }
     ],
     "parameters": {
       "Left": [
+        "Int8",
         "Int8"
       ]
     },
     "nullable": [
       false,
       false,
-      false,
       true,
       false,
-      true
+      false,
+      false,
+      true,
+      false
     ]
   },
-  "hash": "2837277c470a59793750ccefdcec83cefde2c767bd2d54032d4a45364e85ada8"
+  "hash": "1a429a5ffd65846bb500eaa3cc3d1f874659161b3fc9f0a8c0d5f6e7f7a56abf"
 }

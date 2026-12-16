@@ -96,6 +96,10 @@ pub trait Storage: Send + Sync + 'static {
     async fn archive(&self, repo: i64, commit: &str, format: ArchiveFormat, prefix: &str) -> Result<ServiceProcess>;
     async fn is_ancestor(&self, repo: i64, ancestor: &str, descendant: &str) -> Result<bool>;
     async fn merge_base(&self, repo: i64, a: &str, b: &str) -> Result<Option<String>>;
+    /// A working copy of `commit` written at `dest`, a folder that does not exist yet: a clone
+    /// that borrows the repository's objects (every commit of it can be read there), at that
+    /// commit, detached. Nothing of the repository's own config, hooks, LFS files or submodules.
+    async fn work_copy(&self, repo: i64, commit: &str, dest: &Path) -> Result<()>;
 
     /// Repack (all of it when `full`, which also deletes unreachable loose
     /// objects two weeks old) and write the commit-graph.

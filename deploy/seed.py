@@ -1715,8 +1715,7 @@ def seed_marketplace(apis, platform):
     # the merge would cancel it while it runs (its `concurrency:`): the Smart View shows its tests' results and coverage
     wait_until("the marketplace's first pipelines", lambda: pipelines_done(bob, p["id"], "main"), timeout=1200, every=5)
     market_mail_mr(r, apis, p["id"])
-    # a job on the compose runner maps it with the assay image (built with the stack), and reads
-    # its history
+    # the server maps it, and reads its history
     bob.put(f"/projects/{p['id']}/smart_view", {"enabled": True})
     market_stock_mr(r, apis["carol"], p["id"])
     return p["id"]

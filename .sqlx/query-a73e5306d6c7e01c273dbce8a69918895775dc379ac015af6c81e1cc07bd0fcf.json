@@ -1,0 +1,16 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO smart_view_settings (project_id, enabled, user_id) VALUES ($1, $2, $3)\n         ON CONFLICT (project_id) DO UPDATE SET enabled = $2,\n             user_id = coalesce($3, smart_view_settings.user_id), updated_at = now()",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Int8",
+        "Bool",
+        "Int8"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "a73e5306d6c7e01c273dbce8a69918895775dc379ac015af6c81e1cc07bd0fcf"
+}

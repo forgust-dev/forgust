@@ -137,13 +137,12 @@ timeout_secs = 3600
 
 [smart_view]
 # The Smart View: a project that turns it on has each new commit of its default branch
-# and of its open merge requests mapped by a job on these runners, with the assay image
-# (crates/forgust-assay, released with Forgust). Nothing leaves the instance, and only the
+# and of its open merge requests mapped by the server itself (assay, crates/forgust-assay),
+# one at a time, each in a process of its own. Nothing leaves the instance, and only the
 # latest map of each is kept. Also in Admin > Smart View.
 enabled = true            # whether projects may turn it on
-tags = []                 # runner tags for the job (instance Forgust runners only)
-timeout_secs = 600
-# image = "ghcr.io/forgust-dev/forgust-assay:<this version>"   # the default follows each upgrade
+timeout_secs = 600        # how long one commit's map may take before its process is stopped
+memory_mb = 2048          # the most memory that process may take
 
 [install_card]
 # The Install card of public projects' Overview: the commands that install their packages

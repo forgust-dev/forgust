@@ -323,7 +323,7 @@ function BannerForm({ initial }: { initial: S["Banner"] }) {
 /** The instance's runners, with the line the other pages of Automation have. */
 export function RunnersAdmin() {
   return (
-    <SettingsPage sub="Forgust runners, each registered with the token Add a runner gives. The instance's own jobs run on them: dependency updates, security scans, AI reviews and Smart View maps.">
+    <SettingsPage sub="Forgust runners, each registered with the token Add a runner gives. The instance's own jobs run on them: dependency updates, security scans, SBOMs and AI reviews.">
       <RunnersPanel title="Instance runners" list="/admin/runners" create="/admin/runners" note="Shared runners: every project can use them unless it turns them off in its CI/CD settings." />
     </SettingsPage>
   );
@@ -817,7 +817,7 @@ export function SmartViewAdmin() {
     <SettingsPage
       sub={
         <>
-          The latest map of each project&apos;s default branch and open merge requests, made in a job on the instance&apos;s Forgust runners; nothing leaves the instance. These
+          The latest map of each project&apos;s default branch and open merge requests, made by the server itself, one commit at a time; nothing leaves the instance. These
           settings apply over the config file&apos;s <code>[smart_view]</code>.
         </>
       }
@@ -830,9 +830,9 @@ export function SmartViewAdmin() {
 
 function SmartViewSections({ s }: { s: S["AdminSmartViewStatus"] }) {
   const put = usePartSave<S["AdminSmartViewStatus"]>(["admin-smart-view"], "/admin/smart_view", (r) => r.settings);
-  const jobsOf = (c: S["AdminSmartView"]) => ({ image: c.image, tags: c.tags.join(", "), timeout_secs: c.timeout_secs });
-  const jobs = useSectionForm(jobsOf(s.settings), async (v) => jobsOf((await put({ ...v, tags: splitTags(v.tags) })).settings));
-  const jv = jobs.value;
+  const limitsOf = (c: S["AdminSmartView"]) => ({ timeout_secs: c.timeout_secs, memory_mb: c.memory_mb });
+  const limits = useSectionForm(limitsOf(s.settings), async (v) => limitsOf((await put(v)).settings));
+  const lv = limits.value;
   return (
     <>
       <Section id="projects" title="Projects" description="Projects turn the Smart View on in their settings; each new commit is then mapped.">
@@ -843,17 +843,16 @@ function SmartViewSections({ s }: { s: S["AdminSmartViewStatus"] }) {
           <Note>{count(s.enabled_projects, "project uses", "projects use")} it</Note>
         </div>
       </Section>
-      <Section id="jobs" title="Mapping jobs" description="The image a map is made in, the runners that take it, and how long it may take.">
-        <form className="stack" onSubmit={jobs.submit}>
-          <ErrorBox error={jobs.error} />
-          <Field label="Image" hint="Empty: the one released with this server, which follows each upgrade. Or an image of your own that runs assay report with the same contract">
-            <input className="mono" value={jv.image} placeholder={s.default_image} onChange={(e) => jobs.set({ ...jv, image: e.target.value })} />
-          </Field>
-          <Field label="Runner tags" hint="Comma-separated; the instance's Forgust runners only">
-            <input value={jv.tags} onChange={(e) => jobs.set({ ...jv, tags: e.target.value })} />
-          </Field>
-          <Minutes label="Timeout (minutes)" secs={jv.timeout_secs} min={1} max={120} onChange={(timeout_secs) => jobs.set({ ...jv, timeout_secs })} />
-          <SaveRow dirty={jobs.dirty} busy={jobs.busy} saved={jobs.saved} />
+      <Section id="limits" title="Limits" description="Each commit is mapped in a process of its own, stopped past these: a repository can't take the server's time or memory.">
+        <form className="stack" onSubmit={limits.submit}>
+          <ErrorBox error={limits.error} />
+          <div className="row wrap">
+            <Minutes label="Time, minutes" secs={lv.timeout_secs} min={1} max={120} onChange={(timeout_secs) => limits.set({ ...lv, timeout_secs })} />
+            <Field label="Memory, MiB" hint="256 to 65536">
+              <input type="number" min={256} max={65536} value={lv.memory_mb} onChange={(e) => limits.set({ ...lv, memory_mb: Number(e.target.value) })} />
+            </Field>
+          </div>
+          <SaveRow dirty={limits.dirty} busy={limits.busy} saved={limits.saved} />
         </form>
       </Section>
     </>

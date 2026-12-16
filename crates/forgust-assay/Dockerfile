@@ -1,5 +1,5 @@
-# assay's image, to map a repository in a CI job (ghcr.io/forgust-dev/forgust-assay),
-# released with Forgust under the same version. Built from the repository's root:
+# assay's image, to map a repository in a CI job of another forge (ghcr.io/forgust-dev/forgust-assay),
+# released with Forgust under the same version: Forgust's server maps its own without it. Built from the repository's root:
 #   docker build -f crates/forgust-assay/Dockerfile -t forgust-assay:local .
 # Alpine, git (the clone's history tells who knows each block), the system's certificate
 # authorities and a shell: a job's steps run through one, so the image has no entrypoint of

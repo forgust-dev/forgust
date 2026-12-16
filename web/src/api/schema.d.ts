@@ -435,7 +435,7 @@ export interface paths {
         };
         /** The Smart View on this instance: the settings in effect (the config file, then changes made here). */
         get: operations["admin_get"];
-        /** Change the Smart View on this instance: whether projects may use it, image, runner tags, timeout (administrators only). */
+        /** Change the Smart View on this instance: whether projects may use it, and the time and memory one commit's map may take (administrators only). */
         put: operations["admin_set"];
         post?: never;
         delete?: never;
@@ -4367,8 +4367,8 @@ export interface paths {
             cookie?: never;
         };
         /**
-         * The Smart View of the default branch, or of a merge request's head: the latest map a job
-         *     of Forgust's made of it.
+         * The Smart View of the default branch, or of a merge request's head: the latest map the
+         *     server made of it.
          */
         get: operations["map"];
         put?: never;
@@ -6342,16 +6342,18 @@ export interface components {
         AdminSmartView: {
             /** @description Whether projects may turn the Smart View on. */
             enabled: boolean;
-            /** @description The assay image the job runs; empty: the one released with this server. */
-            image: string;
-            /** @description Runner tags the job asks for (instance runners only). */
-            tags: string[];
-            /** Format: int64 */
+            /**
+             * Format: int64
+             * @description The most memory that process may take, in MiB.
+             */
+            memory_mb: number;
+            /**
+             * Format: int64
+             * @description How long one commit's map may take before its process is stopped.
+             */
             timeout_secs: number;
         };
         AdminSmartViewStatus: {
-            /** @description The image used when none is set: the config file's, by default this version's. */
-            default_image: string;
             /** Format: int64 */
             enabled_projects: number;
             settings: components["schemas"]["AdminSmartView"];
@@ -8517,8 +8519,8 @@ export interface components {
             /** @description Attempts of this job, newest first (ids). */
             attempts: number[];
             /**
-             * @description A job of Forgust's own (built-in Renovate, scanners, AI review, the
-             *     Smart View): the instance's Forgust runners take it.
+             * @description A job of Forgust's own (built-in Renovate, scanners, AI review,
+             *     SBOMs): the instance's Forgust runners take it.
              */
             builtin: boolean;
             can_run: boolean;
@@ -9102,11 +9104,6 @@ export interface components {
             commit: string;
             /** @description Why it could not be mapped. */
             error?: string | null;
-            /**
-             * Format: int64
-             * @description The pipeline that maps it.
-             */
-            pipeline_iid?: number | null;
             state: components["schemas"]["MapRunState"];
         };
         /** @enum {string} */

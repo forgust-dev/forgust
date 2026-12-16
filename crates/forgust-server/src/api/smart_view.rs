@@ -220,8 +220,6 @@ pub struct SmartView {
 pub struct MapRun {
     pub commit: String,
     pub state: MapRunState,
-    /// The pipeline that maps it.
-    pub pipeline_iid: Option<i64>,
     /// Why it could not be mapped.
     pub error: Option<String>,
 }
@@ -239,8 +237,8 @@ pub struct MapQuery {
     pub merge_request: Option<i64>,
 }
 
-/// The Smart View of the default branch, or of a merge request's head: the latest map a job
-/// of Forgust's made of it.
+/// The Smart View of the default branch, or of a merge request's head: the latest map the
+/// server made of it.
 #[utoipa::path(get, path = "/api/v1/projects/{id}/repository/map", params(("merge_request" = Option<i64>, Query, description = "A merge request's iid: its head's map, when it has one")), responses((status = 200, body = SmartView)), tag = "repository")]
 pub async fn map(
     State(state): State<AppState>,
@@ -254,7 +252,7 @@ pub async fn map(
     }
     let mr_id = mr_id(&state, &p, q.merge_request).await?;
     let map = kept_or_default(&state, &p, mr_id).await?.map(|m| m.map.clone());
-    // what goes on: with the merge request's own map once a job of its head was started
+    // what goes on: with the merge request's own map once its head was taken to map
     let mut latest = None;
     if mr_id.is_some() {
         latest = db::latest(&state.db, p.id, mr_id).await?;
@@ -264,12 +262,8 @@ pub async fn map(
     }
     let run = match latest.filter(|r| r.state != "ready") {
         Some(r) => {
-            let pipeline_iid = match r.pipeline_id {
-                Some(id) => forgust_db::ci::pipeline(&state.db, id).await?.map(|pl| pl.iid),
-                None => None,
-            };
             let state = if r.state == "failed" { MapRunState::Failed } else { MapRunState::Pending };
-            Some(MapRun { commit: r.sha, state, pipeline_iid, error: r.error })
+            Some(MapRun { commit: r.sha, state, error: r.error })
         }
         None => None,
     };
@@ -312,6 +306,8 @@ async fn kept_if_on(state: &AppState, p: &Project, merge_request_id: Option<i64>
 /// A map as the Smart View shows it, and what tells a path's block as assay does.
 pub struct ShownMap {
     pub map: RepoMap,
+    /// When its commit was taken to map: the branch's pipelines it reads are from before.
+    taken: chrono::DateTime<chrono::Utc>,
     /// The files left out of every block (assay's defaults: `vendor/`, `fixtures/`…, then
     /// assay.toml's `exclude`): in none, whatever root holds them.
     left_out: forgust_assay::Patterns,
@@ -1075,7 +1071,7 @@ async fn last_pipelines(state: &AppState, p: &Project, shown: &ShownMap) -> ApiR
     if wanted.is_empty() {
         return Ok(out);
     }
-    for j in cidb::last_jobs(&state.db, p.id, &shown.map.commit, &shown.map.git_ref).await? {
+    for j in cidb::last_jobs(&state.db, p.id, &shown.map.commit, &shown.map.git_ref, shown.taken).await? {
         // as assay names it by its workflow; assay.toml may name it as its pipeline does
         let by_key = forgust_assay::workflow_job(&j.workflow_file, &j.key);
         let names = [Some(by_key.as_str()), Some(j.name.as_str()).filter(|n| *n != by_key)];
@@ -1117,7 +1113,7 @@ async fn open_findings(state: &AppState, v: &Principal, p: &Project, shown: &Sho
 /// Each block's coverage, from the newest pipeline whose reports name its files, and the files
 /// they name in no block alike.
 async fn coverage_by_block(state: &AppState, p: &Project, shown: &ShownMap) -> ApiResult<Option<MapCoverage>> {
-    let mut sources = cidb::coverage_sources(&state.db, p.id, &shown.map.commit, &shown.map.git_ref, REPORT_PIPELINES).await?;
+    let mut sources = cidb::coverage_sources(&state.db, p.id, &shown.map.commit, &shown.map.git_ref, shown.taken, REPORT_PIPELINES).await?;
     if sources.is_empty() {
         return Ok(None);
     }
@@ -1151,7 +1147,7 @@ async fn coverage_by_block(state: &AppState, p: &Project, shown: &ShownMap) -> A
 /// Each block's tests, from the newest pipeline whose reports have tests in its files, and the
 /// newest pipeline's in no block.
 async fn tests_by_block(state: &AppState, p: &Project, shown: &ShownMap) -> ApiResult<Option<MapTests>> {
-    let mut sources = cidb::test_sources(&state.db, p.id, &shown.map.commit, &shown.map.git_ref, REPORT_PIPELINES).await?;
+    let mut sources = cidb::test_sources(&state.db, p.id, &shown.map.commit, &shown.map.git_ref, shown.taken, REPORT_PIPELINES).await?;
     if sources.is_empty() {
         return Ok(None);
     }
@@ -1556,7 +1552,7 @@ async fn present(state: &AppState, p: &Project, row: &db::Map, report: svc::repo
     };
     let Some(map) = report.map else {
         out.config_error.get_or_insert_with(|| "no map".to_string());
-        return ShownMap { map: out, left_out: excludes, base: report.base };
+        return ShownMap { map: out, taken: row.created_at, left_out: excludes, base: report.base };
     };
     let accounts = accounts(state, &map).await;
     let left_out = opted_out(state, &report.excluded).await;
@@ -1574,7 +1570,7 @@ async fn present(state: &AppState, p: &Project, row: &db::Map, report: svc::repo
     out.unassigned = map.unassigned.files;
     out.unassigned_sample = map.unassigned.sample;
     out.warnings = map.warnings;
-    ShownMap { map: out, left_out: excludes, base: report.base }
+    ShownMap { map: out, taken: row.created_at, left_out: excludes, base: report.base }
 }
 
 /// The accounts of the people found, by verified email (lowercased). Best effort.
@@ -1830,29 +1826,22 @@ pub async fn set(
 pub struct AdminSmartView {
     /// Whether projects may turn the Smart View on.
     pub enabled: bool,
-    /// The assay image the job runs; empty: the one released with this server.
-    pub image: String,
-    /// Runner tags the job asks for (instance runners only).
-    pub tags: Vec<String>,
+    /// How long one commit's map may take before its process is stopped.
     pub timeout_secs: u64,
+    /// The most memory that process may take, in MiB.
+    pub memory_mb: u64,
 }
 
 #[derive(Serialize, ToSchema)]
 pub struct AdminSmartViewStatus {
     pub settings: AdminSmartView,
-    /// The image used when none is set: the config file's, by default this version's.
-    pub default_image: String,
     pub enabled_projects: i64,
 }
 
 async fn admin_status(state: &AppState) -> ApiResult<AdminSmartViewStatus> {
-    let saved = db::instance(&state.db).await?;
-    // the image set here, apart from the default it falls back to
-    let image = saved.get("image").and_then(|v| v.as_str()).unwrap_or_default().to_string();
-    let c = svc::config_of(state, saved);
+    let c = svc::config_of(state, db::instance(&state.db).await?);
     Ok(AdminSmartViewStatus {
-        settings: AdminSmartView { enabled: c.enabled, image, tags: c.tags, timeout_secs: c.timeout_secs },
-        default_image: state.cfg.smart_view.image.clone(),
+        settings: AdminSmartView { enabled: c.enabled, timeout_secs: c.timeout_secs, memory_mb: c.memory_mb },
         enabled_projects: db::enabled_count(&state.db).await?,
     })
 }
@@ -1863,26 +1852,20 @@ pub async fn admin_get(State(state): State<AppState>, Admin(..): Admin) -> ApiRe
     Ok(Json(admin_status(&state).await?))
 }
 
-/// Change the Smart View on this instance: whether projects may use it, image, runner tags, timeout (administrators only).
+/// Change the Smart View on this instance: whether projects may use it, and the time and memory one commit's map may take (administrators only).
 #[utoipa::path(put, path = "/api/v1/admin/smart_view", request_body = AdminSmartView, responses((status = 200, body = AdminSmartViewStatus)), tag = "smart_view")]
 pub async fn admin_set(
     State(state): State<AppState>,
     Admin(_, principal): Admin,
     Json(s): Json<AdminSmartView>,
 ) -> ApiResult<Json<AdminSmartViewStatus>> {
-    // the default is not saved: an upgrade moves it
-    let image = Some(s.image.trim()).filter(|i| !i.is_empty() && *i != state.cfg.smart_view.image);
-    if image.is_some_and(|i| i.chars().any(|c| c.is_whitespace() || c.is_control()) || i.len() > 512) {
-        return Err(ApiError::bad(format!("the image is a name like ghcr.io/forgust-dev/forgust-assay:{}", env!("CARGO_PKG_VERSION"))));
-    }
     if !(60..=7_200).contains(&s.timeout_secs) {
         return Err(ApiError::bad("the timeout is 1 minute to 2 hours"));
     }
-    let tags: Vec<String> = s.tags.iter().map(|t| t.trim().to_string()).filter(|t| !t.is_empty()).collect();
-    if tags.len() > 20 || tags.iter().any(|t| t.len() > 100) {
-        return Err(ApiError::bad("at most 20 tags, of at most 100 characters each"));
+    if !(256..=65_536).contains(&s.memory_mb) {
+        return Err(ApiError::bad("the memory is 256 MiB to 64 GiB"));
     }
-    let overrides = svc::Overrides { enabled: s.enabled, image: image.map(str::to_string), tags, timeout_secs: s.timeout_secs };
+    let overrides = svc::Overrides { enabled: s.enabled, timeout_secs: s.timeout_secs, memory_mb: s.memory_mb };
     let saved = serde_json::to_value(&overrides).map_err(|e| ApiError::Internal(e.into()))?;
     db::set_instance(&state.db, &saved).await?;
     crate::services::audit(&state, &principal, "smart_view_instance_updated", None, saved, None).await;

@@ -868,7 +868,7 @@ pub struct LastJob {
 /// went through, since a job runs only when its `paths` change. A `matrix`'s are all from the same
 /// pipeline, but one of them that did not run there (skipped, canceled) is as it last went
 /// through before, when it did. The newest pipeline first, the jobs of each in its order.
-pub async fn last_jobs(e: impl PgExecutor<'_>, project_id: i64, sha: &str, branch: &str) -> Result<Vec<LastJob>> {
+pub async fn last_jobs(e: impl PgExecutor<'_>, project_id: i64, sha: &str, branch: &str, taken: DateTime<Utc>) -> Result<Vec<LastJob>> {
     sqlx::query_as!(
         LastJob,
         r#"WITH p AS (
@@ -876,12 +876,13 @@ pub async fn last_jobs(e: impl PgExecutor<'_>, project_id: i64, sha: &str, branc
                WHERE project_id = $1 AND sha = $2 AND NOT is_system_source(source)
                ORDER BY id DESC LIMIT 50)
              UNION ALL
-             -- before the commit's first pipeline on the branch (its map's own, when it has no
-             -- other): those of later commits are not the commit's, those of another ref (a merge
-             -- request's, from before it landed) do not order the branch's
+             -- before the commit's first pipeline on the branch, and before it was taken to map (a
+             -- commit may have no pipeline): those of later commits are not the commit's, those of
+             -- another ref (a merge request's, from before it landed) do not order the branch's
              (SELECT id, iid, sha, status, created_at, workflow, workflow_file, true FROM ci_pipelines
                WHERE project_id = $1 AND ref = $3 AND NOT tag AND NOT is_system_source(source)
                  AND id < ALL (SELECT m.id FROM ci_pipelines m WHERE m.project_id = $1 AND m.sha = $2 AND m.ref = $3 AND NOT m.tag)
+                 AND created_at <= $4
                ORDER BY id DESC LIMIT 200)
            ), pb AS (
              SELECT p.id AS pipeline_id, p.iid, p.sha, p.status AS pipeline_status, p.created_at, p.workflow, p.workflow_file, p.before,
@@ -931,7 +932,8 @@ pub async fn last_jobs(e: impl PgExecutor<'_>, project_id: i64, sha: &str, branc
             ORDER BY pipeline_id DESC, depth, id"#,
         project_id,
         sha,
-        branch
+        branch,
+        taken
     )
     .fetch_all(e)
     .await
@@ -2570,7 +2572,14 @@ pub struct CoverageSource {
 /// commit's first (a finished one first, then the newest), then its branch's from before it (not
 /// a tag's, gone through, among its 200 newest), the newest first. The Smart View reads each
 /// block's coverage from the first of them that names its files.
-pub async fn coverage_sources(e: impl PgExecutor<'_>, project_id: i64, sha: &str, branch: &str, limit: i64) -> Result<Vec<CoverageSource>> {
+pub async fn coverage_sources(
+    e: impl PgExecutor<'_>,
+    project_id: i64,
+    sha: &str,
+    branch: &str,
+    taken: DateTime<Utc>,
+    limit: i64,
+) -> Result<Vec<CoverageSource>> {
     Ok(sqlx::query!(
         r#"SELECT id AS "id!", iid AS "iid!", sha AS "sha!", files AS "files!" FROM (
              (SELECT p.id, p.iid, p.sha, c.files, 0 AS rank, p.status IN ('success', 'failed', 'canceled', 'skipped') AS done
@@ -2580,13 +2589,15 @@ pub async fn coverage_sources(e: impl PgExecutor<'_>, project_id: i64, sha: &str
                WHERE p.project_id = $1 AND p.sha = $2 AND NOT is_system_source(p.source) AND c.files > 0
                ORDER BY done DESC, p.id DESC LIMIT $4)
              UNION ALL
-             -- before the commit's first pipeline (its map's own, when it has no other): those of
-             -- later commits are not the map's; among the branch's newest that went through
+             -- before the commit's first pipeline, and before it was taken to map (a commit may have
+             -- no pipeline): those of later commits are not the map's; among the branch's newest
+             -- that went through
              (SELECT p.id, p.iid, p.sha, c.files, 1, true
                 FROM (SELECT q.id, q.iid, q.sha FROM ci_pipelines q
                        WHERE q.project_id = $1 AND q.ref = $3 AND NOT q.tag AND NOT is_system_source(q.source)
                          AND q.status IN ('success', 'failed')
                          AND q.id < COALESCE((SELECT min(m.id) FROM ci_pipelines m WHERE m.project_id = $1 AND m.sha = $2), 9223372036854775807)
+                         AND q.created_at <= $5
                        ORDER BY q.id DESC LIMIT 200) p
                CROSS JOIN LATERAL (SELECT sum(r.files)::bigint AS files FROM ci_build_coverage_reports r JOIN ci_builds b ON b.id = r.build_id
                                     WHERE r.pipeline_id = p.id AND r.files > 0 AND NOT b.retried) c
@@ -2596,7 +2607,8 @@ pub async fn coverage_sources(e: impl PgExecutor<'_>, project_id: i64, sha: &str
         project_id,
         sha,
         branch,
-        limit
+        limit,
+        taken
     )
     .fetch_all(e)
     .await?
@@ -2679,7 +2691,14 @@ pub struct TestSource {
 /// then the newest), then its branch's from before it (not a tag's, gone through, among its 200
 /// newest), the newest first. The Smart View reads each block's tests from the first of them that
 /// has tests in its files.
-pub async fn test_sources(e: impl PgExecutor<'_>, project_id: i64, sha: &str, branch: &str, limit: i64) -> Result<Vec<TestSource>> {
+pub async fn test_sources(
+    e: impl PgExecutor<'_>,
+    project_id: i64,
+    sha: &str,
+    branch: &str,
+    taken: DateTime<Utc>,
+    limit: i64,
+) -> Result<Vec<TestSource>> {
     Ok(sqlx::query!(
         r#"SELECT id AS "id!", iid AS "iid!", sha AS "sha!", files AS "files!", unplaced AS "unplaced!" FROM (
              (SELECT p.id, p.iid, p.sha, c.files, u.unplaced, 0 AS rank, p.status IN ('success', 'failed', 'canceled', 'skipped') AS done
@@ -2692,13 +2711,15 @@ pub async fn test_sources(e: impl PgExecutor<'_>, project_id: i64, sha: &str, br
                WHERE p.project_id = $1 AND p.sha = $2 AND NOT is_system_source(p.source) AND (c.files > 0 OR u.unplaced > 0)
                ORDER BY done DESC, p.id DESC LIMIT $4)
              UNION ALL
-             -- before the commit's first pipeline (its map's own, when it has no other): those of
-             -- later commits are not the map's; among the branch's newest that went through
+             -- before the commit's first pipeline, and before it was taken to map (a commit may have
+             -- no pipeline): those of later commits are not the map's; among the branch's newest
+             -- that went through
              (SELECT p.id, p.iid, p.sha, c.files, u.unplaced, 1, true
                 FROM (SELECT q.id, q.iid, q.sha FROM ci_pipelines q
                        WHERE q.project_id = $1 AND q.ref = $3 AND NOT q.tag AND NOT is_system_source(q.source)
                          AND q.status IN ('success', 'failed')
                          AND q.id < COALESCE((SELECT min(m.id) FROM ci_pipelines m WHERE m.project_id = $1 AND m.sha = $2), 9223372036854775807)
+                         AND q.created_at <= $5
                        ORDER BY q.id DESC LIMIT 200) p
                CROSS JOIN LATERAL (SELECT count(*) AS files FROM ci_build_test_files f JOIN ci_builds b ON b.id = f.build_id
                                     WHERE f.pipeline_id = p.id AND NOT b.retried) c
@@ -2711,7 +2732,8 @@ pub async fn test_sources(e: impl PgExecutor<'_>, project_id: i64, sha: &str, br
         project_id,
         sha,
         branch,
-        limit
+        limit,
+        taken
     )
     .fetch_all(e)
     .await?
@@ -2849,7 +2871,7 @@ pub async fn put_instance_key(e: impl PgExecutor<'_>, name: &str, value_enc: &st
 }
 
 /// The latest pipeline of each of these branches: (branch, iid, status), never one Forgust
-/// runs itself (the Smart View,
+/// runs itself (an SBOM,
 /// Renovate, a scan), as a ref's list leaves them out. Checked at run time.
 /// One look into `ci_pipelines_ref_idx` per branch, not every pipeline of each.
 pub async fn latest_per_branch(e: impl PgExecutor<'_>, project_id: i64, branches: &[String]) -> Result<Vec<(String, i64, String)>> {

@@ -24,7 +24,7 @@ const MAX_STEPS: usize = 256;
 const MAX_CACHES: usize = 4;
 
 /// `builtin`: a workflow Forgust writes itself (built-in Renovate, scanners,
-/// AI review, the Smart View): no `on:` (the server starts it), and the
+/// AI review, SBOMs): no `on:` (the server starts it), and the
 /// reports only those upload.
 pub fn workflow(source: &str, file: &str, builtin: bool) -> Result<Workflow, Errors> {
     let with_file = |mut e: Error| {

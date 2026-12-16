@@ -770,8 +770,8 @@ pub struct JobDetail {
     /// The `.forgust/workflows` file the job comes from (empty for Forgust's
     /// own, `builtin`).
     pub workflow_file: String,
-    /// A job of Forgust's own (built-in Renovate, scanners, AI review, the
-    /// Smart View): the instance's Forgust runners take it.
+    /// A job of Forgust's own (built-in Renovate, scanners, AI review,
+    /// SBOMs): the instance's Forgust runners take it.
     pub builtin: bool,
     /// Where its time went, as its runner reported (empty before it ran).
     pub phases: Vec<PhaseDto>,

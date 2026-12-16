@@ -1145,14 +1145,14 @@ async fn project_attention(pool: sqlx::PgPool) {
     assert_eq!((&a["findings"], &a["assigned_issues"], &a["review_requests"]), (&json!(null), &json!(0), &json!(0)));
 }
 
-/// A branch's pipeline is its own: one Forgust ran itself (the Smart View) doesn't stand for the
+/// A branch's pipeline is its own: one Forgust ran itself (an SBOM's) doesn't stand for the
 /// branch, in the list of the branch's pipelines, in the menu's note or on the Branches page.
 #[sqlx::test(migrator = "forgust_db::MIGRATOR")]
 async fn a_branch_pipeline_is_its_own(pool: sqlx::PgPool) {
     let srv = TestServer::start(pool).await;
     let (_owner, dev, _rep, proj, _work) = setup(&srv).await;
-    // main's scheduled pipeline failed, then the Smart View's run passed
-    for (iid, source, status) in [(1000, "schedule", "failed"), (1002, "smart_view", "success")] {
+    // main's scheduled pipeline failed, then the SBOM's run passed
+    for (iid, source, status) in [(1000, "schedule", "failed"), (1002, "sbom", "success")] {
         sqlx::query(
             "INSERT INTO ci_pipelines (project_id, iid, ref, sha, source, status, workflow, workflow_file)
              VALUES ($1, $2, 'main', 'abc', $3, $4, 'ci', '.forgust/workflows/ci.yml')",

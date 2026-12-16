@@ -165,7 +165,7 @@ const place = (b: Block) =>
 const plural = (n: number, one: string, many = `${one}s`) => `${n.toLocaleString()} ${n === 1 ? one : many}`;
 
 /** The project's code as blocks (what is built, run or deployed apart), what each needs, and
- *  the people to ask: the latest map a job made of the default branch, or, from a merge
+ *  the people to ask: the latest map the server made of the default branch, or, from a merge
  *  request (`?mr=`), of its head once it has one. */
 export function SmartView({ ctx }: { ctx: Ctx }) {
   const [params, setParams] = useSearchParams();
@@ -183,11 +183,11 @@ export function SmartView({ ctx }: { ctx: Ctx }) {
       return { view, map: view.map ?? null, lay: view.map ? await plan(view.map) : null };
     },
     staleTime: 30_000,
-    // a commit is being mapped: its map comes in when the job is done
+    // a commit is being mapped: its map comes in when it is done
     refetchInterval: (query) => (query.state.data?.view.run?.state === "pending" ? 4000 : false),
   });
   // the server says the map changed (a commit started being mapped, its map was kept, or it
-  // could not be): read it again, though the page was shown before the job started
+  // could not be): read it again, though the page was shown before it started
   const qc = useQueryClient();
   useProjectEvents(ctx.p.id, (ev) => {
     if (ev.type !== "smart_view") return;
@@ -251,13 +251,12 @@ function RunNote({ ctx, view }: { ctx: Ctx; view: S["SmartView"] }) {
   if (!view.enabled) {
     return (
       <Empty>
-        The Smart View is off for this project. Turned on, a job maps the code at each new commit of the default branch and of open merge requests.{" "}
+        The Smart View is off for this project. Turned on, the server maps the code at each new commit of the default branch and of open merge requests.{" "}
         {ctx.p.can_admin ? <Link to={`${ctx.web}/-/settings/automation#smart-view`}>Turn it on in the settings</Link> : "A Maintainer turns it on in the project's settings."}
       </Empty>
     );
   }
   const run = view.run;
-  const job = run?.pipeline_iid ? <Link to={`${ctx.web}/-/pipelines/${run.pipeline_iid}`}>pipeline #{run.pipeline_iid}</Link> : "a pipeline";
   if (!run) {
     return view.map ? null : <Empty>No map yet: the default branch is mapped at its next commit.</Empty>;
   }
@@ -266,7 +265,7 @@ function RunNote({ ctx, view }: { ctx: Ctx; view: S["SmartView"] }) {
     return (
       <div className="banner info" role="status">
         <span className="grow small">
-          {view.map ? <>A newer commit ({commit}) is being mapped by {job}: this is the map of the one before.</> : <>The code is being mapped by {job}: the map shows here when it is done.</>}
+          {view.map ? <>A newer commit ({commit}) is being mapped: this is the map of the one before.</> : <>The code is being mapped: the map shows here when it is done.</>}
         </span>
       </div>
     );
@@ -275,7 +274,7 @@ function RunNote({ ctx, view }: { ctx: Ctx; view: S["SmartView"] }) {
     <div className="banner danger" role="alert">
       <AlertTriangle size={16} />
       <span className="grow small">
-        The commit {commit} could not be mapped ({job}){run.error ? <>: {sentenceEnd(run.error)}</> : "."}
+        The commit {commit} could not be mapped{run.error ? <>: {sentenceEnd(run.error)}</> : "."}
         {view.map && " This is the map of an earlier one."}
       </span>
     </div>

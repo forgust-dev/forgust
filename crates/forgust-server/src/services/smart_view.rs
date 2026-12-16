@@ -1,23 +1,24 @@
-//! The Smart View's maps. With it on for a project, Forgust runs a pipeline of
-//! its own (source `smart_view`) on the instance's runners, as a bot that is a
-//! Reporter of the project, on each new commit of the default branch and of an
-//! open merge request. Its job runs the assay image (`crates/forgust-assay`,
-//! released with the server under the same version) on a full clone, and
-//! uploads the map as a report ([`report`]): the contract between the two.
+//! The Smart View's maps. With it on for a project, the server maps each new commit of the
+//! default branch and of an open merge request in a job of its own ([`map_commit`], one at a
+//! time on the instance): a working copy of the commit, borrowing the repository's objects, read
+//! by assay (`crates/forgust-assay`) in a process of its own ([`map_in_process`], the server's
+//! binary run as `forgust smart-view-map`), stopped past the configured time and memory. A file
+//! of the repository is only read when it is one, never through a link out of it.
 //!
-//! The server keeps what it read of the report, not the job's artifact, and
-//! only the latest map of each: one that is ready takes the place of the older
-//! ones of the same branch or merge request, a commit pushed over one still
-//! being mapped has that run given up, and the maps of a merge request that is
-//! merged or closed, or of a branch that is no longer the default one, go
-//! ([`sweep`]); those of a project go when it turns the Smart View off.
+//! The server keeps what assay reported, and only the latest map of each: one that is ready
+//! takes the place of the older ones of the same branch or merge request, a commit pushed over
+//! one still to map has that map given up, and the maps of a merge request that is merged or
+//! closed, or of a branch that is no longer the default one, go ([`sweep`]); those of a project
+//! go when it turns the Smart View off.
 
 pub use forgust_assay::report;
+
+use std::path::Path;
+use std::time::Duration;
 
 use forgust_db::merge_requests::MergeRequest;
 use forgust_db::projects::Project;
 use forgust_db::smart_view as db;
-use forgust_db::users::User;
 use report::Report;
 use serde_json::json;
 
@@ -27,24 +28,19 @@ use crate::config::SmartViewConfig;
 use crate::error::{ApiError, ApiResult};
 use crate::state::AppState;
 
-pub const SOURCE: &str = "smart_view";
-/// The report kind (`artifacts:reports:smart_view`).
-pub const REPORT: &str = "smart_view";
-const JOB: &str = "smart_view";
-/// The user type of the projects' Smart View bots.
-pub const BOT_TYPE: &str = "smart_view_bot";
+/// The folders of the working copies, in [`crate::config::Config::smart_view_dir`].
+const WORK_PREFIX: &str = "map-";
+
+/// The subcommand of the server's binary that maps a working copy.
+pub const SUBCOMMAND: &str = "smart-view-map";
 
 /// What an administrator set over the config file's `[smart_view]` (Admin >
 /// Smart View), saved whole: when there is none, the file's values hold.
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 pub struct Overrides {
     pub enabled: bool,
-    /// Only one set on purpose: without it, the config file's, by default the
-    /// assay image released with this server, which moves with each upgrade.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub image: Option<String>,
-    pub tags: Vec<String>,
     pub timeout_secs: u64,
+    pub memory_mb: u64,
 }
 
 /// The settings in effect: the administrator's, over the config file's field
@@ -69,23 +65,6 @@ fn over(file: &SmartViewConfig, saved: serde_json::Value) -> anyhow::Result<Smar
     Ok(serde_json::from_value(merged.into())?)
 }
 
-/// `user` when it is `project`'s own Smart View bot and the Smart View is on
-/// there: who a map job runs as.
-pub fn own_bot<'a>(user: Option<&'a User>, settings: Option<&db::Settings>) -> Option<&'a User> {
-    let s = settings.filter(|s| s.enabled)?;
-    user.filter(|u| u.user_type == BOT_TYPE && s.bot_user_id == Some(u.id))
-}
-
-async fn ensure_bot(state: &AppState, project: &Project, known: Option<i64>) -> ApiResult<User> {
-    let kind = super::renovate::ProjectBot {
-        username: format!("smart-view-bot-{}", project.id),
-        name: "Smart View",
-        user_type: BOT_TYPE,
-        level: forgust_db::access::REPORTER,
-    };
-    super::renovate::ensure_project_bot(state, project, &kind, known).await
-}
-
 /// Whether the Smart View is on for the project, and on the instance.
 pub async fn is_on(state: &AppState, project_id: i64) -> ApiResult<bool> {
     if !db::get(&state.db, project_id).await?.is_some_and(|s| s.enabled) {
@@ -94,8 +73,8 @@ pub async fn is_on(state: &AppState, project_id: i64) -> ApiResult<bool> {
     Ok(config(state).await.map_err(ApiError::Internal)?.enabled)
 }
 
-/// Turn the Smart View on for a project (its bot joins as a Reporter, and the
-/// default branch is mapped) or off (its maps go, those being made stop).
+/// Turn the Smart View on for a project (its default branch is mapped) or off (its maps go,
+/// those still to make too).
 pub async fn configure(state: &AppState, principal: &Principal, project: &Project, enabled: bool) -> ApiResult<()> {
     require_project(state, principal, ProjectAction::Admin, project).await?;
     crate::auth::authz::writable(project)?;
@@ -106,15 +85,12 @@ pub async fn configure(state: &AppState, principal: &Principal, project: &Projec
         if !config(state).await.map_err(ApiError::Internal)?.enabled {
             return Err(ApiError::conflict("the Smart View is turned off on this instance"));
         }
-        let bot = ensure_bot(state, project, before.as_ref().and_then(|s| s.bot_user_id)).await?;
-        db::set(&state.db, project.id, true, Some(bot.id), Some(user.id)).await?;
+        db::set(&state.db, project.id, true, Some(user.id)).await?;
         map_default_branch(state, project).await;
     } else {
-        db::set(&state.db, project.id, false, None, None).await?;
+        db::set(&state.db, project.id, false, None).await?;
         db::drop_history(&state.db, project.id).await?;
-        for pl in db::drop_project(&state.db, project.id).await? {
-            crate::ci::pipeline::cancel(state, pl).await.map_err(ApiError::Internal)?;
-        }
+        db::drop_project(&state.db, project.id).await?;
     }
     if enabled != was_on {
         let action = if enabled { "smart_view_enabled" } else { "smart_view_disabled" };
@@ -131,113 +107,38 @@ fn told(state: &AppState, project_id: i64) {
     state.events.publish(crate::events::Event::SmartView { project_id });
 }
 
-/// What a map job reads besides the map: for a merge request's head, what it changes to the
-/// contracts since its base; for the default branch, what its commits changed to the map,
-/// after the last one read (`since`) when there is one.
-#[derive(Debug, Clone, Copy)]
-enum Reads<'a> {
-    Map { base: Option<&'a str> },
-    History { since: Option<&'a str> },
-}
-
-/// The workflow: the assay image running `assay report` on a full clone
-/// (the history tells who knows each block, and what each commit changed).
-fn job_config(cfg: &SmartViewConfig, name: &str, reads: Reads) -> String {
-    let mut env = json!({
-        // the block of the repository's top folder takes the project's name,
-        // not the folder a runner clones into
-        "FORGUST_SMART_VIEW_NAME": name,
-    });
-    let mut script = format!("assay report --name \"$FORGUST_SMART_VIEW_NAME\" --out {}", report::FILE);
-    if let Reads::Map { base: Some(base) } = reads {
-        // assay reads it itself: an older image, which knows no `--base`, leaves it aside
-        env["ASSAY_BASE"] = json!(base);
-    }
-    if let Reads::History { since } = reads {
-        script.push_str(" --history");
-        if let Some(since) = since {
-            env["FORGUST_SMART_VIEW_SINCE"] = json!(since);
-            script.push_str(" --since \"$FORGUST_SMART_VIEW_SINCE\"");
-        }
-    }
-    let extra = json!({
-        "checkout": { "depth": 0 },
-        "env": env,
-        // the server keeps what it reads of it: the file goes soon
-        "artifacts": { "expire-in": "1 day", "reports": { REPORT: report::FILE } },
-    });
-    super::builtin::workflow(
-        "Smart view",
-        json!({ JOB: super::builtin::workflow_job(&cfg.image, &cfg.tags, cfg.timeout_secs, &script, extra) }),
-    )
-}
-
 /// Map `sha`, the head of the default branch (`mr` None) or of a merge
-/// request, unless it is mapped or being mapped already. The runs of the other
-/// commits of the same that still go are given up.
+/// request, unless it is mapped or being mapped already. The maps of the other
+/// commits of the same still to make are given up.
 async fn start(state: &AppState, project: &Project, mr: Option<&MergeRequest>, git_ref: &str, sha: &str) -> ApiResult<()> {
-    let Some(settings) = db::get(&state.db, project.id).await?.filter(|s| s.enabled) else { return Ok(()) };
+    if !db::get(&state.db, project.id).await?.is_some_and(|s| s.enabled) {
+        return Ok(());
+    }
     if project.archived() || mr.is_some_and(|m| m.state != "opened") {
         return Ok(());
     }
-    let cfg = config(state).await.map_err(ApiError::Internal)?;
-    if !cfg.enabled {
+    if !config(state).await.map_err(ApiError::Internal)?.enabled {
         return Ok(());
-    }
-    let bot = ensure_bot(state, project, settings.bot_user_id).await?;
-    if settings.bot_user_id != Some(bot.id) {
-        // the bot was removed and made again: the jobs run as this one
-        db::set_bot(&state.db, project.id, bot.id).await?;
     }
     let mr_id = mr.map(|m| m.id);
     // only the head is worth a map: a push handled after a newer one starts nothing, and gives
-    // up no run (a branch not found here is taken at its word)
+    // up nothing (a branch not found here is taken at its word)
     let head = state.storage.resolve(project.id, &format!("refs/heads/{git_ref}")).await.ok().flatten();
     if head.is_some_and(|h| h != sha) {
         return Ok(());
     }
-    // the push and the merge request's opening may both get here: one run
+    // the push and the merge request's opening may both get here: one map
     let mut tx = state.db.begin().await?;
     let claimed = db::claim(&mut tx, project.id, mr_id, git_ref, sha).await?;
-    tx.commit().await?;
-    if let Some(id) = claimed {
-        // the default branch's history goes on from the last commit read of it
-        let kept = match mr {
-            None => db::history(&state.db, project.id).await?.filter(|h| h.git_ref == git_ref).map(|h| h.head),
-            Some(_) => None,
-        };
-        let base = match mr {
-            Some(m) => merge_base(state, project, m, sha).await,
-            None => None,
-        };
-        let reads = match mr {
-            None => Reads::History { since: kept.as_deref() },
-            Some(_) => Reads::Map { base: base.as_deref() },
-        };
-        let started: anyhow::Result<()> = async {
-            let trigger = crate::ci::pipeline::Trigger {
-                merge_request_id: mr_id,
-                config: Some(job_config(&cfg, &project.path, reads)),
-                ..crate::ci::pipeline::Trigger::new(project.id, git_ref, sha, SOURCE, Some(bot.id))
-            };
-            let pipeline_id = crate::ci::pipeline::create(state, trigger).await?.id().ok_or_else(|| anyhow::anyhow!("no pipeline"))?;
-            Ok(db::started(&state.db, id, pipeline_id).await?)
-        }
-        .await;
-        if let Err(e) = started {
-            // not started, or unrecorded (its report could never be kept): the
-            // commit is free for another run
-            db::unclaim(&state.db, id).await?;
-            return Err(ApiError::Internal(e));
-        }
-        told(state, project.id);
+    if let Some(map) = claimed {
+        state.jobs.enqueue(&mut tx, crate::jobs::MapCommit { map }.request()).await.map_err(ApiError::Internal)?;
     }
     // the head is mapped or being mapped (now, or already: a branch pushed back to a commit it
-    // was at): the runs of the commits it left would only put an older map over its own
-    for pl in db::drop_pending_but(&state.db, project.id, mr_id, sha).await? {
-        if let Err(e) = crate::ci::pipeline::cancel(state, pl).await {
-            tracing::warn!(pipeline_id = pl, error = %format!("{e:#}"), "the map of a commit the branch left goes on though given up");
-        }
+    // was at): the maps of the commits it left would only put an older map over its own
+    db::drop_pending_but(&mut *tx, project.id, mr_id, sha).await?;
+    tx.commit().await?;
+    if claimed.is_some() {
+        told(state, project.id);
     }
     Ok(())
 }
@@ -282,43 +183,15 @@ async fn map_default_branch(state: &AppState, project: &Project) {
     }
 }
 
-/// A map's pipeline ended failed or canceled: no report follows, the page says so now.
-pub async fn on_pipeline_finished(state: &AppState, pipeline: &forgust_db::ci::Pipeline, status: &str) {
-    // called at each change of status: only one it will not leave, short of a success
-    if pipeline.source != SOURCE || status == "success" || forgust_db::ci::ACTIVE.contains(&status) {
-        return;
-    }
-    let settled: anyhow::Result<()> = async {
-        let Some(row) = db::of_pipeline(&state.db, pipeline.id).await? else { return Ok(()) };
-        settle_failed(state, row.id, &format!("the job ended ({status}) without a report")).await?;
-        told(state, pipeline.project_id);
-        Ok(())
-    }
-    .await;
-    if let Err(e) = settled {
-        tracing::warn!(pipeline_id = pipeline.id, error = %format!("{e:#}"), "a map's failed run not recorded (the sweep will)");
-    }
-}
-
-/// Every minute: forget the maps nothing shows any more, give up those no
-/// runner took, and mark failed those whose pipeline ended without a report read.
+/// Every minute: forget the maps nothing shows any more, and mark failed those whose job never
+/// ended (the server stopped under it, then under its retry).
 pub async fn sweep(state: &AppState) -> anyhow::Result<()> {
-    for pl in db::drop_outdated(&state.db).await? {
-        if let Err(e) = crate::ci::pipeline::cancel(state, pl).await {
-            tracing::warn!(pipeline_id = pl, error = %format!("{e:#}"), "the map of a commit nothing shows goes on");
-        }
-    }
+    db::drop_outdated(&state.db).await?;
     let cfg = config(state).await?;
-    for (id, pipeline) in db::stale(&state.db, cfg.timeout_secs as f64 + 3_600.0).await? {
-        tracing::warn!(map = id, "a Smart View map never finished; given up (no runner with the configured tags?)");
-        // said first: the pipeline's end, canceled, would say less
-        settle_failed(state, id, "no runner took the job in time").await?;
-        if let Some(pl) = pipeline {
-            crate::ci::pipeline::cancel(state, pl).await?;
-        }
-    }
-    for (id, status) in db::ended_pending(&state.db).await? {
-        settle_failed(state, id, &format!("the job ended ({status}) without a report")).await?;
+    // timed from when its job began: its working copy, then its own time
+    for id in db::stale(&state.db, cfg.timeout_secs as f64 + 900.0).await? {
+        tracing::warn!(map = id, "a Smart View map never finished; given up");
+        settle_failed(state, id, "its job never finished").await?;
     }
     Ok(())
 }
@@ -330,59 +203,239 @@ async fn settle_failed(state: &AppState, id: i64, why: &str) -> anyhow::Result<(
     Ok(())
 }
 
-/// Read a finished map job's report and keep its map.
-pub async fn ingest(state: &AppState, build_id: i64) -> anyhow::Result<()> {
-    let Some(b) = forgust_db::ci::build(&state.db, build_id).await? else { return Ok(()) };
-    let Some(pl) = forgust_db::ci::pipeline(&state.db, b.pipeline_id).await? else { return Ok(()) };
-    if pl.source != SOURCE {
-        return Ok(());
-    }
-    // given up since (a newer commit, the Smart View turned off): nothing to keep
-    let Some(row) = db::of_pipeline(&state.db, pl.id).await? else { return Ok(()) };
-    let project_id = pl.project_id;
-    let fail = |why: String| async move {
-        settle_failed(state, row.id, &why).await?;
-        told(state, project_id);
-        Ok(())
+/// What the map of a commit reads besides the map: for a merge request's head, what it changes
+/// to the contracts since its base; for the default branch, what its commits changed to the map,
+/// after the last one read (`since`) when there is one.
+enum Reads {
+    Map { base: Option<String> },
+    History { since: Option<String> },
+}
+
+/// The job of `map`, a commit taken to map: its working copy read by assay in a process of its
+/// own, and what it reported kept. Nothing when the map went since (a newer commit, the Smart
+/// View turned off) or was made already; one that cannot be made is the map's error.
+pub async fn map_commit(state: &AppState, map: i64) -> anyhow::Result<()> {
+    let Some(row) = db::start(&state.db, map).await? else { return Ok(()) };
+    let Some(project) = forgust_db::projects::find(&state.db, row.project_id).await? else { return Ok(()) };
+    let reads = match row.merge_request_id {
+        None => Reads::History { since: db::history(&state.db, project.id).await?.filter(|h| h.git_ref == row.git_ref).map(|h| h.head) },
+        Some(id) => {
+            let mr = forgust_db::merge_requests::find_by_id(&state.db, id).await?;
+            Reads::Map {
+                base: match &mr {
+                    Some(mr) => merge_base(state, &project, mr, &row.sha).await,
+                    None => None,
+                },
+            }
+        }
     };
-    let user = match pl.user_id {
-        Some(id) => forgust_db::users::find(&state.db, id).await?,
-        None => None,
+    let cfg = config(state).await?;
+    let checked = make(state, &project, &row.sha, &reads, &cfg).await.and_then(|rep| {
+        anyhow::ensure!(rep.version == report::VERSION && rep.commit == row.sha, "assay mapped another commit");
+        anyhow::ensure!(rep.map.is_some() || rep.error.is_some(), "assay made no map");
+        Ok(rep)
+    });
+    let mut rep = match checked {
+        Ok(rep) => rep,
+        Err(e) => {
+            tracing::info!(project_id = project.id, commit = %row.sha, error = %format!("{e:#}"), "a commit not mapped");
+            settle_failed(state, row.id, &format!("{e:#}")).await?;
+            told(state, project.id);
+            return Ok(());
+        }
     };
-    let settings = db::get(&state.db, pl.project_id).await?;
-    if own_bot(user.as_ref(), settings.as_ref()).is_none() {
-        return fail("the Smart View was turned off for this project, or the job did not run as its bot".into()).await;
-    }
-    let Some(art) = forgust_db::ci::artifacts_of_build(&state.db, b.id).await?.into_iter().find(|a| a.file_type == REPORT) else {
-        return fail("the job uploaded no report".into()).await;
-    };
-    let read = crate::ci::reports::read(state, &art.blob_key, &art.file_format, report::MAX_BYTES).await;
-    let mut rep: Report = match read.and_then(|d| serde_json::from_slice(&d).map_err(Into::into)) {
-        Ok(r) => r,
-        Err(e) => return fail(format!("the report is unreadable: {e}")).await,
-    };
-    if rep.version != report::VERSION || rep.commit != row.sha {
-        return fail("the report is not of this commit".into()).await;
-    }
-    if rep.map.is_none() && rep.error.is_none() {
-        return fail("the report has no map".into()).await;
-    }
     // the history is kept apart from the map, and only the default branch's
-    let history = rep.history.take().filter(|_| pl.merge_request_id.is_none());
+    let history = rep.history.take().filter(|_| row.merge_request_id.is_none());
     let mut tx = state.db.begin().await?;
-    db::ready(&mut tx, row.id, &serde_json::to_value(&rep)?).await?;
-    if let Some(h) = history {
-        let kept = keep_history(&mut tx, pl.project_id, &row.git_ref, &rep.commit, h).await?;
+    // turned off or given up while it was mapped: nothing is kept, the history neither
+    let kept = db::ready(&mut tx, row.id, &serde_json::to_value(&rep)?).await?;
+    if let Some(h) = history.filter(|_| kept) {
+        let kept = keep_history(&mut tx, project.id, &row.git_ref, &rep.commit, h).await?;
         if !kept {
-            tracing::info!(project_id = pl.project_id, commit = %rep.commit, "a map's history not kept: another one was, read from a later commit");
+            tracing::info!(project_id = project.id, commit = %rep.commit, "a map's history not kept: another one was, read from a later commit");
         }
     }
     tx.commit().await?;
-    told(state, project_id);
+    told(state, project.id);
     Ok(())
 }
 
-/// What a job read of the default branch's history, kept: after the chapters kept
+/// The working copy of `sha`, read by assay in a process of its own: its report. What it could
+/// not read beside the map is logged.
+async fn make(state: &AppState, project: &Project, sha: &str, reads: &Reads, cfg: &SmartViewConfig) -> anyhow::Result<Report> {
+    let dir = state.cfg.smart_view_dir();
+    tokio::fs::create_dir_all(&dir).await?;
+    // one map at a time on the instance: what is there was left by a server stopped under it
+    let mut left = tokio::fs::read_dir(&dir).await?;
+    while let Some(e) = left.next_entry().await? {
+        if e.file_name().to_string_lossy().starts_with(WORK_PREFIX) {
+            let _ = tokio::fs::remove_dir_all(e.path()).await;
+        }
+    }
+    let tmp = tempfile::Builder::new().prefix(WORK_PREFIX).tempdir_in(&dir)?;
+    let work = tmp.path().join("repo");
+    state.storage.work_copy(project.id, sha, &work).await.map_err(|e| anyhow::anyhow!("its working copy could not be made: {e}"))?;
+    let program = match &state.cfg.server.hooks_exe {
+        Some(p) => p.clone(),
+        // the running binary itself, even once an upgrade replaced its file before a restart:
+        // the same version as the server
+        None if cfg!(target_os = "linux") => "/proc/self/exe".into(),
+        None => std::env::current_exe()?,
+    };
+    let mut cmd = tokio::process::Command::new(program);
+    // the block of the repository's top folder takes the project's name, not the folder's
+    cmd.arg(SUBCOMMAND).arg(&work).arg("--name").arg(&project.path);
+    match reads {
+        Reads::History { since } => {
+            cmd.arg("--history");
+            if let Some(since) = since {
+                cmd.arg("--since").arg(since);
+            }
+        }
+        Reads::Map { base: Some(base) } => {
+            cmd.arg("--base").arg(base);
+        }
+        Reads::Map { base: None } => {}
+    }
+    let out = run_limited(cmd, &state.cfg.storage.git_bin, Duration::from_secs(cfg.timeout_secs), cfg.memory_mb).await;
+    // the working copy goes off the runtime's threads: a large one is many files to remove
+    let _ = tokio::task::spawn_blocking(move || tmp.close()).await;
+    let out = out?;
+    let rep: Report = serde_json::from_slice(&out.stdout).map_err(|e| anyhow::anyhow!("assay's report is unreadable: {e}"))?;
+    for w in String::from_utf8_lossy(&out.stderr).lines().filter(|l| !l.trim().is_empty()) {
+        tracing::info!(project_id = project.id, commit = %sha, "smart view: {w}");
+    }
+    Ok(rep)
+}
+
+/// What a process that ended well wrote.
+#[derive(Debug)]
+struct Output {
+    stdout: Vec<u8>,
+    stderr: Vec<u8>,
+}
+
+/// Run `cmd`, the server's binary mapping a working copy, in a process group of its own: with
+/// none of the server's environment (its secrets), at most `memory_mb` of memory, and stopped
+/// with all it started past `timeout`, or as soon as its report is too large. assay runs
+/// `git` from the PATH: the server's own, `git_bin`, is found first. Err: why it did not end
+/// well, as a sentence.
+async fn run_limited(mut cmd: tokio::process::Command, git_bin: &Path, timeout: Duration, memory_mb: u64) -> anyhow::Result<Output> {
+    use tokio::io::AsyncReadExt as _;
+    let mut path = std::env::var_os("PATH").unwrap_or_else(|| "/usr/local/bin:/usr/bin:/bin".into());
+    if let Some(dir) = git_bin.parent().filter(|d| !d.as_os_str().is_empty()) {
+        let mut first = dir.as_os_str().to_owned();
+        first.push(":");
+        first.push(&path);
+        path = first;
+    }
+    cmd.env_clear()
+        .env("PATH", path)
+        .env("HOME", "/nonexistent")
+        .env("LC_ALL", "C.UTF-8")
+        // the git that assay runs reads no config but the working copy's
+        .env("GIT_CONFIG_NOSYSTEM", "1")
+        .env("GIT_CONFIG_GLOBAL", "/dev/null")
+        .env("GIT_TERMINAL_PROMPT", "0")
+        .env("GIT_NO_REPLACE_OBJECTS", "1")
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped())
+        .process_group(0)
+        .kill_on_drop(true);
+    let bytes = memory_mb.saturating_mul(1 << 20);
+    // SAFETY: between fork and exec, one async-signal-safe call on a value prepared before
+    unsafe {
+        cmd.pre_exec(move || {
+            // the heap and the anonymous mappings: what assay allocates, not the files git maps
+            let limit = libc::rlimit { rlim_cur: bytes as libc::rlim_t, rlim_max: bytes as libc::rlim_t };
+            if libc::setrlimit(libc::RLIMIT_DATA, &limit) != 0 {
+                return Err(std::io::Error::last_os_error());
+            }
+            Ok(())
+        });
+    }
+    let mut child = cmd.spawn()?;
+    let group = child.id().and_then(|id| i32::try_from(id).ok());
+    let (mut out, mut err) = (child.stdout.take().expect("piped"), child.stderr.take().expect("piped"));
+    let kill = || {
+        if let Some(g) = group {
+            // SAFETY: a signal to the process group the child leads
+            unsafe { libc::kill(-g, libc::SIGKILL) };
+        }
+    };
+    let run = async {
+        let mut stdout = Vec::new();
+        let mut stderr = Vec::new();
+        let read_out = async {
+            // one byte past the limit is enough to know it is past it: then no need to wait
+            if (&mut out).take(report::MAX_BYTES as u64 + 1).read_to_end(&mut stdout).await? > report::MAX_BYTES {
+                kill();
+            }
+            std::io::Result::Ok(())
+        };
+        let read_err = async {
+            (&mut err).take(64 << 10).read_to_end(&mut stderr).await?;
+            // the rest is not kept, but read: a process that cannot write waits
+            tokio::io::copy(&mut err, &mut tokio::io::sink()).await?;
+            std::io::Result::Ok(())
+        };
+        let (o, e) = tokio::join!(read_out, read_err);
+        o?;
+        e?;
+        let status = child.wait().await?;
+        anyhow::Ok((status, stdout, stderr))
+    };
+    let (status, stdout, stderr) = match tokio::time::timeout(timeout, run).await {
+        Ok(r) => r?,
+        Err(_) => {
+            kill();
+            anyhow::bail!("it took more than {} to map", minutes(timeout));
+        }
+    };
+    anyhow::ensure!(stdout.len() <= report::MAX_BYTES, "assay's report is larger than {} MiB", report::MAX_BYTES >> 20);
+    if status.success() {
+        return Ok(Output { stdout, stderr });
+    }
+    let said = String::from_utf8_lossy(&stderr);
+    let last = said.lines().rev().find(|l| !l.trim().is_empty()).unwrap_or("").trim().to_owned();
+    if said.contains("memory allocation") {
+        anyhow::bail!("it took more than {memory_mb} MiB of memory to map");
+    }
+    if said.contains("has overflowed its stack") {
+        anyhow::bail!("a file of the repository is nested too deep to read");
+    }
+    match status.code() {
+        Some(_) if !last.is_empty() => anyhow::bail!("{}", last.trim_start_matches("Error: ")),
+        Some(code) => anyhow::bail!("assay stopped (exit code {code})"),
+        None => anyhow::bail!("assay stopped ({status})"),
+    }
+}
+
+fn minutes(d: Duration) -> String {
+    match d.as_secs() {
+        s if s >= 60 && s % 60 == 0 => format!("{} min", s / 60),
+        s => format!("{s} s"),
+    }
+}
+
+/// `forgust smart-view-map`: map the working copy at `dir` and write the report on stdout, what
+/// could not be read besides the map on stderr. Run by [`map_commit`] in a process of its own.
+pub fn map_in_process(dir: &Path, name: String, history: bool, since: Option<String>, base: Option<String>) -> anyhow::Result<()> {
+    use std::io::Write as _;
+    let opts = forgust_assay::Options { name: Some(name), ..Default::default() };
+    let asked = report::Asked { history: history.then(|| forgust_assay::HistoryOptions { since, ..Default::default() }), base };
+    let (rep, warnings) = report::report_asked(dir, &opts, &asked)?;
+    for w in warnings {
+        eprintln!("{w}");
+    }
+    let mut out = std::io::stdout().lock();
+    serde_json::to_writer(&mut out, &rep)?;
+    out.flush()?;
+    Ok(())
+}
+
+/// What assay read of the default branch's history, kept: after the chapters kept
 /// when it read on from the last commit kept, else in their place.
 async fn keep_history(
     tx: &mut sqlx::PgConnection,
@@ -415,49 +468,55 @@ mod tests {
     use super::*;
 
     #[test]
-    fn the_workflow_plans() {
-        use crate::services::builtin::{checkout_of, env_of, planned, uploads_of};
-        let cfg = SmartViewConfig { tags: vec!["docker".into()], ..Default::default() };
-        for (reads, history, since) in [
-            (Reads::Map { base: None }, false, None),
-            (Reads::Map { base: Some("def456") }, false, None),
-            (Reads::History { since: None }, true, None),
-            (Reads::History { since: Some("abc123") }, true, Some("abc123")),
-        ] {
-            let text = job_config(&cfg, "shop", reads);
-            let jobs = planned(&text);
-            let [job] = &jobs[..] else { panic!("{jobs:?}") };
-            assert_eq!(job.name, JOB);
-            assert_eq!(job.runs_on, ["docker"]);
-            assert_eq!(checkout_of(job).expect("a checkout").depth, None, "the whole history");
-            assert_eq!(env_of(job, "FORGUST_SMART_VIEW_NAME"), Some("shop"));
-            assert_eq!(env_of(job, "FORGUST_SMART_VIEW_SINCE"), since);
-            let up = uploads_of(job).expect("its report");
-            assert_eq!(up.reports.len(), 1);
-            assert_eq!((up.reports[0].file_type.as_str(), up.reports[0].paths.as_slice()), (REPORT, [report::FILE.to_string()].as_slice()));
-            assert!(text.contains("assay report --name"), "{text}");
-            assert_eq!(text.contains("--history"), history, "{text}");
-            assert_eq!(text.contains("--since \\\"$FORGUST_SMART_VIEW_SINCE\\\""), since.is_some(), "{text}");
-            // a merge request's base is in the environment alone: a flag would fail an older image
-            let base = match reads {
-                Reads::Map { base } => base,
-                Reads::History { .. } => None,
-            };
-            assert_eq!(env_of(job, "ASSAY_BASE"), base);
-            assert!(!text.contains("--base"), "{text}");
-        }
-    }
-
-    #[test]
     fn the_admin_settings_go_over_the_file() {
         let file = SmartViewConfig::default();
-        let saved = json!({ "enabled": false, "tags": ["maps"], "timeout_secs": 120 });
+        // saved before the server mapped by itself: an image and tags, which mean nothing now
+        let saved = json!({ "enabled": false, "image": "registry.local/assay:1", "tags": ["maps"], "timeout_secs": 120 });
         let c = over(&file, saved).unwrap();
         assert!(!c.enabled);
-        assert_eq!(c.tags, ["maps"]);
-        assert_eq!(c.timeout_secs, 120);
-        // no image set on purpose: the file's, which moves with each upgrade
-        assert_eq!(c.image, file.image);
-        assert_eq!(over(&file, json!({})).unwrap().image, file.image);
+        assert_eq!((c.timeout_secs, c.memory_mb), (120, file.memory_mb));
+    }
+
+    #[tokio::test]
+    async fn a_process_past_its_limits_is_stopped() {
+        let sh = |script: &str| {
+            let mut c = tokio::process::Command::new("sh");
+            c.args(["-c", script]);
+            c
+        };
+        let git = Path::new("git");
+        let ok = run_limited(sh("echo '{}'; echo 'a warning' >&2"), git, Duration::from_secs(10), 512).await.unwrap();
+        assert_eq!((ok.stdout.as_slice(), ok.stderr.as_slice()), (b"{}\n".as_slice(), b"a warning\n".as_slice()));
+        // what it started goes with it
+        let started = std::time::Instant::now();
+        let e = run_limited(sh("sleep 30 & sleep 30"), git, Duration::from_millis(300), 512).await.unwrap_err();
+        assert_eq!(e.to_string(), "it took more than 0 s to map");
+        assert!(started.elapsed() < Duration::from_secs(5));
+        let e = run_limited(sh("echo 'Error: assay.toml: could not be read' >&2; exit 1"), git, Duration::from_secs(10), 512)
+            .await
+            .unwrap_err();
+        assert_eq!(e.to_string(), "assay.toml: could not be read");
+        // none of the server's environment
+        // SAFETY: a test of its own process, before any thread reads it
+        unsafe { std::env::set_var("FORGUST_TEST_SECRET", "s3cret") };
+        let env = run_limited(sh("env"), git, Duration::from_secs(10), 512).await.unwrap();
+        assert!(!String::from_utf8_lossy(&env.stdout).contains("s3cret"));
+        // memory: a shell asked for more than it may have, and the same with room
+        let big = "x=$(head -c 200000000 /dev/zero | tr '\\0' a); echo ${#x}";
+        let e = run_limited(sh(big), git, Duration::from_secs(30), 64).await;
+        assert!(e.is_err(), "{:?}", e.map(|o| o.stdout));
+        let ok = run_limited(sh(big), git, Duration::from_secs(30), 4096).await.unwrap();
+        assert_eq!(ok.stdout, b"200000000\n");
+        // a report too large is stopped at once, not at the time limit
+        let started = std::time::Instant::now();
+        let e = run_limited(sh("head -c 20000000 /dev/zero; sleep 30"), git, Duration::from_secs(20), 512).await.unwrap_err();
+        assert_eq!(e.to_string(), "assay's report is larger than 16 MiB");
+        assert!(started.elapsed() < Duration::from_secs(5));
+        // many warnings are cut, and the report still read
+        let ok = run_limited(sh("head -c 1000000 /dev/zero >&2; echo '{}'"), git, Duration::from_secs(10), 512).await.unwrap();
+        assert_eq!((ok.stdout.as_slice(), ok.stderr.len()), (b"{}\n".as_slice(), 64 << 10));
+        // the server's git is assay's
+        let env = run_limited(sh("echo $PATH"), Path::new("/opt/git/bin/git"), Duration::from_secs(10), 512).await.unwrap();
+        assert!(String::from_utf8_lossy(&env.stdout).starts_with("/opt/git/bin:"));
     }
 }

@@ -720,9 +720,11 @@ async fn import_a_github_repository(pool: sqlx::PgPool) {
     let reply = notes.iter().find(|n| n["body"] == "Because.").unwrap();
     assert_eq!(reply["parent_id"], root["id"]);
 
-    // asked for: the Smart View is on, its first map (and the history) on the way
+    // asked for: the Smart View is on, and the server maps the imported code
     assert_eq!(owner.ok_get(&format!("/api/v1/projects/{pid}/smart_view")).await, json!({ "available": true, "enabled": true }));
-    assert_eq!(owner.ok_get(&format!("/api/v1/projects/{pid}/repository/map")).await["run"]["state"], "pending");
+    wait_jobs(&srv.state).await;
+    let map = owner.ok_get(&format!("/api/v1/projects/{pid}/repository/map")).await;
+    assert!(map["map"]["commit"].is_string() && map["run"].is_null(), "{map}");
 
     // collaborators become members by email; protected branches come along
     let members = owner.ok_get(&format!("/api/v1/projects/{pid}/members")).await;

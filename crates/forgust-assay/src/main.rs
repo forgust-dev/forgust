@@ -33,34 +33,6 @@ enum Command {
         #[arg(long)]
         days: Option<u32>,
     },
-    /// Write the report a forge reads from a CI job: the map of the clone's commit, and what
-    /// shows it (Forgust's Smart View runs this)
-    Report {
-        /// The repository's folder, a git clone
-        #[arg(default_value = ".")]
-        path: PathBuf,
-        /// Where to write it
-        #[arg(long, short, default_value = forgust_assay::report::FILE)]
-        out: PathBuf,
-        /// The repository's name, which the block of its top folder takes (default: the folder's)
-        #[arg(long)]
-        name: Option<String>,
-        /// Add what the branch's commits changed to the map (see `assay history`)
-        #[arg(long)]
-        history: bool,
-        /// With `--history`: only the commits after this one, which the forge has read already
-        #[arg(long, requires = "history")]
-        since: Option<String>,
-        /// With `--history`: the most maps to make, of the latest commits that could change it
-        #[arg(long, requires = "history", default_value_t = forgust_assay::MAX_MAPS)]
-        history_max: usize,
-        /// Add what the commit changes to the contracts (OpenAPI descriptions, `.proto` files,
-        /// GraphQL schemas) and what its SQL migrations do to the databases since this earlier
-        /// commit, a merge request's base: a forge sets it in the environment, which an older
-        /// assay leaves aside
-        #[arg(long, env = "ASSAY_BASE")]
-        base: Option<String>,
-    },
     /// Tell what each commit of the current branch changed to the map, along first parents: the
     /// blocks and links that came or went, the blocks renamed or turned into another kind
     History {
@@ -108,25 +80,6 @@ fn main() -> anyhow::Result<()> {
             } else {
                 println!("{}", serde_json::to_string(&map)?);
             }
-        }
-        Command::Report { path, out, name, history, since, history_max, base } => {
-            let opts = forgust_assay::Options { name, ..Default::default() };
-            let mut report = forgust_assay::report::report(&path, &opts)?;
-            if history {
-                // a history that cannot be read leaves the map as it is
-                match forgust_assay::history(&path, &opts, &forgust_assay::HistoryOptions { since, max: history_max }) {
-                    Ok(h) => report.history = Some(h),
-                    Err(e) => eprintln!("assay: the history could not be read: {e:#}"),
-                }
-            }
-            if let Some(base) = base.filter(|b| !b.trim().is_empty()) {
-                // nor do contracts that cannot be compared
-                if let Err(e) = report.compare_with(&path, &opts, base.trim()) {
-                    eprintln!("assay: the contracts could not be compared with {base}: {e:#}");
-                }
-            }
-            std::fs::write(&out, serde_json::to_vec(&report)?)?;
-            println!("{}", out.display());
         }
         Command::History { path, since, max, json } => {
             let history = forgust_assay::history(&path, &forgust_assay::Options::default(), &forgust_assay::HistoryOptions { since, max })?;
