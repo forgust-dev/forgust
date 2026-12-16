@@ -138,6 +138,25 @@ test("a comment given as a reviewer takes the menu's \"to review\" note down at 
   }
 });
 
+test("a comment being written stays when a first pipeline starts", async ({ page }) => {
+  const { project, web, api, remove } = await freshProject(page, "first-pipeline", { "README.md": "# First\n" });
+  try {
+    const commit = (file_path: string, content: string, start_branch?: string) =>
+      api("post", `/projects/${project.id}/repository/commits`, { branch: "feature", start_branch, commit_message: `Add ${file_path}`, actions: [{ action: "create", file_path, content }] });
+    await commit("feature.txt", "x\n", "main");
+    const mr = await api("post", `/projects/${project.id}/merge_requests`, { source_branch: "feature", title: "A feature" });
+    await page.goto(`${web}/-/merge_requests/${mr.iid}`);
+    const comment = page.getByRole("textbox", { name: "Comment" });
+    await comment.fill("Still writing this");
+    await commit(".forgust/workflows/ci.yml", "on: push\njobs:\n  test:\n    image: alpine\n    script: x\n");
+    // the page waits for what it shows of the pipeline, and takes nothing away meanwhile
+    await expect(page.getByRole("region", { name: "Merge readiness" })).toContainText(/Pipeline #\d+/);
+    await expect(comment).toHaveValue("Still writing this");
+  } finally {
+    await remove();
+  }
+});
+
 test("references in a comment preview link to what they name", async ({ page }) => {
   await page.goto(`${MR}/2`);
   const box = page.getByRole("textbox", { name: /comment/i }).last();
