@@ -62,6 +62,7 @@ import { useTags } from "./Code";
 import { StatusIcon, duration, statusLabel } from "./ci/Status";
 import { Failure } from "./ci/Tests";
 import { SeverityBadge } from "./severity";
+import { useLiveUpdates } from "./mrQueries";
 import { chapterTitle, linkKey, replay, size, stories, storyOf, type Chapter, type Event, type Step, type Told } from "./mapHistory";
 import type { Ctx } from "./Project";
 
@@ -184,8 +185,8 @@ export function SmartView({ ctx }: { ctx: Ctx }) {
     if (ev.type !== "smart_view") return;
     void qc.invalidateQueries({ queryKey: ["map", ctx.p.id] });
     void qc.invalidateQueries({ queryKey: ["map-ci", ctx.p.id] });
-    void qc.invalidateQueries({ predicate: (q) => q.queryKey[0] === "mr" && q.queryKey[1] === ctx.p.id && q.queryKey[3] === "blocks" });
   });
+  useLiveUpdates(ctx.p.id);
   const [words, setWords] = useState("");
   // the blocks the words find, in the order the graph shows them
   const found = useMemo(() => (q.data?.map && q.data.lay && words.trim() ? findBlocks(q.data.map, q.data.lay, words) : null), [q.data, words]);

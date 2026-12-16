@@ -44,14 +44,13 @@ export function chunk<M>(load: () => Promise<M>) {
 
 /**
  * A chunk's code for a part of a page that waits for what it shows (the Overview's chart):
- * asked for as the page mounts, beside its data, or once it is `wanted`. `undefined` while it
- * loads, then its module, or `null` when it could not be loaded (the page shows without that
- * part, not a loader for good).
+ * asked for as the page mounts, beside its data. `undefined` while it loads, then its module,
+ * or `null` when it could not be loaded (the page shows without that part, not a loader for good).
  */
-export function useChunk<M>(c: { preload: () => Promise<M>; loaded: () => M | undefined }, wanted = true): M | null | undefined {
+export function useChunk<M>(c: { preload: () => Promise<M>; loaded: () => M | undefined }): M | null | undefined {
   const [m, setM] = useState<M | null | undefined>(c.loaded);
   useEffect(() => {
-    if (!wanted || m !== undefined) return;
+    if (m !== undefined) return;
     let on = true;
     c.preload().then(
       (got) => on && setM(() => got),
@@ -60,6 +59,6 @@ export function useChunk<M>(c: { preload: () => Promise<M>; loaded: () => M | un
     return () => {
       on = false;
     };
-  }, [c, m, wanted]);
+  }, [c, m]);
   return m;
 }

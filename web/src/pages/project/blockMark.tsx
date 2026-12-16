@@ -26,7 +26,7 @@ import type { Brand } from "./logos";
 
 // What a block of the Smart View looks like, there and on the pages that name one (a merge
 // request's, a file's): its mark, its kind in words, the faces of who knows it. The logos are a
-// chunk of their own (20 kB): a page that shows some asks for them with its data (`useLogos`).
+// chunk of their own (20 kB): a page that shows some asks for them with its data (`preloadLogos`).
 
 type Block = S["MapBlock"];
 
@@ -171,21 +171,21 @@ function tone(hex: string) {
 const logosCode = chunk(() => import("./logos"));
 /** Asks for the logos ahead of what shows them; without them (a failed download), icons. */
 export const preloadLogos = () => logosCode.preload().catch(() => null);
-/** The logos, once something `wanted` shows some: `undefined` while they load, `null` when they
- *  could not be. A page that comes in one piece waits for them. */
-export const useLogos = (wanted = true) => useChunk(logosCode, wanted);
 
 /** A block's logo, its name on hover, or the icon of what it is, in its kind's colour (`--k`, else
  *  its own). */
 export function BlockMark({ b }: { b: Block }) {
-  const logos = useLogos();
   const m = mark(b);
   const k = { "--k": KIND[b.kind][1] } as CSSProperties;
-  if ("icon" in m) return <m.icon className="smart-mark" style={k} aria-hidden />;
+  return "icon" in m ? <m.icon className="smart-mark" style={k} aria-hidden /> : <Logo brand={m.brand} k={k} />;
+}
+
+function Logo({ brand, k }: { brand: Brand; k: CSSProperties }) {
+  const logos = useChunk(logosCode);
   // on its way: its place is kept; not to be had: a plain block
   if (logos === undefined) return <span className="smart-mark" aria-hidden />;
   if (logos === null) return <Box className="smart-mark" style={k} aria-hidden />;
-  const logo = logos.LOGOS[m.brand];
+  const logo = logos.LOGOS[brand];
   return (
     <svg className={`smart-mark logo${tone(logo.hex)}`} viewBox="0 0 24 24" style={{ "--logo": logo.hex } as CSSProperties} aria-hidden>
       <title>{logo.title}</title>

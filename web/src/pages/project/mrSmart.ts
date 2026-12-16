@@ -55,7 +55,7 @@ export function needsMap(mb: S["MrBlocks"] | undefined): boolean {
 }
 
 /** Reads a merge request's blocks, with the map's when `needsMap`. */
-export function readSmart(m: S["MrDetail"], mb: S["MrBlocks"], map?: S["RepoMap"] | null): MrSmart {
+export function readSmart(m: Pick<S["MrDetail"], "state" | "source_branch" | "approvals" | "reviewers">, mb: S["MrBlocks"], map?: S["RepoMap"] | null): MrSmart {
   const byId = new Map([...(map?.blocks ?? []), ...described(mb)].map((b) => [b.id, b]));
   // its own error: the map of its head, not the default branch's, which stands in until there is one
   const error = (m.state === "opened" && map?.ref === m.source_branch && map.config_error) || undefined;

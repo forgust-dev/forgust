@@ -17,7 +17,7 @@ import { isSystemPipeline, pipelineQuery, usePipeline } from "./ci/Pipelines";
 import { usePref } from "../../shell/theme";
 import { useAct, useToast } from "../../shell/toast";
 import { useConfirm } from "../../shell/dialog";
-import { useCiLive, useProjectEvents } from "../../shell/live";
+import { useCiLive } from "../../shell/live";
 import { useNarrow } from "../../shell/media";
 import { PagedDiff, lineKey, type Coverage, type LineKey, type NewComment, type Review } from "./Diff";
 import { CommitList, CommitRow } from "./History";
@@ -37,25 +37,8 @@ import { BlockFaces, BlockMark } from "./blockMark";
 import { blockTitle } from "./blocks";
 import { FactWords, SmartCard, useMrAlerts } from "./MrSmartCard";
 import { offered } from "./mrSmart";
-import { useMrAct, useMrCodeOwners, useMrSmart } from "./mrQueries";
+import { useLiveUpdates, useMrAct, useMrBlocks, useMrCodeOwners } from "./mrQueries";
 import { usePageTitle } from "../../shell/title";
-
-/** Invalidate MR queries when the server reports a change (shared SSE stream). */
-export function useLiveUpdates(projectId: number) {
-  const qc = useQueryClient();
-  useProjectEvents(projectId, (ev) => {
-    if (ev.type === "merge_request") {
-      qc.invalidateQueries({ queryKey: ["mr", projectId, ev.iid] });
-      qc.invalidateQueries({ queryKey: ["mrs", projectId] });
-    }
-    // a push to a source branch arrives as a merge_request event; one to a target
-    // branch only changes whether MRs can merge: refresh just their status
-    if (ev.type === "push") qc.invalidateQueries({ predicate: (q) => q.queryKey[0] === "mr" && q.queryKey[1] === projectId && q.queryKey[3] === "status" });
-    // a Smart View map came in: the blocks a merge request changes are read from it
-    if (ev.type === "smart_view") qc.invalidateQueries({ predicate: (q) => q.queryKey[0] === "mr" && q.queryKey[1] === projectId && q.queryKey[3] === "blocks" });
-  });
-}
-
 
 export function MergeRequestList({ ctx }: { ctx: Ctx }) {
   const [state, setState] = useState<"opened" | "merged" | "closed" | "all">("opened");
@@ -307,9 +290,13 @@ export function MergeRequestPage({ ctx, iid, tab }: { ctx: Ctx; iid: number; tab
   const ciIid = pipes.data?.find((x) => !isSystemPipeline(x))?.iid;
   const jobs = useQuery({ ...pipelineQuery(ctx.p.id, ciIid ?? 0), enabled: open && ciIid != null });
   // and what it does to the Smart View's blocks, whatever its state: its card is over the description
-  const smart = useMrSmart(ctx, tab === "overview" ? q.data : undefined);
-  const owners = useMrCodeOwners(ctx, iid);
-  const holding = tab === "overview" && (smart.pending || awaiting(owners) || (open && (awaiting(status) || awaiting(pipes) || (ciIid != null && awaiting(jobs)))));
+  const blocks = useMrBlocks(ctx, tab === "overview" ? iid : undefined);
+  const owners = useMrCodeOwners(ctx, tab === "overview" ? iid : undefined);
+  const holding = tab === "overview" && (awaiting(blocks) || awaiting(owners) || (open && (awaiting(status) || awaiting(pipes) || (ciIid != null && awaiting(jobs)))));
+  // a tab that shows stays: a loader for what comes later (a first pipeline's jobs) would take away
+  // a comment being written
+  const [shown, setShown] = useState<Tab>();
+  if (!holding && shown !== tab) setShown(tab);
   const base = `${ctx.web}/-/merge_requests/${iid}`;
   const nav = useNavigate();
   const [panel, setPanel] = usePref("mr.panel", true);
@@ -318,7 +305,7 @@ export function MergeRequestPage({ ctx, iid, tab }: { ctx: Ctx; iid: number; tab
   return (
     <Q q={q}>
       {(m) => {
-        if (holding) return <Spinner />;
+        if (holding && shown !== tab) return <Spinner />;
         const v = m.versions[0];
         const canEdit = m.can_edit && m.state !== "merged";
         const aside = panel && tab === "overview";
@@ -1424,7 +1411,7 @@ function CodeOwnersFact({ ctx, iid, canEdit, onAsk }: { ctx: Ctx; iid: number; c
 /** The Smart View's blocks the merge request changes, the most changed first, with the faces of who
  *  knows them, and a way to ask them to review it (unless CODEOWNERS says who does: its own button). */
 function BlocksFact({ ctx, m, canEdit, onAsk }: { ctx: Ctx; m: S["MrDetail"]; canEdit: boolean; onAsk: (ids: number[]) => void }) {
-  const { blocks: mb } = useMrSmart(ctx, m);
+  const mb = useMrBlocks(ctx, m.iid).data;
   const co = useMrCodeOwners(ctx, m.iid);
   if (!mb?.blocks.length) return null;
   const ask = offered(mb, co.data);

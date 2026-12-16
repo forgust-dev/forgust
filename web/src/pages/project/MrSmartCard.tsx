@@ -6,7 +6,7 @@ import { PathCode } from "../../components/ui";
 import { BlockFaces, BlockMark, BlockName, Faces, KIND, ROLE, kindAndRole } from "./blockMark";
 import { blockTitle, type Expert } from "./blocks";
 import { TYPES_WORD, andList } from "./mapWords";
-import { useMrAct, useMrCodeOwners, useMrSmart } from "./mrQueries";
+import { useMrAct, useMrBlocks, useMrCodeOwners, useMrSmart } from "./mrQueries";
 import { alerts, asksFor, drawing, facts, offered, rewrites, waitedFor, type Alert, type Alone, type Drawing, type Fact, type Group, type MrSmart, type Part, type Rest, type Source, type Target, type WireTone } from "./mrSmart";
 import type { Ctx } from "./Project";
 
@@ -63,8 +63,8 @@ export function FactWords({ f, max = 2, to }: { f: Fact; max?: number; to?: To }
 
 /** The alerts of an open merge request, for its merge box. */
 export const useMrAlerts = (ctx: Ctx, m: S["MrDetail"]): Alert[] => {
-  const { smart } = useMrSmart(ctx, m);
-  return smart ? alerts(smart) : [];
+  const s = useMrSmart(ctx, m);
+  return s ? alerts(s) : [];
 };
 
 // ---------------------------------------------------------------- a small diff
@@ -594,7 +594,8 @@ export function Ask({ who, waited, onAsk }: { who: S["UserBrief"][]; waited: Exp
 /** What a merge request does to the blocks of the Smart View, on its page. `said`: the merge box,
  *  right above, says its alerts already. Nothing when its architecture stays as it is. */
 export function SmartCard({ ctx, m, said }: { ctx: Ctx; m: S["MrDetail"]; said?: boolean }) {
-  const { smart: s, blocks } = useMrSmart(ctx, m);
+  const s = useMrSmart(ctx, m);
+  const blocks = useMrBlocks(ctx, m.iid).data;
   const co = useMrCodeOwners(ctx, m.iid);
   const act = useMrAct(ctx, m.iid);
   const d = useMemo(() => s && drawing(s), [s]);
