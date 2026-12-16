@@ -31,7 +31,7 @@ export type MrSmart = Answer & Drawing;
 
 /** The ids `changes` names, whatever it says of them. */
 const named = (c: S["MapChanges"]) => [
-  ...c.contracts.flatMap((k) => k.readers),
+  ...[...c.contracts, ...c.migrations].flatMap((x) => x.readers),
   ...[...c.links_added, ...c.links_removed].flatMap((l) => [l.from, l.to]),
   ...c.blocks_renamed.map((r) => r.to.id),
 ];
@@ -44,8 +44,8 @@ const described = (mb: S["MrBlocks"]): Block[] => [
 ];
 
 /** Whether the map itself is to be read too: for a block named by its id alone (the other end of a
- *  link, who reads a contract that only gains), and when something goes, which an assay.toml that
- *  cannot be read does to every block. */
+ *  link, who reads a contract that only gains, who runs the migrations), and when something goes,
+ *  which an assay.toml that cannot be read does to every block. */
 export function needsMap(mb: S["MrBlocks"] | undefined): boolean {
   const c = mb?.changes;
   if (!mb || !c) return false;
