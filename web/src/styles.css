@@ -11667,6 +11667,21 @@ a.chart-timeline-mark:focus-visible {
   width: 16px;
   height: 16px;
 }
+/* a block and its link: what the link is goes under the name when there is no room beside it */
+.smart-panel li.smart-tied {
+  flex-wrap: wrap;
+  row-gap: 2px;
+}
+.smart-panel li.smart-tied > .grow {
+  flex: 1 0 auto;
+  max-width: calc(100% - 24px);
+}
+.smart-tie {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-left: auto;
+}
 /* the file a link was read from */
 .smart-via {
   display: inline-flex;

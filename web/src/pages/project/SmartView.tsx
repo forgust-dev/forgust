@@ -1183,20 +1183,24 @@ function Details({ ctx, gitRef, map, lay, b, jobs, pipeline, checks, waits, chai
   const row = (id: string, what?: string, e?: Edge) => {
     const since = e && e.kind !== "part" ? history?.since?.get(linkKey({ from: e.from, to: e.to, kind: e.kind })) : undefined;
     return (
-      <li key={`${id}:${e?.kind ?? ""}`}>
+      <li key={`${id}:${e?.kind ?? ""}`} className="smart-tied">
         <RowMark b={byId.get(id)} />
         <span className="grow">{go(id)}</span>
-        {what && <span className="meta">{what}</span>}
-        {e?.inferred && <span className="smart-tag">a guess</span>}
-        {since && (
-          <span className="meta smart-since">
-            since <ChapterLink ctx={ctx} c={since} short />
+        {what && (
+          <span className="smart-tie">
+            <span className="meta">{what}</span>
+            {e?.inferred && <span className="smart-tag">a guess</span>}
+            {since && (
+              <span className="meta smart-since">
+                since <ChapterLink ctx={ctx} c={since} short />
+              </span>
+            )}
+            {e?.via && (
+              <Link className="smart-via" to={refLink(ctx.web, "blob", gitRef, e.via)} title={`From ${e.via}`} aria-label={`From ${e.via}`}>
+                <FileText size={13} aria-hidden />
+              </Link>
+            )}
           </span>
-        )}
-        {e?.via && (
-          <Link className="smart-via" to={refLink(ctx.web, "blob", gitRef, e.via)} title={`From ${e.via}`} aria-label={`From ${e.via}`}>
-            <FileText size={13} aria-hidden />
-          </Link>
         )}
       </li>
     );
