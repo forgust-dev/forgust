@@ -1,0 +1,236 @@
+import type { CSSProperties } from "react";
+import { Link } from "react-router-dom";
+import {
+  AppWindow,
+  BookOpen,
+  Box,
+  Container,
+  Database,
+  DatabaseZap,
+  HardDrive,
+  Library,
+  ListEnd,
+  Mail,
+  Search,
+  Server,
+  SquareTerminal,
+  Table2,
+  Workflow,
+  type LucideIcon,
+} from "lucide-react";
+import type { S } from "../../api/client";
+import { Avatar } from "../../components/ui";
+import { chunk, useChunk } from "../../lazy";
+import { blockTitle, experts } from "./blocks";
+import type { Brand } from "./logos";
+
+// What a block of the Smart View looks like, there and on the pages that name one (a merge
+// request's, a file's): its mark, its kind in words, the faces of who knows it. The logos are a
+// chunk of their own (20 kB): a page that shows some asks for them with its data (`useLogos`).
+
+type Block = S["MapBlock"];
+
+/** A kind of block, and its colour. */
+export const KIND: Record<S["MapKind"], [label: string, color: string]> = {
+  rust: ["Rust crate", "#c0581f"],
+  node: ["npm package", "#4f9a3a"],
+  python: ["Python project", "#3d7ab8"],
+  go: ["Go module", "#1a9bb5"],
+  migrations: ["Schema", "#8a5cd0"],
+  docker: ["Image", "#2f6fe0"],
+  service: ["Service", "#6b7a86"],
+  helm: ["Helm chart", "#3a4bb0"],
+  kubernetes: ["Kubernetes", "#326ce5"],
+  ansible: ["Ansible", "#c43c3c"],
+  terraform: ["Terraform module", "#7b4fba"],
+  pulumi: ["Pulumi project", "#9b3c94"],
+  ci: ["CI", "#b8901a"],
+  docs: ["Docs", "#8a8178"],
+  other: ["Block", "#8a8178"],
+};
+
+export const ROLE: Record<S["MapRole"], string> = {
+  web: "web",
+  api: "API",
+  cli: "CLI",
+  library: "library",
+  database: "database",
+  cache: "cache",
+  queue: "queue",
+  search: "search",
+  storage: "storage",
+  mail: "mail",
+};
+
+/** What a block is, as its card says it: its kind, or what its manifest makes it (a role, a
+ *  collection of roles). */
+export function kindName(b: Block): string {
+  if (b.kind === "ansible") {
+    if (b.manifests.some((m) => /(^|\/)galaxy\.yml$/.test(m.path))) return "Ansible collection";
+    if (b.roots.some((r) => /(^|\/)roles\/[^/]+$/.test(r.path))) return "Ansible role";
+  }
+  return KIND[b.kind][0];
+}
+
+/** The same with its role: `Service · cache`. */
+export const kindAndRole = (b: Block) => `${kindName(b)}${b.role ? ` · ${ROLE[b.role]}` : ""}`;
+
+/** A service whose image has no logo here: what it does. */
+const ROLE_ICON: Record<S["MapRole"], LucideIcon> = {
+  web: AppWindow,
+  api: Server,
+  cli: SquareTerminal,
+  library: Library,
+  database: Database,
+  cache: DatabaseZap,
+  queue: ListEnd,
+  search: Search,
+  storage: HardDrive,
+  mail: Mail,
+};
+/** The logo of a service's image, by the image's name: without its registry, owner, tag or digest. */
+const IMAGE_LOGO = new Map<string, Brand>([
+  ["postgres", "postgresql"],
+  ["postgresql", "postgresql"],
+  ["mysql", "mysql"],
+  ["mariadb", "mariadb"],
+  ["mongo", "mongodb"],
+  ["mongodb", "mongodb"],
+  ["redis", "redis"],
+  ["redis-stack", "redis"],
+  ["redis-stack-server", "redis"],
+  ["clickhouse", "clickhouse"],
+  ["clickhouse-server", "clickhouse"],
+  ["rabbitmq", "rabbitmq"],
+  ["kafka", "kafka"],
+  ["cp-kafka", "kafka"],
+  ["nats", "nats"],
+  ["elasticsearch", "elasticsearch"],
+  ["opensearch", "opensearch"],
+  ["meilisearch", "meilisearch"],
+  ["minio", "minio"],
+  ["nginx", "nginx"],
+  ["nginx-unprivileged", "nginx"],
+  ["traefik", "traefik"],
+  ["caddy", "caddy"],
+  ["gitlab-runner", "gitlab"],
+  ["gitlab-ce", "gitlab"],
+  ["gitlab-ee", "gitlab"],
+  ["grafana", "grafana"],
+  ["prometheus", "prometheus"],
+  ["node", "node"],
+  ["python", "python"],
+  ["golang", "go"],
+  ["rust", "rust"],
+]);
+
+/** What stands for a block: its technology's logo when it is known for sure (a crate's, an image's,
+ *  a service running a known image), else an icon of what it is. */
+function mark(b: Block): { brand: Brand } | { icon: LucideIcon } {
+  switch (b.kind) {
+    case "rust":
+    case "python":
+    case "go":
+    case "docker":
+    case "helm":
+    case "kubernetes":
+    case "ansible":
+    case "terraform":
+    case "pulumi":
+      return { brand: b.kind };
+    case "node": {
+      const code = b.languages[0]?.name;
+      return { brand: code === "TypeScript" ? "typescript" : code === "JavaScript" ? "javascript" : "npm" };
+    }
+    case "service": {
+      const known = b.image ? IMAGE_LOGO.get(b.image.replace(/@.*$/, "").split("/").pop()!.replace(/:.*$/, "").toLowerCase()) : undefined;
+      return known ? { brand: known } : { icon: b.role ? ROLE_ICON[b.role] : Container };
+    }
+    case "migrations":
+      return { icon: Table2 };
+    case "ci":
+      return { icon: Workflow };
+    case "docs":
+      return { icon: BookOpen };
+    default:
+      return { icon: Box };
+  }
+}
+
+/** A logo too dark for the dark theme's cards, or too pale for the light theme's: drawn in, or
+ *  towards, the text's colour (styles.css). By WCAG's relative luminance. */
+function tone(hex: string) {
+  const [r, g, b] = [1, 3, 5].map((i) => {
+    const c = parseInt(hex.slice(i, i + 2), 16) / 255;
+    return c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4;
+  });
+  const lum = 0.2126 * r + 0.7152 * g + 0.0722 * b;
+  return lum < 0.05 ? " dark" : lum > 0.5 ? " pale" : "";
+}
+
+const logosCode = chunk(() => import("./logos"));
+/** Asks for the logos ahead of what shows them; without them (a failed download), icons. */
+export const preloadLogos = () => logosCode.preload().catch(() => null);
+/** The logos, once something `wanted` shows some: `undefined` while they load, `null` when they
+ *  could not be. A page that comes in one piece waits for them. */
+export const useLogos = (wanted = true) => useChunk(logosCode, wanted);
+
+/** A block's logo, its name on hover, or the icon of what it is, in its kind's colour (`--k`, else
+ *  its own). */
+export function BlockMark({ b }: { b: Block }) {
+  const logos = useLogos();
+  const m = mark(b);
+  const k = { "--k": KIND[b.kind][1] } as CSSProperties;
+  if ("icon" in m) return <m.icon className="smart-mark" style={k} aria-hidden />;
+  // on its way: its place is kept; not to be had: a plain block
+  if (logos === undefined) return <span className="smart-mark" aria-hidden />;
+  if (logos === null) return <Box className="smart-mark" style={k} aria-hidden />;
+  const logo = logos.LOGOS[m.brand];
+  return (
+    <svg className={`smart-mark logo${tone(logo.hex)}`} viewBox="0 0 24 24" style={{ "--logo": logo.hex } as CSSProperties} aria-hidden>
+      <title>{logo.title}</title>
+      <path d={logo.path} />
+    </svg>
+  );
+}
+
+/** A block in a sentence or a list: its mark and its name, leading to it in the Smart View (`to`). */
+export function BlockName({ b, to }: { b: Block; to?: string }) {
+  const name = (
+    <>
+      <BlockMark b={b} />
+      <span>{blockTitle(b)}</span>
+    </>
+  );
+  return to ? (
+    <Link className="block-name" to={to} title={b.description ?? undefined}>
+      {name}
+    </Link>
+  ) : (
+    <span className="block-name">{name}</span>
+  );
+}
+
+/** The faces of who knows a block, `max` at most, each over the edge of the one before and leading
+ *  to its profile (`links`: not inside a link). */
+export function BlockFaces({ b, max, links = true }: { b: Block; max: number; links?: boolean }) {
+  return <Faces people={experts(b, max)} links={links} />;
+}
+
+export function Faces({ people, links = true }: { people: { name: string; username?: string }[]; links?: boolean }) {
+  if (!people.length) return null;
+  return (
+    <span className="avatars overlap faces" role="group" aria-label={`Known by ${people.map((p) => p.name).join(", ")}`}>
+      {people.map((p) => {
+        const face = <Avatar name={p.name} username={p.username} title={p.name} />;
+        return links && p.username ? (
+          <Link key={p.name} to={`/${p.username}`} aria-label={p.name}>
+            {face}
+          </Link>
+        ) : (
+          <span key={p.name}>{face}</span>
+        );
+      })}
+    </span>
+  );
+}

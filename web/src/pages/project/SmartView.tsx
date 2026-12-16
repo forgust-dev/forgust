@@ -4,36 +4,23 @@ import { keepPreviousData, useQuery, useQueryClient } from "@tanstack/react-quer
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import {
   AlertTriangle,
-  AppWindow,
   ArrowLeft,
   ArrowRight,
-  BookOpen,
-  Box,
   Boxes,
   ChevronLeft,
   ChevronRight,
   CircleAlert,
-  Container,
-  Database,
-  DatabaseZap,
   FileCode,
   FileText,
   GitPullRequest,
-  HardDrive,
   HandHeart,
   History as HistoryIcon,
   Hourglass,
-  Library,
-  ListEnd,
-  Mail,
   Pause,
   Pencil,
   Play,
   Search,
-  Server,
   ShieldAlert,
-  SquareTerminal,
-  Table2,
   Users,
   Workflow,
   X,
@@ -69,11 +56,11 @@ import { useProjectEvents } from "../../shell/live";
 import { useSession } from "../../session";
 import { composing } from "../../shell/platform";
 import type { AssayEdit } from "./assayToml";
+import { BlockMark, KIND, ROLE, kindAndRole, kindName, preloadLogos } from "./blockMark";
 import { CONTRACT_KIND, LINK_VERB, blockTitle } from "./blocks";
 import { useTags } from "./Code";
 import { StatusIcon, duration, statusLabel } from "./ci/Status";
 import { Failure } from "./ci/Tests";
-import { LOGOS, type Brand, type Logo } from "./logos";
 import { SeverityBadge } from "./severity";
 import { chapterTitle, linkKey, replay, size, stories, storyOf, type Chapter, type Event, type Step, type Told } from "./mapHistory";
 import type { Ctx } from "./Project";
@@ -145,135 +132,6 @@ const CORNER_MAP = { w: 15 + 58 + 122 + 8, h: 15 + 86 + 8 };
 /** Narrower than this (a phone), the blocks are a list: a graph would be mostly out of sight. */
 const LIST_BELOW = 560;
 
-const KIND: Record<S["MapKind"], [label: string, color: string]> = {
-  rust: ["Rust crate", "#c0581f"],
-  node: ["npm package", "#4f9a3a"],
-  python: ["Python project", "#3d7ab8"],
-  go: ["Go module", "#1a9bb5"],
-  migrations: ["Schema", "#8a5cd0"],
-  docker: ["Image", "#2f6fe0"],
-  service: ["Service", "#6b7a86"],
-  helm: ["Helm chart", "#3a4bb0"],
-  kubernetes: ["Kubernetes", "#326ce5"],
-  ansible: ["Ansible", "#c43c3c"],
-  terraform: ["Terraform module", "#7b4fba"],
-  pulumi: ["Pulumi project", "#9b3c94"],
-  ci: ["CI", "#b8901a"],
-  docs: ["Docs", "#8a8178"],
-  other: ["Block", "#8a8178"],
-};
-/** What a block is, as its card says it: its kind, or what its manifest makes it (a role, a
- *  collection of roles). */
-function kindName(b: Block): string {
-  if (b.kind === "ansible") {
-    if (b.manifests.some((m) => /(^|\/)galaxy\.yml$/.test(m.path))) return "Ansible collection";
-    if (b.roots.some((r) => /(^|\/)roles\/[^/]+$/.test(r.path))) return "Ansible role";
-  }
-  return KIND[b.kind][0];
-}
-const ROLE: Record<S["MapRole"], string> = {
-  web: "web",
-  api: "API",
-  cli: "CLI",
-  library: "library",
-  database: "database",
-  cache: "cache",
-  queue: "queue",
-  search: "search",
-  storage: "storage",
-  mail: "mail",
-};
-/** A service whose image has no logo here: what it does. */
-const ROLE_ICON: Record<S["MapRole"], LucideIcon> = {
-  web: AppWindow,
-  api: Server,
-  cli: SquareTerminal,
-  library: Library,
-  database: Database,
-  cache: DatabaseZap,
-  queue: ListEnd,
-  search: Search,
-  storage: HardDrive,
-  mail: Mail,
-};
-/** The logo of a service's image, by the image's name: without its registry, owner, tag or digest. */
-const IMAGE_LOGO = new Map<string, Brand>([
-  ["postgres", "postgresql"],
-  ["postgresql", "postgresql"],
-  ["mysql", "mysql"],
-  ["mariadb", "mariadb"],
-  ["mongo", "mongodb"],
-  ["mongodb", "mongodb"],
-  ["redis", "redis"],
-  ["redis-stack", "redis"],
-  ["redis-stack-server", "redis"],
-  ["clickhouse", "clickhouse"],
-  ["clickhouse-server", "clickhouse"],
-  ["rabbitmq", "rabbitmq"],
-  ["kafka", "kafka"],
-  ["cp-kafka", "kafka"],
-  ["nats", "nats"],
-  ["elasticsearch", "elasticsearch"],
-  ["opensearch", "opensearch"],
-  ["meilisearch", "meilisearch"],
-  ["minio", "minio"],
-  ["nginx", "nginx"],
-  ["nginx-unprivileged", "nginx"],
-  ["traefik", "traefik"],
-  ["caddy", "caddy"],
-  ["gitlab-runner", "gitlab"],
-  ["gitlab-ce", "gitlab"],
-  ["gitlab-ee", "gitlab"],
-  ["grafana", "grafana"],
-  ["prometheus", "prometheus"],
-  ["node", "node"],
-  ["python", "python"],
-  ["golang", "go"],
-  ["rust", "rust"],
-]);
-/** What stands for a block: its technology's logo when it is known for sure (a crate's, an image's,
- *  a service running a known image), else an icon of what it is. */
-function mark(b: Block): { logo: Logo } | { icon: LucideIcon } {
-  switch (b.kind) {
-    case "rust":
-    case "python":
-    case "go":
-    case "docker":
-    case "helm":
-    case "kubernetes":
-    case "ansible":
-    case "terraform":
-    case "pulumi":
-      return { logo: LOGOS[b.kind] };
-    case "node": {
-      const code = b.languages[0]?.name;
-      return { logo: code === "TypeScript" ? LOGOS.typescript : code === "JavaScript" ? LOGOS.javascript : LOGOS.npm };
-    }
-    case "service": {
-      const known = b.image ? IMAGE_LOGO.get(b.image.replace(/@.*$/, "").split("/").pop()!.replace(/:.*$/, "").toLowerCase()) : undefined;
-      if (known) return { logo: LOGOS[known] };
-      return { icon: b.role ? ROLE_ICON[b.role] : Container };
-    }
-    case "migrations":
-      return { icon: Table2 };
-    case "ci":
-      return { icon: Workflow };
-    case "docs":
-      return { icon: BookOpen };
-    default:
-      return { icon: Box };
-  }
-}
-/** A logo too dark for the dark theme's cards, or too pale for the light theme's: drawn in, or
- *  towards, the text's colour (styles.css). By WCAG's relative luminance. */
-function tone(hex: string) {
-  const [r, g, b] = [1, 3, 5].map((i) => {
-    const c = parseInt(hex.slice(i, i + 2), 16) / 255;
-    return c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4;
-  });
-  const lum = 0.2126 * r + 0.7152 * g + 0.0722 * b;
-  return lum < 0.05 ? " dark" : lum > 0.5 ? " pale" : "";
-}
 /** A phone's list, by what the blocks are: what runs first, the data last. */
 const GROUPS: [title: string, kinds: S["MapKind"][]][] = [
   ["Services", ["service"]],
@@ -309,7 +167,8 @@ export function SmartView({ ctx }: { ctx: Ctx }) {
   const q = useQuery({
     queryKey: ["map", ctx.p.id, of ?? ""],
     queryFn: async () => {
-      const view = await api.get<S["SmartView"]>(`${ctx.base}/map${qs({ merge_request: of })}`);
+      // with the blocks' logos, a chunk of their own
+      const [view] = await Promise.all([api.get<S["SmartView"]>(`${ctx.base}/map${qs({ merge_request: of })}`), preloadLogos()]);
       return { view, map: view.map ?? null, lay: view.map ? await plan(view.map) : null };
     },
     staleTime: 30_000,
@@ -1185,20 +1044,8 @@ function tip(e: Edge, byId: Map<string, Block>) {
   return `${name(e.from)} ${LINK_VERB[e.kind]} ${name(e.to)}${e.via ? ` · ${e.via}` : ""}${e.inferred ? " (a guess)" : ""}`;
 }
 
-/** A block's logo, its name on hover, or the icon of what it is, in its kind's colour (`mark`). */
-function Mark({ b }: { b: Block }) {
-  const m = mark(b);
-  if ("icon" in m) return <m.icon className="smart-mark" aria-hidden />;
-  return (
-    <svg className={`smart-mark logo${tone(m.logo.hex)}`} viewBox="0 0 24 24" style={{ "--logo": m.logo.hex } as CSSProperties} aria-hidden>
-      <title>{m.logo.title}</title>
-      <path d={m.logo.path} />
-    </svg>
-  );
-}
-
 function BlockCard({ b, status, waits, chosen, dim, onSelect, links, mark }: CardData) {
-  const [kind, color] = [kindName(b), KIND[b.kind][1]];
+  const color = KIND[b.kind][1];
   const lang = b.languages[0];
   return (
     <button
@@ -1213,8 +1060,8 @@ function BlockCard({ b, status, waits, chosen, dim, onSelect, links, mark }: Car
       }}
     >
       <span className="smart-kind">
-        <Mark b={b} />
-        <span>{`${kind}${b.role ? ` · ${ROLE[b.role]}` : ""}`}</span>
+        <BlockMark b={b} />
+        <span>{kindAndRole(b)}</span>
         {(solo(b) || status || waits || mark) && (
           <span className="smart-flags">
             {mark && <span className={`smart-mark-tag tone-${MARK_TONE[mark]}`}>{MARK_LABEL[mark]}</span>}
@@ -1285,7 +1132,7 @@ type DetailsProps = {
 
 function Details({ ctx, gitRef, map, lay, b, jobs, pipeline, checks, waits, chain, setChain, select, me, fix, history }: DetailsProps) {
   const byId = new Map(map.blocks.map((x) => [x.id, x]));
-  const [kind, color] = [kindName(b), KIND[b.kind][1]];
+  const color = KIND[b.kind][1];
   // once it scrolls, a line parts the name, which stays, from what goes under it
   const [scrolled, setScrolled] = useState(false);
   const ci = useRef<HTMLElement>(null);
@@ -1437,12 +1284,11 @@ function Details({ ctx, gitRef, map, lay, b, jobs, pipeline, checks, waits, chai
   return (
     <aside className={`side-card smart-panel${scrolled ? " scrolled" : ""}`} aria-label={`${title(b)}, details`} onScroll={(e) => setScrolled(e.currentTarget.scrollTop > 0)}>
       <header className="smart-panel-head" style={{ "--k": color } as CSSProperties}>
-        <Mark b={b} />
+        <BlockMark b={b} />
         <div className="grow">
           <h2>{title(b)}</h2>
           <div className="smart-panel-kind">
-            {kind}
-            {b.role && ` · ${ROLE[b.role]}`}
+            {kindAndRole(b)}
             {b.configured && " · from assay.toml"}
           </div>
         </div>
@@ -2338,7 +2184,7 @@ function Part({
 function RowMark({ b }: { b?: Block }) {
   return (
     <span className="smart-row-mark" style={b ? ({ "--k": KIND[b.kind][1] } as CSSProperties) : undefined} aria-hidden>
-      {b && <Mark b={b} />}
+      {b && <BlockMark b={b} />}
     </span>
   );
 }
