@@ -7020,7 +7020,10 @@ a.status-badge:hover {
 .blob-copy-path {
   margin-left: 2px;
 }
-.blob-meta > * + span::before {
+.blob-facts {
+  display: contents;
+}
+.blob-facts > span::before {
   content: "·";
   margin: 0 6px;
   color: var(--text-faint);
@@ -7319,11 +7322,35 @@ a.status-badge:hover {
     min-width: 0;
     overflow: hidden;
   }
-  .blob-meta > span {
-    flex: none;
+  /* the name gives its room first (the tree says it); then a fact with none is left out whole: it
+     goes under the line, which hides it. A pixel at each end: the first goes there too, and the
+     last one does not for a rounding */
+  .blob-meta > .blob-name {
+    flex-shrink: 999;
+  }
+  .blob-meta > .blob-facts {
+    display: flex;
+    flex: 0 1 auto;
+    flex-wrap: wrap;
+    min-width: 0;
+    height: 1lh;
+    overflow: hidden;
+    white-space: nowrap;
+  }
+  .blob-facts::before,
+  .blob-facts::after {
+    width: 1px;
+    height: 1lh;
+    content: "";
   }
   .blob-head > :not(.blob-meta, .spacer) {
     flex-shrink: 0;
+  }
+}
+/* and the block's chip, its faces */
+@container blob (620px <= width < 860px) {
+  .blob-head > .block-chip > .faces {
+    display: none;
   }
 }
 @container blob (width < 860px) {

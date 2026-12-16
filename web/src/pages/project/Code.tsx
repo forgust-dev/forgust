@@ -905,13 +905,15 @@ function BlobView({ ctx, res, blame }: { ctx: Ctx; res: S["RefResolved"]; blame:
                   <button className="icon-btn small-icon blob-copy-path" onClick={() => copyPath(res.path)} title="Copy the path" aria-label="Copy the path">
                     <CopyIcon copied={pathCopied} size={13} />
                   </button>
-                  {blob.lines.length > 0 && (
-                    <span>
-                      {blob.lines.length} line{blob.lines.length === 1 ? "" : "s"}
-                    </span>
-                  )}
-                  <span>{bytes(blob.lfs ? blob.lfs.size : blob.size)}</span>
-                  {blob.language && <span className="hide-narrow">{blob.language}</span>}
+                  <span className="blob-facts">
+                    {blob.lines.length > 0 && (
+                      <span>
+                        {blob.lines.length} line{blob.lines.length === 1 ? "" : "s"}
+                      </span>
+                    )}
+                    <span>{bytes(blob.lfs ? blob.lfs.size : blob.size)}</span>
+                    {blob.language && <span className="hide-narrow">{blob.language}</span>}
+                  </span>
                 </span>
                 {blob.lfs && <Badge>LFS</Badge>}
                 <BlockChip ctx={ctx} path={res.path} />
