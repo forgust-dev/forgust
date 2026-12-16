@@ -301,5 +301,5 @@ export function asksFor(s: MrSmart, d: Drawing, already: Iterable<number>): Map<
   return new Map(d.groups.flatMap((g) => g.targets).flatMap((t) => (t.reads?.risk && !t.ok && t.block ? [[t.key, (s.asks.get(t.block.id) ?? []).filter(free)]] : [])));
 }
 
-/** Who knows a block and is asked to review already, by username: one of them is enough. */
-export const waitedFor = (s: MrSmart, b: Block) => experts(b, 99).flatMap((p) => (p.username && s.asked.has(p.username.toLowerCase()) ? [p.username] : []));
+/** Who knows a block and is asked to review already: one of them is enough. */
+export const waitedFor = (s: MrSmart, b: Block) => experts(b, 99).filter((p) => !!p.username && s.asked.has(p.username.toLowerCase()));

@@ -3544,12 +3544,10 @@ kbd {
   margin-left: 2px;
 }
 /* the toolbar keeps one line: under 820 px "Go to file" and "Edit" are their icons (and
-   tooltips) and a block chip its name (who to ask is in its tooltip). By the toolbar's own
-   width, not the window's: at 1,366 px the window was past the old 1,360 px line and the
-   toolbar, 762 px beside the About column, went on two */
+   tooltips). By the toolbar's own width, not the window's: at 1,366 px the window was past the
+   old 1,360 px line and the toolbar, 762 px beside the About column, went on two */
 @container (width < 820px) {
-  .repo-wide-only,
-  .block-chip > .faces {
+  .repo-wide-only {
     display: none;
   }
 }
@@ -5100,13 +5098,17 @@ kbd {
   font-size: 13.5px;
   overflow-wrap: anywhere;
 }
-/* the gap is the wires' and their words' */
+/* the gap is the wires' and their words', a wider one for longer words */
 .map-row {
+  --gap: 120px;
   position: relative;
   display: grid;
   grid-template-columns: minmax(0, 1.08fr) minmax(0, 1fr);
   align-items: start;
-  column-gap: 120px;
+  column-gap: var(--gap);
+}
+.map-row.far {
+  --gap: 160px;
 }
 .map-side {
   display: flex;
@@ -5122,18 +5124,18 @@ kbd {
 .map-verb {
   position: absolute;
   top: 26px;
-  left: -120px;
+  left: calc(-1 * var(--gap));
   z-index: 1;
-  width: 120px;
+  width: var(--gap);
   text-align: center;
   transform: translateY(-50%);
 }
 .map-end + .map-end > .map-verb {
-  padding: 0 8px 0 34px;
+  padding: 0 8px 0 calc(var(--gap) * 0.29);
 }
 .map-verb > span {
   display: inline-block;
-  max-width: 98px;
+  max-width: calc(var(--gap) - 18px);
   padding: 0 6px;
   border: 1px solid var(--border-strong);
   border-radius: 10px;

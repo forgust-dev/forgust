@@ -1,10 +1,10 @@
-import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { Link } from "react-router-dom";
 import { Boxes, ChevronDown, CircleAlert, CircleCheck, CircleMinus, CirclePlus, Clock3, Database, FileBraces, PencilLine, UserRoundPlus } from "lucide-react";
 import { api, plural, qs, type S } from "../../api/client";
 import { PathCode } from "../../components/ui";
 import { BlockFaces, BlockMark, BlockName, Faces, KIND, ROLE, kindAndRole } from "./blockMark";
-import { blockTitle, experts } from "./blocks";
+import { blockTitle, type Expert } from "./blocks";
 import { TYPES_WORD, andList } from "./mapWords";
 import { useMrAct, useMrCodeOwners, useMrSmart } from "./mrQueries";
 import { alerts, asksFor, drawing, facts, offered, rewrites, waitedFor, type Alert, type Alone, type Drawing, type Fact, type Group, type MrSmart, type Part, type Rest, type Source, type Target, type WireTone } from "./mrSmart";
@@ -414,7 +414,7 @@ function GroupRow({ g, to, ask }: { g: Group; to: To; ask: (t: Target) => ReactN
   const hidden = g.targets.slice(targets.length);
   const files = g.sources.reduce((n, x) => n + x.parts.length, 0);
   return (
-    <div className={`map-row${targets.length > 1 ? " fork" : ""}`}>
+    <div className={`map-row${targets.length > 1 ? " fork" : ""}${targets.some((t) => t.verb.length > 12) ? " far" : ""}`}>
       <div className="map-side">
         {sources.map((x) => (
           <SourceTile key={x.key} from={x} to={to} />
@@ -570,47 +570,57 @@ function RestLine({ rest, drawn, to }: { rest: Rest[]; drawn: Set<string>; to: T
   );
 }
 
-/** What the merge request does to the blocks of the Smart View: in words, then drawn. `said`: the
- *  merge box, beside it or right above, says its alerts already. Nothing when its architecture
- *  stays as it is. */
+/** Who to ask about a block it may break, and the button that asks them; once one of those who know
+ *  it is asked, who it waits for. */
+export function Ask({ who, waited, onAsk }: { who: S["UserBrief"][]; waited: Expert[]; onAsk: () => void }) {
+  return (
+    <div className="map-do">
+      <Faces people={waited.length ? waited : who} />
+      {waited.length ? (
+        <span className="map-wait">
+          <Clock3 size={13} aria-hidden />
+          Waiting for {waited.map((p) => `@${p.username}`).join(" or ")}
+        </span>
+      ) : (
+        <button type="button" className="btn small" onClick={onAsk}>
+          <UserRoundPlus size={13} aria-hidden />
+          Ask {who.map((u) => `@${u.username}`).join(", ")} to review
+        </button>
+      )}
+    </div>
+  );
+}
+
+/** What a merge request does to the blocks of the Smart View, on its page. `said`: the merge box,
+ *  right above, says its alerts already. Nothing when its architecture stays as it is. */
 export function SmartCard({ ctx, m, said }: { ctx: Ctx; m: S["MrDetail"]; said?: boolean }) {
   const { smart: s, blocks } = useMrSmart(ctx, m);
   const co = useMrCodeOwners(ctx, m.iid);
   const act = useMrAct(ctx, m.iid);
-  if (!s) return null;
+  const d = useMemo(() => s && drawing(s), [s]);
+  if (!s || !d) return null;
+  const asks = asksFor(s, d, offered(blocks, co.data).people.map((u) => u.id));
+  return (
+    <MapCard
+      s={s}
+      d={d}
+      to={smartTo(ctx, m)}
+      said={said}
+      ask={(t) => {
+        const who = m.can_edit ? (asks.get(t.key) ?? []) : [];
+        const waited = waitedFor(s, t.block!);
+        if (!who.length && !waited.length) return null;
+        return <Ask who={who} waited={waited} onAsk={() => act(() => api.put(`/projects/${ctx.p.id}/merge_requests/${m.iid}`, { reviewer_ids: [...m.reviewers.map((r) => r.id), ...who.map((u) => u.id)] }), "Asked to review")} />;
+      }}
+    />
+  );
+}
+
+/** Its blocks in words, then drawn; `ask`, what goes under one it may break (none: who knows it). */
+export function MapCard({ s, d, to, said, ask }: { s: MrSmart; d: Drawing; to: To; said?: boolean; ask: (t: Target) => ReactNode }) {
   const all = facts(s);
   if (!all.length) return null;
-  const to = smartTo(ctx, m);
-  const d = drawing(s);
   const words = said ? all.filter((f) => f.kind !== "break" && f.kind !== "data") : all;
-  const asks = asksFor(s, d, offered(blocks, co.data).people.map((u) => u.id));
-  const ask = (t: Target): ReactNode => {
-    if (!s.open || !t.block || !t.reads?.risk || t.ok) return null;
-    const who = m.can_edit ? (asks.get(t.key) ?? []) : [];
-    const waited = waitedFor(s, t.block);
-    if (!who.length && !waited.length) return null;
-    return (
-      <div className="map-do">
-        {waited.length ? (
-          <>
-            <Faces people={experts(t.block, 99).filter((p) => p.username && waited.includes(p.username))} />
-            <span className="map-wait">
-              <Clock3 size={13} aria-hidden />
-              Waiting for {waited.map((u) => `@${u}`).join(" or ")}
-            </span>
-          </>
-        ) : (
-          <>
-            <Faces people={who} />
-            <button className="btn small" onClick={() => act(() => api.put(`/projects/${ctx.p.id}/merge_requests/${m.iid}`, { reviewer_ids: [...m.reviewers.map((r) => r.id), ...who.map((u) => u.id)] }), "Asked to review")}>
-              <UserRoundPlus size={13} aria-hidden />
-              Ask {who.map((u) => `@${u.username}`).join(", ")} to review
-            </button>
-          </>
-        )}
-      </div>
-    );
-  };
   const link = (
     <Link to={to()} className="map-open">
       <Boxes size={15} aria-hidden />
@@ -637,7 +647,7 @@ export function SmartCard({ ctx, m, said }: { ctx: Ctx; m: S["MrDetail"]; said?:
         </h2>
         {words.length > 0 && link}
       </header>
-      <Body s={s} d={d} to={to} ask={ask} />
+      <Body s={s} d={d} to={to} ask={(t) => (s.open && t.block && t.reads?.risk && !t.ok ? ask(t) : null)} />
     </section>
   );
 }
