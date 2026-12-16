@@ -30,13 +30,17 @@ pub fn planned_job(b: &Build) -> Option<PlannedJob> {
     b.spec.get(SPEC_KEY).and_then(|v| PlannedJob::deserialize(v).ok())
 }
 
-/// A planned job as its definition holds it: its checkouts name no commit (filled in by
-/// [`runner_job`]), so the jobs of a workflow share their definitions from commit to commit.
-fn without_commit(job: &PlannedJob) -> PlannedJob {
+/// A planned job as its definition holds it: its checkouts name no commit, clone URL or forge
+/// (filled in by [`runner_job`]), so the jobs of a workflow share their definitions from commit
+/// to commit, and one that runs after the project moved or the forge's URL changed clones from
+/// where the project is and sends its token only there.
+fn as_definition(job: &PlannedJob) -> PlannedJob {
     let mut job = job.clone();
     for c in checkouts(&mut job.steps) {
         c.sha.clear();
         c.git_ref.clear();
+        c.url.clear();
+        c.base = None;
     }
     job
 }
@@ -538,7 +542,7 @@ async fn insert(
     if let Ok(jobs) = &planned {
         let depth = depths(jobs);
         for (job, depth) in jobs.iter().zip(depth) {
-            let spec = serde_json::json!({ SPEC_KEY: without_commit(job) });
+            let spec = serde_json::json!({ SPEC_KEY: as_definition(job) });
             // a column per depth in `needs` (pages group jobs by `depth`)
             let id = forgust_db::ci::insert_build(
                 &mut *tx,
@@ -773,11 +777,14 @@ pub async fn runner_job(
     let needs = if planned.needs.is_empty() { Default::default() } else { needs_of(state, build, &builds, &planned.needs).await? };
     let mut job =
         planned.into_job(JobId(build.id), pipeline.id, ProjectRef { id: project.id, path: project.full_path.clone() }, token.to_owned());
-    // the pipeline's commit, which its definition leaves out
+    // the pipeline's commit, and where the project and the forge are now: its definition leaves them out
     let git_ref = if pipeline.tag { GitRef::Tag(pipeline.git_ref.clone()) } else { GitRef::Branch(pipeline.git_ref.clone()) };
+    let base = format!("{}/", state.cfg.server.external_url.trim_end_matches('/'));
     for c in checkouts(&mut job.steps) {
         c.sha.clone_from(&pipeline.sha);
         c.git_ref = git_ref.full();
+        c.url = state.cfg.http_clone_url(&project.full_path);
+        c.base = Some(base.clone());
     }
     // the runner's own limit may have shortened it at claim time
     job.timeout_secs = u64::try_from(build.timeout_secs).unwrap_or(job.timeout_secs);
