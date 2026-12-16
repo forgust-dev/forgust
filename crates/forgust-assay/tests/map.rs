@@ -259,6 +259,44 @@ fn maps_a_folder_out_of_git() {
     assert_eq!(map.blocks[0].role, Some(Role::Cli), "a main.go: a command");
 }
 
+/// A link out of the repository is not read, in git or not: what it points to may be anywhere on
+/// the machine that maps the repository. One to a file of the repository is, as git lists it; an
+/// assay.toml that is a link out is one that cannot be read.
+#[cfg(unix)]
+#[test]
+fn reads_no_link_out_of_the_repository() {
+    let outside =
+        repo("outside", &[("package.json", "{\"name\": \"secret-name\"}\n"), ("assay.toml", "[blocks.web]\nname = \"leaked\"\n")]);
+    let commit = |dir: &Path| {
+        git(dir, &["init", "-q", "-b", "main"], ("a", "a@example.com"));
+        git(dir, &["add", "."], ("a", "a@example.com"));
+        git(dir, &["commit", "-q", "-m", "links"], ("a", "a@example.com"));
+    };
+    let opts = Options { people: false, ..Default::default() };
+    for in_git in [false, true] {
+        let dir = repo(
+            &format!("links-{in_git}"),
+            &[("web/index.js", "console.log(1)\n"), ("shared/api.package.json", "{\"name\": \"api\"}\n"), ("api/main.js", "\n")],
+        );
+        std::os::unix::fs::symlink(outside.join("package.json"), dir.join("web/package.json")).unwrap();
+        std::os::unix::fs::symlink("../shared/api.package.json", dir.join("api/package.json")).unwrap();
+        if in_git {
+            commit(&dir);
+        }
+        let map = forgust_assay::map(&dir, &opts).unwrap();
+        let json = serde_json::to_string(&map).unwrap();
+        assert!(!json.contains("secret-name"), "{json}");
+        // out of git, a folder's walk lists no link
+        let linked = map.blocks.iter().any(|b| b.name == "api" && b.roots.contains(&"api".to_string()));
+        assert_eq!(linked, in_git, "a link in the repository is read: {json}");
+    }
+    let dir = repo("link-config", &[("web/package.json", "{\"name\": \"web\"}\n")]);
+    std::os::unix::fs::symlink(outside.join("assay.toml"), dir.join("assay.toml")).unwrap();
+    commit(&dir);
+    let e = forgust_assay::map(&dir, &opts).unwrap_err().to_string();
+    assert!(e.contains("assay.toml: could not be read") && !e.contains("leaked"), "{e}");
+}
+
 #[test]
 fn reports_what_it_cannot_read() {
     let dir = repo(

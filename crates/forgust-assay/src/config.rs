@@ -108,12 +108,10 @@ impl Gone {
 impl Config {
     /// The repository's assay.toml; none is an empty one.
     pub fn load(root: &Path) -> anyhow::Result<Self> {
-        let path = root.join(FILE);
-        if !path.is_file() {
-            return Ok(Self::default());
-        }
-        let text = std::fs::read_to_string(&path)?;
-        Self::parse(&text)
+        // as every file of the repository is read
+        let root = root.canonicalize()?;
+        let Some(bytes) = crate::read_regular(&root, &root.join(FILE)) else { return Ok(Self::default()) };
+        Self::parse(&String::from_utf8(bytes).map_err(|_| anyhow::anyhow!("{FILE}: not UTF-8"))?)
     }
 
     pub fn parse(text: &str) -> anyhow::Result<Self> {

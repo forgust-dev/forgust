@@ -103,6 +103,27 @@ pub(crate) fn gathers(path: &str) -> bool {
     reads(path) || contracts::named(path) || contracts::configures_generator(path) || detect::sql_migration(path)
 }
 
+/// A file of the repository past this size is not read (a contract or a migration is compared
+/// up to half of it, and says when it is larger).
+pub(crate) const MAX_FILE_BYTES: u64 = 16 << 20;
+
+/// The bytes of `path`, a file of the repository at `root` (canonical), when it is a regular file
+/// of at most [`MAX_FILE_BYTES`], or a link to one in the repository. A link to anything else is
+/// not read: it may point anywhere on the machine that maps the repository (a server's secrets,
+/// `/dev/zero`).
+pub(crate) fn read_regular(root: &Path, path: &Path) -> Option<Vec<u8>> {
+    use std::io::Read as _;
+    let target = path.canonicalize().ok()?;
+    let meta = target.metadata().ok()?;
+    if !target.starts_with(root) || !meta.file_type().is_file() || meta.len() > MAX_FILE_BYTES {
+        return None;
+    }
+    let mut bytes = Vec::with_capacity(meta.len() as usize);
+    // a file that grew since is cut, not read to its end
+    std::fs::File::open(&target).ok()?.take(MAX_FILE_BYTES).read_to_end(&mut bytes).ok()?;
+    Some(bytes)
+}
+
 /// The text of a file assay gathers: none when it is not UTF-8, but for a SQL migration, read
 /// all the same (UTF-16, a comment in Latin-1): what it does is told rather than left out.
 pub(crate) fn text_of(path: &str, bytes: Vec<u8>) -> Option<String> {
@@ -130,14 +151,14 @@ fn snapshot(root: &Path, opts: &Options) -> anyhow::Result<(Snapshot, u32)> {
     let (files, in_git) = files::list(&root)?;
     let mut texts = HashMap::new();
     for f in files.iter().filter(|f| gathers(f)) {
-        let path = root.join(f);
         // a link to a migration is read as git keeps it, with no text: as its base is read, so
         // that it is not told changed
+        let path = root.join(f);
         if detect::sql_migration(f) && path.symlink_metadata().is_ok_and(|m| m.file_type().is_symlink()) {
             continue;
         }
         // one that cannot be read is reported as not read
-        if let Ok(bytes) = std::fs::read(&path)
+        if let Some(bytes) = read_regular(&root, &path)
             && let Some(t) = text_of(f, bytes)
         {
             texts.insert(f.clone(), t);
