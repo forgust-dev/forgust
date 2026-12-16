@@ -219,7 +219,7 @@ fn reads_forgusts_workflows() {
             ),
             (
                 ".forgust/workflows/api.yaml",
-                "on:\n  push: { paths: [\"crates/api/**\"] }\n  merge_request: { paths: [\"crates/api/**\"] }\njobs:\n  test:\n    steps: [{ run: cargo test -p api }]\n  client:\n    paths: web/**\n    steps: [{ run: npm run gen }]\n",
+                "on:\n  push: { paths: [\"crates/api/**\"] }\n  merge_request: { paths: [\"crates/api/**\"] }\njobs:\n  test:\n    steps: [{ run: cargo test -p api }]\n  client:\n    paths: web/**\n    steps: [{ run: npm run gen }]\n  bench:\n    paths: [\"**/*.rs\", \"!**/tests/**\"]\n    steps: [{ run: cargo bench -p api }]\n",
             ),
             (".forgust/workflows/broken.yml", "on: [push\njobs: {\n"),
             (".forgust/workflows/README.md", "# Our workflows\n"),
@@ -229,7 +229,11 @@ fn reads_forgusts_workflows() {
     let map = forgust_assay::map(&dir, &Options { people: false, ..Default::default() }).unwrap();
     let jobs = |id: &str| map.blocks.iter().find(|b| b.id == id).unwrap_or_else(|| panic!("no {id}")).jobs.clone();
     assert_eq!(jobs("core"), ["ci/test"], "one job, whatever its name and its matrix");
-    assert_eq!(jobs("api"), ["api/test"], "its workflow's paths, and not the other file's job of that key");
+    assert_eq!(
+        jobs("api"),
+        ["api/bench", "api/test"],
+        "its workflow's paths, also when its own name no folder, and not the other file's job of that key"
+    );
     assert_eq!(jobs("web"), ["api/client", "ci/web", "ci/e2e-chrome"], "a job's own paths before its workflow's, then assay.toml's glob");
     assert_eq!(jobs("shop"), ["ci/lint", "nightly"], "by its key in assay.toml; a `!` path is no path of the top folder's");
     assert_eq!(map.blocks.iter().find(|b| b.id == "ci").unwrap().roots, [".forgust/workflows"]);

@@ -4,7 +4,7 @@
 
 use serde_json::{Map, Value};
 
-use super::{Ctx, Draft, Job, dir_of, file_name};
+use super::{Ctx, Draft, Job, dir_of, file_name, folders};
 use crate::model::Kind;
 use crate::yaml;
 
@@ -137,7 +137,8 @@ pub fn workflow_job(file: &str, key: &str) -> String {
 }
 
 /// The jobs of a workflow, each with its own `paths` (Forgust's may have some), else those of
-/// the pushes and merge requests the workflow runs for.
+/// the pushes and merge requests the workflow runs for. Both must match for the job to run: its
+/// own replace the workflow's only when they name a folder, as `**/*.rs` or `!docs/**` name none.
 fn workflow(cx: &mut Ctx, path: &str) {
     let Some(doc) = load(cx, path) else { return };
     let on = doc.get("on");
@@ -147,6 +148,7 @@ fn workflow(cx: &mut Ctx, path: &str) {
         .collect();
     for (key, job) in doc.get("jobs").and_then(Value::as_object).into_iter().flatten() {
         let own = yaml::strings(job.get("paths"));
-        cx.jobs.push(Job { name: workflow_job(path, key), key: key.clone(), paths: if own.is_empty() { paths.clone() } else { own } });
+        let paths = if folders(&own).next().is_some() { own } else { paths.clone() };
+        cx.jobs.push(Job { name: workflow_job(path, key), key: key.clone(), paths });
     }
 }

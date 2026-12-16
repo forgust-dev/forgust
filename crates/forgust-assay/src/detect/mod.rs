@@ -331,6 +331,12 @@ pub(crate) fn slug(s: &str) -> String {
     if out.is_empty() { "block".to_string() } else { out.to_string() }
 }
 
+/// The folders a job's paths name: a `!pattern` leaves files out, and one that starts with a
+/// wildcard (`**/*.rs`) names none.
+pub(crate) fn folders(paths: &[String]) -> impl Iterator<Item = String> + '_ {
+    paths.iter().filter(|p| !p.starts_with('!')).map(|p| literal_prefix(p)).filter(|p| !p.is_empty())
+}
+
 /// The part of a path pattern before its first wildcard, as a folder: "" when it starts
 /// with one (`**/*.rs`) or names a variable.
 pub(crate) fn literal_prefix(pattern: &str) -> String {

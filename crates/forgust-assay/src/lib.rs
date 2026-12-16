@@ -37,7 +37,7 @@ use std::path::Path;
 
 pub use config::{BlockConfig, Config, FILE as CONFIG_FILE, LinkConfig, PeopleConfig};
 pub use detect::ci::workflow_job;
-use detect::{Job, To, literal_prefix};
+use detect::{Job, To, folders};
 pub use files::{Patterns, excluded_by_default};
 pub use history::{
     BlockRef, Changes, Chapter, ContractChange, ContractHow, History, HistoryOptions, KindChanged, MAX_LISTED, MAX_MAPS, Renamed, Start,
@@ -476,8 +476,7 @@ fn languages(files: &[&str]) -> Vec<Language> {
 fn assign_jobs(blocks: &mut [Block], jobs: &[Job], config: &Config) {
     for job in jobs {
         let mut ids: Vec<String> = Vec::new();
-        // a `!pattern` leaves files out: it names no block the job is for
-        for p in job.paths.iter().filter(|p| !p.starts_with('!')).map(|p| literal_prefix(p)).filter(|p| !p.is_empty()) {
+        for p in folders(&job.paths) {
             ids.extend(within(blocks, &p, true));
         }
         for b in blocks.iter_mut().filter(|b| ids.contains(&b.id)) {
