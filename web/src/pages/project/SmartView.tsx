@@ -874,7 +874,8 @@ function Flow({ lay, byId, jobs, waitsOn, chosen, joined, lit, fit: shown, selec
           selectable: false,
           focusable: false,
           className: edgeStates ? `is-${edgeStates.get(edgeId(e)) ?? "present"}` : undefined,
-          markerEnd: e.kind === "part" ? undefined : `url(#${arrow}${mine ? "-hl" : ""})`,
+          // a marker by its id: the canvas makes the reference
+          markerEnd: e.kind === "part" ? undefined : `${arrow}${mine ? "-hl" : ""}`,
           data: { e, mine, said, dim: !!lit && !mine, tip: tip(e, byId) },
         };
       }),
