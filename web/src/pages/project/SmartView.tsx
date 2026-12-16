@@ -63,6 +63,7 @@ import { useTags } from "./Code";
 import { StatusIcon, duration, statusLabel } from "./ci/Status";
 import { Failure } from "./ci/Tests";
 import { SeverityBadge } from "./severity";
+import { NoMap } from "./mapWords";
 import { MrDoes, MrSays } from "./MrSmartMap";
 import { mrMap, useLiveUpdates, useMrBlocks, useMrSmart } from "./mrQueries";
 import { onMap, type MapMark, type MapWire, type MrSmart, type OnMap } from "./mrSmart";
@@ -518,14 +519,22 @@ function MapView({ ctx, gitRef, map, lay, found, words, mr, over }: MapViewProps
     [waiting, byId],
   );
 
+  // over a merge request, one sentence: what it does, not what the map counts
+  const says = over && on && (
+    <MrSays m={over.m} to={`${ctx.web}/-/merge_requests/${mr}`} said={on.said} has={(id) => byId.has(id)} chosen={chosen} select={select} close={() => patch({ mr: null, impact: null })} />
+  );
   if (map.config_error) {
     return (
-      <div className="banner danger" role="alert">
-        <AlertTriangle size={16} />
-        <span className="grow small">
-          <Link to={refLink(ctx.web, "blob", gitRef, "assay.toml")}>assay.toml</Link> could not be read, so nothing is mapped until it is fixed: <code>{map.config_error}</code>
-        </span>
-      </div>
+      <>
+        {/* whose error it is: the project's own map may be fine */}
+        {!!on?.said.length && says}
+        <div className="banner danger" role="alert">
+          <AlertTriangle size={16} />
+          <span className="grow small">
+            <NoMap why={map.config_error} file={refLink(ctx.web, "blob", gitRef, "assay.toml")} />
+          </span>
+        </div>
+      </>
     );
   }
   if (!map.blocks.length) {
@@ -590,10 +599,7 @@ function MapView({ ctx, gitRef, map, lay, found, words, mr, over }: MapViewProps
   const rank = new Map([...lay.order, ...lay.loose].map((id, i) => [id, i]));
   return (
     <>
-      {/* over a merge request, one sentence: what it does, not what the map counts */}
-      {over && on ? (
-        <MrSays m={over.m} to={`${ctx.web}/-/merge_requests/${mr}`} said={on.said} has={(id) => byId.has(id)} chosen={chosen} select={select} close={() => patch({ mr: null, impact: null })} />
-      ) : (
+      {says || (
         <div className="smart-bar">
           <span>
             {plural(map.blocks.length, "block")} · {plural(map.links.length, "link")} · {plural(map.unassigned, "file")} in no block

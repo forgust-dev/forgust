@@ -87,7 +87,7 @@ const compared = (mb: S["MrBlocks"]) => !!mb.changes && mb.changes.contracts.len
  *  else changes of it (a comment). */
 export function useMrSmart(ctx: Ctx, m: S["MrDetail"] | undefined): MrSmart | undefined {
   const mb = useMrBlocks(ctx, m?.iid).data;
-  return useMemo(() => (m && mb ? readSmart(m, mb, mb.map) : undefined), [mb, m?.state, m?.source_branch, m?.approvals, m?.reviewers]);
+  return useMemo(() => (m && mb ? readSmart(m, mb, mb.map) : undefined), [mb, m?.state, m?.approvals, m?.reviewers]);
 }
 
 /** Who owns a merge request's changed files (CODEOWNERS): one query for its fact and for the
