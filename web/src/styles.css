@@ -11161,11 +11161,44 @@ a.chart-timeline-mark:focus-visible {
 .smart-frame .smart-link.dim {
   opacity: 0.3;
 }
+/* over a merge request: what it takes from a block that still uses it, a link that comes, one that
+   goes; the chosen block's own stay grey */
+.smart-frame.over .smart-link.dim {
+  opacity: 0.16;
+}
+.smart-frame .smart-link.near {
+  stroke: var(--text-faint);
+}
+.smart-frame .smart-link.warn {
+  stroke: var(--warn);
+  stroke-width: 2.5;
+}
+.smart-frame .smart-link.ok {
+  stroke: var(--ok);
+  stroke-width: 2.5;
+}
+.smart-frame .smart-link.gone {
+  stroke: var(--danger);
+  stroke-width: 2;
+  stroke-dasharray: 5 4;
+}
 .smart-arrow {
   fill: var(--border-strong);
 }
 .smart-arrow-hl {
   fill: var(--accent);
+}
+.smart-arrow-near {
+  fill: var(--text-faint);
+}
+.smart-arrow-warn {
+  fill: var(--warn);
+}
+.smart-arrow-ok {
+  fill: var(--ok);
+}
+.smart-arrow-gone {
+  fill: var(--danger);
 }
 .smart-link-label {
   position: absolute;
@@ -11178,6 +11211,22 @@ a.chart-timeline-mark:focus-visible {
   line-height: 16px;
   white-space: nowrap;
   pointer-events: none;
+}
+/* a merge request's: over the cards' edges, wider than what is between them */
+.smart-link-label.warn,
+.smart-link-label.ok,
+.smart-link-label.gone {
+  z-index: 6;
+  border-color: currentColor;
+}
+.smart-link-label.warn {
+  color: var(--warn);
+}
+.smart-link-label.ok {
+  color: var(--ok);
+}
+.smart-link-label.gone {
+  color: var(--danger);
 }
 .smart-frame .react-flow__controls {
   display: flex;
@@ -11255,12 +11304,33 @@ a.chart-timeline-mark:focus-visible {
   outline: 2px solid var(--accent);
   outline-offset: 2px;
 }
+/* what a merge request shown over the map does to a block */
+.smart-card.mark-touched {
+  border-color: var(--text-muted);
+  box-shadow: 0 0 0 1px var(--text-muted), var(--shadow);
+}
+.smart-card.mark-new {
+  border-color: var(--ok);
+  box-shadow: 0 0 0 1px var(--ok), var(--shadow);
+}
+.smart-card.mark-risk,
+.smart-card.mark-data {
+  border-color: var(--warn);
+  box-shadow: 0 0 0 1px var(--warn), var(--shadow);
+}
 .smart-card.selected {
   border-color: var(--accent);
   box-shadow: 0 0 0 1px var(--accent), var(--shadow);
 }
 .smart-card.dim {
   opacity: 0.4;
+}
+/* over a merge request, the blocks it has nothing to do with: there for the place, not to be read */
+.smart-frame.over .smart-card.dim {
+  opacity: 0.2;
+}
+.smart-frame.over .smart-card.dim:hover {
+  opacity: 0.75;
 }
 .smart-kind {
   display: flex;
@@ -11364,11 +11434,11 @@ a.chart-timeline-mark:focus-visible {
   gap: 14px;
 }
 /* a phone's: one block per line, all of its width */
-.smart-grid.list {
+.smart-grid.lines {
   flex-direction: column;
   gap: 10px;
 }
-.smart-grid.list .smart-card {
+.smart-grid.lines .smart-card {
   width: 100%;
   height: auto;
   min-height: 92px;
@@ -11385,7 +11455,7 @@ a.chart-timeline-mark:focus-visible {
   text-overflow: ellipsis;
 }
 /* a phone's card grows to the whole line */
-.smart-grid.list .smart-desc {
+.smart-grid.lines .smart-desc {
   white-space: normal;
 }
 .smart-panel .smart-about {
@@ -11647,6 +11717,21 @@ a.chart-timeline-mark:focus-visible {
   width: 16px;
   height: 16px;
 }
+/* a block and its link: what the link is goes under the name when there is no room beside it */
+.smart-panel li.smart-tied {
+  flex-wrap: wrap;
+  row-gap: 2px;
+}
+.smart-panel li.smart-tied > .grow {
+  flex: 1 0 auto;
+  max-width: calc(100% - 24px);
+}
+.smart-tie {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-left: auto;
+}
 /* the file a link was read from */
 .smart-via {
   display: inline-flex;
@@ -11797,69 +11882,182 @@ a.chart-timeline-mark:focus-visible {
   color: var(--text);
   font-size: 11.5px;
 }
-/* the blocks a merge request changes, over the map */
-.smart-mr {
+/* a merge request over the map: what it does in a sentence, its blocks to choose from */
+.smart-says {
+  position: relative;
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 8px 12px;
-  padding: 8px 12px;
+  gap: 10px 26px;
+  padding: 11px 52px 11px 16px;
   border: 1px solid var(--border);
   border-radius: var(--radius);
   background: var(--bg);
-  font-size: 13px;
 }
-.smart-mr > svg {
-  flex: none;
-  color: var(--text-muted);
+/* in the middle of the first line, as tall as a chip */
+.smart-says > .icon-btn {
+  position: absolute;
+  top: calc(27px - var(--control-h) / 2);
+  right: 12px;
 }
-/* over several rows (the contracts under the blocks), its icon stays at the first */
-.smart-mr:has(.smart-mr-contracts) > svg {
-  align-self: flex-start;
-  margin-top: 2px;
-}
-/* its words keep a line's width: on a phone its buttons go under them, not beside */
-.smart-mr > .grow {
-  flex: 1 1 18rem;
-}
-.smart-mr code {
-  overflow-wrap: anywhere;
-}
-/* the contracts it changes, under its blocks, a row each: its kind, its file, who reads it */
-.smart-mr-contracts {
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-  margin: 6px 0 0;
-  padding: 0;
-  list-style: none;
-  font-size: 12.5px;
-}
-.smart-mr-contracts li {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 2px 6px;
-  min-width: 0;
-}
-.smart-mr-contracts code {
-  font-size: 12px;
-}
-.smart-mr-away {
+.smart-says-mr {
   display: inline-flex;
   align-items: center;
-  gap: 3px;
+  gap: 8px;
+  min-width: 0;
+  max-width: 100%;
+  min-height: 32px;
+  color: var(--text);
+  font: 650 17px/24px var(--display);
 }
-.smart-mr-away > svg {
+.smart-says-mr > strong {
+  overflow: hidden;
+  font-weight: inherit;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+/* a phone's: the title on two lines, by itself */
+@media (max-width: 700px) {
+  .smart-says > .icon-btn {
+    top: calc(23px - var(--control-h) / 2);
+  }
+  .smart-says-mr {
+    align-items: flex-start;
+    min-height: 0;
+  }
+  .smart-says-mr > svg {
+    margin-top: 4px;
+  }
+  .smart-says-mr > strong {
+    display: -webkit-box;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+    white-space: normal;
+  }
+}
+.smart-says-iid {
+  color: var(--accent);
+  font-weight: 500;
+}
+.smart-says-set {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  max-width: 100%;
+}
+.smart-says-verb {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--text-muted);
+  font: 500 15px/24px var(--sans);
+  white-space: nowrap;
+}
+.smart-says-verb.ok,
+.smart-says-verb.danger,
+.smart-says-verb.warn {
+  font: 650 17px/24px var(--display);
+}
+.smart-says-verb.ok {
+  color: var(--ok);
+}
+.smart-says-verb.danger {
+  color: var(--danger);
+}
+.smart-says-verb.warn {
   color: var(--warn);
 }
-.smart-mr-readers {
-  color: var(--text-muted);
+.smart-says .block-chip {
+  height: 32px;
+  padding: 0 12px 0 9px;
+  border-color: var(--text-muted);
+  font-size: 15px;
 }
-.smart-mr .btn.on {
-  border-color: var(--accent);
-  background: var(--accent-soft);
-  color: var(--accent);
+.smart-says .block-chip > .smart-mark {
+  width: 17px;
+  height: 17px;
+}
+.smart-says-more {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 4px 0;
+  border: 0;
+  background: none;
+  color: var(--text-muted);
+  font: inherit;
+  font-size: 13.5px;
+  cursor: pointer;
+}
+.smart-says-more:hover {
+  color: var(--text);
+}
+/* what it does to the block chosen: first in its details */
+.smart-does {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 10px;
+}
+.smart-does > * {
+  max-width: 100%;
+}
+.smart-does > div {
+  align-self: stretch;
+}
+.smart-does > .smart-part-head {
+  margin-bottom: -4px;
+}
+.smart-panel .smart-does h3.warn,
+.smart-panel .smart-does h3.warn > svg {
+  color: var(--warn);
+}
+.smart-panel .smart-does h3.ok,
+.smart-panel .smart-does h3.ok > svg {
+  color: var(--ok);
+}
+.smart-panel .smart-does p {
+  margin: 0;
+  font-size: 13.5px;
+  line-height: 19px;
+}
+.smart-does code {
+  font-size: 12px;
+}
+.smart-does .map-path {
+  font-size: 12px;
+  line-height: 20px;
+}
+/* from side to side of the panel, as a diff */
+.smart-panel .smart-does .map-diff {
+  margin: 6px -18px 0;
+}
+.smart-panel .smart-does .map-diff li {
+  align-items: flex-start;
+  padding: 3px 18px;
+  font-size: 12px;
+}
+.smart-panel .smart-does .map-note {
+  padding: 0;
+  border: 0;
+}
+.smart-panel .smart-does .map-diff + .map-note {
+  margin-top: 10px;
+}
+.smart-panel .smart-does .map-note > svg {
+  margin-top: 3px;
+}
+.smart-panel .smart-does .map-note.care {
+  color: var(--warn);
+  font-weight: 500;
+}
+.smart-panel .smart-does .map-note .block-name {
+  font-weight: 600;
+}
+.smart-does > .map-do {
+  padding: 0;
 }
 /* corrections of the map: written into assay.toml; at the foot of the details, apart */
 .smart-panel > section.smart-fix {
@@ -11918,6 +12116,25 @@ a.chart-timeline-mark:focus-visible {
 }
 .block-chip:hover {
   border-color: var(--text-faint);
+}
+/* one a merge request may break, brings, or takes away */
+.block-chip.risk {
+  border-color: var(--warn);
+  box-shadow: 0 0 0 1px var(--warn);
+}
+.block-chip.new {
+  border-color: var(--ok);
+  box-shadow: 0 0 0 1px var(--ok);
+}
+.block-chip.gone {
+  border: 1px dashed var(--danger);
+}
+.block-chip.gone > .block-chip-name {
+  text-decoration: line-through;
+}
+button.block-chip {
+  font-family: inherit;
+  cursor: pointer;
 }
 .block-chip > .smart-mark {
   width: 16px;
@@ -12275,7 +12492,24 @@ a.chart-timeline-mark:focus-visible {
 }
 /* what this browser has not seen of the history yet */
 .smart-visit {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
   margin-bottom: 12px;
+  padding: 8px 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--bg);
+  font-size: 13px;
+}
+.smart-visit > svg {
+  flex: none;
+  color: var(--text-muted);
+}
+/* its words keep a line's width: on a phone its buttons go under them, not beside */
+.smart-visit > .grow {
+  flex: 1 1 18rem;
 }
 
 /* project analytics: two cards a row, one on a narrow screen */

@@ -45,16 +45,17 @@ export function useAskToReview(ctx: Ctx, m: S["MrDetail"], said = "Asked to revi
 
 /** The map a merge request is told on, and how the job that makes its own goes. Not under "mr": a
  *  comment does not download it again, a map that comes in does. */
-const mrMap = (ctx: Ctx, iid: number) =>
+export const mrMap = (ctx: Ctx, iid: number) =>
   queryOptions({ queryKey: ["mr-map", ctx.p.id, iid], queryFn: () => api.get<S["SmartView"]>(`${ctx.base}/map${qs({ merge_request: iid })}`), staleTime: 60_000, retry: false });
 
 /** A merge request's blocks, and the map when they name one they do not describe. */
 export type MrBlocks = S["MrBlocks"] & { map?: S["RepoMap"] | null };
 
 /** A merge request's blocks of the Smart View, at its latest version: one query for its Blocks fact,
- *  the Smart View's card and its merge box, answered once they can be drawn whole (the map, the
- *  logos). After a push or the merge, the last answer stays while the next one comes, and what it
- *  said of the changes while a job maps the new commit: nothing on the page moves twice. */
+ *  the Smart View's card, its merge box and the Smart View itself, answered once they can be drawn
+ *  whole (the map, the logos). After a push or the merge, the last answer stays while the next one
+ *  comes, and what it said of the changes while a job maps the new commit: nothing on the page moves
+ *  twice. */
 export function useMrBlocks(ctx: Ctx, iid: number | undefined) {
   const qc = useQueryClient();
   const queryKey = ["mr", ctx.p.id, iid, "blocks"];
@@ -84,9 +85,9 @@ const compared = (mb: S["MrBlocks"]) => !!mb.changes && mb.changes.contracts.len
 
 /** What a merge request does to the blocks, read (mrSmart.ts): once for the same answer, whatever
  *  else changes of it (a comment). */
-export function useMrSmart(ctx: Ctx, m: S["MrDetail"]): MrSmart | undefined {
-  const mb = useMrBlocks(ctx, m.iid).data;
-  return useMemo(() => mb && readSmart(m, mb, mb.map), [mb, m.state, m.source_branch, m.approvals, m.reviewers]);
+export function useMrSmart(ctx: Ctx, m: S["MrDetail"] | undefined): MrSmart | undefined {
+  const mb = useMrBlocks(ctx, m?.iid).data;
+  return useMemo(() => (m && mb ? readSmart(m, mb, mb.map) : undefined), [mb, m?.state, m?.source_branch, m?.approvals, m?.reviewers]);
 }
 
 /** Who owns a merge request's changed files (CODEOWNERS): one query for its fact and for the

@@ -14,6 +14,7 @@ import * as charts from "../components/charts";
 import { ActivityCard, InstallCard } from "./project/Overview";
 import { BlockFaces, BlockName, ChipName } from "./project/blockMark";
 import { Ask, MapCard } from "./project/MrSmartCard";
+import { MrSays } from "./project/MrSmartMap";
 import { readSmart } from "./project/mrSmart";
 import { bytes, type S } from "../api/client";
 
@@ -479,7 +480,7 @@ export function UiKit() {
         </div>
       </Section>
 
-      <Section title="Blocks of the Smart View" description="A block, wherever a page names one: its logo and its name (BlockName), in a chip where it stands by itself (.block-chip), with the faces of who knows it (BlockFaces). A merge request's page draws what it changes and what that reaches (MapCard): amber may break or deletes, green comes, red goes, grey is fine. When a check sees nothing but the Smart View does, the merge box's ring is whole and amber (Ring, care).">
+      <Section title="Blocks of the Smart View" description="A block, wherever a page names one: its logo and its name (BlockName), in a chip where it stands by itself (.block-chip), with the faces of who knows it (BlockFaces). A merge request's page draws what it changes and what that reaches (MapCard): amber may break or deletes, green comes, red goes, grey is fine. Over the Smart View it is one sentence (MrSays), whose chips say the same by their edge and choose their block. When a check sees nothing but the Smart View does, the merge box's ring is whole and amber (Ring, care).">
         <div className="ui-kit-rows">
           <div className="ui-kit-row">
             <BlockName b={SHOP_API} to="#ui" />
@@ -499,6 +500,20 @@ export function UiKit() {
             <Ring done={3} total={3} title="3 of 3 checks pass" />
             <Ring done={3} total={3} care title="3 of 3 checks pass" />
           </div>
+          <MrSays
+            m={{ iid: 12, title: "Refund an order", state: "opened", draft: false }}
+            to="#ui"
+            said={[
+              { kind: "changes", blocks: [SHOP_API] },
+              { kind: "adds", blocks: [SHOP_WORKER] },
+              { kind: "removes", blocks: [SHOP_MAIL] },
+              { kind: "break", blocks: [SHOP_WEB] },
+            ]}
+            has={(id) => id !== "mail"}
+            chosen={null}
+            select={() => {}}
+            close={() => {}}
+          />
           <MapCard s={MR_SMART} to={() => "#ui"} ask={() => <Ask who={[{ id: 1, username: "carol", name: "Carol Diaz" }]} waited={[]} onAsk={() => {}} />} />
         </div>
       </Section>

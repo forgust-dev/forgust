@@ -422,7 +422,7 @@ test("the Smart View maps the code into blocks and tells what each needs", async
           added: [{ kind: "operation", name: "query order" }, { kind: "schema", name: "Money" }, { kind: "schema", name: "Total" }],
         },
       ];
-      // and six more files: the Smart View's banner names eight, then counts the others
+      // and six more files: the drawing shows three of them, then counts the others
       for (let i = 1; i <= 6; i++) contracts.push({ path: `proto/more${i}.proto`, kind: "proto", how: "added", readers: [], removed: [], added: [] });
       // what its migrations do to the database, net: a column dropped, a table created and one more
       // column; a statement assay does not read; and a migration already there it changes
@@ -517,6 +517,55 @@ test("the Smart View maps the code into blocks and tells what each needs", async
       await page.setViewportSize({ width: 1440, height: 900 });
       await expect(page.locator(".mr-main .map-card")).toBeVisible();
 
+      // the same over the Smart View: in a sentence, then on the blocks, the others stepping back.
+      // Its migrations are in no block: their data is the block's that runs them
+      await drawn.getByRole("link", { name: "Smart View", exact: true }).click();
+      const says = page.getByRole("region", { name: `What !${mr.iid} does` });
+      const said = (verb: string) => says.locator(".smart-says-set").filter({ hasText: verb }).locator(".block-chip-name");
+      await expect(said("Changes")).toHaveText(["core", "api"]);
+      await expect(said("May break")).toHaveText(["app"]);
+      await expect(said("Deletes data in")).toHaveText(["db"]);
+      const marked = { core: "Changed", api: "Changed", app: "May break", db: "Data deleted" };
+      for (const [id, mark] of Object.entries(marked)) await expect(card(id).locator(".smart-mark-tag")).toHaveText(mark);
+      await expect(card("image")).toHaveClass(/\bdim\b/);
+      // the link that comes, and one the map has not: the app reads a file of the API. Each line
+      // has its arrowhead
+      await expect(page.locator(".smart-link-label")).toHaveText(["now uses", "still uses"]);
+      const heads = await page.locator("path.smart-link").evaluateAll((all) => all.map((p) => !!document.getElementById(/#([^'")]+)/.exec(p.getAttribute("marker-end") ?? "")?.[1] ?? "")));
+      expect(heads).toEqual(Array(6).fill(true));
+      // a block chosen from the sentence: what it does to it comes first, and who to ask
+      await said("May break").click();
+      const does = (id: string) => page.getByRole("complementary", { name: `${id}, details` }).locator(".smart-does");
+      await expect(does("app").getByRole("heading")).toHaveText(`!${mr.iid} may break it`);
+      await expect(does("app")).toContainText("It uses openapi.json of");
+      await expect(does("app").locator(".map-diff li")).toHaveText([`${removed}DELETE /pets/{id}`]);
+      await expect(does("app").getByRole("button", { name: `Ask @${pat} to review` })).toBeVisible();
+      // the app and the API it uses stay beside the details, not under them
+      const panel = (await page.locator(".smart-panel").boundingBox())!;
+      for (const id of ["app", "api"]) {
+        const right = async () => {
+          const at = (await card(id).boundingBox())!;
+          return at.x + at.width;
+        };
+        await expect.poll(right).toBeLessThan(panel.x);
+      }
+      await said("Deletes data in").click();
+      await expect(does("db").getByRole("heading")).toHaveText(`Changed by !${mr.iid}`);
+      await expect(does("db")).toContainText("Deletes data: a revert does not bring it back");
+      await expect(does("db")).toContainText("Now used by");
+      // on a phone, only the blocks it does something to
+      await page.keyboard.press("Escape");
+      await page.setViewportSize({ width: 390, height: 844 });
+      await expect(page.locator(".smart-card .smart-name")).toHaveText(["app", "db", "api", "core"]);
+      expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(390);
+      await page.setViewportSize({ width: 1440, height: 900 });
+      // and back to the whole map
+      await says.getByRole("button", { name: "Show the whole map" }).click();
+      await expect(page).not.toHaveURL(/mr=/);
+      await expect(page.getByText("5 blocks · 4 links · 3 files in no block")).toBeVisible();
+      await expect(says).toHaveCount(0);
+      await page.goBack();
+
       // asked from the drawing, Pat is a reviewer: it waits for them
       await app.getByRole("button", { name: `Ask @${pat} to review` }).click();
       await expect(page.getByText("Asked to review")).toBeVisible();
@@ -555,25 +604,21 @@ test("the Smart View maps the code into blocks and tells what each needs", async
       const theirs = await browser.newContext({ storageState: { cookies: [], origins: [] } });
       expect((await theirs.request.post("/api/v1/auth/login", { data: { login: pat, password } })).ok()).toBeTruthy();
       const { csrf_token } = await (await theirs.request.get("/api/v1/session")).json();
-      const said = await theirs.request.post(`/api/v1/projects/${project.id}/merge_requests/${mr.iid}/approve`, { headers: { "x-csrf-token": csrf_token } });
-      expect(said.ok(), await said.text()).toBeTruthy();
+      const approval = await theirs.request.post(`/api/v1/projects/${project.id}/merge_requests/${mr.iid}/approve`, { headers: { "x-csrf-token": csrf_token } });
+      expect(approval.ok(), await approval.text()).toBeTruthy();
       await theirs.close();
       await expect(app).toContainText(`Approved by @${pat}`);
       await expect(drawn.locator(".map-fact")).toHaveText(["Changes 9 APIs"]);
       await expect(box.getByRole("heading")).toHaveText("Ready to merge");
 
+      // nor on the map, where the app steps back
       await drawn.getByRole("link", { name: "Smart View", exact: true }).click();
-      // the blocks it changes, then the contracts, a row each: eight, then the others counted
-      await expect(page.locator(".smart-mr")).toContainText("changes 2 blocks: core, api");
-      const banner = page.locator(".smart-mr-contracts li");
-      await expect(banner.first()).toHaveText("OpenAPI api/openapi.json read by app");
-      await expect(banner.nth(7)).toHaveText("Protobuf proto/more5.proto added");
-      await expect(banner.last()).toHaveText("and 1 more contract");
-      await expect(page.locator(".smart-mr")).not.toContainText("more6");
-      // the app reads it: lit up beside core, though unchanged
-      await expect(card("app")).not.toHaveClass(/\bdim\b/);
+      await expect(said("Changes")).toHaveText(["core", "api"]);
+      await expect(said("May break")).toHaveCount(0);
       await expect(card("core")).not.toHaveClass(/\bdim\b/);
-      await expect(card("db")).toHaveClass(/\bdim\b/);
+      await expect(card("app")).toHaveClass(/\bdim\b/);
+      await page.goto(`${web}/-/smart_view?mr=${mr.iid}&block=app`);
+      await expect(does("app")).toContainText(`Approved by @${pat}`);
     }
   } finally {
     fake?.close();

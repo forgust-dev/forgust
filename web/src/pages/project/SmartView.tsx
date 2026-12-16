@@ -9,10 +9,8 @@ import {
   Boxes,
   ChevronLeft,
   ChevronRight,
-  CircleAlert,
   FileCode,
   FileText,
-  GitPullRequest,
   HandHeart,
   History as HistoryIcon,
   Hourglass,
@@ -39,6 +37,7 @@ import {
   ReactFlow,
   ReactFlowProvider,
   getBezierPath,
+  getViewportForBounds,
   useReactFlow,
   type Edge as FlowEdge,
   type EdgeProps,
@@ -49,20 +48,24 @@ import "@xyflow/react/dist/base.css";
 import ELK from "elkjs/lib/elk.bundled.js";
 import type { ElkExtendedEdge, ElkNode } from "elkjs/lib/elk-api";
 import { api, listAnd, qs, refLink, timeAgo, type S } from "../../api/client";
-import { AS_TYPED, Avatar, Badge, Empty, ListHead, PathCode, Q, UserLink, type Tone } from "../../components/ui";
+import { AS_TYPED, Avatar, Empty, ListHead, Q, Spinner, UserLink, awaiting, type Tone } from "../../components/ui";
 import { Select } from "../../components/controls";
 import { percent } from "../../components/numbers";
+import { fetchers, keys } from "../../prefetch";
 import { useProjectEvents } from "../../shell/live";
+import { useNarrow } from "../../shell/media";
 import { useSession } from "../../session";
 import { composing } from "../../shell/platform";
 import type { AssayEdit } from "./assayToml";
 import { BlockMark, KIND, ROLE, kindAndRole, kindName, preloadLogos } from "./blockMark";
-import { CONTRACT_KIND, LINK_VERB, blockTitle, ownerPath } from "./blocks";
+import { LINK_VERB, blockTitle, ownerPath } from "./blocks";
 import { useTags } from "./Code";
 import { StatusIcon, duration, statusLabel } from "./ci/Status";
 import { Failure } from "./ci/Tests";
 import { SeverityBadge } from "./severity";
-import { useLiveUpdates } from "./mrQueries";
+import { MrDoes, MrSays } from "./MrSmartMap";
+import { mrMap, useLiveUpdates, useMrBlocks, useMrSmart } from "./mrQueries";
+import { onMap, type MapMark, type MapWire, type MrSmart, type OnMap } from "./mrSmart";
 import { chapterTitle, linkKey, replay, size, stories, storyOf, type Chapter, type Event, type Step, type Told } from "./mapHistory";
 import type { Ctx } from "./Project";
 
@@ -82,6 +85,8 @@ const INSET = 12;
 const READABLE = 0.8;
 /** How far the canvas zooms out and in, its buttons and its fit too. */
 const ZOOM = { min: 0.2, max: 1.5 };
+/** How close it comes to the blocks of a merge request, when they all fit: read at a glance. */
+const CLOSEST = 1.15;
 /** How long the view glides to a change of a history's step out of sight. */
 const GLIDE = 300;
 
@@ -166,12 +171,15 @@ export function SmartView({ ctx }: { ctx: Ctx }) {
   const [params, setParams] = useSearchParams();
   const mr = params.get("mr");
   const of = mr && /^\d+$/.test(mr) ? mr : undefined;
+  const iid = of ? Number(of) : undefined;
   // the map, and where its blocks go: laid out with it, so that the page comes in at once
   const q = useQuery({
     queryKey: ["map", ctx.p.id, of ?? ""],
-    queryFn: async () => {
+    queryFn: async ({ client }) => {
+      // a merge request's blocks may ask for its map too: one download
+      const map = iid === undefined ? api.get<S["SmartView"]>(`${ctx.base}/map`) : client.fetchQuery({ ...mrMap(ctx, iid), staleTime: 0 });
       // with the blocks' logos, a chunk of their own
-      const [view] = await Promise.all([api.get<S["SmartView"]>(`${ctx.base}/map${qs({ merge_request: of })}`), preloadLogos()]);
+      const [view] = await Promise.all([map, preloadLogos()]);
       return { view, map: view.map ?? null, lay: view.map ? await plan(view.map) : null };
     },
     staleTime: 30_000,
@@ -186,7 +194,12 @@ export function SmartView({ ctx }: { ctx: Ctx }) {
     void qc.invalidateQueries({ queryKey: ["map", ctx.p.id] });
     void qc.invalidateQueries({ queryKey: ["map-ci", ctx.p.id] });
   });
+  // a merge request over it, asked for with the map: all come in at once, and live (an approval takes
+  // an alert away); one that cannot be read leaves the map as it is
   useLiveUpdates(ctx.p.id);
+  const m = useQuery({ queryKey: keys.mr(ctx.p.id, iid!), queryFn: () => fetchers.mr(ctx.p.id, iid!), enabled: iid !== undefined });
+  const blocks = useMrBlocks(ctx, iid);
+  const smart = useMrSmart(ctx, m.data);
   const [words, setWords] = useState("");
   // the blocks the words find, in the order the graph shows them
   const found = useMemo(() => (q.data?.map && q.data.lay && words.trim() ? findBlocks(q.data.map, q.data.lay, words) : null), [q.data, words]);
@@ -210,12 +223,16 @@ export function SmartView({ ctx }: { ctx: Ctx }) {
         {!!q.data?.map?.blocks.length && <FindBlock value={words} onChange={setWords} found={found?.length ?? 0} onNext={next} />}
       </ListHead>
       <Q q={q}>
-        {({ view, map, lay }) => (
-          <>
-            <RunNote ctx={ctx} view={view} />
-            {map && lay && <MapView ctx={ctx} gitRef={map.ref} map={map} lay={lay} found={found} words={words} />}
-          </>
-        )}
+        {({ view, map, lay }) =>
+          of && (awaiting(m) || awaiting(blocks)) ? (
+            <Spinner />
+          ) : (
+            <>
+              <RunNote ctx={ctx} view={view} />
+              {map && lay && <MapView ctx={ctx} gitRef={map.ref} map={map} lay={lay} found={found} words={words} mr={of} over={m.data && smart && { m: m.data, s: smart }} />}
+            </>
+          )
+        }
       </Q>
     </div>
   );
@@ -344,17 +361,38 @@ function dependents(edges: Edge[], ids: string[]): Map<string, string | null> {
   return out;
 }
 
-function MapView({ ctx, gitRef, map, lay, found, words }: { ctx: Ctx; gitRef: string; map: S["RepoMap"]; lay: Plan; found: string[] | null; words: string }) {
+type MapViewProps = {
+  ctx: Ctx;
+  gitRef: string;
+  map: S["RepoMap"];
+  lay: Plan;
+  found: string[] | null;
+  words: string;
+  /** The merge request the map is asked for (`?mr=`), by its number, and what it does to the map once
+   *  it could be read. */
+  mr?: string;
+  over?: { m: S["MrDetail"]; s: MrSmart };
+};
+
+function MapView({ ctx, gitRef, map, lay, found, words, mr, over }: MapViewProps) {
   const [params, setParams] = useSearchParams();
   const byId = useMemo(() => new Map(map.blocks.map((b) => [b.id, b])), [map]);
   const [main, room] = useWidth();
   const list = room > 0 && room < LIST_BELOW;
-  // the graph on its canvas, once there is room for it
-  const framed = room >= LIST_BELOW && lay.graph.length > 0;
   const asked = params.get("block");
   const chosen = asked && byId.has(asked) ? asked : null;
   // the chain: everything that depends on the chosen block lights up, not only what is near it
-  const chain = params.get("impact") === "1";
+  const chain = !!chosen && params.get("impact") === "1";
+  // what a merge request does to it, and the blocks it is about
+  const on = useMemo(() => over && onMap(over.s), [over?.s]);
+  const about = useMemo(() => {
+    const ids = [...(on?.about ?? [])].filter((id) => byId.has(id));
+    return ids.length ? new Set(ids) : null;
+  }, [on, byId]);
+  // the graph on its canvas, once there is room for it; not for a merge request that touches none
+  // of its blocks (some docs, a script): those are all there is to see
+  const elsewhere = !!about && !found && ![...about, chosen].some((id) => id && lay.at.has(id));
+  const framed = room >= LIST_BELOW && lay.graph.length > 0 && !elsewhere;
   // the blocks only one person knows, to share (`?share=1`)
   const share = params.get("share") === "1";
   // the address's parameters changed in place, in order (null: gone)
@@ -384,27 +422,11 @@ function MapView({ ctx, gitRef, map, lay, found, words }: { ctx: Ctx; gitRef: st
     window.addEventListener("keydown", close);
     return () => window.removeEventListener("keydown", close);
   }, [chosen, select]);
-  // the blocks a merge request changes (`?mr=`), from its page
-  const mr = params.get("mr");
-  const touched = useQuery({
-    queryKey: ["mr", ctx.p.id, Number(mr), "blocks", "map"],
-    queryFn: () => api.get<S["MrBlocks"]>(`/projects/${ctx.p.id}/merge_requests/${mr}/blocks`),
-    enabled: !!mr && /^\d+$/.test(mr),
-    staleTime: 60_000,
-  });
-  const changed = useMemo(() => (touched.data ? touched.data.blocks.map((t) => t.block.id).filter((id) => byId.has(id)) : null), [touched.data, byId]);
-  // the contracts it changes (an API's description), and the blocks reading them: reached, changed
-  // or not
-  const apis = touched.data?.changes?.contracts ?? [];
-  const readers = useMemo(
-    () => [...new Set((touched.data?.changes?.contracts ?? []).flatMap((k) => k.readers).filter((id) => byId.has(id)))],
-    [touched.data, byId],
-  );
   // what the CI says of each block: how its jobs last went, and by the files its reports name, the
   // coverage, the tests, and the open findings (for Developers and above)
   const checks = useQuery({
     queryKey: ["map-ci", ctx.p.id, mr ?? "", map.commit],
-    queryFn: () => api.get<S["MapCi"]>(`${ctx.base}/map/ci${qs({ merge_request: mr && /^\d+$/.test(mr) ? mr : undefined })}`),
+    queryFn: () => api.get<S["MapCi"]>(`${ctx.base}/map/ci${qs({ merge_request: mr })}`),
     staleTime: 30_000,
   });
   const jobs = useMemo(() => {
@@ -450,29 +472,28 @@ function MapView({ ctx, gitRef, map, lay, found, words }: { ctx: Ctx; gitRef: st
     [byId, patch],
   );
   // what stays bright, the rest stepping back: the chosen block and what is near it (or, asked,
-  // all that depends on it); else the blocks found; else those the merge request changes and
-  // those reading a contract it changes (and, asked, what depends on them)
+  // all that depends on it), beside the merge request's; else the blocks found; else the merge
+  // request's
   const lit = useMemo(() => {
-    if (!chosen) {
-      if (found) return new Set(found);
-      if (!changed) return null;
-      const s = new Set([...changed, ...readers]);
-      if (chain) for (const id of dependents(lay.edges, [...s]).keys()) s.add(id);
-      return s;
-    }
+    if (!chosen) return found ? new Set(found) : about;
     const s = new Set([chosen]);
     if (chain) for (const id of dependents(lay.edges, [chosen]).keys()) s.add(id);
-    else
+    else {
       for (const e of lay.edges) {
         if (e.from === chosen) s.add(e.to);
         if (e.to === chosen) s.add(e.from);
       }
+      for (const id of about ?? []) s.add(id);
+    }
     return s;
-  }, [chosen, chain, found, changed, readers, lay]);
-  // the lines between the bright blocks light up too: a chain's, a merge request's
-  const joined = (!!chosen && chain) || (!chosen && !found && !!changed);
-  // what the canvas brings into view: the chain, or what the merge request changes
-  const fit = useMemo(() => (lit && joined ? [...lit].filter((id) => lay.at.has(id)) : []), [lit, joined, lay]);
+  }, [chosen, chain, found, about, lay]);
+  // what the canvas brings into view: the chain, whose lines light up too; or the merge request's
+  // blocks, and the one chosen as it opens (a block chosen then, an approval move nothing)
+  const fit = useMemo<Fit | undefined>(() => {
+    const ids = chain ? [...lit!] : about && [...about, ...(chosen ? [chosen] : [])];
+    const here = (ids ?? []).filter((id) => lay.at.has(id));
+    return here.length ? { ids: here, key: chain ? here.join(" ") : `mr ${mr}`, closest: chain ? undefined : CLOSEST } : undefined;
+  }, [chain, chosen, lit, about, lay, mr]);
   // corrections, written into assay.toml in the editor: its own, or a new one
   const nav = useNavigate();
   const { user } = useSession();
@@ -526,7 +547,7 @@ function MapView({ ctx, gitRef, map, lay, found, words }: { ctx: Ctx; gitRef: st
       dim={!!lit && !lit.has(b.id)}
       onSelect={() => select(b.id)}
       links={links}
-      mark={markOf(news?.blocks.get(b.id))}
+      mark={on?.marks.get(b.id) ?? markOf(news?.blocks.get(b.id))}
     />
   );
   // a block chosen from another's details opens at its top
@@ -546,11 +567,16 @@ function MapView({ ctx, gitRef, map, lay, found, words }: { ctx: Ctx; gitRef: st
       gitRef={gitRef}
       me={user?.username}
       fix={ctx.p.can_write_repository ? fix : undefined}
+      over={over}
       history={read?.head ? { told: told?.of.get(chosen) ?? [], since: told?.since, start: read.start, open: setAt } : undefined}
     />
   ) : null;
-  // a phone's list keeps only the blocks found
-  const shown = (b: Block) => !list || !found || found.includes(b.id);
+  // a phone's list keeps only the blocks found, else those a merge request does something to
+  const marked = !found && on?.marks.size ? on.marks : null;
+  const shown = (b: Block) => (found ? found.includes(b.id) : !marked || marked.has(b.id));
+  // the blocks linked to none, under the canvas: over a merge request, those it is about (the one
+  // whose last link it takes away too)
+  const loose = lay.loose.filter((id) => !!found || !about || about.has(id));
   const alone = map.blocks.filter(solo).length;
   // a phone's list: what each needs, what uses it and what holds it, since no line shows it
   const counts = (id: string) => {
@@ -565,39 +591,44 @@ function MapView({ ctx, gitRef, map, lay, found, words }: { ctx: Ctx; gitRef: st
   const rank = new Map([...lay.order, ...lay.loose].map((id, i) => [id, i]));
   return (
     <>
-      <div className="smart-bar">
-        <span>
-          {plural(map.blocks.length, "block")} · {plural(map.links.length, "link")} · {plural(map.unassigned, "file")} in no block
-          {alone > 0 && (
-            <>
-              {" · "}
-              <button type="button" className={`smart-go smart-bar-toggle${share ? " on" : ""}`} aria-pressed={share} title={SOLO} onClick={() => setParam("share", share ? null : "1")}>
-                {plural(alone, "block")} known by one person
-              </button>
-            </>
-          )}
-          {!mr && read && read.chapters.length > 0 && (
-            <>
-              {" · "}
-              <button
-                type="button"
-                className={`smart-go smart-bar-toggle${past ? " on" : ""}`}
-                aria-pressed={!!past}
-                title="The map as it was after each commit of the default branch that changed it"
-                onClick={() => setAt(past ? null : read.chapters[read.chapters.length - 1].commit)}
-              >
-                {plural(read.chapters.length, "change")} since {month(read.start?.at ?? read.chapters[0].at)}
-              </button>
-            </>
-          )}
-        </span>
-        {!list && lay.drawn.length > 0 && <Legend />}
-      </div>
+      {/* over a merge request, one sentence: what it does, not what the map counts */}
+      {over && on ? (
+        <MrSays m={over.m} to={`${ctx.web}/-/merge_requests/${mr}`} said={on.said} has={(id) => byId.has(id)} chosen={chosen} select={select} close={() => patch({ mr: null, impact: null })} />
+      ) : (
+        <div className="smart-bar">
+          <span>
+            {plural(map.blocks.length, "block")} · {plural(map.links.length, "link")} · {plural(map.unassigned, "file")} in no block
+            {alone > 0 && (
+              <>
+                {" · "}
+                <button type="button" className={`smart-go smart-bar-toggle${share ? " on" : ""}`} aria-pressed={share} title={SOLO} onClick={() => setParam("share", share ? null : "1")}>
+                  {plural(alone, "block")} known by one person
+                </button>
+              </>
+            )}
+            {!mr && read && read.chapters.length > 0 && (
+              <>
+                {" · "}
+                <button
+                  type="button"
+                  className={`smart-go smart-bar-toggle${past ? " on" : ""}`}
+                  aria-pressed={!!past}
+                  title="The map as it was after each commit of the default branch that changed it"
+                  onClick={() => setAt(past ? null : read.chapters[read.chapters.length - 1].commit)}
+                >
+                  {plural(read.chapters.length, "change")} since {month(read.start?.at ?? read.chapters[0].at)}
+                </button>
+              </>
+            )}
+          </span>
+          {!list && lay.drawn.length > 0 && <Legend />}
+        </div>
+      )}
       {past && <HistoryView ctx={ctx} map={map} history={past} at={at ?? ""} setAt={setAt} autoplay={params.get("play") === "1"} room={room} measure={main} pick={pick} />}
       {!past && (
         <>
           {fresh && read && (fresh.first || fresh.unseen.length > 0) && (
-            <div className="smart-mr smart-visit" role="status">
+            <div className="smart-visit" role="status">
               <HistoryIcon size={15} aria-hidden />
               <span className="grow">
                 {fresh.first ? (
@@ -626,72 +657,8 @@ function MapView({ ctx, gitRef, map, lay, found, words }: { ctx: Ctx; gitRef: st
               </button>
             </div>
           )}
-          {share && <ToShare ctx={ctx} map={map} lay={lay} select={select} me={user?.username} fix={ctx.p.can_write_repository ? fix : undefined} onClose={() => setParam("share", null)} />}
-          <p className="smart-guide">{framed && "From left to right: what runs, what it is built from, the code, its data. "}Choose a block to see what it needs and who to ask.</p>
-          {mr && touched.data && (
-            <div className="smart-mr" role="status">
-              <GitPullRequest size={15} aria-hidden />
-              <div className="grow">
-                <Link to={`${ctx.web}/-/merge_requests/${mr}`}>!{mr}</Link> changes {plural(touched.data.blocks.length, "block")}
-                {touched.data.unassigned > 0 && ` and ${plural(touched.data.unassigned, "file")} in none`}
-                {touched.data.blocks.length > 0 && ": "}
-                {touched.data.blocks.slice(0, 8).map((t, i) => (
-                  <span key={t.block.id}>
-                    {i > 0 && ", "}
-                    <button type="button" className="smart-go" onClick={() => select(t.block.id)}>
-                      {title(t.block)}
-                    </button>
-                  </span>
-                ))}
-                {touched.data.blocks.length > 8 && `, and ${touched.data.blocks.length - 8} more`}
-                {/* the contracts it changes, a row each: its kind, its file, who reads it */}
-                {apis.length > 0 && (
-                  <ul className="smart-mr-contracts">
-                    {apis.slice(0, 8).map((k) => (
-                      <li key={k.path}>
-                        <Badge>{CONTRACT_KIND[k.kind]}</Badge> <PathCode text={k.path} />{" "}
-                        {k.how === "added" && <span className="faint">added</span>}
-                        {k.how === "removed" && (
-                          <span className="smart-mr-away">
-                            <CircleAlert size={13} aria-hidden /> removed
-                          </span>
-                        )}{" "}
-                        {k.readers.length > 0 && (
-                          <span className="smart-mr-readers">
-                            read by{" "}
-                            {k.readers.map((id, i) => {
-                              const b = byId.get(id);
-                              return (
-                                <span key={id}>
-                                  {i > 0 && ", "}
-                                  {b ? (
-                                    <button type="button" className="smart-go" onClick={() => select(id)}>
-                                      {title(b)}
-                                    </button>
-                                  ) : (
-                                    id
-                                  )}
-                                </span>
-                              );
-                            })}
-                          </span>
-                        )}
-                      </li>
-                    ))}
-                    {apis.length > 8 && <li className="faint">and {plural(apis.length - 8, "more contract")}</li>}
-                  </ul>
-                )}
-              </div>
-              {(touched.data.blocks.length > 0 || readers.length > 0) && (
-                <button type="button" className={`btn small${chain ? " on" : ""}`} aria-pressed={chain} onClick={() => setChain(!chain)}>
-                  With what depends on them
-                </button>
-              )}
-              <button type="button" className="icon-btn" aria-label="Show every block alike" title="Show every block alike" onClick={() => setParam("mr", null)}>
-                <X size={14} />
-              </button>
-            </div>
-          )}
+          {share && !over && <ToShare ctx={ctx} map={map} lay={lay} select={select} me={user?.username} fix={ctx.p.can_write_repository ? fix : undefined} onClose={() => setParam("share", null)} />}
+          {!over && <p className="smart-guide">{framed && "From left to right: what runs, what it is built from, the code, its data. "}Choose a block to see what it needs and who to ask.</p>}
           {/* the details: over the canvas when there is one, else beside the blocks */}
           <div className={`smart-layout${details && room > 0 && !framed ? " open" : ""}`}>
             <div className="smart-main" ref={main}>
@@ -703,7 +670,7 @@ function MapView({ ctx, gitRef, map, lay, found, words }: { ctx: Ctx; gitRef: st
                   jobs={jobs}
                   waitsOn={waitsOn}
                   chosen={chosen}
-                  joined={joined}
+                  joined={chain}
                   lit={lit}
                   fit={fit}
                   select={select}
@@ -711,6 +678,7 @@ function MapView({ ctx, gitRef, map, lay, found, words }: { ctx: Ctx; gitRef: st
                   panel={details}
                   states={news?.blocks}
                   edgeStates={news?.edges}
+                  on={on}
                 />
               )}
               {list && found?.length === 0 && <Empty>No block has “{words.trim()}” in its name, what it is for or where it is.</Empty>}
@@ -721,18 +689,18 @@ function MapView({ ctx, gitRef, map, lay, found, words }: { ctx: Ctx; gitRef: st
                       here.length > 0 && (
                         <section key={group} className="smart-group" aria-label={group}>
                           <h2>{group}</h2>
-                          <div className="smart-grid list">{here.map((b) => card(b, counts(b.id)))}</div>
+                          <div className="smart-grid lines">{here.map((b) => card(b, marked ? undefined : counts(b.id)))}</div>
                         </section>
                       )
                     );
                   })
-                : lay.loose.length > 0 && (
+                : loose.length > 0 && (
                     <section className="smart-group" aria-label="Not linked to other blocks">
                       <h2>Not linked to other blocks</h2>
-                      <div className="smart-grid">{lay.loose.map((id) => card(byId.get(id)!))}</div>
+                      <div className="smart-grid">{loose.map((id) => card(byId.get(id)!))}</div>
                     </section>
                   )}
-              <Notes ctx={ctx} gitRef={gitRef} map={map} checks={checks.data} />
+              <Notes ctx={ctx} gitRef={gitRef} map={map} checks={checks.data} over={!!over} />
             </div>
             {!framed && details}
           </div>
@@ -757,25 +725,40 @@ function useWidth(): [(el: HTMLDivElement | null) => void, number] {
   return [setEl, width];
 }
 
-/** `links`: what it needs and what uses it, in words (a phone's list, which draws no line);
- *  `waits`: the block whose failed jobs hold it up. */
 /** What a commit did to a block or a link: brought it (or it is new since the last visit), took it
  *  away, or changed it (renamed it, or made it another kind). */
 type Mark = "added" | "removed" | "changed";
 /** A block or a link on a canvas that shows a history: not there yet (or no more), there, or marked. */
 type NodeState = "absent" | "present" | Mark;
 const markOf = (s?: NodeState): Mark | undefined => (s === "added" || s === "removed" || s === "changed" ? s : undefined);
-const MARK_LABEL: Record<Mark, string> = { added: "New", removed: "Gone", changed: "Changed" };
-const MARK_TONE: Record<Mark, Tone> = { added: "ok", removed: "danger", changed: "warn" };
+/** What a mark says: a commit's, then a merge request's shown over the map (`MapMark`). */
+const MARK: Record<Mark | MapMark, [label: string, tone: Tone]> = {
+  added: ["New", "ok"],
+  removed: ["Gone", "danger"],
+  changed: ["Changed", "warn"],
+  touched: ["Changed", "neutral"],
+  new: ["New", "ok"],
+  data: ["Data deleted", "warn"],
+  risk: ["May break", "warn"],
+};
+const ofMergeRequest = (m?: Mark | MapMark): m is MapMark => m === "touched" || m === "new" || m === "data" || m === "risk";
 /** A line's id on the canvas. */
 const edgeId = (e: { from: string; to: string; kind: string }) => `${e.from}>${e.to}:${e.kind}`;
 
-type CardData = { b: Block; status: string | null; waits?: string; chosen: boolean; dim: boolean; onSelect: () => void; links?: string; mark?: Mark };
+/** `links`: what it needs and what uses it, in words (a phone's list, which draws no line);
+ *  `waits`: the block whose failed jobs hold it up. */
+type CardData = { b: Block; status: string | null; waits?: string; chosen: boolean; dim: boolean; onSelect: () => void; links?: string; mark?: Mark | MapMark };
 type BlockNode = Node<CardData, "block">;
 type HolderNode = Node<CardData, "holder">;
-/** `mine`: a line lit with the chosen block (`said`: one of its own, which says its verb). */
-type LinkData = { e: Edge; mine: boolean; said: boolean; dim: boolean; tip: string };
+/** `look`: a line lit (the chosen block's, a chain's), near the block chosen while a merge request is
+ *  over the map, stepped back, or the merge request's own; `word`: what it says in its middle;
+ *  `sides`: how wide its ends are, for a line the map has not (they may be anywhere). */
+type LinkData = { kind: "declared" | "inferred" | "part"; look: "" | "hl" | "near" | "dim" | MapWire["tone"]; word?: string; tip: string; sides?: { from: number; to: number } };
 type LinkEdge = FlowEdge<LinkData, "link">;
+
+/** The blocks to bring into view, zooming out if need be, or in, up to `closest`: once, then again
+ *  when `key` changes. */
+type Fit = { ids: string[]; key: string; closest?: number };
 
 type CanvasProps = {
   lay: Plan;
@@ -783,12 +766,12 @@ type CanvasProps = {
   jobs: Jobs;
   waitsOn: (id: string) => string | undefined;
   chosen: string | null;
-  /** The lines between bright blocks light up too: a chain's, a merge request's. */
+  /** The lines between bright blocks light up too: a chain's. */
   joined: boolean;
   /** What stays bright; none: all of it. */
   lit: Set<string> | null;
-  /** The blocks brought into view, zooming out if need be. */
-  fit: string[];
+  /** The blocks brought into view. */
+  fit?: Fit;
   select: (id: string | null) => void;
   /** The width the frame takes. */
   room: number;
@@ -798,13 +781,15 @@ type CanvasProps = {
    *  since the last visit. None: all there, none marked. */
   states?: Map<string, NodeState>;
   edgeStates?: Map<string, NodeState>;
+  /** What a merge request shown over the map says there. */
+  on?: OnMap;
   /** A history's: the blocks of `fit` are brought into view only when out of it, gliding there. */
   follow?: boolean;
 };
 
 /** The linked blocks on a canvas that pans and zooms, from what needs to what is needed; a block
- *  drawn inside the one holding it. It opens at a zoom the cards read at: the whole graph when it
- *  fits, else its start. */
+ *  drawn inside the one holding it. It opens on the blocks of `fit`, else at a zoom the cards read
+ *  at: the whole graph when it fits, else its start. */
 function Canvas(props: CanvasProps) {
   return (
     <ReactFlowProvider>
@@ -813,7 +798,7 @@ function Canvas(props: CanvasProps) {
   );
 }
 
-function Flow({ lay, byId, jobs, waitsOn, chosen, joined, lit, fit: shown, select, room, panel, states, edgeStates, follow }: CanvasProps) {
+function Flow({ lay, byId, jobs, waitsOn, chosen, joined, lit, fit: shown, select, room, panel, states, edgeStates, on, follow }: CanvasProps) {
   const flow = useReactFlow();
   const arrow = useId();
   // the frame's border takes 2px; its height: the graph's, within FRAME_MIN and FRAME_MAX
@@ -825,14 +810,17 @@ function Flow({ lay, byId, jobs, waitsOn, chosen, joined, lit, fit: shown, selec
   const fitsDown = lay.height * zoom <= fit - 2 * MARGIN;
   // the minimap shows once the graph overflows the frame, beside the zoom buttons
   const corner = fitsAcross && fitsDown ? CORNER : CORNER_MAP;
-  // where the canvas opens, read once. A block the corner's buttons would cover moves the graph
-  // right of them; a graph that fits across without room for that gets the frame taller instead,
-  // the buttons below it
+  // what the panel covers of the frame's right side, unless it rises from the bottom (styles.css)
+  const narrow = useNarrow();
+  const side = panel && !narrow ? PANEL + INSET : 0;
+  // where the canvas opens, read once: on the blocks of `fit`, else on the graph. A block the
+  // corner's buttons would cover moves the graph right of them; a graph that fits across without
+  // room for that gets the frame taller instead, the buttons below it
   const [open] = useState(() => {
     const at = { zoom, x: fitsAcross ? (width - lay.width * zoom) / 2 : MARGIN, y: fitsDown ? (fit - lay.height * zoom) / 2 : MARGIN };
     const shift = cornerShift(lay, at, fit, corner);
-    if (shift && fitsAcross && fitsDown && at.x + shift + lay.width * zoom > width - MARGIN) return { start: at, below: corner.h };
-    return { start: { ...at, x: at.x + shift }, below: 0 };
+    const below = shift && fitsAcross && fitsDown && at.x + shift + lay.width * zoom > width - MARGIN ? corner.h : 0;
+    return { start: shown && !follow ? viewOf(lay, shown, zoom, width, fit + below, side, corner) : { ...at, x: below ? at.x : at.x + shift }, below };
   });
   const height = fit + open.below;
   const fitAll = useMemo(() => ({ padding: fitPadding(lay, width, height, corner) }), [lay, width, height, corner]);
@@ -860,62 +848,94 @@ function Flow({ lay, byId, jobs, waitsOn, chosen, joined, lit, fit: shown, selec
             chosen: chosen === id,
             dim: !!lit && !lit.has(id),
             onSelect: () => select(id),
-            mark: markOf(states?.get(id)),
+            mark: on?.marks.get(id) ?? markOf(states?.get(id)),
           },
         };
       }),
-    [lay, byId, jobs, waitsOn, chosen, lit, select, states],
+    [lay, byId, jobs, waitsOn, chosen, lit, select, states, on],
   );
-  const edges = useMemo<LinkEdge[]>(
-    () =>
-      lay.drawn.map((e) => {
-        const said = !!chosen && (e.from === chosen || e.to === chosen);
-        // a chain's, a merge request's: a line between two bright blocks
-        const mine = said || (joined && !!lit?.has(e.from) && !!lit?.has(e.to));
-        return {
-          id: edgeId(e),
-          source: e.from,
-          target: e.to,
-          type: "link",
-          selectable: false,
-          focusable: false,
-          className: edgeStates ? `is-${edgeStates.get(edgeId(e)) ?? "present"}` : undefined,
-          markerEnd: e.kind === "part" ? undefined : `url(#${arrow}${mine ? "-hl" : ""})`,
-          data: { e, mine, said, dim: !!lit && !mine, tip: tip(e, byId) },
-        };
+  const edges = useMemo<LinkEdge[]>(() => {
+    const both = (l: { from: string; to: string }) => !lit || (lit.has(l.from) && lit.has(l.to));
+    // a merge request's links are the map's own lines, told apart; one the map has not gets a line
+    // of its own (a block that reads a file of another it does not need, a link that goes)
+    const told = new Map<string, MapWire>();
+    const others: MapWire[] = [];
+    for (const w of on?.wires ?? []) {
+      if (!lay.at.has(w.from) || !lay.at.has(w.to) || !both(w)) continue;
+      const line = w.tone === "gone" ? undefined : lay.drawn.find((e) => e.from === w.from && e.to === w.to && e.kind !== "part");
+      if (line && !told.has(edgeId(line))) told.set(edgeId(line), w);
+      else others.push(w);
+    }
+    const line = (id: string, l: { from: string; to: string }, data: LinkData, className?: string): LinkEdge => ({
+      id,
+      source: l.from,
+      target: l.to,
+      type: "link",
+      selectable: false,
+      focusable: false,
+      className,
+      // a merge request's go over the blocks that stepped back
+      zIndex: data.look === "warn" || data.look === "ok" || data.look === "gone" ? 1 : undefined,
+      // a marker by its id: the canvas makes the reference
+      markerEnd: data.kind === "part" ? undefined : `${arrow}${data.look && data.look !== "dim" ? `-${data.look}` : ""}`,
+      data,
+    });
+    return [
+      ...lay.drawn.map((e) => {
+        const w = told.get(edgeId(e));
+        const own = !!chosen && (e.from === chosen || e.to === chosen);
+        // beside a merge request's, the chosen block's own lines stay quiet
+        const quiet = !!on && !joined;
+        const look = w ? w.tone : own || (joined && both(e)) ? (quiet ? "near" : "hl") : lit ? "dim" : "";
+        return line(
+          edgeId(e),
+          e,
+          { kind: e.kind === "part" ? "part" : e.inferred && !w ? "inferred" : "declared", look, word: w ? w.verb : own && !quiet && e.kind !== "part" ? LINK_VERB[e.kind] : undefined, tip: tip(e, byId) },
+          edgeStates ? `is-${edgeStates.get(edgeId(e)) ?? "present"}` : undefined,
+        );
       }),
-    [lay, chosen, joined, lit, byId, arrow, edgeStates],
-  );
+      ...others.map((w) =>
+        line(`mr ${w.from}>${w.to}:${w.tone}`, w, {
+          kind: "declared",
+          look: w.tone,
+          word: w.verb,
+          tip: `${title(byId.get(w.from)!)} ${w.verb || "uses"} ${title(byId.get(w.to)!)}`,
+          sides: { from: lay.at.get(w.from)!.w, to: lay.at.get(w.to)!.w },
+        }),
+      ),
+    ];
+  }, [lay, chosen, joined, lit, byId, arrow, edgeStates, on]);
 
-  // a block chosen out of sight, or under the panel: brought to the middle of what is in view
+  // a block chosen out of sight, or under the panel: brought to the middle of what is in view. Over a
+  // merge request, with those its links tie to it, and only as far as the panel covers them
   useEffect(() => {
     if (!chosen || !lay.at.has(chosen)) return;
     const frame = requestAnimationFrame(() => {
-      const n = flow.getInternalNode(chosen);
-      if (!n) return;
-      // a block holding others: its card, at the top of its frame
-      const inset = lay.holders.has(chosen) ? INSET : 0;
-      const x = n.internals.positionAbsolute.x + inset;
-      const y = n.internals.positionAbsolute.y + inset;
       const vp = flow.getViewport();
-      // the panel covers the frame's right side, unless it rises from the bottom (styles.css)
-      const free = window.matchMedia("(max-width: 900px)").matches ? width : width - PANEL - INSET;
-      const left = x * vp.zoom + vp.x;
-      const top = y * vp.zoom + vp.y;
-      if (left >= 0 && top >= 0 && left + W * vp.zoom <= free && top + H * vp.zoom <= height) return;
-      void flow.setViewport({ x: free / 2 - (x + W / 2) * vp.zoom, y: height / 2 - (y + H / 2) * vp.zoom, zoom: vp.zoom });
+      const free = width - side;
+      const c = cardIn(lay, chosen, vp);
+      const tied = (on?.wires ?? []).filter((w) => w.from === chosen || w.to === chosen).flatMap((w) => [w.from, w.to]);
+      const all = [c, ...tied.filter((id) => lay.at.has(id)).map((id) => cardIn(lay, id, vp))];
+      const covered = Math.max(...all.map((x) => x.right)) + MARGIN - free;
+      const by = on ? Math.max(0, Math.min(covered, Math.min(...all.map((x) => x.left)) - MARGIN)) : 0;
+      if (c.left >= by && c.top >= 0 && c.right - by <= free && c.bottom <= height) {
+        if (by) void flow.setViewport({ ...vp, x: vp.x - by });
+      } else {
+        void flow.setViewport({ x: vp.x + (free - c.left - c.right) / 2, y: vp.y + (height - c.top - c.bottom) / 2, zoom: vp.zoom });
+      }
     });
     return () => cancelAnimationFrame(frame);
-  }, [chosen, lay, flow, width, height]);
-  // a chain, or what a merge request changes: all of it brought into view (beside the panel when
-  // it is open), zooming out if it must; read again only when the blocks do. A history's step:
-  // only what is out of sight, gliding there
-  const fitKey = shown.join(" ");
-  const panelOpen = !!panel;
+    // the links as they were then: an approval that takes one away moves nothing
+  }, [chosen, lay, flow, width, height, side]);
+  // a chain, or a merge request's blocks: all of it brought into view, once. A history's step: only
+  // what is out of sight, gliding there
+  const fitKey = shown?.key;
+  const inView = useRef(follow ? undefined : fitKey);
   useEffect(() => {
-    if (!fitKey) return;
+    if (!follow && inView.current === fitKey) return;
     const frame = requestAnimationFrame(() => {
-      const ids = fitKey.split(" ");
+      inView.current = fitKey;
+      if (!shown) return;
       const vp = flow.getViewport();
       const seen = (id: string) => {
         const n = flow.getInternalNode(id);
@@ -924,27 +944,20 @@ function Flow({ lay, byId, jobs, waitsOn, chosen, joined, lit, fit: shown, selec
         const y = n.internals.positionAbsolute.y * vp.zoom + vp.y;
         return x >= 0 && y >= 0 && x + (n.measured.width ?? W) * vp.zoom <= width && y + (n.measured.height ?? H) * vp.zoom <= height;
       };
-      if (follow && ids.every(seen)) return;
-      const side = panelOpen && !window.matchMedia("(max-width: 900px)").matches ? PANEL + INSET : 0;
+      if (follow && shown.ids.every(seen)) return;
       const glide = follow && !window.matchMedia("(prefers-reduced-motion: reduce)").matches;
-      void flow.fitView({
-        nodes: ids.map((id) => ({ id })),
-        padding: { top: `${MARGIN}px`, right: `${side + MARGIN}px`, bottom: `${corner.h}px`, left: `${MARGIN}px` },
-        maxZoom: vp.zoom,
-        minZoom: 0.4,
-        ...(glide ? { duration: GLIDE, ease: EASE_IN_OUT } : {}),
-      });
+      void flow.setViewport(viewOf(lay, shown, vp.zoom, width, height, side, corner), glide ? { duration: GLIDE, ease: EASE_IN_OUT } : undefined);
     });
     return () => cancelAnimationFrame(frame);
     // the frame's size counts only for a history's step: a chain or a merge request's blocks are
     // fitted once, and a resize leaves the view where it was moved to
-  }, [fitKey, panelOpen, flow, corner, follow, follow && width, follow && height]);
+  }, [fitKey, lay, flow, follow, follow && width, follow && height]);
 
   return (
-    <div className="smart-frame" style={{ height }}>
+    <div className={`smart-frame${on ? " over" : ""}`} style={{ height }}>
       <svg className="smart-defs" aria-hidden>
         <defs>
-          {["", "-hl"].map((v) => (
+          {["", "-hl", "-near", "-warn", "-ok", "-gone"].map((v) => (
             <marker key={v} id={`${arrow}${v}`} viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
               <path d="M0,1 L9,5 L0,9 z" className={`smart-arrow${v}`} />
             </marker>
@@ -1021,23 +1034,36 @@ function HolderNodeView({ data, width, height }: NodeProps<HolderNode>) {
 
 /** A link: what it says on hover; on the chosen block's, its verb. */
 function LinkEdgeView({ id, sourceX, sourceY, targetX, targetY, sourcePosition, targetPosition, markerEnd, data }: EdgeProps<LinkEdge>) {
-  const [d, labelX, labelY] = getBezierPath({ sourceX, sourceY, sourcePosition, targetX, targetY, targetPosition });
   if (!data) return null;
-  const { e, mine, said, dim } = data;
-  const cls = [e.kind === "part" ? "part" : e.inferred ? "inferred" : "declared", mine ? "hl" : dim ? "dim" : ""].join(" ");
+  const { kind, look, word, tip, sides } = data;
+  const ends = { sourceX, sourceY, targetX, targetY };
+  const [d, labelX, labelY] = sides && targetX < sourceX ? backwards(ends, sides) : getBezierPath({ ...ends, sourcePosition, targetPosition });
   return (
     <>
-      <title>{data.tip}</title>
-      <BaseEdge id={id} path={d} markerEnd={markerEnd} className={`smart-link ${cls}`} interactionWidth={16} />
-      {said && e.kind !== "part" && (
+      <title>{tip}</title>
+      <BaseEdge id={id} path={d} markerEnd={markerEnd} className={`smart-link ${kind} ${look}`} interactionWidth={16} />
+      {word && (
         <EdgeLabelRenderer>
-          <div className="smart-link-label" style={{ transform: `translate(-50%, -50%) translate(${labelX}px, ${labelY}px)` }}>
-            {LINK_VERB[e.kind]}
+          <div className={`smart-link-label ${look}`} style={{ transform: `translate(-50%, -50%) translate(${labelX}px, ${labelY}px)` }}>
+            {word}
           </div>
         </EdgeLabelRenderer>
       )}
     </>
   );
+}
+
+/** A line to a block that is not on the right of the one it leaves: out of its left side when the
+ *  other is there, else around, by the right of both. */
+function backwards({ sourceX, sourceY, targetX, targetY }: { sourceX: number; sourceY: number; targetX: number; targetY: number }, sides: { from: number; to: number }): [path: string, labelX: number, labelY: number] {
+  const left = sourceX - sides.from;
+  const right = targetX + sides.to;
+  if (right <= left) {
+    const [d, x, y] = getBezierPath({ sourceX: left, sourceY, sourcePosition: Position.Left, targetX: right, targetY, targetPosition: Position.Right });
+    return [d, x, y];
+  }
+  const out = Math.max(sourceX, right) + 72;
+  return [`M${sourceX},${sourceY} C${out},${sourceY} ${out},${targetY} ${right},${targetY}`, (sourceX + right) / 8 + (out * 3) / 4, (sourceY + targetY) / 2];
 }
 
 const NODE_TYPES = { block: BlockNodeView, holder: HolderNodeView };
@@ -1053,6 +1079,8 @@ function tip(e: Edge, byId: Map<string, Block>) {
 function BlockCard({ b, status, waits, chosen, dim, onSelect, links, mark }: CardData) {
   const color = KIND[b.kind][1];
   const lang = b.languages[0];
+  // over a merge request, what it does to the block is all its head says: its logo tells its kind
+  const over = ofMergeRequest(mark);
   return (
     <button
       type="button"
@@ -1067,21 +1095,21 @@ function BlockCard({ b, status, waits, chosen, dim, onSelect, links, mark }: Car
     >
       <span className="smart-kind">
         <BlockMark b={b} />
-        <span>{kindAndRole(b)}</span>
+        <span className={over ? "visually-hidden" : undefined}>{kindAndRole(b)}</span>
         {(solo(b) || status || waits || mark) && (
           <span className="smart-flags">
-            {mark && <span className={`smart-mark-tag tone-${MARK_TONE[mark]}`}>{MARK_LABEL[mark]}</span>}
-            {solo(b) && (
+            {mark && <span className={`smart-mark-tag tone-${MARK[mark][1]}`}>{MARK[mark][0]}</span>}
+            {!over && solo(b) && (
               <span className="smart-solo" title={SOLO}>
                 1 person
               </span>
             )}
-            {waits && (
+            {!over && waits && (
               <span className="smart-wait" title={`Waits on ${waits}, whose jobs failed`}>
                 <Hourglass size={13} aria-label={`Waits on ${waits}`} />
               </span>
             )}
-            {status && (
+            {!over && status && (
               <span title={`CI: ${statusLabel(status)}`}>
                 <StatusIcon status={status} size={13} />
               </span>
@@ -1131,12 +1159,14 @@ type DetailsProps = {
   me?: string;
   /** Opens a correction in the editor; none for who cannot commit here. */
   fix?: (edit: AssayEdit) => void;
+  /** The merge request shown over the map: what it does to the block comes first. */
+  over?: { m: S["MrDetail"]; s: MrSmart };
   /** What the history read tells of it: the chapters that changed it, the latest first, and
    *  since when each link is there. None until the default branch's history is read. */
   history?: { told: Told[]; since?: Map<string, Chapter>; start?: S["HistoryStart"] | null; open: (commit: string) => void };
 };
 
-function Details({ ctx, gitRef, map, lay, b, jobs, checks, waits, chain, setChain, select, me, fix, history }: DetailsProps) {
+function Details({ ctx, gitRef, map, lay, b, jobs, checks, waits, chain, setChain, select, me, fix, over, history }: DetailsProps) {
   const byId = new Map(map.blocks.map((x) => [x.id, x]));
   const color = KIND[b.kind][1];
   // once it scrolls, a line parts the name, which stays, from what goes under it
@@ -1153,20 +1183,24 @@ function Details({ ctx, gitRef, map, lay, b, jobs, checks, waits, chain, setChai
   const row = (id: string, what?: string, e?: Edge) => {
     const since = e && e.kind !== "part" ? history?.since?.get(linkKey({ from: e.from, to: e.to, kind: e.kind })) : undefined;
     return (
-      <li key={`${id}:${e?.kind ?? ""}`}>
+      <li key={`${id}:${e?.kind ?? ""}`} className="smart-tied">
         <RowMark b={byId.get(id)} />
         <span className="grow">{go(id)}</span>
-        {what && <span className="meta">{what}</span>}
-        {e?.inferred && <span className="smart-tag">a guess</span>}
-        {since && (
-          <span className="meta smart-since">
-            since <ChapterLink ctx={ctx} c={since} short />
+        {what && (
+          <span className="smart-tie">
+            <span className="meta">{what}</span>
+            {e?.inferred && <span className="smart-tag">a guess</span>}
+            {since && (
+              <span className="meta smart-since">
+                since <ChapterLink ctx={ctx} c={since} short />
+              </span>
+            )}
+            {e?.via && (
+              <Link className="smart-via" to={refLink(ctx.web, "blob", gitRef, e.via)} title={`From ${e.via}`} aria-label={`From ${e.via}`}>
+                <FileText size={13} aria-hidden />
+              </Link>
+            )}
           </span>
-        )}
-        {e?.via && (
-          <Link className="smart-via" to={refLink(ctx.web, "blob", gitRef, e.via)} title={`From ${e.via}`} aria-label={`From ${e.via}`}>
-            <FileText size={13} aria-hidden />
-          </Link>
         )}
       </li>
     );
@@ -1346,6 +1380,7 @@ function Details({ ctx, gitRef, map, lay, b, jobs, checks, waits, chain, setChai
           </p>
         )}
       </div>
+      {over && <MrDoes ctx={ctx} m={over.m} s={over.s} b={b} />}
       {b.files > 0 && (
         <Part icon={FileCode} title="Files" count={b.files}>
           <div className="lang-bar" role="img" aria-label={langs.map((l) => `${l.name} ${pct(l.files)}%`).join(", ")}>
@@ -1803,6 +1838,7 @@ function HistoryView({ ctx, map, history, at, setAt, autoplay, room, measure, pi
   const when = longDate(c.at);
   const mr = c.merge_request;
   const loose = lay ? lay.loose.filter((id) => states.get(id) !== "absent") : [];
+  const marked = lay ? [...lit].filter((id) => lay.at.has(id)) : [];
   return (
     <div className="smart-history" role="region" aria-label="The map's history" ref={measure}>
       <div className="smart-history-bar">
@@ -1861,7 +1897,7 @@ function HistoryView({ ctx, map, history, at, setAt, autoplay, room, measure, pi
               chosen={null}
               joined
               lit={lit}
-              fit={[...lit].filter((id) => lay.at.has(id))}
+              fit={marked.length ? { ids: marked, key: marked.join(" ") } : undefined}
               select={pick}
               room={room}
               panel={null}
@@ -2362,10 +2398,23 @@ function BlockTests({ ctx, t, commit, named }: { ctx: Ctx; t: S["BlockTests"]; c
 }
 
 /** The files in no block, what the CI's reports name out of them, what could not be read, and
- *  how to correct the map. */
-function Notes({ ctx, gitRef, map, checks }: { ctx: Ctx; gitRef: string; map: S["RepoMap"]; checks?: S["MapCi"] }) {
+ *  how to correct the map; over a merge request, only what its map may miss. */
+function Notes({ ctx, gitRef, map, checks, over }: { ctx: Ctx; gitRef: string; map: S["RepoMap"]; checks?: S["MapCi"]; over: boolean }) {
   const coverage = checks?.coverage;
   const findings = checks?.findings;
+  const unread = map.warnings.length > 0 && (
+    <div>
+      <p>Not read:</p>
+      <ul>
+        {map.warnings.map((w) => (
+          <li key={w}>
+            <code>{w}</code>
+          </li>
+        ))}
+      </ul>
+    </div>
+  );
+  if (over) return unread && <div className="smart-notes">{unread}</div>;
   return (
     <div className="smart-notes">
       {map.unassigned > 0 && (
@@ -2401,18 +2450,7 @@ function Notes({ ctx, gitRef, map, checks }: { ctx: Ctx; gitRef: string; map: S[
           <Link to={`${ctx.web}/-/security`}>{plural(findings.elsewhere, "open finding")}</Link> {findings.elsewhere === 1 ? "is" : "are"} in no block: in a file out of them, or in an image.
         </p>
       )}
-      {map.warnings.length > 0 && (
-        <div>
-          <p>Not read:</p>
-          <ul>
-            {map.warnings.map((w) => (
-              <li key={w}>
-                <code>{w}</code>
-              </li>
-            ))}
-          </ul>
-        </div>
-      )}
+      {unread}
       <p>
         The blocks come from the manifests. An <code>assay.toml</code> at the top of the repository renames, merges, ignores or adds blocks and links, and names who to ask.
       </p>
@@ -2444,17 +2482,36 @@ function absolute(lay: Plan, id: string): { x: number; y: number } {
   return { x: o.x + p.x, y: o.y + p.y };
 }
 
+/** Where a block's card is in the frame, seen at `view`: of one holding others, at the top of its
+ *  frame. */
+function cardIn(lay: Plan, id: string, view: { x: number; y: number; zoom: number }) {
+  const at = absolute(lay, id);
+  const inset = lay.holders.has(id) ? INSET : 0;
+  const left = view.x + (at.x + inset) * view.zoom;
+  const top = view.y + (at.y + inset) * view.zoom;
+  return { left, top, right: left + W * view.zoom, bottom: top + H * view.zoom };
+}
+
+/** The view that shows the blocks of `fit` whole, in a frame `width` by `height` (its border within)
+ *  whose right `side` is covered: clear of the `corner`'s buttons, no closer than it asks, else than
+ *  the cards are now. */
+function viewOf(lay: Plan, { ids, closest }: Fit, now: number, width: number, height: number, side: number, corner: { h: number }) {
+  const at = ids.map((id) => ({ ...absolute(lay, id), of: lay.at.get(id)! }));
+  const x = Math.min(...at.map((p) => p.x));
+  const y = Math.min(...at.map((p) => p.y));
+  const all = { x, y, width: Math.max(...at.map((p) => p.x + p.of.w)) - x, height: Math.max(...at.map((p) => p.y + p.of.h)) - y };
+  const px = (n: number): `${number}px` => `${n}px`;
+  return getViewportForBounds(all, width, height - 2, 0.4, closest ?? now, { top: px(MARGIN), right: px(side + MARGIN), bottom: px(corner.h), left: px(MARGIN) });
+}
+
 /** How far right the graph must move, opening at `at` in a frame `height` tall, for no card to
- *  be under the frame's bottom-left `corner`: 0 when none is. A holder's card is at the top of
- *  its frame; the room around what it holds may go under. */
+ *  be under the frame's bottom-left `corner`: 0 when none is. The room around what a block holds
+ *  may go under. */
 function cornerShift(lay: Plan, at: { x: number; y: number; zoom: number }, height: number, corner: { w: number; h: number }): number {
   let shift = 0;
   for (const id of lay.graph) {
-    const o = absolute(lay, id);
-    const inset = lay.holders.has(id) ? INSET : 0;
-    const left = at.x + (o.x + inset) * at.zoom;
-    const top = at.y + (o.y + inset) * at.zoom;
-    if (left < corner.w && top < height && top + H * at.zoom > height - corner.h) shift = Math.max(shift, corner.w - left);
+    const { left, top, bottom } = cardIn(lay, id, at);
+    if (left < corner.w && top < height && bottom > height - corner.h) shift = Math.max(shift, corner.w - left);
   }
   return shift;
 }

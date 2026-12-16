@@ -23,12 +23,12 @@ export const smartTo =
 
 /** This many of a side, or of a list, are shown; past one more, the others on asking. */
 const SHOWN = 3;
-const cut = <T,>(list: T[], all: boolean, max = SHOWN) => (all || list.length <= max + 1 ? list : list.slice(0, max));
+export const cut = <T,>(list: T[], all: boolean, max = SHOWN) => (all || list.length <= max + 1 ? list : list.slice(0, max));
 
 // ---------------------------------------------------------------- in words
 
 /** How each is told apart, wherever it is said. */
-const FACT: Record<Fact["kind"], { tone: "warn" | "danger" | "ok" | ""; icon?: LucideIcon }> = {
+export const FACT: Record<Fact["kind"], { tone: "warn" | "danger" | "ok" | ""; icon?: LucideIcon }> = {
   break: { tone: "warn", icon: CircleAlert },
   data: { tone: "warn", icon: CircleAlert },
   config: { tone: "warn", icon: CircleAlert },
@@ -73,7 +73,7 @@ type Sign = "del" | "mod" | "add" | "more" | "unread";
 type Line = { sign: Sign; text: ReactNode; lines?: Line[] };
 const SIGN: Record<Sign, [mark: string, said: string]> = { del: ["−", "Removed: "], mod: ["~", "Changed: "], add: ["+", "Added: "], more: ["…", ""], unread: ["?", ""] };
 
-function Lines({ lines }: { lines: Line[] }) {
+export function Lines({ lines }: { lines: Line[] }) {
   return (
     <ul className="map-diff">
       {lines.map((l, i) => (
@@ -137,7 +137,7 @@ function elements(k: S["MapContractChange"], list: S["MapContractElement"][], mo
   return out;
 }
 
-function contractLines(k: S["MapContractChange"]): Line[] {
+export function contractLines(k: S["MapContractChange"]): Line[] {
   if (k.how !== "changed") return [{ sign: k.how === "removed" ? "del" : "add", text: "the whole file" }];
   return [...elements(k, k.removed, k.more_removed, "del"), ...elements(k, k.added, k.more_added, "add")];
 }
@@ -218,7 +218,7 @@ function Rewrites({ g }: { g: S["MapMigrationsChange"] }) {
   );
 }
 
-function Note({ care, children }: { care?: boolean; children: ReactNode }) {
+export function Note({ care, children }: { care?: boolean; children: ReactNode }) {
   return (
     <p className={`map-note${care ? " care" : ""}`}>
       {care ? <CircleAlert size={13} role="img" aria-label="Needs care:" /> : <PencilLine size={13} aria-hidden />}
@@ -228,7 +228,7 @@ function Note({ care, children }: { care?: boolean; children: ReactNode }) {
 }
 
 /** What changes in a file, and what else is to be known of it. */
-function PartBody({ p, to }: { p: Part; to: To }) {
+export function PartBody({ p, to }: { p: Part; to: To }) {
   return (
     <>
       <Lines lines={partLines(p)} />
@@ -266,7 +266,7 @@ function TileHead({ mark, name, to, sub, children }: { mark: ReactNode; name: Re
 /** What a tile stands for: a block, or a file of none. */
 const Mark = ({ b }: { b?: S["MapBlock"] }) => (b ? <BlockMark b={b} /> : <FileBraces className="smart-mark map-file" aria-hidden />);
 const Tag = ({ state }: { state: "new" | "gone" }) => <span className={`smart-mark-tag tone-${state === "new" ? "ok" : "danger"}`}>{state === "new" ? "New" : "Gone"}</span>;
-const Path = ({ path }: { path: string }) => (
+export const Path = ({ path }: { path: string }) => (
   <span className="map-path" title={path}>
     <bdi>{path}</bdi>
   </span>
@@ -300,7 +300,7 @@ function SourceTile({ from, to }: { from: Source; to: To }) {
   );
 }
 
-const Approved = ({ by }: { by: string }) => (
+export const Approved = ({ by }: { by: string }) => (
   <span className="map-fine">
     <CircleCheck size={13} aria-hidden />
     Approved by @{by}
