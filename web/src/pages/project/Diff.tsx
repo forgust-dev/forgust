@@ -5,6 +5,7 @@ import { FileIcon } from "../../components/FileIcon";
 import { api, ApiError, plural, type S } from "../../api/client";
 import { ErrorBox, Spinner } from "../../components/ui";
 import { columns, HBar, hsVar, remeasure, useCharWidth, useHScroll, useWidth } from "../../components/hscroll";
+import { useMedia } from "../../shell/media";
 import { usePref } from "../../shell/theme";
 import { useShortcuts } from "../../shell/palette";
 import { navAttrs } from "./CodeNav";
@@ -206,7 +207,7 @@ export function DiffView({
   const [wrapPref, setWrap] = usePref("diff.wrap", true);
   const [showTree, setShowTree] = usePref("diff.tree", true);
   const [collapsed, setCollapsed] = useState<Set<number>>(() => new Set());
-  const narrow = useNarrow();
+  const narrow = useMedia("(max-width: 760px)");
   const isSplit = split && !narrow;
   // phones always wrap: there is no room to scroll sideways through code
   const wrap = wrapPref || narrow;
@@ -637,18 +638,6 @@ export function DiffView({
       </div>
     </div>
   );
-}
-
-function useNarrow() {
-  const q = "(max-width: 760px)";
-  const [narrow, setNarrow] = useState(() => typeof window !== "undefined" && window.matchMedia(q).matches);
-  useEffect(() => {
-    const m = window.matchMedia(q);
-    const on = () => setNarrow(m.matches);
-    m.addEventListener("change", on);
-    return () => m.removeEventListener("change", on);
-  }, []);
-  return narrow;
 }
 
 /** Load a diff page by page (the server caps files per page) and show them together. */

@@ -41,6 +41,7 @@ import { Logo } from "../components/Logo";
 import { attentionQuery, fetchers, keys, useMyGroups, useMyProjects, usePrefetch, useStarred, useWork, type PrefetchTarget } from "../prefetch";
 import { useRecentProjects, useRememberProject, type RecentProject } from "./recent";
 import { ADMIN_ICONS, PROFILE_ICONS, areaItems, groupItems, hasSubMenu, newItems, projectItems, type Item } from "./navItems";
+import { useNarrow } from "./media";
 import { IS_MAC, MOD } from "./platform";
 import { ADMIN_PAGES } from "../pages/adminPages";
 import { PROFILE_PAGES } from "../pages/profilePages";
@@ -635,19 +636,6 @@ function useFrameNames(sub: SubMenu, folded: boolean, narrow: boolean): string[]
   }
   const key = names.filter(Boolean).join("\n");
   return useMemo(() => (key ? key.split("\n") : []), [key]);
-}
-
-/** Whether the sidebar is a drawer, opened by ☰ (styles.css: 900 px and less). */
-function useNarrow() {
-  const query = "(max-width: 900px)";
-  const [narrow, setNarrow] = useState(() => matchMedia(query).matches);
-  useEffect(() => {
-    const m = matchMedia(query);
-    const change = () => setNarrow(m.matches);
-    m.addEventListener("change", change);
-    return () => m.removeEventListener("change", change);
-  }, []);
-  return narrow;
 }
 
 function Sidebar({
