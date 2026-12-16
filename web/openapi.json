@@ -829,7 +829,7 @@
         "tags": [
           "smart_view"
         ],
-        "summary": "Change the Smart View on this instance: whether projects may use it, image, runner tags, timeout (administrators only).",
+        "summary": "Change the Smart View on this instance: whether projects may use it, and the time and memory one commit's map may take (administrators only).",
         "operationId": "admin_set",
         "requestBody": {
           "content": {
@@ -7620,7 +7620,7 @@
         "tags": [
           "repository"
         ],
-        "summary": "The Smart View of the default branch, or of a merge request's head: the latest map a job\nof Forgust's made of it.",
+        "summary": "The Smart View of the default branch, or of a merge request's head: the latest map the\nserver made of it.",
         "operationId": "map",
         "parameters": [
           {
@@ -11092,29 +11092,24 @@
         "type": "object",
         "required": [
           "enabled",
-          "image",
-          "tags",
-          "timeout_secs"
+          "timeout_secs",
+          "memory_mb"
         ],
         "properties": {
           "enabled": {
             "type": "boolean",
             "description": "Whether projects may turn the Smart View on."
           },
-          "image": {
-            "type": "string",
-            "description": "The assay image the job runs; empty: the one released with this server."
-          },
-          "tags": {
-            "type": "array",
-            "items": {
-              "type": "string"
-            },
-            "description": "Runner tags the job asks for (instance runners only)."
+          "memory_mb": {
+            "type": "integer",
+            "format": "int64",
+            "description": "The most memory that process may take, in MiB.",
+            "minimum": 0
           },
           "timeout_secs": {
             "type": "integer",
             "format": "int64",
+            "description": "How long one commit's map may take before its process is stopped.",
             "minimum": 0
           }
         }
@@ -11123,14 +11118,9 @@
         "type": "object",
         "required": [
           "settings",
-          "default_image",
           "enabled_projects"
         ],
         "properties": {
-          "default_image": {
-            "type": "string",
-            "description": "The image used when none is set: the config file's, by default this version's."
-          },
           "enabled_projects": {
             "type": "integer",
             "format": "int64"
@@ -17614,7 +17604,7 @@
               },
               "builtin": {
                 "type": "boolean",
-                "description": "A job of Forgust's own (built-in Renovate, scanners, AI review, the\nSmart View): the instance's Forgust runners take it."
+                "description": "A job of Forgust's own (built-in Renovate, scanners, AI review,\nSBOMs): the instance's Forgust runners take it."
               },
               "can_run": {
                 "type": "boolean"
@@ -19325,14 +19315,6 @@
               "null"
             ],
             "description": "Why it could not be mapped."
-          },
-          "pipeline_iid": {
-            "type": [
-              "integer",
-              "null"
-            ],
-            "format": "int64",
-            "description": "The pipeline that maps it."
           },
           "state": {
             "$ref": "#/components/schemas/MapRunState"

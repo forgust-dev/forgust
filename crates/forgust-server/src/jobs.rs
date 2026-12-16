@@ -886,30 +886,35 @@ impl TaskHandler for ReadAiReview {
     }
 }
 
-/// A Smart View job ended with a report: keep its map.
+/// Map a commit for the Smart View (`map` is its row of `smart_view_maps`). One at a time on
+/// the instance: each takes a process of its own, its CPU and its memory.
 #[derive(Debug, Serialize, Deserialize)]
-pub struct ReadSmartView {
-    pub build_id: i64,
+pub struct MapCommit {
+    pub map: i64,
 }
 
-impl ReadSmartView {
+impl MapCommit {
     pub fn request(self) -> JobRequest {
         JobRequest {
             task: Self::IDENTIFIER,
-            job_key: Some(format!("smart-view-read:{}", self.build_id)),
+            job_key: Some(format!("smart-view-map:{}", self.map)),
+            queue: Some("smart-view".into()),
             payload: serde_json::to_value(&self).unwrap_or_default(),
-            queue: None,
-            max_attempts: Some(3),
+            // once more when the server stopped under it (given back by the worker recovery); a
+            // map that failed is the map's state
+            max_attempts: Some(2),
         }
     }
 }
 
-impl TaskHandler for ReadSmartView {
-    const IDENTIFIER: &'static str = "read_smart_view";
+impl TaskHandler for MapCommit {
+    const IDENTIFIER: &'static str = "map_commit";
 
     async fn run(self, ctx: WorkerContext) -> impl IntoTaskHandlerResult {
         let state = ctx.get_ext::<AppState>().ok_or("no app state")?;
-        crate::services::smart_view::ingest(state, self.build_id).await.map_err(|e| format!("{e:#}"))?;
+        let started = std::time::Instant::now();
+        crate::services::smart_view::map_commit(state, self.map).await.map_err(|e| format!("{e:#}"))?;
+        metrics::histogram!("forgust_smart_view_map_seconds").record(started.elapsed().as_secs_f64());
         Ok::<(), String>(())
     }
 }
@@ -1074,6 +1079,9 @@ pub async fn start_worker(state: AppState, concurrency: usize) -> anyhow::Result
         .concurrency(concurrency)
         .schema(SCHEMA)
         .pg_pool(state.db.clone())
+        // a worker that stopped without a word (killed, its machine gone) gives its jobs back
+        // within minutes, and the queues they held, rather than after graphile's four hours
+        .worker_recovery(graphile_worker::WorkerRecoveryConfig { enabled: true, ..Default::default() })
         .define_job::<PostReceive>()
         .define_job::<Maintenance>()
         .define_job::<MaintenanceSweep>()
@@ -1084,7 +1092,7 @@ pub async fn start_worker(state: AppState, concurrency: usize) -> anyhow::Result
         .define_job::<MeasureRepositories>()
         .define_job::<ReadSecurityReports>()
         .define_job::<ReadAiReview>()
-        .define_job::<ReadSmartView>()
+        .define_job::<MapCommit>()
         .define_job::<ResolveSecurityFindings>()
         .define_job::<Backup>()
         .define_job::<Ping>()

@@ -475,11 +475,10 @@ pub const WORKFLOW_REPORTS: &[(&str, &str, &str)] = &[
     ("container-scanning", "container_scanning", "container-scanning.json.gz"),
 ];
 
-/// The reports only Forgust's own pipelines (AI review, the Smart View)
-/// upload, in the same shape: a project's workflow can't name them, and the
-/// server refuses them from any other pipeline.
-pub const BUILTIN_REPORTS: &[(&str, &str, &str)] =
-    &[("smart_view", "smart_view", "smart-view.json.gz"), ("ai_review", "ai_review", "ai-review.json.gz")];
+/// The reports only Forgust's own pipelines (AI review) upload, in the same
+/// shape: a project's workflow can't name them, and the server refuses them
+/// from any other pipeline.
+pub const BUILTIN_REPORTS: &[(&str, &str, &str)] = &[("ai_review", "ai_review", "ai-review.json.gz")];
 
 /// The name the runner uploads a report of `file_type` under.
 pub fn report_file_name(file_type: &str) -> &'static str {

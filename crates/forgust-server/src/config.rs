@@ -249,31 +249,23 @@ impl Default for AiReviewConfig {
     }
 }
 
-/// The Smart View: with it on for a project, a job run by Forgust itself, on the
-/// instance's runners, with the assay image (`crates/forgust-assay`), maps each
-/// new commit of the default branch and of open merge requests, and uploads the
-/// map as a report. Nothing leaves the instance.
+/// The Smart View: with it on for a project, the server maps each new commit of the default
+/// branch and of open merge requests (assay, `crates/forgust-assay`), one at a time, each in a
+/// process of its own with these limits. Nothing leaves the instance.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(default)]
 pub struct SmartViewConfig {
     /// Whether projects may turn it on.
     pub enabled: bool,
-    /// The assay image the job runs (`assay report`).
-    pub image: String,
-    /// Runner tags the job asks for. Only instance runners take these jobs.
-    pub tags: Vec<String>,
+    /// How long one commit's map may take before its process is stopped.
     pub timeout_secs: u64,
+    /// The most memory that process may take, in MiB.
+    pub memory_mb: u64,
 }
 
 impl Default for SmartViewConfig {
     fn default() -> Self {
-        SmartViewConfig {
-            enabled: true,
-            // released with the server, under the same version
-            image: format!("ghcr.io/forgust-dev/forgust-assay:{}", env!("CARGO_PKG_VERSION")),
-            tags: Vec::new(),
-            timeout_secs: 600,
-        }
+        SmartViewConfig { enabled: true, timeout_secs: 600, memory_mb: 2048 }
     }
 }
 
@@ -465,7 +457,8 @@ pub struct ServerConfig {
     pub static_dir: PathBuf,
     /// Roles this process runs: api, worker, storage (ADR-0012).
     pub roles: Vec<String>,
-    /// Binary git hooks call (`forgust hook ...`); defaults to the running executable.
+    /// This server's binary, which git hooks call (`forgust hook ...`) and the Smart View's maps
+    /// run (`forgust smart-view-map`); defaults to the running executable.
     pub hooks_exe: Option<PathBuf>,
     /// Committer of commits Forgust makes (merges, squashes, rebases).
     pub commit_name: String,
@@ -870,6 +863,12 @@ impl Config {
 
     pub fn code_index_dir(&self) -> PathBuf {
         self.code_search.index_dir.clone().unwrap_or_else(|| self.server.data_dir.join("code-index"))
+    }
+
+    /// Where the Smart View's working copies are made, on the data volume: a repository's may be
+    /// larger than a `/tmp` in memory.
+    pub fn smart_view_dir(&self) -> PathBuf {
+        self.server.data_dir.join("smart-view")
     }
 
     /// Where backups made from the admin area go.

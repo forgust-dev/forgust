@@ -1,34 +1,35 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT id, pipeline_id FROM smart_view_maps WHERE state = 'pending' AND created_at < now() - make_interval(secs => $1)",
+  "query": "UPDATE smart_view_maps SET state = 'ready', report = $2, error = NULL, finished_at = now()\n          WHERE id = $1 AND state = 'pending' RETURNING project_id, merge_request_id",
   "describe": {
     "columns": [
       {
         "ordinal": 0,
-        "name": "id",
+        "name": "project_id",
         "type_info": "Int8",
         "origin": {
           "Table": {
             "table": "smart_view_maps",
-            "name": "id"
+            "name": "project_id"
           }
         }
       },
       {
         "ordinal": 1,
-        "name": "pipeline_id",
+        "name": "merge_request_id",
         "type_info": "Int8",
         "origin": {
           "Table": {
             "table": "smart_view_maps",
-            "name": "pipeline_id"
+            "name": "merge_request_id"
           }
         }
       }
     ],
     "parameters": {
       "Left": [
-        "Float8"
+        "Int8",
+        "Jsonb"
       ]
     },
     "nullable": [
@@ -36,5 +37,5 @@
       true
     ]
   },
-  "hash": "b85c6ee7ee6f7dbf62e8a158be32bbd2624a48c2cfad9270f32568ace98c0f9a"
+  "hash": "ae65e0077790463081feb766a5e67c9a848a25daf34f8c7b79ad16e01be8c2b8"
 }

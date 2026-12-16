@@ -1011,6 +1011,21 @@ impl Storage for LocalStorage {
         }
     }
 
+    async fn work_copy(&self, repo: i64, commit: &str, dest: &Path) -> Result<()> {
+        let src = self.ensure(repo).await?;
+        if !is_valid_oid(commit) {
+            return Err(StorageError::Invalid("bad commit".into()));
+        }
+        // `--shared`: the objects are read where they are, only the files are written
+        let mut c = cli::outside(&self.cfg.git_bin);
+        c.args(["clone", "--quiet", "--shared", "--no-checkout", "--"]).arg(&src).arg(dest);
+        cli::run(c, 64 << 10, LONG).await?;
+        let mut c = cli::outside(&self.cfg.git_bin);
+        c.arg("-C").arg(dest).args(["-c", "core.symlinks=true", "checkout", "--quiet", "--detach", commit]);
+        cli::run(c, 64 << 10, LONG).await?;
+        Ok(())
+    }
+
     async fn maintenance(&self, repo: i64, full: bool) -> Result<()> {
         self.ensure(repo).await?;
         if self.is_empty(repo).await? {

@@ -1,6 +1,6 @@
-//! What a Smart View job leaves behind (`artifacts:reports:smart_view`), and the forge
-//! reads: the map of the commit the job cloned, and what the forge needs beside it to show it
-//! (which of its paths are files, who opted out). `assay report` writes it.
+//! What a forge keeps of a commit for its Smart View: the map of the commit, and what the forge
+//! needs beside it to show it (which of its paths are files, who opted out), with what it asked
+//! besides ([`Asked`]). Forgust's server makes it ([`report_asked`]) in a process of its own.
 
 use std::collections::HashSet;
 use std::path::Path;
@@ -9,8 +9,6 @@ use serde::{Deserialize, Serialize};
 
 use crate::{CONFIG_FILE, Config, ContractChange, Options, RepoMap};
 
-/// The file the job writes, uploaded as its report.
-pub const FILE: &str = "assay-report.json";
 pub const VERSION: u32 = 1;
 /// Largest report the forge reads.
 pub const MAX_BYTES: usize = 16 << 20;
@@ -72,6 +70,33 @@ impl Report {
         self.base = Some(crate::changes_since(root, opts, base, map)?);
         Ok(())
     }
+}
+
+/// What a forge asks of a commit besides its map: what its branch's commits changed to it (the
+/// default branch's, after the last one it read), or what it changes since a merge request's base.
+#[derive(Debug, Clone, Default)]
+pub struct Asked {
+    pub history: Option<crate::HistoryOptions>,
+    pub base: Option<String>,
+}
+
+/// [`report`], with what `asked` adds to it. A history that cannot be read, or contracts that
+/// cannot be compared, leave the map as it is: what went wrong is in the warnings returned.
+pub fn report_asked(root: &Path, opts: &Options, asked: &Asked) -> anyhow::Result<(Report, Vec<String>)> {
+    let mut out = report(root, opts)?;
+    let mut warnings = Vec::new();
+    if let Some(h) = &asked.history {
+        match crate::history(root, opts, h) {
+            Ok(h) => out.history = Some(h),
+            Err(e) => warnings.push(format!("the history could not be read: {e:#}")),
+        }
+    }
+    if let Some(base) = asked.base.as_deref().map(str::trim).filter(|b| !b.is_empty())
+        && let Err(e) = out.compare_with(root, opts, base)
+    {
+        warnings.push(format!("the contracts could not be compared with {base}: {e:#}"));
+    }
+    Ok((out, warnings))
 }
 
 /// The report of the repository at `root`, a git clone. Fails only when the folder cannot be

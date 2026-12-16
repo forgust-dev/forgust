@@ -1,55 +1,14 @@
-//! The Smart View: off until a Maintainer turns it on for a project; then Forgust runs a job
-//! of its own (the assay image, on the instance's runners, as a Reporter bot) on each new
-//! commit of the default branch and of open merge requests, reads the report it uploads, and
-//! keeps the latest map of each: older ones, and those nothing shows any more, go.
+//! The Smart View: off until a Maintainer turns it on for a project; then the server maps each
+//! new commit of the default branch and of open merge requests itself, in a job of its own (its
+//! binary run as `forgust smart-view-map` on a working copy, in a limited process), and keeps the
+//! latest map of each: older ones, and those nothing shows any more, go.
 
 mod common;
-
-use std::path::Path;
 
 use common::*;
 use forgust_server::events::Event;
 use serde_json::{Value, json};
 use tokio::sync::broadcast::{Receiver, error::TryRecvError};
-
-/// Upload `report` (when some) as the job's Smart View report, and end the job.
-async fn report_and_finish(srv: &TestServer, job: RunningJob, report: Option<Value>, ok: bool) {
-    let report = report.map(|r| serde_json::to_vec(&r).unwrap());
-    let uploads: Vec<(&str, &[u8])> = report.iter().map(|r| ("smart_view", r.as_slice())).collect();
-    job.complete(srv, &uploads, if ok { Outcome::Success } else { Outcome::Failed }).await;
-}
-
-/// Whether the job runs `assay report` with `flag`.
-fn runs_with(job: &RunningJob, flag: &str) -> bool {
-    serde_json::to_string(&job.job.steps).unwrap().contains(flag)
-}
-
-/// What the assay image writes for `work`, a clone at the job's commit: with the history when the
-/// job asks for it (`--history`), after the commit it names; with what it changes to the
-/// contracts since the base it gives (`ASSAY_BASE`).
-async fn assay_report(job: &RunningJob, work: &Path) -> Value {
-    assert_eq!(must(git(work, &["rev-parse", "HEAD"]).await).trim(), job.get("CI_COMMIT_SHA").unwrap(), "the clone is at the job's commit");
-    let opts = forgust_assay::Options { name: job.get("FORGUST_SMART_VIEW_NAME"), ..Default::default() };
-    let mut report = forgust_assay::report::report(work, &opts).unwrap();
-    if runs_with(job, "--history") {
-        let asked = forgust_assay::HistoryOptions { since: job.get("FORGUST_SMART_VIEW_SINCE"), ..Default::default() };
-        report.history = Some(forgust_assay::history(work, &opts, &asked).unwrap());
-    }
-    if let Some(base) = job.get("ASSAY_BASE") {
-        report.compare_with(work, &opts, &base).unwrap();
-    }
-    serde_json::to_value(report).unwrap()
-}
-
-/// The runner takes the map job waiting, runs assay on `work`, and uploads its report.
-/// The commit it mapped.
-async fn run_map_job(srv: &TestServer, runner: &mut ScriptedRunner, work: &Path) -> String {
-    let job = runner.next().await;
-    let sha = job.get("CI_COMMIT_SHA").unwrap();
-    let report = assay_report(&job, work).await;
-    report_and_finish(srv, job, Some(report), true).await;
-    sha
-}
 
 /// How many times the project's open pages were told its map changed, since last asked.
 fn told(events: &mut Receiver<Event>, project_id: i64) -> usize {
@@ -67,11 +26,11 @@ async fn maps_kept(srv: &TestServer) -> Vec<(Option<i64>, String, String)> {
     sqlx::query_as("SELECT merge_request_id, sha, state FROM smart_view_maps ORDER BY id").fetch_all(&srv.state.db).await.unwrap()
 }
 
-/// Off by default; turned on, a job maps the default branch's head, then each new one: the
+/// Off by default; turned on, the server maps the default branch's head, then each new one: the
 /// blocks, their links, the people linked to their accounts; an assay.toml that cannot be read
-/// says why; a report of another commit is refused; turned off, the maps go.
+/// says why; only the latest map is kept; turned off, the maps go.
 #[sqlx::test(migrator = "forgust_db::MIGRATOR")]
-async fn a_job_maps_the_default_branch(pool: sqlx::PgPool) {
+async fn the_server_maps_the_default_branch(pool: sqlx::PgPool) {
     let srv = TestServer::start(pool).await;
     let owner = srv.user("olivia", false).await;
     let dev = srv.user("dave", false).await;
@@ -108,51 +67,38 @@ async fn a_job_maps_the_default_branch(pool: sqlx::PgPool) {
     must(git(&work, &["push", "-q", &url, "main"]).await);
     wait_jobs(&srv.state).await;
     let admin = srv.user("root", true).await;
-    let mut runner = instance_runner(&srv, &admin, &["maps"], false).await;
 
-    // off: no map, no job, and a file is in no block
+    // off: no map, and a file is in no block
     let base = format!("/api/v1/projects/{p}/repository/map");
     assert_eq!(owner.ok_get(&base).await, json!({ "enabled": false, "map": null, "run": null }));
     assert!(owner.ok_get(&format!("{base}/block?path=crates/api")).await["block"].is_null());
-    assert!(runner.idle().await);
+    assert!(maps_kept(&srv).await.is_empty());
 
-    // the administrator sets the image and the runners' tags
+    // the administrator sets the time and the memory a map may take
     let status = admin.ok_get("/api/v1/admin/smart_view").await;
-    let default_image = format!("ghcr.io/forgust-dev/forgust-assay:{}", env!("CARGO_PKG_VERSION"));
-    assert_eq!(status["default_image"], default_image.as_str());
-    assert_eq!(status["settings"], json!({ "enabled": true, "image": "", "tags": [], "timeout_secs": 600 }));
+    assert_eq!(status, json!({ "settings": { "enabled": true, "timeout_secs": 600, "memory_mb": 2048 }, "enabled_projects": 0 }));
     assert_eq!(owner.get("/api/v1/admin/smart_view").await.0, 403);
-    let set = |image: &str| json!({ "enabled": true, "image": image, "tags": ["maps"], "timeout_secs": 300 });
-    assert_eq!(admin.put("/api/v1/admin/smart_view", set("an image")).await.0, 400);
-    let saved = admin.ok_put("/api/v1/admin/smart_view", set("registry.local/assay:1")).await;
-    assert_eq!(saved["settings"]["image"], "registry.local/assay:1");
+    assert_eq!(owner.put("/api/v1/admin/smart_view", json!({ "enabled": true, "timeout_secs": 300, "memory_mb": 1024 })).await.0, 403);
+    let set = |timeout_secs: u64, memory_mb: u64| json!({ "enabled": true, "timeout_secs": timeout_secs, "memory_mb": memory_mb });
+    assert_eq!(admin.put("/api/v1/admin/smart_view", set(30, 1024)).await.0, 400, "less than a minute");
+    assert_eq!(admin.put("/api/v1/admin/smart_view", set(7_201, 1024)).await.0, 400, "more than two hours");
+    assert_eq!(admin.put("/api/v1/admin/smart_view", set(300, 100)).await.0, 400, "less than 256 MiB");
+    assert_eq!(admin.put("/api/v1/admin/smart_view", set(300, 70_000)).await.0, 400, "more than 64 GiB");
+    let saved = admin.ok_put("/api/v1/admin/smart_view", set(300, 1024)).await;
+    assert_eq!(saved["settings"], set(300, 1024));
+    assert_eq!(admin.ok_get("/api/v1/admin/smart_view").await["settings"], set(300, 1024));
 
-    // a Maintainer turns it on: the default branch's head is taken to map, by a Reporter bot
+    // a Maintainer turns it on: the server maps the default branch's head, with no bot
     let settings = format!("/api/v1/projects/{p}/smart_view");
     assert_eq!(dev.put(&settings, json!({ "enabled": true })).await.0, 403);
     assert_eq!(owner.ok_get(&settings).await, json!({ "available": true, "enabled": false }));
     assert_eq!(owner.ok_put(&settings, json!({ "enabled": true })).await, json!({ "available": true, "enabled": true }));
-    assert!(told(&mut events, p) >= 1, "turned on: its pages hear the head is being mapped");
+    wait_jobs(&srv.state).await;
+    assert!(told(&mut events, p) >= 2, "turned on, then mapped: its pages hear both");
     let head = must(git(&work, &["rev-parse", "HEAD"]).await).trim().to_string();
-    let waiting = owner.ok_get(&base).await;
-    assert_eq!((&waiting["enabled"], &waiting["map"]), (&json!(true), &Value::Null));
-    assert_eq!((&waiting["run"]["commit"], &waiting["run"]["state"]), (&json!(head), &json!("pending")), "{waiting}");
-    assert!(waiting["run"]["pipeline_iid"].is_i64());
-    let bot = format!("smart-view-bot-{p}");
     let members = owner.ok_get(&format!("/api/v1/projects/{p}/members")).await;
-    let m = members.as_array().unwrap().iter().find(|m| m["username"] == bot.as_str()).expect("the bot is a member");
-    assert_eq!(m["access_level"], "reporter");
-
-    // the job: the image set, a full clone, the project's name, a report to upload
-    let job = runner.next().await;
-    assert_eq!(job.job.image.name, "registry.local/assay:1");
-    assert_eq!(job.checkout().expect("a checkout").depth, None, "a full clone: the history tells who knows each block");
-    assert_eq!(job.get("FORGUST_SMART_VIEW_NAME").as_deref(), Some("api"));
-    assert_eq!(job.get("GITLAB_USER_LOGIN").as_deref(), Some(bot.as_str()));
-    assert!(runs_with(&job, "assay report --name"));
-    let report = assay_report(&job, &work).await;
-    report_and_finish(&srv, job, Some(report), true).await;
-    assert_eq!(told(&mut events, p), 1, "the map kept: its pages hear it once");
+    assert!(members.as_array().unwrap().iter().all(|m| !m["username"].as_str().unwrap().starts_with("smart-view-bot")), "{members}");
+    assert_eq!(admin.ok_get("/api/v1/admin/smart_view").await["enabled_projects"], 1);
 
     let view = owner.ok_get(&base).await;
     assert!(view["run"].is_null(), "{view}");
@@ -190,54 +136,41 @@ async fn a_job_maps_the_default_branch(pool: sqlx::PgPool) {
     assert_eq!(owner.ok_get(&format!("{base}/block?path=crates/core")).await["block"]["id"], "core");
     assert!(owner.ok_get(&format!("{base}/block?path=README.md")).await["block"].is_null());
 
-    // an assay.toml with a mistake: the last map stays shown while the new head is mapped, then
-    // nothing is mapped, and the page can say why
+    // an assay.toml with a mistake: nothing is mapped, and the page can say why
     std::fs::write(work.join("assay.toml"), "[blocks.api]\nrenamed = \"API\"\n").unwrap();
     must(git(&work, &["add", "assay.toml"]).await);
     must(git(&work, &["commit", "-q", "-m", "name the blocks"]).await);
     must(git(&work, &["push", "-q", &url, "main"]).await);
     wait_jobs(&srv.state).await;
     let second = must(git(&work, &["rev-parse", "HEAD"]).await).trim().to_string();
-    assert_eq!(told(&mut events, p), 1, "a new head: its pages hear it is being mapped");
-    let during = owner.ok_get(&base).await;
-    assert_eq!(
-        (&during["map"]["commit"], &during["run"]["commit"], &during["run"]["state"]),
-        (&json!(head), &json!(second), &json!("pending"))
-    );
-    run_map_job(&srv, &mut runner, &work).await;
+    assert!(told(&mut events, p) >= 1, "a new head mapped: its pages hear it");
     let broken = owner.ok_get(&base).await;
+    assert_eq!(broken["map"]["commit"], second.as_str());
     assert!(broken["map"]["config_error"].as_str().unwrap().contains("renamed"), "{broken}");
     assert!(broken["map"]["blocks"].as_array().unwrap().is_empty());
     assert_eq!(broken["map"]["config_file"], true);
     // only the latest is kept
     assert_eq!(maps_kept(&srv).await, [(None, second.clone(), "ready".to_string())]);
 
-    // a push over a commit still being mapped: that run is given up
+    // two pushes in a row: the second's map is the one kept, whether the first's was made
+    // before it or given up
     must(git(&work, &["rm", "-q", "assay.toml"]).await);
     must(git(&work, &["commit", "-q", "-m", "no assay.toml"]).await);
     must(git(&work, &["push", "-q", &url, "main"]).await);
-    wait_jobs(&srv.state).await;
     std::fs::write(work.join("README.md"), "# Demo\n\nMore.\n").unwrap();
     must(git(&work, &["commit", "-q", "-am", "more"]).await);
     must(git(&work, &["push", "-q", &url, "main"]).await);
     wait_jobs(&srv.state).await;
     let fourth = must(git(&work, &["rev-parse", "HEAD"]).await).trim().to_string();
-    assert_eq!(maps_kept(&srv).await, [(None, second.clone(), "ready".to_string()), (None, fourth.clone(), "pending".to_string())]);
-    // a report of another commit is not this run's: the last map stays, and the page says why
-    let job = runner.next().await;
-    assert_eq!(job.get("CI_COMMIT_SHA").as_deref(), Some(fourth.as_str()));
-    let mut wrong = assay_report(&job, &work).await;
-    wrong["commit"] = json!(second);
-    report_and_finish(&srv, job, Some(wrong), true).await;
-    let failed = owner.ok_get(&base).await;
-    assert_eq!((&failed["map"]["commit"], &failed["run"]["state"]), (&json!(second), &json!("failed")));
-    assert!(told(&mut events, p) >= 1, "it could not be mapped: its pages hear it");
-    assert!(failed["run"]["error"].as_str().unwrap().contains("not of this commit"), "{failed}");
-    assert!(runner.idle().await, "the run given up was canceled");
+    assert_eq!(maps_kept(&srv).await, [(None, fourth.clone(), "ready".to_string())]);
+    let now = owner.ok_get(&base).await;
+    assert_eq!((&now["map"]["commit"], &now["run"]), (&json!(fourth), &Value::Null));
+    assert_eq!(now["map"]["blocks"].as_array().unwrap().len(), 3, "{now}");
 
     // who cannot read the code sees none of it
     let other = srv.user("mallory", false).await;
     assert_eq!(other.get(&base).await.0, 404);
+    assert_eq!(other.get(&format!("{base}/block?path=crates/api")).await.0, 404);
 
     // turned off: the maps go
     told(&mut events, p);
@@ -249,13 +182,144 @@ async fn a_job_maps_the_default_branch(pool: sqlx::PgPool) {
     assert_eq!(srv.audit_events("smart_view_disabled").await.len(), 1);
 
     // the administrator turns it off on the instance: no project turns it on
-    admin.ok_put("/api/v1/admin/smart_view", json!({ "enabled": false, "image": "", "tags": [], "timeout_secs": 600 })).await;
+    admin.ok_put("/api/v1/admin/smart_view", json!({ "enabled": false, "timeout_secs": 600, "memory_mb": 2048 })).await;
     assert_eq!(owner.ok_get(&settings).await, json!({ "available": false, "enabled": false }));
     assert_eq!(owner.put(&settings, json!({ "enabled": true })).await.0, 409);
 }
 
-/// The Smart View and merge requests: the blocks one changes and who could review it, from the
-/// default branch's map then from its own head's; once merged, its map goes and its reviewer is
+/// A map that cannot be made says why, and the last one made stays shown; a link out of the
+/// repository is not read, and the map is made all the same. A map is given up when its job
+/// began long ago, not while it waits for the others; one made as the Smart View was turned off
+/// keeps nothing, its history neither.
+#[sqlx::test(migrator = "forgust_db::MIGRATOR")]
+async fn a_map_that_fails_says_why(pool: sqlx::PgPool) {
+    // the server's binary, but for the maps once `fail` exists: git's hooks still run it
+    let bin = tempfile::tempdir().unwrap();
+    let fail = bin.path().join("fail");
+    let (hold, held) = (bin.path().join("hold"), bin.path().join("held"));
+    let script = bin.path().join("forgust");
+    std::fs::write(
+        &script,
+        format!(
+            "#!/bin/sh\nif [ \"$1\" = smart-view-map ] && [ -e '{}' ]; then echo 'Error: the map failed on purpose' >&2; exit 1; fi\n\
+             if [ \"$1\" = smart-view-map ] && [ -e '{hold}' ]; then touch '{}'; while [ -e '{hold}' ]; do sleep 0.1; done; fi\nexec '{}' \"$@\"\n",
+            fail.display(),
+            held.display(),
+            env!("CARGO_BIN_EXE_forgust"),
+            hold = hold.display(),
+        ),
+    )
+    .unwrap();
+    {
+        use std::os::unix::fs::PermissionsExt as _;
+        std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
+    }
+    let srv = TestServer::start_with(pool, |c| c.server.hooks_exe = Some(script.clone())).await;
+    let owner = srv.user("olivia", false).await;
+    let (_org, _sub, p) = org_project(&owner).await;
+    let mut events = srv.state.events.subscribe();
+    // a web app whose manifest is a link to a file out of the repository, one assay would read
+    // as a package of its own
+    let outside = bin.path().join("secret.json");
+    std::fs::write(&outside, "{\"name\": \"leaked-secret\", \"description\": \"TOPSECRET\"}\n").unwrap();
+    let work = srv.work_dir("map-fails");
+    must(git(&work, &["init", "-q", "-b", "main"]).await);
+    for (path, text) in [("api/Cargo.toml", "[package]\nname = \"api\"\n"), ("api/src/main.rs", "fn main() {}\n"), ("web/index.js", "\n")] {
+        std::fs::create_dir_all(work.join(path).parent().unwrap()).unwrap();
+        std::fs::write(work.join(path), text).unwrap();
+    }
+    std::os::unix::fs::symlink(&outside, work.join("web/package.json")).unwrap();
+    must(git(&work, &["add", "."]).await);
+    must(git(&work, &["commit", "-q", "-m", "first"]).await);
+    let url = srv.http_url("olivia", "acme/platform/api");
+    must(git(&work, &["push", "-q", &url, "main"]).await);
+    wait_jobs(&srv.state).await;
+    let settings = format!("/api/v1/projects/{p}/smart_view");
+    owner.ok_put(&settings, json!({ "enabled": true })).await;
+    wait_jobs(&srv.state).await;
+
+    // the link is not read: nothing of its target in the map, which is made all the same
+    let first = must(git(&work, &["rev-parse", "HEAD"]).await).trim().to_string();
+    let base = format!("/api/v1/projects/{p}/repository/map");
+    let view = owner.ok_get(&base).await;
+    assert_eq!((&view["map"]["commit"], &view["run"]), (&json!(first), &Value::Null), "{view}");
+    let text = view.to_string();
+    assert!(!text.contains("TOPSECRET") && !text.contains("leaked-secret"), "{view}");
+    assert!(view["map"]["blocks"].as_array().unwrap().iter().any(|b| b["id"] == "api"), "{view}");
+    assert_eq!(maps_kept(&srv).await, [(None, first.clone(), "ready".to_string())]);
+
+    // the next commit cannot be mapped: the page says why, the last map stays shown
+    std::fs::write(&fail, "").unwrap();
+    told(&mut events, p);
+    std::fs::write(work.join("api/src/main.rs"), "fn main() { println!(\"hi\"); }\n").unwrap();
+    must(git(&work, &["commit", "-q", "-am", "greet"]).await);
+    must(git(&work, &["push", "-q", &url, "main"]).await);
+    wait_jobs(&srv.state).await;
+    let second = must(git(&work, &["rev-parse", "HEAD"]).await).trim().to_string();
+    let failed = owner.ok_get(&base).await;
+    assert_eq!(failed["map"]["commit"], first.as_str(), "{failed}");
+    assert_eq!(failed["run"], json!({ "commit": second, "state": "failed", "error": "the map failed on purpose" }));
+    assert!(told(&mut events, p) >= 1, "it could not be mapped: its pages hear it");
+
+    // the next one can: it takes the place of both
+    std::fs::remove_file(&fail).unwrap();
+    std::fs::write(work.join("api/src/main.rs"), "fn main() { println!(\"hello\"); }\n").unwrap();
+    must(git(&work, &["commit", "-q", "-am", "greet more"]).await);
+    must(git(&work, &["push", "-q", &url, "main"]).await);
+    wait_jobs(&srv.state).await;
+    let third = must(git(&work, &["rev-parse", "HEAD"]).await).trim().to_string();
+    let view = owner.ok_get(&base).await;
+    assert_eq!((&view["map"]["commit"], &view["run"]), (&json!(third), &Value::Null), "{view}");
+    assert_eq!(maps_kept(&srv).await, [(None, third.clone(), "ready".to_string())]);
+
+    // one taken two hours ago waits for the others: kept; its job began two hours ago: given up
+    let waits: i64 = sqlx::query_scalar(
+        "INSERT INTO smart_view_maps (project_id, git_ref, sha, created_at) VALUES ($1, 'main', $2, now() - interval '2 hours') RETURNING id",
+    )
+    .bind(p)
+    .bind("a".repeat(40))
+    .fetch_one(&srv.state.db)
+    .await
+    .unwrap();
+    forgust_server::services::smart_view::sweep(&srv.state).await.unwrap();
+    let state: (String, Option<String>) =
+        sqlx::query_as("SELECT state, error FROM smart_view_maps WHERE id = $1").bind(waits).fetch_one(&srv.state.db).await.unwrap();
+    assert_eq!(state, ("pending".to_string(), None));
+    sqlx::query("UPDATE smart_view_maps SET started_at = now() - interval '2 hours' WHERE id = $1")
+        .bind(waits)
+        .execute(&srv.state.db)
+        .await
+        .unwrap();
+    forgust_server::services::smart_view::sweep(&srv.state).await.unwrap();
+    let state: (String, Option<String>) =
+        sqlx::query_as("SELECT state, error FROM smart_view_maps WHERE id = $1").bind(waits).fetch_one(&srv.state.db).await.unwrap();
+    assert_eq!(state, ("failed".to_string(), Some("its job never finished".to_string())));
+
+    // turned off while its first map, which reads the history, is made: nothing is kept
+    owner.ok_put(&settings, json!({ "enabled": false })).await;
+    std::fs::write(&hold, "").unwrap();
+    owner.ok_put(&settings, json!({ "enabled": true })).await;
+    for _ in 0..600 {
+        if held.exists() {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    }
+    assert!(held.exists(), "the map never began");
+    owner.ok_put(&settings, json!({ "enabled": false })).await;
+    std::fs::remove_file(&hold).unwrap();
+    wait_jobs(&srv.state).await;
+    let kept: (i64, i64, i64) = sqlx::query_as(
+        "SELECT (SELECT count(*) FROM smart_view_maps), (SELECT count(*) FROM smart_view_history), (SELECT count(*) FROM smart_view_chapters)",
+    )
+    .fetch_one(&srv.state.db)
+    .await
+    .unwrap();
+    assert_eq!(kept, (0, 0, 0));
+}
+
+/// The Smart View and merge requests: the blocks one changes and who could review it, from its
+/// own head's map, the latest only; once merged, its map goes and its reviewer is
 /// among the people to ask.
 #[sqlx::test(migrator = "forgust_db::MIGRATOR")]
 async fn merge_requests_get_their_own_map(pool: sqlx::PgPool) {
@@ -264,8 +328,6 @@ async fn merge_requests_get_their_own_map(pool: sqlx::PgPool) {
     let dev = srv.user("dave", false).await;
     let (org, _sub, p) = org_project(&owner).await;
     owner.ok_post(&format!("/api/v1/groups/{org}/members"), json!({ "username": "dave", "access_level": "developer" })).await;
-    let admin = srv.user("root", true).await;
-    let mut runner = instance_runner(&srv, &admin, &[], true).await;
     let work = srv.work_dir("map-mr");
     must(git(&work, &["init", "-q", "-b", "main"]).await);
     for (path, text) in [
@@ -289,12 +351,13 @@ async fn merge_requests_get_their_own_map(pool: sqlx::PgPool) {
     must(git(&work, &["push", "-q", &url, "main"]).await);
     wait_jobs(&srv.state).await;
     owner.ok_put(&format!("/api/v1/projects/{p}/smart_view"), json!({ "enabled": true })).await;
-    run_map_job(&srv, &mut runner, &work).await;
+    wait_jobs(&srv.state).await;
     let map = format!("/api/v1/projects/{p}/repository/map");
     let main_head = owner.ok_get(&map).await["map"]["commit"].as_str().unwrap().to_string();
 
-    // Dave changes the API: until its head is mapped, the blocks it touches are the default
-    // branch's, with who knows them to review it, not him
+    // Dave changes the API and opens a merge request: its head is mapped, once (its opening and
+    // its push both ask), and the blocks it touches are its own map's, with who knows them to
+    // review it, not him
     must(git(&work, &["checkout", "-q", "-b", "feature/hello"]).await);
     std::fs::write(work.join("crates/api/src/main.rs"), "fn main() { println!(\"hello\"); }\n").unwrap();
     must(
@@ -307,7 +370,7 @@ async fn merge_requests_get_their_own_map(pool: sqlx::PgPool) {
     let mr_head = must(git(&work, &["rev-parse", "HEAD"]).await).trim().to_string();
     let mr = format!("/api/v1/projects/{p}/merge_requests/1");
     let touched = dev.ok_get(&format!("{mr}/blocks")).await;
-    assert_eq!(touched["commit"], main_head.as_str());
+    assert_eq!(touched["commit"], mr_head.as_str());
     let blocks: Vec<(&str, i64)> =
         touched["blocks"].as_array().unwrap().iter().map(|t| (t["block"]["id"].as_str().unwrap(), t["files"].as_i64().unwrap())).collect();
     assert_eq!(blocks, [("api", 1)], "{touched}");
@@ -315,52 +378,50 @@ async fn merge_requests_get_their_own_map(pool: sqlx::PgPool) {
     let suggested: Vec<&str> = touched["suggested_reviewers"].as_array().unwrap().iter().map(|u| u["username"].as_str().unwrap()).collect();
     assert_eq!(suggested, ["olivia"]);
     assert_eq!(srv.user("mallory", false).await.get(&format!("{mr}/blocks")).await.0, 404);
-    // the merge request's page of the Smart View: the default branch's map, its own on the way
-    let of_mr = owner.ok_get(&format!("{map}?merge_request=1")).await;
-    assert_eq!((&of_mr["map"]["commit"], &of_mr["run"]["commit"]), (&json!(main_head), &json!(mr_head)), "{of_mr}");
-
-    // its head is mapped, once (its opening and its push both ask): its own map now
-    let mapped = run_map_job(&srv, &mut runner, &work).await;
-    assert_eq!(mapped, mr_head);
-    assert!(runner.idle().await);
-    assert_eq!(dev.ok_get(&format!("{mr}/blocks")).await["commit"], mr_head.as_str());
+    // the merge request's page of the Smart View: its own map
     let of_mr = owner.ok_get(&format!("{map}?merge_request=1")).await;
     assert_eq!((&of_mr["map"]["commit"], &of_mr["map"]["ref"]), (&json!(mr_head), &json!("feature/hello")));
-    assert!(of_mr["run"].is_null());
+    assert!(of_mr["run"].is_null(), "{of_mr}");
     assert_eq!(owner.ok_get(&map).await["map"]["commit"], main_head.as_str(), "the default branch keeps its own");
     assert_eq!(maps_kept(&srv).await.len(), 2);
 
-    // pushed further, then back to the commit already mapped: the run of the commit it left is
-    // given up, and would not put its map over the head's
+    // pushed further, then back to a commit mapped before: each time the head's map, and only it
     let dave = [("GIT_AUTHOR_NAME", "Dave"), ("GIT_AUTHOR_EMAIL", "dave@example.com")];
     let dave_url = srv.http_url("dave", "acme/platform/api");
     std::fs::write(work.join("crates/api/src/main.rs"), "fn main() { println!(\"hello, world\"); }\n").unwrap();
     must(git_env(&work, &["commit", "-q", "-am", "say more"], &dave).await);
     must(git(&work, &["push", "-q", &dave_url, "feature/hello"]).await);
     wait_jobs(&srv.state).await;
-    assert_eq!(owner.ok_get(&format!("{map}?merge_request=1")).await["run"]["state"], "pending");
+    let further = must(git(&work, &["rev-parse", "HEAD"]).await).trim().to_string();
+    assert_eq!(owner.ok_get(&format!("{map}?merge_request=1")).await["map"]["commit"], further.as_str());
     must(git(&work, &["reset", "-q", "--hard", &mr_head]).await);
     must(git(&work, &["push", "-q", "-f", &dave_url, "feature/hello"]).await);
     wait_jobs(&srv.state).await;
     let of_mr = owner.ok_get(&format!("{map}?merge_request=1")).await;
     assert_eq!(of_mr["map"]["commit"], mr_head.as_str());
     assert!(of_mr["run"].is_null(), "{of_mr}");
-    assert!(runner.idle().await, "the run of the commit it left was canceled");
+    let mr_id: i64 = sqlx::query_scalar("SELECT id FROM merge_requests WHERE project_id = $1 AND iid = 1")
+        .bind(p)
+        .fetch_one(&srv.state.db)
+        .await
+        .unwrap();
+    let kept = maps_kept(&srv).await;
+    assert_eq!(
+        kept.iter().filter(|(m, ..)| *m == Some(mr_id)).collect::<Vec<_>>(),
+        [&(Some(mr_id), mr_head.clone(), "ready".to_string())],
+        "{kept:?}"
+    );
 
-    // a job that fails says so at once; a file assay leaves out of every block (a fixture) is
-    // in none, whatever folder holds it
+    // a file assay leaves out of every block (a fixture) is in none, whatever folder holds it
     std::fs::create_dir_all(work.join("crates/api/tests/fixtures")).unwrap();
     std::fs::write(work.join("crates/api/tests/fixtures/sample.txt"), "x\n").unwrap();
     must(git(&work, &["add", "."]).await);
     must(git_env(&work, &["commit", "-q", "-m", "a fixture"], &dave).await);
     must(git(&work, &["push", "-q", &dave_url, "feature/hello"]).await);
     wait_jobs(&srv.state).await;
-    let job = runner.next().await;
-    report_and_finish(&srv, job, None, false).await;
-    let of_mr = owner.ok_get(&format!("{map}?merge_request=1")).await;
-    assert_eq!((&of_mr["map"]["commit"], &of_mr["run"]["state"]), (&json!(mr_head), &json!("failed")), "{of_mr}");
-    assert!(of_mr["run"]["error"].as_str().unwrap().contains("failed"), "{of_mr}");
+    let fixture = must(git(&work, &["rev-parse", "HEAD"]).await).trim().to_string();
     let touched = dev.ok_get(&format!("{mr}/blocks")).await;
+    assert_eq!(touched["commit"], fixture.as_str());
     let blocks: Vec<(&str, i64)> =
         touched["blocks"].as_array().unwrap().iter().map(|t| (t["block"]["id"].as_str().unwrap(), t["files"].as_i64().unwrap())).collect();
     assert_eq!((blocks, &touched["unassigned"]), (vec![("api", 1)], &json!(1)), "{touched}");
@@ -376,8 +437,9 @@ async fn merge_requests_get_their_own_map(pool: sqlx::PgPool) {
     assert!(maps_kept(&srv).await.iter().all(|(mr, ..)| mr.is_none()), "a merged merge request's map is not kept");
     must(git(&work, &["checkout", "-q", "main"]).await);
     must(git(&work, &["pull", "-q", "--ff-only", &url, "main"]).await);
-    run_map_job(&srv, &mut runner, &work).await;
+    let merged = must(git(&work, &["rev-parse", "HEAD"]).await).trim().to_string();
     let after = owner.ok_get(&map).await["map"].clone();
+    assert_eq!(after["commit"], merged.as_str());
     let of = |id: &str| after["blocks"].as_array().unwrap().iter().find(|b| b["id"] == id).unwrap();
     let reviewers: Vec<(&str, i64)> = of("api")["reviewers"]
         .as_array()
@@ -394,7 +456,6 @@ async fn merge_requests_get_their_own_map(pool: sqlx::PgPool) {
     must(git(&work, &["commit", "-q", "-m", "leave Olivia out"]).await);
     must(git(&work, &["push", "-q", &url, "main"]).await);
     wait_jobs(&srv.state).await;
-    run_map_job(&srv, &mut runner, &work).await;
     let out = owner.ok_get(&map).await["map"].clone();
     assert_eq!(out["config_file"], true);
     let api = out["blocks"].as_array().unwrap().iter().find(|b| b["id"] == "api").unwrap();
@@ -406,7 +467,6 @@ async fn merge_requests_get_their_own_map(pool: sqlx::PgPool) {
     must(git(&work, &["commit", "-q", "-am", "all of history"]).await);
     must(git(&work, &["push", "-q", &url, "main"]).await);
     wait_jobs(&srv.state).await;
-    run_map_job(&srv, &mut runner, &work).await;
     assert_eq!(owner.ok_get(&map).await["map"]["days"], 4_000_000_000u64);
 }
 
@@ -414,9 +474,9 @@ fn titles(history: &Value) -> Vec<&str> {
     history["chapters"].as_array().unwrap().iter().map(|c| c["title"].as_str().unwrap()).collect()
 }
 
-/// The default branch's history: the first job reads all of it, the next ones what came after the
+/// The default branch's history: the first map reads all of it, the next ones what came after the
 /// last commit read. Each commit that changed the map is told with its author's account and the
-/// merge request merged as it; a merge request's own map job reads none; a revert and what it
+/// merge request merged as it; a merge request's own map reads none; a revert and what it
 /// undid are left out; turned off, the history goes.
 #[sqlx::test(migrator = "forgust_db::MIGRATOR")]
 async fn the_default_branch_keeps_its_history(pool: sqlx::PgPool) {
@@ -425,8 +485,6 @@ async fn the_default_branch_keeps_its_history(pool: sqlx::PgPool) {
     let dev = srv.user("dave", false).await;
     let (org, _sub, p) = org_project(&owner).await;
     owner.ok_post(&format!("/api/v1/groups/{org}/members"), json!({ "username": "dave", "access_level": "developer" })).await;
-    let admin = srv.user("root", true).await;
-    let mut runner = instance_runner(&srv, &admin, &[], true).await;
     let work = srv.work_dir("map-history");
     must(git(&work, &["init", "-q", "-b", "main"]).await);
     for (path, text) in [
@@ -449,14 +507,10 @@ async fn the_default_branch_keeps_its_history(pool: sqlx::PgPool) {
     let history = format!("/api/v1/projects/{p}/repository/map/history");
     assert_eq!(owner.ok_get(&history).await, json!({ "head": null, "start": null, "chapters": [] }), "off: none");
 
-    // the first job reads the whole history
+    // the first map reads the whole history
     let settings = format!("/api/v1/projects/{p}/smart_view");
     owner.ok_put(&settings, json!({ "enabled": true })).await;
-    let job = runner.next().await;
-    assert!(runs_with(&job, "--history"));
-    assert_eq!(job.get("FORGUST_SMART_VIEW_SINCE"), None, "nothing read yet");
-    let report = assay_report(&job, &work).await;
-    report_and_finish(&srv, job, Some(report), true).await;
+    wait_jobs(&srv.state).await;
     let h = owner.ok_get(&history).await;
     assert_eq!((&h["head"], &h["start"]), (&json!(first), &Value::Null), "from the first commit: {h}");
     assert_eq!(titles(&h), ["an api on a core"]);
@@ -492,14 +546,21 @@ async fn the_default_branch_keeps_its_history(pool: sqlx::PgPool) {
     )
     .await;
     wait_jobs(&srv.state).await;
-    let job = runner.next().await;
-    assert!(!runs_with(&job, "--history"));
-    let report = assay_report(&job, &work).await;
-    report_and_finish(&srv, job, Some(report), true).await;
-    assert_eq!(titles(&owner.ok_get(&history).await), ["an api on a core"]);
+    let of_mr = owner.ok_get(&format!("/api/v1/projects/{p}/repository/map?merge_request=1")).await;
+    assert_eq!(of_mr["map"]["commit"], worker.as_str(), "{of_mr}");
+    let h = owner.ok_get(&history).await;
+    assert_eq!((&h["head"], titles(&h)), (&json!(first), vec!["an api on a core"]));
+    let chapters = || async {
+        let rows: Vec<(i64, String)> =
+            sqlx::query_as("SELECT id, sha FROM smart_view_chapters ORDER BY id").fetch_all(&srv.state.db).await.unwrap();
+        rows
+    };
+    let read = chapters().await;
+    assert_eq!(read.len(), 1, "{read:?}");
 
-    // Olivia merges it: the next job reads on from the last commit read, and the worker's commit
-    // is told with the merge request merged as its merge
+    // Olivia merges it: the next map reads on from the last commit read (the chapter kept stays
+    // as it was, the new ones come after it), and the worker's commit is told with the merge
+    // request merged as its merge
     let mr = format!("/api/v1/projects/{p}/merge_requests/1");
     owner.ok_post(&format!("{mr}/notes"), json!({ "body": "Looks good" })).await;
     let st = owner.ok_get(&format!("{mr}/merge_status")).await;
@@ -508,12 +569,11 @@ async fn the_default_branch_keeps_its_history(pool: sqlx::PgPool) {
     must(git(&work, &["checkout", "-q", "main"]).await);
     must(git(&work, &["pull", "-q", "--ff-only", &url, "main"]).await);
     let merge = must(git(&work, &["rev-parse", "HEAD"]).await).trim().to_string();
-    let job = runner.next().await;
-    assert_eq!(job.get("FORGUST_SMART_VIEW_SINCE").as_deref(), Some(first.as_str()));
-    let report = assay_report(&job, &work).await;
-    report_and_finish(&srv, job, Some(report), true).await;
     let h = owner.ok_get(&history).await;
     assert_eq!(h["head"], merge.as_str());
+    let now = chapters().await;
+    assert_eq!(now[0], read[0], "the first chapter not read again: {now:?}");
+    assert_eq!(now[1].1, worker);
     assert_eq!(titles(&h), ["an api on a core", "a worker"]);
     let c = &h["chapters"][1];
     assert_eq!((&c["commit"], &c["merge_commit"]), (&json!(worker), &json!(merge)));
@@ -534,7 +594,6 @@ async fn the_default_branch_keeps_its_history(pool: sqlx::PgPool) {
     must(git(&work, &["revert", "--no-edit", "-m", "1", &merge]).await);
     must(git(&work, &["push", "-q", &url, "main"]).await);
     wait_jobs(&srv.state).await;
-    run_map_job(&srv, &mut runner, &work).await;
     let h = owner.ok_get(&history).await;
     assert_eq!(titles(&h), ["an api on a core"], "{h}");
 
@@ -552,8 +611,6 @@ async fn a_merge_request_from_the_default_branch_tells_what_it_changes_to_an_api
     let srv = TestServer::start(pool).await;
     let owner = srv.user("olivia", false).await;
     let (_org, _sub, p) = org_project(&owner).await;
-    let admin = srv.user("root", true).await;
-    let mut runner = instance_runner(&srv, &admin, &[], true).await;
     let work = srv.work_dir("map-release");
     must(git(&work, &["init", "-q", "-b", "main"]).await);
     let spec = |paths: Value| {
@@ -574,18 +631,16 @@ async fn a_merge_request_from_the_default_branch_tells_what_it_changes_to_an_api
     must(git(&work, &["push", "-q", &url, "main", "main:production"]).await);
     wait_jobs(&srv.state).await;
     owner.ok_put(&format!("/api/v1/projects/{p}/smart_view"), json!({ "enabled": true })).await;
-    run_map_job(&srv, &mut runner, &work).await;
+    wait_jobs(&srv.state).await;
 
     // main stops pets being deleted, is mapped, then goes to production
     std::fs::write(work.join("api/openapi.json"), spec(json!({ "/pets/{id}": { "get": {} } }))).unwrap();
     must(git(&work, &["commit", "-q", "-am", "pets stay"]).await);
     must(git(&work, &["push", "-q", &url, "main"]).await);
     wait_jobs(&srv.state).await;
-    run_map_job(&srv, &mut runner, &work).await;
     let body = json!({ "source_branch": "main", "target_branch": "production", "title": "Release" });
     owner.ok_post(&format!("/api/v1/projects/{p}/merge_requests"), body).await;
     wait_jobs(&srv.state).await;
-    run_map_job(&srv, &mut runner, &work).await;
     let changes = owner.ok_get(&format!("/api/v1/projects/{p}/merge_requests/1/blocks")).await["changes"].clone();
     assert_eq!(
         changes["contracts"][0]["removed"],
@@ -604,8 +659,6 @@ async fn a_merge_request_tells_what_it_changes_to_an_api(pool: sqlx::PgPool) {
     let dev = srv.user("dave", false).await;
     let (org, _sub, p) = org_project(&owner).await;
     owner.ok_post(&format!("/api/v1/groups/{org}/members"), json!({ "username": "dave", "access_level": "developer" })).await;
-    let admin = srv.user("root", true).await;
-    let mut runner = instance_runner(&srv, &admin, &[], true).await;
     let work = srv.work_dir("map-contracts");
     must(git(&work, &["init", "-q", "-b", "main"]).await);
     // the paths and the schemas far apart in the file: the branch's change and main's merge
@@ -630,12 +683,11 @@ async fn a_merge_request_tells_what_it_changes_to_an_api(pool: sqlx::PgPool) {
     must(git(&work, &["add", "."]).await);
     let olivia = [("GIT_AUTHOR_NAME", "Olivia"), ("GIT_AUTHOR_EMAIL", "olivia@example.com")];
     must(git_env(&work, &["commit", "-q", "-m", "an api and its web app"], &olivia).await);
-    let first = must(git(&work, &["rev-parse", "HEAD"]).await).trim().to_string();
     let url = srv.http_url("olivia", "acme/platform/api");
     must(git(&work, &["push", "-q", &url, "main"]).await);
     wait_jobs(&srv.state).await;
     owner.ok_put(&format!("/api/v1/projects/{p}/smart_view"), json!({ "enabled": true })).await;
-    run_map_job(&srv, &mut runner, &work).await;
+    wait_jobs(&srv.state).await;
 
     // Dave adds owners and stops pets being deleted; then main gets a health schema
     must(git(&work, &["checkout", "-q", "-b", "feature/owners"]).await);
@@ -653,16 +705,11 @@ async fn a_merge_request_tells_what_it_changes_to_an_api(pool: sqlx::PgPool) {
     must(git_env(&work, &["commit", "-q", "-am", "a health schema"], &olivia).await);
     must(git(&work, &["push", "-q", &url, "main"]).await);
     wait_jobs(&srv.state).await;
-    run_map_job(&srv, &mut runner, &work).await;
 
-    // its job compares it with where it left main, as its diff does: main's schema is not its
+    // its map compares it with where it left main, as its diff does: main's schema is not its
     must(git(&work, &["checkout", "-q", "feature/owners"]).await);
     dev.ok_post(&format!("/api/v1/projects/{p}/merge_requests"), json!({ "source_branch": "feature/owners", "title": "Owners" })).await;
     wait_jobs(&srv.state).await;
-    let job = runner.next().await;
-    assert_eq!(job.get("ASSAY_BASE").as_deref(), Some(first.as_str()));
-    let report = assay_report(&job, &work).await;
-    report_and_finish(&srv, job, Some(report), true).await;
     let mr = format!("/api/v1/projects/{p}/merge_requests/1");
     let told = json!([{
         "path": "crates/api/openapi.json", "kind": "openapi", "how": "changed", "readers": ["web"],
@@ -695,7 +742,6 @@ async fn a_merge_request_tells_what_it_changes_to_an_api(pool: sqlx::PgPool) {
     wait_jobs(&srv.state).await;
     must(git(&work, &["checkout", "-q", "main"]).await);
     must(git(&work, &["pull", "-q", "--ff-only", &url, "main"]).await);
-    run_map_job(&srv, &mut runner, &work).await;
     forgust_server::services::smart_view::sweep(&srv.state).await.unwrap();
     let blocks = owner.ok_get(&format!("{mr}/blocks")).await;
     assert_eq!(blocks["changes"]["contracts"], told, "{blocks}");
@@ -717,8 +763,6 @@ async fn a_merge_request_tells_what_it_does_to_a_database(pool: sqlx::PgPool) {
     let dev = srv.user("dave", false).await;
     let (org, _sub, p) = org_project(&owner).await;
     owner.ok_post(&format!("/api/v1/groups/{org}/members"), json!({ "username": "dave", "access_level": "developer" })).await;
-    let admin = srv.user("root", true).await;
-    let mut runner = instance_runner(&srv, &admin, &[], true).await;
     let work = srv.work_dir("map-migrations");
     must(git(&work, &["init", "-q", "-b", "main"]).await);
     let write = |path: &str, text: &str| {
@@ -732,12 +776,11 @@ async fn a_merge_request_tells_what_it_does_to_a_database(pool: sqlx::PgPool) {
     must(git(&work, &["add", "."]).await);
     let olivia = [("GIT_AUTHOR_NAME", "Olivia"), ("GIT_AUTHOR_EMAIL", "olivia@example.com")];
     must(git_env(&work, &["commit", "-q", "-m", "a database"], &olivia).await);
-    let first = must(git(&work, &["rev-parse", "HEAD"]).await).trim().to_string();
     let url = srv.http_url("olivia", "acme/platform/api");
     must(git(&work, &["push", "-q", &url, "main"]).await);
     wait_jobs(&srv.state).await;
     owner.ok_put(&format!("/api/v1/projects/{p}/smart_view"), json!({ "enabled": true })).await;
-    run_map_job(&srv, &mut runner, &work).await;
+    wait_jobs(&srv.state).await;
 
     // Dave adds owners, drops the pets' tag and changes the first migration; then names owners;
     // main gets a table of its own meanwhile
@@ -757,16 +800,11 @@ async fn a_merge_request_tells_what_it_does_to_a_database(pool: sqlx::PgPool) {
     must(git_env(&work, &["commit", "-q", "-m", "a health table"], &olivia).await);
     must(git(&work, &["push", "-q", &url, "main"]).await);
     wait_jobs(&srv.state).await;
-    run_map_job(&srv, &mut runner, &work).await;
 
-    // its job compares it with where it left main: main's table is not its
+    // its map compares it with where it left main: main's table is not its
     must(git(&work, &["checkout", "-q", "feature/owners"]).await);
     dev.ok_post(&format!("/api/v1/projects/{p}/merge_requests"), json!({ "source_branch": "feature/owners", "title": "Owners" })).await;
     wait_jobs(&srv.state).await;
-    let job = runner.next().await;
-    assert_eq!(job.get("ASSAY_BASE").as_deref(), Some(first.as_str()));
-    let report = assay_report(&job, &work).await;
-    report_and_finish(&srv, job, Some(report), true).await;
     let mr = format!("/api/v1/projects/{p}/merge_requests/1");
     let told = json!([{
         "path": "crates/db/migrations", "how": "changed", "readers": ["db"],
@@ -788,7 +826,6 @@ async fn a_merge_request_tells_what_it_does_to_a_database(pool: sqlx::PgPool) {
     wait_jobs(&srv.state).await;
     must(git(&work, &["checkout", "-q", "main"]).await);
     must(git(&work, &["pull", "-q", "--ff-only", &url, "main"]).await);
-    run_map_job(&srv, &mut runner, &work).await;
     forgust_server::services::smart_view::sweep(&srv.state).await.unwrap();
     let changes = owner.ok_get(&format!("{mr}/blocks")).await["changes"].clone();
     assert_eq!(changes["migrations"], told, "{changes}");
@@ -894,11 +931,8 @@ async fn each_block_has_its_coverage_and_its_findings(pool: sqlx::PgPool) {
     slow.complete(&srv, &[("coverage_report", more.as_bytes())], Outcome::Success).await;
 
     // then the Smart View maps the commit
-    let admin = srv.user("root", true).await;
-    let mut maps = instance_runner(&srv, &admin, &["maps"], false).await;
-    admin.ok_put("/api/v1/admin/smart_view", json!({ "enabled": true, "image": "", "tags": ["maps"], "timeout_secs": 300 })).await;
     owner.ok_put(&format!("/api/v1/projects/{p}/smart_view"), json!({ "enabled": true })).await;
-    run_map_job(&srv, &mut maps, &work).await;
+    wait_jobs(&srv.state).await;
 
     let ci = dev.ok_get(&base).await;
     assert_eq!(ci["commit"], head.as_str());
@@ -939,7 +973,6 @@ async fn each_block_has_its_coverage_and_its_findings(pool: sqlx::PgPool) {
     must(git(&work, &["commit", "-q", "-am", "stop"]).await);
     must(git(&work, &["push", "-q", &url, "main"]).await);
     wait_jobs(&srv.state).await;
-    run_map_job(&srv, &mut maps, &work).await;
     let second = must(git(&work, &["rev-parse", "HEAD"]).await).trim().to_string();
     let later = dev.ok_get(&base).await;
     assert_eq!(later["commit"], second.as_str());
@@ -963,7 +996,7 @@ async fn each_block_has_its_coverage_and_its_findings(pool: sqlx::PgPool) {
     assert_eq!(now["coverage"]["elsewhere"], ci["coverage"]["elsewhere"], "the script, from the first pipeline still");
 
     // that pipeline still runs its other job; then a commit without a pipeline of its own (its
-    // workflow gone) is mapped, and the next one runs its tests before its map: the map's
+    // workflow gone) is mapped, and the next one runs its tests unmapped: the map's
     // coverage is from a pipeline before it that went through, never from a later commit's
     let running = runner.next().await;
     assert_eq!((running.get("CI_PIPELINE_IID"), running.job.name.as_str()), (Some(iid.to_string()), "slow-test"));
@@ -973,10 +1006,13 @@ async fn each_block_has_its_coverage_and_its_findings(pool: sqlx::PgPool) {
     must(git(&work, &["commit", "-q", "-m", "no ci"]).await);
     must(git(&work, &["push", "-q", &url, "main"]).await);
     wait_jobs(&srv.state).await;
-    run_map_job(&srv, &mut maps, &work).await;
     let third = must(git(&work, &["rev-parse", "HEAD"]).await).trim().to_string();
     std::fs::create_dir_all(workflow.parent().unwrap()).unwrap();
     std::fs::rename(work.join("ci.off"), &workflow).unwrap();
+    // the Smart View off on the instance meanwhile: that commit is not mapped
+    let admin = srv.user("root", true).await;
+    let instance = |enabled: bool| json!({ "enabled": enabled, "timeout_secs": 600, "memory_mb": 2048 });
+    admin.ok_put("/api/v1/admin/smart_view", instance(false)).await;
     must(git(&work, &["add", "-A"]).await);
     must(git(&work, &["commit", "-q", "-m", "ci again"]).await);
     must(git(&work, &["push", "-q", &url, "main"]).await);
@@ -987,6 +1023,7 @@ async fn each_block_has_its_coverage_and_its_findings(pool: sqlx::PgPool) {
 <class name="main" filename="crates/api/src/main.rs"><lines><line number="1" hits="1"/><line number="2" hits="1"/><line number="3" hits="1"/><line number="4" hits="1"/></lines></class>
 </classes></package></packages></coverage>"#;
     job.complete(&srv, &[("coverage_report", all.as_bytes())], Outcome::Success).await;
+    admin.ok_put("/api/v1/admin/smart_view", instance(true)).await;
     let unpiped = dev.ok_get(&base).await;
     assert_eq!(unpiped["commit"], third.as_str());
     assert_eq!(unpiped["coverage"], ci["coverage"], "the first pipeline's, the second running still: {unpiped}");
@@ -1035,11 +1072,8 @@ async fn each_block_has_its_jobs_last_run(pool: sqlx::PgPool) {
     wait_jobs(&srv.state).await;
     let first = must(git(&work, &["rev-parse", "HEAD"]).await).trim().to_string();
 
-    let admin = srv.user("root", true).await;
-    let mut maps = instance_runner(&srv, &admin, &["maps"], false).await;
-    admin.ok_put("/api/v1/admin/smart_view", json!({ "enabled": true, "image": "", "tags": ["maps"], "timeout_secs": 300 })).await;
     owner.ok_put(&format!("/api/v1/projects/{p}/smart_view"), json!({ "enabled": true })).await;
-    run_map_job(&srv, &mut maps, &work).await;
+    wait_jobs(&srv.state).await;
 
     let map = owner.ok_get(&format!("/api/v1/projects/{p}/repository/map")).await;
     let jobs_of = |id: &str| map["map"]["blocks"].as_array().unwrap().iter().find(|b| b["id"] == id).unwrap()["jobs"].clone();
@@ -1105,7 +1139,6 @@ async fn each_block_has_its_jobs_last_run(pool: sqlx::PgPool) {
     must(git(&work, &["commit", "-q", "-m", "web"]).await);
     must(git(&work, &["push", "-q", &url, "main"]).await);
     wait_jobs(&srv.state).await;
-    run_map_job(&srv, &mut maps, &work).await;
     let job = runner.next().await;
     assert_eq!(job.job.name, "web");
     let second = job.get("CI_COMMIT_SHA").unwrap();
@@ -1127,7 +1160,6 @@ async fn each_block_has_its_jobs_last_run(pool: sqlx::PgPool) {
     must(git(&work, &["commit", "-q", "-m", "core"]).await);
     must(git(&work, &["push", "-q", &url, "main"]).await);
     wait_jobs(&srv.state).await;
-    run_map_job(&srv, &mut maps, &work).await;
     let job = runner.next().await;
     assert_eq!(job.job.name, "Tests on stable");
     let third = job.get("CI_COMMIT_SHA").unwrap();
@@ -1152,7 +1184,6 @@ async fn each_block_has_its_jobs_last_run(pool: sqlx::PgPool) {
         [(".forgust/workflows/ci.yml", both.as_str()), ("crates/core/src/lib.rs", "pub fn run() { }\n"), ("web/index.html", "<p>4\n")];
     push_files(&srv, &work, "olivia", "acme/platform/api", "main", &files, "core and web").await;
     let fourth = must(git(&work, &["rev-parse", "HEAD"]).await);
-    run_map_job(&srv, &mut maps, &work).await;
     cancel(&srv, &owner, p, &fourth, "main", &["Tests on beta", "web"]).await;
     let job = runner.next().await;
     assert_eq!(job.job.name, "Tests on stable");
@@ -1175,7 +1206,6 @@ async fn each_block_has_its_jobs_last_run(pool: sqlx::PgPool) {
     // and in a pipeline before the commit's: the matrix's beta canceled there is as it last went through
     push_files(&srv, &work, "olivia", "acme/platform/api", "main", &[("web/index.html", "<p>5\n")], "web").await;
     let fifth = must(git(&work, &["rev-parse", "HEAD"]).await);
-    run_map_job(&srv, &mut maps, &work).await;
     let job = runner.next().await;
     assert_eq!(job.job.name, "web");
     job.complete(&srv, &[], Outcome::Success).await;
@@ -1202,14 +1232,12 @@ async fn each_block_has_its_jobs_last_run(pool: sqlx::PgPool) {
     must(git(&work, &["checkout", "-q", "--detach", &parent]).await);
     must(git(&work, &["push", "-q", &url, "HEAD:refs/heads/main"]).await);
     wait_jobs(&srv.state).await;
-    run_map_job(&srv, &mut maps, &work).await;
     let job = runner.next().await;
     assert_eq!((job.job.name.as_str(), job.get("CI_COMMIT_SHA").unwrap()), ("test", parent.clone()));
     job.complete(&srv, &[], Outcome::Failed).await;
     must(git(&work, &["checkout", "-q", "main"]).await);
     must(git(&work, &["push", "-q", &url, "main"]).await);
     wait_jobs(&srv.state).await;
-    run_map_job(&srv, &mut maps, &work).await;
     let job = runner.next().await;
     assert_eq!((job.job.name.as_str(), job.get("CI_COMMIT_SHA").unwrap()), ("web", landed.clone()));
     job.complete(&srv, &[], Outcome::Success).await;
@@ -1315,11 +1343,8 @@ async fn each_block_has_its_tests(pool: sqlx::PgPool) {
         job.complete(&srv, &[("junit", report.as_bytes())], Outcome::Failed).await;
     }
     // the Smart View maps the commit
-    let admin = srv.user("root", true).await;
-    let mut maps = instance_runner(&srv, &admin, &["maps"], false).await;
-    admin.ok_put("/api/v1/admin/smart_view", json!({ "enabled": true, "image": "", "tags": ["maps"], "timeout_secs": 300 })).await;
     owner.ok_put(&format!("/api/v1/projects/{p}/smart_view"), json!({ "enabled": true })).await;
-    run_map_job(&srv, &mut maps, &work).await;
+    wait_jobs(&srv.state).await;
 
     let ci = rep.ok_get(&base).await;
     assert_eq!(ci["commit"], head.as_str());
@@ -1360,7 +1385,6 @@ async fn each_block_has_its_tests(pool: sqlx::PgPool) {
     must(git(&work, &["commit", "-q", "-am", "removes"]).await);
     must(git(&work, &["push", "-q", &url, "main"]).await);
     wait_jobs(&srv.state).await;
-    run_map_job(&srv, &mut maps, &work).await;
     let second = must(git(&work, &["rev-parse", "HEAD"]).await).trim().to_string();
     let removes = r#"<testsuites name="vitest tests"><testsuite name="src/cart.test.ts"><testcase classname="src/cart.test.ts" name="cart &gt; adds"/><testcase classname="src/cart.test.ts" name="cart &gt; removes"><failure message="expected 0">got 1</failure></testcase></testsuite></testsuites>"#;
     let mut iid = 0;
@@ -1388,14 +1412,13 @@ async fn each_block_has_its_tests(pool: sqlx::PgPool) {
     assert!(now["tests"]["elsewhere"].is_null(), "{now}");
 
     // a commit whose pipeline still runs (its web tests reported), then one without a pipeline of
-    // its own (its workflow gone) is mapped, and the next one goes through before its map:
+    // its own (its workflow gone) is mapped, and the next one goes through unmapped:
     // the map's tests are from the pipelines before it that went through, never a later commit's
     let adds = r#"<testsuites name="vitest tests"><testsuite name="src/cart.test.ts"><testcase classname="src/cart.test.ts" name="cart &gt; adds"><failure message="expected 1">got 0</failure></testcase></testsuite></testsuites>"#;
     std::fs::write(work.join("web/src/cart.test.ts"), "test('adds', () => {})\n").unwrap();
     must(git(&work, &["commit", "-q", "-am", "adds only"]).await);
     must(git(&work, &["push", "-q", &url, "main"]).await);
     wait_jobs(&srv.state).await;
-    run_map_job(&srv, &mut maps, &work).await;
     let mut running = Vec::new();
     for _ in 0..3 {
         let job = runner.next().await;
@@ -1411,10 +1434,13 @@ async fn each_block_has_its_tests(pool: sqlx::PgPool) {
     must(git(&work, &["commit", "-q", "-m", "no ci"]).await);
     must(git(&work, &["push", "-q", &url, "main"]).await);
     wait_jobs(&srv.state).await;
-    run_map_job(&srv, &mut maps, &work).await;
     let unpiped = must(git(&work, &["rev-parse", "HEAD"]).await).trim().to_string();
     std::fs::create_dir_all(workflow.parent().unwrap()).unwrap();
     std::fs::rename(work.join("ci.off"), &workflow).unwrap();
+    // the Smart View off on the instance meanwhile: that commit is not mapped
+    let admin = srv.user("root", true).await;
+    let instance = |enabled: bool| json!({ "enabled": enabled, "timeout_secs": 600, "memory_mb": 2048 });
+    admin.ok_put("/api/v1/admin/smart_view", instance(false)).await;
     must(git(&work, &["add", "-A"]).await);
     must(git(&work, &["commit", "-q", "-m", "ci again"]).await);
     must(git(&work, &["push", "-q", &url, "main"]).await);
@@ -1427,6 +1453,7 @@ async fn each_block_has_its_tests(pool: sqlx::PgPool) {
             job.complete(&srv, &[], Outcome::Success).await;
         }
     }
+    admin.ok_put("/api/v1/admin/smart_view", instance(true)).await;
     let then = rep.ok_get(&base).await;
     assert_eq!(then["commit"], unpiped.as_str());
     assert_eq!(then["tests"], now["tests"], "the second pipeline's and the first's, the third running still: {then}");

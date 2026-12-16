@@ -35,7 +35,7 @@ pub fn parse(source: &str, file: &str) -> Result<Workflow, Errors> {
 }
 
 /// Read a workflow Forgust writes itself (built-in Renovate, scanners, AI
-/// review, the Smart View): it has no `on:`, since the server starts it, and
+/// review, SBOMs): it has no `on:`, since the server starts it, and
 /// may upload the reports of [`forgust_runner_protocol::job::BUILTIN_REPORTS`],
 /// which a repository's workflow can't.
 pub fn parse_builtin(source: &str, name: &str) -> Result<Workflow, Errors> {

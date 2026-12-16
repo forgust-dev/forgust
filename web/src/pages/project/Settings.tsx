@@ -181,7 +181,7 @@ function AutomationSettings({ ctx }: { ctx: Ctx }) {
       <Section
         id="smart-view"
         title="Smart View"
-        description="The parts of this code, what each needs and who to ask, mapped by a job on the instance's runners at each new commit of the default branch and of open merge requests."
+        description="The parts of this code, what each needs and who to ask, mapped by the server at each new commit of the default branch and of open merge requests."
       >
         <SmartViewSetting ctx={ctx} />
       </Section>
@@ -216,8 +216,8 @@ function SmartViewSettingForm({ ctx, initial, onSaved }: { ctx: Ctx; initial: S[
         Map this project for the Smart View
       </SettingSwitch>
       <p className="small muted" style={{ margin: 0 }}>
-        The job runs as a bot of the project that can only read it, and nothing leaves the instance. Only the latest map of the default branch and of each open
-        merge request is kept. An <code>assay.toml</code> at the top of the repository corrects what is found.
+        The server maps it by itself, and nothing leaves the instance. Only the latest map of the default branch and of each open merge request is
+        kept. An <code>assay.toml</code> at the top of the repository corrects what is found.
       </p>
     </div>
   );

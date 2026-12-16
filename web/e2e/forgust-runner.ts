@@ -4,8 +4,7 @@ import type { APIRequestContext } from "@playwright/test";
 // A Forgust runner the spec plays (the protocol of crates/forgust-runner-protocol): it
 // registers with a runner's token, proves it holds its key on the WebSocket, and accepts
 // the jobs the server pushes; the spec uploads what it wants with the job's token, then
-// says how the job ended. Forgust's own pipelines (the Smart View's maps…) run on such
-// runners.
+// says how the job ended.
 
 export type Job = {
   id: number;
@@ -18,7 +17,6 @@ export type Job = {
 
 /** What a report is uploaded as, from crates/forgust-runner-protocol/src/job.rs. */
 const REPORT_FILES: Record<string, string> = {
-  smart_view: "smart-view.json.gz",
   ai_review: "ai-review.json.gz",
   junit: "junit.xml.gz",
   coverage_report: "coverage.xml.gz",
@@ -197,6 +195,3 @@ export class FakeForgustRunner {
     this.ws.close();
   }
 }
-
-/** The job's variable `name`. */
-export const jobVar = (job: Job, name: string) => [...job.env].reverse().find((e) => e.name === name)?.value;

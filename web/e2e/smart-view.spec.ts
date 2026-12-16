@@ -1,27 +1,25 @@
-import { readFileSync } from "node:fs";
-import { dirname, join } from "node:path";
-import { fileURLToPath } from "node:url";
-import type { Locator } from "@playwright/test";
-import { test, expect, freshProject, isMobile } from "./fixtures";
-import { FakeForgustRunner, jobVar } from "./forgust-runner";
+import { request as http, type APIRequestContext, type Locator } from "@playwright/test";
+import { test, expect, ADMIN, freshProject, isMobile } from "./fixtures";
+import { E2E_URL } from "./forgust-runner";
 
-// The Smart View: a project's code as blocks, what each needs, and who to ask. A job of
-// Forgust's maps the code with the assay image; here a Forgust runner of the test's takes it
-// and uploads what assay writes for these files (`assay report`, kept beside this file). The
-// instance's Smart View runner tags are changed for the run, then put back.
-const REPORT = JSON.parse(readFileSync(join(dirname(fileURLToPath(import.meta.url)), "smart-view-report.json"), "utf8"));
+// The Smart View: a project's code as blocks, what each needs, and who to ask. The server maps
+// each new commit of the default branch and of an open merge request by itself (assay): the maps
+// here are those of the files the spec pushes.
 
-test("the Smart View maps the code into blocks and tells what each needs", async ({ page, browser }) => {
-  const tag = `e2e-map-${Date.now() % 100000}`;
-  let before: any = null;
-  let runnerId: number | null = null;
+// api's CI jobs, which their paths do not tell
+const assayToml = '[blocks.api]\njobs = ["ci/test", "api/test", "site/deploy"]\n';
+
+test("the Smart View maps the code into blocks and tells what each needs", async ({ page }) => {
+  // each commit's map is made by the server, one after the other
+  test.setTimeout(120_000);
   let patId: number | null = null;
-  let fake: FakeForgustRunner | null = null;
+  let asPat: APIRequestContext | null = null;
   const { project, web, api, remove } = await freshProject(page, "map", {
     "Cargo.toml": '[workspace]\nmembers = ["api", "core"]\n',
     Dockerfile: "FROM rust\nCOPY . .\nRUN cargo build --release -p api\n",
     "compose.yml": "services:\n  app:\n    build: .\n    depends_on: [db]\n  db:\n    image: postgres:17\n",
     "README.md": "# Map\n",
+    "assay.toml": assayToml,
   });
   // what the CI says of each block: the server's answer, with jobs, coverage, tests and findings
   // put in (the server's reading of real pipelines and reports is the integration tests'), for the
@@ -106,9 +104,33 @@ test("the Smart View maps the code into blocks and tells what each needs", async
     });
   });
   try {
+    // Pat, a Maintainer here, commits as themself
+    const pat = `pat-${Date.now() % 100000}`;
+    const password = `${pat}-Pass-2026!`;
+    patId = (await api("post", "/admin/users", { username: pat, email: `${pat}@example.com`, password })).id;
+    await api("post", `/projects/${project.id}/members`, { username: pat, access_level: "maintainer" });
+    const pats = await http.newContext({ baseURL: E2E_URL });
+    asPat = pats;
+    const login = await pats.post("/api/v1/auth/login", { data: { login: pat, password } });
+    expect(login.ok(), await login.text()).toBeTruthy();
+    const patCsrf = { "x-csrf-token": (await login.json()).session.csrf_token as string };
+    // a commit by the commits API, its id; Pat's when `by` is
+    const commit = async (body: object, by: "pat" | null = null) => {
+      const url = `/projects/${project.id}/repository/commits`;
+      if (!by) return (await api("post", url, body)).id as string;
+      const r = await pats.post(`/api/v1${url}`, { headers: patCsrf, data: body });
+      expect(r.ok(), await r.text()).toBeTruthy();
+      return (await r.json()).id as string;
+    };
+    // the map the server made last, of the default branch or of a merge request's head
+    const mapped = (sha: string, mr?: number) =>
+      expect
+        .poll(async () => (await api("get", `/projects/${project.id}/repository/map${mr ? `?merge_request=${mr}` : ""}`)).map?.commit, { timeout: 30_000 })
+        .toBe(sha);
+
     // the crates, in folders: by the commits API
     const crate = (name: string, deps = "") => `[package]\nname = "${name}"\nversion = "0.1.0"\n${deps}`;
-    await api("post", `/projects/${project.id}/repository/commits`, {
+    const crates = await commit({
       branch: "main",
       commit_message: "Add the crates",
       actions: [
@@ -118,6 +140,16 @@ test("the Smart View maps the code into blocks and tells what each needs", async
         { action: "create", file_path: "core/src/lib.rs", content: "pub fn f() {}\n" },
       ],
     });
+    // api, changed again and again by one person
+    let sha = crates;
+    for (let i = 1; i <= 4; i++) {
+      sha = await commit({
+        branch: "main",
+        commit_message: `Serve ${i} more`,
+        actions: [{ action: "update", file_path: "api/src/main.rs", content: `fn main() {}\n${"// more\n".repeat(i)}` }],
+      });
+    }
+    const first = (await api("get", `/projects/${project.id}/repository/commits?ref_name=main`)).at(-1).id as string;
 
     // off until a Maintainer turns it on
     await page.goto(`${web}/-/smart_view`);
@@ -125,63 +157,12 @@ test("the Smart View maps the code into blocks and tells what each needs", async
     await expect(page.getByText("The Smart View is off for this project.")).toBeVisible();
     await expect(page.getByRole("link", { name: "Turn it on in the settings" })).toHaveAttribute("href", `${web}/-/settings/automation#smart-view`);
 
-    // turned on, a job maps the default branch: an instance runner of this test takes it
-    before = (await api("get", "/admin/smart_view")).settings;
-    await api("put", "/admin/smart_view", { ...before, enabled: true, tags: [tag] });
-    const runner = await api("post", "/admin/runners", { description: tag, tags: [tag], run_untagged: false });
-    runnerId = runner.id;
-    const forgust = await FakeForgustRunner.start(page.request, process.env.FORGUST_E2E_URL ?? "http://127.0.0.1:18491", runner.token);
-    fake = forgust;
+    // turned on, the server maps the default branch, and the page takes the map in when it is done
     await api("put", `/projects/${project.id}/smart_view`, { enabled: true });
     await page.reload();
-    await expect(page.getByText("The code is being mapped by")).toBeVisible();
-    // the runner takes the map job waiting
-    const takeJob = async () => {
-      const job = await forgust.next();
-      expect(JSON.stringify(job.steps)).toContain("assay report");
-      return job;
-    };
-    // the server is done with it once the map's state moves on
-    const settled = async (id: number) => {
-      await expect.poll(async () => (await api("get", `/projects/${project.id}/jobs/${id}`)).status).toMatch(/^(success|failed)$/);
-    };
-    // and uploads what assay writes for its commit: the default branch's map, with what its
-    // commits changed to it (`history`)
-    const mapJob = async (history: (sha: string) => any) => {
-      const job = await takeJob();
-      expect(JSON.stringify(job.steps)).toContain("--history");
-      const sha = jobVar(job, "CI_COMMIT_SHA")!;
-      const report = { ...REPORT, commit: sha, map: { ...REPORT.map, commit: sha }, history: history(sha) };
-      await forgust.upload(job, "smart_view", Buffer.from(JSON.stringify(report)));
-      await forgust.finish(job, "success");
-      await settled(job.id);
-      return sha;
-    };
-    const commits = await api("get", `/projects/${project.id}/repository/commits?ref_name=main`);
-    const first = commits[commits.length - 1].id;
-    // two commits: the workspace, its image and services, then the crates
-    const crates = ["api", "core"];
-    const ofCrates = (l: any) => crates.includes(l.from) || crates.includes(l.to);
-    const now = Math.floor(Date.now() / 1000);
-    const chapter = (commit: string, title: string, at: number, blocks: any[], links: any[]) => ({
-      commit,
-      author: "E2E",
-      email: "e2e@example.com",
-      at,
-      title,
-      changes: { blocks_added: blocks.map((b) => ({ id: b.id, name: b.name, kind: b.kind, ...(b.role ? { role: b.role } : {}) })), links_added: links },
-    });
-    // the first time, all of them
-    const sha = await mapJob((sha) => ({
-      chapters: [
-        chapter(first, "Start the map", now - 3600, REPORT.map.blocks.filter((b: any) => !crates.includes(b.id)), REPORT.map.links.filter((l: any) => !ofCrates(l))),
-        chapter(sha, "Add the crates", now, REPORT.map.blocks.filter((b: any) => crates.includes(b.id)), REPORT.map.links.filter(ofCrates)),
-      ],
-    }));
-
-    // the page takes the map in when the job is done
-    // compose.yml declares the services but holds no block's files
-    await expect(page.getByText("5 blocks · 4 links · 3 files in no block")).toBeVisible();
+    await mapped(sha);
+    // compose.yml declares the services but holds no block's files, nor does assay.toml
+    await expect(page.getByText("5 blocks · 4 links · 4 files in no block")).toBeVisible();
     const card = (id: string) => page.locator(`.smart-card[data-id="${id}"]`);
     for (const id of ["app", "db", "image", "api", "core"]) await expect(card(id)).toBeVisible();
     await expect(card("api")).toContainText("Rust crate · API");
@@ -195,43 +176,31 @@ test("the Smart View maps the code into blocks and tells what each needs", async
     // the first visit tells the map's story, and plays it: the next commit comes by itself
     const visit = page.locator(".smart-visit");
     await expect(visit).toContainText("The story of this map. From 3 blocks in");
-    await expect(visit).toContainText("to 5 blocks now: 2 changes by 1 person.");
+    await expect(visit).toContainText("to 5 blocks now: 2 changes by 2 people.");
     await visit.getByRole("button", { name: "Watch it grow" }).click();
     await expect(page).toHaveURL(new RegExp(`[?&]history=${first}`));
-    await expect(page.locator(".smart-history-chapter")).toContainText("Start the map");
-    await expect(page).toHaveURL(new RegExp(`[?&]history=${sha}`), { timeout: 5000 });
+    await expect(page.locator(".smart-history-chapter")).toContainText("init");
+    await expect(page).toHaveURL(new RegExp(`[?&]history=${crates}`), { timeout: 5000 });
     await expect(page.getByRole("button", { name: "Play the history" })).toBeVisible();
     await page.getByRole("button", { name: "Back to the map of now" }).click();
     await expect(page).not.toHaveURL(/history=/);
 
-    // a commit pushed while the page is open: it says the commit is being mapped, then takes its
-    // map in, all without a reload
+    // a commit pushed while the page is open, Pat's: its map comes in without a reload, the image
+    // known by two now (what it copies comes later)
     await page.evaluate(() => ((window as any).notReloaded = true));
-    await api("post", `/projects/${project.id}/repository/commits`, {
-      branch: "main",
-      commit_message: "A line in the README",
-      actions: [{ action: "update", file_path: "README.md", content: "# Map\n\nMapped again.\n" }],
-    });
-    await expect(page.getByText(/A newer commit \(\w{8}\) is being mapped by pipeline #\d+/)).toBeVisible();
-    // read since the last head: the README's commit changes nothing on the map
-    await mapJob(() => ({ since: sha, chapters: [] }));
-    await expect(page.getByText(/is being mapped by/)).toBeHidden();
-    await expect(page.getByText("5 blocks · 4 links · 3 files in no block")).toBeVisible();
+    const copy = await commit(
+      {
+        branch: "main",
+        commit_message: "Serve the API's description",
+        actions: [{ action: "update", file_path: "Dockerfile", content: "FROM rust\nCOPY . .\nCOPY openapi.json /srv/openapi.json\nRUN cargo build --release -p api\n" }],
+      },
+      "pat",
+    );
+    await mapped(copy);
+    await expect(card("image").locator(".smart-people > *")).toHaveCount(2);
+    await expect(page.getByText(/is being mapped/)).toBeHidden();
+    await expect(page.getByText("5 blocks · 4 links · 4 files in no block")).toBeVisible();
     expect(await page.evaluate(() => (window as any).notReloaded)).toBe(true);
-
-    // a commit whose job failed: why, in a sentence of its own, over the map of the one before
-    await api("post", `/projects/${project.id}/repository/commits`, {
-      branch: "main",
-      commit_message: "Another line in the README",
-      actions: [{ action: "update", file_path: "README.md", content: "# Map\n\nMapped again, then not.\n" }],
-    });
-    const failed = await takeJob();
-    await forgust.finish(failed, "failed");
-    await settled(failed.id);
-    const unmapped = page.getByRole("alert").filter({ hasText: "could not be mapped" });
-    await expect(unmapped).toContainText(`The commit ${jobVar(failed, "CI_COMMIT_SHA")!.slice(0, 8)} could not be mapped (pipeline #`);
-    await expect(unmapped).toContainText("): the job ended (failed) without a report. This is the map of an earlier one.");
-    await expect(page.getByText("5 blocks · 4 links · 3 files in no block")).toBeVisible();
 
     // a block chosen: what it needs and what needs it, each with the link and the file that says so
     await card("api").click();
@@ -281,13 +250,13 @@ test("the Smart View maps the code into blocks and tells what each needs", async
       "4 tests of pipeline #7 are in no block: in a file out of them, or their report does not say which file holds them.",
     );
     // since when each link is there, and what the history tells of the block
-    await expect(row(panel, "core")).toContainText(`since ${sha.slice(0, 7)}`);
+    await expect(row(panel, "core")).toContainText(`since ${crates.slice(0, 7)}`);
     const told = panel.locator("section").filter({ has: page.getByRole("heading", { name: /^History/ }) });
     await expect(told).toContainText("Added · Now uses core");
-    await expect(told.getByRole("link", { name: "Add the crates" })).toHaveAttribute("href", `${web}/-/commit/${sha}`);
+    await expect(told.getByRole("link", { name: "Add the crates" })).toHaveAttribute("href", `${web}/-/commit/${crates}`);
     // and opens the map as it was then
     await told.getByRole("button", { name: /^The map then:/ }).click();
-    await expect(page).toHaveURL(new RegExp(`[?&]history=${sha}`));
+    await expect(page).toHaveURL(new RegExp(`[?&]history=${crates}`));
     await page.getByRole("button", { name: "Back to the map of now" }).click();
     await expect(page.getByRole("complementary", { name: "api, details" })).toBeVisible();
 
@@ -314,8 +283,8 @@ test("the Smart View maps the code into blocks and tells what each needs", async
     await expect(coreCi).toContainText("12 tests passing");
     await expect(coreCi).toContainText("In 1 job · pipeline #5, of an earlier commit");
 
-    // the blocks only one person knows, to share: one person made api's six commits; core's
-    // twelve come from six people (the report shows five), none with a fifth of them
+    // the blocks only one person knows, to share: one person made api's five commits; core's two
+    // are too few to tell
     await page.goto(`${web}/-/smart_view`);
     await expect(card("api").locator(".smart-solo")).toHaveText("1 person");
     await expect(card("core").locator(".smart-solo")).toHaveCount(0);
@@ -328,7 +297,7 @@ test("the Smart View maps the code into blocks and tells what each needs", async
     // the map through its history, a commit at a time, then back to now
     await page.goto(`${web}/-/smart_view`);
     await page.getByRole("button", { name: /^2 changes since / }).click();
-    await expect(page).toHaveURL(new RegExp(`[?&]history=${sha}`));
+    await expect(page).toHaveURL(new RegExp(`[?&]history=${crates}`));
     const chapterNow = page.locator(".smart-history-chapter");
     await expect(chapterNow).toContainText("Add the crates");
     await expect(chapterNow).toContainText("Adds 2 blocks: api and core");
@@ -345,7 +314,7 @@ test("the Smart View maps the code into blocks and tells what each needs", async
     await expect(card("api")).toHaveClass(/\bmark-added\b/);
     await expect(card("app")).not.toHaveClass(/\bmark-added\b/);
     await page.locator(".smart-visit").getByRole("button", { name: "Show them" }).click();
-    await expect(page).toHaveURL(new RegExp(`[?&]history=${sha}`));
+    await expect(page).toHaveURL(new RegExp(`[?&]history=${crates}`));
 
     // what a change reaches, through others too; lit up when asked
     await page.goto(`${web}/-/smart_view?block=api`);
@@ -357,12 +326,11 @@ test("the Smart View maps the code into blocks and tells what each needs", async
     await expect(card("app")).not.toHaveClass(/\bdim\b/);
     await expect(card("core")).toHaveClass(/\bdim\b/);
 
-    // a correction, written into a new assay.toml in the editor
+    // a correction, written into the project's assay.toml in the editor
     await api2.getByRole("button", { name: "Rename or describe" }).click();
     await api2.getByLabel("Name", { exact: true }).fill("API");
     await api2.getByRole("button", { name: "Write it in assay.toml" }).click();
-    await expect(page).toHaveURL(new RegExp(`${web}/-/new/main`));
-    await expect(page.getByLabel("File path")).toHaveValue("assay.toml");
+    await expect(page).toHaveURL(new RegExp(`${web}/-/edit/main/assay.toml`));
     // the editor is CodeMirror: a line of the file is a line of it
     await expect(page.getByRole("textbox", { name: "File content" }).locator(".cm-line")).toContainText(["[blocks.api]", 'name = "API"']);
 
@@ -372,115 +340,95 @@ test("the Smart View maps the code into blocks and tells what each needs", async
 
     // a merge request draws what it changes and what it may break, lit up in the Smart View
     if (!isMobile(page)) {
-      await api("post", `/projects/${project.id}/repository/commits`, {
+      // the contracts first, on the default branch: the image serves the API's description, core
+      // compiles the .proto and runs the migrations; core's CODEOWNERS line names nobody who could
+      // have an account
+      const openapi = (paths: object, pet: object, schemas: object = {}) =>
+        JSON.stringify({ openapi: "3.0.3", info: { title: "Shop", version: "1" }, paths, components: { schemas: { Pet: { type: "object", properties: pet }, ...schemas } } }, null, 2);
+      const ok = { responses: { "200": { description: "ok" } } };
+      const proto = (amount: number, refund: boolean) =>
+        `syntax = "proto3";\npackage shop;\nservice Shop { rpc Pay(Payment) returns (Payment); }\nmessage Payment {\n  string id = 1;\n  int64 amount = ${amount};\n}\n${refund ? "message Refund { string id = 1; }\n" : ""}`;
+      const init = "CREATE TABLE pets (id bigint PRIMARY KEY, tag text);\n";
+      const contracts = await commit({
+        branch: "main",
+        commit_message: "Add the contracts",
+        actions: [
+          { action: "create", file_path: "openapi.json", content: openapi({ "/pets": { get: ok }, "/pets/{id}": { delete: ok } }, { id: { type: "integer" }, name: { type: "string" } }) },
+          { action: "create", file_path: "proto/shop.proto", content: proto(2, true) },
+          { action: "create", file_path: "core/build.rs", content: 'fn main() {\n    tonic_build::compile_protos("../proto/shop.proto").unwrap();\n}\n' },
+          { action: "create", file_path: "schema.graphql", content: "type Query {\n  orders: [Order]\n}\ntype Order {\n  id: ID!\n}\n" },
+          { action: "create", file_path: "core/migrations/0001_init.sql", content: init },
+          { action: "create", file_path: "CODEOWNERS", content: "/core/ @\\nobody\n" },
+        ],
+      });
+      await mapped(contracts);
+      // then a branch: an operation removed and some added to the API's description; a message
+      // gone from the .proto and a field numbered again; a GraphQL query and two types; six more
+      // .proto files; migrations that drop a column, create a table and add a column, with a
+      // statement assay does not read, and one already there changed; assay.toml says core connects
+      // to the database
+      const migrations = [
+        {
+          action: "create",
+          file_path: "core/migrations/0002_owners.sql",
+          content: "CREATE TABLE owners (id bigint PRIMARY KEY);\nALTER TABLE pets DROP COLUMN tag;\nALTER TABLE pets ADD COLUMN owner_id bigint;\nDO $$ BEGIN PERFORM 1; END $$;\n",
+        },
+        { action: "update", file_path: "core/migrations/0001_init.sql", content: "CREATE TABLE pets (id bigint PRIMARY KEY, tag text, name text);\n" },
+      ];
+      const head = await commit({
         branch: "more-core",
         start_branch: "main",
         commit_message: "More core",
         actions: [
           { action: "create", file_path: "core/src/more.rs", content: "pub fn g() {}\n" },
           { action: "update", file_path: "core/Cargo.toml", content: crate("core", '\n[dependencies]\nsqlx = "0.8"\n') },
-          { action: "create", file_path: "api/openapi.json", content: "{}\n" },
+          {
+            action: "update",
+            file_path: "openapi.json",
+            content: openapi(
+              { "/pets": { get: ok }, "/owners": { get: ok } },
+              { id: { type: "integer" }, name: { type: "string" }, born: { type: "string" }, owner: { type: "integer" } },
+              { Owner: { type: "object", properties: { id: { type: "integer" } } } },
+            ),
+          },
+          { action: "update", file_path: "proto/shop.proto", content: proto(3, false) },
+          {
+            action: "update",
+            file_path: "schema.graphql",
+            content: "type Query {\n  orders: [Order]\n  order(id: ID!): Order\n}\ntype Order {\n  id: ID!\n}\ntype Money {\n  cents: Int\n}\ntype Total {\n  money: Money\n}\n",
+          },
+          ...[1, 2, 3, 4, 5, 6].map((i) => ({ action: "create", file_path: `proto/more${i}.proto`, content: `syntax = "proto3";\nmessage More${i} { string id = 1; }\n` })),
+          ...migrations,
+          { action: "update", file_path: "assay.toml", content: `${assayToml}\n[[links]]\nfrom = "core"\nto = "db"\nkind = "connects"\n` },
         ],
       });
       const mr = await api("post", `/projects/${project.id}/merge_requests`, { source_branch: "more-core", title: "More core" });
-      // its head's job carries its base, which assay compares the contracts with: the runner
-      // uploads what assay writes, an operation removed and some added to the API's description,
-      // read by the app; a message gone from a .proto and a field numbered again; a GraphQL query
-      // and two types
-      const job = await takeJob();
-      expect(JSON.stringify(job.steps)).not.toContain("--history");
-      const base = jobVar(job, "ASSAY_BASE");
-      expect(base, "its base").toBe((await api("get", `/projects/${project.id}/repository/commits?ref_name=main`))[0].id);
-      const head = jobVar(job, "CI_COMMIT_SHA")!;
-      const field = (name: string) => ({ kind: "field", schema: "Pet", name });
-      const contracts = [
-        {
-          path: "api/openapi.json",
-          kind: "openapi",
-          how: "changed",
-          readers: ["app"],
-          removed: [{ kind: "operation", name: "DELETE /pets/{id}" }],
-          added: [{ kind: "operation", name: "GET /owners" }, { kind: "schema", name: "Owner" }, field("born"), field("owner")],
-        },
-        {
-          path: "proto/shop.proto",
-          kind: "proto",
-          how: "changed",
-          readers: ["core"],
-          removed: [
-            { kind: "schema", name: "Refund" },
-            { kind: "field", schema: "Payment", name: "amount = 2" },
-          ],
-          added: [{ kind: "field", schema: "Payment", name: "amount = 3" }],
-        },
-        {
-          path: "schema.graphql",
-          kind: "graphql",
-          how: "changed",
-          readers: [],
-          removed: [],
-          added: [{ kind: "operation", name: "query order" }, { kind: "schema", name: "Money" }, { kind: "schema", name: "Total" }],
-        },
-      ];
-      // and six more files: the drawing shows three of them, then counts the others
-      for (let i = 1; i <= 6; i++) contracts.push({ path: `proto/more${i}.proto`, kind: "proto", how: "added", readers: [], removed: [], added: [] });
-      // what its migrations do to the database, net: a column dropped, a table created and one more
-      // column; a statement assay does not read; and a migration already there it changes
-      const migrations = [
-        {
-          path: "db/migrations",
-          how: "changed",
-          readers: ["db"],
-          done: [
-            { what: "create_table", name: "owners" },
-            { what: "drop_column", name: "pets", column: "tag" },
-            { what: "add_column", name: "pets", column: "owner_id" },
-          ],
-          unread: 1,
-          added: ["db/migrations/0003_owners.sql"],
-          edited: ["db/migrations/0001_init.sql"],
-        },
-      ];
-      // its Cargo.toml now names the database: a link that comes with it
-      const connects = { from: "core", to: "db", kind: "connects", certainty: "declared", via: "core/Cargo.toml" };
-      // Pat, a developer here, wrote the app: who to ask for it
-      const pat = `pat-${Date.now() % 100000}`;
-      const password = `${pat}-Pass-2026!`;
-      patId = (await api("post", "/admin/users", { username: pat, email: `${pat}@example.com`, password })).id;
-      await api("post", `/projects/${project.id}/members`, { username: pat, access_level: "developer" });
-      const wrote = { name: "Pat", email: `${pat}@example.com`, commits: 3, last: "2026-11-23" };
-      // and core's CODEOWNERS line names nobody who could have an account
-      const mapped = REPORT.map.blocks.map((b: any) => (b.id === "app" ? { ...b, people: [wrote] } : b.id === "core" ? { ...b, owners: ["@\\nobody"] } : b));
-      const report = {
-        ...REPORT,
-        commit: head,
-        map: { ...REPORT.map, commit: head, blocks: mapped, links: [...REPORT.map.links, connects] },
-        base: { commit: base, contracts, migrations },
-      };
-      await forgust.upload(job, "smart_view", Buffer.from(JSON.stringify(report)));
-      await forgust.finish(job, "success");
-      await settled(job.id);
+      await mapped(head, mr.iid);
       await page.goto(`${web}/-/merge_requests/${mr.iid}`);
       const fact = (label: RegExp) => page.locator(".fact").filter({ has: page.locator(".fact-label", { hasText: label }) });
       // the blocks it changes, the most changed first
-      await expect(fact(/^Blocks changed$/).locator(".block-chip-name")).toHaveText(["core", "api"]);
-      // a name, where a link to it would stop the page
-      await expect(fact(/^Blocks changed$/).getByRole("group", { name: "Known by \\nobody, Ada" })).toBeVisible();
+      await expect(fact(/^Blocks changed$/).locator(".block-chip-name")).toHaveText(["core", "core-migrations"]);
+      // a name, where a link to it would stop the page; and the admin, who wrote them. Both are in
+      // core/, which the CODEOWNERS line names
+      const known = fact(/^Blocks changed$/).getByRole("group", { name: `Known by \\nobody, ${ADMIN}` });
+      await expect(known).toHaveCount(2);
+      await expect(known.first()).toBeVisible();
 
-      // what no check sees, in the drawing's title and in the merge box, which lets it merge
+      // what no check sees, in the drawing's title and in the merge box, which lets it merge (the
+      // image named after its logo's title, Docker)
       const drawn = page.getByRole("region", { name: "Smart View" });
       const box = page.getByRole("region", { name: "Merge readiness" });
-      await expect(drawn.locator(".map-fact")).toHaveText(["May break app", "Deletes data"]);
+      await expect(drawn.locator(".map-fact")).toHaveText(["May break Dockerimage", "Deletes data"]);
       await expect(box.getByRole("heading")).toHaveText("2 things to check");
       await expect(box).toContainText("Nothing blocks the merge");
-      await expect(box.locator(".checks li.warn")).toHaveText(["May break app", "Deletes data"]);
+      await expect(box.locator(".checks li.warn")).toHaveText(["May break Dockerimage", "Deletes data"]);
 
       // a row for each thing it reaches. A file that loses something, and the block that uses it
       const rows = drawn.locator(".map-row");
       await expect(rows).toHaveCount(3);
-      const app = drawn.locator('[data-target="reads app"]');
+      const image = drawn.locator('[data-target="reads image"]');
       await expect(rows.nth(0).locator(".map-verb")).toHaveText("may break");
-      await expect(app).toContainText("Still uses this file");
+      await expect(image).toContainText("Still uses this file");
       const removed = "\u2212Removed: ";
       const added = "+Added: ";
       await expect(rows.nth(0).locator(".map-diff li")).toHaveText([`${removed}DELETE /pets/{id}`, `${added}GET /owners`, `${added}2 fields`, `${added}schema Owner`]);
@@ -503,10 +451,10 @@ test("the Smart View maps the code into blocks and tells what each needs", async
       await drawn.getByRole("button", { name: "5 more" }).click();
       await expect(rest).toHaveCount(8);
       await drawn.getByRole("button", { name: "What changes in proto/shop.proto" }).click();
-      const proto = drawn.locator(".map-rest .map-tile");
-      await expect(proto.locator(".map-diff li")).toHaveText([`${removed}Payment.amount = 2`, `${removed}type Refund`, `${added}Payment.amount = 3`]);
+      const shop = drawn.locator(".map-rest .map-tile");
+      await expect(shop.locator(".map-diff li")).toHaveText([`${removed}Payment.amount = 2`, `${removed}type Refund`, `${added}Payment.amount = 3`]);
       // core reads it and changes too: it goes along, and is not said to break
-      await expect(proto.locator(".map-note")).toContainText("core, also changed here");
+      await expect(shop.locator(".map-note")).toContainText("core, also changed here");
 
       // on a phone it comes right under the merge box, which has said what may break already
       await page.setViewportSize({ width: 390, height: 844 });
@@ -518,112 +466,103 @@ test("the Smart View maps the code into blocks and tells what each needs", async
       await expect(page.locator(".mr-main .map-card")).toBeVisible();
 
       // the same over the Smart View: in a sentence, then on the blocks, the others stepping back.
-      // Its migrations are in no block: their data is the block's that runs them
+      // The data its migrations delete is their block's
       await drawn.getByRole("link", { name: "Smart View", exact: true }).click();
       const says = page.getByRole("region", { name: `What !${mr.iid} does` });
       const said = (verb: string) => says.locator(".smart-says-set").filter({ hasText: verb }).locator(".block-chip-name");
-      await expect(said("Changes")).toHaveText(["core", "api"]);
-      await expect(said("May break")).toHaveText(["app"]);
-      await expect(said("Deletes data in")).toHaveText(["db"]);
-      const marked = { core: "Changed", api: "Changed", app: "May break", db: "Data deleted" };
+      await expect(said("Changes")).toHaveText(["core"]);
+      await expect(said("May break")).toHaveText(["image"]);
+      await expect(said("Deletes data in")).toHaveText(["core-migrations"]);
+      const marked = { core: "Changed", "core-migrations": "Data deleted", image: "May break" };
       for (const [id, mark] of Object.entries(marked)) await expect(card(id).locator(".smart-mark-tag")).toHaveText(mark);
-      await expect(card("image")).toHaveClass(/\bdim\b/);
-      // the link that comes, and one the map has not: the app reads a file of the API. Each line
-      // has its arrowhead
-      await expect(page.locator(".smart-link-label")).toHaveText(["now uses", "still uses"]);
+      for (const id of ["api", "app"]) await expect(card(id)).toHaveClass(/\bdim\b/);
+      // the link that comes, and its arrowhead, as every line has
+      await expect(page.locator(".smart-link-label")).toHaveText(["now uses"]);
       const heads = await page.locator("path.smart-link").evaluateAll((all) => all.map((p) => !!document.getElementById(/#([^'")]+)/.exec(p.getAttribute("marker-end") ?? "")?.[1] ?? "")));
-      expect(heads).toEqual(Array(6).fill(true));
+      expect(heads).toEqual(Array(5).fill(true));
       // a block chosen from the sentence: what it does to it comes first, and who to ask
       await said("May break").click();
       const does = (id: string) => page.getByRole("complementary", { name: `${id}, details` }).locator(".smart-does");
-      await expect(does("app").getByRole("heading")).toHaveText(`!${mr.iid} may break it`);
-      await expect(does("app")).toContainText("It uses openapi.json of");
-      await expect(does("app").locator(".map-diff li")).toHaveText([`${removed}DELETE /pets/{id}`]);
-      await expect(does("app").getByRole("button", { name: `Ask @${pat} to review` })).toBeVisible();
-      // the app and the API it uses stay beside the details, not under them
-      const panel = (await page.locator(".smart-panel").boundingBox())!;
-      for (const id of ["app", "api"]) {
-        const right = async () => {
-          const at = (await card(id).boundingBox())!;
-          return at.x + at.width;
-        };
-        await expect.poll(right).toBeLessThan(panel.x);
-      }
+      await expect(does("image").getByRole("heading")).toHaveText(`!${mr.iid} may break it`);
+      await expect(does("image")).toContainText("It uses openapi.json");
+      await expect(does("image").locator(".map-diff li")).toHaveText([`${removed}DELETE /pets/{id}`]);
+      await expect(does("image").getByRole("button", { name: `Ask @${pat} to review` })).toBeVisible();
+      // the image stays beside the details, not under them
+      const side = (await page.locator(".smart-panel").boundingBox())!;
+      const right = async () => {
+        const at = (await card("image").boundingBox())!;
+        return at.x + at.width;
+      };
+      await expect.poll(right).toBeLessThan(side.x);
       await said("Deletes data in").click();
-      await expect(does("db").getByRole("heading")).toHaveText(`Changed by !${mr.iid}`);
-      await expect(does("db")).toContainText("Deletes data: a revert does not bring it back");
-      await expect(does("db")).toContainText("Now used by");
+      await expect(does("core-migrations").getByRole("heading")).toHaveText(`Changed by !${mr.iid}`);
+      await expect(does("core-migrations")).toContainText("Deletes data: a revert does not bring it back");
+      await expect(does("core-migrations").locator(".map-diff li")).toHaveText([`${removed}drop pets.tag`, `${added}create table owners`, `${added}add pets.owner_id`, "?1 statement not read"]);
+      // and the block that runs them: the link that comes, and the file it reads, changed with it
+      await said("Changes").click();
+      await expect(does("core").getByRole("heading")).toHaveText(`Changed by !${mr.iid}`);
+      await expect(does("core")).toContainText("Now connects to PostgreSQLdb");
+      await expect(does("core")).toContainText("Uses shop.proto, also changed here");
       // on a phone, only the blocks it does something to
       await page.keyboard.press("Escape");
       await page.setViewportSize({ width: 390, height: 844 });
-      await expect(page.locator(".smart-card .smart-name")).toHaveText(["app", "db", "api", "core"]);
+      await expect(page.locator(".smart-card .smart-name")).toHaveText(["image", "core", "core-migrations"]);
       expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(390);
       await page.setViewportSize({ width: 1440, height: 900 });
       // and back to the whole map
       await says.getByRole("button", { name: "Show the whole map" }).click();
       await expect(page).not.toHaveURL(/mr=/);
-      await expect(page.getByText("5 blocks · 4 links · 3 files in no block")).toBeVisible();
+      await expect(page.getByText("6 blocks · 4 links · 8 files in no block")).toBeVisible();
       await expect(says).toHaveCount(0);
       await page.goBack();
 
       // asked from the drawing, Pat is a reviewer: it waits for them
-      await app.getByRole("button", { name: `Ask @${pat} to review` }).click();
+      await image.getByRole("button", { name: `Ask @${pat} to review` }).click();
       await expect(page.getByText("Asked to review")).toBeVisible();
       await expect(fact(/^Reviewers$/)).toContainText(pat);
-      await expect(app).toContainText(`Waiting for @${pat}`);
-      await expect(app.getByRole("button")).toHaveCount(0);
+      await expect(image).toContainText(`Waiting for @${pat}`);
+      await expect(image.getByRole("button")).toHaveCount(0);
 
-      // a push while a comment is written: both stay while a job maps it, all without a reload
+      // a push while a comment is written: both stay, the new version mapped, all without a reload
+      await page.evaluate(() => ((window as any).notReloaded = true));
       const comment = page.getByRole("textbox", { name: "Comment" });
-      await comment.fill("What of the old app?");
-      const push = (n: number) =>
-        api("post", `/projects/${project.id}/repository/commits`, {
+      await comment.fill("What of the old image?");
+      const push = (n: number, actions: object[] = []) =>
+        commit({
           branch: "more-core",
           commit_message: `Count to ${n}`,
-          actions: [{ action: "update", file_path: "core/src/more.rs", content: `pub fn g() -> u8 {\n    ${n}\n}\n` }],
+          actions: [{ action: "update", file_path: "core/src/more.rs", content: `pub fn g() -> u8 {\n    ${n}\n}\n` }, ...actions],
         });
-      await push(1);
+      await mapped(await push(1), mr.iid);
       await expect(page.locator(".mr-route")).toContainText("2 commits");
-      await expect(drawn.locator(".map-fact")).toHaveText(["May break app", "Deletes data"]);
-      // the job fails: what the version before did is not this one's
-      await forgust.finish(await takeJob(), "failed");
-      await expect(drawn.locator(".map-fact")).toContainText(["now connects to"]);
-      await expect(box.getByRole("heading")).toHaveText("Ready to merge");
-      // another push, mapped: what it says is of this version (here, without the migrations)
-      await push(2);
-      const again = await takeJob();
-      const tip = jobVar(again, "CI_COMMIT_SHA")!;
-      await forgust.upload(again, "smart_view", Buffer.from(JSON.stringify({ ...report, commit: tip, map: { ...report.map, commit: tip }, base: { commit: base, contracts } })));
-      await forgust.finish(again, "success");
-      await expect(drawn.locator(".map-fact")).toHaveText(["May break app"]);
-      await expect(box.getByRole("heading")).toHaveText("May break app");
+      await expect(drawn.locator(".map-fact")).toHaveText(["May break Dockerimage", "Deletes data"]);
+      // another push, which takes the migrations back: what is said is of this version
+      await mapped(await push(2, [{ action: "delete", file_path: migrations[0].file_path }, { action: "update", file_path: migrations[1].file_path, content: init }]), mr.iid);
+      await expect(page.locator(".mr-route")).toContainText("3 commits");
+      await expect(drawn.locator(".map-fact")).toHaveText(["May break Dockerimage"]);
+      await expect(box.getByRole("heading")).toHaveText("May break Dockerimage");
       await expect(box).toContainText("Does not block the merge");
-      await expect(comment).toHaveValue("What of the old app?");
+      await expect(comment).toHaveValue("What of the old image?");
+      expect(await page.evaluate(() => (window as any).notReloaded)).toBe(true);
 
-      // Pat knows the app: once they approved, nothing says that it may break
-      const theirs = await browser.newContext({ storageState: { cookies: [], origins: [] } });
-      expect((await theirs.request.post("/api/v1/auth/login", { data: { login: pat, password } })).ok()).toBeTruthy();
-      const { csrf_token } = await (await theirs.request.get("/api/v1/session")).json();
-      const approval = await theirs.request.post(`/api/v1/projects/${project.id}/merge_requests/${mr.iid}/approve`, { headers: { "x-csrf-token": csrf_token } });
+      // Pat knows the image: once they approved, nothing says that it may break
+      const approval = await pats.post(`/api/v1/projects/${project.id}/merge_requests/${mr.iid}/approve`, { headers: patCsrf });
       expect(approval.ok(), await approval.text()).toBeTruthy();
-      await theirs.close();
-      await expect(app).toContainText(`Approved by @${pat}`);
+      await expect(image).toContainText(`Approved by @${pat}`);
       await expect(drawn.locator(".map-fact")).toHaveText(["Changes 9 APIs"]);
       await expect(box.getByRole("heading")).toHaveText("Ready to merge");
 
-      // nor on the map, where the app steps back
+      // nor on the map, where the image steps back
       await drawn.getByRole("link", { name: "Smart View", exact: true }).click();
-      await expect(said("Changes")).toHaveText(["core", "api"]);
+      await expect(said("Changes")).toHaveText(["core"]);
       await expect(said("May break")).toHaveCount(0);
       await expect(card("core")).not.toHaveClass(/\bdim\b/);
-      await expect(card("app")).toHaveClass(/\bdim\b/);
-      await page.goto(`${web}/-/smart_view?mr=${mr.iid}&block=app`);
-      await expect(does("app")).toContainText(`Approved by @${pat}`);
+      await expect(card("image")).toHaveClass(/\bdim\b/);
+      await page.goto(`${web}/-/smart_view?mr=${mr.iid}&block=image`);
+      await expect(does("image")).toContainText(`Approved by @${pat}`);
     }
   } finally {
-    fake?.close();
-    if (before) await api("put", "/admin/smart_view", before);
-    if (runnerId) await api("delete", `/runners/${runnerId}`);
+    await asPat?.dispose();
     await remove();
     if (patId) await api("delete", `/admin/users/${patId}`);
   }

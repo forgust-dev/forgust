@@ -2635,6 +2635,7 @@ dependencies = [
  "image",
  "ipnet",
  "lettre",
+ "libc",
  "metrics",
  "metrics-exporter-prometheus",
  "mime_guess",

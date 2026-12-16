@@ -1,0 +1,12 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "DELETE FROM smart_view_maps m\n          WHERE EXISTS (SELECT 1 FROM merge_requests mr WHERE mr.id = m.merge_request_id AND mr.state <> 'opened')\n             OR (m.merge_request_id IS NULL\n                 AND EXISTS (SELECT 1 FROM projects p WHERE p.id = m.project_id AND p.default_branch IS DISTINCT FROM m.git_ref))",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": []
+    },
+    "nullable": []
+  },
+  "hash": "6515a71bafb2014c056f41c98f0e337ee2cb5f3b5087566b1d2910b48041e0f6"
+}

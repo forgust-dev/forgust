@@ -11,8 +11,8 @@ commands (`forgust-runner register --url … --token …`, then
 `forgust-runner run`).
 
 Forgust's own pipelines (built-in Renovate, security scanning, SBOMs, AI
-review, the Smart View's maps) are workflows Forgust writes itself: they
-run on the instance's runners.
+review) are workflows Forgust writes itself: they run on the instance's
+runners. The Smart View's maps are no pipeline: the server makes them.
 
 A commit without a workflow file has no CI (a `.gitlab-ci.yml` is an
 ordinary file).

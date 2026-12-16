@@ -2,8 +2,8 @@
 
 Forgust's own CI runner. It runs the pipelines of `.forgust/workflows/`
 (the format: [forgust-workflows](../forgust-workflows/README.md)) and
-Forgust's own (built-in Renovate, security scanning, SBOMs, AI review, the
-Smart View's maps), on instance runners.
+Forgust's own (built-in Renovate, security scanning, SBOMs, AI review), on
+instance runners.
 
 One connection per runner (a WebSocket the runner opens, so it needs no
 inbound port). Jobs run in Docker or rootless Podman, with the step agent

@@ -44,6 +44,20 @@ enum Command {
     Config,
     /// Exit 0 when the local server answers /health (container health checks).
     Health,
+    /// Map a working copy for the Smart View: the report on stdout (the server runs it, in a
+    /// process of its own).
+    #[command(name = "smart-view-map", hide = true)]
+    SmartViewMap {
+        dir: PathBuf,
+        #[arg(long)]
+        name: String,
+        #[arg(long)]
+        history: bool,
+        #[arg(long, requires = "history")]
+        since: Option<String>,
+        #[arg(long)]
+        base: Option<String>,
+    },
 }
 
 #[derive(Subcommand)]
@@ -83,6 +97,10 @@ fn main() -> anyhow::Result<()> {
     if let Command::Openapi = &cli.command {
         println!("{}", serde_json::to_string_pretty(&forgust_server::api::openapi::document())?);
         return Ok(());
+    }
+    // no config, no runtime: only the folder it is given
+    if let Command::SmartViewMap { dir, name, history, since, base } = cli.command {
+        return services::smart_view::map_in_process(&dir, name, history, since, base);
     }
     if let Command::AuditEvents = &cli.command {
         print!("{}", services::audit_events::markdown());
@@ -172,7 +190,7 @@ async fn run(command: Command, cfg: Config) -> anyhow::Result<()> {
             let resp = reqwest::get(format!("http://127.0.0.1:{port}/health")).await?;
             anyhow::ensure!(resp.status().is_success(), "unhealthy: {}", resp.status());
         }
-        Command::Hook { .. } | Command::Openapi | Command::AuditEvents => unreachable!(),
+        Command::Hook { .. } | Command::Openapi | Command::AuditEvents | Command::SmartViewMap { .. } => unreachable!(),
     }
     Ok(())
 }

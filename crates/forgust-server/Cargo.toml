@@ -20,7 +20,8 @@ forgust-storage.workspace = true
 # the report of the AI review job only: the job itself is its own image
 forgust-reviewer.workspace = true
 # the Smart View's engine, without its command
-forgust-assay.workspace = true
+forgust-assay = { workspace = true, features = ["contracts"] }
+libc = "0.2"
 # the native protocol of Forgust runners
 forgust-runner-protocol.workspace = true
 forgust-workflows.workspace = true

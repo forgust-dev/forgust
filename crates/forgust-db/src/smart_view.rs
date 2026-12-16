@@ -9,38 +9,27 @@ use crate::Result;
 pub struct Settings {
     pub project_id: i64,
     pub enabled: bool,
-    pub bot_user_id: Option<i64>,
     pub user_id: Option<i64>,
 }
 
 pub async fn get(e: impl PgExecutor<'_>, project_id: i64) -> Result<Option<Settings>> {
-    sqlx::query_as!(Settings, "SELECT project_id, enabled, bot_user_id, user_id FROM smart_view_settings WHERE project_id = $1", project_id)
+    sqlx::query_as!(Settings, "SELECT project_id, enabled, user_id FROM smart_view_settings WHERE project_id = $1", project_id)
         .fetch_optional(e)
         .await
 }
 
-/// Turn it on or off; `bot_user_id` and `user_id` are kept when None.
-pub async fn set(e: impl PgExecutor<'_>, project_id: i64, enabled: bool, bot_user_id: Option<i64>, user_id: Option<i64>) -> Result<()> {
+/// Turn it on or off; `user_id`, who did, is kept when None.
+pub async fn set(e: impl PgExecutor<'_>, project_id: i64, enabled: bool, user_id: Option<i64>) -> Result<()> {
     sqlx::query!(
-        "INSERT INTO smart_view_settings (project_id, enabled, bot_user_id, user_id) VALUES ($1, $2, $3, $4)
+        "INSERT INTO smart_view_settings (project_id, enabled, user_id) VALUES ($1, $2, $3)
          ON CONFLICT (project_id) DO UPDATE SET enabled = $2,
-             bot_user_id = coalesce($3, smart_view_settings.bot_user_id),
-             user_id = coalesce($4, smart_view_settings.user_id), updated_at = now()",
+             user_id = coalesce($3, smart_view_settings.user_id), updated_at = now()",
         project_id,
         enabled,
-        bot_user_id,
         user_id
     )
     .execute(e)
     .await?;
-    Ok(())
-}
-
-/// The project's bot was made again: its id, nothing else.
-pub async fn set_bot(e: impl PgExecutor<'_>, project_id: i64, bot_user_id: i64) -> Result<()> {
-    sqlx::query!("UPDATE smart_view_settings SET bot_user_id = $2, updated_at = now() WHERE project_id = $1", project_id, bot_user_id)
-        .execute(e)
-        .await?;
     Ok(())
 }
 
@@ -73,12 +62,16 @@ pub async fn set_instance(e: impl PgExecutor<'_>, overrides: &serde_json::Value)
 #[derive(Debug, Clone)]
 pub struct Map {
     pub id: i64,
+    pub project_id: i64,
+    /// None: the default branch's.
+    pub merge_request_id: Option<i64>,
     pub git_ref: String,
     pub sha: String,
-    pub pipeline_id: Option<i64>,
     /// pending, ready or failed
     pub state: String,
     pub error: Option<String>,
+    /// When the commit was taken to map: pipelines of later commits are not its own.
+    pub created_at: chrono::DateTime<chrono::Utc>,
 }
 
 /// Take `sha` to map for the default branch (`merge_request_id` None) or a
@@ -112,55 +105,48 @@ pub async fn claim(
     .await
 }
 
-/// The pipeline mapping a claimed commit started.
-pub async fn started(e: impl PgExecutor<'_>, id: i64, pipeline_id: i64) -> Result<()> {
-    sqlx::query!("UPDATE smart_view_maps SET pipeline_id = $2 WHERE id = $1", id, pipeline_id).execute(e).await?;
-    Ok(())
-}
-
-/// A claimed commit's pipeline did not start: it may be claimed again.
-pub async fn unclaim(e: impl PgExecutor<'_>, id: i64) -> Result<()> {
-    sqlx::query!("DELETE FROM smart_view_maps WHERE id = $1 AND state = 'pending'", id).execute(e).await?;
-    Ok(())
-}
-
-/// `sha` is the head of the branch or merge request: the runs of its other
-/// commits that still go are given up. Their pipelines, to cancel.
-pub async fn drop_pending_but(e: impl PgExecutor<'_>, project_id: i64, merge_request_id: Option<i64>, sha: &str) -> Result<Vec<i64>> {
-    Ok(sqlx::query_scalar!(
+/// `sha` is the head of the branch or merge request: the maps of its other commits still to make
+/// are given up (their jobs find them gone).
+pub async fn drop_pending_but(e: impl PgExecutor<'_>, project_id: i64, merge_request_id: Option<i64>, sha: &str) -> Result<()> {
+    sqlx::query!(
         "DELETE FROM smart_view_maps
-          WHERE project_id = $1 AND coalesce(merge_request_id, 0) = coalesce($2::bigint, 0) AND state = 'pending' AND sha <> $3
-          RETURNING pipeline_id",
+          WHERE project_id = $1 AND coalesce(merge_request_id, 0) = coalesce($2::bigint, 0) AND state = 'pending' AND sha <> $3",
         project_id,
         merge_request_id,
         sha
     )
-    .fetch_all(e)
-    .await?
-    .into_iter()
-    .flatten()
-    .collect())
+    .execute(e)
+    .await?;
+    Ok(())
 }
 
-pub async fn of_pipeline(e: impl PgExecutor<'_>, pipeline_id: i64) -> Result<Option<Map>> {
-    sqlx::query_as!(Map, "SELECT id, git_ref, sha, pipeline_id, state, error FROM smart_view_maps WHERE pipeline_id = $1", pipeline_id)
-        .fetch_optional(e)
-        .await
+/// A commit taken to map, its job begun (again, when it is retried). None when it went since or
+/// is no longer being mapped.
+pub async fn start(e: impl PgExecutor<'_>, id: i64) -> Result<Option<Map>> {
+    sqlx::query_as!(
+        Map,
+        "UPDATE smart_view_maps SET started_at = now() WHERE id = $1 AND state = 'pending'
+          RETURNING id, project_id, merge_request_id, git_ref, sha, state, error, created_at",
+        id
+    )
+    .fetch_optional(e)
+    .await
 }
 
-/// The job's report was read: the map is ready, and the older ones of the same
-/// branch or merge request go (one newer, still being mapped, stays). Nothing
-/// when the commit is no longer wanted (given up, the Smart View turned off).
-pub async fn ready(tx: &mut sqlx::PgConnection, id: i64, report: &serde_json::Value) -> Result<()> {
+/// The commit was mapped: the map is ready, and the older ones of the same
+/// branch or merge request go (one newer, still being mapped, stays). False,
+/// and nothing done, when the commit is no longer wanted (given up, the Smart
+/// View turned off).
+pub async fn ready(tx: &mut sqlx::PgConnection, id: i64, report: &serde_json::Value) -> Result<bool> {
     let row = sqlx::query!(
         "UPDATE smart_view_maps SET state = 'ready', report = $2, error = NULL, finished_at = now()
-          WHERE id = $1 RETURNING project_id, merge_request_id",
+          WHERE id = $1 AND state = 'pending' RETURNING project_id, merge_request_id",
         id,
         report
     )
     .fetch_optional(&mut *tx)
     .await?;
-    let Some(row) = row else { return Ok(()) };
+    let Some(row) = row else { return Ok(false) };
     sqlx::query!(
         "DELETE FROM smart_view_maps
           WHERE project_id = $1 AND coalesce(merge_request_id, 0) = coalesce($2::bigint, 0) AND id < $3",
@@ -170,7 +156,7 @@ pub async fn ready(tx: &mut sqlx::PgConnection, id: i64, report: &serde_json::Va
     )
     .execute(&mut *tx)
     .await?;
-    Ok(())
+    Ok(true)
 }
 
 /// The commit could not be mapped. The last map that is ready stays shown; an
@@ -202,7 +188,7 @@ pub async fn fail(tx: &mut sqlx::PgConnection, id: i64, error: &str) -> Result<(
 pub async fn latest_ready(e: impl PgExecutor<'_>, project_id: i64, merge_request_id: Option<i64>) -> Result<Option<Map>> {
     sqlx::query_as!(
         Map,
-        "SELECT id, git_ref, sha, pipeline_id, state, error FROM smart_view_maps
+        "SELECT id, project_id, merge_request_id, git_ref, sha, state, error, created_at FROM smart_view_maps
           WHERE project_id = $1 AND coalesce(merge_request_id, 0) = coalesce($2::bigint, 0) AND state = 'ready'
           ORDER BY id DESC LIMIT 1",
         project_id,
@@ -212,7 +198,7 @@ pub async fn latest_ready(e: impl PgExecutor<'_>, project_id: i64, merge_request
     .await
 }
 
-/// A ready map's report, as the job wrote it. None when the map went since.
+/// A ready map's report, as assay wrote it. None when the map went since.
 pub async fn report(e: impl PgExecutor<'_>, id: i64) -> Result<Option<serde_json::Value>> {
     Ok(sqlx::query_scalar!("SELECT report FROM smart_view_maps WHERE id = $1", id).fetch_optional(e).await?.flatten())
 }
@@ -221,7 +207,7 @@ pub async fn report(e: impl PgExecutor<'_>, id: i64) -> Result<Option<serde_json
 pub async fn latest(e: impl PgExecutor<'_>, project_id: i64, merge_request_id: Option<i64>) -> Result<Option<Map>> {
     sqlx::query_as!(
         Map,
-        "SELECT id, git_ref, sha, pipeline_id, state, error FROM smart_view_maps
+        "SELECT id, project_id, merge_request_id, git_ref, sha, state, error, created_at FROM smart_view_maps
           WHERE project_id = $1 AND coalesce(merge_request_id, 0) = coalesce($2::bigint, 0)
           ORDER BY id DESC LIMIT 1",
         project_id,
@@ -231,64 +217,39 @@ pub async fn latest(e: impl PgExecutor<'_>, project_id: i64, merge_request_id: O
     .await
 }
 
-/// Forget a project's maps (the Smart View turned off). The pipelines of
-/// those still being mapped, to cancel.
-pub async fn drop_project(e: impl PgExecutor<'_>, project_id: i64) -> Result<Vec<i64>> {
-    Ok(sqlx::query!("DELETE FROM smart_view_maps WHERE project_id = $1 RETURNING pipeline_id, state", project_id)
-        .fetch_all(e)
-        .await?
-        .into_iter()
-        .filter(|r| r.state == "pending")
-        .filter_map(|r| r.pipeline_id)
-        .collect())
+/// Forget a project's maps (the Smart View turned off): the jobs of those still to make find
+/// them gone.
+pub async fn drop_project(e: impl PgExecutor<'_>, project_id: i64) -> Result<()> {
+    sqlx::query!("DELETE FROM smart_view_maps WHERE project_id = $1", project_id).execute(e).await?;
+    Ok(())
 }
 
 /// Forget the maps nothing shows any more: of merge requests merged or closed,
-/// and of a branch that is no longer the default one. The pipelines of those
-/// still being mapped, to cancel.
-pub async fn drop_outdated(e: impl PgExecutor<'_>) -> Result<Vec<i64>> {
-    Ok(sqlx::query!(
+/// and of a branch that is no longer the default one.
+pub async fn drop_outdated(e: impl PgExecutor<'_>) -> Result<()> {
+    sqlx::query!(
         "DELETE FROM smart_view_maps m
           WHERE EXISTS (SELECT 1 FROM merge_requests mr WHERE mr.id = m.merge_request_id AND mr.state <> 'opened')
              OR (m.merge_request_id IS NULL
-                 AND EXISTS (SELECT 1 FROM projects p WHERE p.id = m.project_id AND p.default_branch IS DISTINCT FROM m.git_ref))
-          RETURNING m.pipeline_id, m.state"
+                 AND EXISTS (SELECT 1 FROM projects p WHERE p.id = m.project_id AND p.default_branch IS DISTINCT FROM m.git_ref))"
     )
-    .fetch_all(e)
-    .await?
-    .into_iter()
-    .filter(|r| r.state == "pending")
-    .filter_map(|r| r.pipeline_id)
-    .collect())
+    .execute(e)
+    .await?;
+    Ok(())
 }
 
-/// Commits still being mapped after `secs` (no runner took the job): the
-/// map's id and its pipeline.
-pub async fn stale(e: impl PgExecutor<'_>, secs: f64) -> Result<Vec<(i64, Option<i64>)>> {
-    Ok(sqlx::query!(
-        "SELECT id, pipeline_id FROM smart_view_maps WHERE state = 'pending' AND created_at < now() - make_interval(secs => $1)",
+/// Commits still being mapped `secs` after their job began, or a day after they were taken when
+/// it never did: their job is gone (the server stopped under it and its retry, or an
+/// administrator deleted it).
+pub async fn stale(e: impl PgExecutor<'_>, secs: f64) -> Result<Vec<i64>> {
+    sqlx::query_scalar!(
+        "SELECT id FROM smart_view_maps
+          WHERE state = 'pending'
+            AND (started_at < now() - make_interval(secs => $1) OR (started_at IS NULL AND created_at < now() - interval '1 day'))",
         secs
     )
     .fetch_all(e)
-    .await?
-    .into_iter()
-    .map(|r| (r.id, r.pipeline_id))
-    .collect())
-}
-
-/// Commits being mapped whose pipeline ended without a report being read
-/// (canceled, failed before uploading), as (map, pipeline status).
-pub async fn ended_pending(e: impl PgExecutor<'_>) -> Result<Vec<(i64, String)>> {
-    Ok(sqlx::query!(
-        "SELECT m.id, p.status FROM smart_view_maps m JOIN ci_pipelines p ON p.id = m.pipeline_id
-          WHERE m.state = 'pending' AND p.status <> ALL($1) AND p.finished_at < now() - interval '5 minutes'",
-        crate::ci::ACTIVE as &[&str]
-    )
-    .fetch_all(e)
-    .await?
-    .into_iter()
-    .map(|r| (r.id, r.status))
-    .collect())
+    .await
 }
 
 /// A commit that changed the map, to keep.

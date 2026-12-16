@@ -13,8 +13,8 @@
 //! ```
 //!
 //! [`map`] reads a folder; without a working copy, gather a [`Snapshot`] (the paths, the text
-//! of those [`reads`] picks out, the history) and call [`map_snapshot`]. Forgust runs
-//! `assay report` in a CI job and reads the [`report`] it writes.
+//! of those [`reads`] picks out, the history) and call [`map_snapshot`]. Forgust's server
+//! makes the [`report`] of a working copy ([`report::report_asked`]) in a process of its own.
 
 mod codeowners;
 mod config;

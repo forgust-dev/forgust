@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "DELETE FROM smart_view_maps WHERE id = $1 AND state = 'pending'",
+  "query": "DELETE FROM smart_view_maps WHERE project_id = $1",
   "describe": {
     "columns": [],
     "parameters": {
@@ -10,5 +10,5 @@
     },
     "nullable": []
   },
-  "hash": "cb0ad2c218d1bb14a9a199725faa5afb0b53995d07eebfe5cf35f19064f542d4"
+  "hash": "9a69e17e41ad777c245d909ae9beb90723ee23d225289aa6b95e2a9492311acf"
 }

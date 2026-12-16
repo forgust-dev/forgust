@@ -51,6 +51,7 @@ async fn the_system_pipelines_are_the_same_on_both_sides(pool: sqlx::PgPool) {
         "security",
         "ai_review",
         "sbom",
+        // no longer a source (the server maps by itself): neither side counts it
         "smart_view",
     ];
     for s in sources {

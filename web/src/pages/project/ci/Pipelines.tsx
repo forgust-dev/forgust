@@ -26,12 +26,11 @@ export const SOURCE: Record<string, string> = {
   security: "security scanning",
   ai_review: "AI review",
   sbom: "SBOM",
-  smart_view: "Smart View",
 };
 
 /** Forgust's own pipelines (the server's `is_system_source`): they run on a
  *  merge request's commit, but are not its CI. */
-const SYSTEM_SOURCES = new Set(["renovate", "security", "ai_review", "sbom", "smart_view"]);
+const SYSTEM_SOURCES = new Set(["renovate", "security", "ai_review", "sbom"]);
 export const isSystemPipeline = (p: { source: string }) => SYSTEM_SOURCES.has(p.source);
 
 
