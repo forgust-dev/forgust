@@ -4,7 +4,7 @@
 
 mod ansible;
 mod cargo;
-mod ci;
+pub(crate) mod ci;
 mod compose;
 mod docker;
 mod docs;
@@ -96,9 +96,12 @@ pub(crate) struct Pending {
     pub via: String,
 }
 
-/// A CI job, and the paths whose changes run it (`rules:changes`, a workflow's `paths`).
+/// A CI job, and the paths whose changes run it (`rules:changes`, its or its workflow's `paths`).
 pub(crate) struct Job {
+    /// A workflow's is `ci/test`.
     pub name: String,
+    /// Its name in its file: `test`.
+    pub key: String,
     pub paths: Vec<String>,
 }
 

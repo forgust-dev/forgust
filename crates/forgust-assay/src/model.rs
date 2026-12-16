@@ -127,7 +127,7 @@ pub struct Block {
     /// By number of files, the most first.
     pub languages: Vec<Language>,
     /// The CI jobs that build or test it: from their `rules:changes` or `paths` filters, or
-    /// from assay.toml.
+    /// from assay.toml. A workflow's is `ci/test`: its file's name, then the job's key in it.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub jobs: Vec<String>,
     /// The people declared for it: CODEOWNERS, and assay.toml's referents.

@@ -54,7 +54,7 @@ Un bloc est une partie du repo qu'on construit, fait tourner ou déploie à part
 | `ansible` | un rôle (`roles/<nom>/`, avec son `tasks/main.yml` ou son `meta/main.yml`), une collection (`galaxy.yml`), les playbooks autour des rôles (le dossier d'`ansible.cfg`, sinon celui qui contient `roles/`) | son dossier |
 | `terraform` | un dossier de fichiers `.tf` (ou `.tofu`) : un module | son dossier |
 | `pulumi` | un `Pulumi.yaml` ; il remplace le paquet que fait son dossier (`package.json`, `pyproject.toml`, `go.mod`) : c'est un programme, pas une bibliothèque | son dossier |
-| `ci` | `.gitlab-ci.yml`, `.github/workflows/` et les autres CI connues | ces fichiers |
+| `ci` | `.forgust/workflows/`, `.gitlab-ci.yml`, `.github/workflows/` et les autres CI connues | ces fichiers |
 | `docs` | le dossier `docs/` de la racine | ce dossier |
 | `other` | déclaré dans `assay.toml` | ses `paths` |
 
@@ -93,10 +93,12 @@ Les appels à l'exécution (Web → API, API → file de messages) ne se lisent 
 
 ### Le lien job → bloc, sans toucher au format de CI
 
-Forgust n'a pas de format de CI à lui : il lit `.gitlab-ci.yml`, un sous-ensemble de GitLab CI (ADR-0003), et refuse les mots-clés qu'il ne connaît pas. Une clé `block:` casserait donc la compatibilité avec GitLab. Le lien vient plutôt de deux sources :
+Aucune clé `block:` n'est à écrire dans les workflows : une CI qui ne relance que ce qui a changé dit déjà quel job construit quoi. Le lien vient de deux sources :
 
-1. **Les `rules: changes` des jobs** (ou `only: changes`), que Forgust gère déjà, y compris ceux qu'un job hérite par `extends:` : un job qui ne tourne que sur `crates/forgust-server/**` appartient au bloc `forgust-server`. Pour GitHub ou Forgejo, ce sont les filtres `paths` du workflow. Un job sur un dossier de charts ou de modules (`deploy/helm/**`) va à chacun d'eux.
+1. **Les filtres de chemins** : un job qui ne tourne que sur `crates/forgust-server/**` appartient au bloc `forgust-server`. Pour un workflow de Forgust, ce sont les `paths` du job, sinon ceux de son workflow (`on.push`, `on.merge_request`) ; pour GitHub ou Forgejo, ceux du workflow ; pour GitLab, les `rules: changes` (ou `only: changes`), y compris ceux qu'un job hérite par `extends:`. Un chemin exclu (`!docs/**`) ne désigne aucun bloc. Un job sur un dossier de charts ou de modules (`deploy/helm/**`) va à chacun d'eux.
 2. **`assay.toml`**, sinon : `jobs = ["rust-*", "web-build"]` sur le bloc, par nom ou par motif.
+
+Un job de workflow se nomme `ci/test` : le nom de son fichier, puis sa clé dedans. Deux workflows peuvent avoir chacun un job `test`, et ce qu'un job affiche (son `name:`, les valeurs de sa `matrix`) n'est pas un nom sûr. `assay.toml` peut omettre le fichier (`rust-*` vaut aussi pour `ci/rust-test`).
 
 Les blocs restent définis à un seul endroit, et la CI reste telle quelle.
 
@@ -208,12 +210,12 @@ La page **Smart View** d'un projet, sous Code (`/-/smart_view`), montre la derni
 - le bloc d'un fichier (dans le navigateur de code) se lit dans la carte de la branche par défaut ; les blocs que touche une merge request se lisent dans la carte de sa tête, ou dans celle de la branche par défaut tant qu'elle n'est pas prête ;
 - les comptes des personnes et les relecteurs de chaque bloc sont ajoutés par le serveur à la lecture (ils changent sans push), et gardés un quart d'heure ;
 - les personnes sont reliées à leur compte par leur adresse vérifiée, et leurs adresses ne quittent pas le serveur ;
-- chaque bloc montre l'état de ses jobs dans le dernier pipeline du commit, et un job cassé allume le bloc ;
+- chaque bloc montre comment ses jobs se sont passés la dernière fois, et un job cassé allume le bloc. Chaque workflow a son pipeline, et un job ne tourne que si ses `paths` changent : chaque job est donc lu dans le pipeline le plus récent du commit qui l'a, sinon dans le plus récent de sa branche avant lui où il est allé au bout. Un job cassé allume ainsi son bloc tant qu'il n'est pas repassé, même si les commits suivants n'y touchent pas ;
 - les racines, manifestes, fichiers qui disent un lien, comptes et jobs sont des liens ; un `assay.toml` illisible s'affiche en haut de la page avec son erreur ;
 - sur téléphone, les blocs forment une liste : un graphe y serait surtout hors de l'écran ;
 - un champ « Find a block » cherche un bloc par son nom, ce à quoi il sert, son dossier ou ce qu'il est : les blocs trouvés restent allumés, Entrée choisit le suivant et l'amène à l'écran (sur téléphone, la liste ne garde qu'eux) ;
 - le panneau d'un bloc dit ce qu'un changement atteint (« If it changes ») : tout ce qui en dépend, directement ou par d'autres, avec leurs personnes et leurs jobs ; « Light them up » allume la chaîne sur la carte et la cadre ;
-- il montre aussi le pipeline du bloc : le dernier pipeline du commit, et pour chaque job son étape, sa durée et son log. Un bloc dont un job a cassé met en attente ceux qui en dépendent, marqués d'un sablier ;
+- il montre aussi les jobs du bloc, rangés par pipeline, chacun avec sa durée et un lien vers son log ; sous eux, le pipeline, son workflow, et « of an earlier commit » quand il n'est pas celui du commit montré. Un job qui n'a pas tourné sur la branche est dit tel (« not run on this branch »), comme ceux d'une autre forge (`.github/workflows`), qui ne tournent pas ici. Un bloc dont un job a cassé met en attente ceux qui en dépendent, marqués d'un sablier ;
 - il dit ce que la CI sait déjà du bloc, par les fichiers que nomment ses rapports, sans rien à écrire. D'abord la part de ses lignes que les tests couvrent (« 72.5 % of its lines covered »), d'après les rapports de couverture Cobertura ou JaCoCo du dernier pipeline qui nomme ses fichiers : un du commit d'abord, sinon le plus récent de sa branche avant lui. Un bloc dont les tests ne tournent que si ses fichiers changent (les `paths:` de leur job) garde ainsi la couverture de leur dernier passage ; une ligne que deux jobs rapportent compte une fois. Puis comment ses tests se sont passés (« 2 of 214 tests failing », ou « 214 tests passing »), dans combien de jobs, et les cinq premiers échecs, chacun s'ouvrant sur son message et sa sortie ; ils viennent des rapports JUnit du dernier pipeline qui a des tests dans ses fichiers, choisi de la même façon. Un test est dans le bloc du fichier où il est écrit, lu dans ce que le rapport écrit déjà : le binaire d'un crate pour cargo-nextest (le dossier du `Cargo.toml` de ce nom), le module pour pytest (`tests.test_cart` est `tests/test_cart.py`, celui qui lance un test hérité), le paquet d'un test Go par son chemin d'import et le `go.mod` de son module, sinon un chemin écrit comme tel (l'attribut `file`, celui de sa suite, ou un nom qui est un chemin, comme ceux de vitest et Playwright). Un nom ne désigne un fichier que si un seul fichier du commit finit par lui ; sinon, celui que tient le dossier où le job écrit son rapport, ou un de ses parents. Un test qui ne dit pas son fichier n'est dans aucun bloc, et les notes sous la carte comptent ceux du dernier pipeline. Ensuite, pour les Developers et au-dessus (comme l'onglet Sécurité), les failles encore ouvertes de la branche par défaut dans ses fichiers : la plus grave d'abord, trois au plus, chacune s'ouvrant dans l'onglet Sécurité. Une faille de dépendance va au bloc de son lockfile, quand il est dans un bloc. Ce que les rapports nomment hors de tout bloc, ou sans fichier du dépôt comme une faille d'image, est compté sous la carte. Sans rapport ni analyse, rien ne change. La merge request n'en dit rien de plus : elle compare déjà les tests, la couverture et les failles à sa branche cible ;
 - une merge request montre les blocs qu'elle touche, leurs personnes à contacter, et propose en un clic leurs référents comme relecteurs : les propriétaires déclarés, puis ceux qui relisent le bloc, puis ceux qui le changent, sauf son auteur, ses relecteurs et qui n'a pas le rôle Reporter. La Smart View de la MR (`?mr=`) allume ces blocs, et à la demande ce qui en dépend ;
 - les pages d'un fichier ou d'un dossier disent le bloc où il est et à qui demander, un lien vers son panneau (pour un commit de l'historique, la carte de la branche par défaut sert : une carte par commit parcouru coûterait trop) ;
@@ -236,6 +238,7 @@ La page **Smart View** d'un projet, sous Code (`/-/smart_view`), montre la derni
 ### Pas encore fait
 
 - Les `include:` de `.gitlab-ci.yml` ne sont pas suivis : leurs jobs se rattachent par `assay.toml`.
+- Le dernier passage d'un job n'est cherché que dans les 200 derniers pipelines de la branche : plus ancien, il est dit « not run on this branch ».
 - Les dépendances internes des projets Python et Go ne sont pas lues : seuls les blocs le sont.
 - Les référents ne tiennent pas compte de `git blame` (qui a écrit les lignes actuelles).
 - Un service compose n'a pas de personnes, puisqu'il n'a pas de fichiers à lui.
@@ -267,7 +270,7 @@ La page **Smart View** d'un projet, sous Code (`/-/smart_view`), montre la derni
 3. Graphe des flux entre blocs : qui appelle quoi (Web → API → BDD → file de messages). **Fait** pour ce que disent les manifestes et compose ; les appels à l'exécution se déclarent dans `assay.toml`.
 4. Référents tirés de l'historique git (git blame plus tard) et des revues, avec un badge bus factor quand une seule personne connaît un bloc. **Fait** pour l'historique, CODEOWNERS, les référents déclarés et les revues des MR fusionnées, que Forgust ajoute.
 5. Impact sur les PR : les blocs touchés s'allument et leurs référents sont proposés comme relecteurs. **Fait** dans Forgust : la MR liste ses blocs et propose leurs référents, sa Smart View les allume.
-6. Lien job → bloc dans la CI, sans changer son format, avec pipeline et statut par bloc (détail ci-dessous). **Fait** : assay rattache les jobs aux blocs, et la Smart View de Forgust montre pour chacun le dernier pipeline du commit, l'étape, la durée et le log de ses jobs, et met en attente ce qui dépend d'un bloc cassé.
+6. Lien job → bloc dans la CI, sans changer son format, avec pipeline et statut par bloc (détail ci-dessous). **Fait** : assay rattache les jobs aux blocs, et la Smart View de Forgust montre pour chacun le dernier passage de ses jobs, leur durée et leur log, et met en attente ce qui dépend d'un bloc cassé.
 
 L'impact sur les PR est la brique qui apporte de la valeur au quotidien, pas seulement à l'onboarding.
 

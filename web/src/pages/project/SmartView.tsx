@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { Fragment, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { CSSProperties, ReactNode, Ref } from "react";
 import { keepPreviousData, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
@@ -79,7 +79,9 @@ import { chapterTitle, linkKey, replay, size, stories, storyOf, type Chapter, ty
 import type { Ctx } from "./Project";
 
 type Block = S["MapBlock"];
-type Job = S["JobDto"];
+/** The blocks' jobs as they last ran, by the name the blocks give them: a `matrix` makes several
+ *  of one. Those that have not run on the branch are not there. */
+type Jobs = Map<string, S["MapJob"][]>;
 /** A link, or a block's parent holding it (`part`). */
 type Edge = { from: string; to: string; kind: S["MapLinkKind"] | "part"; inferred: boolean; via: string };
 
@@ -485,7 +487,6 @@ function dependents(edges: Edge[], ids: string[]): Map<string, string | null> {
 function MapView({ ctx, gitRef, map, lay, found, words }: { ctx: Ctx; gitRef: string; map: S["RepoMap"]; lay: Plan; found: string[] | null; words: string }) {
   const [params, setParams] = useSearchParams();
   const byId = useMemo(() => new Map(map.blocks.map((b) => [b.id, b])), [map]);
-  const { jobs, pipeline } = useJobs(ctx, map.commit);
   const [main, room] = useWidth();
   const list = room > 0 && room < LIST_BELOW;
   // the graph on its canvas, once there is room for it
@@ -539,13 +540,18 @@ function MapView({ ctx, gitRef, map, lay, found, words }: { ctx: Ctx; gitRef: st
     () => [...new Set((touched.data?.changes?.contracts ?? []).flatMap((k) => k.readers).filter((id) => byId.has(id)))],
     [touched.data, byId],
   );
-  // what the CI says of each block, by the files its reports name: the coverage, the tests, and
-  // the open findings (for Developers and above)
+  // what the CI says of each block: how its jobs last went, and by the files its reports name, the
+  // coverage, the tests, and the open findings (for Developers and above)
   const checks = useQuery({
     queryKey: ["map-ci", ctx.p.id, mr ?? "", map.commit],
     queryFn: () => api.get<S["MapCi"]>(`${ctx.base}/map/ci${qs({ merge_request: mr && /^\d+$/.test(mr) ? mr : undefined })}`),
     staleTime: 30_000,
   });
+  const jobs = useMemo(() => {
+    const out: Jobs = new Map();
+    for (const j of checks.data?.pipelines.flatMap((p) => p.jobs) ?? []) out.set(j.job, [...(out.get(j.job) ?? []), j]);
+    return out;
+  }, [checks.data]);
   // what each commit of the default branch changed to the map: since when each link is there,
   // what each block went through, and the map as it was (`?history=<commit>`)
   const history = useQuery({
@@ -672,7 +678,6 @@ function MapView({ ctx, gitRef, map, lay, found, words }: { ctx: Ctx; gitRef: st
       lay={lay}
       b={byId.get(chosen)!}
       jobs={jobs}
-      pipeline={pipeline}
       checks={checks.data}
       waits={waiting.get(chosen)}
       chain={chain}
@@ -915,7 +920,7 @@ type LinkEdge = FlowEdge<LinkData, "link">;
 type CanvasProps = {
   lay: Plan;
   byId: Map<string, Block>;
-  jobs: Map<string, Job>;
+  jobs: Jobs;
   waitsOn: (id: string) => string | undefined;
   chosen: string | null;
   /** The lines between bright blocks light up too: a chain's, a merge request's. */
@@ -1264,10 +1269,10 @@ type DetailsProps = {
   map: S["RepoMap"];
   lay: Plan;
   b: Block;
-  jobs: Map<string, Job>;
-  pipeline?: S["PipelineDetail"];
-  /** What the CI says of each block: the coverage and the tests of the newest pipeline naming its
-   *  files, and the default branch's open findings (none for who may not see them). */
+  jobs: Jobs;
+  /** What the CI says of each block: the pipelines that last ran its jobs, the coverage and the
+   *  tests of the newest one naming its files, and the default branch's open findings (none for
+   *  who may not see them). */
   checks?: S["MapCi"];
   /** The block whose failed jobs hold this one up. */
   waits?: string;
@@ -1283,7 +1288,7 @@ type DetailsProps = {
   history?: { told: Told[]; since?: Map<string, Chapter>; start?: S["HistoryStart"] | null; open: (commit: string) => void };
 };
 
-function Details({ ctx, gitRef, map, lay, b, jobs, pipeline, checks, waits, chain, setChain, select, me, fix, history }: DetailsProps) {
+function Details({ ctx, gitRef, map, lay, b, jobs, checks, waits, chain, setChain, select, me, fix, history }: DetailsProps) {
   const byId = new Map(map.blocks.map((x) => [x.id, x]));
   const [kind, color] = [kindName(b), KIND[b.kind][1]];
   // once it scrolls, a line parts the name, which stays, from what goes under it
@@ -1349,8 +1354,14 @@ function Details({ ctx, gitRef, map, lay, b, jobs, pipeline, checks, waits, chai
   const tested = checks?.tests?.blocks.find((t) => t.block === b.id && t.total > 0);
   const found = checks?.findings?.blocks.find((f) => f.block === b.id);
   const open = found ? found.severities.reduce((n, x) => n + x.count, 0) : 0;
-  // the pipeline the CI part's foot names, under its jobs
-  const footPipeline = pipeline && b.jobs.length > 0 ? pipeline.iid : undefined;
+  // the pipelines that last ran its jobs, each with those jobs (each once, though the block may
+  // name one twice), then those that have not run on the branch
+  const ran = (checks?.pipelines ?? [])
+    .map((p) => ({ ...p, jobs: [...new Map(p.jobs.filter((j) => b.jobs.includes(j.job)).map((j) => [j.id, j])).values()] }))
+    .filter((p) => p.jobs.length > 0);
+  const notRun = b.jobs.filter((name) => !jobs.has(name));
+  // the pipeline all its jobs are from, which their foot names
+  const only = ran.length === 1 ? ran[0].iid : undefined;
   // the people to ask: those named for it first, on the line of their commits or reviews when they made some
   const reviews = new Map(b.reviewers.map((r) => [r.username, r]));
   const committers = new Set(b.people.flatMap((p) => (p.username ? [p.username] : [])));
@@ -1518,39 +1529,52 @@ function Details({ ctx, gitRef, map, lay, b, jobs, pipeline, checks, waits, chai
         </Part>
       )}
       {(b.jobs.length > 0 || covered || tested) && (
-        <Part icon={Workflow} title="CI" count={b.jobs.length || undefined} at={ci}>
+        <Part icon={Workflow} title="CI" count={ran.reduce((n, p) => n + p.jobs.length, notRun.length) || undefined} at={ci}>
           {/* the foot names the jobs' pipeline: the coverage and the tests name theirs only when it is another */}
           {covered && (
             <p className="smart-coverage">
               <strong>{percent(covered.covered, covered.lines)}</strong> of its lines covered
               <span className="smart-sub">
                 In {plural(covered.files, "file")}
-                <ReadFrom ctx={ctx} r={covered} commit={map.commit} named={footPipeline} />
+                <ReadFrom ctx={ctx} r={covered} commit={map.commit} named={only} />
               </span>
             </p>
           )}
-          {tested && <BlockTests ctx={ctx} t={tested} commit={map.commit} named={footPipeline} />}
-          {b.jobs.length > 0 && (
-            <ul>
-              {b.jobs.map((name) => {
-                const j = jobs.get(name);
-                // how long it took once done
-                const done = j && j.duration != null && !["running", "pending", "created", "manual", "scheduled"].includes(j.status);
-                return (
-                  <li key={name}>
-                    {j && <StatusIcon status={j.status} size={14} allowFailure={j.allow_failure} />}
-                    <span className="grow">{j ? <Link to={`${ctx.web}/-/jobs/${j.id}`}>{name}</Link> : <code>{name}</code>}</span>
-                    <span className="meta">{j ? done ? duration(j.duration!) : statusLabel(j.status, j.allow_failure) : pipeline && "not in this pipeline"}</span>
+          {tested && <BlockTests ctx={ctx} t={tested} commit={map.commit} named={only} />}
+          {/* each workflow has its own pipeline, and a job runs only when its paths change */}
+          {ran.map((p) => (
+            <Fragment key={p.iid}>
+              <ul className="smart-runs">
+                {p.jobs.map((j) => (
+                  <li key={j.id}>
+                    <StatusIcon status={j.status} size={14} allowFailure={j.allow_failure} />
+                    <span className="grow">
+                      <Link to={`${ctx.web}/-/jobs/${j.id}`}>{j.name}</Link>
+                    </span>
+                    {/* how long it took once done */}
+                    <span className="meta">
+                      {j.duration != null && !["running", "pending", "created", "manual", "scheduled"].includes(j.status) ? duration(j.duration) : statusLabel(j.status, j.allow_failure)}
+                    </span>
                   </li>
-                );
-              })}
+                ))}
+              </ul>
+              <p className="muted small smart-from">
+                From <Link to={`${ctx.web}/-/pipelines/${p.iid}`}>pipeline #{p.iid}</Link> ({p.workflow}){p.commit !== map.commit && ", of an earlier commit"}
+                {` · ${statusLabel(p.status)}${p.status === "failed" && !p.jobs.some(broke) ? " on other jobs" : ""} · ${timeAgo(p.created_at)}`}
+              </p>
+            </Fragment>
+          ))}
+          {notRun.length > 0 && (
+            <ul className="smart-runs">
+              {notRun.map((name) => (
+                <li key={name}>
+                  <span className="grow">
+                    <code>{name}</code>
+                  </span>
+                  {checks && <span className="meta">not run on this branch</span>}
+                </li>
+              ))}
             </ul>
-          )}
-          {pipeline && b.jobs.length > 0 && (
-            <p className="muted small">
-              From <Link to={`${ctx.web}/-/pipelines/${pipeline.iid}`}>pipeline #{pipeline.iid}</Link>
-              {` · ${statusLabel(pipeline.status)}${pipeline.status === "failed" && own !== "failed" ? " on other jobs" : ""} · ${timeAgo(pipeline.created_at)}`}
-            </p>
           )}
         </Part>
       )}
@@ -1752,7 +1776,7 @@ function chapterLines(c: Chapter, name: (id: string) => string): string[] {
 
 /** The lines of a chapter told at first. */
 const SHOWN_LINES = 10;
-const NO_JOBS = new Map<string, Job>();
+const NO_JOBS: Jobs = new Map();
 const NO_WAIT = () => undefined;
 /** How long a step stays while the history plays. */
 const PLAY_STEP = 1400;
@@ -2550,33 +2574,16 @@ function Notes({ ctx, gitRef, map, checks }: { ctx: Ctx; gitRef: string; map: S[
   );
 }
 
-/** The latest pipeline of `commit`, and its jobs by name (their latest attempt). */
-function useJobs(ctx: Ctx, commit: string): { jobs: Map<string, Job>; pipeline?: S["PipelineDetail"] } {
-  const statuses = useQuery({
-    queryKey: ["commit-status", ctx.p.id, commit],
-    queryFn: () => api.get<S["CommitStatus"][]>(`/projects/${ctx.p.id}/commit_statuses${qs({ shas: commit })}`),
-    staleTime: 15_000,
-  });
-  const iid = statuses.data?.find((s) => s.sha === commit)?.pipeline_iid;
-  const pipeline = useQuery({
-    queryKey: ["pipeline", ctx.p.id, iid],
-    queryFn: () => api.get<S["PipelineDetail"]>(`/projects/${ctx.p.id}/pipelines/${iid}`),
-    enabled: iid != null,
-    staleTime: 15_000,
-  });
-  return useMemo(
-    () => ({ jobs: new Map((pipeline.data?.jobs ?? []).filter((j) => !j.retried).map((j) => [j.name, j])), pipeline: pipeline.data }),
-    [pipeline.data],
-  );
-}
-
 const WAITING = ["pending", "created", "preparing", "waiting_for_resource", "scheduled"];
 
+/** A job that failed, and was not allowed to. */
+const broke = (j: S["MapJob"]) => j.status === "failed" && !j.allow_failure;
+
 /** A block's CI: failed when one of its jobs did (unless allowed to), running while one runs. */
-function blockStatus(b: Block, jobs: Map<string, Job>): string | null {
-  const mine = b.jobs.map((n) => jobs.get(n)).filter((j): j is Job => !!j);
+function blockStatus(b: Block, jobs: Jobs): string | null {
+  const mine = b.jobs.flatMap((name) => jobs.get(name) ?? []);
   if (!mine.length) return null;
-  if (mine.some((j) => j.status === "failed" && !j.allow_failure)) return "failed";
+  if (mine.some(broke)) return "failed";
   if (mine.some((j) => j.status === "running" || j.status === "canceling")) return "running";
   if (mine.some((j) => WAITING.includes(j.status))) return "pending";
   if (mine.every((j) => ["success", "skipped", "manual"].includes(j.status) || (j.status === "failed" && j.allow_failure))) return "success";

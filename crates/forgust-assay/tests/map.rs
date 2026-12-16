@@ -202,6 +202,40 @@ fn maps_a_repository() {
     assert_eq!(back.schema, forgust_assay::SCHEMA);
 }
 
+/// Forgust's own workflows: a job by its file and its key, whatever it is called, for the blocks
+/// its `paths` (else its workflow's) name.
+#[test]
+fn reads_forgusts_workflows() {
+    let dir = repo(
+        "workflows",
+        &[
+            ("Cargo.toml", "[workspace]\nmembers = [\"crates/*\"]\n\n[package]\nname = \"shop\"\n"),
+            ("crates/api/Cargo.toml", "[package]\nname = \"api\"\n"),
+            ("crates/core/Cargo.toml", "[package]\nname = \"core\"\n"),
+            ("web/package.json", "{\"name\": \"web\"}\n"),
+            (
+                ".forgust/workflows/ci.yml",
+                "name: Everything\non: [push, merge_request]\njobs:\n  test:\n    name: The tests on ${{ matrix.toolchain }}\n    matrix: { toolchain: [stable, beta] }\n    paths: [\"crates/core/**\", \"!crates/core/docs/**\"]\n    steps: [{ run: cargo test -p core }]\n  web:\n    paths: [\"web/**\"]\n    steps: [{ run: npm test }]\n  e2e-chrome:\n    steps: [{ run: npx playwright test }]\n  lint:\n    steps: [{ run: cargo clippy }]\n",
+            ),
+            (
+                ".forgust/workflows/api.yaml",
+                "on:\n  push: { paths: [\"crates/api/**\"] }\n  merge_request: { paths: [\"crates/api/**\"] }\njobs:\n  test:\n    steps: [{ run: cargo test -p api }]\n  client:\n    paths: web/**\n    steps: [{ run: npm run gen }]\n",
+            ),
+            (".forgust/workflows/broken.yml", "on: [push\njobs: {\n"),
+            (".forgust/workflows/README.md", "# Our workflows\n"),
+            ("assay.toml", "[blocks.web]\njobs = [\"e2e-*\"]\n\n[blocks.shop]\njobs = [\"lint\", \"nightly\"]\n"),
+        ],
+    );
+    let map = forgust_assay::map(&dir, &Options { people: false, ..Default::default() }).unwrap();
+    let jobs = |id: &str| map.blocks.iter().find(|b| b.id == id).unwrap_or_else(|| panic!("no {id}")).jobs.clone();
+    assert_eq!(jobs("core"), ["ci/test"], "one job, whatever its name and its matrix");
+    assert_eq!(jobs("api"), ["api/test"], "its workflow's paths, and not the other file's job of that key");
+    assert_eq!(jobs("web"), ["api/client", "ci/web", "ci/e2e-chrome"], "a job's own paths before its workflow's, then assay.toml's glob");
+    assert_eq!(jobs("shop"), ["ci/lint", "nightly"], "by its key in assay.toml; a `!` path is no path of the top folder's");
+    assert_eq!(map.blocks.iter().find(|b| b.id == "ci").unwrap().roots, [".forgust/workflows"]);
+    assert!(map.warnings.len() == 1 && map.warnings[0].starts_with(".forgust/workflows/broken.yml: invalid YAML"), "{:?}", map.warnings);
+}
+
 #[test]
 fn maps_a_folder_out_of_git() {
     let dir = repo(
@@ -296,7 +330,15 @@ fn says_what_it_reads() {
     for path in ["Cargo.toml", "web/package.json", "Dockerfile", "deploy/api.Dockerfile", "compose.yaml", ".gitlab-ci.yml"] {
         assert!(forgust_assay::reads(path), "{path}");
     }
-    for path in [".github/workflows/ci.yml", ".github/CODEOWNERS", "assay.toml", "py/pyproject.toml", "go.mod", "pnpm-workspace.yaml"] {
+    for path in [
+        ".forgust/workflows/ci.yml",
+        ".github/workflows/ci.yml",
+        ".github/CODEOWNERS",
+        "assay.toml",
+        "py/pyproject.toml",
+        "go.mod",
+        "pnpm-workspace.yaml",
+    ] {
         assert!(forgust_assay::reads(path), "{path}");
     }
     for path in [
@@ -305,6 +347,8 @@ fn says_what_it_reads() {
         "web/node_modules/x/package.json",
         "vendor/a/go.mod",
         ".github/dependabot.yml",
+        ".forgust/workflows/README.md",
+        ".forgust/workflows/old/ci.yml",
         "sub/assay.toml",
         "Dockerfile.dockerignore",
         "migrations/0001_init/Dockerfile.sql",

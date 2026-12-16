@@ -837,7 +837,7 @@ async fn each_block_has_its_coverage_and_its_findings(pool: sqlx::PgPool) {
     let base = format!("/api/v1/projects/{p}/repository/map/ci");
     assert_eq!(
         owner.ok_get(&base).await,
-        json!({ "commit": "", "coverage": null, "tests": null, "findings": null }),
+        json!({ "commit": "", "pipelines": [], "coverage": null, "tests": null, "findings": null }),
         "no map: nothing to tell"
     );
 
@@ -994,6 +994,154 @@ async fn each_block_has_its_coverage_and_its_findings(pool: sqlx::PgPool) {
     // who cannot read the code sees none of it
     let other = srv.user("mallory", false).await;
     assert_eq!(other.get(&base).await.0, 404);
+}
+
+/// Each block's jobs as they last ran: every workflow has its own pipeline, and a job runs only
+/// when its paths change. By their workflow's file and their key, whatever they are called: two
+/// workflows have a `test`, one of them a matrix with a `name:`.
+#[sqlx::test(migrator = "forgust_db::MIGRATOR")]
+async fn each_block_has_its_jobs_last_run(pool: sqlx::PgPool) {
+    let srv = TestServer::start(pool).await;
+    let owner = srv.user("olivia", false).await;
+    let (_org, _sub, p) = org_project(&owner).await;
+    let work = srv.work_dir("block-jobs");
+    must(git(&work, &["init", "-q", "-b", "main"]).await);
+    let ci = |toolchains: &str| {
+        format!(
+            "name: Everything\non: push\ndefaults: {{ image: alpine }}\njobs:\n  \
+             test:\n    name: Tests on ${{{{ matrix.toolchain }}}}\n    matrix: {{ toolchain: [{toolchains}] }}\n    paths: [\"crates/core/**\"]\n    steps: [{{ run: cargo test }}]\n  \
+             web:\n    paths: [\"web/**\"]\n    steps: [{{ run: npm test }}]\n"
+        )
+    };
+    let api = "on:\n  push: { paths: [\"crates/api/**\"] }\ndefaults: { image: alpine }\njobs:\n  test:\n    steps: [{ run: cargo test -p api }]\n";
+    let write = |path: &str, text: &str| {
+        std::fs::create_dir_all(work.join(path).parent().unwrap()).unwrap();
+        std::fs::write(work.join(path), text).unwrap();
+    };
+    write("Cargo.toml", "[workspace]\nmembers = [\"crates/*\"]\n");
+    write("crates/api/Cargo.toml", "[package]\nname = \"api\"\n");
+    write("crates/core/Cargo.toml", "[package]\nname = \"core\"\n");
+    write("web/package.json", "{\"name\": \"web\"}\n");
+    write(".forgust/workflows/ci.yml", &ci("stable, beta"));
+    write(".forgust/workflows/api.yml", api);
+    // another forge's, which runs no job here
+    write(".github/workflows/site.yml", "on:\n  push:\n    paths: [\"web/**\"]\njobs:\n  deploy:\n    runs-on: ubuntu-latest\n");
+    // a job named as its pipeline names it
+    write("assay.toml", "[blocks.web]\njobs = [\"Tests on beta\"]\n");
+    must(git(&work, &["add", "."]).await);
+    must(git(&work, &["commit", "-q", "-m", "first"]).await);
+    let url = srv.http_url("olivia", "acme/platform/api");
+    must(git(&work, &["push", "-q", &url, "main"]).await);
+    wait_jobs(&srv.state).await;
+    let first = must(git(&work, &["rev-parse", "HEAD"]).await).trim().to_string();
+
+    let admin = srv.user("root", true).await;
+    let mut maps = instance_runner(&srv, &admin, &["maps"], false).await;
+    admin.ok_put("/api/v1/admin/smart_view", json!({ "enabled": true, "image": "", "tags": ["maps"], "timeout_secs": 300 })).await;
+    owner.ok_put(&format!("/api/v1/projects/{p}/smart_view"), json!({ "enabled": true })).await;
+    run_map_job(&srv, &mut maps, &work).await;
+
+    let map = owner.ok_get(&format!("/api/v1/projects/{p}/repository/map")).await;
+    let jobs_of = |id: &str| map["map"]["blocks"].as_array().unwrap().iter().find(|b| b["id"] == id).unwrap()["jobs"].clone();
+    assert_eq!(jobs_of("api"), json!(["api/test"]), "{map}");
+    assert_eq!(jobs_of("core"), json!(["ci/test"]));
+    assert_eq!(jobs_of("web"), json!(["ci/web", "site/deploy", "Tests on beta"]));
+
+    // (workflow, commit, pipeline's status, [(block's name of the job, its name, status)])
+    let base = format!("/api/v1/projects/{p}/repository/map/ci");
+    type Run = (String, String, String, Vec<(String, String, String)>);
+    let runs = |ci: &Value| -> Vec<Run> {
+        let text = |v: &Value| v.as_str().unwrap().to_string();
+        let job = |j: &Value| (text(&j["job"]), text(&j["name"]), text(&j["status"]));
+        ci["pipelines"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|p| {
+                let mut jobs: Vec<_> = p["jobs"].as_array().unwrap().iter().map(job).collect();
+                jobs.sort();
+                (text(&p["workflow"]), text(&p["commit"]), text(&p["status"]), jobs)
+            })
+            .collect()
+    };
+    let run = |workflow: &str, commit: &str, status: &str, jobs: &[(&str, &str, &str)]| -> Run {
+        let jobs = jobs.iter().map(|(j, n, s)| (j.to_string(), n.to_string(), s.to_string())).collect();
+        (workflow.to_string(), commit.to_string(), status.to_string(), jobs)
+    };
+    let sorted = |mut r: Vec<Run>| {
+        r.sort();
+        r
+    };
+    // they wait for a runner
+    let waiting = owner.ok_get(&base).await;
+    assert_eq!(waiting["pipelines"].as_array().unwrap().len(), 2, "{waiting}");
+    assert!(runs(&waiting).iter().flat_map(|r| &r.3).all(|j| j.2 == "pending"), "{waiting}");
+
+    // the first push runs them all; the matrix's beta fails
+    let mut runner = project_runner_of(&srv, &owner, p, &[], true).await;
+    for _ in 0..4 {
+        let job = runner.next().await;
+        let ok = job.job.name != "Tests on beta";
+        job.complete(&srv, &[], if ok { Outcome::Success } else { Outcome::Failed }).await;
+    }
+    let ci_first = [
+        ("Tests on beta", "Tests on beta", "failed"),
+        ("ci/test", "Tests on beta", "failed"),
+        ("ci/test", "Tests on stable", "success"),
+        ("ci/web", "web", "success"),
+    ];
+    let now = owner.ok_get(&base).await;
+    assert_eq!(now["commit"], first.as_str());
+    assert_eq!(
+        sorted(runs(&now)),
+        [run("Everything", &first, "failed", &ci_first), run("api", &first, "success", &[("api/test", "test", "success")])],
+        "site/deploy never ran: {now}"
+    );
+    assert!(now["pipelines"][0]["jobs"][0]["duration"].is_number(), "{now}");
+
+    // a commit that changes the web alone runs its job alone: the others keep their last run
+    write("web/index.html", "<p>\n");
+    must(git(&work, &["add", "."]).await);
+    must(git(&work, &["commit", "-q", "-m", "web"]).await);
+    must(git(&work, &["push", "-q", &url, "main"]).await);
+    wait_jobs(&srv.state).await;
+    run_map_job(&srv, &mut maps, &work).await;
+    let job = runner.next().await;
+    assert_eq!(job.job.name, "web");
+    let second = job.get("CI_COMMIT_SHA").unwrap();
+    job.complete(&srv, &[], Outcome::Failed).await;
+    let now = owner.ok_get(&base).await;
+    assert_eq!(now["commit"], second.as_str());
+    let newest = runs(&now).remove(0);
+    assert_eq!(newest, run("Everything", &second, "failed", &[("ci/web", "web", "failed")]), "the newest first: {now}");
+    assert_eq!(
+        sorted(runs(&now).split_off(1)),
+        [run("Everything", &first, "failed", &ci_first[..3]), run("api", &first, "success", &[("api/test", "test", "success")])],
+        "{now}"
+    );
+
+    // the matrix loses a value: its job is no longer there, though an earlier pipeline ran it
+    write(".forgust/workflows/ci.yml", &ci("stable"));
+    write("crates/core/src/lib.rs", "pub fn run() {}\n");
+    must(git(&work, &["add", "."]).await);
+    must(git(&work, &["commit", "-q", "-m", "core"]).await);
+    must(git(&work, &["push", "-q", &url, "main"]).await);
+    wait_jobs(&srv.state).await;
+    run_map_job(&srv, &mut maps, &work).await;
+    let job = runner.next().await;
+    assert_eq!(job.job.name, "Tests on stable");
+    let third = job.get("CI_COMMIT_SHA").unwrap();
+    job.complete(&srv, &[], Outcome::Success).await;
+    let now = owner.ok_get(&base).await;
+    assert_eq!(
+        sorted(runs(&now)),
+        sorted(vec![
+            run("Everything", &third, "success", &[("ci/test", "Tests on stable", "success")]),
+            run("Everything", &second, "failed", &[("ci/web", "web", "failed")]),
+            run("api", &first, "success", &[("api/test", "test", "success")]),
+        ]),
+        "{now}"
+    );
 }
 
 /// What the test reports say of each block: a test is in the block of the file it is written in,

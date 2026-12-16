@@ -4406,7 +4406,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** What the CI says of each block of the Smart View's map (the default branch's, or a merge request's): the coverage and the tests of the newest pipeline whose reports name its files, and, for Developers and above, the default branch's open findings in them. */
+        /** What the CI says of each block of the Smart View's map (the default branch's, or a merge request's): how each of its jobs last went, the coverage and the tests of the newest pipeline whose reports name its files, and, for Developers and above, the default branch's open findings in them. */
         get: operations["map_ci"];
         put?: never;
         post?: never;
@@ -8806,7 +8806,7 @@ export interface components {
             id: string;
             /** @description The image a service runs. */
             image?: string | null;
-            /** @description The CI jobs that build or test it. */
+            /** @description The CI jobs that build or test it: a workflow's is `ci/test`, its file's name then its key. */
             jobs: string[];
             kind: components["schemas"]["MapKind"];
             /** @description Code first, then the most files. */
@@ -8870,14 +8870,20 @@ export interface components {
             title: string;
         };
         /**
-         * @description What the CI says of each block of a map: how much of its code the tests run, and what the
-         *     security scans found in it, by the files the reports name.
+         * @description What the CI says of each block of a map: how its jobs went, and by the files the reports name,
+         *     how much of its code the tests run and what the security scans found in it.
          */
         MapCi: {
             /** @description The commit of the map the blocks are read from (empty without a map). */
             commit: string;
             coverage?: components["schemas"]["MapCoverage"] | null;
             findings?: components["schemas"]["MapFindings"] | null;
+            /**
+             * @description The pipelines that last ran the blocks' jobs, the newest first. A job is in one of them:
+             *     the newest of the map's commit that has it, else the newest of its branch before it where
+             *     it went through. One that is in none has not run on the branch.
+             */
+            pipelines: components["schemas"]["MapPipeline"][];
             tests?: components["schemas"]["MapTests"] | null;
         };
         /**
@@ -8979,6 +8985,21 @@ export interface components {
             head?: string | null;
             start?: components["schemas"]["HistoryStart"] | null;
         };
+        MapJob: {
+            allow_failure: boolean;
+            /**
+             * Format: double
+             * @description Seconds spent running (so far, while running).
+             */
+            duration?: number | null;
+            /** Format: int64 */
+            id: number;
+            /** @description As the blocks name it (one of a block's `jobs`): a `matrix` makes several jobs of one. */
+            job: string;
+            /** @description As its pipeline names it. */
+            name: string;
+            status: string;
+        };
         /** @enum {string} */
         MapKind: "rust" | "node" | "python" | "go" | "docker" | "service" | "helm" | "kubernetes" | "ansible" | "terraform" | "pulumi" | "migrations" | "ci" | "docs" | "other";
         MapLanguage: {
@@ -9049,6 +9070,23 @@ export interface components {
             name: string;
             /** @description Their account, by their verified email. */
             username?: string | null;
+        };
+        /**
+         * @description A pipeline that last ran some of the blocks' jobs. Each workflow has its own, and a job runs
+         *     only when its `paths` change: so a block's jobs may have last run in several.
+         */
+        MapPipeline: {
+            /** @description Its commit: the map's, or an earlier one of its branch. */
+            commit: string;
+            /** Format: date-time */
+            created_at: string;
+            /** Format: int64 */
+            iid: number;
+            /** @description The blocks' jobs it was the last to run, in its order. */
+            jobs: components["schemas"]["MapJob"][];
+            status: string;
+            /** @description Its workflow's name. */
+            workflow: string;
         };
         /**
          * @description Someone who reviewed a block's changes: approved, reviewed or commented a merge request that

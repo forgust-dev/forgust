@@ -1,6 +1,6 @@
 //! The CI: its configuration files are one block. Its jobs say which blocks they build: those
-//! holding the paths their `rules:changes` (GitLab, and so Forgust) or their workflow's
-//! `paths` filter (GitHub, Forgejo, Gitea) name.
+//! holding the paths their own filter (Forgust's `paths`, GitLab's `rules:changes`), else their
+//! workflow's (`paths`: Forgust, GitHub, Forgejo, Gitea), names.
 
 use serde_json::{Map, Value};
 
@@ -17,9 +17,9 @@ const FILES: &[&str] = &[
     "bitbucket-pipelines.yml",
     ".circleci/config.yml",
 ];
-const DIRS: &[&str] = &[".gitlab/ci", ".github/workflows", ".forgejo/workflows", ".gitea/workflows", ".woodpecker"];
-/// The folders of workflows whose `paths` filters are read (GitHub, Forgejo, Gitea).
-const WORKFLOWS: &[&str] = &[".github/workflows", ".forgejo/workflows", ".gitea/workflows"];
+const DIRS: &[&str] = &[".forgust/workflows", ".gitlab/ci", ".github/workflows", ".forgejo/workflows", ".gitea/workflows", ".woodpecker"];
+/// The folders of workflows whose `paths` filters are read.
+const WORKFLOWS: &[&str] = &[".forgust/workflows", ".github/workflows", ".forgejo/workflows", ".gitea/workflows"];
 /// The top-level keys of a .gitlab-ci.yml that are no jobs.
 const GITLAB_GLOBALS: &[&str] = &[
     "image",
@@ -92,7 +92,7 @@ fn gitlab(cx: &mut Ctx, path: &str) {
             }
         }
         paths.extend(yaml::strings(job.get("only").and_then(|o| o.get("changes"))));
-        cx.jobs.push(Job { name: name.clone(), paths });
+        cx.jobs.push(Job { name: name.clone(), key: name.clone(), paths });
     }
 }
 
@@ -129,17 +129,24 @@ fn merge(base: &mut Value, over: Value) {
     }
 }
 
-/// The jobs of a GitHub-style workflow, `workflow/job`, with its `push` and `pull_request`
-/// paths filters.
+/// A workflow's job as its blocks name it ([`Block::jobs`](crate::Block::jobs)): `ci/test` for
+/// `test` in `.forgust/workflows/ci.yml`. By its key, not what it is called: its `name:` may be
+/// a sentence, its `matrix` many jobs, and two workflows may each have a `test`.
+pub fn workflow_job(file: &str, key: &str) -> String {
+    format!("{}/{key}", file_name(file).trim_end_matches(".yml").trim_end_matches(".yaml"))
+}
+
+/// The jobs of a workflow, each with its own `paths` (Forgust's may have some), else those of
+/// the pushes and merge requests the workflow runs for.
 fn workflow(cx: &mut Ctx, path: &str) {
     let Some(doc) = load(cx, path) else { return };
     let on = doc.get("on");
-    let paths: Vec<String> = ["push", "pull_request", "pull_request_target"]
+    let paths: Vec<String> = ["push", "merge_request", "pull_request", "pull_request_target"]
         .iter()
         .flat_map(|e| yaml::strings(on.and_then(|o| o.get(*e)).and_then(|e| e.get("paths"))))
         .collect();
-    let stem = file_name(path).trim_end_matches(".yml").trim_end_matches(".yaml");
-    for id in doc.get("jobs").and_then(Value::as_object).into_iter().flat_map(|j| j.keys()) {
-        cx.jobs.push(Job { name: format!("{stem}/{id}"), paths: paths.clone() });
+    for (key, job) in doc.get("jobs").and_then(Value::as_object).into_iter().flatten() {
+        let own = yaml::strings(job.get("paths"));
+        cx.jobs.push(Job { name: workflow_job(path, key), key: key.clone(), paths: if own.is_empty() { paths.clone() } else { own } });
     }
 }

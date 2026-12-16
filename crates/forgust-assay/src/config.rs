@@ -49,7 +49,8 @@ pub struct BlockConfig {
     /// People to ask about it, on top of those its history gives: `@user` or an address.
     #[serde(default)]
     pub referents: Vec<String>,
-    /// Its CI jobs, by name or glob (`web-*`), on top of those found from their paths.
+    /// Its CI jobs, by name or glob (`web-*`; a workflow's as `ci/web-*` too), on top of those
+    /// found from their paths.
     #[serde(default)]
     pub jobs: Vec<String>,
 }

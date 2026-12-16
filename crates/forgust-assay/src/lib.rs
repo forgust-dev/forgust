@@ -36,6 +36,7 @@ use std::collections::{HashMap, HashSet};
 use std::path::Path;
 
 pub use config::{BlockConfig, Config, FILE as CONFIG_FILE, LinkConfig, PeopleConfig};
+pub use detect::ci::workflow_job;
 use detect::{Job, To, literal_prefix};
 pub use files::{Patterns, excluded_by_default};
 pub use history::{
@@ -475,7 +476,8 @@ fn languages(files: &[&str]) -> Vec<Language> {
 fn assign_jobs(blocks: &mut [Block], jobs: &[Job], config: &Config) {
     for job in jobs {
         let mut ids: Vec<String> = Vec::new();
-        for p in job.paths.iter().map(|p| literal_prefix(p)).filter(|p| !p.is_empty()) {
+        // a `!pattern` leaves files out: it names no block the job is for
+        for p in job.paths.iter().filter(|p| !p.starts_with('!')).map(|p| literal_prefix(p)).filter(|p| !p.is_empty()) {
             ids.extend(within(blocks, &p, true));
         }
         for b in blocks.iter_mut().filter(|b| ids.contains(&b.id)) {
@@ -486,14 +488,22 @@ fn assign_jobs(blocks: &mut [Block], jobs: &[Job], config: &Config) {
     }
     for b in blocks.iter_mut() {
         let Some(patterns) = config.blocks.get(&b.id).map(|c| &c.jobs).filter(|j| !j.is_empty()) else { continue };
-        let globs: Vec<globset::GlobMatcher> =
-            patterns.iter().filter_map(|p| globset::Glob::new(p).ok()).map(|g| g.compile_matcher()).collect();
-        let mut names: Vec<&str> = jobs.iter().map(|j| j.name.as_str()).filter(|n| globs.iter().any(|g| g.is_match(n))).collect();
-        // a plain name stands for a job even when the CI could not be read (includes)
-        names.extend(patterns.iter().map(String::as_str).filter(|p| !p.contains(['*', '?', '[', '{'])));
-        for n in names {
-            if !b.jobs.iter().any(|j| j == n) {
-                b.jobs.push(n.to_string());
+        for p in patterns {
+            let glob = globset::Glob::new(p).ok().map(|g| g.compile_matcher());
+            // a workflow's job by its key alone too: `e2e-*` for `ci/e2e-chrome`
+            let mut names: Vec<&str> = jobs
+                .iter()
+                .filter(|j| glob.as_ref().is_some_and(|g| g.is_match(&j.name) || g.is_match(&j.key)))
+                .map(|j| j.name.as_str())
+                .collect();
+            // a plain name stands for a job even when the CI could not be read (includes)
+            if names.is_empty() && !p.contains(['*', '?', '[', '{']) {
+                names.push(p);
+            }
+            for n in names {
+                if !b.jobs.iter().any(|j| j == n) {
+                    b.jobs.push(n.to_string());
+                }
             }
         }
     }
