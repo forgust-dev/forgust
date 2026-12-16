@@ -18,7 +18,7 @@ import { columns, HBar, hsVar, htmlText, remeasure, useCharWidth, useHScroll, us
 import { Markdown, Outline } from "../../components/Markdown";
 import { SignatureBadge, useSignatures } from "./Signatures";
 import { EDITORS } from "./editors";
-import { BlockFaces, BlockMark } from "./blockMark";
+import { BlockFaces, ChipName } from "./blockMark";
 import { blockTitle, whoKnows } from "./blocks";
 import { commitPending, useFilesTree, useLastCommits, useTreeRows, type TreeRow } from "./filesTree";
 
@@ -150,15 +150,13 @@ function BlockChip({ ctx, path }: { ctx: Ctx; path: string }) {
   const b = q.data?.block;
   if (!b) return null;
   const who = whoKnows(b, 2);
-  const name = blockTitle(b);
   return (
     <Link
       className="block-chip"
       to={`${ctx.web}/-/smart_view${qs({ block: b.id })}`}
-      title={`In the block ${name}${b.description ? `: ${b.description}` : ""}${who.length ? `. Ask ${who.join(" or ")}` : ""}`}
+      title={`In the block ${blockTitle(b)}${b.description ? `: ${b.description}` : ""}${who.length ? `. Ask ${who.join(" or ")}` : ""}`}
     >
-      <BlockMark b={b} />
-      <span className="block-chip-name">{name}</span>
+      <ChipName b={b} />
       <BlockFaces b={b} max={2} links={false} />
     </Link>
   );

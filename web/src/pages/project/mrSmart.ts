@@ -1,6 +1,6 @@
 import { plural, type S } from "../../api/client";
 import { LINK_VERB, experts } from "./blocks";
-import { chapterTitle } from "./mapHistory";
+import { blank, chapterTitle } from "./mapHistory";
 
 // What a merge request does to the blocks of the Smart View, read from its `blocks` answer: what may
 // break, what it says first, and the drawing its page makes of it (what it changes on one side, who
@@ -8,7 +8,8 @@ import { chapterTitle } from "./mapHistory";
 
 type Block = S["MapBlock"];
 
-export type MrSmart = {
+/** What its answer says, at hand. */
+type Answer = {
   /** The blocks it changes, the most changed first. */
   changed: S["MrBlock"][];
   /** What it changes to the map; none when its architecture stays as it is. */
@@ -25,9 +26,8 @@ export type MrSmart = {
   approved: Set<string>;
   asked: Set<string>;
 };
-
-/** A block known by its id alone. */
-const bare = (id: string, name = id): Block => ({ id, name, kind: "other", files: 0, configured: false, jobs: [], languages: [], manifests: [], owners: [], people: [], reviewers: [], roots: [] });
+/** What it says, and the drawing its page makes of it. */
+export type MrSmart = Answer & Drawing;
 
 /** The ids `changes` names, whatever it says of them. */
 const named = (c: S["MapChanges"]) => [
@@ -55,30 +55,31 @@ export function needsMap(mb: S["MrBlocks"] | undefined): boolean {
 }
 
 /** Reads a merge request's blocks, with the map's when `needsMap`. */
-export function readSmart(m: Pick<S["MrDetail"], "state" | "source_branch" | "approvals" | "reviewers">, mb: S["MrBlocks"], map?: S["RepoMap"] | null): MrSmart {
+export function readSmart(m: Pick<S["MrDetail"], "state" | "source_branch" | "approvals" | "reviewers">, mb: S["MrBlocks"], map?: Pick<S["RepoMap"], "ref" | "blocks" | "config_error"> | null): MrSmart {
   const byId = new Map([...(map?.blocks ?? []), ...described(mb)].map((b) => [b.id, b]));
   // its own error: the map of its head, not the default branch's, which stands in until there is one
   const error = (m.state === "opened" && map?.ref === m.source_branch && map.config_error) || undefined;
-  return {
+  const s: Answer = {
     changed: mb.blocks,
     changes: error ? undefined : (mb.changes ?? undefined),
-    at: (id) => byId.get(id) ?? bare(id),
+    at: (id) => byId.get(id) ?? blank({ id, name: id, kind: "other" }),
     open: m.state === "opened",
     error,
     asks: new Map(mb.readers.map((r) => [r.block.id, r.suggested_reviewers])),
     approved: new Set(m.approvals.map((a) => a.username.toLowerCase())),
     asked: new Set(m.reviewers.map((r) => r.username.toLowerCase())),
   };
+  return { ...s, ...drawing(s) };
 }
 
 /** Who approved it among those who know one of these blocks: their word is the check, the alert goes. */
-function okBy(s: MrSmart, blocks: Block[]): string | undefined {
+function okBy(s: Answer, blocks: Block[]): string | undefined {
   for (const b of blocks) for (const p of experts(b, 99)) if (p.username && s.approved.has(p.username.toLowerCase())) return p.username;
   return undefined;
 }
 
 /** The block a path is in, among those it changes: the one whose root holds it the deepest. */
-function blockOf(s: MrSmart, path: string): Block | undefined {
+function blockOf(s: Answer, path: string): Block | undefined {
   let best: [Block, number] | undefined;
   for (const { block: b } of s.changed)
     for (const r of b.roots) {
@@ -90,25 +91,15 @@ function blockOf(s: MrSmart, path: string): Block | undefined {
 
 /** Whether a contract's change takes something from who reads it: its file, or an element. */
 const takesAway = (k: S["MapContractChange"]) => k.how === "removed" || k.removed.length + k.more_removed > 0;
-/** The blocks that read a contract and that it does not change too: there, nobody would look. */
-const outside = (s: MrSmart, k: S["MapContractChange"]) => k.readers.filter((id) => !s.changed.some((x) => x.block.id === id));
 
 /** What deletes rows or columns of data: a revert brings back the table, empty. Not a table made
  *  again, whose rows its migration may copy. */
 const DELETES: ReadonlySet<S["MapDbWhat"]> = new Set(["drop_table", "delete_rows", "drop_column"]);
 const deleted = (g: S["MapMigrationsChange"]) => [...new Set(g.done.filter((d) => DELETES.has(d.what)).map((d) => d.name))];
-/** Who knows a database: its block's, then that of the block that runs its migrations. */
-const keepers = (s: MrSmart, g: S["MapMigrationsChange"]) => [...[blockOf(s, g.path)].filter((b) => !!b), ...g.readers.map(s.at)];
 
 /** What an open merge request may do that its checks do not see: `break` a block that reads what it
  *  removes, delete `data`. Gone once somebody who knows the block approved it. */
 export type Alert = { kind: "break"; blocks: Block[] } | { kind: "data" };
-export function alerts(s: MrSmart): Alert[] {
-  if (!s.open || !s.changes) return [];
-  const risky = [...new Set(s.changes.contracts.filter(takesAway).flatMap((k) => outside(s, k)))].map(s.at).filter((b) => !okBy(s, [b]));
-  const data = s.changes.migrations.some((g) => deleted(g).length > 0 && !okBy(s, keepers(s, g)));
-  return [...(risky.length ? [{ kind: "break" as const, blocks: risky }] : []), ...(data ? [{ kind: "data" as const }] : [])];
-}
 
 /** What a merge request does to the map in a few words: its alerts first, then the blocks that come
  *  and go; without any, what it changes. */
@@ -123,23 +114,22 @@ export function facts(s: MrSmart): Fact[] {
   if (s.error) return [{ kind: "config" }];
   const c = s.changes;
   if (!c) return [];
-  const out: Fact[] = alerts(s);
+  const out: Fact[] = [...s.alerts];
   if (c.blocks_removed.length) out.push({ kind: "removes", blocks: c.blocks_removed });
   if (c.blocks_added.length) out.push({ kind: "adds", blocks: c.blocks_added });
   if (out.length) return out;
-  const apis = c.contracts.length;
-  const verb = apis && c.contracts.every((k) => k.how === "added") ? "Adds" : apis && c.contracts.every((k) => k.how === "removed") ? "Removes" : "Changes";
-  const an = `${verb} ${apis === 1 ? "an API" : plural(apis, "API")}`;
+  const apis = c.contracts;
   const db = c.migrations.length > 0;
-  if (apis && db) return [{ kind: "changes", words: verb === "Changes" ? `${an} and the database` : `${an}, changes the database` }];
-  if (apis) return [{ kind: "changes", words: an }];
+  if (apis.length) {
+    const all = (how: S["MapContractChange"]["how"]) => apis.every((k) => k.how === how);
+    const verb = all("added") ? "Adds" : all("removed") ? "Removes" : "Changes";
+    const an = `${verb} ${apis.length === 1 ? "an API" : plural(apis.length, "API")}`;
+    return [{ kind: "changes", words: !db ? an : verb === "Changes" ? `${an} and the database` : `${an}, changes the database` }];
+  }
   if (db) return [{ kind: "changes", words: "Changes the database" }];
   if (c.blocks_renamed.length) return [{ kind: "renames", blocks: c.blocks_renamed.map((r) => s.at(r.to.id)) }];
-  for (const [links, when] of [
-    [c.links_added, "now"],
-    [c.links_removed, "no longer"],
-  ] as const)
-    if (links.length) return [{ kind: "link", from: s.at(links[0].from), verb: `${when} ${LINK_VERB[links[0].kind]}`, to: s.at(links[0].to) }];
+  const l = c.links_added[0] ?? c.links_removed[0];
+  if (l) return [{ kind: "link", from: s.at(l.from), verb: `${c.links_added.length ? "now" : "no longer"} ${LINK_VERB[l.kind]}`, to: s.at(l.to) }];
   return c.blocks_changed.length ? [{ kind: "becomes", blocks: c.blocks_changed.map((x) => x.block) }] : [];
 }
 
@@ -172,48 +162,51 @@ export type Target = {
   ok?: string;
   state?: "new" | "gone";
 };
+/** A block it may break: it reads what goes, and nobody who knows it approved. */
+export type AtRisk = Target & { block: Block };
+export const mayBreak = (t: Target): t is AtRisk => !!t.block && t.tone === "warn";
 /** What holds together: its files on one side, what they reach on the other, and the wires between. */
-export type Group = { key: string; rank: number; sources: Source[]; targets: Target[]; wires: { part: string; target: string; tone: WireTone }[] };
+export type Group = { key: string; sources: Source[]; targets: Target[]; wires: { part: string; target: string; tone: WireTone }[] };
 /** A file it changes that reaches nobody else. */
 export type Rest = { part: Part; block?: Block; isNew: boolean };
 /** A block that comes or goes with no link to tell it by, or that becomes something else: renamed,
  *  of another kind or role. */
 export type Alone = { key: string; block: Block; state?: "new" | "gone"; renamed?: string; before?: S["BlockChange"] };
 /** The drawing: what reaches something, what needs care first; what reaches nobody else; the
- *  blocks on their own. */
-export type Drawing = { groups: Group[]; rest: Rest[]; alone: Alone[] };
+ *  blocks on their own; and what it warns of. */
+type Drawing = { groups: Group[]; rest: Rest[]; alone: Alone[]; alerts: Alert[] };
+/** The blocks tied to others in it, by id (a file of no block, by its path). */
+export const tied = (groups: Group[]) => groups.flatMap((g) => [...g.sources.map((x) => x.key), ...g.targets.flatMap((t) => (t.block ? [t.block.id] : []))]);
 
 /** The migrations already there that it changes or removes: a database that ran them does not see it. */
 export const rewrites = (g?: S["MapMigrationsChange"]) => !!g && g.edited.length + g.removed.length + g.more_edited + g.more_removed > 0;
 
-export function drawing(s: MrSmart): Drawing {
+/** What comes first in the drawing: what needs care, then what goes. */
+const FIRST: WireTone[] = ["warn", "gone", "ok", "none"];
+
+function drawing(s: Answer): Drawing {
   const c = s.changes;
-  if (!c) return { groups: [], rest: [], alone: [] };
-  const isNew = new Set(c.blocks_added.map((b) => b.id));
-  const isGone = new Set(c.blocks_removed.map((b) => b.id));
-  type Wire = { source: string; part: Part; target: Target; tone: WireTone; rank: number };
+  if (!c) return { groups: [], rest: [], alone: [], alerts: [] };
+  const ids = (blocks: Block[]) => new Set(blocks.map((b) => b.id));
+  const [isNew, isGone, mine] = [ids(c.blocks_added), ids(c.blocks_removed), ids(s.changed.map((x) => x.block))];
+  /** From a file of a block (or of none) to what it reaches. */
+  type Wire = { block?: Block; part: Part; target: Target; tone: WireTone };
   const wires: Wire[] = [];
   const rest: Rest[] = [];
   const quiet = (part: Part, block?: Block) => rest.push({ part, block, isNew: !!block && isNew.has(block.id) });
-  const blocks = new Map<string, Block | undefined>();
   const targets = new Map<string, Target>();
   const reach = (t: Target) => targets.get(t.key) ?? (targets.set(t.key, t), t);
-  const source = (b: Block | undefined, path: string) => {
-    const key = b?.id ?? path;
-    blocks.set(key, b);
-    return key;
-  };
 
   for (const k of c.contracts) {
     const owner = blockOf(s, k.path);
-    const part: Part = { key: k.path, path: k.path, contract: k, along: k.readers.filter((id) => id !== owner?.id && s.changed.some((x) => x.block.id === id)).map(s.at) };
-    const ids = outside(s, k).filter((id) => id !== owner?.id);
-    if (!ids.length) quiet(part, owner);
-    for (const id of ids) {
-      const block = s.at(id);
+    const part: Part = { key: k.path, path: k.path, contract: k, along: k.readers.filter((id) => id !== owner?.id && mine.has(id)).map(s.at) };
+    // who reads it and that it does not change too: there, nobody would look
+    const readers = k.readers.filter((id) => !mine.has(id)).map(s.at);
+    if (!readers.length) quiet(part, owner);
+    for (const block of readers) {
       const risk = s.open && takesAway(k);
       const ok = risk ? okBy(s, [block]) : undefined;
-      const t = reach({ key: `reads ${id}`, block, verb: "", tone: "none", reads: { paths: [], risk: false } });
+      const t = reach({ key: `reads ${block.id}`, block, verb: "", tone: "none", reads: { paths: [], risk: false } });
       const was = t.reads!;
       if (risk && !was.risk) t.reads = { paths: [k.path], risk: true };
       else if (risk === was.risk) was.paths.push(k.path);
@@ -221,20 +214,21 @@ export function drawing(s: MrSmart): Drawing {
         t.ok = ok;
         if (!ok) [t.verb, t.tone] = ["may break", "warn"];
       }
-      wires.push({ source: source(owner, k.path), part, target: t, tone: risk && !ok ? "warn" : "none", rank: risk && !ok ? 0 : 4 });
+      wires.push({ block: owner, part, target: t, tone: risk && !ok ? "warn" : "none" });
     }
   }
   for (const g of c.migrations) {
     const owner = blockOf(s, g.path);
     const part: Part = { key: g.path, path: g.path, database: g, along: [] };
-    const tables = s.open ? deleted(g) : [];
-    if (!tables.length) {
+    const data = s.open ? deleted(g) : [];
+    if (!data.length) {
       quiet(part, owner);
       continue;
     }
-    const ok = okBy(s, keepers(s, g));
+    // who knows a database: its block's, then those of the block that runs its migrations
+    const ok = okBy(s, [...(owner ? [owner] : []), ...g.readers.map(s.at)]);
     const tone = ok ? "none" : "warn";
-    wires.push({ source: source(owner, g.path), part, target: reach({ key: `data ${g.path}`, verb: "deletes", tone, data: tables, ok }), tone, rank: ok ? 4 : 1 });
+    wires.push({ block: owner, part, target: reach({ key: `data ${g.path}`, verb: "deletes", tone, data, ok }), tone });
   }
   // a file that says several links tells them together
   const files = new Map<string, Part>();
@@ -254,29 +248,31 @@ export function drawing(s: MrSmart): Drawing {
       part.links!.push({ to, gone });
       const tone = gone ? "gone" : "ok";
       const target = reach({ key: `${tone} ${l.to}`, block: to, verb: `${gone ? "no longer" : "now"} ${LINK_VERB[l.kind]}`, tone, state: isNew.has(l.to) ? "new" : isGone.has(l.to) ? "gone" : undefined });
-      wires.push({ source: source(s.at(l.from), l.via), part, target, tone, rank: gone ? 2 : 3 });
+      wires.push({ block: s.at(l.from), part, target, tone });
     }
 
   // what is tied, by a block or by what it reaches, is one group
+  const from = (w: Wire) => w.block?.id ?? w.part.path;
   const groupOf = new Map<string, string>();
   const root = (k: string): string => {
     const up = groupOf.get(k) ?? k;
     return up === k ? k : root(up);
   };
-  for (const w of wires) groupOf.set(root(`s ${w.source}`), root(`t ${w.target.key}`));
+  for (const w of wires) groupOf.set(root(`s ${from(w)}`), root(`t ${w.target.key}`));
   const groups = new Map<string, Group>();
-  for (const w of [...wires].sort((a, b) => a.rank - b.rank)) {
+  for (const w of [...wires].sort((a, b) => FIRST.indexOf(a.tone) - FIRST.indexOf(b.tone))) {
     const key = root(`t ${w.target.key}`);
-    const g = groups.get(key) ?? { key, rank: w.rank, sources: [], targets: [], wires: [] };
+    const g = groups.get(key) ?? { key, sources: [], targets: [], wires: [] };
     groups.set(key, g);
-    let from = g.sources.find((x) => x.key === w.source);
-    if (!from) g.sources.push((from = { key: w.source, block: blocks.get(w.source), isNew: isNew.has(w.source), parts: [] }));
-    if (!from.parts.includes(w.part)) from.parts.push(w.part);
+    const id = from(w);
+    let source = g.sources.find((x) => x.key === id);
+    if (!source) g.sources.push((source = { key: id, block: w.block, isNew: isNew.has(id), parts: [] }));
+    if (!source.parts.includes(w.part)) source.parts.push(w.part);
     if (!g.targets.includes(w.target)) g.targets.push(w.target);
     g.wires.push({ part: w.part.key, target: w.target.key, tone: w.tone });
   }
 
-  const drawn = new Set([...groups.values()].flatMap((g) => [...g.sources.map((x) => x.key), ...g.targets.flatMap((t) => (t.block ? [t.block.id] : []))]));
+  const drawn = new Set(tied([...groups.values()]));
   const told = new Set(rest.flatMap((r) => (r.block ? [r.block.id] : [])));
   const alone: Alone[] = [
     ...c.blocks_removed.filter((b) => !drawn.has(b.id)).map((b) => ({ key: b.id, block: b, state: "gone" as const })),
@@ -284,7 +280,13 @@ export function drawing(s: MrSmart): Drawing {
     ...c.blocks_renamed.map((r) => ({ key: `renamed ${r.to.id}`, block: s.at(r.to.id), renamed: chapterTitle(r.from) })),
     ...c.blocks_changed.map((x) => ({ key: `changed ${x.block.id}`, block: x.block, before: x })),
   ];
-  return { groups: [...groups.values()].sort((a, b) => a.rank - b.rank), rest, alone };
+  // what needs care, as its files say it
+  const warned = wires.flatMap((w) => (w.tone === "warn" ? [w.target] : []));
+  const risky = [...new Set(warned.flatMap((t) => t.block ?? []))];
+  const alerts: Alert[] = [];
+  if (risky.length) alerts.push({ kind: "break", blocks: risky });
+  if (warned.some((t) => t.data)) alerts.push({ kind: "data" });
+  return { groups: [...groups.values()], rest, alone, alerts };
 }
 
 /** Who the details panel offers to ask: the owners of its files where CODEOWNERS names some (their
@@ -292,13 +294,15 @@ export function drawing(s: MrSmart): Drawing {
 export const offered = (mb: S["MrBlocks"] | undefined, co: S["CodeOwners"] | undefined): { owners: boolean; people: S["UserBrief"][] } =>
   co?.sections.some((x) => x.owners.length > 0) ? { owners: true, people: co.suggested_reviewers } : { owners: false, people: mb?.suggested_reviewers ?? [] };
 
+/** Who could be asked about a block it may break, and is not yet (the answer that suggests them comes
+ *  after the one that says so). */
+const askable = (s: MrSmart, b: Block) => (s.asks.get(b.id) ?? []).filter((u) => !s.asked.has(u.username.toLowerCase()));
+
 /** Who to name for each block it may break, beside the button that asks them: a person once, not
- *  those the details panel offers (`already`, by id), nor who is asked by now (the answer that
- *  suggests them comes after the one that says so). */
-export function asksFor(s: MrSmart, d: Drawing, already: Iterable<number>): Map<string, S["UserBrief"][]> {
+ *  those the details panel offers (`already`, by id). */
+export function asksFor(s: MrSmart, already: Iterable<number>): Map<string, S["UserBrief"][]> {
   const seen = new Set(already);
-  const free = (u: S["UserBrief"]) => !s.asked.has(u.username.toLowerCase()) && !seen.has(u.id) && !!seen.add(u.id);
-  return new Map(d.groups.flatMap((g) => g.targets).flatMap((t) => (t.reads?.risk && !t.ok && t.block ? [[t.key, (s.asks.get(t.block.id) ?? []).filter(free)]] : [])));
+  return new Map(s.groups.flatMap((g) => g.targets.filter(mayBreak)).map((t) => [t.key, askable(s, t.block).filter((u) => !seen.has(u.id) && !!seen.add(u.id))]));
 }
 
 /** Who knows a block and is asked to review already: one of them is enough. */

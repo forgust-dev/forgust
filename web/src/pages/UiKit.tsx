@@ -12,10 +12,9 @@ import { DecisionRow } from "./project/decisions";
 import { ColumnChart, Distribution, Gantt, LineChart, Timeline, percent, span } from "../components/charts";
 import * as charts from "../components/charts";
 import { ActivityCard, InstallCard } from "./project/Overview";
-import { BlockFaces, BlockMark, BlockName } from "./project/blockMark";
-import { blockTitle } from "./project/blocks";
+import { BlockFaces, BlockName, ChipName } from "./project/blockMark";
 import { Ask, MapCard } from "./project/MrSmartCard";
-import { drawing, type MrSmart } from "./project/mrSmart";
+import { readSmart } from "./project/mrSmart";
 import { bytes, type S } from "../api/client";
 
 /** The Install card's commands: one verified by the project's own address, one by the address
@@ -122,25 +121,27 @@ const SHOP_WEB = block("web", "Storefront", "node", ["Carol Diaz"], { role: "web
 const SHOP_WORKER = block("worker", "Order worker", "go", ["Dave Okafor"]);
 const SHOP_MAIL = block("mail", "mail", "service", [], { role: "mail" });
 /** A merge request that takes a route away, drops a table, and ties a block to another one. */
-const MR_SMART: MrSmart = {
-  changed: [SHOP_API, SHOP_WORKER].map((b) => ({ block: b, files: 2 })),
-  changes: {
-    blocks_added: [],
-    blocks_changed: [],
-    blocks_removed: [],
-    blocks_renamed: [],
-    links_added: [{ from: "worker", to: "mail", kind: "connects", via: "compose.yml", inferred: false }],
-    links_removed: [],
-    contracts: [{ path: "api/openapi.yaml", kind: "openapi", how: "changed", readers: ["web"], removed: [{ kind: "operation", name: "GET /carts/{id}" }], added: [{ kind: "operation", name: "POST /refunds" }], more_removed: 0, more_added: 0 }],
-    migrations: [{ path: "api/migrations", how: "changed", readers: ["api"], done: [{ what: "drop_table", name: "carts", takes_away: true }], more: 0, unread: 0, added: [], edited: [], removed: [], more_edited: 0, more_removed: 0 }],
+const MR_SMART = readSmart(
+  { state: "opened", source_branch: "refunds", approvals: [], reviewers: [] },
+  {
+    commit: "",
+    blocks: [SHOP_API, SHOP_WORKER].map((b) => ({ block: b, files: 2 })),
+    unassigned: 0,
+    suggested_reviewers: [],
+    readers: [{ block: SHOP_WEB, suggested_reviewers: [] }],
+    changes: {
+      blocks_added: [],
+      blocks_changed: [],
+      blocks_removed: [],
+      blocks_renamed: [],
+      links_added: [{ from: "worker", to: "mail", kind: "connects", via: "compose.yml", inferred: false }],
+      links_removed: [],
+      contracts: [{ path: "api/openapi.yaml", kind: "openapi", how: "changed", readers: ["web"], removed: [{ kind: "operation", name: "GET /carts/{id}" }], added: [{ kind: "operation", name: "POST /refunds" }], more_removed: 0, more_added: 0 }],
+      migrations: [{ path: "api/migrations", how: "changed", readers: ["api"], done: [{ what: "drop_table", name: "carts", takes_away: true }], more: 0, unread: 0, added: [], edited: [], removed: [], more_edited: 0, more_removed: 0 }],
+    },
   },
-  at: (id) => [SHOP_API, SHOP_WEB, SHOP_WORKER, SHOP_MAIL].find((b) => b.id === id)!,
-  open: true,
-  asks: new Map(),
-  approved: new Set(),
-  asked: new Set(),
-};
-const MR_DRAWING = drawing(MR_SMART);
+  { ref: "refunds", blocks: [SHOP_MAIL] },
+);
 
 /** something copied, as its button shows it: idle, copied, refused */
 const COPY_STATES: Copied[] = [null, "copied", "failed"];
@@ -481,14 +482,12 @@ export function UiKit() {
             <BlockName b={SHOP_API} to="#ui" />
             <span className="block-line">
               <a className="block-chip" href="#ui">
-                <BlockMark b={SHOP_WEB} />
-                <span className="block-chip-name">{blockTitle(SHOP_WEB)}</span>
+                <ChipName b={SHOP_WEB} />
               </a>
               <BlockFaces b={SHOP_WEB} max={2} />
             </span>
             <a className="block-chip" href="#ui">
-              <BlockMark b={SHOP_API} />
-              <span className="block-chip-name">{blockTitle(SHOP_API)}</span>
+              <ChipName b={SHOP_API} />
               <BlockFaces b={SHOP_API} max={2} links={false} />
             </a>
           </div>
@@ -497,7 +496,7 @@ export function UiKit() {
             <Ring done={3} total={3} title="3 of 3 checks pass" />
             <Ring done={3} total={3} care title="3 of 3 checks pass" />
           </div>
-          <MapCard s={MR_SMART} d={MR_DRAWING} to={() => "#ui"} ask={() => <Ask who={[{ id: 1, username: "carol", name: "Carol Diaz" }]} waited={[]} onAsk={() => {}} />} />
+          <MapCard s={MR_SMART} to={() => "#ui"} ask={() => <Ask who={[{ id: 1, username: "carol", name: "Carol Diaz" }]} waited={[]} onAsk={() => {}} />} />
         </div>
       </Section>
 

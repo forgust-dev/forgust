@@ -75,6 +75,10 @@ export function kindName(b: Block): string {
 /** The same with its role: `Service · cache`. */
 export const kindAndRole = (b: Block) => `${kindName(b)}${b.role ? ` · ${ROLE[b.role]}` : ""}`;
 
+/** What a block was before a merge request made it something else: of another kind, else of another
+ *  role; none when it had no role. */
+export const kindBefore = (x: S["BlockChange"]): string | undefined => (x.block.kind !== x.kind_before ? KIND[x.kind_before][0] : x.role_before ? ROLE[x.role_before] : undefined);
+
 /** A service whose image has no logo here: what it does. */
 const ROLE_ICON: Record<S["MapRole"], LucideIcon> = {
   web: AppWindow,
@@ -193,6 +197,14 @@ function Logo({ brand, k }: { brand: Brand; k: CSSProperties }) {
     </svg>
   );
 }
+
+/** What a block's chip (`.block-chip`) holds: its mark and its name. */
+export const ChipName = ({ b }: { b: Block }) => (
+  <>
+    <BlockMark b={b} />
+    <span className="block-chip-name">{blockTitle(b)}</span>
+  </>
+);
 
 /** A block in a sentence or a list: its mark and its name, leading to it in the Smart View (`to`). */
 export function BlockName({ b, to }: { b: Block; to?: string }) {

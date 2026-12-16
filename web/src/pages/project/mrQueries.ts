@@ -37,6 +37,12 @@ export function useMrAct(ctx: Ctx, iid: number) {
   });
 }
 
+/** Asks people to review it, beside those who are asked already. */
+export function useAskToReview(ctx: Ctx, m: S["MrDetail"], said = "Asked to review") {
+  const act = useMrAct(ctx, m.iid);
+  return (who: S["UserBrief"][]) => act(() => api.put(`/projects/${ctx.p.id}/merge_requests/${m.iid}`, { reviewer_ids: [...m.reviewers, ...who].map((u) => u.id) }), said);
+}
+
 /** The map a merge request is told on, and how the job that makes its own goes. Not under "mr": a
  *  comment does not download it again, a map that comes in does. */
 const mrMap = (ctx: Ctx, iid: number) =>
