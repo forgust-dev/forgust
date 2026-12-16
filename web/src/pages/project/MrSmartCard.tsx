@@ -493,7 +493,7 @@ function Wires({ g }: { g: Group }) {
         }
       } else {
         for (const w of g.wires) {
-          const [a, b] = [part.get(w.part), target.get(w.target) ?? target.get("more")];
+          const [a, b] = [part.get(w.part.key), target.get(w.target.key) ?? target.get("more")];
           if (!a || !b) continue;
           const [from, to] = [a.getBoundingClientRect(), b.getBoundingClientRect()];
           const [x1, y1] = [from.right - box.left, from.top - box.top + (a.classList.contains("map-tile") ? TILE_MID : FILE_MID)];

@@ -165,8 +165,10 @@ export type Target = {
 /** A block it may break: it reads what goes, and nobody who knows it approved. */
 export type AtRisk = Target & { block: Block };
 export const mayBreak = (t: Target): t is AtRisk => !!t.block && t.tone === "warn";
+/** From a file it changes, a block's or of none, to what it reaches. */
+export type Wire = { block?: Block; part: Part; target: Target; tone: WireTone };
 /** What holds together: its files on one side, what they reach on the other, and the wires between. */
-export type Group = { key: string; sources: Source[]; targets: Target[]; wires: { part: string; target: string; tone: WireTone }[] };
+export type Group = { key: string; sources: Source[]; targets: Target[]; wires: Wire[] };
 /** A file it changes that reaches nobody else. */
 export type Rest = { part: Part; block?: Block; isNew: boolean };
 /** A block that comes or goes with no link to tell it by, or that becomes something else: renamed,
@@ -189,8 +191,6 @@ function drawing(s: Answer): Drawing {
   if (!c) return { groups: [], rest: [], alone: [], alerts: [] };
   const ids = (blocks: Block[]) => new Set(blocks.map((b) => b.id));
   const [isNew, isGone, mine] = [ids(c.blocks_added), ids(c.blocks_removed), ids(s.changed.map((x) => x.block))];
-  /** From a file of a block (or of none) to what it reaches. */
-  type Wire = { block?: Block; part: Part; target: Target; tone: WireTone };
   const wires: Wire[] = [];
   const rest: Rest[] = [];
   const quiet = (part: Part, block?: Block) => rest.push({ part, block, isNew: !!block && isNew.has(block.id) });
@@ -273,7 +273,7 @@ function drawing(s: Answer): Drawing {
     if (!source) g.sources.push((source = { key: id, block: w.block, isNew: isNew.has(id), parts: [] }));
     if (!source.parts.includes(w.part)) source.parts.push(w.part);
     if (!g.targets.includes(w.target)) g.targets.push(w.target);
-    g.wires.push({ part: w.part.key, target: w.target.key, tone: w.tone });
+    g.wires.push(w);
   }
 
   const drawn = new Set(tied([...groups.values()]));
