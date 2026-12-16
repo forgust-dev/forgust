@@ -931,6 +931,31 @@ async fn job_definitions_are_stored_once(pool: sqlx::PgPool) {
         assert_eq!(greeting, Some("hello"), "{}", b.name);
     }
 
+    // a new commit adds no definition either: its jobs check it out all the same
+    push_files(&f.srv, &f.srv.work_dir("ci"), "olivia", "acme/platform/api", "main", &[("NOTES.md", "notes\n")], "notes").await;
+    let sha = must(git(&f.srv.work_dir("ci"), &["rev-parse", "HEAD"]).await);
+    assert_eq!((count(jobs).await, count(definitions).await), (10, 3), "the same workflow at another commit");
+    let mut runner = new_runner(&f, json!({ "description": "scripted" })).await;
+    let job = runner.next_where(&f.srv, |j| j.get("CI_COMMIT_SHA").as_deref() == Some(sha.as_str())).await;
+    let checkout = job.checkout().expect("a checkout");
+    assert_eq!((checkout.sha.as_str(), checkout.git_ref.as_str()), (sha.as_str(), "refs/heads/main"));
+    let id = job.job.id.0;
+    job.complete(&f.srv, &[], Outcome::Success).await;
+
+    // a job run again after the project moved clones from where it is now, with the token for this forge only
+    let beta = f.owner.ok_post("/api/v1/groups", json!({ "name": "Beta", "path": "beta" })).await;
+    f.owner.ok_post(&format!("/api/v1/projects/{}/transfer", f.project), json!({ "namespace_id": beta["id"] })).await;
+    let retried = f.owner.ok_post(&format!("/api/v1/projects/{}/jobs/{id}/retry", f.project), json!({})).await;
+    assert_eq!(count(definitions).await, 3, "a retry adds no definition");
+    let job = runner.next_where(&f.srv, |j| j.job.id.0 == retried["id"].as_i64().unwrap()).await;
+    let checkout = job.checkout().expect("a checkout");
+    let forge = f.srv.state.cfg.server.external_url.trim_end_matches('/').to_string();
+    assert_eq!(checkout.url, format!("{forge}/beta/api.git"));
+    assert_eq!(checkout.base.as_deref(), Some(format!("{forge}/").as_str()));
+    assert_eq!(checkout.sha, sha);
+    job.complete(&f.srv, &[], Outcome::Success).await;
+    runner.stop().await;
+
     // a project's definitions go with it
     let (s, b) = f.owner.delete(&format!("/api/v1/projects/{}", f.project)).await;
     assert!(s < 300, "{s} {b}");

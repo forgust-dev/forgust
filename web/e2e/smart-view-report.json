@@ -30,6 +30,11 @@
             "files": 1
           }
         ],
+        "jobs": [
+          "ci/test",
+          "api/test",
+          "site/deploy"
+        ],
         "people": [
           {
             "name": "Root",

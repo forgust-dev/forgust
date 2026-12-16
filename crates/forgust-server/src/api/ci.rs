@@ -1167,8 +1167,6 @@ pub async fn ci_settings(
 #[derive(Deserialize, ToSchema)]
 pub struct CiSettingsBody {
     pub instance_runners_enabled: bool,
-    pub default_timeout_secs: i32,
-    pub default_git_depth: i32,
     pub only_merge_if_pipeline_succeeds: bool,
     pub job_token_scope_enabled: bool,
     /// Cancel older pipelines of a branch when a new commit's pipeline starts.
@@ -1182,7 +1180,7 @@ pub struct CiSettingsBody {
     pub block_new_security_findings: bool,
 }
 
-/// Change the project's CI/CD settings: timeout, git depth, merge checks, job token scope (Maintainers).
+/// Change the project's CI/CD settings: instance runners, older pipelines, merge checks, job token scope (Maintainers).
 #[utoipa::path(put, path = "/api/v1/projects/{id}/ci/settings", request_body = CiSettingsBody, responses((status = 200, body = ProjectCiSettings)), tag = "ci")]
 pub async fn update_ci_settings(
     State(state): State<AppState>,
@@ -1191,17 +1189,9 @@ pub async fn update_ci_settings(
     Json(b): Json<CiSettingsBody>,
 ) -> ApiResult<Json<ProjectCiSettings>> {
     let proj = project_for(&state, &p, &id, ProjectAction::Admin).await?;
-    if !(600..=2_592_000).contains(&b.default_timeout_secs) {
-        return Err(ApiError::bad("the job timeout must be between 10 minutes and 30 days"));
-    }
-    if !(0..=1000).contains(&b.default_git_depth) {
-        return Err(ApiError::bad("the git depth must be between 0 and 1000"));
-    }
     let s = ProjectCiSettings {
         project_id: proj.id,
         instance_runners_enabled: b.instance_runners_enabled,
-        default_timeout_secs: b.default_timeout_secs,
-        default_git_depth: b.default_git_depth,
         only_merge_if_pipeline_succeeds: b.only_merge_if_pipeline_succeeds,
         job_token_scope_enabled: b.job_token_scope_enabled,
         auto_cancel_redundant: b.auto_cancel_redundant,

@@ -533,7 +533,7 @@ impl Reader {
         const EVENTS: &[&str] = &["push", "tag", "merge_request", "schedule", "manual", "workflow", "api"];
         const HINTS: &[(&str, &str)] = &[
             ("pull_request", "use `merge_request`"),
-            ("pull_request_target", "use `merge_request` (the target branch's workflows are always the ones used)"),
+            ("pull_request_target", "use `merge_request` (it runs the workflows of the merge request's head commit)"),
             ("workflow_dispatch", "use `manual`"),
             ("workflow_run", "use `workflow`"),
             ("repository_dispatch", "use `api`"),

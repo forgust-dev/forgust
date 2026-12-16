@@ -34,40 +34,121 @@ pub struct Car {
 /// A train in order (the first car merges next); every train of the project
 /// when `target` is None.
 pub async fn cars(e: impl PgExecutor<'_>, project_id: i64, target: Option<&str>) -> Result<Vec<Car>> {
-    sqlx::query_as!(
-        Car,
+    Ok(sqlx::query_as!(
+        CarRow,
         r#"SELECT c.id, c.project_id, c.target_branch, c.merge_request_id, m.iid, m.title, c.user_id, c.base_sha, c.head_sha,
-                  c.train_sha, c.pipeline_id, p.status AS "pipeline_status?", c.squash, c.rebase, c.remove_source_branch, c.created_at, c.updated_at
+                  c.train_sha, c.pipeline_id, c.squash, c.rebase, c.remove_source_branch, c.created_at, c.updated_at,
+                  ARRAY(SELECT DISTINCT ON (coalesce(q.workflow_file, '')) q.status FROM ci_pipelines q
+                         WHERE c.pipeline_id IS NOT NULL AND q.merge_request_id = c.merge_request_id AND q.sha = c.train_sha
+                           AND q.source = 'merge_request_event'
+                         ORDER BY coalesce(q.workflow_file, ''), q.id DESC) AS "pipeline_statuses!"
              FROM merge_train_cars c JOIN merge_requests m ON m.id = c.merge_request_id
-             LEFT JOIN ci_pipelines p ON p.id = c.pipeline_id
             WHERE c.project_id = $1 AND ($2::text IS NULL OR c.target_branch = $2) ORDER BY c.target_branch, c.id"#,
         project_id,
         target
     )
     .fetch_all(e)
-    .await
+    .await?
+    .into_iter()
+    .map(Car::from)
+    .collect())
 }
 
 pub async fn of_mr(e: impl PgExecutor<'_>, merge_request_id: i64) -> Result<Option<Car>> {
-    sqlx::query_as!(
-        Car,
+    Ok(sqlx::query_as!(
+        CarRow,
         r#"SELECT c.id, c.project_id, c.target_branch, c.merge_request_id, m.iid, m.title, c.user_id, c.base_sha, c.head_sha,
-                  c.train_sha, c.pipeline_id, p.status AS "pipeline_status?", c.squash, c.rebase, c.remove_source_branch, c.created_at, c.updated_at
+                  c.train_sha, c.pipeline_id, c.squash, c.rebase, c.remove_source_branch, c.created_at, c.updated_at,
+                  ARRAY(SELECT DISTINCT ON (coalesce(q.workflow_file, '')) q.status FROM ci_pipelines q
+                         WHERE c.pipeline_id IS NOT NULL AND q.merge_request_id = c.merge_request_id AND q.sha = c.train_sha
+                           AND q.source = 'merge_request_event'
+                         ORDER BY coalesce(q.workflow_file, ''), q.id DESC) AS "pipeline_statuses!"
              FROM merge_train_cars c JOIN merge_requests m ON m.id = c.merge_request_id
-             LEFT JOIN ci_pipelines p ON p.id = c.pipeline_id
             WHERE c.merge_request_id = $1"#,
         merge_request_id
     )
     .fetch_optional(e)
-    .await
+    .await?
+    .map(Car::from))
 }
 
-/// The car whose pipeline this is.
+/// A car as read: the statuses of its train commit's pipelines, one per
+/// workflow, make its `pipeline_status`.
+struct CarRow {
+    id: i64,
+    project_id: i64,
+    target_branch: String,
+    merge_request_id: i64,
+    iid: i64,
+    title: String,
+    user_id: Option<i64>,
+    base_sha: Option<String>,
+    head_sha: Option<String>,
+    train_sha: Option<String>,
+    pipeline_id: Option<i64>,
+    squash: bool,
+    rebase: bool,
+    remove_source_branch: bool,
+    created_at: DateTime<Utc>,
+    updated_at: DateTime<Utc>,
+    pipeline_statuses: Vec<String>,
+}
+
+impl From<CarRow> for Car {
+    fn from(r: CarRow) -> Self {
+        // every workflow's pipeline of the train commit must pass
+        let pipeline_status = crate::ci::combined_status(r.pipeline_statuses.iter().map(String::as_str)).map(str::to_owned);
+        Car {
+            id: r.id,
+            project_id: r.project_id,
+            target_branch: r.target_branch,
+            merge_request_id: r.merge_request_id,
+            iid: r.iid,
+            title: r.title,
+            user_id: r.user_id,
+            base_sha: r.base_sha,
+            head_sha: r.head_sha,
+            train_sha: r.train_sha,
+            pipeline_id: r.pipeline_id,
+            pipeline_status,
+            squash: r.squash,
+            rebase: r.rebase,
+            remove_source_branch: r.remove_source_branch,
+            created_at: r.created_at,
+            updated_at: r.updated_at,
+        }
+    }
+}
+
+/// The car whose train commit this pipeline tests (any of its workflows').
 pub async fn of_pipeline(e: impl PgExecutor<'_>, pipeline_id: i64) -> Result<Option<(i64, String)>> {
-    Ok(sqlx::query!("SELECT project_id, target_branch FROM merge_train_cars WHERE pipeline_id = $1", pipeline_id)
-        .fetch_optional(e)
-        .await?
-        .map(|r| (r.project_id, r.target_branch)))
+    Ok(sqlx::query!(
+        "SELECT c.project_id, c.target_branch FROM merge_train_cars c
+           JOIN ci_pipelines p ON p.merge_request_id = c.merge_request_id AND p.sha = c.train_sha
+          WHERE p.id = $1 AND p.source = 'merge_request_event' AND c.pipeline_id IS NOT NULL",
+        pipeline_id
+    )
+    .fetch_optional(e)
+    .await?
+    .map(|r| (r.project_id, r.target_branch)))
+}
+
+/// The pipelines a car's train commit started, one per workflow (the newest):
+/// id and status.
+pub async fn car_pipelines(e: impl PgExecutor<'_>, car: &Car) -> Result<Vec<(i64, String)>> {
+    let (Some(_), Some(sha)) = (car.pipeline_id, &car.train_sha) else { return Ok(vec![]) };
+    Ok(sqlx::query!(
+        r#"SELECT DISTINCT ON (coalesce(workflow_file, '')) id, status FROM ci_pipelines
+            WHERE merge_request_id = $1 AND sha = $2 AND source = 'merge_request_event'
+            ORDER BY coalesce(workflow_file, ''), id DESC"#,
+        car.merge_request_id,
+        sha
+    )
+    .fetch_all(e)
+    .await?
+    .into_iter()
+    .map(|r| (r.id, r.status))
+    .collect())
 }
 
 /// Join a train (at the end); false when the MR already is on one.

@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT project_id, target_branch FROM merge_train_cars WHERE pipeline_id = $1",
+  "query": "SELECT c.project_id, c.target_branch FROM merge_train_cars c\n           JOIN ci_pipelines p ON p.merge_request_id = c.merge_request_id AND p.sha = c.train_sha\n          WHERE p.id = $1 AND p.source = 'merge_request_event' AND c.pipeline_id IS NOT NULL",
   "describe": {
     "columns": [
       {
@@ -36,5 +36,5 @@
       false
     ]
   },
-  "hash": "663daa1128be00fd60ba59907c29ed691b4ef053e8e7019ef6724578234bd956"
+  "hash": "83777c160d8b8bdb9e44c154e355729484e7cdadee444c22930745c43904522e"
 }

@@ -91,7 +91,7 @@ pub struct MapBlock {
     pub files: usize,
     /// Code first, then the most files.
     pub languages: Vec<MapLanguage>,
-    /// The CI jobs that build or test it.
+    /// The CI jobs that build or test it: a workflow's is `ci/test`, its file's name then its key.
     pub jobs: Vec<String>,
     /// Its CODEOWNERS owners, then assay.toml's referents: `@user`, `@group` or an address.
     pub owners: Vec<String>,
@@ -865,12 +865,16 @@ pub async fn path_block(
     Ok(Json(PathBlock { block: map.block_of(if path.is_empty() { "." } else { path }).cloned() }))
 }
 
-/// What the CI says of each block of a map: how much of its code the tests run, and what the
-/// security scans found in it, by the files the reports name.
+/// What the CI says of each block of a map: how its jobs went, and by the files the reports name,
+/// how much of its code the tests run and what the security scans found in it.
 #[derive(Serialize, ToSchema, Default)]
 pub struct MapCi {
     /// The commit of the map the blocks are read from (empty without a map).
     pub commit: String,
+    /// The pipelines that last ran the blocks' jobs, the newest first. A job is in one of them:
+    /// the newest of the map's commit that has it, else the newest of its branch before it where
+    /// it went through. One that is in none has not run on the branch.
+    pub pipelines: Vec<MapPipeline>,
     /// Each block's from the newest pipeline whose coverage reports name its files (of that
     /// commit first, else of its branch before it); none without such a pipeline.
     pub coverage: Option<MapCoverage>,
@@ -879,6 +883,34 @@ pub struct MapCi {
     pub tests: Option<MapTests>,
     /// The default branch's open findings; none for who may not see findings (below Developer).
     pub findings: Option<MapFindings>,
+}
+
+/// A pipeline that last ran some of the blocks' jobs. Each workflow has its own, and a job runs
+/// only when its `paths` change: so a block's jobs may have last run in several.
+#[derive(Serialize, ToSchema)]
+pub struct MapPipeline {
+    pub iid: i64,
+    /// Its workflow's name.
+    pub workflow: String,
+    /// Its commit: the map's, or an earlier one of its branch.
+    pub commit: String,
+    pub status: String,
+    pub created_at: DateTime<Utc>,
+    /// The blocks' jobs it was the last to run, in its order.
+    pub jobs: Vec<MapJob>,
+}
+
+#[derive(Serialize, ToSchema)]
+pub struct MapJob {
+    /// As the blocks name it (one of a block's `jobs`): a `matrix` makes several jobs of one.
+    pub job: String,
+    pub id: i64,
+    /// As its pipeline names it.
+    pub name: String,
+    pub status: String,
+    pub allow_failure: bool,
+    /// Seconds spent running (so far, while running).
+    pub duration: Option<f64>,
 }
 
 /// What coverage reports say of each block, each from the newest pipeline whose reports name its
@@ -1007,7 +1039,7 @@ const FIRST_FAILURES: usize = 5;
 /// The findings a block names.
 const FIRST_FINDINGS: usize = 3;
 
-/// What the CI says of each block of the Smart View's map (the default branch's, or a merge request's): the coverage and the tests of the newest pipeline whose reports name its files, and, for Developers and above, the default branch's open findings in them.
+/// What the CI says of each block of the Smart View's map (the default branch's, or a merge request's): how each of its jobs last went, the coverage and the tests of the newest pipeline whose reports name its files, and, for Developers and above, the default branch's open findings in them.
 #[utoipa::path(get, path = "/api/v1/projects/{id}/repository/map/ci", params(("merge_request" = Option<i64>, Query, description = "A merge request's iid: its head's map, when it has one")), responses((status = 200, body = MapCi)), tag = "repository")]
 pub async fn map_ci(
     State(state): State<AppState>,
@@ -1019,9 +1051,13 @@ pub async fn map_ci(
     let Some(shown) = kept_if_on(&state, &p, mr_id(&state, &p, q.merge_request).await?).await? else {
         return Ok(Json(MapCi::default()));
     };
-    let (coverage, tests, findings) =
-        tokio::try_join!(coverage_by_block(&state, &p, &shown), tests_by_block(&state, &p, &shown), open_findings(&state, &v, &p, &shown))?;
-    Ok(Json(MapCi { commit: shown.map.commit.clone(), coverage, tests, findings }))
+    let (pipelines, coverage, tests, findings) = tokio::try_join!(
+        last_pipelines(&state, &p, &shown),
+        coverage_by_block(&state, &p, &shown),
+        tests_by_block(&state, &p, &shown),
+        open_findings(&state, &v, &p, &shown)
+    )?;
+    Ok(Json(MapCi { commit: shown.map.commit.clone(), pipelines, coverage, tests, findings }))
 }
 
 /// A merge request's id, by its iid when one is asked.
@@ -1030,6 +1066,43 @@ async fn mr_id(state: &AppState, p: &Project, iid: Option<i64>) -> ApiResult<Opt
         Some(iid) => mrdb::find(&state.db, p.id, iid).await?.map(|mr| mr.id),
         None => None,
     })
+}
+
+/// The pipelines that last ran the blocks' jobs, each with those jobs.
+async fn last_pipelines(state: &AppState, p: &Project, shown: &ShownMap) -> ApiResult<Vec<MapPipeline>> {
+    let wanted: HashSet<&str> = shown.map.blocks.iter().flat_map(|b| &b.jobs).map(String::as_str).collect();
+    let mut out: Vec<MapPipeline> = Vec::new();
+    if wanted.is_empty() {
+        return Ok(out);
+    }
+    for j in cidb::last_jobs(&state.db, p.id, &shown.map.commit, &shown.map.git_ref).await? {
+        // as assay names it by its workflow; assay.toml may name it as its pipeline does
+        let by_key = forgust_assay::workflow_job(&j.workflow_file, &j.key);
+        let names = [Some(by_key.as_str()), Some(j.name.as_str()).filter(|n| *n != by_key)];
+        for job in names.into_iter().flatten().filter(|n| wanted.contains(n)) {
+            if out.last().is_none_or(|l| l.iid != j.pipeline_iid) {
+                out.push(MapPipeline {
+                    iid: j.pipeline_iid,
+                    workflow: j.workflow.clone(),
+                    commit: j.sha.clone(),
+                    status: j.pipeline_status.clone(),
+                    created_at: j.pipeline_created_at,
+                    jobs: Vec::new(),
+                });
+            }
+            if let Some(last) = out.last_mut() {
+                last.jobs.push(MapJob {
+                    job: job.to_string(),
+                    id: j.id,
+                    name: j.name.clone(),
+                    status: j.status.clone(),
+                    allow_failure: j.allow_failure,
+                    duration: super::ci::secs_between(j.started_at, j.finished_at),
+                });
+            }
+        }
+    }
+    Ok(out)
 }
 
 /// The default branch's open findings in each block, for who may see them (Developers and above).

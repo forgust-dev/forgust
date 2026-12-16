@@ -23,8 +23,10 @@ export const SOURCE: Record<string, string> = {
   schedule: "scheduled",
   merge_request_event: "merge request",
   renovate: "dependency updates",
+  security: "security scanning",
   ai_review: "AI review",
   sbom: "SBOM",
+  smart_view: "Smart View",
 };
 
 /** Forgust's own pipelines (the server's `is_system_source`): they run on a

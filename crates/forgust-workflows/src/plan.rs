@@ -799,14 +799,15 @@ impl Planner<'_> {
         after: bool,
         shimmed: &mut JobShims,
     ) -> Option<proto::Step> {
+        // an `after:` step runs whatever happened, unless a status call says
+        // which outcome of the job it is for (`if: failure()`), as on GitHub
         let mut when = if after { When::Always } else { When::Success };
         let mut condition = None;
         if let Some(c) = &s.condition {
             match self.condition(c, combo, Some(earlier))? {
                 Cond::Decided(false) => return None,
                 Cond::Decided(true) => {}
-                Cond::Status(w) if !after => when = w,
-                Cond::Status(_) => {}
+                Cond::Status(w) => when = w,
                 Cond::Runtime(src) => condition = Some(src),
             }
         }

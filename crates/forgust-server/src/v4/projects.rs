@@ -320,7 +320,7 @@ pub async fn commit(State(state): State<AppState>, Viewer(v): Viewer, Path((id, 
     Ok(Json(out))
 }
 
-/// The commit's statuses: jobs of its newest pipeline, then statuses set from outside.
+/// The commit's statuses: jobs of each workflow's newest pipeline, then statuses set from outside.
 pub async fn statuses(
     State(state): State<AppState>,
     Viewer(v): Viewer,
@@ -331,7 +331,10 @@ pub async fn statuses(
     let p = project_for(&state, &v, &id, ProjectAction::ReadCode).await?;
     let full = commit_of(&state, &p, Some(&sha)).await?;
     let mut items = Vec::new();
-    if let Some(pl) = forgust_db::ci::list_pipelines(&state.db, p.id, None, None, Some(&full), 1, 0).await?.first() {
+    // newest first: the first of each workflow is the one that counts
+    let mut seen = std::collections::HashSet::new();
+    let pipelines = forgust_db::ci::list_pipelines(&state.db, p.id, None, None, Some(&full), 100, 0).await?;
+    for pl in pipelines.iter().filter(|pl| seen.insert(pl.workflow_file.clone())) {
         for b in forgust_db::ci::builds_of_pipeline(&state.db, pl.id).await?.iter().filter(|b| !b.retried) {
             items.push(json!({
                 "id": b.id, "sha": full, "ref": pl.git_ref, "status": b.status, "name": b.name, "allow_failure": b.allow_failure,

@@ -3965,7 +3965,7 @@
         "tags": [
           "ci"
         ],
-        "summary": "Change the project's CI/CD settings: timeout, git depth, merge checks, job token scope (Maintainers).",
+        "summary": "Change the project's CI/CD settings: instance runners, older pipelines, merge checks, job token scope (Maintainers).",
         "operationId": "update_ci_settings",
         "requestBody": {
           "content": {
@@ -7683,7 +7683,7 @@
         "tags": [
           "repository"
         ],
-        "summary": "What the CI says of each block of the Smart View's map (the default branch's, or a merge request's): the coverage and the tests of the newest pipeline whose reports name its files, and, for Developers and above, the default branch's open findings in them.",
+        "summary": "What the CI says of each block of the Smart View's map (the default branch's, or a merge request's): how each of its jobs last went, the coverage and the tests of the newest pipeline whose reports name its files, and, for Developers and above, the default branch's open findings in them.",
         "operationId": "map_ci",
         "parameters": [
           {
@@ -13048,8 +13048,6 @@
         "type": "object",
         "required": [
           "instance_runners_enabled",
-          "default_timeout_secs",
-          "default_git_depth",
           "only_merge_if_pipeline_succeeds",
           "job_token_scope_enabled"
         ],
@@ -13061,14 +13059,6 @@
           "block_new_security_findings": {
             "type": "boolean",
             "description": "No new critical or high security finding left undismissed (a merge check)."
-          },
-          "default_git_depth": {
-            "type": "integer",
-            "format": "int32"
-          },
-          "default_timeout_secs": {
-            "type": "integer",
-            "format": "int32"
           },
           "instance_runners_enabled": {
             "type": "boolean"
@@ -18477,7 +18467,7 @@
             "items": {
               "type": "string"
             },
-            "description": "The CI jobs that build or test it."
+            "description": "The CI jobs that build or test it: a workflow's is `ci/test`, its file's name then its key."
           },
           "kind": {
             "$ref": "#/components/schemas/MapKind"
@@ -18667,9 +18657,10 @@
       },
       "MapCi": {
         "type": "object",
-        "description": "What the CI says of each block of a map: how much of its code the tests run, and what the\nsecurity scans found in it, by the files the reports name.",
+        "description": "What the CI says of each block of a map: how its jobs went, and by the files the reports name,\nhow much of its code the tests run and what the security scans found in it.",
         "required": [
-          "commit"
+          "commit",
+          "pipelines"
         ],
         "properties": {
           "commit": {
@@ -18697,6 +18688,13 @@
                 "type": "null"
               }
             ]
+          },
+          "pipelines": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/MapPipeline"
+            },
+            "description": "The pipelines that last ran the blocks' jobs, the newest first. A job is in one of them:\nthe newest of the map's commit that has it, else the newest of its branch before it where\nit went through. One that is in none has not run on the branch."
           },
           "tests": {
             "oneOf": [
@@ -18981,6 +18979,44 @@
           }
         }
       },
+      "MapJob": {
+        "type": "object",
+        "required": [
+          "job",
+          "id",
+          "name",
+          "status",
+          "allow_failure"
+        ],
+        "properties": {
+          "allow_failure": {
+            "type": "boolean"
+          },
+          "duration": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "format": "double",
+            "description": "Seconds spent running (so far, while running)."
+          },
+          "id": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "job": {
+            "type": "string",
+            "description": "As the blocks name it (one of a block's `jobs`): a `matrix` makes several jobs of one."
+          },
+          "name": {
+            "type": "string",
+            "description": "As its pipeline names it."
+          },
+          "status": {
+            "type": "string"
+          }
+        }
+      },
       "MapKind": {
         "type": "string",
         "enum": [
@@ -19188,6 +19224,46 @@
               "null"
             ],
             "description": "Their account, by their verified email."
+          }
+        }
+      },
+      "MapPipeline": {
+        "type": "object",
+        "description": "A pipeline that last ran some of the blocks' jobs. Each workflow has its own, and a job runs\nonly when its `paths` change: so a block's jobs may have last run in several.",
+        "required": [
+          "iid",
+          "workflow",
+          "commit",
+          "status",
+          "created_at",
+          "jobs"
+        ],
+        "properties": {
+          "commit": {
+            "type": "string",
+            "description": "Its commit: the map's, or an earlier one of its branch."
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "iid": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "jobs": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/MapJob"
+            },
+            "description": "The blocks' jobs it was the last to run, in its order."
+          },
+          "status": {
+            "type": "string"
+          },
+          "workflow": {
+            "type": "string",
+            "description": "Its workflow's name."
           }
         }
       },
@@ -20512,6 +20588,8 @@
       "MrTests": {
         "type": "object",
         "required": [
+          "head_pipeline_iids",
+          "base_pipeline_iids",
           "new_failures",
           "existing_failures",
           "resolved"
@@ -20527,13 +20605,13 @@
               }
             ]
           },
-          "base_pipeline_iid": {
-            "type": [
-              "integer",
-              "null"
-            ],
-            "format": "int64",
-            "description": "The target branch's latest finished pipeline with test reports."
+          "base_pipeline_iids": {
+            "type": "array",
+            "items": {
+              "type": "integer",
+              "format": "int64"
+            },
+            "description": "The target branch's latest finished pipelines with test reports, one\nper workflow, newest first."
           },
           "existing_failures": {
             "type": "array",
@@ -20545,20 +20623,21 @@
           "head": {
             "oneOf": [
               {
-                "$ref": "#/components/schemas/Totals"
+                "$ref": "#/components/schemas/Totals",
+                "description": "Every head pipeline's tests together."
               },
               {
                 "type": "null"
               }
             ]
           },
-          "head_pipeline_iid": {
-            "type": [
-              "integer",
-              "null"
-            ],
-            "format": "int64",
-            "description": "The merge request's head pipeline with test reports."
+          "head_pipeline_iids": {
+            "type": "array",
+            "items": {
+              "type": "integer",
+              "format": "int64"
+            },
+            "description": "The merge request's head pipelines with test reports, one per workflow\n(the newest of each), newest first."
           },
           "new_failures": {
             "type": "array",
@@ -22051,8 +22130,6 @@
         "required": [
           "project_id",
           "instance_runners_enabled",
-          "default_timeout_secs",
-          "default_git_depth",
           "only_merge_if_pipeline_succeeds",
           "job_token_scope_enabled",
           "auto_cancel_redundant",
@@ -22067,14 +22144,6 @@
           "block_new_security_findings": {
             "type": "boolean",
             "description": "Merge check: no new critical or high security finding left\nundismissed."
-          },
-          "default_git_depth": {
-            "type": "integer",
-            "format": "int32"
-          },
-          "default_timeout_secs": {
-            "type": "integer",
-            "format": "int32"
           },
           "instance_runners_enabled": {
             "type": "boolean"

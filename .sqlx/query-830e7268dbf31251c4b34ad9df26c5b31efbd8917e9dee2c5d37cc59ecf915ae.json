@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT project_id, instance_runners_enabled, default_timeout_secs, default_git_depth,\n                only_merge_if_pipeline_succeeds, job_token_scope_enabled, auto_cancel_redundant, merge_trains_enabled,\n                block_new_security_findings\n         FROM ci_project_settings WHERE project_id = $1",
+  "query": "SELECT project_id, instance_runners_enabled, only_merge_if_pipeline_succeeds, job_token_scope_enabled, auto_cancel_redundant, merge_trains_enabled,\n                block_new_security_findings\n         FROM ci_project_settings WHERE project_id = $1",
   "describe": {
     "columns": [
       {
@@ -27,28 +27,6 @@
       },
       {
         "ordinal": 2,
-        "name": "default_timeout_secs",
-        "type_info": "Int4",
-        "origin": {
-          "Table": {
-            "table": "ci_project_settings",
-            "name": "default_timeout_secs"
-          }
-        }
-      },
-      {
-        "ordinal": 3,
-        "name": "default_git_depth",
-        "type_info": "Int4",
-        "origin": {
-          "Table": {
-            "table": "ci_project_settings",
-            "name": "default_git_depth"
-          }
-        }
-      },
-      {
-        "ordinal": 4,
         "name": "only_merge_if_pipeline_succeeds",
         "type_info": "Bool",
         "origin": {
@@ -59,7 +37,7 @@
         }
       },
       {
-        "ordinal": 5,
+        "ordinal": 3,
         "name": "job_token_scope_enabled",
         "type_info": "Bool",
         "origin": {
@@ -70,7 +48,7 @@
         }
       },
       {
-        "ordinal": 6,
+        "ordinal": 4,
         "name": "auto_cancel_redundant",
         "type_info": "Bool",
         "origin": {
@@ -81,7 +59,7 @@
         }
       },
       {
-        "ordinal": 7,
+        "ordinal": 5,
         "name": "merge_trains_enabled",
         "type_info": "Bool",
         "origin": {
@@ -92,7 +70,7 @@
         }
       },
       {
-        "ordinal": 8,
+        "ordinal": 6,
         "name": "block_new_security_findings",
         "type_info": "Bool",
         "origin": {
@@ -115,10 +93,8 @@
       false,
       false,
       false,
-      false,
-      false,
       false
     ]
   },
-  "hash": "f1b5e973d5336eb317c32aeffd3afd1ff0a2b2d958f16a39657369574718d33b"
+  "hash": "830e7268dbf31251c4b34ad9df26c5b31efbd8917e9dee2c5d37cc59ecf915ae"
 }
