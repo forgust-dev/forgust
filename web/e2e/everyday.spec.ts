@@ -197,6 +197,34 @@ test("set auto-merge while the pipeline runs, then cancel it", async ({ page }) 
   await expect(box.getByRole("button", { name: "Set to auto-merge" })).toBeVisible();
 });
 
+test("a branch its target moved ahead of says so beside Rebase, which brings it up to date", async ({ page }) => {
+  const { project, web, api, remove } = await freshProject(page, "rebase", { "README.md": "# Rebase\n" });
+  try {
+    const commit = (branch: string, file_path: string, start_branch?: string) =>
+      api("post", `/projects/${project.id}/repository/commits`, { branch, start_branch, commit_message: `Add ${file_path}`, actions: [{ action: "create", file_path, content: "x\n" }] });
+    await commit("feature", "feature.txt", "main");
+    const mr = await api("post", `/projects/${project.id}/merge_requests`, { source_branch: "feature", title: "A feature" });
+    const checks = page.locator(".ready-card .checks li");
+    // main is where the branch left it: nothing to rebase
+    await page.goto(`${web}/-/merge_requests/${mr.iid}`);
+    await expect(checks.filter({ hasText: "No conflicts with main" })).toBeVisible();
+    await expect(page.getByRole("button", { name: "Rebase", exact: true })).toHaveCount(0);
+
+    await commit("main", "other.txt");
+    await page.reload();
+    const behind = checks.filter({ hasText: "New commits on main" });
+    await expect(behind).toBeVisible();
+    // still ready, and the conflicts' own line has nothing to press
+    await expect(page.locator(".ready-card")).toContainText("Ready to merge");
+    await expect(checks.filter({ hasText: "No conflicts with main" }).getByRole("button")).toHaveCount(0);
+    await behind.getByRole("button", { name: "Rebase" }).click();
+    await expect(page.locator(".toast.ok").last()).toContainText("Rebased onto main");
+    await expect(behind).toHaveCount(0);
+  } finally {
+    await remove();
+  }
+});
+
 test("usernames and the user menu lead to profiles", async ({ page }) => {
   // an author's name on a merge request
   await page.goto(`${MR}/1`);
