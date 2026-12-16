@@ -26,7 +26,7 @@ import type { Brand } from "./logos";
 
 // What a block of the Smart View looks like, there and on the pages that name one (a merge
 // request's, a file's): its mark, its kind in words, the faces of who knows it. The logos are a
-// chunk of their own (20 kB): a page that shows some asks for them with its data (`useLogos`).
+// chunk of their own (20 kB): a page that shows some asks for them with its data (`preloadLogos`).
 
 type Block = S["MapBlock"];
 
@@ -74,6 +74,10 @@ export function kindName(b: Block): string {
 
 /** The same with its role: `Service · cache`. */
 export const kindAndRole = (b: Block) => `${kindName(b)}${b.role ? ` · ${ROLE[b.role]}` : ""}`;
+
+/** What a block was before a merge request made it something else: of another kind, else of another
+ *  role; none when it had no role. */
+export const kindBefore = (x: S["BlockChange"]): string | undefined => (x.block.kind !== x.kind_before ? KIND[x.kind_before][0] : x.role_before ? ROLE[x.role_before] : undefined);
 
 /** A service whose image has no logo here: what it does. */
 const ROLE_ICON: Record<S["MapRole"], LucideIcon> = {
@@ -171,21 +175,21 @@ function tone(hex: string) {
 const logosCode = chunk(() => import("./logos"));
 /** Asks for the logos ahead of what shows them; without them (a failed download), icons. */
 export const preloadLogos = () => logosCode.preload().catch(() => null);
-/** The logos, once something `wanted` shows some: `undefined` while they load, `null` when they
- *  could not be. A page that comes in one piece waits for them. */
-export const useLogos = (wanted = true) => useChunk(logosCode, wanted);
 
 /** A block's logo, its name on hover, or the icon of what it is, in its kind's colour (`--k`, else
  *  its own). */
 export function BlockMark({ b }: { b: Block }) {
-  const logos = useLogos();
   const m = mark(b);
   const k = { "--k": KIND[b.kind][1] } as CSSProperties;
-  if ("icon" in m) return <m.icon className="smart-mark" style={k} aria-hidden />;
+  return "icon" in m ? <m.icon className="smart-mark" style={k} aria-hidden /> : <Logo brand={m.brand} k={k} />;
+}
+
+function Logo({ brand, k }: { brand: Brand; k: CSSProperties }) {
+  const logos = useChunk(logosCode);
   // on its way: its place is kept; not to be had: a plain block
   if (logos === undefined) return <span className="smart-mark" aria-hidden />;
   if (logos === null) return <Box className="smart-mark" style={k} aria-hidden />;
-  const logo = logos.LOGOS[m.brand];
+  const logo = logos.LOGOS[brand];
   return (
     <svg className={`smart-mark logo${tone(logo.hex)}`} viewBox="0 0 24 24" style={{ "--logo": logo.hex } as CSSProperties} aria-hidden>
       <title>{logo.title}</title>
@@ -193,6 +197,14 @@ export function BlockMark({ b }: { b: Block }) {
     </svg>
   );
 }
+
+/** What a block's chip (`.block-chip`) holds: its mark and its name. */
+export const ChipName = ({ b }: { b: Block }) => (
+  <>
+    <BlockMark b={b} />
+    <span className="block-chip-name">{blockTitle(b)}</span>
+  </>
+);
 
 /** A block in a sentence or a list: its mark and its name, leading to it in the Smart View (`to`). */
 export function BlockName({ b, to }: { b: Block; to?: string }) {
@@ -224,11 +236,11 @@ export function Faces({ people, links = true }: { people: { name: string; userna
       {people.map((p) => {
         const face = <Avatar name={p.name} username={p.username} title={p.name} />;
         return links && p.username ? (
-          <Link key={p.name} to={`/${p.username}`} aria-label={p.name}>
+          <Link key={p.username} to={`/${p.username}`} aria-label={p.name}>
             {face}
           </Link>
         ) : (
-          <span key={p.name}>{face}</span>
+          <span key={p.username ?? p.name}>{face}</span>
         );
       })}
     </span>

@@ -423,6 +423,17 @@ h3 {
   padding: 0 8px;
   font-size: 12px;
 }
+/* one that names people, or anything long: on a second line rather than out of its box */
+.btn.wrap {
+  min-width: 0;
+  height: auto;
+  min-height: var(--control-h);
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.btn.small.wrap {
+  min-height: var(--control-h-sm);
+}
 /* a step taller: a creation page's submit and its Cancel, Merge. Every other button is the
    usual size: a page head's (New milestone, as New issue at the end of its filter row), Save,
    a window's. */
@@ -5302,13 +5313,6 @@ kbd {
   gap: 8px;
   padding-right: 8px;
 }
-.map-do .btn {
-  min-width: 0;
-  height: auto;
-  min-height: var(--control-h-sm);
-  white-space: normal;
-  overflow-wrap: anywhere;
-}
 .map-do .btn svg {
   flex: none;
   color: var(--text-muted);
@@ -5407,8 +5411,7 @@ kbd {
 }
 /* what is counted opens in its place */
 .map-more,
-.map-counts,
-.map-others {
+.map-counts {
   border: 0;
   background: none;
   color: inherit;
@@ -5453,10 +5456,10 @@ kbd {
   gap: 9px;
   width: 100%;
   padding: 11px 12px;
-  border: 1px solid var(--border-strong);
-  background: var(--bg);
+  color: inherit;
   font: 600 13px/18px var(--sans);
   text-align: left;
+  cursor: pointer;
 }
 .map-others > b {
   flex: 1;

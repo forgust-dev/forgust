@@ -1,13 +1,13 @@
-import { useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { Link } from "react-router-dom";
-import { Boxes, ChevronDown, CircleAlert, CircleCheck, CircleMinus, CirclePlus, Clock3, Database, FileBraces, PencilLine, UserRoundPlus } from "lucide-react";
-import { plural, qs, type S } from "../../api/client";
+import { Boxes, ChevronDown, CircleAlert, CircleCheck, CircleMinus, CirclePlus, Clock3, Database, FileBraces, PencilLine, UserRoundPlus, type LucideIcon } from "lucide-react";
+import { nameOf, plural, qs, type S } from "../../api/client";
 import { PathCode } from "../../components/ui";
-import { BlockFaces, BlockMark, BlockName, Faces, KIND, ROLE, kindAndRole } from "./blockMark";
+import { BlockFaces, BlockMark, BlockName, Faces, kindAndRole, kindBefore } from "./blockMark";
 import { blockTitle, type Expert } from "./blocks";
-import { TYPES_WORD, andList } from "./mapWords";
-import { useAskToReview, useMrCodeOwners, useMrSmart } from "./mrQueries";
-import { alerts, asksFor, drawing, facts, offered, rewrites, waitedFor, type Alert, type Alone, type Drawing, type Fact, type Group, type MrSmart, type Part, type Rest, type Source, type Target, type WireTone } from "./mrSmart";
+import { TYPES_WORD, andList, andSome } from "./mapWords";
+import { useAskToReview, useMrBlocks, useMrCodeOwners, useMrSmart } from "./mrQueries";
+import { asksFor, facts, mayBreak, offered, rewrites, tied, waitedFor, type Alone, type AtRisk, type Fact, type Group, type MrSmart, type Part, type Rest, type Source, type Target, type WireTone } from "./mrSmart";
 import type { Ctx } from "./Project";
 
 // The Smart View on a merge request's page: what it changes on one side, who it reaches on the
@@ -21,9 +21,14 @@ export const smartTo =
   (block) =>
     `${ctx.web}/-/smart_view${qs({ mr: m.iid, block })}`;
 
+/** This many of a side, or of a list, are shown; past one more, the others on asking. */
+const SHOWN = 3;
+export const cut = <T,>(list: T[], all: boolean, max = SHOWN) => (all || list.length <= max + 1 ? list : list.slice(0, max));
+
 // ---------------------------------------------------------------- in words
 
-const FACT: Record<Fact["kind"], { tone: "warn" | "danger" | "ok" | ""; icon?: typeof CircleAlert }> = {
+/** How each is told apart, wherever it is said. */
+export const FACT: Record<Fact["kind"], { tone: "warn" | "danger" | "ok" | ""; icon?: LucideIcon }> = {
   break: { tone: "warn", icon: CircleAlert },
   data: { tone: "warn", icon: CircleAlert },
   config: { tone: "warn", icon: CircleAlert },
@@ -61,17 +66,11 @@ export function FactWords({ f, max = 2, to }: { f: Fact; max?: number; to?: To }
   }
 }
 
-/** The alerts of an open merge request, for its merge box. */
-export const useMrAlerts = (ctx: Ctx, m: S["MrDetail"]): Alert[] => {
-  const { smart } = useMrSmart(ctx, m);
-  return smart ? alerts(smart) : [];
-};
-
 // ---------------------------------------------------------------- a small diff
 
 type Sign = "del" | "mod" | "add" | "more" | "unread";
-/** A line of it; or several of a kind, counted, which open in place. */
-type Line = { sign: Sign; text: ReactNode } | { sign: Sign; more: string; lines: Line[] };
+/** A line of it; or several of a kind, counted, which open in place (`lines`). */
+type Line = { sign: Sign; text: ReactNode; lines?: Line[] };
 const SIGN: Record<Sign, [mark: string, said: string]> = { del: ["−", "Removed: "], mod: ["~", "Changed: "], add: ["+", "Added: "], more: ["…", ""], unread: ["?", ""] };
 
 export function Lines({ lines }: { lines: Line[] }) {
@@ -93,9 +92,9 @@ function LineRow({ l }: { l: Line }) {
         <b aria-hidden>{mark}</b>
         <span>
           <span className="visually-hidden">{said}</span>
-          {"more" in l ? (
+          {l.lines ? (
             <button type="button" className="map-more" aria-expanded={open} onClick={() => setOpen(!open)}>
-              {l.more}
+              {l.text}
               <ChevronDown size={13} aria-hidden />
             </button>
           ) : (
@@ -103,7 +102,7 @@ function LineRow({ l }: { l: Line }) {
           )}
         </span>
       </li>
-      {"more" in l && open && l.lines.map((x, i) => <LineRow key={i} l={x} />)}
+      {open && l.lines?.map((x, i) => <LineRow key={i} l={x} />)}
     </>
   );
 }
@@ -124,13 +123,14 @@ function elements(k: S["MapContractChange"], list: S["MapContractElement"][], mo
     ),
   });
   const ops = list.filter((e) => e.kind === "operation");
-  const named = ops.length === 4 ? 4 : 3;
-  const out = ops.slice(0, named).map(line);
-  if (ops.length > named) out.push({ sign, more: plural(ops.length - named, "more operation"), lines: ops.slice(named).map(line) });
+  const named = cut(ops, false);
+  const others = ops.slice(named.length);
+  const out = named.map(line);
+  if (others.length) out.push({ sign, text: plural(others.length, "more operation"), lines: others.map(line) });
   for (const kind of ELEMENTS) {
     const of = list.filter((e) => e.kind === kind);
     if (of.length === 1 || (of.length === 2 && !ops.length)) out.push(...of.map(line));
-    else if (of.length) out.push({ sign, more: plural(of.length, kind === "schema" ? TYPES_WORD[k.kind] : kind), lines: of.map(line) });
+    else if (of.length) out.push({ sign, text: plural(of.length, kind === "schema" ? TYPES_WORD[k.kind] : kind), lines: of.map(line) });
   }
   // more than the server lists
   if (more) out.push({ sign, text: `${more} more` });
@@ -170,7 +170,7 @@ function databaseLines(g: S["MapMigrationsChange"]): Line[] {
     const of = g.done.filter((d) => d.what === what);
     const lines = of.map((d): Line => ({ sign, text: one(<PathCode text={d.name} at="." />, <PathCode text={`${d.name}.${d.column ?? ""}`} at="." />, <PathCode text={d.to ?? ""} at="." />, d) }));
     if (of.length <= 2) out.push(...lines);
-    else out.push({ sign, more: many(of.length), lines });
+    else out.push({ sign, text: many(of.length), lines });
   }
   if (g.how === "added" && !out.length) out.push({ sign: "add", text: "the whole folder" });
   if (g.more) out.push({ sign: "more", text: plural(g.more, "more change") });
@@ -196,12 +196,10 @@ function tally(p: Part): [del: number, mod: number, add: number] {
 /** The migrations already there that it changes or removes: the database that ran them does not see
  *  it. Its own line whatever else there is. */
 function Rewrites({ g }: { g: S["MapMigrationsChange"] }) {
-  const which = (paths: string[], more: number) => {
-    const names: ReactNode[] = paths.slice(0, 2).map((p) => <PathCode key={p} text={p.startsWith(`${g.path}/`) ? p.slice(g.path.length + 1) : p} />);
-    const n = paths.length + more;
-    if (n > names.length) names.push(`${n - names.length} more`);
-    return { names: andList(names), it: n === 1 ? "it" : "them" };
-  };
+  const which = (paths: string[], more: number) => ({
+    names: andSome(paths.map((p) => <PathCode key={p} text={p.startsWith(`${g.path}/`) ? p.slice(g.path.length + 1) : p} />), 2, more),
+    it: paths.length + more === 1 ? "it" : "them",
+  });
   const edited = which(g.edited, g.more_edited);
   const removed = which(g.removed, g.more_removed);
   return (
@@ -236,11 +234,10 @@ export function PartBody({ p, to }: { p: Part; to: To }) {
       <Lines lines={partLines(p)} />
       {p.along.length > 0 && (
         <Note>
-          Used by {andList(p.along.slice(0, 3).map((b) => <BlockName key={b.id} b={b} to={to(b.id)} />))}
-          {p.along.length > 3 && ` and ${p.along.length - 3} more`}, also changed here
+          Used by {andSome(p.along.map((b) => <BlockName key={b.id} b={b} to={to(b.id)} />), 3)}, also changed here
         </Note>
       )}
-      {p.database && rewrites(p.database) && <Rewrites g={p.database} />}
+      {p.database && <Rewrites g={p.database} />}
     </>
   );
 }
@@ -266,8 +263,8 @@ function TileHead({ mark, name, to, sub, children }: { mark: ReactNode; name: Re
   );
 }
 
-/** A file by its name alone. */
-export const fileName = (path: string) => path.split("/").pop()!;
+/** What a tile stands for: a block, or a file of none. */
+const Mark = ({ b }: { b?: S["MapBlock"] }) => (b ? <BlockMark b={b} /> : <FileBraces className="smart-mark map-file" aria-hidden />);
 const Tag = ({ state }: { state: "new" | "gone" }) => <span className={`smart-mark-tag tone-${state === "new" ? "ok" : "danger"}`}>{state === "new" ? "New" : "Gone"}</span>;
 export const Path = ({ path }: { path: string }) => (
   <span className="map-path" title={path}>
@@ -282,8 +279,8 @@ function SourceTile({ from, to }: { from: Source; to: To }) {
   return (
     <div className={`map-tile${from.isNew ? " new" : ""}`} data-part={one ? parts[0].key : undefined}>
       <TileHead
-        mark={b ? <BlockMark b={b} /> : <FileBraces className="smart-mark map-file" aria-hidden />}
-        name={b ? blockTitle(b) : fileName(parts[0].path)}
+        mark={<Mark b={b} />}
+        name={b ? blockTitle(b) : nameOf(parts[0].path)}
         to={b && to(b.id)}
         sub={one ? <Path path={parts[0].path} /> : b && kindAndRole(b)}
       >
@@ -326,7 +323,7 @@ function TargetTile({ t, files, to, ask }: { t: Target; files: number; to: To; a
   else if (t.reads) {
     // this file, when there is one; which of them, when there are others beside it
     const n = t.reads.paths.length;
-    const which = n > 1 ? `these ${n} files` : files > 1 ? fileName(t.reads.paths[0]) : "this file";
+    const which = n > 1 ? `these ${n} files` : files > 1 ? nameOf(t.reads.paths[0]) : "this file";
     sub = t.reads.risk ? <span className="map-why">Still uses {which}</span> : `Uses ${which}`;
   }
   return (
@@ -344,7 +341,7 @@ function TargetTile({ t, files, to, ask }: { t: Target; files: number; to: To; a
 /** A block on its own: it comes, it goes, or it becomes something else. */
 function AloneTile({ a, to }: { a: Alone; to: To }) {
   const b = a.block;
-  const was = a.before && (b.kind !== a.before.kind_before ? KIND[a.before.kind_before][0] : a.before.role_before ? ROLE[a.before.role_before] : "");
+  const was = a.before && kindBefore(a.before);
   return (
     <div className={`map-tile${a.state ? ` ${a.state}` : ""}`}>
       <TileHead mark={<BlockMark b={b} />} name={blockTitle(b)} to={a.state === "gone" ? undefined : to(b.id)} sub={a.renamed ? `Was called ${a.renamed}` : was ? `${kindAndRole(b)}, was ${was}` : kindAndRole(b)}>
@@ -373,26 +370,22 @@ function Counts({ p, open, toggle }: { p: Part; open: boolean; toggle: () => voi
 /** A file it changes that reaches nobody else, its lines folded unless one needs care. */
 function RestTile({ r, to }: { r: Rest; to: To }) {
   const care = rewrites(r.part.database);
-  const [open, setOpen] = useState(care);
+  const [open, setOpen] = useState(false);
   const b = r.block;
   return (
     <div className="map-tile">
-      <TileHead mark={b ? <BlockMark b={b} /> : <FileBraces className="smart-mark map-file" aria-hidden />} name={b ? blockTitle(b) : fileName(r.part.path)} to={b && to(b.id)} sub={<Path path={r.part.path} />}>
+      <TileHead mark={<Mark b={b} />} name={b ? blockTitle(b) : nameOf(r.part.path)} to={b && to(b.id)} sub={<Path path={r.part.path} />}>
         {r.isNew && <Tag state="new" />}
         {!care && <Counts p={r.part} open={open} toggle={() => setOpen(!open)} />}
       </TileHead>
-      {open && <PartBody p={r.part} to={to} />}
+      {(care || open) && <PartBody p={r.part} to={to} />}
     </div>
   );
 }
 
 // ---------------------------------------------------------------- the drawing
 
-/** This many of a side, or of a list, are shown; past one more, the others on asking. */
-const SHOWN = 3;
-const cut = <T,>(list: T[], all: boolean) => (all || list.length <= SHOWN + 1 ? list : list.slice(0, SHOWN));
-
-function More({ n, what, marks, tone, onClick, ...data }: { n: number; what: string; marks?: S["MapBlock"][]; tone?: string; onClick: () => void; "data-target"?: string }) {
+function More({ n, what, marks, tone, onClick, ...data }: { n: number; what?: string; marks?: S["MapBlock"][]; tone?: string; onClick: () => void; "data-target"?: string }) {
   return (
     <button type="button" className={`map-tile map-others${tone ? ` ${tone}` : ""}`} onClick={onClick} {...data}>
       {marks && marks.length > 0 && (
@@ -402,7 +395,7 @@ function More({ n, what, marks, tone, onClick, ...data }: { n: number; what: str
           ))}
         </span>
       )}
-      <b>{plural(n, `more ${what}`)}</b>
+      <b>{what ? plural(n, `more ${what}`) : `${n} more`}</b>
       <ChevronDown size={14} aria-hidden />
     </button>
   );
@@ -438,7 +431,7 @@ function GroupRow({ g, to, ask }: { g: Group; to: To; ask: (t: Target) => ReactN
           <div className="map-end">
             <More
               n={hidden.length}
-              what={hidden.every((t) => t.block) ? "block" : "more"}
+              what={hidden.every((t) => t.block) ? "block" : undefined}
               marks={hidden.flatMap((t) => (t.block ? [t.block] : []))}
               tone={hidden.some((t) => t.tone === "warn") ? "risk" : ""}
               onClick={() => setAll(true)}
@@ -452,13 +445,18 @@ function GroupRow({ g, to, ask }: { g: Group; to: To; ask: (t: Target) => ReactN
   );
 }
 
-type Path2 = { d: string; tone: WireTone; head?: string };
+/** From a tile's top to the middle of its head, and from a file's to its path's: where wires end. */
+const TILE_MID = 26;
+const FILE_MID = 13;
+/** The head of an arrow that ends there, going right. */
+const headRight = (x: number, y: number) => `M${x - 8},${y - 4.5} L${x},${y} L${x - 8},${y + 4.5} z`;
+type Drawn = { d: string; tone: WireTone; head?: string };
 
 /** The wires, from what changes to what it reaches: measured on what is laid out, again whenever a
  *  block changes size (a line opened, a font that comes, a window made narrower). */
 function Wires({ g }: { g: Group }) {
   const svg = useRef<SVGSVGElement>(null);
-  const [paths, setPaths] = useState<Path2[]>([]);
+  const [paths, setPaths] = useState<Drawn[]>([]);
   useLayoutEffect(() => {
     const row = svg.current?.parentElement;
     if (!row) return;
@@ -472,7 +470,7 @@ function Wires({ g }: { g: Group }) {
           seen.add(x);
           watch.observe(x);
         }
-      const next = new Map<string, Path2>();
+      const next = new Map<string, Drawn>();
       if (getComputedStyle(row).display === "flex") {
         // one column (a narrow card): from what changes straight down to the block it reaches; to
         // several, a trunk beside them and a branch into each
@@ -485,25 +483,25 @@ function Wires({ g }: { g: Group }) {
           next.set("", { tone, d: `M${x},${from.bottom - box.top} V${y}`, head: tone === "warn" ? `M${x - 4.5},${y - 8} L${x},${y} L${x + 4.5},${y - 8} z` : undefined });
         } else if (from) {
           const x = from.left - box.left + 12;
-          const ys = ends.map(({ at }) => at.top - box.top + Math.min(at.height / 2, 26));
+          const ys = ends.map(({ at }) => at.top - box.top + Math.min(at.height / 2, TILE_MID));
           const one = ends.every((e) => e.tone === ends[0].tone);
           next.set("trunk", { tone: one ? ends[0].tone : "none", d: `M${x},${from.bottom - box.top} V${ys[ys.length - 1] - 8}` });
           ends.forEach(({ tone, at }, i) => {
             const x2 = at.left - box.left - (tone === "warn" ? 2 : 0);
-            next.set(`${i}`, { tone, d: `M${x},${ys[i] - 8} Q${x},${ys[i]} ${x + 8},${ys[i]} H${x2}`, head: tone === "warn" ? `M${x2 - 8},${ys[i] - 4.5} L${x2},${ys[i]} L${x2 - 8},${ys[i] + 4.5} z` : undefined });
+            next.set(`${i}`, { tone, d: `M${x},${ys[i] - 8} Q${x},${ys[i]} ${x + 8},${ys[i]} H${x2}`, head: tone === "warn" ? headRight(x2, ys[i]) : undefined });
           });
         }
       } else {
         for (const w of g.wires) {
-          const [a, b] = [part.get(w.part), target.get(w.target) ?? target.get("more")];
+          const [a, b] = [part.get(w.part.key), target.get(w.target.key) ?? target.get("more")];
           if (!a || !b) continue;
           const [from, to] = [a.getBoundingClientRect(), b.getBoundingClientRect()];
-          const [x1, y1] = [from.right - box.left, from.top - box.top + (a.classList.contains("map-tile") ? 26 : 13)];
-          const [x2, y2] = [to.left - box.left - (w.tone === "warn" ? 2 : 0), to.top - box.top + Math.min(to.height / 2, 26)];
+          const [x1, y1] = [from.right - box.left, from.top - box.top + (a.classList.contains("map-tile") ? TILE_MID : FILE_MID)];
+          const [x2, y2] = [to.left - box.left - (w.tone === "warn" ? 2 : 0), to.top - box.top + Math.min(to.height / 2, TILE_MID)];
           // it leaves and arrives level, its bend near what it leaves: its word sits on the rest
           const bend = (x2 - x1) * 0.32;
           const d = Math.abs(y2 - y1) < 1 ? `M${x1},${y1} H${x2}` : `M${x1},${y1} C${x1 + bend * 0.7},${y1} ${x1 + bend * 0.3},${y2} ${x1 + bend},${y2} H${x2}`;
-          next.set(`${w.tone} ${d}`, { tone: w.tone, d, head: w.tone === "warn" ? `M${x2 - 8},${y2 - 4.5} L${x2},${y2} L${x2 - 8},${y2 + 4.5} z` : undefined });
+          next.set(`${w.tone} ${d}`, { tone: w.tone, d, head: w.tone === "warn" ? headRight(x2, y2) : undefined });
         }
       }
       const now = [...next.values()];
@@ -518,7 +516,7 @@ function Wires({ g }: { g: Group }) {
     <svg ref={svg} className="map-wires" aria-hidden>
       {/* what needs care over the others, where they share their start */}
       {[...paths].sort((a, b) => Number(a.tone === "warn") - Number(b.tone === "warn")).map((p) => (
-        <g key={p.d} className={p.tone}>
+        <g key={`${p.tone} ${p.d}`} className={p.tone}>
           <path className="map-wire" d={p.d} />
           {p.head && <path className="map-wire-head" d={p.head} />}
         </g>
@@ -543,8 +541,8 @@ function RestLine({ rest, drawn, to }: { rest: Rest[]; drawn: Set<string>; to: T
           <span key={r.part.key} className="map-also">
             {byFile(r) ? (
               <span className="block-name" title={r.part.path}>
-                {r.block ? <BlockMark b={r.block} /> : <FileBraces className="smart-mark map-file" aria-hidden />}
-                <span className="mono">{fileName(r.part.path)}</span>
+                <Mark b={r.block} />
+                <span className="mono">{nameOf(r.part.path)}</span>
               </span>
             ) : (
               <BlockName b={r.block!} to={to(r.block!.id)} />
@@ -571,6 +569,9 @@ function RestLine({ rest, drawn, to }: { rest: Rest[]; drawn: Set<string>; to: T
   );
 }
 
+/** What a button that asks people to review says. */
+export const askWords = (who: S["UserBrief"][]) => `Ask ${who.map((u) => `@${u.username}`).join(", ")} to review`;
+
 /** Who to ask about a block it may break, and the button that asks them; once one of those who know
  *  it is asked, who it waits for. */
 export function Ask({ who, waited, onAsk }: { who: S["UserBrief"][]; waited: Expert[]; onAsk: () => void }) {
@@ -583,9 +584,9 @@ export function Ask({ who, waited, onAsk }: { who: S["UserBrief"][]; waited: Exp
           Waiting for {waited.map((p) => `@${p.username}`).join(" or ")}
         </span>
       ) : (
-        <button type="button" className="btn small" onClick={onAsk}>
+        <button type="button" className="btn small wrap" onClick={onAsk}>
           <UserRoundPlus size={13} aria-hidden />
-          Ask {who.map((u) => `@${u.username}`).join(", ")} to review
+          {askWords(who)}
         </button>
       )}
     </div>
@@ -593,32 +594,31 @@ export function Ask({ who, waited, onAsk }: { who: S["UserBrief"][]; waited: Exp
 }
 
 /** What a merge request does to the blocks of the Smart View, on its page. `said`: the merge box,
- *  right above, says its alerts already. Nothing when its architecture stays as it is. */
-export function SmartCard({ ctx, m, said }: { ctx: Ctx; m: S["MrDetail"]; said?: boolean }) {
-  const { smart: s, blocks } = useMrSmart(ctx, m);
-  const co = useMrCodeOwners(ctx, m.iid);
+ *  right above, says its alerts already; `aside`: the details panel shows, with its own way to ask
+ *  people. Nothing when its architecture stays as it is. */
+export function SmartCard({ ctx, m, said, aside }: { ctx: Ctx; m: S["MrDetail"]; said: boolean; aside: boolean }) {
+  const s = useMrSmart(ctx, m);
+  const mb = useMrBlocks(ctx, m.iid).data;
+  const co = useMrCodeOwners(ctx, m.iid).data;
   const askToReview = useAskToReview(ctx, m);
-  const d = useMemo(() => s && drawing(s), [s]);
-  if (!s || !d) return null;
-  const asks = asksFor(s, d, offered(blocks, co.data).people.map((u) => u.id));
+  if (!s) return null;
+  const asks = asksFor(s, aside ? offered(mb, co).people.map((u) => u.id) : []);
   return (
     <MapCard
       s={s}
-      d={d}
       to={smartTo(ctx, m)}
       said={said}
       ask={(t) => {
         const who = m.can_edit ? (asks.get(t.key) ?? []) : [];
-        const waited = waitedFor(s, t.block!);
-        if (!who.length && !waited.length) return null;
-        return <Ask who={who} waited={waited} onAsk={() => askToReview(who)} />;
+        const waited = waitedFor(s, t.block);
+        return who.length + waited.length > 0 && <Ask who={who} waited={waited} onAsk={() => askToReview(who)} />;
       }}
     />
   );
 }
 
 /** Its blocks in words, then drawn; `ask`, what goes under one it may break (none: who knows it). */
-export function MapCard({ s, d, to, said, ask }: { s: MrSmart; d: Drawing; to: To; said?: boolean; ask: (t: Target) => ReactNode }) {
+export function MapCard({ s, to, said, ask }: { s: MrSmart; to: To; said?: boolean; ask: (t: AtRisk) => ReactNode }) {
   const all = facts(s);
   if (!all.length) return null;
   const words = said ? all.filter((f) => f.kind !== "break" && f.kind !== "data") : all;
@@ -648,12 +648,12 @@ export function MapCard({ s, d, to, said, ask }: { s: MrSmart; d: Drawing; to: T
         </h2>
         {words.length > 0 && link}
       </header>
-      <Body s={s} d={d} to={to} ask={(t) => (s.open && t.block && t.reads?.risk && !t.ok ? ask(t) : null)} />
+      <Body s={s} to={to} ask={(t) => mayBreak(t) && ask(t)} />
     </section>
   );
 }
 
-function Body({ s, d, to, ask }: { s: MrSmart; d: Drawing; to: To; ask: (t: Target) => ReactNode }) {
+function Body({ s, to, ask }: { s: MrSmart; to: To; ask: (t: Target) => ReactNode }) {
   const [all, setAll] = useState(false);
   if (s.error)
     return (
@@ -662,16 +662,16 @@ function Body({ s, d, to, ask }: { s: MrSmart; d: Drawing; to: To; ask: (t: Targ
       </p>
     );
   // what reaches nobody else goes under what does, in a line; by itself, it is the drawing
-  const main = d.groups.length + d.alone.length > 0;
-  const tiles = d.rest.filter((r) => !main || rewrites(r.part.database));
-  const quiet = d.rest.filter((r) => !tiles.includes(r));
+  const main = s.groups.length + s.alone.length > 0;
+  const tiles = s.rest.filter((r) => !main || rewrites(r.part.database));
+  const quiet = s.rest.filter((r) => !tiles.includes(r));
   const rows = [
-    ...d.groups.map((g) => <GroupRow key={g.key} g={g} to={to} ask={ask} />),
-    ...d.alone.map((a) => <AloneTile key={a.key} a={a} to={to} />),
+    ...s.groups.map((g) => <GroupRow key={g.key} g={g} to={to} ask={ask} />),
+    ...s.alone.map((a) => <AloneTile key={a.key} a={a} to={to} />),
     ...tiles.map((r) => <RestTile key={r.part.key} r={r} to={to} />),
   ];
   const shown = cut(rows, all);
-  const drawn = new Set([...d.groups.flatMap((g) => [...g.sources.map((x) => x.key), ...g.targets.flatMap((t) => (t.block ? [t.block.id] : []))]), ...d.alone.map((a) => a.block.id), ...tiles.flatMap((r) => (r.block ? [r.block.id] : []))]);
+  const drawn = new Set([...tied(s.groups), ...s.alone.map((a) => a.block.id), ...tiles.flatMap((r) => (r.block ? [r.block.id] : []))]);
   return (
     <>
       <div className="map-body">

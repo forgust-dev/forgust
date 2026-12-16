@@ -81,8 +81,8 @@ export function stories(h: S["MapHistory"]): Stories {
   return { since, of };
 }
 
-/** A block as a chapter knew it, when the map of now has none: what to draw it with. */
-function blank(b: S["ChapterBlock"]): S["MapBlock"] {
+/** A block known by a few words only (a chapter's, an id), when the map has none: what to draw it with. */
+export function blank(b: S["ChapterBlock"]): S["MapBlock"] {
   return {
     id: b.id,
     name: b.name,

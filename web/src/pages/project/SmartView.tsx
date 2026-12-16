@@ -57,14 +57,14 @@ import { useSession } from "../../session";
 import { composing } from "../../shell/platform";
 import type { AssayEdit } from "./assayToml";
 import { BlockMark, KIND, ROLE, kindAndRole, kindName, preloadLogos } from "./blockMark";
-import { LINK_VERB, blockTitle } from "./blocks";
+import { LINK_VERB, blockTitle, ownerPath } from "./blocks";
 import { useTags } from "./Code";
 import { StatusIcon, duration, statusLabel } from "./ci/Status";
 import { Failure } from "./ci/Tests";
 import { SeverityBadge } from "./severity";
 import { MrDoes, MrSays } from "./MrSmartMap";
-import { useLiveUpdates, useMrBlocks } from "./mrQueries";
-import { drawing, onMap, readSmart, type MapMark, type MapWire, type MrSmart } from "./mrSmart";
+import { mrMap, useLiveUpdates, useMrBlocks, useMrSmart } from "./mrQueries";
+import { onMap, type MapMark, type MapWire, type MrSmart } from "./mrSmart";
 import { chapterTitle, linkKey, replay, size, stories, storyOf, type Chapter, type Event, type Step, type Told } from "./mapHistory";
 import type { Ctx } from "./Project";
 
@@ -170,12 +170,16 @@ export function SmartView({ ctx }: { ctx: Ctx }) {
   const [params, setParams] = useSearchParams();
   const mr = params.get("mr");
   const of = mr && /^\d+$/.test(mr) ? mr : undefined;
+  const iid = of ? Number(of) : undefined;
+  const qc = useQueryClient();
   // the map, and where its blocks go: laid out with it, so that the page comes in at once
   const q = useQuery({
     queryKey: ["map", ctx.p.id, of ?? ""],
     queryFn: async () => {
+      // a merge request's blocks may ask for its map too: one download
+      const map = iid === undefined ? api.get<S["SmartView"]>(`${ctx.base}/map`) : qc.fetchQuery({ ...mrMap(ctx, iid), staleTime: 0 });
       // with the blocks' logos, a chunk of their own
-      const [view] = await Promise.all([api.get<S["SmartView"]>(`${ctx.base}/map${qs({ merge_request: of })}`), preloadLogos()]);
+      const [view] = await Promise.all([map, preloadLogos()]);
       return { view, map: view.map ?? null, lay: view.map ? await plan(view.map) : null };
     },
     staleTime: 30_000,
@@ -184,19 +188,17 @@ export function SmartView({ ctx }: { ctx: Ctx }) {
   });
   // the server says the map changed (a commit started being mapped, its map was kept, or it
   // could not be): read it again, though the page was shown before the job started
-  const qc = useQueryClient();
   useProjectEvents(ctx.p.id, (ev) => {
     if (ev.type !== "smart_view") return;
     void qc.invalidateQueries({ queryKey: ["map", ctx.p.id] });
     void qc.invalidateQueries({ queryKey: ["map-ci", ctx.p.id] });
   });
-  // a merge request over it, read with the map: both come in at once, and live (an approval takes
+  // a merge request over it, asked for with the map: all come in at once, and live (an approval takes
   // an alert away); one that cannot be read leaves the map as it is
   useLiveUpdates(ctx.p.id);
-  const iid = Number(of);
-  const m = useQuery({ queryKey: keys.mr(ctx.p.id, iid), queryFn: () => fetchers.mr(ctx.p.id, iid), enabled: !!of });
-  const blocks = useMrBlocks(ctx, of ? m.data : undefined);
-  const over = useMemo(() => (of && m.data && blocks.data && q.data?.map ? { m: m.data, s: readSmart(m.data, blocks.data, q.data.map) } : undefined), [of, m.data, blocks.data, q.data]);
+  const m = useQuery({ queryKey: keys.mr(ctx.p.id, iid!), queryFn: () => fetchers.mr(ctx.p.id, iid!), enabled: iid !== undefined });
+  const blocks = useMrBlocks(ctx, iid);
+  const smart = useMrSmart(ctx, m.data);
   const [words, setWords] = useState("");
   // the blocks the words find, in the order the graph shows them
   const found = useMemo(() => (q.data?.map && q.data.lay && words.trim() ? findBlocks(q.data.map, q.data.lay, words) : null), [q.data, words]);
@@ -226,7 +228,7 @@ export function SmartView({ ctx }: { ctx: Ctx }) {
           ) : (
             <>
               <RunNote ctx={ctx} view={view} />
-              {map && lay && <MapView ctx={ctx} gitRef={map.ref} map={map} lay={lay} found={found} words={words} mr={of} over={over} />}
+              {map && lay && <MapView ctx={ctx} gitRef={map.ref} map={map} lay={lay} found={found} words={words} mr={of} over={m.data && smart && { m: m.data, s: smart }} />}
             </>
           )
         }
@@ -381,7 +383,7 @@ function MapView({ ctx, gitRef, map, lay, found, words, mr, over }: MapViewProps
   // the chain: everything that depends on the chosen block lights up, not only what is near it
   const chain = !!chosen && params.get("impact") === "1";
   // what a merge request does to it, and the blocks it is about
-  const on = useMemo(() => over && onMap(over.s, drawing(over.s)), [over]);
+  const on = useMemo(() => over && onMap(over.s), [over?.s]);
   const about = useMemo(() => {
     const ids = [...(on?.about ?? [])].filter((id) => byId.has(id));
     return ids.length ? new Set(ids) : null;
@@ -1309,8 +1311,7 @@ function Details({ ctx, gitRef, map, lay, b, jobs, checks, waits, chain, setChai
   );
   // named, without a commit or a review in the window
   const owner = (o: string) => {
-    // a user's or a group's path only: what a repository's file says is never a link out of here
-    const handle = /^@[A-Za-z0-9_.-]+(\/[A-Za-z0-9_.-]+)*$/.test(o) ? o.slice(1) : null;
+    const handle = ownerPath(o);
     return (
       <li key={`o:${o}`}>
         <Avatar name={handle ?? o} username={handle && !handle.includes("/") ? handle : undefined} />

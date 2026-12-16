@@ -10,7 +10,7 @@ import { StateMark, StateOf, issueLook, mrLook } from "../../components/states";
 import { EditLabelsButton, LabelList, LabelPicker, MilestoneChip, SystemText, useLabels } from "../../components/labels";
 import { EditPeopleButton, PeopleAvatars, PeopleList, PeoplePicker, ReviewerList } from "../../components/people";
 import { Popover, Segmented, Select, Switch } from "../../components/controls";
-import { ArrowRight, Check, CheckCircle2, ChevronDown, ChevronRight, Circle, CircleAlert, Clock3, FileDiff, Dot, GitBranch, GitCommitHorizontal, GitMerge, MessageSquare, Milestone as MilestoneIcon, FileWarning, Tag, PanelRightClose, PanelRightOpen, Pencil, RotateCcw, X, XCircle } from "lucide-react";
+import { ArrowRight, Check, CheckCircle2, ChevronDown, ChevronRight, Circle, CircleAlert, Clock3, FileDiff, GitBranch, MessageSquare, FileWarning, PanelRightClose, PanelRightOpen, Pencil, XCircle } from "lucide-react";
 import { fetchers, keys, usePrefetch } from "../../prefetch";
 import { StatusIcon, duration, isActive, statusLabel } from "./ci/Status";
 import { isSystemPipeline, pipelineQuery, usePipeline } from "./ci/Pipelines";
@@ -32,12 +32,11 @@ import { useBranches } from "./Code";
 import { Markdown } from "../../components/Markdown";
 import { Ring } from "../../components/decide";
 import { readinessChecks, readinessScore } from "../../components/readiness";
-import { Timeline, type LogEntry } from "../../components/timeline";
-import { BlockFaces, BlockMark } from "./blockMark";
-import { blockTitle } from "./blocks";
-import { FactWords, SmartCard, useMrAlerts } from "./MrSmartCard";
+import { Timeline, systemEvent, type LogEntry } from "../../components/timeline";
+import { BlockFaces, ChipName } from "./blockMark";
+import { FactWords, SmartCard, askWords, smartTo } from "./MrSmartCard";
 import { offered } from "./mrSmart";
-import { useLiveUpdates, useMrAct, useMrCodeOwners, useMrSmart } from "./mrQueries";
+import { useAskToReview, useLiveUpdates, useMrAct, useMrBlocks, useMrCodeOwners, useMrSmart } from "./mrQueries";
 import { usePageTitle } from "../../shell/title";
 
 export function MergeRequestList({ ctx }: { ctx: Ctx }) {
@@ -290,9 +289,13 @@ export function MergeRequestPage({ ctx, iid, tab }: { ctx: Ctx; iid: number; tab
   const ciIid = pipes.data?.find((x) => !isSystemPipeline(x))?.iid;
   const jobs = useQuery({ ...pipelineQuery(ctx.p.id, ciIid ?? 0), enabled: open && ciIid != null });
   // and what it does to the Smart View's blocks, whatever its state: its card is over the description
-  const smart = useMrSmart(ctx, tab === "overview" ? q.data : undefined);
-  const owners = useMrCodeOwners(ctx, iid);
-  const holding = tab === "overview" && (smart.pending || awaiting(owners) || (open && (awaiting(status) || awaiting(pipes) || (ciIid != null && awaiting(jobs)))));
+  const blocks = useMrBlocks(ctx, tab === "overview" ? iid : undefined);
+  const owners = useMrCodeOwners(ctx, tab === "overview" ? iid : undefined);
+  const holding = tab === "overview" && (awaiting(blocks) || awaiting(owners) || (open && (awaiting(status) || awaiting(pipes) || (ciIid != null && awaiting(jobs)))));
+  // a tab that shows stays: a loader for what comes later (a first pipeline's jobs) would take away
+  // a comment being written
+  const [shown, setShown] = useState<Tab>();
+  if (!holding && shown !== tab) setShown(tab);
   const base = `${ctx.web}/-/merge_requests/${iid}`;
   const nav = useNavigate();
   const [panel, setPanel] = usePref("mr.panel", true);
@@ -301,14 +304,14 @@ export function MergeRequestPage({ ctx, iid, tab }: { ctx: Ctx; iid: number; tab
   return (
     <Q q={q}>
       {(m) => {
-        if (holding) return <Spinner />;
+        if (holding && shown !== tab) return <Spinner />;
         const v = m.versions[0];
         const canEdit = m.can_edit && m.state !== "merged";
         const aside = panel && tab === "overview";
         // what it does to the Smart View's blocks comes before what it says of itself; in one
         // column, the details first, right under what the merge box says of it
         const under = aside && narrow;
-        const card = <SmartCard ctx={ctx} m={m} said={under && m.state === "opened"} />;
+        const card = <SmartCard ctx={ctx} m={m} said={under && m.state === "opened"} aside={aside} />;
         return (
           <div className="stack" style={{ gap: 0 }}>
             <header className="mr-head">
@@ -466,27 +469,29 @@ function MrAside({ ctx, m, card }: { ctx: Ctx; m: S["MrDetail"]; card: ReactNode
       {m.state === "opened" ? (
         <Readiness ctx={ctx} m={m} card={card} />
       ) : (
-        <section className="mr-card">
-          <h2 className="mr-card-title">{m.state === "merged" ? "Merged" : "Closed"}</h2>
-          <p className="small muted" style={{ margin: "6px 0 0" }}>
-            {m.state === "merged" ? (
-              <>
-                into <code>{m.target_branch}</code>
-                {m.merge_commit_sha && (
-                  <>
-                    {" "}
-                    as <Link to={`${ctx.web}/-/commit/${m.merge_commit_sha}`}>{m.merge_commit_sha.slice(0, 8)}</Link>
-                  </>
-                )}
-                {m.merged_at && ` · ${timeAgo(m.merged_at)}`}
-              </>
-            ) : (
-              m.closed_at && `${timeAgo(m.closed_at)}`
-            )}
-          </p>
-        </section>
+        <>
+          <section className="mr-card">
+            <h2 className="mr-card-title">{m.state === "merged" ? "Merged" : "Closed"}</h2>
+            <p className="small muted" style={{ margin: "6px 0 0" }}>
+              {m.state === "merged" ? (
+                <>
+                  into <code>{m.target_branch}</code>
+                  {m.merge_commit_sha && (
+                    <>
+                      {" "}
+                      as <Link to={`${ctx.web}/-/commit/${m.merge_commit_sha}`}>{m.merge_commit_sha.slice(0, 8)}</Link>
+                    </>
+                  )}
+                  {m.merged_at && ` · ${timeAgo(m.merged_at)}`}
+                </>
+              ) : (
+                m.closed_at && `${timeAgo(m.closed_at)}`
+              )}
+            </p>
+          </section>
+          {card}
+        </>
       )}
-      {m.state !== "opened" && card}
       <section className="mr-facts">
         <div className="fact">
           <span className="fact-label">Approvals</span>
@@ -547,18 +552,8 @@ function MrAside({ ctx, m, card }: { ctx: Ctx; m: S["MrDetail"]; card: ReactNode
             )}
           </div>
         </div>
-        <CodeOwnersFact
-          ctx={ctx}
-          iid={m.iid}
-          canEdit={m.can_edit && m.state === "opened"}
-          onAsk={(ids) => act(() => api.put(path, { reviewer_ids: [...m.reviewers.map((r) => r.id), ...ids] }), "Code owners asked to review")}
-        />
-        <BlocksFact
-          ctx={ctx}
-          m={m}
-          canEdit={m.can_edit && m.state === "opened"}
-          onAsk={(ids) => act(() => api.put(path, { reviewer_ids: [...m.reviewers.map((r) => r.id), ...ids] }), "Asked to review")}
-        />
+        <CodeOwnersFact ctx={ctx} m={m} />
+        <BlocksFact ctx={ctx} m={m} />
         <div className="fact">
           <span className="fact-label">Versions</span>
           <div className="fact-value column">
@@ -787,7 +782,7 @@ function Readiness({ ctx, m, card }: { ctx: Ctx; m: S["MrDetail"]; card: ReactNo
   const path = `/projects/${ctx.p.id}/merge_requests/${m.iid}`;
   const st = useQuery({ queryKey: ["mr", ctx.p.id, m.iid, "status"], queryFn: () => api.get<S["MergeStatus"]>(`${path}/merge_status`) });
   const pipelines = useMrPipelines(ctx, m);
-  const alerts = useMrAlerts(ctx, m);
+  const alerts = useMrSmart(ctx, m)?.alerts ?? [];
   const [method, setMethod] = useState<S["MergeMethod"]>(m.squash ? "squash" : "merge");
   const [removeSource, setRemoveSource] = useState(m.remove_source_branch);
   const [busy, setBusy] = useState(false);
@@ -813,9 +808,7 @@ function Readiness({ ctx, m, card }: { ctx: Ctx; m: S["MrDetail"]; card: ReactNo
           const pstatus = s.pipeline_status ?? p?.status;
           const canRebase = s.user_can_merge && !s.fast_forward && s.conflicts.length === 0;
           // which checks there are and how they stand: shared with the rings of "Your work"
-          // (an approval nobody asks for is told once given)
-          const asked = readinessChecks(s, p?.status).filter((c) => c.kind !== "approvals" || m.approvals.length > 0);
-          const checks: Check[] = asked.map((c): Check => {
+          const checks: Check[] = readinessChecks(s, p?.status, m.approvals.length).map((c): Check => {
             if (c.kind === "pipeline")
               return {
                 key: c.key,
@@ -828,7 +821,7 @@ function Readiness({ ctx, m, card }: { ctx: Ctx; m: S["MrDetail"]; card: ReactNo
                 ),
               };
             if (c.kind === "approvals")
-              return { key: c.key, tone: "ok", text: `Approved by ${m.approvals.map((a) => a.username).join(", ")}` };
+              return { key: c.key, tone: c.tone, text: `Approved by ${m.approvals.map((a) => a.username).join(", ")}` };
             if (c.kind === "rule" && c.rule) {
               const r = c.rule;
               return {
@@ -1257,19 +1250,6 @@ function threadsOf(notes: S["NoteDto"][]) {
   return { roots, replies };
 }
 
-/** Icon and wording for a system note. */
-export function systemEvent(body: string): { icon: ReactNode; tone: string } {
-  if (body.startsWith("merged")) return { icon: <GitMerge size={12} />, tone: "merged" };
-  if (body === "approved") return { icon: <Check size={12} />, tone: "ok-solid" };
-  if (body.startsWith("added version")) return { icon: <GitCommitHorizontal size={12} />, tone: "" };
-  if (body === "closed") return { icon: <X size={12} />, tone: "bad" };
-  if (body === "reopened") return { icon: <RotateCcw size={12} />, tone: "" };
-  if (body.startsWith("added ~") || body.startsWith("removed ~")) return { icon: <Tag size={12} />, tone: "" };
-  if (body.startsWith("changed milestone") || body.startsWith("removed milestone")) return { icon: <MilestoneIcon size={12} />, tone: "" };
-  if (body === "requested changes") return { icon: <FileWarning size={12} />, tone: "bad" };
-  return { icon: <Dot size={12} />, tone: "" };
-}
-
 function Activity({ ctx, m, notes }: { ctx: Ctx; m: S["MrDetail"]; notes: S["NoteDto"][] }) {
   const qc = useQueryClient();
   const [body, setBody] = useState("");
@@ -1373,9 +1353,9 @@ function Activity({ ctx, m, notes }: { ctx: Ctx; m: S["MrDetail"]; notes: S["Not
 
 /** Who owns the changed files (CODEOWNERS), whether they approved, and a
  *  way to ask the ones who are not reviewers yet. */
-function CodeOwnersFact({ ctx, iid, canEdit, onAsk }: { ctx: Ctx; iid: number; canEdit: boolean; onAsk: (ids: number[]) => void }) {
-  const q = useMrCodeOwners(ctx, iid);
-  const co = q.data;
+function CodeOwnersFact({ ctx, m }: { ctx: Ctx; m: S["MrDetail"] }) {
+  const co = useMrCodeOwners(ctx, m.iid).data;
+  const askToReview = useAskToReview(ctx, m, "Code owners asked to review");
   if (!co?.file || co.sections.length === 0) return null;
   return (
     <div className="fact">
@@ -1394,9 +1374,9 @@ function CodeOwnersFact({ ctx, iid, canEdit, onAsk }: { ctx: Ctx; iid: number; c
             <span className="faint">· {s.files.length} file{s.files.length === 1 ? "" : "s"}</span>
           </div>
         ))}
-        {canEdit && co.suggested_reviewers.length > 0 && (
-          <button className="btn small" onClick={() => onAsk(co.suggested_reviewers.map((u) => u.id))}>
-            Ask {co.suggested_reviewers.map((u) => `@${u.username}`).join(", ")} to review
+        {m.can_edit && m.state === "opened" && co.suggested_reviewers.length > 0 && (
+          <button className="btn small wrap" onClick={() => askToReview(co.suggested_reviewers)}>
+            {askWords(co.suggested_reviewers)}
           </button>
         )}
       </div>
@@ -1406,12 +1386,13 @@ function CodeOwnersFact({ ctx, iid, canEdit, onAsk }: { ctx: Ctx; iid: number; c
 
 /** The Smart View's blocks the merge request changes, the most changed first, with the faces of who
  *  knows them, and a way to ask them to review it (unless CODEOWNERS says who does: its own button). */
-function BlocksFact({ ctx, m, canEdit, onAsk }: { ctx: Ctx; m: S["MrDetail"]; canEdit: boolean; onAsk: (ids: number[]) => void }) {
-  const { blocks: mb } = useMrSmart(ctx, m);
-  const co = useMrCodeOwners(ctx, m.iid);
+function BlocksFact({ ctx, m }: { ctx: Ctx; m: S["MrDetail"] }) {
+  const mb = useMrBlocks(ctx, m.iid).data;
+  const co = useMrCodeOwners(ctx, m.iid).data;
+  const askToReview = useAskToReview(ctx, m);
   if (!mb?.blocks.length) return null;
-  const ask = offered(mb, co.data);
-  const smart = (extra: Record<string, string>) => `${ctx.web}/-/smart_view${qs({ mr: m.iid, ...extra })}`;
+  const ask = offered(mb, co);
+  const to = smartTo(ctx, m);
   const shown = mb.blocks.slice(0, 6);
   return (
     <div className="fact">
@@ -1419,21 +1400,20 @@ function BlocksFact({ ctx, m, canEdit, onAsk }: { ctx: Ctx; m: S["MrDetail"]; ca
       <div className="fact-value column">
         {shown.map(({ block: b, files }) => (
           <div key={b.id} className="block-line">
-            <Link className="block-chip" to={smart({ block: b.id })} title={`${plural(files, "file")} changed${b.description ? `. ${b.description}` : ""}`}>
-              <BlockMark b={b} />
-              <span className="block-chip-name">{blockTitle(b)}</span>
+            <Link className="block-chip" to={to(b.id)} title={`${plural(files, "file")} changed${b.description ? `. ${b.description}` : ""}`}>
+              <ChipName b={b} />
             </Link>
             <BlockFaces b={b} max={2} />
           </div>
         ))}
         {mb.blocks.length > shown.length && (
-          <Link className="small" to={smart({})}>
+          <Link className="small" to={to()}>
             and {mb.blocks.length - shown.length} more
           </Link>
         )}
-        {canEdit && !ask.owners && ask.people.length > 0 && (
-          <button className="btn small" onClick={() => onAsk(ask.people.map((u) => u.id))}>
-            Ask {ask.people.map((u) => `@${u.username}`).join(", ")} to review
+        {m.can_edit && m.state === "opened" && !ask.owners && ask.people.length > 0 && (
+          <button className="btn small wrap" onClick={() => askToReview(ask.people)}>
+            {askWords(ask.people)}
           </button>
         )}
       </div>

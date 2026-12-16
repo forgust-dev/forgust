@@ -1,14 +1,14 @@
-import { useMemo, useState, type ReactNode } from "react";
+import { useState, type ReactNode } from "react";
 import { Link } from "react-router-dom";
 import { ChevronDown, CircleAlert, CircleMinus, CirclePlus, PencilLine, X, type LucideIcon } from "lucide-react";
-import { plural, type S } from "../../api/client";
+import { nameOf, plural, type S } from "../../api/client";
 import { StateMark, mrLook } from "../../components/states";
 import { BlockMark, BlockName, KIND, ROLE } from "./blockMark";
 import { blockTitle } from "./blocks";
 import { andList } from "./mapWords";
 import { useAskToReview } from "./mrQueries";
-import { Approved, Ask, Lines, Note, PartBody, Path, contractLines, fileName, smartTo } from "./MrSmartCard";
-import { askable, drawing, toBlock, waitedFor, type Alone, type MrSmart, type Said, type Target } from "./mrSmart";
+import { Approved, Ask, Lines, Note, PartBody, Path, contractLines, smartTo } from "./MrSmartCard";
+import { askable, toBlock, waitedFor, type Alone, type MrSmart, type Said, type Target } from "./mrSmart";
 import type { Ctx } from "./Project";
 
 // A merge request over the Smart View's map: the sentence on top of it (what it changes, what it may
@@ -101,10 +101,9 @@ function Says({ x, has, chosen, select }: { x: Said } & Pick<SaysProps, "has" | 
  *  it; or, of a block it does not change, what it takes from it and who to ask. Nothing when it has
  *  nothing to do with it. */
 export function MrDoes({ ctx, m, s, b }: { ctx: Ctx; m: S["MrDetail"]; s: MrSmart; b: Block }) {
-  const d = useMemo(() => drawing(s), [s]);
   const askToReview = useAskToReview(ctx, m);
   const to = smartTo(ctx, m);
-  const x = toBlock(s, d, b.id);
+  const x = toBlock(s, b.id);
   const isNew = !!s.changes?.blocks_added.some((a) => a.id === b.id);
   // a file of its own, or one that says what it is or needs
   const own = x.files > 0 || isNew || x.parts.length > 0 || (!!x.alone && !x.alone.state);
@@ -156,7 +155,7 @@ export function MrDoes({ ctx, m, s, b }: { ctx: Ctx; m: S["MrDetail"]; s: MrSmar
                 t.reads!.paths.includes(p.path) && (
                   <div key={p.key}>
                     <p>
-                      It uses <code>{fileName(p.path)}</code>
+                      It uses <code>{nameOf(p.path)}</code>
                       {y.block && <> of {name(y.block)}</>}
                       {p.contract.how === "removed" ? `, which ${iid} removes.` : t.reads!.risk ? `. ${iid} removes from it:` : `, which ${iid} changes.`}
                     </p>
@@ -174,7 +173,7 @@ export function MrDoes({ ctx, m, s, b }: { ctx: Ctx; m: S["MrDetail"]; s: MrSmar
       )}
       {x.along.map(({ part, of }) => (
         <p key={part.key} className="muted">
-          Uses <code>{fileName(part.path)}</code>
+          Uses <code>{nameOf(part.path)}</code>
           {of.length > 0 && <> of {andList(of.map(name))}</>}, also changed here
         </p>
       ))}
