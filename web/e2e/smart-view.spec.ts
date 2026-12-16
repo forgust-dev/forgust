@@ -487,17 +487,24 @@ test("the Smart View maps the code into blocks and tells what each needs", async
       await expect(app).toContainText(`Waiting for @${pat}`);
       await expect(app.getByRole("button")).toHaveCount(0);
 
-      // a push while a comment is written: both stay while a job maps it, then what it says is of
-      // this version (here, without the migrations), all without a reload
+      // a push while a comment is written: both stay while a job maps it, all without a reload
       const comment = page.getByRole("textbox", { name: "Comment" });
       await comment.fill("What of the old app?");
-      await api("post", `/projects/${project.id}/repository/commits`, {
-        branch: "more-core",
-        commit_message: "Leave the database",
-        actions: [{ action: "update", file_path: "core/src/more.rs", content: "pub fn g() -> u8 {\n    1\n}\n" }],
-      });
+      const push = (n: number) =>
+        api("post", `/projects/${project.id}/repository/commits`, {
+          branch: "more-core",
+          commit_message: `Count to ${n}`,
+          actions: [{ action: "update", file_path: "core/src/more.rs", content: `pub fn g() -> u8 {\n    ${n}\n}\n` }],
+        });
+      await push(1);
       await expect(page.locator(".mr-route")).toContainText("2 commits");
       await expect(drawn.locator(".map-fact")).toHaveText(["May break app", "Deletes data"]);
+      // the job fails: what the version before did is not this one's
+      await forgust.finish(await takeJob(), "failed");
+      await expect(drawn.locator(".map-fact")).toContainText(["now connects to"]);
+      await expect(box.getByRole("heading")).toHaveText("Ready to merge");
+      // another push, mapped: what it says is of this version (here, without the migrations)
+      await push(2);
       const again = await takeJob();
       const tip = jobVar(again, "CI_COMMIT_SHA")!;
       await forgust.upload(again, "smart_view", Buffer.from(JSON.stringify({ ...report, commit: tip, map: { ...report.map, commit: tip }, base: { commit: base, contracts } })));

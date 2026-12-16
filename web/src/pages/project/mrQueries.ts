@@ -23,7 +23,7 @@ const headOf = (m: S["MrDetail"] | undefined) => m?.versions.reduce<S["MrDetail"
 
 /** A merge request's blocks of the Smart View, at its latest version: one query for its Blocks
  *  fact, the Smart View's card and its merge box. After a push or the merge, the last answer stays
- *  while the next one comes, and what it said of the changes until a job mapped the new commit: what
+ *  while the next one comes, and what it said of the changes while a job maps the new commit: what
  *  is on the page (a comment being written) is not taken away by a loader, nor moved twice. */
 export function useMrBlocks(ctx: Ctx, m: S["MrDetail"] | undefined) {
   const qc = useQueryClient();
@@ -35,7 +35,10 @@ export function useMrBlocks(ctx: Ctx, m: S["MrDetail"] | undefined) {
       const last = lastSaid(qc, ctx, m!.iid);
       // none yet (just merged), or the same map saying less than it did: it is not this version's
       const behind = !mb.changes || (mb.commit === last?.commit && !compared(mb) && compared(last));
-      return last && mb.commit && behind ? { ...mb, changes: last.changes, readers: last.readers } : mb;
+      if (!last || !mb.commit || !behind) return mb;
+      // its job ended without a map: none comes for this version
+      const { run } = await api.get<S["SmartView"]>(`${ctx.base}/map${qs({ merge_request: m!.iid })}`);
+      return run?.state === "failed" ? mb : { ...mb, changes: last.changes, readers: last.readers };
     },
     enabled: ctx.p.can_read_code && !!head,
     staleTime: 60_000,
@@ -49,7 +52,8 @@ const compared = (mb: S["MrBlocks"]) => !!mb.changes && mb.changes.contracts.len
 
 /** The last answer that told what a merge request changes, at whichever version. */
 function lastSaid(qc: QueryClient, ctx: Ctx, iid: number): S["MrBlocks"] | undefined {
-  const answers = qc.getQueryCache().findAll({ queryKey: ["mr", ctx.p.id, iid, "blocks"] }).filter((q) => q.queryKey.length === 5 && !!(q.state.data as S["MrBlocks"] | undefined)?.changes);
+  // by its head's commit: the Smart View asks the same on its own, under "map"
+  const answers = qc.getQueryCache().findAll({ queryKey: ["mr", ctx.p.id, iid, "blocks"] }).filter((q) => q.queryKey.length === 5 && q.queryKey[4] !== "map" && !!(q.state.data as S["MrBlocks"] | undefined)?.changes);
   return answers.sort((a, b) => b.state.dataUpdatedAt - a.state.dataUpdatedAt)[0]?.state.data as S["MrBlocks"] | undefined;
 }
 

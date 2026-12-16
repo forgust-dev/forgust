@@ -68,7 +68,7 @@ paths:
 
 # Merge requests
 - The Overview starts with what it changes to the Smart View's blocks (`SmartCard`, worked out in `pages/project/mrSmart.ts`), before its description; in one column, right under the merge box. What it may break is amber, in the drawing and in the merge box (the ring whole and amber, `Ring care`; it blocks nothing), until somebody who knows the block approves
-- It stays while a push is mapped, and nothing on the page is taken away by a loader (`mrQueries.ts`)
+- It stays while a push is being mapped, and nothing on the page is taken away by a loader (`mrQueries.ts`)
 
 # Code views
 - Code's pages are Files, the Smart View, Commits, Branches and Tags; a page opened from what it serves (Compare, the web IDE) is in the section's `unlisted`: out of the menu, found by Ctrl+K
