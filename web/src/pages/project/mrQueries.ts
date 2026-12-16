@@ -2,10 +2,27 @@ import { useMemo } from "react";
 import { useQuery, useQueryClient, type QueryClient } from "@tanstack/react-query";
 import { api, qs, type S } from "../../api/client";
 import { awaiting } from "../../components/ui";
+import { useProjectEvents } from "../../shell/live";
 import { useAct } from "../../shell/toast";
 import { useLogos } from "./blockMark";
 import { needsMap, readSmart, type MrSmart } from "./mrSmart";
 import type { Ctx } from "./Project";
+
+/** Invalidate MR queries when the server reports a change (shared SSE stream). */
+export function useLiveUpdates(projectId: number) {
+  const qc = useQueryClient();
+  useProjectEvents(projectId, (ev) => {
+    if (ev.type === "merge_request") {
+      qc.invalidateQueries({ queryKey: ["mr", projectId, ev.iid] });
+      qc.invalidateQueries({ queryKey: ["mrs", projectId] });
+    }
+    // a push to a source branch arrives as a merge_request event; one to a target
+    // branch only changes whether MRs can merge: refresh just their status
+    if (ev.type === "push") qc.invalidateQueries({ predicate: (q) => q.queryKey[0] === "mr" && q.queryKey[1] === projectId && q.queryKey[3] === "status" });
+    // a Smart View map came in: the blocks a merge request changes are read from it
+    if (ev.type === "smart_view") qc.invalidateQueries({ predicate: (q) => q.queryKey[0] === "mr" && q.queryKey[1] === projectId && q.queryKey[3] === "blocks" });
+  });
+}
 
 /** An action on a merge request, said in a toast, then what it changes read again: the merge
  *  request, the lists, and what waits for whom (Home, the menu's "N to review"). */
@@ -18,13 +35,20 @@ export function useMrAct(ctx: Ctx, iid: number) {
   });
 }
 
+/** Asks people to review it, beside those who are asked already. */
+export function useAskToReview(ctx: Ctx, m: S["MrDetail"]) {
+  const act = useMrAct(ctx, m.iid);
+  return (who: S["UserBrief"][]) => act(() => api.put(`/projects/${ctx.p.id}/merge_requests/${m.iid}`, { reviewer_ids: [...m.reviewers, ...who].map((u) => u.id) }), "Asked to review");
+}
+
 /** The commit a merge request is at: its latest version's head. */
 const headOf = (m: S["MrDetail"] | undefined) => m?.versions.reduce<S["MrDetail"]["versions"][number] | undefined>((a, v) => (!a || v.version > a.version ? v : a), undefined)?.head_sha;
 
 /** A merge request's blocks of the Smart View, at its latest version: one query for its Blocks
- *  fact, the Smart View's card and its merge box. After a push or the merge, the last answer stays
- *  while the next one comes, and what it said of the changes while a job maps the new commit: what
- *  is on the page (a comment being written) is not taken away by a loader, nor moved twice. */
+ *  fact, the Smart View's card, its merge box and the Smart View itself. After a push or the merge,
+ *  the last answer stays while the next one comes, and what it said of the changes while a job maps
+ *  the new commit: what is on the page (a comment being written) is not taken away by a loader, nor
+ *  moved twice. */
 export function useMrBlocks(ctx: Ctx, m: S["MrDetail"] | undefined) {
   const qc = useQueryClient();
   const head = headOf(m);
@@ -52,8 +76,7 @@ const compared = (mb: S["MrBlocks"]) => !!mb.changes && mb.changes.contracts.len
 
 /** The last answer that told what a merge request changes, at whichever version. */
 function lastSaid(qc: QueryClient, ctx: Ctx, iid: number): S["MrBlocks"] | undefined {
-  // by its head's commit: the Smart View asks the same on its own, under "map"
-  const answers = qc.getQueryCache().findAll({ queryKey: ["mr", ctx.p.id, iid, "blocks"] }).filter((q) => q.queryKey.length === 5 && q.queryKey[4] !== "map" && !!(q.state.data as S["MrBlocks"] | undefined)?.changes);
+  const answers = qc.getQueryCache().findAll({ queryKey: ["mr", ctx.p.id, iid, "blocks"] }).filter((q) => q.queryKey.length === 5 && !!(q.state.data as S["MrBlocks"] | undefined)?.changes);
   return answers.sort((a, b) => b.state.dataUpdatedAt - a.state.dataUpdatedAt)[0]?.state.data as S["MrBlocks"] | undefined;
 }
 

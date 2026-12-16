@@ -1,12 +1,12 @@
 import { useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { Link } from "react-router-dom";
 import { Boxes, ChevronDown, CircleAlert, CircleCheck, CircleMinus, CirclePlus, Clock3, Database, FileBraces, PencilLine, UserRoundPlus } from "lucide-react";
-import { api, plural, qs, type S } from "../../api/client";
+import { plural, qs, type S } from "../../api/client";
 import { PathCode } from "../../components/ui";
 import { BlockFaces, BlockMark, BlockName, Faces, KIND, ROLE, kindAndRole } from "./blockMark";
 import { blockTitle, type Expert } from "./blocks";
 import { TYPES_WORD, andList } from "./mapWords";
-import { useMrAct, useMrCodeOwners, useMrSmart } from "./mrQueries";
+import { useAskToReview, useMrCodeOwners, useMrSmart } from "./mrQueries";
 import { alerts, asksFor, drawing, facts, offered, rewrites, waitedFor, type Alert, type Alone, type Drawing, type Fact, type Group, type MrSmart, type Part, type Rest, type Source, type Target, type WireTone } from "./mrSmart";
 import type { Ctx } from "./Project";
 
@@ -16,7 +16,7 @@ import type { Ctx } from "./Project";
 
 /** Where a block is in the Smart View of the merge request; without one, the map it changes. */
 type To = (block?: string) => string;
-const smartTo =
+export const smartTo =
   (ctx: Ctx, m: S["MrDetail"]): To =>
   (block) =>
     `${ctx.web}/-/smart_view${qs({ mr: m.iid, block })}`;
@@ -74,7 +74,7 @@ type Sign = "del" | "mod" | "add" | "more" | "unread";
 type Line = { sign: Sign; text: ReactNode } | { sign: Sign; more: string; lines: Line[] };
 const SIGN: Record<Sign, [mark: string, said: string]> = { del: ["−", "Removed: "], mod: ["~", "Changed: "], add: ["+", "Added: "], more: ["…", ""], unread: ["?", ""] };
 
-function Lines({ lines }: { lines: Line[] }) {
+export function Lines({ lines }: { lines: Line[] }) {
   return (
     <ul className="map-diff">
       {lines.map((l, i) => (
@@ -137,7 +137,7 @@ function elements(k: S["MapContractChange"], list: S["MapContractElement"][], mo
   return out;
 }
 
-function contractLines(k: S["MapContractChange"]): Line[] {
+export function contractLines(k: S["MapContractChange"]): Line[] {
   if (k.how !== "changed") return [{ sign: k.how === "removed" ? "del" : "add", text: "the whole file" }];
   return [...elements(k, k.removed, k.more_removed, "del"), ...elements(k, k.added, k.more_added, "add")];
 }
@@ -220,7 +220,7 @@ function Rewrites({ g }: { g: S["MapMigrationsChange"] }) {
   );
 }
 
-function Note({ care, children }: { care?: boolean; children: ReactNode }) {
+export function Note({ care, children }: { care?: boolean; children: ReactNode }) {
   return (
     <p className={`map-note${care ? " care" : ""}`}>
       {care ? <CircleAlert size={13} role="img" aria-label="Needs care:" /> : <PencilLine size={13} aria-hidden />}
@@ -230,7 +230,7 @@ function Note({ care, children }: { care?: boolean; children: ReactNode }) {
 }
 
 /** What changes in a file, and what else is to be known of it. */
-function PartBody({ p, to }: { p: Part; to: To }) {
+export function PartBody({ p, to }: { p: Part; to: To }) {
   return (
     <>
       <Lines lines={partLines(p)} />
@@ -266,9 +266,10 @@ function TileHead({ mark, name, to, sub, children }: { mark: ReactNode; name: Re
   );
 }
 
-const base = (path: string) => path.split("/").pop()!;
+/** A file by its name alone. */
+export const fileName = (path: string) => path.split("/").pop()!;
 const Tag = ({ state }: { state: "new" | "gone" }) => <span className={`smart-mark-tag tone-${state === "new" ? "ok" : "danger"}`}>{state === "new" ? "New" : "Gone"}</span>;
-const Path = ({ path }: { path: string }) => (
+export const Path = ({ path }: { path: string }) => (
   <span className="map-path" title={path}>
     <bdi>{path}</bdi>
   </span>
@@ -282,7 +283,7 @@ function SourceTile({ from, to }: { from: Source; to: To }) {
     <div className={`map-tile${from.isNew ? " new" : ""}`} data-part={one ? parts[0].key : undefined}>
       <TileHead
         mark={b ? <BlockMark b={b} /> : <FileBraces className="smart-mark map-file" aria-hidden />}
-        name={b ? blockTitle(b) : base(parts[0].path)}
+        name={b ? blockTitle(b) : fileName(parts[0].path)}
         to={b && to(b.id)}
         sub={one ? <Path path={parts[0].path} /> : b && kindAndRole(b)}
       >
@@ -302,7 +303,7 @@ function SourceTile({ from, to }: { from: Source; to: To }) {
   );
 }
 
-const Approved = ({ by }: { by: string }) => (
+export const Approved = ({ by }: { by: string }) => (
   <span className="map-fine">
     <CircleCheck size={13} aria-hidden />
     Approved by @{by}
@@ -325,7 +326,7 @@ function TargetTile({ t, files, to, ask }: { t: Target; files: number; to: To; a
   else if (t.reads) {
     // this file, when there is one; which of them, when there are others beside it
     const n = t.reads.paths.length;
-    const which = n > 1 ? `these ${n} files` : files > 1 ? base(t.reads.paths[0]) : "this file";
+    const which = n > 1 ? `these ${n} files` : files > 1 ? fileName(t.reads.paths[0]) : "this file";
     sub = t.reads.risk ? <span className="map-why">Still uses {which}</span> : `Uses ${which}`;
   }
   return (
@@ -376,7 +377,7 @@ function RestTile({ r, to }: { r: Rest; to: To }) {
   const b = r.block;
   return (
     <div className="map-tile">
-      <TileHead mark={b ? <BlockMark b={b} /> : <FileBraces className="smart-mark map-file" aria-hidden />} name={b ? blockTitle(b) : base(r.part.path)} to={b && to(b.id)} sub={<Path path={r.part.path} />}>
+      <TileHead mark={b ? <BlockMark b={b} /> : <FileBraces className="smart-mark map-file" aria-hidden />} name={b ? blockTitle(b) : fileName(r.part.path)} to={b && to(b.id)} sub={<Path path={r.part.path} />}>
         {r.isNew && <Tag state="new" />}
         {!care && <Counts p={r.part} open={open} toggle={() => setOpen(!open)} />}
       </TileHead>
@@ -543,7 +544,7 @@ function RestLine({ rest, drawn, to }: { rest: Rest[]; drawn: Set<string>; to: T
             {byFile(r) ? (
               <span className="block-name" title={r.part.path}>
                 {r.block ? <BlockMark b={r.block} /> : <FileBraces className="smart-mark map-file" aria-hidden />}
-                <span className="mono">{base(r.part.path)}</span>
+                <span className="mono">{fileName(r.part.path)}</span>
               </span>
             ) : (
               <BlockName b={r.block!} to={to(r.block!.id)} />
@@ -596,7 +597,7 @@ export function Ask({ who, waited, onAsk }: { who: S["UserBrief"][]; waited: Exp
 export function SmartCard({ ctx, m, said }: { ctx: Ctx; m: S["MrDetail"]; said?: boolean }) {
   const { smart: s, blocks } = useMrSmart(ctx, m);
   const co = useMrCodeOwners(ctx, m.iid);
-  const act = useMrAct(ctx, m.iid);
+  const askToReview = useAskToReview(ctx, m);
   const d = useMemo(() => s && drawing(s), [s]);
   if (!s || !d) return null;
   const asks = asksFor(s, d, offered(blocks, co.data).people.map((u) => u.id));
@@ -610,7 +611,7 @@ export function SmartCard({ ctx, m, said }: { ctx: Ctx; m: S["MrDetail"]; said?:
         const who = m.can_edit ? (asks.get(t.key) ?? []) : [];
         const waited = waitedFor(s, t.block!);
         if (!who.length && !waited.length) return null;
-        return <Ask who={who} waited={waited} onAsk={() => act(() => api.put(`/projects/${ctx.p.id}/merge_requests/${m.iid}`, { reviewer_ids: [...m.reviewers.map((r) => r.id), ...who.map((u) => u.id)] }), "Asked to review")} />;
+        return <Ask who={who} waited={waited} onAsk={() => askToReview(who)} />;
       }}
     />
   );

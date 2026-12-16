@@ -287,6 +287,113 @@ export function drawing(s: MrSmart): Drawing {
   return { groups: [...groups.values()].sort((a, b) => a.rank - b.rank), rest, alone };
 }
 
+/** What the Smart View says of a block of its map for a merge request: it may break, its data goes,
+ *  it comes, or the merge request changes it. */
+export type MapMark = "risk" | "data" | "new" | "touched";
+/** A link it tells apart: who still uses what the merge request takes something from, one that comes,
+ *  one that goes. From the block that needs the other, as the map's own arrows. */
+export type MapWire = { from: string; to: string; tone: Exclude<WireTone, "none">; verb: string };
+/** A part of the sentence over the map: what it does, and to which blocks. */
+export type Said = { kind: "changes" | "adds" | "removes" | "break" | "data"; blocks: Block[] };
+export type OnMap = {
+  said: Said[];
+  marks: Map<string, MapMark>;
+  wires: MapWire[];
+  /** The blocks it is about: those marked, and the ends of its links. */
+  about: Set<string>;
+};
+
+/** The files it changes that say something, each with whose it is on the map: the block's it is in;
+ *  migrations in none, the blocks' that run them. */
+const owned = (s: MrSmart, d: Drawing): { part: Part; of: Block[] }[] =>
+  [...d.groups.flatMap((g) => g.sources.flatMap((x) => x.parts.map((part) => ({ part, block: x.block })))), ...d.rest].map(({ part, block }) => ({
+    part,
+    of: block ? [block] : (part.database?.readers ?? []).map(s.at),
+  }));
+/** What its arrow says, short enough for the room between two blocks. */
+const WIRE_WORD: Record<MapWire["tone"], string> = { warn: "still uses", ok: "now uses", gone: "no longer" };
+/** Past this many links of a kind, their arrows have no word: the sentence says it. */
+const WORDED = 3;
+const once = (blocks: Block[]) => blocks.filter((b, i) => blocks.findIndex((x) => x.id === b.id) === i);
+
+/** A merge request over the Smart View's map: the alerts and the links its page draws, told there. */
+export function onMap(s: MrSmart, d: Drawing): OnMap {
+  const c = s.changes;
+  const warned = alerts(s);
+  const risky = warned.flatMap((a) => (a.kind === "break" ? a.blocks : []));
+  const wires: Omit<MapWire, "verb">[] = [];
+  const losing: Block[] = [];
+  const parts = owned(s, d);
+  for (const g of d.groups)
+    for (const w of g.wires) {
+      const from = parts.find((x) => x.part.key === w.part)!.of;
+      const to = g.targets.find((x) => x.key === w.target)!;
+      if (w.tone === "none") continue;
+      if (!to.block) losing.push(...from);
+      // its page draws the change towards who it reaches; the map, who needs whom
+      else for (const b of from) wires.push(to.reads ? { from: to.block.id, to: b.id, tone: w.tone } : { from: b.id, to: to.block.id, tone: w.tone });
+    }
+  // the blocks it changes: a file of theirs, or one that says what they are (assay.toml) or need (a
+  // compose file)
+  const changed = [...s.changed.map((x) => x.block), ...d.alone.filter((a) => !a.state).map((a) => a.block), ...parts.flatMap((x) => x.of)];
+  const added = c?.blocks_added ?? [];
+  const data = once(losing);
+  const apart = new Set([...added, ...data].map((b) => b.id));
+  const all: Said[] = [
+    { kind: "changes", blocks: once(changed).filter((b) => !apart.has(b.id)) },
+    { kind: "adds", blocks: added },
+    { kind: "removes", blocks: c?.blocks_removed ?? [] },
+    { kind: "break", blocks: risky },
+    { kind: "data", blocks: data },
+  ];
+  const marks = new Map<string, MapMark>();
+  for (const [mark, blocks] of [
+    ["touched", changed],
+    ["new", added],
+    ["data", data],
+    ["risk", risky],
+  ] as const)
+    for (const b of blocks) marks.set(b.id, mark);
+  // two files that tell the same link are one arrow
+  const each = wires.filter((w, i) => wires.findIndex((x) => x.from === w.from && x.to === w.to && x.tone === w.tone) === i);
+  const many = (tone: WireTone) => each.filter((w) => w.tone === tone).length > WORDED;
+  return {
+    // a database nobody is known to run loses its data all the same
+    said: all.filter((x) => x.blocks.length > 0 || (x.kind === "data" && warned.some((a) => a.kind === "data"))),
+    marks,
+    wires: each.map((w) => ({ ...w, verb: many(w.tone) ? "" : WIRE_WORD[w.tone] })),
+    about: new Set([...marks.keys(), ...each.flatMap((w) => [w.from, w.to])]),
+  };
+}
+
+/** What a merge request does to one block, for its details in the Smart View. */
+export type ToBlock = {
+  /** Its files that change. */
+  files: number;
+  /** Its files that say something (a contract, a link, migrations), and who they reach. */
+  parts: Part[];
+  hits: Target[];
+  /** How others reach it: by a file of theirs it reads, by a link. */
+  reached: { t: Target; from: Source[] }[];
+  /** The files of others it reads and goes along with. */
+  along: { part: Part; of: Block[] }[];
+  /** It is renamed, or becomes something else. */
+  alone?: Alone;
+};
+export function toBlock(s: MrSmart, d: Drawing, id: string): ToBlock {
+  const all = owned(s, d);
+  const parts = all.filter((x) => x.of.some((b) => b.id === id)).map((x) => x.part);
+  const ties = d.groups.flatMap((g) => g.targets.map((t) => ({ t, g, by: g.wires.filter((w) => w.target === t.key).map((w) => w.part) })));
+  return {
+    files: s.changed.find((x) => x.block.id === id)?.files ?? 0,
+    parts,
+    hits: ties.filter(({ by }) => parts.some((p) => by.includes(p.key))).map(({ t }) => t),
+    reached: ties.filter(({ t }) => t.block?.id === id).map(({ t, g, by }) => ({ t, from: g.sources.filter((x) => x.parts.some((p) => by.includes(p.key))) })),
+    along: all.filter((x) => x.part.along.some((b) => b.id === id)),
+    alone: d.alone.find((a) => a.block.id === id),
+  };
+}
+
 /** Who the details panel offers to ask: the owners of its files where CODEOWNERS names some (their
  *  own button), else who knows the blocks it changes. */
 export const offered = (mb: S["MrBlocks"] | undefined, co: S["CodeOwners"] | undefined): { owners: boolean; people: S["UserBrief"][] } =>
@@ -297,9 +404,11 @@ export const offered = (mb: S["MrBlocks"] | undefined, co: S["CodeOwners"] | und
  *  suggests them comes after the one that says so). */
 export function asksFor(s: MrSmart, d: Drawing, already: Iterable<number>): Map<string, S["UserBrief"][]> {
   const seen = new Set(already);
-  const free = (u: S["UserBrief"]) => !s.asked.has(u.username.toLowerCase()) && !seen.has(u.id) && !!seen.add(u.id);
-  return new Map(d.groups.flatMap((g) => g.targets).flatMap((t) => (t.reads?.risk && !t.ok && t.block ? [[t.key, (s.asks.get(t.block.id) ?? []).filter(free)]] : [])));
+  return new Map(d.groups.flatMap((g) => g.targets).flatMap((t) => (t.reads?.risk && !t.ok && t.block ? [[t.key, askable(s, t.block).filter((u) => !seen.has(u.id) && !!seen.add(u.id))]] : [])));
 }
+
+/** Who could be asked about a block it may break, and is not yet. */
+export const askable = (s: MrSmart, b: Block) => (s.asks.get(b.id) ?? []).filter((u) => !s.asked.has(u.username.toLowerCase()));
 
 /** Who knows a block and is asked to review already: one of them is enough. */
 export const waitedFor = (s: MrSmart, b: Block) => experts(b, 99).filter((p) => !!p.username && s.asked.has(p.username.toLowerCase()));

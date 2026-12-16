@@ -17,7 +17,7 @@ import { isSystemPipeline, pipelineQuery, usePipeline } from "./ci/Pipelines";
 import { usePref } from "../../shell/theme";
 import { useAct, useToast } from "../../shell/toast";
 import { useConfirm } from "../../shell/dialog";
-import { useCiLive, useProjectEvents } from "../../shell/live";
+import { useCiLive } from "../../shell/live";
 import { useNarrow } from "../../shell/media";
 import { PagedDiff, lineKey, type Coverage, type LineKey, type NewComment, type Review } from "./Diff";
 import { CommitList, CommitRow } from "./History";
@@ -37,25 +37,8 @@ import { BlockFaces, BlockMark } from "./blockMark";
 import { blockTitle } from "./blocks";
 import { FactWords, SmartCard, useMrAlerts } from "./MrSmartCard";
 import { offered } from "./mrSmart";
-import { useMrAct, useMrCodeOwners, useMrSmart } from "./mrQueries";
+import { useLiveUpdates, useMrAct, useMrCodeOwners, useMrSmart } from "./mrQueries";
 import { usePageTitle } from "../../shell/title";
-
-/** Invalidate MR queries when the server reports a change (shared SSE stream). */
-export function useLiveUpdates(projectId: number) {
-  const qc = useQueryClient();
-  useProjectEvents(projectId, (ev) => {
-    if (ev.type === "merge_request") {
-      qc.invalidateQueries({ queryKey: ["mr", projectId, ev.iid] });
-      qc.invalidateQueries({ queryKey: ["mrs", projectId] });
-    }
-    // a push to a source branch arrives as a merge_request event; one to a target
-    // branch only changes whether MRs can merge: refresh just their status
-    if (ev.type === "push") qc.invalidateQueries({ predicate: (q) => q.queryKey[0] === "mr" && q.queryKey[1] === projectId && q.queryKey[3] === "status" });
-    // a Smart View map came in: the blocks a merge request changes are read from it
-    if (ev.type === "smart_view") qc.invalidateQueries({ predicate: (q) => q.queryKey[0] === "mr" && q.queryKey[1] === projectId && q.queryKey[3] === "blocks" });
-  });
-}
-
 
 export function MergeRequestList({ ctx }: { ctx: Ctx }) {
   const [state, setState] = useState<"opened" | "merged" | "closed" | "all">("opened");
