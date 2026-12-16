@@ -236,11 +236,11 @@ export function Faces({ people, links = true }: { people: { name: string; userna
       {people.map((p) => {
         const face = <Avatar name={p.name} username={p.username} title={p.name} />;
         return links && p.username ? (
-          <Link key={p.name} to={`/${p.username}`} aria-label={p.name}>
+          <Link key={p.username} to={`/${p.username}`} aria-label={p.name}>
             {face}
           </Link>
         ) : (
-          <span key={p.name}>{face}</span>
+          <span key={p.username ?? p.name}>{face}</span>
         );
       })}
     </span>

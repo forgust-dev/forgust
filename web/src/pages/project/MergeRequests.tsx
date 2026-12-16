@@ -311,7 +311,7 @@ export function MergeRequestPage({ ctx, iid, tab }: { ctx: Ctx; iid: number; tab
         // what it does to the Smart View's blocks comes before what it says of itself; in one
         // column, the details first, right under what the merge box says of it
         const under = aside && narrow;
-        const card = <SmartCard ctx={ctx} m={m} said={under && m.state === "opened"} />;
+        const card = <SmartCard ctx={ctx} m={m} said={under && m.state === "opened"} aside={aside} />;
         return (
           <div className="stack" style={{ gap: 0 }}>
             <header className="mr-head">
@@ -1388,7 +1388,7 @@ function CodeOwnersFact({ ctx, m }: { ctx: Ctx; m: S["MrDetail"] }) {
           </div>
         ))}
         {m.can_edit && m.state === "opened" && co.suggested_reviewers.length > 0 && (
-          <button className="btn small" onClick={() => askToReview(co.suggested_reviewers)}>
+          <button className="btn small wrap" onClick={() => askToReview(co.suggested_reviewers)}>
             {askWords(co.suggested_reviewers)}
           </button>
         )}
@@ -1425,7 +1425,7 @@ function BlocksFact({ ctx, m }: { ctx: Ctx; m: S["MrDetail"] }) {
           </Link>
         )}
         {m.can_edit && m.state === "opened" && !ask.owners && ask.people.length > 0 && (
-          <button className="btn small" onClick={() => askToReview(ask.people)}>
+          <button className="btn small wrap" onClick={() => askToReview(ask.people)}>
             {askWords(ask.people)}
           </button>
         )}

@@ -234,8 +234,7 @@ function PartBody({ p, to }: { p: Part; to: To }) {
       <Lines lines={partLines(p)} />
       {p.along.length > 0 && (
         <Note>
-          Used by {andList(p.along.slice(0, 3).map((b) => <BlockName key={b.id} b={b} to={to(b.id)} />))}
-          {p.along.length > 3 && ` and ${p.along.length - 3} more`}, also changed here
+          Used by {andSome(p.along.map((b) => <BlockName key={b.id} b={b} to={to(b.id)} />), 3)}, also changed here
         </Note>
       )}
       {p.database && <Rewrites g={p.database} />}
@@ -371,7 +370,7 @@ function Counts({ p, open, toggle }: { p: Part; open: boolean; toggle: () => voi
 /** A file it changes that reaches nobody else, its lines folded unless one needs care. */
 function RestTile({ r, to }: { r: Rest; to: To }) {
   const care = rewrites(r.part.database);
-  const [open, setOpen] = useState(care);
+  const [open, setOpen] = useState(false);
   const b = r.block;
   return (
     <div className="map-tile">
@@ -379,14 +378,14 @@ function RestTile({ r, to }: { r: Rest; to: To }) {
         {r.isNew && <Tag state="new" />}
         {!care && <Counts p={r.part} open={open} toggle={() => setOpen(!open)} />}
       </TileHead>
-      {open && <PartBody p={r.part} to={to} />}
+      {(care || open) && <PartBody p={r.part} to={to} />}
     </div>
   );
 }
 
 // ---------------------------------------------------------------- the drawing
 
-function More({ n, what, marks, tone, onClick, ...data }: { n: number; what: string; marks?: S["MapBlock"][]; tone?: string; onClick: () => void; "data-target"?: string }) {
+function More({ n, what, marks, tone, onClick, ...data }: { n: number; what?: string; marks?: S["MapBlock"][]; tone?: string; onClick: () => void; "data-target"?: string }) {
   return (
     <button type="button" className={`map-tile map-others${tone ? ` ${tone}` : ""}`} onClick={onClick} {...data}>
       {marks && marks.length > 0 && (
@@ -396,7 +395,7 @@ function More({ n, what, marks, tone, onClick, ...data }: { n: number; what: str
           ))}
         </span>
       )}
-      <b>{plural(n, `more ${what}`)}</b>
+      <b>{what ? plural(n, `more ${what}`) : `${n} more`}</b>
       <ChevronDown size={14} aria-hidden />
     </button>
   );
@@ -432,7 +431,7 @@ function GroupRow({ g, to, ask }: { g: Group; to: To; ask: (t: Target) => ReactN
           <div className="map-end">
             <More
               n={hidden.length}
-              what={hidden.every((t) => t.block) ? "block" : "more"}
+              what={hidden.every((t) => t.block) ? "block" : undefined}
               marks={hidden.flatMap((t) => (t.block ? [t.block] : []))}
               tone={hidden.some((t) => t.tone === "warn") ? "risk" : ""}
               onClick={() => setAll(true)}
@@ -517,7 +516,7 @@ function Wires({ g }: { g: Group }) {
     <svg ref={svg} className="map-wires" aria-hidden>
       {/* what needs care over the others, where they share their start */}
       {[...paths].sort((a, b) => Number(a.tone === "warn") - Number(b.tone === "warn")).map((p) => (
-        <g key={p.d} className={p.tone}>
+        <g key={`${p.tone} ${p.d}`} className={p.tone}>
           <path className="map-wire" d={p.d} />
           {p.head && <path className="map-wire-head" d={p.head} />}
         </g>
@@ -585,7 +584,7 @@ export function Ask({ who, waited, onAsk }: { who: S["UserBrief"][]; waited: Exp
           Waiting for {waited.map((p) => `@${p.username}`).join(" or ")}
         </span>
       ) : (
-        <button type="button" className="btn small" onClick={onAsk}>
+        <button type="button" className="btn small wrap" onClick={onAsk}>
           <UserRoundPlus size={13} aria-hidden />
           {askWords(who)}
         </button>
@@ -595,14 +594,15 @@ export function Ask({ who, waited, onAsk }: { who: S["UserBrief"][]; waited: Exp
 }
 
 /** What a merge request does to the blocks of the Smart View, on its page. `said`: the merge box,
- *  right above, says its alerts already. Nothing when its architecture stays as it is. */
-export function SmartCard({ ctx, m, said }: { ctx: Ctx; m: S["MrDetail"]; said?: boolean }) {
+ *  right above, says its alerts already; `aside`: the details panel shows, with its own way to ask
+ *  people. Nothing when its architecture stays as it is. */
+export function SmartCard({ ctx, m, said, aside }: { ctx: Ctx; m: S["MrDetail"]; said: boolean; aside: boolean }) {
   const s = useMrSmart(ctx, m);
   const mb = useMrBlocks(ctx, m.iid).data;
   const co = useMrCodeOwners(ctx, m.iid).data;
   const askToReview = useAskToReview(ctx, m);
   if (!s) return null;
-  const asks = asksFor(s, offered(mb, co).people.map((u) => u.id));
+  const asks = asksFor(s, aside ? offered(mb, co).people.map((u) => u.id) : []);
   return (
     <MapCard
       s={s}

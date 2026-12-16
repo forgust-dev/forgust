@@ -151,7 +151,7 @@ export type WireTone = "warn" | "ok" | "gone" | "none";
 export type Target = {
   key: string;
   block?: Block;
-  /** How the first file reaches it, in a word or two: `may break`, `now uses`. */
+  /** How it is reached, in a word or two: `may break`, `now uses`. */
   verb: string;
   tone: WireTone;
   /** It reads a contract's files: those that lose something when some do (`risk`), else all. */
@@ -247,7 +247,11 @@ function drawing(s: Answer): Drawing {
       const to = s.at(l.to);
       part.links!.push({ to, gone });
       const tone = gone ? "gone" : "ok";
-      const target = reach({ key: `${tone} ${l.to}`, block: to, verb: `${gone ? "no longer" : "now"} ${LINK_VERB[l.kind]}`, tone, state: isNew.has(l.to) ? "new" : isGone.has(l.to) ? "gone" : undefined });
+      const when = gone ? "no longer" : "now";
+      const verb = `${when} ${LINK_VERB[l.kind]}`;
+      const target = reach({ key: `${tone} ${l.to}`, block: to, verb, tone, state: isNew.has(l.to) ? "new" : isGone.has(l.to) ? "gone" : undefined });
+      // reached in more than one way (one runs it, another calls it): said once, true of each
+      if (target.verb !== verb) target.verb = `${when} uses`;
       wires.push({ block: s.at(l.from), part, target, tone });
     }
 
