@@ -449,7 +449,8 @@ test("the Smart View maps the code into blocks and tells what each needs", async
       patId = (await api("post", "/admin/users", { username: pat, email: `${pat}@example.com`, password })).id;
       await api("post", `/projects/${project.id}/members`, { username: pat, access_level: "developer" });
       const wrote = { name: "Pat", email: `${pat}@example.com`, commits: 3, last: "2026-11-23" };
-      const mapped = REPORT.map.blocks.map((b: any) => (b.id === "app" ? { ...b, people: [wrote] } : b));
+      // and core's CODEOWNERS line names nobody who could have an account
+      const mapped = REPORT.map.blocks.map((b: any) => (b.id === "app" ? { ...b, people: [wrote] } : b.id === "core" ? { ...b, owners: ["@\\nobody"] } : b));
       const report = {
         ...REPORT,
         commit: head,
@@ -463,6 +464,8 @@ test("the Smart View maps the code into blocks and tells what each needs", async
       const fact = (label: RegExp) => page.locator(".fact").filter({ has: page.locator(".fact-label", { hasText: label }) });
       // the blocks it changes, the most changed first
       await expect(fact(/^Blocks changed$/).locator(".block-chip-name")).toHaveText(["core", "api"]);
+      // a name, where a link to it would stop the page
+      await expect(fact(/^Blocks changed$/).getByRole("group", { name: "Known by \\nobody, Ada" })).toBeVisible();
 
       // what no check sees, in the drawing's title and in the merge box, which lets it merge
       const drawn = page.getByRole("region", { name: "Smart View" });

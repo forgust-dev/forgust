@@ -57,7 +57,7 @@ import { useSession } from "../../session";
 import { composing } from "../../shell/platform";
 import type { AssayEdit } from "./assayToml";
 import { BlockMark, KIND, ROLE, kindAndRole, kindName, preloadLogos } from "./blockMark";
-import { CONTRACT_KIND, LINK_VERB, blockTitle } from "./blocks";
+import { CONTRACT_KIND, LINK_VERB, blockTitle, ownerPath } from "./blocks";
 import { useTags } from "./Code";
 import { StatusIcon, duration, statusLabel } from "./ci/Status";
 import { Failure } from "./ci/Tests";
@@ -1268,8 +1268,7 @@ function Details({ ctx, gitRef, map, lay, b, jobs, checks, waits, chain, setChai
   );
   // named, without a commit or a review in the window
   const owner = (o: string) => {
-    // a user's or a group's path only: what a repository's file says is never a link out of here
-    const handle = /^@[A-Za-z0-9_.-]+(\/[A-Za-z0-9_.-]+)*$/.test(o) ? o.slice(1) : null;
+    const handle = ownerPath(o);
     return (
       <li key={`o:${o}`}>
         <Avatar name={handle ?? o} username={handle && !handle.includes("/") ? handle : undefined} />
