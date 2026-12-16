@@ -850,17 +850,26 @@ function Readiness({ ctx, m }: { ctx: Ctx; m: S["MrDetail"] }) {
               return { key: c.key, tone: c.tone, text: s.unresolved_threads > 0 ? `${s.unresolved_threads} open thread${s.unresolved_threads === 1 ? "" : "s"}` : "All threads resolved" };
             return s.conflicts.length > 0
               ? { key: c.key, tone: c.tone, text: <>Conflicts in {s.conflicts.map((f) => <code key={f}>{f} </code>)}</> }
-              : {
-                  key: c.key,
-                  tone: c.tone,
-                  text: `No conflicts with ${m.target_branch}`,
-                  action: canRebase && (
-                    <button className="link-btn small" disabled={busy} onClick={() => run(() => api.post(`${path}/rebase`), `Rebased onto ${m.target_branch}`)}>
-                      Rebase
-                    </button>
-                  ),
-                };
+              : { key: c.key, tone: c.tone, text: `No conflicts with ${m.target_branch}` };
           });
+          // the target moved on since the branch left it: why one would rebase, with the button, on
+          // a line of its own (beside "No conflicts" the button seemed to fix something)
+          if (canRebase)
+            checks.push({
+              key: "behind",
+              tone: "none",
+              text: `New commits on ${m.target_branch}`,
+              action: (
+                <button
+                  className="link-btn small"
+                  disabled={busy}
+                  title={`Puts this merge request's commits on top of ${m.target_branch}`}
+                  onClick={() => run(() => api.post(`${path}/rebase`), `Rebased onto ${m.target_branch}`)}
+                >
+                  Rebase
+                </button>
+              ),
+            });
           // blockers the checklist does not already show
           const other = s.blockers.filter((b) => !/^(there are merge conflicts|approval rule|the pipeline must succeed)/.test(b));
           const { passed, total } = readinessScore(checks);
@@ -993,7 +1002,7 @@ function Readiness({ ctx, m }: { ctx: Ctx; m: S["MrDetail"] }) {
                     label="Merge method"
                     value={method}
                     onChange={setMethod}
-                    options={METHODS.map((o) => (o.value === "fast_forward" && !s.fast_forward ? { ...o, disabled: true, hint: `Rebase first: ${m.target_branch} has moved` } : o))}
+                    options={METHODS.map((o) => (o.value === "fast_forward" && !s.fast_forward ? { ...o, disabled: true, hint: `Rebase first: ${m.target_branch} has new commits` } : o))}
                   />
                   <Switch checked={removeSource} onChange={setRemoveSource}>
                     Delete <code>{m.source_branch}</code> after
