@@ -5,6 +5,7 @@ import { ChevronDown, ChevronRight, Folder, PanelLeftClose, PanelLeftOpen } from
 import { FileIcon } from "../../components/FileIcon";
 import { filesLink, refLink, refName, type S } from "../../api/client";
 import { fetchers, keys, usePrefetch } from "../../prefetch";
+import { useMedia } from "../../shell/media";
 import { useShortcuts } from "../../shell/palette";
 import type { Ctx } from "./Project";
 import { usePageTitle } from "../../shell/title";
@@ -15,17 +16,7 @@ import { FilesTreeContext, opening, useTreeRows, type FilesTree } from "./filesT
 const MAX = 2000;
 
 /** Room for the tree on the left: a screen wider than a phone (styles.css: 701 px and more). */
-function useWide() {
-  const query = "(min-width: 701px)";
-  const [wide, setWide] = useState(() => matchMedia(query).matches);
-  useEffect(() => {
-    const m = matchMedia(query);
-    const change = () => setWide(m.matches);
-    m.addEventListener("change", change);
-    return () => m.removeEventListener("change", change);
-  }, []);
-  return wide;
-}
+const useWide = () => useMedia("(min-width: 701px)");
 
 /**
  * A folder, a file or its blame: the project's files are one tree, on the left wherever there is

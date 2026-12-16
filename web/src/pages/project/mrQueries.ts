@@ -1,7 +1,30 @@
-import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { api, type S } from "../../api/client";
+import { useMemo } from "react";
+import { queryOptions, useQuery, useQueryClient } from "@tanstack/react-query";
+import { api, qs, type S } from "../../api/client";
+import { useProjectEvents } from "../../shell/live";
 import { useAct } from "../../shell/toast";
+import { preloadLogos } from "./blockMark";
+import { needsMap, readSmart, type MrSmart } from "./mrSmart";
 import type { Ctx } from "./Project";
+
+/** Invalidate MR queries when the server reports a change (shared SSE stream). */
+export function useLiveUpdates(projectId: number) {
+  const qc = useQueryClient();
+  useProjectEvents(projectId, (ev) => {
+    if (ev.type === "merge_request") {
+      qc.invalidateQueries({ queryKey: ["mr", projectId, ev.iid] });
+      qc.invalidateQueries({ queryKey: ["mrs", projectId] });
+    }
+    // a push to a source branch arrives as a merge_request event; one to a target
+    // branch only changes whether MRs can merge: refresh just their status
+    if (ev.type === "push") qc.invalidateQueries({ predicate: (q) => q.queryKey[0] === "mr" && q.queryKey[1] === projectId && q.queryKey[3] === "status" });
+    // a Smart View map came in (or its job failed): the blocks a merge request changes are read from it
+    if (ev.type === "smart_view") {
+      qc.invalidateQueries({ queryKey: ["mr-map", projectId] });
+      qc.invalidateQueries({ predicate: (q) => q.queryKey[0] === "mr" && q.queryKey[1] === projectId && q.queryKey[3] === "blocks" });
+    }
+  });
+}
 
 /** An action on a merge request, said in a toast, then what it changes read again: the merge
  *  request, the lists, and what waits for whom (Home, the menu's "N to review"). */
@@ -14,24 +37,64 @@ export function useMrAct(ctx: Ctx, iid: number) {
   });
 }
 
-/** A merge request's blocks of the Smart View, at its latest version: one query for its Blocks
- *  fact, the blocks that read what it removes, and its merge box. */
-export function useMrBlocks(ctx: Ctx, m: S["MrDetail"]) {
-  const head = m.versions.reduce<S["MrDetail"]["versions"][number] | undefined>((a, v) => (!a || v.version > a.version ? v : a), undefined)?.head_sha;
+/** Asks people to review it, beside those who are asked already. */
+export function useAskToReview(ctx: Ctx, m: S["MrDetail"], said = "Asked to review") {
+  const act = useMrAct(ctx, m.iid);
+  return (who: S["UserBrief"][]) => act(() => api.put(`/projects/${ctx.p.id}/merge_requests/${m.iid}`, { reviewer_ids: [...m.reviewers, ...who].map((u) => u.id) }), said);
+}
+
+/** The map a merge request is told on, and how the job that makes its own goes. Not under "mr": a
+ *  comment does not download it again, a map that comes in does. */
+const mrMap = (ctx: Ctx, iid: number) =>
+  queryOptions({ queryKey: ["mr-map", ctx.p.id, iid], queryFn: () => api.get<S["SmartView"]>(`${ctx.base}/map${qs({ merge_request: iid })}`), staleTime: 60_000, retry: false });
+
+/** A merge request's blocks, and the map when they name one they do not describe. */
+export type MrBlocks = S["MrBlocks"] & { map?: S["RepoMap"] | null };
+
+/** A merge request's blocks of the Smart View, at its latest version: one query for its Blocks fact,
+ *  the Smart View's card and its merge box, answered once they can be drawn whole (the map, the
+ *  logos). After a push or the merge, the last answer stays while the next one comes, and what it
+ *  said of the changes while a job maps the new commit: nothing on the page moves twice. */
+export function useMrBlocks(ctx: Ctx, iid: number | undefined) {
+  const qc = useQueryClient();
+  const queryKey = ["mr", ctx.p.id, iid, "blocks"];
   return useQuery({
-    queryKey: ["mr", ctx.p.id, m.iid, "blocks", head],
-    queryFn: () => api.get<S["MrBlocks"]>(`/projects/${ctx.p.id}/merge_requests/${m.iid}/blocks`),
-    enabled: ctx.p.can_read_code && !!head,
+    queryKey,
+    queryFn: async (): Promise<MrBlocks> => {
+      let mb = await api.get<S["MrBlocks"]>(`/projects/${ctx.p.id}/merge_requests/${iid}/blocks`);
+      // without the map, its blocks all the same
+      const view = () => qc.fetchQuery(mrMap(ctx, iid!)).catch(() => undefined);
+      const last = qc.getQueryData<MrBlocks>(queryKey);
+      // none yet (just merged), or the same map saying less than it did: it is not this version's
+      const behind = !!mb.commit && !!last?.changes && (!mb.changes || (mb.commit === last.commit && !compared(mb) && compared(last)));
+      // its job ended without a map: none comes for this version
+      if (behind && (await view())?.run?.state !== "failed") mb = { ...mb, changes: last.changes, readers: last.readers };
+      const map = needsMap(mb) ? (await view())?.map : undefined;
+      if (mb.blocks.length || mb.changes) await preloadLogos();
+      return { ...mb, map };
+    },
+    enabled: ctx.p.can_read_code && iid !== undefined,
     staleTime: 60_000,
   });
 }
 
+/** Whether an answer says what becomes of the contracts and the databases: what a map's job compares
+ *  for the version it maps, and the server tells for that one only. */
+const compared = (mb: S["MrBlocks"]) => !!mb.changes && mb.changes.contracts.length + mb.changes.migrations.length > 0;
+
+/** What a merge request does to the blocks, read (mrSmart.ts): once for the same answer, whatever
+ *  else changes of it (a comment). */
+export function useMrSmart(ctx: Ctx, m: S["MrDetail"]): MrSmart | undefined {
+  const mb = useMrBlocks(ctx, m.iid).data;
+  return useMemo(() => mb && readSmart(m, mb, mb.map), [mb, m.state, m.source_branch, m.approvals, m.reviewers]);
+}
+
 /** Who owns a merge request's changed files (CODEOWNERS): one query for its fact and for the
  *  buttons that leave out who its own button asks. */
-export function useMrCodeOwners(ctx: Ctx, iid: number) {
+export function useMrCodeOwners(ctx: Ctx, iid: number | undefined) {
   return useQuery({
     queryKey: ["mr", ctx.p.id, iid, "code-owners"],
     queryFn: () => api.get<S["CodeOwners"]>(`/projects/${ctx.p.id}/merge_requests/${iid}/code_owners`),
-    enabled: ctx.p.can_read_code,
+    enabled: ctx.p.can_read_code && iid !== undefined,
   });
 }

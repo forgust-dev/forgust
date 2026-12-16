@@ -6,12 +6,15 @@ import { FormActions, useJustAdded } from "../components/FormDialog";
 import { StateMark, StateOf, issueLook, mrLook } from "../components/states";
 import { LabelChip } from "../components/labels";
 import { Suggest } from "../components/controls";
-import { DecideCard } from "../components/decide";
+import { DecideCard, Ring } from "../components/decide";
 import { StatusBadge, StatusIcon } from "./project/ci/Status";
 import { DecisionRow } from "./project/decisions";
 import { ColumnChart, Distribution, Gantt, LineChart, Timeline, percent, span } from "../components/charts";
 import * as charts from "../components/charts";
 import { ActivityCard, InstallCard } from "./project/Overview";
+import { BlockFaces, BlockName, ChipName } from "./project/blockMark";
+import { Ask, MapCard } from "./project/MrSmartCard";
+import { readSmart } from "./project/mrSmart";
 import { bytes, type S } from "../api/client";
 
 /** The Install card's commands: one verified by the project's own address, one by the address
@@ -96,6 +99,49 @@ const INSTALL_PACKAGES: S["InstallLine"][] = ["shop", "cart", "checkout", "payme
   name: `@acme/${n}`,
   command: `npm install @acme/${n}`,
 }));
+
+/** A made-up shop's blocks, for the Smart View's. */
+const block = (id: string, name: string, kind: S["MapKind"], people: string[], more: Partial<S["MapBlock"]> = {}): S["MapBlock"] => ({
+  id,
+  name,
+  kind,
+  files: 12,
+  configured: false,
+  jobs: [],
+  languages: [],
+  manifests: [],
+  owners: [],
+  people: people.map((p) => ({ name: p, username: p.split(" ")[0].toLowerCase(), commits: 3, last: "2026-11-23T00:00:00Z" })),
+  reviewers: [],
+  roots: [{ path: id, dir: true }],
+  ...more,
+});
+const SHOP_API = block("api", "Shop API", "rust", ["Bob Nguyen", "Alice Martin"], { role: "api" });
+const SHOP_WEB = block("web", "Storefront", "node", ["Carol Diaz"], { role: "web", languages: [{ name: "TypeScript", files: 12 }] });
+const SHOP_WORKER = block("worker", "Order worker", "go", ["Dave Okafor"]);
+const SHOP_MAIL = block("mail", "mail", "service", [], { role: "mail" });
+/** A merge request that takes a route away, drops a table, and ties a block to another one. */
+const MR_SMART = readSmart(
+  { state: "opened", source_branch: "refunds", approvals: [], reviewers: [] },
+  {
+    commit: "",
+    blocks: [SHOP_API, SHOP_WORKER].map((b) => ({ block: b, files: 2 })),
+    unassigned: 0,
+    suggested_reviewers: [],
+    readers: [{ block: SHOP_WEB, suggested_reviewers: [] }],
+    changes: {
+      blocks_added: [],
+      blocks_changed: [],
+      blocks_removed: [],
+      blocks_renamed: [],
+      links_added: [{ from: "worker", to: "mail", kind: "connects", via: "compose.yml", inferred: false }],
+      links_removed: [],
+      contracts: [{ path: "api/openapi.yaml", kind: "openapi", how: "changed", readers: ["web"], removed: [{ kind: "operation", name: "GET /carts/{id}" }], added: [{ kind: "operation", name: "POST /refunds" }], more_removed: 0, more_added: 0 }],
+      migrations: [{ path: "api/migrations", how: "changed", readers: ["api"], done: [{ what: "drop_table", name: "carts", takes_away: true }], more: 0, unread: 0, added: [], edited: [], removed: [], more_edited: 0, more_removed: 0 }],
+    },
+  },
+  { ref: "refunds", blocks: [SHOP_MAIL] },
+);
 
 /** something copied, as its button shows it: idle, copied, refused */
 const COPY_STATES: Copied[] = [null, "copied", "failed"];
@@ -234,7 +280,7 @@ export function UiKit() {
         </div>
       </Section>
 
-      <Section title="Buttons" description="Primary: the one main action of a page or a section; faded while it cannot act yet or while it works (aria-busy). Secondary: every other one. Ghost: an action in a list or a card. Danger: outlined in a list, solid only in the confirmation, a red word in a line of text. An icon alone has its tooltip. Three heights: large for a creation page's submit and its Cancel, and Merge; the usual one, a page head's New and Add buttons included; small in rows.">
+      <Section title="Buttons" description="Primary: the one main action of a page or a section; faded while it cannot act yet or while it works (aria-busy). Secondary: every other one. Ghost: an action in a list or a card. Danger: outlined in a list, solid only in the confirmation, a red word in a line of text. An icon alone has its tooltip. One that names people goes on a second line rather than out of its box (wrap). Three heights: large for a creation page's submit and its Cancel, and Merge; the usual one, a page head's New and Add buttons included; small in rows.">
         <div className="ui-kit-rows">
           <div className="ui-kit-row">
             <button type="button" className="btn primary large">
@@ -267,6 +313,9 @@ export function UiKit() {
             </button>
             <button type="button" className="btn small">
               Compare
+            </button>
+            <button type="button" className="btn small wrap">
+              Ask @alice, @bob, @carol to review
             </button>
             <button type="button" className="btn small ghost">
               Mark all read
@@ -427,6 +476,30 @@ export function UiKit() {
             <span className="s">+</span>
             <span className="t" />
           </div>
+        </div>
+      </Section>
+
+      <Section title="Blocks of the Smart View" description="A block, wherever a page names one: its logo and its name (BlockName), in a chip where it stands by itself (.block-chip), with the faces of who knows it (BlockFaces). A merge request's page draws what it changes and what that reaches (MapCard): amber may break or deletes, green comes, red goes, grey is fine. When a check sees nothing but the Smart View does, the merge box's ring is whole and amber (Ring, care).">
+        <div className="ui-kit-rows">
+          <div className="ui-kit-row">
+            <BlockName b={SHOP_API} to="#ui" />
+            <span className="block-line">
+              <a className="block-chip" href="#ui">
+                <ChipName b={SHOP_WEB} />
+              </a>
+              <BlockFaces b={SHOP_WEB} max={2} />
+            </span>
+            <a className="block-chip" href="#ui">
+              <ChipName b={SHOP_API} />
+              <BlockFaces b={SHOP_API} max={2} links={false} />
+            </a>
+          </div>
+          <div className="mr-card ready-card ui-kit-row">
+            <Ring done={2} total={3} title="2 of 3 checks pass" />
+            <Ring done={3} total={3} title="3 of 3 checks pass" />
+            <Ring done={3} total={3} care title="3 of 3 checks pass" />
+          </div>
+          <MapCard s={MR_SMART} to={() => "#ui"} ask={() => <Ask who={[{ id: 1, username: "carol", name: "Carol Diaz" }]} waited={[]} onAsk={() => {}} />} />
         </div>
       </Section>
 

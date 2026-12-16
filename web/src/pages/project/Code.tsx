@@ -9,7 +9,7 @@ import { Menu as BMenu } from "@base-ui/react/menu";
 import { Popover, Segmented, Select } from "../../components/controls";
 import { type Ctx } from "./Project";
 import { navAttrs } from "./CodeNav";
-import { BookOpen, Boxes, ChevronDown, ChevronRight, Code2, Download, Folder, FolderOpen, History, Link2, MoreHorizontal, Search, WrapText, Pencil, Trash2 } from "lucide-react";
+import { BookOpen, ChevronDown, ChevronRight, Code2, Download, Folder, FolderOpen, History, Link2, MoreHorizontal, Search, WrapText, Pencil, Trash2 } from "lucide-react";
 import { FileIcon } from "../../components/FileIcon";
 import { fetchers, keys, prefetch, rawQuery, usePrefetch } from "../../prefetch";
 import { openPalette, useShortcuts } from "../../shell/palette";
@@ -18,6 +18,7 @@ import { columns, HBar, hsVar, htmlText, remeasure, useCharWidth, useHScroll, us
 import { Markdown, Outline } from "../../components/Markdown";
 import { SignatureBadge, useSignatures } from "./Signatures";
 import { EDITORS } from "./editors";
+import { BlockFaces, ChipName } from "./blockMark";
 import { blockTitle, whoKnows } from "./blocks";
 import { commitPending, useFilesTree, useLastCommits, useTreeRows, type TreeRow } from "./filesTree";
 
@@ -149,16 +150,14 @@ function BlockChip({ ctx, path }: { ctx: Ctx; path: string }) {
   const b = q.data?.block;
   if (!b) return null;
   const who = whoKnows(b, 2);
-  const name = blockTitle(b);
   return (
     <Link
       className="block-chip"
       to={`${ctx.web}/-/smart_view${qs({ block: b.id })}`}
-      title={`In the block ${name}${b.description ? `: ${b.description}` : ""}${who.length ? `. Ask ${who.join(" or ")}` : ""}`}
+      title={`In the block ${blockTitle(b)}${b.description ? `: ${b.description}` : ""}${who.length ? `. Ask ${who.join(" or ")}` : ""}`}
     >
-      <Boxes size={13} aria-hidden />
-      <span className="block-chip-name">{name}</span>
-      {who.length > 0 && <span className="block-chip-who">{who.join(", ")}</span>}
+      <ChipName b={b} />
+      <BlockFaces b={b} max={2} links={false} />
     </Link>
   );
 }
@@ -904,13 +903,15 @@ function BlobView({ ctx, res, blame }: { ctx: Ctx; res: S["RefResolved"]; blame:
                   <button className="icon-btn small-icon blob-copy-path" onClick={() => copyPath(res.path)} title="Copy the path" aria-label="Copy the path">
                     <CopyIcon copied={pathCopied} size={13} />
                   </button>
-                  {blob.lines.length > 0 && (
-                    <span>
-                      {blob.lines.length} line{blob.lines.length === 1 ? "" : "s"}
-                    </span>
-                  )}
-                  <span>{bytes(blob.lfs ? blob.lfs.size : blob.size)}</span>
-                  {blob.language && <span className="hide-narrow">{blob.language}</span>}
+                  <span className="blob-facts">
+                    {blob.lines.length > 0 && (
+                      <span>
+                        {blob.lines.length} line{blob.lines.length === 1 ? "" : "s"}
+                      </span>
+                    )}
+                    <span>{bytes(blob.lfs ? blob.lfs.size : blob.size)}</span>
+                    {blob.language && <span className="hide-narrow">{blob.language}</span>}
+                  </span>
                 </span>
                 {blob.lfs && <Badge>LFS</Badge>}
                 <BlockChip ctx={ctx} path={res.path} />

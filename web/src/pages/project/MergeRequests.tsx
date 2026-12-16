@@ -3,21 +3,22 @@ import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { api, ApiError, plural, qs, refLink, timeAgo, type S } from "../../api/client";
 import { useSession } from "../../session";
-import { awaiting, AuthorLink, Avatar, Badge, Empty, ErrorBox, Field, FilterTabs, ImportedMark, InternalMark, InternalToggle, ListHead, PathCode, Q, SearchField, Spinner, UserLink, authorOf, noteAuthor, useDebounced, useNamed } from "../../components/ui";
+import { awaiting, AuthorLink, Avatar, Badge, Empty, ErrorBox, Field, FilterTabs, ImportedMark, InternalMark, InternalToggle, ListHead, Q, SearchField, Spinner, UserLink, authorOf, noteAuthor, useDebounced, useNamed } from "../../components/ui";
 import { MarkdownEditor } from "../../components/MarkdownEditor";
 import { TemplatePicker } from "../../components/templates";
 import { StateMark, StateOf, issueLook, mrLook } from "../../components/states";
 import { EditLabelsButton, LabelList, LabelPicker, MilestoneChip, SystemText, useLabels } from "../../components/labels";
 import { EditPeopleButton, PeopleAvatars, PeopleList, PeoplePicker, ReviewerList } from "../../components/people";
 import { Popover, Segmented, Select, Switch } from "../../components/controls";
-import { ArrowRight, Check, CheckCircle2, ChevronDown, ChevronRight, Circle, CircleAlert, Clock3, FileDiff, Dot, GitBranch, GitCommitHorizontal, GitMerge, MessageSquare, Milestone as MilestoneIcon, Plus, FileWarning, Tag, PanelRightClose, PanelRightOpen, Pencil, RotateCcw, X, XCircle } from "lucide-react";
+import { ArrowRight, Check, CheckCircle2, ChevronDown, ChevronRight, Circle, CircleAlert, Clock3, FileDiff, GitBranch, MessageSquare, FileWarning, PanelRightClose, PanelRightOpen, Pencil, XCircle } from "lucide-react";
 import { fetchers, keys, usePrefetch } from "../../prefetch";
 import { StatusIcon, duration, isActive, statusLabel } from "./ci/Status";
 import { isSystemPipeline, pipelineQuery, usePipeline } from "./ci/Pipelines";
 import { usePref } from "../../shell/theme";
 import { useAct, useToast } from "../../shell/toast";
 import { useConfirm } from "../../shell/dialog";
-import { useCiLive, useProjectEvents } from "../../shell/live";
+import { useCiLive } from "../../shell/live";
+import { useNarrow } from "../../shell/media";
 import { PagedDiff, lineKey, type Coverage, type LineKey, type NewComment, type Review } from "./Diff";
 import { CommitList, CommitRow } from "./History";
 import { useSignatures } from "./Signatures";
@@ -31,30 +32,12 @@ import { useBranches } from "./Code";
 import { Markdown } from "../../components/Markdown";
 import { Ring } from "../../components/decide";
 import { readinessChecks, readinessScore } from "../../components/readiness";
-import { Timeline, type LogEntry } from "../../components/timeline";
-import { CONTRACT_KIND, LINK_VERB, blockTitle, whoKnows } from "./blocks";
-import { ReadersCard, useReadersCount } from "./MrReaders";
-import { useMrAct, useMrBlocks, useMrCodeOwners } from "./mrQueries";
-import { TYPES_WORD, andList, contractElement } from "./mapWords";
-import { chapterTitle } from "./mapHistory";
+import { Timeline, systemEvent, type LogEntry } from "../../components/timeline";
+import { BlockFaces, ChipName } from "./blockMark";
+import { FactWords, SmartCard, askWords, smartTo } from "./MrSmartCard";
+import { offered } from "./mrSmart";
+import { useAskToReview, useLiveUpdates, useMrAct, useMrBlocks, useMrCodeOwners, useMrSmart } from "./mrQueries";
 import { usePageTitle } from "../../shell/title";
-
-/** Invalidate MR queries when the server reports a change (shared SSE stream). */
-export function useLiveUpdates(projectId: number) {
-  const qc = useQueryClient();
-  useProjectEvents(projectId, (ev) => {
-    if (ev.type === "merge_request") {
-      qc.invalidateQueries({ queryKey: ["mr", projectId, ev.iid] });
-      qc.invalidateQueries({ queryKey: ["mrs", projectId] });
-    }
-    // a push to a source branch arrives as a merge_request event; one to a target
-    // branch only changes whether MRs can merge: refresh just their status
-    if (ev.type === "push") qc.invalidateQueries({ predicate: (q) => q.queryKey[0] === "mr" && q.queryKey[1] === projectId && q.queryKey[3] === "status" });
-    // a Smart View map came in: the blocks a merge request changes are read from it
-    if (ev.type === "smart_view") qc.invalidateQueries({ predicate: (q) => q.queryKey[0] === "mr" && q.queryKey[1] === projectId && q.queryKey[3] === "blocks" });
-  });
-}
-
 
 export function MergeRequestList({ ctx }: { ctx: Ctx }) {
   const [state, setState] = useState<"opened" | "merged" | "closed" | "all">("opened");
@@ -305,18 +288,30 @@ export function MergeRequestPage({ ctx, iid, tab }: { ctx: Ctx; iid: number; tab
   // and its pipeline's jobs, which the card lists
   const ciIid = pipes.data?.find((x) => !isSystemPipeline(x))?.iid;
   const jobs = useQuery({ ...pipelineQuery(ctx.p.id, ciIid ?? 0), enabled: open && ciIid != null });
-  const holding = open && (awaiting(status) || awaiting(pipes) || (ciIid != null && awaiting(jobs)));
+  // and what it does to the Smart View's blocks, whatever its state: its card is over the description
+  const blocks = useMrBlocks(ctx, tab === "overview" ? iid : undefined);
+  const owners = useMrCodeOwners(ctx, tab === "overview" ? iid : undefined);
+  const holding = tab === "overview" && (awaiting(blocks) || awaiting(owners) || (open && (awaiting(status) || awaiting(pipes) || (ciIid != null && awaiting(jobs)))));
+  // a tab that shows stays: a loader for what comes later (a first pipeline's jobs) would take away
+  // a comment being written
+  const [shown, setShown] = useState<Tab>();
+  if (!holding && shown !== tab) setShown(tab);
   const base = `${ctx.web}/-/merge_requests/${iid}`;
   const nav = useNavigate();
   const [panel, setPanel] = usePref("mr.panel", true);
+  const narrow = useNarrow();
   const [editing, setEditing] = useState(false);
   return (
     <Q q={q}>
       {(m) => {
-        if (holding) return <Spinner />;
+        if (holding && shown !== tab) return <Spinner />;
         const v = m.versions[0];
         const canEdit = m.can_edit && m.state !== "merged";
         const aside = panel && tab === "overview";
+        // what it does to the Smart View's blocks comes before what it says of itself; in one
+        // column, the details first, right under what the merge box says of it
+        const under = aside && narrow;
+        const card = <SmartCard ctx={ctx} m={m} said={under && m.state === "opened"} aside={aside} />;
         return (
           <div className="stack" style={{ gap: 0 }}>
             <header className="mr-head">
@@ -388,11 +383,11 @@ export function MergeRequestPage({ ctx, iid, tab }: { ctx: Ctx; iid: number; tab
             {/* readiness and details belong to the overview; commits and changes get the full width */}
             <div className={`mr-layout ${aside ? "with-panel" : ""} ${tab === "diffs" ? "wide" : ""}`}>
               <div className="mr-main">
-                {tab === "overview" && <Overview ctx={ctx} m={m} editing={editing && canEdit} setEditing={setEditing} />}
+                {tab === "overview" && <Overview ctx={ctx} m={m} card={!under && card} editing={editing && canEdit} setEditing={setEditing} />}
                 {tab === "commits" && <MrCommits ctx={ctx} iid={iid} />}
                 {tab === "diffs" && <Changes ctx={ctx} m={m} />}
               </div>
-              {aside && <MrAside ctx={ctx} m={m} />}
+              {aside && <MrAside ctx={ctx} m={m} card={under && card} />}
             </div>
           </div>
         );
@@ -431,7 +426,7 @@ function useMrPipelines(ctx: Ctx, m: S["MrDetail"]) {
   });
 }
 
-function Overview({ ctx, m, editing, setEditing }: { ctx: Ctx; m: S["MrDetail"]; editing: boolean; setEditing: (e: boolean) => void }) {
+function Overview({ ctx, m, card, editing, setEditing }: { ctx: Ctx; m: S["MrDetail"]; card: ReactNode; editing: boolean; setEditing: (e: boolean) => void }) {
   const notes = useNotes(ctx, m.iid);
   const qc = useQueryClient();
   const refresh = () => qc.invalidateQueries({ queryKey: ["mr", ctx.p.id, m.iid] });
@@ -439,6 +434,7 @@ function Overview({ ctx, m, editing, setEditing }: { ctx: Ctx; m: S["MrDetail"];
   return (
     <div className="stack" style={{ gap: 28 }}>
       <StackMap ctx={ctx} m={m} />
+      {card}
       {editing ? (
         <EditMr
           projectId={ctx.p.id}
@@ -455,7 +451,6 @@ function Overview({ ctx, m, editing, setEditing }: { ctx: Ctx; m: S["MrDetail"];
         </section>
       )}
       <ReactionBar base={path} />
-      <ReadersCard ctx={ctx} m={m} />
       <MrTestSummary ctx={ctx} iid={m.iid} />
       <MrCoverage ctx={ctx} iid={m.iid} target={m.target_branch} />
       <MrSecurity ctx={ctx} iid={m.iid} />
@@ -464,34 +459,38 @@ function Overview({ ctx, m, editing, setEditing }: { ctx: Ctx; m: S["MrDetail"];
   );
 }
 
-/** Right column: merge readiness (open MRs) or outcome, then facts and actions. */
-function MrAside({ ctx, m }: { ctx: Ctx; m: S["MrDetail"] }) {
+/** Right column: merge readiness (open MRs) or outcome, then facts and actions; `card`, what goes
+ *  under the first. */
+function MrAside({ ctx, m, card }: { ctx: Ctx; m: S["MrDetail"]; card: ReactNode }) {
   const path = `/projects/${ctx.p.id}/merge_requests/${m.iid}`;
   const act = useMrAct(ctx, m.iid);
   return (
     <aside className="mr-aside" aria-label="Merge request details">
       {m.state === "opened" ? (
-        <Readiness ctx={ctx} m={m} />
+        <Readiness ctx={ctx} m={m} card={card} />
       ) : (
-        <section className="mr-card">
-          <h2 className="mr-card-title">{m.state === "merged" ? "Merged" : "Closed"}</h2>
-          <p className="small muted" style={{ margin: "6px 0 0" }}>
-            {m.state === "merged" ? (
-              <>
-                into <code>{m.target_branch}</code>
-                {m.merge_commit_sha && (
-                  <>
-                    {" "}
-                    as <Link to={`${ctx.web}/-/commit/${m.merge_commit_sha}`}>{m.merge_commit_sha.slice(0, 8)}</Link>
-                  </>
-                )}
-                {m.merged_at && ` · ${timeAgo(m.merged_at)}`}
-              </>
-            ) : (
-              m.closed_at && `${timeAgo(m.closed_at)}`
-            )}
-          </p>
-        </section>
+        <>
+          <section className="mr-card">
+            <h2 className="mr-card-title">{m.state === "merged" ? "Merged" : "Closed"}</h2>
+            <p className="small muted" style={{ margin: "6px 0 0" }}>
+              {m.state === "merged" ? (
+                <>
+                  into <code>{m.target_branch}</code>
+                  {m.merge_commit_sha && (
+                    <>
+                      {" "}
+                      as <Link to={`${ctx.web}/-/commit/${m.merge_commit_sha}`}>{m.merge_commit_sha.slice(0, 8)}</Link>
+                    </>
+                  )}
+                  {m.merged_at && ` · ${timeAgo(m.merged_at)}`}
+                </>
+              ) : (
+                m.closed_at && `${timeAgo(m.closed_at)}`
+              )}
+            </p>
+          </section>
+          {card}
+        </>
       )}
       <section className="mr-facts">
         <div className="fact">
@@ -553,18 +552,8 @@ function MrAside({ ctx, m }: { ctx: Ctx; m: S["MrDetail"] }) {
             )}
           </div>
         </div>
-        <CodeOwnersFact
-          ctx={ctx}
-          iid={m.iid}
-          canEdit={m.can_edit && m.state === "opened"}
-          onAsk={(ids) => act(() => api.put(path, { reviewer_ids: [...m.reviewers.map((r) => r.id), ...ids] }), "Code owners asked to review")}
-        />
-        <BlocksFact
-          ctx={ctx}
-          m={m}
-          canEdit={m.can_edit && m.state === "opened"}
-          onAsk={(ids) => act(() => api.put(path, { reviewer_ids: [...m.reviewers.map((r) => r.id), ...ids] }), "Asked to review")}
-        />
+        <CodeOwnersFact ctx={ctx} m={m} />
+        <BlocksFact ctx={ctx} m={m} />
         <div className="fact">
           <span className="fact-label">Versions</span>
           <div className="fact-value column">
@@ -786,14 +775,14 @@ const METHODS: { value: S["MergeMethod"]; label: string }[] = [
   { value: "fast_forward", label: "FF" },
 ];
 
-/** What stands between this MR and a merge, and the merge itself. */
-function Readiness({ ctx, m }: { ctx: Ctx; m: S["MrDetail"] }) {
+/** What stands between this MR and a merge, and the merge itself; `card`, between the two. */
+function Readiness({ ctx, m, card }: { ctx: Ctx; m: S["MrDetail"]; card: ReactNode }) {
   const qc = useQueryClient();
   const toast = useToast();
   const path = `/projects/${ctx.p.id}/merge_requests/${m.iid}`;
   const st = useQuery({ queryKey: ["mr", ctx.p.id, m.iid, "status"], queryFn: () => api.get<S["MergeStatus"]>(`${path}/merge_status`) });
   const pipelines = useMrPipelines(ctx, m);
-  const readers = useReadersCount(ctx, m);
+  const alerts = useMrSmart(ctx, m)?.alerts ?? [];
   const [method, setMethod] = useState<S["MergeMethod"]>(m.squash ? "squash" : "merge");
   const [removeSource, setRemoveSource] = useState(m.remove_source_branch);
   const [busy, setBusy] = useState(false);
@@ -819,7 +808,7 @@ function Readiness({ ctx, m }: { ctx: Ctx; m: S["MrDetail"] }) {
           const pstatus = s.pipeline_status ?? p?.status;
           const canRebase = s.user_can_merge && !s.fast_forward && s.conflicts.length === 0;
           // which checks there are and how they stand: shared with the rings of "Your work"
-          const checks: Check[] = readinessChecks(s, p?.status).map((c): Check => {
+          const checks: Check[] = readinessChecks(s, p?.status, m.approvals.length).map((c): Check => {
             if (c.kind === "pipeline")
               return {
                 key: c.key,
@@ -832,7 +821,7 @@ function Readiness({ ctx, m }: { ctx: Ctx; m: S["MrDetail"] }) {
                 ),
               };
             if (c.kind === "approvals")
-              return { key: c.key, tone: c.tone, text: m.approvals.length ? `Approved by ${m.approvals.map((a) => a.username).join(", ")}` : "No approval required" };
+              return { key: c.key, tone: c.tone, text: `Approved by ${m.approvals.map((a) => a.username).join(", ")}` };
             if (c.kind === "rule" && c.rule) {
               const r = c.rule;
               return {
@@ -874,13 +863,18 @@ function Readiness({ ctx, m }: { ctx: Ctx; m: S["MrDetail"] }) {
           const other = s.blockers.filter((b) => !/^(there are merge conflicts|approval rule|the pipeline must succeed)/.test(b));
           const { passed, total } = readinessScore(checks);
           const left = total - passed;
+          // what no check sees: it holds nothing back, but "Ready to merge" would hide it
+          const care = s.can_merge ? alerts : [];
           return (
             <>
               <section className="mr-card ready-card" aria-label="Merge readiness">
                 <div className="readiness-head">
-                  <Ring done={passed} total={total} title={`${passed} of ${total} checks pass`} />
+                  <Ring done={passed} total={total} care={care.length > 0} title={`${passed} of ${total} checks pass`} />
                   <div className="grow">
-                    <h2 className="mr-card-title">{s.can_merge ? "Ready to merge" : "Not ready yet"}</h2>
+                    <h2 className={`mr-card-title${care.length ? " care" : ""}`}>
+                      {care.length === 1 ? <FactWords f={care[0]} max={1} /> : care.length ? `${care.length} things to check` : s.can_merge ? "Ready to merge" : "Not ready yet"}
+                    </h2>
+                    {care.length > 0 && <p className="readiness-sub">{care.length === 1 ? "Does not block the merge" : "Nothing blocks the merge"}</p>}
                     {!s.can_merge && left > 0 && (
                       <p className="readiness-sub">
                         {left} check{left === 1 ? "" : "s"} left before merging
@@ -896,17 +890,16 @@ function Readiness({ ctx, m }: { ctx: Ctx; m: S["MrDetail"] }) {
                       {c.action}
                     </li>
                   ))}
-                  {readers > 0 && (
-                    <li className="warn">
-                      <CheckIcon tone="warn" />
-                      <span className="grow">
-                        {plural(readers, "block")} read{readers === 1 ? "s" : ""} a file that loses something
-                      </span>
-                      <button className="link-btn small" onClick={() => document.getElementById("mr-readers")?.scrollIntoView({ block: "center" })}>
-                        See
-                      </button>
-                    </li>
-                  )}
+                  {/* unless the title says it */}
+                  {care.length !== 1 &&
+                    alerts.map((a) => (
+                      <li key={a.kind} className="warn">
+                        <CheckIcon tone="warn" />
+                        <span className="grow">
+                          <FactWords f={a} max={1} />
+                        </span>
+                      </li>
+                    ))}
                 </ul>
                 {p && <MrJobs ctx={ctx} iid={p.iid} />}
                 {other.length > 0 && (
@@ -917,6 +910,7 @@ function Readiness({ ctx, m }: { ctx: Ctx; m: S["MrDetail"] }) {
                   </ul>
                 )}
               </section>
+              {card}
               {m.auto_merge_user ? (
                 <div className="auto-merge-on">
                   <Clock3 size={15} />
@@ -1265,19 +1259,6 @@ function threadsOf(notes: S["NoteDto"][]) {
   return { roots, replies };
 }
 
-/** Icon and wording for a system note. */
-export function systemEvent(body: string): { icon: ReactNode; tone: string } {
-  if (body.startsWith("merged")) return { icon: <GitMerge size={12} />, tone: "merged" };
-  if (body === "approved") return { icon: <Check size={12} />, tone: "ok-solid" };
-  if (body.startsWith("added version")) return { icon: <GitCommitHorizontal size={12} />, tone: "" };
-  if (body === "closed") return { icon: <X size={12} />, tone: "bad" };
-  if (body === "reopened") return { icon: <RotateCcw size={12} />, tone: "" };
-  if (body.startsWith("added ~") || body.startsWith("removed ~")) return { icon: <Tag size={12} />, tone: "" };
-  if (body.startsWith("changed milestone") || body.startsWith("removed milestone")) return { icon: <MilestoneIcon size={12} />, tone: "" };
-  if (body === "requested changes") return { icon: <FileWarning size={12} />, tone: "bad" };
-  return { icon: <Dot size={12} />, tone: "" };
-}
-
 function Activity({ ctx, m, notes }: { ctx: Ctx; m: S["MrDetail"]; notes: S["NoteDto"][] }) {
   const qc = useQueryClient();
   const [body, setBody] = useState("");
@@ -1381,9 +1362,9 @@ function Activity({ ctx, m, notes }: { ctx: Ctx; m: S["MrDetail"]; notes: S["Not
 
 /** Who owns the changed files (CODEOWNERS), whether they approved, and a
  *  way to ask the ones who are not reviewers yet. */
-function CodeOwnersFact({ ctx, iid, canEdit, onAsk }: { ctx: Ctx; iid: number; canEdit: boolean; onAsk: (ids: number[]) => void }) {
-  const q = useMrCodeOwners(ctx, iid);
-  const co = q.data;
+function CodeOwnersFact({ ctx, m }: { ctx: Ctx; m: S["MrDetail"] }) {
+  const co = useMrCodeOwners(ctx, m.iid).data;
+  const askToReview = useAskToReview(ctx, m, "Code owners asked to review");
   if (!co?.file || co.sections.length === 0) return null;
   return (
     <div className="fact">
@@ -1402,9 +1383,9 @@ function CodeOwnersFact({ ctx, iid, canEdit, onAsk }: { ctx: Ctx; iid: number; c
             <span className="faint">· {s.files.length} file{s.files.length === 1 ? "" : "s"}</span>
           </div>
         ))}
-        {canEdit && co.suggested_reviewers.length > 0 && (
-          <button className="btn small" onClick={() => onAsk(co.suggested_reviewers.map((u) => u.id))}>
-            Ask {co.suggested_reviewers.map((u) => `@${u.username}`).join(", ")} to review
+        {m.can_edit && m.state === "opened" && co.suggested_reviewers.length > 0 && (
+          <button className="btn small wrap" onClick={() => askToReview(co.suggested_reviewers)}>
+            {askWords(co.suggested_reviewers)}
           </button>
         )}
       </div>
@@ -1412,253 +1393,39 @@ function CodeOwnersFact({ ctx, iid, canEdit, onAsk }: { ctx: Ctx; iid: number; c
   );
 }
 
-/** The Smart View's blocks the merge request changes, who knows them, and a way to ask them to
- *  review it; in the Smart View, lit up. */
-function BlocksFact({ ctx, m, canEdit, onAsk }: { ctx: Ctx; m: S["MrDetail"]; canEdit: boolean; onAsk: (ids: number[]) => void }) {
-  const q = useMrBlocks(ctx, m);
-  // who CODEOWNERS has it suggest already is asked by its own button
-  const co = useMrCodeOwners(ctx, m.iid);
-  const mb = q.data;
-  if (!mb) return null;
-  const changes = mb.changes && <MapChangesFact ctx={ctx} m={m} c={mb.changes} />;
-  if (!mb.blocks.length) return changes ?? null;
-  const owners = new Set((co.data?.sections.length ? co.data.suggested_reviewers : []).map((u) => u.id));
-  const ask = mb.suggested_reviewers.filter((u) => !owners.has(u.id));
-  const smart = (extra: Record<string, string>) => `${ctx.web}/-/smart_view${qs({ mr: m.iid, ...extra })}`;
+/** The Smart View's blocks the merge request changes, the most changed first, with the faces of who
+ *  knows them, and a way to ask them to review it (unless CODEOWNERS says who does: its own button). */
+function BlocksFact({ ctx, m }: { ctx: Ctx; m: S["MrDetail"] }) {
+  const mb = useMrBlocks(ctx, m.iid).data;
+  const co = useMrCodeOwners(ctx, m.iid).data;
+  const askToReview = useAskToReview(ctx, m);
+  if (!mb?.blocks.length) return null;
+  const ask = offered(mb, co);
+  const to = smartTo(ctx, m);
   const shown = mb.blocks.slice(0, 6);
   return (
-    <>
     <div className="fact">
-      <span className="fact-label">Blocks</span>
+      <span className="fact-label">Blocks changed</span>
       <div className="fact-value column">
-        {shown.map(({ block: b, files }) => {
-          const who = whoKnows(b, 2);
-          return (
-            <div key={b.id} className="small" title={b.description ?? undefined}>
-              <Link to={smart({ block: b.id })}>{blockTitle(b)}</Link>
-              <span className="faint">
-                {" "}
-                · {files} file{files === 1 ? "" : "s"}
-                {who.length > 0 && ` · ${who.join(", ")}`}
-              </span>
-            </div>
-          );
-        })}
-        {mb.blocks.length > shown.length && <span className="small faint">and {mb.blocks.length - shown.length} more</span>}
-        <Link className="small" to={smart({})}>
-          See them in the Smart View
-        </Link>
-        {canEdit && ask.length > 0 && (
-          <button className="btn small" onClick={() => onAsk(ask.map((u) => u.id))}>
-            Ask {ask.map((u) => `@${u.username}`).join(", ")} to review
-          </button>
-        )}
-      </div>
-    </div>
-    {changes}
-    </>
-  );
-}
-
-/** What the merge request changes to the Smart View's map: blocks and links that come or go
- *  through the files it changes, then what its migrations do to a database, then the contracts it
- *  changes (an API's description, a `.proto`, a GraphQL schema) and who reads them; and, never cut,
- *  the migrations already there it changes. Nothing when its architecture stays as it is. */
-function MapChangesFact({ ctx, m, c }: { ctx: Ctx; m: S["MrDetail"]; c: S["MapChanges"] }) {
-  // eight lines, the others on asking: none is hidden for good
-  const [all, setAll] = useState(false);
-  const lines: ReactNode[] = [];
-  const at = (id: string) => <Link to={`${ctx.web}/-/smart_view${qs({ mr: m.iid, block: id })}`}>{id}</Link>;
-  for (const b of c.blocks_added) lines.push(<div key={`a${b.id}`} className="small">Adds the block {at(b.id)}</div>);
-  for (const b of c.blocks_removed) lines.push(<div key={`r${b.id}`} className="small">Removes the block <b>{b.id}</b></div>);
-  for (const r of c.blocks_renamed) lines.push(<div key={`n${r.to.id}`} className="small">Renames the block <b>{chapterTitle(r.from)}</b> to {at(r.to.id)}</div>);
-  for (const ch of c.blocks_changed) {
-    // its kind when that changes, else its role: one compared with the same, never with the other
-    const [is, was] = ch.block.kind !== ch.kind_before ? [ch.block.kind, ch.kind_before] : [ch.block.role ?? "no role", ch.role_before ?? "no role"];
-    lines.push(<div key={`c${ch.block.id}`} className="small">{at(ch.block.id)} becomes {is}, from {was}</div>);
-  }
-  for (const l of c.links_added) lines.push(<div key={`la ${l.from} ${l.kind} ${l.to}`} className="small" title={`Read in ${l.via}`}>{at(l.from)} now {LINK_VERB[l.kind]} {at(l.to)}</div>);
-  for (const l of c.links_removed) lines.push(<div key={`lr ${l.from} ${l.kind} ${l.to}`} className="small" title={`Read in ${l.via}`}>{at(l.from)} no longer {LINK_VERB[l.kind]} {at(l.to)}</div>);
-  // a database's next, a line a folder: a column dropped is told whatever else changes
-  for (const g of c.migrations) if (g.done.length || g.more || g.unread) lines.push(<MigrationsChange key={`m${g.path}`} g={g} at={at} />);
-  // the contracts last: a change to many (a `.proto` and the OpenAPI files generated from it) would
-  // leave the blocks out of the eight lines
-  for (const k of c.contracts) lines.push(<ContractChange key={`k${k.path}`} k={k} at={at} />);
-  const alert = <MigrationsAlert groups={c.migrations} />;
-  if (!lines.length && !c.migrations.some((g) => g.edited.length || g.removed.length)) return null;
-  const shown = all ? lines : lines.slice(0, 8);
-  return (
-    <div className="fact">
-      <span className="fact-label">Map changes</span>
-      <div className="fact-value column">
-        {shown}
-        {lines.length > shown.length && (
-          <button type="button" className="link-btn small" onClick={() => setAll(true)}>
-            and {lines.length - shown.length} more
-          </button>
-        )}
-        {alert}
-      </div>
-    </div>
-  );
-}
-
-/** One thing migrations do to a database, in words: `Drops the column users.email`. */
-function dbChange(d: S["MapDbChange"]): ReactNode {
-  const name = <PathCode text={d.name} at="." />;
-  const col = <PathCode text={`${d.name}.${d.column ?? ""}`} at="." />;
-  const to = <PathCode text={d.to ?? ""} at="." />;
-  switch (d.what) {
-    case "create_table": return <>Creates the table {name}</>;
-    case "drop_table": return <>Drops the table {name}</>;
-    case "recreate_table": return <>Recreates the table {name}</>;
-    case "rename_table": return <>Renames the table {name} to {to}</>;
-    case "create_view": return <>Creates the view {name}</>;
-    case "drop_view": return <>Drops the view {name}</>;
-    case "change_view": return <>Changes the view {name}</>;
-    case "add_column": return <>Adds the column {col}</>;
-    case "drop_column": return <>Drops the column {col}</>;
-    case "rename_column": return <>Renames the column {col} to {to}</>;
-    case "change_column": return d.to ? <>Changes the type of {col} to {to}</> : <>Changes the column {col}</>;
-    case "require_column": return <>Makes {col} required</>;
-    case "add_value": return <>Adds the value {to} to the type {name}</>;
-    case "rename_value": return <>Renames the value {d.column} of the type {name} to {to}</>;
-    case "delete_rows": return <>Deletes rows of {name}</>;
-    case "update_rows": return <>Updates rows of {name}</>;
-    case "insert_rows": return <>Inserts rows into {name}</>;
-  }
-}
-
-/** Several of a kind, counted: `Creates 4 tables`. */
-const DB_COUNTED: Record<S["MapDbWhat"], (n: number) => string> = {
-  create_table: (n) => `Creates ${n} tables`,
-  drop_table: (n) => `Drops ${n} tables`,
-  recreate_table: (n) => `Recreates ${n} tables`,
-  rename_table: (n) => `Renames ${n} tables`,
-  create_view: (n) => `Creates ${n} views`,
-  drop_view: (n) => `Drops ${n} views`,
-  change_view: (n) => `Changes ${n} views`,
-  add_column: (n) => `Adds ${n} columns`,
-  drop_column: (n) => `Drops ${n} columns`,
-  rename_column: (n) => `Renames ${n} columns`,
-  change_column: (n) => `Changes ${n} columns`,
-  require_column: (n) => `Makes ${n} columns required`,
-  add_value: (n) => `Adds ${n} values`,
-  rename_value: (n) => `Renames ${n} values`,
-  delete_rows: (n) => `Deletes rows of ${n} tables`,
-  update_rows: (n) => `Updates rows of ${n} tables`,
-  insert_rows: (n) => `Inserts rows into ${n} tables`,
-};
-
-/** What a merge request's migrations do to a database: its folder, then a row a change, what goes
- *  or changes first, each named (code reading the database counts on it), then what comes, counted
- *  by kind; the statements assay does not read; and the block that runs them. */
-function MigrationsChange({ g, at }: { g: S["MapMigrationsChange"]; at: (id: string) => ReactNode }) {
-  const SHOWN = 3;
-  const rows: ReactNode[] = [];
-  // a folder of migrations that comes with it: a database of its own
-  if (g.how === "added") rows.push(<Change key="f">Adds the database</Change>);
-  const away = g.done.filter((d) => d.takes_away);
-  away.slice(0, SHOWN).forEach((d, i) => rows.push(<Change key={`r${i}`} away>{dbChange(d)}</Change>));
-  if (away.length > SHOWN) rows.push(<Change key="r+" away>{plural(away.length - SHOWN, "more change")}</Change>);
-  // what comes, a row a kind in the order they first come
-  const kinds = new Map<S["MapDbWhat"], S["MapDbChange"][]>();
-  for (const d of g.done.filter((d) => !d.takes_away)) kinds.set(d.what, [...(kinds.get(d.what) ?? []), d]);
-  [...kinds].forEach(([what, of]) => rows.push(<Change key={what}>{of.length === 1 ? dbChange(of[0]) : DB_COUNTED[what](of.length)}</Change>));
-  if (g.more > 0) rows.push(<Change key="a+">{plural(g.more, "more change")}</Change>);
-  return (
-    <div className="map-change">
-      <div className="map-change-head">
-        <Badge>Database</Badge> <PathCode text={g.path} />
-      </div>
-      {rows.length > 0 && <ul>{rows}</ul>}
-      {g.unread > 0 && <div className="faint">{plural(g.unread, "statement")} not read</div>}
-      {g.readers.length > 0 && <div className="faint">Run by {andList(g.readers.map(at))}</div>}
-    </div>
-  );
-}
-
-/** A row of what a merge request does to a contract or a database: what takes something away (code
- *  reading it may count on it) marked as needing care, what adds with a plus. */
-function Change({ away, children }: { away?: boolean; children: ReactNode }) {
-  return (
-    <li className={away ? "away" : undefined}>
-      {away ? <CircleAlert size={13} role="img" aria-label="Needs care:" /> : <Plus size={13} aria-hidden />}
-      <span>{children}</span>
-    </li>
-  );
-}
-
-/** The migrations already there that a merge request changes or removes, a row each, which the eight
- *  never cut: a database that ran them does not run them again. */
-function MigrationsAlert({ groups }: { groups: S["MapMigrationsChange"][] }) {
-  const of = (list: "edited" | "removed", more: "more_edited" | "more_removed") => {
-    // by their path in their folder: `0001_init.sql`, `2021-08-16-004209_fix/up.sql`
-    const names = groups.flatMap((g) => g[list].map((p) => (p.startsWith(`${g.path}/`) ? p.slice(g.path.length + 1) : p)));
-    return { names, n: names.length + groups.reduce((sum, g) => sum + g[more], 0) };
-  };
-  const which = ({ names, n }: { names: string[]; n: number }) => {
-    if (n === 1) return <>the migration <PathCode text={names[0]} /></>;
-    const named: ReactNode[] = names.slice(0, 2).map((p) => <PathCode key={p} text={p} />);
-    if (n > named.length) named.push(`${n - named.length} more`);
-    return <>{n} migrations ({andList(named)})</>;
-  };
-  const parts: ReactNode[] = [];
-  const edited = of("edited", "more_edited");
-  if (edited.n > 0) {
-    const it = edited.n === 1 ? "it" : "them";
-    parts.push(<>Changes {which(edited)} already there: a database that ran {it} does not run {it} again</>);
-  }
-  const removed = of("removed", "more_removed");
-  if (removed.n > 0) {
-    const [it, they] = removed.n === 1 ? ["it", "it"] : ["them", "they"];
-    parts.push(<>Removes {which(removed)} already there: a database that ran {it} keeps what {they} did</>);
-  }
-  if (!parts.length) return null;
-  return (
-    <div className="map-change migrations-alert">
-      <ul>
-        {parts.map((p, i) => (
-          <Change key={i} away>
-            {p}
-          </Change>
+        {shown.map(({ block: b, files }) => (
+          <div key={b.id} className="block-line">
+            <Link className="block-chip" to={to(b.id)} title={`${plural(files, "file")} changed${b.description ? `. ${b.description}` : ""}`}>
+              <ChipName b={b} />
+            </Link>
+            <BlockFaces b={b} max={2} />
+          </div>
         ))}
-      </ul>
-    </div>
-  );
-}
-
-/** What a merge request changes to a contract: its kind and file, then a row a change, what it
- *  removes first, each named (a reader may count on it), then its operations added, named, and the
- *  rest it adds in one row, counted; and the blocks that read it. */
-function ContractChange({ k, at }: { k: S["MapContractChange"]; at: (id: string) => ReactNode }) {
-  const SHOWN = 3;
-  const rows: ReactNode[] = [];
-  if (k.how === "removed") rows.push(<Change key="f" away>Removes the file</Change>);
-  if (k.how === "added") rows.push(<Change key="f">Adds the file</Change>);
-  if (k.how === "changed") {
-    k.removed.slice(0, SHOWN).forEach((e, i) => rows.push(<Change key={`r${i}`} away>Removes {contractElement(e, k.kind)}</Change>));
-    const more = k.removed.length - Math.min(k.removed.length, SHOWN) + k.more_removed;
-    if (more > 0) rows.push(<Change key="r+" away>Removes {more} more</Change>);
-    const ops = k.added.filter((e) => e.kind === "operation");
-    ops.slice(0, SHOWN).forEach((e, i) => rows.push(<Change key={`o${i}`}>Adds {contractElement(e, k.kind)}</Change>));
-    const rest: ReactNode[] = [];
-    if (ops.length > SHOWN) rest.push(plural(ops.length - SHOWN, "more operation"));
-    for (const kind of ["schema", "field", "value"] as const) {
-      const of = k.added.filter((e) => e.kind === kind);
-      if (of.length === 1) rest.push(contractElement(of[0], k.kind));
-      else if (of.length > 1) rest.push(plural(of.length, kind === "schema" ? TYPES_WORD[k.kind] : kind));
-    }
-    if (k.more_added > 0) rest.push(`${k.more_added} more`);
-    if (rest.length > 0) rows.push(<Change key="a">Adds {andList(rest)}</Change>);
-  }
-  return (
-    <div className="map-change">
-      <div className="map-change-head">
-        <Badge>{CONTRACT_KIND[k.kind]}</Badge> <PathCode text={k.path} />
+        {mb.blocks.length > shown.length && (
+          <Link className="small" to={to()}>
+            and {mb.blocks.length - shown.length} more
+          </Link>
+        )}
+        {m.can_edit && m.state === "opened" && !ask.owners && ask.people.length > 0 && (
+          <button className="btn small wrap" onClick={() => askToReview(ask.people)}>
+            {askWords(ask.people)}
+          </button>
+        )}
       </div>
-      {rows.length > 0 && <ul>{rows}</ul>}
-      {k.readers.length > 0 && <div className="faint">Read by {andList(k.readers.map(at))}</div>}
     </div>
   );
 }
