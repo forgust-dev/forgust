@@ -12,8 +12,7 @@ import { EditPeopleButton, PeopleAvatars, PeopleList, PeoplePicker } from "../..
 import { useSession } from "../../session";
 import { useToast } from "../../shell/toast";
 import { useConfirm } from "../../shell/dialog";
-import { systemEvent } from "./MergeRequests";
-import { Timeline, type LogEntry } from "../../components/timeline";
+import { Timeline, systemEvent, type LogEntry } from "../../components/timeline";
 import type { Ctx } from "./Project";
 import { DueDateFact, MilestoneFact, day, overdue, useMilestones } from "./Milestones";
 import { ReactionBar } from "../../components/Reactions";

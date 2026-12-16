@@ -10,7 +10,7 @@ import { StateMark, StateOf, issueLook, mrLook } from "../../components/states";
 import { EditLabelsButton, LabelList, LabelPicker, MilestoneChip, SystemText, useLabels } from "../../components/labels";
 import { EditPeopleButton, PeopleAvatars, PeopleList, PeoplePicker, ReviewerList } from "../../components/people";
 import { Popover, Segmented, Select, Switch } from "../../components/controls";
-import { ArrowRight, Check, CheckCircle2, ChevronDown, ChevronRight, Circle, CircleAlert, Clock3, FileDiff, Dot, GitBranch, GitCommitHorizontal, GitMerge, MessageSquare, Milestone as MilestoneIcon, FileWarning, Tag, PanelRightClose, PanelRightOpen, Pencil, RotateCcw, X, XCircle } from "lucide-react";
+import { ArrowRight, Check, CheckCircle2, ChevronDown, ChevronRight, Circle, CircleAlert, Clock3, FileDiff, GitBranch, MessageSquare, FileWarning, PanelRightClose, PanelRightOpen, Pencil, XCircle } from "lucide-react";
 import { fetchers, keys, usePrefetch } from "../../prefetch";
 import { StatusIcon, duration, isActive, statusLabel } from "./ci/Status";
 import { isSystemPipeline, pipelineQuery, usePipeline } from "./ci/Pipelines";
@@ -32,7 +32,7 @@ import { useBranches } from "./Code";
 import { Markdown } from "../../components/Markdown";
 import { Ring } from "../../components/decide";
 import { readinessChecks, readinessScore } from "../../components/readiness";
-import { Timeline, type LogEntry } from "../../components/timeline";
+import { Timeline, systemEvent, type LogEntry } from "../../components/timeline";
 import { BlockFaces, ChipName } from "./blockMark";
 import { FactWords, SmartCard, askWords, smartTo } from "./MrSmartCard";
 import { offered } from "./mrSmart";
@@ -1248,19 +1248,6 @@ function threadsOf(notes: S["NoteDto"][]) {
   const replies = new Map<number, S["NoteDto"][]>();
   for (const n of notes) if (n.parent_id) replies.set(n.parent_id, [...(replies.get(n.parent_id) ?? []), n]);
   return { roots, replies };
-}
-
-/** Icon and wording for a system note. */
-export function systemEvent(body: string): { icon: ReactNode; tone: string } {
-  if (body.startsWith("merged")) return { icon: <GitMerge size={12} />, tone: "merged" };
-  if (body === "approved") return { icon: <Check size={12} />, tone: "ok-solid" };
-  if (body.startsWith("added version")) return { icon: <GitCommitHorizontal size={12} />, tone: "" };
-  if (body === "closed") return { icon: <X size={12} />, tone: "bad" };
-  if (body === "reopened") return { icon: <RotateCcw size={12} />, tone: "" };
-  if (body.startsWith("added ~") || body.startsWith("removed ~")) return { icon: <Tag size={12} />, tone: "" };
-  if (body.startsWith("changed milestone") || body.startsWith("removed milestone")) return { icon: <MilestoneIcon size={12} />, tone: "" };
-  if (body === "requested changes") return { icon: <FileWarning size={12} />, tone: "bad" };
-  return { icon: <Dot size={12} />, tone: "" };
 }
 
 function Activity({ ctx, m, notes }: { ctx: Ctx; m: S["MrDetail"]; notes: S["NoteDto"][] }) {

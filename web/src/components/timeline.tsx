@@ -1,4 +1,5 @@
 import type { ReactNode } from "react";
+import { Check, Dot, FileWarning, GitCommitHorizontal, GitMerge, Milestone, RotateCcw, Tag, X } from "lucide-react";
 
 /** A time of day, on 24 hours. */
 export const hhmm = (at: string) => new Date(at).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", hourCycle: "h23" });
@@ -11,6 +12,19 @@ export function dayLabel(at: string) {
   if (days === 0) return "Today";
   if (days === 1) return "Yesterday";
   return d.toLocaleDateString([], { weekday: "short", day: "numeric", month: "short", year: d.getFullYear() === today.getFullYear() ? undefined : "numeric" });
+}
+
+/** The icon of a system note (what Forgust writes of a merge request or an issue), and its tone. */
+export function systemEvent(body: string): { icon: ReactNode; tone: string } {
+  if (body.startsWith("merged")) return { icon: <GitMerge size={12} />, tone: "merged" };
+  if (body === "approved") return { icon: <Check size={12} />, tone: "ok-solid" };
+  if (body.startsWith("added version")) return { icon: <GitCommitHorizontal size={12} />, tone: "" };
+  if (body === "closed") return { icon: <X size={12} />, tone: "bad" };
+  if (body === "reopened") return { icon: <RotateCcw size={12} />, tone: "" };
+  if (body.startsWith("added ~") || body.startsWith("removed ~")) return { icon: <Tag size={12} />, tone: "" };
+  if (body.startsWith("changed milestone") || body.startsWith("removed milestone")) return { icon: <Milestone size={12} />, tone: "" };
+  if (body === "requested changes") return { icon: <FileWarning size={12} />, tone: "bad" };
+  return { icon: <Dot size={12} />, tone: "" };
 }
 
 export type LogEntry = { at: string; key: string; icon: ReactNode; tone?: string; boxed?: boolean; body: ReactNode };
