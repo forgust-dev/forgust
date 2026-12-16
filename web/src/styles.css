@@ -10992,6 +10992,10 @@ a.chart-timeline-mark:focus-visible {
 .smart-panel section > p {
   margin: 8px 0 0;
 }
+/* a block's jobs of another pipeline, or not run, after the foot of those above */
+.smart-panel .smart-from + ul {
+  margin-top: 10px;
+}
 .smart-panel ul {
   display: flex;
   flex-direction: column;
@@ -11079,6 +11083,17 @@ a.chart-timeline-mark:focus-visible {
 }
 .smart-panel .smart-findings .smart-sub {
   white-space: nowrap;
+}
+/* a job: its whole name, since a matrix's differ by their end, the rest at its first line */
+.smart-panel .smart-runs li {
+  align-items: flex-start;
+}
+.smart-panel .smart-runs .grow {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.smart-panel .smart-runs .st {
+  margin-top: 3px;
 }
 .smart-panel .meta {
   flex: none;

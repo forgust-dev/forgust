@@ -4,7 +4,7 @@
 
 mod ansible;
 mod cargo;
-mod ci;
+pub(crate) mod ci;
 mod compose;
 mod docker;
 mod docs;
@@ -96,9 +96,12 @@ pub(crate) struct Pending {
     pub via: String,
 }
 
-/// A CI job, and the paths whose changes run it (`rules:changes`, a workflow's `paths`).
+/// A CI job, and the paths whose changes run it (`rules:changes`, its or its workflow's `paths`).
 pub(crate) struct Job {
+    /// A workflow's is `ci/test`.
     pub name: String,
+    /// Its name in its file: `test`.
+    pub key: String,
     pub paths: Vec<String>,
 }
 
@@ -326,6 +329,12 @@ pub(crate) fn slug(s: &str) -> String {
     }
     let out = out.trim_end_matches('-');
     if out.is_empty() { "block".to_string() } else { out.to_string() }
+}
+
+/// The folders a job's paths name: a `!pattern` leaves files out, and one that starts with a
+/// wildcard (`**/*.rs`) names none.
+pub(crate) fn folders(paths: &[String]) -> impl Iterator<Item = String> + '_ {
+    paths.iter().filter(|p| !p.starts_with('!')).map(|p| literal_prefix(p)).filter(|p| !p.is_empty())
 }
 
 /// The part of a path pattern before its first wildcard, as a folder: "" when it starts

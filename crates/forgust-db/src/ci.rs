@@ -807,6 +807,99 @@ pub async fn statuses_for_shas(e: impl PgExecutor<'_>, project_id: i64, shas: &[
     Ok(rows.into_iter().map(|r| (r.sha, r.status, r.iid)).collect())
 }
 
+/// A workflow's job as it last ran, and the pipeline that ran it.
+#[derive(Debug, Clone)]
+pub struct LastJob {
+    pub id: i64,
+    /// Its key in its workflow's file: a `matrix` makes several jobs of one.
+    pub key: String,
+    pub name: String,
+    pub status: String,
+    pub allow_failure: bool,
+    pub started_at: Option<DateTime<Utc>>,
+    pub finished_at: Option<DateTime<Utc>>,
+    pub pipeline_iid: i64,
+    pub pipeline_status: String,
+    pub pipeline_created_at: DateTime<Utc>,
+    pub sha: String,
+    pub workflow: String,
+    pub workflow_file: String,
+}
+
+/// Each workflow's jobs as they last ran for a commit: in its newest pipeline that has them, else
+/// in the newest of its branch's from before it (not a tag's, among its 200 newest) where they
+/// went through, since a job runs only when its `paths` change. A `matrix`'s are all from the same
+/// pipeline, but one of them that did not run there (skipped, canceled) is as it last went
+/// through before, when it did. The newest pipeline first, the jobs of each in its order.
+pub async fn last_jobs(e: impl PgExecutor<'_>, project_id: i64, sha: &str, branch: &str) -> Result<Vec<LastJob>> {
+    sqlx::query_as!(
+        LastJob,
+        r#"WITH p AS (
+             (SELECT id, iid, sha, status, created_at, workflow, workflow_file, false AS before FROM ci_pipelines
+               WHERE project_id = $1 AND sha = $2 AND NOT is_system_source(source)
+               ORDER BY id DESC LIMIT 50)
+             UNION ALL
+             -- before the commit's first pipeline on the branch (its map's own, when it has no
+             -- other): those of later commits are not the commit's, those of another ref (a merge
+             -- request's, from before it landed) do not order the branch's
+             (SELECT id, iid, sha, status, created_at, workflow, workflow_file, true FROM ci_pipelines
+               WHERE project_id = $1 AND ref = $3 AND NOT tag AND NOT is_system_source(source)
+                 AND id < ALL (SELECT m.id FROM ci_pipelines m WHERE m.project_id = $1 AND m.sha = $2 AND m.ref = $3 AND NOT m.tag)
+               ORDER BY id DESC LIMIT 200)
+           ), pb AS (
+             SELECT p.id AS pipeline_id, p.iid, p.sha, p.status AS pipeline_status, p.created_at, p.workflow, p.workflow_file, p.before,
+                    b.id, b.name, b.status, b.allow_failure, b.started_at, b.finished_at, b.depth, b.spec, b.definition_id
+               FROM p JOIN ci_builds b ON b.pipeline_id = p.id
+              WHERE NOT b.retried
+           ), defs AS (
+             -- the jobs of many pipelines share a definition: its key read once
+             SELECT id, spec -> 'forgust_workflow' ->> 'key' AS key FROM ci_job_definitions
+              WHERE id IN (SELECT definition_id FROM pb WHERE spec IS NULL)
+           ), j AS (
+             -- keyed before anything is told apart: two keys may have had the same name
+             SELECT pipeline_id, iid, sha, pipeline_status, created_at, workflow, workflow_file, before,
+                    pb.id, name, status, allow_failure, started_at, finished_at, depth,
+                    CASE WHEN pb.spec IS NULL THEN d.key ELSE pb.spec -> 'forgust_workflow' ->> 'key' END AS key,
+                    status IN ('success', 'failed') AS done
+               FROM pb LEFT JOIN defs d ON d.id = pb.definition_id
+           ), chosen AS (
+             -- a key's pipeline: the commit's newest that has it, else the newest before where it went through
+             SELECT DISTINCT ON (workflow_file, key) workflow_file, key, pipeline_id
+               FROM j WHERE key IS NOT NULL AND (NOT before OR done)
+              ORDER BY workflow_file, key, before, pipeline_id DESC
+           ), prev AS (
+             -- each job as it last went through before the commit: for one of the commit's (which may be
+             -- another ref's), any of the branch's before it; for one before, older than its own, as its
+             -- key's pipeline is the newest before where it went through
+             SELECT DISTINCT ON (workflow_file, key, name) * FROM j
+              WHERE before AND done AND key IS NOT NULL
+              ORDER BY workflow_file, key, name, pipeline_id DESC
+           ), last AS (
+             -- its jobs there; one that did not run is as it last went through, else the commit's says
+             -- it did not run, and one before is not there
+             SELECT x.*
+               FROM j c JOIN chosen USING (workflow_file, key, pipeline_id)
+               LEFT JOIN prev ON prev.workflow_file = c.workflow_file AND prev.key = c.key AND prev.name = c.name
+                AND CASE WHEN c.before THEN NOT c.done ELSE c.status IN ('skipped', 'canceled') END
+               CROSS JOIN LATERAL (
+                 SELECT prev.* WHERE prev.id IS NOT NULL
+                 UNION ALL
+                 SELECT c.* WHERE prev.id IS NULL AND (c.done OR NOT c.before)
+               ) x
+           )
+           SELECT id AS "id!", key AS "key!", name AS "name!", status AS "status!", allow_failure AS "allow_failure!", started_at, finished_at,
+                  iid AS "pipeline_iid!", pipeline_status AS "pipeline_status!", created_at AS "pipeline_created_at!", sha AS "sha!",
+                  workflow AS "workflow!", workflow_file AS "workflow_file!"
+             FROM last
+            ORDER BY pipeline_id DESC, depth, id"#,
+        project_id,
+        sha,
+        branch
+    )
+    .fetch_all(e)
+    .await
+}
+
 /// The newest pipeline status for `sha`: an MR pipeline of `mr_id` or a branch
 /// pipeline of that commit.
 /// A merge request pipeline already ran (or runs) for this MR at this commit.
