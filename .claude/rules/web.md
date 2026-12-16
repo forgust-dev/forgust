@@ -30,6 +30,7 @@ paths:
 - Only a creation page's submit and its Cancel are a step taller (`.form-actions`, or `btn large`); Merge is `.btn.block`; everything else the usual size, a page head's New and Add buttons too
 - A list the menu names (`useNamed`) ends its filter row with its main action (`.toolbar-end`), as GitHub's New issue; a list's "New …" or "Add a …" is `btn primary` with a `Plus` of 14
 - `btn primary`: the one main action of a page or section; disabled while working, add `aria-busy`. `btn`: every other action; `btn ghost` inside a list or card; `btn danger` outlined in a list, `danger solid` only in the confirmation; `link-btn danger` for a destroying word; `icon-btn` always with `title` and `aria-label`; `btn run` in a dark panel
+- One that names people ("Ask @carol to review") takes `wrap`: a second line rather than out of its box
 - Buttons don't scale or move when pressed
 
 # Containers and settings
