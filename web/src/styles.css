@@ -3549,7 +3549,7 @@ kbd {
    toolbar, 762 px beside the About column, went on two */
 @container (width < 820px) {
   .repo-wide-only,
-  .block-chip-who {
+  .block-chip > .faces {
     display: none;
   }
 }
@@ -4614,6 +4614,25 @@ kbd {
   font-size: 15px;
   font-weight: 700;
 }
+/* something to look at that no check counts: the ring whole, in amber, and the title its words */
+.ready-ring.care .done {
+  stroke: var(--emph-warn);
+}
+.ready-ring.care text {
+  fill: var(--emph-warn);
+  font-size: 29px;
+  font-weight: 800;
+}
+.ready-card .mr-card-title.care {
+  color: var(--emph-warn);
+}
+.ready-card .block-name,
+.ready-card .map-fact-count {
+  color: var(--emph-text);
+}
+.ready-card .smart-mark.logo.dark {
+  fill: var(--emph-text);
+}
 .ready-card .checks {
   gap: 4px;
   margin-top: 16px;
@@ -4843,49 +4862,6 @@ kbd {
 .fact-value.column > * {
   max-width: 100%;
 }
-/* what a merge request changes to a contract or a database (MergeRequests.tsx, ContractChange and
-   MigrationsChange): its kind and its file, a row a change, what takes something away first and
-   marked as needing care, then who reads it; paths are long words, cut anywhere on a phone */
-.map-change {
-  display: flex;
-  flex-direction: column;
-  gap: 3px;
-  font-size: 12px;
-  overflow-wrap: anywhere;
-}
-.map-change code {
-  font-size: 11.5px;
-}
-.map-change-head {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 2px 6px;
-  margin-bottom: 1px;
-}
-.map-change ul {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-  margin: 0;
-  padding: 0;
-  list-style: none;
-}
-.map-change li {
-  display: flex;
-  gap: 5px;
-}
-.map-change li > svg {
-  flex: none;
-  margin-top: 2px;
-  color: var(--text-faint);
-}
-.map-change li.away > svg {
-  color: var(--warn);
-}
-.fact-value.column > .map-change + .map-change {
-  margin-top: 4px;
-}
 .fact-value .label-chip {
   flex: 0 1 auto;
   min-width: 0;
@@ -5050,6 +5026,553 @@ kbd {
   .mr-title {
     font-size: 22px;
   }
+}
+
+/* ---- the Smart View on a merge request's page (MrSmartCard.tsx): in words, then drawn as the map
+   draws its blocks, on its dotted paper: what changes on the left, who it reaches on the right */
+.map-card {
+  container: map-card / inline-size;
+  overflow: hidden;
+  padding: 0;
+}
+.map-head {
+  display: flex;
+  align-items: flex-start;
+  gap: 14px;
+  padding: 12px 16px;
+  border-bottom: 1px solid var(--border);
+}
+.map-head h2 {
+  display: flex;
+  flex: 1;
+  flex-wrap: wrap;
+  gap: 4px 20px;
+  min-width: 0;
+  margin: 0;
+  font: 650 17px/24px var(--display);
+}
+.map-fact {
+  display: inline-flex;
+  gap: 7px;
+  min-width: 0;
+}
+.map-fact > svg {
+  flex: none;
+  margin-top: 4px;
+}
+.map-fact.warn {
+  color: var(--warn);
+}
+.map-fact.danger > svg {
+  color: var(--danger);
+}
+.map-fact.ok > svg {
+  color: var(--ok);
+}
+.map-fact .block-name,
+.map-fact .map-fact-count {
+  color: var(--text);
+}
+.map-fact .block-name:not(:first-child),
+.mr-card-title .block-name {
+  margin-left: 3px;
+}
+.map-open {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 6px;
+  font: 400 13px/24px var(--sans);
+  white-space: nowrap;
+}
+.map-body {
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+  padding: 18px 16px;
+  background:
+    radial-gradient(circle at 1px 1px, var(--border-strong) 1px, transparent 1.2px) 0 0 / 20px 20px,
+    var(--bg-subtle);
+}
+.map-error {
+  margin: 0;
+  padding: 14px 16px;
+  font-size: 13.5px;
+  overflow-wrap: anywhere;
+}
+/* the gap is the wires' and their words' */
+.map-row {
+  position: relative;
+  display: grid;
+  grid-template-columns: minmax(0, 1.08fr) minmax(0, 1fr);
+  align-items: start;
+  column-gap: 120px;
+}
+.map-side {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-width: 0;
+}
+.map-end {
+  position: relative;
+}
+/* on its wire, at the height of the block's head: in the middle of the first one, which goes
+   straight; between its bend and its arrow on the next ones */
+.map-verb {
+  position: absolute;
+  top: 26px;
+  left: -120px;
+  z-index: 1;
+  width: 120px;
+  text-align: center;
+  transform: translateY(-50%);
+}
+.map-end + .map-end > .map-verb {
+  padding: 0 8px 0 34px;
+}
+.map-verb > span {
+  display: inline-block;
+  max-width: 98px;
+  padding: 0 6px;
+  border: 1px solid var(--border-strong);
+  border-radius: 10px;
+  background: var(--bg);
+  color: var(--text-muted);
+  font-size: 11px;
+  line-height: 16px;
+}
+.map-verb.warn > span {
+  border-color: var(--warn);
+  color: var(--warn);
+}
+.map-verb.ok > span {
+  border-color: var(--ok);
+  color: var(--ok);
+}
+.map-verb.gone > span {
+  border-color: var(--danger);
+  color: var(--danger);
+}
+.map-wires {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  overflow: visible;
+  pointer-events: none;
+}
+.map-wire {
+  fill: none;
+  stroke: var(--text-faint);
+  stroke-width: 1.5;
+}
+.map-wires .warn > .map-wire {
+  stroke: var(--warn);
+  stroke-width: 2;
+}
+.map-wires .warn > .map-wire-head {
+  fill: var(--warn);
+}
+.map-wires .ok > .map-wire {
+  stroke: var(--ok);
+  stroke-width: 2;
+}
+.map-wires .gone > .map-wire {
+  stroke: var(--danger);
+  stroke-dasharray: 5 4;
+}
+.map-tile {
+  overflow: hidden;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius);
+  background: var(--bg);
+  box-shadow: var(--shadow);
+}
+.map-tile.risk {
+  border-color: var(--warn);
+  box-shadow:
+    0 0 0 1px var(--warn),
+    var(--shadow);
+}
+.map-tile.new {
+  border-color: var(--ok);
+  box-shadow:
+    0 0 0 1px var(--ok),
+    var(--shadow);
+}
+.map-tile.gone {
+  border: 1px dashed var(--danger);
+  box-shadow: none;
+}
+.map-tile.gone .map-tile-name {
+  text-decoration: line-through;
+}
+.map-tile-head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 50px;
+  padding: 6px 12px;
+}
+.map-tile-head > .smart-mark {
+  width: 20px;
+  height: 20px;
+}
+/* a file of no block; a database's data */
+.smart-mark.map-file {
+  color: var(--text-faint);
+}
+.smart-mark.map-data {
+  color: var(--warn);
+}
+.map-tile-words {
+  display: flex;
+  flex: 1 1 0;
+  flex-direction: column;
+  min-width: 0;
+}
+.map-tile-name {
+  overflow: hidden;
+  color: var(--text);
+  font-size: 14px;
+  font-weight: 600;
+  line-height: 19px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.map-tile-name code {
+  padding: 0;
+  background: none;
+  font: 600 13px/1 var(--mono);
+}
+.map-tile-sub {
+  overflow: hidden;
+  color: var(--text-muted);
+  font-size: 12px;
+  line-height: 16px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.map-why {
+  color: var(--warn);
+  font-weight: 500;
+}
+.map-fine {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  color: var(--ok);
+  font-weight: 500;
+}
+/* a path too long keeps its end: the file's name */
+.map-path {
+  display: block;
+  overflow: hidden;
+  direction: rtl;
+  font-family: var(--mono);
+  font-size: 11px;
+  text-align: left;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.map-part-path {
+  padding: 4px 12px;
+  border-top: 1px solid var(--border);
+  background: var(--bg-subtle);
+  color: var(--text-muted);
+  line-height: 18px;
+}
+.map-about,
+.map-do {
+  padding: 0 12px 11px 42px;
+}
+.map-about {
+  margin: 0;
+  color: var(--text-muted);
+  font-size: 12.5px;
+  line-height: 17px;
+}
+.map-do {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding-right: 8px;
+}
+.map-do .btn {
+  min-width: 0;
+  height: auto;
+  min-height: var(--control-h-sm);
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.map-do .btn svg {
+  flex: none;
+  color: var(--text-muted);
+}
+.map-wait {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+  min-height: var(--control-h-sm);
+  color: var(--text-muted);
+  font-size: 12.5px;
+}
+.map-wait > svg {
+  flex: none;
+}
+.map-note {
+  display: flex;
+  gap: 7px;
+  margin: 0;
+  padding: 8px 12px;
+  border-top: 1px solid var(--border);
+  color: var(--text-muted);
+  font-size: 12.5px;
+  line-height: 17px;
+}
+.map-note > svg {
+  flex: none;
+  margin-top: 2px;
+}
+.map-note > span {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.map-note .block-name {
+  color: var(--text);
+  font-weight: 500;
+}
+.map-note.care > svg {
+  color: var(--warn);
+}
+.map-note.care code {
+  font-size: 11.5px;
+}
+/* what changes in a file, as a diff says it */
+.map-diff {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  font: 12px/18px var(--mono);
+}
+.map-diff li {
+  display: flex;
+  gap: 8px;
+  padding: 3px 12px;
+  overflow-wrap: anywhere;
+}
+.map-diff li > b {
+  flex: none;
+  width: 9px;
+  font-weight: 700;
+  text-align: center;
+}
+.map-diff i {
+  color: var(--text-muted);
+  font-style: normal;
+}
+.map-diff code {
+  padding: 0;
+  background: none;
+  font: inherit;
+}
+.map-diff .del {
+  background: var(--del-bg);
+}
+.map-diff .del > b,
+.map-counts .del {
+  color: var(--danger);
+}
+.map-diff .add {
+  background: var(--add-bg);
+}
+.map-diff .add > b,
+.map-counts .add {
+  color: var(--ok);
+}
+.map-diff .mod {
+  background: var(--warn-soft);
+}
+.map-diff .mod > b,
+.map-counts .mod {
+  color: var(--warn);
+}
+.map-diff .unread {
+  color: var(--text-muted);
+}
+/* what is counted opens in its place */
+.map-more,
+.map-counts,
+.map-others {
+  border: 0;
+  background: none;
+  color: inherit;
+  cursor: pointer;
+}
+.map-more {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  margin: -3px 0;
+  padding: 3px 0;
+  font: inherit;
+  text-align: left;
+}
+.map-counts {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 7px;
+  padding: 5px 0 5px 6px;
+  color: var(--text-muted);
+  font: 600 12px/1 var(--mono);
+}
+.map-more > svg,
+.map-counts > svg,
+.map-others > svg {
+  flex: none;
+  color: var(--text-faint);
+}
+.map-more[aria-expanded="true"] > svg,
+.map-counts[aria-expanded="true"] > svg {
+  transform: rotate(180deg);
+}
+.map-more:hover > svg,
+.map-counts:hover > svg,
+.map-others:hover > svg {
+  color: var(--text);
+}
+.map-others {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  width: 100%;
+  padding: 11px 12px;
+  border: 1px solid var(--border-strong);
+  background: var(--bg);
+  font: 600 13px/18px var(--sans);
+  text-align: left;
+}
+.map-others > b {
+  flex: 1;
+  font-weight: 600;
+}
+.map-marks {
+  display: inline-flex;
+  gap: 4px;
+}
+/* what it changes that reaches nobody else: a quiet line under the drawing */
+.map-rest {
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+  padding: 9px 16px;
+  border-top: 1px solid var(--border);
+  font-size: 13px;
+  line-height: 22px;
+}
+.map-rest-line {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 2px 16px;
+}
+.map-also {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+}
+.map-also .block-name {
+  font-weight: 600;
+}
+.map-also .mono {
+  font-size: 12px;
+}
+.map-rest > .map-tile {
+  box-shadow: none;
+}
+.map-rest > .map-tile > .map-part-path {
+  border-top: 0;
+}
+/* a narrow place (a phone): the same from top to bottom, the wire going down */
+@container map-card (width < 560px) {
+  .map-head {
+    padding: 11px 12px;
+  }
+  .map-head h2 {
+    font-size: 16px;
+    line-height: 22px;
+  }
+  .map-fact > svg {
+    margin-top: 3px;
+  }
+  .map-open {
+    line-height: 22px;
+  }
+  .map-body {
+    gap: 16px;
+    padding: 12px;
+  }
+  .map-row {
+    display: flex;
+    flex-direction: column;
+    align-items: stretch;
+  }
+  .map-end:first-child,
+  .map-end:has(> .map-verb) {
+    padding-top: 34px;
+  }
+  .map-verb,
+  .map-end + .map-end > .map-verb {
+    top: 17px;
+    left: 34px;
+    width: auto;
+    padding: 0;
+  }
+  .map-verb > span {
+    max-width: none;
+  }
+  /* to several blocks: room for the trunk beside them */
+  .map-row.fork > .map-side:nth-child(2) {
+    padding-left: 28px;
+  }
+  .map-row.fork .map-verb {
+    left: 0;
+  }
+  .map-rest {
+    padding: 9px 12px;
+  }
+}
+
+/* a block of the Smart View named in a sentence or a list: its mark and its name */
+.block-name {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.3em;
+  max-width: 100%;
+  min-width: 0;
+  color: inherit;
+  vertical-align: bottom;
+}
+.block-name > .smart-mark {
+  width: 1.1em;
+  height: 1.1em;
+}
+.block-name > span {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+/* who knows it: small faces, beside a name */
+.faces {
+  flex: none;
+}
+.faces .avatar {
+  width: 20px;
+  height: 20px;
+  font-size: 9.5px;
 }
 
 /* ================================================================ M4 CI */
@@ -9703,39 +10226,6 @@ span.ide-deleted {
 }
 
 /* ---------------------------------------------------------------- test reports (M7) */
-/* An open merge request's blocks that read what it removes: a row a block and a file */
-.mr-readers {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-  padding: 12px 14px;
-}
-.mr-readers header > a {
-  margin-left: auto;
-}
-.mr-readers ul {
-  list-style: none;
-  margin: 0;
-  padding: 0;
-}
-.mr-readers li {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: flex-start;
-  gap: 6px 10px;
-  padding: 10px 0 4px;
-  border-top: 1px solid var(--border);
-}
-.mr-readers li > svg {
-  flex: none;
-  margin-top: 3px;
-  color: var(--warn);
-}
-.mr-readers li > .grow {
-  flex: 1 1 240px;
-  min-width: 0;
-  overflow-wrap: anywhere;
-}
 .test-report {
   display: flex;
   flex-direction: column;
@@ -11355,17 +11845,18 @@ a.chart-timeline-mark:focus-visible {
   color: var(--accent);
   text-decoration: underline;
 }
-/* the Smart View's block a file or folder is in, beside its path */
+/* a block of the Smart View as a chip: the one a file or folder is in, beside its path, with who
+   knows it; those a merge request changes */
 .block-chip {
   display: inline-flex;
   align-items: center;
-  gap: 6px;
+  gap: 7px;
   min-width: 0;
   max-width: 340px;
   height: 28px;
-  padding: 0 10px;
-  border: 1px solid var(--border);
-  border-radius: 999px;
+  padding: 0 10px 0 8px;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-sm);
   background: var(--bg);
   color: var(--text-muted);
   font-size: 12.5px;
@@ -11373,8 +11864,11 @@ a.chart-timeline-mark:focus-visible {
   text-decoration: none;
 }
 .block-chip:hover {
-  border-color: var(--border-strong);
-  color: var(--text);
+  border-color: var(--text-faint);
+}
+.block-chip > .smart-mark {
+  width: 16px;
+  height: 16px;
 }
 .block-chip-name {
   overflow: hidden;
@@ -11382,12 +11876,14 @@ a.chart-timeline-mark:focus-visible {
   color: var(--text);
   text-overflow: ellipsis;
 }
-.block-chip-who {
-  overflow: hidden;
-  text-overflow: ellipsis;
+.block-line {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
 }
-.block-chip-who::before {
-  content: "· ";
+.block-line > .block-chip {
+  height: 26px;
 }
 /* over the canvas, on its right side: the graph keeps its width */
 @media (min-width: 901px) {

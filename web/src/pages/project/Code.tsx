@@ -9,7 +9,7 @@ import { Menu as BMenu } from "@base-ui/react/menu";
 import { Popover, Segmented, Select } from "../../components/controls";
 import { type Ctx } from "./Project";
 import { navAttrs } from "./CodeNav";
-import { BookOpen, Boxes, ChevronDown, ChevronRight, Code2, Download, Folder, FolderOpen, History, Link2, MoreHorizontal, Search, WrapText, Pencil, Trash2 } from "lucide-react";
+import { BookOpen, ChevronDown, ChevronRight, Code2, Download, Folder, FolderOpen, History, Link2, MoreHorizontal, Search, WrapText, Pencil, Trash2 } from "lucide-react";
 import { FileIcon } from "../../components/FileIcon";
 import { fetchers, keys, prefetch, rawQuery, usePrefetch } from "../../prefetch";
 import { openPalette, useShortcuts } from "../../shell/palette";
@@ -18,6 +18,7 @@ import { columns, HBar, hsVar, htmlText, remeasure, useCharWidth, useHScroll, us
 import { Markdown, Outline } from "../../components/Markdown";
 import { SignatureBadge, useSignatures } from "./Signatures";
 import { EDITORS } from "./editors";
+import { BlockFaces, BlockMark } from "./blockMark";
 import { blockTitle, whoKnows } from "./blocks";
 import { commitPending, useFilesTree, useLastCommits, useTreeRows, type TreeRow } from "./filesTree";
 
@@ -156,9 +157,9 @@ function BlockChip({ ctx, path }: { ctx: Ctx; path: string }) {
       to={`${ctx.web}/-/smart_view${qs({ block: b.id })}`}
       title={`In the block ${name}${b.description ? `: ${b.description}` : ""}${who.length ? `. Ask ${who.join(" or ")}` : ""}`}
     >
-      <Boxes size={13} aria-hidden />
+      <BlockMark b={b} />
       <span className="block-chip-name">{name}</span>
-      {who.length > 0 && <span className="block-chip-who">{who.join(", ")}</span>}
+      <BlockFaces b={b} max={2} links={false} />
     </Link>
   );
 }
