@@ -11329,11 +11329,11 @@ a.chart-timeline-mark:focus-visible {
   gap: 14px;
 }
 /* a phone's: one block per line, all of its width */
-.smart-grid.list {
+.smart-grid.lines {
   flex-direction: column;
   gap: 10px;
 }
-.smart-grid.list .smart-card {
+.smart-grid.lines .smart-card {
   width: 100%;
   height: auto;
   min-height: 92px;
@@ -11350,7 +11350,7 @@ a.chart-timeline-mark:focus-visible {
   text-overflow: ellipsis;
 }
 /* a phone's card grows to the whole line */
-.smart-grid.list .smart-desc {
+.smart-grid.lines .smart-desc {
   white-space: normal;
 }
 .smart-panel .smart-about {

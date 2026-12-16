@@ -715,7 +715,7 @@ function MapView({ ctx, gitRef, map, lay, found, words }: { ctx: Ctx; gitRef: st
                       here.length > 0 && (
                         <section key={group} className="smart-group" aria-label={group}>
                           <h2>{group}</h2>
-                          <div className="smart-grid list">{here.map((b) => card(b, counts(b.id)))}</div>
+                          <div className="smart-grid lines">{here.map((b) => card(b, counts(b.id)))}</div>
                         </section>
                       )
                     );
