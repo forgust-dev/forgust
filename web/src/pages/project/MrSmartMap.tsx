@@ -106,13 +106,12 @@ export function MrDoes({ ctx, m, s, b }: { ctx: Ctx; m: S["MrDetail"]; s: MrSmar
   const risk = x.reached.some(({ t }) => mayBreak(t));
   const ok = x.reached.find(({ t }) => t.ok)?.t.ok;
   const iid = `!${m.iid}`;
-  const { title, tone, icon: Icon } = isNew
-    ? { title: `Added by ${iid}`, tone: "ok", icon: CirclePlus }
-    : own
-      ? { title: `Changed by ${iid}`, tone: "", icon: PencilLine }
-      : risk
-        ? { title: `${iid} may break it`, tone: "warn", icon: CircleAlert }
-        : { title: `What ${iid} changes for it`, tone: "", icon: PencilLine };
+  // what its card on the map says: the strongest first
+  const { title, tone, icon: Icon } = risk
+    ? { title: `${iid} may break it`, tone: "warn", icon: CircleAlert }
+    : isNew
+      ? { title: `Added by ${iid}`, tone: "ok", icon: CirclePlus }
+      : { title: own ? `Changed by ${iid}` : `What ${iid} changes for it`, tone: "", icon: PencilLine };
   const name = (y: Block) => <BlockName key={y.id} b={y} to={to(y.id)} />;
   const who = risk && m.can_edit ? askable(s, b) : [];
   const waited = risk ? waitedFor(s, b) : [];
