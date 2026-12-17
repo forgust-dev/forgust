@@ -24,10 +24,8 @@ use forgust_func::action::{Action, Node, Runs};
 use forgust_runner_protocol::agent::AgentNode;
 use forgust_runner_protocol::job::{ActionSource, Step, StepKind};
 use forgust_runner_protocol::message::Outcome;
-use serde_json::Value;
 
 use crate::action::{Called, Deadline, Def, Found};
-use crate::composite::input_var;
 use crate::step::Gate;
 use crate::{Agent, Ran, RunScope, files, section_end, section_start};
 
@@ -109,15 +107,8 @@ impl Agent {
         if let Some(w) = warning {
             self.line(&format!("\x1b[33;1m{w}\x1b[0m"));
         }
-        // an input it doesn't declare reaches it all the same, as on GitHub (after a warning)
-        let undeclared: Vec<(String, String)> = given
-            .iter()
-            .filter(|(k, _)| !a.inputs.iter().any(|i| i.name.eq_ignore_ascii_case(k)))
-            .map(|(k, v)| (input_var(k), v.clone()))
-            .collect();
         let own = env.len();
-        self.action_inputs(found, id, a, given, &mut env)?;
-        env.extend(undeclared);
+        self.leaf_inputs(found, id, a, given, &mut env)?;
         // what the `pre` of the step's own action kept (a nested action has none)
         env.extend(state_env(&self.pre_states.remove(&n).unwrap_or_default()));
         let (ran, written) = self.run_node(n, section, &node, &found.dir.join(&js.main), &env, deadline);
@@ -126,12 +117,7 @@ impl Agent {
             action_env.extend(state_env(&written.state));
             self.posts.push(Post { n, node: node.clone(), script: found.dir.join(post), condition: js.post_if.clone(), action_env });
         }
-        let mut exported = vec![];
-        let outputs = self.absorb(written, &mut env, &mut exported);
-        match ran {
-            Ran::Exit(0) => Ok((outputs.into_iter().map(|(k, v)| (k, Value::String(v))).collect(), exported)),
-            other => Err(other),
-        }
+        self.called(ran, written, env)
     }
 
     /// Run `script` with Node, in the workspace, with step files of its own:
@@ -192,7 +178,7 @@ impl Agent {
         }
         let (node, _) = node_for(self.job.node.as_ref(), js.version).map_err(Ran::Invalid)?;
         let given = self.with_inputs(a, &env).map_err(Ran::Invalid)?;
-        self.action_inputs(found, &step.id, def, given, &mut env)?;
+        self.leaf_inputs(found, &step.id, def, given, &mut env)?;
         let section = format!("pre_{n}");
         self.log(&section_start(&section, &format!("\x1b[36;1mPre {}\x1b[0m", step.name), false));
         let (ran, mut written) = self.run_node(n, &section, &node, &found.dir.join(pre), &env, deadline);

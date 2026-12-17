@@ -1,7 +1,10 @@
 //! Docker actions (ADR-0029 amendment 10): a container beside the job's,
 //! which the runner starts when asked ([`FromAgent::Container`]) and whose
 //! output it relays here, to be masked and read for workflow commands as a
-//! script's is.
+//! script's is. Its image: a step's `uses: docker://` (pinned with the
+//! pipeline), one in a composite action, or an `action.yml`'s (`docker://`,
+//! or its Dockerfile, which the runner builds: from its own copy of a
+//! repository's action, from the checkout for a local one).
 //!
 //! The container sees GitHub's layout: the workspace at `/github/workspace`
 //! (its working directory), and in `/github` (the job's
@@ -14,10 +17,11 @@ use std::path::{Path, PathBuf};
 use std::sync::mpsc::RecvTimeoutError;
 use std::time::{Duration, Instant};
 
+use forgust_func::action::{Action, Docker, Image};
 use forgust_func::refs::ActionRef;
 use forgust_runner_protocol::agent::{self, ContainerImage, ContainerRun, FromAgent};
 
-use crate::action::Deadline;
+use crate::action::{Called, Deadline, Found, Origin};
 use crate::commands::StepLog;
 use crate::composite::input_var;
 use crate::{Agent, Ev, KILL_GRACE, Ran, files};
@@ -74,6 +78,33 @@ impl Agent {
             }
         }
         self.run_container(n, section, run, &env, deadline)
+    }
+
+    /// Run a Docker action (`runs.using: docker`) with the inputs its caller
+    /// gave, its `args` and `env` evaluated with them: its outputs, and the
+    /// variables it set for the next steps.
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn docker_action(
+        &mut self,
+        n: usize,
+        section: &str,
+        id: &str,
+        found: &Found,
+        a: &Action,
+        d: &Docker,
+        given: Vec<(String, String)>,
+        mut env: Vec<(String, String)>,
+        deadline: Deadline,
+    ) -> Result<Called, Ran> {
+        let inputs = self.leaf_inputs(found, id, a, given, &mut env)?;
+        let texts = d.args.iter().chain(d.env.iter().map(|(_, v)| v)).map(String::as_str);
+        let mut args =
+            self.action_texts(found, id, inputs, &env, texts).map_err(|e| Ran::Invalid(format!("the action's `args` or `env`: {e}")))?;
+        let values = args.split_off(d.args.len());
+        env.extend(d.env.iter().map(|(k, _)| k.clone()).zip(values));
+        let run = ContainerRun { entrypoint: d.entrypoint.clone(), args, ..ContainerRun::of(action_image(found, &d.image)?) };
+        let (ran, written) = self.run_container(n, section, run, &env, deadline);
+        self.called(ran, written, env)
     }
 
     /// Run a container with step files of its own, `env` as it sees it: how
@@ -221,6 +252,28 @@ fn container_env(moves: &[(String, String)], env: &[(String, String)]) -> Vec<(S
     let mut kept: Vec<(String, String)> = out.into_iter().rev().filter(|(k, _)| seen.insert(k.clone())).collect();
     kept.reverse();
     kept
+}
+
+/// What the runner runs a Docker action's container of: its `docker://`
+/// image, or its Dockerfile, built from where the action came from.
+fn action_image(found: &Found, image: &Image) -> Result<ContainerImage, Ran> {
+    let dockerfile = match image {
+        Image::Pull(i) => return Ok(ContainerImage::Image { image: i.clone() }),
+        Image::Dockerfile(p) => p,
+    };
+    // the action's folder in its repository, or in the workspace
+    let folder = match (found.dir.canonicalize(), found.root.canonicalize()) {
+        (Ok(dir), Ok(root)) => dir.strip_prefix(&root).map(Path::to_path_buf).ok(),
+        _ => None,
+    };
+    let folder = folder.ok_or_else(|| Ran::Invalid(format!("can't tell where {} is", found.dir.display())))?;
+    let path: PathBuf = folder.join(dockerfile).components().collect();
+    let dockerfile = path.to_string_lossy().into_owned();
+    match &found.origin {
+        Origin::Git(commit) => Ok(ContainerImage::Build { commit: commit.clone(), dockerfile }),
+        Origin::Workspace => Ok(ContainerImage::BuildLocal { dockerfile }),
+        Origin::Image => Err(Ran::Invalid("a Docker action from an OCI image can't build its Dockerfile: use `image: docker://…`".into())),
+    }
 }
 
 /// `v`, a path of the job's container, where the action's container has it.

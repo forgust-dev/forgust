@@ -760,10 +760,10 @@ fn what_an_action_cant_do_is_said() {
         assert_eq!(ran.ended(id), Outcome::Failed, "{id}: {}", ran.log);
     }
     for said in [
-        "Docker actions (`runs.using: docker`) run in a later version",
+        "Step `docker`: this runner can't run Docker actions",
         "input `token` is required",
         "`secrets` isn't available in an action",
-        "`docker://alpine`: Docker actions run in a later version",
+        "Step `container`: `Run docker://alpine`: this runner can't run Docker actions",
         "`actions/checkout@v4` isn't supported inside an action yet",
     ] {
         assert!(ran.log.contains(said), "{said}: {}", ran.log);
@@ -1296,4 +1296,98 @@ fn a_docker_steps_end_is_its_own() {
     // run after the cancel: its own exit code counts, not the job's state or another container's end
     assert_eq!(ran.ended("cleanup"), Outcome::Success, "{}", ran.log);
     assert!(ran.log.contains("cleaned") && !ran.log.contains("stale output"), "{}", ran.log);
+}
+
+#[test]
+fn docker_actions_run_their_image_or_have_it_built() {
+    let dir = tempfile::tempdir().unwrap();
+    // a local action: built from the checkout
+    let docker = r#"
+inputs:
+  who: { default: nobody }
+runs:
+  using: docker
+  image: build/Dockerfile
+  entrypoint: /greet
+  args: ["${{ inputs.who }}", "--loud"]
+  env: { MODE: "${{ inputs.who }}-x" }
+"#;
+    write(&dir.path().join("ws/.github/greet/action.yml"), docker);
+    // a repository's: built from the runner's copy, at its commit; and one pulled
+    let repo = tar(&[
+        ("tools/lint/action.yml", "runs: {using: docker, image: ./Dockerfile}\n", false),
+        ("pulled/action.yml", "runs: {using: docker, image: 'docker://alpine:3'}\n", false),
+    ]);
+    // a composite action's `uses: docker://`
+    let composite = r#"
+outputs:
+  said: { value: "${{ steps.d.outputs.said }}" }
+runs:
+  using: composite
+  steps:
+    - id: d
+      uses: docker://busybox:1
+      with: { args: "echo hi", who: inner }
+    - { shell: sh, run: echo "composite sees $FROM_INNER" }
+"#;
+    write(&dir.path().join("ws/wrap/action.yml"), composite);
+    let mut setup = Setup::new(vec![
+        action("local", ActionSource::Local { path: ".github/greet".into() }, &[("who", "world"), ("extra", "1")]),
+        action("lint", git("acme/tools/tools/lint@v1", Some("tools/lint")), &[]),
+        action("pulled", git("acme/tools/pulled@v1", Some("pulled")), &[]),
+        action("wrap", ActionSource::Local { path: "wrap".into() }, &[]),
+        run_step("after", r#"echo "after ${{ steps.local.outputs.greeting }} ${{ steps.wrap.outputs.said }} $FROM_INNER""#),
+    ]);
+    setup.fetch = Box::new(|_, _, _| Reply::Now(repo.clone(), SHA.into()));
+    setup.containers = Some(Box::new(|run, github| {
+        let output = in_github(github, container_var(run, "GITHUB_OUTPUT").unwrap());
+        match &run.image {
+            ContainerImage::BuildLocal { .. } => std::fs::write(output, "greeting=hello\n").unwrap(),
+            ContainerImage::Pull { .. } => {
+                std::fs::write(output, "said=from-inner\n").unwrap();
+                std::fs::write(in_github(github, container_var(run, "GITHUB_ENV").unwrap()), "FROM_INNER=yes\n").unwrap();
+            }
+            _ => {}
+        }
+        Container::Ends(vec![], Some(0))
+    }));
+    let ran = run_with(dir.path(), setup);
+    assert_eq!(ran.done(), &FromAgent::success(), "{}", ran.log);
+    let runs = container_runs(&ran);
+    assert_eq!(runs[0].image, ContainerImage::BuildLocal { dockerfile: ".github/greet/build/Dockerfile".into() });
+    assert_eq!(
+        (runs[0].entrypoint.as_deref(), runs[0].args.as_slice()),
+        (Some("/greet"), ["world", "--loud"].map(String::from).as_slice())
+    );
+    assert_eq!(container_var(runs[0], "MODE"), Some("world-x"));
+    assert_eq!(container_var(runs[0], "INPUT_WHO"), Some("world"));
+    // undeclared, as on GitHub
+    assert_eq!(container_var(runs[0], "INPUT_EXTRA"), Some("1"));
+    assert_eq!(container_var(runs[0], "GITHUB_ACTION_PATH"), None);
+    assert_eq!(runs[1].image, ContainerImage::Build { commit: SHA.into(), dockerfile: "tools/lint/Dockerfile".into() });
+    assert_eq!(runs[2].image, ContainerImage::Image { image: "alpine:3".into() });
+    assert_eq!(runs[3].image, ContainerImage::Pull { image: "busybox:1".into(), digest: None });
+    assert_eq!(
+        (runs[3].args.as_slice(), container_var(runs[3], "INPUT_WHO")),
+        (["echo", "hi"].map(String::from).as_slice(), Some("inner"))
+    );
+    assert!(ran.log.contains("composite sees yes"), "{}", ran.log);
+    assert!(ran.log.contains("after hello from-inner yes"), "{}", ran.log);
+}
+
+#[test]
+fn a_docker_action_in_an_image_cant_be_built() {
+    let dir = tempfile::tempdir().unwrap();
+    let image = tar(&[("action.yml", "runs: {using: docker, image: Dockerfile}\n", false)]);
+    let mut setup = Setup::new(vec![action(
+        "img",
+        ActionSource::Oci { reference: "registry.example.com/a:1".into(), digest: format!("sha256:{}", "a".repeat(64)), file: None },
+        &[],
+    )]);
+    setup.fetch = Box::new(|_, _, _| Reply::Now(image.clone(), format!("sha256:{}", "a".repeat(64))));
+    setup.containers = Some(Box::new(|_, _| Container::Ends(vec![], Some(0))));
+    let ran = run_with(dir.path(), setup);
+    assert_eq!(ran.ended("img"), Outcome::Failed, "{}", ran.log);
+    assert!(ran.log.contains("a Docker action from an OCI image can't build its Dockerfile"), "{}", ran.log);
+    assert!(container_runs(&ran).is_empty());
 }

@@ -8,6 +8,7 @@
 
 pub mod config;
 pub mod connection;
+mod context;
 pub mod docker;
 pub mod executor;
 pub mod functions;

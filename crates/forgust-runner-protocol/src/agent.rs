@@ -193,13 +193,24 @@ impl ContainerRun {
 #[serde(tag = "from", rename_all = "snake_case")]
 pub enum ContainerImage {
     /// A `uses: docker://`'s image (`alpine:3`), at the digest the pipeline
-    /// pinned; without one, the runner pins it for the rest of the job. It
-    /// counts as one of the job's references, from an allowed source.
+    /// pinned; without one (inside a composite action), the runner pins it
+    /// for the rest of the job. It counts as one of the job's references,
+    /// from an allowed source.
     Pull {
         image: String,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         digest: Option<String>,
     },
+    /// A Docker action's `image: docker://…`, the action's choice: pulled
+    /// as written once per job, its digest reported.
+    Image { image: String },
+    /// A Docker action's Dockerfile, a path in its repository at `commit`
+    /// (one the job fetched): built from the runner's copy, and kept for
+    /// its later jobs.
+    Build { commit: String, dockerfile: String },
+    /// A local action's Dockerfile, a path in the workspace: built from the
+    /// job's checkout, for the job alone.
+    BuildLocal { dockerfile: String },
 }
 
 /// The runner's Node in the job: a folder with `glibc/bin/node` and
