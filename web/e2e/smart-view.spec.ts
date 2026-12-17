@@ -1,6 +1,6 @@
 import { request as http, type APIRequestContext, type Locator } from "@playwright/test";
 import { test, expect, ADMIN, freshProject, isMobile } from "./fixtures";
-import { E2E_URL } from "./forgust-runner";
+import { E2E_URL, FakeForgustRunner } from "./forgust-runner";
 
 // The Smart View: a project's code as blocks, what each needs, and who to ask. The server maps
 // each new commit of the default branch and of an open merge request by itself (assay): the maps
@@ -103,6 +103,15 @@ test("the Smart View maps the code into blocks and tells what each needs", async
       },
     });
   });
+  // and that it breaks api: which blocks are broken is the server's to say (its tests', and the
+  // next one's here)
+  const broken = "**/repository/map/broken";
+  await page.route(broken, async (route) => {
+    const { map } = await api("get", `/projects/${project.id}/repository/map`);
+    const block = map?.blocks.find((b: { id: string }) => b.id === "api");
+    const one = { block, job_id: 72, job: "Tests on beta", pipeline_iid: 7, at: new Date().toISOString(), tests: 2, first: ["orders::create"], ask: null };
+    await route.fulfill({ json: { blocks: block ? [one] : [], more: 0 } });
+  });
   try {
     // Pat, a Maintainer here, commits as themself
     const pat = `pat-${Date.now() % 100000}`;
@@ -151,15 +160,14 @@ test("the Smart View maps the code into blocks and tells what each needs", async
     }
     const first = (await api("get", `/projects/${project.id}/repository/commits?ref_name=main`)).at(-1).id as string;
 
-    // off until a Maintainer turns it on
+    // off until a Maintainer turns it on, from its page: it says what it would show
     await page.goto(`${web}/-/smart_view`);
     await expect(page.getByRole("heading", { name: "Smart View" })).toBeVisible();
-    await expect(page.getByText("The Smart View is off for this project.")).toBeVisible();
-    await expect(page.getByRole("link", { name: "Turn it on in the settings" })).toHaveAttribute("href", `${web}/-/settings/automation#smart-view`);
+    await expect(page.getByRole("heading", { name: `See what ${project.name} is made of` })).toBeVisible();
 
     // turned on, the server maps the default branch, and the page takes the map in when it is done
-    await api("put", `/projects/${project.id}/smart_view`, { enabled: true });
-    await page.reload();
+    await page.getByRole("button", { name: "Turn on the Smart View" }).click();
+    await expect(page.getByText("Smart View turned on")).toBeVisible();
     await mapped(sha);
     // compose.yml declares the services but holds no block's files, nor does assay.toml
     await expect(page.getByText("5 blocks · 4 links · 4 files in no block")).toBeVisible();
@@ -173,17 +181,20 @@ test("the Smart View maps the code into blocks and tells what each needs", async
     await expect(card("db").locator(".smart-mark title")).toHaveText("PostgreSQL");
     if (!isMobile(page)) await expect(page.getByRole("link", { name: "Smart View" }).first()).toBeVisible();
 
-    // the first visit tells the map's story, and plays it: the next commit comes by itself
-    const visit = page.locator(".smart-visit");
-    await expect(visit).toContainText("The story of this map. From 3 blocks in");
-    await expect(visit).toContainText("to 5 blocks now: 2 changes by 2 people.");
-    await visit.getByRole("button", { name: "Watch it grow" }).click();
+    // the map's history is for who asks, and plays: the next commit comes by itself
+    await page.getByRole("button", { name: /^2 changes since / }).click();
+    await expect(page).toHaveURL(new RegExp(`[?&]history=${crates}`));
+    await expect(page.locator(".smart-history-story")).toContainText("From 3 blocks in");
+    await expect(page.locator(".smart-history-story")).toContainText("to 5 blocks now: 2 changes by 2 people.");
+    await page.getByRole("button", { name: "Play the history" }).click();
     await expect(page).toHaveURL(new RegExp(`[?&]history=${first}`));
     await expect(page.locator(".smart-history-chapter")).toContainText("init");
     await expect(page).toHaveURL(new RegExp(`[?&]history=${crates}`), { timeout: 5000 });
     await expect(page.getByRole("button", { name: "Play the history" })).toBeVisible();
     await page.getByRole("button", { name: "Back to the map of now" }).click();
     await expect(page).not.toHaveURL(/history=/);
+    // a first visit has missed nothing
+    await expect(page.locator(".smart-visit")).toHaveCount(0);
 
     // a commit pushed while the page is open, Pat's: its map comes in without a reload, the image
     // known by two now (what it copies comes later)
@@ -233,8 +244,11 @@ test("the Smart View maps the code into blocks and tells what each needs", async
     await expect(checks.getByRole("link", { name: "Tests on beta" })).toHaveAttribute("href", `${web}/-/jobs/72`);
     await expect(checks.locator(".smart-from")).toContainText([/^From pipeline #7 \(ci\) · failed · /, /^From pipeline #5 \(api\), of an earlier commit · failed on other jobs · /]);
     await expect(checks.locator("li").filter({ hasText: "site/deploy" })).toContainText("not run on this branch");
-    // a job that failed lights its block, and what depends on it waits
-    await expect(panel.getByRole("button", { name: "CI failed" })).toBeVisible();
+    // it is broken: its card says it, its details by what, and what depends on it waits
+    await expect(card("api").locator(".smart-mark-tag")).toHaveText("Broken");
+    await expect(card("api")).toContainText("2 tests fail");
+    await expect(panel.locator(".broken-band")).toContainText("2 tests fail orders::create and 1 more");
+    await expect(panel.getByRole("link", { name: "See the job" })).toHaveAttribute("href", `${web}/-/jobs/72`);
     await expect(card("image").getByLabel("Waits on api")).toBeAttached();
     // the open findings in its files, the most severe first, each opening on the Security page
     const findings = panel.locator("section").filter({ has: page.getByRole("heading", { name: /^Findings/ }) });
@@ -283,6 +297,12 @@ test("the Smart View maps the code into blocks and tells what each needs", async
     await expect(coreCi).toContainText("12 tests passing");
     await expect(coreCi).toContainText("In 1 job · pipeline #5, of an earlier commit");
 
+    // a job of several blocks that failed lights each, and breaks none
+    await page.unroute(broken);
+    await page.goto(`${web}/-/smart_view?block=api`);
+    await expect(page.locator(".smart-panel").getByRole("button", { name: "CI failed" })).toBeVisible();
+    await expect(page.locator(".smart-mark-tag, .smart-wait, .broken-band")).toHaveCount(0);
+
     // the blocks only one person knows, to share: one person made api's five commits; core's two
     // are too few to tell
     await page.goto(`${web}/-/smart_view`);
@@ -308,7 +328,8 @@ test("the Smart View maps the code into blocks and tells what each needs", async
     await expect(page).not.toHaveURL(/history=/);
 
     // a visit after a commit not seen yet: said, and what it brought marked on the map
-    await page.evaluate(([key, commit]) => localStorage.setItem(key, commit), [`forgust.smart-view.seen.${project.id}`, first]);
+    const seen = { head: first, last: first, at: "2026-01-01T00:00:00Z" };
+    await page.evaluate(([key, value]) => localStorage.setItem(key, value), [`forgust.smart-view.seen.${project.id}`, JSON.stringify(seen)]);
     await page.reload();
     await expect(page.locator(".smart-visit")).toContainText("1 change since your last visit: Adds 2 blocks: api and core");
     await expect(card("api")).toHaveClass(/\bmark-added\b/);
@@ -576,6 +597,93 @@ test("the Smart View maps the code into blocks and tells what each needs", async
     }
   } finally {
     await asPat?.dispose();
+    await remove();
+    if (patId) await api("delete", `/admin/users/${patId}`);
+  }
+});
+
+test("what is broken: on its pipeline with who to ask, on the map, and first on the Home of who knows it", async ({ page, browser }) => {
+  test.setTimeout(120_000);
+  const tag = `e2e-broken-${Date.now() % 100000}`;
+  const pat = `pat-${Date.now() % 100000}`;
+  const job = (name: string, report: boolean) =>
+    `  ${name}:\n    paths: ["${name}/**"]\n    runs-on: [${tag}]\n    steps: [{ run: make test }]\n${report ? "    artifacts: { when: always, reports: { junit: report.xml } }\n" : ""}`;
+  const { project, web, api, remove } = await freshProject(page, "broken", {
+    "api/package.json": '{ "name": "api" }\n',
+    "api/index.js": "export const f = 1;\n",
+    "worker/go.mod": "module example.com/worker\n\ngo 1.23\n",
+    "worker/retry.go": "package worker\n",
+    "worker/retry_test.go": "package worker\n",
+    CODEOWNERS: `/worker/ @${pat}\n`,
+    ".forgust/workflows/ci.yml": `on: push\ndefaults: { image: alpine }\njobs:\n${job("api", false)}${job("worker", true)}`,
+  });
+  const asPat = await browser.newContext({ baseURL: E2E_URL, storageState: { cookies: [], origins: [] } });
+  let patId: number | null = null;
+  let fake: FakeForgustRunner | null = null;
+  try {
+    // Pat, named for the worker
+    const password = `${pat}-Pass-2026!`;
+    patId = (await api("post", "/admin/users", { username: pat, email: `${pat}@example.com`, password })).id;
+    await api("post", `/projects/${project.id}/members`, { username: pat, access_level: "developer" });
+    expect((await asPat.request.post("/api/v1/auth/login", { data: { login: pat, password } })).ok()).toBeTruthy();
+    await api("put", `/projects/${project.id}/smart_view`, { enabled: true });
+    await expect.poll(async () => (await api("get", `/projects/${project.id}/repository/map`)).map?.blocks.length, { timeout: 30_000 }).toBe(3);
+
+    // its tests fail; api's job passes
+    const runner = await api("post", `/projects/${project.id}/runners`, { description: tag, tags: [tag], run_untagged: false });
+    fake = await FakeForgustRunner.start(page.request, E2E_URL, runner.token);
+    const report = `<testsuite name="worker" tests="2" failures="1"><testcase classname="worker" name="TestRetry" file="worker/retry_test.go"/><testcase classname="worker" name="TestRetryBackoff" file="worker/retry_test.go"><failure>2s, want 4s</failure></testcase></testsuite>`;
+    const jobs = { api: 0, worker: 0 };
+    for (let i = 0; i < 2; i++) {
+      const j = await fake.next();
+      jobs[j.name as keyof typeof jobs] = j.id;
+      if (j.name === "worker") await fake.upload(j, "junit", Buffer.from(report));
+      await fake.finish(j, j.name === "worker" ? "failed" : "success");
+    }
+
+    // the pipeline's page says it once the report is read, without a reload, and who to ask
+    await page.goto(`${web}/-/pipelines/1`);
+    const card = page.getByRole("region", { name: "What is broken" });
+    await expect(card.getByRole("heading")).toHaveText("worker is broken");
+    await expect(card).toContainText("1 test fails: TestRetryBackoff");
+    await expect(card.getByRole("link", { name: "worker", exact: true })).toHaveAttribute("href", `${web}/-/smart_view?block=worker`);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth)).toBeLessThanOrEqual(0);
+    // on its job's page too
+    await page.goto(`${web}/-/jobs/${jobs.worker}`);
+    await expect(card.getByRole("heading")).toHaveText("worker is broken");
+    // asked in an issue that says what fails, to send or to complete
+    await card.getByRole("link", { name: `Ask ${pat}` }).click();
+    await expect(page.getByLabel("Title")).toHaveValue("worker is broken");
+    const asked = page.getByRole("textbox", { name: "Description" });
+    await expect(asked).toHaveValue(new RegExp(`^@${pat}, can you have a look\\? 1 test of \\*\\*worker\\*\\* fails in \\[worker\\]\\(http.*/-/jobs/${jobs.worker}\\):\\n\\n- `));
+    await expect(asked).toHaveValue(/`TestRetryBackoff`$/);
+
+    // on the map, its card alone says it: first on a phone, where nothing draws it
+    await page.goto(`${web}/-/smart_view`);
+    await expect(page.locator(".smart-mark-tag")).toHaveText(["Broken"]);
+    await expect(page.locator('.smart-card[data-id="worker"]')).toContainText("1 test fails");
+    if (isMobile(page)) await expect(page.locator(".smart-name").first()).toHaveText("worker");
+
+    // Pat knows that part: it comes first of what waits for them; nobody else is told
+    const home = await asPat.newPage();
+    await home.goto("/");
+    const next = home.getByRole("region", { name: "Waiting for you" });
+    await expect(next.getByRole("heading")).toHaveText("worker is broken");
+    await expect(next).toContainText("You know this part");
+    await expect(next).toContainText("1 test failed in pipeline #1, its last run");
+    await next.getByRole("link", { name: "See what failed" }).click();
+    await expect(home).toHaveURL(new RegExp(`${web}/-/pipelines/1$`));
+    // nor are they told to ask anyone
+    await expect(home.getByRole("region", { name: "What is broken" }).getByRole("link", { name: /^Ask / })).toHaveCount(0);
+
+    // run again, it passes: nothing is broken any more, on pages left open
+    await api("post", `/projects/${project.id}/jobs/${jobs.worker}/retry`);
+    await fake.finish(await fake.next(), "success");
+    await expect(home.getByRole("region", { name: "What is broken" })).toHaveCount(0);
+    await expect(page.locator(".smart-mark-tag")).toHaveCount(0);
+  } finally {
+    fake?.close();
+    await asPat.close();
     await remove();
     if (patId) await api("delete", `/admin/users/${patId}`);
   }

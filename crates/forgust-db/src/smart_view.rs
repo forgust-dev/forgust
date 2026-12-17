@@ -240,6 +240,32 @@ pub async fn latest(e: impl PgExecutor<'_>, project_id: i64, merge_request_id: O
     .await
 }
 
+/// The projects the user is a member of, with a map of their default branch, where a pipeline of
+/// that branch failed since `since` (not Forgust's own): the latest failure first, `limit` at most.
+pub async fn failing_projects(e: impl PgExecutor<'_>, user_id: i64, since: chrono::DateTime<chrono::Utc>, limit: i64) -> Result<Vec<i64>> {
+    sqlx::query_scalar!(
+        r#"SELECT p.id
+             FROM listed_project_authorizations a
+             JOIN projects p ON p.id = a.project_id AND p.archived_at IS NULL
+             JOIN smart_view_settings s ON s.project_id = p.id AND s.enabled
+            -- among its newest, as `ci::last_jobs` reads them
+            CROSS JOIN LATERAL (
+                SELECT max(c.id) AS id
+                  FROM (SELECT q.id, q.status, q.created_at FROM ci_pipelines q
+                         WHERE q.project_id = p.id AND q.ref = p.default_branch AND NOT q.tag AND NOT is_system_source(q.source)
+                         ORDER BY q.id DESC LIMIT 200) c
+                 WHERE c.status = 'failed' AND c.created_at > $2) f
+            WHERE a.user_id = $1 AND f.id IS NOT NULL
+              AND EXISTS (SELECT 1 FROM smart_view_maps m WHERE m.project_id = p.id AND m.merge_request_id IS NULL AND m.state = 'ready')
+            ORDER BY f.id DESC LIMIT $3"#,
+        user_id,
+        since,
+        limit
+    )
+    .fetch_all(e)
+    .await
+}
+
 /// Forget a project's maps (the Smart View turned off): the jobs of those still to make find
 /// them gone.
 pub async fn drop_project(e: impl PgExecutor<'_>, project_id: i64) -> Result<()> {

@@ -244,6 +244,13 @@ function Logo({ brand, k }: { brand: Brand; k: CSSProperties }) {
   );
 }
 
+/** A block's mark on a tile in its logo's colour: at the head of a card about it. */
+export const BlockTile = ({ b }: { b: Block }) => (
+  <span className="block-tile">
+    <BlockMark b={b} />
+  </span>
+);
+
 /** What a block's chip (`.block-chip`) holds: its mark and its name. */
 export const ChipName = ({ b }: { b: Block }) => (
   <>

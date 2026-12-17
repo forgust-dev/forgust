@@ -53,12 +53,14 @@ import { Select } from "../../components/controls";
 import { percent } from "../../components/numbers";
 import { fetchers, keys } from "../../prefetch";
 import { useProjectEvents } from "../../shell/live";
+import { useAct } from "../../shell/toast";
 import { useNarrow } from "../../shell/media";
 import { useSession } from "../../session";
 import { composing } from "../../shell/platform";
 import type { AssayEdit } from "./assayToml";
 import { BlockMark, KIND, ROLE, kindAndRole, kindColor, kindName, preloadLogos } from "./blockMark";
 import { LINK_VERB, blockTitle, ownerPath } from "./blocks";
+import { BrokenBand, brokenNow, whatFails, type Broken } from "./broken";
 import { useTags } from "./Code";
 import { StatusIcon, duration, statusLabel } from "./ci/Status";
 import { Failure } from "./ci/Tests";
@@ -193,6 +195,7 @@ export function SmartView({ ctx }: { ctx: Ctx }) {
     if (ev.type !== "smart_view") return;
     void qc.invalidateQueries({ queryKey: ["map", ctx.p.id] });
     void qc.invalidateQueries({ queryKey: ["map-ci", ctx.p.id] });
+    void qc.invalidateQueries({ queryKey: ["map-broken", ctx.p.id] });
   });
   // a merge request over it, asked for with the map: all come in at once, and live (an approval takes
   // an alert away); one that cannot be read leaves the map as it is
@@ -200,6 +203,8 @@ export function SmartView({ ctx }: { ctx: Ctx }) {
   const m = useQuery({ queryKey: keys.mr(ctx.p.id, iid!), queryFn: () => fetchers.mr(ctx.p.id, iid!), enabled: iid !== undefined });
   const blocks = useMrBlocks(ctx, iid);
   const smart = useMrSmart(ctx, m.data);
+  // what is broken on the default branch, with its map too: where it opens
+  const broken = useQuery({ ...brokenNow(ctx.p.id), enabled: iid === undefined });
   const [words, setWords] = useState("");
   // the blocks the words find, in the order the graph shows them
   const found = useMemo(() => (q.data?.map && q.data.lay && words.trim() ? findBlocks(q.data.map, q.data.lay, words) : null), [q.data, words]);
@@ -224,12 +229,14 @@ export function SmartView({ ctx }: { ctx: Ctx }) {
       </ListHead>
       <Q q={q}>
         {({ view, map, lay }) =>
-          of && (awaiting(m) || awaiting(blocks)) ? (
+          awaiting(broken) || (of && (awaiting(m) || awaiting(blocks))) ? (
             <Spinner />
           ) : (
             <>
               <RunNote ctx={ctx} view={view} />
-              {map && lay && <MapView ctx={ctx} gitRef={map.ref} map={map} lay={lay} found={found} words={words} mr={of} over={m.data && smart && { m: m.data, s: smart }} />}
+              {map && lay && (
+                <MapView ctx={ctx} gitRef={map.ref} map={map} lay={lay} found={found} words={words} broken={broken.data} mr={of} over={m.data && smart && { m: m.data, s: smart }} />
+              )}
             </>
           )
         }
@@ -248,14 +255,7 @@ const sentenceEnd = (s: string) => {
 /** What stands between the page and an up-to-date map: the Smart View is off, a commit is being
  *  mapped, or the last one could not be. Nothing when the map shown is the latest. */
 function RunNote({ ctx, view }: { ctx: Ctx; view: S["SmartView"] }) {
-  if (!view.enabled) {
-    return (
-      <Empty>
-        The Smart View is off for this project. Turned on, the server maps the code at each new commit of the default branch and of open merge requests.{" "}
-        {ctx.p.can_admin ? <Link to={`${ctx.web}/-/settings/automation#smart-view`}>Turn it on in the settings</Link> : "A Maintainer turns it on in the project's settings."}
-      </Empty>
-    );
-  }
+  if (!view.enabled) return <TurnOn ctx={ctx} available={view.available} />;
   const run = view.run;
   if (!run) {
     return view.map ? null : <Empty>No map yet: the default branch is mapped at its next commit.</Empty>;
@@ -278,6 +278,52 @@ function RunNote({ ctx, view }: { ctx: Ctx; view: S["SmartView"] }) {
         {view.map && " This is the map of an earlier one."}
       </span>
     </div>
+  );
+}
+
+/** The Smart View off: what it shows once on, and turning it on from here. */
+function TurnOn({ ctx, available }: { ctx: Ctx; available: boolean }) {
+  const qc = useQueryClient();
+  const [busy, setBusy] = useState(false);
+  const run = useAct(() => {
+    qc.invalidateQueries({ queryKey: ["smart-view-settings", ctx.p.id] });
+    return qc.invalidateQueries({ queryKey: ["map", ctx.p.id] });
+  });
+  const on = async () => {
+    setBusy(true);
+    await run(() => api.put(`/projects/${ctx.p.id}/smart_view`, { enabled: true }), "Smart View turned on");
+    setBusy(false);
+  };
+  return (
+    <section className="smart-off" aria-labelledby="smart-off">
+      {[0, 1].map((side) => (
+        <div key={side} className="smart-off-side" aria-hidden>
+          {[0, 1, 2].map((i) => (
+            <span key={i} className="smart-off-card">
+              <i />
+              <b />
+              <s />
+            </span>
+          ))}
+        </div>
+      ))}
+      <div className="smart-off-words">
+        <h2 id="smart-off">See what {ctx.p.name} is made of</h2>
+        <p>Its parts on one picture: what each does, what is broken, and who to ask.</p>
+        {!available ? (
+          <p className="muted small">This instance does not offer the Smart View.</p>
+        ) : ctx.p.can_admin ? (
+          <>
+            <button type="button" className="btn primary large" disabled={busy} aria-busy={busy} onClick={on}>
+              Turn on the Smart View
+            </button>
+            <p className="muted small">Usually ready in a few seconds. Nothing leaves this server.</p>
+          </>
+        ) : (
+          <p className="muted small">A Maintainer of the project can turn it on.</p>
+        )}
+      </div>
+    </section>
   );
 }
 
@@ -367,13 +413,15 @@ type MapViewProps = {
   lay: Plan;
   found: string[] | null;
   words: string;
+  /** The blocks broken now, the last to break first; none told over a merge request's map. */
+  broken?: S["BrokenBlocks"];
   /** The merge request the map is asked for (`?mr=`), by its number, and what it does to the map once
    *  it could be read. */
   mr?: string;
   over?: { m: S["MrDetail"]; s: MrSmart };
 };
 
-function MapView({ ctx, gitRef, map, lay, found, words, mr, over }: MapViewProps) {
+function MapView({ ctx, gitRef, map, lay, found, words, broken: now, mr, over }: MapViewProps) {
   const [params, setParams] = useSearchParams();
   const byId = useMemo(() => new Map(map.blocks.map((b) => [b.id, b])), [map]);
   const [main, room] = useWidth();
@@ -446,18 +494,18 @@ function MapView({ ctx, gitRef, map, lay, found, words, mr, over }: MapViewProps
   const told = useMemo(() => (read?.chapters.length ? stories(read) : null), [read]);
   const at = params.get("history");
   const past = !mr && at && read?.chapters.length ? read : null;
-  // another chapter of the history (none: back to now); it plays only when asked again
-  const setAt = useCallback((commit: string | null) => patch({ history: commit, play: null }), [patch]);
-  // what this browser has not seen of the history yet, said once
-  const visit = useLastVisit(ctx.p.id, mr ? undefined : read);
+  // another chapter of the history (none: back to now)
+  const setAt = useCallback((commit: string | null) => patch({ history: commit }), [patch]);
+  // what changed since this browser last saw the map, said once
+  const unseen = useLastVisit(ctx.p.id, mr ? undefined : read);
   const [quiet, setQuiet] = useState(false);
-  const fresh = visit && !mr && !past && !quiet ? visit : null;
+  const fresh = unseen?.length && !mr && !past && !quiet ? unseen : null;
   // the blocks and links new since the last visit, marked on the map
   const news = useMemo(() => {
-    if (!fresh?.unseen.length) return null;
+    if (!fresh) return null;
     const blocks = new Map<string, NodeState>();
     const edges = new Map<string, NodeState>();
-    for (const c of fresh.unseen) {
+    for (const c of fresh) {
       for (const b of c.changes.blocks_added) if (byId.has(b.id)) blocks.set(b.id, "added");
       for (const l of c.changes.links_added) edges.set(edgeId(l), "added");
     }
@@ -500,16 +548,16 @@ function MapView({ ctx, gitRef, map, lay, found, words, mr, over }: MapViewProps
     (edit: AssayEdit) => nav(map.config_file ? refLink(ctx.web, "edit", gitRef, "assay.toml") : refLink(ctx.web, "new", gitRef), { state: { assay: edit } }),
     [nav, map.config_file, ctx.web, gitRef],
   );
-  // a block whose jobs failed holds up what depends on it, as a pipeline's failed stage would:
-  // each such block, and the failed one it waits on
+  // the blocks broken now, the last to break first, and what depends on them: each such block, and
+  // the broken one it waits on
+  const broken = useMemo(() => new Map(mr ? [] : (now?.blocks ?? []).filter((x) => byId.has(x.block.id)).map((x) => [x.block.id, x])), [now, byId, mr]);
   const waiting = useMemo(() => {
-    const failed = map.blocks.filter((b) => blockStatus(b, jobs) === "failed").map((b) => b.id);
     const out = new Map<string, string>();
-    for (const f of failed) {
-      for (const id of dependents(lay.edges, [f]).keys()) if (!out.has(id) && !failed.includes(id)) out.set(id, f);
+    for (const f of broken.keys()) {
+      for (const id of dependents(lay.edges, [f]).keys()) if (!out.has(id) && !broken.has(id)) out.set(id, f);
     }
     return out;
-  }, [map, jobs, lay]);
+  }, [broken, lay]);
   const waitsOn = useCallback(
     (id: string) => {
       const f = waiting.get(id);
@@ -546,6 +594,7 @@ function MapView({ ctx, gitRef, map, lay, found, words, mr, over }: MapViewProps
       onSelect={() => select(b.id)}
       links={links}
       mark={on?.marks.get(b.id) ?? markOf(news?.blocks.get(b.id))}
+      broken={broken.get(b.id)}
     />
   );
   // a block chosen from another's details opens at its top
@@ -558,6 +607,7 @@ function MapView({ ctx, gitRef, map, lay, found, words, mr, over }: MapViewProps
       b={byId.get(chosen)!}
       jobs={jobs}
       checks={checks.data}
+      broken={broken.get(chosen)}
       waits={waiting.get(chosen)}
       chain={chain}
       setChain={setChain}
@@ -575,6 +625,9 @@ function MapView({ ctx, gitRef, map, lay, found, words, mr, over }: MapViewProps
   // the blocks linked to none, under the canvas: over a merge request, those it is about (the one
   // whose last link it takes away too)
   const loose = lay.loose.filter((id) => !!found || !about || about.has(id));
+  // what is broken comes first where the canvas, which opens on it, does not show it: on a phone's
+  // list, and under the canvas
+  const first = found ? [] : [...broken.keys()].filter((id) => (list ? true : framed && lay.loose.includes(id)));
   const alone = map.blocks.filter(solo).length;
   // a phone's list: what each needs, what uses it and what holds it, since no line shows it
   const counts = (id: string) => {
@@ -622,34 +675,18 @@ function MapView({ ctx, gitRef, map, lay, found, words, mr, over }: MapViewProps
           {!list && lay.drawn.length > 0 && <Legend />}
         </div>
       )}
-      {past && <HistoryView ctx={ctx} map={map} history={past} at={at ?? ""} setAt={setAt} autoplay={params.get("play") === "1"} room={room} measure={main} pick={pick} />}
+      {past && <HistoryView ctx={ctx} map={map} history={past} at={at ?? ""} setAt={setAt} room={room} measure={main} pick={pick} />}
       {!past && (
         <>
-          {fresh && read && (fresh.first || fresh.unseen.length > 0) && (
+          {fresh && (
             <div className="smart-visit" role="status">
               <HistoryIcon size={15} aria-hidden />
               <span className="grow">
-                {fresh.first ? (
-                  <>The story of this map. {storyLine(read, map.blocks.length)}</>
-                ) : (
-                  <>
-                    {plural(fresh.unseen.length, "change")} since your last visit: {visitWords(fresh.unseen, (id) => (byId.get(id) ? title(byId.get(id)!) : id))}
-                  </>
-                )}
+                {plural(fresh.length, "change")} since your last visit: {visitWords(fresh, (id) => (byId.get(id) ? title(byId.get(id)!) : id))}
               </span>
-              {fresh.first ? (
-                <button
-                  type="button"
-                  className="btn small"
-                  onClick={() => patch({ history: read.chapters[0].commit, play: "1" })}
-                >
-                  <Play size={13} aria-hidden /> Watch it grow
-                </button>
-              ) : (
-                <button type="button" className="btn small" onClick={() => setAt(fresh.unseen[0].commit)}>
-                  Show them
-                </button>
-              )}
+              <button type="button" className="btn small" onClick={() => setAt(fresh[0].commit)}>
+                Show them
+              </button>
               <button type="button" className="icon-btn" aria-label="Hide" title="Hide" onClick={() => setQuiet(true)}>
                 <X size={14} />
               </button>
@@ -660,6 +697,12 @@ function MapView({ ctx, gitRef, map, lay, found, words, mr, over }: MapViewProps
           {/* the details: over the canvas when there is one, else beside the blocks */}
           <div className={`smart-layout${details && room > 0 && !framed ? " open" : ""}`}>
             <div className="smart-main" ref={main}>
+              {first.length > 0 && (
+                <section className="smart-group" aria-label="Broken">
+                  <h2>Broken</h2>
+                  <div className={`smart-grid${list ? " lines" : ""}`}>{first.map((id) => card(byId.get(id)!, list ? counts(id) : undefined))}</div>
+                </section>
+              )}
               {framed && (
                 <Canvas
                   key={lay.id}
@@ -676,13 +719,14 @@ function MapView({ ctx, gitRef, map, lay, found, words, mr, over }: MapViewProps
                   panel={details}
                   states={news?.blocks}
                   edgeStates={news?.edges}
+                  broken={broken}
                   on={on}
                 />
               )}
               {list && found?.length === 0 && <Empty>No block has “{words.trim()}” in its name, what it is for or where it is.</Empty>}
               {list
                 ? GROUPS.map(([group, kinds]) => {
-                    const here = map.blocks.filter((b) => kinds.includes(b.kind) && shown(b)).sort((a, b) => rank.get(a.id)! - rank.get(b.id)!);
+                    const here = map.blocks.filter((b) => kinds.includes(b.kind) && shown(b) && !first.includes(b.id)).sort((a, b) => rank.get(a.id)! - rank.get(b.id)!);
                     return (
                       here.length > 0 && (
                         <section key={group} className="smart-group" aria-label={group}>
@@ -692,10 +736,10 @@ function MapView({ ctx, gitRef, map, lay, found, words, mr, over }: MapViewProps
                       )
                     );
                   })
-                : loose.length > 0 && (
+                : loose.length > first.length && (
                     <section className="smart-group" aria-label="Not linked to other blocks">
                       <h2>Not linked to other blocks</h2>
-                      <div className="smart-grid">{loose.map((id) => card(byId.get(id)!))}</div>
+                      <div className="smart-grid">{loose.filter((id) => !first.includes(id)).map((id) => card(byId.get(id)!))}</div>
                     </section>
                   )}
               <Notes ctx={ctx} gitRef={gitRef} map={map} checks={checks.data} over={!!over} />
@@ -726,11 +770,15 @@ function useWidth(): [(el: HTMLDivElement | null) => void, number] {
 /** What a commit did to a block or a link: brought it (or it is new since the last visit), took it
  *  away, or changed it (renamed it, or made it another kind). */
 type Mark = "added" | "removed" | "changed";
+/** The one mark a card wears: that, what a merge request shown over the map does to it, or that it
+ *  is broken now. */
+type CardMark = Mark | MapMark | "broken";
 /** A block or a link on a canvas that shows a history: not there yet (or no more), there, or marked. */
 type NodeState = "absent" | "present" | Mark;
 const markOf = (s?: NodeState): Mark | undefined => (s === "added" || s === "removed" || s === "changed" ? s : undefined);
-/** What a mark says: a commit's, then a merge request's shown over the map (`MapMark`). */
-const MARK: Record<Mark | MapMark, [label: string, tone: Tone]> = {
+/** What a mark says: what is broken, a commit's, then a merge request's shown over the map (`MapMark`). */
+const MARK: Record<CardMark, [label: string, tone: Tone]> = {
+  broken: ["Broken", "danger"],
   added: ["New", "ok"],
   removed: ["Gone", "danger"],
   changed: ["Changed", "warn"],
@@ -739,13 +787,13 @@ const MARK: Record<Mark | MapMark, [label: string, tone: Tone]> = {
   data: ["Data deleted", "warn"],
   risk: ["May break", "warn"],
 };
-const ofMergeRequest = (m?: Mark | MapMark): m is MapMark => m === "touched" || m === "new" || m === "data" || m === "risk";
+const ofMergeRequest = (m?: CardMark): m is MapMark => m === "touched" || m === "new" || m === "data" || m === "risk";
 /** A line's id on the canvas. */
 const edgeId = (e: { from: string; to: string; kind: string }) => `${e.from}>${e.to}:${e.kind}`;
 
 /** `links`: what it needs and what uses it, in words (a phone's list, which draws no line);
- *  `waits`: the block whose failed jobs hold it up. */
-type CardData = { b: Block; status: string | null; waits?: string; chosen: boolean; dim: boolean; onSelect: () => void; links?: string; mark?: Mark | MapMark };
+ *  `waits`: the broken block that holds it up; `broken`: it is, and by what. */
+type CardData = { b: Block; status: string | null; waits?: string; chosen: boolean; dim: boolean; onSelect: () => void; links?: string; mark?: Mark | MapMark; broken?: Broken };
 type BlockNode = Node<CardData, "block">;
 type HolderNode = Node<CardData, "holder">;
 /** `look`: a line lit (the chosen block's, a chain's), near the block chosen while a merge request is
@@ -779,6 +827,8 @@ type CanvasProps = {
    *  since the last visit. None: all there, none marked. */
   states?: Map<string, NodeState>;
   edgeStates?: Map<string, NodeState>;
+  /** The blocks broken now, the last to break first. */
+  broken?: Map<string, Broken>;
   /** What a merge request shown over the map says there. */
   on?: OnMap;
   /** A history's: the blocks of `fit` are brought into view only when out of it, gliding there. */
@@ -787,7 +837,7 @@ type CanvasProps = {
 
 /** The linked blocks on a canvas that pans and zooms, from what needs to what is needed; a block
  *  drawn inside the one holding it. It opens on the blocks of `fit`, else at a zoom the cards read
- *  at: the whole graph when it fits, else its start. */
+ *  at: the whole graph when it fits, else its start, or what is broken when that is elsewhere. */
 function Canvas(props: CanvasProps) {
   return (
     <ReactFlowProvider>
@@ -796,7 +846,7 @@ function Canvas(props: CanvasProps) {
   );
 }
 
-function Flow({ lay, byId, jobs, waitsOn, chosen, joined, lit, fit: shown, select, room, panel, states, edgeStates, on, follow }: CanvasProps) {
+function Flow({ lay, byId, jobs, waitsOn, chosen, joined, lit, fit: shown, select, room, panel, states, edgeStates, broken, on, follow }: CanvasProps) {
   const flow = useReactFlow();
   const arrow = useId();
   // the frame's border takes 2px; its height: the graph's, within FRAME_MIN and FRAME_MAX
@@ -811,14 +861,19 @@ function Flow({ lay, byId, jobs, waitsOn, chosen, joined, lit, fit: shown, selec
   // what the panel covers of the frame's right side, unless it rises from the bottom (styles.css)
   const narrow = useNarrow();
   const side = panel && !narrow ? PANEL + INSET : 0;
-  // where the canvas opens, read once: on the blocks of `fit`, else on the graph. A block the
+  // where the canvas opens, read once: on the blocks of `fit`, else on the graph's start. A block the
   // corner's buttons would cover moves the graph right of them; a graph that fits across without
   // room for that gets the frame taller instead, the buttons below it
   const [open] = useState(() => {
-    const at = { zoom, x: fitsAcross ? (width - lay.width * zoom) / 2 : MARGIN, y: fitsDown ? (fit - lay.height * zoom) / 2 : MARGIN };
+    const x = fitsAcross ? (width - lay.width * zoom) / 2 : MARGIN;
+    const at = { zoom, x, y: fitsDown ? (fit - lay.height * zoom) / 2 : fullest(lay, { zoom, x }, width, fit, corner) };
     const shift = cornerShift(lay, at, fit, corner);
     const below = shift && fitsAcross && fitsDown && at.x + shift + lay.width * zoom > width - MARGIN ? corner.h : 0;
-    return { start: shown && !follow ? viewOf(lay, shown, zoom, width, fit + below, side, corner) : { ...at, x: below ? at.x : at.x + shift }, below };
+    if (shown && !follow) return { start: viewOf(lay, shown, zoom, width, fit + below, side, corner), below };
+    const start = { ...at, x: below ? at.x : at.x + shift };
+    const wrong = [...(broken?.keys() ?? [])].filter((id) => lay.at.has(id));
+    const seen = wrong.every((id) => within(cardIn(lay, id, start), width, fit + below));
+    return { start: seen ? start : lookAt(lay, wrong, zoom, width, fit + below, corner), below };
   });
   const height = fit + open.below;
   const fitAll = useMemo(() => ({ padding: fitPadding(lay, width, height, corner) }), [lay, width, height, corner]);
@@ -833,12 +888,15 @@ function Flow({ lay, byId, jobs, waitsOn, chosen, joined, lit, fit: shown, selec
           type: lay.holders.has(id) ? "holder" : "block",
           position: { x: p.x, y: p.y },
           parentId: p.inside,
+          // a line that ends inside a frame goes over it, not over the words of the cards outside; a
+          // merge request's go over all, which stepped back
+          zIndex: on || p.inside || lay.holders.has(id) ? undefined : 1000,
           width: p.w,
           height: p.h,
           draggable: false,
           selectable: false,
           focusable: false,
-          className: states ? `is-${states.get(id) ?? "present"}` : undefined,
+          className: states ? `is-${states.get(id) ?? "present"}` : broken?.has(id) ? "is-broken" : undefined,
           data: {
             b,
             status: blockStatus(b, jobs),
@@ -847,10 +905,11 @@ function Flow({ lay, byId, jobs, waitsOn, chosen, joined, lit, fit: shown, selec
             dim: !!lit && !lit.has(id),
             onSelect: () => select(id),
             mark: on?.marks.get(id) ?? markOf(states?.get(id)),
+            broken: broken?.get(id),
           },
         };
       }),
-    [lay, byId, jobs, waitsOn, chosen, lit, select, states, on],
+    [lay, byId, jobs, waitsOn, chosen, lit, select, states, broken, on],
   );
   const edges = useMemo<LinkEdge[]>(() => {
     const both = (l: { from: string; to: string }) => !lit || (lit.has(l.from) && lit.has(l.to));
@@ -1074,7 +1133,8 @@ function tip(e: Edge, byId: Map<string, Block>) {
   return `${name(e.from)} ${LINK_VERB[e.kind]} ${name(e.to)}${e.via ? ` · ${e.via}` : ""}${e.inferred ? " (a guess)" : ""}`;
 }
 
-function BlockCard({ b, status, waits, chosen, dim, onSelect, links, mark }: CardData) {
+function BlockCard({ b, status, waits, chosen, dim, onSelect, links, mark: told, broken }: CardData) {
+  const mark: CardMark | undefined = broken ? "broken" : told;
   const color = kindColor(b);
   // of code no manifest tells, its kind says its language already
   const lang = b.kind === "code" ? undefined : b.languages[0];
@@ -1098,17 +1158,17 @@ function BlockCard({ b, status, waits, chosen, dim, onSelect, links, mark }: Car
         {(solo(b) || status || waits || mark) && (
           <span className="smart-flags">
             {mark && <span className={`smart-mark-tag tone-${MARK[mark][1]}`}>{MARK[mark][0]}</span>}
-            {!over && solo(b) && (
+            {!over && !broken && solo(b) && (
               <span className="smart-solo" title={SOLO}>
                 1 person
               </span>
             )}
             {!over && waits && (
-              <span className="smart-wait" title={`Waits on ${waits}, whose jobs failed`}>
+              <span className="smart-wait" title={`Waits on ${waits}, which is broken`}>
                 <Hourglass size={13} aria-label={`Waits on ${waits}`} />
               </span>
             )}
-            {!over && status && (
+            {!over && !broken && status && (
               <span title={`CI: ${statusLabel(status)}`}>
                 <StatusIcon status={status} size={13} />
               </span>
@@ -1127,7 +1187,13 @@ function BlockCard({ b, status, waits, chosen, dim, onSelect, links, mark }: Car
       )}
       {links && <span className="smart-links">{links}</span>}
       <span className="smart-foot">
-        {b.files > 0 && <span className="smart-files">{`${plural(b.files, "file")}${lang ? ` · ${lang.name}` : ""}`}</span>}
+        {broken ? (
+          <span className="smart-files danger-text" title={broken.first.join("\n") || undefined}>
+            {whatFails(broken)}
+          </span>
+        ) : (
+          b.files > 0 && <span className="smart-files">{`${plural(b.files, "file")}${lang ? ` · ${lang.name}` : ""}`}</span>
+        )}
         <span className="smart-people">
           {b.people.slice(0, 3).map((p) => (
             <Avatar key={p.name} name={p.name} username={p.username} title={p.name} />
@@ -1149,7 +1215,9 @@ type DetailsProps = {
    *  tests of the newest one naming its files, and the default branch's open findings (none for
    *  who may not see them). */
   checks?: S["MapCi"];
-  /** The block whose failed jobs hold this one up. */
+  /** It is broken now, and by what. */
+  broken?: Broken;
+  /** The broken block that holds this one up. */
   waits?: string;
   chain: boolean;
   setChain: (on: boolean) => void;
@@ -1165,7 +1233,7 @@ type DetailsProps = {
   history?: { told: Told[]; since?: Map<string, Chapter>; start?: S["HistoryStart"] | null; open: (commit: string) => void };
 };
 
-function Details({ ctx, gitRef, map, lay, b, jobs, checks, waits, chain, setChain, select, me, fix, over, history }: DetailsProps) {
+function Details({ ctx, gitRef, map, lay, b, jobs, checks, broken, waits, chain, setChain, select, me, fix, over, history }: DetailsProps) {
   const byId = new Map(map.blocks.map((x) => [x.id, x]));
   const color = kindColor(b);
   // once it scrolls, a line parts the name, which stays, from what goes under it
@@ -1340,6 +1408,7 @@ function Details({ ctx, gitRef, map, lay, b, jobs, checks, waits, chain, setChai
           <X size={14} />
         </button>
       </header>
+      {broken && <BrokenBand web={ctx.web} b={broken} />}
       <div className="smart-intro">
         {b.description && <p className="smart-about">{b.description}</p>}
         {spots.length > 0 && (
@@ -1357,7 +1426,7 @@ function Details({ ctx, gitRef, map, lay, b, jobs, checks, waits, chain, setChai
           </div>
         )}
         {b.parent && <div className="muted small">Part of {go(b.parent)}</div>}
-        {own && (
+        {own && !(broken && own === "failed") && (
           <div className="smart-states">
             <button
               type="button"
@@ -1375,7 +1444,7 @@ function Details({ ctx, gitRef, map, lay, b, jobs, checks, waits, chain, setChai
         {waits && (
           <p className="smart-note smart-waits">
             <Hourglass size={14} aria-hidden />
-            <span>Waits on {go(waits)}, whose jobs failed.</span>
+            <span>Waits on {go(waits)}, which is broken.</span>
           </p>
         )}
       </div>
@@ -1668,36 +1737,41 @@ function storyLine(h: S["MapHistory"], now: number) {
   return `From ${plural(t.from, "block")} in ${t.since ? month(t.since) : "the start"} to ${plural(now, "block")} now: ${plural(t.changes, "change")} by ${plural(t.people, "person", "people")}.`;
 }
 
-/** What this browser has not seen of a project's history: nothing the first time (`first`), then
- *  the chapters after the latest it saw. Read once, when the history comes; the latest is kept for
- *  the next visit, in this browser only. */
-function useLastVisit(projectId: number, h: S["MapHistory"] | undefined) {
-  const [visit, setVisit] = useState<{ first: boolean; unseen: Chapter[] } | null>(null);
+/** What a browser last saw of a project's history: the commit it was read to, its latest chapter, and
+ *  when that one came. */
+type Seen = { head: string; last: string; at: string };
+
+/** The chapters of a project's history come since this browser last saw it: none the first time, nor
+ *  while the branch has not moved (read again by a newer engine, its history may tell more). Read
+ *  once, when the history comes; what is seen is kept for the next visit, in this browser only. */
+function useLastVisit(projectId: number, h: S["MapHistory"] | undefined): Chapter[] | null {
+  const [unseen, setUnseen] = useState<Chapter[] | null>(null);
   useEffect(() => {
-    if (visit || !h?.chapters.length) return;
+    if (unseen || !h?.head || !h.chapters.length) return;
     const key = `forgust.smart-view.seen.${projectId}`;
-    let last: string | null = null;
-    let lastAt = NaN;
+    const latest = h.chapters[h.chapters.length - 1];
+    let was: Seen | null = null;
     try {
-      last = localStorage.getItem(key);
-      lastAt = Number(localStorage.getItem(`${key}.at`) ?? NaN);
+      const kept: unknown = JSON.parse(localStorage.getItem(key) ?? "null");
+      if (kept && typeof kept === "object" && "head" in kept) was = kept as Seen;
     } catch {
-      // no storage here: a first visit each time
+      // no storage here, or what an older version kept: a first visit
     }
-    const seen = last ? h.chapters.findIndex((c) => c.commit === last) : -1;
-    // the latest seen is no longer told (a revert took it out, or the branch was rewritten): what
-    // came after it, by when it came
-    const unseen = seen >= 0 ? h.chapters.slice(seen + 1) : last && Number.isFinite(lastAt) ? h.chapters.filter((c) => Date.parse(c.at) > lastAt) : [];
-    setVisit({ first: !last, unseen });
+    if (!was || was.head === h.head) setUnseen([]);
+    else {
+      const { last, at } = was;
+      const seen = h.chapters.findIndex((c) => c.commit === last);
+      // the latest seen is no longer told (a revert took it out, or the branch was rewritten): what
+      // came after it, by when it came
+      setUnseen(seen >= 0 ? h.chapters.slice(seen + 1) : h.chapters.filter((c) => Date.parse(c.at) > Date.parse(at)));
+    }
     try {
-      const latest = h.chapters[h.chapters.length - 1];
-      localStorage.setItem(key, latest.commit);
-      localStorage.setItem(`${key}.at`, String(Date.parse(latest.at)));
+      localStorage.setItem(key, JSON.stringify({ head: h.head, last: latest.commit, at: latest.at } satisfies Seen));
     } catch {
       // not kept: said again next time
     }
-  }, [visit, h, projectId]);
-  return visit;
+  }, [unseen, h, projectId]);
+  return unseen;
 }
 
 /** The first changes of a few chapters, in words. */
@@ -1731,8 +1805,6 @@ type HistoryProps = {
   at: string;
   /** Another chapter; none: back to the map of now. */
   setAt: (commit: string | null) => void;
-  /** Play it at once (from the story: "Watch it grow"). */
-  autoplay: boolean;
   room: number;
   /** Follows the width the view has. */
   measure: (el: HTMLDivElement | null) => void;
@@ -1744,7 +1816,7 @@ type HistoryProps = {
  *  a step shows those it has. What the commit brought fades in, what it took away stays the step,
  *  faded, and the view goes to a change out of sight; what it changed is said in words, with why
  *  (its merge request's description). It plays too, a step after another. */
-function HistoryView({ ctx, map, history, at, setAt, autoplay, room, measure, pick }: HistoryProps) {
+function HistoryView({ ctx, map, history, at, setAt, room, measure, pick }: HistoryProps) {
   const chapters = history.chapters;
   const found = chapters.findIndex((c) => c.commit === at);
   const index = found >= 0 ? found : chapters.length - 1;
@@ -1790,7 +1862,7 @@ function HistoryView({ ctx, map, history, at, setAt, autoplay, room, measure, pi
     }
     return out;
   }, [marks]);
-  const [playing, setPlaying] = useState(autoplay);
+  const [playing, setPlaying] = useState(false);
   // played again from its end: the first chapter is on its way (the address changes in a
   // transition, after `playing`), and the end seen meanwhile does not stop it
   const restart = useRef(false);
@@ -2481,9 +2553,13 @@ function absolute(lay: Plan, id: string): { x: number; y: number } {
   return { x: o.x + p.x, y: o.y + p.y };
 }
 
+type Box = { left: number; top: number; right: number; bottom: number };
+/** A card whole in a frame `width` by `height`. */
+const within = (c: Box, width: number, height: number) => c.left >= 0 && c.top >= 0 && c.right <= width && c.bottom <= height;
+
 /** Where a block's card is in the frame, seen at `view`: of one holding others, at the top of its
  *  frame. */
-function cardIn(lay: Plan, id: string, view: { x: number; y: number; zoom: number }) {
+function cardIn(lay: Plan, id: string, view: { x: number; y: number; zoom: number }): Box {
   const at = absolute(lay, id);
   const inset = lay.holders.has(id) ? INSET : 0;
   const left = view.x + (at.x + inset) * view.zoom;
@@ -2501,6 +2577,37 @@ function viewOf(lay: Plan, { ids, closest }: Fit, now: number, width: number, he
   const all = { x, y, width: Math.max(...at.map((p) => p.x + p.of.w)) - x, height: Math.max(...at.map((p) => p.y + p.of.h)) - y };
   const px = (n: number): `${number}px` => `${n}px`;
   return getViewportForBounds(all, width, height - 2, 0.4, closest ?? now, { top: px(MARGIN), right: px(side + MARGIN), bottom: px(corner.h), left: px(MARGIN) });
+}
+
+/** The height that shows the most of a graph taller than its frame, from its left side: each card's
+ *  top is tried, and the first of the best kept. Its top alone may hold nothing: the columns are
+ *  centred on one another. */
+function fullest(lay: Plan, at: { x: number; zoom: number }, width: number, height: number, corner: { w: number; h: number }): number {
+  const cards = lay.graph.map((id) => cardIn(lay, id, { ...at, y: 0 }));
+  const lowest = height - MARGIN - lay.height * at.zoom;
+  let best = { y: MARGIN, n: -1 };
+  for (const y of new Set([MARGIN, ...cards.map((c) => Math.max(lowest, MARGIN - c.top))].sort((a, b) => b - a))) {
+    const shift = cornerShift(lay, { ...at, y }, height, corner);
+    const n = cards.filter((c) => within({ left: c.left + shift, top: c.top + y, right: c.right + shift, bottom: c.bottom + y }, width, height)).length;
+    if (n > best.n) best = { y, n };
+  }
+  return best.y;
+}
+
+/** The view that opens on these blocks at `zoom`: the first, and those after it that fit beside it,
+ *  in the middle of the frame as far as the graph's edges let, clear of the `corner`'s buttons. */
+function lookAt(lay: Plan, ids: string[], zoom: number, width: number, height: number, corner: { w: number; h: number }) {
+  const cards = ids.map((id) => cardIn(lay, id, { x: 0, y: 0, zoom }));
+  const box = cards.slice(1).reduce((all, c) => {
+    const both = { left: Math.min(all.left, c.left), top: Math.min(all.top, c.top), right: Math.max(all.right, c.right), bottom: Math.max(all.bottom, c.bottom) };
+    return both.right - both.left <= width - 2 * MARGIN && both.bottom - both.top <= height - 2 * MARGIN ? both : all;
+  }, cards[0]);
+  const along = (from: number, to: number, room: number, size: number) =>
+    size <= room - 2 * MARGIN ? (room - size) / 2 : Math.min(MARGIN, Math.max(room - MARGIN - size, (room - from - to) / 2));
+  const x = along(box.left, box.right, width, lay.width * zoom);
+  const y = along(box.top, box.bottom, height, lay.height * zoom);
+  const under = x + box.left < corner.w && y + box.bottom > height - corner.h;
+  return { zoom, x: under ? corner.w - box.left : x, y };
 }
 
 /** How far right the graph must move, opening at `at` in a frame `height` tall, for no card to
@@ -2568,12 +2675,20 @@ const LAYOUT = {
   "elk.padding": "[top=0,left=0,bottom=0,right=0]",
 };
 
-/** Where the blocks go. A block sits inside its parent (a crate's schema, an app's tool), unless
- *  a link joins them already (an image built from the crate it lies in), or the parent is the
- *  whole repository: then a dotted line says it. */
+/** Past this many lines, a less even layout: the one above takes seconds over two hundred, and
+ *  minutes over a thousand (n8n's), the page frozen; this one four at most. */
+const MANY_LINES = 120;
+const FASTER = {
+  "elk.layered.nodePlacement.strategy": "BRANDES_KOEPF",
+  "elk.layered.considerModelOrder.strategy": "NONE",
+};
+
 /** The graph's top in ELK's tree: no block's id (theirs are letters, digits and dashes). */
 const ROOT = "#root";
 
+/** Where the blocks go. A block sits inside its parent (a crate's schema, an app's tool), unless
+ *  a link joins them already (an image built from the crate it lies in), or the parent is the
+ *  whole repository: then a dotted line says it. */
 async function plan(map: S["RepoMap"]): Promise<Plan> {
   const byId = new Map(map.blocks.map((b) => [b.id, b]));
   const links: Edge[] = map.links.filter((l) => byId.has(l.from) && byId.has(l.to)).map((l) => ({ from: l.from, to: l.to, kind: l.kind, inferred: l.inferred, via: l.via }));
@@ -2621,7 +2736,7 @@ async function plan(map: S["RepoMap"]): Promise<Plan> {
       },
     };
   };
-  const root: ElkNode = { id: ROOT, layoutOptions: LAYOUT, children: top.map(node), edges: [] };
+  const root: ElkNode = { id: ROOT, layoutOptions: drawn.length > MANY_LINES ? { ...LAYOUT, ...FASTER } : LAYOUT, children: top.map(node), edges: [] };
   // a line goes in the deepest block holding both of its ends (else the root), as ELK wants it
   const nodes = new Map<string, ElkNode>();
   const index = (n: ElkNode) => {

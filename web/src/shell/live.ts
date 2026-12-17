@@ -107,7 +107,7 @@ export function useCiLive(pid: number) {
         // the job's event comes again; what the Smart View says of each block's CI)
         // and the environments' deployments (a deploy is a job), and what the menu's notes
         // say (a failed pipeline or schedule run, production)
-        for (const key of ["pipelines", "pipeline", "job", "commit-statuses", "mr-pipelines", "mr-tests", "mr-coverage", "mr-coverage-change", "map-ci", "environments", "environment", "attention"])
+        for (const key of ["pipelines", "pipeline", "pipeline-broken", "job", "commit-statuses", "mr-pipelines", "mr-tests", "mr-coverage", "mr-coverage-change", "map-ci", "map-broken", "environments", "environment", "attention"])
           qc.invalidateQueries({ queryKey: [key, pid] });
       }, 250),
     );

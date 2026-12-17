@@ -1,10 +1,10 @@
 import { useMemo, useState, type ReactElement, type ReactNode } from "react";
 import { Link } from "react-router-dom";
 import { useQueries, useQuery, useQueryClient } from "@tanstack/react-query";
-import { ArrowRight, AtSign, Check, CircleDot, Eye, UserCheck, CircleCheck, Clock, GitPullRequestDraft } from "lucide-react";
+import { ArrowRight, AtSign, Check, CircleDot, CircleX, Eye, UserCheck, CircleCheck, Clock, GitPullRequestDraft } from "lucide-react";
 import type { UseQueryResult } from "@tanstack/react-query";
-import { api, timeAgo, type S } from "../api/client";
-import { Empty, Q, ListHead, Tile, UserLink, StateBadge } from "../components/ui";
+import { api, plural, timeAgo, type S } from "../api/client";
+import { Empty, Q, ListHead, Tile, UserLink, StateBadge, awaiting } from "../components/ui";
 import { ProjectStateBadges, Visibility } from "./Dashboard";
 import { InstanceCard } from "./InstanceCard";
 import { DecideCard } from "../components/decide";
@@ -13,6 +13,8 @@ import { useSession } from "../session";
 import { useToast } from "../shell/toast";
 import { useMyProjects, useMyProjectStates, usePrefetch, useWork } from "../prefetch";
 import { StateMark, mrLook } from "../components/states";
+import { BlockTile, preloadLogos } from "./project/blockMark";
+import { blockTitle } from "./project/blocks";
 
 const ACTION: Record<string, { icon: ReactElement; text: string }> = {
   assigned: { icon: <UserCheck size={14} />, text: "assigned you" },
@@ -40,15 +42,17 @@ function targetUrl(t: { project_path: string; target_type: string; target_iid: n
  * section, the queue and the sidebar's count use this one rule. */
 const isWaiting = (m: S["WorkMr"]) => !m.review_state || m.review_state === "unreviewed";
 
-/** One thing waiting for you, in the order you would take them. */
-type Next = { key: string; icon: ReactElement; why: ReactNode; title: string; to: string; ref: string; at: string; cta: string; todo?: S["Todo"] };
+/** One thing waiting for you, in the order you would take them. `bad`: it is broken; `mark`: its
+ *  picture; `said`: in place of when it came. */
+type Next = { key: string; icon: ReactElement; why: ReactNode; title: string; to: string; ref: string; at: string; cta: string; todo?: S["Todo"]; bad?: boolean; mark?: ReactNode; said?: string };
 
 /**
- * What waits for you, first things first: reviews others wait on (the longest
- * waiting first), then what someone asked of you, then the issues assigned to
- * you. Each thing once: a review request is also a to-do, an assignment too.
+ * What waits for you, first things first: the parts you know that are broken
+ * (the last to break first), then reviews others wait on (the longest waiting
+ * first), then what someone asked of you, then the issues assigned to you. Each
+ * thing once: a review request is also a to-do, an assignment too.
  */
-function queueOf(d: S["Work"], todos: S["Todo"][]): Next[] {
+function queueOf(d: S["Work"], todos: S["Todo"][], broken: S["YourBrokenBlock"][]): Next[] {
   const seen = new Set<string>();
   const out: Next[] = [];
   const add = (target: string, n: Next) => {
@@ -56,6 +60,23 @@ function queueOf(d: S["Work"], todos: S["Todo"][]): Next[] {
     seen.add(target);
     out.push(n);
   };
+  for (const { project_path, broken: b } of broken) {
+    const name = `${project_path} ${b.block.id}`;
+    add(name, {
+      key: `broken-${name}`,
+      icon: <CircleX size={14} />,
+      bad: true,
+      why: "You know this part",
+      mark: <BlockTile b={b.block} />,
+      title: `${blockTitle(b.block)} is broken`,
+      said: `${b.tests ? plural(b.tests, "test") : b.job} failed in pipeline #${b.pipeline_iid}, its last run`,
+      // the tests with what they say, else the job's log
+      to: `/${project_path}/-/${b.tests ? `pipelines/${b.pipeline_iid}` : `jobs/${b.job_id}`}`,
+      ref: project_path,
+      at: b.at ?? "",
+      cta: "See what failed",
+    });
+  }
   const oldest = <T,>(l: T[], at: (x: T) => string) => [...l].sort((a, b) => at(a).localeCompare(at(b)));
   for (const m of oldest(d.review_requests.filter(isWaiting), (m) => m.updated_at)) {
     add(`${m.project_id}!${m.iid}`, {
@@ -116,10 +137,12 @@ function NextCard({ queue, onDone }: { queue: Next[]; onDone: (t: S["Todo"]) => 
           {first.icon} {first.why}
         </>
       }
+      late={first.bad}
+      ring={first.mark}
       title={first.title}
       sub={
         <>
-          <span className="mono">{first.ref}</span> · {timeAgo(first.at)}
+          <span className="mono">{first.ref}</span> · {first.said ?? timeAgo(first.at)}
         </>
       }
       actions={
@@ -137,8 +160,8 @@ function NextCard({ queue, onDone }: { queue: Next[]; onDone: (t: S["Todo"]) => 
       rowsTitle={shown.length > 0 ? "Then" : undefined}
       rows={shown.map((n) => ({
         key: n.key,
-        tone: "item",
-        icon: <span className="row-ic">{n.icon}</span>,
+        tone: n.bad ? "bad" : "item",
+        icon: n.bad ? <CircleX size={16} className="check-icon bad" aria-hidden /> : <span className="row-ic">{n.icon}</span>,
         text: <Link to={n.to}>{n.title}</Link>,
         aside: n.ref,
       }))}
@@ -382,6 +405,15 @@ export function Work() {
   const qc = useQueryClient();
   const toast = useToast();
   const pending = useQuery({ queryKey: ["todos", "pending"], queryFn: () => api.get<S["Todo"][]>(`/user/todos?state=pending`) });
+  // the parts you know that are broken now, with their logos
+  const broken = useQuery({
+    queryKey: ["your-broken"],
+    queryFn: async () => {
+      const found = await api.get<S["YourBrokenBlock"][]>("/user/broken_blocks");
+      if (found.length) await preloadLogos();
+      return found;
+    },
+  });
   // asked for with the rest, not once the lists are in: they show together
   const projects = useMyProjects();
   const admin = !!user?.is_admin;
@@ -416,24 +448,24 @@ export function Work() {
     // a to-do done reads its notifications: the bell follows
     qc.invalidateQueries({ queryKey: ["inbox"] });
   };
-  // the card needs both: shown once, in place, rather than moving the page when the to-dos arrive
-  const both = {
-    isLoading: w.isLoading || pending.isLoading,
+  // the card needs them all: shown once, in place, rather than moving the page when the last arrives
+  const all = {
+    isLoading: w.isLoading || pending.isLoading || awaiting(broken),
     error: w.error ?? pending.error,
-    data: w.data && pending.data ? { d: w.data, todos: pending.data } : undefined,
+    data: w.data && pending.data ? { d: w.data, todos: pending.data, wrong: broken.data ?? [] } : undefined,
   };
   return (
     <div className="page stack list-page work-page">
       <ListHead title="Home" sub="What is waiting for you, across your projects." />
       <div className={`work-layout${admin ? "" : " solo"}`}>
         <div className="stack work-main">
-          <Q q={both}>
-            {({ d, todos }) => {
-              const queue = queueOf(d, todos);
+          <Q q={all}>
+            {({ d, todos, wrong }) => {
+              const queue = queueOf(d, todos, wrong);
               const waiting = d.review_requests.filter(isWaiting);
               const reviewed = d.review_requests.filter((m) => !isWaiting(m));
               // no to-do but other things: the to-dos go last, in a line
-              const others = d.review_requests.length > 0 || mine.length > 0 || d.assigned_issues.length > 0;
+              const others = wrong.length > 0 || d.review_requests.length > 0 || mine.length > 0 || d.assigned_issues.length > 0;
               const quiet = todos.length === 0 && others;
               const todoSection = <Todos pending={todos} onDone={done} quiet={quiet} clear={todos.length === 0 && !others} />;
               return (

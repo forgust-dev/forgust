@@ -939,6 +939,38 @@ pub async fn last_jobs(e: impl PgExecutor<'_>, project_id: i64, sha: &str, branc
     .await
 }
 
+/// The jobs of a pipeline that failed (their latest attempts), but those allowed to: each as
+/// [`last_jobs`] tells it, in the pipeline's order.
+pub async fn failed_jobs(e: impl PgExecutor<'_>, pipeline_id: i64) -> Result<Vec<LastJob>> {
+    sqlx::query_as!(
+        LastJob,
+        r#"SELECT b.id, j.key AS "key!", b.name, b.status, b.allow_failure, b.started_at, b.finished_at,
+                  p.iid AS pipeline_iid, p.status AS pipeline_status, p.created_at AS pipeline_created_at, p.sha,
+                  p.workflow AS "workflow!", p.workflow_file AS "workflow_file!"
+             FROM ci_builds b
+             JOIN ci_pipelines p ON p.id = b.pipeline_id AND p.workflow IS NOT NULL AND p.workflow_file IS NOT NULL
+             LEFT JOIN ci_job_definitions d ON d.id = b.definition_id
+            CROSS JOIN LATERAL (SELECT coalesce(b.spec, d.spec) -> 'forgust_workflow' ->> 'key' AS key) j
+            WHERE b.pipeline_id = $1 AND NOT b.retried AND b.status = 'failed' AND NOT b.allow_failure AND j.key IS NOT NULL
+            ORDER BY b.depth, b.id"#,
+        pipeline_id
+    )
+    .fetch_all(e)
+    .await
+}
+
+/// The commit a branch (or a tag) last had a pipeline for, Forgust's own apart.
+pub async fn newest_sha(e: impl PgExecutor<'_>, project_id: i64, git_ref: &str, tag: bool) -> Result<Option<String>> {
+    sqlx::query_scalar!(
+        "SELECT sha FROM ci_pipelines WHERE project_id = $1 AND ref = $2 AND tag = $3 AND NOT is_system_source(source) ORDER BY id DESC LIMIT 1",
+        project_id,
+        git_ref,
+        tag
+    )
+    .fetch_optional(e)
+    .await
+}
+
 /// The newest pipeline status for `sha`: an MR pipeline of `mr_id` or a branch
 /// pipeline of that commit.
 /// A merge request pipeline already ran (or runs) for this MR at this commit.
@@ -2830,6 +2862,69 @@ pub async fn test_failures(
     .await?
     .into_iter()
     .map(|r| TestFailure { path: r.path, job: r.job, case: r.case })
+    .collect())
+}
+
+/// What tells why a job failed: what stopped it, and the tests its report says fail.
+#[derive(Debug, Clone)]
+pub struct JobFailure {
+    pub build_id: i64,
+    /// Its own steps failed, and it deploys nothing: what it checks is at fault, not the machine it
+    /// ran on, an image to pull, or where it deploys to.
+    pub by_its_steps: bool,
+    /// Its report came and is not read yet: what fails in it is not known.
+    pub unread: bool,
+    /// How many of its tests fail (failed or errored): 0 without a report.
+    pub failed: i64,
+    /// Their names, in the report's order (those it keeps, 200 at most), each with its file (or its
+    /// Go package's, its crate's folder) when the report tells it: the two lists side by side.
+    pub names: Vec<String>,
+    pub paths: Vec<Option<String>>,
+}
+
+/// Why each of these jobs failed.
+pub async fn job_failures(e: impl PgExecutor<'_>, builds: &[i64]) -> Result<Vec<JobFailure>> {
+    Ok(sqlx::query!(
+        r#"SELECT b.id AS "build_id!",
+                  (b.failure_reason = 'script_failure' AND NOT EXISTS (SELECT 1 FROM deployments d WHERE d.build_id = b.id)) IS TRUE AS "by_its_steps!",
+                  (t.build_id IS NULL AND EXISTS (
+                      SELECT 1 FROM ci_job_artifacts a
+                       WHERE a.build_id = b.id AND a.file_type = 'junit' AND (a.expire_at IS NULL OR a.expire_at > now()))) AS "unread!",
+                  coalesce(t.failed + t.errored, 0)::bigint AS "failed!",
+                  coalesce(f.names, '{}') AS "names!", coalesce(f.paths, '{}') AS "paths!: Vec<Option<String>>"
+             FROM ci_builds b
+             LEFT JOIN ci_build_test_reports t ON t.build_id = b.id
+             LEFT JOIN LATERAL (
+                 SELECT array_agg(coalesce(c.value ->> 'name', '') ORDER BY c.n) AS names, array_agg(c.value ->> 'path' ORDER BY c.n) AS paths
+                   FROM jsonb_array_elements(t.failures) WITH ORDINALITY AS c(value, n)
+             ) f ON true
+            WHERE b.id = ANY ($1)"#,
+        builds
+    )
+    .fetch_all(e)
+    .await?
+    .into_iter()
+    .map(|r| JobFailure {
+        build_id: r.build_id,
+        by_its_steps: r.by_its_steps,
+        unread: r.unread,
+        failed: r.failed,
+        names: r.names,
+        paths: r.paths,
+    })
+    .collect())
+}
+
+/// The files holding failing tests of these jobs (by their reports): the job, the file, how many.
+pub async fn failed_files(e: impl PgExecutor<'_>, builds: &[i64]) -> Result<Vec<(i64, String, i64)>> {
+    Ok(sqlx::query!(
+        r#"SELECT build_id, path, failed::bigint AS "failed!" FROM ci_build_test_files WHERE build_id = ANY($1) AND failed > 0 ORDER BY build_id, path"#,
+        builds
+    )
+    .fetch_all(e)
+    .await?
+    .into_iter()
+    .map(|r| (r.build_id, r.path, r.failed))
     .collect())
 }
 

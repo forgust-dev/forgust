@@ -3,11 +3,12 @@ import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import { queryOptions, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Clock3, GitBranch, Play, RotateCcw, Server, ServerOff, Square, Tag, Timer, Plus, X, Shield } from "lucide-react";
 import { api, qs, refLink, timeAgo, type S } from "../../../api/client";
-import { Empty, ErrorBox, Field, FieldGroup, FilterTabs, ListHead, Q, SearchField, useNamed } from "../../../components/ui";
+import { Empty, ErrorBox, Field, FieldGroup, FilterTabs, ListHead, Q, SearchField, awaiting, useNamed } from "../../../components/ui";
 import { Select } from "../../../components/controls";
 import { useCiLive } from "../../../shell/live";
 import { useAct } from "../../../shell/toast";
 import { useConfirmRun } from "../decisions";
+import { BrokenCard, brokenBy } from "../broken";
 import type { Ctx } from "../Project";
 import { PipelineTests } from "./Tests";
 import { MiniPipeline, RETRYABLE, StatusBadge, StatusIcon, duration, isActive } from "./Status";
@@ -378,9 +379,11 @@ export function usePipeline(ctx: Ctx, iid: number | undefined) {
   return useQuery({ ...pipelineQuery(ctx.p.id, iid ?? 0), enabled: iid != null });
 }
 
-/** Title, actions, facts and the Graph / Jobs tabs, shared by both pipeline views. */
+/** Title, actions, facts, the parts it broke and the Graph / Jobs tabs, shared by both pipeline views. */
 export function PipelineHeader({ ctx, p, tab }: { ctx: Ctx; p: S["PipelineDetail"]; tab: "graph" | "jobs" }) {
   const qc = useQueryClient();
+  // its pages waited for it (brokenBy)
+  const broken = useQuery(brokenBy(ctx.p.id, p.iid));
   const run = useAct(() => {
     qc.invalidateQueries({ queryKey: ["pipeline", ctx.p.id] });
     qc.invalidateQueries({ queryKey: ["job", ctx.p.id] });
@@ -486,6 +489,7 @@ export function PipelineHeader({ ctx, p, tab }: { ctx: Ctx; p: S["PipelineDetail
           <strong>This pipeline could not run.</strong> {p.yaml_errors}
         </div>
       )}
+      <BrokenCard web={ctx.web} broken={broken.data} mr={p.merge_request?.state === "opened" ? p.merge_request.iid : undefined} />
       <nav className="tabs" style={{ marginBottom: 4 }}>
         <Link to={`${ctx.web}/-/pipelines/${p.iid}`} className={tab === "graph" ? "active" : ""}>
           Graph
@@ -637,9 +641,10 @@ export function PipelinePage({ ctx, iid }: { ctx: Ctx; iid: number }) {
   const [graph, setGraph] = useState<HTMLDivElement | null>(null);
   const [showCritical, setShowCritical] = useState(false);
   const q = usePipeline(ctx, iid);
+  const broken = useQuery(brokenBy(ctx.p.id, iid));
   usePageTitle(`Pipeline #${iid}`);
   return (
-    <Q q={q}>
+    <Q q={{ isLoading: q.isLoading || awaiting(broken), error: q.error, data: q.data }}>
       {(p) => {
         const live = p.jobs.filter((j) => !j.retried);
         const retried = p.jobs.filter((j) => j.retried);

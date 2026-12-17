@@ -70,7 +70,7 @@ async fn the_server_maps_the_default_branch(pool: sqlx::PgPool) {
 
     // off: no map, and a file is in no block
     let base = format!("/api/v1/projects/{p}/repository/map");
-    assert_eq!(owner.ok_get(&base).await, json!({ "enabled": false, "map": null, "run": null }));
+    assert_eq!(owner.ok_get(&base).await, json!({ "enabled": false, "available": true, "map": null, "run": null }));
     assert!(owner.ok_get(&format!("{base}/block?path=crates/api")).await["block"].is_null());
     assert!(maps_kept(&srv).await.is_empty());
 
@@ -176,7 +176,7 @@ async fn the_server_maps_the_default_branch(pool: sqlx::PgPool) {
     told(&mut events, p);
     owner.ok_put(&settings, json!({ "enabled": false })).await;
     assert_eq!(told(&mut events, p), 1, "turned off: its pages hear it");
-    assert_eq!(owner.ok_get(&base).await, json!({ "enabled": false, "map": null, "run": null }));
+    assert_eq!(owner.ok_get(&base).await, json!({ "enabled": false, "available": true, "map": null, "run": null }));
     assert!(maps_kept(&srv).await.is_empty());
     assert_eq!(srv.audit_events("smart_view_enabled").await.len(), 1);
     assert_eq!(srv.audit_events("smart_view_disabled").await.len(), 1);
@@ -185,6 +185,7 @@ async fn the_server_maps_the_default_branch(pool: sqlx::PgPool) {
     admin.ok_put("/api/v1/admin/smart_view", json!({ "enabled": false, "timeout_secs": 600, "memory_mb": 2048 })).await;
     assert_eq!(owner.ok_get(&settings).await, json!({ "available": false, "enabled": false }));
     assert_eq!(owner.put(&settings, json!({ "enabled": true })).await.0, 409);
+    assert_eq!(owner.ok_get(&base).await["available"], false, "and the page offers no button");
 }
 
 /// A map that cannot be made says why, and the last one made stays shown; a link out of the
@@ -1320,6 +1321,110 @@ async fn each_block_has_its_jobs_last_run(pool: sqlx::PgPool) {
     assert_eq!(now["commit"], landed.as_str());
     let api = runs(&now).into_iter().find(|r| r.0 == "api");
     assert_eq!(api, Some(run("api", &parent, "failed", &[("api/test", "test", "failed")])), "{now}");
+}
+
+/// The parts that are broken now, with who to ask: by the tests that fail in their files, or by a
+/// job of their own, at its last run on the branch. Told on the Smart View's page, on the pipeline
+/// while nothing ran after it, and at the top of the work of who knows the part.
+#[sqlx::test(migrator = "forgust_db::MIGRATOR")]
+async fn the_parts_that_are_broken_are_told_with_who_to_ask(pool: sqlx::PgPool) {
+    let srv = TestServer::start(pool).await;
+    let owner = srv.user("olivia", false).await;
+    let frank = srv.user("frank", false).await;
+    let (org, _sub, p) = org_project(&owner).await;
+    owner.ok_post(&format!("/api/v1/groups/{org}/members"), json!({ "username": "frank", "access_level": "developer" })).await;
+    let work = srv.work_dir("broken");
+    must(git(&work, &["init", "-q", "-b", "main"]).await);
+    let files = [
+        ("CODEOWNERS", "/worker/ @nobody @frank\n"),
+        ("Cargo.toml", "[workspace]\nmembers = [\"crates/*\"]\n"),
+        ("crates/api/Cargo.toml", "[package]\nname = \"api\"\n"),
+        ("crates/api/src/main.rs", "fn main() {}\n"),
+        ("crates/core/Cargo.toml", "[package]\nname = \"core\"\n"),
+        ("crates/core/src/lib.rs", "pub fn run() {}\n"),
+        ("worker/go.mod", "module gitlab.com/acme/worker\n\ngo 1.23\n"),
+        ("worker/orders/retry.go", "package orders\n"),
+        ("worker/orders/retry_test.go", "package orders\n"),
+        (
+            ".forgust/workflows/ci.yml",
+            "on: { push: { branches: [main] }, merge_request: {} }\ndefaults: { image: alpine }\njobs:\n  \
+             crates:\n    paths: [\"crates/**\"]\n    steps: [{ run: cargo test }]\n  \
+             core:\n    paths: [\"crates/core/**\"]\n    steps: [{ run: cargo test -p core }]\n  \
+             worker:\n    paths: [\"worker/**\"]\n    steps: [{ run: gotestsum }]\n    artifacts: { when: always, reports: { junit: worker/report.xml } }\n",
+        ),
+    ];
+    let path = "acme/platform/api";
+    push_files(&srv, &work, "olivia", path, "main", &files, "first").await;
+    let base = format!("/api/v1/projects/{p}");
+    let broken = format!("{base}/repository/map/broken");
+    let none = json!({ "blocks": [], "more": 0 });
+    assert_eq!(owner.ok_get(&broken).await, none, "the Smart View is off");
+    owner.ok_put(&format!("{base}/smart_view"), json!({ "enabled": true })).await;
+    wait_jobs(&srv.state).await;
+    assert_eq!(owner.ok_get(&broken).await, none, "nothing has run");
+
+    // a job of both crates fails, and tells of neither; the core's own does; the worker's by its test
+    let report = br#"<testsuites><testsuite name="gitlab.com/acme/worker/orders" tests="2" failures="1">
+<testcase classname="gitlab.com/acme/worker/orders" name="TestRetry"/>
+<testcase classname="gitlab.com/acme/worker/orders" name="TestRetryBackoff"><failure message="Failed">backoff 2s, want 4s</failure></testcase></testsuite></testsuites>"#;
+    let mut runner = project_runner_of(&srv, &owner, p, &[], true).await;
+    for _ in 0..3 {
+        let job = runner.next().await;
+        let reports: &[(&str, &[u8])] = if job.job.name == "worker" { &[("junit", report)] } else { &[] };
+        job.complete(&srv, reports, Outcome::Failed).await;
+    }
+    wait_jobs(&srv.state).await;
+    // (block, job, pipeline, tests failing, the first of them, who to ask)
+    let told = |v: &Value| -> Vec<Value> {
+        let one = |b: &Value| json!([b["block"]["id"], b["job"], b["pipeline_iid"], b["tests"], b["first"], b["ask"]["username"]]);
+        let mut all: Vec<Value> = v["blocks"].as_array().unwrap_or_else(|| panic!("{v}")).iter().map(one).collect();
+        all.sort_by_key(Value::to_string);
+        all
+    };
+    let core = json!(["core", "core", 1, 0, [], null]);
+    let worker = json!(["worker", "worker", 1, 1, ["TestRetryBackoff"], "frank"]);
+    let now = owner.ok_get(&broken).await;
+    assert_eq!(told(&now), [core.clone(), worker.clone()], "Ada, who wrote it, has no account: {now}");
+    assert!(now["blocks"][0]["at"].is_string() && now["blocks"][0]["job_id"].is_number(), "{now}");
+    let of_pipeline = |iid: i64| format!("{base}/pipelines/{iid}/broken_blocks");
+    assert_eq!(owner.ok_get(&of_pipeline(1)).await, now);
+    // who knows the part is not told to ask anyone, and finds it on their own page
+    let franks = frank.ok_get(&broken).await;
+    assert_eq!(told(&franks)[1], json!(["worker", "worker", 1, 1, ["TestRetryBackoff"], null]), "{franks}");
+    let mine = frank.ok_get("/api/v1/user/broken_blocks").await;
+    assert_eq!(mine.as_array().unwrap().len(), 1, "{mine}");
+    assert_eq!((&mine[0]["project_path"], &mine[0]["broken"]["block"]["id"]), (&json!(path), &json!("worker")));
+    assert_eq!(owner.ok_get("/api/v1/user/broken_blocks").await, json!([]), "named for none, and wrote none");
+
+    // a merge request's pipeline tells by itself; the branch is as it was
+    must(git(&work, &["checkout", "-q", "-b", "core"]).await);
+    push_files(&srv, &work, "olivia", path, "core", &[("crates/core/src/lib.rs", "pub fn run() { }\n")], "core").await;
+    owner.ok_post(&format!("{base}/merge_requests"), json!({ "source_branch": "core", "title": "Core" })).await;
+    wait_jobs(&srv.state).await;
+    for _ in 0..2 {
+        let job = runner.next().await;
+        let outcome = if job.job.name == "core" { Outcome::Failed } else { Outcome::Success };
+        job.complete(&srv, &[], outcome).await;
+    }
+    assert_eq!(told(&owner.ok_get(&of_pipeline(2)).await), [json!(["core", "core", 2, 0, [], null])]);
+    assert_eq!(told(&owner.ok_get(&broken).await), [core.clone(), worker]);
+
+    // the worker fixed: its job passes, and nothing says it broken any more, its old pipeline included
+    must(git(&work, &["checkout", "-q", "main"]).await);
+    push_files(&srv, &work, "olivia", path, "main", &[("worker/orders/retry.go", "package orders // fixed\n")], "fixed").await;
+    let job = runner.next().await;
+    assert_eq!(job.job.name, "worker");
+    job.complete(&srv, &[], Outcome::Success).await;
+    let left = [core];
+    assert_eq!(told(&owner.ok_get(&broken).await), left);
+    assert_eq!(told(&owner.ok_get(&of_pipeline(1)).await), left, "the core has not run since");
+    assert_eq!(owner.ok_get(&of_pipeline(3)).await, none);
+    assert_eq!(frank.ok_get("/api/v1/user/broken_blocks").await, json!([]));
+
+    // who cannot read the code sees none of it
+    let other = srv.user("mallory", false).await;
+    assert_eq!((other.get(&broken).await.0, other.get(&of_pipeline(1)).await.0), (404, 404));
+    assert_eq!(owner.get(&of_pipeline(99)).await.0, 404);
 }
 
 /// Cancel the jobs named `names` (all when none) of the commit's pipelines on `git_ref` that have

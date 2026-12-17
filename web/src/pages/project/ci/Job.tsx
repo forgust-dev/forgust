@@ -4,7 +4,7 @@ import { keepPreviousData, queryOptions, useQuery, useQueryClient, useSuspenseQu
 import { useWindowVirtualizer } from "@tanstack/react-virtual";
 import { ArrowDownToLine, ChevronDown, ChevronRight, Download, FileText, Play, RotateCcw, Square, FolderOpen } from "lucide-react";
 import { api, bytes, plural, timeAgo, timeUntil, type S } from "../../../api/client";
-import { Q, SPINNER_DELAY } from "../../../components/ui";
+import { Q, SPINNER_DELAY, awaiting } from "../../../components/ui";
 import { useProjectEvents } from "../../../shell/live";
 import { useAct } from "../../../shell/toast";
 import { usePref } from "../../../shell/theme";
@@ -14,6 +14,7 @@ import { RETRYABLE, StatusBadge, StatusIcon, duration, isActive } from "./Status
 import { PHASE } from "./phases";
 import { PipelineHeader, pipelineQuery, usePipeline } from "./Pipelines";
 import { useConfirmRun } from "../decisions";
+import { brokenBy } from "../broken";
 import { usePageTitle } from "../../../shell/title";
 
 const jobQuery = (pid: number, jobId: number) => queryOptions({ queryKey: ["job", pid, jobId], queryFn: () => api.get<S["JobDetail"]>(`/projects/${pid}/jobs/${jobId}`) });
@@ -42,7 +43,7 @@ function useJobReady(pid: number, jobId: number) {
         const kept = qc.getQueryData(logStartQuery(pid, jobId).queryKey);
         const start = kept?.complete && !kept.more ? kept : qc.fetchQuery({ ...logStartQuery(pid, jobId), staleTime: 0 }).catch(() => null);
         // the pipeline as soon as the job names it, not after the log
-        const job = qc.fetchQuery(jobQuery(pid, jobId)).then((j) => qc.fetchQuery(pipelineQuery(pid, j.pipeline_iid)));
+        const job = qc.fetchQuery(jobQuery(pid, jobId)).then((j) => Promise.all([qc.fetchQuery(pipelineQuery(pid, j.pipeline_iid)), qc.prefetchQuery(brokenBy(pid, j.pipeline_iid))]));
         await Promise.all([job, start]);
       })().catch(() => {
         // the page says what went wrong, as it did without waiting
@@ -374,6 +375,7 @@ export function JobPage({ ctx, jobId }: { ctx: Ctx; jobId: number }) {
   usePageTitle(q.data?.id === jobId ? `${q.data.name} · Job #${jobId}` : null);
   // status changes: through usePipeline's live updates (the "job" queries too)
   const pipeline = usePipeline(ctx, q.data?.pipeline_iid);
+  const broken = useQuery({ ...brokenBy(ctx.p.id, q.data?.pipeline_iid ?? 0), enabled: !!q.data });
   const trace = useTrace(ctx.p.id, jobId, q.data?.status);
   // a job opened from further down: its pane starts at its top, as a page of its own would
   const pane = useRef<HTMLElement>(null);
@@ -406,7 +408,7 @@ export function JobPage({ ctx, jobId }: { ctx: Ctx; jobId: number }) {
         const log = trace.job === j.id ? trace : { job: j.id, text: "", complete: false, loaded: false };
         return (
           <div className="stack" style={{ gap: 18 }}>
-            {pipeline.data && <PipelineHeader ctx={ctx} p={pipeline.data} tab="jobs" />}
+            {pipeline.data && !awaiting(broken) && <PipelineHeader ctx={ctx} p={pipeline.data} tab="jobs" />}
             <div className="jobs-split">
               {pipeline.data && <JobList ctx={ctx} p={pipeline.data} current={jobId} />}
               <section ref={pane} className="job-pane" aria-label={`Job ${j.name}`}>

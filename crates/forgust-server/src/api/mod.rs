@@ -8,6 +8,7 @@ pub mod auth;
 pub mod avatars;
 pub mod awards;
 pub mod bot;
+pub mod broken;
 pub mod ci;
 pub mod code_nav;
 pub mod coverage;
@@ -101,6 +102,7 @@ pub fn router() -> Router<AppState> {
         .route("/user/starred", get(user::starred))
         .route("/user/project_states", get(user::my_project_states))
         .route("/user/work", get(user::work))
+        .route("/user/broken_blocks", get(broken::yours))
         .route("/user/todos", get(user::todos))
         .route("/user/todos/done", post(user::todos_done))
         .route("/user/todos/{id}/done", post(user::todo_done))
@@ -257,6 +259,7 @@ pub fn router() -> Router<AppState> {
         .route("/search", get(search::search))
         .route("/search/code", get(search::code))
         .route("/search/code/languages", get(search::code_languages))
+        .route("/projects/{id}/pipelines/{iid}/broken_blocks", get(broken::of_pipeline))
         .route("/projects/{id}/pipelines/{iid}/test_report", get(tests::pipeline_tests))
         .route("/projects/{id}/pipelines/{iid}/test_cases", get(tests::pipeline_test_cases))
         .route("/projects/{id}/merge_requests/{iid}/test_summary", get(tests::mr_tests))
@@ -287,6 +290,7 @@ pub fn router() -> Router<AppState> {
         .route("/projects/{id}/repository/files", get(repo::files))
         .route("/projects/{id}/repository/map", get(smart_view::map))
         .route("/projects/{id}/repository/map/block", get(smart_view::path_block))
+        .route("/projects/{id}/repository/map/broken", get(broken::of_map))
         .route("/projects/{id}/repository/map/ci", get(smart_view::map_ci))
         .route("/projects/{id}/repository/map/history", get(smart_view::history))
         .route("/projects/{id}/markdown", post(repo::markdown))

@@ -13,6 +13,7 @@ import { ColumnChart, Distribution, Gantt, LineChart, Timeline, percent, span } 
 import * as charts from "../components/charts";
 import { ActivityCard, InstallCard } from "./project/Overview";
 import { BlockFaces, BlockName, ChipName } from "./project/blockMark";
+import { BrokenBand, BrokenCard, type Broken } from "./project/broken";
 import { Ask, MapCard } from "./project/MrSmartCard";
 import { MrSays } from "./project/MrSmartMap";
 import { readSmart } from "./project/mrSmart";
@@ -121,6 +122,12 @@ const SHOP_API = block("api", "Shop API", "rust", ["Bob Nguyen", "Alice Martin"]
 const SHOP_WEB = block("web", "Storefront", "node", ["Carol Diaz"], { role: "web", languages: [{ name: "TypeScript", files: 12 }] });
 const SHOP_WORKER = block("worker", "Order worker", "go", ["Dave Okafor"]);
 const SHOP_MAIL = block("mail", "mail", "service", [], { role: "mail" });
+/** Two of them broken: one by its tests, whoever looks is not who knows it; one by a job that tells
+ *  of no test. */
+const SHOP_BROKEN: Broken[] = [
+  { block: SHOP_WORKER, job: "worker-test", job_id: 1, pipeline_iid: 26, at: "2026-11-23T00:00:00Z", tests: 1, first: ["TestRetryBackoff"], ask: { id: 2, username: "dave", name: "Dave Okafor" } },
+  { block: SHOP_WEB, job: "web-build", job_id: 2, pipeline_iid: 26, at: "2026-11-23T00:00:00Z", tests: 0, first: [], ask: null },
+];
 /** A merge request that takes a route away, drops a table, and ties a block to another one. */
 const MR_SMART = readSmart(
   { state: "opened", source_branch: "refunds", approvals: [], reviewers: [] },
@@ -480,7 +487,7 @@ export function UiKit() {
         </div>
       </Section>
 
-      <Section title="Blocks of the Smart View" description="A block, wherever a page names one: its logo and its name (BlockName), in a chip where it stands by itself (.block-chip), with the faces of who knows it (BlockFaces). A merge request's page draws what it changes and what that reaches (MapCard): amber may break or deletes, green comes, red goes, grey is fine. Over the Smart View it is one sentence (MrSays), whose chips say the same by their edge and choose their block. When a check sees nothing but the Smart View does, the merge box's ring is whole and amber (Ring, care).">
+      <Section title="Blocks of the Smart View" description="A block, wherever a page names one: its logo and its name (BlockName), in a chip where it stands by itself (.block-chip), with the faces of who knows it (BlockFaces). A merge request's page draws what it changes and what that reaches (MapCard): amber may break or deletes, green comes, red goes, grey is fine. Over the Smart View it is one sentence (MrSays), whose chips say the same by their edge and choose their block. When a check sees nothing but the Smart View does, the merge box's ring is whole and amber (Ring, care). One that is broken now says by what, the same everywhere (project/broken.tsx): on the pipeline and the job that broke it, with who to ask (BrokenCard, its logo in a tile, BlockTile); across the card that is about it, in a band (BrokenBand).">
         <div className="ui-kit-rows">
           <div className="ui-kit-row">
             <BlockName b={SHOP_API} to="#ui" />
@@ -514,6 +521,14 @@ export function UiKit() {
             select={() => {}}
             close={() => {}}
           />
+          <BrokenCard web="#ui" broken={{ blocks: SHOP_BROKEN, more: 0 }} />
+          <div className="card">
+            <div className="card-head">
+              <strong>Order worker</strong>
+            </div>
+            <BrokenBand web="#ui" b={SHOP_BROKEN[0]} />
+            <div className="card-body">Whatever the card says of it.</div>
+          </div>
           <MapCard s={MR_SMART} to={() => "#ui"} ask={() => <Ask who={[{ id: 1, username: "carol", name: "Carol Diaz" }]} waited={[]} onAsk={() => {}} />} />
         </div>
       </Section>
