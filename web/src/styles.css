@@ -4358,7 +4358,9 @@ kbd {
 .diff-line.pair .half.del .n {
   background: var(--del-num);
 }
+/* as high as the line beside it, not an empty state's box (.empty) */
 .diff-line.pair .half.empty {
+  padding: 0;
   background: var(--bg-subtle);
 }
 .diff-line.pair .n {

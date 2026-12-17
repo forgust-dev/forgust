@@ -634,6 +634,30 @@ test("the Smart View maps the code into blocks and tells what each needs", async
       await expect(card("image")).toHaveClass(/\bdim\b/);
       await page.goto(`${web}/-/smart_view?mr=${mr.iid}&block=image`);
       await expect(does("image")).toContainText(`Approved by @${pat}`);
+
+      // an assay.toml that cannot be read, pushed while the page is open: what merging it does is
+      // said in the merge box, in the drawing's place with what to fix, and over the map, whose own
+      // the project keeps
+      const write = (n: number, content: string) => push(n, [{ action: "update", file_path: "assay.toml", content }]);
+      await page.goto(`${web}/-/merge_requests/${mr.iid}`);
+      await expect(drawn.locator(".map-fact")).toHaveText(["Changes 9 APIs"]);
+      await mapped(await write(3, `${assayToml}\n[rules]\n`), mr.iid);
+      await expect(box.getByRole("heading")).toHaveText("Breaks the Smart View");
+      await expect(box).toContainText("Does not block the merge");
+      await expect(drawn.locator(".map-fact")).toHaveText(["Breaks the Smart View"]);
+      const why = "assay.toml has an error, so nothing is mapped until it is fixed: unknown field rules";
+      await expect(drawn).toContainText(why);
+      await drawn.getByRole("link", { name: "Smart View", exact: true }).click();
+      await expect(says).toContainText("Breaks the Smart View");
+      await expect(page.getByRole("alert")).toContainText(why);
+      await says.getByRole("button", { name: "Show the whole map" }).click();
+      await expect(page.getByText("6 blocks · 4 links · 8 files in no block")).toBeVisible();
+      // gone once it reads again
+      await page.goto(`${web}/-/merge_requests/${mr.iid}`);
+      await expect(box.getByRole("heading")).toHaveText("Breaks the Smart View");
+      await mapped(await write(4, assayToml), mr.iid);
+      await expect(box.getByRole("heading")).toHaveText("May break Dockerimage");
+      await expect(drawn).not.toContainText("assay.toml has an error");
     }
   } finally {
     await asPat?.dispose();

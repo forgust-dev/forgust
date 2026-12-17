@@ -92,7 +92,7 @@ const compared = (mb: S["MrBlocks"]) => !!mb.changes && mb.changes.contracts.len
  *  else changes of it (a comment). */
 export function useMrSmart(ctx: Ctx, m: S["MrDetail"] | undefined): MrSmart | undefined {
   const mb = useMrBlocks(ctx, m?.iid).data;
-  return useMemo(() => (m && mb ? readSmart(m, mb, mb.map) : undefined), [mb, m?.state, m?.source_branch, m?.approvals, m?.reviewers]);
+  return useMemo(() => (m && mb ? readSmart(m, mb, mb.map) : undefined), [mb, m?.state, m?.approvals, m?.reviewers]);
 }
 
 /** What each open merge request of a list does to the blocks, by its number: nothing of those the
@@ -116,7 +116,7 @@ export function useMrLines(ctx: Ctx, list: S["MrListItem"][] | undefined) {
     return new Map(
       (q.data ?? []).flatMap((l): [number, MrSmart][] => {
         const m = of.get(l.iid);
-        return m ? [[l.iid, readSmart({ ...m, approvals: l.approved_by.map((username) => ({ username })) }, l.blocks, { ref: "", blocks: l.others })]] : [];
+        return m ? [[l.iid, readSmart({ ...m, approvals: l.approved_by.map((username) => ({ username })) }, l.blocks, { blocks: l.others })]] : [];
       }),
     );
   }, [q.data, list]);

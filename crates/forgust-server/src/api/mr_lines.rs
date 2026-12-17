@@ -45,6 +45,14 @@ pub struct Told {
     pub size: u32,
 }
 
+impl Told {
+    /// Whether there is a line to write of it: the blocks it changes, or the map it breaks.
+    fn says_something(&self) -> bool {
+        let b = &self.blocks;
+        !b.blocks.is_empty() || b.changes.is_some() || b.config_error.is_some()
+    }
+}
+
 #[derive(Deserialize)]
 pub struct LinesQuery {
     iids: String,
@@ -90,7 +98,7 @@ pub async fn show(
     let mut lines = Vec::new();
     for (m, told) in read {
         let told = match told {
-            Ok(Some(t)) if !t.blocks.blocks.is_empty() || t.blocks.changes.is_some() => t,
+            Ok(Some(t)) if t.says_something() => t,
             Ok(_) => continue,
             // one that cannot be read (its base gone) is one line less: its own page says why
             Err(e) => {
@@ -133,10 +141,6 @@ async fn told(
         };
         let map = own.as_deref().or(base.as_deref()).ok_or_else(|| anyhow::anyhow!("its map went while it was read"))?;
         let mut blocks = changed_blocks(state, p, mr, diff, map, base.as_deref()).await?;
-        // its assay.toml does not read: no block went for that
-        if map.map.config_error.is_some() {
-            (blocks.changes, blocks.readers) = (None, Vec::new());
-        }
         let mut others = named(&blocks, map, base.as_deref());
         // who reviewed a block's changes is read with the default branch's map alone
         if let Some(base) = &base {

@@ -1,4 +1,5 @@
 import type { ReactNode } from "react";
+import { Link } from "react-router-dom";
 import type { S } from "../../api/client";
 
 /** What a contract's types are called: an OpenAPI description's schemas; a `.proto`'s messages
@@ -20,3 +21,11 @@ export const andSome = (items: ReactNode[], max: number, more = 0) => {
   const others = Math.max(0, items.length - max) + more;
   return andList(others ? [...items.slice(0, max), `${others} more`] : items);
 };
+
+/** Why there is no map: what is wrong in its assay.toml (`file`), as the server says it. */
+export const NoMap = ({ why, file }: { why: string; file: string }) => (
+  <>
+    <Link to={file}>assay.toml</Link> has an error, so nothing is mapped until it is fixed:{" "}
+    {why.replace(/^assay\.toml: /, "").split("`").map((words, i) => (i % 2 ? <code key={i}>{words}</code> : words))}
+  </>
+);
