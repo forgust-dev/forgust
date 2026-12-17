@@ -123,12 +123,25 @@ impl Agent {
         env: &[(String, String)],
         timeout: Option<Duration>,
     ) -> (Ran, files::Written) {
+        self.with_step_files(files, section, env, |agent, env| agent.script(n, section, script, shell, dir, env, timeout))
+    }
+
+    /// Run something with step files of its own (`files`: their number),
+    /// their variables added to `env`: how it ended, and what it wrote, to
+    /// apply (its summary is shown already).
+    pub(crate) fn with_step_files(
+        &mut self,
+        files: usize,
+        section: &str,
+        env: &[(String, String)],
+        run: impl FnOnce(&mut Self, &[(String, String)]) -> Ran,
+    ) -> (Ran, files::Written) {
         let step_files = match files::StepFiles::create(&files::base_dir(), files, self.owner()) {
             Ok(f) => f,
             Err(e) => return (Ran::Invalid(format!("can't make its step files: {e}")), files::Written::default()),
         };
         let env: Vec<(String, String)> = env.iter().cloned().chain(step_files.env()).collect();
-        let ran = self.script(n, section, script, shell, dir, &env, timeout);
+        let ran = run(self, &env);
         let mut written = step_files.read();
         if let Some((text, cut)) = written.summary.take() {
             self.show_summary(section, &text, cut);

@@ -171,6 +171,7 @@ jobs:
       FORGUST_TEST_ENGINE_CLI: ${{ matrix.engine }}
       FORGUST_TEST_GIT_IMAGE: docker.io/library/buildpack-deps:trixie-scm
       FORGUST_TEST_SERVICE_IMAGE: docker.io/valkey/valkey:9.2.0-alpine
+      FORGUST_TEST_ALPINE_IMAGE: docker.io/library/alpine:3.22
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         if: env.RUN == 'true'
@@ -181,6 +182,11 @@ jobs:
         with:
           shared-key: test
           save-if: false
+      - name: Node for JavaScript actions, as the runner's image ships it
+        if: env.RUN == 'true'
+        run: |
+          docker buildx build -q -f crates/forgust-runner/Dockerfile --target node-dir --output "type=local,dest=$RUNNER_TEMP/node" .
+          echo "FORGUST_TEST_NODE_DIR=$RUNNER_TEMP/node" >> "$GITHUB_ENV"
       - name: Rootless Podman's socket
         if: env.RUN == 'true' && matrix.engine == 'podman'
         run: |
@@ -190,7 +196,7 @@ jobs:
         if: env.RUN == 'true'
         run: |
           pull() { for i in 1 2 3 4; do "$FORGUST_TEST_ENGINE_CLI" pull -q "$1" && return; sleep 15; done; return 1; }
-          pull "$FORGUST_TEST_GIT_IMAGE" && pull "$FORGUST_TEST_SERVICE_IMAGE"
+          pull "$FORGUST_TEST_GIT_IMAGE" && pull "$FORGUST_TEST_SERVICE_IMAGE" && pull "$FORGUST_TEST_ALPINE_IMAGE"
       - name: Jobs in ${{ matrix.engine }}
         if: env.RUN == 'true'
         run: cargo test -p forgust-server --test m29_docker_executor -- --nocapture

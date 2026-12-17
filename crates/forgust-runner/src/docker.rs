@@ -598,8 +598,9 @@ impl Inner {
             typ: Some(MountType::VOLUME),
             ..Default::default()
         }];
-        if let Some(node) = self.node_volume(&job.image.name, log).await {
-            mounts.push(node_mount(&node, true));
+        let node_volume = self.node_volume(&job.image.name, log).await;
+        if let Some(node) = &node_volume {
+            mounts.push(node_mount(node, true));
         }
         let body = ContainerCreateBody {
             user: image_user.as_ref().map(|_| "0:0".to_string()),
@@ -652,7 +653,7 @@ impl Inner {
             .await
             .map_err(|e| system(format!("starting the job's container: {e}")))?;
 
-        let start = ToAgent::Start(AgentJob {
+        let start = ToAgent::Start(Box::new(AgentJob {
             workspace: agent::WORKSPACE.into(),
             env: job.env.clone(),
             runtime_env: job.runtime_env.clone(),
@@ -661,7 +662,10 @@ impl Inner {
             steps: job.steps.clone(),
             outputs: job.outputs.clone(),
             needs: job.needs.clone(),
-        });
+            node: node_volume
+                .and(self.node.as_ref())
+                .map(|n| agent::AgentNode { dir: agent::NODE_PATH.into(), version: n.version.clone() }),
+        }));
         let (to_agent, stdin_rx) = tokio::sync::mpsc::channel::<ToStdin>(8);
         let writer = tokio::spawn(stdin_writer(input, stdin_rx));
         to_agent.send(ToStdin::Line(start)).await.map_err(|_| system("the step agent went away before its job"))?;

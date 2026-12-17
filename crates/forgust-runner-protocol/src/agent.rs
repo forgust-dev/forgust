@@ -59,7 +59,7 @@ pub const FRAME_MAX: usize = 1 << 20;
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum ToAgent {
-    Start(AgentJob),
+    Start(Box<AgentJob>),
     /// Stop the running step; then only `when: always` steps run.
     Cancel,
     /// `len` raw bytes of a tar follow this line.
@@ -127,6 +127,20 @@ pub struct AgentJob {
     /// The jobs it needs: what `needs.<job>` reads.
     #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
     pub needs: std::collections::BTreeMap<String, crate::job::Need>,
+    /// The Node that runs JavaScript actions, when the executor gave the
+    /// job one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub node: Option<AgentNode>,
+}
+
+/// The runner's Node in the job: a folder with `glibc/bin/node` and
+/// `musl/bin/node` (ADR-0029 amendment 9).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AgentNode {
+    /// [`NODE_PATH`] for the Docker executor.
+    pub dir: String,
+    /// `24.24.0`: actions written for a newer Node are refused.
+    pub version: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

@@ -142,9 +142,7 @@ impl Agent {
                     Runs::Composite { steps, outputs } => {
                         self.composite(n, section, id, found, a, (steps, outputs), given, env, deadline, depth)
                     }
-                    Runs::Node(js) => {
-                        Err(Ran::Invalid(format!("JavaScript actions (`runs.using: node{}`) run in a later version", js.version)))
-                    }
+                    Runs::Node(js) => self.javascript(n, section, id, found, a, js, given, env, deadline),
                 }
             }
         }

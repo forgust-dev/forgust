@@ -16,6 +16,7 @@ mod action;
 mod commands;
 mod composite;
 mod files;
+mod js;
 mod mask;
 mod step;
 mod transfer;
@@ -91,7 +92,7 @@ fn read_input(tx: mpsc::Sender<Ev>) {
             continue;
         }
         let ev = match serde_json::from_str::<ToAgent>(&line) {
-            Ok(ToAgent::Start(job)) => Ev::Start(Box::new(job)),
+            Ok(ToAgent::Start(job)) => Ev::Start(job),
             Ok(ToAgent::Cancel) => Ev::Cancel,
             Ok(ToAgent::Data { len }) => {
                 let mut data = vec![0; len];

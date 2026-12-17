@@ -61,6 +61,10 @@ RUN set -eu; \
     echo "$NODE_VERSION" > /node/VERSION; \
     rm glibc.tar.xz musl.tar.xz
 
+# Node alone, for the runner's tests (`--target node-dir --output type=local`)
+FROM scratch AS node-dir
+COPY --from=node /node /
+
 FROM alpine:3.25@sha256:69447917796609cfd4bc55d0e4989e311549510ca3c5ee4eb768e25dce5f78bc
 # the system's authorities: self-hosted instances often use an internal CA
 RUN apk upgrade --no-cache \

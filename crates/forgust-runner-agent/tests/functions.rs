@@ -1,5 +1,5 @@
-//! The agent running action steps (`func.yml` functions, composite GitHub
-//! actions), as a process fed
+//! The agent running action steps (`func.yml` functions, composite and
+//! JavaScript GitHub actions), as a process fed
 //! by a stand-in runner: no container, the workspace and the functions in a
 //! temporary folder.
 
@@ -9,7 +9,7 @@ use std::path::Path;
 use std::process::{Command, Stdio};
 use std::time::Duration;
 
-use forgust_runner_protocol::agent::{AgentFrame, AgentJob, Decoder, FetchKind, FromAgent, ToAgent};
+use forgust_runner_protocol::agent::{AgentFrame, AgentJob, AgentNode, Decoder, FetchKind, FromAgent, ToAgent};
 use forgust_runner_protocol::job::{Action, ActionSource, EnvVar, Shell, Step, StepKind, StepVar, Text, When};
 use forgust_runner_protocol::message::Outcome;
 
@@ -95,11 +95,20 @@ struct Setup<'a> {
     caches: HashMap<String, Option<Vec<u8>>>,
     /// The key the runner names for a restore step's cache (a fallback's).
     cache_keys: HashMap<String, String>,
+    /// The runner's Node, where the agent finds it ([`node_dir`]).
+    node: Option<std::path::PathBuf>,
 }
 
 impl<'a> Setup<'a> {
     fn new(steps: Vec<Step>) -> Self {
-        Self { steps, env: vec![], fetch: Box::new(|_, _, _| Reply::Nothing), caches: HashMap::new(), cache_keys: HashMap::new() }
+        Self {
+            steps,
+            env: vec![],
+            fetch: Box::new(|_, _, _| Reply::Nothing),
+            caches: HashMap::new(),
+            cache_keys: HashMap::new(),
+            node: None,
+        }
     }
 }
 
@@ -148,6 +157,8 @@ fn run_with(dir: &Path, mut setup: Setup<'_>) -> Ran {
         steps: setup.steps,
         outputs: vec![],
         needs: Default::default(),
+        // no Node unless the test gives one
+        node: setup.node.take().map(|d| AgentNode { dir: d.display().to_string(), version: "24.0.0".into() }),
         // this harness reads tars from stdout
     };
     // one writer, in order: a late answer holds back what comes after it, as one runner's pipe does
@@ -176,7 +187,7 @@ fn run_with(dir: &Path, mut setup: Setup<'_>) -> Ran {
         tx.send(Out::Bytes(tar)).unwrap();
         tx.send(Out::Line(ToAgent::DataEnd)).unwrap();
     };
-    tx.send(Out::Line(ToAgent::Start(job))).unwrap();
+    tx.send(Out::Line(ToAgent::Start(Box::new(job)))).unwrap();
     let mut decoder = Decoder::default();
     let mut ran = Ran { log: String::new(), events: vec![] };
     let mut buf = vec![0; 64 * 1024];
@@ -385,7 +396,7 @@ fn what_goes_wrong_is_said() {
     }
     assert!(ran.log.contains("input `who` is required"), "{}", ran.log);
     assert!(ran.log.contains("input `nope`: this function takes times, who"), "{}", ran.log);
-    assert!(ran.log.contains("JavaScript actions (`runs.using: node24`) run in a later version"), "{}", ran.log);
+    assert!(ran.log.contains("this runner has no Node for JavaScript actions"), "{}", ran.log);
     assert!(ran.log.contains("`r.example/f/x:1` couldn't be fetched"), "{}", ran.log);
 }
 
@@ -829,4 +840,82 @@ fn a_cancel_during_a_fetch_leaves_nothing_for_a_later_transfer() {
     assert_eq!(ran.ended("cache"), Outcome::Success, "{}", ran.log);
     assert_eq!(std::fs::read_to_string(dir.path().join("ws/deps/x")).unwrap(), "from-the-cache\n");
     assert!(!dir.path().join("ws/stray").exists() && !ran.log.contains("late-ran"), "{}", ran.log);
+}
+
+/// A Node folder as the runner's (`<build>/bin/node`) around
+/// this machine's `node`, or `FORGUST_TEST_NODE`: None without one.
+fn node_dir(dir: &Path) -> Option<std::path::PathBuf> {
+    let node = std::env::var_os("FORGUST_TEST_NODE")
+        .map(std::path::PathBuf::from)
+        .or_else(|| std::env::split_paths(&std::env::var_os("PATH")?).map(|d| d.join("node")).find(|p| p.is_file()))?;
+    let d = dir.join("node");
+    // whichever C library this machine has: the agent picks by its loader
+    for build in ["glibc", "musl"] {
+        std::fs::create_dir_all(d.join(build).join("bin")).unwrap();
+        std::os::unix::fs::symlink(&node, d.join(build).join("bin/node")).unwrap();
+    }
+    Some(d)
+}
+
+const GREET_JS: &str = r#"
+inputs:
+  who: { required: true }
+  greeting: { default: "hello from ${{ github.action }}" }
+runs: { using: node20, main: dist/index.js }
+"#;
+
+const GREET_JS_MAIN: &str = r#"
+const fs = require('fs');
+console.log(`${process.env.INPUT_GREETING} to ${process.env.INPUT_WHO} in ${process.cwd()}`);
+fs.appendFileSync(process.env.GITHUB_OUTPUT, `said=hi ${process.env.INPUT_WHO}\n`);
+fs.appendFileSync(process.env.GITHUB_ENV, 'FROM_JS=set by js\n');
+console.log('::add-mask::s3cr3t-value');
+console.log('the secret is s3cr3t-value');
+if (process.env.INPUT_EXTRA) console.log(`extra ${process.env.INPUT_EXTRA}`);
+if (process.env.INPUT_WHO === 'nobody') process.exit(3);
+"#;
+
+#[test]
+fn a_javascript_action_runs_on_the_runner_s_node() {
+    let dir = tempfile::tempdir().unwrap();
+    let Some(node) = node_dir(dir.path()) else {
+        eprintln!("skipped: no `node` here (or FORGUST_TEST_NODE)");
+        return;
+    };
+    write(&dir.path().join("ws/js/action.yml"), GREET_JS);
+    write(&dir.path().join("ws/js/dist/index.js"), GREET_JS_MAIN);
+    write(&dir.path().join("ws/new/action.yml"), "runs: {using: node99, main: i.js}");
+    let mut fails = action("fails", ActionSource::Local { path: "js".into() }, &[("who", "nobody")]);
+    fails.continue_on_error = true;
+    let mut too_new = action("too_new", ActionSource::Local { path: "new".into() }, &[]);
+    too_new.continue_on_error = true;
+    let mut setup = Setup::new(vec![
+        action("greet", ActionSource::Local { path: "js".into() }, &[("who", "${{ env.WHO || 'world' }}"), ("extra", "given")]),
+        run_step("after", "echo \"got ${{ steps.greet.outputs.said }} and $FROM_JS\""),
+        fails,
+        too_new,
+    ]);
+    setup.node = Some(node);
+    let ran = run_with(dir.path(), setup);
+    assert_eq!(ran.ended("greet"), Outcome::Success, "{}", ran.log);
+    let ws = dir.path().join("ws").canonicalize().unwrap();
+    assert!(ran.log.contains(&format!("hello from greet to world in {}", ws.display())), "{}", ran.log);
+    assert!(ran.log.contains("got hi world and set by js"), "{}", ran.log);
+    // an input it doesn't declare: a warning, and it gets it, as on GitHub
+    assert!(ran.log.contains("Unexpected input `extra`") && ran.log.contains("extra given"), "{}", ran.log);
+    assert!(!ran.log.contains("s3cr3t-value"), "masked: {}", ran.log);
+    assert_eq!(ran.ended("fails"), Outcome::Failed, "{}", ran.log);
+    assert_eq!(ran.ended("too_new"), Outcome::Failed, "{}", ran.log);
+    assert!(ran.log.contains("written for Node 99: this runner runs JavaScript actions on Node 24"), "{}", ran.log);
+}
+
+#[test]
+fn a_runner_without_node_says_so() {
+    let dir = tempfile::tempdir().unwrap();
+    write(&dir.path().join("ws/js/action.yml"), GREET_JS);
+    let mut a = action("greet", ActionSource::Local { path: "js".into() }, &[("who", "x")]);
+    a.continue_on_error = true;
+    let ran = run_with(dir.path(), Setup::new(vec![a]));
+    assert_eq!(ran.ended("greet"), Outcome::Failed, "{}", ran.log);
+    assert!(ran.log.contains("this runner has no Node for JavaScript actions"), "{}", ran.log);
 }
