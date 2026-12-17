@@ -42,6 +42,9 @@ test("split view pairs removals with additions and is remembered", async ({ page
   await page.getByRole("button", { name: "Split" }).click();
   const pair = page.locator(".diff-line.pair").filter({ has: page.locator(".half.del") }).filter({ has: page.locator(".half.add") }).first();
   await expect(pair).toBeVisible();
+  // a side with no line is as high as the other, not more
+  const alone = page.locator(".diff-line.pair", { has: page.locator(".half.empty") }).first();
+  expect((await alone.boundingBox())!.height).toBeLessThan(60);
   await page.reload();
   await expect(page.getByRole("button", { name: "Split" })).toHaveAttribute("aria-pressed", "true");
   await page.getByRole("button", { name: "Unified" }).click();

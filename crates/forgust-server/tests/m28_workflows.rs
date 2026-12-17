@@ -66,6 +66,10 @@ async fn workflows_are_the_ci_and_gitlab_ci_is_ignored(pool: sqlx::PgPool) {
     let err = broken.3.as_deref().unwrap();
     assert!(err.contains(".forgust/workflows/broken.yml:5:5: jobs.x.stepz: unknown key `stepz` (did you mean `steps`?)"), "{err}");
     assert_eq!((ci.1.as_deref(), ci.2.as_str(), ci.3.as_deref()), (Some("CI"), "pending", None));
+    // the commit failed, and leads to the pipeline that did, not to the newer one
+    let sha = must(git(&work, &["rev-parse", "HEAD"]).await);
+    let st = owner.ok_get(&format!("/api/v1/projects/{project}/commit_statuses?shas={sha}")).await;
+    assert_eq!(st, json!([{ "sha": sha, "status": "failed", "pipeline_iid": 1 }]));
     let pipeline = forgust_db::ci::pipeline(&srv.state.db, ci.0).await.unwrap().unwrap();
     assert_eq!((pipeline.workflow.as_str(), pipeline.workflow_file.as_str()), ("CI", ".forgust/workflows/ci.yml"));
 
