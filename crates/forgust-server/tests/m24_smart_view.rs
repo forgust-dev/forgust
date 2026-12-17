@@ -604,6 +604,81 @@ async fn the_default_branch_keeps_its_history(pool: sqlx::PgPool) {
     assert_eq!(left.0, 0);
 }
 
+/// After an upgrade whose engine maps otherwise, the maps and the history an older one left are
+/// made again, shown as they were until then, and an older map compared with no newer one; one
+/// that cannot be made again stays.
+#[sqlx::test(migrator = "forgust_db::MIGRATOR")]
+async fn what_an_older_engine_mapped_is_mapped_again(pool: sqlx::PgPool) {
+    let srv = TestServer::start(pool).await;
+    let owner = srv.user("olivia", false).await;
+    let (_org, _sub, p) = org_project(&owner).await;
+    let work = srv.work_dir("map-engine");
+    must(git(&work, &["init", "-q", "-b", "main"]).await);
+    std::fs::create_dir_all(work.join("src")).unwrap();
+    std::fs::write(work.join("pom.xml"), "<project/>\n").unwrap();
+    for n in 0..8 {
+        std::fs::write(work.join(format!("src/Cart{n}.java")), "class Cart {}\n").unwrap();
+    }
+    must(git(&work, &["add", "."]).await);
+    must(git(&work, &["commit", "-q", "-m", "a shop"]).await);
+    let url = srv.http_url("olivia", "acme/platform/api");
+    must(git(&work, &["push", "-q", &url, "main"]).await);
+    wait_jobs(&srv.state).await;
+    owner.ok_put(&format!("/api/v1/projects/{p}/smart_view"), json!({ "enabled": true })).await;
+    wait_jobs(&srv.state).await;
+    must(git(&work, &["checkout", "-q", "-b", "feature/mobile"]).await);
+    std::fs::create_dir_all(work.join("mobile")).unwrap();
+    for n in 0..6 {
+        std::fs::write(work.join(format!("mobile/View{n}.swift")), "struct View {}\n").unwrap();
+    }
+    must(git(&work, &["add", "."]).await);
+    must(git(&work, &["commit", "-q", "-m", "an app"]).await);
+    must(git(&work, &["push", "-q", &url, "feature/mobile"]).await);
+    owner.ok_post(&format!("/api/v1/projects/{p}/merge_requests"), json!({ "source_branch": "feature/mobile", "title": "An app" })).await;
+    wait_jobs(&srv.state).await;
+    let view = format!("/api/v1/projects/{p}/repository/map");
+    let blocks = |v: &Value| -> Vec<(String, String)> {
+        let name = |b: &Value, k: &str| b[k].as_str().unwrap().to_string();
+        v.as_array().unwrap().iter().map(|b| (name(b, "name"), name(b, "kind"))).collect()
+    };
+    let one = |name: &str| (name.to_string(), "code".to_string());
+    let now = owner.ok_get(&view).await;
+    assert_eq!(blocks(&now["map"]["blocks"]), [one("api")], "no manifest tells Java: its files do, under the project's name");
+    assert_eq!(now["map"]["blocks"][0]["languages"][0], json!({ "name": "Java", "files": 8, "color": "#b07219" }));
+    let changes = format!("/api/v1/projects/{p}/merge_requests/1/blocks");
+    assert_eq!(blocks(&owner.ok_get(&changes).await["changes"]["blocks_added"]), [one("mobile")], "the whole folder is its own");
+
+    // as an older engine left them: the default branch had no block at all
+    let run = async |sql: &'static str| sqlx::query(sql).execute(&srv.state.db).await.unwrap();
+    run("UPDATE smart_view_maps SET engine = 0, report = jsonb_set(report, '{map,blocks}', '[]') WHERE merge_request_id IS NULL").await;
+    run("UPDATE smart_view_history SET engine = 0").await;
+    run("DELETE FROM smart_view_chapters").await;
+    assert_eq!(blocks(&owner.ok_get(&view).await["map"]["blocks"]), [], "shown as it was made");
+    assert!(owner.ok_get(&changes).await["changes"].is_null(), "two engines' maps are not compared");
+
+    // the sweep has it made again in its place, its history read again whole
+    let mut events = srv.state.events.subscribe();
+    let sweep = || forgust_server::services::smart_view::sweep(&srv.state);
+    sweep().await.unwrap();
+    wait_jobs(&srv.state).await;
+    assert_eq!(told(&mut events, p), 1, "its pages read it again");
+    assert_eq!(blocks(&owner.ok_get(&view).await["map"]["blocks"]), [one("api")]);
+    assert_eq!(titles(&owner.ok_get(&format!("{view}/history")).await), ["a shop"]);
+    assert_eq!(blocks(&owner.ok_get(&changes).await["changes"]["blocks_added"]), [one("mobile")]);
+    sweep().await.unwrap();
+    wait_jobs(&srv.state).await;
+    assert_eq!(told(&mut events, p), 0, "once");
+
+    // one whose commit can no longer be read: the older map stays, and is not tried again
+    run("UPDATE smart_view_maps SET engine = 0, sha = repeat('a', 40) WHERE merge_request_id IS NULL").await;
+    sweep().await.unwrap();
+    wait_jobs(&srv.state).await;
+    let kept = owner.ok_get(&view).await;
+    assert_eq!((blocks(&kept["map"]["blocks"]), &kept["run"]), (vec![one("api")], &Value::Null));
+    let tries: (i64,) = sqlx::query_as("SELECT count(*) FROM smart_view_maps WHERE engine = 0").fetch_one(&srv.state.db).await.unwrap();
+    assert_eq!(tries.0, 0);
+}
+
 /// A merge request from the default branch (main into production) tells what it changes to an
 /// API all the same, though the default branch's map is of its own head.
 #[sqlx::test(migrator = "forgust_db::MIGRATOR")]

@@ -252,10 +252,11 @@ impl RepoLocks {
     }
 }
 
-/// The Smart View's maps as shown, by the id of the map kept: what the server puts in when
-/// one is read (whose account a committer is, who reviewed each block's changes) moves
-/// without a push, so each is kept a quarter of an hour. Readers at once wait for one build.
-pub type SmartViewMaps = Cache<i64, Arc<crate::api::smart_view::ShownMap>>;
+/// The Smart View's maps as shown, by the id of the map kept and the engine that made it (a newer
+/// one makes it again in its place): what the server puts in when one is read (whose account a
+/// committer is, who reviewed each block's changes) moves without a push, so each is kept a
+/// quarter of an hour. Readers at once wait for one build.
+pub type SmartViewMaps = Cache<(i64, i32), Arc<crate::api::smart_view::ShownMap>>;
 
 pub fn smart_view_maps() -> SmartViewMaps {
     Cache::builder().max_capacity(256).time_to_live(Duration::from_secs(900)).build()

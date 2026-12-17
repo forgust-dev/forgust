@@ -55,6 +55,41 @@ const TABLE: &[(&[&str], &str, &str)] = &[
     (&["tf"], "HCL", "#844fba"),
 ];
 
+/// Languages the Smart View tells besides, with no share of the language bar: (language, colour).
+const MORE: &[(&str, &str)] = &[
+    ("Astro", "#ff5a03"),
+    ("Clojure", "#db5855"),
+    ("CoffeeScript", "#244776"),
+    ("Crystal", "#000100"),
+    ("Cuda", "#3a4e3a"),
+    ("Cython", "#fedf5b"),
+    ("D", "#ba595e"),
+    ("Elm", "#60b5cc"),
+    ("Emacs Lisp", "#c065db"),
+    ("F#", "#b845fc"),
+    ("Fortran", "#4d41b1"),
+    ("GDScript", "#355570"),
+    ("Gleam", "#ffaff3"),
+    ("Groovy", "#4298b8"),
+    ("Julia", "#a270ba"),
+    ("Jupyter Notebook", "#da5b0b"),
+    ("Less", "#1d365d"),
+    ("Luau", "#00a2ff"),
+    ("Nim", "#ffc200"),
+    ("Objective-C", "#438eff"),
+    ("Objective-C++", "#6866fb"),
+    ("Pascal", "#e3f171"),
+    ("PowerShell", "#012456"),
+    ("QML", "#44a51c"),
+    ("R", "#198ce7"),
+    ("Solidity", "#aa6746"),
+    ("SystemVerilog", "#dae1c2"),
+    ("TeX", "#3d6117"),
+    ("VHDL", "#adb2cb"),
+    ("Vala", "#a56de2"),
+    ("Visual Basic .NET", "#945db7"),
+];
+
 /// Kinds of files that are not programming languages (data, markup, prose):
 /// they have a name to search by, and no share of the language bar.
 /// (extensions or exact file names, name)
@@ -93,7 +128,7 @@ pub fn file_type_of(path: &str) -> Option<&'static str> {
 
 /// A language's colour, by its name (`Rust`): as the language bar shows it.
 pub fn color_of(name: &str) -> Option<&'static str> {
-    TABLE.iter().find(|(_, n, _)| *n == name).map(|(_, _, c)| *c)
+    TABLE.iter().map(|(_, n, c)| (*n, *c)).chain(MORE.iter().copied()).find(|(n, _)| *n == name).map(|(_, c)| c)
 }
 
 /// Every name `file_type_of` gives, in alphabetical order.

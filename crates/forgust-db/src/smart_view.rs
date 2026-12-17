@@ -72,6 +72,8 @@ pub struct Map {
     pub error: Option<String>,
     /// When the commit was taken to map: pipelines of later commits are not its own.
     pub created_at: chrono::DateTime<chrono::Utc>,
+    /// The engine that made it, once it is ready.
+    pub engine: i32,
 }
 
 /// Take `sha` to map for the default branch (`merge_request_id` None) or a
@@ -120,29 +122,50 @@ pub async fn drop_pending_but(e: impl PgExecutor<'_>, project_id: i64, merge_req
     Ok(())
 }
 
-/// A commit taken to map, its job begun (again, when it is retried). None when it went since or
-/// is no longer being mapped.
-pub async fn start(e: impl PgExecutor<'_>, id: i64) -> Result<Option<Map>> {
+/// A commit taken to map, its job begun (again, when it is retried), by `engine`; or one mapped by
+/// an older engine, to map again. None when it went since, or is mapped already.
+pub async fn start(e: impl PgExecutor<'_>, id: i64, engine: i32) -> Result<Option<Map>> {
     sqlx::query_as!(
         Map,
-        "UPDATE smart_view_maps SET started_at = now() WHERE id = $1 AND state = 'pending'
-          RETURNING id, project_id, merge_request_id, git_ref, sha, state, error, created_at",
-        id
+        "UPDATE smart_view_maps SET started_at = now()
+          WHERE id = $1 AND (state = 'pending' OR (state = 'ready' AND engine < $2))
+          RETURNING id, project_id, merge_request_id, git_ref, sha, state, error, created_at, engine",
+        id,
+        engine
     )
     .fetch_optional(e)
     .await
 }
 
-/// The commit was mapped: the map is ready, and the older ones of the same
-/// branch or merge request go (one newer, still being mapped, stays). False,
-/// and nothing done, when the commit is no longer wanted (given up, the Smart
-/// View turned off).
-pub async fn ready(tx: &mut sqlx::PgConnection, id: i64, report: &serde_json::Value) -> Result<bool> {
+/// Maps an older engine than `engine` made, to make again: the default branches' first (the merge
+/// requests' are compared with them), `limit` at most.
+pub async fn outdated(e: impl PgExecutor<'_>, engine: i32, limit: i64) -> Result<Vec<i64>> {
+    sqlx::query_scalar!(
+        "SELECT id FROM smart_view_maps WHERE state = 'ready' AND engine < $1 ORDER BY merge_request_id IS NOT NULL, id LIMIT $2",
+        engine,
+        limit
+    )
+    .fetch_all(e)
+    .await
+}
+
+/// A map an older engine made that `engine` could not make again: it stays as it is, and is not
+/// tried again.
+pub async fn keep_as_made(e: impl PgExecutor<'_>, id: i64, engine: i32) -> Result<()> {
+    sqlx::query!("UPDATE smart_view_maps SET engine = $2 WHERE id = $1 AND state = 'ready'", id, engine).execute(e).await?;
+    Ok(())
+}
+
+/// The commit was mapped, or mapped again by a newer engine: the map is ready, and the older ones
+/// of the same branch or merge request go (one newer, still being mapped, stays). False, and
+/// nothing done, when the commit is no longer wanted (given up, the Smart View turned off).
+pub async fn ready(tx: &mut sqlx::PgConnection, id: i64, report: &serde_json::Value, engine: i32) -> Result<bool> {
     let row = sqlx::query!(
-        "UPDATE smart_view_maps SET state = 'ready', report = $2, error = NULL, finished_at = now()
-          WHERE id = $1 AND state = 'pending' RETURNING project_id, merge_request_id",
+        "UPDATE smart_view_maps SET state = 'ready', report = $2, error = NULL, finished_at = now(), engine = $3
+          WHERE id = $1 AND (state = 'pending' OR (state = 'ready' AND engine < $3)) RETURNING project_id, merge_request_id",
         id,
-        report
+        report,
+        engine
     )
     .fetch_optional(&mut *tx)
     .await?;
@@ -188,7 +211,7 @@ pub async fn fail(tx: &mut sqlx::PgConnection, id: i64, error: &str) -> Result<(
 pub async fn latest_ready(e: impl PgExecutor<'_>, project_id: i64, merge_request_id: Option<i64>) -> Result<Option<Map>> {
     sqlx::query_as!(
         Map,
-        "SELECT id, project_id, merge_request_id, git_ref, sha, state, error, created_at FROM smart_view_maps
+        "SELECT id, project_id, merge_request_id, git_ref, sha, state, error, created_at, engine FROM smart_view_maps
           WHERE project_id = $1 AND coalesce(merge_request_id, 0) = coalesce($2::bigint, 0) AND state = 'ready'
           ORDER BY id DESC LIMIT 1",
         project_id,
@@ -207,7 +230,7 @@ pub async fn report(e: impl PgExecutor<'_>, id: i64) -> Result<Option<serde_json
 pub async fn latest(e: impl PgExecutor<'_>, project_id: i64, merge_request_id: Option<i64>) -> Result<Option<Map>> {
     sqlx::query_as!(
         Map,
-        "SELECT id, project_id, merge_request_id, git_ref, sha, state, error, created_at FROM smart_view_maps
+        "SELECT id, project_id, merge_request_id, git_ref, sha, state, error, created_at, engine FROM smart_view_maps
           WHERE project_id = $1 AND coalesce(merge_request_id, 0) = coalesce($2::bigint, 0)
           ORDER BY id DESC LIMIT 1",
         project_id,
@@ -267,19 +290,24 @@ pub struct NewChapter {
     pub changes: String,
 }
 
-/// Keep what a job read of the default branch's history, up to `head`. Read on from `since`, the
-/// last commit kept, its chapters follow those kept; when another job's were kept meanwhile,
-/// nothing is (false). Read whole, from `start` or the first commit, they take the place of all
-/// those kept.
-pub async fn keep_history(
-    tx: &mut sqlx::PgConnection,
-    project_id: i64,
-    git_ref: &str,
-    head: &str,
-    since: Option<&str>,
-    start: Option<(&str, i64)>,
-    chapters: &[NewChapter],
-) -> Result<bool> {
+/// What a job read of a default branch's history, up to `head`.
+#[derive(Debug, Clone, Copy)]
+pub struct ReadHistory<'a> {
+    pub git_ref: &'a str,
+    pub head: &'a str,
+    /// The last commit kept it read on from; none: it read it whole.
+    pub since: Option<&'a str>,
+    /// Where it starts (a commit, its time) when it does not reach the first commit.
+    pub start: Option<(&'a str, i64)>,
+    pub chapters: &'a [NewChapter],
+    pub engine: i32,
+}
+
+/// Keep what a job read of the default branch's history. Read on from `since`, its chapters follow
+/// those kept; when another job's were kept meanwhile, nothing is (false). Read whole, they take
+/// the place of all those kept.
+pub async fn keep_history(tx: &mut sqlx::PgConnection, project_id: i64, read: ReadHistory<'_>) -> Result<bool> {
+    let ReadHistory { git_ref, head, since, start, chapters, engine } = read;
     match since {
         Some(since) => {
             let moved = sqlx::query!(
@@ -297,15 +325,17 @@ pub async fn keep_history(
         }
         None => {
             sqlx::query!(
-                "INSERT INTO smart_view_history (project_id, git_ref, head, start_sha, start_at) VALUES ($1, $2, $3, $4, to_timestamp($5))
+                "INSERT INTO smart_view_history (project_id, git_ref, head, start_sha, start_at, engine)
+                 VALUES ($1, $2, $3, $4, to_timestamp($5), $6)
                  ON CONFLICT (project_id) DO UPDATE
                    SET git_ref = EXCLUDED.git_ref, head = EXCLUDED.head, start_sha = EXCLUDED.start_sha,
-                       start_at = EXCLUDED.start_at, updated_at = now()",
+                       start_at = EXCLUDED.start_at, engine = EXCLUDED.engine, updated_at = now()",
                 project_id,
                 git_ref,
                 head,
                 start.map(|(sha, _)| sha),
-                start.map(|(_, at)| at as f64)
+                start.map(|(_, at)| at as f64),
+                engine
             )
             .execute(&mut *tx)
             .await?;
@@ -342,10 +372,12 @@ pub struct History {
     /// Where it starts when it does not reach the first commit.
     pub start_sha: Option<String>,
     pub start_at: Option<chrono::DateTime<chrono::Utc>>,
+    /// The engine that read it.
+    pub engine: i32,
 }
 
 pub async fn history(e: impl PgExecutor<'_>, project_id: i64) -> Result<Option<History>> {
-    sqlx::query_as!(History, "SELECT git_ref, head, start_sha, start_at FROM smart_view_history WHERE project_id = $1", project_id)
+    sqlx::query_as!(History, "SELECT git_ref, head, start_sha, start_at, engine FROM smart_view_history WHERE project_id = $1", project_id)
         .fetch_optional(e)
         .await
 }

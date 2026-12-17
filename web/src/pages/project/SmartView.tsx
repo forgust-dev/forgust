@@ -57,7 +57,7 @@ import { useNarrow } from "../../shell/media";
 import { useSession } from "../../session";
 import { composing } from "../../shell/platform";
 import type { AssayEdit } from "./assayToml";
-import { BlockMark, KIND, ROLE, kindAndRole, kindName, preloadLogos } from "./blockMark";
+import { BlockMark, KIND, ROLE, kindAndRole, kindColor, kindName, preloadLogos } from "./blockMark";
 import { LINK_VERB, blockTitle, ownerPath } from "./blocks";
 import { useTags } from "./Code";
 import { StatusIcon, duration, statusLabel } from "./ci/Status";
@@ -145,7 +145,7 @@ const GROUPS: [title: string, kinds: S["MapKind"][]][] = [
   ["Services", ["service"]],
   ["Images", ["docker"]],
   ["Infrastructure", ["helm", "kubernetes", "ansible", "terraform", "pulumi"]],
-  ["Code", ["rust", "node", "python", "go"]],
+  ["Code", ["rust", "node", "python", "go", "code"]],
   ["Schemas", ["migrations"]],
   ["CI and docs", ["ci", "docs"]],
   ["Other", ["other"]],
@@ -531,8 +531,7 @@ function MapView({ ctx, gitRef, map, lay, found, words, mr, over }: MapViewProps
   if (!map.blocks.length) {
     return (
       <Empty>
-        No blocks found. They come from manifests: <code>Cargo.toml</code>, <code>package.json</code>, <code>pyproject.toml</code>, <code>go.mod</code>, a <code>Dockerfile</code>, a compose file, a Helm chart, Kubernetes manifests,
-        Ansible roles, Terraform modules, a Pulumi project or a CI configuration. An <code>assay.toml</code> at the top of the repository can declare others.
+        No blocks found: nothing here is code, a manifest or a deployment the Smart View can draw. An <code>assay.toml</code> at the top of the repository can declare some.
       </Empty>
     );
   }
@@ -1076,7 +1075,7 @@ function tip(e: Edge, byId: Map<string, Block>) {
 }
 
 function BlockCard({ b, status, waits, chosen, dim, onSelect, links, mark }: CardData) {
-  const color = KIND[b.kind][1];
+  const color = kindColor(b);
   const lang = b.languages[0];
   // over a merge request, what it does to the block is all its head says: its logo tells its kind
   const over = ofMergeRequest(mark);
@@ -1167,7 +1166,7 @@ type DetailsProps = {
 
 function Details({ ctx, gitRef, map, lay, b, jobs, checks, waits, chain, setChain, select, me, fix, over, history }: DetailsProps) {
   const byId = new Map(map.blocks.map((x) => [x.id, x]));
-  const color = KIND[b.kind][1];
+  const color = kindColor(b);
   // once it scrolls, a line parts the name, which stays, from what goes under it
   const [scrolled, setScrolled] = useState(false);
   const ci = useRef<HTMLElement>(null);
@@ -2242,7 +2241,7 @@ function Part({
 /** A block's mark in a list of the details, in its kind's colour. */
 function RowMark({ b }: { b?: Block }) {
   return (
-    <span className="smart-row-mark" style={b ? ({ "--k": KIND[b.kind][1] } as CSSProperties) : undefined} aria-hidden>
+    <span className="smart-row-mark" style={b ? ({ "--k": kindColor(b) } as CSSProperties) : undefined} aria-hidden>
       {b && <BlockMark b={b} />}
     </span>
   );
@@ -2451,7 +2450,7 @@ function Notes({ ctx, gitRef, map, checks, over }: { ctx: Ctx; gitRef: string; m
       )}
       {unread}
       <p>
-        The blocks come from the manifests. An <code>assay.toml</code> at the top of the repository renames, merges, ignores or adds blocks and links, and names who to ask.
+        The blocks come from the manifests, and from the folders of code no manifest tells. An <code>assay.toml</code> at the top of the repository renames, merges, ignores or adds blocks and links, and names who to ask.
       </p>
     </div>
   );

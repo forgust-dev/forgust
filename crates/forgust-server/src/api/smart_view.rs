@@ -113,6 +113,7 @@ pub enum MapKind {
     Node,
     Python,
     Go,
+    Code,
     Docker,
     Service,
     Helm,
@@ -277,7 +278,7 @@ async fn kept(state: &AppState, p: &Project, merge_request_id: Option<i64>) -> A
     let Some(row) = db::latest_ready(&state.db, p.id, merge_request_id).await? else { return Ok(None) };
     let shown = state
         .smart_view_maps
-        .try_get_with(row.id, async {
+        .try_get_with((row.id, row.engine), async {
             let report = db::report(&state.db, row.id).await?.ok_or_else(|| anyhow::anyhow!("the map went while it was read"))?;
             anyhow::Ok(Arc::new(present(state, p, &row, serde_json::from_value(report)?).await))
         })
@@ -308,6 +309,8 @@ pub struct ShownMap {
     pub map: RepoMap,
     /// When its commit was taken to map: the branch's pipelines it reads are from before.
     taken: chrono::DateTime<chrono::Utc>,
+    /// The engine that made it: maps of two engines are not compared.
+    engine: i32,
     /// The files left out of every block (assay's defaults: `vendor/`, `fixtures/`…, then
     /// assay.toml's `exclude`): in none, whatever root holds them.
     left_out: forgust_assay::Patterns,
@@ -627,21 +630,30 @@ pub struct BlockChange {
 fn map_changes(base: &RepoMap, head: &RepoMap, changed: &[String]) -> MapChanges {
     let touched = |path: &str| changed.iter().any(|c| c == path || c.strip_prefix(path).is_some_and(|r| r.starts_with('/')));
     let config = touched(forgust_assay::CONFIG_FILE);
-    // a block is the merge request's when it changes one of its manifests, or assay.toml says it
-    let its_block = |b: &MapBlock| b.manifests.iter().any(|m| touched(&m.path)) || ((b.configured || b.manifests.is_empty()) && config);
+    // all of a block's files in `map` are among those it changes
+    let whole = |map: &RepoMap, b: &MapBlock| {
+        b.files > 0 && changed.iter().filter(|c| block_of(map, c).is_some_and(|x| x.id == b.id)).count() >= b.files
+    };
+    // a block is the merge request's when it changes one of its manifests, or assay.toml says it;
+    // one no manifest tells, when it brings it or takes it away whole
+    let its_block = |map: &RepoMap, b: &MapBlock| {
+        b.manifests.iter().any(|m| touched(&m.path))
+            || ((b.configured || b.manifests.is_empty()) && config)
+            || (b.kind == MapKind::Code && whole(map, b))
+    };
     let its_link = |via: &str| touched(via);
     let key = |l: &MapLink| (l.from.clone(), l.to.clone(), l.kind);
     let mut out = MapChanges::default();
     for b in &head.blocks {
         match base.blocks.iter().find(|x| x.id == b.id) {
-            None if its_block(b) => out.blocks_added.push(b.clone()),
-            Some(before) if its_block(b) && (before.kind != b.kind || before.role != b.role) => {
+            None if its_block(head, b) => out.blocks_added.push(b.clone()),
+            Some(before) if its_block(head, b) && (before.kind != b.kind || before.role != b.role) => {
                 out.blocks_changed.push(BlockChange { block: b.clone(), kind_before: before.kind, role_before: before.role })
             }
             _ => {}
         }
     }
-    out.blocks_removed = base.blocks.iter().filter(|b| !head.blocks.iter().any(|x| x.id == b.id) && its_block(b)).cloned().collect();
+    out.blocks_removed = base.blocks.iter().filter(|b| !head.blocks.iter().any(|x| x.id == b.id) && its_block(base, b)).cloned().collect();
     let base_links: HashSet<_> = base.links.iter().map(key).collect();
     let head_links: HashSet<_> = head.links.iter().map(key).collect();
     out.links_added = head.links.iter().filter(|l| !base_links.contains(&key(l)) && its_link(&l.via)).cloned().collect();
@@ -701,7 +713,9 @@ pub async fn mr_blocks(
     let (contracts, migrations) = own_changes(&map, &diff.base_sha, &diff.head_sha);
     let changes = match &base {
         Some(now) if mr.state == "merged" => merged_changes(&state, &p, &mr, &now.map).await?,
-        Some(base) if base.map.commit != map.map.commit => {
+        // two engines' (after an upgrade, until both are made again) do not cut the same: what
+        // differs is not the merge request's
+        Some(base) if base.map.commit != map.map.commit && base.engine == map.engine => {
             Some(MapChanges { contracts, migrations, ..map_changes(&base.map, &map.map, &changed) })
         }
         _ => (!contracts.is_empty() || !migrations.is_empty()).then(|| MapChanges { contracts, migrations, ..MapChanges::default() }),
@@ -1552,7 +1566,7 @@ async fn present(state: &AppState, p: &Project, row: &db::Map, report: svc::repo
     };
     let Some(map) = report.map else {
         out.config_error.get_or_insert_with(|| "no map".to_string());
-        return ShownMap { map: out, taken: row.created_at, left_out: excludes, base: report.base };
+        return ShownMap { map: out, taken: row.created_at, engine: row.engine, left_out: excludes, base: report.base };
     };
     let accounts = accounts(state, &map).await;
     let left_out = opted_out(state, &report.excluded).await;
@@ -1570,7 +1584,7 @@ async fn present(state: &AppState, p: &Project, row: &db::Map, report: svc::repo
     out.unassigned = map.unassigned.files;
     out.unassigned_sample = map.unassigned.sample;
     out.warnings = map.warnings;
-    ShownMap { map: out, taken: row.created_at, left_out: excludes, base: report.base }
+    ShownMap { map: out, taken: row.created_at, engine: row.engine, left_out: excludes, base: report.base }
 }
 
 /// The accounts of the people found, by verified email (lowercased). Best effort.
@@ -1735,6 +1749,7 @@ fn kind(k: forgust_assay::Kind) -> MapKind {
         forgust_assay::Kind::Node => MapKind::Node,
         forgust_assay::Kind::Python => MapKind::Python,
         forgust_assay::Kind::Go => MapKind::Go,
+        forgust_assay::Kind::Code => MapKind::Code,
         forgust_assay::Kind::Docker => MapKind::Docker,
         forgust_assay::Kind::Service => MapKind::Service,
         forgust_assay::Kind::Helm => MapKind::Helm,
@@ -1978,5 +1993,23 @@ mod tests {
         assert_eq!(links(&c.links_added), ["web>billing", "web>db"]);
         assert_eq!(links(&c.links_removed), ["web>old"]);
         assert!(c.blocks_changed.is_empty());
+    }
+
+    /// Code no manifest tells is the merge request's when it brings all of it: one more file in a
+    /// folder the default branch has, or did not have yet, is no new block.
+    #[test]
+    fn a_folder_of_code_is_new_when_all_of_it_is() {
+        let folder = |id: &str, files: usize| {
+            let mut b = block(id, MapKind::Code, "");
+            (b.manifests, b.roots, b.files) = (Vec::new(), vec![MapPath { path: id.to_string(), dir: true }], files);
+            b
+        };
+        let base = map(vec![folder("gone", 1), folder("left", 2)], Vec::new());
+        let head = map(vec![folder("mobile", 2), folder("app", 3)], Vec::new());
+        let changed = ["mobile/a.swift", "mobile/b.swift", "app/one.java", "gone/a.php", "left/a.rb"].map(str::to_string);
+        let c = map_changes(&base, &head, &changed);
+        let ids = |bs: &[MapBlock]| bs.iter().map(|b| b.id.clone()).collect::<Vec<_>>();
+        assert_eq!(ids(&c.blocks_added), ["mobile"], "app was there, smaller");
+        assert_eq!(ids(&c.blocks_removed), ["gone"]);
     }
 }

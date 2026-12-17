@@ -8999,7 +8999,7 @@ export interface components {
             status: string;
         };
         /** @enum {string} */
-        MapKind: "rust" | "node" | "python" | "go" | "docker" | "service" | "helm" | "kubernetes" | "ansible" | "terraform" | "pulumi" | "migrations" | "ci" | "docs" | "other";
+        MapKind: "rust" | "node" | "python" | "go" | "code" | "docker" | "service" | "helm" | "kubernetes" | "ansible" | "terraform" | "pulumi" | "migrations" | "ci" | "docs" | "other";
         MapLanguage: {
             /** @description `#rrggbb`, as the repository's language bar shows it; none for prose and data (JSON…). */
             color?: string | null;

@@ -1,6 +1,6 @@
 # assay
 
-Map any repository into blocks: what can be built, run or deployed apart (a package, an image, a service, a database's schema, a chart, infrastructure code, the CI, the docs), the links between them, and the people who know them. The engine of Forgust's Smart View: a library, which Forgust's server runs, and a command, `assay`. It reads manifests, so it runs on any repository, whatever its forge.
+Map any repository into blocks: what can be built, run or deployed apart (a package, an image, a service, a database's schema, a chart, infrastructure code, the CI, the docs), the links between them, and the people who know them. The engine of Forgust's Smart View: a library, which Forgust's server runs, and a command, `assay`. It reads manifests and the names of the files, so it runs on any repository, whatever its forge and its languages.
 
 From the repository's root:
 
@@ -47,10 +47,11 @@ jobs:
 | Block (`kind`) | Found from | Its files |
 | --- | --- | --- |
 | `rust` | a `Cargo.toml` with a `[package]` | its folder |
-| `node` | a `package.json`, but a workspace's root | its folder |
+| `node` | a `package.json`, but a workspace's root, unless a fifth of the code there is its own | its folder |
 | `python` | a project's `pyproject.toml`, a `setup.py` or `setup.cfg` | its folder |
 | `go` | a `go.mod` | its folder |
-| `migrations` | a `migrations` folder (Rails: `db/migrate`, Flyway: `db/migration`) | that folder |
+| `code` | code that none of these manifests tells (Java, PHP, Ruby, C, Swift, scripts…) | the folders it fills: the repository, one an image is built in, or the few holding nearly all of a language |
+| `migrations` | a `migrations` folder (Rails: `db/migrate`, Flyway: `db/migration`) with SQL, files named by their version (`0001_initial.py`) or Alembic's, out of the tests and samples | that folder |
 | `docker` | a `Dockerfile` (`Containerfile`, `x.Dockerfile`, `Dockerfile.x`) | the file and its `.dockerignore` |
 | `service` | a service of a compose file (not of a test stack) | none |
 | `helm` | a `Chart.yaml` | its folder |
@@ -61,6 +62,8 @@ jobs:
 | `ci` | `.forgust/workflows/`, `.gitlab-ci.yml`, `.github/workflows/`, and other CI configurations | those files |
 | `docs` | the top-level `docs/` folder | that folder |
 
+A folder is the language's that fills it, its tests, samples, scripts and what tools write left aside: the `package.json` beside a Go server is a block of its web folder, or none when it only holds its formatter. A `code` block is called after its folder, or after the repository when it is all of it.
+
 A file belongs to the block with the deepest root holding it; the rest is reported as in no block. Left out of every map: `fixtures`, `testdata`, `examples`, `vendor`, `node_modules`, `third_party` and `.terraform` folders and the `.sqlx` cache, plus what assay.toml excludes. A block's `role` (`web`, `api`, `cli`, `library`, `database`, `cache`, `queue`, `search`, `storage`, `mail`) is a guess from its manifest (what it depends on, a binary, what it exports, a library chart) or its image (an Ansible role, from its name: `postgres` is a `database`); without a clue, it has none. Its `description` is its manifest's (a package's, a chart's, a Pulumi project's, an Ansible role's `meta/main.yml`, an image's `org.opencontainers.image.description` label) or assay.toml's.
 
 Links go from the block that needs to the one needed:
@@ -68,7 +71,7 @@ Links go from the block that needs to the one needed:
 | `kind` | Found from |
 | --- | --- |
 | `uses` | a Cargo path or workspace dependency (not a dev-dependency), an npm dependency on a package of the repository, a chart's `file://` dependency, an Ansible role's dependency (`meta/main.yml`), a Terraform module calling one of the repository (`source = "./modules/network"`) |
-| `builds` | a Dockerfile's `COPY`/`ADD`; of the Cargo packages copied, only those its `cargo build -p`/`--bin` names, if it names some |
+| `builds` | a Dockerfile's `COPY`/`ADD`, for a block whose folder, manifest or a fifth of the code at least it copies (from a folder above its own when what it names is there, or when it is in `docker/`); of the Cargo packages copied, only those its `cargo build -p`/`--bin` names, if it names some |
 | `runs` | a compose service's `build`; a guess (`certainty: inferred`): an image named by a chart's values, Kubernetes manifests or a Kustomize folder's `images`, Ansible tasks, Terraform (`image = "…"`) or a Pulumi stack's configuration, matched to the image built in the repository by its name (`registry.example.com/shop/api:1.2`: the one whose Dockerfile's folder, package or compose service is named `api`) |
 | `depends_on` | a compose service's `depends_on` |
 | `connects` | a guess (`certainty: inferred`): a service's environment names another as a host (`postgres://app@db:5432`); assay.toml confirms it by declaring it with `kind = "connects"` |

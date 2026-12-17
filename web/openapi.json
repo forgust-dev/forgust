@@ -19014,6 +19014,7 @@
           "node",
           "python",
           "go",
+          "code",
           "docker",
           "service",
           "helm",
