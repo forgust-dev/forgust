@@ -297,6 +297,12 @@ struct Agent {
     files_seq: usize,
     /// Functions by reference, as the pipeline or the runner pinned them in this job.
     pinned: HashMap<String, String>,
+    /// What JavaScript actions' `pre` kept for their `main`, by step number.
+    pre_states: HashMap<usize, Vec<(String, String)>>,
+    /// The `post` of each JavaScript action whose `main` ran, in that order.
+    posts: Vec<js::Post>,
+    /// A `post` failed: the job fails once its last steps ran.
+    posts_failed: Option<Option<i32>>,
     /// Fetches given up on (a cancel, a timeout) whose files and answer the
     /// runner may still send: read and dropped before the next transfer.
     stray_fetches: usize,
@@ -354,6 +360,9 @@ impl Agent {
             files,
             files_seq: 0,
             pinned,
+            pre_states: HashMap::new(),
+            posts: vec![],
+            posts_failed: None,
             stray_fetches: 0,
             event: std::cell::OnceCell::new(),
         }
@@ -449,7 +458,14 @@ impl Agent {
             }
         }
         let steps = std::mem::take(&mut self.job.steps);
+        self.run_pres(&steps);
+        // JavaScript actions' `post` run before the caches are saved and the artifacts uploaded
+        let posts_at =
+            steps.iter().rposition(|s| !matches!(s.kind, StepKind::SaveCache(_) | StepKind::UploadArtifacts(_))).map_or(0, |i| i + 1);
         for (n, step) in steps.iter().enumerate() {
+            if n == posts_at {
+                self.run_posts(&steps);
+            }
             // a cancel that came between steps
             while let Ok(ev) = self.rx.try_recv() {
                 match ev {
@@ -466,6 +482,8 @@ impl Agent {
                 Err(e) => self.step(n, step, Err(e)),
             }
         }
+        self.run_posts(&steps);
+        self.failed = self.failed.or(self.posts_failed);
         let done = match (self.canceled, self.failed) {
             (true, _) => return FromAgent::canceled(),
             (false, Some(code)) => FromAgent::failed(FailureReason::ScriptFailure, code),
@@ -612,20 +630,33 @@ impl Agent {
                 | StepKind::UploadArtifacts(_)) => self.transfer(&step.id, kind),
             },
         };
-        let (outcome, exit_code) = match ran {
+        let (outcome, exit_code) = self.ended(&format!("Step `{}`", step.name), ran);
+        let outcome = if self.canceled && outcome == Outcome::Failed { Outcome::Canceled } else { outcome };
+        if outcome == Outcome::Failed && !step.continue_on_error && self.failed.is_none() {
+            self.failed = Some(exit_code);
+        }
+        self.steps.insert(step.id.clone(), StepState::ran(outcome, step.continue_on_error, outputs));
+        self.out.log(section_end(&section).as_bytes());
+        self.out.event(&FromAgent::StepEnded { id: step.id.clone(), outcome, exit_code });
+    }
+
+    /// How a step (`what`: "Step `x`") or a phase of one ended, said when
+    /// it went wrong: its outcome and exit code.
+    fn ended(&mut self, what: &str, ran: Ran) -> (Outcome, Option<i32>) {
+        match ran {
             Ran::Exit(0) => (Outcome::Success, Some(0)),
             Ran::Exit(code) => {
-                self.line(&format!("\x1b[31;1mStep `{}` exited with code {code}\x1b[0m", step.name));
+                self.line(&format!("\x1b[31;1m{what} exited with code {code}\x1b[0m"));
                 (Outcome::Failed, Some(code))
             }
             Ran::Signal(sig) => {
                 if !self.canceled {
-                    self.line(&format!("\x1b[31;1mStep `{}` was killed by signal {sig}\x1b[0m", step.name));
+                    self.line(&format!("\x1b[31;1m{what} was killed by signal {sig}\x1b[0m"));
                 }
                 (Outcome::Failed, None)
             }
             Ran::TimedOut => {
-                self.line(&format!("\x1b[31;1mStep `{}` timed out\x1b[0m", step.name));
+                self.line(&format!("\x1b[31;1m{what} timed out\x1b[0m"));
                 (Outcome::Failed, None)
             }
             Ran::NotFound => (Outcome::Failed, Some(127)),
@@ -636,21 +667,14 @@ impl Agent {
                 (Outcome::Canceled, None)
             }
             Ran::SpawnFailed(e) => {
-                self.line(&format!("\x1b[31;1mStep `{}` couldn't start: {e}\x1b[0m", step.name));
+                self.line(&format!("\x1b[31;1m{what} couldn't start: {e}\x1b[0m"));
                 (Outcome::Failed, None)
             }
             Ran::Invalid(e) => {
-                self.line(&format!("\x1b[31;1mStep `{}`: {e}\x1b[0m", step.name));
+                self.line(&format!("\x1b[31;1m{what}: {e}\x1b[0m"));
                 (Outcome::Failed, None)
             }
-        };
-        let outcome = if self.canceled && outcome == Outcome::Failed { Outcome::Canceled } else { outcome };
-        if outcome == Outcome::Failed && !step.continue_on_error && self.failed.is_none() {
-            self.failed = Some(exit_code);
         }
-        self.steps.insert(step.id.clone(), StepState::ran(outcome, step.continue_on_error, outputs));
-        self.out.log(section_end(&section).as_bytes());
-        self.out.event(&FromAgent::StepEnded { id: step.id.clone(), outcome, exit_code });
     }
 
     /// A variable for every later step.

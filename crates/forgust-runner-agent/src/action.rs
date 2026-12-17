@@ -93,13 +93,10 @@ impl Agent {
         timeout: Option<Duration>,
     ) -> (Ran, Vec<(String, String)>) {
         let deadline = Deadline(timeout.map(|t| Instant::now() + t));
-        let mut given = Vec::with_capacity(a.with.len());
-        for w in &a.with {
-            match self.render(&w.value, &env) {
-                Ok(v) => given.push((w.name.clone(), Value::String(v))),
-                Err(e) => return (Ran::Invalid(format!("`with.{}`: {e}", w.name)), vec![]),
-            }
-        }
+        let given = match self.with_inputs(a, &env) {
+            Ok(given) => given.into_iter().map(|(k, v)| (k, Value::String(v))).collect(),
+            Err(e) => return (Ran::Invalid(e), vec![]),
+        };
         let ws = PathBuf::from(&self.job.workspace);
         let found = match &a.source {
             ActionSource::Local { path } => self.local(&ws, &ws, &format!("./{path}"), Prefer::Function),
@@ -115,6 +112,14 @@ impl Agent {
             Ok((outputs, _)) => (Ran::Exit(0), outputs.into_iter().map(|(k, v)| (k, text_of(&v))).collect()),
             Err(ran) => (ran, vec![]),
         }
+    }
+
+    /// A step's `with:`, its expressions evaluated against `env`.
+    pub(crate) fn with_inputs(&self, a: &Action, env: &[(String, String)]) -> Result<Vec<(String, String)>, String> {
+        a.with
+            .iter()
+            .map(|w| self.render(&w.value, env).map(|v| (w.name.clone(), v)).map_err(|e| format!("`with.{}`: {e}", w.name)))
+            .collect()
     }
 
     /// Run a function or an action with the inputs its caller gave: its

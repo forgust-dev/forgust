@@ -4,7 +4,9 @@
 //! `$FORGUST_ENV` (variables of the next steps), and directories, one per
 //! line, to `$FORGUST_PATH` (put in front of the next steps' `PATH`).
 //! `GITHUB_OUTPUT`, `GITHUB_ENV` and `GITHUB_PATH` name the same files, so
-//! scripts written for GitHub work as they are.
+//! scripts written for GitHub work as they are. A JavaScript action's
+//! phases pass values on through `$GITHUB_STATE` (`STATE_<NAME>` in its
+//! later phases).
 //!
 //! The files belong to the steps' user, and the agent may be root: they're
 //! opened without following links, and only a plain file of that user is
@@ -21,9 +23,9 @@ const MAX_BYTES: u64 = 1 << 20;
 const MAX_SUMMARY: usize = 64 * 1024;
 
 /// (file, the end of the variables that name it): outputs, variables and
-/// directories for the next steps, and the step's summary
-/// (`$GITHUB_STEP_SUMMARY`, shown in the log).
-const FILES: [(&str, &str); 4] = [("output", "OUTPUT"), ("env", "ENV"), ("path", "PATH"), ("summary", "STEP_SUMMARY")];
+/// directories for the next steps, the step's summary
+/// (`$GITHUB_STEP_SUMMARY`, shown in the log), and a JavaScript action's state.
+const FILES: [(&str, &str); 5] = [("output", "OUTPUT"), ("env", "ENV"), ("path", "PATH"), ("summary", "STEP_SUMMARY"), ("state", "STATE")];
 
 /// Where steps' files go.
 pub fn base_dir() -> PathBuf {
@@ -36,6 +38,8 @@ pub struct Written {
     pub outputs: Vec<(String, String)>,
     pub env: Vec<(String, String)>,
     pub path: Vec<String>,
+    /// What a JavaScript action's phase keeps for its later ones.
+    pub state: Vec<(String, String)>,
     /// Its summary, when not empty (bounded), and whether it was cut.
     pub summary: Option<(String, bool)>,
     /// What couldn't be read, to show as warnings.
@@ -78,7 +82,7 @@ impl StepFiles {
     /// What the step wrote; the files are gone after.
     pub fn read(self) -> Written {
         let mut w = Written { summary: self.read_summary(), ..Written::default() };
-        let [output, env, path] = [FILES[0], FILES[1], FILES[2]].map(|(file, var)| match self.read_file(file) {
+        let [output, env, path, state] = [FILES[0], FILES[1], FILES[2], FILES[4]].map(|(file, var)| match self.read_file(file) {
             Ok((t, cut)) => {
                 if cut {
                     w.problems.push(format!("$FORGUST_{var} is larger than {} MiB: the rest is ignored", MAX_BYTES >> 20));
@@ -96,6 +100,7 @@ impl StepFiles {
             found
         };
         w.outputs = read_pairs(&output, "FORGUST_OUTPUT");
+        w.state = read_pairs(&state, "GITHUB_STATE");
         // what can't be a variable would keep every later step from starting
         for (k, v) in read_pairs(&env, "FORGUST_ENV") {
             if !is_var_name(&k) {

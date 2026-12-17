@@ -919,3 +919,176 @@ fn a_runner_without_node_says_so() {
     assert_eq!(ran.ended("greet"), Outcome::Failed, "{}", ran.log);
     assert!(ran.log.contains("this runner has no Node for JavaScript actions"), "{}", ran.log);
 }
+
+const SETUP_JS: &str = r#"
+inputs: { tool: { required: true }, fail-post: { default: "no" } }
+runs: { using: node24, main: main.js, pre: pre.js, post: post.js }
+"#;
+
+const SETUP_PRE: &str = r#"
+const fs = require('fs');
+console.log(`pre of ${process.env.INPUT_TOOL}`);
+fs.appendFileSync(process.env.GITHUB_STATE, `from_pre=p-${process.env.INPUT_TOOL}\n`);
+"#;
+
+const SETUP_MAIN: &str = r#"
+const fs = require('fs');
+console.log(`main of ${process.env.INPUT_TOOL} sees ${process.env.STATE_from_pre}`);
+fs.appendFileSync(process.env.GITHUB_STATE, `from_main=m-${process.env.INPUT_TOOL}\n`);
+fs.appendFileSync(process.env.GITHUB_ENV, `EXPORTED_${process.env.INPUT_TOOL}=e-${process.env.INPUT_TOOL}\n`);
+"#;
+
+const SETUP_POST: &str = r#"
+const tool = process.env.INPUT_TOOL;
+console.log(`post of ${tool} sees ${process.env.STATE_from_pre} and ${process.env.STATE_from_main} and ${process.env['EXPORTED_' + tool]}`);
+if (process.env['INPUT_FAIL-POST'] === 'yes') process.exit(4);
+"#;
+
+/// A Node-ready setup of a JavaScript action from git, `acme/setup@v1`, whose
+/// phases print what they see.
+fn setup_js(dir: &Path, steps: Vec<Step>) -> Option<Setup<'static>> {
+    let node = node_dir(dir)?;
+    let repo = tar(&[
+        ("action.yml", SETUP_JS, false),
+        ("pre.js", SETUP_PRE, false),
+        ("main.js", SETUP_MAIN, false),
+        ("post.js", SETUP_POST, false),
+    ]);
+    let mut setup = Setup::new(steps);
+    setup.node = Some(node);
+    setup.fetch = Box::new(move |r, _, _| if r == "acme/setup@v1" { Reply::Now(repo.clone(), SHA.into()) } else { Reply::Nothing });
+    Some(setup)
+}
+
+#[test]
+fn a_javascript_action_s_pre_and_post_run_around_the_job_s_steps() {
+    let dir = tempfile::tempdir().unwrap();
+    let named = |id: &str, name: &str| {
+        let mut s = action(id, git("acme/setup@v1", None), &[("tool", id)]);
+        s.name = name.into();
+        s
+    };
+    let steps =
+        vec![run_step("first", "echo first step"), named("x", "Set up x"), named("y", "Set up y"), run_step("last", "echo last step")];
+    let Some(setup) = setup_js(dir.path(), steps) else {
+        eprintln!("skipped: no `node` here (or FORGUST_TEST_NODE)");
+        return;
+    };
+    let ran = run_with(dir.path(), setup);
+    assert_eq!(ran.done(), &FromAgent::success(), "{}", ran.log);
+    let at = |s: &str| ran.log.find(s).unwrap_or_else(|| panic!("`{s}` isn't in:\n{}", ran.log));
+    // the pres before the first step, in step order; the posts after the last, the last first
+    let order = [
+        at("pre of x"),
+        at("pre of y"),
+        at("first step"),
+        at("main of x sees p-x"),
+        at("main of y sees p-y"),
+        at("last step"),
+        // what `main` exported: posts run with the job's environment as it is then
+        at("post of y sees p-y and m-y and e-y"),
+        at("post of x sees p-x and m-x and e-x"),
+    ];
+    assert!(order.windows(2).all(|w| w[0] < w[1]), "{order:?}\n{}", ran.log);
+    // their log sections are named after their steps
+    assert!(ran.log.contains("Pre Set up x") && ran.log.contains("Post Set up y"), "{}", ran.log);
+}
+
+#[test]
+fn a_failing_post_fails_the_job_and_pre_if_can_skip_a_pre() {
+    let dir = tempfile::tempdir().unwrap();
+    let steps = vec![action("x", git("acme/setup@v1", None), &[("tool", "x"), ("fail-post", "yes")])];
+    let Some(mut setup) = setup_js(dir.path(), steps) else {
+        eprintln!("skipped: no `node` here (or FORGUST_TEST_NODE)");
+        return;
+    };
+    let repo = tar(&[
+        (
+            "action.yml",
+            "inputs: { tool: {}, fail-post: {} }\nruns: { using: node24, main: main.js, pre: pre.js, pre-if: \"runner.os == 'Windows'\", post: post.js }\n",
+            false,
+        ),
+        ("pre.js", SETUP_PRE, false),
+        ("main.js", SETUP_MAIN, false),
+        ("post.js", SETUP_POST, false),
+    ]);
+    setup.fetch = Box::new(move |r, _, _| if r == "acme/setup@v1" { Reply::Now(repo.clone(), SHA.into()) } else { Reply::Nothing });
+    let ran = run_with(dir.path(), setup);
+    assert_eq!(ran.ended("x"), Outcome::Success, "{}", ran.log);
+    assert!(!ran.log.contains("pre of x"), "pre-if was false:\n{}", ran.log);
+    assert!(ran.log.contains("main of x sees undefined"), "{}", ran.log);
+    assert!(ran.log.contains("`Post x` exited with code 4"), "{}", ran.log);
+    assert!(matches!(ran.done(), FromAgent::Done { outcome: Outcome::Failed, .. }), "{}", ran.log);
+}
+
+#[test]
+fn a_failing_post_of_a_step_that_continues_on_error_doesnt_fail_the_job() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut step = action("x", git("acme/setup@v1", None), &[("tool", "x"), ("fail-post", "yes")]);
+    step.continue_on_error = true;
+    let Some(setup) = setup_js(dir.path(), vec![step]) else {
+        eprintln!("skipped: no `node` here (or FORGUST_TEST_NODE)");
+        return;
+    };
+    let ran = run_with(dir.path(), setup);
+    assert!(ran.log.contains("`Post x` exited with code 4"), "{}", ran.log);
+    assert_eq!(ran.done(), &FromAgent::success(), "{}", ran.log);
+}
+
+/// An action from git whose `main` and `post` sleep (`with: main-ms`), then say so.
+fn sleepy_action() -> Vec<u8> {
+    let sleep = |what: &str, ms: &str| {
+        format!("Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, {ms});\nconsole.log('{what} done');\n")
+    };
+    tar(&[
+        ("action.yml", "inputs: { main-ms: {} }\nruns: { using: node24, main: main.js, post: post.js }\n", false),
+        ("main.js", &sleep("main", "Number(process.env['INPUT_MAIN-MS'])"), false),
+        ("post.js", &sleep("post", "1000"), false),
+    ])
+}
+
+#[test]
+fn a_post_gets_its_step_s_whole_timeout_again() {
+    let dir = tempfile::tempdir().unwrap();
+    // `main` takes most of the step's 3 s: `post` gets 3 s of its own
+    let mut s = action("x", git("acme/setup@v1", None), &[("main-ms", "2500")]);
+    s.timeout_secs = Some(3);
+    let Some(mut setup) = setup_js(dir.path(), vec![s]) else {
+        eprintln!("skipped: no `node` here (or FORGUST_TEST_NODE)");
+        return;
+    };
+    let repo = sleepy_action();
+    setup.fetch = Box::new(move |r, _, _| if r == "acme/setup@v1" { Reply::Now(repo.clone(), SHA.into()) } else { Reply::Nothing });
+    let ran = run_with(dir.path(), setup);
+    assert!(ran.log.contains("main done") && ran.log.contains("post done"), "{}", ran.log);
+    assert_eq!(ran.done(), &FromAgent::success(), "{}", ran.log);
+}
+
+#[test]
+fn a_failing_post_doesnt_keep_the_artifacts_from_being_uploaded() {
+    use forgust_runner_protocol::job::{Artifacts, Paths};
+    let dir = tempfile::tempdir().unwrap();
+    let upload = step(
+        "artifacts-upload",
+        StepKind::UploadArtifacts(Artifacts {
+            archive: Some(Paths { paths: vec!["out".into()], exclude: vec![] }),
+            reports: vec![],
+            expire_in: None,
+        }),
+    );
+    let steps = vec![
+        action("x", git("acme/setup@v1", None), &[("tool", "x"), ("fail-post", "yes")]),
+        run_step("report", "mkdir -p out && echo passed > out/report"),
+        upload,
+    ];
+    let Some(setup) = setup_js(dir.path(), steps) else {
+        eprintln!("skipped: no `node` here (or FORGUST_TEST_NODE)");
+        return;
+    };
+    let ran = run_with(dir.path(), setup);
+    // as on GitHub, where the upload is a step done before any post
+    let uploaded = ran.events.iter().any(|e| matches!(e, FromAgent::Packed { id, .. } if id == "artifacts-upload"));
+    assert!(uploaded, "{}", ran.log);
+    assert!(ran.log.contains("`Post x` exited with code 4"), "{}", ran.log);
+    assert!(matches!(ran.done(), FromAgent::Done { outcome: Outcome::Failed, .. }), "the job still fails: {}", ran.log);
+}
