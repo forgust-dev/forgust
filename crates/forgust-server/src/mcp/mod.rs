@@ -151,8 +151,10 @@ async fn caller(
             .into_response());
     }
     let token_id = forgust_db::tokens::mark_used_by_mcp(&state.db, &hash).await.ok().flatten();
-    let code_only = code_mode && uri.query().is_some_and(|q| q.split('&').any(|kv| kv == "tools=code"));
-    Ok(Caller { state: state.clone(), user, principal, code_mode, code_only, ip: ip.0, token_id, rate_key })
+    let mut c = Caller { state: state.clone(), user, principal, code_mode, code_only: false, ip: ip.0, token_id, rate_key };
+    // a token without code mode's tools (an `mcp` one) gets the others, not an empty list
+    c.code_only = code_mode && c.read_api() && uri.query().is_some_and(|q| q.split('&').any(|kv| kv == "tools=code"));
+    Ok(c)
 }
 
 /// `POST /api/v4/mcp`: one JSON-RPC message (or a batch), one answer.
@@ -244,7 +246,7 @@ async fn handle(c: &Caller, m: Value) -> Option<Value> {
                         c.user.username,
                         c.state.cfg.server.external_url,
                         if c.write() { " This token can change things: say what you will do before you do it." } else { " This token is read-only." },
-                        if c.code_mode { " Code mode: search_api finds the REST API's endpoints, execute_api runs a script that calls them (many calls, one answer)." } else { "" }
+                        if c.code_mode && c.read_api() { " Code mode: search_api finds the REST API's endpoints, execute_api runs a script that calls them (many calls, one answer)." } else { "" }
                     ),
                 }),
             )

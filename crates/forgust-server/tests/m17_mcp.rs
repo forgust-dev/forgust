@@ -440,29 +440,25 @@ async fn typed_answers_and_code_mode(pool: sqlx::PgPool) {
     let names = read.tools().await;
     assert!(names.contains(&"search_api".to_string()) && names.contains(&"get_issue".to_string()), "{names:?}");
     // `?tools=code`: those two only
-    let only: Value = reqwest::Client::new()
-        .post(format!("{}/api/v4/mcp?tools=code", srv.base))
-        .bearer_auth(read.token.as_deref().unwrap())
-        .json(&json!({ "jsonrpc": "2.0", "id": 1, "method": "tools/list" }))
-        .send()
-        .await
-        .unwrap()
-        .json()
-        .await
-        .unwrap();
-    let only: Vec<&str> = only["result"]["tools"].as_array().unwrap().iter().map(|t| t["name"].as_str().unwrap()).collect();
-    assert_eq!(only, ["search_api", "execute_api"]);
+    assert_eq!(read.tools_at("?tools=code").await, ["search_api", "execute_api"]);
 
     // search_api: scripts over the OpenAPI document
     let r = read.tool("search_api", json!({ "code": "Object.keys(spec.paths).filter((p) => p.endsWith('/issues'))" })).await;
     assert!(r["structuredContent"]["result"].as_array().unwrap().iter().any(|x| x == "/api/v1/projects/{id}/issues"), "{r}");
 
-    // an `mcp` token (what OAuth clients get) has no execute_api: /api/v1 needs read_api or api
+    // an `mcp` token (what OAuth clients get) has no code mode: /api/v1 needs read_api or api,
+    // and search_api alone would find endpoints it cannot call
     let mcp_only = Mcp::new(&srv, Some(&token(&owner, "mcp", &["mcp"]).await));
     let names = mcp_only.tools().await;
-    assert!(names.contains(&"search_api".to_string()) && !names.contains(&"execute_api".to_string()), "{names:?}");
+    assert!(!names.contains(&"search_api".to_string()) && !names.contains(&"execute_api".to_string()), "{names:?}");
+    assert!(names.contains(&"get_issue".to_string()), "{names:?}");
     let (err, text) = mcp_only.call("execute_api", json!({ "code": format!("forgust.get('/projects/{p}/variables')") })).await;
     assert!(err && text.contains("read_api"), "{text}");
+    let (err, text) = mcp_only.call("search_api", json!({ "code": "1" })).await;
+    assert!(err && text.contains("read_api"), "{text}");
+    // `?tools=code` gives it the other tools, not an empty list
+    let listed = mcp_only.tools_at("?tools=code").await;
+    assert!(listed.contains(&"get_issue".to_string()) && !listed.contains(&"search_api".to_string()), "{listed:?}");
 
     // execute_api: many calls, one answer, as the token's user (a `read_api` token reads)
     let code = format!(
