@@ -875,3 +875,49 @@ async fn a_deleted_branch_still_checks_out(pool: sqlx::PgPool) {
     assert_eq!(status, "success", "{log}");
     assert!(log.contains("from the gone branch"), "{log}");
 }
+
+/// `checkout: { lfs: true }` in an image that has git-lfs but where `git lfs
+/// install` never ran (as Debian's package leaves it): the job sees the LFS
+/// files, not their pointers. The image is the git image with the host's
+/// git-lfs (a static binary); skipped without one.
+#[sqlx::test(migrator = "forgust_db::MIGRATOR")]
+async fn lfs_files_are_checked_out(pool: sqlx::PgPool) {
+    if !enabled() {
+        return;
+    }
+    let Some(git_lfs) =
+        std::env::split_paths(&std::env::var_os("PATH").unwrap_or_default()).map(|d| d.join("git-lfs")).find(|p| p.is_file())
+    else {
+        eprintln!("skipped: git-lfs not installed");
+        return;
+    };
+    let _engine = ENGINE.lock().await;
+    let srv = TestServer::start(pool).await;
+    let owner = srv.user("alice", false).await;
+    let (project, runner_id, token) = project_runner(&owner, "docker").await;
+    let context = srv.work_dir("lfs-image");
+    std::fs::copy(&git_lfs, context.join("git-lfs")).unwrap();
+    let git_image = env_or("FORGUST_TEST_GIT_IMAGE", "buildpack-deps:trixie-scm");
+    std::fs::write(context.join("Dockerfile"), format!("FROM {git_image}\nCOPY git-lfs /usr/local/bin/git-lfs\n")).unwrap();
+    let image = "forgust-test-git-lfs:latest";
+    let built = tokio::process::Command::new(cli()).args(["build", "-q", "-t", image]).arg(&context).status().await.unwrap();
+    assert!(built.success(), "building {image}");
+
+    let _runner = DockerRunner::start(&srv, runner_id, &token).await;
+    let workflow = format!(
+        "on: push\ndefaults: {{ image: \"{image}\" }}\njobs:\n  t:\n    checkout: {{ lfs: true }}\n    steps: [{{ run: 'cat model.bin; git status --short' }}]\n"
+    );
+    let work = srv.work_dir("app");
+    must(git(&work, &["init", "-q", "-b", "main"]).await);
+    must(git(&work, &["lfs", "install", "--local"]).await);
+    must(git(&work, &["lfs", "track", "*.bin"]).await);
+    std::fs::write(work.join("model.bin"), "the real model\n").unwrap();
+    must(git(&work, &["add", ".gitattributes", "model.bin"]).await);
+    commit_file(&work, ".forgust/workflows/ci.yml", &workflow, "ci").await;
+    must(git(&work, &["push", "-q", &srv.http_url("alice", "alice/app"), "main"]).await);
+    let (status, log) = only_job_log(&srv, &owner, project).await;
+    assert_eq!(status, "success", "{log}");
+    assert!(log.contains("the real model"), "{log}");
+    assert!(!log.contains("git-lfs.github.com/spec"), "a pointer was left: {log}");
+    assert!(!log.contains(" M model.bin"), "the checkout is clean: {log}");
+}
