@@ -4,6 +4,7 @@ use chrono::{DateTime, Utc};
 use forgust_db::ssh_keys::SshKey;
 use forgust_db::tokens::AccessToken;
 use forgust_db::user_emails::UserEmail;
+use russh::keys::ssh_key::public::KeyData;
 use russh::keys::ssh_key::{HashAlg, PublicKey};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -353,6 +354,28 @@ pub async fn unlink_identity(
 
 // ------------------------------------------------------------------ SSH keys
 
+/// The smallest RSA key accepted, as OpenSSH 9.1 asks of new keys.
+pub const MIN_RSA_BITS: u32 = 2048;
+
+/// Why a key is refused: DSA, which OpenSSH dropped (and our SSH server does
+/// not take), RSA under [`MIN_RSA_BITS`], or a type nothing here can verify.
+pub fn weak_key(key: &PublicKey) -> Option<String> {
+    match key.key_data() {
+        KeyData::Dsa(_) => Some("DSA keys are not accepted: use an Ed25519 key (ssh-keygen -t ed25519)".into()),
+        KeyData::Rsa(k) if rsa_bits(k.n().as_bytes()) < MIN_RSA_BITS => {
+            Some(format!("RSA keys need at least {MIN_RSA_BITS} bits: use an Ed25519 key (ssh-keygen -t ed25519)"))
+        }
+        KeyData::Other(k) => Some(format!("{} keys are not supported", k.algorithm())),
+        _ => None,
+    }
+}
+
+/// The size of an RSA modulus, from its big-endian bytes without leading zeros
+/// (`Mpint::as_bytes`), to the bit: ssh-key's `key_size` counts whole bytes.
+fn rsa_bits(n: &[u8]) -> u32 {
+    n.first().map_or(0, |top| (n.len() as u32) * 8 - top.leading_zeros())
+}
+
 /// Parse an OpenSSH public key line; returns (normalized key, SHA256 fingerprint).
 pub fn parse_public_key(line: &str) -> ApiResult<(String, String)> {
     let line = line.trim();
@@ -361,6 +384,9 @@ pub fn parse_public_key(line: &str) -> ApiResult<(String, String)> {
         return Err(ApiError::bad("paste one public key, on a single line"));
     }
     let key = PublicKey::from_openssh(line).map_err(|_| ApiError::bad("not a valid OpenSSH public key"))?;
+    if let Some(why) = weak_key(&key) {
+        return Err(ApiError::bad(why));
+    }
     let fp = key.fingerprint(HashAlg::Sha256).to_string();
     let normalized = key.to_openssh().map_err(|_| ApiError::bad("not a valid OpenSSH public key"))?;
     Ok((normalized, fp))
@@ -1263,4 +1289,33 @@ pub async fn resend_email(State(state): State<AppState>, SignedIn(u, p): SignedI
     }
     services::emails::send_link(&state, &u, &row).await?;
     Ok(Json(json!({ "sent_to": row.email })))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const RSA_1024: &str = "ssh-rsa AAAAB3NzaC1yc2EAAAADAQABAAAAgQCw1bRNA3IsZa+vviGLgXyf89NUhE2mWMq5VZYyQAukzY8yQb8REqS+OfbXLhJYNfDrCq2YDvgJ748FvhIWcFOtAr7uuxvdUWEBOL5s32FOL+6Ha2AoykrMvztAXn0C1ZCSNJYS5jKYXU1SKzkmaiqa16ObSa04mbjILxVVMxQM8w==";
+    const RSA_2048: &str = "ssh-rsa AAAAB3NzaC1yc2EAAAADAQABAAABAQCyevSlXUFRa7V5D7seEtHI3g7iJXaR/4YydyuhJj0Quu1G03xtYplaYZXhTRqyUOaI2k93mH9rRQvFLXufyjNNAqcRAJiRdqm6FCw9BfaGMg6EInc1jnSoiygU8Fu/xad/rf8MCPbfzUD8KMaeIZGbRW45NmkU8H3W1g4WQYabCi6eQp2YMvdvaqPIAvwpFQ7JWyfPl4YNtbU/s/jXEh0MC0lNs2asG6I/ZTmhejMVlnfw8GLuq2GJ8sDofm1+Q6bNNg29I/iqDZfYWH8/12CSsB2tvuZv21vApMOX+2VvsEuQZNajnDTWilfPbPb33aSxaoC7XSVpJ75/4QAq9EvR";
+    const DSA: &str = "ssh-dss AAAAB3NzaC1kc3MAAACBAKWFurnnak6bDoOkDmyda+vtUKttz/hFx21myQlyvObxk7yIpXU0SP67ahcICuhQZ6FZBFBNP2SfEeP64Kaw08LDXtMmflg/HNZO4T7uGOZ5VHDJlKnJN57bVAhs1nPle8H79x2joxRTM6pEBO6tFC3tKNfgyiQBbuWFmbORsIYJAAAAFQCz+2wAP+ts1Bex6/Lt9jYAtt7smwAAAAECAAAAf2TcfxmMAzbUXaJRMbRtWCT/O8K5HY9hN1dEo6haFxlvIYs5uw2M1f4uPP6ciYK5CzX8VFbeegH7KdUQk528/LBUuaGrtpEqq6mLePdYZejYMNvYkLDftBLshjL28wv/cL3huo7jB+XFaHopnRYmj8R9q7I0EX0P7mZ+xc9uC8U=";
+    const UNKNOWN: &str = "ssh-foo@example.com AAAAE3NzaC1mb29AZXhhbXBsZS5jb20AAAAgeHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHg=";
+    const ED25519: &str = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOMqqnkVzrm0SdG6UOoqKLsabgH5C9okWi0dh2l9GKJl";
+
+    #[test]
+    fn rsa_bits_counts_to_the_bit() {
+        assert_eq!(rsa_bits(&[]), 0);
+        assert_eq!(rsa_bits(&[0x01]), 1);
+        assert_eq!(rsa_bits(&[0x80, 0x00]), 16);
+        assert_eq!(rsa_bits(&[0x7f, 0xff]), 15);
+    }
+
+    #[test]
+    fn weak_keys_are_refused() {
+        let refused = |line: &str| parse_public_key(line).err().map(|e| format!("{e:?}"));
+        assert!(refused(DSA).is_some_and(|e| e.contains("DSA keys are not accepted")));
+        assert!(refused(RSA_1024).is_some_and(|e| e.contains("at least 2048 bits")));
+        assert!(refused(UNKNOWN).is_some_and(|e| e.contains("ssh-foo@example.com keys are not supported")));
+        assert!(parse_public_key(RSA_2048).is_ok());
+        assert!(parse_public_key(ED25519).is_ok());
+    }
 }
