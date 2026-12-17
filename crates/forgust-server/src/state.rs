@@ -266,11 +266,11 @@ pub fn smart_view_maps() -> SmartViewMaps {
 
 /// What an open merge request does to the blocks, for its line in the list: by its version, and
 /// the maps it is told by (its own, if it has one, and the default branch's), each with the engine
-/// that made it. Kept as long as a map, by the blocks they name: about 20 MB of them at most.
+/// that made it. Kept as long as a map, 20 MB of them at most.
 pub type SmartViewLines = Cache<(i64, [Option<(i64, i32)>; 2]), Arc<Told>>;
 
 pub fn smart_view_lines() -> SmartViewLines {
-    Cache::builder().max_capacity(20_000).weigher(|_, told: &Arc<Told>| told.weight()).time_to_live(Duration::from_secs(900)).build()
+    Cache::builder().max_capacity(20 << 20).weigher(|_, told: &Arc<Told>| told.size).time_to_live(Duration::from_secs(900)).build()
 }
 
 /// In-process cache of rendered JSON, keyed by immutable object IDs (see

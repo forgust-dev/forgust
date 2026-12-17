@@ -97,7 +97,11 @@ pub async fn findings(
         },
         None => None,
     };
-    let blocks = blocks_of(&state, &p, &list).await?;
+    // beside the findings, never in their place
+    let blocks = blocks_of(&state, &p, &list).await.unwrap_or_else(|e| {
+        tracing::warn!(project_id = p.id, error = ?e, "the blocks of the security findings not read");
+        Vec::new()
+    });
     Ok(Json(SecurityOverview { counts: sdb::counts(&state.db, p.id).await?, findings: list, last_scan_pipeline_iid: last, blocks }))
 }
 

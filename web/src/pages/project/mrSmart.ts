@@ -184,8 +184,8 @@ type Drawing = { groups: Group[]; rest: Rest[]; alone: Alone[]; alerts: Alert[] 
 export const tied = (groups: Group[]) => groups.flatMap((g) => [...g.sources.map((x) => x.key), ...g.targets.flatMap((t) => (t.block ? [t.block.id] : []))]);
 
 /** Where its diff says who still reads a contract that loses something: under the last (`line`, on
- *  the old side) of the removed lines that name what goes, else of the first removed; without one
- *  (the whole file goes, or its lines are not shown), under its head. */
+ *  the old side) of the removed lines that name most of what goes; without any (the whole file goes,
+ *  or those lines are not shown), under its head. */
 export function stillRead(s: MrSmart, f: S["DiffFile"]): { blocks: Block[]; line?: number } | undefined {
   const path = f.old_path || f.new_path;
   const at = s.groups.flatMap((g) => g.wires).filter((w) => w.tone === "warn" && w.target.block && w.part.contract?.path === path);
@@ -193,24 +193,44 @@ export function stillRead(s: MrSmart, f: S["DiffFile"]): { blocks: Block[]; line
   const blocks = once(at.map((w) => w.target.block!));
   const k = at[0].part.contract!;
   if (k.how === "removed") return { blocks };
-  const gone = new Set(k.removed.map(wordOf));
-  const runs = removedRuns(f);
-  const run = runs.find((r) => r.some((l) => l.text.split(/[^\w$-]+/).some((w) => gone.has(w)))) ?? runs[0];
-  return { blocks, line: run?.at(-1)?.old ?? undefined };
+  const gone = k.removed.map(wordsOf);
+  const names = (lines: ReadonlySet<string>[], words: string[]) => lines.some((l) => words.every((w) => l.has(w)));
+  let most = 0;
+  let line: number | undefined;
+  for (const { last, dels, adds } of edits(f)) {
+    // one the lines in their place name too is there still: its description, reworded
+    const n = gone.filter((words) => names(dels, words) && !names(adds, words)).length;
+    if (n > most) [most, line] = [n, last];
+  }
+  return { blocks, line };
 }
-/** The word that tells an element in its file: an operation's method, the end of another's name. */
-const wordOf = ({ name }: S["MapContractElement"]) => /^([A-Z]+) \//.exec(name)?.[1].toLowerCase() ?? name.replace(/ = .*/, "").split(/[\s.]/).pop()!;
-/** The lines a file loses, each run of them together. */
-const removedRuns = (f: S["DiffFile"]) =>
-  f.hunks.flatMap((h) => {
-    const runs: S["DiffLine"][][] = [];
-    h.lines.forEach((l, i) => {
-      if (l.kind !== "del") return;
-      if (h.lines[i - 1]?.kind === "del") runs[runs.length - 1].push(l);
-      else runs.push([l]);
-    });
-    return runs;
-  });
+/** The words that tell an element in its file: an operation's method; the end of another's name, with
+ *  its number in a `.proto`. */
+const wordsOf = ({ name }: S["MapContractElement"]): string[] => {
+  const method = /^([A-Z]+) \//.exec(name)?.[1];
+  if (method) return [method.toLowerCase()];
+  const [what, number] = name.split(" = ");
+  return [what.split(/[\s.]/).pop()!, ...(number ? [number] : [])];
+};
+/** Where a file loses lines: those that go together and those that take their place, by their words,
+ *  and the last one's number. */
+const edits = (f: S["DiffFile"]) => {
+  type Edit = { last?: number; dels: Set<string>[]; adds: Set<string>[] };
+  const all: Edit[] = [];
+  for (const h of f.hunks) {
+    let at: Edit | undefined;
+    for (const l of h.lines) {
+      const words = new Set(l.text.split(/[^\w$-]+/));
+      if (l.kind === "del") {
+        if (!at || at.adds.length) all.push((at = { dels: [], adds: [] }));
+        at.dels.push(words);
+        at.last = l.old ?? undefined;
+      } else if (l.kind === "add") at?.adds.push(words);
+      else if (l.kind !== "nonewline") at = undefined;
+    }
+  }
+  return all;
+};
 
 /** The migrations already there that it changes or removes: a database that ran them does not see it. */
 export const rewrites = (g?: S["MapMigrationsChange"]) => !!g && g.edited.length + g.removed.length + g.more_edited + g.more_removed > 0;

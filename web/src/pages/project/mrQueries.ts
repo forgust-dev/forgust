@@ -24,6 +24,7 @@ export function useLiveUpdates(projectId: number) {
     // would let it end, on an answer from before the map
     if (ev.type === "smart_view") {
       qc.invalidateQueries({ queryKey: ["mr-map", projectId] });
+      qc.invalidateQueries({ queryKey: ["mrs", projectId, "blocks"] });
       const blocks = { predicate: (q: Query) => q.queryKey[0] === "mr" && q.queryKey[1] === projectId && q.queryKey[3] === "blocks" };
       void qc.cancelQueries(blocks).then(() => qc.invalidateQueries(blocks));
     }

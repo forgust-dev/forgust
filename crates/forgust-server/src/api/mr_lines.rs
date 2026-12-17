@@ -16,7 +16,7 @@ use utoipa::ToSchema;
 use super::repo::readable;
 use super::smart_view::{MapBlock, MrBlocks, RepoMap, ShownMap, changed_blocks, light, whole};
 use crate::auth::Viewer;
-use crate::error::ApiResult;
+use crate::error::{ApiError, ApiResult};
 use crate::services::smart_view as svc;
 use crate::state::AppState;
 
@@ -41,14 +41,8 @@ pub struct MrLine {
 pub struct Told {
     blocks: MrBlocks,
     others: Vec<MapBlock>,
-}
-
-impl Told {
-    /// The blocks it describes, what takes its room in memory.
-    pub fn weight(&self) -> u32 {
-        let of = self.blocks.changes.as_ref().map_or(0, |c| c.blocks_added.len() + c.blocks_removed.len() + c.blocks_changed.len());
-        u32::try_from(1 + self.blocks.blocks.len() + self.blocks.readers.len() + self.others.len() + of).unwrap_or(u32::MAX)
-    }
+    /// Its length as JSON, about the room it takes in memory.
+    pub size: u32,
 }
 
 #[derive(Deserialize)]
@@ -115,7 +109,7 @@ pub async fn show(
 }
 
 /// What one changes, by its `own` map (the default branch's until a job mapped its head): the one in
-/// memory, else read. None without a map.
+/// memory, else read, once for those who ask at the same time. None without a map.
 async fn told(
     state: &AppState,
     p: &Project,
@@ -124,33 +118,36 @@ async fn told(
     own: Option<&Map>,
     base: Option<&Map>,
 ) -> ApiResult<Option<Arc<Told>>> {
+    if own.is_none() && base.is_none() {
+        return Ok(None);
+    }
     let key = (diff.id, [own, base].map(|m| m.map(|m| (m.id, m.engine))));
-    if let Some(told) = state.smart_view_lines.get(&key).await {
-        return Ok(Some(told));
-    }
-    let base = match base {
-        Some(row) => Some(whole(state, p, row).await?),
-        None => None,
+    let read = async {
+        let base = match base {
+            Some(row) => Some(whole(state, p, row).await?),
+            None => None,
+        };
+        let own = match own {
+            Some(row) => light(state, p, row).await?,
+            None => None,
+        };
+        let map = own.as_deref().or(base.as_deref()).ok_or_else(|| anyhow::anyhow!("its map went while it was read"))?;
+        let mut blocks = changed_blocks(state, p, mr, diff, map, base.as_deref()).await?;
+        // its assay.toml does not read: no block went for that
+        if map.map.config_error.is_some() {
+            (blocks.changes, blocks.readers) = (None, Vec::new());
+        }
+        let mut others = named(&blocks, map, base.as_deref());
+        // who reviewed a block's changes is read with the default branch's map alone
+        if let Some(base) = &base {
+            let its = blocks.blocks.iter_mut().map(|b| &mut b.block).chain(blocks.readers.iter_mut().map(|r| &mut r.block));
+            its.chain(&mut others).for_each(|b| reviewed(b, &base.map));
+        }
+        let size = serde_json::to_vec(&(&blocks, &others))?.len();
+        anyhow::Ok(Arc::new(Told { blocks, others, size: u32::try_from(size).unwrap_or(u32::MAX) }))
     };
-    let own = match own {
-        Some(row) => light(state, p, row).await?,
-        None => None,
-    };
-    let Some(map) = own.as_deref().or(base.as_deref()) else { return Ok(None) };
-    let mut blocks = changed_blocks(state, p, mr, diff, map, base.as_deref()).await?;
-    // its assay.toml does not read: no block went for that
-    if map.map.config_error.is_some() {
-        (blocks.changes, blocks.readers) = (None, Vec::new());
-    }
-    let mut others = named(&blocks, map, base.as_deref());
-    // who reviewed a block's changes is read with the default branch's map alone
-    if let Some(base) = &base {
-        let all = blocks.blocks.iter_mut().map(|b| &mut b.block).chain(blocks.readers.iter_mut().map(|r| &mut r.block)).chain(&mut others);
-        all.for_each(|b| reviewed(b, &base.map));
-    }
-    let told = Arc::new(Told { blocks, others });
-    state.smart_view_lines.insert(key, told.clone()).await;
-    Ok(Some(told))
+    let told = state.smart_view_lines.try_get_with(key, read).await;
+    told.map(Some).map_err(|e| ApiError::Internal(anyhow::anyhow!("{e:#}")))
 }
 
 fn reviewed(b: &mut MapBlock, base: &RepoMap) {

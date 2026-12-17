@@ -663,19 +663,22 @@ export function DiffView({
   );
 }
 
-/** Load a diff page by page (the server caps files per page) and show them together. */
+/** Load a diff page by page (the server caps files per page) and show them together. `hold`: what it
+ *  says of its files is still to come, it shows with it. */
 export function PagedDiff({
   url,
   pick = (v: any) => v as S["Diff"],
   review,
   coverage,
   says,
+  hold,
 }: {
   url: (offset: number) => string;
   pick?: (v: any) => S["Diff"];
   review?: Review;
   coverage?: Coverage;
   says?: Says;
+  hold?: boolean;
 }) {
   const [diff, setDiff] = useState<S["Diff"] | null>(null);
   const [error, setError] = useState<unknown>(null);
@@ -716,7 +719,7 @@ export function PagedDiff({
     load(0);
   }, [url(0)]);
   if (error) return error instanceof ApiError && error.status === 404 ? <div className="empty">Not found.</div> : <ErrorBox error={error} />;
-  if (!diff) return <Spinner />;
+  if (!diff || hold) return <Spinner />;
   return (
     <DiffView
       diff={diff}

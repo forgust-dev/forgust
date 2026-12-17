@@ -4,7 +4,7 @@ import { Link } from "react-router-dom";
 import { Archive, HardDrive } from "lucide-react";
 import { api, type S, filesLink, refLink } from "../../api/client";
 import { fetchers, keys } from "../../prefetch";
-import { awaiting, CopyField, NotFound, Q, Spinner } from "../../components/ui";
+import { awaiting, CopyField, NotFound, Q, Spinner, useLate, useWaiting } from "../../components/ui";
 import { CodeNav } from "./CodeNav";
 import { KeepNav, useSetNav } from "../../shell/nav";
 import { useCiLive } from "../../shell/live";
@@ -381,9 +381,11 @@ function TreeRoute({ ctx, refAndPath }: { ctx: Ctx; refAndPath: string }) {
     staleTime: Infinity,
   });
   // the part of the project it is, beside the tree: waited for to come in with the page, then from
-  // one folder to the next the last one's stays until it is there
+  // one folder to the next the last one's stays until it is there, a moment at most
   const about = useAboutFolder(p.id, (wide && res?.path) || "");
-  const holding = awaiting(branches) || awaiting(open) || awaiting(about);
+  const waiting = useWaiting(about);
+  const stale = useLate(about.isPlaceholderData);
+  const holding = awaiting(branches) || awaiting(open) || waiting;
   const [shown, setShown] = useState(false);
   if (!shown && !holding && res) setShown(true);
   if (!shown && holding) return <Spinner page />;
@@ -395,7 +397,7 @@ function TreeRoute({ ctx, refAndPath }: { ctx: Ctx; refAndPath: string }) {
           {/* the menu names the page; assistive tech gets its title */}
           {res.path === "" && <h1 className="visually-hidden">Files</h1>}
           {res.path === "" && <RecentBranchBanner ctx={ctx} />}
-          {wide ? <FolderAside ctx={ctx} res={res} about={about.data} /> : <FolderView ctx={ctx} res={res} settled={!r.isPlaceholderData} />}
+          {wide ? <FolderAside ctx={ctx} res={res} about={stale ? undefined : about.data} /> : <FolderView ctx={ctx} res={res} settled={!r.isPlaceholderData} />}
         </div>
       )}
     </Q>

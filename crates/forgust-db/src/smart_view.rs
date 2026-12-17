@@ -149,6 +149,28 @@ pub async fn outdated(e: impl PgExecutor<'_>, engine: i32, limit: i64) -> Result
     .await
 }
 
+/// Open merge requests no map was asked for, of the projects with the Smart View on (of `project`
+/// alone when told): those opened before it was, or reopened; and the head of each one's latest
+/// version. The ones that moved last first, so many that `at_once` commits at most wait for a map.
+pub async fn unmapped(e: impl PgExecutor<'_>, project: Option<i64>, at_once: i64) -> Result<Vec<(i64, String)>> {
+    let rows = sqlx::query!(
+        "SELECT mr.id, d.head_sha
+           FROM smart_view_settings s
+           JOIN projects p ON p.id = s.project_id AND p.archived_at IS NULL
+           JOIN merge_requests mr ON mr.project_id = p.id AND mr.state = 'opened'
+           JOIN LATERAL (SELECT head_sha FROM merge_request_diffs WHERE merge_request_id = mr.id ORDER BY version DESC LIMIT 1) d ON true
+          WHERE s.enabled AND ($1::bigint IS NULL OR s.project_id = $1)
+            AND NOT EXISTS (SELECT 1 FROM smart_view_maps m WHERE m.merge_request_id = mr.id)
+          ORDER BY mr.updated_at DESC, mr.id DESC
+          LIMIT greatest($2 - (SELECT count(*) FROM smart_view_maps WHERE state = 'pending'), 0)",
+        project,
+        at_once
+    )
+    .fetch_all(e)
+    .await?;
+    Ok(rows.into_iter().map(|r| (r.id, r.head_sha)).collect())
+}
+
 /// The commit was mapped, or mapped again by a newer engine: the map is ready, and the older ones
 /// of the same branch or merge request go (one newer, still being mapped, stays). False, and
 /// nothing done, when the commit is no longer wanted (given up, the Smart View turned off).

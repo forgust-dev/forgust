@@ -4642,6 +4642,9 @@ kbd {
 .ready-card .smart-mark.logo.dark {
   fill: var(--emph-text);
 }
+.ready-card .smart-mark.dark:not(.logo) {
+  color: var(--emph-text);
+}
 .ready-card .checks {
   gap: 4px;
   margin-top: 16px;

@@ -91,22 +91,21 @@ pub(super) fn of_files<'a>(shown: &'a ShownMap, paths: &[&str]) -> Vec<Option<&'
 /// Those that stand for another here: an image for the block it is made of (the one it lies in when
 /// it builds it, else the only one it builds), a service for the one its image is.
 fn stand_for(map: &RepoMap) -> HashMap<&str, &str> {
-    let ends = |from: &str, kind: MapLinkKind| -> Vec<&str> {
-        let mut to: Vec<&str> = map.links.iter().filter(|l| l.from == from && l.kind == kind).map(|l| l.to.as_str()).collect();
-        to.sort_unstable();
-        to.dedup();
-        to
-    };
+    let mut links: HashMap<(&str, MapLinkKind), Vec<&str>> = HashMap::new();
+    for l in map.links.iter().filter(|l| matches!(l.kind, MapLinkKind::Builds | MapLinkKind::Runs)) {
+        links.entry((&l.from, l.kind)).or_default().push(&l.to);
+    }
+    let ends = |b: &MapBlock, kind: MapLinkKind| links.get(&(b.id.as_str(), kind)).cloned().unwrap_or_default();
     let mut out: HashMap<&str, &str> = HashMap::new();
     for b in map.blocks.iter().filter(|b| b.kind == MapKind::Docker) {
-        let builds = ends(&b.id, MapLinkKind::Builds);
+        let builds = ends(b, MapLinkKind::Builds);
         match (b.parent.as_deref().filter(|p| builds.contains(p)), &builds[..]) {
             (Some(one), _) | (None, &[one]) => out.insert(&b.id, one),
             _ => None,
         };
     }
     for b in map.blocks.iter().filter(|b| b.kind == MapKind::Service) {
-        if let [image] = ends(&b.id, MapLinkKind::Runs)[..]
+        if let [image] = ends(b, MapLinkKind::Runs)[..]
             && let Some(one) = out.get(image).copied()
         {
             out.insert(&b.id, one);

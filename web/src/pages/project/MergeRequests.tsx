@@ -3,7 +3,7 @@ import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { api, ApiError, plural, qs, refLink, timeAgo, type S } from "../../api/client";
 import { useSession } from "../../session";
-import { awaiting, AuthorLink, Avatar, Badge, Empty, ErrorBox, Field, FilterTabs, ImportedMark, InternalMark, InternalToggle, ListHead, Q, SearchField, Spinner, UserLink, authorOf, noteAuthor, useDebounced, useNamed } from "../../components/ui";
+import { awaiting, AuthorLink, Avatar, Badge, Empty, ErrorBox, Field, FilterTabs, ImportedMark, InternalMark, InternalToggle, ListHead, Q, SearchField, Spinner, UserLink, authorOf, noteAuthor, useDebounced, useNamed, useWaiting } from "../../components/ui";
 import { MarkdownEditor } from "../../components/MarkdownEditor";
 import { TemplatePicker } from "../../components/templates";
 import { StateMark, StateOf, issueLook, mrLook } from "../../components/states";
@@ -292,10 +292,10 @@ export function MergeRequestPage({ ctx, iid, tab }: { ctx: Ctx; iid: number; tab
   const ciIid = pipes.data?.find((x) => !isSystemPipeline(x))?.iid;
   const jobs = useQuery({ ...pipelineQuery(ctx.p.id, ciIid ?? 0), enabled: open && ciIid != null });
   // and what it does to the Smart View's blocks, whatever its state: its card is over the description
-  // (in its diff, a line says who still reads what goes)
-  const blocks = useMrBlocks(ctx, tab === "commits" ? undefined : iid);
+  // (its diff, where a line says who still reads what goes, waits for it by itself)
+  const waiting = useWaiting(useMrBlocks(ctx, tab === "commits" ? undefined : iid));
   const owners = useMrCodeOwners(ctx, tab === "overview" ? iid : undefined);
-  const holding = awaiting(blocks) || (tab === "overview" && (awaiting(owners) || (open && (awaiting(status) || awaiting(pipes) || (ciIid != null && awaiting(jobs))))));
+  const holding = tab === "overview" && (waiting || awaiting(owners) || (open && (awaiting(status) || awaiting(pipes) || (ciIid != null && awaiting(jobs)))));
   // a tab that shows stays: a loader for what comes later (a first pipeline's jobs) would take away
   // a comment being written
   const [shown, setShown] = useState<Tab>();
@@ -1515,6 +1515,7 @@ function Changes({ ctx, m }: { ctx: Ctx; m: S["MrDetail"] }) {
   // who still reads what the latest version takes away from its base: the only ones the Smart View
   // compares
   const smart = useMrSmart(ctx, m);
+  const waiting = useWaiting(useMrBlocks(ctx, m.iid));
   const says: Says | undefined = useMemo(() => {
     if (!smart || from !== "" || version !== latest) return undefined;
     return (f) => {
@@ -1567,7 +1568,7 @@ function Changes({ ctx, m }: { ctx: Ctx; m: S["MrDetail"] }) {
           </div>
         </details>
       )}
-      <PagedDiff url={(offset) => `${path}/diff${qs({ version, from_version: from === "" ? undefined : from, offset })}`} review={review} coverage={coverage} says={says} />
+      <PagedDiff url={(offset) => `${path}/diff${qs({ version, from_version: from === "" ? undefined : from, offset })}`} review={review} coverage={coverage} says={says} hold={waiting} />
     </div>
   );
 }

@@ -391,7 +391,28 @@ async fn merge_requests_get_their_own_map(pool: sqlx::PgPool) {
     assert_eq!(near("crates/core", "used_by").await, (json!("core"), vec![json!("api")]));
     assert!(of_mr["run"].is_null(), "{of_mr}");
     assert_eq!(owner.ok_get(&map).await["map"]["commit"], main_head.as_str(), "the default branch keeps its own");
-    assert_eq!(maps_kept(&srv).await.len(), 2);
+    let both = maps_kept(&srv).await;
+    assert_eq!(both.len(), 2);
+
+    // open before the Smart View is on: mapped with the default branch, without another push
+    let settings = format!("/api/v1/projects/{p}/smart_view");
+    owner.ok_put(&settings, json!({ "enabled": false })).await;
+    assert!(maps_kept(&srv).await.is_empty());
+    owner.ok_put(&settings, json!({ "enabled": true })).await;
+    wait_jobs(&srv.state).await;
+    assert_eq!(maps_kept(&srv).await, both);
+    // closed, its map goes; reopened, the sweep has it made again, once
+    let swept = async || -> Vec<i64> {
+        forgust_server::services::smart_view::sweep(&srv.state).await.unwrap();
+        wait_jobs(&srv.state).await;
+        sqlx::query_scalar("SELECT id FROM smart_view_maps WHERE state = 'ready' ORDER BY id").fetch_all(&srv.state.db).await.unwrap()
+    };
+    dev.ok_post(&format!("{mr}/close"), json!({})).await;
+    assert_eq!(swept().await.len(), 1);
+    dev.ok_post(&format!("{mr}/reopen"), json!({})).await;
+    let again = swept().await;
+    assert_eq!(again.len(), 2);
+    assert_eq!(swept().await, again, "once");
 
     // pushed further, then back to a commit mapped before: each time the head's map, and only it
     let dave = [("GIT_AUTHOR_NAME", "Dave"), ("GIT_AUTHOR_EMAIL", "dave@example.com")];
