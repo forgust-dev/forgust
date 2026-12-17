@@ -10,8 +10,9 @@ use std::time::Duration;
 
 use bytes::Bytes;
 use chrono::Utc;
+use russh::Preferred;
 use russh::keys::PrivateKey;
-use russh::keys::ssh_key::{HashAlg, LineEnding, PublicKey};
+use russh::keys::ssh_key::{Algorithm, HashAlg, LineEnding, PublicKey};
 use russh::server::{Auth, ChannelOpenHandle, Handle, Msg, PublicKeyOffer, Server as _, Session, VerifiedPublicKey};
 use russh::{Channel, ChannelId};
 use serde_json::json;
@@ -44,6 +45,13 @@ pub fn load_or_create_host_key(path: &Path) -> anyhow::Result<PrivateKey> {
 /// offer: each offer is looked up, and russh neither delays nor counts the
 /// offers it accepts.
 const MAX_AUTH_ATTEMPTS: usize = 10;
+
+/// `ssh-rsa`: an RSA key signing with SHA-1, which OpenSSH turned off in 8.8.
+/// The same key signs in with `rsa-sha2-256` or `-512` (RFC 8332).
+fn is_sha1_rsa(alg: &Algorithm) -> bool {
+    matches!(alg, Algorithm::Rsa { hash: None })
+}
+
 /// One answer for a project that is missing and one the key cannot read.
 const NOT_FOUND: &str = "The project you were looking for could not be found or you don't have permission to view it.";
 
@@ -56,6 +64,8 @@ pub async fn serve(state: AppState, listener: tokio::net::TcpListener) -> anyhow
         inactivity_timeout: Some(Duration::from_secs(600)),
         max_auth_attempts: MAX_AUTH_ATTEMPTS,
         methods: russh::MethodSet::from(&[russh::MethodKind::PublicKey][..]),
+        // server-sig-algs lists what a key may sign with: not ssh-rsa
+        preferred: Preferred { key: Preferred::DEFAULT.key.iter().filter(|a| !is_sha1_rsa(a)).cloned().collect(), ..Preferred::DEFAULT },
         ..Default::default()
     });
     tracing::info!(addr = %listener.local_addr()?, "SSH listening");
@@ -348,6 +358,10 @@ impl russh::server::Handler for Conn {
         if self.offers > MAX_AUTH_ATTEMPTS {
             return Ok(reject());
         }
+        if is_sha1_rsa(offer.algorithm) {
+            tracing::debug!(peer = ?self.peer, "SSH key offered with ssh-rsa (SHA-1)");
+            return Ok(reject());
+        }
         // a key for signing only is turned down before the client signs with it
         // (a security key would ask for a touch for nothing); any other goes on
         let fp = offer.public_key.fingerprint(HashAlg::Sha256).to_string();
@@ -360,7 +374,7 @@ impl russh::server::Handler for Conn {
 
     async fn auth_publickey(&mut self, user: &str, verified: VerifiedPublicKey<'_>) -> Result<Auth, Self::Error> {
         let key: &PublicKey = verified.public_key;
-        if user != "git" || self.over_limit {
+        if user != "git" || self.over_limit || is_sha1_rsa(verified.algorithm) {
             return Ok(reject());
         }
         let fp = key.fingerprint(HashAlg::Sha256).to_string();
