@@ -86,7 +86,7 @@ Then open **http://localhost:8080**. To run it on a server:
 ## Features
 
 ### 📦 Code
-- Git over HTTP and SSH, Git LFS with locking
+- Git over HTTP and SSH (post-quantum key exchange), Git LFS with locking
 - SHA-256 repositories
 - Fast browsing: tree, blame, history, compare
 - Code search across projects

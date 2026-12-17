@@ -20,7 +20,7 @@ use axum::extract::rejection::RawPathParamsRejection;
 use axum::extract::{ConnectInfo, MatchedPath, RawPathParams, Request};
 use axum::http::{Method, header};
 use axum::middleware::{self, Next};
-use axum::response::Response;
+use axum::response::{IntoResponse, Response};
 use rquickjs::{Context, Ctx, Function, Promise, Runtime};
 use serde_json::{Value, json};
 use tower::ServiceExt;
@@ -170,8 +170,136 @@ struct Matched {
     id: Option<String>,
 }
 
+/// Set on the calls of an OAuth client's `execute_api` ([`Caller::oauth`]).
+#[derive(Clone)]
+struct OAuthClient;
+
+/// What an OAuth client's `execute_api` may change ([`Caller::oauth`]): the
+/// work an assistant does as the person (issues, merge requests and their
+/// reviews, commits, branches and tags, pipelines and jobs, releases, labels and
+/// milestones, their own to-dos), never settings, members, credentials or what
+/// would outlive its token. A new write route stays refused until it is listed
+/// here (or among the refused, in the tests, which list every one). Routes as
+/// the router names them (`MatchedPath`: `{*branch}`, not the API document's `{branch}`).
+const OAUTH_WRITES: &[(&str, &str)] = &[
+    ("POST", "/api/v1/projects/{id}/issues"),
+    ("PUT", "/api/v1/projects/{id}/issues/{iid}"),
+    ("POST", "/api/v1/projects/{id}/issues/{iid}/notes"),
+    ("DELETE", "/api/v1/projects/{id}/issues/{iid}/notes/{note_id}"),
+    ("PUT", "/api/v1/projects/{id}/issues/{iid}/notes/{note_id}"),
+    ("POST", "/api/v1/projects/{id}/issues/{iid}/reactions"),
+    ("POST", "/api/v1/projects/{id}/jobs/{job_id}/cancel"),
+    ("POST", "/api/v1/projects/{id}/jobs/{job_id}/play"),
+    ("POST", "/api/v1/projects/{id}/jobs/{job_id}/retry"),
+    ("POST", "/api/v1/projects/{id}/jobs/{job_id}/unschedule"),
+    ("POST", "/api/v1/projects/{id}/labels"),
+    ("DELETE", "/api/v1/projects/{id}/labels/{label_id}"),
+    ("PUT", "/api/v1/projects/{id}/labels/{label_id}"),
+    ("POST", "/api/v1/projects/{id}/markdown"),
+    ("POST", "/api/v1/projects/{id}/merge_requests"),
+    ("PUT", "/api/v1/projects/{id}/merge_requests/{iid}"),
+    ("POST", "/api/v1/projects/{id}/merge_requests/{iid}/ai_review"),
+    ("POST", "/api/v1/projects/{id}/merge_requests/{iid}/approve"),
+    ("DELETE", "/api/v1/projects/{id}/merge_requests/{iid}/auto_merge"),
+    ("POST", "/api/v1/projects/{id}/merge_requests/{iid}/auto_merge"),
+    ("POST", "/api/v1/projects/{id}/merge_requests/{iid}/close"),
+    ("PUT", "/api/v1/projects/{id}/merge_requests/{iid}/labels"),
+    ("POST", "/api/v1/projects/{id}/merge_requests/{iid}/merge"),
+    ("DELETE", "/api/v1/projects/{id}/merge_requests/{iid}/merge_train"),
+    ("POST", "/api/v1/projects/{id}/merge_requests/{iid}/merge_train"),
+    ("POST", "/api/v1/projects/{id}/merge_requests/{iid}/notes"),
+    ("DELETE", "/api/v1/projects/{id}/merge_requests/{iid}/notes/{note_id}"),
+    ("PUT", "/api/v1/projects/{id}/merge_requests/{iid}/notes/{note_id}"),
+    ("POST", "/api/v1/projects/{id}/merge_requests/{iid}/notes/{note_id}/apply_suggestion"),
+    ("POST", "/api/v1/projects/{id}/merge_requests/{iid}/notes/{note_id}/resolve"),
+    ("POST", "/api/v1/projects/{id}/merge_requests/{iid}/reactions"),
+    ("POST", "/api/v1/projects/{id}/merge_requests/{iid}/rebase"),
+    ("POST", "/api/v1/projects/{id}/merge_requests/{iid}/reopen"),
+    ("POST", "/api/v1/projects/{id}/merge_requests/{iid}/request_changes"),
+    ("POST", "/api/v1/projects/{id}/merge_requests/{iid}/reviewers/{user_id}/rerequest"),
+    ("DELETE", "/api/v1/projects/{id}/merge_requests/{iid}/stack"),
+    ("PUT", "/api/v1/projects/{id}/merge_requests/{iid}/stack"),
+    ("POST", "/api/v1/projects/{id}/merge_requests/{iid}/stack/rebase"),
+    ("POST", "/api/v1/projects/{id}/merge_requests/{iid}/unapprove"),
+    ("POST", "/api/v1/projects/{id}/milestones"),
+    ("DELETE", "/api/v1/projects/{id}/milestones/{milestone_id}"),
+    ("PUT", "/api/v1/projects/{id}/milestones/{milestone_id}"),
+    ("POST", "/api/v1/projects/{id}/pipelines"),
+    ("POST", "/api/v1/projects/{id}/pipelines/{iid}/cancel"),
+    ("POST", "/api/v1/projects/{id}/pipelines/{iid}/retry"),
+    ("POST", "/api/v1/projects/{id}/releases"),
+    ("DELETE", "/api/v1/projects/{id}/releases/{tag}"),
+    ("PUT", "/api/v1/projects/{id}/releases/{tag}"),
+    ("POST", "/api/v1/projects/{id}/releases/{tag}/links"),
+    ("DELETE", "/api/v1/projects/{id}/releases/{tag}/links/{link_id}"),
+    ("POST", "/api/v1/projects/{id}/repository/branches"),
+    ("DELETE", "/api/v1/projects/{id}/repository/branches/{*branch}"),
+    ("POST", "/api/v1/projects/{id}/repository/commits"),
+    ("POST", "/api/v1/projects/{id}/repository/signatures"),
+    ("POST", "/api/v1/projects/{id}/repository/tags"),
+    ("DELETE", "/api/v1/projects/{id}/repository/tags/{*tag}"),
+    ("DELETE", "/api/v1/projects/{id}/star"),
+    ("PUT", "/api/v1/projects/{id}/star"),
+    ("POST", "/api/v1/projects/{id}/uploads"),
+    ("POST", "/api/v1/user/notifications/read"),
+    ("POST", "/api/v1/user/notifications/{id}/read"),
+    ("POST", "/api/v1/user/todos/done"),
+    ("POST", "/api/v1/user/todos/{id}/done"),
+];
+
+/// What an OAuth client may never read, whatever the route: credentials and
+/// secrets (tokens, deploy keys, runners, CI variables, Renovate's registry
+/// credentials, webhooks, mirrors, notification channels, job token allowlists,
+/// pipeline schedules).
+const OAUTH_SECRETS: &[&str] = &[
+    "access_tokens",
+    "deploy_tokens",
+    "deploy_keys",
+    "runners",
+    "variables",
+    "host_rules",
+    "hooks",
+    "mirrors",
+    "notification_channels",
+    "job_token_allowlist",
+    // their variables' values, for their owner or a maintainer
+    "pipeline_schedules",
+];
+
+/// The person's own account an OAuth client may read (the rest of `/user` is
+/// account security: emails, keys, tokens, sessions).
+const OAUTH_ACCOUNT_READS: &[&str] =
+    &["/api/v1/user", "/api/v1/user/notifications", "/api/v1/user/projects", "/api/v1/user/starred", "/api/v1/user/todos"];
+
+/// Why an OAuth client's `execute_api` may not call `route`, if it may not.
+fn oauth_refusal(route: &str, method: &Method) -> Option<&'static str> {
+    if route.split('/').any(|s| OAUTH_SECRETS.contains(&s)) {
+        return Some("an assistant signed in with OAuth cannot use this endpoint: it reaches credentials or secrets");
+    }
+    if *method == Method::GET || *method == Method::HEAD {
+        let account = route == "/api/v1/user" || route.starts_with("/api/v1/user/");
+        let refused = route.starts_with("/api/v1/admin")
+            || route.starts_with("/api/v1/oauth")
+            || route == "/api/v1/session"
+            || (account && !OAUTH_ACCOUNT_READS.contains(&route));
+        return refused.then_some("an assistant signed in with OAuth cannot read this: it is administration or account security");
+    }
+    if OAUTH_WRITES.iter().any(|(m, r)| *r == route && *m == method.as_str()) {
+        None
+    } else {
+        Some(
+            "an assistant signed in with OAuth changes issues, merge requests, commits, branches, tags, pipelines, releases, labels and milestones only: not settings, members or credentials",
+        )
+    }
+}
+
 async fn keep_route(params: Result<RawPathParams, RawPathParamsRejection>, req: Request, next: Next) -> Response {
     let route = req.extensions().get::<MatchedPath>().cloned();
+    if req.extensions().get::<OAuthClient>().is_some()
+        && let Some(why) = oauth_refusal(route.as_ref().map_or("", |r| r.as_str()), req.method())
+    {
+        return crate::error::ApiError::forbidden(why).into_response();
+    }
     let id = params.ok().and_then(|p| p.iter().find(|(k, _)| *k == "id").map(|(_, v)| v.to_string()));
     let mut resp = next.run(req).await;
     if let Some(route) = route {
@@ -344,7 +472,10 @@ impl Host {
             .header(header::CONTENT_TYPE, "application/json")
             .body(body.map_or_else(Body::empty, Body::from))
             .map_err(|e| (400, format!("{path}: {e}")))?;
-        req.extensions_mut().insert(InProcess(c.principal.clone()));
+        req.extensions_mut().insert(InProcess(c.api_principal()));
+        if c.oauth() {
+            req.extensions_mut().insert(OAuthClient);
+        }
         if let Some(ip) = c.ip {
             req.extensions_mut().insert(ConnectInfo(SocketAddr::new(ip, 0)));
         }
@@ -435,6 +566,253 @@ fn block_on<F: Future>(f: F) -> F::Output {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Every write route of the API, but those an OAuth client may call
+    /// (`OAUTH_WRITES`): listed so that a new route needs a choice, here or there.
+    const OAUTH_REFUSED_WRITES: &[(&str, &str)] = &[
+        ("PUT", "/api/v1/admin/ai_review"),
+        ("POST", "/api/v1/admin/ai_review/models"),
+        ("POST", "/api/v1/admin/backups"),
+        ("DELETE", "/api/v1/admin/backups/{name}"),
+        ("PUT", "/api/v1/admin/banner"),
+        ("POST", "/api/v1/admin/health/email"),
+        ("DELETE", "/api/v1/admin/jobs/{job_id}"),
+        ("POST", "/api/v1/admin/jobs/{job_id}/retry"),
+        ("PUT", "/api/v1/admin/namespaces/{id}/quota"),
+        ("POST", "/api/v1/admin/projects/{id}/maintenance"),
+        ("PUT", "/api/v1/admin/projects/{id}/quota"),
+        ("PUT", "/api/v1/admin/renovate"),
+        ("POST", "/api/v1/admin/renovate/host_rules"),
+        ("DELETE", "/api/v1/admin/renovate/host_rules/{rule_id}"),
+        ("POST", "/api/v1/admin/runners"),
+        ("PUT", "/api/v1/admin/security/scanning"),
+        ("PUT", "/api/v1/admin/settings"),
+        ("PUT", "/api/v1/admin/smart_view"),
+        ("PUT", "/api/v1/admin/storage/quota"),
+        ("POST", "/api/v1/admin/storage/scan"),
+        ("POST", "/api/v1/admin/tasks/{task}"),
+        ("POST", "/api/v1/admin/users"),
+        ("DELETE", "/api/v1/admin/users/{id}"),
+        ("PUT", "/api/v1/admin/users/{id}"),
+        ("POST", "/api/v1/admin/users/{id}/confirm_email"),
+        ("DELETE", "/api/v1/admin/users/{id}/emails/{email_id}"),
+        ("POST", "/api/v1/admin/users/{id}/emails/{email_id}/confirm"),
+        ("POST", "/api/v1/admin/users/{id}/identities"),
+        ("DELETE", "/api/v1/admin/users/{id}/identities/{provider}"),
+        ("POST", "/api/v1/admin/users/{id}/impersonate"),
+        ("POST", "/api/v1/admin/users/{id}/resend_confirmation"),
+        ("POST", "/api/v1/admin/users/{id}/reset_two_factor"),
+        ("POST", "/api/v1/admin/users/{id}/revoke_tokens"),
+        ("DELETE", "/api/v1/admin/users/{id}/sessions/{session_id}"),
+        ("POST", "/api/v1/admin/users/{id}/sign_out"),
+        ("POST", "/api/v1/auth/email/confirm"),
+        ("POST", "/api/v1/auth/login"),
+        ("POST", "/api/v1/auth/login/recovery"),
+        ("POST", "/api/v1/auth/login/second_factor"),
+        ("POST", "/api/v1/auth/login/totp"),
+        ("POST", "/api/v1/auth/login/webauthn"),
+        ("POST", "/api/v1/auth/login/webauthn/start"),
+        ("POST", "/api/v1/auth/logout"),
+        ("POST", "/api/v1/auth/passkey/finish"),
+        ("POST", "/api/v1/auth/passkey/start"),
+        ("POST", "/api/v1/auth/password/forgot"),
+        ("POST", "/api/v1/auth/password/reset"),
+        ("POST", "/api/v1/auth/register"),
+        ("POST", "/api/v1/auth/stop_impersonating"),
+        ("POST", "/api/v1/groups"),
+        ("DELETE", "/api/v1/groups/{id}"),
+        ("PUT", "/api/v1/groups/{id}"),
+        ("POST", "/api/v1/groups/{id}/access_tokens"),
+        ("DELETE", "/api/v1/groups/{id}/access_tokens/{bot_id}"),
+        ("DELETE", "/api/v1/groups/{id}/avatar"),
+        ("PUT", "/api/v1/groups/{id}/avatar"),
+        ("PUT", "/api/v1/groups/{id}/bot"),
+        ("POST", "/api/v1/groups/{id}/deploy_tokens"),
+        ("DELETE", "/api/v1/groups/{id}/deploy_tokens/{token_id}"),
+        ("POST", "/api/v1/groups/{id}/members"),
+        ("DELETE", "/api/v1/groups/{id}/members/{user_id}"),
+        ("POST", "/api/v1/groups/{id}/path"),
+        ("PUT", "/api/v1/groups/{id}/policy"),
+        ("PUT", "/api/v1/groups/{id}/renovate"),
+        ("POST", "/api/v1/groups/{id}/runners"),
+        ("PUT", "/api/v1/groups/{id}/security/scanning"),
+        ("POST", "/api/v1/groups/{id}/shares"),
+        ("DELETE", "/api/v1/groups/{id}/shares/{group_id}"),
+        ("POST", "/api/v1/groups/{id}/transfer"),
+        ("POST", "/api/v1/groups/{id}/variables"),
+        ("DELETE", "/api/v1/groups/{id}/variables/{key}"),
+        ("POST", "/api/v1/imports"),
+        ("POST", "/api/v1/imports/connect"),
+        ("POST", "/api/v1/imports/lookup"),
+        ("POST", "/api/v1/imports/projects"),
+        ("POST", "/api/v1/imports/{id}/cancel"),
+        ("POST", "/api/v1/imports/{id}/retry"),
+        ("POST", "/api/v1/imports/{id}/start"),
+        ("POST", "/api/v1/oauth/authorize"),
+        ("POST", "/api/v1/projects"),
+        ("DELETE", "/api/v1/projects/{id}"),
+        ("PUT", "/api/v1/projects/{id}"),
+        ("POST", "/api/v1/projects/{id}/access_tokens"),
+        ("DELETE", "/api/v1/projects/{id}/access_tokens/{bot_id}"),
+        ("PUT", "/api/v1/projects/{id}/ai_review"),
+        ("PUT", "/api/v1/projects/{id}/analytics/metrics"),
+        ("POST", "/api/v1/projects/{id}/approval_rules"),
+        ("DELETE", "/api/v1/projects/{id}/approval_rules/{rule_id}"),
+        ("POST", "/api/v1/projects/{id}/archive"),
+        ("DELETE", "/api/v1/projects/{id}/avatar"),
+        ("PUT", "/api/v1/projects/{id}/avatar"),
+        ("PUT", "/api/v1/projects/{id}/bot"),
+        ("PUT", "/api/v1/projects/{id}/ci/settings"),
+        ("POST", "/api/v1/projects/{id}/deploy_keys"),
+        ("DELETE", "/api/v1/projects/{id}/deploy_keys/{key_id}"),
+        ("POST", "/api/v1/projects/{id}/deploy_tokens"),
+        ("DELETE", "/api/v1/projects/{id}/deploy_tokens/{token_id}"),
+        ("DELETE", "/api/v1/projects/{id}/environments/{env_id}"),
+        ("POST", "/api/v1/projects/{id}/environments/{env_id}/stop"),
+        ("PUT", "/api/v1/projects/{id}/install/added"),
+        ("PUT", "/api/v1/projects/{id}/install/hidden"),
+        ("POST", "/api/v1/projects/{id}/job_token_allowlist"),
+        ("DELETE", "/api/v1/projects/{id}/job_token_allowlist/{source_id}"),
+        ("DELETE", "/api/v1/projects/{id}/lfs_locks/{lock_id}"),
+        ("POST", "/api/v1/projects/{id}/members"),
+        ("DELETE", "/api/v1/projects/{id}/members/{user_id}"),
+        ("POST", "/api/v1/projects/{id}/mirrors"),
+        ("DELETE", "/api/v1/projects/{id}/mirrors/{mirror_id}"),
+        ("PUT", "/api/v1/projects/{id}/mirrors/{mirror_id}"),
+        ("POST", "/api/v1/projects/{id}/mirrors/{mirror_id}/update"),
+        ("PUT", "/api/v1/projects/{id}/notification_settings"),
+        ("DELETE", "/api/v1/projects/{id}/pages"),
+        ("POST", "/api/v1/projects/{id}/path"),
+        ("POST", "/api/v1/projects/{id}/pipeline_schedules"),
+        ("DELETE", "/api/v1/projects/{id}/pipeline_schedules/{sid}"),
+        ("PUT", "/api/v1/projects/{id}/pipeline_schedules/{sid}"),
+        ("POST", "/api/v1/projects/{id}/pipeline_schedules/{sid}/play"),
+        ("POST", "/api/v1/projects/{id}/protected_branches"),
+        ("DELETE", "/api/v1/projects/{id}/protected_branches/{pb_id}"),
+        ("POST", "/api/v1/projects/{id}/protected_environments"),
+        ("DELETE", "/api/v1/projects/{id}/protected_environments/{pe_id}"),
+        ("POST", "/api/v1/projects/{id}/protected_tags"),
+        ("DELETE", "/api/v1/projects/{id}/protected_tags/{pt_id}"),
+        ("PUT", "/api/v1/projects/{id}/push_rule"),
+        ("POST", "/api/v1/projects/{id}/registry/cleanup"),
+        ("PUT", "/api/v1/projects/{id}/registry/cleanup_policy"),
+        ("DELETE", "/api/v1/projects/{id}/registry/repositories/{repository_id}"),
+        ("DELETE", "/api/v1/projects/{id}/registry/repositories/{repository_id}/tags/{tag}"),
+        ("PUT", "/api/v1/projects/{id}/renovate"),
+        ("POST", "/api/v1/projects/{id}/renovate/host_rules"),
+        ("DELETE", "/api/v1/projects/{id}/renovate/host_rules/{rule_id}"),
+        ("POST", "/api/v1/projects/{id}/renovate/run"),
+        ("POST", "/api/v1/projects/{id}/runners"),
+        ("POST", "/api/v1/projects/{id}/security/findings/{finding_id}/dismiss"),
+        ("POST", "/api/v1/projects/{id}/security/findings/{finding_id}/reopen"),
+        ("PUT", "/api/v1/projects/{id}/security/scanning"),
+        ("POST", "/api/v1/projects/{id}/security/scanning/run"),
+        ("POST", "/api/v1/projects/{id}/shares"),
+        ("DELETE", "/api/v1/projects/{id}/shares/{group_id}"),
+        ("PUT", "/api/v1/projects/{id}/smart_view"),
+        ("POST", "/api/v1/projects/{id}/transfer"),
+        ("POST", "/api/v1/projects/{id}/unarchive"),
+        ("POST", "/api/v1/projects/{id}/variables"),
+        ("DELETE", "/api/v1/projects/{id}/variables/{key}"),
+        ("DELETE", "/api/v1/runners/{id}"),
+        ("PUT", "/api/v1/runners/{id}"),
+        ("POST", "/api/v1/runners/{id}/reset_token"),
+        ("POST", "/api/v1/setup"),
+        ("POST", "/api/v1/unsubscribe/{user_id}/{project_id}/{sig}"),
+        ("PUT", "/api/v1/user"),
+        ("DELETE", "/api/v1/user/avatar"),
+        ("PUT", "/api/v1/user/avatar"),
+        ("POST", "/api/v1/user/email/resend"),
+        ("POST", "/api/v1/user/emails"),
+        ("DELETE", "/api/v1/user/emails/{id}"),
+        ("POST", "/api/v1/user/emails/{id}/resend"),
+        ("POST", "/api/v1/user/gpg_keys"),
+        ("DELETE", "/api/v1/user/gpg_keys/{id}"),
+        ("POST", "/api/v1/user/identities/{name}/link"),
+        ("POST", "/api/v1/user/identities/{name}/unlink"),
+        ("POST", "/api/v1/user/keys"),
+        ("DELETE", "/api/v1/user/keys/{id}"),
+        ("PUT", "/api/v1/user/notification_channels"),
+        ("PUT", "/api/v1/user/notification_settings"),
+        ("PUT", "/api/v1/user/password"),
+        ("DELETE", "/api/v1/user/sessions"),
+        ("DELETE", "/api/v1/user/sessions/{id}"),
+        ("POST", "/api/v1/user/tokens"),
+        ("DELETE", "/api/v1/user/tokens/{id}"),
+        ("POST", "/api/v1/user/tokens/{id}/remove"),
+        ("POST", "/api/v1/user/two_factor/disable"),
+        ("POST", "/api/v1/user/two_factor/enable"),
+        ("POST", "/api/v1/user/two_factor/recovery_codes"),
+        ("POST", "/api/v1/user/two_factor/setup"),
+        ("POST", "/api/v1/user/webauthn/register/finish"),
+        ("POST", "/api/v1/user/webauthn/register/start"),
+        ("PUT", "/api/v1/user/webauthn/{id}"),
+        ("POST", "/api/v1/user/webauthn/{id}/remove"),
+        ("POST", "/api/v1/{kind}/{id}/hooks"),
+        ("DELETE", "/api/v1/{kind}/{id}/hooks/{hook_id}"),
+    ];
+
+    #[test]
+    fn every_write_route_is_allowed_or_refused_to_oauth_clients() {
+        let doc = serde_json::to_value(crate::api::openapi::document()).unwrap();
+        let mut writes = Vec::new();
+        for (path, ops) in doc["paths"].as_object().unwrap() {
+            for m in ["post", "put", "patch", "delete"] {
+                if ops.get(m).is_some() {
+                    writes.push((m.to_uppercase(), path.clone()));
+                }
+            }
+        }
+        // the router's `{*branch}` is the API document's `{branch}`
+        let listed = |m: &str, p: &str, list: &[(&str, &str)]| list.iter().any(|(lm, lp)| *lm == m && lp.replace("{*", "{") == p);
+        for (m, p) in &writes {
+            let (allowed, refused) = (listed(m, p, OAUTH_WRITES), listed(m, p, OAUTH_REFUSED_WRITES));
+            assert!(allowed != refused, "{m} {p}: list it in OAUTH_WRITES (OAuth clients may call it) or OAUTH_REFUSED_WRITES, once");
+        }
+        for (m, p) in OAUTH_WRITES.iter().chain(OAUTH_REFUSED_WRITES) {
+            assert!(writes.iter().any(|(wm, wp)| wm == m && *wp == p.replace("{*", "{")), "{m} {p} is no route of the API");
+        }
+    }
+
+    #[test]
+    fn oauth_clients_keep_off_credentials_settings_and_the_account() {
+        let get = |r: &str| oauth_refusal(r, &Method::GET);
+        for route in [
+            "/api/v1/projects/{id}/access_tokens",
+            "/api/v1/projects/{id}/variables",
+            "/api/v1/{kind}/{id}/hooks/{hook_id}/deliveries",
+            "/api/v1/projects/{id}/renovate/host_rules",
+            "/api/v1/runners/{id}",
+            "/api/v1/admin/settings",
+            "/api/v1/user/tokens",
+            "/api/v1/user/emails",
+            "/api/v1/session",
+            "/api/v1/projects/{id}/pipeline_schedules",
+        ] {
+            assert!(get(route).is_some(), "{route}");
+        }
+        for route in
+            ["/api/v1/projects/{id}", "/api/v1/projects/{id}/members", "/api/v1/user", "/api/v1/user/todos", "/api/v1/users/{username}"]
+        {
+            assert!(get(route).is_none(), "{route}");
+        }
+        assert!(oauth_refusal("/api/v1/projects/{id}/issues", &Method::POST).is_none());
+        assert!(oauth_refusal("/api/v1/projects/{id}/merge_requests/{iid}/merge", &Method::POST).is_none());
+        // as the router names them
+        assert!(oauth_refusal("/api/v1/projects/{id}/repository/branches/{*branch}", &Method::DELETE).is_none());
+        assert!(oauth_refusal("/api/v1/projects/{id}/repository/tags/{*tag}", &Method::DELETE).is_none());
+        for (m, route) in [
+            (Method::DELETE, "/api/v1/projects/{id}"),
+            (Method::PUT, "/api/v1/projects/{id}"),
+            (Method::POST, "/api/v1/projects/{id}/transfer"),
+            (Method::POST, "/api/v1/projects/{id}/members"),
+            (Method::POST, "/api/v1/projects/{id}/pipeline_schedules"),
+            (Method::POST, "/api/v1/projects"),
+            (Method::POST, "/api/v1/projects/{id}/not_a_route"),
+        ] {
+            assert!(oauth_refusal(route, &m).is_some(), "{m} {route}");
+        }
+    }
 
     /// A script with no API (search_api's sandbox).
     fn js(code: &str, time: Duration) -> Result<Value, String> {
