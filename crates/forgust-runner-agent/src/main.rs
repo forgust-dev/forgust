@@ -927,6 +927,12 @@ impl Agent {
             self.line("\x1b[31;1m`git lfs` isn't in this image: use an image with git-lfs, or drop `lfs: true`\x1b[0m");
             return Ran::Exit(1);
         }
+        // without git-lfs's filters in the repository (an image where `git lfs
+        // install` never ran), `git lfs pull` fetches but leaves the pointers
+        match self.spawn(git(&["lfs", "install", "--local", "--skip-smudge"], false), left(deadline), section, false) {
+            Ran::Exit(0) => {}
+            other => return other,
+        }
         self.spawn(git(&["lfs", "pull"], true), left(deadline), section, false)
     }
 
