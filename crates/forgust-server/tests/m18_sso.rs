@@ -210,6 +210,8 @@ async fn a_link_needs_the_session_that_started_it(pool: sqlx::PgPool) {
 #[sqlx::test(migrator = "forgust_db::MIGRATOR")]
 async fn the_last_way_in_cannot_be_unlinked(pool: sqlx::PgPool) {
     let (srv, idp) = with_idp(pool, json!({ "auto_create": true })).await;
+    // an instance set up: the first account is an administrator's
+    srv.user("root", true).await;
     let nora = session_of(&srv, sign_in(&srv, &idp, person("corp-nora", "nora@corp.example")).await).await;
     let (code, body) = nora.post("/api/v1/user/identities/corp/unlink", json!({})).await;
     assert_eq!(code, 403, "{body}");
@@ -224,6 +226,8 @@ async fn the_last_way_in_cannot_be_unlinked(pool: sqlx::PgPool) {
 #[sqlx::test(migrator = "forgust_db::MIGRATOR")]
 async fn a_recent_sign_in_covers_one_change(pool: sqlx::PgPool) {
     let (srv, idp) = with_idp(pool, json!({ "auto_create": true })).await;
+    // an instance set up: the first account is an administrator's
+    srv.user("root", true).await;
     let olga = session_of(&srv, sign_in(&srv, &idp, person("corp-olga", "olga@corp.example")).await).await;
     // setting the app up keeps the sign-in for enabling it
     let setup = olga.ok_post("/api/v1/user/two_factor/setup", json!({ "password": "anything" })).await;
@@ -239,6 +243,8 @@ async fn a_recent_sign_in_covers_one_change(pool: sqlx::PgPool) {
 #[sqlx::test(migrator = "forgust_db::MIGRATOR")]
 async fn a_provider_can_be_limited_to_groups(pool: sqlx::PgPool) {
     let (srv, idp) = with_idp(pool, json!({ "auto_create": true, "allowed_groups": ["engineering", "ops"] })).await;
+    // an instance set up: the first account is an administrator's
+    srv.user("root", true).await;
     let mut gus = person("corp-gus", "gus@corp.example");
 
     for groups in [json!(null), json!(["sales"]), json!("sales")] {
@@ -271,7 +277,6 @@ async fn a_provider_group_makes_administrators(pool: sqlx::PgPool) {
     let mut ada = person("corp-ada", "ada@corp.example");
     let mut bob = person("corp-bob", "bob@corp.example");
 
-    assert!(!is_admin(session_of(&srv, sign_in(&srv, &idp, ada.clone()).await).await).await);
     ada["groups"] = json!(["staff", "forge-admins"]);
     assert!(is_admin(session_of(&srv, sign_in(&srv, &idp, ada.clone()).await).await).await);
     // out of the group, but the only administrator: kept
@@ -316,6 +321,8 @@ async fn a_sign_in_takes_the_profile_from_the_provider(pool: sqlx::PgPool) {
 #[sqlx::test(migrator = "forgust_db::MIGRATOR")]
 async fn discovery_is_kept(pool: sqlx::PgPool) {
     let (srv, idp) = with_idp(pool, json!({ "auto_create": true })).await;
+    // an instance set up: the first account is an administrator's
+    srv.user("root", true).await;
     for _ in 0..3 {
         assert_eq!(signed_in_as(&srv, sign_in(&srv, &idp, person("corp-dee", "dee@corp.example")).await).await, "dee");
     }
@@ -450,4 +457,41 @@ async fn the_first_administrator_comes_through_a_provider(pool: sqlx::PgPool) {
     let r = come_back(&anon, &idp, &late, person("corp-bob", "bob@corp.example")).await;
     assert!(refusal(&r).contains("setup is already complete"));
     assert_eq!(start(&token).await.0, 403);
+}
+
+/// While no account exists, a provider that makes administrators (its
+/// `admin_groups`, with `auto_create`) is offered on the welcome page; the
+/// first account it makes is an administrator's, never someone else's.
+#[sqlx::test(migrator = "forgust_db::MIGRATOR")]
+async fn the_first_to_sign_in_through_a_provider_is_an_administrator(pool: sqlx::PgPool) {
+    let (srv, idp) = with_idp(pool, json!({ "auto_create": true, "admin_groups": ["forge-admins"] })).await;
+    let anon = Client::new(&srv.base);
+    assert_eq!(anon.ok_get("/api/v1/setup").await["first_admin_providers"], json!([{ "name": "corp", "display_name": "Corp" }]));
+    let bob = person("corp-bob", "bob@corp.example");
+    assert!(refusal(&sign_in(&srv, &idp, bob.clone()).await).contains("no administrator yet"));
+    assert_eq!(anon.ok_get("/api/v1/setup").await["needs_setup"], true);
+
+    let mut ada = person("corp-ada", "ada@corp.example");
+    ada["groups"] = json!(["forge-admins"]);
+    let ada = session_of(&srv, sign_in(&srv, &idp, ada).await).await;
+    assert_eq!(ada.ok_get("/api/v1/user").await["is_admin"], true);
+    assert!(srv.state.setup_token.lock().unwrap().is_none());
+    let status = anon.ok_get("/api/v1/setup").await;
+    assert_eq!((status["needs_setup"].clone(), status["first_admin_providers"].clone()), (json!(false), json!([])));
+    assert!(ada.ok_get("/api/v1/admin/audit?per_page=100").await.to_string().contains("first_admin_created"));
+    // then anyone the provider lets in, as before
+    let bob = session_of(&srv, sign_in(&srv, &idp, bob).await).await;
+    assert_eq!(bob.ok_get("/api/v1/user").await["is_admin"], false);
+}
+
+/// A provider that makes no administrators makes no first account: it would
+/// leave the instance without one.
+#[sqlx::test(migrator = "forgust_db::MIGRATOR")]
+async fn a_provider_without_administrators_waits_for_the_first_one(pool: sqlx::PgPool) {
+    let (srv, idp) = with_idp(pool, json!({ "auto_create": true })).await;
+    assert_eq!(Client::new(&srv.base).ok_get("/api/v1/setup").await["first_admin_providers"], json!([]));
+    assert!(refusal(&sign_in(&srv, &idp, person("corp-ada", "ada@corp.example")).await).contains("no administrator yet"));
+    srv.user("root", true).await;
+    let r = sign_in(&srv, &idp, person("corp-ada", "ada@corp.example")).await;
+    assert_eq!(signed_in_as(&srv, r).await, "ada");
 }

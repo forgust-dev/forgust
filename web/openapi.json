@@ -24964,12 +24964,20 @@
         "required": [
           "needs_setup",
           "email_enabled",
-          "webauthn"
+          "webauthn",
+          "first_admin_providers"
         ],
         "properties": {
           "email_enabled": {
             "type": "boolean",
             "description": "Whether the instance sends email (confirmation and reset links,\nnotifications). Without it, nothing should promise or wait for one."
+          },
+          "first_admin_providers": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Provider"
+            },
+            "description": "While no account exists: the providers whose administrators' groups\nmake the first administrator (`auto_create` and `admin_groups`), offered\non the welcome page."
           },
           "needs_setup": {
             "type": "boolean"

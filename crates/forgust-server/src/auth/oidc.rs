@@ -89,6 +89,11 @@ impl OidcProvider {
         }
         Err(ApiError::forbidden(format!("your {} account is not in a group allowed to sign in here", self.display_name)))
     }
+
+    /// Its `admin_groups` make this person an administrator.
+    pub fn makes_admin(&self, identity: &OidcIdentity) -> bool {
+        identity.groups.iter().any(|g| self.admin_groups.contains(g))
+    }
 }
 
 /// A claim of an ID token whose signature was just verified: the names in it,
