@@ -248,10 +248,9 @@ a message.
 ### Actions
 
 A GitHub-style action is a folder of a git repository with an
-`action.yml`. Composite actions (`runs.using: composite`) and JavaScript
-actions (`runs.using: node24`, `node20`…) run; container actions
-(`runs.using: docker`, `uses: docker://…`) come next, and are refused with
-a message until then.
+`action.yml`. Composite actions (`runs.using: composite`), JavaScript
+actions (`runs.using: node24`, `node20`…) and Docker actions
+(`runs.using: docker`, or an image itself: `uses: docker://…`) run.
 
 **JavaScript actions** run on the runner's Node 24, whatever `nodeNN` they
 were written for, as on GitHub's runners (one for a newer Node is refused).
@@ -281,10 +280,50 @@ It isn't the job's own Node: a job that builds with another takes it from its
   it with a warning: use `actions/cache` or `cache:`. Actions that call
   GitHub's REST API don't work.
 
+**Docker actions** run in a container of their own beside the job's, on the
+job's network (its services answer by alias), with its CPU and memory
+limits. They need the runner's Docker executor (Docker or rootless Podman).
+- The image: an `action.yml`'s `image: docker://…`, pulled as written; its
+  `image: Dockerfile` (a path in the action), built by the runner, without
+  what the Dockerfile's folder's `.dockerignore` leaves out, as `docker
+  build` does. A repository's action is built from the runner's own copy of
+  its commit, once, and the image kept for the runner's later jobs while it
+  keeps that commit (`[cache]`); a local `./` action is built from the
+  checkout, once per job. A Dockerfile behind a link is refused.
+- A build's output is in the step's log, masked. It has the job's CPU and
+  memory limits, the step's timeout and cancel stop it, and it reuses no
+  layer of an earlier build. A local action's is built on the job's
+  network; a repository's, kept for other jobs, isn't.
+- `uses: docker://image` is an action too: its `with.entrypoint` replaces
+  the image's entrypoint, `with.args` is split into arguments as on GitHub
+  (spaces, and double quotes around one with spaces), its other inputs are
+  `INPUT_<NAME>`. In a workflow, it is pinned to its digest when the
+  pipeline is created, as functions are; inside a composite action, when
+  the job reaches it, and listed on the job page. `ci.action_sources`
+  applies to both, not to an `action.yml`'s own `image:`; an image is
+  matched by its whole name (`alpine:3` is `docker.io/library/alpine:3`).
+- GitHub's paths: the workspace is `/github/workspace` (the working
+  directory, `$GITHUB_WORKSPACE`), `$HOME` is `/github/home` (kept from one
+  Docker action of the job to the next), the event is
+  `/github/workflow/event.json`, and the step files and file variables are
+  under `/github`. Paths in the job's variables that the container has too
+  are given as it sees them; `PATH` is the image's own.
+- The container runs as its image's user (root unless it sets `USER`), as
+  on GitHub: what it writes in the workspace is that user's.
+- `args` (one argument each) and `env` read `${{ inputs.* }}`; outputs are
+  what it writes to `$GITHUB_OUTPUT`; its output is masked and its workflow
+  commands read, as a script's.
+- `pre-entrypoint` and `post-entrypoint` run in a container of the same
+  image, with the same `args`, as a JavaScript action's `pre` and `post`.
+- There is no Docker socket in the container (GitHub mounts
+  `/var/run/docker.sock`): an action that runs `docker` itself fails.
+
 | `uses:` | |
 |---|---|
 | `owner/repo@ref`, `owner/repo/path@ref` | From the instance's default source, `ci.actions_default`: github.com unless the administrator chose a group of this instance (`self:<group>`, e.g. mirrors), or no default at all (then write a full URL). It is one place, never a search: a repository of the same name elsewhere is never used instead. |
 | `https://host/group/repo@ref` | Exactly that repository, on any forge. When the action is in a folder, put it after `//`: `https://host/group/repo//path/to/action@v1` (forges nest groups: only you know where the repository ends). |
+| `./path` | A folder of the checkout with an `action.yml`. |
+| `docker://image[:tag\|@sha256:…]` | A Docker action: that image, run beside the job. |
 
 The version is pinned to its commit when the pipeline is created, so a
 retry runs the same action; a commit (`@` and 40 hex) is used as is. The

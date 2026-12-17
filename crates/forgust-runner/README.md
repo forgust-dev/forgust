@@ -103,7 +103,9 @@ names. On Podman, which can't turn that traffic off, every job gets its own.
 - **User:** steps run as the image's user, root or not, and that user owns
   the workspace.
 - **Environment:** the job's variables are given to the steps only; they
-  aren't in the container's config, so `docker inspect` doesn't show them.
+  aren't in the job container's config, so `docker inspect` doesn't show
+  them. A Docker action's container is the exception, as on GitHub: its
+  variables are in its config while it runs, and it's removed when it ends.
   A file variable is written to a file only the steps' user can read, and
   the variable holds that file's path.
   Masked values and the job token are replaced by `[MASKED]` before the log
@@ -131,10 +133,30 @@ names. On Podman, which can't turn that traffic off, every job gets its own.
   runner was upgraded) goes when nothing uses it. When the copy can't be
   made, jobs run without it, saying so, and it's tried again ten minutes
   later: only JavaScript actions fail. Air-gapped hosts need nothing else.
+- **Docker actions:** the agent asks, and the runner starts the action's
+  container beside the job's: on its network, with its limits, the workspace
+  at `/github/workspace` and a second volume of the job's at `/github`
+  (`/forgust/github` in the job's container, where the agent keeps the
+  action's step files; made only for a job with action steps). No Docker
+  socket, no host path. Its output goes through the agent, which masks it,
+  and so does a build's. A timeout or a cancel stops it, or its pull or
+  build, and it never outlives its job.
+  - A repository's action with a Dockerfile is built from the runner's copy
+    of its commit (no link on the way), without BuildKit, on the runner's
+    `network_mode` or the engine's default network (never a job's, whose
+    services could answer its build), as `forgust-action-<runner id>:<commit>-…`,
+    labelled `dev.forgust.action.runner`, and kept until that commit leaves
+    `.actions`.
+  - A local action's is built from the workspace, on the job's network,
+    once per job, and removed with it.
+  - Builds apply the context's `.dockerignore`, have the job's CPU and
+    memory limits, reuse no layer of another build (`nocache`), and a
+    failed one leaves no layer behind.
 - **Cache size:** jobs' caches, functions and actions share `max_size_mb`
   and `max_age_days`: past the size, the least recently used go (a function
   or action used in the last 10 minutes stays, a job may be sending it).
   A job uses at most 32 functions and actions.
-- **Cleanup:** everything the job created is removed when it ends. All of it
-  carries the `dev.forgust.runner` and `dev.forgust.job` labels, so what a
-  crash left behind is removed when the runner starts again.
+- **Cleanup:** everything the job created (containers, networks, volumes,
+  local actions' images) is removed when it ends. All of it carries the
+  `dev.forgust.runner` and `dev.forgust.job` labels, so what a crash left
+  behind is removed when the runner starts again.
