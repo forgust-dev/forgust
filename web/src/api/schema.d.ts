@@ -11100,6 +11100,12 @@ export interface components {
              *     notifications). Without it, nothing should promise or wait for one.
              */
             email_enabled: boolean;
+            /**
+             * @description While no account exists: the providers whose administrators' groups
+             *     make the first administrator (`auto_create` and `admin_groups`), offered
+             *     on the welcome page.
+             */
+            first_admin_providers: components["schemas"]["Provider"][];
             needs_setup: boolean;
             version?: string | null;
             /**

@@ -56,6 +56,15 @@ function AuthLayout({ title, tab, lede, children }: { title: string; tab?: strin
   );
 }
 
+/** Sign in through each provider (the browser goes to it). */
+function ProviderLinks({ providers, primary }: { providers: S["Provider"][]; primary?: boolean }) {
+  return providers.map((p) => (
+    <a key={p.name} className={`btn auth-submit${primary ? " primary" : ""}`} href={`/api/v1/auth/oidc/${p.name}/start`}>
+      Continue with {p.display_name}
+    </a>
+  ));
+}
+
 export function Login() {
   const { setSession } = useSession();
   const nav = useNavigate();
@@ -154,14 +163,22 @@ export function Login() {
     });
 
   if (setup.data?.needs_setup) {
+    // a provider whose administrators' groups make the first administrator
+    const firstAdmins = setup.data.first_admin_providers;
     return (
       <AuthLayout title="Welcome to Forgust" tab="Welcome" lede="No account exists yet.">
         <div className="stack">
           {/* a first administrator's sign-in through a provider that did not work out */}
           <ErrorBox error={error} />
+          <ProviderLinks providers={firstAdmins} primary />
+          {firstAdmins.length > 0 && (
+            <p className="muted small">
+              The first to sign in must be in one of {firstAdmins.map((p) => p.display_name).join(" or ")}&apos;s administrators&apos; groups.
+            </p>
+          )}
           <p className="muted">
-            Open the setup link printed in the server log (<code>/setup?token=…</code>) to create the first administrator, or run{" "}
-            <code>forgust admin create-user --admin</code>.
+            {firstAdmins.length > 0 ? "Or open" : "Open"} the setup link printed in the server log (<code>/setup?token=…</code>) to create the
+            first administrator, or run <code>forgust admin create-user --admin</code>.
           </p>
         </div>
       </AuthLayout>
@@ -263,11 +280,7 @@ export function Login() {
                 Sign in with a passkey
               </button>
             )}
-            {providers.data?.map((p) => (
-              <a key={p.name} className="btn auth-submit" href={`/api/v1/auth/oidc/${p.name}/start`}>
-                Continue with {p.display_name}
-              </a>
-            ))}
+            <ProviderLinks providers={providers.data ?? []} />
           </>
         )}
       </form>

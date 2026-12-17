@@ -30,11 +30,21 @@ test("SSO: the first administrator comes through a provider from the setup page"
   await expect(guest.getByRole("button", { name: "Continue with Corp" })).toBeDisabled();
 
   // what did not work out comes back to the welcome page
+  let firstAdmins: typeof corp = [];
   await guest.route("**/api/v1/setup", (route) =>
-    route.request().method() === "GET" ? route.fulfill({ json: { needs_setup: true, email_enabled: false, webauthn: false, version: null } }) : route.fallback(),
+    route.request().method() === "GET"
+      ? route.fulfill({ json: { needs_setup: true, email_enabled: false, webauthn: false, version: null, first_admin_providers: firstAdmins } })
+      : route.fallback(),
   );
   await guest.goto(`/login?error=${encodeURIComponent("the provider did not return a verified email")}`);
   await expect(guest.getByRole("heading", { name: "Welcome to Forgust" })).toBeVisible();
   await expect(guest.getByText("the provider did not return a verified email")).toBeVisible();
+  await expect(guest.getByRole("link", { name: /Continue with/ })).toHaveCount(0);
+
+  // a provider whose administrators' groups make the first administrator: no setup link needed
+  firstAdmins = corp;
+  await guest.goto("/login");
+  await expect(guest.getByRole("link", { name: "Continue with Corp" })).toHaveAttribute("href", "/api/v1/auth/oidc/corp/start");
+  await expect(guest.getByText("must be in one of Corp's administrators' groups")).toBeVisible();
   await guest.context().close();
 });

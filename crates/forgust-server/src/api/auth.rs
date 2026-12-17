@@ -675,7 +675,18 @@ pub struct Provider {
 /// The configured sign-in providers (OpenID Connect).
 #[utoipa::path(get, path = "/api/v1/auth/providers", responses((status = 200, body = [Provider])), tag = "auth")]
 pub async fn providers(State(state): State<AppState>) -> Json<Vec<Provider>> {
-    Json(state.oidc.providers.iter().map(|(k, v)| Provider { name: k.clone(), display_name: v.display_name.clone() }).collect())
+    Json(provider_list(&state, |_| true))
+}
+
+/// The configured providers `keep` keeps, by name and display name.
+fn provider_list(state: &AppState, keep: impl Fn(&crate::config::OidcProvider) -> bool) -> Vec<Provider> {
+    state
+        .oidc
+        .providers
+        .iter()
+        .filter(|(_, p)| keep(p))
+        .map(|(k, v)| Provider { name: k.clone(), display_name: v.display_name.clone() })
+        .collect()
 }
 
 /// A sign-in through a provider that did not work out: back to the sign-in
@@ -715,7 +726,7 @@ async fn sync_from_provider(
     let me = Principal::User { user: user.clone(), scopes: None };
     let mut changed = false;
     if !provider.admin_groups.is_empty() && !user.is_bot() {
-        let admin = identity.groups.iter().any(|g| provider.admin_groups.contains(g));
+        let admin = provider.makes_admin(identity);
         // never an external one in, never the last administrator out
         let allowed =
             admin != user.is_admin && if admin { !user.is_external } else { forgust_db::admin::active_admins(&state.db).await? > 1 };
@@ -990,10 +1001,13 @@ async fn finish_sign_in(
                 (None, Some(e)) => forgust_db::user_emails::reserved_by(&state.db, e).await?.is_some(),
                 _ => false,
             };
-            let user = match by_email {
+            match by_email {
                 // only an account whose own address was confirmed: never hand one to
                 // whoever controls this email at the provider (account pre-hijacking)
-                Some(u) if provider.link_existing_by_email && u.email_verified() => u,
+                Some(u) if provider.link_existing_by_email && u.email_verified() => {
+                    forgust_db::users::add_identity(&state.db, u.id, &name, &identity.subject).await?;
+                    u
+                }
                 Some(_) => {
                     return Err(ApiError::forbidden(format!(
                         "an account with this email already exists: sign in to it with your password, then link {} under Your settings > Password & 2FA",
@@ -1008,8 +1022,23 @@ async fn finish_sign_in(
                 }
                 None if provider.auto_create => {
                     let mut tx = state.db.begin().await?;
-                    let u = account_for(&state, &mut tx, &identity, false).await?;
+                    // no account yet: only an administrator comes first (one of the
+                    // provider's `admin_groups`), never an account that leaves the
+                    // instance without one and its setup link dead
+                    let first = no_account_yet(&mut tx).await?;
+                    if first && !provider.makes_admin(&identity) {
+                        return Err(ApiError::forbidden(format!(
+                            "this instance has no administrator yet: the first to sign in through {} must be in one of its administrators' groups",
+                            provider.display_name
+                        )));
+                    }
+                    // with its identity: never an account (an administrator's) nobody can sign in to
+                    let u = account_for(&state, &mut tx, &identity, first).await?;
+                    forgust_db::users::add_identity(&mut *tx, u.id, &name, &identity.subject).await?;
                     tx.commit().await?;
+                    if first {
+                        first_admin_created(&state, &u, Some(&name)).await;
+                    }
                     u
                 }
                 None => {
@@ -1018,9 +1047,7 @@ async fn finish_sign_in(
                         provider.display_name
                     )));
                 }
-            };
-            forgust_db::users::add_identity(&state.db, user.id, &name, &identity.subject).await?;
-            user
+            }
         }
     };
     if !user.is_active() {
@@ -1059,13 +1086,20 @@ pub struct SetupStatus {
     /// page offers passkeys.
     pub webauthn: bool,
     pub version: Option<String>,
+    /// While no account exists: the providers whose administrators' groups
+    /// make the first administrator (`auto_create` and `admin_groups`), offered
+    /// on the welcome page.
+    pub first_admin_providers: Vec<Provider>,
 }
 
 /// Whether the instance still needs its first administrator, and whether email and passkeys work.
 #[utoipa::path(get, path = "/api/v1/setup", responses((status = 200, body = SetupStatus)), tag = "auth")]
 pub async fn setup_status(State(state): State<AppState>) -> ApiResult<Json<SetupStatus>> {
+    let needs_setup = forgust_db::users::count_humans(&state.db).await? == 0;
+    let first_admin_providers = provider_list(&state, |p| needs_setup && p.auto_create && !p.admin_groups.is_empty());
     Ok(Json(SetupStatus {
-        needs_setup: forgust_db::users::count_humans(&state.db).await? == 0,
+        needs_setup,
+        first_admin_providers,
         email_enabled: state.cfg.email.enabled(),
         webauthn: state.webauthn.is_some(),
         version: forgust_db::settings::show_version_signed_out(&state.db).await?.then(|| env!("CARGO_PKG_VERSION").to_string()),
