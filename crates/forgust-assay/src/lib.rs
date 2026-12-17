@@ -52,6 +52,10 @@ pub use view::page;
 /// How many days of history tell who knows a block, unless assay.toml says.
 pub const DAYS: u32 = 365;
 
+/// Raised when the same commit is no longer mapped the same way (other blocks, names or links):
+/// a forge then makes again the maps and the histories an older engine left it.
+pub const ENGINE: i32 = 1;
+
 #[derive(Debug, Clone)]
 pub struct Options {
     /// Read the git history for the people who know each block.
@@ -318,28 +322,44 @@ fn map_by(s: &Snapshot, cache: &mut Caches, by_code: bool) -> anyhow::Result<Rep
 
     // the links found, now that every block is known
     let mut links = Vec::new();
-    // what each image copies the code of
-    let copied: HashSet<(&str, usize)> = pending
-        .iter()
-        .filter_map(|p| match &p.to {
-            To::Within(path) | To::Built { path, .. } => Some((p.from.as_str(), places.at(path, false)?)),
-            _ => None,
-        })
-        .collect();
+    // what each image is made of, by all it copies; a chart or a module uses a block by any part
+    let mut copies: HashMap<&str, Vec<&str>> = HashMap::new();
+    let mut made: HashMap<&str, HashSet<usize>> = HashMap::new();
+    for p in &pending {
+        let from = p.from.as_str();
+        match &p.to {
+            To::Within(path) | To::Built { path, .. } if p.kind == LinkKind::Builds => copies.entry(from).or_default().push(path),
+            To::Within(path) => made.entry(from).or_default().extend(places.at(path, false)),
+            To::Around { dir, .. } => made.entry(from).or_default().extend(places.holder(dir, false).map(|(i, _)| i)),
+            _ => {}
+        }
+    }
+    for (image, paths) in copies {
+        made.entry(image).or_default().extend(places.made_of(&paths));
+    }
+    let none = HashSet::new();
+    // the Cargo packages a build names, of those copied; the others are there for it to resolve
+    let named =
+        |id: &str, names: &[String]| cargo_names.get(id).filter(|_| !names.is_empty()).map(|own| own.iter().any(|n| names.contains(n)));
     for p in &pending {
         let Some(from) = current(&p.from) else { continue };
         let targets: Vec<String> = match &p.to {
             To::Key(k) => current(k).into_iter().collect(),
             To::Npm(name) => npm.get(name).and_then(|id| gone.follow(id)).into_iter().collect(),
-            To::Within(path) => places.copied(path, |i| copied.contains(&(p.from.as_str(), i))),
-            To::Built { path, names } => places
-                .copied(path, |i| copied.contains(&(p.from.as_str(), i)))
-                .into_iter()
-                .filter(|id| cargo_names.get(id).is_none_or(|own| own.iter().any(|n| names.contains(n))))
-                .collect(),
+            To::Within(path) => places.copied(path, made.get(p.from.as_str()).unwrap_or(&none)),
+            To::Built { path, names } => {
+                let mut ids = places.copied(path, made.get(p.from.as_str()).unwrap_or(&none));
+                ids.retain(|id| named(id, names) != Some(false));
+                ids
+            }
+            To::Around { dir, names } => {
+                let around = places.ids(places.holder(dir, false).map(|(i, _)| i));
+                let built = blocks.iter().filter(|b| named(&b.id, names) == Some(true)).map(|b| b.id.clone());
+                around.into_iter().filter(|id| named(id, names) != Some(false)).chain(built).collect()
+            }
             To::Image { image, context } => match id_of.get(image) {
                 Some(id) => gone.follow(id).into_iter().collect(),
-                None => places.copied(context, |_| false),
+                None => places.copied(context, &places.made_of(&[context])),
             },
             To::ImageNamed(reference) => pulled(&images, reference, &s.name).iter().filter_map(|id| gone.follow(id)).collect(),
         };
@@ -456,18 +476,19 @@ fn deploys(k: Kind) -> bool {
 /// Whose a path is: the blocks, with the files each is made of.
 struct Places<'a> {
     blocks: &'a [Block],
-    /// The code of what holds some; else every file (a site's pages, a chart's).
-    made_of: Vec<Vec<&'a str>>,
+    /// What each is made of: the code of what holds some; else every file (a site's pages, a
+    /// chart's).
+    files: Vec<Vec<&'a str>>,
 }
 
 impl<'a> Places<'a> {
     fn new(blocks: &'a [Block], files: &[Vec<&'a str>]) -> Self {
         let code = |f: &&str| lang::of(f).is_some_and(|l| lang::family(l).is_some());
-        let made_of = |(b, files): (&Block, &Vec<&'a str>)| {
+        let its = |(b, files): (&Block, &Vec<&'a str>)| {
             let its: Vec<&str> = if b.kind.is_code() { files.iter().copied().filter(code).collect() } else { Vec::new() };
             if its.is_empty() { files.clone() } else { its }
         };
-        Self { blocks, made_of: blocks.iter().zip(files).map(made_of).collect() }
+        Self { blocks, files: blocks.iter().zip(files).map(its).collect() }
     }
 
     /// The blocks a path may be of, with their place: the images' too for a job's (`job`).
@@ -497,7 +518,7 @@ impl<'a> Places<'a> {
         let its = if b.kind.is_package() && b.manifests.iter().any(is) {
             b.roots.contains(&detect::dir_of(path))
         } else {
-            root == path || self.made_of[i].iter().any(|f| holds(path, f))
+            root == path || self.files[i].iter().any(|f| holds(path, f))
         };
         its.then_some(i)
     }
@@ -516,13 +537,37 @@ impl<'a> Places<'a> {
         of.into_iter().map(|i| self.blocks[i].id.clone()).collect()
     }
 
-    /// What an image copying `path` is made of: the block it is of, else the packages in it
-    /// (`COPY crates crates`), unless the image has the one around them too (`builds`): they are
-    /// copied for that one.
-    fn copied(&self, path: &str, builds: impl Fn(usize) -> bool) -> Vec<String> {
+    /// The blocks an image copying all these paths is made of: those whose folder or manifest it
+    /// copies, or a fifth of their code at least, not those it takes a script or a sample from.
+    fn made_of(&self, paths: &[&str]) -> HashSet<usize> {
+        let mut whole = HashSet::new();
+        let mut some: HashMap<usize, Vec<&str>> = HashMap::new();
+        for path in paths {
+            let Some(i) = self.at(path, false) else { continue };
+            let b = &self.blocks[i];
+            if b.roots.iter().chain(&b.manifests).any(|p| p == path) {
+                whole.insert(i);
+            } else {
+                some.entry(i).or_default().push(path);
+            }
+        }
+        for (i, paths) in some {
+            let copied = self.files[i].iter().filter(|f| paths.iter().any(|p| holds(p, f))).count();
+            if copied * 5 >= self.files[i].len() {
+                whole.insert(i);
+            }
+        }
+        whole
+    }
+
+    /// What `path` brings to an image made of the blocks `made`: the block it is of, else the
+    /// packages in it (`COPY crates crates`), unless the image has the one around them too: they
+    /// are copied for that one.
+    fn copied(&self, path: &str, made: &HashSet<usize>) -> Vec<String> {
         match self.at(path, false) {
-            Some(i) => self.ids([i]),
-            None if self.holder(path, false).is_some_and(|(i, _)| builds(i)) => Vec::new(),
+            Some(i) if made.contains(&i) => self.ids([i]),
+            Some(_) => Vec::new(),
+            None if self.holder(path, false).is_some_and(|(i, _)| made.contains(&i)) => Vec::new(),
             None => self.ids(self.under(path, false)),
         }
     }

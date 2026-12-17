@@ -85,7 +85,7 @@ fn place(folder: &str) -> Place {
     let is = |names: &[&str], seg: &str| names.iter().any(|n| n.eq_ignore_ascii_case(seg));
     let mut out = Place::Code;
     for (i, seg) in folder.split('/').filter(|s| !s.is_empty()).enumerate() {
-        if seg.starts_with('.') || is(BESIDE, seg) || named_for_tests(seg) || (i == 0 && is(AROUND, seg)) {
+        if aside(seg) || (i == 0 && is(AROUND, seg)) {
             return Place::Beside;
         }
         if is(SERVED, seg) || seg.starts_with("dist-") {
@@ -97,6 +97,12 @@ fn place(folder: &str) -> Place {
         }
     }
     out
+}
+
+/// Whether a folder of this name is beside the code, wherever it is: tests, samples, others'
+/// code, a tool's own.
+pub(super) fn aside(seg: &str) -> bool {
+    seg.starts_with('.') || BESIDE.iter().any(|n| n.eq_ignore_ascii_case(seg)) || named_for_tests(seg)
 }
 
 /// Whether a folder is named for tests: `integration-tests`, `tests.unit`, `Shop.Tests`,
@@ -613,9 +619,11 @@ impl Settled {
             let name = cx.name_of(dir);
             if whole.contains(&slug(&name)) { file_name(dir).to_string() } else { name }
         };
+        // a folder named as the whole too tells nothing more: the name stays as its manifest has it
         let named: Vec<(usize, String)> = (cx.drafts.iter().enumerate())
             .filter(|(_, d)| d.kind.is_code() && !at_top(d) && whole.contains(&short(&d.name)))
             .filter_map(|(i, d)| Some((i, of_folder(d.roots.first()?))))
+            .filter(|(i, name)| slug(name) != short(&cx.drafts[*i].name))
             .collect();
         for (i, name) in named {
             cx.drafts[i].name = name;

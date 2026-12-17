@@ -150,6 +150,46 @@ fn a_path_is_whose_code_it_holds() {
     assert!(jobs("image-grafana").is_empty(), "no path names its Dockerfile");
 }
 
+/// An image built from above its Dockerfile's folder is the code's around it; one that copies a
+/// little of it is none's.
+#[test]
+fn an_image_is_whose_code_fills_it() {
+    let files = [code(20, "go", &["cmd", "internal"]), code(1, "js", &["docker"]), code(1, "ps1", &["samples/db"])].concat();
+    let images = |texts: &[(&str, &str)]| {
+        let texts = [&[("go.mod", "module example.com/shop\n")], texts].concat();
+        links(&map("shop", &texts, &files))
+    };
+    let whole = [("docker/Dockerfile", "FROM golang\nCOPY . .\n"), (".devcontainer/Dockerfile", "FROM golang\nCOPY ./ /src\n")];
+    assert_eq!(images(&whole), ["image-devcontainer Builds shop", "image-docker Builds shop"]);
+    let named = [("pack/image/Dockerfile", "FROM golang\nCOPY go.mod ./\nCOPY . .\n")];
+    assert_eq!(images(&named), ["image-image Builds shop"], "built from where what it names is");
+    let some = [("pack/Dockerfile", "FROM golang\nCOPY cmd/*.go ./\n"), ("samples/db/Dockerfile", "FROM postgres\nCOPY . /init\n")];
+    assert_eq!(images(&some), ["image-pack Builds shop"], "half of the code, and a sample of its own");
+    let script =
+        [("docker/Dockerfile", "FROM node\nCOPY docker/0.js /\n"), ("docker/web/Dockerfile", "FROM nginx\nCOPY nginx.conf /etc/\n")];
+    assert!(images(&script).is_empty());
+
+    // several packages and none at the top: those its build names, else which it builds is not told
+    let packages = [("crates/api/Cargo.toml", "[package]\nname = \"api\"\n"), ("crates/cli/Cargo.toml", "[package]\nname = \"cli\"\n")];
+    let files = code(8, "rs", &["crates/api/src", "crates/cli/src"]);
+    let built = |run: &str| {
+        let image = format!("FROM rust\nCOPY . .\nRUN {run}\n");
+        links(&map("shop", &[&packages[..], &[("docker/Dockerfile", image.as_str())]].concat(), &files))
+    };
+    assert_eq!(built("cargo build --release -p api"), ["image-docker Builds api"]);
+    assert!(built("cargo build --release --workspace").is_empty());
+}
+
+/// A package named as the repository keeps the name its manifest gives it, where its folder says
+/// no more; a library's migrations, run on its users' code, are no database's.
+#[test]
+fn a_name_and_a_schema_are_what_they_say() {
+    let texts = [("package.json", r#"{"workspaces": ["modules/*"]}"#), ("modules/store/package.json", r#"{"name": "@shop/store"}"#)];
+    let migrations = code(3, "ts", &["modules/store/migrations/18_0_0"]);
+    let store = map("store", &texts, &[code(12, "ts", &["modules/store/src"]), migrations].concat());
+    assert_eq!(said(&store), ["@shop/store (Node) modules/store: TypeScript"]);
+}
+
 /// What the code tells takes no id a manifest or a service has: assay.toml names blocks by them.
 #[test]
 fn a_block_found_by_its_code_takes_no_others_id() {

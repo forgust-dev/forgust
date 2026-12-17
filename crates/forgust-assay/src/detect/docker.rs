@@ -60,31 +60,51 @@ pub(super) fn detect(cx: &mut Ctx) {
             let key = format!("rust:{}", join(".", &path));
             built.extend(cx.drafts.iter().find(|d| d.key == key).and_then(|d| d.package.clone()));
         }
-        for (instruction, args) in steps {
-            if instruction != "COPY" && instruction != "ADD" {
-                continue;
-            }
-            let args = arguments(&args);
-            // from another stage of the build, not from the repository
-            if args.iter().any(|a| a.starts_with("--from")) {
-                continue;
-            }
-            let args: Vec<&String> = args.iter().filter(|a| !a.starts_with("--")).collect();
-            let Some((_, sources)) = args.split_last() else { continue };
-            for src in sources {
-                if src.contains("://") || src.contains('$') {
-                    continue;
-                }
-                let prefix = literal_prefix(src);
-                // from the Dockerfile's folder, else from the top (`docker build -f x/Dockerfile .`)
-                let target = [join(&dir, &prefix), join(".", &prefix)].into_iter().find(|t| cx.any_at(t));
-                if let Some(target) = target {
-                    let to = if built.is_empty() { To::Within(target) } else { To::Built { path: target, names: built.clone() } };
-                    cx.link(&key, to, LinkKind::Builds, Certainty::Declared, path);
-                }
-            }
+        let copied: Vec<String> = steps.iter().flat_map(|(instruction, args)| sources(instruction, args)).collect();
+        // where each is: in the Dockerfile's folder, else the nearest above that has it
+        let above: Vec<String> = std::iter::successors(Some(dir.clone()), |d| (d != ".").then(|| dir_of(d))).collect();
+        let place = |src: &str| {
+            let at = literal_prefix(src);
+            (above.iter().enumerate()).map(|(up, from)| (up, join(from, &at))).find(|(_, path)| cx.any_at(path))
+        };
+        // the folder it is built from, which its Dockerfile does not say: one above, when some of
+        // what it names is only there; naming nothing (`COPY . .`), a folder of images (`docker/`)
+        // or a tool's (`.devcontainer`) is built from above too
+        let whole = |src: &str| matches!(src.trim_matches(['.', '/']), "" | "*");
+        let named = copied.iter().filter(|src| !whole(src) && !literal_prefix(src).is_empty());
+        let from_above = match named.filter_map(|src| place(src)).map(|(up, _)| up).max() {
+            Some(up) => up > 0,
+            None => dir != "." && ["docker", "."].iter().any(|start| file_name(&dir).starts_with(start)),
+        };
+        let found: Vec<To> = (copied.iter())
+            .filter_map(|src| match place(src) {
+                _ if from_above && whole(src) => Some(To::Around { dir: dir.clone(), names: built.clone() }),
+                Some((_, path)) if built.is_empty() => Some(To::Within(path)),
+                Some((_, path)) => Some(To::Built { path, names: built.clone() }),
+                None => None,
+            })
+            .collect();
+        for to in found {
+            cx.link(&key, to, LinkKind::Builds, Certainty::Declared, path);
         }
     }
+}
+
+/// What a step copies from the folder the image is built from: nothing from another stage of the
+/// build, from an address, nor what a variable names.
+fn sources(instruction: &str, args: &str) -> Vec<String> {
+    if instruction != "COPY" && instruction != "ADD" {
+        return Vec::new();
+    }
+    let mut args = arguments(args);
+    if args.iter().any(|a| a.starts_with("--from")) {
+        return Vec::new();
+    }
+    args.retain(|a| !a.starts_with("--"));
+    // the last one is where to
+    args.pop();
+    args.retain(|src| !src.contains("://") && !src.contains('$'));
+    args
 }
 
 /// The names of the package whose folder holds `dir` (the deepest): its own and its manifest's,

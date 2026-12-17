@@ -99,6 +99,9 @@ pub(crate) enum To {
     /// `--bin y`): the others are copied for the workspace to resolve, or as what the one
     /// built uses.
     Built { path: String, names: Vec<String> },
+    /// All there is around the folder `dir` (an image's `COPY . .`, its Dockerfile in `docker/`):
+    /// the block it is in, and the Cargo packages the build names.
+    Around { dir: String, names: Vec<String> },
     /// The draft of this key (an image), else what this folder holds (compose `build`: its
     /// Dockerfile, else its context).
     Image { image: String, context: String },

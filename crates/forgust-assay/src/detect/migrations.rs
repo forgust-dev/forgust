@@ -1,6 +1,7 @@
-//! A database's schema: a `migrations` folder (Rails: `db/migrate`, Flyway: `db/migration`) is a
-//! block, inside the package that runs it, if any.
+//! A database's schema: a `migrations` folder (Rails: `db/migrate`, Flyway: `db/migration`) of
+//! files run in the order of their versions is a block, inside the package that runs it, if any.
 
+use super::code::aside;
 use super::{Ctx, Draft, dir_of, slug};
 use crate::model::{Kind, Role};
 
@@ -9,6 +10,8 @@ pub(super) fn detect(cx: &mut Ctx) {
     for f in cx.files {
         if let Some(dir) = folder(f)
             && !dirs.iter().any(|d| d == dir)
+            && changes_a_database(f)
+            && !dir.split('/').any(aside)
         {
             dirs.push(dir.to_string());
         }
@@ -21,6 +24,31 @@ pub(super) fn detect(cx: &mut Ctx) {
         d.roots.push(dir);
         cx.add(d);
     }
+}
+
+/// Whether a file of a migrations folder is one of a database's: SQL, what Alembic runs them with,
+/// or code named by its version (`0001_initial.py`, `1744910873969-Initial.ts`,
+/// `Version20200101120000.php`). Others move something else: a forge's import
+/// (`services/migrations/gitlab.go`), a library's, run on its users' code (`18_0_0/index.ts`), a
+/// guide.
+fn changes_a_database(path: &str) -> bool {
+    let name = super::file_name(path).to_ascii_lowercase();
+    let (stem, ext) = name.rsplit_once('.').unwrap_or((&name, ""));
+    if matches!(ext, "sql" | "cql" | "surql") || matches!(name.as_str(), "env.py" | "script.py.mako") {
+        return true;
+    }
+    if matches!(ext, "" | "md" | "mdx" | "rst" | "adoc" | "txt" | "json" | "yml" | "yaml" | "toml" | "lock" | "snap") {
+        return false;
+    }
+    let digits = |s: &str| s.bytes().take_while(u8::is_ascii_digit).count();
+    let after = |word: &str, least: usize| stem.strip_prefix(word).is_some_and(|s| digits(s) >= least);
+    let n = digits(stem);
+    (n > 0 && (n >= 8 || stem[n..].starts_with(['_', '-', '.', 't'])))
+        // Flyway's `V1__x`; Doctrine's, MikroORM's, SeaORM's
+        || (after("v", 1) && stem.contains("__"))
+        || after("version", 4)
+        || after("migration", 4)
+        || after("m", 4)
 }
 
 /// The migrations folder a file is in: the first `migrations` folder of its path (Rails:
@@ -95,6 +123,38 @@ pub(crate) fn version_name(path: &str) -> &str {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_folder_of_migrations_is_a_databases_by_its_versions() {
+        for path in [
+            "migrations/0001_init.sql",
+            "migrations/README.sql",
+            "shop/migrations/0001_initial.py",
+            "db/migrate/20160220174730_create_accounts.rb",
+            "database/migrations/2014_10_12_000000_create_users_table.php",
+            "server/src/schema/migrations/1744910873969-InitialMigration.ts",
+            "migrations/Version20200101120000.php",
+            "migration/migrations/m20220101_000001_create_table.rs",
+            "migrations/2022.01.01T00.00.00.add-users.js",
+            "migrations/env.py",
+            "db/migration/V1__Init.java",
+        ] {
+            assert!(changes_a_database(path), "{path}");
+        }
+        for path in [
+            "services/migrations/gitlab.go",
+            "modules/store/migrations/18_0_0-beta/index.ts",
+            "modules/store/migrations/migration.json",
+            "docs/migrations/2026_06_16_v5_create_clusters_table.php.txt",
+            "app/views/settings/migrations/show.html.haml",
+            ".claude/skills/migrations/SKILL.md",
+            "src/migrations/2fa.go",
+            "config/migrations/v1_to_v2.go",
+            "services/migrations/_mock_data/GET_%2Fissues%2F12345678",
+        ] {
+            assert!(!changes_a_database(path), "{path}");
+        }
+    }
 
     #[test]
     fn a_migration_is_told_by_its_folder_and_its_version() {
