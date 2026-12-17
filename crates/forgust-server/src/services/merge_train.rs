@@ -138,6 +138,12 @@ async fn leave(state: &AppState, p: &Project, car: &Car, user_id: Option<i64>, w
     Box::pin(refresh(state, p, &car.target_branch)).await
 }
 
+/// One change to a train at a time (any process), until `tx` ends.
+async fn lock_train(tx: &mut sqlx::PgConnection, project_id: i64, target: &str) -> anyhow::Result<()> {
+    sqlx::query("SELECT pg_advisory_xact_lock($1, hashtext($2))").bind(project_id as i32).bind(target).execute(&mut *tx).await?;
+    Ok(())
+}
+
 /// Make every car of a train match the target and the cars ahead of it:
 /// those still built on the right base and head keep their pipeline, the
 /// others get a new train commit and pipeline. Then merge what is ready.
@@ -154,7 +160,7 @@ pub async fn refresh(state: &AppState, p: &Project, target: &str) -> anyhow::Res
     {
         // one refresh per train at a time (any process)
         let mut tx = state.db.begin().await?;
-        sqlx::query("SELECT pg_advisory_xact_lock($1, hashtext($2))").bind(p.id as i32).bind(target).execute(&mut *tx).await?;
+        lock_train(&mut tx, p.id, target).await?;
         let Some(mut base) = state.storage.resolve(p.id, &format!("refs/heads/{target}")).await? else { return Ok(()) };
         for car in tdb::cars(&mut *tx, p.id, Some(target)).await? {
             let Some(m) = mrdb::find_by_id(&mut *tx, car.merge_request_id).await? else { continue };
@@ -269,7 +275,7 @@ async fn start_car_pipeline(
         state,
         crate::ci::pipeline::Trigger {
             merge_request_id: Some(m.id),
-            variables: vec![("CI_MERGE_REQUEST_EVENT_TYPE".into(), "merge_train".into())],
+            merge_train: true,
             ..crate::ci::pipeline::Trigger::new(p.id, &m.source_branch, commit, "merge_request_event", car.user_id)
         },
     )
@@ -284,7 +290,7 @@ pub async fn try_merge(state: &AppState, p: &Project, target: &str) -> anyhow::R
     let leaving = {
         // the train's lock: two paths (a pipeline ending, a push) never merge the same car
         let mut tx = state.db.begin().await?;
-        sqlx::query("SELECT pg_advisory_xact_lock($1, hashtext($2))").bind(p.id as i32).bind(target).execute(&mut *tx).await?;
+        lock_train(&mut tx, p.id, target).await?;
         let l = merge_ready(state, p, target).await?;
         tx.commit().await?;
         l
@@ -328,8 +334,18 @@ async fn merge_ready(state: &AppState, p: &Project, target: &str) -> anyhow::Res
         let principal = Principal::User { user, scopes: None };
         // no train pipeline (the config has no merge request jobs): the merge
         // request's own pipeline must pass first, as without a train
-        if car.pipeline_id.is_none() && mr::merge_status(state, &principal, p, &m).await?.blockers.iter().any(|b| train_handles(b)) {
-            return Ok(None);
+        if car.pipeline_id.is_none() {
+            let status = mr::merge_status(state, &principal, p, &m).await?;
+            if status.blockers.iter().any(|b| train_handles(b)) {
+                // none will ever run for a head whose message says to skip ci
+                if status.pipeline_status.is_none()
+                    && state.storage.commit(p.id, &head).await?.is_some_and(|c| crate::ci::workflows::commit_skips_ci(&c))
+                {
+                    let why = "removed this merge request from the merge train: its latest commit says to skip ci, so no pipeline tests it";
+                    return Ok(Some((car, why.into())));
+                }
+                return Ok(None);
+            }
         }
         let opts = MergeOptions {
             method: if car.squash {
@@ -357,11 +373,37 @@ async fn merge_ready(state: &AppState, p: &Project, target: &str) -> anyhow::Res
     }
 }
 
-/// A pipeline's status changed: a train car whose pipelines all passed may
-/// merge; one whose pipeline failed leaves.
-pub async fn pipeline_changed(state: &AppState, pipeline_id: i64, status: &str) -> anyhow::Result<()> {
+/// A pipeline ended (`tx` records it): when the project has merge train
+/// cars, a job follows it ([`pipeline_changed`]). Never right away: the
+/// pipeline may have been canceled while a train is rebuilt, under the lock
+/// leaving would take.
+pub async fn after_pipeline(
+    state: &AppState,
+    tx: &mut sqlx::PgConnection,
+    pipeline: &forgust_db::ci::Pipeline,
+    status: &str,
+) -> anyhow::Result<()> {
+    if crate::ci::pipeline::is_complete(status) && tdb::any_in(&mut *tx, pipeline.project_id).await? {
+        let job = crate::jobs::MergeTrainPipeline { pipeline_id: pipeline.id, project_id: pipeline.project_id, status: status.to_owned() };
+        state.jobs.enqueue(tx, job.request()).await?;
+    }
+    Ok(())
+}
+
+/// A pipeline ended: a train car whose pipelines all passed may merge; one
+/// whose pipeline failed leaves.
+pub async fn pipeline_changed(state: &AppState, project_id: i64, pipeline_id: i64, status: &str) -> anyhow::Result<()> {
     if !crate::ci::pipeline::is_complete(status) {
         return Ok(());
+    }
+    // a train being rebuilt (which may have canceled this pipeline, replacing
+    // it) is read once it's done: its cars then point at their new pipelines
+    let mut targets: Vec<String> = tdb::cars(&state.db, project_id, None).await?.into_iter().map(|c| c.target_branch).collect();
+    targets.dedup();
+    for target in targets {
+        let mut tx = state.db.begin().await?;
+        lock_train(&mut tx, project_id, &target).await?;
+        tx.commit().await?;
     }
     let Some((project_id, target)) = tdb::of_pipeline(&state.db, pipeline_id).await? else {
         // a merge request's own pipeline: cars without a train pipeline wait for

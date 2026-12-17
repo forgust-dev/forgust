@@ -77,7 +77,7 @@ jobs:
 | `on` | The events that start it (below). |
 | `env` | Variables for every job. |
 | `defaults` | `image`, `runs-on`, and `run: { shell, working-directory }` for every job. |
-| `concurrency` | A group's name, or `{ group, cancel-in-progress }`: one pipeline of the group runs at a time in the project. A new one waits while another runs, and replaces one that was waiting (it's canceled); with `cancel-in-progress: true` it cancels the others and runs. |
+| `concurrency` | A group's name, or `{ group, cancel-in-progress }`: one pipeline of the group runs at a time in the project. A new one waits while another runs, and replaces one that was waiting (it's canceled); with `cancel-in-progress: true` it cancels the others and runs. A pipeline that ended, or was left with only a manual job, takes the group again when a job of it is retried, played or starts after its delay: it waits while another one runs, canceling none (an environment's stop job runs at once). |
 | `jobs` | The jobs, by id (at most 256). |
 
 There are no stages: a job starts when the jobs in its `needs:` are done,
@@ -94,7 +94,13 @@ and jobs without `needs:` start at once.
 | `api` | reserved for pipelines created through the API: nothing creates them yet | none |
 | `schedule` | its times, on the default branch | a list of `{ cron, timezone }` (5-field cron; `UTC` by default) or cron lines |
 
-`on: push` alone, or `on: [push, merge_request]`, takes every branch.
+`on: push` alone, or `on: [push, merge_request]`, takes every branch and no
+tag: `on: [push, tag]` takes both.
+A commit whose message says `[skip ci]` (or `[ci skip]`, `[no ci]`,
+`[skip actions]`, `[actions skip]`, in any case) starts no pipeline for its
+push or its merge request. A merge train still tests it; without merge
+request workflows, a car whose latest commit says so leaves the train, since
+no pipeline would test it.
 The default branch's `schedule:` lines are schedules of the project
 (Pipelines > Schedules lists them): each runs its own workflow, as the person
 who pushed the line, and changes with the file only. `workflow` is read and
