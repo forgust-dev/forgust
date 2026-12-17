@@ -1381,6 +1381,20 @@ pub async fn set_group_wait(e: impl PgExecutor<'_>, pipeline_id: i64, waits: boo
     Ok(())
 }
 
+/// A pipeline no longer waits for its `concurrency` group: it's being
+/// canceled, its status left for `process` to set.
+pub async fn stop_waiting(e: impl PgExecutor<'_>, pipeline_id: i64) -> Result<()> {
+    sqlx::query!("UPDATE ci_pipelines SET concurrency_waits = false WHERE id = $1 AND concurrency_waits", pipeline_id).execute(e).await?;
+    Ok(())
+}
+
+/// A manual or delayed job played while its pipeline waits for its
+/// `concurrency` group: it runs once the pipeline's turn comes.
+pub async fn play_later(e: impl PgExecutor<'_>, id: i64) -> Result<()> {
+    sqlx::query!("UPDATE ci_builds SET status = 'created', when_ = 'on_success', scheduled_at = NULL WHERE id = $1", id).execute(e).await?;
+    Ok(())
+}
+
 /// Whether a pipeline waits for its `concurrency` group.
 pub async fn group_waits(e: impl PgExecutor<'_>, pipeline_id: i64) -> Result<bool> {
     Ok(sqlx::query_scalar!("SELECT concurrency_waits FROM ci_pipelines WHERE id = $1", pipeline_id)
