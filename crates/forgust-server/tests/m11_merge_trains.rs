@@ -447,3 +447,44 @@ async fn every_workflow_must_pass(pool: sqlx::PgPool) {
     t2.complete(&srv, &[], Outcome::Success).await;
     assert_eq!(owner.ok_get(&mrp).await["state"], "merged");
 }
+
+/// With auto-cancel of redundant pipelines on, a car's train pipeline (same
+/// merge request and branch, another commit) doesn't cancel the merge
+/// request's own pipeline, which would take the car off the train at once.
+#[sqlx::test(migrator = "forgust_db::MIGRATOR")]
+async fn a_train_pipeline_cancels_no_pipeline_of_its_merge_request(pool: sqlx::PgPool) {
+    let srv = TestServer::start(pool).await;
+    let owner = srv.user("olivia", false).await;
+    let (_org, _sub, project) = org_project(&owner).await;
+    let work = srv.work_dir("ac");
+    push_ci(&srv, &work, REPO, CI, "sha1").await;
+    let url = srv.http_url("olivia", REPO);
+    owner
+        .ok_put(
+            &format!("/api/v1/projects/{project}/ci/settings"),
+            json!({ "instance_runners_enabled": true, "only_merge_if_pipeline_succeeds": true, "job_token_scope_enabled": true,
+                    "auto_cancel_redundant": true, "merge_trains_enabled": true }),
+        )
+        .await;
+    must(git(&work, &["checkout", "-q", "-b", "a", "main"]).await);
+    commit_file(&work, "a.txt", "a\n", "add a").await;
+    must(git(&work, &["push", "-q", &url, "a"]).await);
+    wait_jobs(&srv.state).await;
+    owner.ok_post(&format!("/api/v1/projects/{project}/merge_requests"), json!({ "source_branch": "a", "title": "Add a" })).await;
+    let mrp = format!("/api/v1/projects/{project}/merge_requests/1");
+
+    // no runner yet: the merge request's own pipeline hasn't started
+    owner.ok_post(&format!("{mrp}/merge_train"), json!({})).await;
+    wait_jobs(&srv.state).await;
+    assert_eq!(owner.ok_get(&format!("{mrp}/merge_status")).await["train_position"], 1, "still on the train");
+    let statuses: Vec<String> = sqlx::query_scalar("SELECT status FROM ci_pipelines WHERE project_id = $1 ORDER BY id")
+        .bind(project)
+        .fetch_all(&srv.state.db)
+        .await
+        .unwrap();
+    assert!(!statuses.iter().any(|s| s == "canceled"), "{statuses:?}");
+
+    let mut runner = Runner::start(&srv, &owner, project).await;
+    train_job(&srv, &mut runner, 1).await.complete(&srv, &[], Outcome::Success).await;
+    assert_eq!(owner.ok_get(&mrp).await["state"], "merged");
+}
