@@ -54,8 +54,11 @@ export function needsMap(mb: S["MrBlocks"] | undefined): boolean {
   return named(c).some((id) => !known.has(id));
 }
 
+/** What is to be known of the merge request itself: who approved it, who is asked to review it. */
+type Asked = Pick<S["MrDetail"], "state" | "source_branch"> & Record<"approvals" | "reviewers", { username: string }[]>;
+
 /** Reads a merge request's blocks, with the map's when `needsMap`. */
-export function readSmart(m: Pick<S["MrDetail"], "state" | "source_branch" | "approvals" | "reviewers">, mb: S["MrBlocks"], map?: Pick<S["RepoMap"], "ref" | "blocks" | "config_error"> | null): MrSmart {
+export function readSmart(m: Asked, mb: S["MrBlocks"], map?: Pick<S["RepoMap"], "ref" | "blocks" | "config_error"> | null): MrSmart {
   const byId = new Map([...(map?.blocks ?? []), ...described(mb)].map((b) => [b.id, b]));
   // its own error: the map of its head, not the default branch's, which stands in until there is one
   const error = (m.state === "opened" && map?.ref === m.source_branch && map.config_error) || undefined;
@@ -179,6 +182,35 @@ export type Alone = { key: string; block: Block; state?: "new" | "gone"; renamed
 type Drawing = { groups: Group[]; rest: Rest[]; alone: Alone[]; alerts: Alert[] };
 /** The blocks tied to others in it, by id (a file of no block, by its path). */
 export const tied = (groups: Group[]) => groups.flatMap((g) => [...g.sources.map((x) => x.key), ...g.targets.flatMap((t) => (t.block ? [t.block.id] : []))]);
+
+/** Where its diff says who still reads a contract that loses something: under the last (`line`, on
+ *  the old side) of the removed lines that name what goes, else of the first removed; without one
+ *  (the whole file goes, or its lines are not shown), under its head. */
+export function stillRead(s: MrSmart, f: S["DiffFile"]): { blocks: Block[]; line?: number } | undefined {
+  const path = f.old_path || f.new_path;
+  const at = s.groups.flatMap((g) => g.wires).filter((w) => w.tone === "warn" && w.target.block && w.part.contract?.path === path);
+  if (!at.length) return undefined;
+  const blocks = once(at.map((w) => w.target.block!));
+  const k = at[0].part.contract!;
+  if (k.how === "removed") return { blocks };
+  const gone = new Set(k.removed.map(wordOf));
+  const runs = removedRuns(f);
+  const run = runs.find((r) => r.some((l) => l.text.split(/[^\w$-]+/).some((w) => gone.has(w)))) ?? runs[0];
+  return { blocks, line: run?.at(-1)?.old ?? undefined };
+}
+/** The word that tells an element in its file: an operation's method, the end of another's name. */
+const wordOf = ({ name }: S["MapContractElement"]) => /^([A-Z]+) \//.exec(name)?.[1].toLowerCase() ?? name.replace(/ = .*/, "").split(/[\s.]/).pop()!;
+/** The lines a file loses, each run of them together. */
+const removedRuns = (f: S["DiffFile"]) =>
+  f.hunks.flatMap((h) => {
+    const runs: S["DiffLine"][][] = [];
+    h.lines.forEach((l, i) => {
+      if (l.kind !== "del") return;
+      if (h.lines[i - 1]?.kind === "del") runs[runs.length - 1].push(l);
+      else runs.push([l]);
+    });
+    return runs;
+  });
 
 /** The migrations already there that it changes or removes: a database that ran them does not see it. */
 export const rewrites = (g?: S["MapMigrationsChange"]) => !!g && g.edited.length + g.removed.length + g.more_edited + g.more_removed > 0;

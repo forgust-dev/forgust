@@ -16,9 +16,13 @@ test("security findings: the tab, dismissing, and a merge request", async ({ pag
   const ci =
     `on: push\njobs:\n  scan:\n    image: alpine\n    runs-on: [${tag}]\n    steps:\n      - run: scan\n` +
     `    artifacts:\n      reports:\n        sast: gl-sast-report.json\n        dependency-scanning: gl-dependency-scanning-report.json\n`;
-  const { project, web, api, remove } = await freshProject(page, "sec", { ".forgust/workflows/ci.yml": ci });
+  const app = { "app/pyproject.toml": '[project]\nname = "shop-app"\n', "app/db.py": "import sqlite3\n" };
+  const { project, web, api, remove } = await freshProject(page, "sec", { ".forgust/workflows/ci.yml": ci, ...app });
   let fake: FakeForgustRunner | null = null;
   try {
+    // the Smart View on: each finding ends with the block its file is in
+    await api("put", `/projects/${project.id}/smart_view`, { enabled: true });
+    await expect.poll(async () => (await api("get", `/projects/${project.id}/repository/map`)).map?.blocks.length, { timeout: 30_000 }).toBeGreaterThan(0);
     const runner = await api("post", `/projects/${project.id}/runners`, { description: tag, tags: [tag], run_untagged: false });
     const forgust = await FakeForgustRunner.start(page.request, E2E_URL, runner.token);
     fake = forgust;
@@ -41,6 +45,8 @@ test("security findings: the tab, dismissing, and a merge request", async ({ pag
     await expect(page.locator(".finding-row")).toHaveCount(3);
     await expect(page.locator(".finding-row").first()).toContainText("Prototype Pollution in lodash");
     await expect(page.locator(".finding-row").first()).toContainText("fixed in 4.17.21");
+    await expect(page.locator(".finding-row", { hasText: "app/db.py" }).getByRole("link", { name: "shop-app" })).toHaveAttribute("href", `${web}/-/smart_view?block=shop-app`);
+    await expect(page.locator(".finding-block")).toHaveCount(2);
 
     // dismiss the MD5 one
     await page.locator(".finding-row", { hasText: "broken or risky cryptographic" }).locator(".finding-toggle").click();

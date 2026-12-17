@@ -20,6 +20,7 @@ import { SignatureBadge, useSignatures } from "./Signatures";
 import { EDITORS } from "./editors";
 import { BlockFaces, ChipName } from "./blockMark";
 import { blockTitle, whoKnows } from "./blocks";
+import { FolderCard, type About } from "./folderBlock";
 import { commitPending, useFilesTree, useLastCommits, useTreeRows, type TreeRow } from "./filesTree";
 
 /** Resolve `<ref>/<path>` (refs may contain slashes) once per URL. `keep`: the last answer stays
@@ -315,30 +316,35 @@ function FilesBar({ ctx, res, kind }: { ctx: Ctx; res: S["RefResolved"]; kind: "
 
 /**
  * A folder, or a ref's root (the Files page), beside the tree: the tree says what it holds, and
- * the view stays empty until a file is picked in it; the bar above has the folder's History,
- * Edit and Clone.
+ * the view what part of the project it is (`about`, its block of the Smart View), else nothing
+ * until a file is picked; the bar above has the folder's History, Edit and Clone.
  */
-export function FolderAside({ ctx, res }: { ctx: Ctx; res: S["RefResolved"] }) {
+export function FolderAside({ ctx, res, about }: { ctx: Ctx; res: S["RefResolved"]; about?: About }) {
   const { panel, unfold } = useFilesTree();
+  const block = res.path ? about?.block : undefined;
   return (
     <>
       <FilesBar ctx={ctx} res={res} kind="tree" />
-      <div className="card files-pick">
-        <FolderOpen size={22} aria-hidden />
-        {panel ? (
-          <p>
-            Pick a file in the tree to read it, or find one with <kbd>t</kbd>.
-          </p>
-        ) : (
-          <p>
-            The files are folded away:{" "}
-            <button type="button" className="link-btn" onClick={unfold}>
-              show them
-            </button>
-            , or find one with <kbd>t</kbd>.
-          </p>
-        )}
-      </div>
+      {/* what fails is the default branch's: not said of another */}
+      {about && block && <FolderCard web={ctx.web} about={{ ...about, block, broken: res.ref === ctx.p.default_branch ? about.broken : null }} />}
+      {(!block || !panel) && (
+        <div className="card files-pick">
+          <FolderOpen size={22} aria-hidden />
+          {panel ? (
+            <p>
+              Pick a file in the tree to read it, or find one with <kbd>t</kbd>.
+            </p>
+          ) : (
+            <p>
+              The files are folded away:{" "}
+              <button type="button" className="link-btn" onClick={unfold}>
+                show them
+              </button>
+              , or find one with <kbd>t</kbd>.
+            </p>
+          )}
+        </div>
+      )}
     </>
   );
 }

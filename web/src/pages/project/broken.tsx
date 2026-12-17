@@ -6,7 +6,7 @@ import { api, plural, qs, type S } from "../../api/client";
 import { Avatar, UserLink } from "../../components/ui";
 import { useSession } from "../../session";
 import { BlockTile, preloadLogos } from "./blockMark";
-import { blockTitle } from "./blocks";
+import { blockTitle, firstName } from "./blocks";
 
 // The parts of a project that are broken now, said in the same words on the map, a pipeline's page
 // and Home. Which they are is the server's to say (`api/broken.rs`), by one rule.
@@ -46,12 +46,6 @@ function Tests({ b }: { b: Broken }) {
     </>
   );
 }
-
-/** How someone is called: the first word of their name, unless it is a title or an initial. */
-const firstName = (name: string) => {
-  const first = name.trim().split(/\s+/)[0];
-  return first.length > 1 && !first.endsWith(".") ? first : name;
-};
 
 /** An issue to them that says what fails: theirs to send, or to complete. */
 function askTo(web: string, b: Broken, who: S["UserBrief"]) {

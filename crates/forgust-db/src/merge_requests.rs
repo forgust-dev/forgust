@@ -111,6 +111,24 @@ pub async fn find(e: impl PgExecutor<'_>, project_id: i64, iid: i64) -> Result<O
     .await
 }
 
+/// The open ones among these, the list's order aside.
+pub async fn opened_by_iids(e: impl PgExecutor<'_>, project_id: i64, iids: &[i64]) -> Result<Vec<MergeRequest>> {
+    sqlx::query_as!(
+        MergeRequest,
+        r#"SELECT m.id, m.project_id, m.iid, m.title, m.description, m.author_id, u.username AS "author_username?",
+                  m.source_branch, m.target_branch, m.state, m.draft, m.squash, m.merge_commit_sha, m.merged_by,
+                  m.merged_at, m.closed_at, m.created_at, m.updated_at, m.imported_author, m.stack_id, m.stack_base_sha,
+                  m.auto_merge_by, m.auto_merge_method, m.auto_merge_sha, m.auto_merge_remove_source, m.auto_merge_target, m.remove_source_branch,
+                  m.milestone_id, ms.title AS "milestone_title?"
+           FROM merge_requests m LEFT JOIN users u ON u.id = m.author_id LEFT JOIN milestones ms ON ms.id = m.milestone_id
+           WHERE m.project_id = $1 AND m.iid = ANY($2) AND m.state = 'opened'"#,
+        project_id,
+        iids
+    )
+    .fetch_all(e)
+    .await
+}
+
 pub async fn find_by_id(e: impl PgExecutor<'_>, id: i64) -> Result<Option<MergeRequest>> {
     sqlx::query_as!(
         MergeRequest,
@@ -671,6 +689,18 @@ pub async fn approvals(e: impl PgExecutor<'_>, mr_id: i64, project_id: i64) -> R
     )
     .fetch_all(e)
     .await
+}
+
+/// Who approved each of several merge requests, by username: `(mr_id, username)` (lists).
+pub async fn approvers(e: impl PgExecutor<'_>, mr_ids: &[i64]) -> Result<Vec<(i64, String)>> {
+    let rows = sqlx::query!(
+        "SELECT a.merge_request_id, u.username FROM approvals a JOIN users u ON u.id = a.user_id
+          WHERE a.merge_request_id = ANY($1) ORDER BY a.merge_request_id, a.created_at",
+        mr_ids
+    )
+    .fetch_all(e)
+    .await?;
+    Ok(rows.into_iter().map(|r| (r.merge_request_id, r.username)).collect())
 }
 
 /// Whether the approval is new (not one the person had already given).

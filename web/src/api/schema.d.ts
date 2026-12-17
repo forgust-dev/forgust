@@ -3443,6 +3443,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/projects/{id}/merge_requests_blocks": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * What these merge requests change to the blocks of the Smart View, for their lines in the list:
+         *     the open ones that change some. Empty when it is off, or has no map yet.
+         */
+        get: operations["show"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/projects/{id}/merge_requests_count": {
         parameters: {
             query?: never;
@@ -4450,6 +4470,26 @@ export interface paths {
         };
         /** What the CI says of each block of the Smart View's map (the default branch's, or a merge request's): how each of its jobs last went, the coverage and the tests of the newest pipeline whose reports name its files, and, for Developers and above, the default branch's open findings in them. */
         get: operations["map_ci"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/projects/{id}/repository/map/folder": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The block of the Smart View a folder is, or lies in, by the default branch's map: whatever the
+         *     branch browsed, as a file's.
+         */
+        get: operations["show"];
         put?: never;
         post?: never;
         delete?: never;
@@ -8037,6 +8077,15 @@ export interface components {
             state: string;
             title: string;
         };
+        /** @description The block of the Smart View a folder is, or lies in. */
+        FolderBlock: {
+            block?: components["schemas"]["MapBlock"] | null;
+            broken?: components["schemas"]["BrokenBlock"] | null;
+            /** @description What it needs: the packages it uses, and what the service that runs it depends on. */
+            needs: components["schemas"]["NearBlocks"];
+            /** @description What needs it, the same way. */
+            used_by: components["schemas"]["NearBlocks"];
+        };
         ForgotPassword: {
             /** @description Username or email. */
             login: string;
@@ -9555,6 +9604,20 @@ export interface components {
             /** Format: int32 */
             version: number;
         };
+        /** @description What an open merge request changes to the blocks of the Smart View. */
+        MrLine: {
+            /** @description Who approved it, by username: what may break is checked once somebody who knows it did. */
+            approved_by: string[];
+            /** @description As its own page tells them, but for who could review it. */
+            blocks: components["schemas"]["MrBlocks"];
+            /** Format: int64 */
+            iid: number;
+            /**
+             * @description The blocks its changes only name: who reads a contract or runs a migration it does not
+             *     change too.
+             */
+            others: components["schemas"]["MapBlock"][];
+        };
         MrLineCoverage: {
             /** @description The changed files that the reports cover. */
             files: components["schemas"]["FileCoverage"][];
@@ -9630,6 +9693,13 @@ export interface components {
         };
         MyProject: components["schemas"]["ProjectDto"] & {
             access_level: string;
+        };
+        /** @description Blocks a page names. */
+        NearBlocks: {
+            /** @description The first ones, in the map's order. */
+            blocks: components["schemas"]["MapBlock"][];
+            /** @description How many more than listed. */
+            more: number;
         };
         NewBranch: {
             branch: string;
@@ -11021,6 +11091,11 @@ export interface components {
             owners: string[];
             satisfied: boolean;
         };
+        /** @description A block of the Smart View, and those of the findings listed that are in it. */
+        SecurityBlock: {
+            block: components["schemas"]["MapBlock"];
+            findings: number[];
+        };
         /** @description SecurityCounts of the findings on the default branch by severity (undismissed). */
         SecurityCounts: {
             /** Format: int64 */
@@ -11049,6 +11124,11 @@ export interface components {
             value: string;
         };
         SecurityOverview: {
+            /**
+             * @description The blocks of the Smart View these findings are in, by the file each names: none while it is
+             *     off, or has no map.
+             */
+            blocks: components["schemas"]["SecurityBlock"][];
             counts: components["schemas"]["SecurityCounts"];
             findings: components["schemas"]["Finding"][];
             /**
@@ -17130,6 +17210,28 @@ export interface operations {
             };
         };
     };
+    show: {
+        parameters: {
+            query: {
+                /** @description `3,7,12`: a hundred at most */
+                iids: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MrLine"][];
+                };
+            };
+        };
+    };
     count: {
         parameters: {
             query?: never;
@@ -18711,6 +18813,28 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["MapCi"];
+                };
+            };
+        };
+    };
+    show: {
+        parameters: {
+            query: {
+                /** @description A folder */
+                path: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FolderBlock"];
                 };
             };
         };

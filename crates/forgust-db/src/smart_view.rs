@@ -221,6 +221,20 @@ pub async fn latest_ready(e: impl PgExecutor<'_>, project_id: i64, merge_request
     .await
 }
 
+/// The latest map that is ready of the default branch, and of each of these merge requests.
+pub async fn latest_ready_of(e: impl PgExecutor<'_>, project_id: i64, merge_request_ids: &[i64]) -> Result<Vec<Map>> {
+    sqlx::query_as!(
+        Map,
+        "SELECT DISTINCT ON (merge_request_id) id, project_id, merge_request_id, git_ref, sha, state, error, created_at, engine FROM smart_view_maps
+          WHERE project_id = $1 AND state = 'ready' AND (merge_request_id IS NULL OR merge_request_id = ANY($2))
+          ORDER BY merge_request_id, id DESC",
+        project_id,
+        merge_request_ids
+    )
+    .fetch_all(e)
+    .await
+}
+
 /// A ready map's report, as assay wrote it. None when the map went since.
 pub async fn report(e: impl PgExecutor<'_>, id: i64) -> Result<Option<serde_json::Value>> {
     Ok(sqlx::query_scalar!("SELECT report FROM smart_view_maps WHERE id = $1", id).fetch_optional(e).await?.flatten())

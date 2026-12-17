@@ -5939,6 +5939,40 @@
         }
       }
     },
+    "/api/v1/projects/{id}/merge_requests_blocks": {
+      "get": {
+        "tags": [
+          "merge_requests"
+        ],
+        "summary": "What these merge requests change to the blocks of the Smart View, for their lines in the list:\nthe open ones that change some. Empty when it is off, or has no map yet.",
+        "operationId": "show",
+        "parameters": [
+          {
+            "name": "iids",
+            "in": "query",
+            "description": "`3,7,12`: a hundred at most",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/MrLine"
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/projects/{id}/merge_requests_count": {
       "get": {
         "tags": [
@@ -7743,6 +7777,37 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/MapCi"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/projects/{id}/repository/map/folder": {
+      "get": {
+        "tags": [
+          "repository"
+        ],
+        "summary": "The block of the Smart View a folder is, or lies in, by the default branch's map: whatever the\nbranch browsed, as a file's.",
+        "operationId": "show",
+        "parameters": [
+          {
+            "name": "path",
+            "in": "query",
+            "description": "A folder",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FolderBlock"
                 }
               }
             }
@@ -16054,6 +16119,46 @@
           }
         }
       },
+      "FolderBlock": {
+        "type": "object",
+        "description": "The block of the Smart View a folder is, or lies in.",
+        "required": [
+          "needs",
+          "used_by"
+        ],
+        "properties": {
+          "block": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/MapBlock",
+                "description": "None at the repository's top, in a folder of no block, in one that holds several, and while\nthe Smart View is off or has no map."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "broken": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/BrokenBlock",
+                "description": "What fails in it now, on the default branch."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "needs": {
+            "$ref": "#/components/schemas/NearBlocks",
+            "description": "What it needs: the packages it uses, and what the service that runs it depends on."
+          },
+          "used_by": {
+            "$ref": "#/components/schemas/NearBlocks",
+            "description": "What needs it, the same way."
+          }
+        }
+      },
       "ForgotPassword": {
         "type": "object",
         "required": [
@@ -20555,6 +20660,40 @@
           }
         }
       },
+      "MrLine": {
+        "type": "object",
+        "description": "What an open merge request changes to the blocks of the Smart View.",
+        "required": [
+          "iid",
+          "approved_by",
+          "blocks",
+          "others"
+        ],
+        "properties": {
+          "approved_by": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Who approved it, by username: what may break is checked once somebody who knows it did."
+          },
+          "blocks": {
+            "$ref": "#/components/schemas/MrBlocks",
+            "description": "As its own page tells them, but for who could review it."
+          },
+          "iid": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "others": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/MapBlock"
+            },
+            "description": "The blocks its changes only name: who reads a contract or runs a migration it does not\nchange too."
+          }
+        }
+      },
       "MrLineCoverage": {
         "type": "object",
         "required": [
@@ -20807,6 +20946,28 @@
             }
           }
         ]
+      },
+      "NearBlocks": {
+        "type": "object",
+        "description": "Blocks a page names.",
+        "required": [
+          "blocks",
+          "more"
+        ],
+        "properties": {
+          "blocks": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/MapBlock"
+            },
+            "description": "The first ones, in the map's order."
+          },
+          "more": {
+            "type": "integer",
+            "description": "How many more than listed.",
+            "minimum": 0
+          }
+        }
       },
       "NewBranch": {
         "type": "object",
@@ -24772,6 +24933,26 @@
           }
         }
       },
+      "SecurityBlock": {
+        "type": "object",
+        "description": "A block of the Smart View, and those of the findings listed that are in it.",
+        "required": [
+          "block",
+          "findings"
+        ],
+        "properties": {
+          "block": {
+            "$ref": "#/components/schemas/MapBlock"
+          },
+          "findings": {
+            "type": "array",
+            "items": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        }
+      },
       "SecurityCounts": {
         "type": "object",
         "description": "SecurityCounts of the findings on the default branch by severity (undismissed).",
@@ -24851,9 +25032,17 @@
         "type": "object",
         "required": [
           "counts",
-          "findings"
+          "findings",
+          "blocks"
         ],
         "properties": {
+          "blocks": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/SecurityBlock"
+            },
+            "description": "The blocks of the Smart View these findings are in, by the file each names: none while it is\noff, or has no map."
+          },
           "counts": {
             "$ref": "#/components/schemas/SecurityCounts"
           },

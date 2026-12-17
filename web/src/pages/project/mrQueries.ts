@@ -1,6 +1,7 @@
 import { useMemo } from "react";
-import { queryOptions, useQuery, useQueryClient, type Query } from "@tanstack/react-query";
+import { keepPreviousData, queryOptions, useQuery, useQueryClient, type Query } from "@tanstack/react-query";
 import { api, qs, type S } from "../../api/client";
+import { useWaiting } from "../../components/ui";
 import { useProjectEvents } from "../../shell/live";
 import { useAct } from "../../shell/toast";
 import { preloadLogos } from "./blockMark";
@@ -91,6 +92,34 @@ const compared = (mb: S["MrBlocks"]) => !!mb.changes && mb.changes.contracts.len
 export function useMrSmart(ctx: Ctx, m: S["MrDetail"] | undefined): MrSmart | undefined {
   const mb = useMrBlocks(ctx, m?.iid).data;
   return useMemo(() => (m && mb ? readSmart(m, mb, mb.map) : undefined), [mb, m?.state, m?.source_branch, m?.approvals, m?.reviewers]);
+}
+
+/** What each open merge request of a list does to the blocks, by its number: nothing of those the
+ *  Smart View knows nothing of. The list waits for it, a moment at most, so that no line of it comes
+ *  in after the others. */
+export function useMrLines(ctx: Ctx, list: S["MrListItem"][] | undefined) {
+  const open = (list ?? []).filter((m) => m.state === "opened");
+  const q = useQuery({
+    // with the list's own: read again with it
+    queryKey: ["mrs", ctx.p.id, "blocks", open.map((m) => m.iid)],
+    queryFn: async () => {
+      const lines = await api.get<S["MrLine"][]>(`/projects/${ctx.p.id}/merge_requests_blocks${qs({ iids: open.map((m) => m.iid).join(",") })}`);
+      if (lines.length) await preloadLogos();
+      return lines;
+    },
+    enabled: ctx.p.can_read_code && open.length > 0,
+    placeholderData: keepPreviousData,
+  });
+  const lines = useMemo(() => {
+    const of = new Map(open.map((m) => [m.iid, m]));
+    return new Map(
+      (q.data ?? []).flatMap((l): [number, MrSmart][] => {
+        const m = of.get(l.iid);
+        return m ? [[l.iid, readSmart({ ...m, approvals: l.approved_by.map((username) => ({ username })) }, l.blocks, { ref: "", blocks: l.others })]] : [];
+      }),
+    );
+  }, [q.data, list]);
+  return { lines, waiting: useWaiting(q) };
 }
 
 /** Who owns a merge request's changed files (CODEOWNERS): one query for its fact and for the

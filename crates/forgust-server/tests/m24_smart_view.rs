@@ -382,6 +382,13 @@ async fn merge_requests_get_their_own_map(pool: sqlx::PgPool) {
     // the merge request's page of the Smart View: its own map
     let of_mr = owner.ok_get(&format!("{map}?merge_request=1")).await;
     assert_eq!((&of_mr["map"]["commit"], &of_mr["map"]["ref"]), (&json!(mr_head), &json!("feature/hello")));
+    // its folder says what it needs, and what needs that
+    let near = async |path: &str, side: &str| {
+        let at = owner.ok_get(&format!("{map}/folder?path={path}")).await;
+        (at["block"]["id"].clone(), at[side]["blocks"].as_array().unwrap().iter().map(|b| b["id"].clone()).collect::<Vec<_>>())
+    };
+    assert_eq!(near("crates/api/src", "needs").await, (json!("api"), vec![json!("core")]));
+    assert_eq!(near("crates/core", "used_by").await, (json!("core"), vec![json!("api")]));
     assert!(of_mr["run"].is_null(), "{of_mr}");
     assert_eq!(owner.ok_get(&map).await["map"]["commit"], main_head.as_str(), "the default branch keeps its own");
     assert_eq!(maps_kept(&srv).await.len(), 2);
@@ -811,6 +818,17 @@ async fn a_merge_request_tells_what_it_changes_to_an_api(pool: sqlx::PgPool) {
         .collect();
     assert_eq!(named, [("web", vec!["olivia"])], "{readers}");
 
+    // its line in the list says the same, but for who could review it; who approved it comes along
+    let lines = format!("/api/v1/projects/{p}/merge_requests_blocks?iids=1,7,x");
+    let mut same = blocks.clone();
+    same["suggested_reviewers"] = json!([]);
+    same["readers"][0]["suggested_reviewers"] = json!([]);
+    let line = owner.ok_get(&lines).await;
+    assert_eq!(line, json!([{ "iid": 1, "approved_by": [], "blocks": same, "others": [] }]));
+    owner.ok_post(&format!("{mr}/approve"), json!({})).await;
+    assert_eq!(owner.ok_get(&lines).await[0]["approved_by"], json!(["olivia"]));
+    assert_eq!(srv.user("mallory", false).await.get(&lines).await.0, 404);
+
     // merged: the history tells the same, its commits as one; the map's history shows only what
     // changed a block or a link
     let st = owner.ok_get(&format!("{mr}/merge_status")).await;
@@ -822,6 +840,7 @@ async fn a_merge_request_tells_what_it_changes_to_an_api(pool: sqlx::PgPool) {
     let blocks = owner.ok_get(&format!("{mr}/blocks")).await;
     assert_eq!(blocks["changes"]["contracts"], told, "{blocks}");
     assert_eq!(blocks["readers"], json!([]), "merged, it names no block that reads it: nothing to ask");
+    assert_eq!(owner.ok_get(&lines).await, json!([]), "its line neither");
     let h = owner.ok_get(&format!("/api/v1/projects/{p}/repository/map/history")).await;
     assert_eq!(titles(&h), ["an api and its web app"], "{h}");
     let kept: (i64,) = sqlx::query_as("SELECT count(*) FROM smart_view_chapters").fetch_one(&srv.state.db).await.unwrap();
@@ -1032,6 +1051,11 @@ async fn each_block_has_its_coverage_and_its_findings(pool: sqlx::PgPool) {
     let id = api[0]["first"][0]["id"].as_i64().unwrap();
     let detail = dev.ok_get(&format!("/api/v1/projects/{p}/security/findings/{id}")).await;
     assert_eq!((&detail["title"], &detail["state"]), (&json!("Command injection"), &json!("detected")), "{detail}");
+    // its list says the block of each: the script's is in none, the image's neither
+    let list = dev.ok_get(&format!("/api/v1/projects/{p}/security/findings")).await;
+    assert_eq!(list["findings"].as_array().unwrap().len(), 4);
+    let of: Vec<(&Value, &Value)> = list["blocks"].as_array().unwrap().iter().map(|b| (&b["block"]["id"], &b["findings"])).collect();
+    assert_eq!(of, [(&json!("api"), &json!([id, api[0]["first"][1]["id"]]))], "{list}");
 
     // a Reporter sees the coverage, not the findings
     let seen = rep.ok_get(&base).await;
@@ -1396,6 +1420,13 @@ async fn the_parts_that_are_broken_are_told_with_who_to_ask(pool: sqlx::PgPool) 
     assert_eq!((&mine[0]["project_path"], &mine[0]["broken"]["block"]["id"]), (&json!(path), &json!("worker")));
     assert_eq!(owner.ok_get("/api/v1/user/broken_blocks").await, json!([]), "named for none, and wrote none");
 
+    // the page of its folder says the same of it; one that holds several parts, nothing
+    let folder = |path: &str| format!("{base}/repository/map/folder?path={path}");
+    let at = owner.ok_get(&folder("worker/orders")).await;
+    let same = now["blocks"].as_array().unwrap().iter().find(|b| b["block"]["id"] == "worker").unwrap();
+    assert_eq!((&at["block"], &at["broken"]), (&same["block"], same));
+    assert!(owner.ok_get(&folder("crates")).await["block"].is_null());
+
     // a merge request's pipeline tells by itself; the branch is as it was
     must(git(&work, &["checkout", "-q", "-b", "core"]).await);
     push_files(&srv, &work, "olivia", path, "core", &[("crates/core/src/lib.rs", "pub fn run() { }\n")], "core").await;
@@ -1423,7 +1454,7 @@ async fn the_parts_that_are_broken_are_told_with_who_to_ask(pool: sqlx::PgPool) 
 
     // who cannot read the code sees none of it
     let other = srv.user("mallory", false).await;
-    assert_eq!((other.get(&broken).await.0, other.get(&of_pipeline(1)).await.0), (404, 404));
+    assert_eq!((other.get(&broken).await.0, other.get(&of_pipeline(1)).await.0, other.get(&folder("worker")).await.0), (404, 404, 404));
     assert_eq!(owner.get(&of_pipeline(99)).await.0, 404);
 }
 

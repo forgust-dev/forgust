@@ -103,6 +103,19 @@ export function ErrorBox({ error }: { error: unknown }) {
  *  try. A server error is tried again, seconds later: the page shows without it meanwhile. */
 export const awaiting = (q: { isLoading: boolean; failureCount: number }) => q.isLoading && q.failureCount === 0;
 
+/** The same, for what a page can do without: for a second at most. */
+export function useWaiting(q: { isLoading: boolean; failureCount: number }) {
+  const waits = awaiting(q);
+  const [late, setLate] = useState(false);
+  useEffect(() => {
+    setLate(false);
+    if (!waits) return;
+    const t = setTimeout(() => setLate(true), 1000);
+    return () => clearTimeout(t);
+  }, [waits]);
+  return waits && !late;
+}
+
 export function Q<T>({ q, children }: { q: { isLoading: boolean; error: unknown; data: T | undefined }; children: (d: T) => ReactNode }) {
   if (q.isLoading) return <Spinner />;
   if (q.error) {

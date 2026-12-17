@@ -282,15 +282,17 @@ pub async fn map(
 /// accounts and reviewers put in, once for those who ask at the same time.
 async fn kept(state: &AppState, p: &Project, merge_request_id: Option<i64>) -> ApiResult<Option<Arc<ShownMap>>> {
     let Some(row) = db::latest_ready(&state.db, p.id, merge_request_id).await? else { return Ok(None) };
-    let shown = state
-        .smart_view_maps
-        .try_get_with((row.id, row.engine), async {
-            let report = db::report(&state.db, row.id).await?.ok_or_else(|| anyhow::anyhow!("the map went while it was read"))?;
-            anyhow::Ok(Arc::new(present(state, p, &row, serde_json::from_value(report)?, true).await))
-        })
-        .await
-        .map_err(|e| ApiError::Internal(anyhow::anyhow!("{e:#}")))?;
-    Ok(Some(shown))
+    Ok(Some(whole(state, p, &row).await?))
+}
+
+/// The map of this row, with its accounts and reviewers.
+pub(super) async fn whole(state: &AppState, p: &Project, row: &db::Map) -> ApiResult<Arc<ShownMap>> {
+    let read = async {
+        let report = db::report(&state.db, row.id).await?.ok_or_else(|| anyhow::anyhow!("the map went while it was read"))?;
+        anyhow::Ok(Arc::new(present(state, p, row, serde_json::from_value(report)?, true).await))
+    };
+    let shown = state.smart_view_maps.try_get_with((row.id, row.engine), read).await;
+    shown.map_err(|e| ApiError::Internal(anyhow::anyhow!("{e:#}")))
 }
 
 /// The merge request's map, or the default branch's until a job mapped its head.
@@ -310,17 +312,16 @@ pub(super) async fn kept_if_on(state: &AppState, p: &Project, merge_request_id: 
     kept_or_default(state, p, merge_request_id).await
 }
 
-/// The default branch's latest map for what asks nothing of its reviewers, over several projects:
-/// the one in memory, else read without them (each merged merge request's changed files to read).
-/// Whether the Smart View is on is the caller's to know.
-pub(super) async fn light(state: &AppState, p: &Project) -> ApiResult<Option<Arc<ShownMap>>> {
-    let Some(row) = db::latest_ready(&state.db, p.id, None).await? else { return Ok(None) };
+/// The map of this row for what asks nothing of its reviewers, of several at once: the one in
+/// memory, else read without them (each merged merge request's changed files to read). Whether the
+/// Smart View is on is the caller's to know.
+pub(super) async fn light(state: &AppState, p: &Project, row: &db::Map) -> ApiResult<Option<Arc<ShownMap>>> {
     if let Some(shown) = state.smart_view_maps.get(&(row.id, row.engine)).await {
         return Ok(Some(shown));
     }
     let Some(report) = db::report(&state.db, row.id).await? else { return Ok(None) };
     let report = serde_json::from_value(report).map_err(|e| ApiError::Internal(e.into()))?;
-    Ok(Some(Arc::new(present(state, p, &row, report, false).await)))
+    Ok(Some(Arc::new(present(state, p, row, report, false).await)))
 }
 
 /// A map as the Smart View shows it, and what tells a path's block as assay does.
@@ -381,7 +382,7 @@ fn block_of<'a>(map: &'a RepoMap, path: &str) -> Option<&'a MapBlock> {
 }
 
 /// The blocks a merge request changes, with who knows them.
-#[derive(Serialize, ToSchema)]
+#[derive(Serialize, ToSchema, Clone)]
 pub struct MrBlocks {
     /// The commit of the map they are read from: its head once a job mapped it, else the
     /// default branch's (empty without a map: the Smart View is off, or no job has run yet).
@@ -403,7 +404,7 @@ pub struct MrBlocks {
 }
 
 /// A block that reads a contract's file a merge request takes something from.
-#[derive(Serialize, ToSchema)]
+#[derive(Serialize, ToSchema, Clone)]
 pub struct MrReader {
     pub block: MapBlock,
     /// Who knows it and could review the merge request for it: its owners, then its reviewers,
@@ -415,7 +416,7 @@ pub struct MrReader {
 /// the files it changes tell (a manifest, the file a link is read in, assay.toml). What the
 /// default branch changed since the merge request left it is not the merge request's. And what
 /// it changes to the contracts and the databases, against its base.
-#[derive(Serialize, ToSchema, Default)]
+#[derive(Serialize, ToSchema, Default, Clone)]
 pub struct MapChanges {
     pub blocks_added: Vec<MapBlock>,
     pub blocks_removed: Vec<MapBlock>,
@@ -436,7 +437,7 @@ pub struct MapChanges {
 /// What a merge request does to a database by a folder's SQL migrations: what the migrations it
 /// adds do, net (a table it creates and then changes is created so), and those already there it
 /// changes or removes, which a database that ran them does not run again.
-#[derive(Serialize, ToSchema)]
+#[derive(Serialize, ToSchema, Clone)]
 pub struct MapMigrationsChange {
     /// The migrations' folder.
     pub path: String,
@@ -463,7 +464,7 @@ pub struct MapMigrationsChange {
 }
 
 /// One thing migrations do to a database.
-#[derive(Serialize, ToSchema)]
+#[derive(Serialize, ToSchema, Clone)]
 pub struct MapDbChange {
     pub what: MapDbWhat,
     /// The table or the view; the type of a value.
@@ -551,7 +552,7 @@ fn migrations_change(c: forgust_assay::MigrationsChange) -> MapMigrationsChange 
 /// What a merge request changes to a contract the repository keeps in a file, which blocks other
 /// than the one serving it are written against: an API's OpenAPI description, a `.proto`, a
 /// GraphQL schema.
-#[derive(Serialize, ToSchema)]
+#[derive(Serialize, ToSchema, Clone)]
 pub struct MapContractChange {
     /// Its file.
     pub path: String,
@@ -591,7 +592,7 @@ pub enum MapContractHow {
 }
 
 /// A part of a contract its readers may count on.
-#[derive(Serialize, ToSchema)]
+#[derive(Serialize, ToSchema, Clone)]
 pub struct MapContractElement {
     pub kind: MapContractElementKind,
     /// An operation's method and path (`GET /pets/{id}`), or its kind and name (`rpc
@@ -657,7 +658,7 @@ fn own_changes(map: &ShownMap, base_sha: &str, head_sha: &str) -> (Vec<MapContra
     }
 }
 
-#[derive(Serialize, ToSchema)]
+#[derive(Serialize, ToSchema, Clone)]
 pub struct BlockChange {
     pub block: MapBlock,
     pub kind_before: MapKind,
@@ -700,7 +701,7 @@ fn map_changes(base: &RepoMap, head: &RepoMap, changed: &[String]) -> MapChanges
     out
 }
 
-#[derive(Serialize, ToSchema)]
+#[derive(Serialize, ToSchema, Clone)]
 pub struct MrBlock {
     pub block: MapBlock,
     /// Its files the merge request changes.
@@ -729,6 +730,25 @@ pub async fn mr_blocks(
     };
     let Some(map) = kept_if_on(&state, &p, Some(mr.id)).await? else { return Ok(none()) };
     let Some(diff) = mrdb::latest_diff(&state.db, mr.id).await? else { return Ok(none()) };
+    let base = kept(&state, &p, None).await?;
+    let mut out = changed_blocks(&state, &p, &mr, &diff, &map, base.as_deref()).await?;
+    out.suggested_reviewers = suggest(&state, &p, &mr, &out.blocks).await?;
+    for r in &mut out.readers {
+        r.suggested_reviewers = suggest(&state, &p, &mr, &[MrBlock { block: r.block.clone(), files: 0 }]).await?;
+    }
+    Ok(Json(out))
+}
+
+/// What a merge request changes to the blocks, by its own `map` (else the default branch's: the same
+/// commit as `base` then) and the default branch's: nobody suggested to review it yet.
+pub(super) async fn changed_blocks(
+    state: &AppState,
+    p: &Project,
+    mr: &MergeRequest,
+    diff: &mrdb::MrDiff,
+    map: &ShownMap,
+    base: Option<&ShownMap>,
+) -> ApiResult<MrBlocks> {
     let changed = state.storage.changed_paths(p.id, None, &diff.base_sha, &diff.head_sha).await?;
     let mut files: HashMap<&str, usize> = HashMap::new();
     let mut unassigned = 0;
@@ -741,17 +761,14 @@ pub async fn mr_blocks(
     let mut blocks: Vec<MrBlock> =
         map.map.blocks.iter().filter_map(|b| files.get(b.id.as_str()).map(|n| MrBlock { block: b.clone(), files: *n })).collect();
     blocks.sort_by_key(|t| std::cmp::Reverse(t.files));
-    let suggested_reviewers = suggest(&state, &p, &mr, &blocks).await?;
-    // its own map against the default branch's, once both are there; merged, what the history
-    // tells it changed (its own map goes, and the default branch's has its changes already)
-    // (`map` is its own, else the default branch's: the same commit as `base` then)
-    let base = kept(&state, &p, None).await?;
     // what its job compared the contracts and the migrations with is its own, whatever the
     // default branch has: no map yet, or one of the same commit (a merge request from it, into
     // production)
-    let (contracts, migrations) = own_changes(&map, &diff.base_sha, &diff.head_sha);
-    let changes = match &base {
-        Some(now) if mr.state == "merged" => merged_changes(&state, &p, &mr, &now.map).await?,
+    let (contracts, migrations) = own_changes(map, &diff.base_sha, &diff.head_sha);
+    // its own map against the default branch's, once both are there; merged, what the history
+    // tells it changed (its own map goes, and the default branch's has its changes already)
+    let changes = match base {
+        Some(now) if mr.state == "merged" => merged_changes(state, p, mr, &now.map).await?,
         // two engines' (after an upgrade, until both are made again) do not cut the same: what
         // differs is not the merge request's
         Some(base) if base.map.commit != map.map.commit && base.engine == map.engine => {
@@ -772,10 +789,9 @@ pub async fn mr_blocks(
         }
         let known = map.map.blocks.iter().chain(base.iter().flat_map(|b| &b.map.blocks)).find(|b| &b.id == id);
         let Some(block) = known.cloned() else { continue };
-        let suggested_reviewers = suggest(&state, &p, &mr, &[MrBlock { block: block.clone(), files: 0 }]).await?;
-        readers.push(MrReader { block, suggested_reviewers });
+        readers.push(MrReader { block, suggested_reviewers: Vec::new() });
     }
-    Ok(Json(MrBlocks { commit: map.map.commit.clone(), blocks, unassigned, suggested_reviewers, changes, readers }))
+    Ok(MrBlocks { commit: map.map.commit.clone(), blocks, unassigned, suggested_reviewers: Vec::new(), changes, readers })
 }
 
 /// A contract change its readers may miss something from: its file gone, or an element.
@@ -1432,7 +1448,7 @@ pub struct ChapterChanges {
 }
 
 /// A block as it was then: enough to draw it.
-#[derive(Serialize, ToSchema)]
+#[derive(Serialize, ToSchema, Clone)]
 pub struct ChapterBlock {
     pub id: String,
     pub name: String,
@@ -1440,7 +1456,7 @@ pub struct ChapterBlock {
     pub role: Option<MapRole>,
 }
 
-#[derive(Serialize, ToSchema)]
+#[derive(Serialize, ToSchema, Clone)]
 pub struct ChapterRename {
     pub from: ChapterBlock,
     pub to: ChapterBlock,
