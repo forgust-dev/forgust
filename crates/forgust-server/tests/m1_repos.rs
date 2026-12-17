@@ -271,6 +271,17 @@ async fn git_over_ssh_with_user_and_deploy_keys(pool: sqlx::PgPool) {
     must(git_env(&work, &["-c", "protocol.version=2", "clone", "-q", &url, clone.to_str().unwrap()], &env).await);
     assert!(clone.join("src/main.rs").exists());
 
+    // the post-quantum key exchanges of OpenSSH 10 (ML-KEM) and of 9.0 to 9.8 (sntrup761)
+    for kex in ["mlkem768x25519-sha256", "sntrup761x25519-sha512", "sntrup761x25519-sha512@openssh.com"] {
+        if !ssh_offers(kex) {
+            eprintln!("skipping {kex}: this ssh client does not offer it");
+            continue;
+        }
+        let cmd = format!("{ssh_cmd} -o KexAlgorithms={kex}");
+        let out = git_env(&work, &["ls-remote", &url], &[("GIT_SSH_COMMAND", cmd.as_str())]).await;
+        assert!(out.ok, "key exchange {kex}: {}", out.stderr);
+    }
+
     // an RSA key signs in too (rsa-sha2-512 and -256, verified by the rsa crate)
     let rsa_path = work.join("id_rsa");
     let made =
@@ -280,6 +291,37 @@ async fn git_over_ssh_with_user_and_deploy_keys(pool: sqlx::PgPool) {
     owner.ok_post("/api/v1/user/keys", json!({ "title": "rsa", "key": rsa_public.trim() })).await;
     let rsa_cmd = ssh_cmd.replace(key_path.to_str().unwrap(), rsa_path.to_str().unwrap());
     must(git_env(&work, &["ls-remote", &url], &[("GIT_SSH_COMMAND", rsa_cmd.as_str())]).await);
+    // but not with ssh-rsa, whose signatures are SHA-1
+    let sha1_cmd = format!("{rsa_cmd} -o PubkeyAcceptedAlgorithms=ssh-rsa");
+    let out = git_env(&work, &["ls-remote", &url], &[("GIT_SSH_COMMAND", sha1_cmd.as_str())]).await;
+    assert!(!out.ok && out.stderr.contains("Permission denied (publickey)"), "ssh-rsa must not sign in: {}", out.stderr);
+
+    // an RSA key under 2048 bits is refused; one added before that rule cannot sign in
+    let short_path = work.join("id_rsa_1024");
+    let made =
+        std::process::Command::new("ssh-keygen").args(["-q", "-t", "rsa", "-b", "1024", "-N", "", "-f"]).arg(&short_path).status().unwrap();
+    assert!(made.success());
+    let short_public = std::fs::read_to_string(short_path.with_extension("pub")).unwrap();
+    let (s, body) = owner.post("/api/v1/user/keys", json!({ "title": "old", "key": short_public.trim() })).await;
+    assert_eq!(s, 400, "{body}");
+    assert!(body.to_string().contains("at least 2048 bits"), "{body}");
+    let short_key = russh::keys::ssh_key::PublicKey::from_openssh(short_public.trim()).unwrap();
+    let fp = short_key.fingerprint(russh::keys::ssh_key::HashAlg::Sha256).to_string();
+    forgust_db::ssh_keys::insert(
+        &srv.state.db,
+        "user",
+        Some(srv.user_id("olivia").await),
+        "old",
+        &short_key.to_openssh().unwrap(),
+        &fp,
+        None,
+        forgust_db::ssh_keys::KeyUsage::Auth,
+    )
+    .await
+    .unwrap();
+    let short_cmd = ssh_cmd.replace(key_path.to_str().unwrap(), short_path.to_str().unwrap());
+    let out = git_env(&work, &["ls-remote", &url], &[("GIT_SSH_COMMAND", short_cmd.as_str())]).await;
+    assert!(!out.ok && out.stderr.contains("Permission denied (publickey)"), "a 1024-bit key must not sign in: {}", out.stderr);
 
     // a read-only deploy key can clone but not push
     let dkey = test_key();
@@ -395,6 +437,14 @@ async fn setup_and_admin(pool: sqlx::PgPool) {
 
     // health and metrics are public
     assert_eq!(Client::new(&srv.base).get("/health").await.0, 200);
+}
+
+/// Whether the local ssh client knows this key exchange (`ssh -Q kex`).
+fn ssh_offers(kex: &str) -> bool {
+    std::process::Command::new("ssh")
+        .args(["-Q", "kex"])
+        .output()
+        .is_ok_and(|o| String::from_utf8_lossy(&o.stdout).lines().any(|l| l == kex))
 }
 
 fn test_key() -> russh::keys::PrivateKey {

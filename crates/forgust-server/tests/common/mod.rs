@@ -444,7 +444,13 @@ impl Mcp {
     }
 
     pub async fn raw(&self, body: Value) -> reqwest::Response {
-        let mut r = self.http.post(format!("{}/api/v4/mcp", self.base)).header("accept", "application/json, text/event-stream").json(&body);
+        self.raw_at("", body).await
+    }
+
+    /// `raw` at `/api/v4/mcp` and `query` (`?tools=code`).
+    pub async fn raw_at(&self, query: &str, body: Value) -> reqwest::Response {
+        let url = format!("{}/api/v4/mcp{query}", self.base);
+        let mut r = self.http.post(url).header("accept", "application/json, text/event-stream").json(&body);
         if let Some(t) = &self.token {
             r = r.bearer_auth(t);
         }
@@ -452,7 +458,11 @@ impl Mcp {
     }
 
     pub async fn rpc(&self, method: &str, params: Value) -> Value {
-        let r = self.raw(json!({ "jsonrpc": "2.0", "id": 1, "method": method, "params": params })).await;
+        self.rpc_at("", method, params).await
+    }
+
+    pub async fn rpc_at(&self, query: &str, method: &str, params: Value) -> Value {
+        let r = self.raw_at(query, json!({ "jsonrpc": "2.0", "id": 1, "method": method, "params": params })).await;
         assert_eq!(r.status(), 200);
         let v: Value = r.json().await.unwrap();
         assert!(v.get("error").is_none(), "{method}: {v}");
@@ -477,7 +487,12 @@ impl Mcp {
     }
 
     pub async fn tools(&self) -> Vec<String> {
-        self.rpc("tools/list", json!({})).await["tools"]
+        self.tools_at("").await
+    }
+
+    /// The tools listed at `query` (`?tools=code`).
+    pub async fn tools_at(&self, query: &str) -> Vec<String> {
+        self.rpc_at(query, "tools/list", json!({})).await["tools"]
             .as_array()
             .unwrap()
             .iter()

@@ -37,7 +37,8 @@ test("MCP sign-in: the consent page", async ({ page }) => {
   });
   expect(t.status()).toBe(200);
   const token = await t.json();
-  expect(token.scope).toBe("mcp");
+  // the consent page gives code mode (`mcp_api`) with the tools
+  expect(token.scope).toBe("mcp mcp_api");
   const r = await page.request.post("/api/v4/mcp", {
     headers: { authorization: `Bearer ${token.access_token}` },
     data: { jsonrpc: "2.0", id: 1, method: "tools/list" },
