@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "DELETE FROM oidc_states WHERE state = $1 AND expires_at > now() RETURNING provider, nonce, pkce_verifier, link_user_id",
+  "query": "DELETE FROM oidc_states WHERE state = $1 AND expires_at > now() RETURNING provider, nonce, pkce_verifier, link_user_id, setup_token_hash",
   "describe": {
     "columns": [
       {
@@ -46,6 +46,17 @@
             "name": "link_user_id"
           }
         }
+      },
+      {
+        "ordinal": 4,
+        "name": "setup_token_hash",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "oidc_states",
+            "name": "setup_token_hash"
+          }
+        }
       }
     ],
     "parameters": {
@@ -57,8 +68,9 @@
       false,
       false,
       false,
+      true,
       true
     ]
   },
-  "hash": "db810ad655125a5a040703fcce608e630ad293b4326da6d20a9a5768ad164f09"
+  "hash": "c8af0ea94ffaa425549e52e834c1359e79508e1c94d780f45c5a1305c22cf756"
 }

@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT signup_enabled, allow_personal_projects, default_branch_name, mcp_enabled, mcp_code_mode, update_check_enabled, install_card_enabled, auto_confirm_emails, session_idle_timeout_minutes, session_max_lifetime_hours AS \"session_max_lifetime_hours!\", show_version_signed_out FROM instance_settings",
+  "query": "SELECT signup_enabled, allow_personal_projects, default_branch_name, mcp_enabled, mcp_code_mode, update_check_enabled, install_card_enabled, auto_confirm_emails, session_idle_timeout_minutes, session_max_lifetime_hours AS \"session_max_lifetime_hours!\", show_version_signed_out, local_sign_in FROM instance_settings",
   "describe": {
     "columns": [
       {
@@ -123,6 +123,17 @@
             "name": "show_version_signed_out"
           }
         }
+      },
+      {
+        "ordinal": 11,
+        "name": "local_sign_in",
+        "type_info": "Bool",
+        "origin": {
+          "Table": {
+            "table": "instance_settings",
+            "name": "local_sign_in"
+          }
+        }
       }
     ],
     "parameters": {
@@ -139,8 +150,9 @@
       false,
       false,
       true,
+      false,
       false
     ]
   },
-  "hash": "2ee23439d09b93fb58d6319b1d84639f7e31bd2fca09836554228ee5c4352d28"
+  "hash": "93ab1649d8fee6ede44f65def847a58a9233406d623fb49a12ba5a684d9d78f5"
 }

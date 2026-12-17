@@ -63,6 +63,8 @@ export const useProviders = () => useQuery({ queryKey: ["providers"], queryFn: (
 
 /** What a signed-out page needs to know of the instance: whether it still waits for its first administrator, whether it sends email. */
 export const useSetup = () => useQuery({ queryKey: ["setup"], queryFn: () => api.get<S["SetupStatus"]>("/setup") });
+/** Password and passkey sign-in are on (until the server says otherwise); off, the providers alone. */
+export const useLocalSignIn = () => useSetup().data?.local_sign_in !== false;
 
 export const keys = {
   project: (id: number) => ["project", id] as const,

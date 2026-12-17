@@ -72,6 +72,7 @@ pub fn router() -> Router<AppState> {
         .route("/auth/oidc/{name}/callback", get(auth::oidc_callback))
         .route("/session", get(auth::session))
         .route("/setup", get(auth::setup_status).post(auth::setup))
+        .route("/setup/oidc/{name}", post(auth::setup_through_provider))
         // the signed-in user
         .route("/user", get(user::me).put(user::update_me))
         .route("/user/password", put(user::change_password))

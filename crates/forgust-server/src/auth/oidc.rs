@@ -89,6 +89,11 @@ impl OidcProvider {
         }
         Err(ApiError::forbidden(format!("your {} account is not in a group allowed to sign in here", self.display_name)))
     }
+
+    /// Its `admin_groups` make this person an administrator.
+    pub fn makes_admin(&self, identity: &OidcIdentity) -> bool {
+        identity.groups.iter().any(|g| self.admin_groups.contains(g))
+    }
 }
 
 /// A claim of an ID token whose signature was just verified: the names in it,
@@ -132,10 +137,19 @@ pub fn spent_state_cookie(state: &AppState) -> Cookie<'static> {
     state_cookie(state, String::new())
 }
 
+/// What the callback does with the identity.
+pub enum Purpose {
+    SignIn,
+    /// Link it to this account (started from its settings).
+    Link(i64),
+    /// Make it the first administrator's (started from the setup page, with
+    /// the setup token: its hash).
+    Setup(String),
+}
+
 /// Build the provider's authorize URL and remember state, nonce and PKCE
-/// verifier; the URL, and the state for `STATE_COOKIE`. With `link_user`, the
-/// callback links the identity to that account instead of signing in.
-pub async fn start(state: &AppState, name: &str, link_user: Option<i64>) -> ApiResult<(String, String)> {
+/// verifier; the URL, and the state for `STATE_COOKIE`.
+pub async fn start(state: &AppState, name: &str, purpose: Purpose) -> ApiResult<(String, String)> {
     let p = state.oidc.providers.get(name).ok_or(ApiError::NotFound)?;
     let meta = state.oidc.discover(name, p).await?;
     let client =
@@ -149,6 +163,11 @@ pub async fn start(state: &AppState, name: &str, link_user: Option<i64>) -> ApiR
         }
     }
     let (url, csrf, nonce) = req.set_pkce_challenge(challenge).url();
+    let (link_user, setup_token_hash) = match &purpose {
+        Purpose::SignIn => (None, None),
+        Purpose::Link(user) => (Some(*user), None),
+        Purpose::Setup(hash) => (None, Some(hash.as_str())),
+    };
     forgust_db::sessions::save_oidc_state(
         &state.db,
         csrf.secret(),
@@ -156,6 +175,7 @@ pub async fn start(state: &AppState, name: &str, link_user: Option<i64>) -> ApiR
         nonce.secret(),
         verifier.secret(),
         link_user,
+        setup_token_hash,
         Utc::now() + Duration::minutes(10),
     )
     .await?;

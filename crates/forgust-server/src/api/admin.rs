@@ -696,6 +696,7 @@ pub async fn delete_user(
     if u.is_admin && u.state == "active" && forgust_db::admin::active_admins(&state.db).await? <= 1 {
         return Err(ApiError::conflict("this is the last administrator"));
     }
+    keep_an_admin_through_a_provider(&state, u.id).await?;
     let groups = forgust_db::admin::sole_owned_groups(&state.db, u.id).await?;
     if !groups.is_empty() {
         return Err(ApiError::conflict(format!(
@@ -849,9 +850,15 @@ pub async fn unlink_identity(
     Path((id, provider)): Path<(i64, String)>,
 ) -> ApiResult<Json<serde_json::Value>> {
     let u = person(&state, id).await?;
-    if forgust_db::users::remove_identities(&state.db, u.id, &provider).await? == 0 {
+    let mut tx = state.db.begin().await?;
+    if forgust_db::users::remove_identities(&mut *tx, u.id, &provider).await? == 0 {
         return Err(ApiError::NotFound);
     }
+    // as the account is left: their other providers may still let them in
+    if !forgust_db::settings::local_sign_in(&mut *tx).await? && admins_through_providers(&state, &mut tx, None).await? == 0 {
+        return Err(ApiError::conflict(LAST_ADMIN_THROUGH_A_PROVIDER));
+    }
+    tx.commit().await?;
     services::audit(&state, &p, "identity_unlinked", Some(("user", u.id)), json!({ "provider": provider }), None).await;
     Ok(Json(json!({ "ok": true })))
 }
@@ -923,6 +930,9 @@ pub struct CreateUser {
 /// Create a user (administrators only); their email counts as confirmed.
 #[utoipa::path(post, path = "/api/v1/admin/users", request_body = CreateUser, responses((status = 200, body = UserDto)), tag = "admin")]
 pub async fn create_user(State(state): State<AppState>, Admin(_, p): Admin, Json(req): Json<CreateUser>) -> ApiResult<Json<UserDto>> {
+    if req.password.as_deref().is_some_and(|pw| !pw.is_empty()) {
+        crate::api::auth::require_local_sign_in(&state).await?;
+    }
     let mut tx = state.db.begin().await?;
     let u = users::create(
         &mut tx,
@@ -991,6 +1001,9 @@ pub async fn update_user(
     {
         return Err(ApiError::bad("administrators cannot be external"));
     }
+    if req.is_admin == Some(false) || req.state.as_deref() == Some("blocked") {
+        keep_an_admin_through_a_provider(&state, id).await?;
+    }
     if let Some(admin) = req.is_admin {
         if u.id == me.id && !admin {
             return Err(ApiError::bad("you cannot remove your own admin rights"));
@@ -1046,6 +1059,7 @@ pub async fn update_user(
         .await;
     }
     if let Some(pw) = req.password.as_deref() {
+        crate::api::auth::require_local_sign_in(&state).await?;
         users::validate_password(pw)?;
         forgust_db::users::set_password(&state.db, id, &crate::crypto::hash_password_gated(pw).await?).await?;
         // whoever was signed in with the old password is not anymore
@@ -1054,6 +1068,33 @@ pub async fn update_user(
     }
     let u = forgust_db::users::find(&state.db, id).await?.ok_or(ApiError::NotFound)?;
     Ok(Json(UserDto::from(&u, true)))
+}
+
+/// Why an administrator who signs in through a provider is kept, while
+/// password sign-in is off.
+const LAST_ADMIN_THROUGH_A_PROVIDER: &str =
+    "with password sign-in off, this is the last administrator who signs in through a provider: nobody could sign in to administer";
+
+/// Administrators who sign in through a configured provider, but for `except`.
+async fn admins_through_providers(state: &AppState, tx: &mut sqlx::Transaction<'_, sqlx::Postgres>, except: Option<i64>) -> ApiResult<i64> {
+    let providers: Vec<String> = state.oidc.providers.keys().cloned().collect();
+    Ok(forgust_db::admin::admins_through(&mut **tx, &providers, except).await?)
+}
+
+/// With password sign-in off, never `user`'s rights, access or account taken
+/// away when no other administrator signs in through a provider.
+async fn keep_an_admin_through_a_provider(state: &AppState, user: i64) -> ApiResult<()> {
+    let mut tx = state.db.begin().await?;
+    if forgust_db::settings::local_sign_in(&mut *tx).await? {
+        return Ok(());
+    }
+    let through_any = admins_through_providers(state, &mut tx, None).await?;
+    let without = admins_through_providers(state, &mut tx, Some(user)).await?;
+    // only when it is one of them, the last
+    if through_any > 0 && without == 0 {
+        return Err(ApiError::conflict(LAST_ADMIN_THROUGH_A_PROVIDER));
+    }
+    Ok(())
 }
 
 /// The instance settings (sign-up, personal projects, default branch, MCP,
@@ -1082,6 +1123,9 @@ pub struct UpdateInstanceSettings {
     /// one applies to sessions already open; a longer one to new sign-ins.
     pub session_max_lifetime_hours: Option<i32>,
     pub show_version_signed_out: Option<bool>,
+    /// Sign-in with a password or a passkey. Off only while an administrator
+    /// signs in through a provider; `forgust admin local-sign-in on` turns it back on.
+    pub local_sign_in: Option<bool>,
 }
 
 /// Save the instance settings; a switch left out keeps its value.
@@ -1130,7 +1174,14 @@ pub async fn update_settings(
         session_idle_timeout_minutes: req.session_idle_timeout_minutes.unwrap_or(before.session_idle_timeout_minutes),
         session_max_lifetime_hours: req.session_max_lifetime_hours.unwrap_or(before.session_max_lifetime_hours),
         show_version_signed_out: req.show_version_signed_out.unwrap_or(before.show_version_signed_out),
+        local_sign_in: req.local_sign_in.unwrap_or(before.local_sign_in),
     };
+    // off: never without an administrator who signs in through a provider
+    if before.local_sign_in && !after.local_sign_in && admins_through_providers(&state, &mut tx, None).await? == 0 {
+        return Err(ApiError::bad(
+            "link a provider to an administrator first (under Your settings > Password & 2FA): with password and passkey sign-in off, nobody else could sign in to administer",
+        ));
+    }
     forgust_db::settings::update(&mut *tx, &after).await?;
     tx.commit().await?;
     services::audit(&state, &p, "instance_settings_updated", None, serde_json::to_value(&after).unwrap_or_default(), None).await;

@@ -73,7 +73,7 @@ projects and keep your team's whole workflow on your own servers.
 ```bash
 curl -O https://raw.githubusercontent.com/forgust-dev/forgust/main/compose.yml
 docker compose up -d                       # Forgust and Postgres
-docker compose logs forgust | grep setup   # the one-time link that creates the first administrator
+docker compose logs forgust | grep setup   # the one-time link that creates the first administrator, with a password or your SSO
 ```
 
 Then open **http://localhost:8080**. To run it on a server:
@@ -124,7 +124,7 @@ Then open **http://localhost:8080**. To run it on a server:
 ### 🔐 Security
 - Built-in scanners: code, secrets, dependencies, containers, IaC
 - An SBOM for each tag
-- OIDC, passkeys, two-factor authentication and access tokens
+- OIDC (alone if you want: no passwords), passkeys, two-factor authentication and access tokens
 - Personal tokens describe themselves at `/api/v1/user/tokens/self`; the REST API and MCP identify revoked or expired personal tokens
 - Session policy, strict CSP, rate limits
 

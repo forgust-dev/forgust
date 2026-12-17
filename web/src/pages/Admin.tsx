@@ -3,7 +3,7 @@ import { useState, type FormEvent } from "react";
 import { Route, Routes, useLocation } from "react-router-dom";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api, ApiError, enc, qs, timeAgo, type S } from "../api/client";
-import { useProviders } from "../prefetch";
+import { useLocalSignIn, useProviders } from "../prefetch";
 import { useSession } from "../session";
 import { AS_TYPED, Avatar, Badge, ErrorBox, Field, FilterTabs, ListHead, NotFound, PasswordInput, Q, SearchField, UserLink, useDebounced, StateBadge } from "../components/ui";
 import { adminPage } from "./adminPages";
@@ -130,6 +130,7 @@ function Users() {
   };
   const blank = { username: "", email: "", password: "", is_admin: false };
   const [form, setForm] = useState(blank);
+  const localSignIn = useLocalSignIn();
   const [error, setError] = useState<unknown>(null);
   const [adding, setAdding] = useState(false);
   const fresh = useJustAdded();
@@ -165,9 +166,12 @@ function Users() {
             <Field label="Email">
               <input type="email" value={form.email} onChange={(e) => setForm({ ...form, email: e.target.value })} />
             </Field>
-            <Field label="Initial password" hint="Leave empty for SSO-only accounts">
-              <PasswordInput autoComplete="new-password" value={form.password} onChange={(e) => setForm({ ...form, password: e.target.value })} />
-            </Field>
+            {/* off: they sign in through a provider, an administrator links it */}
+            {localSignIn && (
+              <Field label="Initial password" hint="Leave empty for SSO-only accounts">
+                <PasswordInput autoComplete="new-password" value={form.password} onChange={(e) => setForm({ ...form, password: e.target.value })} />
+              </Field>
+            )}
             <label className="check" style={{ alignSelf: "flex-end", paddingBottom: 8 }}>
               <input type="checkbox" checked={form.is_admin} onChange={(e) => setForm({ ...form, is_admin: e.target.checked })} />
               Administrator
