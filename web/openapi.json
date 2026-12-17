@@ -8970,6 +8970,36 @@
         }
       }
     },
+    "/api/v1/setup/oidc/{name}": {
+      "post": {
+        "tags": [
+          "auth"
+        ],
+        "summary": "Start creating the first administrator through a provider (only while\nthere are no users, with the setup token): its sign-in makes the account,\nan administrator without a password.",
+        "operationId": "setup_through_provider",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SetupThroughProvider"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LinkStart"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/unsubscribe/{user_id}/{project_id}/{sig}": {
       "get": {
         "tags": [
@@ -17350,7 +17380,8 @@
           "auto_confirm_emails",
           "session_idle_timeout_minutes",
           "session_max_lifetime_hours",
-          "show_version_signed_out"
+          "show_version_signed_out",
+          "local_sign_in"
         ],
         "properties": {
           "allow_personal_projects": {
@@ -17366,6 +17397,10 @@
           "install_card_enabled": {
             "type": "boolean",
             "description": "Ask the package registries (crates.io, npm, PyPI) about the packages public projects\npublish, for their Install card."
+          },
+          "local_sign_in": {
+            "type": "boolean",
+            "description": "Sign-in with a password or a passkey (and what goes with a password:\nsign-up, reset links, git over HTTP with one). Off: through the\nproviders alone; a second factor still applies."
           },
           "mcp_code_mode": {
             "type": "boolean",
@@ -25283,12 +25318,25 @@
         "required": [
           "needs_setup",
           "email_enabled",
-          "webauthn"
+          "webauthn",
+          "first_admin_providers",
+          "local_sign_in"
         ],
         "properties": {
           "email_enabled": {
             "type": "boolean",
             "description": "Whether the instance sends email (confirmation and reset links,\nnotifications). Without it, nothing should promise or wait for one."
+          },
+          "first_admin_providers": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Provider"
+            },
+            "description": "While no account exists: the providers whose administrators' groups\nmake the first administrator (`auto_create` and `admin_groups`), offered\non the welcome page."
+          },
+          "local_sign_in": {
+            "type": "boolean",
+            "description": "Password and passkey sign-in are on; off, the sign-in page offers the\nproviders alone."
           },
           "needs_setup": {
             "type": "boolean"
@@ -25302,6 +25350,18 @@
           "webauthn": {
             "type": "boolean",
             "description": "Security keys and passkeys work here (served over https): the sign-in\npage offers passkeys."
+          }
+        }
+      },
+      "SetupThroughProvider": {
+        "type": "object",
+        "required": [
+          "token"
+        ],
+        "properties": {
+          "token": {
+            "type": "string",
+            "description": "The one-time token printed in the server log on first start."
           }
         }
       },
@@ -26642,6 +26702,13 @@
               "boolean",
               "null"
             ]
+          },
+          "local_sign_in": {
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "description": "Sign-in with a password or a passkey. Off only while an administrator\nsigns in through a provider; `forgust admin local-sign-in on` turns it back on."
           },
           "mcp_code_mode": {
             "type": [

@@ -275,7 +275,9 @@ pub async fn map_commit(state: &AppState, map: i64) -> anyhow::Result<()> {
     };
     let cfg = config(state).await?;
     let mut made = make(state, &project, &row.sha, &reads, &cfg).await;
-    // too long to read again whole, it may be: then from where the older engine left it
+    // too long to read again whole, it may be: then from where the older engine left it, its
+    // chapters before kept as it read them; this engine does not try again (a repository too long
+    // to read would wait out the time limit on each push, the instance's other maps behind it)
     if let (Err(e), Some(since)) = (&made, older) {
         tracing::info!(project_id = project.id, commit = %row.sha, error = %format!("{e:#}"), "the history not read again whole");
         made = make(state, &project, &row.sha, &Reads::History { since: Some(since) }, &cfg).await;

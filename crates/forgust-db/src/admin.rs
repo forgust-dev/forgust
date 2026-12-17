@@ -625,6 +625,20 @@ pub async fn active_admins(e: impl PgExecutor<'_>) -> Result<i64> {
         .await
 }
 
+/// Active administrators who can sign in through one of these providers,
+/// but for `except`.
+pub async fn admins_through(e: impl PgExecutor<'_>, providers: &[String], except: Option<i64>) -> Result<i64> {
+    sqlx::query_scalar!(
+        r#"SELECT count(DISTINCT u.id) AS "n!" FROM users u JOIN identities i ON i.user_id = u.id
+           WHERE u.is_admin AND u.state = 'active' AND u.user_type = 'human' AND i.provider = ANY($1)
+             AND ($2::bigint IS NULL OR u.id <> $2)"#,
+        providers,
+        except
+    )
+    .fetch_one(e)
+    .await
+}
+
 /// Delete a person (in the caller's transaction, once their personal projects
 /// are gone): their schedules stop, their personal namespace and its route go;
 /// what they wrote stays, without its author.

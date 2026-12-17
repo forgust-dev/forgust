@@ -85,6 +85,18 @@ async fn start_session(
     ))
 }
 
+/// Why a password or a passkey does not let anyone in: an administrator
+/// turned their sign-in off (`local_sign_in`), for the providers alone.
+pub const LOCAL_SIGN_IN_OFF: &str = "password and passkey sign-in are off here: sign in through your provider";
+
+/// Password and passkey sign-in are on (else `LOCAL_SIGN_IN_OFF`).
+pub async fn require_local_sign_in(state: &AppState) -> ApiResult<()> {
+    match forgust_db::settings::local_sign_in(&state.db).await? {
+        true => Ok(()),
+        false => Err(ApiError::forbidden(LOCAL_SIGN_IN_OFF)),
+    }
+}
+
 /// Sign in with a username or email and a password: sets the session cookie, or answers a two-factor challenge.
 #[utoipa::path(post, path = "/api/v1/auth/login", request_body = LoginRequest, responses((status = 200, body = LoginResponse)), tag = "auth")]
 pub async fn login(
@@ -94,6 +106,7 @@ pub async fn login(
     ip: ClientIp,
     Json(req): Json<LoginRequest>,
 ) -> ApiResult<(CookieJar, Json<LoginResponse>)> {
+    require_local_sign_in(&state).await?;
     if !login_allowed(&state, ip, &req.login) {
         return Err(ApiError::forbidden("too many attempts, try again later"));
     }
@@ -201,6 +214,10 @@ async fn second_factor(
     let mut tx = state.db.begin().await?;
     let forgust_db::sessions::Challenge { user_id, provider_sync, webauthn_state } =
         forgust_db::sessions::lock_challenge(&mut tx, &hash).await?.ok_or(ApiError::ChallengeExpired)?;
+    // after a password (not a provider), while password sign-in is still on
+    if provider_sync.is_none() {
+        require_local_sign_in(&state).await?;
+    }
     second_step_allowed(&state, user_id)?;
     let user = forgust_db::users::find(&mut *tx, user_id).await?.ok_or(ApiError::Unauthorized)?;
     // wrong codes: 5 per 10 minutes per account; then the challenge is gone
@@ -424,6 +441,7 @@ const PASSKEY_BUDGET: &str = " passkey";
 /// passkeys it holds for this site.
 #[utoipa::path(post, path = "/api/v1/auth/passkey/start", responses((status = 200, body = PasskeyStart)), tag = "auth")]
 pub async fn passkey_start(State(state): State<AppState>, ip: ClientIp) -> ApiResult<Json<PasskeyStart>> {
+    require_local_sign_in(&state).await?;
     let rp = webauthn::of(&state)?;
     if !login_allowed(&state, ip, PASSKEY_BUDGET) {
         return Err(ApiError::forbidden("too many attempts, try again later"));
@@ -463,6 +481,7 @@ pub async fn passkey_finish(
     ip: ClientIp,
     Json(req): Json<PasskeyFinish>,
 ) -> ApiResult<(CookieJar, Json<LoginResponse>)> {
+    require_local_sign_in(&state).await?;
     let rp = webauthn::of(&state)?;
     if ip.client().is_some_and(|c| state.login_ip_failures.exceeded(&c)) {
         return Err(ApiError::forbidden("too many attempts, try again later"));
@@ -632,6 +651,10 @@ pub async fn register(
     if !settings.signup_enabled {
         return Err(ApiError::forbidden("sign-up is disabled; ask an administrator for an account"));
     }
+    // an account made here has a password alone
+    if !settings.local_sign_in {
+        return Err(ApiError::forbidden(LOCAL_SIGN_IN_OFF));
+    }
     // each sign-up costs a password hash and sends an email
     if !state.login_limiter.allow(&format!("register|{}", ip.client().unwrap_or_default())) {
         return Err(ApiError::TooMany("too many sign-ups from this address; wait a minute".into()));
@@ -675,7 +698,18 @@ pub struct Provider {
 /// The configured sign-in providers (OpenID Connect).
 #[utoipa::path(get, path = "/api/v1/auth/providers", responses((status = 200, body = [Provider])), tag = "auth")]
 pub async fn providers(State(state): State<AppState>) -> Json<Vec<Provider>> {
-    Json(state.oidc.providers.iter().map(|(k, v)| Provider { name: k.clone(), display_name: v.display_name.clone() }).collect())
+    Json(provider_list(&state, |_| true))
+}
+
+/// The configured providers `keep` keeps, by name and display name.
+fn provider_list(state: &AppState, keep: impl Fn(&crate::config::OidcProvider) -> bool) -> Vec<Provider> {
+    state
+        .oidc
+        .providers
+        .iter()
+        .filter(|(_, p)| keep(p))
+        .map(|(k, v)| Provider { name: k.clone(), display_name: v.display_name.clone() })
+        .collect()
 }
 
 /// A sign-in through a provider that did not work out: back to the sign-in
@@ -694,7 +728,7 @@ fn sign_in_failed(e: ApiError) -> Redirect {
 /// Start a sign-in through a provider: redirects the browser to it.
 #[utoipa::path(get, path = "/api/v1/auth/oidc/{name}/start", responses((status = 302, description = "To the provider, or back to the sign-in page with the error")), tag = "auth")]
 pub async fn oidc_start(State(state): State<AppState>, jar: CookieJar, Path(name): Path<String>) -> Response {
-    match crate::auth::oidc::start(&state, &name, None).await {
+    match crate::auth::oidc::start(&state, &name, crate::auth::oidc::Purpose::SignIn).await {
         Ok((url, login_state)) => (jar.add(crate::auth::oidc::state_cookie(&state, login_state)), Redirect::to(&url)).into_response(),
         Err(e) => sign_in_failed(e).into_response(),
     }
@@ -715,7 +749,7 @@ async fn sync_from_provider(
     let me = Principal::User { user: user.clone(), scopes: None };
     let mut changed = false;
     if !provider.admin_groups.is_empty() && !user.is_bot() {
-        let admin = identity.groups.iter().any(|g| provider.admin_groups.contains(g));
+        let admin = provider.makes_admin(identity);
         // never an external one in, never the last administrator out
         let allowed =
             admin != user.is_admin && if admin { !user.is_external } else { forgust_db::admin::active_admins(&state.db).await? > 1 };
@@ -844,6 +878,105 @@ pub async fn oidc_callback(
     finish_sign_in(state, name, jar, headers, ip, q).await.unwrap_or_else(|e| sign_in_failed(e).into_response())
 }
 
+/// How the owner of an account links a provider to it: from their settings,
+/// signed in with their password, or, with password sign-in off, by an administrator.
+async fn how_to_link(state: &AppState, provider: &str) -> ApiResult<String> {
+    Ok(match forgust_db::settings::local_sign_in(&state.db).await? {
+        true => format!("sign in to it with your password, then link {provider} under Your settings > Password & 2FA"),
+        false => format!("ask an administrator to link {provider} to it"),
+    })
+}
+
+/// A new account for an identity from a provider, with its verified email
+/// (the provider returned it as verified) and a username from its own.
+async fn account_for(
+    state: &AppState,
+    tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
+    identity: &crate::auth::oidc::OidcIdentity,
+    is_admin: bool,
+) -> ApiResult<forgust_db::users::User> {
+    let email = identity.email.clone().ok_or_else(|| ApiError::forbidden("the provider did not return a verified email"))?;
+    let base = identity.username.clone().unwrap_or_else(|| email.split('@').next().unwrap_or("user").to_string());
+    let mut username = crate::services::paths::slug(&base);
+    if username.is_empty() || crate::services::paths::validate_top_level(&username).is_err() {
+        username = format!("user-{}", crypto::random_urlsafe(4).to_lowercase());
+    }
+    if forgust_db::routes::path_taken(&state.db, &username).await? {
+        username = format!("{username}-{}", crypto::random_urlsafe(3).to_lowercase().replace(['-', '_'], "x"));
+    }
+    users::create(
+        tx,
+        users::CreateUser {
+            username: &username,
+            email: &email,
+            name: identity.name.as_deref().unwrap_or(""),
+            password: None,
+            is_admin,
+            email_verified: true,
+        },
+    )
+    .await
+}
+
+/// What a sign-in started on the setup page keeps of the setup token.
+fn setup_token_hash(token: &str) -> String {
+    hex::encode(crypto::token_hash(token))
+}
+
+/// The live setup token, when `given` is it.
+fn live_setup_token(state: &AppState, given: &str) -> ApiResult<String> {
+    let live = state.setup_token.lock().unwrap().clone();
+    let Some(live) = live else { return Err(ApiError::forbidden("setup is already complete")) };
+    if !crypto::eq_ct(given, &live) {
+        return Err(ApiError::forbidden("invalid setup token"));
+    }
+    Ok(live)
+}
+
+/// No account exists yet, as `tx` sees it. The instance settings' row is
+/// locked first: first administrators are made one at a time, and the second
+/// finds the first.
+async fn no_account_yet(tx: &mut sqlx::Transaction<'_, sqlx::Postgres>) -> ApiResult<bool> {
+    forgust_db::settings::get_for_update(&mut **tx).await?;
+    Ok(forgust_db::users::count_humans(&mut **tx).await? == 0)
+}
+
+/// The first administrator was made (committed): the setup link is spent.
+async fn first_admin_created(state: &AppState, user: &forgust_db::users::User, provider: Option<&str>) {
+    *state.setup_token.lock().unwrap() = None;
+    let details = match provider {
+        Some(p) => json!({ "provider": p }),
+        None => json!({}),
+    };
+    let p = Principal::User { user: user.clone(), scopes: None };
+    services::audit(state, &p, "first_admin_created", Some(("user", user.id)), details, None).await;
+}
+
+/// The first administrator, from a sign-in started on the setup page: while
+/// the setup token it was given is still the live one and no account exists
+/// (checked with the creation, in one transaction). Whatever the provider's
+/// `auto_create` and `admin_groups` say: the token is what lets it in.
+async fn first_admin_from_provider(
+    state: &AppState,
+    name: &str,
+    identity: crate::auth::oidc::OidcIdentity,
+    token_hash: &str,
+) -> ApiResult<forgust_db::users::User> {
+    let live = state.setup_token.lock().unwrap().as_deref().map(setup_token_hash);
+    if !live.is_some_and(|live| crypto::eq_ct(&live, token_hash)) {
+        return Err(ApiError::forbidden("setup is already complete, or the server restarted: open the setup link from its log again"));
+    }
+    let mut tx = state.db.begin().await?;
+    if !no_account_yet(&mut tx).await? {
+        return Err(ApiError::forbidden("setup is already complete"));
+    }
+    let user = account_for(state, &mut tx, &identity, true).await?;
+    forgust_db::users::add_identity(&mut *tx, user.id, name, &identity.subject).await?;
+    tx.commit().await?;
+    first_admin_created(state, &user, Some(name)).await;
+    Ok(user)
+}
+
 async fn finish_sign_in(
     state: AppState,
     name: String,
@@ -876,9 +1009,15 @@ async fn finish_sign_in(
         let done = link_identity(&state, &jar, &name, &code, pending, ip.text().as_deref()).await;
         return Ok((jar, link_outcome(&name, done)).into_response());
     }
+    let setup = pending.setup_token_hash.clone();
     let identity = crate::auth::oidc::finish(&state, &name, &code, pending).await?;
     let provider = state.oidc.providers.get(&name).ok_or(ApiError::NotFound)?;
     provider.admits(&identity)?;
+    if let Some(token_hash) = setup {
+        let user = first_admin_from_provider(&state, &name, identity, &token_hash).await?;
+        let (jar, _) = start_session(&state, jar, &headers, ip, &user, "setup").await?;
+        return Ok((jar, Redirect::to("/")).into_response());
+    }
     let user = match forgust_db::users::find_identity(&state.db, &name, &identity.subject).await? {
         Some(uid) => forgust_db::users::find(&state.db, uid).await?.ok_or(ApiError::Unauthorized)?,
         None => {
@@ -894,48 +1033,44 @@ async fn finish_sign_in(
                 (None, Some(e)) => forgust_db::user_emails::reserved_by(&state.db, e).await?.is_some(),
                 _ => false,
             };
-            let user = match by_email {
+            match by_email {
                 // only an account whose own address was confirmed: never hand one to
                 // whoever controls this email at the provider (account pre-hijacking)
-                Some(u) if provider.link_existing_by_email && u.email_verified() => u,
+                Some(u) if provider.link_existing_by_email && u.email_verified() => {
+                    forgust_db::users::add_identity(&state.db, u.id, &name, &identity.subject).await?;
+                    u
+                }
                 Some(_) => {
                     return Err(ApiError::forbidden(format!(
-                        "an account with this email already exists: sign in to it with your password, then link {} under Your settings > Password & 2FA",
-                        provider.display_name
+                        "an account with this email already exists: {}",
+                        how_to_link(&state, &provider.display_name).await?
                     )));
                 }
                 None if other_address => {
                     return Err(ApiError::forbidden(format!(
-                        "an account confirmed this email as one of its other addresses: if it is yours, sign in to it with your password, then link {} under Your settings > Password & 2FA",
-                        provider.display_name
+                        "an account confirmed this email as one of its other addresses: if it is yours, {}",
+                        how_to_link(&state, &provider.display_name).await?
                     )));
                 }
                 None if provider.auto_create => {
-                    let email =
-                        identity.email.clone().ok_or_else(|| ApiError::forbidden("the provider did not return a verified email"))?;
-                    let base = identity.username.clone().unwrap_or_else(|| email.split('@').next().unwrap_or("user").to_string());
-                    let mut username = crate::services::paths::slug(&base);
-                    if username.is_empty() || crate::services::paths::validate_top_level(&username).is_err() {
-                        username = format!("user-{}", crypto::random_urlsafe(4).to_lowercase());
-                    }
-                    if forgust_db::routes::path_taken(&state.db, &username).await? {
-                        username = format!("{username}-{}", crypto::random_urlsafe(3).to_lowercase().replace(['-', '_'], "x"));
-                    }
                     let mut tx = state.db.begin().await?;
-                    let u = users::create(
-                        &mut tx,
-                        users::CreateUser {
-                            username: &username,
-                            email: &email,
-                            name: identity.name.as_deref().unwrap_or(""),
-                            password: None,
-                            is_admin: false,
-                            // the provider returned it as verified
-                            email_verified: true,
-                        },
-                    )
-                    .await?;
+                    // no account yet: only an administrator comes first (one of the
+                    // provider's `admin_groups`), never an account that leaves the
+                    // instance without one and its setup link dead
+                    let first = no_account_yet(&mut tx).await?;
+                    if first && !provider.makes_admin(&identity) {
+                        return Err(ApiError::forbidden(format!(
+                            "this instance has no administrator yet: the first to sign in through {} must be in one of its administrators' groups",
+                            provider.display_name
+                        )));
+                    }
+                    // with its identity: never an account (an administrator's) nobody can sign in to
+                    let u = account_for(&state, &mut tx, &identity, first).await?;
+                    forgust_db::users::add_identity(&mut *tx, u.id, &name, &identity.subject).await?;
                     tx.commit().await?;
+                    if first {
+                        first_admin_created(&state, &u, Some(&name)).await;
+                    }
                     u
                 }
                 None => {
@@ -944,9 +1079,7 @@ async fn finish_sign_in(
                         provider.display_name
                     )));
                 }
-            };
-            forgust_db::users::add_identity(&state.db, user.id, &name, &identity.subject).await?;
-            user
+            }
         }
     };
     if !user.is_active() {
@@ -985,16 +1118,28 @@ pub struct SetupStatus {
     /// page offers passkeys.
     pub webauthn: bool,
     pub version: Option<String>,
+    /// While no account exists: the providers whose administrators' groups
+    /// make the first administrator (`auto_create` and `admin_groups`), offered
+    /// on the welcome page.
+    pub first_admin_providers: Vec<Provider>,
+    /// Password and passkey sign-in are on; off, the sign-in page offers the
+    /// providers alone.
+    pub local_sign_in: bool,
 }
 
 /// Whether the instance still needs its first administrator, and whether email and passkeys work.
 #[utoipa::path(get, path = "/api/v1/setup", responses((status = 200, body = SetupStatus)), tag = "auth")]
 pub async fn setup_status(State(state): State<AppState>) -> ApiResult<Json<SetupStatus>> {
+    let needs_setup = forgust_db::users::count_humans(&state.db).await? == 0;
+    let first_admin_providers = provider_list(&state, |p| needs_setup && p.auto_create && !p.admin_groups.is_empty());
+    let settings = forgust_db::settings::get(&state.db).await?;
     Ok(Json(SetupStatus {
-        needs_setup: forgust_db::users::count_humans(&state.db).await? == 0,
+        needs_setup,
+        first_admin_providers,
+        local_sign_in: settings.local_sign_in,
         email_enabled: state.cfg.email.enabled(),
         webauthn: state.webauthn.is_some(),
-        version: forgust_db::settings::show_version_signed_out(&state.db).await?.then(|| env!("CARGO_PKG_VERSION").to_string()),
+        version: settings.show_version_signed_out.then(|| env!("CARGO_PKG_VERSION").to_string()),
     }))
 }
 
@@ -1016,13 +1161,9 @@ pub async fn setup(
     ip: ClientIp,
     Json(req): Json<SetupRequest>,
 ) -> ApiResult<(CookieJar, Json<LoginResponse>)> {
-    let expected = state.setup_token.lock().unwrap().clone();
-    let Some(expected) = expected else { return Err(ApiError::forbidden("setup is already complete")) };
-    if !crypto::eq_ct(&req.token, &expected) {
-        return Err(ApiError::forbidden("invalid setup token"));
-    }
+    live_setup_token(&state, &req.token)?;
     let mut tx = state.db.begin().await?;
-    if forgust_db::users::count_humans(&mut *tx).await? > 0 {
+    if !no_account_yet(&mut tx).await? {
         return Err(ApiError::forbidden("setup is already complete"));
     }
     let user = users::create(
@@ -1038,17 +1179,31 @@ pub async fn setup(
     )
     .await?;
     tx.commit().await?;
-    *state.setup_token.lock().unwrap() = None;
-    services::audit(
-        &state,
-        &Principal::User { user: user.clone(), scopes: None },
-        "first_admin_created",
-        Some(("user", user.id)),
-        json!({}),
-        None,
-    )
-    .await;
+    first_admin_created(&state, &user, None).await;
     start_session(&state, jar, &headers, ip, &user, "setup").await
+}
+
+#[derive(Deserialize, ToSchema)]
+pub struct SetupThroughProvider {
+    /// The one-time token printed in the server log on first start.
+    pub token: String,
+}
+
+/// Start creating the first administrator through a provider (only while
+/// there are no users, with the setup token): its sign-in makes the account,
+/// an administrator without a password.
+#[utoipa::path(post, path = "/api/v1/setup/oidc/{name}", request_body = SetupThroughProvider, responses((status = 200, body = crate::api::user::LinkStart)), tag = "auth")]
+pub async fn setup_through_provider(
+    State(state): State<AppState>,
+    jar: CookieJar,
+    Path(name): Path<String>,
+    Json(req): Json<SetupThroughProvider>,
+) -> ApiResult<(CookieJar, Json<crate::api::user::LinkStart>)> {
+    // the token first: no provider name is probed without it (`start`: 404)
+    let live = live_setup_token(&state, &req.token)?;
+    let purpose = crate::auth::oidc::Purpose::Setup(setup_token_hash(&live));
+    let (url, login_state) = crate::auth::oidc::start(&state, &name, purpose).await?;
+    Ok((jar.add(crate::auth::oidc::state_cookie(&state, login_state)), Json(crate::api::user::LinkStart { url })))
 }
 
 #[derive(Deserialize, ToSchema)]
@@ -1064,6 +1219,7 @@ pub async fn forgot_password(
     ip: ClientIp,
     Json(req): Json<ForgotPassword>,
 ) -> ApiResult<Json<serde_json::Value>> {
+    require_local_sign_in(&state).await?;
     let login = req.login.trim().to_lowercase();
     if login.is_empty() || login.len() > 255 {
         return Err(ApiError::bad("enter your username or email"));
@@ -1091,6 +1247,7 @@ pub async fn reset_password(
     ip: ClientIp,
     Json(req): Json<ResetPassword>,
 ) -> ApiResult<Json<serde_json::Value>> {
+    require_local_sign_in(&state).await?;
     if !state.login_limiter.allow(&format!("reset|{}", ip.client().unwrap_or_default())) {
         return Err(ApiError::TooMany("too many tries; wait a minute".into()));
     }

@@ -210,6 +210,7 @@ pub async fn delete_challenge(e: impl PgExecutor<'_>, token_hash: &[u8]) -> Resu
     Ok(())
 }
 
+#[allow(clippy::too_many_arguments)]
 pub async fn save_oidc_state(
     e: impl PgExecutor<'_>,
     state: &str,
@@ -217,15 +218,17 @@ pub async fn save_oidc_state(
     nonce: &str,
     pkce: &str,
     link_user_id: Option<i64>,
+    setup_token_hash: Option<&str>,
     expires_at: DateTime<Utc>,
 ) -> Result<()> {
     sqlx::query!(
-        "INSERT INTO oidc_states (state, provider, nonce, pkce_verifier, link_user_id, expires_at) VALUES ($1, $2, $3, $4, $5, $6)",
+        "INSERT INTO oidc_states (state, provider, nonce, pkce_verifier, link_user_id, setup_token_hash, expires_at) VALUES ($1, $2, $3, $4, $5, $6, $7)",
         state,
         provider,
         nonce,
         pkce,
         link_user_id,
+        setup_token_hash,
         expires_at
     )
     .execute(e)
@@ -241,13 +244,16 @@ pub struct OidcState {
     /// The account that started it from its settings, to link the identity to
     /// (None: a sign-in).
     pub link_user_id: Option<i64>,
+    /// Started from the setup page: the hash of the setup token it was given,
+    /// to create the first administrator.
+    pub setup_token_hash: Option<String>,
 }
 
 /// Consume an OIDC state.
 pub async fn take_oidc_state(e: impl PgExecutor<'_>, state: &str) -> Result<Option<OidcState>> {
     sqlx::query_as!(
         OidcState,
-        "DELETE FROM oidc_states WHERE state = $1 AND expires_at > now() RETURNING provider, nonce, pkce_verifier, link_user_id",
+        "DELETE FROM oidc_states WHERE state = $1 AND expires_at > now() RETURNING provider, nonce, pkce_verifier, link_user_id, setup_token_hash",
         state
     )
     .fetch_optional(e)
