@@ -291,6 +291,10 @@ async fn git_over_ssh_with_user_and_deploy_keys(pool: sqlx::PgPool) {
     owner.ok_post("/api/v1/user/keys", json!({ "title": "rsa", "key": rsa_public.trim() })).await;
     let rsa_cmd = ssh_cmd.replace(key_path.to_str().unwrap(), rsa_path.to_str().unwrap());
     must(git_env(&work, &["ls-remote", &url], &[("GIT_SSH_COMMAND", rsa_cmd.as_str())]).await);
+    // but not with ssh-rsa, whose signatures are SHA-1
+    let sha1_cmd = format!("{rsa_cmd} -o PubkeyAcceptedAlgorithms=ssh-rsa");
+    let out = git_env(&work, &["ls-remote", &url], &[("GIT_SSH_COMMAND", sha1_cmd.as_str())]).await;
+    assert!(!out.ok && out.stderr.contains("Permission denied (publickey)"), "ssh-rsa must not sign in: {}", out.stderr);
 
     // a read-only deploy key can clone but not push
     let dkey = test_key();
