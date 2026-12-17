@@ -48,3 +48,24 @@ test("SSO: the first administrator comes through a provider from the setup page"
   await expect(guest.getByText("must be in one of Corp's administrators' groups")).toBeVisible();
   await guest.context().close();
 });
+
+test("SSO: with password and passkey sign-in off, the sign-in page offers the providers alone", async ({ browser, page }) => {
+  test.skip(isMobile(page), "one run is enough");
+  // the suite's server has no provider: the switch waits for one
+  await page.goto("/admin/settings#sign-in");
+  await expect(page.getByRole("switch", { name: "Sign in with a password or a passkey" })).toBeDisabled();
+  await expect(page.getByText("Off needs a sign-in provider, configured in forgust.toml.")).toBeVisible();
+
+  const guest = await (await browser.newContext({ storageState: { cookies: [], origins: [] } })).newPage();
+  await guest.route("**/api/v1/auth/providers", (route) => route.fulfill({ json: corp }));
+  await guest.route("**/api/v1/setup", (route) =>
+    route.fulfill({ json: { needs_setup: false, email_enabled: true, webauthn: true, version: null, first_admin_providers: [], local_sign_in: false } }),
+  );
+  await guest.goto("/login");
+  await expect(guest.getByRole("link", { name: "Continue with Corp" })).toHaveClass(/primary/);
+  await expect(guest.getByLabel("Username or email")).toHaveCount(0);
+  await expect(guest.getByLabel("Password")).toHaveCount(0);
+  await expect(guest.getByRole("button", { name: "Sign in with a passkey" })).toHaveCount(0);
+  await expect(guest.getByText("Forgot password?")).toHaveCount(0);
+  await guest.context().close();
+});

@@ -1,0 +1,14 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE instance_settings SET local_sign_in = $1, updated_at = now()",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Bool"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "e6c8e3bdd3908ec6af1e8b3d0c4e28c63f1d83299474a2773661dddbf3e4b1dc"
+}

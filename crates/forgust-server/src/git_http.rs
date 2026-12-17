@@ -89,8 +89,9 @@ pub async fn basic_principal(state: &AppState, headers: &HeaderMap, ip: ClientIp
         }
         return Ok(p);
     }
-    // username + password; refused once 2FA is on (use a token instead)
-    if !login_allowed(state, ip, username) {
+    // username + password; refused once 2FA is on (use a token instead), or
+    // with password sign-in off
+    if !login_allowed(state, ip, username) || !forgust_db::settings::local_sign_in(&state.db).await? {
         return Err(ApiError::Unauthorized);
     }
     let Some((id, Some(hash))) = forgust_db::users::credentials(&state.db, username).await? else {

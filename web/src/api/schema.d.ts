@@ -8379,6 +8379,12 @@ export interface components {
              *     publish, for their Install card.
              */
             install_card_enabled: boolean;
+            /**
+             * @description Sign-in with a password or a passkey (and what goes with a password:
+             *     sign-up, reset links, git over HTTP with one). Off: through the
+             *     providers alone; a second factor still applies.
+             */
+            local_sign_in: boolean;
             /** @description The MCP server's code mode: scripts an assistant writes, run in a sandbox. */
             mcp_code_mode: boolean;
             /** @description The MCP server answers. */
@@ -11106,6 +11112,11 @@ export interface components {
              *     on the welcome page.
              */
             first_admin_providers: components["schemas"]["Provider"][];
+            /**
+             * @description Password and passkey sign-in are on; off, the sign-in page offers the
+             *     providers alone.
+             */
+            local_sign_in: boolean;
             needs_setup: boolean;
             version?: string | null;
             /**
@@ -11612,6 +11623,11 @@ export interface components {
             auto_confirm_emails?: boolean | null;
             default_branch_name: string;
             install_card_enabled?: boolean | null;
+            /**
+             * @description Sign-in with a password or a passkey. Off only while an administrator
+             *     signs in through a provider; `forgust admin local-sign-in on` turns it back on.
+             */
+            local_sign_in?: boolean | null;
             mcp_code_mode?: boolean | null;
             mcp_enabled?: boolean | null;
             /**

@@ -85,6 +85,18 @@ async fn start_session(
     ))
 }
 
+/// Why a password or a passkey does not let anyone in: an administrator
+/// turned their sign-in off (`local_sign_in`), for the providers alone.
+pub const LOCAL_SIGN_IN_OFF: &str = "password and passkey sign-in are off here: sign in through your provider";
+
+/// Password and passkey sign-in are on (else `LOCAL_SIGN_IN_OFF`).
+pub async fn require_local_sign_in(state: &AppState) -> ApiResult<()> {
+    match forgust_db::settings::local_sign_in(&state.db).await? {
+        true => Ok(()),
+        false => Err(ApiError::forbidden(LOCAL_SIGN_IN_OFF)),
+    }
+}
+
 /// Sign in with a username or email and a password: sets the session cookie, or answers a two-factor challenge.
 #[utoipa::path(post, path = "/api/v1/auth/login", request_body = LoginRequest, responses((status = 200, body = LoginResponse)), tag = "auth")]
 pub async fn login(
@@ -94,6 +106,7 @@ pub async fn login(
     ip: ClientIp,
     Json(req): Json<LoginRequest>,
 ) -> ApiResult<(CookieJar, Json<LoginResponse>)> {
+    require_local_sign_in(&state).await?;
     if !login_allowed(&state, ip, &req.login) {
         return Err(ApiError::forbidden("too many attempts, try again later"));
     }
@@ -201,6 +214,10 @@ async fn second_factor(
     let mut tx = state.db.begin().await?;
     let forgust_db::sessions::Challenge { user_id, provider_sync, webauthn_state } =
         forgust_db::sessions::lock_challenge(&mut tx, &hash).await?.ok_or(ApiError::ChallengeExpired)?;
+    // after a password (not a provider), while password sign-in is still on
+    if provider_sync.is_none() {
+        require_local_sign_in(&state).await?;
+    }
     second_step_allowed(&state, user_id)?;
     let user = forgust_db::users::find(&mut *tx, user_id).await?.ok_or(ApiError::Unauthorized)?;
     // wrong codes: 5 per 10 minutes per account; then the challenge is gone
@@ -424,6 +441,7 @@ const PASSKEY_BUDGET: &str = " passkey";
 /// passkeys it holds for this site.
 #[utoipa::path(post, path = "/api/v1/auth/passkey/start", responses((status = 200, body = PasskeyStart)), tag = "auth")]
 pub async fn passkey_start(State(state): State<AppState>, ip: ClientIp) -> ApiResult<Json<PasskeyStart>> {
+    require_local_sign_in(&state).await?;
     let rp = webauthn::of(&state)?;
     if !login_allowed(&state, ip, PASSKEY_BUDGET) {
         return Err(ApiError::forbidden("too many attempts, try again later"));
@@ -463,6 +481,7 @@ pub async fn passkey_finish(
     ip: ClientIp,
     Json(req): Json<PasskeyFinish>,
 ) -> ApiResult<(CookieJar, Json<LoginResponse>)> {
+    require_local_sign_in(&state).await?;
     let rp = webauthn::of(&state)?;
     if ip.client().is_some_and(|c| state.login_ip_failures.exceeded(&c)) {
         return Err(ApiError::forbidden("too many attempts, try again later"));
@@ -631,6 +650,10 @@ pub async fn register(
     let settings = forgust_db::settings::get(&state.db).await?;
     if !settings.signup_enabled {
         return Err(ApiError::forbidden("sign-up is disabled; ask an administrator for an account"));
+    }
+    // an account made here has a password alone
+    if !settings.local_sign_in {
+        return Err(ApiError::forbidden(LOCAL_SIGN_IN_OFF));
     }
     // each sign-up costs a password hash and sends an email
     if !state.login_limiter.allow(&format!("register|{}", ip.client().unwrap_or_default())) {
@@ -855,6 +878,15 @@ pub async fn oidc_callback(
     finish_sign_in(state, name, jar, headers, ip, q).await.unwrap_or_else(|e| sign_in_failed(e).into_response())
 }
 
+/// How the owner of an account links a provider to it: from their settings,
+/// signed in with their password, or, with password sign-in off, by an administrator.
+async fn how_to_link(state: &AppState, provider: &str) -> ApiResult<String> {
+    Ok(match forgust_db::settings::local_sign_in(&state.db).await? {
+        true => format!("sign in to it with your password, then link {provider} under Your settings > Password & 2FA"),
+        false => format!("ask an administrator to link {provider} to it"),
+    })
+}
+
 /// A new account for an identity from a provider, with its verified email
 /// (the provider returned it as verified) and a username from its own.
 async fn account_for(
@@ -1010,14 +1042,14 @@ async fn finish_sign_in(
                 }
                 Some(_) => {
                     return Err(ApiError::forbidden(format!(
-                        "an account with this email already exists: sign in to it with your password, then link {} under Your settings > Password & 2FA",
-                        provider.display_name
+                        "an account with this email already exists: {}",
+                        how_to_link(&state, &provider.display_name).await?
                     )));
                 }
                 None if other_address => {
                     return Err(ApiError::forbidden(format!(
-                        "an account confirmed this email as one of its other addresses: if it is yours, sign in to it with your password, then link {} under Your settings > Password & 2FA",
-                        provider.display_name
+                        "an account confirmed this email as one of its other addresses: if it is yours, {}",
+                        how_to_link(&state, &provider.display_name).await?
                     )));
                 }
                 None if provider.auto_create => {
@@ -1090,6 +1122,9 @@ pub struct SetupStatus {
     /// make the first administrator (`auto_create` and `admin_groups`), offered
     /// on the welcome page.
     pub first_admin_providers: Vec<Provider>,
+    /// Password and passkey sign-in are on; off, the sign-in page offers the
+    /// providers alone.
+    pub local_sign_in: bool,
 }
 
 /// Whether the instance still needs its first administrator, and whether email and passkeys work.
@@ -1097,12 +1132,14 @@ pub struct SetupStatus {
 pub async fn setup_status(State(state): State<AppState>) -> ApiResult<Json<SetupStatus>> {
     let needs_setup = forgust_db::users::count_humans(&state.db).await? == 0;
     let first_admin_providers = provider_list(&state, |p| needs_setup && p.auto_create && !p.admin_groups.is_empty());
+    let settings = forgust_db::settings::get(&state.db).await?;
     Ok(Json(SetupStatus {
         needs_setup,
         first_admin_providers,
+        local_sign_in: settings.local_sign_in,
         email_enabled: state.cfg.email.enabled(),
         webauthn: state.webauthn.is_some(),
-        version: forgust_db::settings::show_version_signed_out(&state.db).await?.then(|| env!("CARGO_PKG_VERSION").to_string()),
+        version: settings.show_version_signed_out.then(|| env!("CARGO_PKG_VERSION").to_string()),
     }))
 }
 
@@ -1182,6 +1219,7 @@ pub async fn forgot_password(
     ip: ClientIp,
     Json(req): Json<ForgotPassword>,
 ) -> ApiResult<Json<serde_json::Value>> {
+    require_local_sign_in(&state).await?;
     let login = req.login.trim().to_lowercase();
     if login.is_empty() || login.len() > 255 {
         return Err(ApiError::bad("enter your username or email"));
@@ -1209,6 +1247,7 @@ pub async fn reset_password(
     ip: ClientIp,
     Json(req): Json<ResetPassword>,
 ) -> ApiResult<Json<serde_json::Value>> {
+    require_local_sign_in(&state).await?;
     if !state.login_limiter.allow(&format!("reset|{}", ip.client().unwrap_or_default())) {
         return Err(ApiError::TooMany("too many tries; wait a minute".into()));
     }
