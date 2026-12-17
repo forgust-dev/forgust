@@ -1,0 +1,14 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE ci_pipelines SET concurrency_waits = false WHERE id = $1 AND concurrency_waits",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Int8"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "fb395b91231d377dc59091dcc92e7f6e65107a434f8219183c41ad44ef497ae0"
+}

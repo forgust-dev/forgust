@@ -237,6 +237,11 @@ pub async fn create(state: &AppState, t: &Trigger<'_>, files: Vec<File>, s: Setu
         "a `{}` pipeline with Forgust's own workflow, or the reverse",
         t.source
     );
+    // `[skip ci]` in the commit's message: no pipeline for its push or merge
+    // request (a merge train's car still needs its own)
+    if of_new_commits(t) && s.commit.as_ref().is_some_and(commit_skips_ci) {
+        return Ok(Created::Skipped("its commit message says [skip ci]".into()));
+    }
     // a file's schedule starts its own workflow, not another with the same line
     let schedule = schedule_of(state, t).await?;
     let mut files = files;
@@ -588,17 +593,40 @@ async fn after_insert(
         crate::services::notify::pipeline_finished(state, &pipeline, "failed").await;
         return Ok(());
     }
-    if let Some((group, cancel)) = concurrency
-        && !join_group(state, &pipeline, &group, cancel).await?
-    {
-        // it waits for the group's running pipeline
-        return Ok(());
+    let may_start = match concurrency {
+        Some((group, cancel)) => join_group(state, &pipeline, &group, Join::New { cancel_in_progress: cancel }).await?,
+        None => true,
+    };
+    // otherwise it waits for the group's running pipeline
+    if may_start {
+        crate::ci::pipeline::process(state, pipeline_id).await?;
     }
-    crate::ci::pipeline::process(state, pipeline_id).await?;
-    if settings.auto_cancel_redundant && !t.tag && matches!(t.source, "push" | "merge_request_event") {
-        crate::ci::pipeline::auto_cancel_redundant(state, pipeline_id).await?;
+    // a waiting one makes older ones redundant too. Not a merge train's: its
+    // merge request's pipelines, and the train's older ones, are the train's
+    // to cancel (a cancel the train didn't make takes the car off)
+    if settings.auto_cancel_redundant && !t.tag && of_new_commits(t) {
+        crate::ci::pipeline::auto_cancel_redundant(state, &pipeline).await?;
     }
     Ok(())
+}
+
+/// Whether a commit's message asks for no pipeline for its push or merge
+/// request ([`skips_ci`]).
+pub fn commit_skips_ci(c: &CommitInfo) -> bool {
+    skips_ci(&c.subject) || skips_ci(&c.body)
+}
+
+/// Whether a commit message asks for no pipeline: GitHub's and GitLab's
+/// words, in any case.
+fn skips_ci(message: &str) -> bool {
+    let m = message.to_ascii_lowercase();
+    ["[skip ci]", "[ci skip]", "[no ci]", "[skip actions]", "[actions skip]"].iter().any(|w| m.contains(w))
+}
+
+/// A pipeline for new commits: a push's or a merge request's, not a merge
+/// train's (the train cancels its own pipelines, and tests what it merges).
+fn of_new_commits(t: &Trigger<'_>) -> bool {
+    matches!(t.source, "push" | "merge_request_event") && !t.merge_train
 }
 
 /// Decide for one group at a time (until `tx` ends): two pushes at once
@@ -611,31 +639,52 @@ async fn lock_group(tx: &mut sqlx::PgConnection, project_id: i64, group: &str) -
     Ok(())
 }
 
-/// Whether another pipeline of the group holds it: it runs (not one that
-/// waits for the group, nor one only a manual job is left to: nobody may
-/// ever play it).
-fn holds_group(p: &forgust_db::ci::GroupPipeline) -> bool {
-    !p.waits && p.status != "manual"
+/// A pipeline with this status doesn't hold its `concurrency` group: it
+/// ended, or only a manual job is left to it (nobody may ever play it).
+pub fn out_of_group(status: &str) -> bool {
+    crate::ci::pipeline::is_complete(status) || status == "manual"
 }
 
-/// Put a new pipeline in its workflow's `concurrency` group, GitHub's way:
-/// with `cancel` the others of the group are canceled and it runs; otherwise
-/// it waits while one runs, and replaces the one that waited (canceled).
-/// Whether it may start now.
-async fn join_group(state: &AppState, pipeline: &forgust_db::ci::Pipeline, group: &str, cancel: bool) -> anyhow::Result<bool> {
+/// Whether another pipeline of the group holds it: it runs (not one that
+/// waits for the group, nor one out of it).
+fn holds_group(p: &forgust_db::ci::GroupPipeline) -> bool {
+    !p.waits && !out_of_group(&p.status)
+}
+
+/// How a pipeline joins its workflow's `concurrency` group.
+#[derive(Clone, Copy)]
+enum Join {
+    /// A new pipeline, GitHub's way: with `cancel_in_progress` the others of
+    /// the group are canceled and it runs; otherwise it waits while one runs,
+    /// and replaces the one that waited (canceled).
+    New { cancel_in_progress: bool },
+    /// One out of the group runs again (a retried, played or delayed job): it
+    /// waits while another one runs, and cancels none (a retry is no newer
+    /// commit), so pipelines that wait go in turn, oldest first.
+    Again,
+}
+
+/// Put a pipeline in its workflow's `concurrency` group: whether it may
+/// start now (it holds the group), or waits for its turn.
+async fn join_group(state: &AppState, pipeline: &forgust_db::ci::Pipeline, group: &str, how: Join) -> anyhow::Result<bool> {
+    let (cancel_all, replace) = match how {
+        Join::New { cancel_in_progress } => (cancel_in_progress, true),
+        Join::Again => (false, false),
+    };
     let mut tx = state.db.begin().await?;
     lock_group(&mut tx, pipeline.project_id, group).await?;
     forgust_db::ci::set_concurrency_group(&mut *tx, pipeline.id, group).await?;
     let others = forgust_db::ci::group_pipelines(&mut *tx, pipeline.project_id, group, pipeline.id).await?;
-    let waits = !cancel && others.iter().any(holds_group);
-    let to_cancel: Vec<i64> = others.iter().filter(|o| cancel || o.waits).map(|o| o.id).collect();
-    for o in others.iter().filter(|o| o.waits) {
+    let waits = !cancel_all && others.iter().any(holds_group);
+    let to_cancel: Vec<i64> = others.iter().filter(|o| cancel_all || (replace && o.waits)).map(|o| o.id).collect();
+    for o in others.iter().filter(|o| o.waits && to_cancel.contains(&o.id)) {
         // canceled like any other (`process` leaves waiting ones alone)
         forgust_db::ci::set_group_wait(&mut *tx, o.id, false).await?;
     }
-    if waits {
-        forgust_db::ci::set_group_wait(&mut *tx, pipeline.id, true).await?;
-    }
+    // its status says it holds the group (for one joining before its jobs
+    // start) or waits; this also clears the wait a pipeline canceled while it
+    // waited kept before 0.14
+    forgust_db::ci::set_group_wait(&mut *tx, pipeline.id, waits).await?;
     tx.commit().await?;
     for id in to_cancel {
         crate::ci::pipeline::cancel(state, id).await?;
@@ -648,6 +697,19 @@ async fn join_group(state: &AppState, pipeline: &forgust_db::ci::Pipeline, group
         });
     }
     Ok(!waits)
+}
+
+/// A pipeline runs again (a retried, played or delayed job): one out of its
+/// `concurrency` group joins it again ([`Join::Again`]). Whether it may go on
+/// now: not while it waits for its turn.
+pub async fn rejoin_group(state: &AppState, pipeline_id: i64) -> anyhow::Result<bool> {
+    let Some(group) = forgust_db::ci::concurrency_group(&state.db, pipeline_id).await? else { return Ok(true) };
+    let Some(pipeline) = forgust_db::ci::pipeline(&state.db, pipeline_id).await? else { return Ok(true) };
+    if !out_of_group(&pipeline.status) {
+        // it holds the group, or waits for its turn already
+        return Ok(!(pipeline.status == "waiting_for_resource" && forgust_db::ci::group_waits(&state.db, pipeline_id).await?));
+    }
+    join_group(state, &pipeline, &group, Join::Again).await
 }
 
 /// A pipeline of a `concurrency` group ended, or only a manual job is left to
@@ -1132,6 +1194,14 @@ pub fn allowed_exit_code(b: &Build, exit_code: i32) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn skip_ci_words() {
+        assert!(skips_ci("docs: typo [skip ci]"));
+        assert!(skips_ci("[CI SKIP] bump"));
+        assert!(skips_ci("chore: x [skip actions]"));
+        assert!(!skips_ci("fix: skip ci when nothing changed"));
+    }
 
     #[test]
     fn images_find_their_registry() {
