@@ -14,7 +14,7 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
 use forgust_expr::{EvalError, Scope, Val};
-use forgust_func::action::{Action, StepCall};
+use forgust_func::action::{Action, Step, StepCall};
 use forgust_func::refs::ActionRef;
 use forgust_runner_protocol::job::Shell;
 use forgust_runner_protocol::message::Outcome;
@@ -48,6 +48,7 @@ impl Agent {
         id: &str,
         found: &Found,
         a: &Action,
+        (steps, outputs): (&[Step], &[(String, String)]),
         given: Vec<(String, String)>,
         mut env: Vec<(String, String)>,
         deadline: Deadline,
@@ -82,7 +83,7 @@ impl Agent {
         let ws = PathBuf::from(&self.job.workspace);
         let mut failure: Option<Ran> = None;
         let mut exported = vec![];
-        for (i, s) in a.runs.iter().enumerate() {
+        for (i, s) in steps.iter().enumerate() {
             if self.canceled {
                 return Err(Ran::Canceled);
             }
@@ -155,8 +156,7 @@ impl Agent {
             return Err(ran);
         }
         fr.failed = false;
-        let outputs = a
-            .outputs
+        let outputs = outputs
             .iter()
             .map(|(k, v)| self.action_text(v, &fr, &env).map(|v| (k.clone(), Value::String(v))))
             .collect::<Result<Vec<_>, _>>()

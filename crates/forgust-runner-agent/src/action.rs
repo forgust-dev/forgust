@@ -22,6 +22,7 @@ use std::process::Command;
 use std::time::{Duration, Instant};
 
 use forgust_expr::{EvalError, Expr, Part, Scope, Val};
+use forgust_func::action::Runs;
 use forgust_func::{Body, Call, FuncRef, Function, Outputs};
 use forgust_runner_protocol::agent::{FetchKind, FromAgent};
 use forgust_runner_protocol::job::{Action, ActionSource, Shell};
@@ -137,7 +138,14 @@ impl Agent {
             Def::Function(f) => self.call(n, section, found, f, given, env, deadline, depth),
             Def::Action(a) => {
                 let given = given.into_iter().map(|(k, v)| (k, text_of(&v))).collect();
-                self.composite(n, section, id, found, a, given, env, deadline, depth)
+                match &a.runs {
+                    Runs::Composite { steps, outputs } => {
+                        self.composite(n, section, id, found, a, (steps, outputs), given, env, deadline, depth)
+                    }
+                    Runs::Node(js) => {
+                        Err(Ran::Invalid(format!("JavaScript actions (`runs.using: node{}`) run in a later version", js.version)))
+                    }
+                }
             }
         }
     }
