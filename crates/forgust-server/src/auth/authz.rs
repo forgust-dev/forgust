@@ -89,7 +89,8 @@ pub async fn project_role(state: &AppState, principal: &Principal, project: &Pro
                 let read_ok =
                     scopes.iter().any(|s| matches!(s.as_str(), "api" | "read_api" | "read_repository" | "write_repository" | "mcp"));
                 // `mcp_write` (OAuth consent for an MCP client): REST refuses it (see
-                // `Viewer`), so it only writes through MCP's tools and git
+                // `Viewer`), so it writes through MCP's tools and git (code mode's
+                // `execute_api` calls REST as `api` instead, see `mcp::Caller::api_principal`)
                 let write_ok = scopes.iter().any(|s| matches!(s.as_str(), "api" | "write_repository" | "mcp_write"));
                 role.can_read_code &= read_ok;
                 role.can_push &= write_ok;

@@ -3,9 +3,10 @@
 //! metadata (RFC 9728, RFC 8414), dynamic client registration (RFC 7591, public
 //! clients only), the authorization code flow with PKCE S256, and rotating
 //! refresh tokens. An access token is a personal access token of the person who
-//! consented (scopes `mcp`, plus `mcp_write` when they allowed changes: the
-//! REST API refuses both), listed with
-//! their tokens: revoking it there ends the client's access, refresh included.
+//! consented (scopes `mcp` and `mcp_api`, plus `mcp_write` when they allowed
+//! changes: the REST API refuses all three; code mode's `execute_api` calls it
+//! for `mcp_api`, within `mcp::code::OAUTH_WRITES`), listed with their tokens:
+//! revoking it there ends the client's access, refresh included.
 
 use std::collections::HashMap;
 use std::sync::OnceLock;
@@ -82,7 +83,7 @@ async fn resource_metadata(State(state): State<AppState>, OriginalUri(uri): Orig
     Json(json!({
         "resource": format!("{base}{path}"),
         "authorization_servers": [base],
-        "scopes_supported": ["mcp", "mcp_write"],
+        "scopes_supported": ["mcp", "mcp_api", "mcp_write"],
         "bearer_methods_supported": ["header"],
         "resource_name": "Forgust",
     }))
@@ -100,7 +101,7 @@ async fn server_metadata(State(state): State<AppState>) -> Json<Value> {
         "grant_types_supported": ["authorization_code", "refresh_token"],
         "code_challenge_methods_supported": ["S256"],
         "token_endpoint_auth_methods_supported": ["none"],
-        "scopes_supported": ["mcp", "mcp_write"],
+        "scopes_supported": ["mcp", "mcp_api", "mcp_write"],
     }))
 }
 
@@ -329,7 +330,12 @@ pub async fn authorize(
     let answer = if d.allow {
         let code = crypto::random_urlsafe(32);
         // never `api`: the token writes through MCP's tools only, not the REST API
-        let scopes: Vec<String> = if d.write { vec!["mcp".into(), "mcp_write".into()] } else { vec!["mcp".into()] };
+        // `mcp_api`: code mode's execute_api, given since it reaches the API (a grant from
+        // before keeps to the MCP tools it was given for)
+        let mut scopes: Vec<String> = vec!["mcp".into(), "mcp_api".into()];
+        if d.write {
+            scopes.push("mcp_write".into());
+        }
         let expires = Utc::now() + chrono::Duration::minutes(CODE_MINUTES);
         forgust_db::oauth::create_code(
             &state.db,

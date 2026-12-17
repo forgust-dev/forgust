@@ -298,7 +298,11 @@ async fn oauth_sign_in(pool: sqlx::PgPool) {
     let r = token(exchange.clone()).await.unwrap();
     assert_eq!(r.status(), 200);
     let t: Value = r.json().await.unwrap();
-    assert_eq!((t["token_type"].as_str(), t["scope"].as_str(), t["expires_in"].as_i64()), (Some("Bearer"), Some("mcp"), Some(3600)), "{t}");
+    assert_eq!(
+        (t["token_type"].as_str(), t["scope"].as_str(), t["expires_in"].as_i64()),
+        (Some("Bearer"), Some("mcp mcp_api"), Some(3600)),
+        "{t}"
+    );
     assert_eq!(token(exchange).await.unwrap().status(), 400, "a code works once");
 
     // the access token: read-only, as the person consented
@@ -345,7 +349,7 @@ async fn oauth_sign_in(pool: sqlx::PgPool) {
     assert_eq!(r.status(), 400);
     owner.ok_post(&remove, json!({})).await;
 
-    // allowing changes: an MCP-only write scope, never `api` (REST refuses it)
+    // allowing changes: an MCP write scope, never `api` (REST refuses it; code mode calls REST as `api`)
     let mut allow = auth.clone();
     allow["allow"] = json!(true);
     allow["write"] = json!(true);
@@ -358,7 +362,7 @@ async fn oauth_sign_in(pool: sqlx::PgPool) {
         ("code_verifier", verifier.clone()),
     ];
     let w: Value = token(form.clone()).await.unwrap().json().await.unwrap();
-    assert_eq!(w["scope"], "mcp mcp_write", "{w}");
+    assert_eq!(w["scope"], "mcp mcp_api mcp_write", "{w}");
     let wt = w["access_token"].as_str().unwrap();
     assert!(Mcp::new(&srv, Some(wt)).tools().await.contains(&"create_issue".to_string()));
     let rest = Client::with_token(base, wt);
@@ -440,29 +444,60 @@ async fn typed_answers_and_code_mode(pool: sqlx::PgPool) {
     let names = read.tools().await;
     assert!(names.contains(&"search_api".to_string()) && names.contains(&"get_issue".to_string()), "{names:?}");
     // `?tools=code`: those two only
-    let only: Value = reqwest::Client::new()
-        .post(format!("{}/api/v4/mcp?tools=code", srv.base))
-        .bearer_auth(read.token.as_deref().unwrap())
-        .json(&json!({ "jsonrpc": "2.0", "id": 1, "method": "tools/list" }))
-        .send()
-        .await
-        .unwrap()
-        .json()
-        .await
-        .unwrap();
-    let only: Vec<&str> = only["result"]["tools"].as_array().unwrap().iter().map(|t| t["name"].as_str().unwrap()).collect();
-    assert_eq!(only, ["search_api", "execute_api"]);
+    assert_eq!(read.tools_at("?tools=code").await, ["search_api", "execute_api"]);
 
     // search_api: scripts over the OpenAPI document
     let r = read.tool("search_api", json!({ "code": "Object.keys(spec.paths).filter((p) => p.endsWith('/issues'))" })).await;
     assert!(r["structuredContent"]["result"].as_array().unwrap().iter().any(|x| x == "/api/v1/projects/{id}/issues"), "{r}");
 
-    // an `mcp` token (what OAuth clients get) has no execute_api: /api/v1 needs read_api or api
+    // an `mcp` token alone (an OAuth grant from before code mode came) has no code mode:
+    // search_api alone would find endpoints it cannot call
     let mcp_only = Mcp::new(&srv, Some(&token(&owner, "mcp", &["mcp"]).await));
     let names = mcp_only.tools().await;
-    assert!(names.contains(&"search_api".to_string()) && !names.contains(&"execute_api".to_string()), "{names:?}");
-    let (err, text) = mcp_only.call("execute_api", json!({ "code": format!("forgust.get('/projects/{p}/variables')") })).await;
-    assert!(err && text.contains("read_api"), "{text}");
+    assert!(!names.contains(&"search_api".to_string()) && !names.contains(&"execute_api".to_string()), "{names:?}");
+    assert!(names.contains(&"get_issue".to_string()), "{names:?}");
+    for tool in ["execute_api", "search_api"] {
+        let (err, text) = mcp_only.call(tool, json!({ "code": format!("forgust.get('/projects/{p}')") })).await;
+        assert!(err && text.contains("connect it again"), "{tool}: {text}");
+    }
+    // `?tools=code` gives it the other tools, not an empty list
+    let listed = mcp_only.tools_at("?tools=code").await;
+    assert!(listed.contains(&"get_issue".to_string()) && !listed.contains(&"search_api".to_string()), "{listed:?}");
+
+    // an OAuth client given code mode (`mcp_api`) reads through the API, within its consent
+    // (the scopes the consent page gives: no personal token carries mcp_api or mcp_write)
+    let oauth = |username: &'static str, scopes: &'static [&'static str]| {
+        let srv = &srv;
+        async move {
+            let pat = forgust_server::crypto::random_token(forgust_server::crypto::prefix::PERSONAL);
+            let scopes: Vec<String> = scopes.iter().map(|s| s.to_string()).collect();
+            let (hash, prefix) = (forgust_server::crypto::token_hash(&pat), forgust_server::crypto::token_prefix(&pat));
+            forgust_db::tokens::create_pat(&srv.state.db, srv.user_id(username).await, "MCP: client", &hash, &prefix, &scopes, None)
+                .await
+                .unwrap();
+            Mcp::new(srv, Some(&pat))
+        }
+    };
+    // a call `execute_api` refuses: its status and message
+    async fn refused(m: &Mcp, method: &str, path: &str, body: Value) -> (i64, String) {
+        let code = format!(
+            "try {{ await forgust.{method}('{path}', {body}); return [0, 'made']; }} catch (e) {{ return [e.status, e.message]; }}"
+        );
+        let r = m.tool("execute_api", json!({ "code": code })).await;
+        let r = &r["structuredContent"]["result"];
+        (r[0].as_i64().unwrap_or(-1), r[1].as_str().unwrap_or_default().to_string())
+    }
+    let oauth_read = oauth("olivia", &["mcp", "mcp_api"]).await;
+    let names = oauth_read.tools().await;
+    assert!(names.contains(&"search_api".to_string()) && names.contains(&"execute_api".to_string()), "{names:?}");
+    let r = oauth_read.tool("execute_api", json!({ "code": format!("return (await forgust.get('/projects/{p}')).id;") })).await;
+    assert_eq!(r["structuredContent"]["result"], p, "{r}");
+    // ...not changing things, which the person did not allow
+    let (status, _) = refused(&oauth_read, "post", &format!("/projects/{p}/issues"), json!({ "title": "x" })).await;
+    assert_eq!(status, 403);
+    // ...nor reading CI variables, which a maintainer's read_api token can
+    let (status, message) = refused(&oauth_read, "get", &format!("/projects/{p}/variables"), json!(null)).await;
+    assert_eq!((status, message.contains("OAuth")), (403, true), "{message}");
 
     // execute_api: many calls, one answer, as the token's user (a `read_api` token reads)
     let code = format!(
@@ -524,4 +559,60 @@ async fn typed_answers_and_code_mode(pool: sqlx::PgPool) {
     let code = "for (let i = 0; i < 60; i++) { try { await forgust.get('/user'); } catch (e) { return [i, e.status]; } }";
     let r = write.tool("execute_api", json!({ "code": code })).await;
     assert_eq!(r["structuredContent"]["result"], json!([50, 429]), "{r}");
+
+    // an OAuth client the person let make changes changes things through the API too...
+    let oauth_write = oauth("olivia", &["mcp", "mcp_api", "mcp_write"]).await;
+    let code = format!("return (await forgust.post('/projects/{p}/issues', {{ title: 'From OAuth' }})).title;");
+    let r = oauth_write.tool("execute_api", json!({ "code": code })).await;
+    assert_eq!(r["structuredContent"]["result"], "From OAuth", "{r}");
+    // ...but makes no credential, changes no settings or account, and nothing that would outlive its token
+    let key = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOMqqnkVzrm0SdG6UOoqKLsabgH5C9okWi0dh2l9GKJl x";
+    for (method, path, body) in [
+        ("post", format!("/projects/{p}/deploy_keys"), json!({ "title": "k", "key": key })),
+        ("post", format!("/projects/{p}/access_tokens"), json!({ "name": "t", "scopes": ["api"] })),
+        ("post", format!("/projects/{p}/hooks"), json!({ "url": "https://example.com/hook" })),
+        ("post", format!("/projects/{p}/members"), json!({ "user_id": 1, "access_level": 50 })),
+        ("post", format!("/projects/{p}/variables"), json!({ "key": "K", "value": "v" })),
+        ("post", format!("/projects/{p}/shares"), json!({ "group_id": 1, "access_level": 30 })),
+        ("post", format!("/projects/{p}/pipeline_schedules"), json!({ "description": "d", "ref": "main", "cron": "* * * * *" })),
+        // their variables, which a maintainer sees
+        ("get", format!("/projects/{p}/pipeline_schedules"), json!(null)),
+        ("put", format!("/projects/{p}"), json!({ "visibility": "public" })),
+        ("delete", format!("/projects/{p}"), json!(null)),
+        ("post", format!("/projects/{p}/transfer"), json!({ "namespace": "elsewhere" })),
+        ("put", "/user/notification_channels".into(), json!({ "kind": "x", "channel": "y", "enabled": true })),
+        ("post", "/user/tokens".into(), json!({ "name": "n", "scopes": ["api"] })),
+        ("post", "/user/keys".into(), json!({ "title": "k", "key": key })),
+        ("post", "/user/gpg_keys".into(), json!({ "key": "-----BEGIN PGP PUBLIC KEY BLOCK-----" })),
+        ("post", "/user/emails".into(), json!({ "email": "o@example.com" })),
+        (
+            "post",
+            "/oauth/authorize".into(),
+            json!({ "allow": true, "write": true, "client_id": "c", "redirect_uri": "https://e.example/cb", "response_type": "code", "code_challenge": "x", "code_challenge_method": "S256" }),
+        ),
+    ] {
+        let (status, message) = refused(&oauth_write, method, &path, body).await;
+        assert_eq!((status, message.contains("OAuth")), (403, true), "{method} {path}: {message}");
+    }
+    // nor the admin API, for an administrator's client either
+    let admin_oauth = oauth("root", &["mcp", "mcp_api", "mcp_write"]).await;
+    let (err, text) = admin_oauth.call("execute_api", json!({ "code": "forgust.get('/admin/settings')" })).await;
+    assert!(err && text.contains("OAuth"), "{text}");
+    // a branch it may delete (the router names it `{*branch}`)
+    let work = srv.work_dir("oauth-branch");
+    seed_repo(&work).await;
+    push_files(&srv, &work, "olivia", "acme/platform/api", "main", &[("x", "x")], "x").await;
+    let code = format!(
+        "await forgust.post('/projects/{p}/repository/branches', {{ branch: 'scratch', ref: 'main' }});\n\
+         await forgust.delete('/projects/{p}/repository/branches/scratch'); return 'gone';"
+    );
+    let r = oauth_write.tool("execute_api", json!({ "code": code })).await;
+    assert_eq!(r["structuredContent"]["result"], "gone", "{r}");
+    // its members it may read
+    let r = oauth_write
+        .tool("execute_api", json!({ "code": format!("return (await forgust.get('/projects/{p}/members')).length > 0;") }))
+        .await;
+    assert_eq!(r["structuredContent"]["result"], true, "{r}");
+    // `?tools=code` gives it those two
+    assert_eq!(oauth_write.tools_at("?tools=code").await, ["search_api", "execute_api"]);
 }

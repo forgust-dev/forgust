@@ -79,7 +79,8 @@ webauthn-rs-proto = "=0.6.2"
 # no HTTP client of its own: it uses the server's (auth::oidc::Http), whose TLS has post-quantum key exchange
 openidconnect = { version = "4", default-features = false }
 aes-gcm = "0.11"
-russh = "0.66"
+# kex-sntrup: the post-quantum key exchange OpenSSH 9.0-9.8 offers (10.0 offers ML-KEM, in the defaults)
+russh = { version = "0.66", features = ["kex-sntrup"] }
 # OpenPGP signatures on commits; no bzip2: signatures are not compressed
 pgp = { version = "0.22", default-features = false }
 # ES256 keys and signatures for CI `id_tokens` (constant-time; already in the tree via rustls)
