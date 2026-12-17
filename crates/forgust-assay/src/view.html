@@ -276,7 +276,7 @@ function card(b) {
   el.dataset.id = b.id;
   const [kindName, color] = kindOf(b);
   el.style.setProperty("--k", color);
-  const lang = b.languages[0];
+  const lang = b.kind === "code" ? undefined : b.languages[0];
   const people = b.people.slice(0, 3).map((p) => `<span class="avatar" style="--h:${hue(p.name)}" title="${esc(p.name)}">${esc(initials(p.name))}</span>`).join("");
   el.innerHTML =
     `<span class="kind"><span class="dot"></span>${esc(kindName)}${b.role ? ` · ${esc(b.role)}` : ""}</span>` +

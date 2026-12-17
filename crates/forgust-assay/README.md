@@ -62,7 +62,7 @@ jobs:
 | `ci` | `.forgust/workflows/`, `.gitlab-ci.yml`, `.github/workflows/`, and other CI configurations | those files |
 | `docs` | the top-level `docs/` folder | that folder |
 
-A folder is the language's that fills it, its tests, samples, scripts and what tools write left aside: the `package.json` beside a Go server is a block of its web folder, or none when it only holds its formatter. A `code` block is called after its folder, or after the repository when it is all of it.
+A folder is the language's that fills it, its tests, samples, scripts and what tools write left aside: the `package.json` beside a Go server is a block of its web folder, or none when it only holds its formatter. A `code` block is called after its folder, or after the repository when it is all of it; its `language` is the one half of its code or more is written in, if there is one.
 
 A file belongs to the block with the deepest root holding it; the rest is reported as in no block. Left out of every map: `fixtures`, `testdata`, `examples`, `vendor`, `node_modules`, `third_party` and `.terraform` folders and the `.sqlx` cache, plus what assay.toml excludes. A block's `role` (`web`, `api`, `cli`, `library`, `database`, `cache`, `queue`, `search`, `storage`, `mail`) is a guess from its manifest (what it depends on, a binary, what it exports, a library chart) or its image (an Ansible role, from its name: `postgres` is a `database`); without a clue, it has none. Its `description` is its manifest's (a package's, a chart's, a Pulumi project's, an Ansible role's `meta/main.yml`, an image's `org.opencontainers.image.description` label) or assay.toml's.
 

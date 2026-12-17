@@ -69,7 +69,7 @@ export const ROLE: Record<S["MapRole"], string> = {
 /** What a block is, as its card says it: its kind, or what its manifest makes it (a role, a
  *  collection of roles); of code no manifest tells, its language. */
 export function kindName(b: Block): string {
-  if (b.kind === "code") return b.languages[0]?.name ?? KIND.code[0];
+  if (b.kind === "code") return b.language ?? KIND.code[0];
   if (b.kind === "ansible") {
     if (b.manifests.some((m) => /(^|\/)galaxy\.yml$/.test(m.path))) return "Ansible collection";
     if (b.roots.some((r) => /(^|\/)roles\/[^/]+$/.test(r.path))) return "Ansible role";
@@ -78,7 +78,7 @@ export function kindName(b: Block): string {
 }
 
 /** Its kind's colour; of code no manifest tells, its language's. */
-export const kindColor = (b: Block) => (b.kind === "code" && b.languages[0]?.color) || KIND[b.kind][1];
+export const kindColor = (b: Block) => (b.language && b.languages.find((l) => l.name === b.language)?.color) || KIND[b.kind][1];
 
 /** The same with its role: `Service · cache`. */
 export const kindAndRole = (b: Block) => `${kindName(b)}${b.role ? ` · ${ROLE[b.role]}` : ""}`;
@@ -187,7 +187,7 @@ function mark(b: Block): { brand: Brand } | { icon: LucideIcon } {
       return { brand: code === "TypeScript" ? "typescript" : code === "JavaScript" ? "javascript" : "npm" };
     }
     case "code": {
-      const code = b.languages[0]?.name ?? "";
+      const code = b.language ?? "";
       const brand = LANGUAGE_LOGO.get(code);
       return brand ? { brand } : { icon: LANGUAGE_ICON.get(code) ?? CodeXml };
     }

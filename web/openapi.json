@@ -18462,6 +18462,13 @@
           "kind": {
             "$ref": "#/components/schemas/MapKind"
           },
+          "language": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Of code no manifest tells, the language it is told by, half of it or more: none when no\nlanguage has that much, and for the other kinds."
+          },
           "languages": {
             "type": "array",
             "items": {

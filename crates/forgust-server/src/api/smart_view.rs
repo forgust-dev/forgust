@@ -91,6 +91,9 @@ pub struct MapBlock {
     pub files: usize,
     /// Code first, then the most files.
     pub languages: Vec<MapLanguage>,
+    /// Of code no manifest tells, the language it is told by, half of it or more: none when no
+    /// language has that much, and for the other kinds.
+    pub language: Option<String>,
     /// The CI jobs that build or test it: a workflow's is `ci/test`, its file's name then its key.
     pub jobs: Vec<String>,
     /// Its CODEOWNERS owners, then assay.toml's referents: `@user`, `@group` or an address.
@@ -795,6 +798,7 @@ fn bare(b: forgust_assay::BlockRef) -> MapBlock {
         image: None,
         files: 0,
         languages: Vec::new(),
+        language: None,
         jobs: Vec::new(),
         owners: Vec::new(),
         people: Vec::new(),
@@ -1722,6 +1726,7 @@ fn block(b: forgust_assay::Block, accounts: &HashMap<String, String>, reviewers:
             .into_iter()
             .map(|l| MapLanguage { color: crate::languages::color_of(&l.name).map(str::to_string), name: l.name, files: l.files })
             .collect(),
+        language: b.language,
         jobs: b.jobs,
         owners: b.owners,
         people: b
@@ -1904,6 +1909,7 @@ mod tests {
             image: None,
             files: 1,
             languages: Vec::new(),
+            language: None,
             jobs: Vec::new(),
             owners: Vec::new(),
             people: Vec::new(),

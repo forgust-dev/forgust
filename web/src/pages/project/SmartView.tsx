@@ -1076,7 +1076,8 @@ function tip(e: Edge, byId: Map<string, Block>) {
 
 function BlockCard({ b, status, waits, chosen, dim, onSelect, links, mark }: CardData) {
   const color = kindColor(b);
-  const lang = b.languages[0];
+  // of code no manifest tells, its kind says its language already
+  const lang = b.kind === "code" ? undefined : b.languages[0];
   // over a merge request, what it does to the block is all its head says: its logo tells its kind
   const over = ofMergeRequest(mark);
   return (

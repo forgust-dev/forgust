@@ -8807,6 +8807,11 @@ export interface components {
             /** @description The CI jobs that build or test it: a workflow's is `ci/test`, its file's name then its key. */
             jobs: string[];
             kind: components["schemas"]["MapKind"];
+            /**
+             * @description Of code no manifest tells, the language it is told by, half of it or more: none when no
+             *     language has that much, and for the other kinds.
+             */
+            language?: string | null;
             /** @description Code first, then the most files. */
             languages: components["schemas"]["MapLanguage"][];
             /** @description The files (or a folder of them) that declare it. */
