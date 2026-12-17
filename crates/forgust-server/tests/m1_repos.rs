@@ -296,7 +296,7 @@ async fn git_over_ssh_with_user_and_deploy_keys(pool: sqlx::PgPool) {
     let out = git_env(&work, &["ls-remote", &url], &[("GIT_SSH_COMMAND", sha1_cmd.as_str())]).await;
     assert!(!out.ok && out.stderr.contains("Permission denied (publickey)"), "ssh-rsa must not sign in: {}", out.stderr);
 
-    // an RSA key under 2048 bits is refused
+    // an RSA key under 2048 bits is refused; one added before that rule cannot sign in
     let short_path = work.join("id_rsa_1024");
     let made =
         std::process::Command::new("ssh-keygen").args(["-q", "-t", "rsa", "-b", "1024", "-N", "", "-f"]).arg(&short_path).status().unwrap();
@@ -305,6 +305,23 @@ async fn git_over_ssh_with_user_and_deploy_keys(pool: sqlx::PgPool) {
     let (s, body) = owner.post("/api/v1/user/keys", json!({ "title": "old", "key": short_public.trim() })).await;
     assert_eq!(s, 400, "{body}");
     assert!(body.to_string().contains("at least 2048 bits"), "{body}");
+    let short_key = russh::keys::ssh_key::PublicKey::from_openssh(short_public.trim()).unwrap();
+    let fp = short_key.fingerprint(russh::keys::ssh_key::HashAlg::Sha256).to_string();
+    forgust_db::ssh_keys::insert(
+        &srv.state.db,
+        "user",
+        Some(srv.user_id("olivia").await),
+        "old",
+        &short_key.to_openssh().unwrap(),
+        &fp,
+        None,
+        forgust_db::ssh_keys::KeyUsage::Auth,
+    )
+    .await
+    .unwrap();
+    let short_cmd = ssh_cmd.replace(key_path.to_str().unwrap(), short_path.to_str().unwrap());
+    let out = git_env(&work, &["ls-remote", &url], &[("GIT_SSH_COMMAND", short_cmd.as_str())]).await;
+    assert!(!out.ok && out.stderr.contains("Permission denied (publickey)"), "a 1024-bit key must not sign in: {}", out.stderr);
 
     // a read-only deploy key can clone but not push
     let dkey = test_key();
