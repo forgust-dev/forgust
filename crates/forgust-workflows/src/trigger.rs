@@ -107,10 +107,12 @@ impl Workflow {
                 ref_ok && paths_ok(f.paths.as_deref(), f.paths_ignore.as_deref(), changed.as_deref())
             }),
             Event::Push { git_ref: GitRef::Tag(t), .. } => {
+                // `push` takes the tags its tag filters let through, none without
+                // them (a bare `on: push` is for branches); `tag` takes every tag
                 let by = |f: &RefFilter, needs_filter: bool| match (&f.tags, &f.tags_ignore) {
                     (Some(p), _) => matches_list(p, t),
                     (None, Some(p)) => !matches_list(p, t),
-                    (None, None) => !needs_filter || (f.branches.is_none() && f.branches_ignore.is_none()),
+                    (None, None) => !needs_filter,
                 };
                 on.push.as_ref().is_some_and(|f| by(f, true)) || on.tag.as_ref().is_some_and(|f| by(f, false))
             }
