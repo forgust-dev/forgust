@@ -108,6 +108,98 @@ fn a_few_scripts_do_not_make_a_block() {
     }
 }
 
+/// A library of a file or two is a block, however many files its tests read (array-to-xml); a few
+/// scripts in a set of data are still none, in a folder of samples too.
+#[test]
+fn a_library_of_one_file_is_a_block() {
+    let texts = [("composer.json", r#"{"name": "spatie/array-to-xml"}"#)];
+    let files = ["src/ArrayToXml.php", "tests/ArrayToXmlTest.php", "README.md", "LICENSE.md"].map(String::from);
+    let others = [files.to_vec(), code(60, "xml", &["tests/__snapshots__"])].concat();
+    assert_eq!(said(&map("array-to-xml", &texts, &others)), ["array-to-xml (Code) .: PHP"]);
+    let data = code(400, "csv", &["samples/data"]);
+    assert!(said(&map("data", &[], &[data, code(2, "py", &["check"])].concat())).is_empty());
+}
+
+/// Code at the top of a repository goes with the folder its language fills: the block is the
+/// repository's, not that folder's (TurboBench's turbobench.c beside EC/).
+#[test]
+fn the_code_at_the_top_is_the_repository() {
+    let top = ["turbobench.c", "plugin.cc", "plugin.h", "makefile"].map(String::from);
+    let others = [top.to_vec(), code(30, "c", &["EC/FPC"]), code(12, "rs", &["turbobench_/src"])].concat();
+    let map = map("TurboBench", &[("turbobench_/Cargo.toml", "[package]\nname = \"bench\"\n")], &others);
+    assert_eq!(said(&map), ["bench (Rust) turbobench_: Rust", "TurboBench (Code) .: C"]);
+}
+
+/// Nix is code: a repository of its packages is a block told by it (affinity-nix); what builds
+/// another project with it (a flake, a shell, a top folder `nix`) is not that one's code.
+#[test]
+fn nix_is_code() {
+    let texts = [("crates/runner/Cargo.toml", "[package]\nname = \"runner\"\n"), ("flake.nix", ""), ("overlay.nix", "")];
+    let others = [code(26, "nix", &["packages"]), code(3, "nix", &["nix"]), code(3, "rs", &["crates/runner/src"])].concat();
+    assert_eq!(said(&map("affinity-nix", &texts, &others)), ["runner (Rust) crates/runner: Rust", "affinity-nix (Code) .: Nix"]);
+    let texts = [("Cargo.toml", "[package]\nname = \"tool\"\n"), ("flake.nix", ""), ("shell.nix", "")];
+    let tool = map("tool", &texts, &[code(9, "rs", &["src"]), code(6, "nix", &["nix"])].concat());
+    assert_eq!(said(&tool), ["tool (Rust) .: Rust"]);
+    assert_eq!(tool.blocks[0].languages.iter().map(|l| l.name.as_str()).collect::<Vec<_>>(), ["Rust", "TOML"]);
+    // what builds a small package is not the code around it (khanelinix's templates)
+    let texts = [("templates/go/go.mod", "module example.com/sample\n"), ("templates/go/default.nix", "")];
+    let template = map("nixos", &texts, &["templates/go/cmd/main.go".to_string()]);
+    assert_eq!(template.blocks.iter().find(|b| b.kind == Kind::Go).map(|b| b.roots.clone()), Some(vec!["templates/go".to_string()]));
+}
+
+/// What a tool writes in a folder named for it is not the code (aurral-pocket's nitrogen/generated:
+/// C++ for its Kotlin and its Swift).
+#[test]
+fn generated_code_is_not_the_code() {
+    let texts = [("package.json", r#"{"name": "player"}"#)];
+    let generated = code(30, "cpp", &["nitrogen/generated/shared", "nitrogen/generated/android"]);
+    let others = [generated, code(10, "ts", &["src"]), code(8, "kt", &["android/src/main/java/com/player"]), code(8, "swift", &["ios"])];
+    let names = ["player (Node) .: TypeScript", "android (Code) android: Kotlin", "ios (Code) ios: Swift"];
+    assert_eq!(said(&map("player", &texts, &others.concat())), names);
+}
+
+/// A language no manifest read here tells, that fills two folders: a block each, named after the
+/// highest folder it fills (ruvio's C# client and its .NET integrations).
+#[test]
+fn a_language_in_two_folders_is_two_blocks() {
+    let texts = [("Cargo.toml", "[package]\nname = \"ruvio\"\n")];
+    let cs = code(20, "cs", &["clients/csharp/src", "integrations/dotnet/src"]);
+    let others = [code(40, "rs", &["src"]), cs, code(20, "java", &["clients/java/src"])];
+    let names = [
+        "ruvio (Rust) .: Rust",
+        "csharp (Code) clients/csharp: C#",
+        "java (Code) clients/java: Java",
+        "integrations (Code) integrations: C#",
+    ];
+    assert_eq!(said(&map("ruvio", &texts, &others.concat())), names);
+
+    // but in the sources of another one's folder, it is part of that one (an Android client's Kotlin
+    // beside its C++, botiverse/hands)
+    let kotlin = code(8, "kt", &["clients/android/src/main/kotlin/app", "clients/desktop/src"]);
+    let others = [code(50, "ts", &["src"]), code(30, "cpp", &["clients/android/src/main/cpp"]), kotlin.clone()];
+    let names = ["hands (Node) .: TypeScript", "android (Code) clients/android: C++", "desktop (Code) clients/desktop: Kotlin"];
+    assert_eq!(said(&map("hands", &[("package.json", r#"{"name": "hands"}"#)], &others.concat())), names);
+    // the same when that one is the folder's own language, its block in its folder
+    let others = [code(10, "ts", &["web"]), code(60, "cpp", &["clients/android/src/main/cpp"]), kotlin];
+    let names = ["android (Code) clients/android: C++", "desktop (Code) clients/desktop: Kotlin"];
+    assert_eq!(said(&map("hands", &[("web/package.json", r#"{"name": "web"}"#)], &others.concat()))[1..], names);
+}
+
+/// A package at the top that keeps only the folder its language fills keeps not the words of its
+/// manifest: they are the repository's (jfa-go's package.json, "only used for grabbing scss build
+/// dependencies", beside its Go server).
+#[test]
+fn a_package_kept_to_a_folder_is_not_described_by_the_top() {
+    let texts = [
+        ("go.mod", "module example.com/jfa-go\n"),
+        ("package.json", r#"{"name": "jfa-go", "description": "Only used for grabbing scss build dependencies."}"#),
+    ];
+    let others = [code(30, "go", &["api"]), ["main.go", "config.go"].map(String::from).to_vec(), code(12, "ts", &["ts"])];
+    let map = map("jfa-go", &texts, &others.concat());
+    assert_eq!(said(&map), ["ts (Node) ts package.json: TypeScript", "jfa-go (Go) .: Go"]);
+    assert!(map.blocks.iter().all(|b| b.description.is_none()), "{:?}", map.blocks);
+}
+
 /// A block of code is told by its language when that one makes half of it: not by the first of
 /// several (AirCard's five files of Objective-C, beside as much Python and some Swift).
 #[test]
@@ -275,7 +367,7 @@ fn another_map_needs_another_engine() {
     let blocks = map.blocks.iter().map(|b| format!("{} {:?} {}", b.id, b.kind, b.roots.join(" ")));
     let told: Vec<String> = [format!("engine {}", forgust_assay::ENGINE)].into_iter().chain(blocks).chain(links(&map)).collect();
     let made = [
-        "engine 1",
+        "engine 2",
         "queue Rust queue",
         "worker Rust worker",
         "shop Node web_src package.json",
