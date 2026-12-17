@@ -54,7 +54,12 @@ pub(super) fn detect(cx: &mut Ctx) {
         let Some(steps) = steps else { continue };
         // the Cargo packages and binaries its builds name: of a workspace copied whole, the
         // image has only those
-        let built: Vec<String> = steps.iter().filter(|(i, _)| i == "RUN").flat_map(|(_, args)| cargo_targets(args)).collect();
+        let runs = || steps.iter().filter(|(i, _)| i == "RUN").map(|(_, args)| args);
+        let mut built: Vec<String> = runs().flat_map(|args| cargo_targets(args, &["-p", "--package", "--bin"])).collect();
+        for path in runs().flat_map(|args| cargo_targets(args, &["--path"])) {
+            let key = format!("rust:{}", join(".", &path));
+            built.extend(cx.drafts.iter().find(|d| d.key == key).and_then(|d| d.package.clone()));
+        }
         for (instruction, args) in steps {
             if instruction != "COPY" && instruction != "ADD" {
                 continue;
@@ -85,11 +90,10 @@ pub(super) fn detect(cx: &mut Ctx) {
 /// The names of the package whose folder holds `dir` (the deepest): its own and its manifest's,
 /// without an npm scope or a Go module's path (`@shop/web` is `web`).
 fn package_names(cx: &Ctx, dir: &str) -> Vec<String> {
-    let package = |k: Kind| matches!(k, Kind::Rust | Kind::Node | Kind::Python | Kind::Go);
     let holder = cx
         .drafts
         .iter()
-        .filter(|d| package(d.kind))
+        .filter(|d| d.kind.is_package() && !d.gathers)
         .filter_map(|d| d.roots.iter().filter(|r| holds(r, dir)).map(|r| depth(r)).max().map(|at| (d, at)))
         .max_by_key(|(_, at)| *at)
         .map(|(d, _)| d);
@@ -143,9 +147,9 @@ fn labels(args: &str) -> Vec<(String, String)> {
     out
 }
 
-/// The packages (`-p x`, `--package x`) and binaries (`--bin y`) a `cargo build` or `cargo
-/// install` names, as `x` and `y` alike.
-fn cargo_targets(run: &str) -> Vec<String> {
+/// What a `cargo build` or `cargo install` names by one of these `options`: a package (`-p x`,
+/// `--package=x`), a binary (`--bin y`), a package's folder (`--path z`).
+fn cargo_targets(run: &str, options: &[&str]) -> Vec<String> {
     let mut out = Vec::new();
     // one RUN may chain commands: each `cargo` up to its `&&`, `;` or `|`
     for cmd in run.split(['&', ';', '|']) {
@@ -156,13 +160,10 @@ fn cargo_targets(run: &str) -> Vec<String> {
         }
         let mut it = words[at..].iter();
         while let Some(w) = it.next() {
-            match *w {
-                "-p" | "--package" | "--bin" => out.extend(it.next().map(|n| n.to_string())),
-                w => {
-                    if let Some(n) = w.strip_prefix("--package=").or_else(|| w.strip_prefix("--bin=")) {
-                        out.push(n.to_string());
-                    }
-                }
+            match w.split_once('=') {
+                Some((option, n)) if options.contains(&option) => out.push(n.to_string()),
+                _ if options.contains(w) => out.extend(it.next().map(|n| n.to_string())),
+                _ => {}
             }
         }
     }
@@ -255,12 +256,14 @@ mod tests {
 
     #[test]
     fn reads_what_cargo_builds() {
+        let names = |run| cargo_targets(run, &["-p", "--package", "--bin"]);
         assert_eq!(
-            cargo_targets("--mount=type=cache,target=/x cargo auditable build --release --locked -p forgust-server && cp a b"),
+            names("--mount=type=cache,target=/x cargo auditable build --release --locked -p forgust-server && cp a b"),
             vec!["forgust-server"]
         );
-        assert_eq!(cargo_targets("cargo build --bin=forgust --package api"), vec!["forgust", "api"]);
-        assert!(cargo_targets("cargo install --locked cargo-auditable@1.0").is_empty(), "a tool installed is no package of the repository");
-        assert!(cargo_targets("npm run build -p x").is_empty());
+        assert_eq!(names("cargo build --bin=forgust --package api"), vec!["forgust", "api"]);
+        assert!(names("cargo install --locked cargo-auditable@1.0").is_empty(), "a tool installed is no package of the repository");
+        assert!(names("npm run build -p x").is_empty());
+        assert_eq!(cargo_targets("cargo install --path ./server --locked", &["--path"]), vec!["./server"]);
     }
 }

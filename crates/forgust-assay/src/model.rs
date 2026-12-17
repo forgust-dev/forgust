@@ -48,6 +48,8 @@ pub enum Kind {
     Python,
     /// A Go module.
     Go,
+    /// Code no manifest read here tells (Java, PHP, Ruby, C…), by the folder it fills.
+    Code,
     /// An image a Dockerfile builds.
     Docker,
     /// A service of a compose file.
@@ -71,6 +73,18 @@ pub enum Kind {
     Docs,
     /// A block assay.toml declares and no manifest gives.
     Other,
+}
+
+impl Kind {
+    /// A package: its manifest says how to build it.
+    pub(crate) fn is_package(self) -> bool {
+        matches!(self, Self::Rust | Self::Node | Self::Python | Self::Go)
+    }
+
+    /// What holds code: a package, or code with no manifest read here.
+    pub(crate) fn is_code(self) -> bool {
+        self.is_package() || self == Self::Code
+    }
 }
 
 /// What a block is for, when its manifest suggests it: a guess, which assay.toml corrects.

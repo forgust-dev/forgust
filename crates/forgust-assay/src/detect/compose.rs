@@ -2,6 +2,8 @@
 //! the image it builds from the repository, the services it depends on, and those its
 //! environment names: a guess, `postgres://app@db:5432` reaching `db`.
 
+use std::collections::HashMap;
+
 use serde_json::Value;
 
 use super::{Ctx, Draft, To, dir_of, docker, file_name, image_name, join};
@@ -41,17 +43,59 @@ pub(crate) fn is_compose(name: &str) -> bool {
     (n.starts_with("docker-compose") || n.starts_with("compose")) && (n.ends_with(".yml") || n.ends_with(".yaml"))
 }
 
-/// A stack the tests start (`tests/e2e/docker-compose.yml`, `compose.test.yml`): its services,
-/// simulators and sinks, are none of what the repository runs.
-fn is_test_stack(path: &str) -> bool {
+/// What a compose file is for when its name or its folder's says a test, a load rig, a sample or a
+/// development container: its services, simulators and sinks, are none of what the repository runs.
+const TRIES: &[&str] = &[
+    "test",
+    "tests",
+    "testing",
+    "e2e",
+    "ci",
+    "travis",
+    "integration",
+    "loadtest",
+    "loadtests",
+    "bench",
+    "benchmark",
+    "benchmarks",
+    "sample",
+    "samples",
+    "example",
+    "examples",
+    "fixture",
+    "fixtures",
+    "devcontainer",
+];
+
+/// `tests/e2e/docker-compose.yml`, `integration-tests/compose.yml`, `.devcontainer/compose.yml`,
+/// `compose.test.yml`, `docker-compose-ci.yml`.
+fn is_trial(path: &str) -> bool {
     let p = path.to_ascii_lowercase();
-    let in_tests = p.split('/').rev().skip(1).any(|seg| matches!(seg, "test" | "tests" | "e2e" | "integration-tests"));
-    in_tests || [".test.", ".e2e.", ".ci."].iter().any(|t| file_name(&p).contains(t))
+    let words = |s: &str| s.split(['.', '-', '_']).any(|w| TRIES.contains(&w));
+    let (dir, name) = p.rsplit_once('/').unwrap_or(("", &p));
+    words(name) || dir.split('/').any(|seg| seg.starts_with('.') || words(seg))
+}
+
+/// The compose files of what the repository runs: not those of its trials, nor one in a folder of
+/// another's (`docker/federation/compose.yml` beside `docker/compose.yml`), a setup of its own,
+/// unless that one names it (`extends`, `include`). What is at the top is not above the others: it
+/// may only start what they need.
+fn stacks<'a>(files: &'a [String], texts: &HashMap<String, String>) -> Vec<&'a str> {
+    let all: Vec<&str> = files.iter().map(String::as_str).filter(|f| is_compose(file_name(f)) && !is_trial(f)).collect();
+    let beside = |f: &str| {
+        // the files of the folders above, with the path of this one from there
+        let above = all.iter().filter_map(|other| {
+            let path = f.strip_prefix(other.rsplit_once('/')?.0)?.strip_prefix('/')?;
+            path.contains('/').then_some((other, path))
+        });
+        let names = |(other, path): (&&str, &str)| texts.get(*other).is_some_and(|text| text.contains(path));
+        above.clone().next().is_some() && !above.clone().any(names)
+    };
+    all.iter().copied().filter(|f| !beside(f)).collect()
 }
 
 pub(super) fn detect(cx: &mut Ctx) {
-    let found: Vec<&str> = cx.files.iter().map(String::as_str).filter(|f| is_compose(file_name(f)) && !is_test_stack(f)).collect();
-    for path in found {
+    for path in stacks(cx.files, cx.texts) {
         let Some(text) = cx.read(path) else { continue };
         let doc = match yaml::parse(&text) {
             Ok(v) => v,
@@ -160,14 +204,33 @@ mod tests {
     use super::*;
 
     #[test]
+    fn tells_the_stacks_a_repository_runs_from_its_trials() {
+        let files = |paths: &[&str]| -> Vec<String> { paths.iter().map(|p| p.to_string()).collect() };
+        let trials = files(&[
+            "tests/e2e/docker-compose.yml",
+            "integration-tests/compose.yml",
+            "loadtest/compose.yaml",
+            ".devcontainer/docker-compose.yml",
+            "compose.test.yml",
+            "docker-compose.e2e.mysql.yaml",
+            "docker-compose-ci.yml",
+        ]);
+        let mut texts = HashMap::new();
+        assert!(stacks(&trials, &texts).is_empty(), "{:?}", stacks(&trials, &texts));
+        let kept = files(&["compose.yml", "compose.dev.yml", "deploy/compose.yml", "services/latest/compose.yml"]);
+        assert_eq!(stacks(&kept, &texts), kept);
+        // a setup in the folder of another is a variant of it, but for one at the top
+        let files = files(&["compose.yml", "docker/compose.yml", "docker/federation/compose.yml"]);
+        assert_eq!(stacks(&files, &texts), ["compose.yml", "docker/compose.yml"]);
+        texts.insert("docker/compose.yml".to_string(), "include:\n  - federation/compose.yml\n".to_string());
+        assert_eq!(stacks(&files, &texts), files, "one it includes is part of it");
+    }
+
+    #[test]
     fn images_and_hosts() {
         assert_eq!(role("postgres:17"), Some(Role::Database));
         assert_eq!(role("ghcr.io/axllent/mailpit:v1.20"), Some(Role::Mail));
         assert_eq!(role("forgust:latest"), None);
-        assert!(is_test_stack("tests/e2e/docker-compose.yml"));
-        assert!(is_test_stack("compose.test.yml"));
-        assert!(!is_test_stack("compose.dev.yml"));
-        assert!(!is_test_stack("deploy/compose.yml"));
         assert!(names_host("DATABASE_URL", "postgres://app:pw@db:5432/app", "db"));
         assert!(names_host("S3_ENDPOINT", "http://s3:9000", "s3"));
         assert!(names_host("PG_DSN", "host=db port=5432", "db"));

@@ -37,7 +37,7 @@ use std::path::Path;
 
 pub use config::{BlockConfig, Config, FILE as CONFIG_FILE, LinkConfig, PeopleConfig};
 pub use detect::ci::workflow_job;
-use detect::{Job, To, folders};
+use detect::{Draft, Job, To, folders};
 pub use files::{Patterns, excluded_by_default};
 pub use history::{
     BlockRef, Changes, Chapter, ContractChange, ContractHow, History, HistoryOptions, KindChanged, MAX_LISTED, MAX_MAPS, Renamed, Start,
@@ -185,8 +185,19 @@ pub(crate) struct Caches {
     pub(crate) migrations: migrations::Cache,
 }
 
+/// The map of a repository by its manifests alone, whatever fills their folders: the packages it
+/// may publish, where [`install`] looks for them.
+pub fn map_manifests(s: &Snapshot) -> anyhow::Result<RepoMap> {
+    map_by(s, &mut Caches::default(), false)
+}
+
 /// [`map_snapshot`], with what the maps before read.
 pub(crate) fn map_cached(s: &Snapshot, cache: &mut Caches) -> anyhow::Result<RepoMap> {
+    map_by(s, cache, true)
+}
+
+/// The map, each folder the block's of the language that fills it (`by_code`), or the manifest's.
+fn map_by(s: &Snapshot, cache: &mut Caches, by_code: bool) -> anyhow::Result<RepoMap> {
     let config = match s.texts.get(CONFIG_FILE) {
         Some(text) => Config::parse(text)?,
         None if s.files.iter().any(|f| f == CONFIG_FILE) => anyhow::bail!("{CONFIG_FILE}: could not be read"),
@@ -196,14 +207,30 @@ pub(crate) fn map_cached(s: &Snapshot, cache: &mut Caches) -> anyhow::Result<Rep
     let listed: Vec<String> = s.files.iter().filter(|f| !excludes.matches(f)).cloned().collect();
 
     let mut cx = detect::detect(&s.name, &listed, &s.texts);
+    if by_code {
+        detect::settle(&mut cx);
+    } else {
+        cx.drafts.retain(|d| !d.gathers);
+    }
     let mut warnings = std::mem::take(&mut cx.warnings);
     let jobs = std::mem::take(&mut cx.jobs);
     let pending = std::mem::take(&mut cx.pending);
+    let parts = std::mem::take(&mut cx.parts);
     let mut drafts = std::mem::take(&mut cx.drafts);
 
-    // ids, settled in a stable order: by kind, then where each was found
-    drafts.sort_by(|a, b| (order(a.kind), &a.key).cmp(&(order(b.kind), &b.key)));
+    // ids, settled in a stable order: by kind, then where each was found; but first those the
+    // manifests give, so that what the code alone tells takes none of theirs
+    let by_kind = |a: &Draft, b: &Draft| (order(a.kind), &a.key).cmp(&(order(b.kind), &b.key));
+    drafts.sort_by(|a, b| a.by_code().cmp(&b.by_code()).then_with(|| by_kind(a, b)));
     let mut taken = HashSet::new();
+    let mut drafts: Vec<(Draft, String)> = drafts
+        .into_iter()
+        .map(|d| {
+            let id = unique(&d.want_id, d.kind, &mut taken);
+            (d, id)
+        })
+        .collect();
+    drafts.sort_by(|(a, _), (b, _)| by_kind(a, b));
     let mut id_of: HashMap<String, String> = HashMap::new();
     let mut npm: HashMap<String, String> = HashMap::new();
     // a Cargo package's id → its name and its binaries'
@@ -211,8 +238,7 @@ pub(crate) fn map_cached(s: &Snapshot, cache: &mut Caches) -> anyhow::Result<Rep
     // a name an image may be pulled by → the images'
     let mut images: HashMap<String, Vec<String>> = HashMap::new();
     let mut blocks = Vec::new();
-    for d in drafts {
-        let id = unique(&d.want_id, d.kind, &mut taken);
+    for (d, id) in drafts {
         id_of.insert(d.key, id.clone());
         for a in d.aliases.iter().map(|a| detect::slug(a)) {
             let ids = images.entry(a).or_default();
@@ -249,6 +275,19 @@ pub(crate) fn map_cached(s: &Snapshot, cache: &mut Caches) -> anyhow::Result<Rep
         });
     }
 
+    // a package that is part of another block: what names it names that block
+    for (d, into) in parts {
+        let Some(id) = id_of.get(&into).cloned() else { continue };
+        match (d.kind, d.package) {
+            (Kind::Node, Some(p)) => {
+                npm.entry(p).or_insert_with(|| id.clone());
+            }
+            (Kind::Rust, Some(p)) => cargo_names.entry(id.clone()).or_default().extend(std::iter::once(p).chain(d.bins)),
+            _ => {}
+        }
+        id_of.insert(d.key, id);
+    }
+
     // assay.toml's corrections first: the links found then reach the blocks as it has them (one
     // it declares, the roots it gives, the block another was merged into)
     let gone = config.apply_blocks(&mut blocks, &mut warnings);
@@ -259,32 +298,6 @@ pub(crate) fn map_cached(s: &Snapshot, cache: &mut Caches) -> anyhow::Result<Rep
         }
     }
     let current = |key: &str| id_of.get(key).and_then(|id| gone.follow(id));
-
-    // the links found, now that every block is known
-    let mut links = Vec::new();
-    for p in pending {
-        let Some(from) = current(&p.from) else { continue };
-        let targets: Vec<String> = match &p.to {
-            To::Key(k) => current(k).into_iter().collect(),
-            To::Npm(name) => npm.get(name).and_then(|id| gone.follow(id)).into_iter().collect(),
-            To::Within(path) => within(&blocks, path, false),
-            To::Built { path, names } => within(&blocks, path, false)
-                .into_iter()
-                .filter(|id| cargo_names.get(id).is_none_or(|own| own.iter().any(|n| names.contains(n))))
-                .collect(),
-            To::Image { image, context } => match id_of.get(image) {
-                Some(id) => gone.follow(id).into_iter().collect(),
-                None => within(&blocks, context, false),
-            },
-            To::ImageNamed(reference) => pulled(&images, reference, &s.name).iter().filter_map(|id| gone.follow(id)).collect(),
-        };
-        for to in targets.into_iter().filter(|t| *t != from) {
-            push_link(&mut links, Link { from: from.clone(), to, kind: p.kind, certainty: p.certainty, via: p.via.clone() });
-        }
-    }
-
-    config.apply_links(&blocks, &mut links, &mut warnings);
-    parents(&mut blocks);
 
     // each file to the block with the deepest root holding it
     let index = Index::new(&blocks);
@@ -301,12 +314,52 @@ pub(crate) fn map_cached(s: &Snapshot, cache: &mut Caches) -> anyhow::Result<Rep
             }
         }
     }
-    for (b, fs) in blocks.iter_mut().zip(&per_block) {
-        b.files = fs.len();
-        b.languages = languages(fs);
+    let places = Places::new(&blocks, &per_block);
+
+    // the links found, now that every block is known
+    let mut links = Vec::new();
+    // what each image copies the code of
+    let copied: HashSet<(&str, usize)> = pending
+        .iter()
+        .filter_map(|p| match &p.to {
+            To::Within(path) | To::Built { path, .. } => Some((p.from.as_str(), places.at(path, false)?)),
+            _ => None,
+        })
+        .collect();
+    for p in &pending {
+        let Some(from) = current(&p.from) else { continue };
+        let targets: Vec<String> = match &p.to {
+            To::Key(k) => current(k).into_iter().collect(),
+            To::Npm(name) => npm.get(name).and_then(|id| gone.follow(id)).into_iter().collect(),
+            To::Within(path) => places.copied(path, |i| copied.contains(&(p.from.as_str(), i))),
+            To::Built { path, names } => places
+                .copied(path, |i| copied.contains(&(p.from.as_str(), i)))
+                .into_iter()
+                .filter(|id| cargo_names.get(id).is_none_or(|own| own.iter().any(|n| names.contains(n))))
+                .collect(),
+            To::Image { image, context } => match id_of.get(image) {
+                Some(id) => gone.follow(id).into_iter().collect(),
+                None => places.copied(context, |_| false),
+            },
+            To::ImageNamed(reference) => pulled(&images, reference, &s.name).iter().filter_map(|id| gone.follow(id)).collect(),
+        };
+        for to in targets.into_iter().filter(|t| *t != from) {
+            push_link(&mut links, Link { from: from.clone(), to, kind: p.kind, certainty: p.certainty, via: p.via.clone() });
+        }
     }
 
-    assign_jobs(&mut blocks, &jobs, &config);
+    let working: Vec<Vec<String>> = jobs.iter().map(|job| places.worked_on(&job.paths)).collect();
+
+    config.apply_links(&blocks, &mut links, &mut warnings);
+    parents(&mut blocks);
+
+    let shared = detect::code::Shared::new(&listed);
+    for (b, fs) in blocks.iter_mut().zip(&per_block) {
+        b.files = fs.len();
+        b.languages = detect::code::languages(fs, b, shared);
+    }
+
+    assign_jobs(&mut blocks, &working, &jobs, &config);
     owners(s, &mut blocks, &per_block, &config, &mut warnings);
     if let Some(commits) = &s.history {
         people::attach(&mut blocks, commits, |p| index.of(p), &config.people.exclude);
@@ -343,17 +396,18 @@ fn order(k: Kind) -> u8 {
         Kind::Node => 1,
         Kind::Python => 2,
         Kind::Go => 3,
-        Kind::Migrations => 4,
-        Kind::Docker => 5,
-        Kind::Service => 6,
-        Kind::Helm => 7,
-        Kind::Kubernetes => 8,
-        Kind::Ansible => 9,
-        Kind::Terraform => 10,
-        Kind::Pulumi => 11,
-        Kind::Ci => 12,
-        Kind::Docs => 13,
-        Kind::Other => 14,
+        Kind::Code => 4,
+        Kind::Migrations => 5,
+        Kind::Docker => 6,
+        Kind::Service => 7,
+        Kind::Helm => 8,
+        Kind::Kubernetes => 9,
+        Kind::Ansible => 10,
+        Kind::Terraform => 11,
+        Kind::Pulumi => 12,
+        Kind::Ci => 13,
+        Kind::Docs => 14,
+        Kind::Other => 15,
     }
 }
 
@@ -363,6 +417,7 @@ fn kind_name(k: Kind) -> &'static str {
         Kind::Node => "node",
         Kind::Python => "python",
         Kind::Go => "go",
+        Kind::Code => "code",
         Kind::Docker => "docker",
         Kind::Service => "service",
         Kind::Helm => "helm",
@@ -393,34 +448,97 @@ fn unique(want: &str, kind: Kind, taken: &mut HashSet<String>) -> String {
     id
 }
 
-fn is_package(k: Kind) -> bool {
-    matches!(k, Kind::Rust | Kind::Node | Kind::Python | Kind::Go)
-}
-
 /// What deploys: a chart, manifests, playbooks, infrastructure code.
 fn deploys(k: Kind) -> bool {
     matches!(k, Kind::Helm | Kind::Kubernetes | Kind::Ansible | Kind::Terraform | Kind::Pulumi)
 }
 
-/// The block holding `path` (the deepest root), else the packages under it, when it is a
-/// folder of them (`COPY crates crates`). For a job's paths (`job`), images count too, and so
-/// does a folder of what deploys (`deploy/helm/**`: its charts).
-fn within(blocks: &[Block], path: &str, job: bool) -> Vec<String> {
-    let candidates = || blocks.iter().filter(|b| b.kind != Kind::Service && (job || b.kind != Kind::Docker));
-    let mut best: Option<(&Block, usize)> = None;
-    for b in candidates() {
-        for r in &b.roots {
-            if holds(r, path) && best.is_none_or(|(_, d)| depth(r) > d) {
-                best = Some((b, depth(r)));
+/// Whose a path is: the blocks, with the files each is made of.
+struct Places<'a> {
+    blocks: &'a [Block],
+    /// The code of what holds some; else every file (a site's pages, a chart's).
+    made_of: Vec<Vec<&'a str>>,
+}
+
+impl<'a> Places<'a> {
+    fn new(blocks: &'a [Block], files: &[Vec<&'a str>]) -> Self {
+        let code = |f: &&str| lang::of(f).is_some_and(|l| lang::family(l).is_some());
+        let made_of = |(b, files): (&Block, &Vec<&'a str>)| {
+            let its: Vec<&str> = if b.kind.is_code() { files.iter().copied().filter(code).collect() } else { Vec::new() };
+            if its.is_empty() { files.clone() } else { its }
+        };
+        Self { blocks, made_of: blocks.iter().zip(files).map(made_of).collect() }
+    }
+
+    /// The blocks a path may be of, with their place: the images' too for a job's (`job`).
+    fn candidates(&self, job: bool) -> impl Iterator<Item = (usize, &'a Block)> {
+        self.blocks.iter().enumerate().filter(move |(_, b)| b.kind != Kind::Service && (job || b.kind != Kind::Docker))
+    }
+
+    /// The block with the deepest root holding `path`, and that root.
+    fn holder(&self, path: &str, job: bool) -> Option<(usize, &'a str)> {
+        let mut best: Option<(usize, &str)> = None;
+        for (i, b) in self.candidates(job) {
+            for r in &b.roots {
+                if holds(r, path) && best.is_none_or(|(_, have)| depth(r) > depth(have)) {
+                    best = Some((i, r));
+                }
             }
         }
+        best
     }
-    match best {
-        Some((b, _)) => vec![b.id.clone()],
-        None => candidates()
-            .filter(|b| (is_package(b.kind) || (job && deploys(b.kind))) && b.roots.iter().any(|r| holds(path, r)))
-            .map(|b| b.id.clone())
-            .collect(),
+
+    /// The block `path` is of: its folder, its manifest, or some of what it is made of (not the
+    /// configuration an image copies from a folder beside its code).
+    fn at(&self, path: &str, job: bool) -> Option<usize> {
+        let (i, root) = self.holder(path, job)?;
+        let b = &self.blocks[i];
+        let is = |manifest: &String| manifest == path;
+        let its = if b.kind.is_package() && b.manifests.iter().any(is) {
+            b.roots.contains(&detect::dir_of(path))
+        } else {
+            root == path || self.made_of[i].iter().any(|f| holds(path, f))
+        };
+        its.then_some(i)
+    }
+
+    /// What holds code in a folder of them (`crates`), and for a job's path what deploys too
+    /// (`deploy/helm/**`: its charts).
+    fn under(&self, path: &str, job: bool) -> Vec<usize> {
+        self.candidates(job)
+            .filter(|(_, b)| b.kind.is_code() || (job && deploys(b.kind)))
+            .filter(|(_, b)| b.roots.iter().any(|r| r != path && holds(path, r)))
+            .map(|(i, _)| i)
+            .collect()
+    }
+
+    fn ids(&self, of: impl IntoIterator<Item = usize>) -> Vec<String> {
+        of.into_iter().map(|i| self.blocks[i].id.clone()).collect()
+    }
+
+    /// What an image copying `path` is made of: the block it is of, else the packages in it
+    /// (`COPY crates crates`), unless the image has the one around them too (`builds`): they are
+    /// copied for that one.
+    fn copied(&self, path: &str, builds: impl Fn(usize) -> bool) -> Vec<String> {
+        match self.at(path, false) {
+            Some(i) => self.ids([i]),
+            None if self.holder(path, false).is_some_and(|(i, _)| builds(i)) => Vec::new(),
+            None => self.ids(self.under(path, false)),
+        }
+    }
+
+    /// What a CI job with these paths runs for: the blocks they are of, and for a folder that is
+    /// none's, those in it.
+    fn worked_on(&self, paths: &[String]) -> Vec<String> {
+        let mut out = Vec::new();
+        for path in folders(paths) {
+            let whole = self.holder(&path, true).is_some_and(|(_, root)| root == path);
+            out.extend(self.at(&path, true));
+            if !whole {
+                out.extend(self.under(&path, true));
+            }
+        }
+        self.ids(out)
     }
 }
 
@@ -478,28 +596,10 @@ impl Index {
     }
 }
 
-fn languages(files: &[&str]) -> Vec<Language> {
-    let mut count: HashMap<&str, usize> = HashMap::new();
-    for f in files {
-        if let Some(l) = lang::of(f) {
-            *count.entry(l).or_default() += 1;
-        }
-    }
-    let mut out: Vec<Language> = count.into_iter().map(|(name, files)| Language { name: name.to_string(), files }).collect();
-    // code first: a crate is Rust, though its README and Cargo.toml outnumber its one source file
-    let prose = |l: &Language| matches!(l.name.as_str(), "Markdown" | "JSON" | "YAML" | "TOML");
-    out.sort_by(|a, b| prose(a).cmp(&prose(b)).then_with(|| b.files.cmp(&a.files)).then_with(|| a.name.cmp(&b.name)));
-    out
-}
-
-/// The CI jobs of each block: those whose paths it holds (or which hold it), and those
-/// assay.toml gives it by name or glob.
-fn assign_jobs(blocks: &mut [Block], jobs: &[Job], config: &Config) {
-    for job in jobs {
-        let mut ids: Vec<String> = Vec::new();
-        for p in folders(&job.paths) {
-            ids.extend(within(blocks, &p, true));
-        }
+/// The CI jobs of each block: those it was found to have (`of`, by job), and those assay.toml gives
+/// it by name or glob.
+fn assign_jobs(blocks: &mut [Block], of: &[Vec<String>], jobs: &[Job], config: &Config) {
+    for (job, ids) in jobs.iter().zip(of) {
         for b in blocks.iter_mut().filter(|b| ids.contains(&b.id)) {
             if !b.jobs.contains(&job.name) {
                 b.jobs.push(job.name.clone());

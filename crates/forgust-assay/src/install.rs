@@ -27,7 +27,7 @@ use serde_json::Value as Json;
 use toml::{Table, Value};
 
 use crate::detect::file_name;
-use crate::model::{Kind, RepoMap};
+use crate::model::RepoMap;
 
 /// The READMEs read at the root, in this order: the first there is the one.
 const READMES: &[&str] = &["README.md", "readme.md", "README.rst", "README", "README.markdown", "Readme.md"];
@@ -206,12 +206,7 @@ pub fn wanted(files: &[String], map: &RepoMap) -> Vec<String> {
 
 /// The manifests of the map's packages (Cargo, npm, Python, Go), and those at the root.
 fn manifests(tree: &Tree, map: &RepoMap) -> BTreeSet<String> {
-    let mut out: BTreeSet<String> = map
-        .blocks
-        .iter()
-        .filter(|b| matches!(b.kind, Kind::Rust | Kind::Node | Kind::Python | Kind::Go))
-        .flat_map(|b| b.manifests.iter().cloned())
-        .collect();
+    let mut out: BTreeSet<String> = map.blocks.iter().filter(|b| b.kind.is_package()).flat_map(|b| b.manifests.iter().cloned()).collect();
     out.extend(ROOT_MANIFESTS.iter().filter(|m| tree.exists(m)).map(|m| m.to_string()));
     out
 }
@@ -907,7 +902,7 @@ mod tests {
         let paths: Vec<String> = files.iter().map(|f| f.0.to_string()).collect();
         let texts = files.iter().filter(|f| crate::reads(f.0)).map(|f| (f.0.to_string(), f.1.to_string())).collect();
         let snapshot = crate::Snapshot { name: "repo".into(), commit: None, files: paths.clone(), texts, history: None };
-        let map = crate::map_snapshot(&snapshot).unwrap();
+        let map = crate::map_manifests(&snapshot).unwrap();
         let wanted = wanted(&paths, &map);
         let bytes = files.iter().filter(|f| wanted.iter().any(|w| w == f.0)).map(|f| (f.0.to_string(), f.1.as_bytes().to_vec())).collect();
         (packages(&paths, &bytes, &map), lines(&paths, &bytes, &map), wanted)

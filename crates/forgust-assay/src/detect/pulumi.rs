@@ -33,8 +33,7 @@ pub(super) fn detect(cx: &mut Ctx) {
         };
         let dir = dir_of(path);
         // the package of its folder is the program's
-        let package = |k: Kind| matches!(k, Kind::Rust | Kind::Node | Kind::Python | Kind::Go);
-        let program = cx.drafts.iter().position(|d| package(d.kind) && d.roots == [dir.clone()]).map(|i| cx.drafts.remove(i));
+        let program = cx.drafts.iter().position(|d| d.kind.is_package() && d.roots == [dir.clone()]).map(|i| cx.drafts.remove(i));
         let name = doc.get("name").and_then(Value::as_str).map(str::to_string).unwrap_or_else(|| cx.folder_name(&dir));
         let key = format!("pulumi:{dir}");
         let mut d = Draft::new(key.clone(), &name, Kind::Pulumi);
