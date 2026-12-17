@@ -29,35 +29,20 @@ type Answer = {
 /** What it says, and the drawing its page makes of it. */
 export type MrSmart = Answer & Drawing;
 
-/** The ids `changes` names, whatever it says of them. */
-const named = (c: S["MapChanges"]) => [
-  ...[...c.contracts, ...c.migrations].flatMap((x) => x.readers),
-  ...[...c.links_added, ...c.links_removed].flatMap((l) => [l.from, l.to]),
-  ...c.blocks_renamed.map((r) => r.to.id),
-];
-
-/** The blocks the answer describes whole. */
+/** The blocks the answer describes whole: each block its changes name. */
 const described = (mb: S["MrBlocks"]): Block[] => [
+  ...mb.others,
   ...mb.readers.map((r) => r.block),
   ...(mb.changes ? [...mb.changes.blocks_removed, ...mb.changes.blocks_added, ...mb.changes.blocks_changed.map((x) => x.block)] : []),
   ...mb.blocks.map((x) => x.block),
 ];
 
-/** Whether the map itself is to be read too: for a block named by its id alone (the other end of a
- *  link, who reads a contract that only gains, who runs the migrations). */
-export function needsMap(mb: S["MrBlocks"] | undefined): boolean {
-  const c = mb?.changes;
-  if (!mb || !c) return false;
-  const known = new Set(described(mb).map((b) => b.id));
-  return named(c).some((id) => !known.has(id));
-}
-
 /** What is to be known of the merge request itself: who approved it, who is asked to review it. */
 type Asked = Pick<S["MrDetail"], "state"> & Record<"approvals" | "reviewers", { username: string }[]>;
 
-/** Reads a merge request's blocks, with the map's when `needsMap`. */
-export function readSmart(m: Asked, mb: S["MrBlocks"], map?: Pick<S["RepoMap"], "blocks"> | null): MrSmart {
-  const byId = new Map([...(map?.blocks ?? []), ...described(mb)].map((b) => [b.id, b]));
+/** Reads a merge request's blocks. */
+export function readSmart(m: Asked, mb: S["MrBlocks"]): MrSmart {
+  const byId = new Map(described(mb).map((b) => [b.id, b]));
   const s: Answer = {
     changed: mb.blocks,
     changes: mb.changes ?? undefined,

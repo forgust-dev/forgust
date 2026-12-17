@@ -98,9 +98,9 @@ function rows(diff: S["Diff"], split: boolean, review?: Review, composing?: Comp
       return;
     }
     const said = says?.(f);
-    const say = (under?: L[]) => {
-      const here = under ? said?.line !== undefined && under.some((l) => l.old === said.line) : said?.line === undefined;
-      if (said && here) out.push({ kind: "said", id: `s${fi}`, node: said.node, fi });
+    // under its head without a line, else under that removed line (`old`)
+    const say = (old?: number | null) => {
+      if (said && said.line === old) out.push({ kind: "said", id: `s${fi}`, node: said.node, fi });
     };
     say();
     const note = (text: string) => out.push({ kind: "note", id: `n${fi}`, text, fi });
@@ -115,7 +115,7 @@ function rows(diff: S["Diff"], split: boolean, review?: Review, composing?: Comp
           const key = keyOf(f, l);
           out.push({ kind: "line", id: `l${at}:${li}`, line: l, file: f, key, fi });
           extras([key], fi);
-          if (l.kind === "del") say([l]);
+          if (l.kind === "del") say(l.old);
         });
         return;
       }
@@ -136,7 +136,7 @@ function rows(diff: S["Diff"], split: boolean, review?: Review, composing?: Comp
             extras([left?.key ?? null, right?.key ?? null], fi);
           }
           // under what takes their place too, beside them
-          say(dels);
+          for (const d of dels) say(d.old);
         } else if (l.kind === "nonewline") {
           out.push({ kind: "line", id: `l${at}:${i}`, line: l, file: f, key: null, fi });
           i++;

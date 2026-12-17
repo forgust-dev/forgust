@@ -954,7 +954,7 @@ async fn a_merge_request_tells_what_it_changes_to_an_api(pool: sqlx::PgPool) {
     same["suggested_reviewers"] = json!([]);
     same["readers"][0]["suggested_reviewers"] = json!([]);
     let line = owner.ok_get(&lines).await;
-    assert_eq!(line, json!([{ "iid": 1, "approved_by": [], "blocks": same, "others": [] }]));
+    assert_eq!(line, json!([{ "iid": 1, "approved_by": [], "blocks": same }]));
     owner.ok_post(&format!("{mr}/approve"), json!({})).await;
     assert_eq!(owner.ok_get(&lines).await[0]["approved_by"], json!(["olivia"]));
     assert_eq!(srv.user("mallory", false).await.get(&lines).await.0, 404);

@@ -20409,7 +20409,8 @@
           "blocks",
           "unassigned",
           "suggested_reviewers",
-          "readers"
+          "readers",
+          "others"
         ],
         "properties": {
           "blocks": {
@@ -20440,6 +20441,13 @@
               "null"
             ],
             "description": "While it is open, why the assay.toml it brings to the default branch cannot be read:\nmerged so, nothing is mapped there until the file is fixed."
+          },
+          "others": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/MapBlock"
+            },
+            "description": "The blocks `changes` names by their id alone, described nowhere else here: the other end of\na link, who reads a contract or runs migrations it does not change, a block renamed."
           },
           "readers": {
             "type": "array",
@@ -20673,8 +20681,7 @@
         "required": [
           "iid",
           "approved_by",
-          "blocks",
-          "others"
+          "blocks"
         ],
         "properties": {
           "approved_by": {
@@ -20691,13 +20698,6 @@
           "iid": {
             "type": "integer",
             "format": "int64"
-          },
-          "others": {
-            "type": "array",
-            "items": {
-              "$ref": "#/components/schemas/MapBlock"
-            },
-            "description": "The blocks its changes only name: who reads a contract or runs a migration it does not\nchange too."
           }
         }
       },

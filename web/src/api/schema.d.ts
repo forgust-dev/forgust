@@ -9546,6 +9546,11 @@ export interface components {
              */
             config_error?: string | null;
             /**
+             * @description The blocks `changes` names by their id alone, described nowhere else here: the other end of
+             *     a link, who reads a contract or runs migrations it does not change, a block renamed.
+             */
+            others: components["schemas"]["MapBlock"][];
+            /**
              * @description While it is open, the blocks that read a contract's file it takes something from (an
              *     operation, a type, the file itself), as `changes` names them, each once, the first
              *     contract's readers first: eight at most.
@@ -9617,11 +9622,6 @@ export interface components {
             blocks: components["schemas"]["MrBlocks"];
             /** Format: int64 */
             iid: number;
-            /**
-             * @description The blocks its changes only name: who reads a contract or runs a migration it does not
-             *     change too.
-             */
-            others: components["schemas"]["MapBlock"][];
         };
         MrLineCoverage: {
             /** @description The changed files that the reports cover. */

@@ -140,6 +140,7 @@ const MR_SMART = readSmart(
     unassigned: 0,
     suggested_reviewers: [],
     readers: [{ block: SHOP_WEB, suggested_reviewers: [] }],
+    others: [SHOP_MAIL],
     changes: {
       blocks_added: [],
       blocks_changed: [],
@@ -151,7 +152,6 @@ const MR_SMART = readSmart(
       migrations: [{ path: "api/migrations", how: "changed", readers: ["api"], done: [{ what: "drop_table", name: "carts", takes_away: true }], more: 0, unread: 0, added: [], edited: [], removed: [], more_edited: 0, more_removed: 0 }],
     },
   },
-  { blocks: [SHOP_MAIL] },
 );
 
 /** something copied, as its button shows it: idle, copied, refused */

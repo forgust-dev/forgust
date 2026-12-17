@@ -84,7 +84,7 @@ export function MergeRequestList({ ctx }: { ctx: Ctx }) {
         </div>
       </div>
       {state === "opened" && <RecentBranchBanner ctx={ctx} />}
-      <Q q={{ isLoading: q.isLoading || waiting, error: q.error, data: q.data }}>
+      <Q q={q} hold={waiting}>
         {(list) =>
           list.length === 0 ? (
             <Empty>

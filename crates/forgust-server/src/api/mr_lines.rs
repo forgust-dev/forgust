@@ -1,7 +1,7 @@
 //! The merge requests' list: what each open one changes to the blocks of the Smart View, as its own
 //! page tells it.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::sync::Arc;
 
 use axum::Json;
@@ -14,7 +14,7 @@ use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
 
 use super::repo::readable;
-use super::smart_view::{MapBlock, MrBlocks, RepoMap, ShownMap, changed_blocks, light, whole};
+use super::smart_view::{MapBlock, MrBlocks, RepoMap, changed_blocks, light, whole};
 use crate::auth::Viewer;
 use crate::error::{ApiError, ApiResult};
 use crate::services::smart_view as svc;
@@ -32,15 +32,11 @@ pub struct MrLine {
     pub approved_by: Vec<String>,
     /// As its own page tells them, but for who could review it.
     pub blocks: MrBlocks,
-    /// The blocks its changes only name: who reads a contract or runs a migration it does not
-    /// change too.
-    pub others: Vec<MapBlock>,
 }
 
 /// What is kept of one ([`crate::state::SmartViewLines`]).
 pub struct Told {
     blocks: MrBlocks,
-    others: Vec<MapBlock>,
     /// Its length as JSON, about the room it takes in memory.
     pub size: u32,
 }
@@ -106,12 +102,7 @@ pub async fn show(
                 continue;
             }
         };
-        lines.push(MrLine {
-            iid: m.iid,
-            approved_by: approved_by.remove(&m.id).unwrap_or_default(),
-            blocks: told.blocks.clone(),
-            others: told.others.clone(),
-        });
+        lines.push(MrLine { iid: m.iid, approved_by: approved_by.remove(&m.id).unwrap_or_default(), blocks: told.blocks.clone() });
     }
     Ok(Json(lines))
 }
@@ -141,14 +132,13 @@ async fn told(
         };
         let map = own.as_deref().or(base.as_deref()).ok_or_else(|| anyhow::anyhow!("its map went while it was read"))?;
         let mut blocks = changed_blocks(state, p, mr, diff, map, base.as_deref()).await?;
-        let mut others = named(&blocks, map, base.as_deref());
         // who reviewed a block's changes is read with the default branch's map alone
         if let Some(base) = &base {
             let its = blocks.blocks.iter_mut().map(|b| &mut b.block).chain(blocks.readers.iter_mut().map(|r| &mut r.block));
-            its.chain(&mut others).for_each(|b| reviewed(b, &base.map));
+            its.chain(&mut blocks.others).for_each(|b| reviewed(b, &base.map));
         }
-        let size = serde_json::to_vec(&(&blocks, &others))?.len();
-        anyhow::Ok(Arc::new(Told { blocks, others, size: u32::try_from(size).unwrap_or(u32::MAX) }))
+        let size = serde_json::to_vec(&blocks)?.len();
+        anyhow::Ok(Arc::new(Told { blocks, size: u32::try_from(size).unwrap_or(u32::MAX) }))
     };
     let told = state.smart_view_lines.try_get_with(key, read).await;
     told.map(Some).map_err(|e| ApiError::Internal(anyhow::anyhow!("{e:#}")))
@@ -158,15 +148,4 @@ fn reviewed(b: &mut MapBlock, base: &RepoMap) {
     if let Some(known) = base.blocks.iter().find(|x| x.id == b.id) {
         b.reviewers = known.reviewers.clone();
     }
-}
-
-/// The blocks that read a contract or run a migration it changes, described nowhere else in its
-/// answer.
-fn named(of: &MrBlocks, map: &ShownMap, base: Option<&ShownMap>) -> Vec<MapBlock> {
-    let Some(c) = &of.changes else { return Vec::new() };
-    let mut seen: HashSet<&str> =
-        of.blocks.iter().map(|b| &b.block).chain(of.readers.iter().map(|r| &r.block)).map(|b| b.id.as_str()).collect();
-    let ids = c.contracts.iter().flat_map(|k| &k.readers).chain(c.migrations.iter().flat_map(|m| &m.readers));
-    let at = |id: &str| map.map.blocks.iter().chain(base.iter().flat_map(|b| &b.map.blocks)).find(|b| b.id == id).cloned();
-    ids.filter(|id| seen.insert(id)).filter_map(|id| at(id)).collect()
 }

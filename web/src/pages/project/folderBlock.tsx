@@ -3,8 +3,8 @@ import { Link } from "react-router-dom";
 import { api, qs, type S } from "../../api/client";
 import { Avatar, UserLink } from "../../components/ui";
 import { useSession } from "../../session";
-import { BlockName, BlockTile, madeIn, preloadLogos, useUsualNames } from "./blockMark";
-import { blockTitle, experts } from "./blocks";
+import { BlockName, BlockTile, madeIn, useUsualNames, withLogos } from "./blockMark";
+import { blockTitle, blockTo, experts } from "./blocks";
 import { BrokenBand } from "./broken";
 
 // A folder beside the tree: the block of the Smart View it is, or lies in. What it is, what fails in
@@ -17,11 +17,7 @@ export type About = S["FolderBlock"] & { path: string };
 const aboutFolder = (pid: number, path: string) =>
   queryOptions({
     queryKey: ["folder-block", pid, path],
-    queryFn: async (): Promise<About> => {
-      const about = await api.get<S["FolderBlock"]>(`/projects/${pid}/repository/map/folder${qs({ path })}`);
-      if (about.block) await preloadLogos();
-      return { ...about, path };
-    },
+    queryFn: async (): Promise<About> => ({ ...(await withLogos(api.get<S["FolderBlock"]>(`/projects/${pid}/repository/map/folder${qs({ path })}`), (about) => about.block)), path }),
     staleTime: 30_000,
   });
 export const useAboutFolder = (pid: number, path: string) => useQuery({ ...aboutFolder(pid, path), enabled: path !== "", placeholderData: keepPreviousData });
@@ -33,7 +29,7 @@ export function FolderCard({ web, about }: { web: string; about: About & { block
   const { user } = useSession();
   const { block: b, broken, path } = about;
   const what = b.description ?? madeIn(b);
-  const to = (x: S["MapBlock"]) => `${web}/-/smart_view${qs({ block: x.id })}`;
+  const to = (x: S["MapBlock"]) => blockTo(web, x.id);
   const ask = experts(b, 99)
     .filter((p) => !user || p.username?.toLowerCase() !== user.username.toLowerCase())
     .slice(0, ASKED);

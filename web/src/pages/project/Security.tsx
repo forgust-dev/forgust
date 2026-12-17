@@ -7,7 +7,8 @@ import { Empty, FilterTabs, ListHead, Q, SearchField, useDebounced } from "../..
 import { DecisionCard, useTriageDecision } from "./decisions";
 import { Select } from "../../components/controls";
 import { useAct } from "../../shell/toast";
-import { BlockFaces, BlockName, preloadLogos } from "./blockMark";
+import { BlockFaces, BlockName, withLogos } from "./blockMark";
+import { blockTo } from "./blocks";
 import type { Ctx } from "./Project";
 import { SeverityBadge } from "./severity";
 
@@ -109,7 +110,7 @@ function FindingRow({ ctx, f, open, onToggle, struck, block }: { ctx: Ctx; f: Fi
         </span>
         {block && (
           <span className="finding-block">
-            <BlockName b={block} to={`${ctx.web}/-/smart_view${qs({ block: block.id })}`} />
+            <BlockName b={block} to={blockTo(ctx.web, block.id)} />
             <BlockFaces b={block} max={2} />
           </span>
         )}
@@ -165,11 +166,7 @@ export function SecurityPage({ ctx }: { ctx: Ctx }) {
   const term = useDebounced(search, 250);
   const q = useQuery({
     queryKey: ["security", ctx.p.id, state, severity, kind, term],
-    queryFn: async () => {
-      const found = await api.get<S["SecurityOverview"]>(`/projects/${ctx.p.id}/security/findings${qs({ state, severity, report_type: kind, search: term, per_page: 100 })}`);
-      if (found.blocks.length) await preloadLogos();
-      return found;
-    },
+    queryFn: () => withLogos(api.get<S["SecurityOverview"]>(`/projects/${ctx.p.id}/security/findings${qs({ state, severity, report_type: kind, search: term, per_page: 100 })}`), (found) => found.blocks.length),
     // a filter keeps the list on screen until its own arrives: no spinner flashing in between
     placeholderData: keepPreviousData,
   });

@@ -115,9 +115,9 @@ fn stand_for(map: &RepoMap) -> HashMap<&str, &str> {
 }
 
 /// What a block needs, and what needs it.
-fn around(map: &RepoMap, b: &MapBlock) -> (NearBlocks, NearBlocks) {
+fn around<'a>(map: &'a RepoMap, b: &MapBlock) -> (NearBlocks, NearBlocks) {
     let stands = stand_for(map);
-    let of = |id: &str| stands.get(id).map_or_else(|| id.to_string(), |one| one.to_string());
+    let of = |id: &'a str| stands.get(id).copied().unwrap_or(id);
     let (mut needs, mut used_by) = (HashSet::new(), HashSet::new());
     for l in &map.links {
         // what builds or runs a block is how it ships, not what it needs
@@ -131,8 +131,8 @@ fn around(map: &RepoMap, b: &MapBlock) -> (NearBlocks, NearBlocks) {
             used_by.insert(from);
         }
     }
-    let near = |ids: &HashSet<String>| {
-        let mut blocks: Vec<MapBlock> = map.blocks.iter().filter(|b| ids.contains(&b.id)).cloned().collect();
+    let near = |ids: &HashSet<&str>| {
+        let mut blocks: Vec<MapBlock> = map.blocks.iter().filter(|b| ids.contains(b.id.as_str())).cloned().collect();
         let more = blocks.len().saturating_sub(NEAR);
         blocks.truncate(NEAR);
         NearBlocks { blocks, more }

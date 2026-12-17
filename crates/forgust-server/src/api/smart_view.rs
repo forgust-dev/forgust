@@ -383,7 +383,7 @@ pub(super) fn known_by(b: &MapBlock) -> impl Iterator<Item = &str> {
 }
 
 /// The blocks a merge request changes, with who knows them.
-#[derive(Serialize, ToSchema, Clone)]
+#[derive(Serialize, ToSchema, Clone, Default)]
 pub struct MrBlocks {
     /// The commit of the map they are read from: its head once a job mapped it, else the
     /// default branch's (empty without a map: the Smart View is off, or no job has run yet).
@@ -405,6 +405,9 @@ pub struct MrBlocks {
     /// operation, a type, the file itself), as `changes` names them, each once, the first
     /// contract's readers first: eight at most.
     pub readers: Vec<MrReader>,
+    /// The blocks `changes` names by their id alone, described nowhere else here: the other end of
+    /// a link, who reads a contract or runs migrations it does not change, a block renamed.
+    pub others: Vec<MapBlock>,
 }
 
 /// A block that reads a contract's file a merge request takes something from.
@@ -741,19 +744,8 @@ pub async fn mr_blocks(
 ) -> ApiResult<Json<MrBlocks>> {
     let p = readable(&state, &v, &id).await?;
     let mr = mrdb::find(&state.db, p.id, iid).await?.ok_or(ApiError::NotFound)?;
-    let none = || {
-        Json(MrBlocks {
-            commit: String::new(),
-            blocks: Vec::new(),
-            unassigned: 0,
-            suggested_reviewers: Vec::new(),
-            changes: None,
-            config_error: None,
-            readers: Vec::new(),
-        })
-    };
-    let Some(map) = kept_if_on(&state, &p, Some(mr.id)).await? else { return Ok(none()) };
-    let Some(diff) = mrdb::latest_diff(&state.db, mr.id).await? else { return Ok(none()) };
+    let Some(map) = kept_if_on(&state, &p, Some(mr.id)).await? else { return Ok(Json(MrBlocks::default())) };
+    let Some(diff) = mrdb::latest_diff(&state.db, mr.id).await? else { return Ok(Json(MrBlocks::default())) };
     let base = kept(&state, &p, None).await?;
     let mut out = changed_blocks(&state, &p, &mr, &diff, &map, base.as_deref()).await?;
     out.suggested_reviewers = suggest(&state, &p, &mr, &out.blocks).await?;
@@ -808,8 +800,9 @@ pub(super) async fn changed_blocks(
             && base.as_ref().is_none_or(|b| b.map.commit != map.map.commit)
             && changed.iter().any(|path| path == forgust_assay::CONFIG_FILE)
     });
-    // a reader the head's map no longer has (its contract removed with it) as the default
-    // branch's has it
+    // a block by its id: a reader the head's map no longer has (its contract removed with it) as the
+    // default branch's has it
+    let known = |id: &str| map.map.blocks.iter().chain(base.iter().flat_map(|b| &b.map.blocks)).find(|b| b.id == id);
     let mut readers: Vec<MrReader> = Vec::new();
     let open = changes.as_ref().filter(|_| mr.state == "opened");
     for id in open.iter().flat_map(|c| &c.contracts).filter(|k| takes_away(k)).flat_map(|k| &k.readers) {
@@ -819,11 +812,32 @@ pub(super) async fn changed_blocks(
         if readers.iter().any(|r| &r.block.id == id) {
             continue;
         }
-        let known = map.map.blocks.iter().chain(base.iter().flat_map(|b| &b.map.blocks)).find(|b| &b.id == id);
-        let Some(block) = known.cloned() else { continue };
+        let Some(block) = known(id).cloned() else { continue };
         readers.push(MrReader { block, suggested_reviewers: Vec::new() });
     }
-    Ok(MrBlocks { commit: map.map.commit.clone(), blocks, unassigned, suggested_reviewers: Vec::new(), changes, config_error, readers })
+    let others = changes.as_ref().map(|c| named(c, &blocks, &readers, known)).unwrap_or_default();
+    Ok(MrBlocks {
+        commit: map.map.commit.clone(),
+        blocks,
+        unassigned,
+        suggested_reviewers: Vec::new(),
+        changes,
+        config_error,
+        readers,
+        others,
+    })
+}
+
+/// The blocks `changes` names by their id alone, described nowhere else in its answer (`known`
+/// finds them).
+fn named<'a>(c: &MapChanges, blocks: &[MrBlock], readers: &[MrReader], known: impl Fn(&str) -> Option<&'a MapBlock>) -> Vec<MapBlock> {
+    let changed = c.blocks_added.iter().chain(&c.blocks_removed).chain(c.blocks_changed.iter().map(|x| &x.block));
+    let described = blocks.iter().map(|b| &b.block).chain(readers.iter().map(|r| &r.block)).chain(changed);
+    let mut seen: HashSet<&str> = described.map(|b| b.id.as_str()).collect();
+    let readers = c.contracts.iter().flat_map(|k| &k.readers).chain(c.migrations.iter().flat_map(|m| &m.readers));
+    let ends = c.links_added.iter().chain(&c.links_removed).flat_map(|l| [&l.from, &l.to]);
+    let renamed = c.blocks_renamed.iter().map(|r| &r.to.id);
+    readers.chain(ends).chain(renamed).filter(|id| seen.insert(id)).filter_map(|id| known(id).cloned()).collect()
 }
 
 /// A contract change its readers may miss something from: its file gone, or an element.
