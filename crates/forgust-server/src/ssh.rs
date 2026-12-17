@@ -19,6 +19,7 @@ use serde_json::json;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::sync::mpsc;
 
+use crate::api::user::weak_key;
 use crate::auth::Principal;
 use crate::auth::authz::{ProjectAction, can_project};
 use crate::crypto;
@@ -362,6 +363,11 @@ impl russh::server::Handler for Conn {
             tracing::debug!(peer = ?self.peer, "SSH key offered with ssh-rsa (SHA-1)");
             return Ok(reject());
         }
+        // added before such keys were refused (a short RSA key)
+        if let Some(why) = weak_key(offer.public_key) {
+            tracing::debug!(peer = ?self.peer, why, "weak SSH key offered");
+            return Ok(reject());
+        }
         // a key for signing only is turned down before the client signs with it
         // (a security key would ask for a touch for nothing); any other goes on
         let fp = offer.public_key.fingerprint(HashAlg::Sha256).to_string();
@@ -374,7 +380,7 @@ impl russh::server::Handler for Conn {
 
     async fn auth_publickey(&mut self, user: &str, verified: VerifiedPublicKey<'_>) -> Result<Auth, Self::Error> {
         let key: &PublicKey = verified.public_key;
-        if user != "git" || self.over_limit || is_sha1_rsa(verified.algorithm) {
+        if user != "git" || self.over_limit || is_sha1_rsa(verified.algorithm) || weak_key(key).is_some() {
             return Ok(reject());
         }
         let fp = key.fingerprint(HashAlg::Sha256).to_string();
