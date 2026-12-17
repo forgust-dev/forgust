@@ -718,6 +718,7 @@ mod tests {
         ("PUT", "/api/v1/runners/{id}"),
         ("POST", "/api/v1/runners/{id}/reset_token"),
         ("POST", "/api/v1/setup"),
+        ("POST", "/api/v1/setup/oidc/{name}"),
         ("POST", "/api/v1/unsubscribe/{user_id}/{project_id}/{sig}"),
         ("PUT", "/api/v1/user"),
         ("DELETE", "/api/v1/user/avatar"),

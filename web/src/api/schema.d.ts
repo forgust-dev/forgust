@@ -5084,6 +5084,27 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/setup/oidc/{name}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Start creating the first administrator through a provider (only while
+         *     there are no users, with the setup token): its sign-in makes the account,
+         *     an administrator without a password.
+         */
+        post: operations["setup_through_provider"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/unsubscribe/{user_id}/{project_id}/{sig}": {
         parameters: {
             query?: never;
@@ -11081,6 +11102,10 @@ export interface components {
              *     page offers passkeys.
              */
             webauthn: boolean;
+        };
+        SetupThroughProvider: {
+            /** @description The one-time token printed in the server log on first start. */
+            token: string;
         };
         SeverityCount: {
             /** Format: int64 */
@@ -19533,6 +19558,29 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["LoginResponse"];
+                };
+            };
+        };
+    };
+    setup_through_provider: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SetupThroughProvider"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LinkStart"];
                 };
             };
         };

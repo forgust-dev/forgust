@@ -156,10 +156,14 @@ export function Login() {
   if (setup.data?.needs_setup) {
     return (
       <AuthLayout title="Welcome to Forgust" tab="Welcome" lede="No account exists yet.">
-        <p className="muted">
-          Open the setup link printed in the server log (<code>/setup?token=…</code>) to create the first administrator, or run{" "}
-          <code>forgust admin create-user --admin</code>.
-        </p>
+        <div className="stack">
+          {/* a first administrator's sign-in through a provider that did not work out */}
+          <ErrorBox error={error} />
+          <p className="muted">
+            Open the setup link printed in the server log (<code>/setup?token=…</code>) to create the first administrator, or run{" "}
+            <code>forgust admin create-user --admin</code>.
+          </p>
+        </div>
       </AuthLayout>
     );
   }
@@ -277,6 +281,20 @@ export function Setup() {
   const [params] = useSearchParams();
   const [form, setForm] = useState({ token: params.get("token") ?? "", username: "", email: "", password: "" });
   const [error, setError] = useState<unknown>(null);
+  const [busy, setBusy] = useState(false);
+  const providers = useProviders();
+  // the first administrator through a provider: its account, no password
+  const through = async (name: string) => {
+    setBusy(true);
+    setError(null);
+    try {
+      const { url } = await api.post<S["LinkStart"]>(`/setup/oidc/${name}`, { token: form.token });
+      window.location.assign(url);
+    } catch (err) {
+      setError(err);
+      setBusy(false);
+    }
+  };
   const submit = async (e: FormEvent) => {
     e.preventDefault();
     try {
@@ -304,7 +322,21 @@ export function Setup() {
         <Field label="Password" hint="At least 8 characters">
           <PasswordInput id="new-password" name="password" autoComplete="new-password" value={form.password} onChange={set("password")} />
         </Field>
-        <button className="btn primary auth-submit">Create administrator</button>
+        <button className="btn primary auth-submit" disabled={busy}>
+          Create administrator
+        </button>
+        {!!providers.data?.length && (
+          <>
+            <div className="auth-or">
+              <span>or, without a password</span>
+            </div>
+            {providers.data.map((p) => (
+              <button key={p.name} type="button" className="btn auth-submit" aria-busy={busy} disabled={busy || !form.token} onClick={() => through(p.name)}>
+                Continue with {p.display_name}
+              </button>
+            ))}
+          </>
+        )}
       </form>
     </AuthLayout>
   );

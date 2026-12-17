@@ -8865,6 +8865,36 @@
         }
       }
     },
+    "/api/v1/setup/oidc/{name}": {
+      "post": {
+        "tags": [
+          "auth"
+        ],
+        "summary": "Start creating the first administrator through a provider (only while\nthere are no users, with the setup token): its sign-in makes the account,\nan administrator without a password.",
+        "operationId": "setup_through_provider",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SetupThroughProvider"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LinkStart"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/unsubscribe/{user_id}/{project_id}/{sig}": {
       "get": {
         "tags": [
@@ -24953,6 +24983,18 @@
           "webauthn": {
             "type": "boolean",
             "description": "Security keys and passkeys work here (served over https): the sign-in\npage offers passkeys."
+          }
+        }
+      },
+      "SetupThroughProvider": {
+        "type": "object",
+        "required": [
+          "token"
+        ],
+        "properties": {
+          "token": {
+            "type": "string",
+            "description": "The one-time token printed in the server log on first start."
           }
         }
       },

@@ -694,7 +694,7 @@ fn sign_in_failed(e: ApiError) -> Redirect {
 /// Start a sign-in through a provider: redirects the browser to it.
 #[utoipa::path(get, path = "/api/v1/auth/oidc/{name}/start", responses((status = 302, description = "To the provider, or back to the sign-in page with the error")), tag = "auth")]
 pub async fn oidc_start(State(state): State<AppState>, jar: CookieJar, Path(name): Path<String>) -> Response {
-    match crate::auth::oidc::start(&state, &name, None).await {
+    match crate::auth::oidc::start(&state, &name, crate::auth::oidc::Purpose::SignIn).await {
         Ok((url, login_state)) => (jar.add(crate::auth::oidc::state_cookie(&state, login_state)), Redirect::to(&url)).into_response(),
         Err(e) => sign_in_failed(e).into_response(),
     }
@@ -844,6 +844,96 @@ pub async fn oidc_callback(
     finish_sign_in(state, name, jar, headers, ip, q).await.unwrap_or_else(|e| sign_in_failed(e).into_response())
 }
 
+/// A new account for an identity from a provider, with its verified email
+/// (the provider returned it as verified) and a username from its own.
+async fn account_for(
+    state: &AppState,
+    tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
+    identity: &crate::auth::oidc::OidcIdentity,
+    is_admin: bool,
+) -> ApiResult<forgust_db::users::User> {
+    let email = identity.email.clone().ok_or_else(|| ApiError::forbidden("the provider did not return a verified email"))?;
+    let base = identity.username.clone().unwrap_or_else(|| email.split('@').next().unwrap_or("user").to_string());
+    let mut username = crate::services::paths::slug(&base);
+    if username.is_empty() || crate::services::paths::validate_top_level(&username).is_err() {
+        username = format!("user-{}", crypto::random_urlsafe(4).to_lowercase());
+    }
+    if forgust_db::routes::path_taken(&state.db, &username).await? {
+        username = format!("{username}-{}", crypto::random_urlsafe(3).to_lowercase().replace(['-', '_'], "x"));
+    }
+    users::create(
+        tx,
+        users::CreateUser {
+            username: &username,
+            email: &email,
+            name: identity.name.as_deref().unwrap_or(""),
+            password: None,
+            is_admin,
+            email_verified: true,
+        },
+    )
+    .await
+}
+
+/// What a sign-in started on the setup page keeps of the setup token.
+fn setup_token_hash(token: &str) -> String {
+    hex::encode(crypto::token_hash(token))
+}
+
+/// The live setup token, when `given` is it.
+fn live_setup_token(state: &AppState, given: &str) -> ApiResult<String> {
+    let live = state.setup_token.lock().unwrap().clone();
+    let Some(live) = live else { return Err(ApiError::forbidden("setup is already complete")) };
+    if !crypto::eq_ct(given, &live) {
+        return Err(ApiError::forbidden("invalid setup token"));
+    }
+    Ok(live)
+}
+
+/// No account exists yet, as `tx` sees it. The instance settings' row is
+/// locked first: first administrators are made one at a time, and the second
+/// finds the first.
+async fn no_account_yet(tx: &mut sqlx::Transaction<'_, sqlx::Postgres>) -> ApiResult<bool> {
+    forgust_db::settings::get_for_update(&mut **tx).await?;
+    Ok(forgust_db::users::count_humans(&mut **tx).await? == 0)
+}
+
+/// The first administrator was made (committed): the setup link is spent.
+async fn first_admin_created(state: &AppState, user: &forgust_db::users::User, provider: Option<&str>) {
+    *state.setup_token.lock().unwrap() = None;
+    let details = match provider {
+        Some(p) => json!({ "provider": p }),
+        None => json!({}),
+    };
+    let p = Principal::User { user: user.clone(), scopes: None };
+    services::audit(state, &p, "first_admin_created", Some(("user", user.id)), details, None).await;
+}
+
+/// The first administrator, from a sign-in started on the setup page: while
+/// the setup token it was given is still the live one and no account exists
+/// (checked with the creation, in one transaction). Whatever the provider's
+/// `auto_create` and `admin_groups` say: the token is what lets it in.
+async fn first_admin_from_provider(
+    state: &AppState,
+    name: &str,
+    identity: crate::auth::oidc::OidcIdentity,
+    token_hash: &str,
+) -> ApiResult<forgust_db::users::User> {
+    let live = state.setup_token.lock().unwrap().as_deref().map(setup_token_hash);
+    if !live.is_some_and(|live| crypto::eq_ct(&live, token_hash)) {
+        return Err(ApiError::forbidden("setup is already complete, or the server restarted: open the setup link from its log again"));
+    }
+    let mut tx = state.db.begin().await?;
+    if !no_account_yet(&mut tx).await? {
+        return Err(ApiError::forbidden("setup is already complete"));
+    }
+    let user = account_for(state, &mut tx, &identity, true).await?;
+    forgust_db::users::add_identity(&mut *tx, user.id, name, &identity.subject).await?;
+    tx.commit().await?;
+    first_admin_created(state, &user, Some(name)).await;
+    Ok(user)
+}
+
 async fn finish_sign_in(
     state: AppState,
     name: String,
@@ -876,9 +966,15 @@ async fn finish_sign_in(
         let done = link_identity(&state, &jar, &name, &code, pending, ip.text().as_deref()).await;
         return Ok((jar, link_outcome(&name, done)).into_response());
     }
+    let setup = pending.setup_token_hash.clone();
     let identity = crate::auth::oidc::finish(&state, &name, &code, pending).await?;
     let provider = state.oidc.providers.get(&name).ok_or(ApiError::NotFound)?;
     provider.admits(&identity)?;
+    if let Some(token_hash) = setup {
+        let user = first_admin_from_provider(&state, &name, identity, &token_hash).await?;
+        let (jar, _) = start_session(&state, jar, &headers, ip, &user, "setup").await?;
+        return Ok((jar, Redirect::to("/")).into_response());
+    }
     let user = match forgust_db::users::find_identity(&state.db, &name, &identity.subject).await? {
         Some(uid) => forgust_db::users::find(&state.db, uid).await?.ok_or(ApiError::Unauthorized)?,
         None => {
@@ -911,30 +1007,8 @@ async fn finish_sign_in(
                     )));
                 }
                 None if provider.auto_create => {
-                    let email =
-                        identity.email.clone().ok_or_else(|| ApiError::forbidden("the provider did not return a verified email"))?;
-                    let base = identity.username.clone().unwrap_or_else(|| email.split('@').next().unwrap_or("user").to_string());
-                    let mut username = crate::services::paths::slug(&base);
-                    if username.is_empty() || crate::services::paths::validate_top_level(&username).is_err() {
-                        username = format!("user-{}", crypto::random_urlsafe(4).to_lowercase());
-                    }
-                    if forgust_db::routes::path_taken(&state.db, &username).await? {
-                        username = format!("{username}-{}", crypto::random_urlsafe(3).to_lowercase().replace(['-', '_'], "x"));
-                    }
                     let mut tx = state.db.begin().await?;
-                    let u = users::create(
-                        &mut tx,
-                        users::CreateUser {
-                            username: &username,
-                            email: &email,
-                            name: identity.name.as_deref().unwrap_or(""),
-                            password: None,
-                            is_admin: false,
-                            // the provider returned it as verified
-                            email_verified: true,
-                        },
-                    )
-                    .await?;
+                    let u = account_for(&state, &mut tx, &identity, false).await?;
                     tx.commit().await?;
                     u
                 }
@@ -1016,13 +1090,9 @@ pub async fn setup(
     ip: ClientIp,
     Json(req): Json<SetupRequest>,
 ) -> ApiResult<(CookieJar, Json<LoginResponse>)> {
-    let expected = state.setup_token.lock().unwrap().clone();
-    let Some(expected) = expected else { return Err(ApiError::forbidden("setup is already complete")) };
-    if !crypto::eq_ct(&req.token, &expected) {
-        return Err(ApiError::forbidden("invalid setup token"));
-    }
+    live_setup_token(&state, &req.token)?;
     let mut tx = state.db.begin().await?;
-    if forgust_db::users::count_humans(&mut *tx).await? > 0 {
+    if !no_account_yet(&mut tx).await? {
         return Err(ApiError::forbidden("setup is already complete"));
     }
     let user = users::create(
@@ -1038,17 +1108,31 @@ pub async fn setup(
     )
     .await?;
     tx.commit().await?;
-    *state.setup_token.lock().unwrap() = None;
-    services::audit(
-        &state,
-        &Principal::User { user: user.clone(), scopes: None },
-        "first_admin_created",
-        Some(("user", user.id)),
-        json!({}),
-        None,
-    )
-    .await;
+    first_admin_created(&state, &user, None).await;
     start_session(&state, jar, &headers, ip, &user, "setup").await
+}
+
+#[derive(Deserialize, ToSchema)]
+pub struct SetupThroughProvider {
+    /// The one-time token printed in the server log on first start.
+    pub token: String,
+}
+
+/// Start creating the first administrator through a provider (only while
+/// there are no users, with the setup token): its sign-in makes the account,
+/// an administrator without a password.
+#[utoipa::path(post, path = "/api/v1/setup/oidc/{name}", request_body = SetupThroughProvider, responses((status = 200, body = crate::api::user::LinkStart)), tag = "auth")]
+pub async fn setup_through_provider(
+    State(state): State<AppState>,
+    jar: CookieJar,
+    Path(name): Path<String>,
+    Json(req): Json<SetupThroughProvider>,
+) -> ApiResult<(CookieJar, Json<crate::api::user::LinkStart>)> {
+    // the token first: no provider name is probed without it (`start`: 404)
+    let live = live_setup_token(&state, &req.token)?;
+    let purpose = crate::auth::oidc::Purpose::Setup(setup_token_hash(&live));
+    let (url, login_state) = crate::auth::oidc::start(&state, &name, purpose).await?;
+    Ok((jar.add(crate::auth::oidc::state_cookie(&state, login_state)), Json(crate::api::user::LinkStart { url })))
 }
 
 #[derive(Deserialize, ToSchema)]
