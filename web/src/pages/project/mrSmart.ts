@@ -18,7 +18,7 @@ type Answer = {
   at: (id: string) => Block;
   /** Still to be merged: what it takes away may break a block. */
   open: boolean;
-  /** Why its head's assay.toml could not be read: nothing is mapped then. */
+  /** Why the assay.toml it brings cannot be read: merged so, nothing is mapped any more. */
   error?: string;
   /** Who could be asked to review it for a block it may break. */
   asks: Map<string, S["UserBrief"][]>;
@@ -44,27 +44,23 @@ const described = (mb: S["MrBlocks"]): Block[] => [
 ];
 
 /** Whether the map itself is to be read too: for a block named by its id alone (the other end of a
- *  link, who reads a contract that only gains, who runs the migrations), and when something goes,
- *  which an assay.toml that cannot be read does to every block. */
+ *  link, who reads a contract that only gains, who runs the migrations). */
 export function needsMap(mb: S["MrBlocks"] | undefined): boolean {
   const c = mb?.changes;
   if (!mb || !c) return false;
-  if (c.blocks_removed.length || c.links_removed.length) return true;
   const known = new Set(described(mb).map((b) => b.id));
   return named(c).some((id) => !known.has(id));
 }
 
 /** Reads a merge request's blocks, with the map's when `needsMap`. */
-export function readSmart(m: Pick<S["MrDetail"], "state" | "source_branch" | "approvals" | "reviewers">, mb: S["MrBlocks"], map?: Pick<S["RepoMap"], "ref" | "blocks" | "config_error"> | null): MrSmart {
+export function readSmart(m: Pick<S["MrDetail"], "state" | "approvals" | "reviewers">, mb: S["MrBlocks"], map?: Pick<S["RepoMap"], "blocks"> | null): MrSmart {
   const byId = new Map([...(map?.blocks ?? []), ...described(mb)].map((b) => [b.id, b]));
-  // its own error: the map of its head, not the default branch's, which stands in until there is one
-  const error = (m.state === "opened" && map?.ref === m.source_branch && map.config_error) || undefined;
   const s: Answer = {
     changed: mb.blocks,
-    changes: error ? undefined : (mb.changes ?? undefined),
+    changes: mb.changes ?? undefined,
     at: (id) => byId.get(id) ?? blank({ id, name: id, kind: "other" }),
     open: m.state === "opened",
-    error,
+    error: mb.config_error ?? undefined,
     asks: new Map(mb.readers.map((r) => [r.block.id, r.suggested_reviewers])),
     approved: new Set(m.approvals.map((a) => a.username.toLowerCase())),
     asked: new Set(m.reviewers.map((r) => r.username.toLowerCase())),
@@ -98,23 +94,22 @@ const DELETES: ReadonlySet<S["MapDbWhat"]> = new Set(["drop_table", "delete_rows
 const deleted = (g: S["MapMigrationsChange"]) => [...new Set(g.done.filter((d) => DELETES.has(d.what)).map((d) => d.name))];
 
 /** What an open merge request may do that its checks do not see: `break` a block that reads what it
- *  removes, delete `data`. Gone once somebody who knows the block approved it. */
-export type Alert = { kind: "break"; blocks: Block[] } | { kind: "data" };
+ *  removes, delete `data`, gone once somebody who knows the block approved it; or leave no `map`,
+ *  until its assay.toml is fixed. */
+export type Alert = { kind: "break"; blocks: Block[] } | { kind: "data" } | { kind: "map" };
 
 /** What a merge request does to the map in a few words: its alerts first, then the blocks that come
  *  and go; without any, what it changes. */
 export type Fact =
   | Alert
-  | { kind: "config" }
   | { kind: "removes" | "adds" | "renames"; blocks: Block[] }
   | { kind: "link"; from: Block; verb: string; to: Block }
   | { kind: "becomes"; blocks: Block[] }
   | { kind: "changes"; words: string };
 export function facts(s: MrSmart): Fact[] {
-  if (s.error) return [{ kind: "config" }];
-  const c = s.changes;
-  if (!c) return [];
   const out: Fact[] = [...s.alerts];
+  const c = s.changes;
+  if (!c) return out;
   if (c.blocks_removed.length) out.push({ kind: "removes", blocks: c.blocks_removed });
   if (c.blocks_added.length) out.push({ kind: "adds", blocks: c.blocks_added });
   if (out.length) return out;
@@ -188,7 +183,8 @@ const FIRST: WireTone[] = ["warn", "gone", "ok", "none"];
 
 function drawing(s: Answer): Drawing {
   const c = s.changes;
-  if (!c) return { groups: [], rest: [], alone: [], alerts: [] };
+  const alerts: Alert[] = s.error ? [{ kind: "map" }] : [];
+  if (!c) return { groups: [], rest: [], alone: [], alerts };
   const ids = (blocks: Block[]) => new Set(blocks.map((b) => b.id));
   const [isNew, isGone, mine] = [ids(c.blocks_added), ids(c.blocks_removed), ids(s.changed.map((x) => x.block))];
   const wires: Wire[] = [];
@@ -287,7 +283,6 @@ function drawing(s: Answer): Drawing {
   // what needs care, as its files say it
   const warned = wires.flatMap((w) => (w.tone === "warn" ? [w.target] : []));
   const risky = [...new Set(warned.flatMap((t) => t.block ?? []))];
-  const alerts: Alert[] = [];
   if (risky.length) alerts.push({ kind: "break", blocks: risky });
   if (warned.some((t) => t.data)) alerts.push({ kind: "data" });
   return { groups: [...groups.values()], rest, alone, alerts };
@@ -300,7 +295,7 @@ export type MapMark = "risk" | "data" | "new" | "touched";
  *  one that goes. From the block that needs the other, as the map's own arrows. */
 export type MapWire = { from: string; to: string; tone: Exclude<WireTone, "none">; verb: string };
 /** A part of the sentence over the map: what it does, and to which blocks. */
-export type Said = { kind: "changes" | "adds" | "removes" | "break" | "data"; blocks: Block[] };
+export type Said = { kind: "changes" | "adds" | "removes" | Alert["kind"]; blocks: Block[] };
 export type OnMap = {
   said: Said[];
   marks: Map<string, MapMark>;
@@ -344,6 +339,7 @@ export function onMap(s: MrSmart): OnMap {
     { kind: "removes", blocks: s.changes?.blocks_removed ?? [] },
     { kind: "break", blocks: risky },
     { kind: "data", blocks: data },
+    { kind: "map", blocks: [] },
   ];
   const marks = new Map<string, MapMark>();
   for (const [mark, blocks] of [
@@ -357,8 +353,8 @@ export function onMap(s: MrSmart): OnMap {
   const each = wires.filter((w, i) => wires.findIndex((x) => x.from === w.from && x.to === w.to && x.tone === w.tone) === i);
   const many = (tone: WireTone) => each.filter((w) => w.tone === tone).length > WORDED;
   return {
-    // a database nobody is known to run loses its data all the same
-    said: all.filter((x) => x.blocks.length > 0 || (x.kind === "data" && s.alerts.some((a) => a.kind === "data"))),
+    // what it warns of, even with no block to name: a database nobody is known to run, the whole map
+    said: all.filter((x) => x.blocks.length > 0 || s.alerts.some((a) => a.kind === x.kind)),
     marks,
     wires: each.map((w) => ({ ...w, verb: many(w.tone) ? "" : WIRE_WORD[w.tone] })),
     about: new Set([...marks.keys(), ...each.flatMap((w) => [w.from, w.to])]),

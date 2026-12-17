@@ -1,11 +1,11 @@
 import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { Link } from "react-router-dom";
 import { Boxes, ChevronDown, CircleAlert, CircleCheck, CircleMinus, CirclePlus, Clock3, Database, FileBraces, PencilLine, UserRoundPlus, type LucideIcon } from "lucide-react";
-import { nameOf, plural, qs, type S } from "../../api/client";
+import { nameOf, plural, qs, refLink, type S } from "../../api/client";
 import { PathCode } from "../../components/ui";
 import { BlockFaces, BlockMark, BlockName, Faces, kindAndRole, kindBefore } from "./blockMark";
 import { blockTitle, type Expert } from "./blocks";
-import { TYPES_WORD, andList, andSome } from "./mapWords";
+import { NoMap, TYPES_WORD, andList, andSome } from "./mapWords";
 import { useAskToReview, useMrBlocks, useMrCodeOwners, useMrSmart } from "./mrQueries";
 import { asksFor, facts, mayBreak, offered, rewrites, tied, waitedFor, type Alone, type AtRisk, type Fact, type Group, type MrSmart, type Part, type Rest, type Source, type Target, type WireTone } from "./mrSmart";
 import type { Ctx } from "./Project";
@@ -31,7 +31,7 @@ export const cut = <T,>(list: T[], all: boolean, max = SHOWN) => (all || list.le
 export const FACT: Record<Fact["kind"], { tone: "warn" | "danger" | "ok" | ""; icon?: LucideIcon }> = {
   break: { tone: "warn", icon: CircleAlert },
   data: { tone: "warn", icon: CircleAlert },
-  config: { tone: "warn", icon: CircleAlert },
+  map: { tone: "warn", icon: CircleAlert },
   removes: { tone: "danger", icon: CircleMinus },
   adds: { tone: "ok", icon: CirclePlus },
   renames: { tone: "" },
@@ -49,8 +49,8 @@ export function FactWords({ f, max = 2, to }: { f: Fact; max?: number; to?: To }
       return <><span>May break</span> {list(f.blocks)}</>;
     case "data":
       return <>Deletes data</>;
-    case "config":
-      return <>assay.toml has an error</>;
+    case "map":
+      return <>Breaks the Smart View</>;
     case "removes":
       return <><span>Removes</span> {list(f.blocks)}</>;
     case "adds":
@@ -607,6 +607,7 @@ export function SmartCard({ ctx, m, said, aside }: { ctx: Ctx; m: S["MrDetail"];
     <MapCard
       s={s}
       to={smartTo(ctx, m)}
+      file={refLink(ctx.web, "blob", m.source_branch, "assay.toml")}
       said={said}
       ask={(t) => {
         const who = m.can_edit ? (asks.get(t.key) ?? []) : [];
@@ -617,11 +618,13 @@ export function SmartCard({ ctx, m, said, aside }: { ctx: Ctx; m: S["MrDetail"];
   );
 }
 
-/** Its blocks in words, then drawn; `ask`, what goes under one it may break (none: who knows it). */
-export function MapCard({ s, to, said, ask }: { s: MrSmart; to: To; said?: boolean; ask: (t: AtRisk) => ReactNode }) {
+/** Its blocks in words, then drawn; `file`, its assay.toml; `ask`, what goes under one it may break
+ *  (none: who knows it). */
+export function MapCard({ s, to, file, said, ask }: { s: MrSmart; to: To; file: string; said?: boolean; ask: (t: AtRisk) => ReactNode }) {
   const all = facts(s);
   if (!all.length) return null;
-  const words = said ? all.filter((f) => f.kind !== "break" && f.kind !== "data") : all;
+  // its alerts come first
+  const words = said ? all.slice(s.alerts.length) : all;
   const link = (
     <Link to={to()} className="map-open">
       <Boxes size={15} aria-hidden />
@@ -648,19 +651,19 @@ export function MapCard({ s, to, said, ask }: { s: MrSmart; to: To; said?: boole
         </h2>
         {words.length > 0 && link}
       </header>
-      <Body s={s} to={to} ask={(t) => mayBreak(t) && ask(t)} />
+      {s.error ? (
+        <p className="map-error">
+          <NoMap why={s.error} file={file} />
+        </p>
+      ) : (
+        <Body s={s} to={to} ask={(t) => mayBreak(t) && ask(t)} />
+      )}
     </section>
   );
 }
 
 function Body({ s, to, ask }: { s: MrSmart; to: To; ask: (t: Target) => ReactNode }) {
   const [all, setAll] = useState(false);
-  if (s.error)
-    return (
-      <p className="map-error">
-        Nothing is mapped until it is fixed: <code>{s.error.replace(/^assay\.toml: /, "")}</code>
-      </p>
-    );
   // what reaches nobody else goes under what does, in a line; by itself, it is the drawing
   const main = s.groups.length + s.alone.length > 0;
   const tiles = s.rest.filter((r) => !main || rewrites(r.part.database));
