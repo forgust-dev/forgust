@@ -73,6 +73,13 @@ enum AdminCommand {
         #[arg(long)]
         file: PathBuf,
     },
+    /// Turn password and passkey sign-in on or off (Admin > Settings): `on`
+    /// lets administrators back in when their provider cannot; `off` skips the
+    /// check the settings page makes, that an administrator signs in through one.
+    LocalSignIn {
+        #[arg(value_parser = ["on", "off"])]
+        state: String,
+    },
     /// Create a user (the first administrator, typically).
     CreateUser {
         #[arg(long)]
@@ -159,6 +166,13 @@ async fn run(command: Command, cfg: Config) -> anyhow::Result<()> {
             .map_err(|e| anyhow::anyhow!("{e}"))?;
             tx.commit().await?;
             println!("created user {} (id {}){}", u.username, u.id, if admin { " as administrator" } else { "" });
+        }
+        Command::Admin { command: AdminCommand::LocalSignIn { state } } => {
+            telemetry::init_cli();
+            let pool = app::connect(&cfg).await?;
+            app::migrate(&pool).await?;
+            forgust_db::settings::set_local_sign_in(&pool, state == "on").await?;
+            println!("password and passkey sign-in are {state}");
         }
         Command::Admin { command: AdminCommand::ImportVulnerabilityDb { kind, file } } => {
             telemetry::init_cli();

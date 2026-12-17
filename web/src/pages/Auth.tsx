@@ -2,7 +2,7 @@ import { useEffect, useRef, useState, type FormEvent, type ReactNode } from "rea
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import { api, ApiError, type S } from "../api/client";
 import { cancelled, getCredential, webauthnSupported } from "../api/webauthn";
-import { useProviders, useSetup } from "../prefetch";
+import { useLocalSignIn, useProviders, useSetup } from "../prefetch";
 import { useSession } from "../session";
 import { AS_TYPED, ErrorBox, Field, PasswordInput } from "../components/ui";
 import { Logo } from "../components/Logo";
@@ -56,6 +56,15 @@ function AuthLayout({ title, tab, lede, children }: { title: string; tab?: strin
   );
 }
 
+/** Sign in through each provider (the browser goes to it). */
+function ProviderLinks({ providers, primary }: { providers: S["Provider"][]; primary?: boolean }) {
+  return providers.map((p) => (
+    <a key={p.name} className={`btn auth-submit${primary ? " primary" : ""}`} href={`/api/v1/auth/oidc/${p.name}/start`}>
+      Continue with {p.display_name}
+    </a>
+  ));
+}
+
 export function Login() {
   const { setSession } = useSession();
   const nav = useNavigate();
@@ -78,7 +87,9 @@ export function Login() {
   const [busy, setBusy] = useState(false);
   const providers = useProviders();
   const setup = useSetup();
-  const passkeys = !!setup.data?.webauthn && webauthnSupported();
+  // off: the providers alone (a second factor still asked after them)
+  const local = useLocalSignIn();
+  const passkeys = local && !!setup.data?.webauthn && webauthnSupported();
 
   // back to the password: another account, or a challenge that expired
   const restart = (why: string | null = null) => {
@@ -90,7 +101,7 @@ export function Login() {
   };
   // too slow, or used up: the code is not the problem, the password is asked again
   const expired = (err: unknown) => err instanceof ApiError && err.code === "challenge_expired";
-  const EXPIRED = "Your sign-in expired. Enter your password again.";
+  const EXPIRED = local ? "Your sign-in expired. Enter your password again." : "Your sign-in expired. Sign in again.";
 
   useEffect(() => {
     if (!challenge) return;
@@ -154,12 +165,24 @@ export function Login() {
     });
 
   if (setup.data?.needs_setup) {
+    // a provider whose administrators' groups make the first administrator
+    const firstAdmins = setup.data.first_admin_providers;
     return (
       <AuthLayout title="Welcome to Forgust" tab="Welcome" lede="No account exists yet.">
-        <p className="muted">
-          Open the setup link printed in the server log (<code>/setup?token=…</code>) to create the first administrator, or run{" "}
-          <code>forgust admin create-user --admin</code>.
-        </p>
+        <div className="stack">
+          {/* a first administrator's sign-in through a provider that did not work out */}
+          <ErrorBox error={error} />
+          <ProviderLinks providers={firstAdmins} primary />
+          {firstAdmins.length > 0 && (
+            <p className="muted small">
+              The first to sign in must be in one of {firstAdmins.map((p) => p.display_name).join(" or ")}&apos;s administrators&apos; groups.
+            </p>
+          )}
+          <p className="muted">
+            {firstAdmins.length > 0 ? "Or open" : "Open"} the setup link printed in the server log (<code>/setup?token=…</code>) to create the
+            first administrator, or run <code>forgust admin create-user --admin</code>.
+          </p>
+        </div>
       </AuthLayout>
     );
   }
@@ -224,6 +247,15 @@ export function Login() {
               </button>
             )}
           </>
+        ) : !local ? (
+          // the providers alone: their buttons below; none configured, a way back
+          !providers.data?.length &&
+          providers.isSuccess && (
+            <p className="muted">
+              Sign-in here goes through a provider, and none is configured. An administrator turns password sign-in back on with{" "}
+              <code>forgust admin local-sign-in on</code>.
+            </p>
+          )
         ) : (
           <>
             <Field label="Username or email">
@@ -239,7 +271,7 @@ export function Login() {
             </div>
           </>
         )}
-        {(!challenge || codeField) && (
+        {(challenge ? codeField : local) && (
           <button className="btn primary auth-submit" aria-busy={busy} disabled={busy}>
             {challenge ? "Verify" : "Sign in"}
           </button>
@@ -251,19 +283,17 @@ export function Login() {
         )}
         {!challenge && (passkeys || !!providers.data?.length) && (
           <>
-            <div className="auth-or">
-              <span>or</span>
-            </div>
+            {local && (
+              <div className="auth-or">
+                <span>or</span>
+              </div>
+            )}
             {passkeys && (
               <button type="button" className="btn auth-submit" disabled={busy} onClick={passkey}>
                 Sign in with a passkey
               </button>
             )}
-            {providers.data?.map((p) => (
-              <a key={p.name} className="btn auth-submit" href={`/api/v1/auth/oidc/${p.name}/start`}>
-                Continue with {p.display_name}
-              </a>
-            ))}
+            <ProviderLinks providers={providers.data ?? []} primary={!local} />
           </>
         )}
       </form>
@@ -277,6 +307,20 @@ export function Setup() {
   const [params] = useSearchParams();
   const [form, setForm] = useState({ token: params.get("token") ?? "", username: "", email: "", password: "" });
   const [error, setError] = useState<unknown>(null);
+  const [busy, setBusy] = useState(false);
+  const providers = useProviders();
+  // the first administrator through a provider: its account, no password
+  const through = async (name: string) => {
+    setBusy(true);
+    setError(null);
+    try {
+      const { url } = await api.post<S["LinkStart"]>(`/setup/oidc/${name}`, { token: form.token });
+      window.location.assign(url);
+    } catch (err) {
+      setError(err);
+      setBusy(false);
+    }
+  };
   const submit = async (e: FormEvent) => {
     e.preventDefault();
     try {
@@ -304,7 +348,21 @@ export function Setup() {
         <Field label="Password" hint="At least 8 characters">
           <PasswordInput id="new-password" name="password" autoComplete="new-password" value={form.password} onChange={set("password")} />
         </Field>
-        <button className="btn primary auth-submit">Create administrator</button>
+        <button className="btn primary auth-submit" disabled={busy}>
+          Create administrator
+        </button>
+        {!!providers.data?.length && (
+          <>
+            <div className="auth-or">
+              <span>or, without a password</span>
+            </div>
+            {providers.data.map((p) => (
+              <button key={p.name} type="button" className="btn auth-submit" aria-busy={busy} disabled={busy || !form.token} onClick={() => through(p.name)}>
+                Continue with {p.display_name}
+              </button>
+            ))}
+          </>
+        )}
       </form>
     </AuthLayout>
   );

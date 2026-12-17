@@ -18,6 +18,7 @@ import { cancelled, createCredential, webauthnSupported } from "../api/webauthn"
 import { profilePage } from "./profilePages";
 import { useTopOnSwitch } from "../shell/scroll";
 import { usePageTitle } from "../shell/title";
+import { useLocalSignIn } from "../prefetch";
 import { Ban, CircleCheck, Link2, ShieldCheck, ShieldOff, Unlink } from "lucide-react";
 
 /** Where you are signed in: each browser, and signing one out. */
@@ -528,30 +529,34 @@ function Security() {
     await queryClient.invalidateQueries({ queryKey: ["recovery_codes"] });
   };
   const { run, msg, error } = useFormRun();
+  const localSignIn = useLocalSignIn();
   return (
     <div className="settings-page">
       <ErrorBox error={error} />
       {msg && <div className="alert ok">{msg}</div>}
-      <Section title="Password" description="Used to sign in with a username and password.">
-        <form
-          className="stack"
-          onSubmit={run(async () => {
-            await api.put("/user/password", { current, new: next });
-            setCurrent("");
-            setNext("");
-          }, "Password changed.")}
-        >
-          <Field label="Current password">
-            <input type="password" value={current} onChange={(e) => setCurrent(e.target.value)} />
-          </Field>
-          <Field label="New password" hint="At least 8 characters">
-            <input type="password" value={next} onChange={(e) => setNext(e.target.value)} />
-          </Field>
-          <div>
-            <button className="btn primary">Change password</button>
-          </div>
-        </form>
-      </Section>
+      {/* off: people sign in through the providers alone */}
+      {localSignIn && (
+        <Section title="Password" description="Used to sign in with a username and password.">
+          <form
+            className="stack"
+            onSubmit={run(async () => {
+              await api.put("/user/password", { current, new: next });
+              setCurrent("");
+              setNext("");
+            }, "Password changed.")}
+          >
+            <Field label="Current password">
+              <input type="password" value={current} onChange={(e) => setCurrent(e.target.value)} />
+            </Field>
+            <Field label="New password" hint="At least 8 characters">
+              <input type="password" value={next} onChange={(e) => setNext(e.target.value)} />
+            </Field>
+            <div>
+              <button className="btn primary">Change password</button>
+            </div>
+          </form>
+        </Section>
+      )}
       <Section
         title={
           <>
@@ -663,9 +668,11 @@ function Security() {
           )}
         </div>
       </Section>
-      <Section title="Passkeys" description="Sign in with your fingerprint, face or device PIN instead of your password. A passkey stays on your device or in your password manager.">
-        <WebauthnCard kind="passkey" onCodes={setCodes} onChange={refresh} />
-      </Section>
+      {localSignIn && (
+        <Section title="Passkeys" description="Sign in with your fingerprint, face or device PIN instead of your password. A passkey stays on your device or in your password manager.">
+          <WebauthnCard kind="passkey" onCodes={setCodes} onChange={refresh} />
+        </Section>
+      )}
       <SignInProviders />
     </div>
   );

@@ -155,7 +155,12 @@ impl Reauthed {
 
 async fn reauth(state: &AppState, jar: &axum_extra::extract::CookieJar, ip: ClientIp, user_id: i64, password: &str) -> ApiResult<Reauthed> {
     reauth_allowed(state, ip, user_id).await?;
-    match forgust_db::users::password_hash(&state.db, user_id).await? {
+    // with password sign-in off, a password proves nothing more: a recent sign-in does
+    let hash = match forgust_db::settings::local_sign_in(&state.db).await? {
+        true => forgust_db::users::password_hash(&state.db, user_id).await?,
+        false => None,
+    };
+    match hash {
         Some(hash) => {
             if !crypto::check_password(password, Some(hash)).await {
                 state.login_failures.allow(&format!("acct|{user_id}"));
@@ -186,6 +191,7 @@ pub async fn change_password(
     Json(req): Json<ChangePassword>,
 ) -> ApiResult<Json<Value>> {
     require_interactive(&u, &p)?;
+    crate::api::auth::require_local_sign_in(&state).await?;
     let reauthed = reauth(&state, &jar, ip, u.id, &req.current).await.map_err(|e| match e {
         ApiError::Forbidden(m) if m == "password is wrong" => ApiError::forbidden("current password is wrong"),
         e => e,
@@ -319,7 +325,7 @@ pub async fn link_identity(
         return Err(ApiError::NotFound);
     }
     let reauthed = reauth(&state, &jar, ip, u.id, &req.password).await?;
-    let (url, login_state) = crate::auth::oidc::start(&state, &name, Some(u.id)).await?;
+    let (url, login_state) = crate::auth::oidc::start(&state, &name, crate::auth::oidc::Purpose::Link(u.id)).await?;
     reauthed.spend(&state).await?;
     Ok((jar.add(crate::auth::oidc::state_cookie(&state, login_state)), Json(LinkStart { url })))
 }
@@ -342,9 +348,13 @@ pub async fn unlink_identity(
     if !linked.iter().any(|i| i.provider == name) {
         return Err(ApiError::NotFound);
     }
-    let other_way_in = forgust_db::users::password_hash(&state.db, u.id).await?.is_some() || linked.iter().any(|i| i.provider != name);
-    if !other_way_in {
-        return Err(ApiError::forbidden("this is the only way into your account: set a password first"));
+    let local = forgust_db::settings::local_sign_in(&state.db).await?;
+    let password = local && forgust_db::users::password_hash(&state.db, u.id).await?.is_some();
+    if !password && !linked.iter().any(|i| i.provider != name) {
+        return Err(ApiError::forbidden(match local {
+            true => "this is the only way into your account: set a password first",
+            false => "this is the only way into your account: link another provider first",
+        }));
     }
     forgust_db::users::remove_identities(&state.db, u.id, &name).await?;
     reauthed.spend(&state).await?;
@@ -776,6 +786,10 @@ pub async fn webauthn_register_start(
 ) -> ApiResult<Json<WebauthnRegistration>> {
     require_interactive(&u, &p)?;
     require_confirmed(&state, &u)?;
+    // a passkey only signs in, and it would not; a security key still serves as a second factor
+    if matches!(req.kind, CredentialKind::Passkey) {
+        crate::api::auth::require_local_sign_in(&state).await?;
+    }
     let rp = webauthn::of(&state)?;
     let reauthed = reauth(&state, &jar, ip, u.id, &req.password).await?;
     let exclude = forgust_db::webauthn::credential_ids(&state.db, u.id).await?;

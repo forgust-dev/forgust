@@ -120,7 +120,7 @@ pub const EVENTS: &[EventType] = &[
         &["client", "client_id", "scopes"],
         "The user let an OAuth application (an MCP client) act for them.",
     ),
-    e("first_admin_created", SIGN_IN, U, &[], "The first administrator was created at setup."),
+    e("first_admin_created", SIGN_IN, U, &["provider"], "The first administrator was created at setup (through `provider`, when given)."),
     // accounts and credentials
     e("password_changed", ACCOUNT, U, &[], "The user changed their password."),
     e("password_reset_requested", ACCOUNT, U, &[], "A password reset email was asked for."),

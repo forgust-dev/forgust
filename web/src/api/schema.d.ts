@@ -5084,6 +5084,27 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/setup/oidc/{name}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Start creating the first administrator through a provider (only while
+         *     there are no users, with the setup token): its sign-in makes the account,
+         *     an administrator without a password.
+         */
+        post: operations["setup_through_provider"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/unsubscribe/{user_id}/{project_id}/{sig}": {
         parameters: {
             query?: never;
@@ -8358,6 +8379,12 @@ export interface components {
              *     publish, for their Install card.
              */
             install_card_enabled: boolean;
+            /**
+             * @description Sign-in with a password or a passkey (and what goes with a password:
+             *     sign-up, reset links, git over HTTP with one). Off: through the
+             *     providers alone; a second factor still applies.
+             */
+            local_sign_in: boolean;
             /** @description The MCP server's code mode: scripts an assistant writes, run in a sandbox. */
             mcp_code_mode: boolean;
             /** @description The MCP server answers. */
@@ -11084,6 +11111,17 @@ export interface components {
              *     notifications). Without it, nothing should promise or wait for one.
              */
             email_enabled: boolean;
+            /**
+             * @description While no account exists: the providers whose administrators' groups
+             *     make the first administrator (`auto_create` and `admin_groups`), offered
+             *     on the welcome page.
+             */
+            first_admin_providers: components["schemas"]["Provider"][];
+            /**
+             * @description Password and passkey sign-in are on; off, the sign-in page offers the
+             *     providers alone.
+             */
+            local_sign_in: boolean;
             needs_setup: boolean;
             version?: string | null;
             /**
@@ -11091,6 +11129,10 @@ export interface components {
              *     page offers passkeys.
              */
             webauthn: boolean;
+        };
+        SetupThroughProvider: {
+            /** @description The one-time token printed in the server log on first start. */
+            token: string;
         };
         SeverityCount: {
             /** Format: int64 */
@@ -11586,6 +11628,11 @@ export interface components {
             auto_confirm_emails?: boolean | null;
             default_branch_name: string;
             install_card_enabled?: boolean | null;
+            /**
+             * @description Sign-in with a password or a passkey. Off only while an administrator
+             *     signs in through a provider; `forgust admin local-sign-in on` turns it back on.
+             */
+            local_sign_in?: boolean | null;
             mcp_code_mode?: boolean | null;
             mcp_enabled?: boolean | null;
             /**
@@ -19543,6 +19590,29 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["LoginResponse"];
+                };
+            };
+        };
+    };
+    setup_through_provider: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SetupThroughProvider"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LinkStart"];
                 };
             };
         };
