@@ -329,7 +329,7 @@ fn map_by(s: &Snapshot, cache: &mut Caches, by_code: bool) -> anyhow::Result<Rep
     for p in &pending {
         let from = p.from.as_str();
         match &p.to {
-            To::Within(path) | To::Built { path, .. } if p.kind == LinkKind::Builds => copies.entry(from).or_default().push(path),
+            To::Built { path, .. } => copies.entry(from).or_default().push(path),
             To::Within(path) => made.entry(from).or_default().extend(places.at(path, false)),
             To::Around { dir, .. } => made.entry(from).or_default().extend(places.holder(dir, false).map(|(i, _)| i)),
             _ => {}
@@ -478,8 +478,8 @@ fn deploys(k: Kind) -> bool {
 /// Whose a path is: the blocks, with the files each is made of.
 struct Places<'a> {
     blocks: &'a [Block],
-    /// What each is made of: the code of what holds some; else every file (a site's pages, a
-    /// chart's).
+    /// What each is made of, in order: the code of what holds some; else every file (a site's
+    /// pages, a chart's).
     files: Vec<Vec<&'a str>>,
 }
 
@@ -488,7 +488,9 @@ impl<'a> Places<'a> {
         let code = |f: &&str| lang::of(f).is_some_and(|l| lang::family(l).is_some());
         let its = |(b, files): (&Block, &Vec<&'a str>)| {
             let its: Vec<&str> = if b.kind.is_code() { files.iter().copied().filter(code).collect() } else { Vec::new() };
-            if its.is_empty() { files.clone() } else { its }
+            let mut its = if its.is_empty() { files.clone() } else { its };
+            its.sort_unstable();
+            its
         };
         Self { blocks, files: blocks.iter().zip(files).map(its).collect() }
     }
@@ -520,7 +522,7 @@ impl<'a> Places<'a> {
         let its = if b.kind.is_package() && b.manifests.iter().any(is) {
             b.roots.contains(&detect::dir_of(path))
         } else {
-            root == path || self.files[i].iter().any(|f| holds(path, f))
+            root == path || detect::any_at(&self.files[i], path)
         };
         its.then_some(i)
     }
@@ -630,16 +632,7 @@ impl Index {
     }
 
     fn of(&self, path: &str) -> Option<usize> {
-        let mut cur = path;
-        loop {
-            if let Some(i) = self.0.get(cur) {
-                return Some(*i);
-            }
-            match cur.rsplit_once('/') {
-                Some((up, _)) => cur = up,
-                None => return self.0.get(".").copied(),
-            }
-        }
+        above(path).find_map(|at| self.0.get(at)).copied()
     }
 }
 

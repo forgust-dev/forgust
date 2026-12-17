@@ -5,7 +5,7 @@ use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
 use super::{Ctx, Draft, To, dir_of, file_name, join, literal_prefix, slug};
-use crate::model::{Certainty, Kind, LinkKind, depth, holds};
+use crate::model::{Certainty, Kind, LinkKind, above, depth, holds};
 
 /// Whether a file is a Dockerfile, by its name. `Dockerfile.dockerignore` is none: it is the
 /// ignore file of the Dockerfile beside it.
@@ -71,10 +71,9 @@ pub(super) fn detect(cx: &mut Ctx) {
         let mut seen = HashSet::new();
         let copied = steps.iter().flat_map(|(instruction, args)| sources(instruction, args)).filter(|src| seen.insert(src.clone()));
         // where each is: in the Dockerfile's folder, else the nearest above that has it
-        let above: Vec<String> = std::iter::successors(Some(dir.clone()), |d| (d != ".").then(|| dir_of(d))).take(ABOVE).collect();
         let place = |src: String| {
             let at = literal_prefix(&src);
-            let found = (above.iter().enumerate()).map(|(up, from)| (up, join(from, &at))).find(|(_, path)| cx.any_at(path));
+            let found = above(&dir).take(ABOVE).enumerate().map(|(up, from)| (up, join(from, &at))).find(|(_, path)| cx.any_at(path));
             (src, at, found)
         };
         let copied: Vec<_> = copied.map(place).collect();
@@ -90,7 +89,6 @@ pub(super) fn detect(cx: &mut Ctx) {
         for (src, _, found) in copied {
             let to = match found {
                 _ if from_above && whole(&src) => To::Around { dir: dir.clone(), names: built.clone() },
-                Some((_, path)) if built.is_empty() => To::Within(path),
                 Some((_, path)) => To::Built { path, names: built.clone() },
                 None => continue,
             };

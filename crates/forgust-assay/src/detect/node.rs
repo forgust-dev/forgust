@@ -61,10 +61,7 @@ pub(super) fn detect(cx: &mut Ctx) {
             || cx.exists(&join(&dir, "lerna.json"));
         let published = pkg.get("private").and_then(Value::as_bool) == Some(false);
         let key = format!("node:{dir}");
-        let mut d = match pkg.get("name").and_then(Value::as_str) {
-            Some(name) => Draft::new(key.clone(), name, Kind::Node),
-            None => Draft::unnamed(key.clone(), cx, &dir, Kind::Node),
-        };
+        let mut d = Draft::package(key.clone(), pkg.get("name").and_then(Value::as_str), cx, &dir, Kind::Node);
         d.roots.push(dir);
         d.manifests.push(path.to_string());
         d.package = Some(d.name.clone());

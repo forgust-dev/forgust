@@ -9,9 +9,9 @@
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 
-use super::{Ctx, Draft, PLAIN_NAMES, dir_of, file_name, join, slug};
+use super::{Ctx, Draft, PLAIN_NAMES, dir_of, file_name, join, slug, telling};
 use crate::lang;
-use crate::model::{Block, Kind, Language, depth, holds};
+use crate::model::{Block, Kind, Language, above, depth, holds};
 
 /// Folders beside the code, wherever they are: its tests, its samples, others' code.
 #[rustfmt::skip]
@@ -202,7 +202,7 @@ pub(crate) fn languages(files: &[&str], b: &Block, shared: Shared) -> Vec<Langua
     let is_first = |l: &str| first.is_some() && lang::family(l) == first;
     let tests = !code.keys().any(|l| is_first(l));
     let group = |l: &str| match l {
-        "Markdown" | "JSON" | "YAML" | "TOML" => 3,
+        _ if lang::is_prose(l) => 3,
         _ if !b.kind.is_code() || is_first(l) => 0,
         _ => 1 + u8::from(lang::family(l).is_none()),
     };
@@ -222,7 +222,7 @@ pub(crate) fn languages(files: &[&str], b: &Block, shared: Shared) -> Vec<Langua
 pub(crate) fn written_in(languages: &[Language]) -> Option<&str> {
     let coded = |l: &Language| lang::family(&l.name).is_some();
     let any = languages.iter().any(coded);
-    let counts = |l: &&Language| if any { coded(l) } else { !matches!(l.name.as_str(), "Markdown" | "JSON" | "YAML" | "TOML") };
+    let counts = |l: &&Language| if any { coded(l) } else { !lang::is_prose(&l.name) };
     let all: usize = languages.iter().filter(counts).map(|l| l.files).sum();
     languages.first().filter(counts).filter(|l| l.files * 2 >= all).map(|l| l.name.as_str())
 }
@@ -306,10 +306,7 @@ impl Homes {
         // a folder an image is built in, that no package holds: a service with no manifest read here
         let services = all.len();
         for f in cx.files.iter().filter(|f| matches!(file_name(f), "Dockerfile" | "Containerfile")) {
-            let mut dir = dir_of(f);
-            while PLAIN_NAMES.contains(&file_name(&dir)) {
-                dir = dir_of(&dir);
-            }
+            let dir = telling(&dir_of(f));
             if dir != "." && place(&dir) == Place::Code && climb(&at, &dir).0 == "." {
                 at.insert(dir.clone(), Some(all.len()));
                 all.push(Home::at(&dir));
@@ -377,16 +374,7 @@ impl Homes {
 
 /// The nearest folder above `dir`, or itself, that is a home or another block's.
 fn climb<'a>(at: &At, dir: &'a str) -> (&'a str, Option<usize>) {
-    let mut cur = dir;
-    loop {
-        if let Some(home) = at.get(cur) {
-            return (cur, *home);
-        }
-        match cur.rsplit_once('/') {
-            Some((up, _)) => cur = up,
-            None => return (".", at["."]),
-        }
-    }
+    above(dir).find_map(|d| at.get(d).map(|home| (d, *home))).unwrap_or((".", None))
 }
 
 /// The files of code of each home, by folder and family; those beside it are counted on the homes.

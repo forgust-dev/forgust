@@ -18,7 +18,7 @@ mod pulumi;
 mod python;
 mod terraform;
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::rc::Rc;
 
 use serde_json::Value;
@@ -74,10 +74,13 @@ impl Draft {
         }
     }
 
-    /// A package whose manifest gives no name: its folder's is its id, and what it is called unless
-    /// it says nothing.
-    fn unnamed(key: String, cx: &Ctx, dir: &str, kind: Kind) -> Self {
-        Self { name: cx.name_of(dir), ..Self::new(key, &cx.folder_name(dir), kind) }
+    /// A package, named as its manifest says; without a name there, its folder's is its id, and what
+    /// it is called unless it says nothing.
+    fn package(key: String, name: Option<&str>, cx: &Ctx, dir: &str, kind: Kind) -> Self {
+        match name {
+            Some(name) => Self::new(key, name, kind),
+            None => Self { name: cx.name_of(dir), ..Self::new(key, &cx.folder_name(dir), kind) },
+        }
     }
 
     /// Whether the manifests alone do not tell it: the code at the top of a workspace, or with no
@@ -138,7 +141,6 @@ pub(crate) struct Ctx<'a> {
     pub files: &'a [String],
     /// The text of the files [`reads`] picks out.
     texts: &'a HashMap<String, String>,
-    set: HashSet<&'a str>,
     /// In order: a folder's follow each other.
     sorted: Vec<&'a str>,
     pub drafts: Vec<Draft>,
@@ -157,7 +159,6 @@ impl<'a> Ctx<'a> {
             name,
             files,
             texts,
-            set: files.iter().map(String::as_str).collect(),
             sorted,
             drafts: Vec::new(),
             parts: Vec::new(),
@@ -173,7 +174,7 @@ impl<'a> Ctx<'a> {
     }
 
     pub fn exists(&self, path: &str) -> bool {
-        self.set.contains(path)
+        self.sorted.binary_search(&path).is_ok()
     }
 
     /// A folder's name; the repository's own for its top.
@@ -185,21 +186,14 @@ impl<'a> Ctx<'a> {
         }
     }
 
-    /// What to name the block of a folder: the folder's name, or the one's above when it says
-    /// nothing (`src`).
+    /// What to name the block of a folder: the name of the one that has one ([`telling`]).
     pub fn name_of(&self, dir: &str) -> String {
-        let mut dir = dir.to_string();
-        while PLAIN_NAMES.contains(&file_name(&dir)) {
-            dir = dir_of(&dir);
-        }
-        self.folder_name(&dir)
+        self.folder_name(&telling(dir))
     }
 
     /// Whether some file is at `path` or under it.
     pub fn any_at(&self, path: &str) -> bool {
-        let under = format!("{path}/");
-        let first = self.sorted.partition_point(|f| *f < under.as_str());
-        path == "." || self.exists(path) || self.sorted.get(first).is_some_and(|f| f.starts_with(&under))
+        any_at(&self.sorted, path)
     }
 
     /// A file's text; one that could not be read is a warning.
@@ -237,6 +231,22 @@ impl<'a> Ctx<'a> {
     pub fn link(&mut self, from: &str, to: To, kind: LinkKind, certainty: Certainty, via: &str) {
         self.pending.push(Pending { from: from.to_string(), to, kind, certainty, via: via.to_string() });
     }
+}
+
+/// `dir`, or the first folder above it whose name says what it holds: not `src`.
+pub(crate) fn telling(dir: &str) -> String {
+    let mut dir = dir.to_string();
+    while PLAIN_NAMES.contains(&file_name(&dir)) {
+        dir = dir_of(&dir);
+    }
+    dir
+}
+
+/// Whether one of these files, which are in order, is at `path` or under it.
+pub(crate) fn any_at(files: &[&str], path: &str) -> bool {
+    let first = |from: &str| files.get(files.partition_point(|f| *f < from));
+    let under = format!("{path}/");
+    path == "." || first(path) == Some(&path) || first(&under).is_some_and(|f| f.starts_with(&under))
 }
 
 /// Whether a detector reads this file's text: a manifest (and a pnpm workspace's, which may list

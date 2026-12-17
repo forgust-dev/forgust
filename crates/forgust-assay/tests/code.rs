@@ -243,3 +243,60 @@ fn the_manifests_alone_are_mapped_for_the_packages() {
     assert_eq!(said(&map).len(), 3);
     assert_eq!(manifests(&map), ["package.json", "pyproject.toml", "go.mod"]);
 }
+
+/// A forge keeps the maps it made, and makes them again when the engine's number goes up
+/// ([`forgust_assay::ENGINE`]): when this one changes, the number goes up with it.
+#[test]
+fn another_map_needs_another_engine() {
+    let texts = [
+        ("go.mod", "module example.com/shop\n"),
+        ("package.json", r#"{"name": "shop", "dependencies": {"vue": "3", "@shop/kit": "1"}}"#),
+        ("packages/kit/package.json", r#"{"name": "@shop/kit"}"#),
+        ("pyproject.toml", "[project]\nname = \"shop\"\n"),
+        ("tools/lint.py", ""),
+        ("worker/Cargo.toml", "[package]\nname = \"worker\"\n\n[dependencies]\nqueue = { path = \"../queue\" }\n"),
+        ("queue/Cargo.toml", "[package]\nname = \"queue\"\n"),
+        ("Dockerfile", "FROM golang\nCOPY . .\n"),
+        ("worker/Dockerfile", "FROM rust\nCOPY worker worker\nCOPY queue queue\n"),
+        ("compose.yml", "services:\n  web:\n    build: .\n    depends_on: [db]\n  db:\n    image: postgres:18\n"),
+        ("e2e/compose.yml", "services:\n  browser:\n    image: chrome\n"),
+        ("deploy/chart/Chart.yaml", "name: shop\n"),
+        ("deploy/chart/values.yaml", "image: registry.example.com/shop/worker:1\n"),
+        ("docs/index.md", ""),
+    ];
+    let others = [
+        code(20, "go", &["server", "server/cart"]),
+        code(9, "ts", &["web_src/js", "packages/kit/src"]),
+        code(6, "rs", &["worker/src", "queue/src", "worker/tests"]),
+        code(8, "dart", &["mobile/lib"]),
+        code(3, "sql", &["migrations"]),
+    ];
+    let map = map("shop", &texts, &others.concat());
+    let blocks = map.blocks.iter().map(|b| format!("{} {:?} {}", b.id, b.kind, b.roots.join(" ")));
+    let told: Vec<String> = [format!("engine {}", forgust_assay::ENGINE)].into_iter().chain(blocks).chain(links(&map)).collect();
+    let made = [
+        "engine 1",
+        "queue Rust queue",
+        "worker Rust worker",
+        "shop Node web_src package.json",
+        "shop-kit Node packages/kit",
+        "shop-go Go .",
+        "mobile Code mobile",
+        "migrations Migrations migrations",
+        "image Docker Dockerfile",
+        "image-worker Docker worker/Dockerfile",
+        "db Service ",
+        "web Service ",
+        "shop-helm Helm deploy/chart",
+        "docs Docs docs",
+        "image Builds shop-go",
+        "image-worker Builds queue",
+        "image-worker Builds worker",
+        "shop Uses shop-kit",
+        "shop-helm Runs image-worker",
+        "web DependsOn db",
+        "web Runs image",
+        "worker Uses queue",
+    ];
+    assert_eq!(told, made, "raise ENGINE with what changes here");
+}
