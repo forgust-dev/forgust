@@ -644,7 +644,7 @@ export function PipelinePage({ ctx, iid }: { ctx: Ctx; iid: number }) {
   const waiting = useWaiting(useQuery(brokenBy(ctx.p.id, iid)));
   usePageTitle(`Pipeline #${iid}`);
   return (
-    <Q q={{ isLoading: q.isLoading || waiting, error: q.error, data: q.data }}>
+    <Q q={q} hold={waiting}>
       {(p) => {
         const live = p.jobs.filter((j) => !j.retried);
         const retried = p.jobs.filter((j) => j.retried);

@@ -98,9 +98,14 @@ pub fn family(language: &str) -> Option<&str> {
         "Shell" | "Nix" | "HTML" | "CSS" | "SCSS" | "Less" | "TeX" | "SQL" | "HCL" | "Dockerfile" | "Makefile" | "Protocol Buffers" => {
             return None;
         }
-        "Markdown" | "JSON" | "YAML" | "TOML" => return None,
+        other if is_prose(other) => return None,
         other => other,
     })
+}
+
+/// Prose and data, which come with anything and tell nothing of what it is made of.
+pub fn is_prose(language: &str) -> bool {
+    matches!(language, "Markdown" | "JSON" | "YAML" | "TOML")
 }
 
 /// What a repository with no code of the [`family`] kinds is made of: scripts, pages, a document.

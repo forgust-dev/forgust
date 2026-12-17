@@ -7,7 +7,7 @@ import { fetchers, keys } from "../../prefetch";
 import { awaiting, CopyField, NotFound, Q, Spinner, useLate, useWaiting } from "../../components/ui";
 import { CodeNav } from "./CodeNav";
 import { KeepNav, useSetNav } from "../../shell/nav";
-import { useCiLive } from "../../shell/live";
+import { useCiLive, useMapLive } from "../../shell/live";
 import { READ_WITHOUT_CODE } from "../../shell/navItems";
 import { Blob, FolderAside, FolderView, useBranches, useResolved } from "./Code";
 import { useFilesTree } from "./filesTree";
@@ -198,8 +198,10 @@ function ReleaseRoute({ ctx, more }: { ctx: Ctx; more: string[] }) {
 
 export function ProjectPage({ id, fullPath, rest }: { id: number; fullPath: string; rest: string }) {
   const q = useQuery({ queryKey: keys.project(id), queryFn: () => fetchers.project(id) });
-  // every page of the project follows its CI: what CI feeds refreshes as jobs end
+  // every page of the project follows its CI and its Smart View: what they feed refreshes as jobs
+  // end, and as maps come in
   useCiLive(id);
+  useMapLive(id);
   const [gitRef, setRef] = useState<string | undefined>();
   const top = rest.split("/")[0];
   // the Smart View's graph takes the room a wide screen has; the web IDE, the whole window

@@ -52,7 +52,7 @@ import { AS_TYPED, Avatar, Empty, ListHead, Q, Spinner, UserLink, awaiting, useW
 import { Select } from "../../components/controls";
 import { percent } from "../../components/numbers";
 import { fetchers, keys } from "../../prefetch";
-import { useProjectEvents } from "../../shell/live";
+import { readPref, writePref } from "../../shell/theme";
 import { useAct } from "../../shell/toast";
 import { useNarrow } from "../../shell/media";
 import { useSession } from "../../session";
@@ -188,15 +188,6 @@ export function SmartView({ ctx }: { ctx: Ctx }) {
     staleTime: 30_000,
     // a commit is being mapped: its map comes in when it is done
     refetchInterval: (query) => (query.state.data?.view.run?.state === "pending" ? 4000 : false),
-  });
-  // the server says the map changed (a commit started being mapped, its map was kept, or it
-  // could not be): read it again, though the page was shown before it started
-  const qc = useQueryClient();
-  useProjectEvents(ctx.p.id, (ev) => {
-    if (ev.type !== "smart_view") return;
-    void qc.invalidateQueries({ queryKey: ["map", ctx.p.id] });
-    void qc.invalidateQueries({ queryKey: ["map-ci", ctx.p.id] });
-    void qc.invalidateQueries({ queryKey: ["map-broken", ctx.p.id] });
   });
   // a merge request over it, asked for with the map: all come in at once, and live (an approval takes
   // an alert away); one that cannot be read leaves the map as it is
@@ -632,12 +623,12 @@ function MapView({ ctx, gitRef, map, lay, found, words, broken: now, mr, over }:
   // a phone's list keeps only the blocks found, else those a merge request does something to
   const marked = !found && on?.marks.size ? on.marks : null;
   const shown = (b: Block) => (found ? found.includes(b.id) : !marked || marked.has(b.id));
-  // the blocks linked to none, under the canvas: over a merge request, those it is about (the one
-  // whose last link it takes away too)
-  const loose = lay.loose.filter((id) => !!found || !about || about.has(id));
   // what is broken comes first where the canvas, which opens on it, does not show it: on a phone's
   // list, and among the blocks linked to none
   const first = found ? [] : [...broken.keys()].filter((id) => list || lay.loose.includes(id));
+  // the others linked to none, under the canvas: over a merge request, those it is about (the one
+  // whose last link it takes away too)
+  const loose = lay.loose.filter((id) => !first.includes(id) && (!!found || !about || about.has(id)));
   const alone = map.blocks.filter(solo).length;
   // a phone's list: what each needs, what uses it and what holds it, since no line shows it
   const counts = (id: string) => {
@@ -743,10 +734,10 @@ function MapView({ ctx, gitRef, map, lay, found, words, broken: now, mr, over }:
                       )
                     );
                   })
-                : loose.length > first.length && (
+                : loose.length > 0 && (
                     <section className="smart-group" aria-label="Not linked to other blocks">
                       <h2>Not linked to other blocks</h2>
-                      <div className="smart-grid">{loose.filter((id) => !first.includes(id)).map((id) => card(byId.get(id)!))}</div>
+                      <div className="smart-grid">{loose.map((id) => card(byId.get(id)!))}</div>
                     </section>
                   )}
               <Notes ctx={ctx} gitRef={gitRef} map={map} checks={checks.data} over={!!over} />
@@ -1755,16 +1746,11 @@ function useLastVisit(projectId: number, h: S["MapHistory"] | undefined): Chapte
   const [unseen, setUnseen] = useState<Chapter[] | null>(null);
   useEffect(() => {
     if (unseen || !h?.head || !h.chapters.length) return;
-    const key = `forgust.smart-view.seen.${projectId}`;
+    const key = `smart-view.seen.${projectId}`;
     const latest = h.chapters[h.chapters.length - 1];
-    let was: Seen | null = null;
-    try {
-      const kept: unknown = JSON.parse(localStorage.getItem(key) ?? "null");
-      if (kept && typeof kept === "object" && "head" in kept) was = kept as Seen;
-    } catch {
-      // no storage here, or what an older version kept: a first visit
-    }
-    if (!was || was.head === h.head) setUnseen([]);
+    const was = readPref<Seen | null>(key, null);
+    // nothing kept, or what an older version did: a first visit
+    if (!was?.head || was.head === h.head) setUnseen([]);
     else {
       const { last, at } = was;
       const seen = h.chapters.findIndex((c) => c.commit === last);
@@ -1772,11 +1758,7 @@ function useLastVisit(projectId: number, h: S["MapHistory"] | undefined): Chapte
       // came after it, by when it came
       setUnseen(seen >= 0 ? h.chapters.slice(seen + 1) : h.chapters.filter((c) => Date.parse(c.at) > Date.parse(at)));
     }
-    try {
-      localStorage.setItem(key, JSON.stringify({ head: h.head, last: latest.commit, at: latest.at } satisfies Seen));
-    } catch {
-      // not kept: said again next time
-    }
+    writePref<Seen>(key, { head: h.head, last: latest.commit, at: latest.at });
   }, [unseen, h, projectId]);
   return unseen;
 }
@@ -2668,6 +2650,9 @@ type Plan = {
 };
 
 const elk = new ELK();
+/** The last graph laid out: a map read again has it most of the time, and a large one takes seconds,
+ *  the page frozen. */
+let lastPlan: Plan | undefined;
 
 /** In layers from left to right, what needs the rest first; a block holding others laid out with
  *  what it holds, its card on top. */
@@ -2720,6 +2705,7 @@ async function plan(map: S["RepoMap"]): Promise<Plan> {
   const id = JSON.stringify([[...inGraph].sort(), drawn.map((e) => [e.from, e.to, e.kind]), [...inside]]);
   const empty: Plan = { id, edges, drawn, graph: [], order: [], loose, holders, at: new Map(), width: 0, height: 0 };
   if (!inGraph.size) return empty;
+  if (lastPlan?.id === id) return { ...lastPlan, edges, drawn, loose };
 
   // the blocks in ELK's tree: each inside the one holding it
   const held = new Map<string, string[]>();
@@ -2782,5 +2768,5 @@ async function plan(map: S["RepoMap"]): Promise<Plan> {
     return { x: o.x + p.x, y: o.y + p.y };
   };
   const order = [...graph].sort((a, b) => abs(a).x - abs(b).x || abs(a).y - abs(b).y);
-  return { ...empty, graph, order, at, width: done.width ?? 0, height: done.height ?? 0 };
+  return (lastPlan = { ...empty, graph, order, at, width: done.width ?? 0, height: done.height ?? 0 });
 }

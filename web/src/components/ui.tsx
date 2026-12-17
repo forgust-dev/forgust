@@ -122,9 +122,10 @@ export function useLate(on: boolean) {
   return on && late;
 }
 
-/** Loading / error / content in one place for queries. */
-export function Q<T>({ q, children }: { q: { isLoading: boolean; error: unknown; data: T | undefined }; children: (d: T) => ReactNode }) {
-  if (q.isLoading) return <Spinner />;
+/** Loading / error / content in one place for queries. `hold`: something that comes in with it is
+ *  still on its way. */
+export function Q<T>({ q, hold, children }: { q: { isLoading: boolean; error: unknown; data: T | undefined }; hold?: boolean; children: (d: T) => ReactNode }) {
+  if (q.isLoading || hold) return <Spinner />;
   if (q.error) {
     if (q.error instanceof ApiError && q.error.status === 404) return <NotFound />;
     return <ErrorBox error={q.error} />;

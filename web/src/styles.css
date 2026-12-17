@@ -5704,9 +5704,6 @@ kbd {
 /* the parts that are broken (project/broken.tsx): what fails, and who to ask, a line each */
 .broken-card {
   border: 2px solid var(--danger);
-  border-radius: var(--radius-lg);
-  background: var(--bg);
-  box-shadow: var(--shadow);
 }
 .broken-row {
   display: flex;

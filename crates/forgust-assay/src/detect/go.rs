@@ -31,10 +31,8 @@ pub(super) fn detect(cx: &mut Ctx) {
         let cmd = join(&dir, "cmd");
         let main = cx.exists(&join(&dir, "main.go")) || cx.files.iter().any(|f| holds(&cmd, f));
         let key = format!("go:{dir}");
-        let mut d = match &module {
-            Some(m) => Draft::new(key, m.rsplit('/').next().unwrap_or(m), Kind::Go),
-            None => Draft::unnamed(key, cx, &dir, Kind::Go),
-        };
+        let last = module.as_deref().map(|m| m.rsplit('/').next().unwrap_or(m));
+        let mut d = Draft::package(key, last, cx, &dir, Kind::Go);
         if let Some(name) = module.as_deref().and_then(named) {
             d.name = name.to_string();
         }

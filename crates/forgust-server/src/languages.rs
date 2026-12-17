@@ -75,6 +75,7 @@ const MORE: &[(&str, &str)] = &[
     ("Jupyter Notebook", "#da5b0b"),
     ("Less", "#1d365d"),
     ("Luau", "#00a2ff"),
+    ("MATLAB", "#e16737"),
     ("Nim", "#ffc200"),
     ("Objective-C", "#438eff"),
     ("Objective-C++", "#6866fb"),

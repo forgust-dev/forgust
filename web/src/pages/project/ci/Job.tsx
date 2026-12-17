@@ -402,7 +402,7 @@ export function JobPage({ ctx, jobId }: { ctx: Ctx; jobId: number }) {
     }
   };
   return (
-    <Q q={{ isLoading: q.isLoading || waiting, error: q.error, data: q.data }}>
+    <Q q={q} hold={waiting}>
       {(j) => {
         const live = isActive(j.status);
         // the log under the job's own header: another job's, while this one's start comes, says it loads

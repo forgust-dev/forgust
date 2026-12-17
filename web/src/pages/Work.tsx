@@ -3,7 +3,7 @@ import { Link } from "react-router-dom";
 import { useQueries, useQuery, useQueryClient } from "@tanstack/react-query";
 import { ArrowRight, AtSign, Check, CircleDot, CircleX, Eye, UserCheck, CircleCheck, Clock, GitPullRequestDraft } from "lucide-react";
 import type { UseQueryResult } from "@tanstack/react-query";
-import { api, plural, timeAgo, type S } from "../api/client";
+import { api, timeAgo, type S } from "../api/client";
 import { Empty, Q, ListHead, Tile, UserLink, StateBadge, useWaiting } from "../components/ui";
 import { ProjectStateBadges, Visibility } from "./Dashboard";
 import { InstanceCard } from "./InstanceCard";
@@ -13,8 +13,9 @@ import { useSession } from "../session";
 import { useToast } from "../shell/toast";
 import { useMyProjects, useMyProjectStates, usePrefetch, useWork } from "../prefetch";
 import { StateMark, mrLook } from "../components/states";
-import { BlockTile, preloadLogos } from "./project/blockMark";
+import { BlockTile } from "./project/blockMark";
 import { blockTitle } from "./project/blocks";
+import { whatFailed, whyFailed, yourBroken } from "./project/broken";
 
 const ACTION: Record<string, { icon: ReactElement; text: string }> = {
   assigned: { icon: <UserCheck size={14} />, text: "assigned you" },
@@ -42,9 +43,9 @@ function targetUrl(t: { project_path: string; target_type: string; target_iid: n
  * section, the queue and the sidebar's count use this one rule. */
 const isWaiting = (m: S["WorkMr"]) => !m.review_state || m.review_state === "unreviewed";
 
-/** One thing waiting for you, in the order you would take them. `bad`: it is broken; `mark`: its
- *  picture; `said`: in place of when it came. */
-type Next = { key: string; icon: ReactElement; why: ReactNode; title: string; to: string; ref: string; at: string; cta: string; todo?: S["Todo"]; bad?: boolean; mark?: ReactNode; said?: string };
+/** One thing waiting for you, in the order you would take them. `when`: since when, or what
+ *  happened; `bad`: it is broken; `mark`: its picture. */
+type Next = { key: string; icon: ReactElement; why: ReactNode; title: string; to: string; ref: string; when: string; cta: string; todo?: S["Todo"]; bad?: boolean; mark?: ReactNode };
 
 /**
  * What waits for you, first things first: the parts you know that are broken
@@ -69,11 +70,9 @@ function queueOf(d: S["Work"], todos: S["Todo"][], broken: S["YourBrokenBlock"][
       why: "You know this part",
       mark: <BlockTile b={b.block} />,
       title: `${blockTitle(b.block)} is broken`,
-      said: `${b.tests ? plural(b.tests, "test") : b.job} failed in pipeline #${b.pipeline_iid}, its last run`,
-      // the tests with what they say, else the job's log
-      to: `/${project_path}/-/${b.tests ? `pipelines/${b.pipeline_iid}` : `jobs/${b.job_id}`}`,
+      to: whyFailed(`/${project_path}`, b),
       ref: project_path,
-      at: b.at ?? "",
+      when: whatFailed(b),
       cta: "See what failed",
     });
   }
@@ -86,7 +85,7 @@ function queueOf(d: S["Work"], todos: S["Todo"][], broken: S["YourBrokenBlock"][
       title: m.title,
       to: mrUrl(m),
       ref: `${m.project_path}!${m.iid}`,
-      at: m.updated_at,
+      when: timeAgo(m.updated_at),
       cta: `Review !${m.iid}`,
     });
   }
@@ -104,7 +103,7 @@ function queueOf(d: S["Work"], todos: S["Todo"][], broken: S["YourBrokenBlock"][
       title: t.target_title,
       to: targetUrl(t),
       ref: `${t.project_path}${sigil}${t.target_iid}`,
-      at: t.created_at,
+      when: timeAgo(t.created_at),
       cta: `Open ${sigil}${t.target_iid}`,
       todo: t,
     });
@@ -117,7 +116,7 @@ function queueOf(d: S["Work"], todos: S["Todo"][], broken: S["YourBrokenBlock"][
       title: i.title,
       to: `/${i.project_path}/-/issues/${i.iid}`,
       ref: `${i.project_path}#${i.iid}`,
-      at: i.updated_at,
+      when: timeAgo(i.updated_at),
       cta: `Open #${i.iid}`,
     });
   }
@@ -143,7 +142,7 @@ function NextCard({ queue, onDone }: { queue: Next[]; onDone: (t: S["Todo"]) => 
       title={first.title}
       sub={
         <>
-          <span className="mono">{first.ref}</span> · {first.said ?? timeAgo(first.at)}
+          <span className="mono">{first.ref}</span> · {first.when}
         </>
       }
       actions={
@@ -406,15 +405,8 @@ export function Work() {
   const qc = useQueryClient();
   const toast = useToast();
   const pending = useQuery({ queryKey: ["todos", "pending"], queryFn: () => api.get<S["Todo"][]>(`/user/todos?state=pending`) });
-  // the parts you know that are broken now, with their logos
-  const broken = useQuery({
-    queryKey: ["your-broken"],
-    queryFn: async () => {
-      const found = await api.get<S["YourBrokenBlock"][]>("/user/broken_blocks");
-      if (found.length) await preloadLogos();
-      return found;
-    },
-  });
+  // the parts you know that are broken now
+  const broken = useQuery(yourBroken);
   // asked for with the rest, not once the lists are in: they show together
   const projects = useMyProjects();
   const admin = !!user?.is_admin;

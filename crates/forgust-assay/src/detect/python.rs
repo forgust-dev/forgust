@@ -46,10 +46,7 @@ pub(super) fn detect(cx: &mut Ctx) {
             [spec, poetry].into_iter().flatten().any(|s| s.get("scripts").and_then(Value::as_table).is_some_and(|t| !t.is_empty()));
         let packaged = project.as_ref().is_some_and(|p| p.contains_key("build-system"));
         let key = format!("python:{dir}");
-        let mut d = match spec.or(poetry).and_then(|s| s.get("name")).and_then(Value::as_str) {
-            Some(name) => Draft::new(key, name, Kind::Python),
-            None => Draft::unnamed(key, cx, &dir, Kind::Python),
-        };
+        let mut d = Draft::package(key, spec.or(poetry).and_then(|s| s.get("name")).and_then(Value::as_str), cx, &dir, Kind::Python);
         d.manifests = ["pyproject.toml", "setup.py", "setup.cfg"].iter().map(|f| join(&dir, f)).filter(|f| cx.exists(f)).collect();
         d.roots.push(dir);
         d.description = described(spec.or(poetry).and_then(|s| s.get("description")).and_then(Value::as_str));
