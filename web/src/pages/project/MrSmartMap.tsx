@@ -16,13 +16,14 @@ import type { Ctx } from "./Project";
 
 type Block = S["MapBlock"];
 
-/** Each part of the sentence, and the edge of its blocks' chips. */
-const SAYS: Record<Said["kind"], { verb: string; chip: string }> = {
+/** Each part of the sentence, and the edge of its blocks' chips; `alone`, when it names none. */
+const SAYS: Record<Said["kind"], { verb: string; chip: string; alone?: string }> = {
   changes: { verb: "Changes", chip: "" },
   adds: { verb: "Adds", chip: " new" },
   removes: { verb: "Removes", chip: " gone" },
   break: { verb: "May break", chip: " risk" },
-  data: { verb: "Deletes data in", chip: " risk" },
+  data: { verb: "Deletes data in", chip: " risk", alone: "Deletes data" },
+  map: { verb: "Breaks the Smart View", chip: "" },
 };
 /** This many blocks of a kind are named; past one more, the others on asking. */
 const NAMED = 4;
@@ -61,15 +62,14 @@ export function MrSays({ m, to, said, has, chosen, select, close }: SaysProps) {
 
 function Says({ x, has, chosen, select }: { x: Said } & Pick<SaysProps, "has" | "chosen" | "select">) {
   const [all, setAll] = useState(false);
-  const { verb, chip } = SAYS[x.kind];
+  const { verb, chip, alone = verb } = SAYS[x.kind];
   const { tone, icon: Icon } = FACT[x.kind];
   const shown = cut(x.blocks, all, NAMED);
   return (
     <span className="smart-says-set">
       <span className={`smart-says-verb ${tone}`}>
         {Icon && <Icon size={17} aria-hidden />}
-        {/* a database nobody is known to run */}
-        {x.blocks.length ? verb : "Deletes data"}
+        {x.blocks.length ? verb : alone}
       </span>
       {shown.map((b) =>
         has(b.id) ? (
