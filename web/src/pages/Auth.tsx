@@ -2,7 +2,7 @@ import { useEffect, useRef, useState, type FormEvent, type ReactNode } from "rea
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import { api, ApiError, type S } from "../api/client";
 import { cancelled, getCredential, webauthnSupported } from "../api/webauthn";
-import { useProviders, useSetup } from "../prefetch";
+import { useLocalSignIn, useProviders, useSetup } from "../prefetch";
 import { useSession } from "../session";
 import { AS_TYPED, ErrorBox, Field, PasswordInput } from "../components/ui";
 import { Logo } from "../components/Logo";
@@ -87,7 +87,9 @@ export function Login() {
   const [busy, setBusy] = useState(false);
   const providers = useProviders();
   const setup = useSetup();
-  const passkeys = !!setup.data?.webauthn && webauthnSupported();
+  // off: the providers alone (a second factor still asked after them)
+  const local = useLocalSignIn();
+  const passkeys = local && !!setup.data?.webauthn && webauthnSupported();
 
   // back to the password: another account, or a challenge that expired
   const restart = (why: string | null = null) => {
@@ -99,7 +101,7 @@ export function Login() {
   };
   // too slow, or used up: the code is not the problem, the password is asked again
   const expired = (err: unknown) => err instanceof ApiError && err.code === "challenge_expired";
-  const EXPIRED = "Your sign-in expired. Enter your password again.";
+  const EXPIRED = local ? "Your sign-in expired. Enter your password again." : "Your sign-in expired. Sign in again.";
 
   useEffect(() => {
     if (!challenge) return;
@@ -245,6 +247,15 @@ export function Login() {
               </button>
             )}
           </>
+        ) : !local ? (
+          // the providers alone: their buttons below; none configured, a way back
+          !providers.data?.length &&
+          providers.isSuccess && (
+            <p className="muted">
+              Sign-in here goes through a provider, and none is configured. An administrator turns password sign-in back on with{" "}
+              <code>forgust admin local-sign-in on</code>.
+            </p>
+          )
         ) : (
           <>
             <Field label="Username or email">
@@ -260,7 +271,7 @@ export function Login() {
             </div>
           </>
         )}
-        {(!challenge || codeField) && (
+        {(challenge ? codeField : local) && (
           <button className="btn primary auth-submit" aria-busy={busy} disabled={busy}>
             {challenge ? "Verify" : "Sign in"}
           </button>
@@ -272,15 +283,17 @@ export function Login() {
         )}
         {!challenge && (passkeys || !!providers.data?.length) && (
           <>
-            <div className="auth-or">
-              <span>or</span>
-            </div>
+            {local && (
+              <div className="auth-or">
+                <span>or</span>
+              </div>
+            )}
             {passkeys && (
               <button type="button" className="btn auth-submit" disabled={busy} onClick={passkey}>
                 Sign in with a passkey
               </button>
             )}
-            <ProviderLinks providers={providers.data ?? []} />
+            <ProviderLinks providers={providers.data ?? []} primary={!local} />
           </>
         )}
       </form>

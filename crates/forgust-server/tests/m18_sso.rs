@@ -495,3 +495,95 @@ async fn a_provider_without_administrators_waits_for_the_first_one(pool: sqlx::P
     let r = sign_in(&srv, &idp, person("corp-ada", "ada@corp.example")).await;
     assert_eq!(signed_in_as(&srv, r).await, "ada");
 }
+
+/// Password and passkey sign-in turned off: people sign in through the
+/// provider alone, a second factor still asked; a password lets nobody in, on
+/// the web or over git. Off only while an administrator signs in through a provider.
+#[sqlx::test(migrator = "forgust_db::MIGRATOR")]
+async fn password_and_passkey_sign_in_can_be_turned_off(pool: sqlx::PgPool) {
+    let (srv, idp) = with_idp(pool, json!({})).await;
+    let root = srv.user("root", true).await;
+    let lina = srv.user("lina", false).await;
+    // another administrator, with a password alone
+    let ops = srv.user("ops", true).await;
+    let anon = Client::new(&srv.base);
+    let turn = |on: bool| {
+        root.put(
+            "/api/v1/admin/settings",
+            json!({ "signup_enabled": true, "allow_personal_projects": true, "default_branch_name": "main", "local_sign_in": on }),
+        )
+    };
+    assert_eq!(anon.ok_get("/api/v1/setup").await["local_sign_in"], true);
+
+    // no administrator signs in through the provider yet: it stays on
+    let (code, body) = turn(false).await;
+    assert_eq!(code, 400, "{body}");
+    assert!(body.to_string().contains("link a provider to an administrator"), "{body}");
+    let url = start_link(&root, "root").await;
+    come_back(&root, &idp, &url, person("corp-root", "root@corp.example")).await;
+    // lina has a password, an app code and the provider: the code stays asked for
+    let setup = lina.ok_post("/api/v1/user/two_factor/setup", json!({ "password": password("lina") })).await;
+    let secret = setup["secret"].as_str().unwrap().to_string();
+    lina.ok_post("/api/v1/user/two_factor/enable", json!({ "code": totp_code(&secret), "password": password("lina") })).await;
+    let url = start_link(&lina, "lina").await;
+    come_back(&lina, &idp, &url, person("corp-lina", "lina@corp.example")).await;
+    let p = lina.ok_post("/api/v1/projects", json!({ "name": "app" })).await;
+    let pat = lina.ok_post("/api/v1/user/tokens", json!({ "name": "git", "scopes": ["read_repository"] })).await["token"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    // her password, given just before: the code would finish it
+    let (_, waiting) = anon.post("/api/v1/auth/login", json!({ "login": "lina", "password": password("lina") })).await;
+    let challenge = waiting["challenge"].as_str().unwrap().to_string();
+    assert_eq!(turn(false).await.0, 200);
+    assert_eq!(anon.ok_get("/api/v1/setup").await["local_sign_in"], false);
+
+    let off = |(code, body): (u16, Value)| code == 403 && body.to_string().contains("password and passkey sign-in are off");
+    assert!(off(anon.post("/api/v1/auth/login", json!({ "login": "root", "password": password("root") })).await));
+    assert!(off(anon.post("/api/v1/auth/passkey/start", json!({})).await));
+    assert!(off(anon
+        .post("/api/v1/auth/register", json!({ "username": "eve", "email": "eve@example.com", "password": "eve-password-123" }))
+        .await));
+    assert!(off(anon.post("/api/v1/auth/password/forgot", json!({ "login": "lina" })).await));
+    assert!(off(anon.post("/api/v1/auth/password/reset", json!({ "token": "t", "password": "new-password-123" })).await));
+    assert!(off(lina.put("/api/v1/user/password", json!({ "current": password("lina"), "new": "new-password-123" })).await));
+    let lid = srv.user_id("lina").await;
+    assert!(off(root.put(&format!("/api/v1/admin/users/{lid}"), json!({ "password": "new-password-123" })).await));
+    // the provider is lina's only way in now: it stays
+    let (code, body) = lina.post("/api/v1/user/identities/corp/unlink", json!({ "password": password("lina") })).await;
+    assert!(code == 403 && body.to_string().contains("link another provider first"), "{body}");
+
+    // over git: her password no more, her token still
+    let path = format!("lina/{}", p["path"].as_str().unwrap());
+    let refs = |pw: String| {
+        let url = format!("{}/{path}.git/info/refs?service=git-upload-pack", srv.base);
+        async move { reqwest::Client::new().get(url).basic_auth("lina", Some(pw)).send().await.unwrap().status().as_u16() }
+    };
+    assert_eq!(refs(password("lina")).await, 401);
+    assert_eq!(refs(pat).await, 200);
+
+    // the password sign-in that waited for its code stays undone
+    let code = json!({ "challenge": challenge, "code": totp_code(&secret) });
+    assert!(off(anon.post("/api/v1/auth/login/totp", code).await));
+    // root is the one administrator who signs in through the provider: kept so
+    let rid = srv.user_id("root").await;
+    for (code, body) in [
+        ops.delete(&format!("/api/v1/admin/users/{rid}/identities/corp")).await,
+        ops.put(&format!("/api/v1/admin/users/{rid}"), json!({ "is_admin": false })).await,
+        ops.put(&format!("/api/v1/admin/users/{rid}"), json!({ "state": "blocked" })).await,
+        ops.delete(&format!("/api/v1/admin/users/{rid}")).await,
+    ] {
+        assert_eq!(code, 409, "{body}");
+    }
+    assert_eq!(root.ok_get("/api/v1/user").await["is_admin"], true);
+    // ops, signing in with a password alone, is no such administrator: ops may go
+    let oid = srv.user_id("ops").await;
+    assert_eq!(root.put(&format!("/api/v1/admin/users/{oid}"), json!({ "is_admin": false })).await.0, 200);
+
+    // the provider still lets her in, with her code
+    let r = sign_in(&srv, &idp, person("corp-lina", "lina@corp.example")).await;
+    assert!(location(&r).starts_with("/login#totp="), "{}", location(&r));
+    // and back on, as `forgust admin local-sign-in on` does
+    forgust_db::settings::set_local_sign_in(&srv.state.db, true).await.unwrap();
+    assert_eq!(anon.post("/api/v1/auth/login", json!({ "login": "root", "password": password("root") })).await.0, 200);
+}

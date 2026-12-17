@@ -7,6 +7,7 @@ import { Card, ErrorBox, Field, FieldGroup, ListHead, PasswordInput, Q, Section 
 import { Combobox, Select } from "../components/controls";
 import { DateTimeField } from "../components/DateField";
 import { EmptyRow, SaveRow, SettingSwitch, useHashSection, useSaved } from "../components/settings";
+import { useProviders } from "../prefetch";
 import { HostRules } from "../components/HostRules";
 import { span } from "../components/charts";
 import { adminPage } from "./adminPages";
@@ -131,7 +132,9 @@ export function InstanceSettings() {
 function InstanceSections({ s }: { s: S["InstanceSettings"] }) {
   const qc = useQueryClient();
   const { emailEnabled } = useSession();
-  const put = usePartSave<S["InstanceSettings"]>(["admin-settings"], "/admin/settings");
+  // password sign-in only from its own switch: never sent back as another section's tab last read it
+  const put = usePartSave<S["InstanceSettings"]>(["admin-settings"], "/admin/settings", ({ local_sign_in: _, ...rest }) => rest);
+  const providers = useProviders();
   const branch = useSectionForm({ default_branch_name: s.default_branch_name }, async (v) => ({ default_branch_name: (await put(v)).default_branch_name }));
   const sessions = useSectionForm(
     { session_idle_timeout_minutes: s.session_idle_timeout_minutes, session_max_lifetime_hours: s.session_max_lifetime_hours },
@@ -142,11 +145,42 @@ function InstanceSections({ s }: { s: S["InstanceSettings"] }) {
   );
   return (
     <>
+      <Section id="sign-in" title="Sign-in" description="How people sign in: with a password or a passkey, or through your sign-in providers alone.">
+        <div className="stack">
+          <SettingSwitch
+            checked={s.local_sign_in}
+            disabled={s.local_sign_in && !providers.data?.length}
+            onSave={async (on) => {
+              await put({ local_sign_in: on });
+              // the sign-in page and your settings follow
+              await qc.invalidateQueries({ queryKey: ["setup"] });
+            }}
+            confirmOff={{
+              title: "Turn off password and passkey sign-in?",
+              body: `People sign in through ${providers.data?.map((p) => p.display_name).join(" or ") || "a provider"} alone, with their second factor. Passwords stop working, on the web and over git (access tokens keep working), and so do sign-up and reset links. Whoever has no linked provider cannot sign in until an administrator links one. forgust admin local-sign-in on turns it back on.`,
+              action: "Turn off",
+            }}
+          >
+            Sign in with a password or a passkey
+          </SettingSwitch>
+          <Note>
+            {!providers.data?.length
+              ? "Off needs a sign-in provider, configured in forgust.toml."
+              : s.local_sign_in
+                ? "Off needs an administrator who signs in through a provider: link it under Your settings > Password & 2FA."
+                : "Off: on the server, forgust admin local-sign-in on turns it back on, should the provider fail."}
+          </Note>
+        </div>
+      </Section>
       <Section id="sign-up" title="Sign-up" description="Whether anyone can make an account here, and whether the addresses people add need confirming.">
         <div className="stack">
-          <SettingSwitch checked={s.signup_enabled} onSave={(on) => put({ signup_enabled: on })}>
-            Allow anyone to sign up
-          </SettingSwitch>
+          {s.local_sign_in ? (
+            <SettingSwitch checked={s.signup_enabled} onSave={(on) => put({ signup_enabled: on })}>
+              Allow anyone to sign up
+            </SettingSwitch>
+          ) : (
+            <Note>Nobody signs up while password sign-in is off: people come in through your providers.</Note>
+          )}
           <SettingSwitch checked={s.auto_confirm_emails} onSave={(on) => put({ auto_confirm_emails: on })}>
             Trust the email addresses people add
           </SettingSwitch>
