@@ -30,6 +30,9 @@ with its key.
 
 Outside a container, put `forgust-runner` and `forgust-runner-agent` in the
 same directory, then run `forgust-runner register …` and `forgust-runner run`.
+JavaScript actions also need the Node the image ships: copy its
+`/usr/local/lib/forgust-runner/node` next to the binaries
+(`../lib/forgust-runner/node`), or set `node_dir`.
 
 ### Stopping
 
@@ -62,6 +65,7 @@ url = "https://git.example.com"   # written by register
 runner_id = 12                     # written by register
 key_file = "runner.key"            # next to the config
 name = "ci-1"
+# node_dir = "/usr/local/lib/forgust-runner/node"   # JavaScript actions' Node; else ../lib/forgust-runner/node next to forgust-runner
 
 [docker]
 slots = 4                   # jobs at once; 0 turns the executor off
@@ -119,6 +123,14 @@ names. On Podman, which can't turn that traffic off, every job gets its own.
   downloads that commit from the server once and keeps it in `.actions`,
   for every later job. An action a composite action uses is pinned by the
   server when the job reaches it.
+- **Node:** JavaScript actions run on the Node 24 the runner's image ships
+  (its glibc and musl builds, about 260 MB). The Docker executor copies it
+  once into a volume of its own, `forgust-node-<runner id>-<digest>`, named
+  by what it holds, and mounts it read-only at `/forgust/node` in each job,
+  never with the image's files at that path. A copy of other files (the
+  runner was upgraded) goes when nothing uses it. When the copy can't be
+  made, jobs run without it, saying so, and it's tried again ten minutes
+  later: only JavaScript actions fail. Air-gapped hosts need nothing else.
 - **Cache size:** jobs' caches, functions and actions share `max_size_mb`
   and `max_age_days`: past the size, the least recently used go (a function
   or action used in the last 10 minutes stays, a job may be sending it).

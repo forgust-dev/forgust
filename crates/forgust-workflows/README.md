@@ -248,9 +248,38 @@ a message.
 ### Actions
 
 A GitHub-style action is a folder of a git repository with an
-`action.yml`. Composite actions (`runs.using: composite`) run now;
-container actions (`runs.using: docker`, `uses: docker://…`) come next,
-JavaScript actions after them: both are refused with a message.
+`action.yml`. Composite actions (`runs.using: composite`) and JavaScript
+actions (`runs.using: node24`, `node20`…) run; container actions
+(`runs.using: docker`, `uses: docker://…`) come next, and are refused with
+a message until then.
+
+**JavaScript actions** run on the runner's Node 24, whatever `nodeNN` they
+were written for, as on GitHub's runners (one for a newer Node is refused).
+It isn't the job's own Node: a job that builds with another takes it from its
+`image:` or from `actions/setup-node`.
+- The job's image needs a C library: glibc 2.28 or later with `libstdc++`
+  (Debian, Ubuntu, Fedora, UBI, distroless/cc), or musl (Alpine, bare or not).
+  `scratch`, distroless/static and busybox images can't run them.
+- `main` runs as the steps' user, in the workspace, with `INPUT_<NAME>`, the
+  `GITHUB_*` variables and files, and workflow commands (`::add-mask::`…).
+  Its outputs are what it writes to `$GITHUB_OUTPUT`.
+- `pre` runs before the job's first step, for actions from a repository (a
+  local `./` action has no checkout yet); `post` runs after the job's steps,
+  the last action first, before caches are saved and artifacts uploaded. Each
+  when its `pre-if` / `post-if` holds, `always()` by default. What a phase
+  writes to `$GITHUB_STATE` the later ones read as `STATE_<NAME>`. A `post`
+  runs with the job's environment as it is then (what `main` exported
+  included) and its step's whole timeout. A failing `pre` fails the job; a
+  failing `post` too, unless its step continues on error, once the caches
+  and artifacts are saved.
+- An input the action doesn't declare is passed on all the same, after a
+  warning, as on GitHub.
+- `setup-*` actions install their tools under `$RUNNER_TOOL_CACHE`, a folder
+  of the job.
+- Actions that use GitHub's cache service through its toolkit
+  (`setup-node`'s or `setup-python`'s `cache:`, `setup-go`'s caching) skip
+  it with a warning: use `actions/cache` or `cache:`. Actions that call
+  GitHub's REST API don't work.
 
 | `uses:` | |
 |---|---|
