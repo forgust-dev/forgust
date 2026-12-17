@@ -1,0 +1,14 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE ci_builds SET status = 'created', when_ = 'on_success', scheduled_at = NULL WHERE id = $1",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Int8"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "b39fc4890c3cca322b9873d6f6106a244fabfd5cac2ab497621f2495171310d8"
+}

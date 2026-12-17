@@ -117,6 +117,7 @@ Then open **http://localhost:8080**. To run it on a server:
 - GitHub composite actions (`uses: owner/repo@ref`) from GitHub, a mirror on the instance or any forge, pinned to a commit
 - Live logs, artifacts, caches, test and coverage reports
 - Schedules, environments and deployments
+- `[skip ci]` in a commit message: no pipeline for its push or merge request
 - Pages and a container registry
 - Built-in dependency updates (Renovate), scanners, SBOMs and AI review, run on the instance's Forgust runners; the Smart View's maps are made by the server itself
 

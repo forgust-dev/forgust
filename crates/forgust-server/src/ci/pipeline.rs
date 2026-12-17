@@ -50,6 +50,9 @@ pub struct Trigger<'a> {
     /// The merge request was reopened: its workflows run with the
     /// `reopened` action.
     pub reopened: bool,
+    /// A merge train's pipeline, for one of its cars (its jobs see
+    /// `CI_MERGE_REQUEST_EVENT_TYPE=merge_train`).
+    pub merge_train: bool,
 }
 
 /// A pipeline Forgust runs itself (built-in Renovate, security scans, AI review, SBOMs): instance
@@ -82,6 +85,7 @@ impl<'a> Trigger<'a> {
             variables: Vec::new(),
             config: None,
             reopened: false,
+            merge_train: false,
         }
     }
 }
@@ -152,6 +156,9 @@ pub(crate) async fn changed_paths(
 pub async fn create(state: &AppState, mut t: Trigger<'_>) -> anyhow::Result<Created> {
     // no previous commit: the null id of the commit's own format (64 zeros in a SHA-256 repo)
     t.before_sha = null_as(t.before_sha, t.sha);
+    if t.merge_train {
+        t.variables.push(("CI_MERGE_REQUEST_EVENT_TYPE".into(), "merge_train".into()));
+    }
     // Forgust's own pipelines are workflows it writes
     let workflow_files = match &t.config {
         Some(c) => vec![crate::ci::workflows::File { path: t.source.to_owned(), source: Ok(c.clone()) }],
@@ -206,11 +213,10 @@ pub async fn create(state: &AppState, mut t: Trigger<'_>) -> anyhow::Result<Crea
 /// starts (if the project's setting says so): older unfinished pipelines of
 /// the branch (same kind, same workflow) go, unless one of their jobs has
 /// started.
-pub(crate) async fn auto_cancel_redundant(state: &AppState, newer_id: i64) -> anyhow::Result<()> {
-    let Some(newer) = forgust_db::ci::pipeline(&state.db, newer_id).await? else { return Ok(()) };
-    for id in forgust_db::ci::redundant_pipelines(&state.db, &newer).await? {
+pub(crate) async fn auto_cancel_redundant(state: &AppState, newer: &forgust_db::ci::Pipeline) -> anyhow::Result<()> {
+    for id in forgust_db::ci::redundant_pipelines(&state.db, newer).await? {
         cancel(state, id).await?;
-        tracing::info!(pipeline = id, by = newer_id, "redundant pipeline canceled");
+        tracing::info!(pipeline = id, by = newer.id, "redundant pipeline canceled");
     }
     Ok(())
 }
@@ -280,10 +286,8 @@ pub async fn process(state: &AppState, pipeline_id: i64) -> anyhow::Result<()> {
     let pipeline = forgust_db::ci::pipeline(&mut *tx, pipeline_id).await?.context("pipeline vanished")?;
     let mut builds = forgust_db::ci::lock_pipeline_builds(&mut tx, pipeline_id).await?;
     // waiting for its `concurrency` group: nothing starts until it's its turn
-    if pipeline.status == "waiting_for_resource"
-        && builds.iter().all(|b| b.status == "created")
-        && forgust_db::ci::group_waits(&mut *tx, pipeline_id).await?
-    {
+    // (a new pipeline, or one a retried, played or delayed job runs again)
+    if pipeline.status == "waiting_for_resource" && forgust_db::ci::group_waits(&mut *tx, pipeline_id).await? {
         return Ok(());
     }
     let mut queued = false;
@@ -331,6 +335,10 @@ pub async fn process(state: &AppState, pipeline_id: i64) -> anyhow::Result<()> {
     }
     let status = pipeline_status(&builds);
     let pipeline_changed = forgust_db::ci::set_pipeline_status(&mut *tx, pipeline_id, status).await?;
+    if pipeline_changed {
+        // a merge train car: merges when it passed, leaves when it failed
+        crate::services::merge_train::after_pipeline(state, &mut tx, &pipeline, status).await?;
+    }
     tx.commit().await?;
 
     for &i in &changed {
@@ -340,10 +348,6 @@ pub async fn process(state: &AppState, pipeline_id: i64) -> anyhow::Result<()> {
         state.events.publish(Event::JobsQueued { project_id: pipeline.project_id });
     }
     if pipeline_changed {
-        // a merge train car: merges when it passed, leaves when it failed
-        if let Err(e) = Box::pin(crate::services::merge_train::pipeline_changed(state, pipeline_id, status)).await {
-            tracing::warn!(pipeline_id, error = %e, "merge train not advanced");
-        }
         crate::services::renovate::on_pipeline_finished(state, &pipeline, status).await;
         crate::services::sbom::on_pipeline_finished(state, &pipeline, status).await;
         state.events.publish(Event::Pipeline { project_id: pipeline.project_id, pipeline_id, status: status.to_string() });
@@ -351,7 +355,7 @@ pub async fn process(state: &AppState, pipeline_id: i64) -> anyhow::Result<()> {
         crate::ci::on_pipeline_status(state, &pipeline).await;
         // `refs/pipelines/<id>` keeps the commit fetchable while jobs may run
         // (a retry or a played job makes the pipeline active again)
-        if (is_complete(status) || status == "manual")
+        if crate::ci::workflows::out_of_group(status)
             && let Err(e) = Box::pin(crate::ci::workflows::group_moves_on(state, &pipeline)).await
         {
             tracing::warn!(pipeline_id, error = %e, "the next pipeline of the group not started");
@@ -401,6 +405,14 @@ pub async fn admit(state: &AppState, tx: &mut sqlx::PgConnection, b: &Build) -> 
 /// Start a job that waited (a delayed job whose time came, a job whose
 /// resource group freed up) and advance its pipeline.
 pub async fn start_waiting(state: &AppState, build_id: i64) -> anyhow::Result<()> {
+    // a delayed job of a pipeline out of its `concurrency` group: the pipeline
+    // takes its turn first (the sweep tries again until then)
+    if let Some(b) = forgust_db::ci::build(&state.db, build_id).await?
+        && b.status == "scheduled"
+        && !crate::ci::workflows::rejoin_group(state, b.pipeline_id).await?
+    {
+        return Ok(());
+    }
     let mut tx = state.db.begin().await?;
     let Some(b) = forgust_db::ci::build_for_update(&mut tx, build_id).await? else { return Ok(()) };
     if b.status != "scheduled" && b.status != "waiting_for_resource" {
@@ -513,6 +525,8 @@ async fn cancel_one(tx: &mut sqlx::PgConnection, b: &Build) -> anyhow::Result<Op
 pub async fn cancel(state: &AppState, pipeline_id: i64) -> anyhow::Result<()> {
     let mut tx = state.db.begin().await?;
     let builds = forgust_db::ci::lock_pipeline_builds(&mut tx, pipeline_id).await?;
+    // it no longer waits for its `concurrency` group: `process` ends it
+    forgust_db::ci::stop_waiting(&mut *tx, pipeline_id).await?;
     let mut touched = Vec::new();
     for b in &builds {
         if let Some(s) = cancel_one(&mut tx, b).await? {
@@ -592,7 +606,7 @@ pub async fn finish_job(state: &AppState, id: i64, status: &str, reason: Option<
     crate::ci::keywords::after_job(state, &b, status).await;
     if retrying {
         let ended = forgust_db::ci::build(&state.db, id).await?.context("job vanished")?;
-        retry_job(state, &ended, None).await?;
+        retry_job(state, &ended, None, Turn::Wait).await?;
     } else {
         process(state, b.pipeline_id).await?;
     }
@@ -604,15 +618,26 @@ pub async fn retry_failed(state: &AppState, pipeline_id: i64, user_id: Option<i6
     let mut retried = 0;
     for b in forgust_db::ci::builds_of_pipeline(&state.db, pipeline_id).await? {
         if !b.retried && matches!(b.status.as_str(), "failed" | "canceled") {
-            retry_job(state, &b, user_id).await?;
+            retry_job(state, &b, user_id, Turn::Wait).await?;
             retried += 1;
         }
     }
     Ok(retried)
 }
 
+/// Whether a played or retried job's pipeline, out of its `concurrency`
+/// group (it ended, or only a manual job was left to it), takes its turn in it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Turn {
+    /// It waits while another pipeline of the group runs, as a new one does.
+    Wait,
+    /// It runs now: an environment's stop job, which a new pipeline replacing
+    /// the waiting one would cancel, the environment left `stopping`.
+    Now,
+}
+
 /// Run a job again as a new attempt (the old one stays, marked retried).
-pub async fn retry_job(state: &AppState, build: &Build, user_id: Option<i64>) -> anyhow::Result<i64> {
+pub async fn retry_job(state: &AppState, build: &Build, user_id: Option<i64>, turn: Turn) -> anyhow::Result<i64> {
     // the job's definition first, on its own: inside the transaction, adding it
     // could deadlock with a pipeline adding the same one (`add_job_definition`)
     forgust_db::ci::add_job_definition(&state.db, build.project_id, &build.spec).await?;
@@ -670,6 +695,10 @@ pub async fn retry_job(state: &AppState, build: &Build, user_id: Option<i64>) ->
     // jobs that were skipped because this one failed get another chance
     reset_downstream(&mut tx, b.pipeline_id, &b).await?;
     tx.commit().await?;
+    // `process` leaves it be while it waits for its turn
+    if turn == Turn::Wait {
+        crate::ci::workflows::rejoin_group(state, b.pipeline_id).await?;
+    }
     process(state, b.pipeline_id).await?;
     Ok(id)
 }
@@ -699,15 +728,31 @@ async fn reset_downstream(tx: &mut sqlx::PgConnection, pipeline_id: i64, retried
 }
 
 /// Start a manual job.
-pub async fn play_job(state: &AppState, build: &Build, user_id: Option<i64>) -> anyhow::Result<()> {
+pub async fn play_job(state: &AppState, build: &Build, user_id: Option<i64>, turn: Turn) -> anyhow::Result<()> {
+    let playable = |s: &str| s == "manual" || s == "scheduled";
+    anyhow::ensure!(playable(&build.status), "only manual and delayed jobs can be started");
+    // its pipeline may wait for its turn in its `concurrency` group: the job
+    // starts with it
+    let may_start = turn == Turn::Now || crate::ci::workflows::rejoin_group(state, build.pipeline_id).await?;
     let mut tx = state.db.begin().await?;
     let mut b = forgust_db::ci::build_for_update(&mut tx, build.id).await?.context("job vanished")?;
-    anyhow::ensure!(b.status == "manual" || b.status == "scheduled", "only manual and delayed jobs can be started");
+    if !playable(&b.status) {
+        // played twice at once: the pipeline that rejoined its group gets its
+        // status back from its jobs
+        drop(tx);
+        process(state, b.pipeline_id).await?;
+        anyhow::bail!("only manual and delayed jobs can be started");
+    }
     if let Some(u) = user_id {
         forgust_db::ci::set_build_user(&mut *tx, b.id, u).await?;
         b.user_id = Some(u);
     }
-    let status = admit(state, &mut tx, &b).await?;
+    let status = if may_start {
+        admit(state, &mut tx, &b).await?
+    } else {
+        forgust_db::ci::play_later(&mut *tx, b.id).await?;
+        "created"
+    };
     tx.commit().await?;
     crate::ci::hooks::announce(state, &b, status).await;
     if status == "pending" {
