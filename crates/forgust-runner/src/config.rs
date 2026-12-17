@@ -25,6 +25,11 @@ pub struct Config {
     pub docker: Docker,
     #[serde(default, skip_serializing_if = "Cache::is_default")]
     pub cache: Cache,
+    /// The Node that runs JavaScript actions (`VERSION`, `glibc/`, `musl/`);
+    /// `../lib/forgust-runner/node` next to this binary when unset, as in
+    /// the runner's image.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub node_dir: Option<PathBuf>,
 }
 
 /// Jobs' caches on this host, and shared through the server.
@@ -177,6 +182,7 @@ mod tests {
             name: "ci-1".into(),
             docker: Docker { slots: 2, ..Docker::default() },
             cache: Cache::default(),
+            node_dir: None,
         };
         cfg.save(&path).unwrap();
         let loaded = Config::load(&path).unwrap();

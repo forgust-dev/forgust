@@ -41,6 +41,10 @@ use crate::message::{FailureReason, Outcome};
 pub const AGENT_PATH: &str = "/forgust/agent";
 /// The job's workspace, in every executor.
 pub const WORKSPACE: &str = "/workspace";
+/// Where executors put the Node that runs JavaScript actions, read-only:
+/// `VERSION`, and `glibc/bin/node` and `musl/bin/node` (ADR-0029
+/// amendment 9). Missing when the runner has none.
+pub const NODE_PATH: &str = "/forgust/node";
 /// Where the agent writes an outgoing tar: its own directory, root's, not
 /// the steps' user's. One transfer at a time, so one file.
 pub const OUT_DIR: &str = "/forgust/out";
