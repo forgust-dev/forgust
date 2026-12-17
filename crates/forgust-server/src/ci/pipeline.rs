@@ -206,11 +206,10 @@ pub async fn create(state: &AppState, mut t: Trigger<'_>) -> anyhow::Result<Crea
 /// starts (if the project's setting says so): older unfinished pipelines of
 /// the branch (same kind, same workflow) go, unless one of their jobs has
 /// started.
-pub(crate) async fn auto_cancel_redundant(state: &AppState, newer_id: i64) -> anyhow::Result<()> {
-    let Some(newer) = forgust_db::ci::pipeline(&state.db, newer_id).await? else { return Ok(()) };
-    for id in forgust_db::ci::redundant_pipelines(&state.db, &newer).await? {
+pub(crate) async fn auto_cancel_redundant(state: &AppState, newer: &forgust_db::ci::Pipeline) -> anyhow::Result<()> {
+    for id in forgust_db::ci::redundant_pipelines(&state.db, newer).await? {
         cancel(state, id).await?;
-        tracing::info!(pipeline = id, by = newer_id, "redundant pipeline canceled");
+        tracing::info!(pipeline = id, by = newer.id, "redundant pipeline canceled");
     }
     Ok(())
 }

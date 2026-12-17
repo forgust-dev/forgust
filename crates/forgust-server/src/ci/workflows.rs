@@ -588,15 +588,17 @@ async fn after_insert(
         crate::services::notify::pipeline_finished(state, &pipeline, "failed").await;
         return Ok(());
     }
-    if let Some((group, cancel)) = concurrency
-        && !join_group(state, &pipeline, &group, cancel).await?
-    {
-        // it waits for the group's running pipeline
-        return Ok(());
+    let may_start = match concurrency {
+        Some((group, cancel)) => join_group(state, &pipeline, &group, cancel).await?,
+        None => true,
+    };
+    // otherwise it waits for the group's running pipeline
+    if may_start {
+        crate::ci::pipeline::process(state, pipeline_id).await?;
     }
-    crate::ci::pipeline::process(state, pipeline_id).await?;
+    // a waiting one makes older ones redundant too
     if settings.auto_cancel_redundant && !t.tag && matches!(t.source, "push" | "merge_request_event") {
-        crate::ci::pipeline::auto_cancel_redundant(state, pipeline_id).await?;
+        crate::ci::pipeline::auto_cancel_redundant(state, &pipeline).await?;
     }
     Ok(())
 }

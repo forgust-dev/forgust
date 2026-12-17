@@ -483,6 +483,24 @@ jobs:
     assert_eq!(statuses(&srv, project).await, ["success", "canceled", "success"]);
 }
 
+/// Its job takes `prod`. As `a-hold.yml`, it's planned before `b-ci.yml`.
+const HOLD_PROD: &str = "name: Hold\non: push\ndefaults: { image: alpine }\njobs:\n  h: { concurrency: prod, steps: [{ run: x }] }\n";
+/// One pipeline at a time in `ci`, its job waiting for `prod`.
+const CI_PROD: &str =
+    "name: CI\non: push\nconcurrency: ci\ndefaults: { image: alpine }\njobs:\n  d: { concurrency: prod, steps: [{ run: x }] }\n";
+
+/// The ids and statuses of the project's pipelines of workflow `name`, oldest first.
+async fn workflow_pipelines(srv: &TestServer, project: i64, name: &str) -> (Vec<i64>, Vec<String>) {
+    sqlx::query_as::<_, (i64, String)>("SELECT id, status FROM ci_pipelines WHERE project_id = $1 AND workflow = $2 ORDER BY id")
+        .bind(project)
+        .bind(name)
+        .fetch_all(&srv.state.db)
+        .await
+        .unwrap()
+        .into_iter()
+        .unzip()
+}
+
 /// What holds a workflow's `concurrency` group: a pipeline whose job waits
 /// for a resource group still does (it isn't canceled as one that waited);
 /// one only a manual job is left to doesn't.
@@ -495,28 +513,20 @@ async fn what_holds_a_concurrency_group(pool: sqlx::PgPool) {
     let work = srv.work_dir("app");
     must(git(&work, &["init", "-q", "-b", "main"]).await);
     let url = srv.http_url("alice", "alice/app");
-    // `a-hold` is planned first: its job takes `prod`, the deploy waits for it
-    let hold = "name: Hold\non: push\ndefaults: { image: alpine }\njobs:\n  h: { concurrency: prod, steps: [{ run: x }] }\n";
-    let ci = "name: CI\non: push\nconcurrency: ci\ndefaults: { image: alpine }\njobs:\n  d: { concurrency: prod, steps: [{ run: x }] }\n";
-    commit_file(&work, ".forgust/workflows/a-hold.yml", hold, "hold").await;
-    commit_file(&work, ".forgust/workflows/b-ci.yml", ci, "ci").await;
+    // the next push would cancel the first one as redundant (none of its jobs started)
+    let settings = format!("/api/v1/projects/{project}/ci/settings");
+    let mut s = owner.ok_get(&settings).await;
+    s["auto_cancel_redundant"] = json!(false);
+    owner.ok_put(&settings, s).await;
+    commit_file(&work, ".forgust/workflows/a-hold.yml", HOLD_PROD, "hold").await;
+    commit_file(&work, ".forgust/workflows/b-ci.yml", CI_PROD, "ci").await;
     must(git(&work, &["push", "-q", &url, "main"]).await);
     let h = runner.next().await;
     assert_eq!(h.job.name, "h");
-    let by = |w: &'static str| {
-        let db = srv.state.db.clone();
-        async move {
-            sqlx::query_scalar::<_, String>("SELECT status FROM ci_pipelines WHERE project_id = $1 AND workflow = $2 ORDER BY id")
-                .bind(project)
-                .bind(w)
-                .fetch_all(&db)
-                .await
-                .unwrap()
-        }
-    };
+    let ci = || async { workflow_pipelines(&srv, project, "CI").await.1 };
     // its job waits for `prod`
     eventually("CI to wait for `prod`", std::time::Duration::from_secs(10), || async {
-        (by("CI").await == ["waiting_for_resource"]).then_some(())
+        (ci().await == ["waiting_for_resource"]).then_some(())
     })
     .await;
     // a new push of CI: the first one holds the group, it isn't canceled
@@ -524,19 +534,14 @@ async fn what_holds_a_concurrency_group(pool: sqlx::PgPool) {
     must(git(&work, &["commit", "-q", "-m", "no hold"]).await);
     must(git(&work, &["push", "-q", &url, "main"]).await);
     wait_jobs(&srv.state).await;
-    assert_eq!(by("CI").await, ["waiting_for_resource", "waiting_for_resource"]);
+    assert_eq!(ci().await, ["waiting_for_resource", "waiting_for_resource"]);
     h.complete(&srv, &[], Outcome::Success).await;
     let d = runner.next().await;
-    let first: i64 = sqlx::query_scalar("SELECT min(id) FROM ci_pipelines WHERE project_id = $1 AND workflow = 'CI'")
-        .bind(project)
-        .fetch_one(&srv.state.db)
-        .await
-        .unwrap();
-    assert_eq!(d.job.pipeline_id, first);
+    assert_eq!(d.job.pipeline_id, workflow_pipelines(&srv, project, "CI").await.0[0]);
     d.complete(&srv, &[], Outcome::Success).await;
     let d = runner.next().await;
     d.complete(&srv, &[], Outcome::Success).await;
-    assert_eq!(by("CI").await, ["success", "success"]);
+    assert_eq!(ci().await, ["success", "success"]);
 
     // a pipeline left with a manual job doesn't hold the group
     let manual = "name: CI\non: push\nconcurrency: ci\ndefaults: { image: alpine }\njobs:\n  d: { when: manual, steps: [{ run: x }] }\n";
@@ -546,7 +551,45 @@ async fn what_holds_a_concurrency_group(pool: sqlx::PgPool) {
     commit_file(&work, "README.md", "x\n", "more").await;
     must(git(&work, &["push", "-q", &url, "main"]).await);
     wait_jobs(&srv.state).await;
-    assert_eq!(by("CI").await, ["success", "success", "manual", "manual"]);
+    assert_eq!(ci().await, ["success", "success", "manual", "manual"]);
+}
+
+/// A pipeline that waits for its workflow's `concurrency` group still
+/// auto-cancels (on by default) the older ones it makes redundant: one whose
+/// job waits for a resource group is canceled, and the group goes to the new
+/// one.
+#[sqlx::test(migrator = "forgust_db::MIGRATOR")]
+async fn a_waiting_pipeline_cancels_redundant_ones(pool: sqlx::PgPool) {
+    let srv = TestServer::start(pool).await;
+    let owner = srv.user("alice", false).await;
+    let (project, runner_id, token) = project_runner(&owner, "forgust").await;
+    let mut runner = ScriptedRunner::start(&srv, runner_id, &token).await;
+    let work = srv.work_dir("app");
+    must(git(&work, &["init", "-q", "-b", "main"]).await);
+    let url = srv.http_url("alice", "alice/app");
+    commit_file(&work, ".forgust/workflows/a-hold.yml", HOLD_PROD, "hold").await;
+    commit_file(&work, ".forgust/workflows/b-ci.yml", CI_PROD, "ci").await;
+    must(git(&work, &["push", "-q", &url, "main"]).await);
+    let h = runner.next().await;
+    eventually("CI to wait for `prod`", std::time::Duration::from_secs(10), || async {
+        (workflow_pipelines(&srv, project, "CI").await.1 == ["waiting_for_resource"]).then_some(())
+    })
+    .await;
+    // the second push of CI would wait for the group: the first one, none of
+    // whose jobs started, is redundant
+    commit_file(&work, "README.md", "1\n", "more").await;
+    must(git(&work, &["push", "-q", &url, "main"]).await);
+    wait_jobs(&srv.state).await;
+    let (ids, statuses) = workflow_pipelines(&srv, project, "CI").await;
+    assert_eq!(statuses, ["canceled", "waiting_for_resource"]);
+    h.complete(&srv, &[], Outcome::Success).await;
+    // the second one's job had only `prod` to wait for
+    let mut d = runner.next().await;
+    while d.job.name != "d" {
+        d.complete(&srv, &[], Outcome::Success).await;
+        d = runner.next().await;
+    }
+    assert_eq!(d.job.pipeline_id, ids[1]);
 }
 
 /// `cancel-in-progress`: a new pipeline of the group cancels the running one.
