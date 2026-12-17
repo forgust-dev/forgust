@@ -194,8 +194,8 @@ async fn map_default_branch(state: &AppState, project: &Project) {
 pub async fn sweep(state: &AppState) -> anyhow::Result<()> {
     db::drop_outdated(&state.db).await?;
     let cfg = config(state).await?;
-    // timed from when its job began: its working copy, then its own time
-    for id in db::stale(&state.db, cfg.timeout_secs as f64 + 900.0).await? {
+    // timed from when its job began: its working copy, then its own time, twice at most
+    for id in db::stale(&state.db, 2.0 * cfg.timeout_secs as f64 + 900.0).await? {
         tracing::warn!(map = id, "a Smart View map never finished; given up");
         settle_failed(state, id, "its job never finished").await?;
     }
@@ -211,7 +211,6 @@ pub async fn sweep(state: &AppState) -> anyhow::Result<()> {
 async fn settle_failed(state: &AppState, id: i64, why: &str) -> anyhow::Result<()> {
     let mut tx = state.db.begin().await?;
     db::fail(&mut tx, id, &super::ai_review::clip(why, 500)).await?;
-    db::keep_as_made(&mut *tx, id, ENGINE).await?;
     tx.commit().await?;
     Ok(())
 }
@@ -231,10 +230,15 @@ enum Reads {
 pub async fn map_commit(state: &AppState, map: i64) -> anyhow::Result<()> {
     let Some(row) = db::start(&state.db, map, ENGINE).await? else { return Ok(()) };
     let Some(project) = forgust_db::projects::find(&state.db, row.project_id).await? else { return Ok(()) };
+    let mut older = None;
     let reads = match row.merge_request_id {
-        // one an older engine read is read again whole: its blocks are not this one's
-        None => Reads::History {
-            since: db::history(&state.db, project.id).await?.filter(|h| h.git_ref == row.git_ref && h.engine == ENGINE).map(|h| h.head),
+        None => match db::history(&state.db, project.id).await?.filter(|h| h.git_ref == row.git_ref) {
+            Some(h) if h.engine == ENGINE => Reads::History { since: Some(h.head) },
+            // one an older engine read is read again whole: its blocks are not this one's
+            found => {
+                older = found.map(|h| h.head);
+                Reads::History { since: None }
+            }
         },
         Some(id) => {
             let mr = forgust_db::merge_requests::find_by_id(&state.db, id).await?;
@@ -247,12 +251,13 @@ pub async fn map_commit(state: &AppState, map: i64) -> anyhow::Result<()> {
         }
     };
     let cfg = config(state).await?;
-    let checked = make(state, &project, &row.sha, &reads, &cfg).await.and_then(|rep| {
-        anyhow::ensure!(rep.version == report::VERSION && rep.commit == row.sha, "assay mapped another commit");
-        anyhow::ensure!(rep.map.is_some() || rep.error.is_some(), "assay made no map");
-        Ok(rep)
-    });
-    let mut rep = match checked {
+    let mut made = make(state, &project, &row.sha, &reads, &cfg).await;
+    // too long to read again whole, it may be: then from where the older engine left it
+    if let (Err(e), Some(since)) = (&made, older) {
+        tracing::info!(project_id = project.id, commit = %row.sha, error = %format!("{e:#}"), "the history not read again whole");
+        made = make(state, &project, &row.sha, &Reads::History { since: Some(since) }, &cfg).await;
+    }
+    let mut rep = match made {
         Ok(rep) => rep,
         Err(e) => {
             tracing::info!(project_id = project.id, commit = %row.sha, error = %format!("{e:#}"), "a commit not mapped");
@@ -322,6 +327,8 @@ async fn make(state: &AppState, project: &Project, sha: &str, reads: &Reads, cfg
     for w in String::from_utf8_lossy(&out.stderr).lines().filter(|l| !l.trim().is_empty()) {
         tracing::info!(project_id = project.id, commit = %sha, "smart view: {w}");
     }
+    anyhow::ensure!(rep.version == report::VERSION && rep.commit == sha, "assay mapped another commit");
+    anyhow::ensure!(rep.map.is_some() || rep.error.is_some(), "assay made no map");
     Ok(rep)
 }
 

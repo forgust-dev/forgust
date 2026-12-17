@@ -613,11 +613,24 @@ async fn the_default_branch_keeps_its_history(pool: sqlx::PgPool) {
 }
 
 /// After an upgrade whose engine maps otherwise, the maps and the history an older one left are
-/// made again, shown as they were until then, and an older map compared with no newer one; one
-/// that cannot be made again stays.
+/// made again, shown as they were until then, and an older map compared with no newer one; a
+/// history too long to read again whole goes on, and a map that cannot be made again stays.
 #[sqlx::test(migrator = "forgust_db::MIGRATOR")]
 async fn what_an_older_engine_mapped_is_mapped_again(pool: sqlx::PgPool) {
-    let srv = TestServer::start(pool).await;
+    // the server's binary, but for the histories read whole once `long` exists
+    let bin = tempfile::tempdir().unwrap();
+    let (long, script) = (bin.path().join("long"), bin.path().join("forgust"));
+    let exe = env!("CARGO_BIN_EXE_forgust");
+    let text = format!(
+        "#!/bin/sh\ncase \"$*\" in\nsmart-view-map*--since*) ;;\nsmart-view-map*--history*) if [ -e '{}' ]; then echo 'Error: too long' >&2; exit 1; fi ;;\nesac\nexec '{exe}' \"$@\"\n",
+        long.display(),
+    );
+    std::fs::write(&script, text).unwrap();
+    {
+        use std::os::unix::fs::PermissionsExt as _;
+        std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
+    }
+    let srv = TestServer::start_with(pool, |c| c.server.hooks_exe = Some(script.clone())).await;
     let owner = srv.user("olivia", false).await;
     let (_org, _sub, p) = org_project(&owner).await;
     let work = srv.work_dir("map-engine");
@@ -658,7 +671,10 @@ async fn what_an_older_engine_mapped_is_mapped_again(pool: sqlx::PgPool) {
 
     // as an older engine left them: the default branch had no block at all
     let run = async |sql: &'static str| sqlx::query(sql).execute(&srv.state.db).await.unwrap();
-    run("UPDATE smart_view_maps SET engine = 0, report = jsonb_set(report, '{map,blocks}', '[]') WHERE merge_request_id IS NULL").await;
+    run(
+        "UPDATE smart_view_maps SET engine = 0, tried = 0, report = jsonb_set(report, '{map,blocks}', '[]') WHERE merge_request_id IS NULL",
+    )
+    .await;
     run("UPDATE smart_view_history SET engine = 0").await;
     run("DELETE FROM smart_view_chapters").await;
     assert_eq!(blocks(&owner.ok_get(&view).await["map"]["blocks"]), [], "shown as it was made");
@@ -677,14 +693,35 @@ async fn what_an_older_engine_mapped_is_mapped_again(pool: sqlx::PgPool) {
     wait_jobs(&srv.state).await;
     assert_eq!(told(&mut events, p), 0, "once");
 
-    // one whose commit can no longer be read: the older map stays, and is not tried again
-    run("UPDATE smart_view_maps SET engine = 0, sha = repeat('a', 40) WHERE merge_request_id IS NULL").await;
+    // its history too long to read again whole: the map is made again, and the story goes on
+    let older = async || {
+        run("UPDATE smart_view_maps SET engine = -1, tried = -1 WHERE merge_request_id IS NULL").await;
+        run("UPDATE smart_view_history SET engine = -1").await;
+    };
+    let engines = async || -> (i32, i32, i32) {
+        let sql = "SELECT m.engine, m.tried, h.engine FROM smart_view_maps m JOIN smart_view_history h USING (project_id) WHERE m.merge_request_id IS NULL";
+        sqlx::query_as(sql).fetch_one(&srv.state.db).await.unwrap()
+    };
+    let now = engines().await;
+    assert!(now.0 > 0 && now == (now.0, now.0, now.0), "{now:?}");
+    older().await;
+    std::fs::write(&long, "").unwrap();
+    sweep().await.unwrap();
+    wait_jobs(&srv.state).await;
+    assert_eq!(engines().await, now);
+    assert_eq!(titles(&owner.ok_get(&format!("{view}/history")).await), ["a shop"]);
+
+    // one whose commit can no longer be read: the older map stays, still compared with no newer
+    // one, and is not tried again
+    older().await;
+    run("UPDATE smart_view_maps SET sha = repeat('a', 40) WHERE merge_request_id IS NULL").await;
     sweep().await.unwrap();
     wait_jobs(&srv.state).await;
     let kept = owner.ok_get(&view).await;
     assert_eq!((blocks(&kept["map"]["blocks"]), &kept["run"]), (vec![one("api")], &Value::Null));
-    let tries: (i64,) = sqlx::query_as("SELECT count(*) FROM smart_view_maps WHERE engine = 0").fetch_one(&srv.state.db).await.unwrap();
-    assert_eq!(tries.0, 0);
+    assert!(owner.ok_get(&changes).await["changes"].is_null());
+    assert_eq!(engines().await, (-1, now.0, -1));
+    assert!(forgust_db::smart_view::outdated(&srv.state.db, now.0, 5).await.unwrap().is_empty());
 }
 
 /// A merge request from the default branch (main into production) tells what it changes to an
@@ -1371,7 +1408,7 @@ async fn the_parts_that_are_broken_are_told_with_who_to_ask(pool: sqlx::PgPool) 
         ("worker/orders/retry_test.go", "package orders\n"),
         (
             ".forgust/workflows/ci.yml",
-            "on: { push: { branches: [main] }, merge_request: {} }\ndefaults: { image: alpine }\njobs:\n  \
+            "on: { push: { branches: [main, release] }, merge_request: {} }\ndefaults: { image: alpine }\njobs:\n  \
              crates:\n    paths: [\"crates/**\"]\n    steps: [{ run: cargo test }]\n  \
              core:\n    paths: [\"crates/core/**\"]\n    steps: [{ run: cargo test -p core }]\n  \
              worker:\n    paths: [\"worker/**\"]\n    steps: [{ run: gotestsum }]\n    artifacts: { when: always, reports: { junit: worker/report.xml } }\n",
@@ -1452,7 +1489,38 @@ async fn the_parts_that_are_broken_are_told_with_who_to_ask(pool: sqlx::PgPool) 
     assert_eq!(owner.ok_get(&of_pipeline(3)).await, none);
     assert_eq!(frank.ok_get("/api/v1/user/broken_blocks").await, json!([]));
 
-    // who cannot read the code sees none of it
+    // another branch fails at the same commit: the worker is as the default one's own pipeline says,
+    // the core, which did not run there, as the other's does
+    must(git(&work, &["push", "-q", &srv.http_url("olivia", path), "main:refs/heads/release"]).await);
+    wait_jobs(&srv.state).await;
+    for _ in 0..3 {
+        let job = runner.next().await;
+        let reports: &[(&str, &[u8])] = if job.job.name == "worker" { &[("junit", report)] } else { &[] };
+        job.complete(&srv, reports, Outcome::Failed).await;
+    }
+    wait_jobs(&srv.state).await;
+    assert_eq!(told(&owner.ok_get(&of_pipeline(4)).await).len(), 2);
+    assert_eq!(told(&owner.ok_get(&broken).await), [json!(["core", "core", 4, 0, [], null])]);
+
+    // it breaks again, then its job has another name: the old one's last run says nothing any more;
+    // nor does a job whose checkout failed
+    push_files(&srv, &work, "olivia", path, "main", &[("worker/orders/retry.go", "package orders\n")], "as before").await;
+    runner.next().await.complete(&srv, &[("junit", report)], Outcome::Failed).await;
+    wait_jobs(&srv.state).await;
+    assert_eq!(told(&owner.ok_get(&broken).await).len(), 2);
+    let renamed = std::fs::read_to_string(work.join(".forgust/workflows/ci.yml")).unwrap().replace("  worker:\n", "  go:\n");
+    push_files(&srv, &work, "olivia", path, "main", &[(".forgust/workflows/ci.yml", &renamed)], "rename").await;
+    assert_eq!(told(&owner.ok_get(&broken).await), left);
+    push_files(&srv, &work, "olivia", path, "main", &[("worker/orders/retry.go", "package orders // again\n")], "again").await;
+    let job = runner.next().await;
+    assert_eq!(job.job.name, "go");
+    job.complete(&srv, &[], Outcome::ExitCode(128)).await;
+    assert_eq!(told(&owner.ok_get(&broken).await), left);
+
+    // who cannot read the code sees none of it, and a guest's own page is no error for that
+    let guest = srv.user("gina", false).await;
+    owner.ok_post(&format!("/api/v1/groups/{org}/members"), json!({ "username": "gina", "access_level": "guest" })).await;
+    assert_eq!(guest.ok_get("/api/v1/user/broken_blocks").await, json!([]));
     let other = srv.user("mallory", false).await;
     assert_eq!((other.get(&broken).await.0, other.get(&of_pipeline(1)).await.0, other.get(&folder("worker")).await.0), (404, 404, 404));
     assert_eq!(owner.get(&of_pipeline(99)).await.0, 404);

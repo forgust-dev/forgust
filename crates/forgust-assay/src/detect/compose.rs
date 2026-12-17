@@ -76,22 +76,44 @@ fn is_trial(path: &str) -> bool {
     words(name) || dir.split('/').any(|seg| seg.starts_with('.') || words(seg))
 }
 
+/// How much of the files above others is read, at most, to find those they name: past it, each is a
+/// stack like another.
+const MAX_SEARCHED: usize = 64 << 20;
+
 /// The compose files of what the repository runs: not those of its trials, nor one in a folder of
 /// another's (`docker/federation/compose.yml` beside `docker/compose.yml`), a setup of its own,
 /// unless that one names it (`extends`, `include`). What is at the top is not above the others: it
 /// may only start what they need.
 fn stacks<'a>(files: &'a [String], texts: &HashMap<String, String>) -> Vec<&'a str> {
     let all: Vec<&str> = files.iter().map(String::as_str).filter(|f| is_compose(file_name(f)) && !is_trial(f)).collect();
-    let beside = |f: &str| {
-        // the files of the folders above, with the path of this one from there
-        let above = all.iter().filter_map(|other| {
-            let path = f.strip_prefix(other.rsplit_once('/')?.0)?.strip_prefix('/')?;
-            path.contains('/').then_some((other, path))
-        });
-        let names = |(other, path): (&&str, &str)| texts.get(*other).is_some_and(|text| text.contains(path));
-        above.clone().next().is_some() && !above.clone().any(names)
+    let mut by_folder: HashMap<&str, Vec<&str>> = HashMap::new();
+    for f in &all {
+        if let Some((folder, _)) = f.rsplit_once('/') {
+            by_folder.entry(folder).or_default().push(f);
+        }
+    }
+    let mut left = MAX_SEARCHED;
+    let mut spend = |n: usize| left.checked_sub(n).map(|rest| left = rest);
+    // none: too much to read
+    let mut beside = |f: &str| -> Option<bool> {
+        let mut found = false;
+        let mut folder = f.rsplit_once('/').map_or("", |(folder, _)| folder);
+        while let Some((above, _)) = folder.rsplit_once('/') {
+            spend(above.len())?;
+            let path = &f[above.len() + 1..];
+            for other in by_folder.get(above).into_iter().flatten() {
+                let text = texts.get(*other).map_or("", String::as_str);
+                spend(1 + text.len())?;
+                if text.contains(path) {
+                    return Some(false);
+                }
+                found = true;
+            }
+            folder = above;
+        }
+        Some(found)
     };
-    all.iter().copied().filter(|f| !beside(f)).collect()
+    all.iter().copied().filter(|f| beside(f) != Some(true)).collect()
 }
 
 pub(super) fn detect(cx: &mut Ctx) {

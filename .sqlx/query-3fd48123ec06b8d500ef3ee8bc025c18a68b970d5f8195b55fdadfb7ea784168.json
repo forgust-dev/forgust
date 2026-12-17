@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT id FROM smart_view_maps WHERE state = 'ready' AND engine < $1 ORDER BY merge_request_id IS NOT NULL, id LIMIT $2",
+  "query": "SELECT id FROM smart_view_maps WHERE state = 'ready' AND tried < $1 ORDER BY merge_request_id IS NOT NULL, id LIMIT $2",
   "describe": {
     "columns": [
       {
@@ -25,5 +25,5 @@
       false
     ]
   },
-  "hash": "1c2a305708d334cad7dc8b01c974e2302afd3fd8b0dc099051f4987d29254dd8"
+  "hash": "3fd48123ec06b8d500ef3ee8bc025c18a68b970d5f8195b55fdadfb7ea784168"
 }

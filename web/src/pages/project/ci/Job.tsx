@@ -4,7 +4,7 @@ import { keepPreviousData, queryOptions, useQuery, useQueryClient, useSuspenseQu
 import { useWindowVirtualizer } from "@tanstack/react-virtual";
 import { ArrowDownToLine, ChevronDown, ChevronRight, Download, FileText, Play, RotateCcw, Square, FolderOpen } from "lucide-react";
 import { api, bytes, plural, timeAgo, timeUntil, type S } from "../../../api/client";
-import { Q, SPINNER_DELAY, awaiting } from "../../../components/ui";
+import { Q, SPINNER_DELAY, useWaiting } from "../../../components/ui";
 import { useProjectEvents } from "../../../shell/live";
 import { useAct } from "../../../shell/toast";
 import { usePref } from "../../../shell/theme";
@@ -375,7 +375,8 @@ export function JobPage({ ctx, jobId }: { ctx: Ctx; jobId: number }) {
   usePageTitle(q.data?.id === jobId ? `${q.data.name} · Job #${jobId}` : null);
   // status changes: through usePipeline's live updates (the "job" queries too)
   const pipeline = usePipeline(ctx, q.data?.pipeline_iid);
-  const broken = useQuery({ ...brokenBy(ctx.p.id, q.data?.pipeline_iid ?? 0), enabled: !!q.data });
+  // what its pipeline broke, over the log: the page comes with it
+  const waiting = useWaiting(useQuery({ ...brokenBy(ctx.p.id, q.data?.pipeline_iid ?? 0), enabled: !!q.data }));
   const trace = useTrace(ctx.p.id, jobId, q.data?.status);
   // a job opened from further down: its pane starts at its top, as a page of its own would
   const pane = useRef<HTMLElement>(null);
@@ -401,14 +402,14 @@ export function JobPage({ ctx, jobId }: { ctx: Ctx; jobId: number }) {
     }
   };
   return (
-    <Q q={q}>
+    <Q q={{ isLoading: q.isLoading || waiting, error: q.error, data: q.data }}>
       {(j) => {
         const live = isActive(j.status);
         // the log under the job's own header: another job's, while this one's start comes, says it loads
         const log = trace.job === j.id ? trace : { job: j.id, text: "", complete: false, loaded: false };
         return (
           <div className="stack" style={{ gap: 18 }}>
-            {pipeline.data && !awaiting(broken) && <PipelineHeader ctx={ctx} p={pipeline.data} tab="jobs" />}
+            {pipeline.data && <PipelineHeader ctx={ctx} p={pipeline.data} tab="jobs" />}
             <div className="jobs-split">
               {pipeline.data && <JobList ctx={ctx} p={pipeline.data} current={jobId} />}
               <section ref={pane} className="job-pane" aria-label={`Job ${j.name}`}>

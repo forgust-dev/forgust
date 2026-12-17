@@ -127,7 +127,7 @@ pub async fn drop_pending_but(e: impl PgExecutor<'_>, project_id: i64, merge_req
 pub async fn start(e: impl PgExecutor<'_>, id: i64, engine: i32) -> Result<Option<Map>> {
     sqlx::query_as!(
         Map,
-        "UPDATE smart_view_maps SET started_at = now()
+        "UPDATE smart_view_maps SET started_at = now(), tried = $2
           WHERE id = $1 AND (state = 'pending' OR (state = 'ready' AND engine < $2))
           RETURNING id, project_id, merge_request_id, git_ref, sha, state, error, created_at, engine",
         id,
@@ -137,23 +137,16 @@ pub async fn start(e: impl PgExecutor<'_>, id: i64, engine: i32) -> Result<Optio
     .await
 }
 
-/// Maps an older engine than `engine` made, to make again: the default branches' first (the merge
-/// requests' are compared with them), `limit` at most.
+/// Maps an older engine than `engine` made, to make again, once each: the default branches' first
+/// (the merge requests' are compared with them), `limit` at most.
 pub async fn outdated(e: impl PgExecutor<'_>, engine: i32, limit: i64) -> Result<Vec<i64>> {
     sqlx::query_scalar!(
-        "SELECT id FROM smart_view_maps WHERE state = 'ready' AND engine < $1 ORDER BY merge_request_id IS NOT NULL, id LIMIT $2",
+        "SELECT id FROM smart_view_maps WHERE state = 'ready' AND tried < $1 ORDER BY merge_request_id IS NOT NULL, id LIMIT $2",
         engine,
         limit
     )
     .fetch_all(e)
     .await
-}
-
-/// A map an older engine made that `engine` could not make again: it stays as it is, and is not
-/// tried again.
-pub async fn keep_as_made(e: impl PgExecutor<'_>, id: i64, engine: i32) -> Result<()> {
-    sqlx::query!("UPDATE smart_view_maps SET engine = $2 WHERE id = $1 AND state = 'ready'", id, engine).execute(e).await?;
-    Ok(())
 }
 
 /// The commit was mapped, or mapped again by a newer engine: the map is ready, and the older ones
@@ -254,8 +247,9 @@ pub async fn latest(e: impl PgExecutor<'_>, project_id: i64, merge_request_id: O
     .await
 }
 
-/// The projects the user is a member of, with a map of their default branch, where a pipeline of
-/// that branch failed since `since` (not Forgust's own): the latest failure first, `limit` at most.
+/// The projects the user is a member of and may read the code of, with a map of their default
+/// branch, where a pipeline of that branch failed since `since` (not Forgust's own): the latest
+/// failure first, `limit` at most.
 pub async fn failing_projects(e: impl PgExecutor<'_>, user_id: i64, since: chrono::DateTime<chrono::Utc>, limit: i64) -> Result<Vec<i64>> {
     sqlx::query_scalar!(
         r#"SELECT p.id
@@ -269,7 +263,7 @@ pub async fn failing_projects(e: impl PgExecutor<'_>, user_id: i64, since: chron
                          WHERE q.project_id = p.id AND q.ref = p.default_branch AND NOT q.tag AND NOT is_system_source(q.source)
                          ORDER BY q.id DESC LIMIT 200) c
                  WHERE c.status = 'failed' AND c.created_at > $2) f
-            WHERE a.user_id = $1 AND f.id IS NOT NULL
+            WHERE a.user_id = $1 AND (a.access_level >= 20 OR p.visibility > 0) AND f.id IS NOT NULL
               AND EXISTS (SELECT 1 FROM smart_view_maps m WHERE m.project_id = p.id AND m.merge_request_id IS NULL AND m.state = 'ready')
             ORDER BY f.id DESC LIMIT $3"#,
         user_id,
@@ -351,11 +345,12 @@ pub async fn keep_history(tx: &mut sqlx::PgConnection, project_id: i64, read: Re
     match since {
         Some(since) => {
             let moved = sqlx::query!(
-                "UPDATE smart_view_history SET head = $4, updated_at = now() WHERE project_id = $1 AND git_ref = $2 AND head = $3",
+                "UPDATE smart_view_history SET head = $4, engine = $5, updated_at = now() WHERE project_id = $1 AND git_ref = $2 AND head = $3",
                 project_id,
                 git_ref,
                 since,
-                head
+                head,
+                engine
             )
             .execute(&mut *tx)
             .await?;
@@ -412,7 +407,7 @@ pub struct History {
     /// Where it starts when it does not reach the first commit.
     pub start_sha: Option<String>,
     pub start_at: Option<chrono::DateTime<chrono::Utc>>,
-    /// The engine that read it.
+    /// The engine that read it last.
     pub engine: i32,
 }
 

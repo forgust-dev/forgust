@@ -5611,6 +5611,9 @@ kbd {
 .decide-card .block-tile > .smart-mark.logo.dark {
   fill: var(--emph-text);
 }
+.decide-card .block-tile > .smart-mark.dark:not(.logo) {
+  color: var(--emph-text);
+}
 /* what a merge request does to them, in its line of the list (project/MrSmartLine.tsx) */
 .mr-line {
   display: inline-flex;
@@ -5775,6 +5778,9 @@ kbd {
   color: inherit;
   text-decoration: underline;
   text-underline-offset: 2px;
+}
+.broken-band a:focus-visible {
+  outline-color: currentColor;
 }
 
 /* ================================================================ M4 CI */
@@ -11379,7 +11385,7 @@ a.chart-timeline-mark:focus-visible {
   --xy-minimap-background-color: var(--bg);
   --xy-minimap-mask-background-color: color-mix(in srgb, var(--bg-subtle) 72%, transparent);
   --xy-minimap-node-background-color: var(--border-strong);
-  --xy-attribution-background-color: transparent;
+  --xy-attribution-background-color: color-mix(in srgb, var(--bg-subtle) 88%, transparent);
 }
 .smart-defs {
   position: absolute;
@@ -11537,6 +11543,7 @@ a.chart-timeline-mark:focus-visible {
 }
 .smart-frame .react-flow__attribution {
   padding: 2px 6px;
+  border-top-left-radius: 6px;
   font-size: 10px;
 }
 .smart-frame .react-flow__attribution a {
@@ -11644,10 +11651,12 @@ a.chart-timeline-mark:focus-visible {
   gap: 5px;
   margin-left: auto;
 }
+/* a card's four rows are 18, 18, 15 and 18 px, whole in its 92: shorter, a g lost its tail */
 .smart-name {
   overflow: hidden;
   font-size: 14px;
   font-weight: 600;
+  line-height: 18px;
   white-space: nowrap;
   text-overflow: ellipsis;
 }
@@ -11655,6 +11664,7 @@ a.chart-timeline-mark:focus-visible {
   overflow: hidden;
   font-family: var(--mono);
   font-size: 11px;
+  line-height: 15px;
   color: var(--text-muted);
   white-space: nowrap;
   text-overflow: ellipsis;
@@ -11724,12 +11734,14 @@ a.chart-timeline-mark:focus-visible {
 .smart-desc {
   overflow: hidden;
   font-size: 12px;
+  line-height: 15px;
   color: var(--text-muted);
   white-space: nowrap;
   text-overflow: ellipsis;
 }
 /* a phone's card grows to the whole line */
 .smart-grid.lines .smart-desc {
+  line-height: inherit;
   white-space: normal;
 }
 .smart-panel .smart-about {

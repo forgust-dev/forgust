@@ -1,0 +1,30 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT p.id\n             FROM listed_project_authorizations a\n             JOIN projects p ON p.id = a.project_id AND p.archived_at IS NULL\n             JOIN smart_view_settings s ON s.project_id = p.id AND s.enabled\n            -- among its newest, as `ci::last_jobs` reads them\n            CROSS JOIN LATERAL (\n                SELECT max(c.id) AS id\n                  FROM (SELECT q.id, q.status, q.created_at FROM ci_pipelines q\n                         WHERE q.project_id = p.id AND q.ref = p.default_branch AND NOT q.tag AND NOT is_system_source(q.source)\n                         ORDER BY q.id DESC LIMIT 200) c\n                 WHERE c.status = 'failed' AND c.created_at > $2) f\n            WHERE a.user_id = $1 AND (a.access_level >= 20 OR p.visibility > 0) AND f.id IS NOT NULL\n              AND EXISTS (SELECT 1 FROM smart_view_maps m WHERE m.project_id = p.id AND m.merge_request_id IS NULL AND m.state = 'ready')\n            ORDER BY f.id DESC LIMIT $3",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "projects",
+            "name": "id"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Int8",
+        "Timestamptz",
+        "Int8"
+      ]
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "b33ea8f5dcd8ffc1215a2e0c1a72c75b7d20328f62b7fd754e76abf4f19ea45f"
+}

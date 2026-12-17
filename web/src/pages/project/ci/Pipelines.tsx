@@ -3,7 +3,7 @@ import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import { queryOptions, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Clock3, GitBranch, Play, RotateCcw, Server, ServerOff, Square, Tag, Timer, Plus, X, Shield } from "lucide-react";
 import { api, qs, refLink, timeAgo, type S } from "../../../api/client";
-import { Empty, ErrorBox, Field, FieldGroup, FilterTabs, ListHead, Q, SearchField, awaiting, useNamed } from "../../../components/ui";
+import { Empty, ErrorBox, Field, FieldGroup, FilterTabs, ListHead, Q, SearchField, useNamed, useWaiting } from "../../../components/ui";
 import { Select } from "../../../components/controls";
 import { useCiLive } from "../../../shell/live";
 import { useAct } from "../../../shell/toast";
@@ -641,10 +641,10 @@ export function PipelinePage({ ctx, iid }: { ctx: Ctx; iid: number }) {
   const [graph, setGraph] = useState<HTMLDivElement | null>(null);
   const [showCritical, setShowCritical] = useState(false);
   const q = usePipeline(ctx, iid);
-  const broken = useQuery(brokenBy(ctx.p.id, iid));
+  const waiting = useWaiting(useQuery(brokenBy(ctx.p.id, iid)));
   usePageTitle(`Pipeline #${iid}`);
   return (
-    <Q q={{ isLoading: q.isLoading || awaiting(broken), error: q.error, data: q.data }}>
+    <Q q={{ isLoading: q.isLoading || waiting, error: q.error, data: q.data }}>
       {(p) => {
         const live = p.jobs.filter((j) => !j.retried);
         const retried = p.jobs.filter((j) => j.retried);
