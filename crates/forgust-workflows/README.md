@@ -96,6 +96,11 @@ and jobs without `needs:` start at once.
 
 `on: push` alone, or `on: [push, merge_request]`, takes every branch and no
 tag: `on: [push, tag]` takes both.
+A commit whose message says `[skip ci]` (or `[ci skip]`, `[no ci]`,
+`[skip actions]`, `[actions skip]`, in any case) starts no pipeline for its
+push or its merge request. A merge train still tests it; without merge
+request workflows, a car whose latest commit says so leaves the train, since
+no pipeline would test it.
 The default branch's `schedule:` lines are schedules of the project
 (Pipelines > Schedules lists them): each runs its own workflow, as the person
 who pushed the line, and changes with the file only. `workflow` is read and

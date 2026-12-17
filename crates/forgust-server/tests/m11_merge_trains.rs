@@ -488,3 +488,34 @@ async fn a_train_pipeline_cancels_no_pipeline_of_its_merge_request(pool: sqlx::P
     train_job(&srv, &mut runner, 1).await.complete(&srv, &[], Outcome::Success).await;
     assert_eq!(owner.ok_get(&mrp).await["state"], "merged");
 }
+
+/// Without merge request workflows a car waits for its head's own pipeline:
+/// when the head's message says `[skip ci]`, none will ever run, so the car
+/// leaves the train at once instead of holding it up.
+#[sqlx::test(migrator = "forgust_db::MIGRATOR")]
+async fn a_car_whose_head_skips_ci_leaves_the_train(pool: sqlx::PgPool) {
+    let srv = TestServer::start(pool).await;
+    let owner = srv.user("olivia", false).await;
+    let (_org, _sub, project) = org_project(&owner).await;
+    let work = srv.work_dir("sk");
+    let ci = "on: push\njobs:\n  test: { image: alpine, steps: [{ run: make test }] }\n";
+    push_ci(&srv, &work, REPO, ci, "sha1").await;
+    let url = srv.http_url("olivia", REPO);
+    owner
+        .ok_put(
+            &format!("/api/v1/projects/{project}/ci/settings"),
+            json!({ "instance_runners_enabled": true, "only_merge_if_pipeline_succeeds": true, "job_token_scope_enabled": true,
+                    "merge_trains_enabled": true }),
+        )
+        .await;
+    must(git(&work, &["checkout", "-q", "-b", "docs", "main"]).await);
+    commit_file(&work, "docs.txt", "docs\n", "docs: typo [skip ci]").await;
+    must(git(&work, &["push", "-q", &url, "docs"]).await);
+    wait_jobs(&srv.state).await;
+    owner.ok_post(&format!("/api/v1/projects/{project}/merge_requests"), json!({ "source_branch": "docs", "title": "Docs" })).await;
+    let mrp = format!("/api/v1/projects/{project}/merge_requests/1");
+    let (s, body) = owner.post(&format!("{mrp}/merge_train"), json!({})).await;
+    assert_eq!(s, 409, "it left at once: {body}");
+    let notes = owner.ok_get(&format!("{mrp}/notes")).await;
+    assert!(notes.as_array().unwrap().iter().any(|n| n["body"].as_str().unwrap_or("").contains("says to skip ci")), "{notes}");
+}
