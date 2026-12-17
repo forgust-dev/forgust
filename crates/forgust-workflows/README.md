@@ -94,7 +94,8 @@ and jobs without `needs:` start at once.
 | `api` | reserved for pipelines created through the API: nothing creates them yet | none |
 | `schedule` | its times, on the default branch | a list of `{ cron, timezone }` (5-field cron; `UTC` by default) or cron lines |
 
-`on: push` alone, or `on: [push, merge_request]`, takes every branch.
+`on: push` alone, or `on: [push, merge_request]`, takes every branch and no
+tag: `on: [push, tag]` takes both.
 The default branch's `schedule:` lines are schedules of the project
 (Pipelines > Schedules lists them): each runs its own workflow, as the person
 who pushed the line, and changes with the file only. `workflow` is read and

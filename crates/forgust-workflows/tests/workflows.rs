@@ -449,6 +449,13 @@ fn tags_and_other_triggers() {
     assert!(!wf.triggered_by(&Event::Push { git_ref: GitRef::Branch("main".into()), changed: None }), "tag filters only: no branches");
     assert!(wf.triggered_by(&Event::Api));
 
+    // a bare `on: push` takes branches only; tags come with `on: tag` or tag filters
+    let wf_push = ok("on: push\ndefaults: { image: alpine }\njobs:\n  t: { steps: [{ run: x }] }\n");
+    assert!(wf_push.triggered_by(&Event::Push { git_ref: GitRef::Branch("main".into()), changed: None }));
+    assert!(!wf_push.triggered_by(&Event::Push { git_ref: GitRef::Tag("v1.0".into()), changed: None }), "no tag filters: no tags");
+    let wf_both = ok("on: [push, tag]\ndefaults: { image: alpine }\njobs:\n  t: { steps: [{ run: x }] }\n");
+    assert!(wf_both.triggered_by(&Event::Push { git_ref: GitRef::Tag("v1.0".into()), changed: None }));
+
     // nothing creates workflow events yet: refused, after being checked
     let e = errs(
         "on:\n  push:\n  workflow: { workflows: [CI], conclusions: [success] }\ndefaults: { image: alpine }\njobs:\n  t: { steps: [{ run: x }] }\n",
