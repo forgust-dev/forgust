@@ -148,6 +148,7 @@ impl Agent {
                         self.composite(n, section, id, found, a, (steps, outputs), given, env, deadline, depth)
                     }
                     Runs::Node(js) => self.javascript(n, section, id, found, a, js, given, env, deadline),
+                    Runs::Docker(_) => Err(Ran::Invalid("Docker actions (`runs.using: docker`) run in a later version".into())),
                 }
             }
         }

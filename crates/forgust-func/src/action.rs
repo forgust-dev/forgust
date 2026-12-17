@@ -1,7 +1,7 @@
 //! GitHub's `action.yml`: the definition of a GitHub action, which a `uses:`
-//! of `.forgust/workflows` (or a step of another action) runs. Composite
-//! actions (`runs.using: composite`) and JavaScript actions (`node20`,
-//! `node24`…) run; reading a Docker action says it runs in a later version.
+//! of `.forgust/workflows` (or a step of another action) runs: composite
+//! actions (`runs.using: composite`), JavaScript actions (`node20`,
+//! `node24`…) and Docker actions (`docker`).
 //!
 //! Strings keep their `${{ }}` expressions: the step agent evaluates them
 //! when the action runs, with GitHub's contexts (`inputs`, `steps`, `env`,
@@ -35,6 +35,9 @@ pub enum Runs {
     /// `using: node24` (or another `nodeNN`): scripts Node runs. Its outputs
     /// are what `main` writes to `$GITHUB_OUTPUT`.
     Node(Node),
+    /// `using: docker`: a container of its image, beside the job's. Its
+    /// outputs are what it writes to `$GITHUB_OUTPUT`.
+    Docker(Docker),
 }
 
 /// A JavaScript action's scripts, paths in its folder.
@@ -51,6 +54,35 @@ pub struct Node {
     pub post: Option<String>,
     /// `post-if`, as written; `always()` when missing.
     pub post_if: String,
+}
+
+/// A Docker action: its image, and what its container runs.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Docker {
+    pub image: Image,
+    /// Replaces the image's entrypoint.
+    pub entrypoint: Option<String>,
+    /// The container's arguments, one each (expressions kept).
+    pub args: Vec<String>,
+    pub env: Vec<(String, String)>,
+    /// `pre-entrypoint`: run in a container of the image before the job's
+    /// first step (when `pre_if` holds), with the same `args`.
+    pub pre: Option<String>,
+    /// `pre-if`, as written; `always()` when missing.
+    pub pre_if: String,
+    /// `post-entrypoint`: run after the job's last step (when `post_if` holds).
+    pub post: Option<String>,
+    /// `post-if`, as written; `always()` when missing.
+    pub post_if: String,
+}
+
+/// Where a Docker action's image comes from.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Image {
+    /// `docker://image`: pulled as written.
+    Pull(String),
+    /// A Dockerfile, a path in the action's folder: built by the runner.
+    Dockerfile(String),
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -97,25 +129,52 @@ pub fn parse(source: &str) -> Result<Action, String> {
         None => return Err("an action needs `runs:`".into()),
     };
     let using = runs.get("using").and_then(scalar_text).ok_or("`runs.using` is missing: `composite`, `docker` or `node24`")?;
+    let text = |k: &str| -> Result<Option<String>, String> {
+        match runs.get(k) {
+            None | Some(Value::Null) => Ok(None),
+            Some(v) => scalar_text(v).map(Some).ok_or_else(|| format!("`runs.{k}` must be a string")),
+        }
+    };
+    let condition = |k: &str| text(k).map(|c| c.unwrap_or_else(|| "always()".into()));
     let runs = match using.as_str() {
-        "docker" => return Err("Docker actions (`runs.using: docker`) run in a later version".into()),
+        "docker" => {
+            known(
+                runs,
+                "runs",
+                &["using", "image", "entrypoint", "args", "env", "pre-entrypoint", "pre-if", "post-entrypoint", "post-if"],
+            )?;
+            let image = match text("image")? {
+                None => return Err("`runs.image` is missing: `Dockerfile` (a path in the action) or `docker://image`".into()),
+                Some(i) => match i.strip_prefix("docker://") {
+                    Some("") => return Err("`runs.image: docker://` names no image".into()),
+                    Some(image) => Image::Pull(image.to_owned()),
+                    None => Image::Dockerfile(in_folder("image", i)?),
+                },
+            };
+            let args = match runs.get("args") {
+                None | Some(Value::Null) => vec![],
+                Some(Value::Array(items)) => {
+                    items.iter().map(|a| scalar_text(a).ok_or("`runs.args` is a list of strings")).collect::<Result<_, _>>()?
+                }
+                Some(_) => return Err("`runs.args` is a list of strings".into()),
+            };
+            let docker = Docker {
+                image,
+                entrypoint: text("entrypoint")?,
+                args,
+                env: pairs(runs.get("env"), "runs.env")?,
+                pre: text("pre-entrypoint")?,
+                pre_if: condition("pre-if")?,
+                post: text("post-entrypoint")?,
+                post_if: condition("post-if")?,
+            };
+            outputs(m, false)?;
+            Runs::Docker(docker)
+        }
         v if v.strip_prefix("node").is_some_and(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit())) => {
             known(runs, "runs", &["using", "main", "pre", "pre-if", "post", "post-if"])?;
-            let text = |k: &str| -> Result<Option<String>, String> {
-                match runs.get(k) {
-                    None | Some(Value::Null) => Ok(None),
-                    Some(v) => scalar_text(v).map(Some).ok_or_else(|| format!("`runs.{k}` must be a string")),
-                }
-            };
-            let script = |k: &str| -> Result<Option<String>, String> {
-                let Some(p) = text(k)? else { return Ok(None) };
-                if p.is_empty() || p.starts_with('/') || p.split(['/', '\\']).any(|c| c == "..") {
-                    return Err(format!("`runs.{k}`: a path in the action's folder"));
-                }
-                Ok(Some(p))
-            };
+            let script = |k: &str| text(k)?.map(|p| in_folder(k, p)).transpose();
             let version = v["node".len()..].parse().map_err(|_| format!("`runs.using: {v}`: a Node version too large"))?;
-            let condition = |k: &str| text(k).map(|c| c.unwrap_or_else(|| "always()".into()));
             let node = Node {
                 version,
                 main: script("main")?.ok_or("`runs.main` is missing: the script Node runs")?,
@@ -148,8 +207,17 @@ pub fn parse(source: &str) -> Result<Action, String> {
     Ok(Action { inputs, runs })
 }
 
+/// `runs.<key>`'s path `p`, when it stays in the action's folder.
+fn in_folder(key: &str, p: String) -> Result<String, String> {
+    if p.is_empty() || p.starts_with('/') || p.split(['/', '\\']).any(|c| c == "..") {
+        return Err(format!("`runs.{key}`: a path in the action's folder"));
+    }
+    Ok(p)
+}
+
 /// `outputs:`: a composite action says what each is (`value:`); a
-/// JavaScript action's are what it writes, their `description` all there is.
+/// JavaScript or Docker action's are what it writes, their `description`
+/// all there is.
 fn outputs(m: &Map<String, Value>, composite: bool) -> Result<Vec<(String, String)>, String> {
     let mut out = vec![];
     let Some(v) = m.get("outputs").filter(|v| !v.is_null()) else { return Ok(out) };
@@ -341,8 +409,51 @@ runs:
     }
 
     #[test]
-    fn what_doesnt_run_yet_or_is_wrong_is_said() {
-        assert!(parse("runs: {using: docker, image: Dockerfile}").unwrap_err().contains("Docker actions"));
+    fn a_docker_action_is_read() {
+        let a = parse(
+            r#"
+inputs:
+  who: { default: world }
+outputs:
+  greeting: { description: what it said }
+runs:
+  using: docker
+  image: docker/Dockerfile
+  entrypoint: /greet.sh
+  args: ["${{ inputs.who }}", --loud, 2]
+  env: { MODE: fast }
+  post-entrypoint: /cleanup.sh
+  post-if: failure()
+"#,
+        )
+        .unwrap();
+        assert_eq!(
+            a.runs,
+            Runs::Docker(Docker {
+                image: Image::Dockerfile("docker/Dockerfile".into()),
+                entrypoint: Some("/greet.sh".into()),
+                args: vec!["${{ inputs.who }}".into(), "--loud".into(), "2".into()],
+                env: vec![("MODE".into(), "fast".into())],
+                pre: None,
+                pre_if: "always()".into(),
+                post: Some("/cleanup.sh".into()),
+                post_if: "failure()".into(),
+            })
+        );
+        let Runs::Docker(d) = parse("runs: {using: docker, image: 'docker://alpine:3.22', pre-entrypoint: /p.sh}").unwrap().runs else {
+            panic!()
+        };
+        assert_eq!((d.image, d.pre.as_deref(), d.args.len()), (Image::Pull("alpine:3.22".into()), Some("/p.sh"), 0));
+    }
+
+    #[test]
+    fn what_is_wrong_is_said() {
+        assert!(parse("runs: {using: docker}").unwrap_err().contains("`runs.image` is missing"));
+        assert!(parse("runs: {using: docker, image: 'docker://'}").unwrap_err().contains("names no image"));
+        assert!(parse("runs: {using: docker, image: ../Dockerfile}").unwrap_err().contains("a path in the action's folder"));
+        assert!(parse("runs: {using: docker, image: Dockerfile, args: a b}").unwrap_err().contains("a list of strings"));
+        assert!(parse("runs: {using: docker, image: Dockerfile, args: [[a]]}").unwrap_err().contains("a list of strings"));
+        assert!(parse("runs: {using: docker, image: Dockerfile, main: x.js}").unwrap_err().contains("not a key here"));
         assert!(parse("runs: {using: node24}").unwrap_err().contains("`runs.main` is missing"));
         assert!(parse("runs: {using: node24, main: ../x.js}").unwrap_err().contains("a path in the action's folder"));
         assert!(parse("runs: {using: node24, main: /x.js}").unwrap_err().contains("a path in the action's folder"));
