@@ -53,7 +53,11 @@ pub async fn show(
     let p = readable(&state, &v, &id).await?;
     let Some(shown) = kept_if_on(&state, &p, None).await? else { return Ok(Json(FolderBlock::default())) };
     let Some(b) = of_folder(&shown, q.path.trim_matches('/')) else { return Ok(Json(FolderBlock::default())) };
-    let broken = broken::of_block(&state, &v, &p, &shown, b).await?;
+    // beside the block, never in its place: what cannot be read of it (a commit gone, git busy)
+    let broken = broken::of_block(&state, &v, &p, &shown, b).await.unwrap_or_else(|e| {
+        tracing::warn!(project_id = p.id, error = ?e, "what fails in a folder's block not read");
+        None
+    });
     let (needs, used_by) = around(&shown.map, b);
     Ok(Json(FolderBlock { block: Some(b.clone()), broken, needs, used_by }))
 }
