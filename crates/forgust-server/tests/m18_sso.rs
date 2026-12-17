@@ -412,3 +412,42 @@ async fn an_other_address_does_not_link_an_identity(pool: sqlx::PgPool) {
     assert_eq!(signed_in_as(&srv, r).await, "carol");
     assert!(forgust_db::user_emails::list(&srv.state.db, aid).await.unwrap().iter().all(|e| e.email != "carol@corp.example"));
 }
+
+/// The first administrator signs in through a provider from the setup page,
+/// with the setup token: an administrator without a password, whatever
+/// `auto_create` says; only while no account exists and that token is live.
+#[sqlx::test(migrator = "forgust_db::MIGRATOR")]
+async fn the_first_administrator_comes_through_a_provider(pool: sqlx::PgPool) {
+    let (srv, idp) = with_idp(pool, json!({})).await;
+    let token = srv.state.setup_token.lock().unwrap().clone().expect("setup token");
+    let anon = Client::new(&srv.base);
+    let start = |token: &str| anon.post("/api/v1/setup/oidc/corp", json!({ "token": token }));
+    assert_eq!(start("nope").await.0, 403);
+    assert_eq!(anon.post("/api/v1/setup/oidc/other", json!({ "token": token })).await.0, 404);
+
+    // no verified email: no account, and the token still works
+    let (status, started) = start(&token).await;
+    assert_eq!(status, 200, "{started}");
+    let r = come_back(&anon, &idp, started["url"].as_str().unwrap(), json!({ "sub": "corp-ada" })).await;
+    assert!(refusal(&r).contains("verified email"));
+    assert_eq!(anon.ok_get("/api/v1/setup").await["needs_setup"], true);
+
+    // two started; the first to come back is the administrator
+    let first = start(&token).await.1["url"].as_str().unwrap().to_string();
+    let late = start(&token).await.1["url"].as_str().unwrap().to_string();
+    let ada = session_of(&srv, come_back(&anon, &idp, &first, person("corp-ada", "ada@corp.example")).await).await;
+    let me = ada.ok_get("/api/v1/user").await;
+    assert_eq!(me["is_admin"], true, "{me}");
+    let id = me["id"].as_i64().unwrap();
+    assert!(forgust_db::users::password_hash(&srv.state.db, id).await.unwrap().is_none());
+    assert!(srv.state.setup_token.lock().unwrap().is_none());
+    assert_eq!(anon.ok_get("/api/v1/setup").await["needs_setup"], false);
+    let log = ada.ok_get("/api/v1/admin/audit?per_page=100").await.to_string();
+    assert!(log.contains("first_admin_created") && log.contains("corp"), "{log}");
+    // she signs in through it again as any account would
+    assert_eq!(signed_in_as(&srv, sign_in(&srv, &idp, person("corp-ada", "ada@corp.example")).await).await, me["username"]);
+
+    let r = come_back(&anon, &idp, &late, person("corp-bob", "bob@corp.example")).await;
+    assert!(refusal(&r).contains("setup is already complete"));
+    assert_eq!(start(&token).await.0, 403);
+}

@@ -319,7 +319,7 @@ pub async fn link_identity(
         return Err(ApiError::NotFound);
     }
     let reauthed = reauth(&state, &jar, ip, u.id, &req.password).await?;
-    let (url, login_state) = crate::auth::oidc::start(&state, &name, Some(u.id)).await?;
+    let (url, login_state) = crate::auth::oidc::start(&state, &name, crate::auth::oidc::Purpose::Link(u.id)).await?;
     reauthed.spend(&state).await?;
     Ok((jar.add(crate::auth::oidc::state_cookie(&state, login_state)), Json(LinkStart { url })))
 }

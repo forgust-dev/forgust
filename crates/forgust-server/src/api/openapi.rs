@@ -55,7 +55,7 @@ use super::{
         admin::run_task, admin::test_email, admin::banner_settings, admin::set_banner, admin::banner, admin::settings, admin::update_settings, admin::audit,
         admin::audit_catalogue, admin::list_user_emails, admin::confirm_user_email, admin::remove_user_email,
         user::add_email, user::remove_email, user::resend_email,
-        auth::logout, auth::register, auth::providers, auth::oidc_start, auth::oidc_callback, auth::setup_status, auth::setup, auth::impersonate, auth::stop_impersonating,
+        auth::logout, auth::register, auth::providers, auth::oidc_start, auth::oidc_callback, auth::setup_status, auth::setup, auth::setup_through_provider, auth::impersonate, auth::stop_impersonating,
         mr::update, mr::close, mr::reopen, mr::remove_from_train, mr::cancel_auto_merge, mr::rebase, mr::approve, mr::unapprove, mr::request_changes, mr::leave_stack,
         mr::rebase_stack, mr::rerequest_review, mr::commits, mr::create_note, mr::edit_note, mr::delete_note, mr::resolve_note, mr::apply_suggestion, mr::rules,
         mr::upsert_rule, mr::delete_rule, mr::list_hooks, mr::create_hook, mr::delete_hook, mr::hook_deliveries, mr::events,
