@@ -1391,3 +1391,57 @@ fn a_docker_action_in_an_image_cant_be_built() {
     assert!(ran.log.contains("a Docker action from an OCI image can't build its Dockerfile"), "{}", ran.log);
     assert!(container_runs(&ran).is_empty());
 }
+
+#[test]
+fn a_docker_actions_pre_and_post_run_around_the_jobs_steps() {
+    let dir = tempfile::tempdir().unwrap();
+    let phased = r#"
+inputs: { who: { default: x } }
+runs:
+  using: docker
+  image: 'docker://alpine:3'
+  pre-entrypoint: /pre
+  entrypoint: /main
+  post-entrypoint: /post
+  args: ["${{ inputs.who }}"]
+"#;
+    let skipped = "runs: {using: docker, image: 'docker://alpine:3', pre-entrypoint: /pre, pre-if: 'false', post-entrypoint: /fails}\n";
+    let repo = tar(&[("g/action.yml", phased, false), ("s/action.yml", skipped, false)]);
+    let mut setup = Setup::new(vec![
+        run_step("first", "echo first step"),
+        action("g", git("acme/g@v1", Some("g")), &[("who", "world")]),
+        action("s", git("acme/s@v1", Some("s")), &[]),
+        run_step("last", "echo last step"),
+    ]);
+    setup.fetch = Box::new(|_, _, _| Reply::Now(repo.clone(), SHA.into()));
+    setup.containers = Some(Box::new(|run, github| {
+        let state = in_github(github, container_var(run, "GITHUB_STATE").unwrap());
+        let seen = format!("{:?}: {:?} {:?}\n", run.entrypoint, run.args, container_var(run, "STATE_PHASE"));
+        let code = match run.entrypoint.as_deref() {
+            Some("/pre") => {
+                std::fs::write(state, "PHASE=pre\n").unwrap();
+                0
+            }
+            Some("/main") => {
+                std::fs::write(state, "PHASE=main\n").unwrap();
+                0
+            }
+            Some("/fails") => 5,
+            _ => 0,
+        };
+        Container::Ends(seen.into_bytes(), Some(code))
+    }));
+    let ran = run_with(dir.path(), setup);
+    // the skipped action's `post` failed the job, once its steps all ran
+    assert!(matches!(ran.done(), FromAgent::Done { outcome: Outcome::Failed, exit_code: Some(5), .. }), "{}", ran.log);
+    assert_eq!(ran.ended("last"), Outcome::Success, "{}", ran.log);
+    let order: Vec<Option<&str>> = container_runs(&ran).iter().map(|r| r.entrypoint.as_deref()).collect();
+    assert_eq!(order, [Some("/pre"), Some("/main"), None, Some("/fails"), Some("/post")], "{}", ran.log);
+    let at = |s: &str| ran.log.find(s).unwrap_or_else(|| panic!("{s}: {}", ran.log));
+    assert!(at("Pre g") < at("first step") && at("last step") < at("Post g"), "{}", ran.log);
+    // the phases pass on their state, with the same args
+    assert!(ran.log.contains(r#"Some("/pre"): ["world"] None"#), "{}", ran.log);
+    assert!(ran.log.contains(r#"Some("/main"): ["world"] Some("pre")"#), "{}", ran.log);
+    assert!(ran.log.contains(r#"Some("/post"): ["world"] Some("main")"#), "{}", ran.log);
+    assert!(ran.log.contains("Step `Post s` exited with code 5") || ran.log.contains("`Post s` exited with code 5"), "{}", ran.log);
+}

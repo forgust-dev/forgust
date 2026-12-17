@@ -24,6 +24,7 @@ use forgust_runner_protocol::agent::{self, ContainerImage, ContainerRun, FromAge
 use crate::action::{Called, Deadline, Found, Origin};
 use crate::commands::StepLog;
 use crate::composite::input_var;
+use crate::phases::Phase;
 use crate::{Agent, Ev, KILL_GRACE, Ran, files};
 
 /// After asking the runner to stop the container, how long its end may take.
@@ -81,8 +82,8 @@ impl Agent {
     }
 
     /// Run a Docker action (`runs.using: docker`) with the inputs its caller
-    /// gave, its `args` and `env` evaluated with them: its outputs, and the
-    /// variables it set for the next steps.
+    /// gave: its outputs, and the variables it set for the next steps. Its
+    /// `post-entrypoint` is kept for after the job's steps.
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn docker_action(
         &mut self,
@@ -96,15 +97,32 @@ impl Agent {
         mut env: Vec<(String, String)>,
         deadline: Deadline,
     ) -> Result<Called, Ran> {
-        let inputs = self.leaf_inputs(found, id, a, given, &mut env)?;
+        let own = env.len();
+        let run = self.docker_run(found, id, a, d, given, &mut env)?;
+        let post =
+            d.post.as_ref().map(|p| (Phase::Container(ContainerRun { entrypoint: Some(p.clone()), ..run.clone() }), d.post_if.as_str()));
+        self.run_main(n, section, Phase::Container(run), post, env, own, deadline)
+    }
+
+    /// What a Docker action's container runs: its `args` and `env`
+    /// evaluated with the inputs its caller gave, which `env` gets (as
+    /// `INPUT_*`), with its `env`.
+    pub(crate) fn docker_run(
+        &mut self,
+        found: &Found,
+        id: &str,
+        a: &Action,
+        d: &Docker,
+        given: Vec<(String, String)>,
+        env: &mut Vec<(String, String)>,
+    ) -> Result<ContainerRun, Ran> {
+        let inputs = self.leaf_inputs(found, id, a, given, env)?;
         let texts = d.args.iter().chain(d.env.iter().map(|(_, v)| v)).map(String::as_str);
         let mut args =
-            self.action_texts(found, id, inputs, &env, texts).map_err(|e| Ran::Invalid(format!("the action's `args` or `env`: {e}")))?;
+            self.action_texts(found, id, inputs, env, texts).map_err(|e| Ran::Invalid(format!("the action's `args` or `env`: {e}")))?;
         let values = args.split_off(d.args.len());
         env.extend(d.env.iter().map(|(k, _)| k.clone()).zip(values));
-        let run = ContainerRun { entrypoint: d.entrypoint.clone(), args, ..ContainerRun::of(action_image(found, &d.image)?) };
-        let (ran, written) = self.run_container(n, section, run, &env, deadline);
-        self.called(ran, written, env)
+        Ok(ContainerRun { entrypoint: d.entrypoint.clone(), args, ..ContainerRun::of(action_image(found, &d.image)?) })
     }
 
     /// Run a container with step files of its own, `env` as it sees it: how

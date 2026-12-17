@@ -40,6 +40,18 @@ pub enum Runs {
     Docker(Docker),
 }
 
+impl Runs {
+    /// What runs before the job's first step (a JavaScript action's `pre`, a
+    /// Docker action's `pre-entrypoint`), and its `pre-if`.
+    pub fn pre(&self) -> Option<(&str, &str)> {
+        match self {
+            Runs::Node(n) => n.pre.as_deref().map(|p| (p, n.pre_if.as_str())),
+            Runs::Docker(d) => d.pre.as_deref().map(|p| (p, d.pre_if.as_str())),
+            Runs::Composite { .. } => None,
+        }
+    }
+}
+
 /// A JavaScript action's scripts, paths in its folder.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Node {

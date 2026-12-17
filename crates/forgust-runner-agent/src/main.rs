@@ -19,6 +19,7 @@ mod container;
 mod files;
 mod js;
 mod mask;
+mod phases;
 mod step;
 mod transfer;
 mod user;
@@ -310,10 +311,10 @@ struct Agent {
     files_seq: usize,
     /// Functions by reference, as the pipeline or the runner pinned them in this job.
     pinned: HashMap<String, String>,
-    /// What JavaScript actions' `pre` kept for their `main`, by step number.
+    /// What actions' `pre` kept for their `main`, by step number.
     pre_states: HashMap<usize, Vec<(String, String)>>,
-    /// The `post` of each JavaScript action whose `main` ran, in that order.
-    posts: Vec<js::Post>,
+    /// The `post` of each action whose `main` ran, in that order.
+    posts: Vec<phases::Post>,
     /// A `post` failed: the job fails once its last steps ran.
     posts_failed: Option<Option<i32>>,
     /// Fetches given up on (a cancel, a timeout) whose files and answer the
@@ -480,7 +481,7 @@ impl Agent {
         }
         let steps = std::mem::take(&mut self.job.steps);
         self.run_pres(&steps);
-        // JavaScript actions' `post` run before the caches are saved and the artifacts uploaded
+        // actions' `post` run before the caches are saved and the artifacts uploaded
         let posts_at =
             steps.iter().rposition(|s| !matches!(s.kind, StepKind::SaveCache(_) | StepKind::UploadArtifacts(_))).map_or(0, |i| i + 1);
         for (n, step) in steps.iter().enumerate() {
