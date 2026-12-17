@@ -948,6 +948,41 @@ impl TaskHandler for ResolveSecurityFindings {
     }
 }
 
+/// A merge train follows a pipeline that ended: its car merges or leaves
+/// ([`crate::services::merge_train::pipeline_changed`]). Not inside the
+/// pipeline's own processing: leaving rebuilds the train under its lock,
+/// which a pipeline canceled while the train is rebuilt would wait for.
+#[derive(Debug, Serialize, Deserialize)]
+pub struct MergeTrainPipeline {
+    pub pipeline_id: i64,
+    pub project_id: i64,
+    pub status: String,
+}
+
+impl MergeTrainPipeline {
+    pub fn request(self) -> JobRequest {
+        JobRequest {
+            task: Self::IDENTIFIER,
+            job_key: Some(format!("merge-train:{}", self.pipeline_id)),
+            queue: Some(format!("merge-train:{}", self.project_id)),
+            payload: serde_json::to_value(&self).unwrap_or_default(),
+            max_attempts: Some(3),
+        }
+    }
+}
+
+impl TaskHandler for MergeTrainPipeline {
+    const IDENTIFIER: &'static str = "merge_train_pipeline";
+
+    async fn run(self, ctx: WorkerContext) -> impl IntoTaskHandlerResult {
+        let state = ctx.get_ext::<AppState>().ok_or("no app state")?;
+        crate::services::merge_train::pipeline_changed(state, self.project_id, self.pipeline_id, &self.status)
+            .await
+            .map_err(|e| format!("{e:#}"))?;
+        Ok::<(), String>(())
+    }
+}
+
 #[derive(Debug, Serialize, Deserialize)]
 pub struct SendEmail {
     pub email: crate::services::notify::Email,
@@ -1094,6 +1129,7 @@ pub async fn start_worker(state: AppState, concurrency: usize) -> anyhow::Result
         .define_job::<ReadAiReview>()
         .define_job::<MapCommit>()
         .define_job::<ResolveSecurityFindings>()
+        .define_job::<MergeTrainPipeline>()
         .define_job::<Backup>()
         .define_job::<Ping>()
         .define_job::<ParseTestReport>()

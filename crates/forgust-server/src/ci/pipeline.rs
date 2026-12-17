@@ -335,6 +335,10 @@ pub async fn process(state: &AppState, pipeline_id: i64) -> anyhow::Result<()> {
     }
     let status = pipeline_status(&builds);
     let pipeline_changed = forgust_db::ci::set_pipeline_status(&mut *tx, pipeline_id, status).await?;
+    if pipeline_changed {
+        // a merge train car: merges when it passed, leaves when it failed
+        crate::services::merge_train::after_pipeline(state, &mut tx, &pipeline, status).await?;
+    }
     tx.commit().await?;
 
     for &i in &changed {
@@ -344,10 +348,6 @@ pub async fn process(state: &AppState, pipeline_id: i64) -> anyhow::Result<()> {
         state.events.publish(Event::JobsQueued { project_id: pipeline.project_id });
     }
     if pipeline_changed {
-        // a merge train car: merges when it passed, leaves when it failed
-        if let Err(e) = Box::pin(crate::services::merge_train::pipeline_changed(state, pipeline_id, status)).await {
-            tracing::warn!(pipeline_id, error = %e, "merge train not advanced");
-        }
         crate::services::renovate::on_pipeline_finished(state, &pipeline, status).await;
         crate::services::sbom::on_pipeline_finished(state, &pipeline, status).await;
         state.events.publish(Event::Pipeline { project_id: pipeline.project_id, pipeline_id, status: status.to_string() });
