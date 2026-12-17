@@ -455,8 +455,9 @@ fn refusal(c: &Caller, d: &Def) -> Option<&'static str> {
         Some("this token is read-only: a token with the `api` scope can change things")
     } else if is_code(d.name) && !c.code_mode {
         Some("code mode is off: an administrator can turn it on (Admin, Settings)")
-    } else if d.name == "execute_api" && !c.read_api() {
-        Some("execute_api calls /api/v1 as you: it needs a token with the read_api or api scope (an mcp token keeps to the other tools)")
+    } else if is_code(d.name) && !c.read_api() {
+        // search_api alone would find endpoints the token cannot call
+        Some("code mode calls /api/v1 as you: it needs a token with the read_api or api scope (an mcp token keeps to the other tools)")
     } else {
         None
     }
