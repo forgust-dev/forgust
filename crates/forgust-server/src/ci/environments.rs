@@ -11,6 +11,7 @@ use forgust_workflows::plan::PlannedEnvironment as EnvSpec;
 use sha2::Digest;
 use sqlx::PgConnection;
 
+use crate::ci::pipeline::Turn;
 use crate::state::AppState;
 
 /// GitLab's `CI_ENVIRONMENT_SLUG`: lower case, DNS-safe, at most 24
@@ -208,8 +209,8 @@ pub async fn may_deploy(state: &AppState, b: &Build) -> anyhow::Result<bool> {
     Ok(matching.iter().all(|r| level >= r.deploy_access_level))
 }
 
-/// Stop an environment: run its `on_stop` job (as `user_id`), or mark it
-/// stopped when it has none.
+/// Stop an environment: run its `on_stop` job (as `user_id`) at once, or mark
+/// it stopped when it has none.
 pub async fn stop(state: &AppState, project_id: i64, env_id: i64, user_id: Option<i64>) -> anyhow::Result<()> {
     let env = edb::find(&state.db, project_id, env_id).await?.context("environment vanished")?;
     if env.state == "stopped" {
@@ -221,11 +222,11 @@ pub async fn stop(state: &AppState, project_id: i64, env_id: i64, user_id: Optio
         match b.status.as_str() {
             "manual" => {
                 edb::set_state(&state.db, env.id, "stopping").await?;
-                return crate::ci::pipeline::play_job(state, &b, user_id).await;
+                return crate::ci::pipeline::play_job(state, &b, user_id, Turn::Now).await;
             }
             s if crate::ci::pipeline::is_complete(s) => {
                 edb::set_state(&state.db, env.id, "stopping").await?;
-                crate::ci::pipeline::retry_job(state, &b, user_id).await?;
+                crate::ci::pipeline::retry_job(state, &b, user_id, Turn::Now).await?;
                 return Ok(());
             }
             _ => {}

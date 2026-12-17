@@ -1027,7 +1027,7 @@ pub async fn retry_job(
     if crate::ci::workflows::planned_job(&b).is_none() {
         return Err(ApiError::conflict("this job is from before workflows: it can't run again"));
     }
-    let new_id = pl::retry_job(&state, &b, Some(me.id)).await?;
+    let new_id = pl::retry_job(&state, &b, Some(me.id), pl::Turn::Wait).await?;
     let b = cidb::build(&state.db, new_id).await?.ok_or(ApiError::NotFound)?;
     Ok(Json(JobDto::from(&b)))
 }
@@ -1043,7 +1043,7 @@ pub async fn play_job(
     if b.status != "manual" && b.status != "scheduled" {
         return Err(ApiError::conflict("only manual and delayed jobs can be started"));
     }
-    pl::play_job(&state, &b, Some(me.id)).await?;
+    pl::play_job(&state, &b, Some(me.id), pl::Turn::Wait).await?;
     let b = cidb::build(&state.db, b.id).await?.ok_or(ApiError::NotFound)?;
     Ok(Json(JobDto::from(&b)))
 }

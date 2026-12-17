@@ -592,6 +592,177 @@ async fn a_waiting_pipeline_cancels_redundant_ones(pool: sqlx::PgPool) {
     assert_eq!(d.job.pipeline_id, ids[1]);
 }
 
+/// A retried or played job brings its pipeline back into its workflow's
+/// `concurrency` group: it waits while another pipeline of the group runs
+/// (another job played meanwhile too), and goes once that one ended.
+#[sqlx::test(migrator = "forgust_db::MIGRATOR")]
+async fn retried_and_played_jobs_wait_for_the_group(pool: sqlx::PgPool) {
+    let srv = TestServer::start(pool).await;
+    let owner = srv.user("alice", false).await;
+    let (project, runner_id, token) = project_runner(&owner, "forgust").await;
+    let mut runner = ScriptedRunner::start(&srv, runner_id, &token).await;
+    let work = srv.work_dir("app");
+    must(git(&work, &["init", "-q", "-b", "main"]).await);
+    let url = srv.http_url("alice", "alice/app");
+    let ci = "on: push\nconcurrency: ci\ndefaults: { image: alpine }\njobs:\n  t: { steps: [{ run: ./t }] }\n  d: { needs: [t], when: manual, steps: [{ run: ./d }] }\n  e: { needs: [t], when: manual, steps: [{ run: ./e }] }\n";
+    commit_file(&work, ".forgust/workflows/ci.yml", ci, "ci").await;
+    must(git(&work, &["push", "-q", &url, "main"]).await);
+    let t1 = runner.next().await;
+    let first = t1.job.pipeline_id;
+    let t1_id = t1.job.id.0;
+    t1.complete(&srv, &[], Outcome::Success).await;
+    wait_jobs(&srv.state).await;
+    // only its manual jobs are left: it doesn't hold the group, the next push runs
+    commit_file(&work, "README.md", "1\n", "more").await;
+    must(git(&work, &["push", "-q", &url, "main"]).await);
+    let t2 = runner.next().await;
+    let second = t2.job.pipeline_id;
+    assert_ne!(second, first);
+    let status_of = |id: i64| {
+        let db = srv.state.db.clone();
+        async move { forgust_db::ci::pipeline(&db, id).await.unwrap().unwrap().status }
+    };
+    let latest = |pipeline: i64, name: &'static str| {
+        let db = srv.state.db.clone();
+        async move {
+            let builds = forgust_db::ci::builds_of_pipeline(&db, pipeline).await.unwrap();
+            builds.into_iter().find(|b| b.name == name && !b.retried).unwrap().id
+        }
+    };
+    let play = |id: i64| {
+        let path = format!("/api/v1/projects/{project}/jobs/{id}/play");
+        let owner = &owner;
+        async move { owner.ok_post(&path, json!({})).await }
+    };
+
+    // playing the first one's deploy: it waits for the running one, and so
+    // does the job played after it
+    play(latest(first, "d").await).await;
+    assert_eq!(status_of(first).await, "waiting_for_resource");
+    play(latest(first, "e").await).await;
+    assert_eq!(status_of(first).await, "waiting_for_resource");
+    assert!(runner.idle().await, "the played jobs wait for the group");
+    t2.complete(&srv, &[], Outcome::Success).await;
+    let (a, b) = (runner.next().await, runner.next().await);
+    let mut names = [a.job.name.clone(), b.job.name.clone()];
+    names.sort();
+    assert_eq!((a.job.pipeline_id, b.job.pipeline_id, names), (first, first, ["d".to_owned(), "e".to_owned()]));
+    a.complete(&srv, &[], Outcome::Success).await;
+    b.complete(&srv, &[], Outcome::Success).await;
+    assert_eq!(status_of(first).await, "success");
+
+    // the second one runs again (a manual job played) while the first one is retried
+    play(latest(second, "d").await).await;
+    let running = runner.next().await;
+    assert_eq!((running.job.pipeline_id, running.job.name.as_str()), (second, "d"));
+    owner.ok_post(&format!("/api/v1/projects/{project}/jobs/{t1_id}/retry"), json!({})).await;
+    assert_eq!(status_of(first).await, "waiting_for_resource");
+    assert!(runner.idle().await, "the retried job waits for the group");
+
+    // canceling a pipeline that waits ends it; retried again, it waits again
+    let iid = forgust_db::ci::pipeline(&srv.state.db, first).await.unwrap().unwrap().iid;
+    owner.ok_post(&format!("/api/v1/projects/{project}/pipelines/{iid}/cancel"), json!({})).await;
+    assert_eq!(status_of(first).await, "canceled");
+    owner.ok_post(&format!("/api/v1/projects/{project}/jobs/{}/retry", latest(first, "t").await), json!({})).await;
+    assert_eq!(status_of(first).await, "waiting_for_resource");
+    assert!(runner.idle().await);
+    running.complete(&srv, &[], Outcome::Success).await;
+    let again = runner.next().await;
+    assert_eq!((again.job.pipeline_id, again.job.name.as_str()), (first, "t"));
+    again.complete(&srv, &[], Outcome::Success).await;
+    assert_eq!(status_of(first).await, "success");
+}
+
+/// A delayed job whose time comes in a pipeline out of its `concurrency`
+/// group (only a manual job left to it) takes the group's turn first: it
+/// waits while another pipeline runs.
+#[sqlx::test(migrator = "forgust_db::MIGRATOR")]
+async fn a_delayed_job_waits_for_the_group(pool: sqlx::PgPool) {
+    let srv = TestServer::start(pool).await;
+    let owner = srv.user("alice", false).await;
+    let (project, runner_id, token) = project_runner(&owner, "forgust").await;
+    let mut runner = ScriptedRunner::start(&srv, runner_id, &token).await;
+    let work = srv.work_dir("app");
+    must(git(&work, &["init", "-q", "-b", "main"]).await);
+    let url = srv.http_url("alice", "alice/app");
+    // planned first: left with its manual job, it doesn't hold the group
+    let ci = r#"name: CI
+on: push
+concurrency: ci
+defaults: { image: alpine }
+jobs:
+  approve: { when: manual, steps: [{ run: x }] }
+  deploy: { needs: [approve], steps: [{ run: x }] }
+  cleanup: { when: delayed, start-in: 1h, steps: [{ run: x }] }
+"#;
+    let hold = "name: Hold\non: push\nconcurrency: ci\ndefaults: { image: alpine }\njobs:\n  h: { steps: [{ run: x }] }\n";
+    commit_file(&work, ".forgust/workflows/a-ci.yml", ci, "ci").await;
+    commit_file(&work, ".forgust/workflows/b-hold.yml", hold, "hold").await;
+    must(git(&work, &["push", "-q", &url, "main"]).await);
+    let h = runner.next().await;
+    assert_eq!(h.job.name, "h");
+    let (ids, statuses) = workflow_pipelines(&srv, project, "CI").await;
+    assert_eq!(statuses, ["manual"]);
+    let builds = forgust_db::ci::builds_of_pipeline(&srv.state.db, ids[0]).await.unwrap();
+    let cleanup = builds.iter().find(|b| b.name == "cleanup").unwrap().id;
+
+    // its time comes (the sweep): the pipeline waits for its turn
+    forgust_server::ci::pipeline::start_waiting(&srv.state, cleanup).await.unwrap();
+    assert_eq!(workflow_pipelines(&srv, project, "CI").await.1, ["waiting_for_resource"]);
+    assert_eq!(forgust_db::ci::build(&srv.state.db, cleanup).await.unwrap().unwrap().status, "scheduled");
+    assert!(runner.idle().await, "the delayed job waits for the group");
+    // the other one ended: the next sweep starts it
+    h.complete(&srv, &[], Outcome::Success).await;
+    forgust_server::ci::pipeline::start_waiting(&srv.state, cleanup).await.unwrap();
+    let job = runner.next().await;
+    assert_eq!((job.job.pipeline_id, job.job.name.as_str()), (ids[0], "cleanup"));
+}
+
+/// An environment's stop job runs at once, even while another pipeline holds
+/// its pipeline's `concurrency` group: waiting, it would be canceled with its
+/// pipeline by the next one, the environment left `stopping`.
+#[sqlx::test(migrator = "forgust_db::MIGRATOR")]
+async fn an_environment_stops_at_once(pool: sqlx::PgPool) {
+    let srv = TestServer::start(pool).await;
+    let owner = srv.user("alice", false).await;
+    let (project, runner_id, token) = project_runner(&owner, "forgust").await;
+    let mut runner = ScriptedRunner::start(&srv, runner_id, &token).await;
+    let work = srv.work_dir("app");
+    must(git(&work, &["init", "-q", "-b", "main"]).await);
+    let url = srv.http_url("alice", "alice/app");
+    let ci = r#"on: push
+concurrency: ci
+defaults: { image: alpine }
+jobs:
+  deploy:
+    environment: { name: "review/${{ ref }}", on-stop: stop }
+    steps: [{ run: deploy }]
+  stop:
+    environment: { name: "review/${{ ref }}", action: stop }
+    when: manual
+    steps: [{ run: teardown }]
+"#;
+    commit_file(&work, ".forgust/workflows/ci.yml", ci, "ci").await;
+    must(git(&work, &["push", "-q", &url, "main"]).await);
+    runner.next().await.complete(&srv, &[], Outcome::Success).await;
+    // another branch's pipeline holds the group
+    must(git(&work, &["checkout", "-q", "-b", "b"]).await);
+    commit_file(&work, "README.md", "b\n", "b").await;
+    must(git(&work, &["push", "-q", &url, "b"]).await);
+    let deploy_b = runner.next().await;
+    assert_eq!(deploy_b.value("CI_ENVIRONMENT_NAME"), Some("review/b"));
+
+    let envs_path = format!("/api/v1/projects/{project}/environments");
+    let envs = owner.ok_get(&envs_path).await;
+    let main = envs.as_array().unwrap().iter().find(|e| e["name"] == "review/main").unwrap()["id"].as_i64().unwrap();
+    owner.ok_post(&format!("{envs_path}/{main}/stop"), json!({})).await;
+    let stop = runner.next().await;
+    assert_eq!((stop.job.name.as_str(), stop.value("CI_ENVIRONMENT_NAME")), ("stop", Some("review/main")));
+    stop.complete(&srv, &[], Outcome::Success).await;
+    assert_eq!(owner.ok_get(&format!("{envs_path}/{main}")).await["state"], "stopped");
+    deploy_b.complete(&srv, &[], Outcome::Success).await;
+}
+
 /// `cancel-in-progress`: a new pipeline of the group cancels the running one.
 #[sqlx::test(migrator = "forgust_db::MIGRATOR")]
 async fn cancel_in_progress(pool: sqlx::PgPool) {

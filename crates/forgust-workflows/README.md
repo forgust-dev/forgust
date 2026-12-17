@@ -77,7 +77,7 @@ jobs:
 | `on` | The events that start it (below). |
 | `env` | Variables for every job. |
 | `defaults` | `image`, `runs-on`, and `run: { shell, working-directory }` for every job. |
-| `concurrency` | A group's name, or `{ group, cancel-in-progress }`: one pipeline of the group runs at a time in the project. A new one waits while another runs, and replaces one that was waiting (it's canceled); with `cancel-in-progress: true` it cancels the others and runs. |
+| `concurrency` | A group's name, or `{ group, cancel-in-progress }`: one pipeline of the group runs at a time in the project. A new one waits while another runs, and replaces one that was waiting (it's canceled); with `cancel-in-progress: true` it cancels the others and runs. A pipeline that ended, or was left with only a manual job, takes the group again when a job of it is retried, played or starts after its delay: it waits while another one runs, canceling none (an environment's stop job runs at once). |
 | `jobs` | The jobs, by id (at most 256). |
 
 There are no stages: a job starts when the jobs in its `needs:` are done,
