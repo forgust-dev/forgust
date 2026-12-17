@@ -863,29 +863,30 @@ pub struct LastJob {
     pub workflow_file: String,
 }
 
-/// Each workflow's jobs as they last ran for a commit: in its newest pipeline that has them, else
-/// in the newest of its branch's from before it (not a tag's, among its 200 newest) where they
-/// went through, since a job runs only when its `paths` change. A `matrix`'s are all from the same
+/// Each workflow's jobs as they last ran for a commit: in its newest pipeline that has them (its
+/// branch's, else another's or a tag's of the same commit), else in the newest of its branch's from
+/// before it (not a tag's, among its 200 newest) where they went through, since a job runs only
+/// when its `paths` change. A `matrix`'s are all from the same
 /// pipeline, but one of them that did not run there (skipped, canceled) is as it last went
 /// through before, when it did. The newest pipeline first, the jobs of each in its order.
 pub async fn last_jobs(e: impl PgExecutor<'_>, project_id: i64, sha: &str, branch: &str, taken: DateTime<Utc>) -> Result<Vec<LastJob>> {
     sqlx::query_as!(
         LastJob,
         r#"WITH p AS (
-             (SELECT id, iid, sha, status, created_at, workflow, workflow_file, false AS before FROM ci_pipelines
+             (SELECT id, iid, sha, status, created_at, workflow, workflow_file, false AS before, ref = $3 AND NOT tag AS own FROM ci_pipelines
                WHERE project_id = $1 AND sha = $2 AND NOT is_system_source(source)
                ORDER BY id DESC LIMIT 50)
              UNION ALL
              -- before the commit's first pipeline on the branch, and before it was taken to map (a
              -- commit may have no pipeline): those of later commits are not the commit's, those of
              -- another ref (a merge request's, from before it landed) do not order the branch's
-             (SELECT id, iid, sha, status, created_at, workflow, workflow_file, true FROM ci_pipelines
+             (SELECT id, iid, sha, status, created_at, workflow, workflow_file, true, true FROM ci_pipelines
                WHERE project_id = $1 AND ref = $3 AND NOT tag AND NOT is_system_source(source)
                  AND id < ALL (SELECT m.id FROM ci_pipelines m WHERE m.project_id = $1 AND m.sha = $2 AND m.ref = $3 AND NOT m.tag)
                  AND created_at <= $4
                ORDER BY id DESC LIMIT 200)
            ), pb AS (
-             SELECT p.id AS pipeline_id, p.iid, p.sha, p.status AS pipeline_status, p.created_at, p.workflow, p.workflow_file, p.before,
+             SELECT p.id AS pipeline_id, p.iid, p.sha, p.status AS pipeline_status, p.created_at, p.workflow, p.workflow_file, p.before, p.own,
                     b.id, b.name, b.status, b.allow_failure, b.started_at, b.finished_at, b.depth, b.spec, b.definition_id
                FROM p JOIN ci_builds b ON b.pipeline_id = p.id
               WHERE NOT b.retried
@@ -895,16 +896,17 @@ pub async fn last_jobs(e: impl PgExecutor<'_>, project_id: i64, sha: &str, branc
               WHERE id IN (SELECT definition_id FROM pb WHERE spec IS NULL)
            ), j AS (
              -- keyed before anything is told apart: two keys may have had the same name
-             SELECT pipeline_id, iid, sha, pipeline_status, created_at, workflow, workflow_file, before,
+             SELECT pipeline_id, iid, sha, pipeline_status, created_at, workflow, workflow_file, before, own,
                     pb.id, name, status, allow_failure, started_at, finished_at, depth,
                     CASE WHEN pb.spec IS NULL THEN d.key ELSE pb.spec -> 'forgust_workflow' ->> 'key' END AS key,
                     status IN ('success', 'failed') AS done
                FROM pb LEFT JOIN defs d ON d.id = pb.definition_id
            ), chosen AS (
-             -- a key's pipeline: the commit's newest that has it, else the newest before where it went through
+             -- a key's pipeline: the commit's newest that has it, its branch's first, else the newest before
+             -- where it went through
              SELECT DISTINCT ON (workflow_file, key) workflow_file, key, pipeline_id
                FROM j WHERE key IS NOT NULL AND (NOT before OR done)
-              ORDER BY workflow_file, key, before, pipeline_id DESC
+              ORDER BY workflow_file, key, before, own DESC, pipeline_id DESC
            ), prev AS (
              -- each job as it last went through before the commit: for one of the commit's (which may be
              -- another ref's), any of the branch's before it; for one before, older than its own, as its
@@ -959,16 +961,17 @@ pub async fn failed_jobs(e: impl PgExecutor<'_>, pipeline_id: i64) -> Result<Vec
     .await
 }
 
-/// The commit a branch (or a tag) last had a pipeline for, Forgust's own apart.
-pub async fn newest_sha(e: impl PgExecutor<'_>, project_id: i64, git_ref: &str, tag: bool) -> Result<Option<String>> {
-    sqlx::query_scalar!(
-        "SELECT sha FROM ci_pipelines WHERE project_id = $1 AND ref = $2 AND tag = $3 AND NOT is_system_source(source) ORDER BY id DESC LIMIT 1",
+/// The commit a branch (or a tag) last had a pipeline for, Forgust's own apart, and when.
+pub async fn newest_commit(e: impl PgExecutor<'_>, project_id: i64, git_ref: &str, tag: bool) -> Result<Option<(String, DateTime<Utc>)>> {
+    let row = sqlx::query!(
+        "SELECT sha, created_at FROM ci_pipelines WHERE project_id = $1 AND ref = $2 AND tag = $3 AND NOT is_system_source(source) ORDER BY id DESC LIMIT 1",
         project_id,
         git_ref,
         tag
     )
     .fetch_optional(e)
-    .await
+    .await?;
+    Ok(row.map(|r| (r.sha, r.created_at)))
 }
 
 /// The newest pipeline status for `sha`: an MR pipeline of `mr_id` or a branch
@@ -2883,9 +2886,9 @@ pub async fn test_failures(
 #[derive(Debug, Clone)]
 pub struct JobFailure {
     pub build_id: i64,
-    /// Its own steps failed, and it deploys nothing: what it checks is at fault, not the machine it
-    /// ran on, an image to pull, or where it deploys to.
-    pub by_its_steps: bool,
+    /// Its script failed, and it deploys nothing: what it checks is at fault, not the machine it ran
+    /// on, an image to pull, its checkout, its artifacts, or where it deploys to.
+    pub by_its_script: bool,
     /// Its report came and is not read yet: what fails in it is not known.
     pub unread: bool,
     /// How many of its tests fail (failed or errored): 0 without a report.
@@ -2900,7 +2903,9 @@ pub struct JobFailure {
 pub async fn job_failures(e: impl PgExecutor<'_>, builds: &[i64]) -> Result<Vec<JobFailure>> {
     Ok(sqlx::query!(
         r#"SELECT b.id AS "build_id!",
-                  (b.failure_reason = 'script_failure' AND NOT EXISTS (SELECT 1 FROM deployments d WHERE d.build_id = b.id)) IS TRUE AS "by_its_steps!",
+                  -- a step that moves files gives no exit code, and git says 128 (a checkout)
+                  (b.failure_reason = 'script_failure' AND b.exit_code <> 128
+                    AND NOT EXISTS (SELECT 1 FROM deployments d WHERE d.build_id = b.id)) IS TRUE AS "by_its_script!",
                   (t.build_id IS NULL AND EXISTS (
                       SELECT 1 FROM ci_job_artifacts a
                        WHERE a.build_id = b.id AND a.file_type = 'junit' AND (a.expire_at IS NULL OR a.expire_at > now()))) AS "unread!",
@@ -2920,7 +2925,7 @@ pub async fn job_failures(e: impl PgExecutor<'_>, builds: &[i64]) -> Result<Vec<
     .into_iter()
     .map(|r| JobFailure {
         build_id: r.build_id,
-        by_its_steps: r.by_its_steps,
+        by_its_script: r.by_its_script,
         unread: r.unread,
         failed: r.failed,
         names: r.names,

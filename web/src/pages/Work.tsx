@@ -4,7 +4,7 @@ import { useQueries, useQuery, useQueryClient } from "@tanstack/react-query";
 import { ArrowRight, AtSign, Check, CircleDot, CircleX, Eye, UserCheck, CircleCheck, Clock, GitPullRequestDraft } from "lucide-react";
 import type { UseQueryResult } from "@tanstack/react-query";
 import { api, plural, timeAgo, type S } from "../api/client";
-import { Empty, Q, ListHead, Tile, UserLink, StateBadge, awaiting } from "../components/ui";
+import { Empty, Q, ListHead, Tile, UserLink, StateBadge, useWaiting } from "../components/ui";
 import { ProjectStateBadges, Visibility } from "./Dashboard";
 import { InstanceCard } from "./InstanceCard";
 import { DecideCard } from "../components/decide";
@@ -127,7 +127,8 @@ function queueOf(d: S["Work"], todos: S["Todo"][], broken: S["YourBrokenBlock"][
 /** The page's emphasized card: the first thing waiting for you, and what comes after it. */
 function NextCard({ queue, onDone }: { queue: Next[]; onDone: (t: S["Todo"]) => void }) {
   const [first, ...rest] = queue;
-  const shown = rest.slice(0, 3);
+  // all that is broken: no list below has it
+  const shown = rest.filter((n, i) => i < 3 || n.bad);
   const more = rest.length - shown.length;
   return (
     <DecideCard
@@ -448,9 +449,10 @@ export function Work() {
     // a to-do done reads its notifications: the bell follows
     qc.invalidateQueries({ queryKey: ["inbox"] });
   };
+  const waiting = useWaiting(broken);
   // the card needs them all: shown once, in place, rather than moving the page when the last arrives
   const all = {
-    isLoading: w.isLoading || pending.isLoading || awaiting(broken),
+    isLoading: w.isLoading || pending.isLoading || waiting,
     error: w.error ?? pending.error,
     data: w.data && pending.data ? { d: w.data, todos: pending.data, wrong: broken.data ?? [] } : undefined,
   };

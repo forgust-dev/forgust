@@ -1384,7 +1384,7 @@ async fn the_parts_that_are_broken_are_told_with_who_to_ask(pool: sqlx::PgPool) 
         ("worker/orders/retry_test.go", "package orders\n"),
         (
             ".forgust/workflows/ci.yml",
-            "on: { push: { branches: [main] }, merge_request: {} }\ndefaults: { image: alpine }\njobs:\n  \
+            "on: { push: { branches: [main, release] }, merge_request: {} }\ndefaults: { image: alpine }\njobs:\n  \
              crates:\n    paths: [\"crates/**\"]\n    steps: [{ run: cargo test }]\n  \
              core:\n    paths: [\"crates/core/**\"]\n    steps: [{ run: cargo test -p core }]\n  \
              worker:\n    paths: [\"worker/**\"]\n    steps: [{ run: gotestsum }]\n    artifacts: { when: always, reports: { junit: worker/report.xml } }\n",
@@ -1458,7 +1458,38 @@ async fn the_parts_that_are_broken_are_told_with_who_to_ask(pool: sqlx::PgPool) 
     assert_eq!(owner.ok_get(&of_pipeline(3)).await, none);
     assert_eq!(frank.ok_get("/api/v1/user/broken_blocks").await, json!([]));
 
-    // who cannot read the code sees none of it
+    // another branch fails at the same commit: the worker is as the default one's own pipeline says,
+    // the core, which did not run there, as the other's does
+    must(git(&work, &["push", "-q", &srv.http_url("olivia", path), "main:refs/heads/release"]).await);
+    wait_jobs(&srv.state).await;
+    for _ in 0..3 {
+        let job = runner.next().await;
+        let reports: &[(&str, &[u8])] = if job.job.name == "worker" { &[("junit", report)] } else { &[] };
+        job.complete(&srv, reports, Outcome::Failed).await;
+    }
+    wait_jobs(&srv.state).await;
+    assert_eq!(told(&owner.ok_get(&of_pipeline(4)).await).len(), 2);
+    assert_eq!(told(&owner.ok_get(&broken).await), [json!(["core", "core", 4, 0, [], null])]);
+
+    // it breaks again, then its job has another name: the old one's last run says nothing any more;
+    // nor does a job whose checkout failed
+    push_files(&srv, &work, "olivia", path, "main", &[("worker/orders/retry.go", "package orders\n")], "as before").await;
+    runner.next().await.complete(&srv, &[("junit", report)], Outcome::Failed).await;
+    wait_jobs(&srv.state).await;
+    assert_eq!(told(&owner.ok_get(&broken).await).len(), 2);
+    let renamed = std::fs::read_to_string(work.join(".forgust/workflows/ci.yml")).unwrap().replace("  worker:\n", "  go:\n");
+    push_files(&srv, &work, "olivia", path, "main", &[(".forgust/workflows/ci.yml", &renamed)], "rename").await;
+    assert_eq!(told(&owner.ok_get(&broken).await), left);
+    push_files(&srv, &work, "olivia", path, "main", &[("worker/orders/retry.go", "package orders // again\n")], "again").await;
+    let job = runner.next().await;
+    assert_eq!(job.job.name, "go");
+    job.complete(&srv, &[], Outcome::ExitCode(128)).await;
+    assert_eq!(told(&owner.ok_get(&broken).await), left);
+
+    // who cannot read the code sees none of it, and a guest's own page is no error for that
+    let guest = srv.user("gina", false).await;
+    owner.ok_post(&format!("/api/v1/groups/{org}/members"), json!({ "username": "gina", "access_level": "guest" })).await;
+    assert_eq!(guest.ok_get("/api/v1/user/broken_blocks").await, json!([]));
     let other = srv.user("mallory", false).await;
     assert_eq!((other.get(&broken).await.0, other.get(&of_pipeline(1)).await.0), (404, 404));
     assert_eq!(owner.get(&of_pipeline(99)).await.0, 404);

@@ -48,7 +48,7 @@ import "@xyflow/react/dist/base.css";
 import ELK from "elkjs/lib/elk.bundled.js";
 import type { ElkExtendedEdge, ElkNode } from "elkjs/lib/elk-api";
 import { api, listAnd, qs, refLink, timeAgo, type S } from "../../api/client";
-import { AS_TYPED, Avatar, Empty, ListHead, Q, Spinner, UserLink, awaiting, type Tone } from "../../components/ui";
+import { AS_TYPED, Avatar, Empty, ListHead, Q, Spinner, UserLink, awaiting, useWaiting, type Tone } from "../../components/ui";
 import { Select } from "../../components/controls";
 import { percent } from "../../components/numbers";
 import { fetchers, keys } from "../../prefetch";
@@ -205,6 +205,7 @@ export function SmartView({ ctx }: { ctx: Ctx }) {
   const smart = useMrSmart(ctx, m.data);
   // what is broken on the default branch, with its map too: where it opens
   const broken = useQuery({ ...brokenNow(ctx.p.id), enabled: iid === undefined });
+  const waiting = useWaiting(broken);
   const [words, setWords] = useState("");
   // the blocks the words find, in the order the graph shows them
   const found = useMemo(() => (q.data?.map && q.data.lay && words.trim() ? findBlocks(q.data.map, q.data.lay, words) : null), [q.data, words]);
@@ -229,7 +230,7 @@ export function SmartView({ ctx }: { ctx: Ctx }) {
       </ListHead>
       <Q q={q}>
         {({ view, map, lay }) =>
-          awaiting(broken) || (of && (awaiting(m) || awaiting(blocks))) ? (
+          waiting || (of && (awaiting(m) || awaiting(blocks))) ? (
             <Spinner />
           ) : (
             <>
@@ -626,8 +627,8 @@ function MapView({ ctx, gitRef, map, lay, found, words, broken: now, mr, over }:
   // whose last link it takes away too)
   const loose = lay.loose.filter((id) => !!found || !about || about.has(id));
   // what is broken comes first where the canvas, which opens on it, does not show it: on a phone's
-  // list, and under the canvas
-  const first = found ? [] : [...broken.keys()].filter((id) => (list ? true : framed && lay.loose.includes(id)));
+  // list, and among the blocks linked to none
+  const first = found ? [] : [...broken.keys()].filter((id) => list || lay.loose.includes(id));
   const alone = map.blocks.filter(solo).length;
   // a phone's list: what each needs, what uses it and what holds it, since no line shows it
   const counts = (id: string) => {

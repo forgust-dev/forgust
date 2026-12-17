@@ -233,8 +233,9 @@ pub async fn latest(e: impl PgExecutor<'_>, project_id: i64, merge_request_id: O
     .await
 }
 
-/// The projects the user is a member of, with a map of their default branch, where a pipeline of
-/// that branch failed since `since` (not Forgust's own): the latest failure first, `limit` at most.
+/// The projects the user is a member of and may read the code of, with a map of their default
+/// branch, where a pipeline of that branch failed since `since` (not Forgust's own): the latest
+/// failure first, `limit` at most.
 pub async fn failing_projects(e: impl PgExecutor<'_>, user_id: i64, since: chrono::DateTime<chrono::Utc>, limit: i64) -> Result<Vec<i64>> {
     sqlx::query_scalar!(
         r#"SELECT p.id
@@ -248,7 +249,7 @@ pub async fn failing_projects(e: impl PgExecutor<'_>, user_id: i64, since: chron
                          WHERE q.project_id = p.id AND q.ref = p.default_branch AND NOT q.tag AND NOT is_system_source(q.source)
                          ORDER BY q.id DESC LIMIT 200) c
                  WHERE c.status = 'failed' AND c.created_at > $2) f
-            WHERE a.user_id = $1 AND f.id IS NOT NULL
+            WHERE a.user_id = $1 AND (a.access_level >= 20 OR p.visibility > 0) AND f.id IS NOT NULL
               AND EXISTS (SELECT 1 FROM smart_view_maps m WHERE m.project_id = p.id AND m.merge_request_id IS NULL AND m.state = 'ready')
             ORDER BY f.id DESC LIMIT $3"#,
         user_id,

@@ -31,8 +31,9 @@ export const brokenBy = (pid: number, iid: number) =>
 /** What is wrong with one, in a few words: its tests that fail, else its job. */
 export const whatFails = (b: Broken) => (b.tests ? `${plural(b.tests, "test")} ${b.tests === 1 ? "fails" : "fail"}` : `${b.job} failed`);
 
-/** The first of its failing tests by name, and how many more. */
+/** The first of its failing tests by name, and how many more; nothing when none is named. */
 function Tests({ b }: { b: Broken }) {
+  if (!b.first.length) return null;
   const more = b.tests - b.first.length;
   return (
     <>
@@ -126,7 +127,7 @@ export function BrokenBand({ web, b }: { web: string; b: Broken }) {
     <div className="broken-band">
       <CircleX size={16} aria-hidden />
       <p>
-        <strong>{whatFails(b)}</strong> {b.tests > 0 && <Tests b={b} />}
+        <strong>{whatFails(b)}</strong> <Tests b={b} />
       </p>
       <Link to={`${web}/-/jobs/${b.job_id}`}>See the job</Link>
     </div>

@@ -3,7 +3,7 @@
 //! Smart View, a pipeline, Home. A job that runs for several blocks does not tell, by its failure
 //! alone, which of them is at fault.
 
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 
 use axum::Json;
 use axum::extract::{Path, State};
@@ -21,6 +21,7 @@ use super::repo::readable;
 use super::smart_view::{MapBlock, ShownMap, kept_if_on, known_by, light};
 use crate::auth::authz::ProjectAction;
 use crate::auth::{Principal, SignedIn, Viewer};
+use crate::ci::workflows;
 use crate::error::{ApiError, ApiResult};
 use crate::services::smart_view as svc;
 use crate::state::AppState;
@@ -88,9 +89,31 @@ struct Broke<'a> {
     first: Vec<String>,
 }
 
+/// A block's files with failing tests (the most a job has in each), and the jobs that have some, by
+/// their place among those read.
+#[derive(Default)]
+struct Failing<'a> {
+    files: HashMap<&'a str, i64>,
+    jobs: BTreeSet<usize>,
+}
+
+/// The first failing tests a block names, each once.
+fn first<'a>(names: impl Iterator<Item = &'a String>) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    for n in names.filter(|n| !n.is_empty()) {
+        if out.len() == FIRST_TESTS {
+            break;
+        }
+        if !out.contains(n) {
+            out.push(n.clone());
+        }
+    }
+    out
+}
+
 /// The blocks these failed jobs break, by why they failed (`why`) and the files holding their
 /// failing tests: a block is broken when tests in its files fail, or when a job that runs for it
-/// alone fails by its own steps and no test tells of another block. A job of several blocks with no
+/// alone fails by its own script and no test tells of another block. A job of several blocks with no
 /// such test says nothing of any of them, as does one whose report is still to be read. The first
 /// jobs' first, then those with the most tests failing.
 fn broken_by<'a>(
@@ -101,53 +124,47 @@ fn broken_by<'a>(
     now: DateTime<Utc>,
 ) -> Vec<Broke<'a>> {
     let why: HashMap<i64, &JobFailure> = why.iter().map(|r| (r.build_id, r)).collect();
-    // each block's files with failing tests: the most a job has in each
-    let mut failing: HashMap<&str, BTreeMap<&str, i64>> = HashMap::new();
-    let mut placed: HashSet<(i64, &str)> = HashSet::new();
+    let place: HashMap<i64, usize> = jobs.iter().enumerate().map(|(at, j)| (j.id, at)).collect();
+    let mut failing: HashMap<&str, Failing> = HashMap::new();
     for (build, path, n) in files {
-        let Some(b) = shown.block_of(path) else { continue };
-        placed.insert((*build, &b.id));
-        let most = failing.entry(&b.id).or_default().entry(path).or_default();
+        let (Some(b), Some(at)) = (shown.block_of(path), place.get(build)) else { continue };
+        let its = failing.entry(&b.id).or_default();
+        its.jobs.insert(*at);
+        let most = its.files.entry(path).or_default();
         *most = (*most).max(*n);
     }
-    // the block a job says broken by itself: not when it stopped for something else than its steps,
-    // nor when its tests tell of a block, or may in a moment
-    let alone = |j: &LastJob| {
-        let why = why.get(&j.id)?;
+    let told: HashSet<usize> = failing.values().flat_map(|f| f.jobs.iter().copied()).collect();
+    // the first job that says each block broken by itself: not when it stopped for something else
+    // than its script, nor when its tests tell of a block, or may in a moment; and the failing tests
+    // each job names in a block's files
+    let mut alone: HashMap<&str, usize> = HashMap::new();
+    let mut named: HashMap<(usize, &str), Vec<&String>> = HashMap::new();
+    for (at, j) in jobs.iter().enumerate() {
+        let Some(why) = why.get(&j.id) else { continue };
         let reading = why.unread && j.finished_at.is_none_or(|at| now - at < READING);
-        let told = placed.iter().any(|(build, _)| *build == j.id);
-        if why.by_its_steps && !reading && !told { shown.alone(j) } else { None }
-    };
-    // the names of a job's failing tests, those `of` a block's files
-    let names = |j: &LastJob, of: Option<&MapBlock>| -> Vec<String> {
-        let Some(r) = why.get(&j.id) else { return Vec::new() };
-        r.names
-            .iter()
-            .zip(&r.paths)
-            .filter(|(name, _)| !name.is_empty())
-            .filter(|(_, path)| of.is_none_or(|b| path.as_deref().and_then(|p| shown.block_of(p)).is_some_and(|x| x.id == b.id)))
-            .map(|(name, _)| name.clone())
-            .collect()
-    };
-    let first = |names: Vec<String>| {
-        let mut out: Vec<String> = Vec::new();
-        for n in names {
-            if out.len() < FIRST_TESTS && !out.contains(&n) {
-                out.push(n);
+        if why.by_its_script
+            && !reading
+            && !told.contains(&at)
+            && let Some(b) = shown.alone(j)
+        {
+            alone.entry(&b.id).or_insert(at);
+        }
+        for (name, path) in why.names.iter().zip(&why.paths) {
+            if let Some(b) = path.as_deref().and_then(|p| shown.block_of(p)) {
+                named.entry((at, &b.id)).or_default().push(name);
             }
         }
-        out
-    };
+    }
     let mut out: Vec<(usize, Broke<'a>)> = Vec::new();
     for b in &shown.map.blocks {
-        if let Some(files) = failing.get(b.id.as_str()) {
-            let its = |j: &LastJob| placed.contains(&(j.id, b.id.as_str()));
-            let Some((at, job)) = jobs.iter().enumerate().find(|(_, j)| its(j)) else { continue };
-            let names = jobs.iter().filter(|j| its(j)).flat_map(|j| names(j, Some(b))).collect();
-            out.push((at, Broke { block: b, job, tests: files.values().sum(), first: first(names) }));
-        } else if let Some((at, job)) = jobs.iter().enumerate().find(|(_, j)| alone(j).is_some_and(|x| x.id == b.id)) {
-            let tests = why.get(&job.id).map_or(0, |r| r.failed);
-            out.push((at, Broke { block: b, job, tests, first: first(names(job, None)) }));
+        let id = b.id.as_str();
+        if let Some(Failing { files, jobs: its }) = failing.get(id) {
+            let Some(at) = its.first().copied() else { continue };
+            let names = its.iter().filter_map(|at| named.get(&(*at, id))).flatten().copied();
+            out.push((at, Broke { block: b, job: &jobs[at], tests: files.values().sum(), first: first(names) }));
+        } else if let Some(at) = alone.get(id).copied() {
+            let why = why[&jobs[at].id];
+            out.push((at, Broke { block: b, job: &jobs[at], tests: why.failed, first: first(why.names.iter()) }));
         }
     }
     out.sort_by_key(|(at, b)| (*at, std::cmp::Reverse(b.tests)));
@@ -164,13 +181,29 @@ async fn read<'a>(state: &AppState, shown: &'a ShownMap, jobs: &'a [LastJob]) ->
     Ok(broken_by(shown, jobs, &why, &files, Utc::now()))
 }
 
-/// The jobs whose last run on the default branch failed, at the last commit taken to map: the map
-/// shown may be of an earlier one.
+/// The jobs that fail on a branch (or a tag) at this commit, `taken` then: the last run of each did,
+/// and those allowed to are left out.
+async fn failing_at(state: &AppState, p: &Project, sha: &str, branch: &str, taken: DateTime<Utc>) -> ApiResult<Vec<LastJob>> {
+    let mut jobs = cidb::last_jobs(&state.db, p.id, sha, branch, taken).await?;
+    jobs.retain(|j| j.status == "failed" && !j.allow_failure);
+    // one that last ran for an earlier commit tells nothing once its workflow has it no more (gone,
+    // or under another name)
+    if jobs.iter().any(|j| j.sha != sha) {
+        let defined = workflows::defined(state, p.id, sha).await.map_err(ApiError::Internal)?;
+        let still = |j: &LastJob| defined.get(&j.workflow_file).is_some_and(|keys| keys.as_ref().is_none_or(|k| k.contains(&j.key)));
+        jobs.retain(|j| j.sha == sha || still(j));
+    }
+    Ok(jobs)
+}
+
+/// The jobs that fail on the default branch now: at the last commit taken to map (the map shown may
+/// be of an earlier one), or at a later one that only its pipelines had (the Smart View off on the
+/// instance for a while).
 async fn failed_now(state: &AppState, p: &Project) -> ApiResult<Vec<LastJob>> {
     let Some(head) = db::latest(&state.db, p.id, None).await? else { return Ok(Vec::new()) };
-    let mut jobs = cidb::last_jobs(&state.db, p.id, &head.sha, &head.git_ref, head.created_at).await?;
-    jobs.retain(|j| j.status == "failed" && !j.allow_failure);
-    Ok(jobs)
+    let newest = cidb::newest_commit(&state.db, p.id, &head.git_ref, false).await?;
+    let (sha, taken) = newest.filter(|(_, at)| *at > head.created_at).unwrap_or((head.sha, head.created_at));
+    failing_at(state, p, &sha, &head.git_ref, taken).await
 }
 
 /// The jobs of a pipeline that failed and still fail: the last run of each on its branch (or its tag)
@@ -180,10 +213,10 @@ async fn failed_there(state: &AppState, p: &Project, pl: &cidb::Pipeline) -> Api
     if jobs.is_empty() {
         return Ok(jobs);
     }
-    let Some(newest) = cidb::newest_sha(&state.db, p.id, &pl.git_ref, pl.tag).await? else { return Ok(Vec::new()) };
-    let last = cidb::last_jobs(&state.db, p.id, &newest, &pl.git_ref, Utc::now()).await?;
+    let Some((newest, _)) = cidb::newest_commit(&state.db, p.id, &pl.git_ref, pl.tag).await? else { return Ok(Vec::new()) };
+    let last = failing_at(state, p, &newest, &pl.git_ref, Utc::now()).await?;
     let same = |a: &LastJob, b: &LastJob| a.workflow_file == b.workflow_file && a.key == b.key && a.name == b.name;
-    jobs.retain(|j| last.iter().any(|l| l.id == j.id || (l.sha == pl.sha && l.status == "failed" && same(l, j))));
+    jobs.retain(|j| last.iter().any(|l| l.id == j.id || (l.sha == pl.sha && same(l, j))));
     Ok(jobs)
 }
 
@@ -279,23 +312,26 @@ pub async fn yours(State(state): State<AppState>, SignedIn(u, v): SignedIn) -> A
     }
     let since = Utc::now() - LATELY;
     let ids = db::failing_projects(&state.db, u.id, since, HOME_PROJECTS).await?;
-    let reads: Vec<_> = ids.into_iter().map(|id| of_project(&state, &v, &u.username, id, since)).collect();
+    let reads: Vec<_> = ids.iter().map(|id| of_project(&state, &v, &u.username, *id, since)).collect();
+    let found: Vec<_> = stream::iter(reads).buffered(PROJECTS_AT_ONCE).collect().await;
     let mut out: Vec<YourBrokenBlock> = Vec::new();
-    for found in stream::iter(reads).buffered(PROJECTS_AT_ONCE).collect::<Vec<_>>().await {
-        out.extend(found?);
+    for (id, found) in ids.iter().zip(found) {
+        match found {
+            Ok(found) => out.extend(found),
+            // one that cannot be read hides none of the others
+            Err(ApiError::Internal(e)) => tracing::warn!(project = id, error = %format!("{e:#}"), "what is broken in it could not be read"),
+            // nothing of one whose code they may not read
+            Err(_) => {}
+        }
     }
     out.sort_by_key(|b| std::cmp::Reverse(b.broken.at));
     out.truncate(HOME_BLOCKS);
     Ok(Json(out))
 }
 
-/// A project's blocks broken since `since` that `me` knows. Nothing of one they may not read.
+/// A project's blocks broken since `since` that `me` knows.
 async fn of_project(state: &AppState, v: &Principal, me: &str, id: i64, since: DateTime<Utc>) -> ApiResult<Vec<YourBrokenBlock>> {
-    let p = match project_for(state, v, &id.to_string(), ProjectAction::ReadCode).await {
-        Ok(p) => p,
-        Err(ApiError::NotFound) => return Ok(Vec::new()),
-        Err(e) => return Err(e),
-    };
+    let p = project_for(state, v, &id.to_string(), ProjectAction::ReadCode).await?;
     let mut jobs = failed_now(state, &p).await?;
     jobs.retain(|j| j.finished_at.is_some_and(|at| at > since));
     if jobs.is_empty() {
@@ -343,11 +379,11 @@ mod tests {
         }
     }
 
-    /// Why a job failed: by its steps, its report naming these tests, each with its file.
+    /// Why a job failed: by its script, its report naming these tests, each with its file.
     fn why(build_id: i64, tests: &[(&str, Option<&str>)]) -> JobFailure {
         JobFailure {
             build_id,
-            by_its_steps: true,
+            by_its_script: true,
             unread: false,
             failed: tests.len() as i64,
             names: tests.iter().map(|(n, _)| n.to_string()).collect(),
@@ -382,7 +418,7 @@ mod tests {
         // a job that runs for several tells nothing of any, nor one no block names
         assert!(said(&map, &[job(1, "all", 60), job(2, "lint", 60)], &[why(1, &[]), why(2, &[])], &[]).is_empty());
         // one the runner stopped, or that deploys, neither
-        let stopped = JobFailure { by_its_steps: false, ..why(1, &[]) };
+        let stopped = JobFailure { by_its_script: false, ..why(1, &[]) };
         assert!(said(&map, &[job(1, "worker", 60)], &[stopped], &[]).is_empty());
     }
 
@@ -396,7 +432,7 @@ mod tests {
         // of a job that runs for another alone, the one whose tests fail, not that other
         assert_eq!(said(&map, &[job(1, "worker", 60)], &[why(1, &tests)], &files), ["api by worker: 2 serves starts"]);
         // whatever stopped the job once its tests had failed
-        let stopped = JobFailure { by_its_steps: false, ..why(1, &tests) };
+        let stopped = JobFailure { by_its_script: false, ..why(1, &tests) };
         assert_eq!(said(&map, &[job(1, "all", 60)], &[stopped], &files), ["api by all: 2 serves starts"]);
     }
 

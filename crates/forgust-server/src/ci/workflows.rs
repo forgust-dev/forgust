@@ -3,6 +3,8 @@
 //! Each workflow the event triggers becomes a pipeline of its own. A file that doesn't read, or
 //! a workflow that doesn't plan, still makes a failed pipeline that says why.
 
+use std::collections::{HashMap, HashSet};
+
 use anyhow::Context as _;
 use forgust_db::ci::ProjectCiSettings as Settings;
 use forgust_db::ci::{Build, NewBuild, NewPipeline};
@@ -91,6 +93,16 @@ pub async fn files(state: &AppState, project_id: i64, sha: &str) -> anyhow::Resu
         out.push(File { path, source });
     }
     Ok(out)
+}
+
+/// The jobs each of the commit's workflow files defines, by their keys: none of a file that does not
+/// read.
+pub async fn defined(state: &AppState, project_id: i64, sha: &str) -> anyhow::Result<HashMap<String, Option<HashSet<String>>>> {
+    let keys = |f: &File| {
+        let wf = forgust_workflows::parse(f.source.as_ref().ok()?, &f.path).ok()?;
+        Some(wf.jobs.into_keys().collect())
+    };
+    Ok(files(state, project_id, sha).await?.into_iter().map(|f| (f.path.clone(), keys(&f))).collect())
 }
 
 /// What [`create`] needs that [`crate::ci::pipeline::create`] already loaded.
