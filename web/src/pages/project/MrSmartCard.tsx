@@ -1,10 +1,10 @@
 import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { Link } from "react-router-dom";
 import { Boxes, ChevronDown, CircleAlert, CircleCheck, CircleMinus, CirclePlus, Clock3, Database, FileBraces, PencilLine, UserRoundPlus, type LucideIcon } from "lucide-react";
-import { nameOf, plural, qs, refLink, type S } from "../../api/client";
+import { nameOf, plural, refLink, type S } from "../../api/client";
 import { PathCode } from "../../components/ui";
 import { BlockFaces, BlockMark, BlockName, Faces, kindAndRole, kindBefore } from "./blockMark";
-import { blockTitle, type Expert } from "./blocks";
+import { blockTitle, blockTo, type Expert } from "./blocks";
 import { NoMap, TYPES_WORD, andList, andSome } from "./mapWords";
 import { useAskToReview, useMrBlocks, useMrCodeOwners, useMrSmart } from "./mrQueries";
 import { asksFor, facts, mayBreak, offered, rewrites, tied, waitedFor, type Alone, type AtRisk, type Fact, type Group, type MrSmart, type Part, type Rest, type Source, type Target, type WireTone } from "./mrSmart";
@@ -19,7 +19,7 @@ type To = (block?: string) => string;
 export const smartTo =
   (ctx: Ctx, m: S["MrDetail"]): To =>
   (block) =>
-    `${ctx.web}/-/smart_view${qs({ mr: m.iid, block })}`;
+    blockTo(ctx.web, block, m.iid);
 
 /** This many of a side, or of a list, are shown; past one more, the others on asking. */
 const SHOWN = 3;

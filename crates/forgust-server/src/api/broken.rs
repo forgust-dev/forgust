@@ -18,7 +18,7 @@ use utoipa::ToSchema;
 
 use super::project_for;
 use super::repo::readable;
-use super::smart_view::{MapBlock, ShownMap, kept_if_on, known_by, light};
+use super::smart_view::{MapBlock, ShownMap, kept_if_on, kept_or_default, known_by, light};
 use crate::auth::authz::ProjectAction;
 use crate::auth::{Principal, SignedIn, Viewer};
 use crate::ci::workflows;
@@ -97,18 +97,23 @@ struct Failing<'a> {
     jobs: BTreeSet<usize>,
 }
 
-/// The first failing tests a block names, each once.
-fn first<'a>(names: impl Iterator<Item = &'a String>) -> Vec<String> {
-    let mut out: Vec<String> = Vec::new();
-    for n in names.filter(|n| !n.is_empty()) {
-        if out.len() == FIRST_TESTS {
+/// The first `most` of them, each once.
+fn each_once<T: PartialEq>(all: impl Iterator<Item = T>, most: usize) -> Vec<T> {
+    let mut out = Vec::new();
+    for x in all {
+        if out.len() == most {
             break;
         }
-        if !out.contains(n) {
-            out.push(n.clone());
+        if !out.contains(&x) {
+            out.push(x);
         }
     }
     out
+}
+
+/// The first failing tests a block names.
+fn first<'a>(names: impl Iterator<Item = &'a String>) -> Vec<String> {
+    each_once(names.filter(|n| !n.is_empty()).cloned(), FIRST_TESTS)
 }
 
 /// The blocks these failed jobs break, by why they failed (`why`) and the files holding their
@@ -223,28 +228,13 @@ async fn failed_there(state: &AppState, p: &Project, pl: &cidb::Pipeline) -> Api
 /// Who to ask about each of these blocks: the first of those who know it that can be, active and
 /// Reporter here or up. Nobody when that is who asks (`me`).
 async fn asks(state: &AppState, p: &Project, me: Option<i64>, blocks: &[&MapBlock]) -> ApiResult<Vec<Option<UserBrief>>> {
-    let names: Vec<Vec<String>> = blocks
-        .iter()
-        .map(|b| {
-            let mut seen: Vec<String> = Vec::new();
-            for n in known_by(b).map(str::to_lowercase) {
-                if seen.len() < ASKED && !seen.contains(&n) {
-                    seen.push(n);
-                }
-            }
-            seen
-        })
-        .collect();
-    let mut all: Vec<String> = names.iter().flatten().cloned().collect();
-    all.sort();
-    all.dedup();
-    let mut users: HashMap<String, UserBrief> = HashMap::new();
-    for u in pdb::by_usernames(&state.db, &all).await? {
-        // who cannot see the project, or only as a guest, is not asked about its code
-        if Some(u.id) == me || forgust_db::authz::project_level(&state.db, u.id, p.id).await?.unwrap_or(0) >= forgust_db::access::REPORTER {
-            users.insert(u.username.to_lowercase(), u);
-        }
-    }
+    let names: Vec<Vec<String>> = blocks.iter().map(|b| each_once(known_by(b).map(str::to_lowercase), ASKED)).collect();
+    let mut users = pdb::by_usernames(&state.db, &names.concat()).await?;
+    // who cannot see the project, or only as a guest, is not asked about its code
+    let ids: Vec<i64> = users.iter().map(|u| u.id).collect();
+    let may = forgust_db::authz::at_least(&state.db, p.id, &ids, forgust_db::access::REPORTER).await?;
+    users.retain(|u| Some(u.id) == me || may.contains(&u.id));
+    let users: HashMap<String, UserBrief> = users.into_iter().map(|u| (u.username.to_lowercase(), u)).collect();
     Ok(names.iter().map(|names| names.iter().find_map(|n| users.get(n)).filter(|u| Some(u.id) != me).cloned()).collect())
 }
 
@@ -293,11 +283,14 @@ pub async fn of_pipeline(
 ) -> ApiResult<Json<BrokenBlocks>> {
     let p = readable(&state, &v, &id).await?;
     let pl = cidb::pipeline_by_iid(&state.db, p.id, iid).await?.ok_or(ApiError::NotFound)?;
+    if !svc::is_on(&state, p.id).await? {
+        return Ok(Json(BrokenBlocks::default()));
+    }
     let jobs = failed_there(&state, &p, &pl).await?;
     if jobs.is_empty() {
         return Ok(Json(BrokenBlocks::default()));
     }
-    let Some(shown) = kept_if_on(&state, &p, pl.merge_request_id).await? else { return Ok(Json(BrokenBlocks::default())) };
+    let Some(shown) = kept_or_default(&state, &p, pl.merge_request_id).await? else { return Ok(Json(BrokenBlocks::default())) };
     let list = read(&state, &shown, &jobs).await?;
     Ok(Json(answer(&state, &v, &p, list, OF_PIPELINE).await?))
 }

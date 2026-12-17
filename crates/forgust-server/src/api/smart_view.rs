@@ -294,7 +294,7 @@ async fn kept(state: &AppState, p: &Project, merge_request_id: Option<i64>) -> A
 }
 
 /// The merge request's map, or the default branch's until a job mapped its head.
-async fn kept_or_default(state: &AppState, p: &Project, merge_request_id: Option<i64>) -> ApiResult<Option<Arc<ShownMap>>> {
+pub(super) async fn kept_or_default(state: &AppState, p: &Project, merge_request_id: Option<i64>) -> ApiResult<Option<Arc<ShownMap>>> {
     match kept(state, p, merge_request_id).await? {
         None if merge_request_id.is_some() => kept(state, p, None).await,
         m => Ok(m),

@@ -2904,7 +2904,8 @@ pub struct JobFailure {
 
 /// Why each of these jobs failed.
 pub async fn job_failures(e: impl PgExecutor<'_>, builds: &[i64]) -> Result<Vec<JobFailure>> {
-    Ok(sqlx::query!(
+    sqlx::query_as!(
+        JobFailure,
         r#"SELECT b.id AS "build_id!",
                   -- a step that moves files gives no exit code, and git says 128 (a checkout)
                   (b.failure_reason = 'script_failure' AND b.exit_code <> 128
@@ -2924,17 +2925,7 @@ pub async fn job_failures(e: impl PgExecutor<'_>, builds: &[i64]) -> Result<Vec<
         builds
     )
     .fetch_all(e)
-    .await?
-    .into_iter()
-    .map(|r| JobFailure {
-        build_id: r.build_id,
-        by_its_script: r.by_its_script,
-        unread: r.unread,
-        failed: r.failed,
-        names: r.names,
-        paths: r.paths,
-    })
-    .collect())
+    .await
 }
 
 /// The files holding failing tests of these jobs (by their reports): the job, the file, how many.

@@ -19,7 +19,7 @@ import { Markdown, Outline } from "../../components/Markdown";
 import { SignatureBadge, useSignatures } from "./Signatures";
 import { EDITORS } from "./editors";
 import { BlockFaces, ChipName } from "./blockMark";
-import { blockTitle, whoKnows } from "./blocks";
+import { blockTitle, blockTo, whoKnows } from "./blocks";
 import { commitPending, useFilesTree, useLastCommits, useTreeRows, type TreeRow } from "./filesTree";
 
 /** Resolve `<ref>/<path>` (refs may contain slashes) once per URL. `keep`: the last answer stays
@@ -153,7 +153,7 @@ function BlockChip({ ctx, path }: { ctx: Ctx; path: string }) {
   return (
     <Link
       className="block-chip"
-      to={`${ctx.web}/-/smart_view${qs({ block: b.id })}`}
+      to={blockTo(ctx.web, b.id)}
       title={`In the block ${blockTitle(b)}${b.description ? `: ${b.description}` : ""}${who.length ? `. Ask ${who.join(" or ")}` : ""}`}
     >
       <ChipName b={b} />

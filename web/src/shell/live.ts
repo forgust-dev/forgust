@@ -1,5 +1,5 @@
 import { useEffect, useRef } from "react";
-import { useQueryClient } from "@tanstack/react-query";
+import { useQueryClient, type Query } from "@tanstack/react-query";
 import type { S } from "../api/client";
 
 /** A server event (see `events.rs`): `push`, `merge_request`, `pipeline`, `job`, `job_trace`,
@@ -114,3 +114,20 @@ export function useCiLive(pid: number) {
   });
 }
 const ciTimers = new Map<number, number>();
+
+/**
+ * Refetch what is read from this project's Smart View when one of its maps changes (a commit
+ * starts being mapped, its map comes in, or could not be made): the map and what is said on it,
+ * the block of a file, the parts a pipeline broke, the blocks a merge request changes.
+ */
+export function useMapLive(pid: number) {
+  const qc = useQueryClient();
+  useProjectEvents(pid, (ev) => {
+    if (ev.type !== "smart_view") return;
+    for (const key of ["map", "map-ci", "map-broken", "mr-map", "path-block", "pipeline-broken"]) qc.invalidateQueries({ queryKey: [key, pid] });
+    // a first read still running (a merge request just created) starts again: invalidateQueries
+    // would let it end, on an answer from before the map
+    const blocks = { predicate: (q: Query) => q.queryKey[0] === "mr" && q.queryKey[1] === pid && q.queryKey[3] === "blocks" };
+    void qc.cancelQueries(blocks).then(() => qc.invalidateQueries(blocks));
+  });
+}

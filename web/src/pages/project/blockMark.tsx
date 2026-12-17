@@ -221,6 +221,13 @@ const logosCode = chunk(() => import("./logos"));
 /** Asks for the logos ahead of what shows them; without them (a failed download), icons. */
 export const preloadLogos = () => logosCode.preload().catch(() => null);
 
+/** An answer, with the logos when it names some block (`some`): both come in at once. */
+export async function withLogos<T>(asked: Promise<T>, some: (answer: T) => unknown): Promise<T> {
+  const answer = await asked;
+  if (some(answer)) await preloadLogos();
+  return answer;
+}
+
 /** A block's logo, its name on hover, or the icon of what it is, in its kind's colour (`--k`, else
  *  its own). */
 export function BlockMark({ b }: { b: Block }) {
