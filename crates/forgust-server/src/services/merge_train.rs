@@ -269,7 +269,7 @@ async fn start_car_pipeline(
         state,
         crate::ci::pipeline::Trigger {
             merge_request_id: Some(m.id),
-            variables: vec![("CI_MERGE_REQUEST_EVENT_TYPE".into(), "merge_train".into())],
+            merge_train: true,
             ..crate::ci::pipeline::Trigger::new(p.id, &m.source_branch, commit, "merge_request_event", car.user_id)
         },
     )

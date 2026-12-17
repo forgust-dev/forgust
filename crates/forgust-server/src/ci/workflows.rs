@@ -596,11 +596,19 @@ async fn after_insert(
     if may_start {
         crate::ci::pipeline::process(state, pipeline_id).await?;
     }
-    // a waiting one makes older ones redundant too
-    if settings.auto_cancel_redundant && !t.tag && matches!(t.source, "push" | "merge_request_event") {
+    // a waiting one makes older ones redundant too. Not a merge train's: its
+    // merge request's pipelines, and the train's older ones, are the train's
+    // to cancel (a cancel the train didn't make takes the car off)
+    if settings.auto_cancel_redundant && !t.tag && of_new_commits(t) {
         crate::ci::pipeline::auto_cancel_redundant(state, &pipeline).await?;
     }
     Ok(())
+}
+
+/// A pipeline for new commits: a push's or a merge request's, not a merge
+/// train's (the train cancels its own pipelines, and tests what it merges).
+fn of_new_commits(t: &Trigger<'_>) -> bool {
+    matches!(t.source, "push" | "merge_request_event") && !t.merge_train
 }
 
 /// Decide for one group at a time (until `tx` ends): two pushes at once

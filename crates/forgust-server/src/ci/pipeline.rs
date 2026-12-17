@@ -50,6 +50,9 @@ pub struct Trigger<'a> {
     /// The merge request was reopened: its workflows run with the
     /// `reopened` action.
     pub reopened: bool,
+    /// A merge train's pipeline, for one of its cars (its jobs see
+    /// `CI_MERGE_REQUEST_EVENT_TYPE=merge_train`).
+    pub merge_train: bool,
 }
 
 /// A pipeline Forgust runs itself (built-in Renovate, security scans, AI review, SBOMs): instance
@@ -82,6 +85,7 @@ impl<'a> Trigger<'a> {
             variables: Vec::new(),
             config: None,
             reopened: false,
+            merge_train: false,
         }
     }
 }
@@ -152,6 +156,9 @@ pub(crate) async fn changed_paths(
 pub async fn create(state: &AppState, mut t: Trigger<'_>) -> anyhow::Result<Created> {
     // no previous commit: the null id of the commit's own format (64 zeros in a SHA-256 repo)
     t.before_sha = null_as(t.before_sha, t.sha);
+    if t.merge_train {
+        t.variables.push(("CI_MERGE_REQUEST_EVENT_TYPE".into(), "merge_train".into()));
+    }
     // Forgust's own pipelines are workflows it writes
     let workflow_files = match &t.config {
         Some(c) => vec![crate::ci::workflows::File { path: t.source.to_owned(), source: Ok(c.clone()) }],
