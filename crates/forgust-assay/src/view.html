@@ -201,7 +201,7 @@ const KIND = {
   ci: ["CI", "#b8901a"], docs: ["Docs", "#8a8178"], other: ["Block", "#8a8178"],
 };
 /** What a block is, and its colour; code no manifest tells is its language's. */
-const kindOf = (b) => (b.kind === "code" && b.languages[0] ? [b.languages[0].name, KIND.code[1]] : (KIND[b.kind] ?? KIND.other));
+const kindOf = (b) => (b.language ? [b.language, KIND.code[1]] : (KIND[b.kind] ?? KIND.other));
 const VERB = { uses: "uses", builds: "builds", runs: "runs", depends_on: "depends on", connects: "connects to", calls: "calls", contains: "holds" };
 const LANG = ["#c0581f", "#3d7ab8", "#4f9a3a", "#8a5cd0", "#b8901a", "#6b7a86"];
 

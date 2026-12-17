@@ -167,6 +167,7 @@ fn from<'a>(dir: &str, folder: &'a str) -> &'a str {
 /// rest, every file's. Prose and data are last; each by its number of files.
 pub(crate) fn languages(files: &[&str], b: &Block, shared: Shared) -> Vec<Language> {
     let (mut code, mut others) = (HashMap::new(), HashMap::new());
+    let mut declared = 0;
     let mut places: HashMap<&str, Place> = HashMap::new();
     for f in files {
         let Some(l) = shared.language(f) else { continue };
@@ -177,6 +178,7 @@ pub(crate) fn languages(files: &[&str], b: &Block, shared: Shared) -> Vec<Langua
                     let root = b.roots.iter().filter(|r| holds(r, f)).max_by_key(|r| depth(r));
                     place(from(root.map_or(".", String::as_str), dir))
                 });
+                declared += usize::from(place == Place::Code && name.ends_with(".d.ts"));
                 is_code(place, l, name)
             };
         *(if own { &mut code } else { &mut others }).entry(l).or_insert(0) += 1;
@@ -207,8 +209,22 @@ pub(crate) fn languages(files: &[&str], b: &Block, shared: Shared) -> Vec<Langua
     others.retain(|l, _| lang::family(l).is_none() || (tests && is_first(l)));
     let mut out: Vec<(u8, Language)> =
         code.iter().chain(&others).map(|(name, files)| (group(name), Language { name: name.to_string(), files: *files })).collect();
+    // the types of a package written in JavaScript: its own, if not what it is made of
+    if declared > 0 && !out.iter().any(|(_, l)| l.name == "TypeScript") {
+        out.push((1, Language { name: "TypeScript".to_string(), files: declared }));
+    }
     out.sort_by(|(a, x), (b, y)| a.cmp(b).then_with(|| y.files.cmp(&x.files)).then_with(|| x.name.cmp(&y.name)));
     out.into_iter().map(|(_, l)| l).collect()
+}
+
+/// The language a block of code is told by, of those it has ([`languages`]): the first, when it
+/// makes half of the code or more (of its scripts and its pages, when it has no other).
+pub(crate) fn written_in(languages: &[Language]) -> Option<&str> {
+    let coded = |l: &Language| lang::family(&l.name).is_some();
+    let any = languages.iter().any(coded);
+    let counts = |l: &&Language| if any { coded(l) } else { !matches!(l.name.as_str(), "Markdown" | "JSON" | "YAML" | "TOML") };
+    let all: usize = languages.iter().filter(counts).map(|l| l.files).sum();
+    languages.first().filter(counts).filter(|l| l.files * 2 >= all).map(|l| l.name.as_str())
 }
 
 /// A folder's code by family: its files', and those of the folders in it.
@@ -552,8 +568,9 @@ fn settle_home(cx: &Ctx, homes: &Homes, home: &Home, out: &mut Settled) {
 /// holds, `own` being those they have to themselves, `alone` that no other code is there: none
 /// when they are a detail of it.
 fn top_folder(cx: &Ctx, homes: &Homes, n: usize, own: &[String], alone: bool) -> Option<String> {
-    // a few scripts in a set of data
-    if n < 2 * FEW && n * 50 < cx.files.len() {
+    // a few scripts in a set of data, or beside more pages than them
+    let pages = || cx.files.iter().filter(|f| lang::of(f) == Some("HTML")).count();
+    if n < 2 * FEW && n * 50 < cx.files.len() || n < FEW && pages() > n {
         return None;
     }
     match own {
@@ -580,14 +597,16 @@ fn of_anything(cx: &Ctx) -> Option<Draft> {
         return None;
     }
     let shared = Shared::new(cx.files);
-    let mut files: HashMap<Family, usize> = HashMap::new();
+    let mut files: BTreeMap<Family, usize> = BTreeMap::new();
     for f in cx.files.iter().filter(|f| !f.split('/').any(|s| s.starts_with('.'))) {
         if let Some(family) = shared.language(f).and_then(|l| lang::family(l).or_else(|| lang::plain(l))) {
             *files.entry(family).or_default() += 1;
         }
     }
-    let most = files.into_values().max()?;
-    (most >= 3 && most * 5 >= cx.files.len()).then(|| block(cx, "."))
+    // pages around a script are not told by it, nor it by them
+    let (first, most) = files.iter().max_by_key(|(_, n)| **n).map(|(f, n)| (*f, *n))?;
+    let mixed = lang::family(first).is_none() && files.keys().any(|f| lang::family(f).is_some());
+    (!mixed && most >= 3 && most * 5 >= cx.files.len()).then(|| block(cx, "."))
 }
 
 impl Settled {

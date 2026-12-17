@@ -271,6 +271,7 @@ fn map_by(s: &Snapshot, cache: &mut Caches, by_code: bool) -> anyhow::Result<Rep
             image: d.image,
             files: 0,
             languages: Vec::new(),
+            language: None,
             jobs: Vec::new(),
             owners: Vec::new(),
             people: Vec::new(),
@@ -377,6 +378,7 @@ fn map_by(s: &Snapshot, cache: &mut Caches, by_code: bool) -> anyhow::Result<Rep
     for (b, fs) in blocks.iter_mut().zip(&per_block) {
         b.files = fs.len();
         b.languages = detect::code::languages(fs, b, shared);
+        b.language = detect::code::written_in(&b.languages).filter(|_| b.kind == Kind::Code).map(str::to_string);
     }
 
     assign_jobs(&mut blocks, &working, &jobs, &config);

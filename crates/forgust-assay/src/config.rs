@@ -142,6 +142,7 @@ impl Config {
                     image: None,
                     files: 0,
                     languages: Vec::new(),
+                    language: None,
                     jobs: Vec::new(),
                     owners: Vec::new(),
                     people: Vec::new(),

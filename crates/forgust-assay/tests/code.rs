@@ -102,6 +102,20 @@ fn a_few_scripts_do_not_make_a_block() {
     assert!(map("data", &[], &[data, code(3, "py", &["check"])].concat()).blocks.is_empty());
     assert_eq!(said(&map("dotfiles", &[], &code(4, "sh", &["bin"]))), ["dotfiles (Code) .: Shell"]);
     assert_eq!(said(&map("thesis", &[("thesis.tex", "")], &code(5, "tex", &["chapters"]))), ["thesis (Code) .: TeX"]);
+    // a script beside pages does not say what they are
+    for script in ["check.py", "scripts/check.py"] {
+        assert!(map("skill", &[("SKILL.md", ""), (script, "")], &code(12, "html", &["pages"])).blocks.is_empty());
+    }
+}
+
+/// A block of code is told by its language when that one makes half of it: not by the first of
+/// several (AirCard's five files of Objective-C, beside as much Python and some Swift).
+#[test]
+fn a_block_is_told_by_the_language_that_makes_half_of_it() {
+    let told = |others: &[String]| map("app", &[], others).blocks[0].language.clone();
+    assert_eq!(told(&[code(9, "java", &["src"]), code(2, "kt", &["src"]), code(30, "md", &["notes"])].concat()).as_deref(), Some("Java"));
+    assert_eq!(told(&[code(5, "m", &["Sources"]), code(3, "swift", &["Sources"]), code(5, "py", &["Sources"])].concat()), None);
+    assert_eq!(told(&code(4, "sh", &["bin"])).as_deref(), Some("Shell"));
 }
 
 /// The root of a workspace is a block when it is an app too (umami's), with the packages it uses

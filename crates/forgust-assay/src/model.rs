@@ -140,6 +140,10 @@ pub struct Block {
     pub files: usize,
     /// By number of files, the most first.
     pub languages: Vec<Language>,
+    /// Of code no manifest tells, the language it is told by: the one half of it or more is written
+    /// in. None when no language has that much, and for the other kinds.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub language: Option<String>,
     /// The CI jobs that build or test it: from their `rules:changes` or `paths` filters, or
     /// from assay.toml. A workflow's is `ci/test`: its file's name, then the job's key in it.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
