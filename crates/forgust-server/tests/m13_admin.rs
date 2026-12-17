@@ -641,6 +641,22 @@ async fn run_now_tasks_run(pool: sqlx::PgPool) {
     assert!(failed.is_empty(), "{failed:?}");
 }
 
+/// A server whose port is taken stops there: no worker of its own stays behind, taking the jobs
+/// of the one that runs.
+#[sqlx::test(migrator = "forgust_db::MIGRATOR")]
+async fn a_server_whose_port_is_taken_takes_no_jobs(pool: sqlx::PgPool) {
+    let srv = TestServer::start(pool).await;
+    let mut cfg = srv.state.cfg.clone();
+    cfg.server.data_dir = srv.tmp.path().join("second");
+    let second = forgust_server::app::build_state(cfg, srv.state.db.clone(), None).await.unwrap();
+    assert!(forgust_server::app::start(second).await.is_err(), "its port is the first one's");
+    for i in 0..20 {
+        forgust_server::services::notify::send_to(&srv.state, &format!("{i}@example.com"), "Hello", "Hello").await;
+    }
+    wait_jobs(&srv.state).await;
+    assert_eq!(srv.state.mailer.sent().len(), 20);
+}
+
 #[sqlx::test(migrator = "forgust_db::MIGRATOR")]
 async fn administrators_hear_of_new_releases(pool: sqlx::PgPool) {
     // the check is on; nothing listens on port 1, so the one at start finds nothing

@@ -292,6 +292,14 @@ pub struct Running {
 
 /// Start the roles this process runs. Returns once listeners are bound.
 pub async fn start(state: AppState) -> anyhow::Result<Running> {
+    // its ports first: a server that cannot have them starts nothing, above all no worker that
+    // would take jobs
+    let listener = tokio::net::TcpListener::bind(&state.cfg.server.listen).await?;
+    let ssh = if state.cfg.has_role("api") && !state.cfg.server.ssh_listen.is_empty() {
+        Some(tokio::net::TcpListener::bind(&state.cfg.server.ssh_listen).await?)
+    } else {
+        None
+    };
     crate::state::spawn_cache_invalidator(state.clone());
     if state.cfg.has_role("worker") {
         crate::jobs::start_worker(state.clone(), 8).await?;
@@ -317,18 +325,16 @@ pub async fn start(state: AppState) -> anyhow::Result<Running> {
     });
 
     let mut ssh_addr = None;
-    if state.cfg.has_role("api") && !state.cfg.server.ssh_listen.is_empty() {
-        let listener = tokio::net::TcpListener::bind(&state.cfg.server.ssh_listen).await?;
-        ssh_addr = Some(listener.local_addr()?);
+    if let Some(ssh) = ssh {
+        ssh_addr = Some(ssh.local_addr()?);
         let s = state.clone();
         tokio::spawn(async move {
-            if let Err(e) = crate::ssh::serve(s, listener).await {
+            if let Err(e) = crate::ssh::serve(s, ssh).await {
                 tracing::error!(error = %e, "SSH server stopped");
             }
         });
     }
     prepare_setup(&state).await?;
-    let listener = tokio::net::TcpListener::bind(&state.cfg.server.listen).await?;
     let addr = listener.local_addr()?;
     tracing::info!(%addr, url = %state.cfg.server.external_url, "HTTP listening");
     let app = router(state);
