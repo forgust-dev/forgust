@@ -605,11 +605,24 @@ async fn the_default_branch_keeps_its_history(pool: sqlx::PgPool) {
 }
 
 /// After an upgrade whose engine maps otherwise, the maps and the history an older one left are
-/// made again, shown as they were until then, and an older map compared with no newer one; one
-/// that cannot be made again stays.
+/// made again, shown as they were until then, and an older map compared with no newer one; a
+/// history too long to read again whole goes on, and a map that cannot be made again stays.
 #[sqlx::test(migrator = "forgust_db::MIGRATOR")]
 async fn what_an_older_engine_mapped_is_mapped_again(pool: sqlx::PgPool) {
-    let srv = TestServer::start(pool).await;
+    // the server's binary, but for the histories read whole once `long` exists
+    let bin = tempfile::tempdir().unwrap();
+    let (long, script) = (bin.path().join("long"), bin.path().join("forgust"));
+    let exe = env!("CARGO_BIN_EXE_forgust");
+    let text = format!(
+        "#!/bin/sh\ncase \"$*\" in\nsmart-view-map*--since*) ;;\nsmart-view-map*--history*) if [ -e '{}' ]; then echo 'Error: too long' >&2; exit 1; fi ;;\nesac\nexec '{exe}' \"$@\"\n",
+        long.display(),
+    );
+    std::fs::write(&script, text).unwrap();
+    {
+        use std::os::unix::fs::PermissionsExt as _;
+        std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
+    }
+    let srv = TestServer::start_with(pool, |c| c.server.hooks_exe = Some(script.clone())).await;
     let owner = srv.user("olivia", false).await;
     let (_org, _sub, p) = org_project(&owner).await;
     let work = srv.work_dir("map-engine");
@@ -650,7 +663,10 @@ async fn what_an_older_engine_mapped_is_mapped_again(pool: sqlx::PgPool) {
 
     // as an older engine left them: the default branch had no block at all
     let run = async |sql: &'static str| sqlx::query(sql).execute(&srv.state.db).await.unwrap();
-    run("UPDATE smart_view_maps SET engine = 0, report = jsonb_set(report, '{map,blocks}', '[]') WHERE merge_request_id IS NULL").await;
+    run(
+        "UPDATE smart_view_maps SET engine = 0, tried = 0, report = jsonb_set(report, '{map,blocks}', '[]') WHERE merge_request_id IS NULL",
+    )
+    .await;
     run("UPDATE smart_view_history SET engine = 0").await;
     run("DELETE FROM smart_view_chapters").await;
     assert_eq!(blocks(&owner.ok_get(&view).await["map"]["blocks"]), [], "shown as it was made");
@@ -669,14 +685,35 @@ async fn what_an_older_engine_mapped_is_mapped_again(pool: sqlx::PgPool) {
     wait_jobs(&srv.state).await;
     assert_eq!(told(&mut events, p), 0, "once");
 
-    // one whose commit can no longer be read: the older map stays, and is not tried again
-    run("UPDATE smart_view_maps SET engine = 0, sha = repeat('a', 40) WHERE merge_request_id IS NULL").await;
+    // its history too long to read again whole: the map is made again, and the story goes on
+    let older = async || {
+        run("UPDATE smart_view_maps SET engine = -1, tried = -1 WHERE merge_request_id IS NULL").await;
+        run("UPDATE smart_view_history SET engine = -1").await;
+    };
+    let engines = async || -> (i32, i32, i32) {
+        let sql = "SELECT m.engine, m.tried, h.engine FROM smart_view_maps m JOIN smart_view_history h USING (project_id) WHERE m.merge_request_id IS NULL";
+        sqlx::query_as(sql).fetch_one(&srv.state.db).await.unwrap()
+    };
+    let now = engines().await;
+    assert!(now.0 > 0 && now == (now.0, now.0, now.0), "{now:?}");
+    older().await;
+    std::fs::write(&long, "").unwrap();
+    sweep().await.unwrap();
+    wait_jobs(&srv.state).await;
+    assert_eq!(engines().await, now);
+    assert_eq!(titles(&owner.ok_get(&format!("{view}/history")).await), ["a shop"]);
+
+    // one whose commit can no longer be read: the older map stays, still compared with no newer
+    // one, and is not tried again
+    older().await;
+    run("UPDATE smart_view_maps SET sha = repeat('a', 40) WHERE merge_request_id IS NULL").await;
     sweep().await.unwrap();
     wait_jobs(&srv.state).await;
     let kept = owner.ok_get(&view).await;
     assert_eq!((blocks(&kept["map"]["blocks"]), &kept["run"]), (vec![one("api")], &Value::Null));
-    let tries: (i64,) = sqlx::query_as("SELECT count(*) FROM smart_view_maps WHERE engine = 0").fetch_one(&srv.state.db).await.unwrap();
-    assert_eq!(tries.0, 0);
+    assert!(owner.ok_get(&changes).await["changes"].is_null());
+    assert_eq!(engines().await, (-1, now.0, -1));
+    assert!(forgust_db::smart_view::outdated(&srv.state.db, now.0, 5).await.unwrap().is_empty());
 }
 
 /// A merge request from the default branch (main into production) tells what it changes to an

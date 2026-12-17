@@ -1,0 +1,18 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE smart_view_history SET head = $4, engine = $5, updated_at = now() WHERE project_id = $1 AND git_ref = $2 AND head = $3",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Int8",
+        "Text",
+        "Text",
+        "Text",
+        "Int4"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "afb13fbf740e49ddcbc6ec9918ccf71091f1d1f09b46c766f16206739bfc5864"
+}
