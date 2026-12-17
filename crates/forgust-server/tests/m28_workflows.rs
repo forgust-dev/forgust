@@ -763,6 +763,31 @@ jobs:
     deploy_b.complete(&srv, &[], Outcome::Success).await;
 }
 
+/// `[skip ci]` (or `[ci skip]`, …) in a commit's message: its push starts no
+/// pipeline; the next commit's does.
+#[sqlx::test(migrator = "forgust_db::MIGRATOR")]
+async fn skip_ci_in_the_commit_message(pool: sqlx::PgPool) {
+    let srv = TestServer::start(pool).await;
+    let owner = srv.user("alice", false).await;
+    let (project, ..) = project_runner(&owner, "forgust").await;
+    let work = srv.work_dir("app");
+    must(git(&work, &["init", "-q", "-b", "main"]).await);
+    let url = srv.http_url("alice", "alice/app");
+    let ci = "on: push\ndefaults: { image: alpine }\njobs:\n  t: { steps: [{ run: ./t }] }\n";
+    commit_file(&work, ".forgust/workflows/ci.yml", ci, "ci [skip ci]").await;
+    must(git(&work, &["push", "-q", &url, "main"]).await);
+    wait_jobs(&srv.state).await;
+    assert!(pipelines(&srv, project).await.is_empty());
+    commit_file(&work, "README.md", "x\n", "docs\n\nNothing to test.\n[CI SKIP]").await;
+    must(git(&work, &["push", "-q", &url, "main"]).await);
+    wait_jobs(&srv.state).await;
+    assert!(pipelines(&srv, project).await.is_empty(), "in the body, in any case");
+    commit_file(&work, "README.md", "y\n", "more").await;
+    must(git(&work, &["push", "-q", &url, "main"]).await);
+    wait_jobs(&srv.state).await;
+    assert_eq!(pipelines(&srv, project).await.len(), 1);
+}
+
 /// `cancel-in-progress`: a new pipeline of the group cancels the running one.
 #[sqlx::test(migrator = "forgust_db::MIGRATOR")]
 async fn cancel_in_progress(pool: sqlx::PgPool) {

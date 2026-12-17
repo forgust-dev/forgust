@@ -237,6 +237,11 @@ pub async fn create(state: &AppState, t: &Trigger<'_>, files: Vec<File>, s: Setu
         "a `{}` pipeline with Forgust's own workflow, or the reverse",
         t.source
     );
+    // `[skip ci]` in the commit's message: no pipeline for its push or merge
+    // request (a merge train's car still needs its own)
+    if of_new_commits(t) && s.commit.as_ref().is_some_and(commit_skips_ci) {
+        return Ok(Created::Skipped("its commit message says [skip ci]".into()));
+    }
     // a file's schedule starts its own workflow, not another with the same line
     let schedule = schedule_of(state, t).await?;
     let mut files = files;
@@ -603,6 +608,19 @@ async fn after_insert(
         crate::ci::pipeline::auto_cancel_redundant(state, &pipeline).await?;
     }
     Ok(())
+}
+
+/// Whether a commit's message asks for no pipeline for its push or merge
+/// request ([`skips_ci`]).
+pub fn commit_skips_ci(c: &CommitInfo) -> bool {
+    skips_ci(&c.subject) || skips_ci(&c.body)
+}
+
+/// Whether a commit message asks for no pipeline: GitHub's and GitLab's
+/// words, in any case.
+fn skips_ci(message: &str) -> bool {
+    let m = message.to_ascii_lowercase();
+    ["[skip ci]", "[ci skip]", "[no ci]", "[skip actions]", "[actions skip]"].iter().any(|w| m.contains(w))
 }
 
 /// A pipeline for new commits: a push's or a merge request's, not a merge
@@ -1176,6 +1194,14 @@ pub fn allowed_exit_code(b: &Build, exit_code: i32) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn skip_ci_words() {
+        assert!(skips_ci("docs: typo [skip ci]"));
+        assert!(skips_ci("[CI SKIP] bump"));
+        assert!(skips_ci("chore: x [skip actions]"));
+        assert!(!skips_ci("fix: skip ci when nothing changed"));
+    }
 
     #[test]
     fn images_find_their_registry() {

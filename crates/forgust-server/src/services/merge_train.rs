@@ -328,8 +328,18 @@ async fn merge_ready(state: &AppState, p: &Project, target: &str) -> anyhow::Res
         let principal = Principal::User { user, scopes: None };
         // no train pipeline (the config has no merge request jobs): the merge
         // request's own pipeline must pass first, as without a train
-        if car.pipeline_id.is_none() && mr::merge_status(state, &principal, p, &m).await?.blockers.iter().any(|b| train_handles(b)) {
-            return Ok(None);
+        if car.pipeline_id.is_none() {
+            let status = mr::merge_status(state, &principal, p, &m).await?;
+            if status.blockers.iter().any(|b| train_handles(b)) {
+                // none will ever run for a head whose message says to skip ci
+                if status.pipeline_status.is_none()
+                    && state.storage.commit(p.id, &head).await?.is_some_and(|c| crate::ci::workflows::commit_skips_ci(&c))
+                {
+                    let why = "removed this merge request from the merge train: its latest commit says to skip ci, so no pipeline tests it";
+                    return Ok(Some((car, why.into())));
+                }
+                return Ok(None);
+            }
         }
         let opts = MergeOptions {
             method: if car.squash {
