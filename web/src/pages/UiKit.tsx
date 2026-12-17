@@ -130,7 +130,7 @@ const SHOP_BROKEN: Broken[] = [
 ];
 /** A merge request that takes a route away, drops a table, and ties a block to another one. */
 const MR_SMART = readSmart(
-  { state: "opened", source_branch: "refunds", approvals: [], reviewers: [] },
+  { state: "opened", approvals: [], reviewers: [] },
   {
     commit: "",
     blocks: [SHOP_API, SHOP_WORKER].map((b) => ({ block: b, files: 2 })),
@@ -148,7 +148,7 @@ const MR_SMART = readSmart(
       migrations: [{ path: "api/migrations", how: "changed", readers: ["api"], done: [{ what: "drop_table", name: "carts", takes_away: true }], more: 0, unread: 0, added: [], edited: [], removed: [], more_edited: 0, more_removed: 0 }],
     },
   },
-  { ref: "refunds", blocks: [SHOP_MAIL] },
+  { blocks: [SHOP_MAIL] },
 );
 
 /** something copied, as its button shows it: idle, copied, refused */
@@ -487,7 +487,7 @@ export function UiKit() {
         </div>
       </Section>
 
-      <Section title="Blocks of the Smart View" description="A block, wherever a page names one: its logo and its name (BlockName), in a chip where it stands by itself (.block-chip), with the faces of who knows it (BlockFaces). A merge request's page draws what it changes and what that reaches (MapCard): amber may break or deletes, green comes, red goes, grey is fine. Over the Smart View it is one sentence (MrSays), whose chips say the same by their edge and choose their block. When a check sees nothing but the Smart View does, the merge box's ring is whole and amber (Ring, care). One that is broken now says by what, the same everywhere (project/broken.tsx): on the pipeline and the job that broke it, with who to ask (BrokenCard, its logo in a tile, BlockTile); across the card that is about it, in a band (BrokenBand).">
+      <Section title="Blocks of the Smart View" description="A block, wherever a page names one: its logo and its name (BlockName), in a chip where it stands by itself (.block-chip), with the faces of who knows it (BlockFaces). A merge request's page draws what it changes and what that reaches (MapCard): amber may break, deletes or leaves no map, green comes, red goes, grey is fine. Over the Smart View it is one sentence (MrSays), whose chips say the same by their edge and choose their block. When a check sees nothing but the Smart View does, the merge box's ring is whole and amber (Ring, care). One that is broken now says by what, the same everywhere (project/broken.tsx): on the pipeline and the job that broke it, with who to ask (BrokenCard, its logo in a tile, BlockTile); across the card that is about it, in a band (BrokenBand).">
         <div className="ui-kit-rows">
           <div className="ui-kit-row">
             <BlockName b={SHOP_API} to="#ui" />
@@ -529,7 +529,7 @@ export function UiKit() {
             <BrokenBand web="#ui" b={SHOP_BROKEN[0]} />
             <div className="card-body">Whatever the card says of it.</div>
           </div>
-          <MapCard s={MR_SMART} to={() => "#ui"} ask={() => <Ask who={[{ id: 1, username: "carol", name: "Carol Diaz" }]} waited={[]} onAsk={() => {}} />} />
+          <MapCard s={MR_SMART} to={() => "#ui"} file="#ui" ask={() => <Ask who={[{ id: 1, username: "carol", name: "Carol Diaz" }]} waited={[]} onAsk={() => {}} />} />
         </div>
       </Section>
 

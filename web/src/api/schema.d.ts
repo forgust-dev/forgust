@@ -9492,6 +9492,11 @@ export interface components {
              */
             commit: string;
             /**
+             * @description While it is open, why the assay.toml it brings to the default branch cannot be read:
+             *     merged so, nothing is mapped there until the file is fixed.
+             */
+            config_error?: string | null;
+            /**
              * @description While it is open, the blocks that read a contract's file it takes something from (an
              *     operation, a type, the file itself), as `changes` names them, each once, the first
              *     contract's readers first: eight at most.

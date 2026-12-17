@@ -69,7 +69,7 @@ paths:
 - Starred projects (`useStarred`, `/user/starred`) come first: in the switcher, and on the Projects page while it shows them all and nothing is searched (a section of their own, the others under it, each once)
 
 # Merge requests
-- The Overview starts with what it changes to the Smart View's blocks (`SmartCard`, worked out in `pages/project/mrSmart.ts`), before its description; in one column, right under the merge box. What it may break is amber, in the drawing and in the merge box (the ring whole and amber, `Ring care`; it blocks nothing), until somebody who knows the block approves
+- The Overview starts with what it changes to the Smart View's blocks (`SmartCard`, worked out in `pages/project/mrSmart.ts`), before its description; in one column, right under the merge box. What it may break is amber, in the drawing and in the merge box (the ring whole and amber, `Ring care`; it blocks nothing), until somebody who knows the block approves; so is an assay.toml it would leave unreadable ("Breaks the Smart View"), until it is fixed
 - It stays while a push is being mapped, and nothing on the page is taken away by a loader (`mrQueries.ts`)
 - The Smart View of a merge request (`?mr=`) is about its blocks alone, worked out in `mrSmart.ts` too (`onMap`, `toBlock`): one sentence in place of the counts and the legend (`MrSays`), its blocks bright and the others faded, one mark per block (the strongest: it may break, its data goes, new, changed) in place of its kind, its links in the tone of what they say, one to three words each; what it does to the block chosen comes first in its details (`MrDoes`). It opens on those blocks, and an approval moves nothing; on a phone, their cards alone
 

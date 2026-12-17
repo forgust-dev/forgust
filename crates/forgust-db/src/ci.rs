@@ -819,7 +819,9 @@ pub struct CommitCi {
 }
 
 /// One status per sha, for commit lists: its pipelines combined, one per
-/// workflow (merge request and branch pipelines alike; Forgust's own aside).
+/// workflow (merge request and branch pipelines alike; Forgust's own aside),
+/// and the newest pipeline that tells it, where a link leads: the one that
+/// failed, not a newer one that passed.
 pub async fn statuses_for_shas(e: impl PgExecutor<'_>, project_id: i64, shas: &[String]) -> Result<Vec<(String, String, i64)>> {
     let rows = sqlx::query!(
         r#"SELECT DISTINCT ON (sha, coalesce(workflow_file, '')) sha, status, iid, id
@@ -838,8 +840,9 @@ pub async fn statuses_for_shas(e: impl PgExecutor<'_>, project_id: i64, shas: &[
         .into_iter()
         .filter_map(|(sha, pls)| {
             let status = combined_status(pls.iter().map(|(_, _, s)| s.as_str()))?;
-            let newest = pls.iter().max_by_key(|(id, _, _)| *id)?.1;
-            Some((sha, status.to_owned(), newest))
+            let tells = pls.iter().filter(|(_, _, s)| combined_status([s.as_str()]) == Some(status));
+            let iid = tells.max_by_key(|(id, _, _)| *id)?.1;
+            Some((sha, status.to_owned(), iid))
         })
         .collect())
 }

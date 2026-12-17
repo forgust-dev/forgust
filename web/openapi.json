@@ -20329,6 +20329,13 @@
             "type": "string",
             "description": "The commit of the map they are read from: its head once a job mapped it, else the\ndefault branch's (empty without a map: the Smart View is off, or no job has run yet)."
           },
+          "config_error": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "While it is open, why the assay.toml it brings to the default branch cannot be read:\nmerged so, nothing is mapped there until the file is fixed."
+          },
           "readers": {
             "type": "array",
             "items": {

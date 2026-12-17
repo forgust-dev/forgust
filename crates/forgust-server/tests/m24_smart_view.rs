@@ -471,6 +471,85 @@ async fn merge_requests_get_their_own_map(pool: sqlx::PgPool) {
     assert_eq!(owner.ok_get(&map).await["map"]["days"], 4_000_000_000u64);
 }
 
+/// A merge request whose assay.toml cannot be read says why, be it the repository's first: merged,
+/// nothing would be mapped. Not one into another branch than the default, nor one that only took
+/// the mistake from its base; and no block is said to go, or to come back, for that.
+#[sqlx::test(migrator = "forgust_db::MIGRATOR")]
+async fn a_merge_request_that_breaks_the_map_says_so(pool: sqlx::PgPool) {
+    let srv = TestServer::start(pool).await;
+    let owner = srv.user("olivia", false).await;
+    let (_org, _sub, p) = org_project(&owner).await;
+    let work = srv.work_dir("map-broken");
+    let write = |path: &str, text: &str| {
+        std::fs::create_dir_all(work.join(path).parent().unwrap()).unwrap();
+        std::fs::write(work.join(path), text).unwrap();
+    };
+    let api = |version: u32| write("api/Cargo.toml", &format!("[package]\nname = \"api\"\nversion = \"{version}.0.0\"\n"));
+    let url = srv.http_url("olivia", "acme/platform/api");
+    // all that was written, on `branch`, and what it starts (a merge request's map)
+    let push = async |branch: &str| {
+        must(git(&work, &["add", "."]).await);
+        must(git(&work, &["commit", "-q", "-m", branch]).await);
+        must(git(&work, &["push", "-q", &url, branch]).await);
+        wait_jobs(&srv.state).await;
+    };
+    let open = async |source: &str, target: &str| {
+        let body = json!({ "source_branch": source, "target_branch": target, "title": source });
+        let mr = owner.ok_post(&format!("/api/v1/projects/{p}/merge_requests"), body).await;
+        wait_jobs(&srv.state).await;
+        format!("/api/v1/projects/{p}/merge_requests/{}", mr["iid"])
+    };
+    // why its assay.toml cannot be read, once nothing else is said of the map
+    let error = async |mr: &str| {
+        let said = owner.ok_get(&format!("{mr}/blocks")).await;
+        assert!(said["changes"].as_object().is_none_or(|c| c.values().all(|x| x == &json!([]))), "{said}");
+        said["config_error"].as_str().map(str::to_string)
+    };
+    must(git(&work, &["init", "-q", "-b", "main"]).await);
+    api(1);
+    write("api/src/main.rs", "fn main() {}\n");
+    push("main").await;
+    must(git(&work, &["push", "-q", &url, "main:next"]).await);
+    owner.ok_put(&format!("/api/v1/projects/{p}/smart_view"), json!({ "enabled": true })).await;
+    wait_jobs(&srv.state).await;
+
+    // the first assay.toml, with a mistake, and the API's manifest changed with it
+    must(git(&work, &["checkout", "-q", "-b", "names"]).await);
+    write("assay.toml", "[blocks.api]\nrenamed = \"API\"\n");
+    api(2);
+    push("names").await;
+    let names = open("names", "main").await;
+    assert!(error(&names).await.unwrap().contains("unknown field `renamed`"));
+    // into another branch, the project keeps its map
+    let next = open("names", "next").await;
+    assert_eq!(error(&next).await, None);
+
+    // merged all the same, the mistake is the default branch's: a merge request that does not touch
+    // it says nothing of it
+    let st = owner.ok_get(&format!("{names}/merge_status")).await;
+    owner.ok_post(&format!("{names}/merge"), json!({ "method": "merge", "sha": st["head_sha"] })).await;
+    wait_jobs(&srv.state).await;
+    let map = owner.ok_get(&format!("/api/v1/projects/{p}/repository/map")).await;
+    assert!(map["map"]["config_error"].as_str().unwrap().contains("renamed"), "{map}");
+    assert_eq!(error(&names).await, None);
+    must(git(&work, &["checkout", "-q", "main"]).await);
+    must(git(&work, &["pull", "-q", "--ff-only", &url, "main"]).await);
+    must(git(&work, &["checkout", "-q", "-b", "code"]).await);
+    api(3);
+    push("code").await;
+    assert_eq!(error(&open("code", "main").await).await, None);
+
+    // one meant to fix it says that it does not, until it does
+    must(git(&work, &["checkout", "-q", "-b", "fix", "main"]).await);
+    write("assay.toml", "[blocks.api]\nnamed = \"API\"\n");
+    push("fix").await;
+    let fix = open("fix", "main").await;
+    assert!(error(&fix).await.unwrap().contains("unknown field `named`"));
+    write("assay.toml", "[blocks.api]\nname = \"API\"\n");
+    push("fix").await;
+    assert_eq!(error(&fix).await, None);
+}
+
 fn titles(history: &Value) -> Vec<&str> {
     history["chapters"].as_array().unwrap().iter().map(|c| c["title"].as_str().unwrap()).collect()
 }

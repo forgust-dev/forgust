@@ -398,6 +398,9 @@ pub struct MrBlocks {
     /// What it changes to the map: none until a job mapped its head (or when it is the default
     /// branch's commit).
     pub changes: Option<MapChanges>,
+    /// While it is open, why the assay.toml it brings to the default branch cannot be read:
+    /// merged so, nothing is mapped there until the file is fixed.
+    pub config_error: Option<String>,
     /// While it is open, the blocks that read a contract's file it takes something from (an
     /// operation, a type, the file itself), as `changes` names them, each once, the first
     /// contract's readers first: eight at most.
@@ -667,8 +670,12 @@ pub struct BlockChange {
 }
 
 /// [`MapChanges`] from the default branch's map (`base`) to the head's, of a merge request
-/// changing `changed`.
+/// changing `changed`; none when either could not be made (its assay.toml does not read): its
+/// blocks did not go for that.
 fn map_changes(base: &ShownMap, head: &ShownMap, changed: &[String]) -> MapChanges {
+    if base.map.config_error.is_some() || head.map.config_error.is_some() {
+        return MapChanges::default();
+    }
     let mut in_order: Vec<&str> = changed.iter().map(String::as_str).collect();
     in_order.sort_unstable();
     // it changes this file, or some of this folder's
@@ -741,6 +748,7 @@ pub async fn mr_blocks(
             unassigned: 0,
             suggested_reviewers: Vec::new(),
             changes: None,
+            config_error: None,
             readers: Vec::new(),
         })
     };
@@ -776,6 +784,14 @@ pub async fn mr_blocks(
         }
         _ => (!contracts.is_empty() || !migrations.is_empty()).then(|| MapChanges { contracts, migrations, ..MapChanges::default() }),
     };
+    // its own map's, for an assay.toml it changes: one it took as it is from its base is not its
+    // doing, and the target keeps its own
+    let config_error = map.map.config_error.clone().filter(|_| {
+        mr.state == "opened"
+            && p.default_branch.as_deref() == Some(mr.target_branch.as_str())
+            && base.as_ref().is_none_or(|b| b.map.commit != map.map.commit)
+            && changed.iter().any(|path| path == forgust_assay::CONFIG_FILE)
+    });
     // a reader the head's map no longer has (its contract removed with it) as the default
     // branch's has it
     let mut readers: Vec<MrReader> = Vec::new();
@@ -792,7 +808,7 @@ pub async fn mr_blocks(
         let suggested_reviewers = suggest(&state, &p, &mr, &[MrBlock { block: block.clone(), files: 0 }]).await?;
         readers.push(MrReader { block, suggested_reviewers });
     }
-    Ok(Json(MrBlocks { commit: map.map.commit.clone(), blocks, unassigned, suggested_reviewers, changes, readers }))
+    Ok(Json(MrBlocks { commit: map.map.commit.clone(), blocks, unassigned, suggested_reviewers, changes, config_error, readers }))
 }
 
 /// A contract change its readers may miss something from: its file gone, or an element.
@@ -2086,6 +2102,14 @@ pub(super) mod tests {
         assert_eq!(links(&c.links_added), ["web>billing", "web>db"]);
         assert_eq!(links(&c.links_removed), ["web>old"]);
         assert!(c.blocks_changed.is_empty());
+
+        // an assay.toml that does not read leaves no map: no block went, nor comes back, for that
+        let mut broken = map(Vec::new(), Vec::new());
+        broken.map.config_error = Some("assay.toml: unknown field `rules`".into());
+        for (from, to) in [(&base, &broken), (&broken, &head)] {
+            let c = map_changes(from, to, &changed);
+            assert_eq!((c.blocks_removed.len(), c.links_removed.len(), c.blocks_added.len(), c.links_added.len()), (0, 0, 0, 0));
+        }
     }
 
     /// Code no manifest tells is the merge request's when it brings all of it: one more file in a
