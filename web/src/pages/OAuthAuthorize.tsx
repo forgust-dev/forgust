@@ -50,14 +50,17 @@ export function OAuthAuthorize() {
               afterwards. Continue only if you started this from that application.
             </div>
             <p>
-              It wants to use Forgust as <strong>@{user?.username}</strong>: read the projects, code, issues, merge requests and pipelines you can see.
+              It wants to use Forgust as <strong>@{user?.username}</strong>: read what you can see: projects, code, issues, merge requests and pipelines (not tokens, keys, CI variables or your account&apos;s security, though the pipelines it runs see the project&apos;s CI variables as yours do).
             </p>
             <label className="check">
               {/* changes are opt-in, whatever the application asked for */}
               <input type="checkbox" checked={write ?? false} onChange={(e) => setWrite(e.target.checked)} />
               <span>
                 Also let it make changes as you{i.write_requested ? " (it asks for this)" : ""}{" "}
-                <span className="muted small">— comment, open and update issues and merge requests, push commits, run pipelines (through MCP only)</span>
+                <span className="muted small">
+                  — comment on, open, update and merge issues and merge requests, push commits, branches and tags, run pipelines, publish releases. Never
+                  settings, members or credentials.
+                </span>
               </span>
             </label>
             <p className="muted small" style={{ margin: 0 }}>

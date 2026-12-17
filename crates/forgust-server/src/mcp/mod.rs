@@ -56,17 +56,30 @@ impl Caller {
         self.principal.has_scope("api") || self.principal.has_scope("mcp_write")
     }
 
-    /// The token carries `api`: code mode may change things too (an OAuth
-    /// client's `mcp_write` keeps to the write tools the person consented to).
-    pub fn api(&self) -> bool {
-        self.principal.has_scope("api")
+    /// `execute_api` may call `/api/v1`: the token carries `read_api` or
+    /// `api`, as over HTTP, or is an OAuth client's given code mode (`mcp_api`).
+    pub fn code_api(&self) -> bool {
+        self.principal.has_scope("read_api") || self.principal.has_scope("mcp_api")
     }
 
-    /// The token carries `read_api` (or `api`): `execute_api` may call
-    /// `/api/v1`, as the token could over HTTP. An `mcp` token, the one OAuth
-    /// clients get, keeps to the MCP tools the person consented to.
-    pub fn read_api(&self) -> bool {
-        self.principal.has_scope("read_api")
+    /// An OAuth client's token with code mode (`mcp_api`, and `mcp_write` when
+    /// the person let it make changes): REST refuses it, so `execute_api` calls
+    /// the API as [`Caller::api_principal`], within `code::OAUTH_WRITES`.
+    pub fn oauth(&self) -> bool {
+        !self.principal.has_scope("read_api") && self.principal.has_scope("mcp_api")
+    }
+
+    /// Who `execute_api` calls `/api/v1` as: the token itself, or for an OAuth
+    /// client `read_api`, or `api` when the person let it make changes.
+    pub fn api_principal(&self) -> Principal {
+        if !self.oauth() {
+            return self.principal.clone();
+        }
+        if self.write() {
+            Principal::member(self.user.clone())
+        } else {
+            Principal::User { user: self.user.clone(), scopes: Some(vec!["read_api".into()]) }
+        }
     }
 }
 
@@ -152,8 +165,8 @@ async fn caller(
     }
     let token_id = forgust_db::tokens::mark_used_by_mcp(&state.db, &hash).await.ok().flatten();
     let mut c = Caller { state: state.clone(), user, principal, code_mode, code_only: false, ip: ip.0, token_id, rate_key };
-    // a token without code mode's tools (an `mcp` one) gets the others, not an empty list
-    c.code_only = code_mode && c.read_api() && uri.query().is_some_and(|q| q.split('&').any(|kv| kv == "tools=code"));
+    // a token without code mode's tools gets the others, not an empty list
+    c.code_only = code_mode && c.code_api() && uri.query().is_some_and(|q| q.split('&').any(|kv| kv == "tools=code"));
     Ok(c)
 }
 
@@ -246,7 +259,7 @@ async fn handle(c: &Caller, m: Value) -> Option<Value> {
                         c.user.username,
                         c.state.cfg.server.external_url,
                         if c.write() { " This token can change things: say what you will do before you do it." } else { " This token is read-only." },
-                        if c.code_mode && c.read_api() { " Code mode: search_api finds the REST API's endpoints, execute_api runs a script that calls them (many calls, one answer)." } else { "" }
+                        if c.code_mode && c.code_api() { " Code mode: search_api finds the REST API's endpoints, execute_api runs a script that calls them (many calls, one answer)." } else { "" }
                     ),
                 }),
             )
