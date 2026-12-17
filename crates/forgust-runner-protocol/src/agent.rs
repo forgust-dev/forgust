@@ -31,6 +31,17 @@
 //! sends its files as a tar (`Data` lines, then `DataEnd`), then
 //! [`ToAgent::Fetched`] with the digest it pulled, or only `Fetched`
 //! without one when it couldn't (it has logged why). One fetch at a time.
+//!
+//! A Docker action (ADR-0029 amendment 10): the agent asks with
+//! [`FromAgent::Container`]; the runner pulls the image and runs it beside
+//! the job's container, with [`GITHUB_DIR`] mounted at [`CONTAINER_GITHUB`]
+//! and the workspace at [`CONTAINER_WORKSPACE`], and relays what it prints
+//! as [`ToAgent::Output`] lines, each followed by its bytes, for the agent
+//! to mask and read workflow commands from. Then [`ToAgent::ContainerEnded`].
+//! [`FromAgent::StopContainer`] stops it (a timeout, a cancel), its image
+//! still being pulled too. One container at a time; each message names the
+//! container by the id its request gave, so what comes late of one the agent
+//! gave up on isn't taken for the next one's.
 
 use serde::{Deserialize, Serialize};
 
@@ -49,6 +60,13 @@ pub const NODE_PATH: &str = "/forgust/node";
 /// the steps' user's. One transfer at a time, so one file.
 pub const OUT_DIR: &str = "/forgust/out";
 pub const OUT_FILE: &str = "/forgust/out/transfer.tar";
+/// Where the job's container has the folder its Docker actions see as
+/// [`CONTAINER_GITHUB`]: their home, the event, their step files.
+pub const GITHUB_DIR: &str = "/forgust/github";
+/// [`GITHUB_DIR`] in a Docker action's container, as on GitHub.
+pub const CONTAINER_GITHUB: &str = "/github";
+/// The workspace in a Docker action's container, its working directory.
+pub const CONTAINER_WORKSPACE: &str = "/github/workspace";
 
 pub const KIND_LOG: u8 = 0;
 pub const KIND_EVENT: u8 = 1;
@@ -82,6 +100,18 @@ pub enum ToAgent {
     Fetched {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         digest: Option<String>,
+    },
+    /// `len` bytes container `id` printed follow this line.
+    Output {
+        id: u32,
+        len: usize,
+    },
+    /// Container `id` is gone: its exit code, None when it didn't run (the
+    /// runner has said why, or it was stopped first).
+    ContainerEnded {
+        id: u32,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        exit_code: Option<i32>,
     },
 }
 
@@ -131,6 +161,45 @@ pub struct AgentJob {
     /// job one.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub node: Option<AgentNode>,
+    /// [`GITHUB_DIR`], when the executor runs Docker actions.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub github_dir: Option<String>,
+}
+
+/// A Docker action's container, to run beside the job's.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ContainerRun {
+    /// The agent's, for the runner's answers.
+    pub id: u32,
+    pub image: ContainerImage,
+    /// Replaces the image's entrypoint.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub entrypoint: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub args: Vec<String>,
+    /// Its variables, over the image's.
+    pub env: Vec<(String, String)>,
+}
+
+impl ContainerRun {
+    /// A container of `image` as it is: its entrypoint, its command.
+    pub fn of(image: ContainerImage) -> Self {
+        Self { id: 0, image, entrypoint: None, args: vec![], env: vec![] }
+    }
+}
+
+/// Where a container's image comes from.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "from", rename_all = "snake_case")]
+pub enum ContainerImage {
+    /// A `uses: docker://`'s image (`alpine:3`), at the digest the pipeline
+    /// pinned; without one, the runner pins it for the rest of the job. It
+    /// counts as one of the job's references, from an allowed source.
+    Pull {
+        image: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        digest: Option<String>,
+    },
 }
 
 /// The runner's Node in the job: a folder with `glibc/bin/node` and
@@ -174,6 +243,13 @@ pub enum FromAgent {
         /// The tar is [`OUT_FILE`], not the data frames.
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         in_file: bool,
+    },
+    /// Run a Docker action's container.
+    Container(Box<ContainerRun>),
+    /// Stop container `id`: SIGTERM, then SIGKILL 10 s later; before it
+    /// starts, it doesn't.
+    StopContainer {
+        id: u32,
     },
     /// The last message: how the job ended.
     Done {
@@ -322,6 +398,27 @@ mod tests {
         let mut d = Decoder::default();
         d.push(&[9, 0, 0, 0, 0]);
         assert_eq!(d.next_frame(), Err(AgentFrameError::Kind(9)));
+    }
+
+    #[test]
+    fn containers_on_the_wire() {
+        assert_eq!(serde_json::to_string(&ToAgent::Output { id: 1, len: 5 }).unwrap(), r#"{"type":"output","id":1,"len":5}"#);
+        assert_eq!(
+            serde_json::to_string(&ToAgent::ContainerEnded { id: 1, exit_code: None }).unwrap(),
+            r#"{"type":"container_ended","id":1}"#
+        );
+        let run = FromAgent::Container(Box::new(ContainerRun {
+            id: 2,
+            args: vec!["-c".into()],
+            env: vec![("A".into(), "1".into())],
+            ..ContainerRun::of(ContainerImage::Pull { image: "alpine:3".into(), digest: Some("sha256:ab".into()) })
+        }));
+        assert_eq!(
+            serde_json::to_value(&run).unwrap(),
+            serde_json::json!({"type":"container","id":2,"image":{"from":"pull","image":"alpine:3","digest":"sha256:ab"},
+                "args":["-c"],"env":[["A","1"]]})
+        );
+        assert_eq!(serde_json::to_string(&FromAgent::StopContainer { id: 2 }).unwrap(), r#"{"type":"stop_container","id":2}"#);
     }
 
     #[test]

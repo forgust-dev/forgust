@@ -94,7 +94,7 @@ impl Agent {
     ) -> (Ran, Vec<(String, String)>) {
         let deadline = Deadline(timeout.map(|t| Instant::now() + t));
         let given = match self.with_inputs(a, &env) {
-            Ok(given) => given.into_iter().map(|(k, v)| (k, Value::String(v))).collect(),
+            Ok(given) => given,
             Err(e) => return (Ran::Invalid(e), vec![]),
         };
         let ws = PathBuf::from(&self.job.workspace);
@@ -102,11 +102,13 @@ impl Agent {
             ActionSource::Local { path } => self.local(&ws, &ws, &format!("./{path}"), Prefer::Function),
             ActionSource::Oci { reference, digest, file } => self.oci(reference, Some(digest), file.as_deref(), deadline),
             ActionSource::Git { reference, sha, path } => self.git(reference, Some(sha), path.as_deref(), deadline),
+            ActionSource::Docker { reference, digest } => return self.docker_step(n, section, reference, digest, given, env, deadline),
         };
         let found = match found {
             Ok(f) => f,
             Err(ran) => return (ran, vec![]),
         };
+        let given = given.into_iter().map(|(k, v)| (k, Value::String(v))).collect();
         // what it exported is in the job's variables already
         match self.invoke(n, section, id, &found, given, env, deadline, 0) {
             Ok((outputs, _)) => (Ran::Exit(0), outputs.into_iter().map(|(k, v)| (k, text_of(&v))).collect()),

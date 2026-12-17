@@ -9,6 +9,9 @@
 //! engine's API and spoken to over the container's attached stdin and stdout,
 //! so nothing on this machine is bind-mounted: it works the same when the
 //! runner itself runs in a container. The workspace is a volume of the job's.
+//! A second one holds what its Docker actions see in `/github` (ADR-0029
+//! amendment 10): those run beside the job's container when its agent asks,
+//! on its network, and the runner relays what they print to the agent.
 //!
 //! Everything a job creates is labelled with the runner and the job, and
 //! removed by label when the job ends (and at start-up, for what a crash left,
@@ -32,10 +35,10 @@ use bollard::models::{
 use bollard::query_parameters::{
     AttachContainerOptions, CreateContainerOptions, CreateImageOptions, DownloadFromContainerOptions, InspectContainerOptions,
     KillContainerOptions, ListContainersOptions, ListNetworksOptions, ListVolumesOptions, LogsOptions, RemoveContainerOptions,
-    RemoveVolumeOptions, StartContainerOptions, UploadToContainerOptions,
+    RemoveVolumeOptions, StartContainerOptions, StopContainerOptions, UploadToContainerOptions, WaitContainerOptions,
 };
-use forgust_runner_protocol::agent::{self, AgentFrame, AgentJob, Decoder, FetchKind, FromAgent, ToAgent};
-use forgust_runner_protocol::job::{HealthCheck, Image, Job, Service, Step, Transfer};
+use forgust_runner_protocol::agent::{self, AgentFrame, AgentJob, ContainerImage, ContainerRun, Decoder, FetchKind, FromAgent, ToAgent};
+use forgust_runner_protocol::job::{HealthCheck, Image, Job, Service, Step, StepKind, Transfer};
 use forgust_runner_protocol::message::{ExecutorKind, FailureReason, Outcome, Phase};
 use futures::StreamExt;
 use tokio::io::AsyncWriteExt;
@@ -61,6 +64,8 @@ const LABEL_NODE_RUNNER: &str = "dev.forgust.node.runner";
 const NODE_RETRY: Duration = Duration::from_secs(600);
 /// After a cancel, how long the agent has to run `when: always` steps.
 const CANCEL_GRACE: Duration = Duration::from_secs(30);
+/// A Docker action's container asked to stop: how long after SIGTERM it's killed.
+const STOP_GRACE: i32 = 10;
 
 pub struct DockerExecutor {
     inner: Arc<Inner>,
@@ -80,6 +85,8 @@ struct Inner {
     /// The step agent, as the archive copied into each job's container.
     agent_tar: bytes::Bytes,
     nano_cpus: Option<i64>,
+    /// `memory_mb`, in bytes.
+    memory: Option<i64>,
     transfers: Arc<Transfers>,
     functions: Arc<Functions>,
     /// The Node for JavaScript actions, if the runner has one.
@@ -101,8 +108,14 @@ enum NodeState {
 /// never go into the volume (an engine copies them into an empty one by
 /// default): a job's image could plant its own Node there.
 fn node_mount(volume: &str, read_only: bool) -> Mount {
+    volume_mount(volume, agent::NODE_PATH, read_only)
+}
+
+/// `volume` at `target`, without the image's files there copied into it
+/// when it's empty.
+fn volume_mount(volume: &str, target: &str, read_only: bool) -> Mount {
     Mount {
-        target: Some(agent::NODE_PATH.to_string()),
+        target: Some(target.to_string()),
         source: Some(volume.to_string()),
         typ: Some(MountType::VOLUME),
         read_only: Some(read_only),
@@ -163,6 +176,7 @@ impl DockerExecutor {
             runner_id: cfg.runner_id,
             agent_tar,
             nano_cpus,
+            memory: d.memory_mb.map(|m| (m * 1024 * 1024) as i64),
             transfers,
             functions,
             node,
@@ -184,37 +198,32 @@ enum ToStdin {
     Line(ToAgent),
     /// A piece of a transfer's tar: a `Data` line, then the bytes.
     Data(bytes::Bytes),
+    /// What a Docker action's container (by id) printed: an `Output` line, then the bytes.
+    Output(u32, bytes::Bytes),
 }
 
 /// Write to the agent's stdin what comes on `rx`, until it closes (which
 /// closes stdin) or the agent is gone.
 async fn stdin_writer(mut input: impl tokio::io::AsyncWrite + Unpin, mut rx: tokio::sync::mpsc::Receiver<ToStdin>) {
     while let Some(m) = rx.recv().await {
-        let sent = match m {
-            ToStdin::Line(l) => send_line(&mut input, &l).await,
-            ToStdin::Data(b) => match send_line(&mut input, &ToAgent::Data { len: b.len() }).await {
-                Ok(()) => {
-                    async {
-                        input.write_all(&b).await?;
-                        input.flush().await
-                    }
-                    .await
-                }
-                Err(e) => Err(e),
-            },
+        let (line, bytes) = match m {
+            ToStdin::Line(l) => (l, None),
+            ToStdin::Data(b) => (ToAgent::Data { len: b.len() }, Some(b)),
+            ToStdin::Output(id, b) => (ToAgent::Output { id, len: b.len() }, Some(b)),
         };
+        // the line and its bytes in one write
+        let mut buf = serde_json::to_vec(&line).expect("messages serialize");
+        buf.push(b'\n');
+        buf.extend_from_slice(bytes.as_deref().unwrap_or_default());
+        let sent = async {
+            input.write_all(&buf).await?;
+            input.flush().await
+        }
+        .await;
         if sent.is_err() {
             break;
         }
     }
-}
-
-/// One message to the step agent: a JSON line on its stdin.
-async fn send_line(input: &mut (impl tokio::io::AsyncWrite + Unpin), msg: &ToAgent) -> std::io::Result<()> {
-    let mut line = serde_json::to_vec(msg).expect("messages serialize");
-    line.push(b'\n');
-    input.write_all(&line).await?;
-    input.flush().await
 }
 
 /// The agent at [`agent::AGENT_PATH`], as an archive to upload.
@@ -307,6 +316,53 @@ impl Executor for DockerExecutor {
     }
 }
 
+/// Where a job runs: its containers' names' start, its network, its volumes.
+struct JobPlace {
+    prefix: String,
+    network: String,
+    workspace: String,
+    /// What its Docker actions see in `/github`, when it has action steps.
+    github: Option<String>,
+}
+
+/// The Docker action's container being run: the agent's id for it, its
+/// task (aborted with the job, however that ends), and what stops it.
+struct Running {
+    id: u32,
+    task: AbortOnDrop,
+    stop: tokio::sync::watch::Sender<bool>,
+}
+
+/// A task aborted when dropped: it never outlives what started it.
+struct AbortOnDrop(tokio::task::JoinHandle<()>);
+
+impl Drop for AbortOnDrop {
+    fn drop(&mut self) {
+        self.0.abort();
+    }
+}
+
+/// What a job's Docker actions go by, shared with their containers' tasks.
+#[derive(Default)]
+struct JobActions {
+    /// `docker://` references pulled as written, and the image they were
+    /// pulled at: the same for the rest of the job.
+    pins: HashMap<String, String>,
+}
+
+type SharedActions = Arc<std::sync::Mutex<JobActions>>;
+
+fn lock(state: &SharedActions) -> std::sync::MutexGuard<'_, JobActions> {
+    state.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+/// A Docker action's image, as decided before its container's task starts.
+enum Want {
+    /// Pulled (unless the pull policy says it's there): `report`, the
+    /// reference whose digest the server hears of, the first time in the job.
+    Pull { image: Image, report: Option<String> },
+}
+
 /// A job that couldn't run, and why.
 struct Failure {
     reason: FailureReason,
@@ -333,7 +389,7 @@ impl Inner {
         log.phase(Phase::ImagePull);
         // at once: the job waits for the slowest, not for the sum
         let images = std::iter::once(&job.image).chain(job.services.iter().map(|s| &s.image));
-        futures::future::try_join_all(images.map(|i| self.pull(i, log))).await?;
+        futures::future::try_join_all(images.map(|i| pull(&self.docker, self.cfg.pull_policy, i, log))).await?;
         if cancel.is_cancelled() {
             return Ok(JobResult::canceled());
         }
@@ -358,10 +414,15 @@ impl Inner {
             }
         };
         let volume = format!("{prefix}-workspace");
-        self.docker
-            .create_volume(VolumeCreateRequest { name: Some(volume.clone()), labels: Some(self.labels(job)), ..Default::default() })
-            .await
-            .map_err(|e| system(format!("creating the workspace volume: {e}")))?;
+        // what Docker actions see in `/github`: only an action step may run one
+        let github = job.steps.iter().any(|s| matches!(s.kind, StepKind::Action(_))).then(|| format!("{prefix}-github"));
+        futures::future::try_join_all(std::iter::once(&volume).chain(&github).map(|v| async move {
+            self.docker
+                .create_volume(VolumeCreateRequest { name: Some(v.clone()), labels: Some(self.labels(job)), ..Default::default() })
+                .await
+                .map_err(|e| system(format!("creating the job's volume {v}: {e}")))
+        }))
+        .await?;
 
         if !job.services.is_empty() {
             log.phase(Phase::Services);
@@ -378,7 +439,8 @@ impl Inner {
         }
 
         log.phase(Phase::ContainerStart);
-        self.run_agent(job, &prefix, &network, &volume, log, &mut cancel).await
+        let at = JobPlace { prefix, network, workspace: volume, github };
+        self.run_agent(job, &at, log, &mut cancel).await
     }
 
     /// The network of jobs without services: traffic between its containers
@@ -419,40 +481,6 @@ impl Inner {
 
     fn shared_network_name(&self) -> String {
         format!("forgust-runner-{}-jobs", self.runner_id)
-    }
-
-    async fn pull(&self, image: &Image, log: &Log) -> Result<(), Failure> {
-        let name = with_tag(&image.name);
-        let present = self.docker.inspect_image(&name, None::<bollard::query_parameters::InspectImageOptions>).await.is_ok();
-        match self.cfg.pull_policy {
-            PullPolicy::IfNotPresent if present => {
-                log.line(&format!("Using image {name}"));
-                return Ok(());
-            }
-            PullPolicy::Never if present => return Ok(()),
-            PullPolicy::Never => {
-                return Err(fail(
-                    FailureReason::ImagePullFailure,
-                    format!("image {name} isn't on this runner, and its pull policy is `never`"),
-                ));
-            }
-            _ => {}
-        }
-        log.line(&format!("Pulling image {name}"));
-        let credentials = image.credentials.as_ref().map(|c| DockerCredentials {
-            username: Some(c.username.clone()),
-            password: Some(c.password.clone()),
-            serveraddress: Some(c.registry.clone()),
-            ..Default::default()
-        });
-        let options = CreateImageOptions { from_image: Some(name.clone()), ..Default::default() };
-        let mut stream = self.docker.create_image(Some(options), None, credentials);
-        while let Some(item) = stream.next().await {
-            if let Err(e) = item {
-                return Err(fail(FailureReason::ImagePullFailure, format!("pulling {name}: {e}")));
-            }
-        }
-        Ok(())
     }
 
     async fn start_service(
@@ -573,15 +601,8 @@ impl Inner {
         String::from_utf8_lossy(&out).into_owned()
     }
 
-    async fn run_agent(
-        &self,
-        job: &Job,
-        prefix: &str,
-        network: &str,
-        volume: &str,
-        log: &Log,
-        cancel: &mut Cancel,
-    ) -> Result<JobResult, Failure> {
+    async fn run_agent(&self, job: &Job, at: &JobPlace, log: &Log, cancel: &mut Cancel) -> Result<JobResult, Failure> {
+        let JobPlace { prefix, network, workspace: volume, github } = at;
         let name = format!("{prefix}-main");
         // the image's user runs the steps; the agent starts as root to hand it the workspace
         let image_user = self
@@ -598,6 +619,7 @@ impl Inner {
             typ: Some(MountType::VOLUME),
             ..Default::default()
         }];
+        mounts.extend(github.as_deref().map(|g| volume_mount(g, agent::GITHUB_DIR, false)));
         let node_volume = self.node_volume(&job.image.name, log).await;
         if let Some(node) = &node_volume {
             mounts.push(node_mount(node, true));
@@ -615,19 +637,13 @@ impl Inner {
             attach_stdout: Some(true),
             attach_stderr: Some(true),
             tty: Some(false),
-            host_config: Some(HostConfig {
-                network_mode: Some(network.to_string()),
-                mounts: Some(mounts),
-                nano_cpus: self.nano_cpus,
-                memory: self.cfg.memory_mb.map(|m| (m * 1024 * 1024) as i64),
-                ..Default::default()
-            }),
+            host_config: Some(self.host(network, mounts)),
             ..Default::default()
         };
         let options = CreateContainerOptions { name: Some(name.clone()), ..Default::default() };
         if let Err(e) = self.docker.create_container(Some(options.clone()), body.clone()).await {
             // the shared network was removed meanwhile (`docker network prune`): made again, once
-            if !(network == self.shared_network_name() && e.to_string().contains("not found")) {
+            if !(*network == self.shared_network_name() && e.to_string().contains("not found")) {
                 return Err(system(format!("creating the job's container: {e}")));
             }
             *self.shared_net.lock().await = None;
@@ -665,6 +681,7 @@ impl Inner {
             node: node_volume
                 .and(self.node.as_ref())
                 .map(|n| agent::AgentNode { dir: agent::NODE_PATH.into(), version: n.version.clone() }),
+            github_dir: github.as_ref().map(|_| agent::GITHUB_DIR.into()),
         }));
         let (to_agent, stdin_rx) = tokio::sync::mpsc::channel::<ToStdin>(8);
         let writer = tokio::spawn(stdin_writer(input, stdin_rx));
@@ -679,6 +696,10 @@ impl Inner {
         let mut decoder = Decoder::default();
         let mut canceled_at: Option<tokio::time::Instant> = None;
         let mut done: Option<FromAgent> = None;
+        // the Docker action's container running, how many ran, and what they go by
+        let mut running: Option<Running> = None;
+        let mut actions = 0usize;
+        let job_actions = SharedActions::default();
         loop {
             let grace_over = async {
                 match canceled_at {
@@ -730,6 +751,35 @@ impl Inner {
                                 Ok(Some(AgentFrame::Event(FromAgent::Fetch { reference, digest, kind }))) => {
                                     let want = (reference, digest, kind);
                                     transfers.push(self.fetch(job, &job_ref, &mut pulls, want, to_agent.clone(), log.clone()));
+                                }
+                                Ok(Some(AgentFrame::Event(FromAgent::Container(run)))) => {
+                                    if running.as_ref().is_some_and(|r| !r.task.0.is_finished()) {
+                                        log.line("\x1b[31;1mA container still runs: a job runs one at a time\x1b[0m");
+                                        let _ = to_agent.send(ToStdin::Line(ToAgent::ContainerEnded { id: run.id, exit_code: None })).await;
+                                    } else {
+                                        actions += 1;
+                                        let name = format!("{prefix}-action-{actions}");
+                                        let want = self.want(job, &run.image, &mut pulls, &job_actions);
+                                        let (stop, stopped) = tokio::sync::watch::channel(false);
+                                        let id = run.id;
+                                        let task = self.action_container(
+                                            job,
+                                            at,
+                                            name,
+                                            *run,
+                                            want,
+                                            (job_actions.clone(), stopped),
+                                            to_agent.clone(),
+                                            log.clone(),
+                                        );
+                                        running = Some(Running { id, task: AbortOnDrop(task), stop });
+                                    }
+                                }
+                                Ok(Some(AgentFrame::Event(FromAgent::StopContainer { id }))) => {
+                                    // its task stops it, or doesn't start it
+                                    if let Some(r) = running.as_ref().filter(|r| r.id == id) {
+                                        let _ = r.stop.send(true);
+                                    }
                                 }
                                 // a transfer the agent couldn't pack: what it sent is dropped
                                 Ok(Some(AgentFrame::Event(FromAgent::StepEnded { .. }))) => outgoing = None,
@@ -832,14 +882,8 @@ impl Inner {
         log: Log,
     ) -> tokio::task::JoinHandle<()> {
         let what = if kind == FetchKind::Git { "action" } else { "function" };
-        let refused = if !pulls.admit(&reference) {
-            Some(format!("The {what} {reference} is one too many: a job uses at most {MAX_FUNCTIONS} functions and actions"))
-        } else if kind == FetchKind::Oci && !forgust_runner_protocol::job::action_allowed(&job.action_sources, &reference) {
-            // a git action's source the server checks, when it pins it
-            Some(format!("The function {reference} isn't from a source this instance allows (`ci.action_sources`)"))
-        } else {
-            None
-        };
+        // a git action's source the server checks, when it pins it
+        let refused = refused(job, pulls, &reference, (kind == FetchKind::Oci).then_some(reference.as_str()), what);
         let functions = self.functions.clone();
         let transfers = self.transfers.clone();
         let job_ref = job_ref.clone();
@@ -896,6 +940,154 @@ impl Inner {
             let digest = sent.map_err(|why| log.line(&format!("\x1b[31;1m{why}\x1b[0m"))).ok();
             let _ = to_agent.send(ToStdin::Line(ToAgent::Fetched { digest })).await;
         })
+    }
+
+    /// What a Docker action's container is made of, as the agent asked: a
+    /// `uses: docker://` image (at the digest the pipeline pinned, or as
+    /// written and then pinned for the job), counted and from an allowed
+    /// source. Err: why not.
+    fn want(
+        &self,
+        job: &Job,
+        image: &ContainerImage,
+        pulls: &mut crate::functions::JobPulls,
+        state: &SharedActions,
+    ) -> Result<Want, String> {
+        match image {
+            ContainerImage::Pull { image, digest } => {
+                let reference = format!("docker://{image}");
+                let source = forgust_oci::ImageRef::parse(image).map_err(|e| format!("{reference}: {e}"))?.canonical();
+                if let Some(why) = refused(job, pulls, &reference, Some(&source), "image") {
+                    return Err(why);
+                }
+                let at = match digest {
+                    Some(d) => Some(pinned(image, d)),
+                    None => lock(state).pins.get(&reference).cloned(),
+                };
+                let credentials = crate::functions::credentials_for(&job.registry_credentials, image);
+                let report = at.is_none().then_some(reference);
+                Ok(Want::Pull { image: Image { name: at.unwrap_or_else(|| image.clone()), entrypoint: None, credentials }, report })
+            }
+        }
+    }
+
+    /// A Docker action's container: its image pulled (`want`, or why not),
+    /// run beside the job's container (its network, its limits, the
+    /// workspace and the `/github` volume), its output relayed, then
+    /// removed. The agent hears its exit code, or nothing when it didn't
+    /// run (why is in the log). Stopped (`state`'s receiver), it doesn't
+    /// start, or gets SIGTERM, then SIGKILL.
+    #[allow(clippy::too_many_arguments)]
+    fn action_container(
+        &self,
+        job: &Job,
+        at: &JobPlace,
+        name: String,
+        run: ContainerRun,
+        want: Result<Want, String>,
+        (state, mut stopped): (SharedActions, tokio::sync::watch::Receiver<bool>),
+        to_agent: tokio::sync::mpsc::Sender<ToStdin>,
+        log: Log,
+    ) -> tokio::task::JoinHandle<()> {
+        let mut mounts = vec![volume_mount(&at.workspace, agent::CONTAINER_WORKSPACE, false)];
+        mounts.extend(at.github.as_deref().map(|g| volume_mount(g, agent::CONTAINER_GITHUB, false)));
+        let id = run.id;
+        let mut body = ContainerCreateBody {
+            entrypoint: run.entrypoint.map(|e| vec![e]),
+            // none: the image's own command
+            cmd: (!run.args.is_empty()).then_some(run.args),
+            env: Some(run.env.iter().map(|(k, v)| format!("{k}={v}")).collect()),
+            working_dir: Some(agent::CONTAINER_WORKSPACE.into()),
+            labels: Some(self.labels(job)),
+            attach_stdout: Some(true),
+            attach_stderr: Some(true),
+            tty: Some(false),
+            host_config: Some(self.host(&at.network, mounts)),
+            ..Default::default()
+        };
+        let (docker, policy) = (self.docker.clone(), self.cfg.pull_policy);
+        tokio::spawn(async move {
+            // Err(None): stopped before it started
+            let ran: Result<Option<i32>, Option<String>> = async {
+                let image = match want? {
+                    Want::Pull { image, report } => {
+                        unless_stopped(&mut stopped, pull(&docker, policy, &image, &log)).await.ok_or(None)?.map_err(|f| f.message)?;
+                        let name = with_tag(&image.name);
+                        if let Some(reference) = report
+                            && let Some(digest) = repo_digest(&docker, &name).await
+                        {
+                            lock(&state).pins.insert(reference.clone(), pinned(&image.name, &digest));
+                            log.pinned(&reference, &digest);
+                        }
+                        name
+                    }
+                };
+                body.image = Some(image);
+                let options = CreateContainerOptions { name: Some(name.clone()), ..Default::default() };
+                docker.create_container(Some(options), body).await.map_err(|e| format!("creating its container: {e}"))?;
+                let attach = AttachContainerOptions { stream: true, stdout: true, stderr: true, ..Default::default() };
+                let mut output =
+                    docker.attach_container(&name, Some(attach)).await.map_err(|e| format!("attaching to its container: {e}"))?.output;
+                if *stopped.borrow() {
+                    return Err(None);
+                }
+                docker.start_container(&name, None::<StartContainerOptions>).await.map_err(|e| format!("starting its container: {e}"))?;
+                let (mut relaying, mut stopping) = (true, false);
+                loop {
+                    tokio::select! {
+                        chunk = output.next() => match chunk {
+                            Some(Ok(LogOutput::StdOut { message } | LogOutput::StdErr { message } | LogOutput::Console { message })) => {
+                                // the agent is gone: the container still ends, or is stopped with the job
+                                if relaying {
+                                    relaying = to_agent.send(ToStdin::Output(id, message)).await.is_ok();
+                                }
+                            }
+                            Some(Ok(_)) => {}
+                            Some(Err(_)) | None => break,
+                        },
+                        () = stop_asked(&mut stopped), if !stopping => {
+                            stopping = true;
+                            let (docker, name) = (docker.clone(), name.clone());
+                            tokio::spawn(async move {
+                                let options = StopContainerOptions { t: Some(STOP_GRACE), signal: None };
+                                if let Err(e) = docker.stop_container(&name, Some(options)).await {
+                                    debug!(container = %name, error = %e, "stopping a Docker action");
+                                }
+                            });
+                        }
+                    }
+                }
+                let ended = docker.wait_container(&name, None::<WaitContainerOptions>).next().await;
+                Ok(match ended {
+                    Some(Ok(r)) => i32::try_from(r.status_code).ok(),
+                    Some(Err(bollard::errors::Error::DockerContainerWaitError { code, .. })) => i32::try_from(code).ok(),
+                    _ => None,
+                })
+            }
+            .await;
+            let _ = docker.remove_container(&name, Some(RemoveContainerOptions { force: true, v: true, ..Default::default() })).await;
+            let exit_code = match ran {
+                Ok(code) => code,
+                Err(why) => {
+                    if let Some(why) = why {
+                        log.line(&format!("\x1b[31;1mThe Docker action can't run: {why}\x1b[0m"));
+                    }
+                    None
+                }
+            };
+            let _ = to_agent.send(ToStdin::Line(ToAgent::ContainerEnded { id, exit_code })).await;
+        })
+    }
+
+    /// A container of the job's: on its network, with its limits.
+    fn host(&self, network: &str, mounts: Vec<Mount>) -> HostConfig {
+        HostConfig {
+            network_mode: Some(network.to_string()),
+            mounts: Some(mounts),
+            nano_cpus: self.nano_cpus,
+            memory: self.memory,
+            ..Default::default()
+        }
     }
 
     /// Open where an outgoing step's tar goes, once: None when it can't be
@@ -1113,6 +1305,85 @@ impl Inner {
     }
 }
 
+/// Pull `image` unless the pull policy says it's there already.
+async fn pull(docker: &Docker, policy: PullPolicy, image: &Image, log: &Log) -> Result<(), Failure> {
+    let name = with_tag(&image.name);
+    let present = docker.inspect_image(&name, None::<bollard::query_parameters::InspectImageOptions>).await.is_ok();
+    match policy {
+        PullPolicy::IfNotPresent if present => {
+            log.line(&format!("Using image {name}"));
+            return Ok(());
+        }
+        PullPolicy::Never if present => return Ok(()),
+        PullPolicy::Never => {
+            return Err(fail(
+                FailureReason::ImagePullFailure,
+                format!("image {name} isn't on this runner, and its pull policy is `never`"),
+            ));
+        }
+        _ => {}
+    }
+    log.line(&format!("Pulling image {name}"));
+    let credentials = image.credentials.as_ref().map(|c| DockerCredentials {
+        username: Some(c.username.clone()),
+        password: Some(c.password.clone()),
+        serveraddress: Some(c.registry.clone()),
+        ..Default::default()
+    });
+    let options = CreateImageOptions { from_image: Some(name.clone()), ..Default::default() };
+    let mut stream = docker.create_image(Some(options), None, credentials);
+    while let Some(item) = stream.next().await {
+        if let Err(e) = item {
+            return Err(fail(FailureReason::ImagePullFailure, format!("pulling {name}: {e}")));
+        }
+    }
+    Ok(())
+}
+
+/// Why the job may not use `reference` (a function, or a `docker://`
+/// image; `source`, its name as `ci.action_sources` reads it, when the
+/// runner checks that), if it may not.
+fn refused(job: &Job, pulls: &mut crate::functions::JobPulls, reference: &str, source: Option<&str>, what: &str) -> Option<String> {
+    if !pulls.admit(reference) {
+        return Some(format!("The {what} {reference} is one too many: a job uses at most {MAX_FUNCTIONS} functions and actions"));
+    }
+    match source {
+        Some(s) if !forgust_runner_protocol::job::action_allowed(&job.action_sources, s) => {
+            Some(format!("The {what} {reference} isn't from a source this instance allows (`ci.action_sources`)"))
+        }
+        _ => None,
+    }
+}
+
+/// `work`, unless the container is stopped first: None then.
+async fn unless_stopped<T>(stopped: &mut tokio::sync::watch::Receiver<bool>, work: impl Future<Output = T>) -> Option<T> {
+    tokio::select! {
+        done = work => Some(done),
+        () = stop_asked(stopped) => None,
+    }
+}
+
+/// Once the container is to stop (or its job is gone).
+async fn stop_asked(stopped: &mut tokio::sync::watch::Receiver<bool>) {
+    let _ = stopped.wait_for(|s| *s).await;
+}
+
+/// `image` at `digest`, as the engine pulls it.
+fn pinned(image: &str, digest: &str) -> String {
+    match forgust_oci::ImageRef::parse(image) {
+        Ok(i) => format!("{}@{digest}", i.name()),
+        Err(_) => format!("{image}@{digest}"),
+    }
+}
+
+/// The digest `name` was pulled at, from the engine: its repository's,
+/// None for an image no registry gave.
+async fn repo_digest(docker: &Docker, name: &str) -> Option<String> {
+    let repo = forgust_oci::ImageRef::parse(name).ok()?.name();
+    let digests = docker.inspect_image(name, None::<bollard::query_parameters::InspectImageOptions>).await.ok()?.repo_digests?;
+    digests.iter().filter_map(|d| forgust_oci::ImageRef::parse(d).ok()).find(|d| d.name() == repo).and_then(|d| d.digest)
+}
+
 /// `alpine` → `alpine:latest`: without a tag the engine would pull every tag.
 fn with_tag(image: &str) -> String {
     let last = image.rsplit('/').next().unwrap_or(image);
@@ -1136,6 +1407,14 @@ fn human(d: Duration) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn pinned_images_lose_their_tag() {
+        let d = format!("sha256:{}", "a".repeat(64));
+        assert_eq!(pinned("alpine:3.22", &d), format!("docker.io/library/alpine@{d}"));
+        assert_eq!(pinned("localhost:5000/a/b:1", &d), format!("localhost:5000/a/b@{d}"));
+        assert_eq!(pinned(&format!("ghcr.io/a/b@{d}"), &d), format!("ghcr.io/a/b@{d}"));
+    }
 
     #[test]
     fn images_get_a_tag() {

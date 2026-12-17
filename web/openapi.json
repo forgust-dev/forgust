@@ -10450,7 +10450,7 @@
       },
       "ActionPin": {
         "type": "object",
-        "description": "A function from a registry, or an action from a git repository, pinned to\nwhat runs.",
+        "description": "A function from a registry, an action from a git repository, or a Docker\naction's image, pinned to what runs.",
         "required": [
           "reference",
           "digest",
@@ -10464,7 +10464,7 @@
           },
           "kind": {
             "type": "string",
-            "description": "`function` (`func.yml`, from a registry) or `action` (`action.yml`,\nfrom a git repository)."
+            "description": "`function` (`func.yml`, from a registry) or `action` (`action.yml`\nfrom a git repository, or a Docker action's `docker://` image)."
           },
           "nested": {
             "type": "boolean",

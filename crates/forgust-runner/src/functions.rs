@@ -108,10 +108,7 @@ impl Functions {
         log: &Log,
     ) -> Result<(String, PathBuf, bool)> {
         let image = ImageRef::parse(reference)?;
-        let creds = credentials
-            .iter()
-            .find(|c| forgust_oci::registry_key(&c.registry).eq_ignore_ascii_case(&image.registry))
-            .map(|c| Credentials { username: c.username.clone(), password: c.password.clone() });
+        let creds = credentials_for(credentials, reference).map(|c| Credentials { username: c.username, password: c.password });
         let plain = self.plain_http.iter().any(|h| h.eq_ignore_ascii_case(&image.registry));
         let mut client = forgust_oci::Client::for_image(self.http.clone(), &image, plain, creds);
         // a tag: its manifest now, which says the digest it points at
@@ -248,6 +245,12 @@ impl Functions {
             io::Write::flush(&mut b.into_inner()?)
         })
     }
+}
+
+/// Of the job's `credentials`, those for `image`'s registry.
+pub(crate) fn credentials_for(credentials: &[RegistryCredentials], image: &str) -> Option<RegistryCredentials> {
+    let registry = forgust_oci::registry_of(image);
+    credentials.iter().find(|c| forgust_oci::registry_key(&c.registry).eq_ignore_ascii_case(registry)).cloned()
 }
 
 /// A pull under way: its digest's lock, dropped from the map with the last

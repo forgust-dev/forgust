@@ -9,8 +9,10 @@ use forgust_db::ci::{Build, NewBuild, NewPipeline};
 use forgust_db::merge_requests::MergeRequest;
 use forgust_db::projects::Project;
 use forgust_db::users::User;
+use forgust_runner_protocol::job::PinKind;
 use forgust_storage::CommitInfo;
 use forgust_workflows::model::{AllowFailure, JobWhen, MergeRequestAction};
+use forgust_workflows::refs::ActionRef;
 use forgust_workflows::{Event, GitRef, PlannedJob, Workflow};
 use serde::Deserialize as _;
 
@@ -374,14 +376,9 @@ impl<'a> Pinner<'a> {
     async fn pin(&mut self, jobs: &mut [PlannedJob]) -> anyhow::Result<Result<(), String>> {
         use forgust_runner_protocol::job::MAX_FUNCTIONS;
         use futures::StreamExt as _;
-        // (reference, from a git repository)
-        let mut refs: Vec<(String, bool)> = vec![];
+        let mut refs: Vec<(String, PinKind)> = vec![];
         for j in jobs.iter() {
-            let mut own: Vec<(&str, bool)> = j
-                .steps
-                .iter()
-                .filter_map(|s| s.kind.pin().map(|(r, _, kind)| (r, kind == forgust_runner_protocol::agent::FetchKind::Git)))
-                .collect();
+            let mut own: Vec<(&str, PinKind)> = j.steps.iter().filter_map(|s| s.kind.pin().map(|(r, _, kind)| (r, kind))).collect();
             own.sort_unstable();
             own.dedup();
             if own.len() > MAX_FUNCTIONS {
@@ -391,15 +388,15 @@ impl<'a> Pinner<'a> {
                     own.len()
                 )));
             }
-            refs.extend(own.into_iter().map(|(r, git)| (r.to_owned(), git)));
+            refs.extend(own.into_iter().map(|(r, kind)| (r.to_owned(), kind)));
         }
         refs.sort_unstable();
         refs.dedup();
         if refs.is_empty() {
             return Ok(Ok(()));
         }
-        let new: Vec<&(String, bool)> = refs.iter().filter(|(r, _)| !self.pinned.contains_key(r)).collect();
-        if new.iter().any(|(_, git)| !git) && self.http.is_none() {
+        let new: Vec<&(String, PinKind)> = refs.iter().filter(|(r, _)| !self.pinned.contains_key(r)).collect();
+        if new.iter().any(|(_, kind)| *kind != PinKind::Action) && self.http.is_none() {
             self.http = Some(
                 {
                     let b = crate::tls::http_client()
@@ -412,7 +409,7 @@ impl<'a> Pinner<'a> {
                 .build()?,
             );
         }
-        let lookups: Vec<_> = new.into_iter().map(|(r, git)| self.lookup(r, *git)).collect();
+        let lookups: Vec<_> = new.into_iter().map(|(r, kind)| self.lookup(r, *kind)).collect();
         let resolved: Vec<(String, anyhow::Result<Result<String, String>>)> =
             futures::stream::iter(lookups).buffer_unordered(4).collect().await;
         for (r, got) in resolved {
@@ -433,24 +430,37 @@ impl<'a> Pinner<'a> {
 
     /// `r` and its digest (a git action: its commit) now, or why it has none
     /// (an allowed source first).
-    async fn lookup(&self, r: &String, git: bool) -> (String, anyhow::Result<Result<String, String>>) {
-        if git {
-            let got = crate::ci::actions::pin(self.state, self.user, r).await;
-            return (r.clone(), got.map(|p| p.map(|p| p.sha).map_err(|why| format!("`uses: {r}`: {why}"))));
-        }
+    async fn lookup(&self, r: &String, kind: PinKind) -> (String, anyhow::Result<Result<String, String>>) {
+        let (name, what) = match kind {
+            PinKind::Action => {
+                let got = crate::ci::actions::pin(self.state, self.user, r).await;
+                return (r.clone(), got.map(|p| p.map(|p| p.sha).map_err(|why| format!("`uses: {r}`: {why}"))));
+            }
+            PinKind::Function => (r.clone(), "functions"),
+            PinKind::Image => match ActionRef::parse(r) {
+                Ok(ActionRef::Docker { image }) => (image, "Docker actions' images"),
+                _ => return (r.clone(), Ok(Err(format!("`uses: {r}` isn't an image")))),
+            },
+        };
+        // an image is checked under its whole name: `alpine` is `docker.io/library/alpine:latest`
+        let source = match (kind, forgust_oci::ImageRef::parse(&name)) {
+            (PinKind::Image, Ok(i)) => i.canonical(),
+            (PinKind::Image, Err(e)) => return (r.clone(), Ok(Err(format!("`uses: {r}`: {e}")))),
+            _ => name.clone(),
+        };
         let sources = &self.state.cfg.ci.action_sources;
-        let got = if forgust_runner_protocol::job::action_allowed(sources, r) {
-            self.resolve(r).await
+        let got = if forgust_runner_protocol::job::action_allowed(sources, &source) {
+            self.resolve(r, &name).await
         } else {
             let list = sources.iter().map(|p| format!("`{p}`")).collect::<Vec<_>>().join(", ");
-            Ok(Err(format!("`uses: {r}`: functions may only come from {list} on this instance")))
+            Ok(Err(format!("`uses: {r}`: {what} may only come from {list} on this instance")))
         };
         (r.clone(), got)
     }
 
-    /// `r`'s digest now, or why it has none.
-    async fn resolve(&self, r: &str) -> anyhow::Result<Result<String, String>> {
-        let image = match forgust_oci::ImageRef::parse(r) {
+    /// The digest of `name` (`uses: r`) now, or why it has none.
+    async fn resolve(&self, r: &str, name: &str) -> anyhow::Result<Result<String, String>> {
+        let image = match forgust_oci::ImageRef::parse(name) {
             Ok(i) => i,
             Err(e) => return Ok(Err(format!("`uses: {r}`: {e}"))),
         };
@@ -464,7 +474,7 @@ impl<'a> Pinner<'a> {
             return Ok(Ok(d.clone()));
         }
         let http = self.http.clone().context("no HTTP client")?;
-        let c = credentials_for(&self.credentials, r).map(|c| forgust_oci::Credentials { username: c.username, password: c.password });
+        let c = credentials_for(&self.credentials, name).map(|c| forgust_oci::Credentials { username: c.username, password: c.password });
         let mut client = forgust_oci::Client::for_image(http, &image, false, c);
         if !self.state.cfg.ci.action_sources_allow_local {
             client = client.with_guard(std::sync::Arc::new(crate::services::webhooks::public_literal));

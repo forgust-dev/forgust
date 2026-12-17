@@ -957,15 +957,15 @@ fs.appendFileSync(process.env.GITHUB_ENV, 'FROM_NODE=yes\n');
     must(git(&repo, &["push", "-q", &srv.http_url("alice", "alice/actions-hello"), "main", "v1"]).await);
 }
 
-/// The real runner with its Docker executor and `node_dir`, connected, its
-/// earlier Node volumes (another test's, of the same runner id) gone: stop it
-/// with the sender, then await the task.
-async fn node_runner(
+/// The real runner with its Docker executor and `node_dir`, if any,
+/// connected, its earlier Node volumes (another test's, of the same runner
+/// id) gone: stop it with the sender, then await the task.
+async fn start_runner(
     srv: &TestServer,
     runner_id: i64,
     token: &str,
     dir: &std::path::Path,
-    node_dir: &std::path::Path,
+    node_dir: Option<&std::path::Path>,
 ) -> (tokio::sync::oneshot::Sender<()>, tokio::task::JoinHandle<anyhow::Result<()>>) {
     let (_, old) = engine(&["volume", "ls", "-q", "--filter", &format!("label=dev.forgust.node.runner={runner_id}")]).await;
     for v in old.lines().filter(|v| !v.is_empty()) {
@@ -979,7 +979,7 @@ async fn node_runner(
     cfg.docker.network_mode = Some(std::env::var("FORGUST_TEST_RUNNER_NETWORK").unwrap_or_else(|_| "host".into()));
     cfg.docker.pull_policy = PullPolicy::IfNotPresent;
     cfg.cache.dir = Some(dir.join("cache"));
-    cfg.node_dir = Some(node_dir.to_owned());
+    cfg.node_dir = node_dir.map(ToOwned::to_owned);
     cfg.save(&cfg_path).unwrap();
     let cfg = RunnerConfig::load(&cfg_path).unwrap();
     let executor: Arc<dyn forgust_runner::executor::Executor> =
@@ -1033,7 +1033,7 @@ async fn javascript_actions_run_in_docker(pool: sqlx::PgPool) {
     let owner = srv.user("alice", false).await;
     let (project, runner_id, token) = project_runner(&owner, "docker").await;
     hello_action(&srv, &owner).await;
-    let (stop, runner) = node_runner(&srv, runner_id, &token, dir.path(), &node_dir).await;
+    let (stop, runner) = start_runner(&srv, runner_id, &token, dir.path(), Some(&node_dir)).await;
 
     let git_image = env_or("FORGUST_TEST_GIT_IMAGE", "buildpack-deps:trixie-scm");
     let alpine = env_or("FORGUST_TEST_ALPINE_IMAGE", "alpine:3.22");
@@ -1105,7 +1105,7 @@ async fn the_node_volume_is_made_again_or_left_out(pool: sqlx::PgPool) {
     let owner = srv.user("alice", false).await;
     let (project, runner_id, token) = project_runner(&owner, "docker").await;
     hello_action(&srv, &owner).await;
-    let (stop, runner) = node_runner(&srv, runner_id, &token, dir.path(), &node_dir).await;
+    let (stop, runner) = start_runner(&srv, runner_id, &token, dir.path(), Some(&node_dir)).await;
     let volume = format!("forgust-node-{runner_id}-{}", &node.digest[..16]);
 
     let git_image = env_or("FORGUST_TEST_GIT_IMAGE", "buildpack-deps:trixie-scm");
@@ -1154,6 +1154,84 @@ async fn the_node_volume_is_made_again_or_left_out(pool: sqlx::PgPool) {
     assert!(log.contains("plain step ok"), "the job ran: {log}");
     assert!(log.contains("this runner has no Node for JavaScript actions"), "{log}");
 
+    stop.send(()).unwrap();
+    tokio::time::timeout(Duration::from_secs(30), runner).await.unwrap().unwrap().unwrap();
+}
+
+/// Alpine, pulled: its name, the reference its engine pulled it at
+/// (`alpine@sha256:…`, or Podman's `docker.io/library/alpine@sha256:…`), and
+/// that digest; with them, a pipeline pins and a runner pulls nothing.
+async fn pinned_alpine() -> (String, String, String) {
+    let alpine = env_or("FORGUST_TEST_ALPINE_IMAGE", "alpine:3.22");
+    assert!(engine(&["pull", "-q", &alpine]).await.0, "pulling {alpine}");
+    let (ok, pinned) = engine(&["image", "inspect", "--format", "{{index .RepoDigests 0}}", &alpine]).await;
+    assert!(ok && pinned.contains("@sha256:"), "{pinned}");
+    let digest = pinned.split_once('@').unwrap().1.to_owned();
+    (alpine, pinned, digest)
+}
+
+/// `uses: docker://` steps run beside the job's container: pinned with the
+/// pipeline (here by the digest the image was pulled at, so no registry is
+/// asked), sharing the workspace, with GitHub's paths, their outputs and
+/// variables going on, a failing one failing its step; their containers and
+/// the job's `/github` volume gone after.
+#[sqlx::test(migrator = "forgust_db::MIGRATOR")]
+async fn docker_actions_run_beside_the_job(pool: sqlx::PgPool) {
+    if !enabled() {
+        return;
+    }
+    let _turn = ENGINE.lock().await;
+    let srv = TestServer::start(pool).await;
+    let owner = srv.user("alice", false).await;
+    let (project, runner_id, token) = project_runner(&owner, "docker").await;
+    let dir = tempfile::tempdir().unwrap();
+    let (stop, runner) = start_runner(&srv, runner_id, &token, dir.path(), None).await;
+
+    let (alpine, pinned, digest) = pinned_alpine().await;
+    let workflow = format!(
+        r#"on: push
+jobs:
+  d:
+    image: "{alpine}"
+    checkout: false
+    steps:
+      - run: echo from-job > from-job.txt
+      - id: d
+        uses: docker://{pinned}
+        with:
+          entrypoint: sh
+          args: '-c "cat from-job.txt; echo in=$PWD home=$HOME who=$INPUT_WHO; echo said=hi >> $GITHUB_OUTPUT; echo FROM_D=yes >> $GITHUB_ENV; echo from-action > from-action.txt"'
+          who: world
+      - run: echo "said=${{{{ steps.d.outputs.said }}}} env=$FROM_D file=$(cat from-action.txt)"
+      - uses: docker://{pinned}
+        continue-on-error: true
+        with: {{ entrypoint: sh, args: '-c "exit 4"' }}
+"#
+    );
+    let work = srv.work_dir("app");
+    must(git(&work, &["init", "-q", "-b", "main"]).await);
+    commit_file(&work, ".forgust/workflows/ci.yml", &workflow, "ci").await;
+    must(git(&work, &["push", "-q", &srv.http_url("alice", "alice/app"), "main"]).await);
+    let builds = pipeline_ended(&srv, project, 1, 1).await;
+    let trace = owner.ok_get(&format!("/api/v1/projects/{project}/jobs/{}/trace", builds[0].id)).await;
+    let log = plain_log(trace["content"].as_str().unwrap());
+    assert_eq!(builds[0].status, "success", "{log}");
+    assert!(log.contains("from-job\nin=/github/workspace home=/github/home who=world"), "{log}");
+    assert!(log.contains("said=hi env=yes file=from-action"), "{log}");
+    assert!(log.contains("exited with code 4"), "{log}");
+    let job = owner.ok_get(&format!("/api/v1/projects/{project}/jobs/{}", builds[0].id)).await;
+    assert_eq!(
+        job["actions"],
+        json!([{ "reference": format!("docker://{pinned}"), "digest": digest, "kind": "action", "url": null, "nested": false }])
+    );
+
+    // nothing left behind: the actions' containers, the job's volumes
+    let label = format!("{LABEL_RUNNER}={runner_id}");
+    eventually("the containers to go", Duration::from_secs(30), || async { docker_ps(&label).await.is_empty().then_some(()) }).await;
+    eventually("the volumes to go", Duration::from_secs(30), || async {
+        engine(&["volume", "ls", "-q", "--filter", &format!("label={label}")]).await.1.is_empty().then_some(())
+    })
+    .await;
     stop.send(()).unwrap();
     tokio::time::timeout(Duration::from_secs(30), runner).await.unwrap().unwrap().unwrap();
 }

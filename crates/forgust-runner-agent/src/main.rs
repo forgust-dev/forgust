@@ -15,6 +15,7 @@
 mod action;
 mod commands;
 mod composite;
+mod container;
 mod files;
 mod js;
 mod mask;
@@ -33,7 +34,7 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use forgust_expr::{EvalError, RuntimeRef, Scope, Val};
 use forgust_runner_protocol::agent::{self, AgentJob, FRAME_MAX, FromAgent, KIND_DATA, KIND_LOG, ToAgent};
-use forgust_runner_protocol::job::{Checkout, Paths, Piece, Shell, Step, StepKind, Text, Transfer, When};
+use forgust_runner_protocol::job::{Checkout, Paths, Piece, PinKind, Shell, Step, StepKind, Text, Transfer, When};
 use forgust_runner_protocol::message::{FailureReason, Outcome};
 
 use crate::commands::StepLog;
@@ -76,12 +77,21 @@ enum Ev {
     TransferDone(bool, Option<String>),
     /// The runner's answer to a function's fetch: the digest it pulled.
     Fetched(Option<String>),
+    /// What a Docker action's container (by id) printed.
+    Output(u32, Vec<u8>),
+    /// The container (by id) ended: its exit code, None if it didn't run.
+    ContainerEnded(u32, Option<i32>),
 }
 
 /// The runner's messages; the end of input cancels.
 fn read_input(tx: mpsc::Sender<Ev>) {
     let mut input = BufReader::new(std::io::stdin());
     let mut line = String::new();
+    // the bytes after a `Data` or `Output` line
+    let bytes = |input: &mut BufReader<std::io::Stdin>, len: usize| {
+        let mut data = vec![0; len];
+        input.read_exact(&mut data).map(|()| data)
+    };
     loop {
         line.clear();
         match input.read_line(&mut line) {
@@ -94,16 +104,18 @@ fn read_input(tx: mpsc::Sender<Ev>) {
         let ev = match serde_json::from_str::<ToAgent>(&line) {
             Ok(ToAgent::Start(job)) => Ev::Start(job),
             Ok(ToAgent::Cancel) => Ev::Cancel,
-            Ok(ToAgent::Data { len }) => {
-                let mut data = vec![0; len];
-                if input.read_exact(&mut data).is_err() {
-                    break;
-                }
-                Ev::Data(data)
-            }
+            Ok(ToAgent::Data { len }) => match bytes(&mut input, len) {
+                Ok(data) => Ev::Data(data),
+                Err(_) => break,
+            },
             Ok(ToAgent::DataEnd) => Ev::DataEnd,
             Ok(ToAgent::TransferDone { ok, matched_key }) => Ev::TransferDone(ok, matched_key),
             Ok(ToAgent::Fetched { digest }) => Ev::Fetched(digest),
+            Ok(ToAgent::Output { id, len }) => match bytes(&mut input, len) {
+                Ok(data) => Ev::Output(id, data),
+                Err(_) => break,
+            },
+            Ok(ToAgent::ContainerEnded { id, exit_code }) => Ev::ContainerEnded(id, exit_code),
             Err(e) => {
                 eprintln!("forgust agent: ignoring input: {e}");
                 continue;
@@ -224,7 +236,8 @@ impl Read for DataIn<'_> {
                     self.interrupted = Some(other);
                     return Err(std::io::Error::other("the transfer was interrupted"));
                 }
-                Ok(Ev::Start(_)) => {}
+                // a container given up on still ending
+                Ok(Ev::Start(_) | Ev::Output(..) | Ev::ContainerEnded(..)) => {}
                 Err(_) => {
                     self.ended = true;
                     self.interrupted = Some(Ev::Cancel);
@@ -308,6 +321,10 @@ struct Agent {
     stray_fetches: usize,
     /// `github.event`: the event's JSON, read once.
     event: std::cell::OnceCell<serde_json::Value>,
+    /// The folders Docker actions see in `/github` are made.
+    github_ready: bool,
+    /// Docker actions' containers asked for so far: the last one's id.
+    containers: u32,
 }
 
 impl Agent {
@@ -338,9 +355,11 @@ impl Agent {
             .steps
             .iter()
             .filter_map(|s| {
-                s.kind.pin().map(|(r, d, kind)| match kind {
-                    forgust_runner_protocol::agent::FetchKind::Oci => (r.to_owned(), d),
-                    forgust_runner_protocol::agent::FetchKind::Git => (action::git_key(r), d),
+                s.kind.pin().and_then(|(r, d, kind)| match kind {
+                    PinKind::Function => Some((r.to_owned(), d)),
+                    PinKind::Action => Some((action::git_key(r), d)),
+                    // not called by another one
+                    PinKind::Image => None,
                 })
             })
             .filter(|(_, d)| !d.is_empty())
@@ -365,6 +384,8 @@ impl Agent {
             posts_failed: None,
             stray_fetches: 0,
             event: std::cell::OnceCell::new(),
+            github_ready: false,
+            containers: 0,
         }
     }
 
@@ -1155,13 +1176,18 @@ fn signal(pgid: libc::pid_t, sig: libc::c_int) {
     }
 }
 
-/// A file variable's file name: its name, with anything but letters, digits
-/// and `_` replaced (CI variable names are those already).
-/// Where a file variable's content is written.
-fn variable_file(name: &str) -> PathBuf {
-    std::env::temp_dir().join("forgust-variables").join(file_name(name))
+/// Where file variables' contents are written.
+fn variables_dir() -> PathBuf {
+    std::env::temp_dir().join("forgust-variables")
 }
 
+/// Where a file variable's content is written.
+fn variable_file(name: &str) -> PathBuf {
+    variables_dir().join(file_name(name))
+}
+
+/// A file variable's file name: its name, with anything but letters, digits
+/// and `_` replaced (CI variable names are those already).
 fn file_name(name: &str) -> String {
     let n: String = name.chars().map(|c| if c.is_ascii_alphanumeric() || c == '_' { c } else { '_' }).collect();
     if n.is_empty() { "_".into() } else { n }

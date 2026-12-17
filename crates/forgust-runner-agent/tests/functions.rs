@@ -1,5 +1,5 @@
-//! The agent running action steps (`func.yml` functions, composite and
-//! JavaScript GitHub actions), as a process fed
+//! The agent running action steps (`func.yml` functions, composite,
+//! JavaScript and Docker GitHub actions), as a process fed
 //! by a stand-in runner: no container, the workspace and the functions in a
 //! temporary folder.
 
@@ -9,7 +9,9 @@ use std::path::Path;
 use std::process::{Command, Stdio};
 use std::time::Duration;
 
-use forgust_runner_protocol::agent::{AgentFrame, AgentJob, AgentNode, Decoder, FetchKind, FromAgent, ToAgent};
+use forgust_runner_protocol::agent::{
+    AgentFrame, AgentJob, AgentNode, ContainerImage, ContainerRun, Decoder, FetchKind, FromAgent, ToAgent,
+};
 use forgust_runner_protocol::job::{Action, ActionSource, EnvVar, Shell, Step, StepKind, StepVar, Text, When};
 use forgust_runner_protocol::message::Outcome;
 
@@ -86,6 +88,21 @@ enum Reply {
 /// How the stand-in runner answers a `Fetch`: reference, digest, kind.
 type Fetcher<'a> = dyn FnMut(&str, Option<&str>, FetchKind) -> Reply + 'a;
 
+/// What a Docker action's stand-in container does.
+enum Container {
+    /// Prints this, and ends with that exit code (None: it couldn't run).
+    Ends(Vec<u8>, Option<i32>),
+    /// Prints this, then runs until it's stopped (it then exits with 143).
+    Hangs(Vec<u8>),
+    /// The job is canceled while it runs; it ends all the same.
+    Canceled(Vec<u8>, Option<i32>),
+    /// Ends, after what came late of another container (its output, its end).
+    AfterAnother(Vec<u8>, Option<i32>),
+}
+
+/// The stand-in container for a run, given the job's `/github` folder.
+type Containers<'a> = dyn FnMut(&ContainerRun, &Path) -> Container + 'a;
+
 /// What the stand-in runner does: answers fetches, and sends a restore
 /// step's cache (None: a miss) when the step starts.
 struct Setup<'a> {
@@ -97,6 +114,8 @@ struct Setup<'a> {
     cache_keys: HashMap<String, String>,
     /// The runner's Node, where the agent finds it ([`node_dir`]).
     node: Option<std::path::PathBuf>,
+    /// Docker actions' containers, when the runner runs them.
+    containers: Option<Box<Containers<'a>>>,
 }
 
 impl<'a> Setup<'a> {
@@ -108,6 +127,7 @@ impl<'a> Setup<'a> {
             caches: HashMap::new(),
             cache_keys: HashMap::new(),
             node: None,
+            containers: None,
         }
     }
 }
@@ -136,6 +156,9 @@ fn run_with(dir: &Path, mut setup: Setup<'_>) -> Ran {
     std::fs::create_dir_all(&ws).unwrap();
     let tmp = dir.join("tmp");
     std::fs::create_dir_all(&tmp).unwrap();
+    // the volume the runner mounts, for Docker actions
+    let github = dir.join("github");
+    std::fs::create_dir_all(&github).unwrap();
     let mut child = Command::new(env!("CARGO_BIN_EXE_forgust-runner-agent"))
         .env("TMPDIR", &tmp)
         .stdin(Stdio::piped())
@@ -159,7 +182,7 @@ fn run_with(dir: &Path, mut setup: Setup<'_>) -> Ran {
         needs: Default::default(),
         // no Node unless the test gives one
         node: setup.node.take().map(|d| AgentNode { dir: d.display().to_string(), version: "24.0.0".into() }),
-        // this harness reads tars from stdout
+        github_dir: setup.containers.is_some().then(|| github.display().to_string()),
     };
     // one writer, in order: a late answer holds back what comes after it, as one runner's pipe does
     let (tx, rx) = std::sync::mpsc::channel::<Out>();
@@ -188,6 +211,17 @@ fn run_with(dir: &Path, mut setup: Setup<'_>) -> Ran {
         tx.send(Out::Line(ToAgent::DataEnd)).unwrap();
     };
     tx.send(Out::Line(ToAgent::Start(Box::new(job)))).unwrap();
+    let output = |tx: &std::sync::mpsc::Sender<Out>, id: u32, printed: Vec<u8>| {
+        if !printed.is_empty() {
+            tx.send(Out::Line(ToAgent::Output { id, len: printed.len() })).unwrap();
+            tx.send(Out::Bytes(printed)).unwrap();
+        }
+    };
+    let ended = |tx: &std::sync::mpsc::Sender<Out>, id: u32, exit_code: Option<i32>| {
+        tx.send(Out::Line(ToAgent::ContainerEnded { id, exit_code })).unwrap();
+    };
+    // the hanging container's id
+    let mut hanging = None;
     let mut decoder = Decoder::default();
     let mut ran = Ran { log: String::new(), events: vec![] };
     let mut buf = vec![0; 64 * 1024];
@@ -231,6 +265,35 @@ fn run_with(dir: &Path, mut setup: Setup<'_>) -> Ran {
                         }
                         // an outgoing tar: kept
                         FromAgent::Packed { .. } => tx.send(Out::Line(ToAgent::TransferDone { ok: true, matched_key: None })).unwrap(),
+                        FromAgent::Container(run) => {
+                            let containers = setup.containers.as_mut().expect("a runner that runs containers");
+                            let id = run.id;
+                            match containers(run, &github) {
+                                Container::Ends(printed, exit_code) => {
+                                    output(&tx, id, printed);
+                                    ended(&tx, id, exit_code);
+                                }
+                                Container::Hangs(printed) => {
+                                    output(&tx, id, printed);
+                                    hanging = Some(id);
+                                }
+                                Container::Canceled(printed, exit_code) => {
+                                    output(&tx, id, printed);
+                                    tx.send(Out::Line(ToAgent::Cancel)).unwrap();
+                                    ended(&tx, id, exit_code);
+                                }
+                                Container::AfterAnother(printed, exit_code) => {
+                                    output(&tx, id + 100, b"stale output\n".to_vec());
+                                    ended(&tx, id + 100, Some(7));
+                                    output(&tx, id, printed);
+                                    ended(&tx, id, exit_code);
+                                }
+                            }
+                        }
+                        FromAgent::StopContainer { id } if hanging == Some(*id) => {
+                            hanging = None;
+                            ended(&tx, *id, Some(143));
+                        }
                         _ => {}
                     }
                     let last = matches!(e, FromAgent::Done { .. });
@@ -1091,4 +1154,146 @@ fn a_failing_post_doesnt_keep_the_artifacts_from_being_uploaded() {
     assert!(uploaded, "{}", ran.log);
     assert!(ran.log.contains("`Post x` exited with code 4"), "{}", ran.log);
     assert!(matches!(ran.done(), FromAgent::Done { outcome: Outcome::Failed, .. }), "the job still fails: {}", ran.log);
+}
+
+/// A Docker action's environment, as its container got it.
+fn container_var<'r>(run: &'r ContainerRun, name: &str) -> Option<&'r str> {
+    run.env.iter().rev().find(|(k, _)| k == name).map(|(_, v)| v.as_str())
+}
+
+/// What the agent asked the runner to run.
+fn container_runs(ran: &Ran) -> Vec<&ContainerRun> {
+    ran.events
+        .iter()
+        .filter_map(|e| match e {
+            FromAgent::Container(run) => Some(&**run),
+            _ => None,
+        })
+        .collect()
+}
+
+/// `path` as the container names it, in the job's `/github` folder `github`.
+fn in_github(github: &Path, path: &str) -> std::path::PathBuf {
+    github.join(path.strip_prefix("/github/").unwrap_or_else(|| panic!("{path} isn't in /github")))
+}
+
+#[test]
+fn a_docker_step_runs_beside_the_job_with_githubs_paths() {
+    let dir = tempfile::tempdir().unwrap();
+    let docker = |id: &str, with: &[(&str, &str)]| {
+        action(id, ActionSource::Docker { reference: "docker://alpine:3".into(), digest: "sha256:ab".into() }, with)
+    };
+    let mut setup = Setup::new(vec![
+        docker("greet", &[("args", r#"-c "echo hi" ${{ env.GITHUB_SHA }}"#), ("entrypoint", "sh"), ("who", "world")]),
+        run_step("after", r#"echo "got ${{ steps.greet.outputs.said }} $FROM_ACTION""#),
+        {
+            let mut s = docker("fails", &[]);
+            s.continue_on_error = true;
+            s
+        },
+    ]);
+    setup.env = vec![
+        var("GITHUB_SHA", "abc123"),
+        EnvVar { name: "GITHUB_EVENT_PATH".into(), value: r#"{"ref":"refs/heads/main"}"#.into(), masked: false, file: true },
+        EnvVar { name: "KUBECONFIG".into(), value: "hush-hush".into(), masked: true, file: true },
+    ];
+    let mut n = 0;
+    setup.containers = Some(Box::new(move |run, github| {
+        n += 1;
+        if n == 2 {
+            return Container::Ends(b"it broke\n".to_vec(), Some(3));
+        }
+        // the container writes its step files where it sees them
+        let output = in_github(github, container_var(run, "GITHUB_OUTPUT").unwrap());
+        let env = in_github(github, container_var(run, "GITHUB_ENV").unwrap());
+        std::fs::write(output, "said=hello\n").unwrap();
+        std::fs::write(env, "FROM_ACTION=set\n").unwrap();
+        let event = in_github(github, container_var(run, "GITHUB_EVENT_PATH").unwrap());
+        let kube = in_github(github, container_var(run, "KUBECONFIG").unwrap());
+        let printed = format!(
+            "event {}\nkube {}\n::add-mask::pssst\nsaying pssst\n",
+            std::fs::read_to_string(event).unwrap(),
+            std::fs::read_to_string(kube).unwrap()
+        );
+        Container::Ends(printed.into_bytes(), Some(0))
+    }));
+    let ran = run_with(dir.path(), setup);
+    assert_eq!(ran.ended("greet"), Outcome::Success, "{}", ran.log);
+    assert_eq!(ran.ended("fails"), Outcome::Failed, "{}", ran.log);
+    let runs = container_runs(&ran);
+    let run = runs[0];
+    assert_eq!(run.image, ContainerImage::Pull { image: "alpine:3".into(), digest: Some("sha256:ab".into()) });
+    assert_eq!((run.entrypoint.as_deref(), run.args.as_slice()), (Some("sh"), ["-c", "echo hi", "abc123"].map(String::from).as_slice()));
+    // GitHub's layout, and nothing of the job's image
+    assert_eq!(container_var(run, "INPUT_WHO"), Some("world"));
+    assert_eq!(container_var(run, "INPUT_ARGS"), None);
+    assert_eq!(container_var(run, "GITHUB_WORKSPACE"), Some("/github/workspace"));
+    assert_eq!(container_var(run, "FORGUST_WORKSPACE"), Some("/github/workspace"));
+    assert_eq!(container_var(run, "HOME"), Some("/github/home"));
+    assert_eq!(container_var(run, "RUNNER_TEMP"), Some("/github/runner_temp"));
+    assert_eq!(container_var(run, "GITHUB_EVENT_PATH"), Some("/github/workflow/event.json"));
+    assert_eq!(container_var(run, "KUBECONFIG"), Some("/github/variables/KUBECONFIG"));
+    assert!(container_var(run, "GITHUB_OUTPUT").unwrap().starts_with("/github/file_commands/"), "{:?}", run.env);
+    assert_eq!(container_var(run, "PATH"), None);
+    assert_eq!(run.env.iter().filter(|(k, _)| k == "HOME").count(), 1);
+    // its output is the step's: masked, commands read
+    assert!(ran.log.contains(r#"event {"ref":"refs/heads/main"}"#), "{}", ran.log);
+    assert!(ran.log.contains("kube [MASKED]") && ran.log.contains("saying [MASKED]"), "{}", ran.log);
+    assert!(!ran.log.contains("hush-hush") && !ran.log.contains("pssst"), "{}", ran.log);
+    // and what it wrote goes on
+    assert!(ran.log.contains("got hello set"), "{}", ran.log);
+    assert!(ran.log.contains("it broke") && ran.log.contains("Step `fails` exited with code 3"), "{}", ran.log);
+    let home = std::fs::metadata(dir.path().join("github/home")).unwrap();
+    assert_eq!(std::os::unix::fs::PermissionsExt::mode(&home.permissions()) & 0o777, 0o777);
+}
+
+#[test]
+fn a_docker_step_is_stopped_at_its_timeout_and_needs_a_runner_that_runs_it() {
+    let dir = tempfile::tempdir().unwrap();
+    let docker = |id: &str| {
+        let mut s = action(id, ActionSource::Docker { reference: "docker://alpine:3".into(), digest: "sha256:ab".into() }, &[]);
+        s.timeout_secs = Some(1);
+        s.continue_on_error = true;
+        s
+    };
+    let mut setup = Setup::new(vec![docker("slow"), docker("broken")]);
+    let mut first = true;
+    setup.containers =
+        Some(Box::new(
+            move |_, _| {
+                if std::mem::take(&mut first) { Container::Hangs(b"working\n".to_vec()) } else { Container::Ends(vec![], None) }
+            },
+        ));
+    let ran = run_with(dir.path(), setup);
+    assert_eq!(ran.ended("slow"), Outcome::Failed, "{}", ran.log);
+    assert!(ran.events.iter().any(|e| matches!(e, FromAgent::StopContainer { .. })), "{:?}", ran.events);
+    assert!(ran.log.contains("working") && ran.log.contains("Step `slow` timed out"), "{}", ran.log);
+    assert_eq!(ran.ended("broken"), Outcome::Failed, "{}", ran.log);
+    assert!(ran.log.contains("Step `broken`: its container couldn't run"), "{}", ran.log);
+
+    // a runner whose executor can't
+    let dir = tempfile::tempdir().unwrap();
+    let ran = run_with(dir.path(), Setup::new(vec![docker("none")]));
+    assert_eq!(ran.ended("none"), Outcome::Failed, "{}", ran.log);
+    assert!(ran.log.contains("this runner can't run Docker actions"), "{}", ran.log);
+    assert!(container_runs(&ran).is_empty());
+}
+
+#[test]
+fn a_docker_steps_end_is_its_own() {
+    let dir = tempfile::tempdir().unwrap();
+    let docker = |id: &str| action(id, ActionSource::Docker { reference: "docker://alpine:3".into(), digest: "sha256:ab".into() }, &[]);
+    let mut always = docker("cleanup");
+    always.when = When::Always;
+    let mut setup = Setup::new(vec![docker("canceled"), always]);
+    let mut n = 0;
+    setup.containers = Some(Box::new(move |_, _| {
+        n += 1;
+        if n == 1 { Container::Canceled(b"working\n".to_vec(), Some(143)) } else { Container::AfterAnother(b"cleaned\n".to_vec(), Some(0)) }
+    }));
+    let ran = run_with(dir.path(), setup);
+    assert_eq!(ran.ended("canceled"), Outcome::Canceled, "{}", ran.log);
+    // run after the cancel: its own exit code counts, not the job's state or another container's end
+    assert_eq!(ran.ended("cleanup"), Outcome::Success, "{}", ran.log);
+    assert!(ran.log.contains("cleaned") && !ran.log.contains("stale output"), "{}", ran.log);
 }

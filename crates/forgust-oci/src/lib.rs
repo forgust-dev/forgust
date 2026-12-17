@@ -101,6 +101,23 @@ impl ImageRef {
         Ok(Self { registry, repository, tag, digest })
     }
 
+    /// `registry/repository`: `alpine` is `docker.io/library/alpine`.
+    pub fn name(&self) -> String {
+        format!("{}/{}", self.registry, self.repository)
+    }
+
+    /// The whole reference, Docker Hub's short names spelled out and the tag
+    /// `latest` when it has neither: what a rule of allowed sources reads.
+    pub fn canonical(&self) -> String {
+        let tag = match (&self.tag, &self.digest) {
+            (Some(t), _) => format!(":{t}"),
+            (None, Some(_)) => String::new(),
+            (None, None) => ":latest".into(),
+        };
+        let digest = self.digest.as_deref().map(|d| format!("@{d}")).unwrap_or_default();
+        format!("{}{tag}{digest}", self.name())
+    }
+
     /// What `manifests/<…>` takes: the digest, else the tag (`latest` without one).
     pub fn reference(&self) -> &str {
         self.digest.as_deref().or(self.tag.as_deref()).unwrap_or("latest")
@@ -398,6 +415,16 @@ pub fn parse_challenge(h: &str) -> Option<(String, Vec<(String, String)>)> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn images_are_named_in_full() {
+        let d = format!("sha256:{}", "a".repeat(64));
+        assert_eq!(ImageRef::parse("alpine:3").unwrap().canonical(), "docker.io/library/alpine:3");
+        assert_eq!(ImageRef::parse("alpine").unwrap().canonical(), "docker.io/library/alpine:latest");
+        assert_eq!(ImageRef::parse(&format!("ghcr.io/o/i@{d}")).unwrap().canonical(), format!("ghcr.io/o/i@{d}"));
+        assert_eq!(ImageRef::parse(&format!("localhost:5000/i:1@{d}")).unwrap().canonical(), format!("localhost:5000/i:1@{d}"));
+        assert_eq!(ImageRef::parse("o/i:1").unwrap().name(), "docker.io/o/i");
+    }
 
     #[test]
     fn references_follow_the_name_grammar() {
