@@ -328,6 +328,12 @@ pub(crate) fn holds(root: &str, path: &str) -> bool {
     root == "." || path == root || path.strip_prefix(root).is_some_and(|rest| rest.starts_with('/'))
 }
 
+/// `path`, then each folder above it, up to the top ("."): how a path's block is found by its
+/// folders.
+pub fn above(path: &str) -> impl Iterator<Item = &str> {
+    std::iter::successors(Some(path), |at| at.rsplit_once('/').map(|(up, _)| up)).chain(["."])
+}
+
 /// How deep a root is: the whole repository's is the shallowest.
 pub(crate) fn depth(root: &str) -> usize {
     if root == "." { 0 } else { root.len() }

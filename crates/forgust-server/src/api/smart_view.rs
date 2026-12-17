@@ -341,8 +341,7 @@ impl ShownMap {
         if self.left_out.matches(path) {
             return None;
         }
-        let above = std::iter::successors(Some(path), |at| at.rsplit_once('/').map(|(up, _)| up));
-        above.chain(["."]).find_map(|at| self.by_root.get(at)).map(|i| &self.map.blocks[*i])
+        forgust_assay::above(path).find_map(|at| self.by_root.get(at)).map(|i| &self.map.blocks[*i])
     }
 }
 
@@ -668,11 +667,11 @@ fn map_changes(base: &ShownMap, head: &ShownMap, changed: &[String]) -> MapChang
     let key = |l: &MapLink| (l.from.clone(), l.to.clone(), l.kind);
     let (in_base, in_head) = (count(base), count(head));
     let (base, head) = (&base.map, &head.map);
-    let by_id = |map: &RepoMap| -> HashMap<String, usize> { map.blocks.iter().enumerate().map(|(i, b)| (b.id.clone(), i)).collect() };
-    let (before, after) = (by_id(base), by_id(head));
+    let before: HashMap<&str, &MapBlock> = base.blocks.iter().map(|b| (b.id.as_str(), b)).collect();
+    let after: HashSet<&str> = head.blocks.iter().map(|b| b.id.as_str()).collect();
     let mut out = MapChanges::default();
     for b in &head.blocks {
-        match before.get(&b.id).map(|i| &base.blocks[*i]) {
+        match before.get(b.id.as_str()) {
             None if its_block(&in_head, b) => out.blocks_added.push(b.clone()),
             Some(before) if (before.kind != b.kind || before.role != b.role) && its_block(&in_head, b) => {
                 out.blocks_changed.push(BlockChange { block: b.clone(), kind_before: before.kind, role_before: before.role })
@@ -680,7 +679,7 @@ fn map_changes(base: &ShownMap, head: &ShownMap, changed: &[String]) -> MapChang
             _ => {}
         }
     }
-    out.blocks_removed = base.blocks.iter().filter(|b| !after.contains_key(&b.id) && its_block(&in_base, b)).cloned().collect();
+    out.blocks_removed = base.blocks.iter().filter(|b| !after.contains(b.id.as_str()) && its_block(&in_base, b)).cloned().collect();
     let base_links: HashSet<_> = base.links.iter().map(key).collect();
     let head_links: HashSet<_> = head.links.iter().map(key).collect();
     out.links_added = head.links.iter().filter(|l| !base_links.contains(&key(l)) && its_link(&l.via)).cloned().collect();

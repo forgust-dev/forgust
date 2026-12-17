@@ -22,6 +22,16 @@ fn told(events: &mut Receiver<Event>, project_id: i64) -> usize {
     }
 }
 
+/// A script in the place of the server's binary: `first`, then the binary itself (git's hooks run
+/// it too).
+fn in_its_place(dir: &std::path::Path, first: &str) -> std::path::PathBuf {
+    use std::os::unix::fs::PermissionsExt as _;
+    let script = dir.join("forgust");
+    std::fs::write(&script, format!("#!/bin/sh\n{first}\nexec '{}' \"$@\"\n", env!("CARGO_BIN_EXE_forgust"))).unwrap();
+    std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
+    script
+}
+
 async fn maps_kept(srv: &TestServer) -> Vec<(Option<i64>, String, String)> {
     sqlx::query_as("SELECT merge_request_id, sha, state FROM smart_view_maps ORDER BY id").fetch_all(&srv.state.db).await.unwrap()
 }
@@ -193,27 +203,20 @@ async fn the_server_maps_the_default_branch(pool: sqlx::PgPool) {
 /// keeps nothing, its history neither.
 #[sqlx::test(migrator = "forgust_db::MIGRATOR")]
 async fn a_map_that_fails_says_why(pool: sqlx::PgPool) {
-    // the server's binary, but for the maps once `fail` exists: git's hooks still run it
+    // the server's binary, but for the maps once `fail` exists
     let bin = tempfile::tempdir().unwrap();
     let fail = bin.path().join("fail");
     let (hold, held) = (bin.path().join("hold"), bin.path().join("held"));
-    let script = bin.path().join("forgust");
-    std::fs::write(
-        &script,
-        format!(
-            "#!/bin/sh\nif [ \"$1\" = smart-view-map ] && [ -e '{}' ]; then echo 'Error: the map failed on purpose' >&2; exit 1; fi\n\
-             if [ \"$1\" = smart-view-map ] && [ -e '{hold}' ]; then touch '{}'; while [ -e '{hold}' ]; do sleep 0.1; done; fi\nexec '{}' \"$@\"\n",
+    let script = in_its_place(
+        bin.path(),
+        &format!(
+            "if [ \"$1\" = smart-view-map ] && [ -e '{}' ]; then echo 'Error: the map failed on purpose' >&2; exit 1; fi\n\
+             if [ \"$1\" = smart-view-map ] && [ -e '{hold}' ]; then touch '{}'; while [ -e '{hold}' ]; do sleep 0.1; done; fi",
             fail.display(),
             held.display(),
-            env!("CARGO_BIN_EXE_forgust"),
             hold = hold.display(),
         ),
-    )
-    .unwrap();
-    {
-        use std::os::unix::fs::PermissionsExt as _;
-        std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
-    }
+    );
     let srv = TestServer::start_with(pool, |c| c.server.hooks_exe = Some(script.clone())).await;
     let owner = srv.user("olivia", false).await;
     let (_org, _sub, p) = org_project(&owner).await;
@@ -690,42 +693,29 @@ async fn the_default_branch_keeps_its_history(pool: sqlx::PgPool) {
 async fn what_an_older_engine_mapped_is_mapped_again(pool: sqlx::PgPool) {
     // the server's binary, but for the histories read whole once `long` exists
     let bin = tempfile::tempdir().unwrap();
-    let (long, script) = (bin.path().join("long"), bin.path().join("forgust"));
-    let exe = env!("CARGO_BIN_EXE_forgust");
-    let text = format!(
-        "#!/bin/sh\ncase \"$*\" in\nsmart-view-map*--since*) ;;\nsmart-view-map*--history*) if [ -e '{}' ]; then echo 'Error: too long' >&2; exit 1; fi ;;\nesac\nexec '{exe}' \"$@\"\n",
-        long.display(),
+    let long = bin.path().join("long");
+    let script = in_its_place(
+        bin.path(),
+        &format!(
+            "case \"$*\" in\nsmart-view-map*--since*) ;;\n\
+             smart-view-map*--history*) if [ -e '{}' ]; then echo 'Error: too long' >&2; exit 1; fi ;;\nesac",
+            long.display(),
+        ),
     );
-    std::fs::write(&script, text).unwrap();
-    {
-        use std::os::unix::fs::PermissionsExt as _;
-        std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
-    }
     let srv = TestServer::start_with(pool, |c| c.server.hooks_exe = Some(script.clone())).await;
     let owner = srv.user("olivia", false).await;
     let (_org, _sub, p) = org_project(&owner).await;
     let work = srv.work_dir("map-engine");
     must(git(&work, &["init", "-q", "-b", "main"]).await);
-    std::fs::create_dir_all(work.join("src")).unwrap();
+    let push = async |branch: &str, files: Vec<String>, text: &str, msg: &str| {
+        let files: Vec<(&str, &str)> = files.iter().map(|f| (f.as_str(), text)).collect();
+        push_files(&srv, &work, "olivia", "acme/platform/api", branch, &files, msg).await;
+    };
     std::fs::write(work.join("pom.xml"), "<project/>\n").unwrap();
-    for n in 0..8 {
-        std::fs::write(work.join(format!("src/Cart{n}.java")), "class Cart {}\n").unwrap();
-    }
-    must(git(&work, &["add", "."]).await);
-    must(git(&work, &["commit", "-q", "-m", "a shop"]).await);
-    let url = srv.http_url("olivia", "acme/platform/api");
-    must(git(&work, &["push", "-q", &url, "main"]).await);
-    wait_jobs(&srv.state).await;
+    push("main", (0..8).map(|n| format!("src/Cart{n}.java")).collect(), "class Cart {}\n", "a shop").await;
     owner.ok_put(&format!("/api/v1/projects/{p}/smart_view"), json!({ "enabled": true })).await;
     wait_jobs(&srv.state).await;
-    must(git(&work, &["checkout", "-q", "-b", "feature/mobile"]).await);
-    std::fs::create_dir_all(work.join("mobile")).unwrap();
-    for n in 0..6 {
-        std::fs::write(work.join(format!("mobile/View{n}.swift")), "struct View {}\n").unwrap();
-    }
-    must(git(&work, &["add", "."]).await);
-    must(git(&work, &["commit", "-q", "-m", "an app"]).await);
-    must(git(&work, &["push", "-q", &url, "feature/mobile"]).await);
+    push("feature/mobile", (0..6).map(|n| format!("mobile/View{n}.swift")).collect(), "struct View {}\n", "an app").await;
     owner.ok_post(&format!("/api/v1/projects/{p}/merge_requests"), json!({ "source_branch": "feature/mobile", "title": "An app" })).await;
     wait_jobs(&srv.state).await;
     let view = format!("/api/v1/projects/{p}/repository/map");
