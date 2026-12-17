@@ -2436,7 +2436,7 @@ checksum = "77ce24cb58228fbb8aa041425bb1050850ac19177686ea6e0f41a70416f56fdb"
 
 [[package]]
 name = "forgust-assay"
-version = "0.13.0"
+version = "0.13.1"
 dependencies = [
  "anyhow",
  "apollo-parser",
@@ -2454,7 +2454,7 @@ dependencies = [
 
 [[package]]
 name = "forgust-bench"
-version = "0.13.0"
+version = "0.13.1"
 dependencies = [
  "anyhow",
  "clap",
@@ -2467,7 +2467,7 @@ dependencies = [
 
 [[package]]
 name = "forgust-db"
-version = "0.13.0"
+version = "0.13.1"
 dependencies = [
  "chrono",
  "futures",
@@ -2483,7 +2483,7 @@ dependencies = [
 
 [[package]]
 name = "forgust-diff"
-version = "0.13.0"
+version = "0.13.1"
 dependencies = [
  "serde",
  "utoipa",
@@ -2491,14 +2491,14 @@ dependencies = [
 
 [[package]]
 name = "forgust-expr"
-version = "0.13.0"
+version = "0.13.1"
 dependencies = [
  "regex",
 ]
 
 [[package]]
 name = "forgust-func"
-version = "0.13.0"
+version = "0.13.1"
 dependencies = [
  "saphyr",
  "saphyr-parser",
@@ -2507,7 +2507,7 @@ dependencies = [
 
 [[package]]
 name = "forgust-oci"
-version = "0.13.0"
+version = "0.13.1"
 dependencies = [
  "anyhow",
  "base64 0.23.1",
@@ -2522,7 +2522,7 @@ dependencies = [
 
 [[package]]
 name = "forgust-reviewer"
-version = "0.13.0"
+version = "0.13.1"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -2537,7 +2537,7 @@ dependencies = [
 
 [[package]]
 name = "forgust-runner"
-version = "0.13.0"
+version = "0.13.1"
 dependencies = [
  "anyhow",
  "bollard",
@@ -2571,7 +2571,7 @@ dependencies = [
 
 [[package]]
 name = "forgust-runner-agent"
-version = "0.13.0"
+version = "0.13.1"
 dependencies = [
  "forgust-expr",
  "forgust-func",
@@ -2584,7 +2584,7 @@ dependencies = [
 
 [[package]]
 name = "forgust-runner-protocol"
-version = "0.13.0"
+version = "0.13.1"
 dependencies = [
  "hex",
  "rand 0.10.5",
@@ -2595,7 +2595,7 @@ dependencies = [
 
 [[package]]
 name = "forgust-server"
-version = "0.13.0"
+version = "0.13.1"
 dependencies = [
  "aes-gcm 0.11.1",
  "ammonia",
@@ -2703,7 +2703,7 @@ dependencies = [
 
 [[package]]
 name = "forgust-storage"
-version = "0.13.0"
+version = "0.13.1"
 dependencies = [
  "async-trait",
  "bytes",
@@ -2722,7 +2722,7 @@ dependencies = [
 
 [[package]]
 name = "forgust-workflows"
-version = "0.13.0"
+version = "0.13.1"
 dependencies = [
  "chrono-tz",
  "forgust-expr",
