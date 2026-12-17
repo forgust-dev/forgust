@@ -326,6 +326,8 @@ pub(super) async fn light(state: &AppState, p: &Project) -> ApiResult<Option<Arc
 /// A map as the Smart View shows it, and what tells a path's block as assay does.
 pub struct ShownMap {
     pub map: RepoMap,
+    /// Its blocks, by the path of each of their roots.
+    by_root: HashMap<String, usize>,
     /// When its commit was taken to map: the branch's pipelines it reads are from before.
     taken: chrono::DateTime<chrono::Utc>,
     /// The engine that made it: maps of two engines are not compared.
@@ -339,9 +341,24 @@ pub struct ShownMap {
 }
 
 impl ShownMap {
-    /// The block a file or a folder is in, if any.
+    fn new(map: RepoMap, row: &db::Map, left_out: forgust_assay::Patterns, base: Option<svc::report::BaseChanges>) -> Self {
+        let mut by_root = HashMap::new();
+        for (i, b) in map.blocks.iter().enumerate() {
+            for r in &b.roots {
+                by_root.entry(r.path.clone()).or_insert(i);
+            }
+        }
+        Self { map, by_root, taken: row.created_at, engine: row.engine, left_out, base }
+    }
+
+    /// The block a file or a folder is in, if any: the one whose root holds it the deepest, as assay
+    /// finds it.
     pub(super) fn block_of(&self, path: &str) -> Option<&MapBlock> {
-        if self.left_out.matches(path) { None } else { block_of(&self.map, path) }
+        if self.left_out.matches(path) {
+            return None;
+        }
+        let above = std::iter::successors(Some(path), |at| at.rsplit_once('/').map(|(up, _)| up));
+        above.chain(["."]).find_map(|at| self.by_root.get(at)).map(|i| &self.map.blocks[*i])
     }
 
     /// The block a CI job runs for when it runs for that one alone.
@@ -363,21 +380,6 @@ fn job_names(j: &cidb::LastJob) -> [String; 2] {
 pub(super) fn known_by(b: &MapBlock) -> impl Iterator<Item = &str> {
     let owners = b.owners.iter().filter_map(|o| o.strip_prefix('@'));
     owners.chain(b.reviewers.iter().map(|r| r.username.as_str())).chain(b.people.iter().filter_map(|x| x.username.as_deref()))
-}
-
-/// The block a path is in: the one whose root holds it the deepest, as assay finds it.
-fn block_of<'a>(map: &'a RepoMap, path: &str) -> Option<&'a MapBlock> {
-    let holds = |root: &str| root == "." || path == root || path.strip_prefix(root).is_some_and(|rest| rest.starts_with('/'));
-    let depth = |root: &str| if root == "." { 0 } else { root.len() };
-    let mut best: Option<(&MapBlock, usize)> = None;
-    for b in &map.blocks {
-        for r in b.roots.iter().filter(|r| holds(&r.path)) {
-            if best.is_none_or(|(_, d)| depth(&r.path) > d) {
-                best = Some((b, depth(&r.path)));
-            }
-        }
-    }
-    best.map(|(b, _)| b)
 }
 
 /// The blocks a merge request changes, with who knows them.
@@ -666,33 +668,48 @@ pub struct BlockChange {
 
 /// [`MapChanges`] from the default branch's map (`base`) to the head's, of a merge request
 /// changing `changed`.
-fn map_changes(base: &RepoMap, head: &RepoMap, changed: &[String]) -> MapChanges {
-    let touched = |path: &str| changed.iter().any(|c| c == path || c.strip_prefix(path).is_some_and(|r| r.starts_with('/')));
+fn map_changes(base: &ShownMap, head: &ShownMap, changed: &[String]) -> MapChanges {
+    let mut in_order: Vec<&str> = changed.iter().map(String::as_str).collect();
+    in_order.sort_unstable();
+    // it changes this file, or some of this folder's
+    let touched = |path: &str| {
+        let under = format!("{path}/");
+        let first = in_order.partition_point(|c| *c < under.as_str());
+        in_order.binary_search(&path).is_ok() || in_order.get(first).is_some_and(|c| c.starts_with(&under))
+    };
     let config = touched(forgust_assay::CONFIG_FILE);
-    // all of a block's files in `map` are among those it changes
-    let whole = |map: &RepoMap, b: &MapBlock| {
-        b.files > 0 && changed.iter().filter(|c| block_of(map, c).is_some_and(|x| x.id == b.id)).count() >= b.files
+    // how many files it changes of each block no manifest tells
+    let count = |map: &ShownMap| {
+        let mut files: HashMap<String, usize> = HashMap::new();
+        for b in changed.iter().filter_map(|c| map.block_of(c)).filter(|b| b.kind == MapKind::Code) {
+            *files.entry(b.id.clone()).or_default() += 1;
+        }
+        files
     };
     // a block is the merge request's when it changes one of its manifests, or assay.toml says it;
     // one no manifest tells, when it brings it or takes it away whole
-    let its_block = |map: &RepoMap, b: &MapBlock| {
+    let its_block = |files: &HashMap<String, usize>, b: &MapBlock| {
         b.manifests.iter().any(|m| touched(&m.path))
             || ((b.configured || b.manifests.is_empty()) && config)
-            || (b.kind == MapKind::Code && whole(map, b))
+            || files.get(&b.id).is_some_and(|n| *n >= b.files)
     };
     let its_link = |via: &str| touched(via);
     let key = |l: &MapLink| (l.from.clone(), l.to.clone(), l.kind);
+    let (in_base, in_head) = (count(base), count(head));
+    let (base, head) = (&base.map, &head.map);
+    let by_id = |map: &RepoMap| -> HashMap<String, usize> { map.blocks.iter().enumerate().map(|(i, b)| (b.id.clone(), i)).collect() };
+    let (before, after) = (by_id(base), by_id(head));
     let mut out = MapChanges::default();
     for b in &head.blocks {
-        match base.blocks.iter().find(|x| x.id == b.id) {
-            None if its_block(head, b) => out.blocks_added.push(b.clone()),
-            Some(before) if its_block(head, b) && (before.kind != b.kind || before.role != b.role) => {
+        match before.get(&b.id).map(|i| &base.blocks[*i]) {
+            None if its_block(&in_head, b) => out.blocks_added.push(b.clone()),
+            Some(before) if (before.kind != b.kind || before.role != b.role) && its_block(&in_head, b) => {
                 out.blocks_changed.push(BlockChange { block: b.clone(), kind_before: before.kind, role_before: before.role })
             }
             _ => {}
         }
     }
-    out.blocks_removed = base.blocks.iter().filter(|b| !head.blocks.iter().any(|x| x.id == b.id) && its_block(base, b)).cloned().collect();
+    out.blocks_removed = base.blocks.iter().filter(|b| !after.contains_key(&b.id) && its_block(&in_base, b)).cloned().collect();
     let base_links: HashSet<_> = base.links.iter().map(key).collect();
     let head_links: HashSet<_> = head.links.iter().map(key).collect();
     out.links_added = head.links.iter().filter(|l| !base_links.contains(&key(l)) && its_link(&l.via)).cloned().collect();
@@ -755,7 +772,7 @@ pub async fn mr_blocks(
         // two engines' (after an upgrade, until both are made again) do not cut the same: what
         // differs is not the merge request's
         Some(base) if base.map.commit != map.map.commit && base.engine == map.engine => {
-            Some(MapChanges { contracts, migrations, ..map_changes(&base.map, &map.map, &changed) })
+            Some(MapChanges { contracts, migrations, ..map_changes(base, &map, &changed) })
         }
         _ => (!contracts.is_empty() || !migrations.is_empty()).then(|| MapChanges { contracts, migrations, ..MapChanges::default() }),
     };
@@ -1598,7 +1615,7 @@ async fn present(state: &AppState, p: &Project, row: &db::Map, report: svc::repo
     };
     let Some(map) = report.map else {
         out.config_error.get_or_insert_with(|| "no map".to_string());
-        return ShownMap { map: out, taken: row.created_at, engine: row.engine, left_out: excludes, base: report.base };
+        return ShownMap::new(out, row, excludes, report.base);
     };
     let accounts = accounts(state, &map).await;
     let mut reviewed = if reviewed {
@@ -1620,7 +1637,7 @@ async fn present(state: &AppState, p: &Project, row: &db::Map, report: svc::repo
     out.unassigned = map.unassigned.files;
     out.unassigned_sample = map.unassigned.sample;
     out.warnings = map.warnings;
-    ShownMap { map: out, taken: row.created_at, engine: row.engine, left_out: excludes, base: report.base }
+    ShownMap::new(out, row, excludes, report.base)
 }
 
 /// The accounts of the people found, by verified email (lowercased). Best effort.
@@ -1936,8 +1953,7 @@ pub(super) mod tests {
 
     /// A map of these blocks, as the pages read it.
     pub fn a_map(blocks: Vec<MapBlock>) -> ShownMap {
-        let left_out = forgust_assay::Patterns::new::<&str>([]).unwrap();
-        ShownMap { map: map(blocks, Vec::new()), taken: Utc::now(), engine: forgust_assay::ENGINE, left_out, base: None }
+        map(blocks, Vec::new())
     }
 
     fn block(id: &str, kind: MapKind, manifest: &str) -> MapBlock {
@@ -1967,8 +1983,19 @@ pub(super) mod tests {
         MapLink { from: from.to_string(), to: to.to_string(), kind: MapLinkKind::Uses, inferred: false, via: via.to_string() }
     }
 
-    fn map(blocks: Vec<MapBlock>, links: Vec<MapLink>) -> RepoMap {
-        RepoMap {
+    fn map(blocks: Vec<MapBlock>, links: Vec<MapLink>) -> ShownMap {
+        let row = db::Map {
+            id: 1,
+            project_id: 1,
+            merge_request_id: None,
+            git_ref: "main".to_string(),
+            sha: "a".repeat(40),
+            state: "ready".to_string(),
+            error: None,
+            created_at: Utc::now(),
+            engine: forgust_assay::ENGINE,
+        };
+        let map = RepoMap {
             commit: String::new(),
             git_ref: String::new(),
             blocks,
@@ -1979,7 +2006,23 @@ pub(super) mod tests {
             config_error: None,
             config_file: true,
             days: 365,
-        }
+        };
+        ShownMap::new(map, &row, forgust_assay::Patterns::new(["vendor/"]).unwrap(), None)
+    }
+
+    #[test]
+    fn a_path_is_in_the_block_of_its_deepest_root() {
+        let at = |root: &str| a_block(root, root, &[]);
+        let whole = a_map(vec![at("."), at("web"), at("web/packages/sdk"), at("web/Dockerfile")]);
+        let of = |path: &str| whole.block_of(path).map(|b| b.id.as_str());
+        assert_eq!(
+            [of("web/src/app.ts"), of("web/packages"), of("web/packages/sdk/a.ts")],
+            [Some("web"), Some("web"), Some("web/packages/sdk")]
+        );
+        assert_eq!([of("web/Dockerfile"), of("website/a.ts"), of(".")], [Some("web/Dockerfile"), Some("."), Some(".")]);
+        assert_eq!([of("web/vendor/a.js"), of("vendor")], [None, None], "left out of every block");
+        let parts = a_map(vec![at("web")]);
+        assert!(parts.block_of("README.md").is_none() && parts.block_of(".").is_none());
     }
 
     /// A description's start: its first paragraph of words, on a line, cut on a word.
@@ -2056,7 +2099,9 @@ pub(super) mod tests {
         };
         let base = map(vec![folder("gone", 1), folder("left", 2)], Vec::new());
         let head = map(vec![folder("mobile", 2), folder("app", 3)], Vec::new());
-        let changed = ["mobile/a.swift", "mobile/b.swift", "app/one.java", "gone/a.php", "left/a.rb"].map(str::to_string);
+        let changed =
+            ["mobile/a.swift", "mobile/b.swift", "app/one.java", "app/vendor/a.java", "app/vendor/b.java", "gone/a.php", "left/a.rb"]
+                .map(str::to_string);
         let c = map_changes(&base, &head, &changed);
         let ids = |bs: &[MapBlock]| bs.iter().map(|b| b.id.clone()).collect::<Vec<_>>();
         assert_eq!(ids(&c.blocks_added), ["mobile"], "app was there, smaller");

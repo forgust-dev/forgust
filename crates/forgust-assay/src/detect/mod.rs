@@ -19,6 +19,7 @@ mod python;
 mod terraform;
 
 use std::collections::{HashMap, HashSet};
+use std::rc::Rc;
 
 use serde_json::Value;
 
@@ -98,10 +99,10 @@ pub(crate) enum To {
     /// The same, but of the Cargo packages only those a build names (`cargo build -p x`,
     /// `--bin y`): the others are copied for the workspace to resolve, or as what the one
     /// built uses.
-    Built { path: String, names: Vec<String> },
+    Built { path: String, names: Rc<[String]> },
     /// All there is around the folder `dir` (an image's `COPY . .`, its Dockerfile in `docker/`):
     /// the block it is in, and the Cargo packages the build names.
-    Around { dir: String, names: Vec<String> },
+    Around { dir: String, names: Rc<[String]> },
     /// The draft of this key (an image), else what this folder holds (compose `build`: its
     /// Dockerfile, else its context).
     Image { image: String, context: String },
@@ -138,6 +139,8 @@ pub(crate) struct Ctx<'a> {
     /// The text of the files [`reads`] picks out.
     texts: &'a HashMap<String, String>,
     set: HashSet<&'a str>,
+    /// In order: a folder's follow each other.
+    sorted: Vec<&'a str>,
     pub drafts: Vec<Draft>,
     /// The packages that are part of another block, by its key: what names them reaches it.
     pub parts: Vec<(Draft, String)>,
@@ -148,11 +151,14 @@ pub(crate) struct Ctx<'a> {
 
 impl<'a> Ctx<'a> {
     fn new(name: &'a str, files: &'a [String], texts: &'a HashMap<String, String>) -> Self {
+        let mut sorted: Vec<&str> = files.iter().map(String::as_str).collect();
+        sorted.sort_unstable();
         Self {
             name,
             files,
             texts,
             set: files.iter().map(String::as_str).collect(),
+            sorted,
             drafts: Vec::new(),
             parts: Vec::new(),
             pending: Vec::new(),
@@ -191,7 +197,9 @@ impl<'a> Ctx<'a> {
 
     /// Whether some file is at `path` or under it.
     pub fn any_at(&self, path: &str) -> bool {
-        path == "." || self.exists(path) || self.files.iter().any(|f| crate::model::holds(path, f))
+        let under = format!("{path}/");
+        let first = self.sorted.partition_point(|f| *f < under.as_str());
+        path == "." || self.exists(path) || self.sorted.get(first).is_some_and(|f| f.starts_with(&under))
     }
 
     /// A file's text; one that could not be read is a warning.

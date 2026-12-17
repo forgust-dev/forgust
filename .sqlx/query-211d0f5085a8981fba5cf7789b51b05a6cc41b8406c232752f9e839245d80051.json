@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "UPDATE smart_view_maps SET started_at = now()\n          WHERE id = $1 AND (state = 'pending' OR (state = 'ready' AND engine < $2))\n          RETURNING id, project_id, merge_request_id, git_ref, sha, state, error, created_at, engine",
+  "query": "UPDATE smart_view_maps SET started_at = now(), tried = $2\n          WHERE id = $1 AND (state = 'pending' OR (state = 'ready' AND engine < $2))\n          RETURNING id, project_id, merge_request_id, git_ref, sha, state, error, created_at, engine",
   "describe": {
     "columns": [
       {
@@ -121,5 +121,5 @@
       false
     ]
   },
-  "hash": "c4ece27bdb0547c8e79048de702393e40068b1fb30e272b23be77a7fff05e46e"
+  "hash": "211d0f5085a8981fba5cf7789b51b05a6cc41b8406c232752f9e839245d80051"
 }

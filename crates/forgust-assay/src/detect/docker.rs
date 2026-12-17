@@ -1,6 +1,9 @@
 //! Docker: a Dockerfile is a block (the file, and the .dockerignore beside it), linked to the
 //! blocks whose files it copies into the image.
 
+use std::collections::{HashMap, HashSet};
+use std::rc::Rc;
+
 use super::{Ctx, Draft, To, dir_of, file_name, join, literal_prefix, slug};
 use crate::model::{Certainty, Kind, LinkKind, depth, holds};
 
@@ -20,7 +23,12 @@ pub(super) fn key(path: &str) -> String {
     format!("docker:{path}")
 }
 
+/// The folders an image may be built from: its Dockerfile's, and as many above.
+const ABOVE: usize = 16;
+
 pub(super) fn detect(cx: &mut Ctx) {
+    // each Cargo package's name, by its block's key
+    let crates: HashMap<String, String> = cx.drafts.iter().filter_map(|d| Some((d.key.clone(), d.package.clone()?))).collect();
     let found: Vec<&str> = cx.files.iter().map(String::as_str).filter(|f| is_dockerfile(file_name(f))).collect();
     for path in found {
         let dir = dir_of(path);
@@ -57,34 +65,35 @@ pub(super) fn detect(cx: &mut Ctx) {
         let runs = || steps.iter().filter(|(i, _)| i == "RUN").map(|(_, args)| args);
         let mut built: Vec<String> = runs().flat_map(|args| cargo_targets(args, &["-p", "--package", "--bin"])).collect();
         for path in runs().flat_map(|args| cargo_targets(args, &["--path"])) {
-            let key = format!("rust:{}", join(".", &path));
-            built.extend(cx.drafts.iter().find(|d| d.key == key).and_then(|d| d.package.clone()));
+            built.extend(crates.get(&format!("rust:{}", join(".", &path))).cloned());
         }
-        let copied: Vec<String> = steps.iter().flat_map(|(instruction, args)| sources(instruction, args)).collect();
+        let built: Rc<[String]> = built.into();
+        let mut seen = HashSet::new();
+        let copied = steps.iter().flat_map(|(instruction, args)| sources(instruction, args)).filter(|src| seen.insert(src.clone()));
         // where each is: in the Dockerfile's folder, else the nearest above that has it
-        let above: Vec<String> = std::iter::successors(Some(dir.clone()), |d| (d != ".").then(|| dir_of(d))).collect();
-        let place = |src: &str| {
-            let at = literal_prefix(src);
-            (above.iter().enumerate()).map(|(up, from)| (up, join(from, &at))).find(|(_, path)| cx.any_at(path))
+        let above: Vec<String> = std::iter::successors(Some(dir.clone()), |d| (d != ".").then(|| dir_of(d))).take(ABOVE).collect();
+        let place = |src: String| {
+            let at = literal_prefix(&src);
+            let found = (above.iter().enumerate()).map(|(up, from)| (up, join(from, &at))).find(|(_, path)| cx.any_at(path));
+            (src, at, found)
         };
+        let copied: Vec<_> = copied.map(place).collect();
         // the folder it is built from, which its Dockerfile does not say: one above, when some of
         // what it names is only there; naming nothing (`COPY . .`), a folder of images (`docker/`)
         // or a tool's (`.devcontainer`) is built from above too
         let whole = |src: &str| matches!(src.trim_matches(['.', '/']), "" | "*");
-        let named = copied.iter().filter(|src| !whole(src) && !literal_prefix(src).is_empty());
-        let from_above = match named.filter_map(|src| place(src)).map(|(up, _)| up).max() {
+        let named = copied.iter().filter(|(src, at, _)| !whole(src) && !at.is_empty());
+        let from_above = match named.filter_map(|(.., found)| found.as_ref()).map(|(up, _)| *up).max() {
             Some(up) => up > 0,
             None => dir != "." && ["docker", "."].iter().any(|start| file_name(&dir).starts_with(start)),
         };
-        let found: Vec<To> = (copied.iter())
-            .filter_map(|src| match place(src) {
-                _ if from_above && whole(src) => Some(To::Around { dir: dir.clone(), names: built.clone() }),
-                Some((_, path)) if built.is_empty() => Some(To::Within(path)),
-                Some((_, path)) => Some(To::Built { path, names: built.clone() }),
-                None => None,
-            })
-            .collect();
-        for to in found {
+        for (src, _, found) in copied {
+            let to = match found {
+                _ if from_above && whole(&src) => To::Around { dir: dir.clone(), names: built.clone() },
+                Some((_, path)) if built.is_empty() => To::Within(path),
+                Some((_, path)) => To::Built { path, names: built.clone() },
+                None => continue,
+            };
             cx.link(&key, to, LinkKind::Builds, Certainty::Declared, path);
         }
     }
