@@ -455,9 +455,11 @@ fn refusal(c: &Caller, d: &Def) -> Option<&'static str> {
         Some("this token is read-only: a token with the `api` scope can change things")
     } else if is_code(d.name) && !c.code_mode {
         Some("code mode is off: an administrator can turn it on (Admin, Settings)")
-    } else if is_code(d.name) && !c.read_api() {
+    } else if is_code(d.name) && !c.code_api() {
         // search_api alone would find endpoints the token cannot call
-        Some("code mode calls /api/v1 as you: it needs a token with the read_api or api scope (an mcp token keeps to the other tools)")
+        Some(
+            "code mode calls /api/v1 as you: it needs a token with the read_api or api scope, or an OAuth client connected since code mode came (connect it again)",
+        )
     } else {
         None
     }
@@ -470,7 +472,8 @@ pub fn list(c: &Caller) -> Vec<Value> {
         .filter(|d| refusal(c, d).is_none() && (is_code(d.name) || !c.code_only))
         .map(|d| {
             // execute_api changes things when the token may (DELETE too)
-            let api_writes = d.name == "execute_api" && c.api();
+            // (an OAuth client's when the person let it make changes)
+            let api_writes = d.name == "execute_api" && c.write();
             json!({
                 "name": d.name, "title": d.title, "description": d.description, "inputSchema": d.schema, "outputSchema": output_schema(d.name),
                 "annotations": { "title": d.title, "readOnlyHint": !(d.write || api_writes), "destructiveHint": api_writes, "openWorldHint": false },

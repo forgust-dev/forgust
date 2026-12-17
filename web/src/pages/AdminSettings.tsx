@@ -222,8 +222,8 @@ function InstanceSections({ s }: { s: S["InstanceSettings"] }) {
               </SettingSwitch>
               <Note>
                 Assistants find endpoints with <code>search_api</code> and run scripts that call the API with <code>execute_api</code>, in a sandbox on this server
-                (<code>/api/v4/mcp?tools=code</code> lists only those two). They need a token with the <code>read_api</code> or <code>api</code> scope: clients
-                signed in with OAuth keep to the other tools.
+                (<code>/api/v4/mcp?tools=code</code> lists only those two). Clients signed in with OAuth read through the API and, once allowed to, change issues, merge
+                requests, commits, pipelines and releases, never settings, members or credentials; one connected before code mode connects again to get it.
               </Note>
             </>
           )}
