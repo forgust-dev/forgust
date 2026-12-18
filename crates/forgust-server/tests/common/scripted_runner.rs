@@ -327,6 +327,26 @@ pub fn step_agent() -> std::path::PathBuf {
     target.join(triple).join("debug/forgust-runner-agent")
 }
 
+/// The `forgust-runner` binary, built here (or `FORGUST_TEST_RUNNER`'s), to
+/// run on its own: in a container of an image of this host's distribution
+/// (it links its C library).
+pub fn runner_binary() -> std::path::PathBuf {
+    if let Some(p) = std::env::var_os("FORGUST_TEST_RUNNER") {
+        return p.into();
+    }
+    let root = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..");
+    // a target dir of its own: the one of this `cargo test` is locked
+    let target = root.join("target/runner-test");
+    let status = std::process::Command::new(env!("CARGO"))
+        .current_dir(&root)
+        .args(["build", "-q", "-p", "forgust-runner", "--bin", "forgust-runner", "--target-dir"])
+        .arg(&target)
+        .status()
+        .unwrap();
+    assert!(status.success(), "building the runner");
+    target.join("debug/forgust-runner")
+}
+
 /// The real Forgust runner with its Docker executor (the engine of
 /// `DOCKER_HOST`), on the host's network so jobs reach the test's server;
 /// stops when dropped. Only with `FORGUST_TEST_DOCKER` set.
