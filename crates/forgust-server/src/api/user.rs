@@ -1021,8 +1021,9 @@ pub async fn starred(State(state): State<AppState>, SignedIn(u, p): SignedIn) ->
 const MY_STATE_LIMIT: i64 = 100;
 
 /// How your projects are doing, as on their own pages (open merge requests, the
-/// default branch's latest pipeline): one request for the projects page, not two
-/// for each project. Those whose code you may not read are left out.
+/// default branch's CI, failing while one of its jobs failed at its last run there):
+/// one request for the projects page, not two for each project. Those whose code you
+/// may not read are left out.
 #[utoipa::path(get, path = "/api/v1/user/project_states", responses((status = 200, body = [forgust_db::projects::ProjectState])), tag = "user")]
 pub async fn my_project_states(
     State(state): State<AppState>,
@@ -1030,9 +1031,8 @@ pub async fn my_project_states(
 ) -> ApiResult<Json<Vec<forgust_db::projects::ProjectState>>> {
     let rows = forgust_db::projects::for_user(&state.db, u.id, "", MY_STATE_LIMIT, 0).await?;
     let open = rows.iter().map(|(x, _)| x).filter(|x| !x.archived());
-    let ids: Vec<_> =
-        crate::auth::authz::readable(&state, &p, crate::auth::authz::ProjectAction::ReadCode, open).await?.iter().map(|x| x.id).collect();
-    Ok(Json(forgust_db::projects::states(&state.db, &ids).await?))
+    let readable = crate::auth::authz::readable(&state, &p, crate::auth::authz::ProjectAction::ReadCode, open).await?;
+    Ok(Json(super::broken::project_states(&state, &readable).await?))
 }
 
 /// User picker for member dialogs.

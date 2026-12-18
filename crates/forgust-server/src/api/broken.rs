@@ -10,7 +10,7 @@ use axum::extract::{Path, State};
 use chrono::{DateTime, Duration, Utc};
 use forgust_db::ci::{self as cidb, JobFailure, LastJob};
 use forgust_db::people::{self as pdb, UserBrief};
-use forgust_db::projects::Project;
+use forgust_db::projects::{self as projects_db, Project, ProjectState};
 use forgust_db::smart_view as db;
 use futures::{StreamExt, stream};
 use serde::Serialize;
@@ -209,6 +209,65 @@ async fn failed_now(state: &AppState, p: &Project) -> ApiResult<Vec<LastJob>> {
     let newest = cidb::newest_commit(&state.db, p.id, &head.git_ref, false).await?;
     let (sha, taken) = newest.filter(|(_, at)| *at > head.created_at).unwrap_or((head.sha, head.created_at));
     failing_at(state, p, &sha, &head.git_ref, taken).await
+}
+
+/// How these projects are doing, beside them in a list and on their Overview: their open merge
+/// requests, and their default branch's CI. It fails while one of its jobs failed at its last run
+/// there, as the Smart View says a part is broken, though a newer pipeline passed without running it
+/// (another workflow's, or its files did not change): the newest pipeline where one did is told.
+/// Else its newest commit's pipelines say it together, one per workflow: one still running is
+/// told, not a newer one that passed.
+pub(crate) async fn project_states(state: &AppState, projects: &[&Project]) -> ApiResult<Vec<ProjectState>> {
+    let ids: Vec<i64> = projects.iter().map(|p| p.id).collect();
+    let (open, newest, may) = tokio::try_join!(
+        projects_db::open_merge_requests(&state.db, &ids),
+        cidb::branch_pipelines(&state.db, &ids),
+        cidb::may_fail_on_default_branch(&state.db, &ids)
+    )?;
+    let mut states: Vec<ProjectState> = open
+        .into_iter()
+        .map(|(id, open)| {
+            let told = cidb::told(newest.iter().filter(|p| p.project_id == id).map(|p| (p, p.id, p.status.as_str())));
+            ProjectState {
+                project_id: id,
+                open_merge_requests: open,
+                pipeline_iid: told.map(|(p, _)| p.iid),
+                pipeline_status: told.map(|(_, status)| status.to_string()),
+                pipeline_ref: told.map(|(p, _)| p.git_ref.clone()),
+                pipeline_created_at: told.map(|(p, _)| p.created_at),
+            }
+        })
+        .collect();
+    let may: Vec<&Project> = projects.iter().copied().filter(|p| may.contains(&p.id)).collect();
+    let reads: Vec<_> = may.iter().map(|p| failing_now(state, p)).collect();
+    let found: Vec<_> = stream::iter(reads).buffered(PROJECTS_AT_ONCE).collect().await;
+    for (p, found) in may.iter().zip(found) {
+        match found {
+            Ok(Some((branch, job))) => {
+                if let Some(s) = states.iter_mut().find(|s| s.project_id == p.id) {
+                    s.pipeline_iid = Some(job.pipeline_iid);
+                    s.pipeline_status = Some("failed".into());
+                    s.pipeline_ref = Some(branch);
+                    s.pipeline_created_at = Some(job.pipeline_created_at);
+                }
+            }
+            Ok(None) => {}
+            // one that cannot be read is as its newest commit's pipelines say
+            Err(ApiError::Internal(e)) => {
+                tracing::warn!(project = p.id, error = %format!("{e:#}"), "what fails on its default branch could not be read")
+            }
+            Err(_) => {}
+        }
+    }
+    Ok(states)
+}
+
+/// The default branch and the newest of its jobs that fail now, when one does.
+async fn failing_now(state: &AppState, p: &Project) -> ApiResult<Option<(String, LastJob)>> {
+    let branch = p.default_branch.as_deref().unwrap_or("main");
+    let Some((sha, _)) = cidb::newest_commit(&state.db, p.id, branch, false).await? else { return Ok(None) };
+    let jobs = failing_at(state, p, &sha, branch, Utc::now()).await?;
+    Ok(jobs.into_iter().next().map(|j| (branch.to_string(), j)))
 }
 
 /// The jobs of a pipeline that failed and still fail: the last run of each on its branch (or its tag)

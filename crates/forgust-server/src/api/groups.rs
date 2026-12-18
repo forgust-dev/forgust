@@ -236,8 +236,9 @@ pub async fn projects(State(state): State<AppState>, Viewer(p): Viewer, Path(id)
 const STATE_LIMIT: usize = 20;
 
 /// How the group's projects are doing, as on their own pages (open merge
-/// requests, the default branch's latest pipeline): one request for the list,
-/// not two for each project. Those whose code the viewer may not read are left out.
+/// requests, the default branch's CI, failing while one of its jobs failed at its
+/// last run there): one request for the list, not two for each project. Those whose
+/// code the viewer may not read are left out.
 #[utoipa::path(get, path = "/api/v1/groups/{id}/project_states", responses((status = 200, body = [forgust_db::projects::ProjectState])), tag = "groups")]
 pub async fn project_states(
     State(state): State<AppState>,
@@ -248,9 +249,8 @@ pub async fn project_states(
     let list = forgust_db::projects::in_namespace_visible(&state.db, ns.id, p.direct_user().map(|u| u.id), p.is_admin(), p.sees_internal())
         .await?;
     let open = list.iter().filter(|x| !x.archived()).take(STATE_LIMIT);
-    let ids: Vec<_> =
-        crate::auth::authz::readable(&state, &p, crate::auth::authz::ProjectAction::ReadCode, open).await?.iter().map(|x| x.id).collect();
-    Ok(Json(forgust_db::projects::states(&state.db, &ids).await?))
+    let readable = crate::auth::authz::readable(&state, &p, crate::auth::authz::ProjectAction::ReadCode, open).await?;
+    Ok(Json(super::broken::project_states(&state, &readable).await?))
 }
 
 /// The group's direct members, highest role first (signed-in users who may see the group).

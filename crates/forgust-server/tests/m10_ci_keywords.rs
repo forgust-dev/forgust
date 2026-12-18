@@ -648,6 +648,118 @@ async fn your_project_states_come_in_one_request(pool: sqlx::PgPool) {
     assert_eq!(stranger.ok_get("/api/v1/user/project_states").await, json!([]));
 }
 
+/// A default branch fails while one of its jobs failed at its last run there, as the Smart View
+/// says its part is broken: a newer pipeline that did not run it (another workflow's, or its files
+/// did not change) does not mend it, and the pipeline told is the one where it failed, in a list of
+/// projects and on the project's own page alike. Else its newest commit's pipelines tell it
+/// together: one still running, not a newer one that passed. Once the job passes, or its workflow
+/// has it no more, the newest tells.
+#[sqlx::test(migrator = "forgust_db::MIGRATOR")]
+async fn a_branch_fails_while_a_job_failed_at_its_last_run(pool: sqlx::PgPool) {
+    const SCAN: &str = ".forgust/workflows/scan.yml";
+    let jobs = |worker: bool| {
+        let worker = if worker { "  worker:\n    paths: [\"worker/**\"]\n    steps: [{ run: make worker }]\n" } else { "" };
+        workflow(&format!("  api:\n    paths: [\"api/**\"]\n    steps: [{{ run: make api }}]\n{worker}"))
+    };
+    let files = [
+        (CI_FILE, jobs(true)),
+        (SCAN, workflow("  scan:\n    paths: [\"docs/**\"]\n    steps: [{ run: scan }]\n")),
+        ("api/main.go", "package main\n".into()),
+        ("worker/main.go", "package main\n".into()),
+        ("docs/index.md", "# Docs\n".into()),
+    ];
+    let files: Vec<(&str, &str)> = files.iter().map(|(p, c)| (*p, c.as_str())).collect();
+    let mut fx = fixture(pool, &files).await;
+    let url = fx.srv.http_url("olivia", REPO);
+    let own = format!("/api/v1/projects/{}/state", fx.project);
+    // every page says the same: (pipeline, status, ref)
+    async fn told(fx: &Fx, own: &str) -> Value {
+        let mine = fx.owner.ok_get("/api/v1/user/project_states").await;
+        let group = fx.owner.ok_get("/api/v1/groups/acme%2Fplatform/project_states").await;
+        let page = fx.owner.ok_get(own).await;
+        let one = |s: &Value| json!([s["pipeline_iid"], s["pipeline_status"], s["pipeline_ref"]]);
+        assert_eq!((one(&mine[0]), one(&group[0])), (one(&page), one(&page)), "{mine} {group} {page}");
+        one(&page)
+    }
+    // runs the jobs that wait (the runner, once connected, takes them at once), failing those named;
+    // the one named `hold` is kept running, given back
+    async fn run(fx: &mut Fx, failing: &[&str], hold: Option<&str>) -> Option<RunningJob> {
+        let waiting: i64 = sqlx::query_scalar(
+            "SELECT count(*) FROM ci_builds b JOIN ci_pipelines p ON p.id = b.pipeline_id
+              WHERE p.project_id = $1 AND b.status IN ('pending', 'running')",
+        )
+        .bind(fx.project)
+        .fetch_one(&fx.srv.state.db)
+        .await
+        .unwrap();
+        let mut held = None;
+        for _ in 0..waiting {
+            let job = fx.next().await;
+            let name = job.job.name.clone();
+            if Some(name.as_str()) == hold {
+                held = Some(job);
+                continue;
+            }
+            job.complete(&fx.srv, &[], if failing.contains(&name.as_str()) { Outcome::Failed } else { Outcome::Success }).await;
+        }
+        wait_jobs(&fx.srv.state).await;
+        held
+    }
+    // the newest pipeline of a workflow
+    async fn newest(fx: &Fx, file: &str) -> i64 {
+        let list = fx.owner.ok_get(&format!("/api/v1/projects/{}/pipelines?per_page=50", fx.project)).await;
+        let found = list.as_array().unwrap().iter().find(|p| p["workflow_file"] == file);
+        found.unwrap_or_else(|| panic!("no pipeline of {file}: {list}"))["iid"].as_i64().unwrap()
+    }
+    async fn push(fx: &Fx, url: &str, changes: &[(&str, &str)]) {
+        for (path, content) in changes {
+            commit_file(&fx.work, path, content, path).await;
+        }
+        must(git(&fx.work, &["push", "-q", url, "main"]).await);
+        wait_jobs(&fx.srv.state).await;
+    }
+
+    // the first push runs both workflows: the worker's job fails, the scan, newer, passes
+    run(&mut fx, &["worker"], None).await;
+    let (ci, scan) = (newest(&fx, CI_FILE).await, newest(&fx, SCAN).await);
+    assert!(scan > ci, "{ci} {scan}");
+    assert_eq!(told(&fx, &own).await, json!([ci, "failed", "main"]));
+    assert_eq!(fx.owner.ok_get(&own).await["pipeline_created_at"], pipeline(&fx, ci).await["created_at"]);
+    // a change to the API alone runs its job alone, which passes; one to the docs, the scan alone:
+    // the branch still fails, told by the pipeline where the worker's job did
+    push(&fx, &url, &[("api/main.go", "package main // 2\n")]).await;
+    let api = newest(&fx, CI_FILE).await;
+    assert_eq!(pipeline(&fx, api).await["jobs"].as_array().unwrap().len(), 1);
+    run(&mut fx, &[], None).await;
+    push(&fx, &url, &[("docs/index.md", "# Docs, again\n")]).await;
+    run(&mut fx, &[], None).await;
+    assert!(newest(&fx, SCAN).await > api);
+    assert_eq!(told(&fx, &own).await, json!([ci, "failed", "main"]));
+
+    // the worker mended, its job still running while the scan passes: still going, told by the
+    // workflow that runs, then the newest once both passed
+    push(&fx, &url, &[("worker/main.go", "package main // fixed\n"), ("docs/index.md", "# Docs, fixed\n")]).await;
+    let worker = run(&mut fx, &[], Some("worker")).await.expect("the worker's job");
+    let (ci, scan) = (newest(&fx, CI_FILE).await, newest(&fx, SCAN).await);
+    assert_eq!(told(&fx, &own).await, json!([ci, "running", "main"]));
+    worker.complete(&fx.srv, &[], Outcome::Success).await;
+    wait_jobs(&fx.srv.state).await;
+    assert_eq!(told(&fx, &own).await, json!([ci.max(scan), "success", "main"]));
+
+    // it fails again, then its workflow has it no more: its last run says nothing any more
+    push(&fx, &url, &[("worker/main.go", "package main // again\n")]).await;
+    run(&mut fx, &["worker"], None).await;
+    let again = newest(&fx, CI_FILE).await;
+    assert_eq!(told(&fx, &own).await, json!([again, "failed", "main"]));
+    push(&fx, &url, &[(CI_FILE, &jobs(false)), ("api/main.go", "package main // 3\n")]).await;
+    run(&mut fx, &[], None).await;
+    assert_eq!(told(&fx, &own).await, json!([newest(&fx, CI_FILE).await, "success", "main"]));
+
+    // who may not read the code learns nothing of it
+    let stranger = fx.srv.user("stranger", false).await;
+    assert_eq!(stranger.get(&own).await.0, 404);
+}
+
 /// Blocking someone cancels the jobs they started: no runner gets one (their
 /// variables and tokens with it), and none is left holding a resource group.
 #[sqlx::test(migrator = "forgust_db::MIGRATOR")]

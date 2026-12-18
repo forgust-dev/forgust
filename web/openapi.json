@@ -2455,7 +2455,7 @@
         "tags": [
           "groups"
         ],
-        "summary": "How the group's projects are doing, as on their own pages (open merge\nrequests, the default branch's latest pipeline): one request for the list,\nnot two for each project. Those whose code the viewer may not read are left out.",
+        "summary": "How the group's projects are doing, as on their own pages (open merge\nrequests, the default branch's CI, failing while one of its jobs failed at its\nlast run there): one request for the list, not two for each project. Those whose\ncode the viewer may not read are left out.",
         "operationId": "project_states",
         "responses": {
           "200": {
@@ -8501,6 +8501,26 @@
         }
       }
     },
+    "/api/v1/projects/{id}/state": {
+      "get": {
+        "tags": [
+          "projects"
+        ],
+        "summary": "How the project is doing, as its line in a list of projects says: its open merge requests, and\nits default branch's CI, failing while one of its jobs failed at its last run there (anyone who\ncan read the code).",
+        "operationId": "project_state",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProjectState"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/projects/{id}/storage": {
       "get": {
         "tags": [
@@ -9654,7 +9674,7 @@
         "tags": [
           "user"
         ],
-        "summary": "How your projects are doing, as on their own pages (open merge requests, the\ndefault branch's latest pipeline): one request for the projects page, not two\nfor each project. Those whose code you may not read are left out.",
+        "summary": "How your projects are doing, as on their own pages (open merge requests, the\ndefault branch's CI, failing while one of its jobs failed at its last run there):\none request for the projects page, not two for each project. Those whose code you\nmay not read are left out.",
         "operationId": "my_project_states",
         "responses": {
           "200": {
@@ -22751,7 +22771,7 @@
       },
       "ProjectState": {
         "type": "object",
-        "description": "How a project is doing, for a list of them: its open merge requests and the\nlatest pipeline of its default branch (not Forgust's own runs).",
+        "description": "How a project is doing, for a list of them and its Overview: its open merge requests and its\ndefault branch's CI, told by one of its pipelines (not Forgust's own runs; the server tells it).",
         "required": [
           "project_id",
           "open_merge_requests"
@@ -22760,6 +22780,13 @@
           "open_merge_requests": {
             "type": "integer",
             "format": "int64"
+          },
+          "pipeline_created_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
           },
           "pipeline_iid": {
             "type": [
@@ -22778,7 +22805,8 @@
             "type": [
               "string",
               "null"
-            ]
+            ],
+            "description": "The branch's: `failed` while one of its jobs failed at its last run there (the pipeline\ntold may have more to run), else what its newest commit's pipelines say together."
           },
           "project_id": {
             "type": "integer",
