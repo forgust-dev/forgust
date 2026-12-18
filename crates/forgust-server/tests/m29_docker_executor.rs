@@ -1480,8 +1480,7 @@ async fn jobs_start_in_warm_containers(pool: sqlx::PgPool) {
         (!ids.is_empty()).then_some(ids)
     };
     let made = eventually("a warm container", Duration::from_secs(60), warm).await;
-    let (_, which) = engine(&["ps", "-a", "--filter", "label=dev.forgust.warm", "--format", "{{.Names}} {{.Labels}} {{.Status}}"]).await;
-    assert_eq!(made.lines().count(), 1, "one job ran at once: one ahead, not {which}");
+    assert_eq!(made.lines().count(), 1, "one job ran at once: one ahead, not {made}");
 
     commit_file(&work, "README", "2\n", "second").await;
     must(git(&work, &["push", "-q", &url, "main"]).await);
@@ -1557,37 +1556,31 @@ async fn the_shell_executor_runs_jobs_as_its_user(pool: sqlx::PgPool) {
     cfg.cache.dir = Some("/var/cache/forgust-runner".into());
     cfg.save(&cfg_path).unwrap();
     let image = env_or("FORGUST_TEST_GIT_IMAGE", "buildpack-deps:trixie-scm");
-    let mounts = |name: &str| {
-        vec![
-            "run".to_owned(),
-            "--name".into(),
-            name.to_owned(),
-            "--network".into(),
-            "host".into(),
-            "-v".into(),
-            format!("{}:/etc/forgust-runner:ro", dir.path().display()),
-            "-v".into(),
-            format!("{}:/opt/forgust/forgust-runner:ro", runner_bin.display()),
-            "-v".into(),
-            format!("{}:/opt/forgust/forgust-runner-agent:ro", agent.display()),
-        ]
-    };
     let start = "useradd --system --create-home --shell /usr/sbin/nologin forgust-ci && exec /opt/forgust/forgust-runner --config /etc/forgust-runner/config.toml run";
+    // the runner in a container named `name`, root, its files read-only, `extra` before the image
+    let run = |name: &str, extra: &[&str]| {
+        let mut args: Vec<String> = vec!["run".into(), "--name".into(), name.into(), "--network".into(), "host".into()];
+        for (from, to) in [
+            (dir.path(), "/etc/forgust-runner"),
+            (&runner_bin, "/opt/forgust/forgust-runner"),
+            (&agent, "/opt/forgust/forgust-runner-agent"),
+        ] {
+            args.extend(["-v".into(), format!("{}:{to}:ro", from.display())]);
+        }
+        args.extend(extra.iter().map(|s| s.to_string()));
+        args.extend([image.clone(), "sh".into(), "-c".into(), start.into()]);
+        args
+    };
+    let engine_with = |args: Vec<String>| async move { engine(&args.iter().map(String::as_str).collect::<Vec<_>>()).await };
 
     // root as the job user: refused before it connects
     let refused = format!("forgust-test-shell-refused-{runner_id}");
-    let _refused = Container(refused.clone());
-    let mut args = mounts(&refused);
-    args.extend(["-e".into(), "FORGUST_RUNNER_SHELL__USER=root".into(), image.clone(), "sh".into(), "-c".into(), start.into()]);
-    let (ok, out) = engine(&args.iter().map(String::as_str).collect::<Vec<_>>()).await;
+    let (ok, out) = engine_with(run(&refused, &["--rm", "-e", "FORGUST_RUNNER_SHELL__USER=root"])).await;
     assert!(!ok && out.contains("is root"), "{out}");
 
     let name = format!("forgust-test-shell-{runner_id}");
     let _container = Container(name.clone());
-    let mut args = mounts(&name);
-    args.splice(1..1, ["-d".to_owned()]);
-    args.extend([image.clone(), "sh".into(), "-c".into(), start.into()]);
-    let (ok, out) = engine(&args.iter().map(String::as_str).collect::<Vec<_>>()).await;
+    let (ok, out) = engine_with(run(&name, &["-d"])).await;
     assert!(ok, "{out}");
     eventually("the runner to connect", Duration::from_secs(30), || async {
         srv.state.forgust_runners.is_connected(runner_id).then_some(())

@@ -1333,8 +1333,7 @@ jobs:
     assert_eq!((other.status.as_str(), other.runner_id), ("pending", None));
     // and its page says why: its tagged runner has no Docker
     let page = owner.ok_get(&format!("/api/v1/projects/{project}/jobs/{}", other.id)).await;
-    let why = page["pending_reason"].as_str().unwrap_or_default();
-    assert!(why.contains("only run jobs without an image") && why.contains("needs Docker"), "{page}");
+    assert_eq!(page["pending_reason"], "no_image_executor", "{page}");
 
     runner.stop().await;
 }

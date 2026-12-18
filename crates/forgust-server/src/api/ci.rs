@@ -780,7 +780,7 @@ pub struct JobDetail {
     /// Why a pending job waits, when no runner could take it now (no runner
     /// with its tags, none of its kind, none online); null when it waits
     /// for a free slot, or isn't pending.
-    pub pending_reason: Option<String>,
+    pub pending_reason: Option<crate::ci::waiting::PendingReason>,
 }
 
 /// A function from a registry, an action from a git repository, or a Docker

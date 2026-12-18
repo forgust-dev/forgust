@@ -526,15 +526,16 @@ export function JobPage({ ctx, jobId }: { ctx: Ctx; jobId: number }) {
                   <div className="alert">This is a delayed job: it starts {new Date(j.scheduled_at).toLocaleString()} ({timeUntil(j.scheduled_at)}).</div>
                 )}
                 {j.status === "waiting_for_resource" && <div className="alert">Waiting for another job of its resource group to finish.</div>}
-                {j.status === "pending" && j.pending_reason && (
-                  <div className="alert warn">
-                    {withCode(j.pending_reason)} See <Link to={`${ctx.web}/-/settings/ci_cd`}>CI/CD settings</Link>.
-                  </div>
-                )}
-                {j.status === "pending" && !j.pending_reason && (
-                  <div className="alert">
-                    Waiting for a runner{j.builtin ? <>: Forgust&apos;s own jobs run on the instance&apos;s runners</> : null}.{" "}
-                    Make sure one with tags {j.tags.length ? j.tags.map((t) => `"${t}"`).join(", ") : "(none)"} is online in{" "}
+                {j.status === "pending" && (
+                  <div className={j.pending_reason ? "alert warn" : "alert"}>
+                    {j.pending_reason ? (
+                      <>{whyPending(j.pending_reason, j.tags)} See </>
+                    ) : (
+                      <>
+                        Waiting for a runner{j.builtin ? <>: Forgust&apos;s own jobs run on the instance&apos;s runners</> : null}.{" "}
+                        Make sure one with tags {j.tags.length ? j.tags.map((t) => `"${t}"`).join(", ") : "(none)"} is online in{" "}
+                      </>
+                    )}
                     <Link to={`${ctx.web}/-/settings/ci_cd`}>CI/CD settings</Link>.
                   </div>
                 )}
@@ -578,7 +579,29 @@ function CoverageReport({ r }: { r: S["CoverageReportInfo"] }) {
   );
 }
 
-/** A sentence of the server's, its `quoted` parts as code. */
-function withCode(text: string) {
-  return text.split("`").map((part, i) => (i % 2 ? <code key={i}>{part}</code> : part));
+/** Why no runner takes a pending job, in words: the server's reason, with the job's tags. */
+function whyPending(reason: NonNullable<S["JobDetail"]["pending_reason"]>, tags: string[]) {
+  const named = tags.map((t, i) => (
+    <span key={t}>
+      {i > 0 && ", "}
+      <code>{t}</code>
+    </span>
+  ));
+  switch (reason) {
+    case "no_tags":
+      return <>No runner of this project has the tags {named}.</>;
+    case "untagged_not_taken":
+      return <>No runner of this project takes jobs without tags.</>;
+    case "no_host_executor":
+      return (
+        <>
+          It has no image: it runs on a host runner&apos;s shell, and no runner with its tags has one (<code>[shell]</code> in a
+          runner&apos;s config).
+        </>
+      );
+    case "no_image_executor":
+      return <>Its runners with these tags only run jobs without an image, on their host&apos;s shell: one needs Docker for its image.</>;
+    case "offline":
+      return <>The runners that can take it are offline or paused.</>;
+  }
 }

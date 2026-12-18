@@ -8744,12 +8744,7 @@ export interface components {
             can_run: boolean;
             coverage_report?: components["schemas"]["CoverageReportInfo"] | null;
             image?: string | null;
-            /**
-             * @description Why a pending job waits, when no runner could take it now (no runner
-             *     with its tags, none of its kind, none online); null when it waits
-             *     for a free slot, or isn't pending.
-             */
-            pending_reason?: string | null;
+            pending_reason?: components["schemas"]["PendingReason"] | null;
             /** @description Where its time went, as its runner reported (empty before it ran). */
             phases: components["schemas"]["PhaseDto"][];
             /** Format: int64 */
@@ -10187,6 +10182,11 @@ export interface components {
         PendingLogin: {
             challenge: string;
         };
+        /**
+         * @description Why no runner takes a pending job now; the job's tags say which.
+         * @enum {string}
+         */
+        PendingReason: "no_tags" | "untagged_not_taken" | "no_host_executor" | "no_image_executor" | "offline";
         Person: {
             email: string;
             name: string;

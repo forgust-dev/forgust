@@ -4,111 +4,93 @@
 //! say when one could take it: it waits for a free slot.
 
 use forgust_db::ci::ScopedRunner;
+use serde::Serialize;
+use utoipa::ToSchema;
 
 use crate::state::AppState;
 
-/// A runner as [`why`] weighs it.
-#[derive(Debug, Clone)]
-pub struct Candidate {
-    pub tags: Vec<String>,
-    pub run_untagged: bool,
-    /// Whether it runs jobs with an image, and jobs without one; None for
-    /// each until it connected once (it may well).
-    pub runs_images: Option<bool>,
-    pub runs_host: Option<bool>,
-    /// Connected, and not paused.
-    pub available: bool,
+/// Why no runner takes a pending job now; the job's tags say which.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum PendingReason {
+    /// No runner in its scope has all its tags.
+    NoTags,
+    /// It has no tags, and no runner in its scope takes untagged jobs.
+    UntaggedNotTaken,
+    /// It has no image, and no runner with its tags has a host's (shell) executor.
+    NoHostExecutor,
+    /// It has an image, and its runners with its tags only run jobs without one.
+    NoImageExecutor,
+    /// The runners that can take it are offline or paused.
+    Offline,
 }
 
 /// Why a job with `tags` (`host`: without an image) waits, among
-/// `runners`; None when one of them could take it now.
-pub fn why(runners: &[Candidate], tags: &[String], host: bool) -> Option<String> {
-    let tagged: Vec<&Candidate> =
-        runners.iter().filter(|r| tags.iter().all(|t| r.tags.contains(t)) && (r.run_untagged || !tags.is_empty())).collect();
+/// `runners` (each with whether it's connected and not paused); None when
+/// one of them could take it now. One that never connected may well.
+pub fn why(runners: &[(ScopedRunner, bool)], tags: &[String], host: bool) -> Option<PendingReason> {
+    let tagged: Vec<&(ScopedRunner, bool)> = runners.iter().filter(|(r, _)| r.has_tags(tags)).collect();
     if tagged.is_empty() {
-        return Some(match tags.is_empty() {
-            true => "No runner of this project takes jobs without tags.".to_owned(),
-            false => format!("No runner of this project has the tags {}.", quoted(tags)),
-        });
+        return Some(if tags.is_empty() { PendingReason::UntaggedNotTaken } else { PendingReason::NoTags });
     }
-    let kind = |r: &&Candidate| if host { r.runs_host } else { r.runs_images }.unwrap_or(true);
-    let fit: Vec<&Candidate> = tagged.into_iter().filter(kind).collect();
+    let fit: Vec<&&(ScopedRunner, bool)> = tagged.iter().filter(|(r, _)| r.runs(host).unwrap_or(true)).collect();
     if fit.is_empty() {
-        return Some(match host {
-            true => {
-                "It has no image: it runs on a host runner's shell, and no runner with its tags has one (`[shell]` in a runner's config)."
-                    .to_owned()
-            }
-            false => "Its runners with these tags only run jobs without an image (on their host's shell): one needs Docker for its image."
-                .to_owned(),
-        });
+        return Some(if host { PendingReason::NoHostExecutor } else { PendingReason::NoImageExecutor });
     }
-    if !fit.iter().any(|r| r.available) {
-        return Some("The runners that can take it are offline or paused.".to_owned());
+    if !fit.iter().any(|(_, available)| *available) {
+        return Some(PendingReason::Offline);
     }
     None
 }
 
-fn quoted(tags: &[String]) -> String {
-    tags.iter().map(|t| format!("`{t}`")).collect::<Vec<_>>().join(", ")
-}
-
 /// [`why`] for `build` (`host`: it has no image), from the runners in its scope.
-pub async fn reason(state: &AppState, build: &forgust_db::ci::Build, host: bool) -> anyhow::Result<Option<String>> {
-    let runners = forgust_db::ci::runners_in_scope(&state.db, build.id).await?;
-    let candidates: Vec<Candidate> = runners.iter().map(|r| candidate(state, r)).collect();
-    Ok(why(&candidates, &build.tags, host))
-}
-
-fn candidate(state: &AppState, r: &ScopedRunner) -> Candidate {
-    use forgust_runner_protocol::message::ExecutorKind;
-    let kinds: Vec<ExecutorKind> = r.executors.iter().filter_map(|e| serde_json::from_value(e.get("kind")?.clone()).ok()).collect();
-    let known = !r.executors.is_empty();
-    Candidate {
-        tags: r.tags.clone(),
-        run_untagged: r.run_untagged,
-        runs_images: known.then(|| kinds.iter().any(|k| k.runs_images())),
-        runs_host: known.then(|| kinds.iter().any(|k| !k.runs_images())),
-        available: !r.paused && state.forgust_runners.is_connected(r.id),
-    }
+pub async fn reason(state: &AppState, build: &forgust_db::ci::Build, host: bool) -> anyhow::Result<Option<PendingReason>> {
+    let (_, runners) = forgust_db::ci::runners_in_scope(&state.db, build.id).await?;
+    let runners: Vec<(ScopedRunner, bool)> = runners
+        .into_iter()
+        .map(|r| {
+            let available = !r.paused && state.forgust_runners.is_connected(r.id);
+            (r, available)
+        })
+        .collect();
+    Ok(why(&runners, &build.tags, host))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    fn runner(tags: &[&str], images: bool, host: bool, available: bool) -> Candidate {
-        Candidate {
+    fn runner(tags: &[&str], images: Option<bool>, host: Option<bool>, available: bool) -> (ScopedRunner, bool) {
+        let r = ScopedRunner {
+            id: 1,
+            paused: false,
             tags: tags.iter().map(|t| t.to_string()).collect(),
             run_untagged: true,
-            runs_images: Some(images),
-            runs_host: Some(host),
-            available,
-        }
+            runs_images: images,
+            runs_host: host,
+        };
+        (r, available)
     }
 
     #[test]
     fn a_pending_job_says_what_it_lacks() {
         let bench = vec!["bench".to_string()];
-        let docker = runner(&["docker"], true, false, true);
-        assert_eq!(why(std::slice::from_ref(&docker), &bench, true).unwrap(), "No runner of this project has the tags `bench`.");
-        // the tags, but not the executor: each kind its own words
-        let docker_bench = runner(&["bench"], true, false, true);
-        assert!(why(std::slice::from_ref(&docker_bench), &bench, true).unwrap().contains("no runner with its tags has one (`[shell]`"));
-        let shell_bench = runner(&["bench"], false, true, true);
-        assert!(why(std::slice::from_ref(&shell_bench), &bench, false).unwrap().contains("one needs Docker for its image"));
+        let docker = runner(&["docker"], Some(true), Some(false), true);
+        assert_eq!(why(std::slice::from_ref(&docker), &bench, true), Some(PendingReason::NoTags));
+        // the tags, but not the executor: each kind its own reason
+        let docker_bench = runner(&["bench"], Some(true), Some(false), true);
+        assert_eq!(why(std::slice::from_ref(&docker_bench), &bench, true), Some(PendingReason::NoHostExecutor));
+        let shell_bench = runner(&["bench"], Some(false), Some(true), true);
+        assert_eq!(why(std::slice::from_ref(&shell_bench), &bench, false), Some(PendingReason::NoImageExecutor));
         // the right one, offline
-        assert_eq!(
-            why(&[runner(&["bench"], false, true, false)], &bench, true).unwrap(),
-            "The runners that can take it are offline or paused."
-        );
+        assert_eq!(why(&[runner(&["bench"], Some(false), Some(true), false)], &bench, true), Some(PendingReason::Offline));
         // one could take it: it waits for a free slot, nothing to say
         assert_eq!(why(&[docker_bench, shell_bench], &bench, true), None);
         // never connected: its executors are unknown, so it may well
-        let unknown = Candidate { runs_images: None, runs_host: None, ..runner(&["bench"], false, false, true) };
-        assert_eq!(why(&[unknown], &bench, true), None);
+        assert_eq!(why(&[runner(&["bench"], None, None, true)], &bench, true), None);
         // untagged jobs need a runner that takes them
-        let strict = Candidate { run_untagged: false, ..docker };
-        assert_eq!(why(&[strict], &[], false).unwrap(), "No runner of this project takes jobs without tags.");
+        let (mut strict, up) = docker;
+        strict.run_untagged = false;
+        assert_eq!(why(&[(strict, up)], &[], false), Some(PendingReason::UntaggedNotTaken));
     }
 }

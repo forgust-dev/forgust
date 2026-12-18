@@ -1,0 +1,102 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT b.tags AS job_tags, b.host AS job_host, r.id AS \"id?\", r.paused AS \"paused?\", r.tags AS \"tags?\",\n                  r.run_untagged AS \"run_untagged?\",\n                  jsonb_path_exists(m.executors, '$[*] ? (@.kind != \"host\")') AS \"runs_images?\",\n                  m.executors @> '[{\"kind\": \"host\"}]' AS \"runs_host?\"\n           FROM ci_builds b JOIN ci_pipelines pl ON pl.id = b.pipeline_id JOIN projects p ON p.id = b.project_id\n           JOIN namespaces n ON n.id = p.namespace_id LEFT JOIN ci_project_settings s ON s.project_id = p.id\n           LEFT JOIN ci_runners r ON r.public_key IS NOT NULL\n             AND CASE r.kind\n                   WHEN 'instance' THEN coalesce(s.instance_runners_enabled, true) OR is_system_source(pl.source)\n                   WHEN 'group' THEN r.group_id = ANY (n.traversal_ids) AND NOT is_system_source(pl.source)\n                   ELSE r.project_id = b.project_id AND NOT is_system_source(pl.source)\n                 END\n             AND (NOT r.protected_only OR pl.protected)\n           LEFT JOIN ci_runner_machines m ON m.runner_id = r.id\n           WHERE b.id = $1",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "job_tags",
+        "type_info": "TextArray",
+        "origin": {
+          "Table": {
+            "table": "ci_builds",
+            "name": "tags"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "job_host",
+        "type_info": "Bool",
+        "origin": {
+          "Table": {
+            "table": "ci_builds",
+            "name": "host"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "id?",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "ci_runners",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "paused?",
+        "type_info": "Bool",
+        "origin": {
+          "Table": {
+            "table": "ci_runners",
+            "name": "paused"
+          }
+        }
+      },
+      {
+        "ordinal": 4,
+        "name": "tags?",
+        "type_info": "TextArray",
+        "origin": {
+          "Table": {
+            "table": "ci_runners",
+            "name": "tags"
+          }
+        }
+      },
+      {
+        "ordinal": 5,
+        "name": "run_untagged?",
+        "type_info": "Bool",
+        "origin": {
+          "Table": {
+            "table": "ci_runners",
+            "name": "run_untagged"
+          }
+        }
+      },
+      {
+        "ordinal": 6,
+        "name": "runs_images?",
+        "type_info": "Bool",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 7,
+        "name": "runs_host?",
+        "type_info": "Bool",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Int8"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      true,
+      true,
+      true,
+      true,
+      null,
+      null
+    ]
+  },
+  "hash": "f9c1b94e62ee610c6dd2d76d156a42e39fa6b52feb14d3be771eacff3682337e"
+}

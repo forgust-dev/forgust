@@ -17952,11 +17952,15 @@
                 ]
               },
               "pending_reason": {
-                "type": [
-                  "string",
-                  "null"
-                ],
-                "description": "Why a pending job waits, when no runner could take it now (no runner\nwith its tags, none of its kind, none online); null when it waits\nfor a free slot, or isn't pending."
+                "oneOf": [
+                  {
+                    "$ref": "#/components/schemas/PendingReason",
+                    "description": "Why a pending job waits, when no runner could take it now (no runner\nwith its tags, none of its kind, none online); null when it waits\nfor a free slot, or isn't pending."
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
               },
               "phases": {
                 "type": "array",
@@ -22103,6 +22107,17 @@
             "type": "string"
           }
         }
+      },
+      "PendingReason": {
+        "type": "string",
+        "description": "Why no runner takes a pending job now; the job's tags say which.",
+        "enum": [
+          "no_tags",
+          "untagged_not_taken",
+          "no_host_executor",
+          "no_image_executor",
+          "offline"
+        ]
       },
       "Person": {
         "type": "object",
