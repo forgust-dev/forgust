@@ -3991,8 +3991,8 @@ kbd {
   }
   /* on a phone, in one column: what waits on you, how to install it (in the order of the page,
      the first of the side cards), where the project is, whether it lives and what it is (before
-     a README that can be long), the code and the README, then the languages, which come late,
-     where they push nothing down */
+     a README that can be long), the code (or its main parts) and the README, then the languages,
+     which come late, where they push nothing down */
   .repo-layout.overview {
     display: flex;
     flex-direction: column;
@@ -4013,6 +4013,7 @@ kbd {
     order: 3;
   }
   .overview .code-glance,
+  .overview .parts-card,
   .overview .readme {
     order: 4;
   }
@@ -12481,6 +12482,510 @@ button.block-chip {
     max-height: 62vh;
     border-radius: var(--radius-lg) var(--radius-lg) 0 0;
     box-shadow: var(--shadow-pop);
+  }
+}
+/* the main parts (parts.tsx): the biggest parts as cards, an arrow from each to what it needs, what
+   the code runs with under them; where their columns have no room (a phone), one under the other,
+   the broken first */
+.smart-view > .list-head .list-sub {
+  max-width: 860px;
+  color: var(--text);
+  font-size: 15px;
+  line-height: 1.45;
+  text-wrap: pretty;
+}
+.parts-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px 14px;
+}
+.parts-bar > .grow {
+  flex: 1;
+}
+.parts-bar .tab-count {
+  margin-left: 6px;
+}
+.parts-key {
+  display: inline-flex;
+  align-items: center;
+  gap: 18px;
+  color: var(--text-muted);
+  font-size: 13px;
+  white-space: nowrap;
+}
+.parts-key > span {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+}
+.parts-key i {
+  display: inline-block;
+  width: 14px;
+  height: 11px;
+  border: 1.6px solid var(--text-faint);
+  border-radius: 3.5px;
+}
+.parts-key svg {
+  color: var(--text-faint);
+}
+.parts-key-face {
+  display: inline-grid;
+  place-items: center;
+  width: 20px;
+  height: 20px;
+  border-radius: 50%;
+  background: var(--chip-bg);
+}
+.parts-stage {
+  position: relative;
+  padding: 30px 26px 26px;
+}
+.parts-lines {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  overflow: visible;
+  pointer-events: none;
+}
+.parts-lines path {
+  fill: none;
+  stroke: color-mix(in srgb, var(--text-faint) 62%, var(--bg-subtle));
+  stroke-width: 1.75;
+}
+.parts-lines .head {
+  fill: color-mix(in srgb, var(--text-faint) 80%, var(--bg-subtle));
+  stroke: none;
+}
+.parts-lines .lit path {
+  stroke: var(--text);
+  stroke-width: 2;
+}
+.parts-lines .lit .head {
+  fill: var(--text);
+  stroke: none;
+}
+.parts-lines .dim {
+  opacity: 0.35;
+}
+.parts-cols {
+  position: relative;
+  display: flex;
+  justify-content: center;
+  align-items: stretch;
+  gap: 52px;
+}
+.parts-col {
+  display: flex;
+  flex: 0 1 280px;
+  flex-direction: column;
+  justify-content: center;
+  gap: 22px;
+  min-width: 0;
+}
+.parts-list {
+  display: grid;
+  gap: 18px;
+}
+.part-card {
+  position: relative;
+  display: block;
+  width: 100%;
+  padding: 0;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  background: var(--bg);
+  box-shadow: var(--shadow);
+  color: var(--text);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.part-card:hover {
+  border-color: var(--border-strong);
+}
+.part-card:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+.part-top {
+  display: grid;
+  grid-template-columns: 38px minmax(0, 1fr);
+  gap: 0 12px;
+  align-items: center;
+  padding: 12px 14px;
+}
+.part-words {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+.part-name {
+  overflow: hidden;
+  font-size: 15px;
+  font-weight: 700;
+  line-height: 1.25;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.part-about {
+  display: -webkit-box;
+  margin-top: 2px;
+  overflow: hidden;
+  color: var(--text-muted);
+  font-size: 12.5px;
+  line-height: 1.35;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+}
+.part-faces {
+  position: absolute;
+  top: -11px;
+  right: 12px;
+  display: flex;
+}
+.part-faces .avatar {
+  width: 22px;
+  height: 22px;
+  font-size: 10.5px;
+}
+.part-faces .avatars.overlap .avatar {
+  box-shadow: 0 0 0 2px var(--bg-subtle);
+}
+.part-now {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  padding: 7px 14px;
+  border-top: 1px solid var(--border);
+  border-radius: 0 0 calc(var(--radius-lg) - 1px) calc(var(--radius-lg) - 1px);
+  color: var(--text-muted);
+  font-size: 12.5px;
+}
+.part-now > svg {
+  flex: none;
+}
+.part-open {
+  flex: none;
+  color: var(--ok);
+}
+.part-who {
+  flex: none;
+  margin-left: auto;
+}
+.part-card.bad {
+  border: 2px solid var(--danger);
+  box-shadow: 0 0 0 5px var(--danger-soft), var(--shadow);
+}
+.part-now.bad {
+  padding: 8px 14px;
+  border-top: 0;
+  background: var(--danger);
+  color: var(--on-tone);
+  font-size: 13px;
+  font-weight: 600;
+}
+.part-card.care {
+  border: 2px solid var(--warn);
+}
+.part-now.care {
+  border-top-color: var(--warn-border);
+  background: var(--warn-soft);
+  color: var(--warn);
+  font-weight: 600;
+}
+.part-card.bad > .part-now,
+.part-card.care > .part-now {
+  border-radius: 0 0 8px 8px;
+}
+/* chosen, as a block on the whole map; the others step back */
+.part-card.on {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 1px var(--accent), var(--shadow);
+}
+.part-card.dim {
+  opacity: 0.4;
+}
+.parts-runs {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  align-items: center;
+  gap: 10px 26px;
+  margin-top: 28px;
+  padding-top: 20px;
+  border-top: 1px dashed var(--border-strong);
+}
+.parts-runs.alone {
+  justify-content: flex-start;
+  margin-top: 0;
+  padding-top: 0;
+  border-top: 0;
+}
+.parts-with {
+  color: var(--text-muted);
+  font-size: 13px;
+  font-weight: 500;
+}
+.parts-store {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+}
+.parts-store .block-tile > .smart-mark {
+  width: 30px;
+  height: 30px;
+  padding: 6px;
+  border: 1px solid var(--border);
+  background: var(--bg);
+}
+.parts-store b {
+  display: block;
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 1.2;
+}
+.parts-store small {
+  display: block;
+  color: var(--text-muted);
+  font-size: 11.5px;
+  line-height: 1.2;
+}
+.parts-deploy {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 18px;
+  margin: 0;
+  font-size: 13px;
+}
+.parts-deploy > span:not(.parts-with) {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+}
+.parts-deploy .smart-mark {
+  width: 15px;
+  height: 15px;
+}
+.parts-more {
+  margin: 0;
+  color: var(--text-muted);
+  font-size: 13px;
+}
+.parts-say {
+  margin: 4px 0 0;
+  color: var(--text-muted);
+  font-size: 14px;
+  text-align: center;
+}
+.parts-elsewhere {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  margin: 0;
+  font-size: 13.5px;
+  font-weight: 600;
+}
+.parts-elsewhere > svg {
+  flex: none;
+  margin-top: 2px;
+}
+/* where the columns have no room: the cards on the page, one under the other */
+.parts-frame.listed {
+  overflow: visible;
+  border: 0;
+  background: none;
+}
+.parts-frame.listed .parts-stage {
+  padding: 12px 0 0;
+}
+.parts-frame.listed .parts-runs {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  justify-content: start;
+  margin-top: 22px;
+}
+.parts-frame.listed .parts-with {
+  grid-column: 1 / -1;
+}
+/* a project of a single part: that part, large */
+.part-one {
+  width: 100%;
+  max-width: 760px;
+  margin: 0 auto;
+  padding: 0;
+  overflow: hidden;
+}
+.part-one-head {
+  display: grid;
+  grid-template-columns: 64px minmax(0, 1fr);
+  gap: 0 20px;
+  align-items: center;
+  padding: 26px 28px 22px;
+}
+.part-one-head .block-tile > .smart-mark {
+  width: 64px;
+  height: 64px;
+  padding: 15px;
+  border-radius: 14px;
+}
+.part-one-head h2 {
+  margin: 0;
+  font-size: 26px;
+  line-height: 1.2;
+  overflow-wrap: anywhere;
+}
+.part-one-head p {
+  margin: 4px 0 0;
+  color: var(--text-muted);
+  font-size: 14px;
+}
+.part-facts {
+  display: grid;
+  grid-template-columns: 88px minmax(0, 1fr);
+  gap: 14px 16px;
+  align-items: center;
+  margin: 0;
+  padding: 20px 28px 24px;
+  font-size: 14px;
+}
+.part-facts dt {
+  color: var(--text-muted);
+  font-size: 13px;
+}
+.part-facts dd {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 18px;
+  min-width: 0;
+  margin: 0;
+}
+.part-facts dd > span,
+.part-facts dd > a {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+.part-care {
+  color: var(--warn);
+  font-size: 12.5px;
+  font-weight: 600;
+}
+.part-one + .parts-runs.alone,
+.part-one ~ .parts-deploy {
+  justify-content: center;
+}
+/* the same parts as rows, on the project's Overview */
+.part-rows {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 1px;
+  background: var(--border);
+}
+.part-row {
+  display: grid;
+  grid-template-columns: 34px minmax(0, 1fr) auto;
+  gap: 0 12px;
+  align-items: center;
+  min-width: 0;
+  min-height: 62px;
+  padding: 12px 16px;
+  background: var(--bg);
+}
+.part-row .block-tile > .smart-mark {
+  width: 34px;
+  height: 34px;
+  padding: 8px;
+}
+.part-row .part-name {
+  font-size: 14px;
+}
+.part-link {
+  color: var(--text);
+}
+.part-link:hover {
+  color: var(--accent);
+  text-decoration: none;
+}
+.part-row .part-about {
+  font-size: 13px;
+  -webkit-line-clamp: 1;
+}
+.part-say {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+  font-size: 13px;
+}
+.part-say > svg {
+  flex: none;
+}
+.part-row.bad {
+  grid-column: 1 / -1;
+  background: var(--danger-soft);
+}
+.part-row.bad .part-name {
+  font-size: 15px;
+}
+.part-row.bad .part-say {
+  color: var(--danger);
+  font-weight: 600;
+}
+.part-row.care .part-say {
+  color: var(--warn);
+  font-weight: 600;
+}
+.part-filler {
+  background: var(--bg);
+}
+.part-foot {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 20px;
+  padding: 12px 16px;
+  border-top: 1px solid var(--border);
+  border-radius: 0 0 calc(var(--radius-lg) - 1px) calc(var(--radius-lg) - 1px);
+  background: var(--bg-subtle);
+  color: var(--text-muted);
+  font-size: 13px;
+}
+.part-foot > span {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+}
+.part-foot .smart-mark {
+  width: 16px;
+  height: 16px;
+}
+.part-files,
+.parts-card .card-head > a {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+.part-files {
+  margin-left: auto;
+}
+@media (max-width: 700px) {
+  .part-rows {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .part-filler {
+    display: none;
+  }
+  .smart-view > .list-head .list-sub {
+    display: -webkit-box;
+    overflow: hidden;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
   }
 }
 /* a count in the bar that opens a view of it: the blocks one person knows, the history */

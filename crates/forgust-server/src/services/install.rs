@@ -451,6 +451,21 @@ fn named_first(mut lines: Vec<card::Line>, project: &[&str]) -> Vec<card::Line> 
     lines
 }
 
+/// The texts of `paths` at `commit`, as a card reads them (a symbolic link read as the file it
+/// leads to): one leading nowhere or not there is left out, and all of them when one is over the
+/// bounds a card reads within. What the Smart View's main parts read the npm manifests with.
+pub(crate) async fn texts_at(state: &AppState, repo: i64, commit: &str, paths: &[String]) -> anyhow::Result<HashMap<String, String>> {
+    if paths.is_empty() {
+        return Ok(HashMap::new());
+    }
+    let (blobs, _) = state.storage.tree_blobs(repo, commit, MAX_FILES).await?;
+    let tree: HashMap<&str, &TreeBlob> = blobs.iter().map(|b| (b.path.as_str(), b)).collect();
+    let paths: Vec<&str> = paths.iter().map(String::as_str).collect();
+    let mut budget = MAX_READ_BYTES;
+    let read = contents(state, repo, &tree, &paths, &mut budget).await?.unwrap_or_default();
+    Ok(read.into_iter().filter_map(|(path, b)| Some((path, String::from_utf8_lossy(&b?).into_owned()))).collect())
+}
+
 /// What `paths` hold, a symbolic link read as the file of the tree it leads to (`None`: to
 /// none). `None` when one of them is over [`MAX_FILE_BYTES`], or all of them over what is
 /// left of `budget`.

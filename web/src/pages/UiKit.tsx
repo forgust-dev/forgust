@@ -14,6 +14,7 @@ import * as charts from "../components/charts";
 import { ActivityCard, InstallCard } from "./project/Overview";
 import { BlockFaces, BlockName, ChipName } from "./project/blockMark";
 import { BrokenBand, BrokenCard, type Broken } from "./project/broken";
+import { PartCard, PartsCard, namer, shownParts, type BlocksNow } from "./project/parts";
 import { FolderCard } from "./project/folderBlock";
 import { Ask, MapCard } from "./project/MrSmartCard";
 import { SmartLine, StillRead } from "./project/MrSmartLine";
@@ -131,6 +132,32 @@ const SHOP_BROKEN: Broken[] = [
   { block: SHOP_WORKER, job: "worker-test", job_id: 1, pipeline_iid: 26, at: "2026-11-23T00:00:00Z", tests: 1, first: ["TestRetryBackoff"], ask: { id: 2, username: "dave", name: "Dave Okafor" } },
   { block: SHOP_WEB, job: "web-build", job_id: 2, pipeline_iid: 26, at: "2026-11-23T00:00:00Z", tests: 0, first: [], ask: null },
 ];
+/** The shop's main parts, the biggest first, and what goes on in them: the worker broken, a change
+ *  that may break the storefront, another that changes the API. */
+const SHOP_PARTS: S["MapParts"] = {
+  says: "biggest",
+  parts: [
+    { id: "api", blocks: ["api"], language: "Rust" },
+    { id: "web", blocks: ["web"], language: "TypeScript" },
+    { id: "worker", blocks: ["worker"], language: "Go" },
+  ],
+  smaller: 0,
+  not_counted: false,
+  needs: [{ from: "web", to: "api", kind: "uses", via: "web/package.json" }],
+  runs_with: [{ id: "db", blocks: ["db"], name: "PostgreSQL", what: "Database" }],
+  deployed_with: [],
+};
+const SHOP_PART_BLOCKS = [SHOP_API, SHOP_WEB, SHOP_WORKER, SHOP_DB];
+const SHOP_MRS = [
+  { iid: 14, title: "Pay in three times", author_username: "alice" },
+  { iid: 15, title: "Faster carts", author_username: "bob" },
+] as S["MrListItem"][];
+const SHOP_NOW: BlocksNow = {
+  broken: new Map([["worker", SHOP_BROKEN[0]]]),
+  risks: new Map([["web", [SHOP_MRS[0]]]]),
+  changing: new Map([["api", [SHOP_MRS[1]]]]),
+  open: SHOP_MRS,
+};
 /** A merge request that takes a route away, drops a table, and ties a block to another one. */
 const MR_SMART = readSmart(
   { state: "opened", approvals: [], reviewers: [] },
@@ -490,7 +517,7 @@ export function UiKit() {
         </div>
       </Section>
 
-      <Section title="Blocks of the Smart View" description="A block, wherever a page names one: its logo and its name (BlockName), in a chip where it stands by itself (.block-chip), with the faces of who knows it (BlockFaces). A merge request's page draws what it changes and what that reaches (MapCard): amber may break, deletes or leaves no map, green comes, red goes, grey is fine. Over the Smart View it is one sentence (MrSays), whose chips say the same by their edge and choose their block. When a check sees nothing but the Smart View does, the merge box's ring is whole and amber (Ring, care). One that is broken now says by what, the same everywhere (project/broken.tsx): on the pipeline and the job that broke it, with who to ask (BrokenCard, its logo in a tile, BlockTile); across the card that is about it, in a band (BrokenBand). Elsewhere, a line where it helps: in the list of merge requests (SmartLine), in a diff, under what a file other blocks use loses (StillRead), at the end of a finding (BlockName and BlockFaces); beside the files, what a folder is (FolderCard).">
+      <Section title="Blocks of the Smart View" description="A block, wherever a page names one: its logo and its name (BlockName), in a chip where it stands by itself (.block-chip), with the faces of who knows it (BlockFaces). A merge request's page draws what it changes and what that reaches (MapCard): amber may break, deletes or leaves no map, green comes, red goes, grey is fine. Over the Smart View it is one sentence (MrSays), whose chips say the same by their edge and choose their block. When a check sees nothing but the Smart View does, the merge box's ring is whole and amber (Ring, care). One that is broken now says by what, the same everywhere (project/broken.tsx): on the pipeline and the job that broke it, with who to ask (BrokenCard, its logo in a tile, BlockTile); across the card that is about it, in a band (BrokenBand). Elsewhere, a line where it helps: in the list of merge requests (SmartLine), in a diff, under what a file other blocks use loses (StillRead), at the end of a finding (BlockName and BlockFaces); beside the files, what a folder is (FolderCard). The main parts (project/parts.tsx), the biggest parts of the default branch: on the Smart View's first tab a card each (PartCard), who knows it on its edge, what goes on with it across its bottom, the loudest first (broken in red with who to ask, what a change may break in amber, who is changing it); on the Overview a row each (PartsCard), what is broken across and first.">
         <div className="ui-kit-rows">
           <div className="ui-kit-row">
             <BlockName b={SHOP_API} to="#ui" />
@@ -533,6 +560,18 @@ export function UiKit() {
             <div className="card-body">Whatever the card says of it.</div>
           </div>
           <FolderCard web="#ui" about={{ path: "worker", block: SHOP_WORKER, broken: SHOP_BROKEN[0], needs: { blocks: [SHOP_DB, SHOP_MAIL], more: 0 }, used_by: { blocks: [SHOP_API], more: 0 } }} />
+          <div className="smart-frame parts-frame">
+            <div className="parts-stage">
+              <div className="parts-cols">
+                {shownParts(SHOP_PARTS, SHOP_PART_BLOCKS, SHOP_NOW).map((p) => (
+                  <div className="parts-col" key={p.id}>
+                    <PartCard p={p} on={false} dim={false} who={namer(SHOP_PART_BLOCKS, "dave")} onSelect={() => {}} />
+                  </div>
+                ))}
+              </div>
+            </div>
+          </div>
+          <PartsCard web="#ui" told={SHOP_PARTS} blocks={SHOP_PART_BLOCKS} now={SHOP_NOW} gitRef="main" me="dave" />
           <div className="list rows">
             <div className="item">
               <StateMark look={mrLook("opened")} className="row-icon" />

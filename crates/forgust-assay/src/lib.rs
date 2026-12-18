@@ -26,6 +26,7 @@ pub mod install;
 mod lang;
 mod migrations;
 pub mod model;
+pub mod parts;
 mod people;
 pub mod report;
 mod sql;
