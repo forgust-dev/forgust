@@ -921,9 +921,15 @@ impl Reader {
         let matrix = get(m, "matrix").and_then(|v| self.matrix(v, &join(path, "matrix")));
         let runs_on = get(m, "runs-on").map(|v| self.runs_on(v, &join(path, "runs-on"))).unwrap_or_default();
         let image = get(m, "image").and_then(|v| self.image(v, &join(path, "image")));
-        // a `runs-on` label may stand for an image: the planner knows the instance's
+        // a `runs-on` label may stand for an image (the planner knows the
+        // instance's), or name a host runner, whose shell runs jobs without
+        // one: never a job that just forgot its image
         if get(m, "image").is_none() && defaults.image.is_none() && runs_on.is_empty() && defaults.runs_on.is_empty() {
-            self.err(pos, path, "no image: set `image:` on the job, or `defaults.image` for the workflow");
+            self.err(
+                pos,
+                path,
+                "no image: set `image:` on the job, or `defaults.image` for the workflow (or `runs-on:` tags of a host runner, to run on its shell)",
+            );
         }
         let services = get(m, "services").map(|v| self.services(v, &join(path, "services"))).unwrap_or_default();
         let env = get(m, "env").map(|v| self.env(v, &join(path, "env"))).unwrap_or_default();

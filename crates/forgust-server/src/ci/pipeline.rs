@@ -672,6 +672,7 @@ pub async fn retry_job(state: &AppState, build: &Build, user_id: Option<i64>, tu
             retry_when: &b.retry_when,
             attempt: b.attempt + 1,
             tags: &b.tags,
+            host: planned.image.is_none(),
             timeout_secs: b.timeout_secs,
             user_id,
             resource_group: resource_group.as_deref(),

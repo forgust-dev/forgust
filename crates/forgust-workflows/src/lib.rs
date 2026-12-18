@@ -82,6 +82,6 @@ mod tests {
         let mut names: Vec<&str> = jobs.iter().map(|j| j.name.as_str()).collect();
         names.sort();
         assert_eq!(names.len(), 4, "{names:?}");
-        assert!(jobs.iter().any(|j| j.image.name == "rust:beta"), "{jobs:?}");
+        assert!(jobs.iter().any(|j| j.image.as_ref().is_some_and(|i| i.name == "rust:beta")), "{jobs:?}");
     }
 }

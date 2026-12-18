@@ -6,8 +6,10 @@ Forgust's own (built-in Renovate, security scanning, SBOMs, AI review), on
 instance runners.
 
 One connection per runner (a WebSocket the runner opens, so it needs no
-inbound port). Jobs run in Docker or rootless Podman, with the step agent
-(`forgust-runner-agent`) inside each job's container.
+inbound port). Jobs with an image run in Docker or rootless Podman, with the
+step agent (`forgust-runner-agent`) inside each job's container; jobs
+without one on this host's shell ([Shell executor](#shell-executor)), with
+the same agent. A runner may have both.
 
 ## Install
 
@@ -77,6 +79,12 @@ pull_policy = "if-not-present"   # or "always", "never"
 # memory_mb = 4096          # per job container
 # warm_idle_secs = 600      # containers started ahead for images used this recently; 0 turns that off
 
+[shell]                     # jobs without an image, on this host; off by default
+# slots = 2                 # jobs at once; 0 (the default) turns it off
+# user = "forgust-ci"       # who runs the steps: not root, not the runner's user (required with slots)
+# dir = "builds"            # jobs' directories, next to the config
+# agent = "/usr/local/bin/forgust-runner-agent"       # else next to forgust-runner
+
 [cache]                     # jobs' `cache:`; these are the defaults
 # dir = "cache"             # next to the config
 # max_size_mb = 20480       # with functions and actions; past this, the least recently used go
@@ -113,7 +121,8 @@ names. On Podman, which can't turn that traffic off, every job gets its own.
   job, what its checkout would have), then copies the job's commit into
   the workspace, so the checkout fetches nothing; submodules and LFS files
   are still fetched by the job. A job is seeded only after the forge
-  accepted its token. No job sees a mirror or can write to one. Past
+  accepted its token. No job sees a mirror or can write to one. A fetch
+  that stalls for a minute gives up, and the job fetches by itself. Past
   `mirror_max_size_mb`, the least recently used mirrors go, and so does a
   mirror unused for `mirror_max_age_days`.
 - **Warm containers:** a job without services on the shared network (not
@@ -185,3 +194,36 @@ names. On Podman, which can't turn that traffic off, every job gets its own.
   local actions' images) is removed when it ends. All of it carries the
   `dev.forgust.runner` and `dev.forgust.job` labels, so what a crash left
   behind is removed when the runner starts again.
+
+## Shell executor
+
+For hosts without containers or KVM (most cloud VMs, bench machines):
+jobs without an image (`runs-on:` tags, no `image:`) run on this host.
+**No isolation:** a job's steps can do whatever `[shell] user` can, with
+the host's network. Trusted code only.
+
+- **The runner** runs as root, installed from the release's static
+  binaries (`forgust-runner` and `forgust-runner-agent` side by side), with
+  `[shell] slots` set. It refuses to start the shell executor otherwise,
+  or when `user` is root or its own user: a job could then read the
+  runner's key and caches. `[cache] dir` (caches, functions, actions, git
+  mirrors) is made private to the runner (`0700`): a job reads none of
+  another project's; the Node of `node_dir` stays readable.
+- **The job user** (`useradd --system --create-home forgust-ci`) runs the
+  agent and the steps, with its home and groups, and a plain environment
+  (`PATH`, `HOME`, `USER`, `LANG`) under the job's variables. What the
+  steps need (compilers, tools) is installed on the host for that user.
+- **Per job:** a directory `<dir>/<job id>` owned by that user:
+  `workspace` (the steps' working directory), `tmp` (`TMPDIR`), `out`
+  (the agent's packed transfers). The agent runs in a session of its own;
+  when the job ends, every process left in it is killed (a daemon that
+  called `setsid` escapes), and the directory removed. What a crash left
+  goes when the runner starts again.
+- **Checkout** uses the host's `git`, starting from the runner's mirror as
+  in Docker. Caches, artifacts, functions, composite and JavaScript actions
+  (on the runner's Node, `node_dir`, which the job user must be able to
+  read) work as in a container. **Services** can't be set on such a job,
+  and **Docker actions** fail, saying so.
+- **Routing:** the runner announces its host slots apart from its Docker
+  ones; the server sends it only jobs without an image, and jobs without an
+  image only to runners with a host executor. Its tags pick which jobs.

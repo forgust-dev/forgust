@@ -361,6 +361,47 @@ impl Drop for DockerRunner {
     }
 }
 
+/// The real Forgust runner with only its shell executor (jobs without an
+/// image, on this host), as the test's own user: a real one switches to
+/// `[shell] user`, which takes root. Its files in `dir`; stops when dropped.
+pub struct ShellRunner {
+    stop: Option<oneshot::Sender<()>>,
+    _task: RunnerTask,
+}
+
+impl ShellRunner {
+    pub async fn start(srv: &TestServer, runner_id: i64, token: &str, dir: &std::path::Path) -> ShellRunner {
+        let cfg_path = dir.join("config.toml");
+        let mut cfg = forgust_runner::register::register(&cfg_path, &srv.base, token, None).await.unwrap();
+        cfg.docker.slots = 0;
+        cfg.shell.slots = 2;
+        cfg.shell.agent = Some(tokio::task::spawn_blocking(step_agent).await.unwrap());
+        cfg.save(&cfg_path).unwrap();
+        let cfg = forgust_runner::config::Config::load(&cfg_path).unwrap();
+        let shared = forgust_runner::agent_session::Shared::new(&cfg).unwrap();
+        let shell = forgust_runner::shell::ShellExecutor::as_runner_user_for_tests(&cfg, shared).unwrap();
+        let (stop, _task) = connect(srv, runner_id, cfg, Arc::new(shell)).await;
+        ShellRunner { stop: Some(stop), _task }
+    }
+
+    /// Stop it, and wait until it has.
+    pub async fn stop(mut self) {
+        if let Some(s) = self.stop.take() {
+            let _ = s.send(());
+        }
+        let task = std::mem::replace(&mut self._task, tokio::spawn(async { Ok(()) }));
+        tokio::time::timeout(Duration::from_secs(30), task).await.unwrap().unwrap().unwrap();
+    }
+}
+
+impl Drop for ShellRunner {
+    fn drop(&mut self) {
+        if let Some(s) = self.stop.take() {
+            let _ = s.send(());
+        }
+    }
+}
+
 type RunnerTask = tokio::task::JoinHandle<anyhow::Result<()>>;
 
 /// Run the runner of `cfg` with `executor` until the sender is used, once connected.

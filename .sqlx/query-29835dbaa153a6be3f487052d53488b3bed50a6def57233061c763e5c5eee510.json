@@ -1,0 +1,24 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT EXISTS (\n             SELECT 1 FROM ci_builds b JOIN ci_pipelines pl ON pl.id = b.pipeline_id JOIN projects p ON p.id = b.project_id\n             JOIN namespaces n ON n.id = p.namespace_id LEFT JOIN ci_project_settings s ON s.project_id = p.id\n             JOIN ci_runners r ON r.id <> $2 AND r.public_key IS NOT NULL AND NOT r.paused\n             WHERE b.id = $1\n               AND CASE r.kind\n                     WHEN 'instance' THEN coalesce(s.instance_runners_enabled, true) OR is_system_source(pl.source)\n                     WHEN 'group' THEN r.group_id = ANY (n.traversal_ids) AND NOT is_system_source(pl.source)\n                     ELSE r.project_id = b.project_id AND NOT is_system_source(pl.source)\n                   END\n               AND (NOT r.protected_only OR pl.protected)\n               AND b.tags <@ r.tags\n               AND (r.run_untagged OR cardinality(b.tags) > 0)\n               AND CASE WHEN b.host\n                     THEN EXISTS (SELECT 1 FROM ci_runner_machines m\n                                  WHERE m.runner_id = r.id AND m.executors @> '[{\"kind\": \"host\"}]')\n                     -- a machine that runs images, or none known yet\n                     ELSE NOT EXISTS (SELECT 1 FROM ci_runner_machines m WHERE m.runner_id = r.id AND m.executors IS NOT NULL)\n                          OR EXISTS (SELECT 1 FROM ci_runner_machines m\n                                     WHERE m.runner_id = r.id AND jsonb_path_exists(m.executors, '$[*] ? (@.kind != \"host\")'))\n                   END\n           ) AS \"found!\"",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "found!",
+        "type_info": "Bool",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Int8",
+        "Int8"
+      ]
+    },
+    "nullable": [
+      null
+    ]
+  },
+  "hash": "29835dbaa153a6be3f487052d53488b3bed50a6def57233061c763e5c5eee510"
+}

@@ -14,8 +14,8 @@ use serde_json::{Value, json};
 pub mod scripted_runner;
 #[allow(unused_imports)]
 pub use scripted_runner::{
-    DockerRunner, Outcome, RunningJob, ScriptedRunner, builtin_pipeline_ended, docker_instance_runner, instance_runner, job_settled,
-    project_runner_of, step_agent,
+    DockerRunner, Outcome, RunningJob, ScriptedRunner, ShellRunner, builtin_pipeline_ended, docker_instance_runner, instance_runner,
+    job_settled, project_runner_of, step_agent,
 };
 
 pub struct TestServer {

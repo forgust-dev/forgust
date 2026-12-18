@@ -1480,7 +1480,8 @@ async fn jobs_start_in_warm_containers(pool: sqlx::PgPool) {
         (!ids.is_empty()).then_some(ids)
     };
     let made = eventually("a warm container", Duration::from_secs(60), warm).await;
-    assert_eq!(made.lines().count(), 1, "one job ran at once: one ahead");
+    let (_, which) = engine(&["ps", "-a", "--filter", "label=dev.forgust.warm", "--format", "{{.Names}} {{.Labels}} {{.Status}}"]).await;
+    assert_eq!(made.lines().count(), 1, "one job ran at once: one ahead, not {which}");
 
     commit_file(&work, "README", "2\n", "second").await;
     must(git(&work, &["push", "-q", &url, "main"]).await);

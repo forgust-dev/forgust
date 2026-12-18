@@ -39,7 +39,10 @@ pub struct Job {
     pub token: String,
     /// The runner stops the job after this long.
     pub timeout_secs: u64,
-    pub image: Image,
+    /// The job's image; None for a job without one, which only a host
+    /// executor runs (the server sends it nowhere else).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub image: Option<Image>,
     #[serde(default)]
     pub services: Vec<Service>,
     /// Environment of every step, in order (later entries win).
@@ -616,7 +619,7 @@ mod tests {
             project: ProjectRef { id: 1, path: "acme/app".into() },
             token: "fgjt-secret".into(),
             timeout_secs: 3600,
-            image: Image { name: "rust:1.99".into(), entrypoint: None, credentials: None },
+            image: Some(Image { name: "rust:1.99".into(), entrypoint: None, credentials: None }),
             services: vec![Service {
                 name: "postgres".into(),
                 image: Image { name: "postgres:17".into(), entrypoint: None, credentials: None },

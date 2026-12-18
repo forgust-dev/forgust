@@ -255,6 +255,14 @@ pub enum ExecutorKind {
     Host,
 }
 
+impl ExecutorKind {
+    /// Whether it runs the jobs with an image (all but the host's), else
+    /// those without one.
+    pub fn runs_images(self) -> bool {
+        self != Self::Host
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Welcome {
     pub runner_id: i64,

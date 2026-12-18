@@ -899,7 +899,7 @@ pub async fn show_job(
     let artifacts = cidb::artifacts_of_build(&state.db, b.id).await?.into_iter().filter(|a| a.file_type != "trace").collect();
     let can_run = crate::ci::may_run(&state, &v, &proj, &pipeline.git_ref, pipeline.tag).await?;
     let planned = crate::ci::workflows::planned_job(&b);
-    let image = planned.as_ref().map(|job| job.image.name.clone());
+    let image = planned.as_ref().and_then(|job| job.image.as_ref()).map(|i| i.name.clone());
     let mut job = [JobDto::from(&b)];
     enrich(&state, &mut job, proj.id).await?;
     let [job] = job;

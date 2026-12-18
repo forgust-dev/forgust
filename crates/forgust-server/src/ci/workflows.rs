@@ -587,6 +587,7 @@ async fn insert(
                     retry_when: &crate::ci::pipeline::retry_rules(&job.retry.when, &job.retry.exit_codes),
                     attempt: 1,
                     tags: &job.runs_on,
+                    host: job.image.is_none(),
                     timeout_secs: job.timeout_secs.clamp(60, 30 * 86400) as i32,
                     user_id: t.user_id,
                     resource_group: job.resource_group.as_deref(),
@@ -878,7 +879,9 @@ pub async fn runner_job(
     let own_host = state.cfg.registry.enabled.then(|| crate::registry::host(state));
     let own = own_host.as_deref().map(|h| (h, token));
     job.registry_credentials = registry_credentials(own, docker_auth.as_deref());
-    job.image.credentials = credentials_for(&job.registry_credentials, &job.image.name);
+    if let Some(image) = &mut job.image {
+        image.credentials = credentials_for(&job.registry_credentials, &image.name);
+    }
     for s in &mut job.services {
         s.image.credentials = credentials_for(&job.registry_credentials, &s.image.name);
     }

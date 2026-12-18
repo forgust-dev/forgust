@@ -336,7 +336,7 @@ async fn tags_get_an_sbom_on_their_release(pool: sqlx::PgPool) {
     assert_eq!(job.get("CI_PIPELINE_SOURCE").as_deref(), Some("sbom"));
     assert_eq!(job.get("CI_COMMIT_TAG").as_deref(), Some("v1.0"));
     assert_eq!(job.get("GITLAB_USER_LOGIN"), Some(format!("security-bot-{p}")));
-    assert_eq!(job.job.image.name, "aquasec/trivy:0.57.1");
+    assert_eq!(job.job.image.as_ref().unwrap().name, "aquasec/trivy:0.57.1");
     let script = serde_json::to_string(&job.job.steps).unwrap();
     assert!(script.contains("--format cyclonedx") && script.contains("--format spdx-json"), "{script}");
     finish(&srv, job, Some(sbom_zip(&srv.work_dir("z1"), "v1.0").await)).await;

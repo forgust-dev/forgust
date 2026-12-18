@@ -47,6 +47,7 @@ pub async fn register(config_path: &Path, url: &str, token: &str, name: Option<S
         key_file,
         name,
         docker: Docker::default(),
+        shell: Default::default(),
         cache: Default::default(),
         git: Default::default(),
         node_dir: None,

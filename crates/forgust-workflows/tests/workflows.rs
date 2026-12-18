@@ -131,7 +131,7 @@ fn a_workflow_reads_and_plans() {
     let job = |n: &str| jobs.iter().find(|j| j.name == n).unwrap();
 
     let lint = job("lint");
-    assert_eq!(lint.image.name, "python:3.13-slim");
+    assert_eq!(lint.image.as_ref().unwrap().name, "python:3.13-slim");
     assert_eq!(lint.runs_on, ["linux"]);
     assert_eq!(lint.timeout_secs, 3600);
     assert!(
@@ -143,7 +143,7 @@ fn a_workflow_reads_and_plans() {
     let test = job("test");
     assert_eq!(test.needs, ["lint"]);
     assert_eq!(test.timeout_secs, 1200);
-    assert_eq!(test.image.name, "rust:1.94");
+    assert_eq!(test.image.as_ref().unwrap().name, "rust:1.94");
     let env: Vec<_> = test.env.iter().map(|e| e.name.as_str()).collect();
     assert_eq!(env, ["CARGO_TERM_COLOR", "DATABASE_URL"]);
     let db = &test.services[0];
@@ -886,23 +886,35 @@ fn runs_on_labels_can_stand_for_an_image() {
     c.runs_on_images.insert("ubuntu-latest".into(), "buildpack-deps:noble".into());
     let jobs = plan(&wf, &c).unwrap();
     // the alias picks the image and is no runner tag; other labels stay tags
-    assert_eq!((jobs[0].image.name.as_str(), jobs[0].runs_on.as_slice()), ("buildpack-deps:noble", &["gpu".to_string()][..]));
+    assert_eq!(
+        (jobs[0].image.as_ref().unwrap().name.as_str(), jobs[0].runs_on.as_slice()),
+        ("buildpack-deps:noble", &["gpu".to_string()][..])
+    );
     // with `image:` the alias supplies nothing: it stays a tag, so only a
     // runner that carries it takes the job
-    assert_eq!((jobs[1].image.name.as_str(), jobs[1].runs_on.as_slice()), ("rust", &["ubuntu-latest".to_string()][..]));
+    assert_eq!((jobs[1].image.as_ref().unwrap().name.as_str(), jobs[1].runs_on.as_slice()), ("rust", &["ubuntu-latest".to_string()][..]));
     // only the alias that supplies the image is dropped
     let two = ok("on: push\njobs:\n  t:\n    runs-on: [ubuntu-latest, ubuntu-22.04]\n    steps: [{ run: make }]\n");
     c.runs_on_images.insert("ubuntu-22.04".into(), "buildpack-deps:jammy".into());
     let jobs = plan(&two, &c).unwrap();
-    assert_eq!((jobs[0].image.name.as_str(), jobs[0].runs_on.as_slice()), ("buildpack-deps:noble", &["ubuntu-22.04".to_string()][..]));
-    // without the alias the job has no image
-    let e = plan(&wf, &push("main")).unwrap_err().to_string();
-    assert!(e.contains("no image: set `image:` (this instance maps no `runs-on` label to an image)"), "{e}");
+    assert_eq!(
+        (jobs[0].image.as_ref().unwrap().name.as_str(), jobs[0].runs_on.as_slice()),
+        ("buildpack-deps:noble", &["ubuntu-22.04".to_string()][..])
+    );
+    // without the alias the job has no image: a host runner with all its tags runs it
+    let jobs = plan(&wf, &push("main")).unwrap();
+    assert_eq!((jobs[0].image.as_ref(), jobs[0].runs_on.as_slice()), (None, &["ubuntu-latest".to_string(), "gpu".to_string()][..]));
+    // services need an image
+    let svc = ok("on: push\njobs:\n  t:\n    runs-on: [bench]\n    services: { db: { image: postgres } }\n    steps: [{ run: make }]\n");
     let mut c = push("main");
     c.runs_on_images.insert("ubuntu-24.04".into(), "buildpack-deps:noble".into());
-    let e = plan(&wf, &c).unwrap_err().to_string();
-    assert!(e.contains("or a `runs-on` label this instance maps to one: `ubuntu-24.04`"), "{e}");
-    // nothing at all is still a parse error
+    let e = plan(&svc, &c).unwrap_err().to_string();
+    assert!(e.contains("services need an image: set `image:`, or a `runs-on` label this instance maps to one (`ubuntu-24.04`)"), "{e}");
+    // tags that render empty leave none: an error, not a job for any host runner
+    let empty = ok("on: push\njobs:\n  t:\n    matrix: { os: [''] }\n    runs-on: ['${{ matrix.os }}']\n    steps: [{ run: make }]\n");
+    let e = plan(&empty, &push("main")).unwrap_err().to_string();
+    assert!(e.contains("no image, and no `runs-on` tags of a host runner"), "{e}");
+    // no image and no tags is still a parse error: never a job that forgot its image
     assert!(errs("on: push\njobs:\n  t:\n    steps: [{ run: make }]\n").to_string().contains("no image"));
 }
 

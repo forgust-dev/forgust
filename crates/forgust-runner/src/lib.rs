@@ -3,9 +3,11 @@
 //! - [`register`]: one-time registration, which makes the runner's key.
 //! - [`connection`]: the connection to the server: handshake,
 //!   heartbeats, reconnect with backoff.
-//! - [`executor`]: what runs a job. Docker comes first, then the
-//!   step agent; without one, every job is rejected.
+//! - [`executor`]: what runs a job: [`docker`] for jobs with an image,
+//!   [`shell`] for those without, on this host; both through the step
+//!   agent ([`agent_session`]). Without one, every job is rejected.
 
+pub mod agent_session;
 pub mod config;
 pub mod connection;
 mod context;
@@ -17,7 +19,21 @@ mod mirror;
 pub mod node;
 mod pool;
 pub mod register;
+pub mod shell;
 pub mod transfer;
+
+/// Remove `paths` (folders, what a crash left) on a thread of their own:
+/// start-up needn't wait.
+pub(crate) fn remove_in_background(paths: Vec<std::path::PathBuf>) {
+    if paths.is_empty() {
+        return;
+    }
+    std::thread::spawn(move || {
+        for p in paths {
+            let _ = std::fs::remove_dir_all(p);
+        }
+    });
+}
 
 /// This runner's version, sent in `Hello` and at registration.
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");

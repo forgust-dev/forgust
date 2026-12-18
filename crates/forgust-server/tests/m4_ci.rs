@@ -104,7 +104,7 @@ async fn jobs_end_to_end(pool: sqlx::PgPool) {
     let pipeline_id = build.job.pipeline_id;
     let checkout = build.checkout().expect("a checkout").clone();
     assert_eq!((checkout.sha.as_str(), checkout.git_ref.as_str()), (f.sha.as_str(), "refs/heads/main"));
-    assert!(build.job.image.name.starts_with("alpine:3.20"), "{}", build.job.image.name);
+    assert!(build.job.image.as_ref().unwrap().name.starts_with("alpine:3.20"), "{}", build.job.image.as_ref().unwrap().name);
     assert!(build.masked("CI_JOB_TOKEN"));
     assert_eq!(build.value("CI_PROJECT_PATH"), Some("acme/platform/api"));
     assert_eq!(build.value("CI_COMMIT_BRANCH"), Some("main"));
@@ -887,7 +887,7 @@ async fn job_definitions_are_stored_once(pool: sqlx::PgPool) {
             .iter()
             .any(|s| matches!(&s.kind, StepKind::Run { script, .. } if script.as_plain() == Some("echo $GREETING > out.txt")))
     );
-    assert!(job.job.image.name.starts_with("alpine:3.20"), "{}", job.job.image.name);
+    assert!(job.job.image.as_ref().unwrap().name.starts_with("alpine:3.20"), "{}", job.job.image.as_ref().unwrap().name);
     let id = job.job.id.0;
     job.complete(&f.srv, &[], Outcome::Failed).await;
     // nothing else to run (test and tagged needed build): the runner goes,

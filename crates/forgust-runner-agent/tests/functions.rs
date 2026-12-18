@@ -184,6 +184,7 @@ fn run_with(dir: &Path, mut setup: Setup<'_>) -> Ran {
         node: setup.node.take().map(|d| AgentNode { dir: d.display().to_string(), version: "24.0.0".into() }),
         github_dir: setup.containers.is_some().then(|| github.display().to_string()),
         seeded: false,
+        out_dir: None,
     };
     // one writer, in order: a late answer holds back what comes after it, as one runner's pipe does
     let (tx, rx) = std::sync::mpsc::channel::<Out>();

@@ -116,6 +116,7 @@ Then open **http://localhost:8080**. To run it on a server:
 - Reusable functions (`func.yml`) from the repository or a registry, pinned to their digest
 - GitHub composite, JavaScript and Docker actions (`uses: owner/repo@ref`, `docker://image`) from GitHub, a mirror on the instance or any forge, pinned to a commit or digest; JavaScript ones run on a Node the runner ships, Docker ones beside the job, built by the runner from their Dockerfile
 - Jobs start in containers the runner started ahead for their image, and check out from its mirror of the repository
+- Jobs without an image run on a host runner's shell, for machines without containers
 - Live logs, artifacts, caches, test and coverage reports
 - Schedules, environments and deployments
 - `[skip ci]` in a commit message: no pipeline for its push or merge request

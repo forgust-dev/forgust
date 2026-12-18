@@ -48,22 +48,23 @@ use bollard::query_parameters::{
     RemoveContainerOptions, RemoveImageOptions, RemoveVolumeOptions, StartContainerOptions, StopContainerOptions, UploadToContainerOptions,
     WaitContainerOptions,
 };
-use forgust_runner_protocol::agent::{self, AgentFrame, AgentJob, ContainerImage, ContainerRun, Decoder, FetchKind, FromAgent, ToAgent};
-use forgust_runner_protocol::job::{HealthCheck, Image, Job, Service, Step, StepKind, Transfer};
-use forgust_runner_protocol::message::{ExecutorKind, FailureReason, Outcome, Phase};
+use forgust_runner_protocol::agent::{self, AgentJob, ContainerImage, ContainerRun, ToAgent};
+use forgust_runner_protocol::job::{HealthCheck, Image, Job, Service, StepKind};
+use forgust_runner_protocol::message::{ExecutorKind, FailureReason, Phase};
 use futures::StreamExt;
-use tokio::io::AsyncWriteExt;
 use tracing::{debug, info, warn};
 
+use crate::agent_session::{
+    AgentOut, AgentOutput, CANCEL_GRACE, Failure, Place, Shared, SharedActions, ToStdin, agent_job, bounded, fail, lock, refused,
+    seed_missed, system,
+};
 use crate::config::{self, PullPolicy};
 use crate::context;
 use crate::executor::{Cancel, Executor, JobResult, Log};
 use crate::functions::Functions;
-use crate::mirror::{Mirrors, Seed};
+use crate::mirror::Seed;
 use crate::node::NodeRuntime;
 use crate::pool::Pool;
-use crate::transfer::{JobRef, Outgoing, Transfers};
-use forgust_runner_protocol::job::MAX_FUNCTIONS;
 
 /// The bridge option that turns off traffic between a network's containers.
 const ICC: &str = "com.docker.network.bridge.enable_icc";
@@ -76,8 +77,6 @@ const LABEL_NODE: &str = "dev.forgust.node";
 const LABEL_NODE_RUNNER: &str = "dev.forgust.node.runner";
 /// After a Node volume couldn't be filled, how long jobs run without it.
 const NODE_RETRY: Duration = Duration::from_secs(600);
-/// After a cancel, how long the agent has to run `when: always` steps.
-const CANCEL_GRACE: Duration = Duration::from_secs(30);
 /// A Docker action's container asked to stop: how long after SIGTERM it's killed.
 const STOP_GRACE: i32 = 10;
 /// On an image built from a repository's Docker action: its commit, and the
@@ -110,8 +109,7 @@ struct Inner {
     nano_cpus: Option<i64>,
     /// `memory_mb`, in bytes.
     memory: Option<i64>,
-    transfers: Arc<Transfers>,
-    functions: Arc<Functions>,
+    shared: Shared,
     /// The Node for JavaScript actions, if the runner has one.
     node: Option<NodeRuntime>,
     /// Its volume, as far as this run of the runner knows.
@@ -121,8 +119,6 @@ struct Inner {
     /// How many actions the cache had let go when their images were last
     /// looked at.
     actions_swept: std::sync::atomic::AtomicU64,
-    /// The projects' git mirrors, when the host has `git`.
-    mirrors: Option<Arc<Mirrors>>,
     /// Warm containers, when jobs can have them (`warm_idle_secs`, the
     /// shared network).
     pool: Option<std::sync::Mutex<Pool<Warm>>>,
@@ -187,8 +183,14 @@ fn volume_mount(volume: &str, target: &str, read_only: bool) -> Mount {
 
 impl DockerExecutor {
     /// Connect to the engine, load the agent, and remove what earlier runs of
-    /// this runner left behind.
+    /// this runner left behind; the host's caches, functions and mirrors its own.
     pub async fn connect(cfg: &config::Config) -> Result<Self> {
+        Self::connect_with(cfg, Shared::new(cfg)?).await
+    }
+
+    /// [`DockerExecutor::connect`], with the host's caches, functions and
+    /// mirrors other executors of the runner share.
+    pub async fn connect_with(cfg: &config::Config, shared: Shared) -> Result<Self> {
         let d = &cfg.docker;
         let docker = match &d.host {
             Some(h) if h.starts_with("unix://") => Docker::connect_with_unix(h, 120, bollard::API_DEFAULT_VERSION),
@@ -222,8 +224,6 @@ impl DockerExecutor {
             "Docker executor ready"
         );
         let agent_tar = agent_tar(&agent).context("archiving the step agent")?.into();
-        let transfers = Arc::new(Transfers::new(cfg).context("preparing the cache directory")?);
-        let functions = Arc::new(Functions::new(cfg).context("preparing the functions' directory")?);
         let node = NodeRuntime::find(cfg.node_dir.as_deref()).context("the Node for JavaScript actions")?;
         match &node {
             Some(n) => info!(version = %n.version, dir = %n.dir.display(), "Node for JavaScript actions"),
@@ -238,13 +238,11 @@ impl DockerExecutor {
             agent_tar,
             nano_cpus,
             memory: d.memory_mb.map(|m| (m * 1024 * 1024) as i64),
-            transfers,
-            functions,
+            shared,
             node,
             node_state: Default::default(),
             local_images: Default::default(),
             actions_swept: Default::default(),
-            mirrors: Mirrors::new(cfg).context("preparing the git mirrors' directory")?,
             pool: (d.warm_idle_secs > 0 && d.network_mode.is_none() && !podman)
                 .then(|| std::sync::Mutex::new(Pool::new(Duration::from_secs(d.warm_idle_secs), d.slots as usize))),
             warm_made: Default::default(),
@@ -284,39 +282,6 @@ fn service_container(prefix: &str, s: &Service) -> String {
     format!("{prefix}-svc-{}", sanitize(&s.name))
 }
 
-/// What goes to the step agent's stdin, in order.
-enum ToStdin {
-    Line(ToAgent),
-    /// A piece of a transfer's tar: a `Data` line, then the bytes.
-    Data(bytes::Bytes),
-    /// What a Docker action's container (by id) printed: an `Output` line, then the bytes.
-    Output(u32, bytes::Bytes),
-}
-
-/// Write to the agent's stdin what comes on `rx`, until it closes (which
-/// closes stdin) or the agent is gone.
-async fn stdin_writer(mut input: impl tokio::io::AsyncWrite + Unpin, mut rx: tokio::sync::mpsc::Receiver<ToStdin>) {
-    while let Some(m) = rx.recv().await {
-        let (line, bytes) = match m {
-            ToStdin::Line(l) => (l, None),
-            ToStdin::Data(b) => (ToAgent::Data { len: b.len() }, Some(b)),
-            ToStdin::Output(id, b) => (ToAgent::Output { id, len: b.len() }, Some(b)),
-        };
-        // the line and its bytes in one write
-        let mut buf = serde_json::to_vec(&line).expect("messages serialize");
-        buf.push(b'\n');
-        buf.extend_from_slice(bytes.as_deref().unwrap_or_default());
-        let sent = async {
-            input.write_all(&buf).await?;
-            input.flush().await
-        }
-        .await;
-        if sent.is_err() {
-            break;
-        }
-    }
-}
-
 /// The agent at [`agent::AGENT_PATH`], as an archive to upload.
 fn agent_tar(agent: &[u8]) -> std::io::Result<Vec<u8>> {
     let mut b = tar::Builder::new(Vec::new());
@@ -334,16 +299,15 @@ fn agent_tar(agent: &[u8]) -> std::io::Result<Vec<u8>> {
     b.into_inner()
 }
 
-/// Copy the agent's [`agent::OUT_FILE`] of `container` into `out`, through
+/// Copy the agent's [`agent::OUT_FILE`] of `container` to `tx`, through
 /// the archive API (twenty times what the container's stdout moves): it
 /// comes as a tar holding that one file.
-async fn read_out_file(docker: &Docker, container: &str, out: &Outgoing) -> Result<()> {
+async fn read_out_file(docker: &Docker, container: &str, tx: tokio::sync::mpsc::Sender<bytes::Bytes>) -> Result<()> {
     use bollard::query_parameters::DownloadFromContainerOptions;
     let stream = docker
         .download_from_container(container, Some(DownloadFromContainerOptions { path: agent::OUT_FILE.to_string() }))
         .map(|r| r.map_err(std::io::Error::other));
     let reader = tokio_util::io::SyncIoBridge::new(tokio_util::io::StreamReader::new(stream));
-    let tx = out.sender();
     tokio::task::spawn_blocking(move || unwrap_one_file(reader, &tx)).await.context("reading the archive")?
 }
 
@@ -378,7 +342,7 @@ impl Executor for DockerExecutor {
     }
 
     fn cache_usage(&self) -> Option<forgust_runner_protocol::message::CacheUsage> {
-        Some(self.inner.transfers.usage())
+        Some(self.inner.shared.transfers.usage())
     }
 
     fn shutdown(&self) -> Pin<Box<dyn Future<Output = ()> + Send>> {
@@ -389,19 +353,8 @@ impl Executor for DockerExecutor {
     fn run(&self, job: Job, log: Log, cancel: Cancel) -> Pin<Box<dyn Future<Output = JobResult> + Send>> {
         let inner = self.inner.clone();
         Box::pin(async move {
-            let timeout = Duration::from_secs(job.timeout_secs.max(1));
             let label = format!("{LABEL_JOB}={}", job.id);
-            let result = match tokio::time::timeout(timeout, inner.job(&job, &log, cancel)).await {
-                Ok(Ok(r)) => r,
-                Ok(Err(Failure { reason, message })) => {
-                    log.line(&format!("\x1b[31;1mERROR: {message}\x1b[0m"));
-                    JobResult::failed(reason, None)
-                }
-                Err(_) => {
-                    log.line(&format!("\x1b[31;1mERROR: the job timed out after {}\x1b[0m", human(timeout)));
-                    JobResult::failed(FailureReason::JobExecutionTimeout, None)
-                }
-            };
+            let result = bounded(&job, &log, inner.job(&job, &log, cancel)).await;
             // the result goes out now: removing a big workspace takes seconds,
             // and so does sending a shared cache; the slot stays taken until
             // both are done
@@ -417,12 +370,12 @@ impl Executor for DockerExecutor {
                     inner.remove_images(&label, |_| false).await;
                 }
                 // what the cache let go of actions: their images go too
-                let removed = inner.transfers.actions_removed();
+                let removed = inner.shared.transfers.actions_removed();
                 if inner.actions_swept.swap(removed, std::sync::atomic::Ordering::Relaxed) != removed {
                     inner.remove_old_action_images().await;
                 }
             };
-            futures::join!(cleanup, inner.transfers.late_uploads(job.id));
+            futures::join!(cleanup, inner.shared.transfers.late_uploads(job.id));
             if let (Some(pool), Some((image, _))) = (&inner.pool, &warm) {
                 pool.lock().unwrap_or_else(|e| e.into_inner()).ended(image, std::time::Instant::now());
                 inner.refill();
@@ -439,6 +392,69 @@ struct JobPlace {
     workspace: String,
     /// What its Docker actions see in `/github`, when it has action steps.
     github: Option<String>,
+}
+
+/// A job's container, for its agent's session.
+struct DockerPlace<'a> {
+    inner: &'a Inner,
+    job: &'a Job,
+    at: &'a JobPlace,
+    /// The job's container.
+    name: String,
+    /// The Docker action's container running, and how many ran.
+    running: Option<Running>,
+    actions: usize,
+}
+
+impl Place for DockerPlace<'_> {
+    fn read_out(&self, tx: tokio::sync::mpsc::Sender<bytes::Bytes>) -> futures::future::BoxFuture<'static, Result<()>> {
+        let (docker, name) = (self.inner.docker.clone(), self.name.clone());
+        Box::pin(async move { read_out_file(&docker, &name, tx).await })
+    }
+
+    async fn container(
+        &mut self,
+        run: ContainerRun,
+        pulls: &mut crate::functions::JobPulls,
+        actions: &SharedActions,
+        to_agent: &tokio::sync::mpsc::Sender<ToStdin>,
+        log: &Log,
+    ) {
+        if self.running.as_ref().is_some_and(|r| !r.task.0.is_finished()) {
+            log.line("\x1b[31;1mA container still runs: a job runs one at a time\x1b[0m");
+            let _ = to_agent.send(ToStdin::Line(ToAgent::ContainerEnded { id: run.id, exit_code: None })).await;
+            return;
+        }
+        self.actions += 1;
+        let name = format!("{}-action-{}", self.at.prefix, self.actions);
+        let want = self.inner.want(self.job, &run.image, pulls, actions, self.actions);
+        let (stop, stopped) = tokio::sync::watch::channel(false);
+        let id = run.id;
+        let task =
+            self.inner.action_container(self.job, self.at, name, run, want, (actions.clone(), stopped), to_agent.clone(), log.clone());
+        self.running = Some(Running { id, task: AbortOnDrop(task), stop });
+    }
+
+    fn stop_container(&mut self, id: u32) {
+        // its task stops it, or doesn't start it
+        if let Some(r) = self.running.as_ref().filter(|r| r.id == id) {
+            let _ = r.stop.send(true);
+        }
+    }
+
+    async fn kill(&self) {
+        let _ = self.inner.docker.kill_container(&self.name, None::<KillContainerOptions>).await;
+    }
+
+    /// The container ended without the agent's word: what the engine knows.
+    async fn ended(&mut self) -> Failure {
+        let state = self.inner.docker.inspect_container(&self.name, None::<InspectContainerOptions>).await.ok().and_then(|c| c.state);
+        if state.as_ref().and_then(|s| s.oom_killed).unwrap_or(false) {
+            return fail(FailureReason::ScriptFailure, "the job's container ran out of memory and was killed");
+        }
+        let code = state.as_ref().and_then(|s| s.exit_code);
+        system(format!("the job's container stopped unexpectedly (exit code {})", code.map_or("unknown".into(), |c| c.to_string())))
+    }
 }
 
 /// The Docker action's container being run: the agent's id for it, its
@@ -458,24 +474,6 @@ impl Drop for AbortOnDrop {
     }
 }
 
-/// What a job's Docker actions go by, shared with their containers' tasks.
-#[derive(Default)]
-struct JobActions {
-    /// `docker://` references pulled as written, and the image they were
-    /// pulled at: the same for the rest of the job.
-    pins: HashMap<String, String>,
-    /// The commits of the actions fetched for the job: the only ones built.
-    commits: HashSet<String>,
-    /// Local actions' Dockerfiles built for the job, and their images.
-    local: HashMap<String, String>,
-}
-
-type SharedActions = Arc<std::sync::Mutex<JobActions>>;
-
-fn lock(state: &SharedActions) -> std::sync::MutexGuard<'_, JobActions> {
-    state.lock().unwrap_or_else(|e| e.into_inner())
-}
-
 /// A Docker action's image, as decided before its container's task starts.
 enum Want {
     /// Pulled (unless the pull policy says it's there): `report`, the
@@ -491,20 +489,6 @@ enum Want {
     Built(String),
 }
 
-/// A job that couldn't run, and why.
-struct Failure {
-    reason: FailureReason,
-    message: String,
-}
-
-fn fail(reason: FailureReason, message: impl Into<String>) -> Failure {
-    Failure { reason, message: message.into() }
-}
-
-fn system(e: impl std::fmt::Display) -> Failure {
-    fail(FailureReason::RunnerSystemFailure, e.to_string())
-}
-
 impl Inner {
     fn labels(&self, job: &Job) -> HashMap<String, String> {
         HashMap::from([(LABEL_RUNNER.to_string(), self.runner_id.to_string()), (LABEL_JOB.to_string(), job.id.to_string())])
@@ -514,12 +498,16 @@ impl Inner {
         log.phase(Phase::Prepare);
         log.line(&format!("\x1b[1mRunning with forgust-runner {} (Docker executor)\x1b[0m", env!("CARGO_PKG_VERSION")));
 
+        // the server sends a job without an image to a host executor only
+        let Some(image) = &job.image else {
+            return Err(fail(FailureReason::RunnerConfigurationError, "the job has no image: only a host runner's shell runs it"));
+        };
         log.phase(Phase::ImagePull);
         // at once: the job waits for the slowest, not for the sum; the
         // mirror's fetch meanwhile
-        let images = std::iter::once(&job.image).chain(job.services.iter().map(|s| &s.image));
+        let images = std::iter::once(image).chain(job.services.iter().map(|s| &s.image));
         let pulls = futures::future::try_join_all(images.map(|i| pull(&self.docker, self.cfg.pull_policy, i, log)));
-        let seeding = self.seed(job, log);
+        let seeding = self.shared.seed(job, log);
         let (pulled, seed) = tokio::select! {
             r = async { futures::join!(pulls, seeding) } => r,
             () = cancel.cancelled() => return Ok(JobResult::canceled()),
@@ -532,7 +520,7 @@ impl Inner {
         let actions = job.steps.iter().any(|s| matches!(s.kind, StepKind::Action(_)));
         let shared = self.cfg.network_mode.is_none() && job.services.is_empty() && self.isolates;
         let warm = match shared {
-            true => self.take_warm(job, &name).await,
+            true => self.take_warm(job, image, &name).await,
             false => None,
         };
         let (at, main) = match warm {
@@ -589,31 +577,20 @@ impl Inner {
                 }
 
                 log.phase(Phase::ContainerStart);
-                let main =
-                    self.make_main(&name, &job.image.name, &network, &volume, github.as_deref(), self.labels(job), Some(log)).await?;
+                let main = self.make_main(&name, &image.name, &network, &volume, github.as_deref(), self.labels(job), Some(log)).await?;
                 (JobPlace { prefix, network, workspace: volume, github }, main)
             }
         };
         self.run_agent(job, &at, log, &mut cancel, main, seed).await
     }
 
-    /// The commit of the job's first checkout, from the runner's mirror.
-    async fn seed(&self, job: &Job, log: &Log) -> Option<Seed> {
-        let mirrors = self.mirrors.as_ref()?;
-        let c = job.steps.iter().find_map(|s| match &s.kind {
-            StepKind::Checkout(c) => Some(c),
-            _ => None,
-        })?;
-        mirrors.seed(c, &job.token, log).await
-    }
-
     /// A warm container of the job's image (as pulled for it), renamed
     /// `name`, noted as the job's (it goes with the job, however that
     /// ends); the job counts for the image's demand either way. Those made
     /// of another build of its tag go.
-    async fn take_warm(self: &Arc<Self>, job: &Job, name: &str) -> Option<Warm> {
+    async fn take_warm(self: &Arc<Self>, job: &Job, image: &Image, name: &str) -> Option<Warm> {
         let pool = self.pool.as_ref()?;
-        let image = with_tag(&job.image.name);
+        let image = with_tag(&image.name);
         let id = self.docker.inspect_image(&image, None::<bollard::query_parameters::InspectImageOptions>).await.ok().and_then(|i| i.id);
         let (taken, stale) =
             pool.lock().unwrap_or_else(|e| e.into_inner()).start(&image, std::time::Instant::now(), |w| id.as_ref() == Some(&w.image_id));
@@ -982,297 +959,30 @@ impl Inner {
         main: Main,
         seed: Option<Seed>,
     ) -> Result<JobResult, Failure> {
-        let JobPlace { prefix, network: _, workspace: _, github } = at;
-        let name = format!("{prefix}-main");
-        let Main { user: image_user, node: node_volume, mut output, input } = main;
+        let name = format!("{}-main", at.prefix);
+        let Main { user: image_user, node: node_volume, output, input } = main;
         let seeded = match seed {
-            Some(s) => match self.upload_tar(&name, agent::WORKSPACE, |tx| s.send(tx)).await {
-                Ok(()) => true,
-                Err(e) => {
-                    log.line(&format!("\x1b[33;1mThe runner's copy of the repository didn't go into the job: {e}\x1b[0m"));
-                    false
-                }
-            },
+            Some(s) => self.upload_tar(&name, agent::WORKSPACE, |tx| s.send(tx)).await.map_err(|e| seed_missed(log, e)).is_ok(),
             None => false,
         };
-
-        let start = ToAgent::Start(Box::new(AgentJob {
-            workspace: agent::WORKSPACE.into(),
-            env: job.env.clone(),
-            runtime_env: job.runtime_env.clone(),
-            token: job.token.clone(),
+        let start = AgentJob {
             user: image_user,
-            steps: job.steps.clone(),
-            outputs: job.outputs.clone(),
-            needs: job.needs.clone(),
             node: node_volume
                 .and(self.node.as_ref())
                 .map(|n| agent::AgentNode { dir: agent::NODE_PATH.into(), version: n.version.clone() }),
-            github_dir: github.as_ref().map(|_| agent::GITHUB_DIR.into()),
-            seeded,
+            github_dir: at.github.as_ref().map(|_| agent::GITHUB_DIR.into()),
+            ..agent_job(job, agent::WORKSPACE.into(), seeded)
+        };
+        let output: AgentOutput = Box::pin(output.filter_map(|chunk| async move {
+            match chunk {
+                Ok(LogOutput::StdOut { message }) => Some(Ok(AgentOut::Stdout(message))),
+                Ok(LogOutput::StdErr { message }) => Some(Ok(AgentOut::Stderr(message))),
+                Ok(_) => None,
+                Err(e) => Some(Err(e.to_string())),
+            }
         }));
-        let (to_agent, stdin_rx) = tokio::sync::mpsc::channel::<ToStdin>(8);
-        let writer = tokio::spawn(stdin_writer(input, stdin_rx));
-        to_agent.send(ToStdin::Line(start)).await.map_err(|_| system("the step agent went away before its job"))?;
-
-        let job_ref = JobRef { id: job.id, project_id: job.project.id, token: job.token.clone() };
-        // an outgoing transfer: its step, and where its tar goes, opened when
-        // the tar comes (data frames, or the agent's file once packed)
-        let mut outgoing: Option<(Step, Option<Outgoing>)> = None;
-        let mut transfers: Vec<tokio::task::JoinHandle<()>> = Vec::new();
-        let mut pulls = crate::functions::JobPulls::default();
-        let mut decoder = Decoder::default();
-        let mut canceled_at: Option<tokio::time::Instant> = None;
-        let mut done: Option<FromAgent> = None;
-        // the Docker action's container running, how many ran, and what they go by
-        let mut running: Option<Running> = None;
-        let mut actions = 0usize;
-        let job_actions = SharedActions::default();
-        loop {
-            let grace_over = async {
-                match canceled_at {
-                    Some(at) => tokio::time::sleep_until(at + CANCEL_GRACE).await,
-                    None => std::future::pending().await,
-                }
-            };
-            tokio::select! {
-                chunk = output.next() => match chunk {
-                    Some(Ok(LogOutput::StdOut { message })) => {
-                        decoder.push(&message);
-                        loop {
-                            match decoder.next_frame() {
-                                Ok(Some(AgentFrame::Log(bytes))) => log.write(bytes),
-                                Ok(Some(AgentFrame::Event(FromAgent::StepStarted { id }))) => {
-                                    let step = job.steps.iter().find(|s| s.id == id);
-                                    log.phase(step.map_or(Phase::Step { id: id.clone() }, Phase::of_step));
-                                    match step.and_then(|s| s.kind.transfer().map(|t| (s, t))) {
-                                        Some((step, Transfer::In)) => {
-                                            transfers.push(self.restore(&job_ref, step.clone(), to_agent.clone(), log.clone()));
-                                        }
-                                        Some((step, Transfer::Out)) => outgoing = Some((step.clone(), None)),
-                                        None => {}
-                                    }
-                                }
-                                Ok(Some(AgentFrame::Data(bytes))) => {
-                                    // a writer that gave up says why when the tar is whole
-                                    if let Some(out) = outgoing.as_mut().and_then(|(step, out)| self.spool(job, step, out)) {
-                                        out.write(bytes.into()).await;
-                                    }
-                                }
-                                Ok(Some(AgentFrame::Event(FromAgent::Packed { id, files, bytes, in_file }))) => {
-                                    let spooled = outgoing.take().filter(|(step, _)| step.id == id).and_then(|(step, mut out)| {
-                                        self.spool(job, &step, &mut out)?;
-                                        Some((step, out?))
-                                    });
-                                    match spooled {
-                                        Some((step, out)) => {
-                                            // the agent's file: read out of its container first
-                                            let from = in_file.then(|| name.clone());
-                                            transfers.push(self.save(&job_ref, step, out, from, files, bytes, to_agent.clone(), log.clone()));
-                                        }
-                                        // nothing to keep: the step fails (an artifact) or warns (a cache)
-                                        _ => {
-                                            let _ = to_agent.send(ToStdin::Line(ToAgent::TransferDone { ok: false, matched_key: None })).await;
-                                        }
-                                    }
-                                }
-                                Ok(Some(AgentFrame::Event(FromAgent::Fetch { reference, digest, kind }))) => {
-                                    let want = (reference, digest, kind);
-                                    let fetched = job_actions.clone();
-                                    transfers.push(self.fetch(job, &job_ref, &mut pulls, want, fetched, to_agent.clone(), log.clone()));
-                                }
-                                Ok(Some(AgentFrame::Event(FromAgent::Container(run)))) => {
-                                    if running.as_ref().is_some_and(|r| !r.task.0.is_finished()) {
-                                        log.line("\x1b[31;1mA container still runs: a job runs one at a time\x1b[0m");
-                                        let _ = to_agent.send(ToStdin::Line(ToAgent::ContainerEnded { id: run.id, exit_code: None })).await;
-                                    } else {
-                                        actions += 1;
-                                        let name = format!("{prefix}-action-{actions}");
-                                        let want = self.want(job, &run.image, &mut pulls, &job_actions, actions);
-                                        let (stop, stopped) = tokio::sync::watch::channel(false);
-                                        let id = run.id;
-                                        let task = self.action_container(
-                                            job,
-                                            at,
-                                            name,
-                                            *run,
-                                            want,
-                                            (job_actions.clone(), stopped),
-                                            to_agent.clone(),
-                                            log.clone(),
-                                        );
-                                        running = Some(Running { id, task: AbortOnDrop(task), stop });
-                                    }
-                                }
-                                Ok(Some(AgentFrame::Event(FromAgent::StopContainer { id }))) => {
-                                    // its task stops it, or doesn't start it
-                                    if let Some(r) = running.as_ref().filter(|r| r.id == id) {
-                                        let _ = r.stop.send(true);
-                                    }
-                                }
-                                // a transfer the agent couldn't pack: what it sent is dropped
-                                Ok(Some(AgentFrame::Event(FromAgent::StepEnded { .. }))) => outgoing = None,
-                                Ok(Some(AgentFrame::Event(d @ FromAgent::Done { .. }))) => done = Some(d),
-                                Ok(None) => break,
-                                Err(e) => return Err(system(format!("the step agent sent something unreadable: {e}"))),
-                            }
-                        }
-                    }
-                    Some(Ok(LogOutput::StdErr { message })) => {
-                        warn!(job = %job.id, "agent: {}", String::from_utf8_lossy(&message).trim_end());
-                        log.write_stderr(message.to_vec());
-                    }
-                    Some(Ok(_)) => {}
-                    Some(Err(e)) => {
-                        debug!(job = %job.id, error = %e, "attach stream ended");
-                        break;
-                    }
-                    None => break,
-                },
-                () = cancel.cancelled(), if canceled_at.is_none() => {
-                    canceled_at = Some(tokio::time::Instant::now());
-                    for t in &transfers {
-                        t.abort();
-                    }
-                    // the agent may be gone already: the stream's end says so
-                    let _ = to_agent.send(ToStdin::Line(ToAgent::Cancel)).await;
-                }
-                () = grace_over => {
-                    log.line("\x1b[33;1mThe job didn't stop in time after its cancel: killed\x1b[0m");
-                    let _ = self.docker.kill_container(&name, None::<KillContainerOptions>).await;
-                    return Ok(JobResult::canceled());
-                }
-            }
-            if done.is_some() {
-                break;
-            }
-        }
-        for t in &transfers {
-            t.abort();
-        }
-        drop(to_agent);
-        let _ = tokio::time::timeout(Duration::from_secs(5), writer).await;
-        match done {
-            Some(FromAgent::Done { outcome: Outcome::Success, outputs, .. }) => Ok(JobResult { outputs, ..JobResult::success() }),
-            Some(FromAgent::Done { outcome: Outcome::Canceled, .. }) => Ok(JobResult::canceled()),
-            Some(FromAgent::Done { outcome: Outcome::Failed, failure_reason, exit_code, outputs }) => {
-                Ok(JobResult { outputs, ..JobResult::failed(failure_reason.unwrap_or(FailureReason::ScriptFailure), exit_code) })
-            }
-            _ => {
-                // the container ended without the agent's word: say what we know
-                let state = self.docker.inspect_container(&name, None::<InspectContainerOptions>).await.ok().and_then(|c| c.state);
-                let oom = state.as_ref().and_then(|s| s.oom_killed).unwrap_or(false);
-                let code = state.as_ref().and_then(|s| s.exit_code);
-                if canceled_at.is_some() {
-                    return Ok(JobResult::canceled());
-                }
-                if oom {
-                    return Err(fail(FailureReason::ScriptFailure, "the job's container ran out of memory and was killed"));
-                }
-                Err(system(format!(
-                    "the job's container stopped unexpectedly (exit code {})",
-                    code.map_or("unknown".into(), |c| c.to_string())
-                )))
-            }
-        }
-    }
-
-    /// An incoming transfer: its tar to the agent, then the verdict.
-    fn restore(&self, job: &JobRef, step: Step, to_agent: tokio::sync::mpsc::Sender<ToStdin>, log: Log) -> tokio::task::JoinHandle<()> {
-        let (transfers, job) = (self.transfers.clone(), job.clone());
-        tokio::spawn(async move {
-            let (tx, mut chunks) = tokio::sync::mpsc::channel::<bytes::Bytes>(4);
-            let forward = {
-                let to_agent = to_agent.clone();
-                async move {
-                    while let Some(c) = chunks.recv().await {
-                        if to_agent.send(ToStdin::Data(c)).await.is_err() {
-                            break;
-                        }
-                    }
-                }
-            };
-            let ((ok, matched_key), ()) = tokio::join!(transfers.restore(&job, &step, tx, &log), forward);
-            let _ = to_agent.send(ToStdin::Line(ToAgent::DataEnd)).await;
-            let _ = to_agent.send(ToStdin::Line(ToAgent::TransferDone { ok, matched_key })).await;
-        })
-    }
-
-    /// A function or action the agent asked for (reference, digest or
-    /// commit, kind): its files, then the digest pulled (or none: why is in
-    /// the log). A function the runner pinned itself is reported; an
-    /// action's commit is kept in `fetched`.
-    #[allow(clippy::too_many_arguments)]
-    fn fetch(
-        &self,
-        job: &Job,
-        job_ref: &JobRef,
-        pulls: &mut crate::functions::JobPulls,
-        (reference, digest, kind): (String, Option<String>, FetchKind),
-        fetched: SharedActions,
-        to_agent: tokio::sync::mpsc::Sender<ToStdin>,
-        log: Log,
-    ) -> tokio::task::JoinHandle<()> {
-        let what = if kind == FetchKind::Git { "action" } else { "function" };
-        // a git action's source the server checks, when it pins it
-        let refused = refused(job, pulls, &reference, (kind == FetchKind::Oci).then_some(reference.as_str()), what);
-        let functions = self.functions.clone();
-        let transfers = self.transfers.clone();
-        let job_ref = job_ref.clone();
-        let credentials = job.registry_credentials.clone();
-        tokio::spawn(async move {
-            let sent: Result<String, String> = async {
-                if let Some(why) = refused {
-                    return Err(why);
-                }
-                let (pinned, dir, downloaded) = match kind {
-                    FetchKind::Oci => {
-                        let (pinned, dir, downloaded) = functions
-                            .get(&reference, digest.as_deref(), &credentials, &log)
-                            .await
-                            .map_err(|e| format!("The function {reference} can't be pulled: {e:#}"))?;
-                        if digest.is_none() {
-                            log.pinned(&reference, &pinned);
-                        }
-                        (pinned, dir, downloaded)
-                    }
-                    // the server records the pin it makes: no `ActionPinned`
-                    FetchKind::Git => {
-                        let sha = match digest {
-                            Some(sha) => sha,
-                            None => transfers
-                                .resolve_action(&job_ref, &reference)
-                                .await
-                                .map_err(|e| format!("The action {reference} can't be used: {e:#}"))?,
-                        };
-                        let (dir, downloaded) = functions
-                            .get_action(&transfers, &job_ref, &reference, &sha, &log)
-                            .await
-                            .map_err(|e| format!("The action {reference} can't be fetched: {e:#}"))?;
-                        lock(&fetched).commits.insert(sha.clone());
-                        (sha, dir, downloaded)
-                    }
-                };
-                // past the cache's size now, maybe: this one stays while it's sent
-                if downloaded {
-                    transfers.evict(Some(dir.clone())).await;
-                }
-                let (tx, mut pieces) = tokio::sync::mpsc::channel::<bytes::Bytes>(4);
-                let packing = Functions::send(dir, tx);
-                while let Some(p) = pieces.recv().await {
-                    // the job is gone: packing stops with the channel
-                    if to_agent.send(ToStdin::Data(p)).await.is_err() {
-                        break;
-                    }
-                }
-                let ok = matches!(packing.await, Ok(Ok(())));
-                let _ = to_agent.send(ToStdin::Line(ToAgent::DataEnd)).await;
-                ok.then_some(pinned).ok_or_else(|| format!("The {what} {reference} can't be sent to the job"))
-            }
-            .await;
-            let digest = sent.map_err(|why| log.line(&format!("\x1b[31;1m{why}\x1b[0m"))).ok();
-            let _ = to_agent.send(ToStdin::Line(ToAgent::Fetched { digest })).await;
-        })
+        let mut place = DockerPlace { inner: self, job, at, name, running: None, actions: 0 };
+        self.shared.run(job, start, output, input, &mut place, log, cancel).await
     }
 
     /// What a Docker action's container is made of, as the agent asked: a
@@ -1316,8 +1026,11 @@ impl Inner {
                 if !lock(state).commits.contains(commit) {
                     return Err(format!("the job fetched no action at {commit}"));
                 }
-                let repo =
-                    self.functions.action_dir(commit).ok_or_else(|| format!("the action at {commit} is no longer on this runner"))?;
+                let repo = self
+                    .shared
+                    .functions
+                    .action_dir(commit)
+                    .ok_or_else(|| format!("the action at {commit} is no longer on this runner"))?;
                 // no link on the way: one of a repository's could lead out of
                 // it, and send the runner host's files as the build's context
                 let path = std::path::Path::new(dockerfile);
@@ -1382,7 +1095,7 @@ impl Inner {
         let say = Say { to_agent: to_agent.clone(), id };
         let builder = matches!(want, Ok(Want::Build { .. } | Want::BuildLocal { .. })).then(|| Builder {
             docker: self.docker.clone(),
-            functions: self.functions.clone(),
+            functions: self.shared.functions.clone(),
             runner_id: self.runner_id,
             network: at.network.clone(),
             kept_network: self.cfg.network_mode.clone(),
@@ -1492,7 +1205,7 @@ impl Inner {
     /// runner no longer keeps (the cache's limits let it go).
     async fn remove_old_action_images(&self) {
         let label = format!("{LABEL_ACTION_RUNNER}={}", self.runner_id);
-        self.remove_images(&label, |i| i.labels.get(LABEL_ACTION).is_some_and(|c| self.functions.action_dir(c).is_some())).await;
+        self.remove_images(&label, |i| i.labels.get(LABEL_ACTION).is_some_and(|c| self.shared.functions.action_dir(c).is_some())).await;
     }
 
     /// A container of the job's: on its network, with its limits.
@@ -1504,52 +1217,6 @@ impl Inner {
             memory: self.memory,
             ..Default::default()
         }
-    }
-
-    /// Open where an outgoing step's tar goes, once: None when it can't be
-    /// (the step then ends with nothing kept, as a broken tar would).
-    fn spool<'a>(&self, job: &Job, step: &Step, out: &'a mut Option<Outgoing>) -> Option<&'a Outgoing> {
-        if out.is_none() {
-            match self.transfers.outgoing(step) {
-                Ok(o) => *out = Some(o),
-                Err(e) => warn!(job = %job.id, error = %e, "no spool for a transfer"),
-            }
-        }
-        out.as_ref()
-    }
-
-    /// An outgoing transfer's tar, kept or uploaded; then the verdict.
-    /// `from`: the container whose [`agent::OUT_FILE`] holds the tar, else
-    /// it came as data frames.
-    #[allow(clippy::too_many_arguments)]
-    fn save(
-        &self,
-        job: &JobRef,
-        step: Step,
-        out: Outgoing,
-        from: Option<String>,
-        files: u64,
-        bytes: u64,
-        to_agent: tokio::sync::mpsc::Sender<ToStdin>,
-        log: Log,
-    ) -> tokio::task::JoinHandle<()> {
-        let (transfers, job, docker) = (self.transfers.clone(), job.clone(), self.docker.clone());
-        tokio::spawn(async move {
-            let read = match &from {
-                None => Ok(()),
-                Some(container) => read_out_file(&docker, container, &out).await,
-            };
-            let ok = match read {
-                Ok(()) => transfers.save(&job, &step, out, files, bytes, &log).await,
-                Err(e) => {
-                    log.line(&format!("\x1b[31;1mThe step's files were not read out of the container: {e:#}\x1b[0m"));
-                    drop(out);
-                    // only artifacts fail the job, as a broken stream would
-                    !matches!(step.kind, forgust_runner_protocol::job::StepKind::UploadArtifacts(_))
-                }
-            };
-            let _ = to_agent.send(ToStdin::Line(ToAgent::TransferDone { ok, matched_key: None })).await;
-        })
     }
 
     /// The volume holding the runner's Node, filled if it isn't (ADR-0029
@@ -1947,21 +1614,6 @@ fn in_folder(dockerfile: &str) -> Result<(String, String), String> {
     }
 }
 
-/// Why the job may not use `reference` (a function, or a `docker://`
-/// image; `source`, its name as `ci.action_sources` reads it, when the
-/// runner checks that), if it may not.
-fn refused(job: &Job, pulls: &mut crate::functions::JobPulls, reference: &str, source: Option<&str>, what: &str) -> Option<String> {
-    if !pulls.admit(reference) {
-        return Some(format!("The {what} {reference} is one too many: a job uses at most {MAX_FUNCTIONS} functions and actions"));
-    }
-    match source {
-        Some(s) if !forgust_runner_protocol::job::action_allowed(&job.action_sources, s) => {
-            Some(format!("The {what} {reference} isn't from a source this instance allows (`ci.action_sources`)"))
-        }
-        _ => None,
-    }
-}
-
 /// `work`, unless the container is stopped first: None then.
 async fn unless_stopped<T>(stopped: &mut tokio::sync::watch::Receiver<bool>, work: impl Future<Output = T>) -> Option<T> {
     tokio::select! {
@@ -2002,15 +1654,6 @@ fn sanitize(s: &str) -> String {
     s.chars().map(|c| if c.is_ascii_alphanumeric() || matches!(c, '_' | '.' | '-') { c } else { '-' }).collect()
 }
 
-fn human(d: Duration) -> String {
-    let s = d.as_secs();
-    match (s / 3600, s % 3600 / 60, s % 60) {
-        (0, 0, s) => format!("{s}s"),
-        (0, m, s) => format!("{m}m {s}s"),
-        (h, m, _) => format!("{h}h {m}m"),
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -2039,7 +1682,6 @@ mod tests {
         assert_eq!(with_tag("localhost:5000/team/app"), "localhost:5000/team/app:latest");
         assert_eq!(with_tag("rust@sha256:abc"), "rust@sha256:abc");
         assert_eq!(sanitize("my db"), "my-db");
-        assert_eq!(human(Duration::from_secs(3725)), "1h 2m");
     }
 
     #[test]

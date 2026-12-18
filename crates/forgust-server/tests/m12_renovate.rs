@@ -99,7 +99,7 @@ async fn built_in_renovate_runs_as_a_bot_of_the_project(pool: sqlx::PgPool) {
 
     let job = request_for(&srv, &mut runner, project).await.expect("the renovate job");
     assert!(own_runner.idle().await, "not for a project's own runner");
-    assert_eq!(job.job.image.name, "renovate/renovate:44.226.3");
+    assert_eq!(job.job.image.as_ref().unwrap().name, "renovate/renovate:44.226.3");
     assert_eq!(job.get("CI_PIPELINE_SOURCE").as_deref(), Some("renovate"));
     assert!(
         !job.job.steps.iter().any(|s| matches!(s.kind, forgust_runner_protocol::job::StepKind::Checkout(_))),
@@ -330,7 +330,7 @@ async fn renovate_admin_host_rules_and_group_default(pool: sqlx::PgPool) {
     let mut runner = instance_runner(&srv, &admin, &["deps"], false).await;
     owner.ok_post(&format!("/api/v1/projects/{project}/renovate/run"), json!({})).await;
     let job = request_for(&srv, &mut runner, project).await.expect("the run");
-    assert_eq!(job.job.image.name, "renovate/renovate:44.300.0");
+    assert_eq!(job.job.image.as_ref().unwrap().name, "renovate/renovate:44.300.0");
     assert_eq!(job.get("RENOVATE_GITHUB_COM_TOKEN").as_deref(), Some("ghp_no_scopes"));
     assert_eq!(job.get("RENOVATE_PR_HOURLY_LIMIT").as_deref(), Some("4"));
     assert_eq!(job.get("RENOVATE_ONBOARDING_CONFIG").as_deref(), Some(r#"{"extends":["config:recommended"]}"#));

@@ -82,14 +82,7 @@ impl Mirrors {
         for (n, p) in half_made.filter(|p| p.extension().is_some_and(|e| e == "git") && !p.join(USED).exists()).enumerate() {
             std::fs::rename(&p, tmp.join(format!("half-made-{n}"))).with_context(|| format!("moving {}", p.display()))?;
         }
-        let old: Vec<PathBuf> = std::fs::read_dir(&tmp)?.flatten().map(|e| e.path()).collect();
-        if !old.is_empty() {
-            std::thread::spawn(move || {
-                for p in old {
-                    let _ = std::fs::remove_dir_all(p);
-                }
-            });
-        }
+        crate::remove_in_background(std::fs::read_dir(&tmp)?.flatten().map(|e| e.path()).collect());
         info!(git = %git.display(), dir = %dir.display(), "git mirrors");
         Ok(Some(Arc::new(Self {
             dir,
@@ -256,10 +249,18 @@ impl Mirrors {
             .stdout(std::process::Stdio::null())
             .stderr(std::process::Stdio::piped())
             .kill_on_drop(true);
+        // a fetch that stalls gives up after a minute: the project's next
+        // jobs wait for it, and fetch by themselves after
+        let mut config = vec![("http.lowSpeedLimit".to_owned(), "1".to_owned()), ("http.lowSpeedTime".to_owned(), "60".to_owned())];
         if let Some(a) = auth {
-            cmd.env("GIT_CONFIG_COUNT", "1")
-                .env("GIT_CONFIG_KEY_0", format!("http.{}.extraHeader", a.base))
-                .env("GIT_CONFIG_VALUE_0", format!("Authorization: Basic {}", forgust_oci::basic("gitlab-ci-token", a.token)));
+            config.push((
+                format!("http.{}.extraHeader", a.base),
+                format!("Authorization: Basic {}", forgust_oci::basic("gitlab-ci-token", a.token)),
+            ));
+        }
+        cmd.env("GIT_CONFIG_COUNT", config.len().to_string());
+        for (i, (k, v)) in config.into_iter().enumerate() {
+            cmd.env(format!("GIT_CONFIG_KEY_{i}"), k).env(format!("GIT_CONFIG_VALUE_{i}"), v);
         }
         let out = cmd.output().await.with_context(|| format!("running {}", self.git.display()))?;
         if out.status.success() {
@@ -318,6 +319,16 @@ impl Mirrors {
 }
 
 impl Seed {
+    /// Its `.git` moved to `to` (copied when that's on another file
+    /// system): for an executor on this host. Blocking.
+    pub(crate) fn move_into(self, to: &Path) -> std::io::Result<()> {
+        let git = self.dir.path().join(".git");
+        match std::fs::rename(&git, to) {
+            Err(e) if e.kind() == std::io::ErrorKind::CrossesDevices => copy_tree(&git, to),
+            r => r,
+        }
+    }
+
     /// Its `.git` as a tar of [`agent::SEED_DIR`], owned by root (the agent
     /// gives it to the steps' user), in pieces, from a blocking thread.
     pub(crate) fn send(&self, tx: mpsc::Sender<Bytes>) -> tokio::task::JoinHandle<std::io::Result<()>> {
@@ -330,6 +341,23 @@ impl Seed {
             std::io::Write::flush(&mut b.into_inner()?)
         })
     }
+}
+
+/// `from` copied to `to`: folders, files and links (as links).
+fn copy_tree(from: &Path, to: &Path) -> std::io::Result<()> {
+    let meta = std::fs::symlink_metadata(from)?;
+    if meta.is_dir() {
+        std::fs::create_dir(to)?;
+        for e in std::fs::read_dir(from)? {
+            let e = e?;
+            copy_tree(&e.path(), &to.join(e.file_name()))?;
+        }
+    } else if meta.file_type().is_symlink() {
+        std::os::unix::fs::symlink(std::fs::read_link(from)?, to)?;
+    } else {
+        std::fs::copy(from, to)?;
+    }
+    Ok(())
 }
 
 fn refs(args: &[String]) -> Vec<&str> {
@@ -423,6 +451,7 @@ mod tests {
             key_file: "k".into(),
             name: "r".into(),
             docker: config::Docker::default(),
+            shell: config::Shell::default(),
             cache: config::Cache { dir: Some(dir.path().join("cache")), ..config::Cache::default() },
             git: config::Git::default(),
             node_dir: None,

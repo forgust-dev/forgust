@@ -127,7 +127,9 @@ pub struct PlannedJob {
     pub timeout_secs: u64,
     /// A runner must have all these tags.
     pub runs_on: Vec<String>,
-    pub image: proto::Image,
+    /// None: the job runs on a host runner's shell executor.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub image: Option<proto::Image>,
     pub services: Vec<proto::Service>,
     pub env: Vec<EnvVar>,
     /// Variables of `env` with runtime expressions, for the step agent.
@@ -518,21 +520,31 @@ impl Planner<'_> {
         let alias = if spec.is_none() { labels.iter().position(|l| self.ctx.runs_on_images.contains_key(l)) } else { None };
         let alias = alias.map(|i| labels.remove(i));
         let runs_on = labels;
+        // Some(None): no image, the job runs on a host runner's shell
+        // executor, which has no services
         let image = match (spec, alias) {
-            (Some(s), _) => self.image(s, combo),
+            (Some(s), _) => self.image(s, combo).map(Some),
             (None, Some(alias)) => {
-                Some(proto::Image { name: self.ctx.runs_on_images[&alias].clone(), entrypoint: None, credentials: None })
+                Some(Some(proto::Image { name: self.ctx.runs_on_images[&alias].clone(), entrypoint: None, credentials: None }))
             }
-            (None, None) => {
+            (None, None) if !job.services.is_empty() => {
                 let known: Vec<&str> = self.ctx.runs_on_images.keys().map(String::as_str).collect();
-                let msg = if known.is_empty() {
-                    "no image: set `image:` (this instance maps no `runs-on` label to an image)".to_owned()
-                } else {
-                    format!("no image: set `image:`, or a `runs-on` label this instance maps to one: `{}`", known.join("`, `"))
+                let label = match known.is_empty() {
+                    true => String::new(),
+                    false => format!(", or a `runs-on` label this instance maps to one (`{}`)", known.join("`, `")),
                 };
+                let msg =
+                    format!("services need an image: set `image:`{label}. A job without one runs on a host runner, which has no services");
                 self.errs.push(Error::invalid(job.pos, &path, msg));
                 None
             }
+            // its labels rendered empty (a matrix value it lacks): a job that
+            // forgot its image, not one for any host runner
+            (None, None) if runs_on.is_empty() => {
+                self.errs.push(Error::invalid(job.pos, &path, "no image, and no `runs-on` tags of a host runner: set `image:`"));
+                None
+            }
+            (None, None) => Some(None),
         };
 
         let mut services = Vec::new();
