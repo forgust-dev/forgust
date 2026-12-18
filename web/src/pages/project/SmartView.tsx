@@ -49,8 +49,8 @@ import "@xyflow/react/dist/base.css";
 import ELK from "elkjs/lib/elk.bundled.js";
 import type { ElkExtendedEdge, ElkNode } from "elkjs/lib/elk-api";
 import { api, listAnd, qs, refLink, timeAgo, type S } from "../../api/client";
-import { AS_TYPED, Avatar, Empty, ListHead, Q, Spinner, UserLink, authorOf, awaiting, useWaiting, type Tone } from "../../components/ui";
-import { Select } from "../../components/controls";
+import { AS_TYPED, Avatar, Empty, ListHead, Q, Spinner, UserLink, authorOf, awaiting, type Tone } from "../../components/ui";
+import { Segmented, Select } from "../../components/controls";
 import { percent } from "../../components/numbers";
 import { fetchers, keys } from "../../prefetch";
 import { readPref, writePref } from "../../shell/theme";
@@ -61,15 +61,15 @@ import { composing } from "../../shell/platform";
 import type { AssayEdit } from "./assayToml";
 import { BlockMark, KIND, ROLE, kindAndRole, kindColor, kindName, preloadLogos } from "./blockMark";
 import { LINK_VERB, blockTitle, blockTo, ownerPath } from "./blocks";
-import { BrokenBand, brokenNow, whatFails, type Broken } from "./broken";
+import { BrokenBand, whatFails, type Broken } from "./broken";
 import { useTags } from "./Code";
 import { StatusIcon, duration, statusLabel } from "./ci/Status";
 import { Failure } from "./ci/Tests";
 import { SeverityBadge } from "./severity";
 import { NoMap } from "./mapWords";
 import { MrDoes, MrSays } from "./MrSmartMap";
-import { mrMap, useLiveUpdates, useMrBlocks, useMrLines, useMrSmart } from "./mrQueries";
-import { useOpenMrs } from "./MrStack";
+import { mrMap, useLiveUpdates, useMrBlocks, useMrSmart } from "./mrQueries";
+import { PartsKey, PartsView, fits, useBlocksNow, type BlocksNow } from "./parts";
 import { onMap, type MapMark, type MapWire, type MrSmart, type OnMap } from "./mrSmart";
 import { chapterTitle, linkKey, replay, size, stories, storyOf, type Chapter, type Event, type Step, type Told } from "./mapHistory";
 import type { Ctx } from "./Project";
@@ -200,28 +200,42 @@ export function SmartView({ ctx }: { ctx: Ctx }) {
   const m = useQuery({ queryKey: keys.mr(ctx.p.id, iid!), queryFn: () => fetchers.mr(ctx.p.id, iid!), enabled: iid !== undefined });
   const blocks = useMrBlocks(ctx, iid);
   const smart = useMrSmart(ctx, m.data);
-  // what is broken on the default branch, with its map too: where it opens
-  const broken = useQuery({ ...brokenNow(ctx.p.id), enabled: iid === undefined });
-  // and what the open merge requests may break
-  const open = useOpenMrs(ctx, iid === undefined);
-  const lines = useMrLines(ctx, iid === undefined ? open.data : undefined);
-  const risks = useMemo(() => {
-    const out: Risks = new Map();
-    for (const m of open.data ?? []) {
-      const s = lines.lines.get(m.iid);
-      for (const b of s?.alerts.flatMap((a) => (a.kind === "break" ? a.blocks : [])) ?? []) out.set(b.id, [...(out.get(b.id) ?? []), m]);
-    }
-    return out;
-  }, [open.data, lines.lines]);
-  const waiting = [useWaiting(broken), useWaiting(open), lines.waiting].some(Boolean);
+  // what is broken on the default branch, with its map too: where it opens; and what the open
+  // merge requests change and may break
+  const going = useBlocksNow(ctx, iid === undefined);
+  const { now } = going;
+  const risks: Risks = now.risks;
+  const waiting = going.waiting;
   const [words, setWords] = useState("");
   // the blocks the words find, in the order the graph shows them
   const found = useMemo(() => (q.data?.map && q.data.lay && words.trim() ? findBlocks(q.data.map, q.data.lay, words) : null), [q.data, words]);
-  // Enter: the next block found is chosen, and brought into view
+  const map = q.data?.map;
+  // the main parts (the default branch's alone), else every block; what the address asks, else the
+  // parts unless the block it names is none of theirs, or the map of then is asked
+  const parts = !of && map?.parts ? map.parts : null;
+  const asked = params.get("view");
+  const chosen = params.get("block");
+  const partOf = (id: string | null) => (id ? parts?.parts.find((p) => p.blocks.includes(id))?.id : undefined);
+  const tab: Tab = !parts || ["history", "share", "impact"].some((k) => params.has(k)) ? "all" : asked === "all" || asked === "parts" ? asked : !chosen || partOf(chosen) ? "parts" : "all";
+  const setTab = (t: Tab) =>
+    setParams(
+      (n) => {
+        const next = new URLSearchParams(n);
+        next.set("view", t);
+        for (const k of ["history", "share", "impact"]) next.delete(k);
+        // a block none of the parts stands for is not on their picture
+        if (t === "parts" && !partOf(next.get("block"))) next.delete("block");
+        return next;
+      },
+      { replace: true },
+    );
+  // what the words find on the tab shown: the parts that stand for the blocks found, or the blocks
+  const hits = tab === "parts" && parts && found ? parts.parts.filter((p) => p.blocks.some((id) => found.includes(id))).map((p) => p.id) : found;
+  // Enter: the next one found is chosen, and brought into view
   const next = () => {
-    if (!found?.length) return;
-    const at = found.indexOf(params.get("block") ?? "");
-    const id = found[(at + 1) % found.length];
+    if (!hits?.length) return;
+    const at = hits.indexOf((tab === "parts" ? partOf(chosen) : chosen) ?? "");
+    const id = hits[(at + 1) % hits.length];
     setParams(
       (now) => {
         const n = new URLSearchParams(now);
@@ -231,10 +245,18 @@ export function SmartView({ ctx }: { ctx: Ctx }) {
       { replace: true },
     );
   };
+  // how wide the page is: the parts' columns, or their cards one under the other
+  const [page, width] = useWidth();
+  // a single part, or none: nothing to find among them
+  const find = !!map?.blocks.length && !(tab === "parts" && parts && (parts.says === "single" || parts.says === "nothing")) && (
+    <FindBlock value={words} onChange={setWords} found={hits?.length ?? 0} onNext={next} part={tab === "parts"} />
+  );
+  // the parts' columns, or one card under the other where they have no room
+  const listed = !parts || !fits(parts, width);
   return (
-    <div className="stack smart-view">
-      <ListHead title="Smart View" sub="The parts of this code, what each needs, and who to ask about them.">
-        {!!q.data?.map?.blocks.length && <FindBlock value={words} onChange={setWords} found={found?.length ?? 0} onNext={next} />}
+    <div className="stack smart-view" ref={page}>
+      <ListHead title="Smart View" sub={ctx.p.description || "The parts of this code, what each needs, and who to ask about them."}>
+        {!parts && find}
       </ListHead>
       <Q q={q}>
         {({ view, map, lay }) =>
@@ -243,8 +265,48 @@ export function SmartView({ ctx }: { ctx: Ctx }) {
           ) : (
             <>
               <RunNote ctx={ctx} view={view} />
+              {parts && map && (
+                <div className="parts-bar">
+                  <Segmented<Tab>
+                    label="What to show"
+                    value={tab}
+                    onChange={setTab}
+                    options={[
+                      { value: "parts", label: "Main parts" },
+                      {
+                        value: "all",
+                        label: (
+                          <>
+                            All <span className="tab-count">{map.blocks.length.toLocaleString()}</span>
+                          </>
+                        ),
+                      },
+                    ]}
+                  />
+                  <span className="grow" />
+                  {tab === "parts" && parts.says !== "single" && parts.says !== "nothing" && (
+                    <PartsKey arrows={!listed && parts.needs.length > 0} faces={map.blocks.some((b) => parts.parts.some((p) => p.id === b.id) && (b.people.length > 0 || b.owners.length > 0))} />
+                  )}
+                  {find}
+                </div>
+              )}
               {map && lay && (
-                <MapView ctx={ctx} gitRef={map.ref} map={map} lay={lay} found={found} words={words} broken={broken.data} risks={risks} mr={of} over={m.data && smart && { m: m.data, s: smart }} />
+                <MapView
+                  ctx={ctx}
+                  gitRef={map.ref}
+                  map={map}
+                  lay={lay}
+                  found={found}
+                  words={words}
+                  broken={going.broken.data}
+                  risks={risks}
+                  now={now}
+                  tab={tab}
+                  listed={listed}
+                  toAll={() => setTab("all")}
+                  mr={of}
+                  over={m.data && smart && { m: m.data, s: smart }}
+                />
               )}
             </>
           )
@@ -253,6 +315,9 @@ export function SmartView({ ctx }: { ctx: Ctx }) {
     </div>
   );
 }
+
+/** What the Smart View shows: the main parts, or every block. */
+type Tab = "parts" | "all";
 
 /** A reason that ends a sentence, with its full stop: the server's have none, but one may quote
  *  an error that has, or be cut short ("…"). */
@@ -337,15 +402,15 @@ function TurnOn({ ctx, available }: { ctx: Ctx; available: boolean }) {
 }
 
 /** Words that find blocks by their name, what they are for, where they are or what they are. */
-function FindBlock({ value, onChange, found, onNext }: { value: string; onChange: (v: string) => void; found: number; onNext: () => void }) {
+function FindBlock({ value, onChange, found, onNext, part }: { value: string; onChange: (v: string) => void; found: number; onNext: () => void; part?: boolean }) {
   return (
     <label className="search-field smart-find">
       <Search size={14} aria-hidden />
       <input
         type="search"
         value={value}
-        placeholder="Find a block"
-        aria-label="Find a block"
+        placeholder={part ? "Find a part" : "Find a block"}
+        aria-label={part ? "Find a part" : "Find a block"}
         {...AS_TYPED}
         aria-description="Enter chooses the next one"
         onChange={(e) => onChange(e.target.value)}
@@ -363,7 +428,7 @@ function FindBlock({ value, onChange, found, onNext }: { value: string; onChange
       />
       {value.trim() && (
         <span className="smart-find-count" aria-live="polite">
-          {found ? plural(found, "block") : "none"}
+          {found ? plural(found, part ? "part" : "block") : "none"}
         </span>
       )}
     </label>
@@ -426,13 +491,20 @@ type MapViewProps = {
   broken?: S["BrokenBlocks"];
   /** What the open merge requests may break; none told over a merge request's map. */
   risks?: Risks;
+  /** What is going on with the blocks now: what the main parts say of themselves. */
+  now: BlocksNow;
+  /** The main parts, or every block. */
+  tab: Tab;
+  /** The parts' columns have no room: their cards one under the other. */
+  listed: boolean;
+  toAll: () => void;
   /** The merge request the map is asked for (`?mr=`), by its number, and what it does to the map once
    *  it could be read. */
   mr?: string;
   over?: { m: S["MrDetail"]; s: MrSmart };
 };
 
-function MapView({ ctx, gitRef, map, lay, found, words, broken: now, risks, mr, over }: MapViewProps) {
+function MapView({ ctx, gitRef, map, lay, found, words, broken: brokenNow, risks, now: going, tab, listed, toAll, mr, over }: MapViewProps) {
   const [params, setParams] = useSearchParams();
   const byId = useMemo(() => new Map(map.blocks.map((b) => [b.id, b])), [map]);
   const [main, room] = useWidth();
@@ -470,8 +542,13 @@ function MapView({ ctx, gitRef, map, lay, found, words, broken: now, risks, mr, 
     [setParams],
   );
   const setParam = useCallback((key: string, value: string | null) => patch({ [key]: value }), [patch]);
-  const select = useCallback((id: string | null) => setParam("block", id), [setParam]);
-  const setChain = useCallback((on: boolean) => setParam("impact", on ? "1" : null), [setParam]);
+  // a block none of the main parts stands for is shown among all the blocks
+  const select = useCallback(
+    (id: string | null) => patch(id && tab === "parts" && !map.parts?.parts.some((p) => p.blocks.includes(id)) ? { block: id, view: "all" } : { block: id }),
+    [patch, tab, map.parts],
+  );
+  // what a change reaches, the history, what to share: drawn among all the blocks
+  const setChain = useCallback((on: boolean) => patch({ impact: on ? "1" : null, view: "all" }), [patch]);
   useEffect(() => {
     if (!chosen) return;
     const close = (e: KeyboardEvent) => {
@@ -506,9 +583,10 @@ function MapView({ ctx, gitRef, map, lay, found, words, broken: now, risks, mr, 
   const at = params.get("history");
   const past = !mr && at && read?.chapters.length ? read : null;
   // another chapter of the history (none: back to now)
-  const setAt = useCallback((commit: string | null) => patch({ history: commit }), [patch]);
+  const setAt = useCallback((commit: string | null) => patch({ history: commit, view: "all" }), [patch]);
   // what changed since this browser last saw the map, said once
-  const unseen = useLastVisit(ctx.p.id, mr ? undefined : read);
+  // what came since the last visit is told over all the blocks: seen once they show
+  const unseen = useLastVisit(ctx.p.id, mr || tab !== "all" ? undefined : read);
   const [quiet, setQuiet] = useState(false);
   const fresh = unseen?.length && !mr && !past && !quiet ? unseen : null;
   // the blocks and links new since the last visit, marked on the map
@@ -561,7 +639,7 @@ function MapView({ ctx, gitRef, map, lay, found, words, broken: now, risks, mr, 
   );
   // the blocks broken now, the last to break first, and what depends on them: each such block, and
   // the broken one it waits on
-  const broken = useMemo(() => new Map(mr ? [] : (now?.blocks ?? []).filter((x) => byId.has(x.block.id)).map((x) => [x.block.id, x])), [now, byId, mr]);
+  const broken = useMemo(() => new Map(mr ? [] : (brokenNow?.blocks ?? []).filter((x) => byId.has(x.block.id)).map((x) => [x.block.id, x])), [brokenNow, byId, mr]);
   // what an open merge request may break, unless it is broken already
   const risky = useMemo<Risks>(() => new Map(mr ? [] : [...(risks ?? [])].filter(([id]) => byId.has(id) && !broken.has(id))), [risks, byId, broken, mr]);
   const waiting = useMemo(() => {
@@ -581,7 +659,7 @@ function MapView({ ctx, gitRef, map, lay, found, words, broken: now, risks, mr, 
 
   // over a merge request, one sentence: what it does, not what the map counts
   const says = over && on && (
-    <MrSays m={over.m} to={`${ctx.web}/-/merge_requests/${mr}`} said={on.said} has={(id) => byId.has(id)} chosen={chosen} select={select} close={() => patch({ mr: null, impact: null })} />
+    <MrSays m={over.m} to={`${ctx.web}/-/merge_requests/${mr}`} said={on.said} has={(id) => byId.has(id)} chosen={chosen} select={select} close={() => patch({ mr: null, impact: null, view: "all" })} />
   );
   if (map.config_error) {
     return (
@@ -642,6 +720,8 @@ function MapView({ ctx, gitRef, map, lay, found, words, broken: now, risks, mr, 
       history={read?.head ? { told: told?.of.get(chosen) ?? [], since: told?.since, start: read.start, open: setAt } : undefined}
     />
   ) : null;
+  // the main parts: the parts' picture, the chosen block's details over it
+  if (tab === "parts") return <PartsView web={ctx.web} map={map} now={going} chosen={chosen} select={select} panel={details} found={found} toAll={toAll} listed={listed} me={user?.username} />;
   // a phone's list keeps only the blocks found, else those a merge request does something to
   const marked = !found && on?.marks.size ? on.marks : null;
   const shown = (b: Block) => (found ? found.includes(b.id) : !marked || marked.has(b.id));
@@ -672,7 +752,7 @@ function MapView({ ctx, gitRef, map, lay, found, words, broken: now, risks, mr, 
             {alone > 0 && (
               <>
                 {" · "}
-                <button type="button" className={`smart-go smart-bar-toggle${share ? " on" : ""}`} aria-pressed={share} title={SOLO} onClick={() => setParam("share", share ? null : "1")}>
+                <button type="button" className={`smart-go smart-bar-toggle${share ? " on" : ""}`} aria-pressed={share} title={SOLO} onClick={() => patch({ share: share ? null : "1", view: "all" })}>
                   {plural(alone, "block")} known by one person
                 </button>
               </>

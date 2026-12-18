@@ -169,6 +169,17 @@ test("the Smart View maps the code into blocks and tells what each needs", async
     await page.getByRole("button", { name: "Turn on the Smart View" }).click();
     await expect(page.getByText("Smart View turned on")).toBeVisible();
     await mapped(sha);
+    // it opens on the main parts: api, which stands for its image and the service that runs it too,
+    // then core, which api needs; what the code runs with under them
+    const part = (id: string) => page.locator(`.part-card[data-part="${id}"]`);
+    await expect(page.getByRole("radio", { name: "Main parts" })).toBeChecked();
+    await expect(part("api")).toContainText("Serves the shop");
+    await expect(part("core")).toBeVisible();
+    await expect(page.locator(".parts-runs")).toContainText("PostgreSQLDatabase");
+    if (!isMobile(page)) await expect(page.locator(".parts-lines g")).toHaveCount(1);
+    // every block, on the other tab
+    await page.getByRole("radio", { name: /^All/ }).click();
+    await expect(page).toHaveURL(/[?&]view=all\b/);
     // compose.yml declares the services but holds no block's files, nor does assay.toml
     await expect(page.getByText("5 blocks · 4 links · 4 files in no block")).toBeVisible();
     const card = (id: string) => page.locator(`.smart-card[data-id="${id}"]`);
@@ -299,13 +310,13 @@ test("the Smart View maps the code into blocks and tells what each needs", async
 
     // a job of several blocks that failed lights each, and breaks none
     await page.unroute(broken);
-    await page.goto(`${web}/-/smart_view?block=api`);
+    await page.goto(`${web}/-/smart_view?view=all&block=api`);
     await expect(page.locator(".smart-panel").getByRole("button", { name: "CI failed" })).toBeVisible();
     await expect(page.locator(".smart-mark-tag, .smart-wait, .broken-band")).toHaveCount(0);
 
     // the blocks only one person knows, to share: one person made api's five commits; core's two
     // are too few to tell
-    await page.goto(`${web}/-/smart_view`);
+    await page.goto(`${web}/-/smart_view?view=all`);
     await expect(card("api").locator(".smart-solo")).toHaveText("1 person");
     await expect(card("core").locator(".smart-solo")).toHaveCount(0);
     await page.getByRole("button", { name: "1 block known by one person" }).click();
@@ -315,7 +326,7 @@ test("the Smart View maps the code into blocks and tells what each needs", async
     await expect(share.getByRole("button", { name: "core", exact: true })).toHaveCount(0);
 
     // the map through its history, a commit at a time, then back to now
-    await page.goto(`${web}/-/smart_view`);
+    await page.goto(`${web}/-/smart_view?view=all`);
     await page.getByRole("button", { name: /^2 changes since / }).click();
     await expect(page).toHaveURL(new RegExp(`[?&]history=${crates}`));
     const chapterNow = page.locator(".smart-history-chapter");
@@ -337,13 +348,16 @@ test("the Smart View maps the code into blocks and tells what each needs", async
     await page.locator(".smart-visit").getByRole("button", { name: "Show them" }).click();
     await expect(page).toHaveURL(new RegExp(`[?&]history=${crates}`));
 
-    // what a change reaches, through others too; lit up when asked
+    // what a change reaches, through others too; lit up when asked, among all the blocks (api is a
+    // main part: it opens there, with its details)
     await page.goto(`${web}/-/smart_view?block=api`);
+    await expect(part("api")).toHaveClass(/\bon\b/);
     const api2 = page.getByRole("complementary", { name: "api, details" });
     await expect(api2.getByText("It reaches 2 blocks: those that use it, and these:")).toBeVisible();
     await expect(row(api2, "app")).toContainText("through image");
     await api2.getByRole("button", { name: "Light them up" }).click();
     await expect(page).toHaveURL(/[?&]impact=1\b/);
+    await expect(page.getByRole("radio", { name: /^All/ })).toBeChecked();
     await expect(card("app")).not.toHaveClass(/\bdim\b/);
     await expect(card("core")).toHaveClass(/\bdim\b/);
 
@@ -570,6 +584,11 @@ test("the Smart View maps the code into blocks and tells what each needs", async
       // where what it may break stays amber, by whose change, until somebody who knows it approves
       await expect(card("image").locator(".smart-mark-tag")).toHaveText("May break");
       await expect(card("image").locator(".smart-files")).toHaveText("By your change");
+      // and across the main part that holds it; the part it changes says who is changing it
+      await page.getByRole("radio", { name: "Main parts" }).click();
+      await expect(part("api")).toContainText("Your change may break it");
+      await expect(part("core")).toContainText("You are changing it");
+      await page.getByRole("radio", { name: /^All/ }).click();
       await card("image").click();
       const risk = page.getByRole("complementary", { name: "image, details" }).locator(".smart-risk");
       await expect(risk).toHaveText(`Your change may break it: More core (!${mr.iid}).`);
@@ -731,8 +750,14 @@ test("what is broken: on its pipeline with who to ask, on the map and the Overvi
     await expect(asked).toHaveValue(new RegExp(`^@${pat}, can you have a look\\? 1 test of \\*\\*worker\\*\\* fails in \\[worker\\]\\(http.*/-/jobs/${jobs.worker}\\):\\n\\n- `));
     await expect(asked).toHaveValue(/`TestRetryBackoff`$/);
 
-    // on the map, its card alone says it: first on a phone, where nothing draws it
+    // on the main parts, its part says it with who to ask: first on a phone
     await page.goto(`${web}/-/smart_view`);
+    const part = page.locator('.part-card[data-part="worker"]');
+    await expect(part).toContainText("1 test fails");
+    await expect(part).toContainText(`Ask ${pat}`);
+    if (isMobile(page)) await expect(page.locator(".part-card").first()).toHaveAttribute("data-part", "worker");
+    // among all the blocks, its card alone says it: first on a phone, where nothing draws it
+    await page.getByRole("radio", { name: /^All/ }).click();
     await expect(page.locator(".smart-mark-tag")).toHaveText(["Broken"]);
     await expect(page.locator('.smart-card[data-id="worker"]')).toContainText("1 test fails");
     if (isMobile(page)) await expect(page.locator(".smart-name").first()).toHaveText("worker");
@@ -743,6 +768,11 @@ test("what is broken: on its pipeline with who to ask, on the map and the Overvi
     await expect(where).toContainText("1 test failed in pipeline #1, its last run");
     await expect(where.getByRole("link", { name: "worker", exact: true })).toHaveAttribute("href", `${web}/-/smart_view?block=worker`);
     await expect(where.getByRole("link", { name: `Ask ${pat}` })).toBeVisible();
+    // and first of what it is made of, across, with who to ask: in place of the root's files
+    const made = page.getByRole("region", { name: "What it's made of" });
+    await expect(made.locator(".part-row.bad")).toContainText("worker1 test fails");
+    await expect(made.locator(".part-row.bad").getByRole("link", { name: `Ask ${pat}` })).toBeVisible();
+    await expect(made.locator(".part-row")).toHaveCount(2);
     expect(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth)).toBeLessThanOrEqual(0);
 
     // Pat knows that part: it comes first of what waits for them; nobody else is told
@@ -761,7 +791,7 @@ test("what is broken: on its pipeline with who to ask, on the map and the Overvi
     await api("post", `/projects/${project.id}/jobs/${jobs.worker}/retry`);
     await fake.finish(await fake.next(), "success");
     await expect(home.getByRole("region", { name: "What is broken" })).toHaveCount(0);
-    await expect(page.locator(".smart-mark-tag")).toHaveCount(0);
+    await expect(made.locator(".part-row.bad")).toHaveCount(0);
   } finally {
     fake?.close();
     await asPat.close();

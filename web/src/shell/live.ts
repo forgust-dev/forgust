@@ -124,7 +124,7 @@ export function useMapLive(pid: number) {
   const qc = useQueryClient();
   useProjectEvents(pid, (ev) => {
     if (ev.type !== "smart_view") return;
-    for (const key of ["map", "map-ci", "map-broken", "mr-map", "path-block", "folder-block", "pipeline-broken"]) qc.invalidateQueries({ queryKey: [key, pid] });
+    for (const key of ["map", "map-ci", "map-broken", "map-parts", "mr-map", "path-block", "folder-block", "pipeline-broken"]) qc.invalidateQueries({ queryKey: [key, pid] });
     // the lines of the merge requests' list
     qc.invalidateQueries({ queryKey: ["mrs", pid, "blocks"] });
     // a first read still running (a merge request just created) starts again: invalidateQueries

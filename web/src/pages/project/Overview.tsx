@@ -48,6 +48,7 @@ import { CloneMenu, ReadmeCard, useBranches, useReadme, useRootEntries } from ".
 import { daysUntil } from "../../dates";
 import { nextMilestone, progressOf, useMilestones } from "./Milestones";
 import { RecentBranchBanner, useOpenMrs } from "./MrStack";
+import { PartsCard, mainParts, partsToShow, useBlocksNow } from "./parts";
 import { DecisionCard, DecisionRow, useDeployDecision, useOpenFindings, useTriageDecision, useUnreleasedDecision, type Decision } from "./decisions";
 import { seesFindings } from "../../shell/navItems";
 import type { Ctx } from "./Project";
@@ -218,13 +219,20 @@ function CodeOverview({ ctx }: { ctx: Ctx }) {
   const install = useInstall(ctx);
   // the parts of the Smart View broken now: none while it is off
   const broken = useQuery(brokenNow(p.id));
+  // its main parts, in place of the root's folders when there are two or more, with what goes on
+  // in them now
+  const parts = useQuery({ ...mainParts(p.id), enabled: p.can_read_code });
+  const made = partsToShow(parts.data?.parts) ? parts.data?.parts : undefined;
+  const going = useBlocksNow(ctx, !!made);
+  const me = useSession().user?.username;
   const charts = useChunk(chartCode);
   // Activity draws a chart once the commits are counted (now or later), unless there are none
   const charted = !!contributors.data && !(contributors.data.counted && contributors.data.commits === 0);
   // asked now and not waited for (slow on a big repository): its rows keep their place
   useRepoStats(p.id, ref);
   if (
-    [branch, entries.resolved, entries.root, readme, releases, milestones, environments, pages, branches, open, contributors, install, broken].some(awaiting) ||
+    [branch, entries.resolved, entries.root, readme, releases, milestones, environments, pages, branches, open, contributors, install, broken, parts].some(awaiting) ||
+    going.waiting ||
     !pictures ||
     production.pending ||
     forYou.pending ||
@@ -238,7 +246,11 @@ function CodeOverview({ ctx }: { ctx: Ctx }) {
       <div className="repo-main stack">
         <RecentBranchBanner ctx={ctx} />
         <ForYou decisions={forYou.decisions} />
-        {!!entries.root.data?.entries.length && <CodeGlance ctx={ctx} gitRef={ref} tree={entries.root.data} />}
+        {made && parts.data ? (
+          <PartsCard web={ctx.web} told={made} blocks={parts.data.blocks} now={going.now} gitRef={ref} me={me} />
+        ) : (
+          !!entries.root.data?.entries.length && <CodeGlance ctx={ctx} gitRef={ref} tree={entries.root.data} />
+        )}
         {readme.data && <ReadmeCard ctx={ctx} gitRef={ref} readme={readme.data} />}
       </div>
       <div className="overview-side">
