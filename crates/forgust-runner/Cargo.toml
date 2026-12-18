@@ -11,6 +11,10 @@ publish.workspace = true
 name = "forgust-runner"
 path = "src/main.rs"
 
+[features]
+# what tests of other crates need: the shell executor as their own user
+test-support = []
+
 [dependencies]
 forgust-runner-protocol.workspace = true
 forgust-oci.workspace = true
@@ -37,6 +41,8 @@ reqwest = { version = "0.13", default-features = false, features = ["rustls", "j
 tokio-tungstenite = { version = "0.30", features = ["rustls-tls-native-roots"] }
 bollard = "0.22"
 tar = "0.4"
+# the shell executor: the job user, its session, its leftover processes
+libc = "0.2"
 # artifacts: zip with fast deflate (zlib-rs), reports gzipped; caches: tar.zst on all cores
 zip = { version = "9", default-features = false, features = ["deflate-flate2-zlib-rs"] }
 flate2 = { version = "1", default-features = false, features = ["zlib-rs"] }

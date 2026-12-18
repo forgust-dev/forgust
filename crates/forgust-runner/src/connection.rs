@@ -63,43 +63,43 @@ pub async fn run(cfg: Config, shutdown: impl Future<Output = ()>) -> Result<()> 
 
 /// [`run`], with the executor that runs the jobs.
 pub async fn run_with(cfg: Config, executor: Option<Arc<dyn Executor>>, shutdown: impl Future<Output = ()>) -> Result<()> {
-    run_until(cfg, executor, std::future::pending(), shutdown).await
+    run_until(cfg, executor.into_iter().collect(), std::future::pending(), shutdown).await
 }
 
 /// [`run_with`], drained when `drain` resolves: no more jobs, and the process
 /// ends once those running have finished and been reported (`shutdown` still
 /// stops them at once).
+/// A job without an image goes to the host executor, the others to the
+/// first that runs images.
 pub async fn run_until(
     cfg: Config,
-    executor: Option<Arc<dyn Executor>>,
+    executors: Vec<Arc<dyn Executor>>,
     drain: impl Future<Output = ()>,
     shutdown: impl Future<Output = ()>,
 ) -> Result<()> {
     let key = RunnerKey::load(&cfg.key_file)?;
     let url = ws_url(&cfg.url)?;
     let (tx, events) = mpsc::unbounded_channel();
-    let mut jobs = Jobs { executor, running: HashMap::new(), holding: HashSet::new(), tx, events, draining: false };
+    let mut jobs = Jobs { executors, running: HashMap::new(), holding: HashMap::new(), tx, events, draining: false };
     let drain = drain.fuse();
     tokio::pin!(drain);
     let result = connect_loop(&cfg, &key, &url, &mut jobs, &mut drain, shutdown).await;
     stop_jobs(&mut jobs).await;
-    if let Some(e) = &jobs.executor {
-        e.shutdown().await;
-    }
+    futures::future::join_all(jobs.executors.iter().map(|e| e.shutdown())).await;
     result
 }
 
 /// Stopping: jobs still running are canceled, and given the time to clean
 /// up (containers, networks, volumes) before the process exits.
 async fn stop_jobs(jobs: &mut Jobs) {
-    let mut left = jobs.holding.clone();
+    let mut left: HashSet<JobId> = jobs.holding.keys().copied().collect();
     if left.is_empty() {
         return;
     }
     for r in jobs.running.values() {
         let _ = r.cancel.send(true);
     }
-    let grace = jobs.executor.as_ref().map_or(Duration::ZERO, |e| e.stop_grace());
+    let grace = jobs.executors.iter().map(|e| e.stop_grace()).max().unwrap_or(Duration::ZERO);
     info!(jobs = left.len(), "stopping: waiting up to {}s for the jobs to end and clean up", grace.as_secs());
     let events = &mut jobs.events;
     let done = async {
@@ -121,11 +121,12 @@ async fn stop_jobs(jobs: &mut Jobs) {
 
 /// Jobs this runner process runs; they outlive connections.
 struct Jobs {
-    executor: Option<Arc<dyn Executor>>,
+    executors: Vec<Arc<dyn Executor>>,
     running: HashMap<JobId, Running>,
-    /// Jobs holding a slot: accepted, their `run` not resolved yet (one may
-    /// be reported and still removing its environment).
-    holding: HashSet<JobId>,
+    /// Jobs holding a slot, and of which executor (its index): accepted,
+    /// their `run` not resolved yet (one may be reported and still
+    /// removing its environment).
+    holding: HashMap<JobId, usize>,
     tx: mpsc::UnboundedSender<JobEvent>,
     events: mpsc::UnboundedReceiver<JobEvent>,
     /// The server asked for no more jobs: stop once these are done.
@@ -189,16 +190,22 @@ impl Jobs {
     }
 
     fn executors(&self) -> Vec<ExecutorInfo> {
-        match &self.executor {
-            Some(e) => {
-                // a finished job waiting for `Recorded` holds no slot, one
-                // whose environment is still being removed does
-                let busy = self.holding.len() as u32;
-                let free = if self.draining { 0 } else { e.slots().saturating_sub(busy) };
-                vec![ExecutorInfo { kind: e.kind(), slots_total: e.slots(), slots_free: free }]
-            }
-            None => vec![],
-        }
+        let info = |(i, e): (usize, &Arc<dyn Executor>)| ExecutorInfo { kind: e.kind(), slots_total: e.slots(), slots_free: self.free(i) };
+        self.executors.iter().enumerate().map(info).collect()
+    }
+
+    /// The executor for `job` (its index): the host one for a job without
+    /// an image, else the first that runs images.
+    fn executor_for(&self, job: &forgust_runner_protocol::job::Job) -> Option<usize> {
+        self.executors.iter().position(|e| e.kind().runs_images() == job.image.is_some())
+    }
+
+    /// The free slots of executor `i`.
+    fn free(&self, i: usize) -> u32 {
+        // a finished job waiting for `Recorded` holds no slot, one whose
+        // environment is still being removed does
+        let busy = self.holding.values().filter(|h| **h == i).count() as u32;
+        if self.draining { 0 } else { self.executors[i].slots().saturating_sub(busy) }
     }
 
     /// A job event while the server can't be told: kept for later.
@@ -354,7 +361,7 @@ async fn session(
     loop {
         tokio::select! {
             _ = heartbeat.tick() => {
-                let cache = jobs.executor.as_ref().and_then(|e| e.cache_usage());
+                let cache = jobs.executors.iter().find_map(|e| e.cache_usage());
                 tx.send(send(RunnerMsg::Heartbeat { cache })).await.context("sending a heartbeat")?;
             }
             () = &mut *drain, if !jobs.draining => {
@@ -452,7 +459,7 @@ async fn session(
                 match msg {
                     ServerMsg::Assign { job } => {
                         let id = job.id;
-                        if jobs.running.contains_key(&id) || jobs.holding.contains(&id) {
+                        if jobs.running.contains_key(&id) || jobs.holding.contains_key(&id) {
                             // e.g. a late copy the server canceled, not over yet, or
                             // one still removing what it left behind: its containers
                             // and volumes are named and labelled after the job
@@ -462,9 +469,11 @@ async fn session(
                                 .context("rejecting a job")?;
                             continue;
                         }
-                        let free = jobs.executors().first().map_or(0, |e| e.slots_free);
-                        match (&jobs.executor, free) {
-                            (Some(executor), 1..) => {
+                        let at = jobs.executor_for(&job);
+                        let free = at.map_or(0, |i| jobs.free(i));
+                        match (at, free) {
+                            (Some(at), 1..) => {
+                                let executor = jobs.executors[at].clone();
                                 info!(job = %id, name = %job.name, "job accepted");
                                 tx.send(send(RunnerMsg::Accept { job: id })).await.context("accepting a job")?;
                                 let (cancel, cancelled) = watch::channel(false);
@@ -475,12 +484,16 @@ async fn session(
                                     let result = run.await;
                                     let _ = done.send(JobEvent::Freed(id, result));
                                 });
-                                jobs.holding.insert(id);
+                                jobs.holding.insert(id, at);
                                 jobs.running.insert(id, Running { cancel, log: Vec::new(), sent: 0, result: None, reports: Vec::new(), reports_sent: 0, abandoned: false });
                                 tx.send(send(RunnerMsg::Capacity { executors: jobs.executors() })).await.context("sending capacity")?;
                             }
-                            (executor, _) => {
-                                let reason = if executor.is_none() { "no executor available yet" } else { "no free slot" };
+                            (at, _) => {
+                                let reason = match (at, job.image.is_none()) {
+                                    (Some(_), _) => "no free slot",
+                                    (None, true) => "no host executor (a job without an image runs on one)",
+                                    (None, false) => "no executor available yet",
+                                };
                                 info!(job = %id, "rejecting job: {reason}");
                                 tx.send(send(RunnerMsg::Reject { job: id, reason: reason.into() })).await.context("rejecting a job")?;
                             }
@@ -535,7 +548,7 @@ async fn session(
                     }
                     ServerMsg::Recorded { job } => {
                         jobs.running.remove(&job);
-                        if let Some(e) = &jobs.executor {
+                        for e in &jobs.executors {
                             e.recorded(job);
                         }
                         if jobs.draining && jobs.idle() {

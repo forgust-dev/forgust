@@ -18,6 +18,7 @@ pub mod test_files;
 pub mod trace;
 pub mod transfers;
 pub mod variables;
+pub mod waiting;
 pub mod workflows;
 
 use forgust_db::ci::Pipeline;

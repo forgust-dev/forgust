@@ -246,9 +246,9 @@ async fn built_in_scanners(pool: sqlx::PgPool) {
             }
         }
     }
-    assert_eq!(jobs["code"].job.image.name, "registry.gitlab.com/security-products/semgrep:5");
+    assert_eq!(jobs["code"].job.image.as_ref().unwrap().name, "registry.gitlab.com/security-products/semgrep:5");
     assert_eq!(jobs["secrets"].value("SECRET_DETECTION_HISTORIC_SCAN"), Some("true"), "the first scan reads the history");
-    assert_eq!(jobs["dependencies"].job.image.name, "aquasec/trivy:0.57.1");
+    assert_eq!(jobs["dependencies"].job.image.as_ref().unwrap().name, "aquasec/trivy:0.57.1");
     // their reports become findings, as any job's
     let mut job = |n: &str| jobs.remove(n).unwrap();
     upload_and_finish(&srv, job("code"), &[("sast", fixture("semgrep-sast.json"))]).await;
@@ -273,7 +273,7 @@ async fn built_in_scanners(pool: sqlx::PgPool) {
         jobs.push(shared.next().await);
     }
     let code = jobs.iter().find(|j| j.job.name == "code").unwrap();
-    assert_eq!(code.job.image.name, "registry.example.com/semgrep:9");
+    assert_eq!(code.job.image.as_ref().unwrap().name, "registry.example.com/semgrep:9");
     let secrets = jobs.iter().find(|j| j.job.name == "secrets").unwrap();
     assert_eq!(secrets.value("SECRET_DETECTION_HISTORIC_SCAN"), None);
     assert_eq!(owner.post(&format!("{scanning}/run"), json!({})).await.0, 409, "one at a time");

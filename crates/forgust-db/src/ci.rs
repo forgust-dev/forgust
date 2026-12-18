@@ -1150,6 +1150,8 @@ pub struct NewBuild<'a> {
     pub retry_when: &'a [String],
     pub attempt: i32,
     pub tags: &'a [String],
+    /// No image: only a host runner's shell executor runs it.
+    pub host: bool,
     pub timeout_secs: i32,
     pub user_id: Option<i64>,
     pub resource_group: Option<&'a str>,
@@ -1170,9 +1172,9 @@ pub async fn insert_build(e: impl PgExecutor<'_>, b: NewBuild<'_>) -> Result<i64
                         ON CONFLICT (project_id, checksum) DO NOTHING RETURNING id),
               def AS (SELECT (SELECT id FROM found UNION ALL SELECT id FROM added LIMIT 1) AS id)
          INSERT INTO ci_builds (pipeline_id, project_id, name, depth, status, when_, allow_failure, needs, spec,
-                                definition_id, retry_max, retry_when, attempt, tags, timeout_secs, user_id, resource_group)
+                                definition_id, retry_max, retry_when, attempt, tags, timeout_secs, user_id, resource_group, host)
          SELECT $1, $2, $3, $4, $5, $6, $7, $8, CASE WHEN def.id IS NULL THEN $9::jsonb END,
-                def.id, $10, $11, $12, $13, $14, $15, $16
+                def.id, $10, $11, $12, $13, $14, $15, $16, $17
            FROM def
          RETURNING id",
         b.pipeline_id,
@@ -1190,7 +1192,8 @@ pub async fn insert_build(e: impl PgExecutor<'_>, b: NewBuild<'_>) -> Result<i64
         b.tags,
         b.timeout_secs,
         b.user_id,
-        b.resource_group
+        b.resource_group,
+        b.host
     )
     .fetch_one(e)
     .await
@@ -1647,9 +1650,9 @@ pub async fn silent_runner_builds(e: impl PgExecutor<'_>, runner_id: i64, since:
 
 pub async fn enqueue(e: impl PgExecutor<'_>, build_id: i64) -> Result<()> {
     sqlx::query!(
-        "INSERT INTO ci_pending_jobs (build_id, project_id, tags, protected, traversal_ids, instance_runners_enabled, instance_only)
+        "INSERT INTO ci_pending_jobs (build_id, project_id, tags, protected, traversal_ids, instance_runners_enabled, instance_only, host)
          SELECT b.id, b.project_id, b.tags, pl.protected, n.traversal_ids, coalesce(s.instance_runners_enabled, true) OR is_system_source(pl.source),
-                is_system_source(pl.source)
+                is_system_source(pl.source), b.host
          FROM ci_builds b JOIN ci_pipelines pl ON pl.id = b.pipeline_id JOIN projects p ON p.id = b.project_id
          JOIN namespaces n ON n.id = p.namespace_id LEFT JOIN ci_project_settings s ON s.project_id = p.id
          WHERE b.id = $1
@@ -1667,12 +1670,14 @@ pub async fn dequeue(e: impl PgExecutor<'_>, build_id: i64) -> Result<()> {
 }
 
 /// Claim the oldest pending job this runner may run (ADR-0014): scope by
-/// runner kind, protected refs, and tags (a job's tags must all be on the
-/// runner; untagged jobs need `run_untagged`); [`other_runner_could_take`]
-/// restates these rules, keep it in step. Marks it running. A blocked
-/// user's jobs are canceled when they are blocked; one that slipped past
-/// that is handed to no runner, with its variables and tokens.
-pub async fn claim(c: &mut PgConnection, r: &Runner) -> Result<Option<Build>> {
+/// runner kind, protected refs, tags (a job's tags must all be on the
+/// runner; untagged jobs need `run_untagged`), and what it has a free slot
+/// for: a job with an image (`image`), one without, for a host executor
+/// (`host`); [`runners_in_scope`] restates the scope, keep it in step.
+/// Marks it running. A blocked user's jobs are canceled when they are
+/// blocked; one that slipped past that is handed to no runner, with its
+/// variables and tokens.
+pub async fn claim(c: &mut PgConnection, r: &Runner, image: bool, host: bool) -> Result<Option<Build>> {
     let id = sqlx::query_scalar!(
         "SELECT q.build_id FROM ci_pending_jobs q
          WHERE CASE $1
@@ -1683,6 +1688,7 @@ pub async fn claim(c: &mut PgConnection, r: &Runner) -> Result<Option<Build>> {
            AND (NOT $4 OR q.protected)
            AND q.tags <@ $5
            AND ($6 OR cardinality(q.tags) > 0)
+           AND CASE WHEN q.host THEN $7::boolean ELSE $8::boolean END
            AND NOT EXISTS (SELECT 1 FROM ci_builds b JOIN users u ON u.id = b.user_id
                             WHERE b.id = q.build_id AND u.state <> 'active')
          ORDER BY q.build_id
@@ -1693,7 +1699,9 @@ pub async fn claim(c: &mut PgConnection, r: &Runner) -> Result<Option<Build>> {
         r.project_id,
         r.protected_only,
         &r.tags,
-        r.run_untagged
+        r.run_untagged,
+        host,
+        image
     )
     .fetch_optional(&mut *c)
     .await?;
@@ -1712,31 +1720,86 @@ pub async fn claim(c: &mut PgConnection, r: &Runner) -> Result<Option<Build>> {
 
 /// Whether a Forgust runner other than `runner_id` could take `build_id`,
 /// connected or not: the caches that job saves are worth keeping on the
-/// server only then. Keep in step with [`claim`] (scope, protected refs,
-/// tags) and [`enqueue`] (the job's side); `ci_pending_jobs` can't serve,
-/// its row is gone once the job is claimed.
+/// server only then. A runner that never said what executors it has may
+/// run images, not a job without one ([`runners_in_scope`]'s rules).
 pub async fn other_runner_could_take(e: impl PgExecutor<'_>, build_id: i64, runner_id: i64) -> Result<bool> {
-    let found = sqlx::query_scalar!(
-        r#"SELECT EXISTS (
-             SELECT 1 FROM ci_builds b JOIN ci_pipelines pl ON pl.id = b.pipeline_id JOIN projects p ON p.id = b.project_id
-             JOIN namespaces n ON n.id = p.namespace_id LEFT JOIN ci_project_settings s ON s.project_id = p.id
-             JOIN ci_runners r ON r.id <> $2 AND r.public_key IS NOT NULL AND NOT r.paused
-             WHERE b.id = $1
-               AND CASE r.kind
-                     WHEN 'instance' THEN coalesce(s.instance_runners_enabled, true) OR is_system_source(pl.source)
-                     WHEN 'group' THEN r.group_id = ANY (n.traversal_ids) AND NOT is_system_source(pl.source)
-                     ELSE r.project_id = b.project_id AND NOT is_system_source(pl.source)
-                   END
-               AND (NOT r.protected_only OR pl.protected)
-               AND b.tags <@ r.tags
-               AND (r.run_untagged OR cardinality(b.tags) > 0)
-           ) AS "found!""#,
-        build_id,
-        runner_id
+    let (job, runners) = runners_in_scope(e, build_id).await?;
+    Ok(runners.iter().any(|r| r.id != runner_id && !r.paused && r.has_tags(&job.tags) && r.runs(job.host).unwrap_or(!job.host)))
+}
+
+/// What a job asks of a runner: its tags, and whether it has no image.
+#[derive(Debug, Clone, Default)]
+pub struct JobNeeds {
+    pub tags: Vec<String>,
+    pub host: bool,
+}
+
+/// A Forgust runner in the scope of a job, whatever its tags.
+#[derive(Debug, Clone)]
+pub struct ScopedRunner {
+    pub id: i64,
+    pub paused: bool,
+    pub tags: Vec<String>,
+    pub run_untagged: bool,
+    /// Whether it has an executor that runs images, and a host's (shell)
+    /// one, as it last said: None before it connected.
+    pub runs_images: Option<bool>,
+    pub runs_host: Option<bool>,
+}
+
+impl ScopedRunner {
+    /// Whether it carries every one of `tags` (none: it takes untagged jobs).
+    pub fn has_tags(&self, tags: &[String]) -> bool {
+        tags.iter().all(|t| self.tags.contains(t)) && (self.run_untagged || !tags.is_empty())
+    }
+
+    /// Whether it runs a job without an image (`host`), or one with an
+    /// image; None while it never said.
+    pub fn runs(&self, host: bool) -> Option<bool> {
+        if host { self.runs_host } else { self.runs_images }
+    }
+}
+
+/// The job `build_id` asks for, and the Forgust runners that may take it
+/// by their scope and its protected ref, as [`claim`] has them: tags and
+/// executors are [`ScopedRunner`]'s to weigh. Keep the scope in step with
+/// [`claim`] and [`enqueue`].
+pub async fn runners_in_scope(e: impl PgExecutor<'_>, build_id: i64) -> Result<(JobNeeds, Vec<ScopedRunner>)> {
+    let rows = sqlx::query!(
+        r#"SELECT b.tags AS job_tags, b.host AS job_host, r.id AS "id?", r.paused AS "paused?", r.tags AS "tags?",
+                  r.run_untagged AS "run_untagged?",
+                  jsonb_path_exists(m.executors, '$[*] ? (@.kind != "host")') AS "runs_images?",
+                  m.executors @> '[{"kind": "host"}]' AS "runs_host?"
+           FROM ci_builds b JOIN ci_pipelines pl ON pl.id = b.pipeline_id JOIN projects p ON p.id = b.project_id
+           JOIN namespaces n ON n.id = p.namespace_id LEFT JOIN ci_project_settings s ON s.project_id = p.id
+           LEFT JOIN ci_runners r ON r.public_key IS NOT NULL
+             AND CASE r.kind
+                   WHEN 'instance' THEN coalesce(s.instance_runners_enabled, true) OR is_system_source(pl.source)
+                   WHEN 'group' THEN r.group_id = ANY (n.traversal_ids) AND NOT is_system_source(pl.source)
+                   ELSE r.project_id = b.project_id AND NOT is_system_source(pl.source)
+                 END
+             AND (NOT r.protected_only OR pl.protected)
+           LEFT JOIN ci_runner_machines m ON m.runner_id = r.id
+           WHERE b.id = $1"#,
+        build_id
     )
-    .fetch_one(e)
+    .fetch_all(e)
     .await?;
-    Ok(found)
+    let job = rows.first().map(|r| JobNeeds { tags: r.job_tags.clone(), host: r.job_host }).unwrap_or_default();
+    let runners = rows
+        .into_iter()
+        .filter_map(|r| {
+            Some(ScopedRunner {
+                id: r.id?,
+                paused: r.paused?,
+                tags: r.tags?,
+                run_untagged: r.run_untagged?,
+                runs_images: r.runs_images,
+                runs_host: r.runs_host,
+            })
+        })
+        .collect();
+    Ok((job, runners))
 }
 
 // ---------------------------------------------------------------- traces

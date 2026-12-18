@@ -10,6 +10,15 @@ Runners (or a group's or project's runner settings), whose dialog shows the
 commands (`forgust-runner register --url … --token …`, then
 `forgust-runner run`).
 
+A job with an image runs in a container (the Docker executor). A job
+without one, with `runs-on:` tags, runs on the shell of a host runner that
+carries them (its shell executor: no container, no isolation, trusted code
+only), and only there: a host runner never gets a job with an image, and a
+runner without a shell executor never gets one without. Such a job has no
+services, and Docker actions fail in it; everything else (checkout,
+caches, artifacts, functions, composite and JavaScript actions) works as
+in a container.
+
 Forgust's own pipelines (built-in Renovate, security scanning, SBOMs, AI
 review) are workflows Forgust writes itself: they run on the instance's
 runners. The Smart View's maps are no pipeline: the server makes them.
@@ -121,7 +130,7 @@ checked, then refused: it comes in a later version.
 | `retry` | A number up to 2, or `{ max, when, exit-codes }` with `when` from `always`, `script_failure`, `runner_system_failure`, `job_execution_timeout`, `image_pull_failure`, `service_unhealthy`, `runner_interrupted`, `unknown_failure`, and `exit-codes: [137]`: the exit codes of a failed script that are retried. |
 | `matrix` | Axes of values; one job per combination, with `include` and `exclude`. Each gets `CI_NODE_INDEX` (from 1) and `CI_NODE_TOTAL`, as GitLab's `parallel:` jobs do. |
 | `runs-on` | Runner tags: the job goes to a runner that has them all. A label the instance maps to an image (`ci.runs_on_images`, e.g. `ubuntu-latest`) is no tag: it gives the image of a job that sets none. |
-| `image` | `rust:1.92`, or `{ name, entrypoint }`. Required here or in `defaults`, unless a `runs-on` label stands for one. |
+| `image` | `rust:1.92`, or `{ name, entrypoint }`. Here or in `defaults`, unless a `runs-on` label stands for one. Without one, a job with `runs-on:` tags runs on a host runner's shell ([Runners](#runners)), and can't have `services`; without tags either, it's an error. |
 | `services` | Containers next to the job, keyed by host name: an image, or `{ image, env, command, entrypoint, ports, health, options }`. |
 | `env` | The job's variables. |
 | `checkout` | `true` (default), `false`, or `{ depth: N, lfs: true, submodules: true }` (`depth: 0`: the whole history; `lfs`: the Git LFS files too, with git-lfs in the image; `submodules`: `true`, or `recursive` for theirs too; those on this instance with the job's token). |

@@ -220,7 +220,11 @@ async fn a_review_runs_as_a_reporter_bot_and_only_what_holds_up_is_posted(pool: 
     assert_eq!(job.get("AI_REVIEW_MAX_DIFF_BYTES").as_deref(), Some("50000"), "the reviewer's options, passed on");
     assert_eq!(job.get("AI_REVIEW_AWS_SECRET").as_deref(), Some("s3cr3t-value-42"));
     assert!(job.masked("AI_REVIEW_AWS_SECRET"));
-    assert_eq!(job.job.image.name, format!("ghcr.io/forgust-dev/forgust-reviewer:{}", env!("CARGO_PKG_VERSION")), "the server's version");
+    assert_eq!(
+        job.job.image.as_ref().unwrap().name,
+        format!("ghcr.io/forgust-dev/forgust-reviewer:{}", env!("CARGO_PKG_VERSION")),
+        "the server's version"
+    );
     assert_eq!(job.get("FORGUST_REVIEW_HEAD_SHA"), Some(head.clone()));
     assert_eq!(job.get("FORGUST_REVIEW_BASE_SHA"), Some(main_head.clone()));
     assert_eq!(job.get("FORGUST_REVIEW_TARGET_SHA"), Some(main_head.clone()));

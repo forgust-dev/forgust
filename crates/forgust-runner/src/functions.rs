@@ -73,13 +73,7 @@ impl Functions {
             std::fs::create_dir_all(d).with_context(|| format!("creating {}", d.display()))?;
             old.extend(std::fs::read_dir(d).into_iter().flatten().flatten().map(|e| e.path()).filter(|p| !p.join(DONE).exists()));
         }
-        if !old.is_empty() {
-            std::thread::spawn(move || {
-                for p in old {
-                    let _ = std::fs::remove_dir_all(p);
-                }
-            });
-        }
+        crate::remove_in_background(old);
         let http = reqwest::Client::builder()
             .redirect(reqwest::redirect::Policy::limited(5))
             .user_agent(format!("forgust-runner/{}", crate::VERSION))
@@ -586,6 +580,7 @@ mod tests {
             key_file: "k".into(),
             name: "r".into(),
             docker: config::Docker::default(),
+            shell: config::Shell::default(),
             cache: config::Cache { dir: Some(dir.path().join("cache")), ..config::Cache::default() },
             git: config::Git::default(),
             node_dir: None,

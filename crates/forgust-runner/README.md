@@ -6,8 +6,10 @@ Forgust's own (built-in Renovate, security scanning, SBOMs, AI review), on
 instance runners.
 
 One connection per runner (a WebSocket the runner opens, so it needs no
-inbound port). Jobs run in Docker or rootless Podman, with the step agent
-(`forgust-runner-agent`) inside each job's container.
+inbound port). Jobs with an image run in Docker or rootless Podman, with the
+step agent (`forgust-runner-agent`) inside each job's container; jobs
+without one on this host's shell ([Shell executor](#shell-executor)), with
+the same agent. A runner may have both.
 
 ## Install
 
@@ -77,6 +79,12 @@ pull_policy = "if-not-present"   # or "always", "never"
 # memory_mb = 4096          # per job container
 # warm_idle_secs = 600      # containers started ahead for images used this recently; 0 turns that off
 
+[shell]                     # jobs without an image, on this host; off by default
+# slots = 2                 # jobs at once; 0 (the default) turns it off
+# user = "forgust-ci"       # who runs the steps: not root, not the runner's user (required with slots)
+# dir = "builds"            # jobs' directories, next to the config
+# agent = "/usr/local/bin/forgust-runner-agent"       # else next to forgust-runner
+
 [cache]                     # jobs' `cache:`; these are the defaults
 # dir = "cache"             # next to the config
 # max_size_mb = 20480       # with functions and actions; past this, the least recently used go
@@ -113,7 +121,8 @@ names. On Podman, which can't turn that traffic off, every job gets its own.
   job, what its checkout would have), then copies the job's commit into
   the workspace, so the checkout fetches nothing; submodules and LFS files
   are still fetched by the job. A job is seeded only after the forge
-  accepted its token. No job sees a mirror or can write to one. Past
+  accepted its token. No job sees a mirror or can write to one. A fetch
+  that stalls for a minute gives up, and the job fetches by itself. Past
   `mirror_max_size_mb`, the least recently used mirrors go, and so does a
   mirror unused for `mirror_max_age_days`.
 - **Warm containers:** a job without services on the shared network (not
@@ -185,3 +194,109 @@ names. On Podman, which can't turn that traffic off, every job gets its own.
   local actions' images) is removed when it ends. All of it carries the
   `dev.forgust.runner` and `dev.forgust.job` labels, so what a crash left
   behind is removed when the runner starts again.
+
+## Shell executor
+
+For hosts without containers or KVM (most cloud VMs, bench machines):
+jobs without an image (`runs-on:` tags, no `image:`) run on this host.
+**No isolation:** a job's steps can do whatever `[shell] user` can, with
+the host's network. Trusted code only. Every job of the runner runs as
+that one user: a job can read another's environment (its token and
+secrets), its workspace, and what an earlier one left in the user's home.
+Serve only projects that trust each other: register it as a project's or
+a group's runner, not the instance's.
+
+- **The runner** runs as root on the host itself (not in its image: the
+  host would then be the container), with `[shell] slots` set. See
+  [Install on a host](#install-on-a-host). It refuses to start the shell executor otherwise,
+  or when `user` is root or its own user: a job could then read the
+  runner's key and caches. `[cache] dir` (caches, functions, actions, git
+  mirrors) is made private to the runner (`0700`): a job reads none of
+  another project's; the Node of `node_dir` stays readable.
+- **The job user** (`useradd --system --create-home forgust-ci`) runs the
+  agent and the steps, with its home and groups, and a plain environment
+  (`PATH`, `HOME`, `USER`, `LANG`) under the job's variables. What the
+  steps need (compilers, tools) is installed on the host for that user.
+- **`[shell] dir`** is the shell executor's alone (the runner refuses to
+  start when it holds anything but jobs' directories: what a crash left
+  there is removed).
+- **Per job:** a directory `<dir>/<job id>` owned by that user:
+  `workspace` (the steps' working directory), `tmp` (`TMPDIR`), `out`
+  (the agent's packed transfers). The agent runs in a session of its own;
+  when the job ends, every process left in it is killed (a daemon that
+  called `setsid` escapes), and the directory removed. What a crash left
+  goes when the runner starts again.
+- **Checkout** uses the host's `git`, starting from the runner's mirror as
+  in Docker. Caches, artifacts, functions, composite and JavaScript actions
+  (on the runner's Node, `node_dir`, which the job user must be able to
+  read) work as in a container. **Services** can't be set on such a job,
+  and **Docker actions** fail, saying so.
+- **Routing:** the runner announces its host slots apart from its Docker
+  ones; the server sends it only jobs without an image, and jobs without an
+  image only to runners with a host executor. Its tags pick which jobs.
+
+### Install on a host
+
+Each release attaches the static `forgust-runner-<version>-linux-<amd64|arm64>`
+and `forgust-runner-agent-<version>-linux-<amd64|arm64>`, their checksums in
+`forgust-runner-<version>.sha256`, and their signed build provenance, as the
+images have. The agent goes next to the runner, where it looks for it.
+
+```sh
+# 1. the binaries, side by side (check them first)
+v=0.14.0; arch=amd64; base=https://github.com/forgust-dev/forgust/releases/download/v$v
+for b in forgust-runner forgust-runner-agent; do curl -fsSLo $b-$v-linux-$arch $base/$b-$v-linux-$arch; done
+curl -fsSL $base/forgust-runner-$v.sha256 | sha256sum -c --ignore-missing
+gh attestation verify forgust-runner-$v-linux-$arch --repo forgust-dev/forgust
+sudo install -m 755 forgust-runner-$v-linux-$arch /usr/local/bin/forgust-runner
+sudo install -m 755 forgust-runner-agent-$v-linux-$arch /usr/local/bin/forgust-runner-agent
+
+# 2. the user that runs the steps, and git for checkouts and the mirrors
+sudo useradd --system --create-home --shell /usr/sbin/nologin forgust-ci
+sudo apt-get install -y git   # or the host's package manager
+
+# 3. register, then enable the shell executor (Docker too, if the host has it)
+sudo forgust-runner register --url https://git.example.com --token fgrt-…
+sudo tee -a /etc/forgust-runner/config.toml <<'TOML'
+
+[shell]
+slots = 2
+user = "forgust-ci"
+TOML
+
+# 4. a service: SIGTERM drains (jobs finish), as for the image
+sudo tee /etc/systemd/system/forgust-runner.service <<'UNIT'
+[Unit]
+Description=Forgust runner
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+ExecStart=/usr/local/bin/forgust-runner run
+Restart=on-failure
+TimeoutStopSec=3600
+KillMode=mixed
+
+[Install]
+WantedBy=multi-user.target
+UNIT
+sudo systemctl enable --now forgust-runner
+```
+
+Without Docker on the host (no `[docker] host`, no `DOCKER_HOST`, no
+`/var/run/docker.sock`), the runner says so when it starts and runs its
+shell executor alone: it takes only jobs without an image (`[docker] slots
+= 0` makes that the plan). An engine that is configured but doesn't
+answer still stops it. Give the runner the tags its jobs ask for
+(`runs-on: [bench]`) in its settings.
+
+JavaScript actions need the runner's Node, which the binaries don't carry
+(without it they fail, saying so; everything else runs). Its image has it,
+where a host's runner looks for it next to its binary:
+
+```sh
+id=$(docker create ghcr.io/forgust-dev/forgust-runner:$v)
+sudo mkdir -p /usr/local/lib/forgust-runner
+sudo docker cp $id:/usr/local/lib/forgust-runner/node /usr/local/lib/forgust-runner/node
+docker rm $id
+```

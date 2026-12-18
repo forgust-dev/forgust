@@ -60,6 +60,8 @@ pub const NODE_PATH: &str = "/forgust/node";
 /// the steps' user's. One transfer at a time, so one file.
 pub const OUT_DIR: &str = "/forgust/out";
 pub const OUT_FILE: &str = "/forgust/out/transfer.tar";
+/// The out file's name in its directory.
+pub const OUT_FILE_NAME: &str = "transfer.tar";
 /// Where the job's container has the folder its Docker actions see as
 /// [`CONTAINER_GITHUB`]: their home, the event, their step files.
 pub const GITHUB_DIR: &str = "/forgust/github";
@@ -172,6 +174,10 @@ pub struct AgentJob {
     /// checkout, at its depth.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub seeded: bool,
+    /// Where an outgoing transfer's tar is written for the runner to read,
+    /// when not [`OUT_DIR`] (a host executor: the job's own directory).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub out_dir: Option<String>,
 }
 
 /// A Docker action's container, to run beside the job's.

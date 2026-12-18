@@ -289,8 +289,8 @@ async fn runs_workflow_jobs(pool: sqlx::PgPool) {
         let secret = env("DEPLOY_TOKEN").unwrap();
         assert!(secret.masked && secret.value == "s3cr3t-value-123");
         assert!(!build.token.is_empty());
-        assert_eq!(build.image.name, "alpine:3.20");
-        let pull = build.image.credentials.as_ref().expect("Docker Hub credentials from DOCKER_AUTH_CONFIG");
+        assert_eq!(build.image.as_ref().unwrap().name, "alpine:3.20");
+        let pull = build.image.as_ref().unwrap().credentials.as_ref().expect("Docker Hub credentials from DOCKER_AUTH_CONFIG");
         assert_eq!((pull.username.as_str(), pull.password.as_str()), ("bob", "hub-pass"));
     }
 
@@ -1039,7 +1039,7 @@ async fn actions_are_pinned_to_a_commit_and_served(pool: sqlx::PgPool) {
     let source = job.steps.iter().find_map(|s| s.kind.pin().map(|(r, sha, _)| (r.to_owned(), sha.to_owned())));
     assert_eq!(source, Some(("actions/hello@v1".to_owned(), v1.clone())));
     // `runs-on: ubuntu-latest` gave the job its image
-    assert_eq!(job.image.name, "buildpack-deps:noble");
+    assert_eq!(job.image.as_ref().unwrap().name, "buildpack-deps:noble");
     // GitHub's variables, with Forgust's values
     let env = |k: &str| job.env.iter().rev().find(|e| e.name == k).map(|e| (e.value.clone(), e.file));
     assert_eq!(env("GITHUB_ACTIONS"), Some(("true".into(), false)));
@@ -1249,4 +1249,91 @@ async fn a_cache_is_shared_only_when_another_runner_could_use_it(pool: sqlx::PgP
     executor.release.notify_one();
     stop.send(()).unwrap();
     tokio::time::timeout(Duration::from_secs(10), runner).await.unwrap().unwrap().unwrap();
+}
+
+/// A runner whose only executor is the shell (as the test's own user: a
+/// real one switches to `[shell] user`, which takes root) runs the jobs
+/// without an image its tags allow: on this host, in a directory of its
+/// own, its checkout from the runner's mirror, its artifacts uploaded. What
+/// its steps left running is killed when it ends, and its directory goes.
+/// A job with an image is never sent to it.
+#[sqlx::test(migrator = "forgust_db::MIGRATOR")]
+async fn jobs_without_an_image_run_on_the_hosts_shell(pool: sqlx::PgPool) {
+    let srv = TestServer::start(pool).await;
+    let owner = srv.user("alice", false).await;
+    let p = owner.ok_post("/api/v1/projects", json!({ "name": "app" })).await;
+    let project = p["id"].as_i64().unwrap();
+    let r = owner.ok_post(&format!("/api/v1/projects/{project}/runners"), json!({ "description": "bench", "tags": ["bench"] })).await;
+    let (runner_id, token) = (r["id"].as_i64().unwrap(), r["token"].as_str().unwrap().to_owned());
+
+    let dir = tempfile::tempdir().unwrap();
+    let runner = ShellRunner::start(&srv, runner_id, &token, dir.path()).await;
+
+    let pid_file = dir.path().join("left-running.pid");
+    let workflow = format!(
+        r#"on: push
+jobs:
+  host:
+    runs-on: [bench]
+    checkout: {{ depth: 1 }}
+    steps:
+      - run: |
+          echo "head=$(git rev-parse HEAD) user=$(id -un)"
+          echo "ws=$PWD tmp=$TMPDIR"
+          test ! -e .forgust-seed.git && echo no-seed-left
+          echo built > out.txt
+          sleep 600 &
+          echo $! > {pid}
+    artifacts: {{ paths: [out.txt] }}
+  in-a-container:
+    runs-on: [bench]
+    image: alpine
+    steps: [{{ run: echo never here }}]
+"#,
+        pid = pid_file.display()
+    );
+    let work = srv.work_dir("app");
+    must(git(&work, &["init", "-q", "-b", "main"]).await);
+    commit_file(&work, ".forgust/workflows/ci.yml", &workflow, "ci").await;
+    must(git(&work, &["push", "-q", &srv.http_url("alice", "alice/app"), "main"]).await);
+    let head = must(git(&work, &["rev-parse", "HEAD"]).await).trim().to_string();
+    wait_jobs(&srv.state).await;
+
+    let builds = || async {
+        let ids: Vec<i64> =
+            sqlx::query_scalar("SELECT id FROM ci_pipelines WHERE project_id = $1").bind(project).fetch_all(&srv.state.db).await.unwrap();
+        forgust_db::ci::builds_of_pipeline(&srv.state.db, *ids.first()?).await.ok()
+    };
+    let host = eventually("the host job to end", Duration::from_secs(60), || async {
+        builds().await?.into_iter().find(|b| b.name == "host" && forgust_server::ci::pipeline::is_complete(&b.status))
+    })
+    .await;
+    let trace = owner.ok_get(&format!("/api/v1/projects/{project}/jobs/{}/trace", host.id)).await;
+    let log = plain_log(trace["content"].as_str().unwrap());
+    assert_eq!(host.status, "success", "{log}");
+    let me = String::from_utf8(std::process::Command::new("id").arg("-un").output().unwrap().stdout).unwrap();
+    assert!(log.contains(&format!("head={head} user={}", me.trim())), "{log}");
+    assert!(log.contains("came from the runner's mirror"), "{log}");
+    assert!(log.contains("no-seed-left"), "{log}");
+    let job_dir = dir.path().join("builds").join(host.id.to_string());
+    assert!(log.contains(&format!("ws={} tmp={}", job_dir.join("workspace").display(), job_dir.join("tmp").display())), "{log}");
+    let artifacts = forgust_db::ci::artifacts_of_build(&srv.state.db, host.id).await.unwrap();
+    assert!(artifacts.iter().any(|a| a.file_type == "archive"), "{artifacts:?}");
+
+    // what it left running is killed, its directory removed
+    let pid = std::fs::read_to_string(&pid_file).unwrap().trim().to_owned();
+    eventually("the left-running process to be killed", Duration::from_secs(10), || async {
+        (!std::path::Path::new(&format!("/proc/{pid}")).exists()).then_some(())
+    })
+    .await;
+    eventually("the job's directory to go", Duration::from_secs(10), || async { (!job_dir.exists()).then_some(()) }).await;
+
+    // the job with an image waits for a runner that runs images
+    let other = builds().await.unwrap().into_iter().find(|b| b.name == "in-a-container").unwrap();
+    assert_eq!((other.status.as_str(), other.runner_id), ("pending", None));
+    // and its page says why: its tagged runner has no Docker
+    let page = owner.ok_get(&format!("/api/v1/projects/{project}/jobs/{}", other.id)).await;
+    assert_eq!(page["pending_reason"], "no_image_executor", "{page}");
+
+    runner.stop().await;
 }

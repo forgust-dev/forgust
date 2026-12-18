@@ -23,6 +23,8 @@ pub struct Config {
     pub name: String,
     #[serde(default)]
     pub docker: Docker,
+    #[serde(default, skip_serializing_if = "Shell::is_default")]
+    pub shell: Shell,
     #[serde(default, skip_serializing_if = "Cache::is_default")]
     pub cache: Cache,
     #[serde(default, skip_serializing_if = "Git::is_default")]
@@ -171,6 +173,32 @@ pub enum PullPolicy {
     Never,
 }
 
+/// The shell executor: jobs without an image run on this host, as `user`,
+/// each in a directory of its own under `dir`, removed after. No
+/// isolation: for trusted code only.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub struct Shell {
+    /// Jobs at once; 0 (the default) turns the shell executor off.
+    #[serde(default)]
+    pub slots: u32,
+    /// Who runs the steps: a user of this host, neither root nor the
+    /// runner's own (the runner, root, switches to it). Required with slots.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub user: Option<String>,
+    /// Where jobs' directories go; `builds` next to the config when unset.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub dir: Option<PathBuf>,
+    /// The step agent; `forgust-runner-agent` next to this binary when unset.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub agent: Option<PathBuf>,
+}
+
+impl Shell {
+    fn is_default(&self) -> bool {
+        *self == Self::default()
+    }
+}
+
 fn default_warm_idle_secs() -> u64 {
     600
 }
@@ -198,6 +226,11 @@ impl Config {
                 Some(_) => {}
                 None => cfg.cache.dir = Some(dir.join("cache")),
             }
+            match &cfg.shell.dir {
+                Some(d) if d.is_relative() => cfg.shell.dir = Some(dir.join(d)),
+                Some(_) => {}
+                None => cfg.shell.dir = Some(dir.join("builds")),
+            }
         }
         Ok(cfg)
     }
@@ -223,6 +256,7 @@ mod tests {
             key_file: "runner.key".into(),
             name: "ci-1".into(),
             docker: Docker { slots: 2, ..Docker::default() },
+            shell: Shell::default(),
             cache: Cache::default(),
             git: Git::default(),
             node_dir: None,
@@ -232,7 +266,8 @@ mod tests {
         assert_eq!(loaded.key_file, dir.path().join("runner.key"));
         assert_eq!(loaded.cache.dir, Some(dir.path().join("cache")));
         let text = std::fs::read_to_string(&path).unwrap();
-        assert!(!text.contains("[cache]") && !text.contains("[git]"), "defaults aren't written");
+        assert!(!text.contains("[cache]") && !text.contains("[git]") && !text.contains("[shell]"), "defaults aren't written");
+        assert_eq!(loaded.shell.dir, Some(dir.path().join("builds")));
         assert_eq!((loaded.git.mirror_max_size_mb, loaded.docker.warm_idle_secs), (10 * 1024, 600));
         assert_eq!((loaded.runner_id, loaded.docker.slots), (4, 2));
     }

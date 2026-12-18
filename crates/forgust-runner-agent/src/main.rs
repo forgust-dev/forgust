@@ -153,25 +153,29 @@ impl Write for DataOut {
     }
 }
 
-/// An outgoing tar as [`agent::OUT_FILE`], for the runner to read out of the
-/// environment: root's, so the steps' user can't read or swap it. Removed
-/// when dropped, once the runner answered.
-struct OutFile;
+/// An outgoing tar as `transfer.tar` of the job's out directory
+/// ([`agent::OUT_DIR`] unless the executor names another), for the runner
+/// to read out of the environment: root's in a container, so the steps'
+/// user can't read or swap it. Removed when dropped, once the runner
+/// answered.
+struct OutFile(PathBuf);
 
 impl OutFile {
-    /// Pack into the file: None when it can't be written (not root, a full
-    /// or read-only disk), the file then removed and the tar to go on stdout.
-    fn pack(ws: &Path, sel: &transfer::Selection) -> Option<(Self, transfer::Packed)> {
+    /// Pack into the file of `dir`: None when it can't be written (not
+    /// root, a full or read-only disk), the file then removed and the tar
+    /// to go on stdout.
+    fn pack(ws: &Path, sel: &transfer::Selection, dir: &Path) -> Option<(Self, transfer::Packed)> {
         use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
-        if let Err(e) = std::fs::DirBuilder::new().mode(0o700).create(agent::OUT_DIR)
+        if let Err(e) = std::fs::DirBuilder::new().mode(0o700).create(dir)
             && e.kind() != std::io::ErrorKind::AlreadyExists
         {
             return None;
         }
-        let _ = std::fs::remove_file(agent::OUT_FILE);
-        let f = std::fs::OpenOptions::new().write(true).create_new(true).mode(0o600).open(agent::OUT_FILE).ok()?;
+        let path = dir.join(agent::OUT_FILE_NAME);
+        let _ = std::fs::remove_file(&path);
+        let f = std::fs::OpenOptions::new().write(true).create_new(true).mode(0o600).open(&path).ok()?;
         // removed on any failure below, by the drop
-        let file = Self;
+        let file = Self(path);
         let packed = transfer::pack(ws, sel, std::io::BufWriter::with_capacity(1 << 20, f)).ok()?;
         Some((file, packed))
     }
@@ -179,7 +183,7 @@ impl OutFile {
 
 impl Drop for OutFile {
     fn drop(&mut self) {
-        let _ = std::fs::remove_file(agent::OUT_FILE);
+        let _ = std::fs::remove_file(&self.0);
     }
 }
 
@@ -814,7 +818,8 @@ impl Agent {
                 let sel = transfer::Selection::union(&groups);
                 // a file the runner reads out of the environment, else data
                 // frames on stdout: nothing went to the runner yet either way
-                let (file, packed) = match OutFile::pack(&ws, &sel) {
+                let out_dir = PathBuf::from(self.job.out_dir.as_deref().unwrap_or(agent::OUT_DIR));
+                let (file, packed) = match OutFile::pack(&ws, &sel, &out_dir) {
                     Some((f, p)) => (Some(f), Ok(p)),
                     None => (None, transfer::pack(&ws, &sel, &mut DataOut { out: self.out.clone(), buf: Vec::new() })),
                 };

@@ -470,7 +470,7 @@ mod tests {
         let jobs = crate::services::builtin::planned(&job_config(&cfg));
         let [job] = &jobs[..] else { panic!("{jobs:?}") };
         assert_eq!(job.name, "renovate");
-        assert_eq!(job.image.name, cfg.image);
+        assert_eq!(job.image.as_ref().unwrap().name, cfg.image);
         assert_eq!(job.runs_on, ["docker"]);
         assert_eq!(job.timeout_secs, 120, "whole minutes");
         assert!(!job.steps.iter().any(|s| matches!(s.kind, StepKind::Checkout(_))), "Renovate clones by itself");

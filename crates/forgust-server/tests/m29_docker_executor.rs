@@ -1480,7 +1480,7 @@ async fn jobs_start_in_warm_containers(pool: sqlx::PgPool) {
         (!ids.is_empty()).then_some(ids)
     };
     let made = eventually("a warm container", Duration::from_secs(60), warm).await;
-    assert_eq!(made.lines().count(), 1, "one job ran at once: one ahead");
+    assert_eq!(made.lines().count(), 1, "one job ran at once: one ahead, not {made}");
 
     commit_file(&work, "README", "2\n", "second").await;
     must(git(&work, &["push", "-q", &url, "main"]).await);
@@ -1509,4 +1509,116 @@ async fn jobs_start_in_warm_containers(pool: sqlx::PgPool) {
     assert_eq!(left, "", "the runner's end removes them");
     assert_eq!(volumes().await, "");
     let _ = engine(&["network", "rm", &format!("forgust-runner-{runner_id}-jobs")]).await;
+}
+
+/// Removes a container when dropped, however the test ends.
+struct Container(String);
+
+impl Drop for Container {
+    fn drop(&mut self) {
+        let _ = std::process::Command::new(cli()).args(["rm", "-f", &self.0]).output();
+    }
+}
+
+/// The shell executor as it runs in production: the real `forgust-runner`,
+/// root, in a container of this host's distribution (the host it sees),
+/// runs its jobs as `forgust-ci`. The steps can read neither the runner's
+/// key nor its caches and mirrors; the checkout from its mirror and an
+/// artifact (the agent's out file, owned by the job's user) go through.
+/// Without an engine, it runs its shell alone; started with `user =
+/// "root"`, it refuses.
+#[sqlx::test(migrator = "forgust_db::MIGRATOR")]
+async fn the_shell_executor_runs_jobs_as_its_user(pool: sqlx::PgPool) {
+    if !enabled() || cli() == "podman" {
+        return;
+    }
+    let _turn = ENGINE.lock().await;
+    let (agent, runner_bin) = tokio::join!(tokio::task::spawn_blocking(step_agent), tokio::task::spawn_blocking(runner_binary));
+    let (agent, runner_bin) = (agent.unwrap(), runner_bin.unwrap());
+    let srv = TestServer::start(pool).await;
+    let owner = srv.user("alice", false).await;
+    let p = owner.ok_post("/api/v1/projects", json!({ "name": "app" })).await;
+    let project = p["id"].as_i64().unwrap();
+    let r = owner.ok_post(&format!("/api/v1/projects/{project}/runners"), json!({ "description": "host", "tags": ["rooted"] })).await;
+    let (runner_id, token) = (r["id"].as_i64().unwrap(), r["token"].as_str().unwrap().to_owned());
+
+    // its config and key, as `register` writes them, read-only in the container
+    let dir = tempfile::tempdir().unwrap();
+    let cfg_path = dir.path().join("config.toml");
+    let mut cfg = forgust_runner::register::register(&cfg_path, &srv.base, &token, None).await.unwrap();
+    cfg.key_file = "runner.key".into();
+    // Docker's slots as `register` left them: no engine in the container,
+    // the runner goes on with its shell alone
+    cfg.shell.slots = 2;
+    cfg.shell.user = Some("forgust-ci".into());
+    cfg.shell.dir = Some("/var/lib/forgust-builds".into());
+    cfg.shell.agent = Some("/opt/forgust/forgust-runner-agent".into());
+    cfg.cache.dir = Some("/var/cache/forgust-runner".into());
+    cfg.save(&cfg_path).unwrap();
+    let image = env_or("FORGUST_TEST_GIT_IMAGE", "buildpack-deps:trixie-scm");
+    let start = "useradd --system --create-home --shell /usr/sbin/nologin forgust-ci && exec /opt/forgust/forgust-runner --config /etc/forgust-runner/config.toml run";
+    // the runner in a container named `name`, root, its files read-only, `extra` before the image
+    let run = |name: &str, extra: &[&str]| {
+        let mut args: Vec<String> = vec!["run".into(), "--name".into(), name.into(), "--network".into(), "host".into()];
+        for (from, to) in [
+            (dir.path(), "/etc/forgust-runner"),
+            (&runner_bin, "/opt/forgust/forgust-runner"),
+            (&agent, "/opt/forgust/forgust-runner-agent"),
+        ] {
+            args.extend(["-v".into(), format!("{}:{to}:ro", from.display())]);
+        }
+        args.extend(extra.iter().map(|s| s.to_string()));
+        args.extend([image.clone(), "sh".into(), "-c".into(), start.into()]);
+        args
+    };
+    let engine_with = |args: Vec<String>| async move { engine(&args.iter().map(String::as_str).collect::<Vec<_>>()).await };
+
+    // root as the job user: refused before it connects
+    let refused = format!("forgust-test-shell-refused-{runner_id}");
+    let (ok, out) = engine_with(run(&refused, &["--rm", "-e", "FORGUST_RUNNER_SHELL__USER=root"])).await;
+    assert!(!ok && out.contains("is root"), "{out}");
+
+    let name = format!("forgust-test-shell-{runner_id}");
+    let _container = Container(name.clone());
+    let (ok, out) = engine_with(run(&name, &["-d"])).await;
+    assert!(ok, "{out}");
+    eventually("the runner to connect", Duration::from_secs(30), || async {
+        srv.state.forgust_runners.is_connected(runner_id).then_some(())
+    })
+    .await;
+
+    let workflow = r#"on: push
+jobs:
+  host:
+    runs-on: [rooted]
+    checkout: { depth: 1 }
+    steps:
+      - run: |
+          echo "user=$(id -un) head=$(git rev-parse HEAD)"
+          cat /etc/forgust-runner/runner.key >/dev/null 2>&1 && echo key-readable || echo key-denied
+          ls /var/cache/forgust-runner >/dev/null 2>&1 && echo cache-readable || echo cache-denied
+          echo built > out.txt
+    artifacts: { paths: [out.txt] }
+"#;
+    let work = srv.work_dir("app");
+    must(git(&work, &["init", "-q", "-b", "main"]).await);
+    commit_file(&work, ".forgust/workflows/ci.yml", workflow, "ci").await;
+    must(git(&work, &["push", "-q", &srv.http_url("alice", "alice/app"), "main"]).await);
+    let head = must(git(&work, &["rev-parse", "HEAD"]).await).trim().to_string();
+    wait_jobs(&srv.state).await;
+    let (status, log) = only_job_log(&srv, &owner, project).await;
+    let (_, runner_log) = engine(&["logs", &name]).await;
+    assert_eq!(status, "success", "{log}\n--- runner:\n{runner_log}");
+    assert!(log.contains(&format!("user=forgust-ci head={head}")), "{log}");
+    assert!(log.contains("came from the runner's mirror"), "{log}");
+    assert!(log.contains("key-denied") && log.contains("cache-denied"), "{log}");
+    let id: i64 = sqlx::query_scalar("SELECT id FROM ci_builds").fetch_one(&srv.state.db).await.unwrap();
+    let artifacts = forgust_db::ci::artifacts_of_build(&srv.state.db, id).await.unwrap();
+    assert!(artifacts.iter().any(|a| a.file_type == "archive"), "{artifacts:?}\n--- runner:\n{runner_log}");
+    // its directory goes with it
+    eventually("the job's directory to go", Duration::from_secs(10), || async {
+        let (ok, _) = engine(&["exec", &name, "test", "-e", &format!("/var/lib/forgust-builds/{id}")]).await;
+        (!ok).then_some(())
+    })
+    .await;
 }

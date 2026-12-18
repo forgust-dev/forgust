@@ -39,6 +39,7 @@ async fn setup() -> Setup {
         key_file: dir.path().join("runner.key"),
         name: "test".into(),
         docker: Docker { slots: 2, ..Docker::default() },
+        shell: Default::default(),
         cache: Default::default(),
         git: Default::default(),
         node_dir: None,
@@ -92,7 +93,7 @@ fn job(id: i64) -> Job {
         project: ProjectRef { id: 1, path: "acme/app".into() },
         token: "t".into(),
         timeout_secs: 60,
-        image: Image { name: "alpine".into(), entrypoint: None, credentials: None },
+        image: Some(Image { name: "alpine".into(), entrypoint: None, credentials: None }),
         services: vec![],
         env: vec![],
         runtime_env: vec![],
@@ -376,7 +377,7 @@ async fn draining_finishes_the_running_jobs_then_stops() {
     let (drain, drained) = tokio::sync::oneshot::channel::<()>();
     let runner = tokio::spawn(forgust_runner::connection::run_until(
         s.cfg.clone(),
-        Some(executor.clone()),
+        vec![executor.clone()],
         async {
             let _ = drained.await;
         },

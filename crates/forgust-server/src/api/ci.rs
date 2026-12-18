@@ -778,6 +778,10 @@ pub struct JobDetail {
     pub phases: Vec<PhaseDto>,
     /// The functions (`uses:`) it runs from registries, as they were pinned.
     pub actions: Vec<ActionPin>,
+    /// Why a pending job waits, when no runner could take it now (no runner
+    /// with its tags, none of its kind, none online); null when it waits
+    /// for a free slot, or isn't pending.
+    pub pending_reason: Option<crate::ci::waiting::PendingReason>,
 }
 
 /// A function from a registry, an action from a git repository, or a Docker
@@ -900,13 +904,17 @@ pub async fn show_job(
     let artifacts = cidb::artifacts_of_build(&state.db, b.id).await?.into_iter().filter(|a| a.file_type != "trace").collect();
     let can_run = crate::ci::may_run(&state, &v, &proj, &pipeline.git_ref, pipeline.tag).await?;
     let planned = crate::ci::workflows::planned_job(&b);
-    let image = planned.as_ref().map(|job| job.image.name.clone());
+    let image = planned.as_ref().and_then(|job| job.image.as_ref()).map(|i| i.name.clone());
     let mut job = [JobDto::from(&b)];
     enrich(&state, &mut job, proj.id).await?;
     let [job] = job;
     let coverage_report = cidb::coverage_report_info(&state.db, b.id).await?;
     let phases = phases(cidb::build_phases(&state.db, b.id).await?, b.finished_at);
     let actions = action_pins(&state, &b, planned.as_ref()).await?;
+    let pending_reason = match (b.status.as_str(), &planned) {
+        ("pending", Some(p)) => crate::ci::waiting::reason(&state, &b, p.image.is_none()).await?,
+        _ => None,
+    };
     Ok(Json(JobDetail {
         job,
         pipeline_iid: pipeline.iid,
@@ -922,6 +930,7 @@ pub async fn show_job(
         workflow_file: pipeline.workflow_file,
         phases,
         actions,
+        pending_reason,
     }))
 }
 

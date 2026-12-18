@@ -147,11 +147,47 @@ async fn connect(State(state): State<AppState>, ip: ClientIp, ws: WebSocketUpgra
     ws.max_message_size(MAX_MESSAGE).on_upgrade(move |socket| session(state, socket, ip))
 }
 
+/// A runner's free slots: for jobs with an image (its Docker, micro-VM or
+/// Kubernetes executors), and for jobs without one (its host executor).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+struct Free {
+    image: u32,
+    host: u32,
+}
+
+impl Free {
+    /// What `executors` have free, less the jobs `offered` (whether each
+    /// is a host job) since.
+    fn of(executors: &[forgust_runner_protocol::message::ExecutorInfo], offered: impl Iterator<Item = bool>) -> Self {
+        let mut free = Self::default();
+        for e in executors {
+            match e.kind.runs_images() {
+                true => free.image += e.slots_free,
+                false => free.host += e.slots_free,
+            }
+        }
+        for host in offered {
+            free.take(host);
+        }
+        free
+    }
+
+    /// A job (a host one or not) was sent: one slot less.
+    fn take(&mut self, host: bool) {
+        let n = if host { &mut self.host } else { &mut self.image };
+        *n = n.saturating_sub(1);
+    }
+
+    fn any(&self) -> bool {
+        self.image > 0 || self.host > 0
+    }
+}
+
 /// A runner past the handshake.
 struct Admitted {
     runner: i64,
     /// Free slots its `Hello` announced.
-    free: u32,
+    free: Free,
     /// Its name and executors, for the runner pages.
     name: String,
     executors: serde_json::Value,
@@ -169,6 +205,8 @@ struct Offered {
     at: Instant,
     project_id: i64,
     pipeline_id: i64,
+    /// A job without an image, for a host executor.
+    host: bool,
 }
 
 /// One connected runner: what it can take and what it was sent.
@@ -176,7 +214,7 @@ struct Session {
     state: AppState,
     runner: i64,
     /// Free slots, as the runner last said, less the jobs sent since.
-    free: u32,
+    free: Free,
     offered: HashMap<i64, Offered>,
     /// Jobs back in the queue after no answer to their assignment, and
     /// canceled on the runner, until it says it doesn't run them (`Reject`,
@@ -211,7 +249,7 @@ async fn session(state: AppState, mut socket: WebSocket, ip: String) {
     let runner = admitted.runner;
     let (tx, mut rx) = mpsc::channel(64);
     let conn = state.forgust_runners.insert(runner, tx);
-    tracing::info!(runner, %ip, free = admitted.free, "Forgust runner connected");
+    tracing::info!(runner, %ip, free = admitted.free.image, free_host = admitted.free.host, "Forgust runner connected");
     // what the runner pages show; this connection's start names it for its end
     let since = match forgust_db::ci::machine_connected(&state.db, runner, &admitted.name, &admitted.executors).await {
         Ok(t) => Some(t),
@@ -337,7 +375,7 @@ async fn session(state: AppState, mut socket: WebSocket, ip: String) {
 impl Session {
     /// Send the runner jobs while it has free slots.
     async fn dispatch(&mut self, socket: &mut WebSocket) -> Result<(), &'static str> {
-        while self.free > 0 && self.revoked.is_empty() {
+        while self.free.any() && self.revoked.is_empty() {
             let db = &self.state.db;
             let runner = match forgust_db::ci::runner(db, self.runner).await {
                 Ok(Some(r)) => r,
@@ -350,7 +388,7 @@ impl Session {
             if runner.paused {
                 return Ok(());
             }
-            let (build, token) = match claim_with_token(&self.state, &runner).await {
+            let (build, token) = match claim_with_token(&self.state, &runner, self.free).await {
                 Ok(Some(c)) => c,
                 Ok(None) => return Ok(()),
                 Err(e) => {
@@ -377,13 +415,14 @@ impl Session {
                     continue;
                 }
             };
-            let offered = Offered { at: Instant::now(), project_id: build.project_id, pipeline_id: build.pipeline_id };
+            let host = job.image.is_none();
+            let offered = Offered { at: Instant::now(), project_id: build.project_id, pipeline_id: build.pipeline_id, host };
             if send(socket, &ServerMsg::Assign { job: Box::new(job) }).await.is_err() {
                 self.requeue(build.id, &offered).await;
                 return Err("send failed");
             }
-            tracing::info!(runner = self.runner, job = build.id, "job assigned");
-            self.free -= 1;
+            tracing::info!(runner = self.runner, job = build.id, host, "job assigned");
+            self.free.take(host);
             self.offered.insert(build.id, offered);
             if let Err(e) = started(&self.state, &build).await {
                 tracing::warn!(job = build.id, error = %e, "job start not announced");
@@ -449,8 +488,7 @@ impl Session {
                 {
                     tracing::warn!(runner = self.runner, error = %e, "recording a Forgust runner's capacity");
                 }
-                let free: u32 = executors.iter().map(|e| e.slots_free).sum();
-                self.free = free.saturating_sub(self.offered.len() as u32);
+                self.free = Free::of(&executors, self.offered.values().map(|o| o.host));
                 self.look = true;
                 vec![]
             }
@@ -473,7 +511,7 @@ impl Session {
                     self.requeue(job.0, &o).await;
                 }
                 // nothing more until the runner says it has room again
-                self.free = 0;
+                self.free = Free::default();
                 vec![]
             }
             RunnerMsg::Phase { job, phase, at_unix_ms } => {
@@ -636,7 +674,7 @@ impl Session {
             if let Some(o) = self.offered.remove(&id) {
                 tracing::info!(runner = self.runner, job = id, "no answer to the assignment: back in the queue");
                 self.requeue(id, &o).await;
-                self.free = 0;
+                self.free = Free::default();
                 // should the runner accept it after all, it must not run it
                 self.revoked.insert(id);
                 out.push(ServerMsg::Cancel { job: JobId(id) });
@@ -711,7 +749,7 @@ async fn handshake(state: &AppState, socket: &mut WebSocket, ip: &str) -> Result
         (RefuseReason::Unavailable, "internal error".to_owned())
     })?;
     send(socket, &ServerMsg::Welcome(welcome)).await.map_err(|_| protocol("send failed"))?;
-    let free = hello.executors.iter().map(|e| e.slots_free).sum();
+    let free = Free::of(&hello.executors, std::iter::empty());
     let executors = serde_json::to_value(&hello.executors).unwrap_or_default();
     Ok(Admitted { runner: hello.runner_id, free, name: hello.name, executors })
 }
@@ -796,10 +834,10 @@ pub async fn rotate_token(state: &AppState, runner_id: i64) -> anyhow::Result<St
 /// Claim a job for `runner` and give it a job token, in one short
 /// transaction. A job with no user (jobs run as a person) is failed and the
 /// next one looked at.
-async fn claim_with_token(state: &AppState, runner: &Runner) -> anyhow::Result<Option<(Build, String)>> {
+async fn claim_with_token(state: &AppState, runner: &Runner, free: Free) -> anyhow::Result<Option<(Build, String)>> {
     let (mut tx, mut build, user_id) = loop {
         let mut tx = state.db.begin().await?;
-        let Some(build) = forgust_db::ci::claim(&mut tx, runner).await? else { return Ok(None) };
+        let Some(build) = forgust_db::ci::claim(&mut tx, runner, free.image > 0, free.host > 0).await? else { return Ok(None) };
         if let Some(user_id) = build.user_id {
             break (tx, build, user_id);
         }
@@ -835,6 +873,19 @@ async fn started(state: &AppState, build: &Build) -> anyhow::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn free_slots_are_counted_by_what_jobs_need() {
+        use forgust_runner_protocol::message::{ExecutorInfo, ExecutorKind};
+        let e = |kind, slots_free| ExecutorInfo { kind, slots_total: 4, slots_free };
+        let executors = [e(ExecutorKind::Docker, 3), e(ExecutorKind::Host, 1)];
+        assert_eq!(Free::of(&executors, std::iter::empty()), Free { image: 3, host: 1 });
+        // two image jobs and a host job offered since: never below zero
+        assert_eq!(Free::of(&executors, [false, false, true, true].into_iter()), Free { image: 1, host: 0 });
+        let docker_only = Free::of(&executors[..1], std::iter::empty());
+        assert!(docker_only.any() && docker_only.host == 0);
+        assert!(!Free::default().any());
+    }
 
     #[test]
     fn support_window() {

@@ -327,6 +327,26 @@ pub fn step_agent() -> std::path::PathBuf {
     target.join(triple).join("debug/forgust-runner-agent")
 }
 
+/// The `forgust-runner` binary, built here (or `FORGUST_TEST_RUNNER`'s), to
+/// run on its own: in a container of an image of this host's distribution
+/// (it links its C library).
+pub fn runner_binary() -> std::path::PathBuf {
+    if let Some(p) = std::env::var_os("FORGUST_TEST_RUNNER") {
+        return p.into();
+    }
+    let root = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..");
+    // a target dir of its own: the one of this `cargo test` is locked
+    let target = root.join("target/runner-test");
+    let status = std::process::Command::new(env!("CARGO"))
+        .current_dir(&root)
+        .args(["build", "-q", "-p", "forgust-runner", "--bin", "forgust-runner", "--target-dir"])
+        .arg(&target)
+        .status()
+        .unwrap();
+    assert!(status.success(), "building the runner");
+    target.join("debug/forgust-runner")
+}
+
 /// The real Forgust runner with its Docker executor (the engine of
 /// `DOCKER_HOST`), on the host's network so jobs reach the test's server;
 /// stops when dropped. Only with `FORGUST_TEST_DOCKER` set.
@@ -355,6 +375,47 @@ impl DockerRunner {
 impl Drop for DockerRunner {
     fn drop(&mut self) {
         // its jobs canceled and cleaned up, as on a second SIGTERM
+        if let Some(s) = self.stop.take() {
+            let _ = s.send(());
+        }
+    }
+}
+
+/// The real Forgust runner with only its shell executor (jobs without an
+/// image, on this host), as the test's own user: a real one switches to
+/// `[shell] user`, which takes root. Its files in `dir`; stops when dropped.
+pub struct ShellRunner {
+    stop: Option<oneshot::Sender<()>>,
+    _task: RunnerTask,
+}
+
+impl ShellRunner {
+    pub async fn start(srv: &TestServer, runner_id: i64, token: &str, dir: &std::path::Path) -> ShellRunner {
+        let cfg_path = dir.join("config.toml");
+        let mut cfg = forgust_runner::register::register(&cfg_path, &srv.base, token, None).await.unwrap();
+        cfg.docker.slots = 0;
+        cfg.shell.slots = 2;
+        cfg.shell.agent = Some(tokio::task::spawn_blocking(step_agent).await.unwrap());
+        cfg.save(&cfg_path).unwrap();
+        let cfg = forgust_runner::config::Config::load(&cfg_path).unwrap();
+        let shared = forgust_runner::agent_session::Shared::new(&cfg).unwrap();
+        let shell = forgust_runner::shell::ShellExecutor::as_runner_user_for_tests(&cfg, shared).unwrap();
+        let (stop, _task) = connect(srv, runner_id, cfg, Arc::new(shell)).await;
+        ShellRunner { stop: Some(stop), _task }
+    }
+
+    /// Stop it, and wait until it has.
+    pub async fn stop(mut self) {
+        if let Some(s) = self.stop.take() {
+            let _ = s.send(());
+        }
+        let task = std::mem::replace(&mut self._task, tokio::spawn(async { Ok(()) }));
+        tokio::time::timeout(Duration::from_secs(30), task).await.unwrap().unwrap().unwrap();
+    }
+}
+
+impl Drop for ShellRunner {
+    fn drop(&mut self) {
         if let Some(s) = self.stop.take() {
             let _ = s.send(());
         }
