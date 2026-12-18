@@ -66,9 +66,10 @@ FROM scratch AS node-dir
 COPY --from=node /node /
 
 FROM alpine:3.25@sha256:69447917796609cfd4bc55d0e4989e311549510ca3c5ee4eb768e25dce5f78bc
-# the system's authorities: self-hosted instances often use an internal CA
+# the system's authorities: self-hosted instances often use an internal CA;
+# git for the projects' mirrors (jobs check out with their image's own)
 RUN apk upgrade --no-cache \
- && apk add --no-cache ca-certificates tini
+ && apk add --no-cache ca-certificates tini git
 # the agent next to the runner: where the runner looks for it
 COPY --from=build /usr/local/bin/forgust-runner /usr/local/bin/forgust-runner-agent /usr/local/bin/
 # where the runner looks for it (`node_dir`)

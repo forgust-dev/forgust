@@ -587,6 +587,7 @@ mod tests {
             name: "r".into(),
             docker: config::Docker::default(),
             cache: config::Cache { dir: Some(dir.path().join("cache")), ..config::Cache::default() },
+            git: config::Git::default(),
             node_dir: None,
         };
         let transfers = Transfers::new(&cfg).unwrap();

@@ -919,9 +919,12 @@ impl Agent {
         // a SHA-256 repository fetches only into one: its commit ids say which
         // (the flag only then, so a git older than 2.29 still checks out SHA-1)
         let init: &[&str] = if c.sha.len() == 64 { &["init", "--quiet", "--object-format=sha256", "."] } else { &["init", "--quiet", "."] };
-        let setup: [(&[&str], bool); 2] = [(init, false), (&["remote", "add", "origin", c.url.as_str()], false)];
-        for (args, with_auth) in setup {
-            match self.spawn(git(args, with_auth), left(deadline), section, false) {
+        let remote: &[&str] = &["remote", "add", "origin", c.url.as_str()];
+        // the runner's copy of its mirror is the repository: nothing to fetch
+        let seeded = self.take_seed();
+        let setup: &[&[&str]] = if seeded { &[remote] } else { &[init, remote] };
+        for args in setup {
+            match self.spawn(git(args, false), left(deadline), section, false) {
                 Ran::Exit(0) => {}
                 Ran::NotFound => {
                     self.line("\x1b[31;1m`git` isn't in this image: use an image with git, or `checkout: false`\x1b[0m");
@@ -930,15 +933,19 @@ impl Agent {
                 other => return other,
             }
         }
-        match self.spawn(git(&fetch, true), left(deadline), section, false) {
-            Ran::Exit(0) => {}
-            // the branch is gone (merged and deleted since the pipeline started):
-            // the commit itself, which the pipeline keeps fetchable
-            Ran::Exit(_) if !self.canceled => match self.spawn(git(&fetch_sha, true), left(deadline), section, false) {
+        if seeded {
+            self.line("The commit came from the runner's mirror of the repository");
+        } else {
+            match self.spawn(git(&fetch, true), left(deadline), section, false) {
                 Ran::Exit(0) => {}
+                // the branch is gone (merged and deleted since the pipeline started):
+                // the commit itself, which the pipeline keeps fetchable
+                Ran::Exit(_) if !self.canceled => match self.spawn(git(&fetch_sha, true), left(deadline), section, false) {
+                    Ran::Exit(0) => {}
+                    other => return other,
+                },
                 other => return other,
-            },
-            other => return other,
+            }
         }
         let ran = match self.spawn(git(&checkout, false), left(deadline), section, false) {
             // the ref moved on since the pipeline started: fetch the commit itself
@@ -981,6 +988,30 @@ impl Agent {
             other => return other,
         }
         self.spawn(git(&["lfs", "pull"], true), left(deadline), section, false)
+    }
+
+    /// The repository the runner made from its mirror ([`agent::SEED_DIR`]),
+    /// as the workspace's `.git`, given to the steps' user: once, for the
+    /// first checkout, if the workspace has no `.git` yet. Whether it is.
+    /// Unused, it goes: a later checkout never finds it.
+    fn take_seed(&mut self) -> bool {
+        if !std::mem::take(&mut self.job.seeded) {
+            return false;
+        }
+        let ws = Path::new(&self.job.workspace);
+        let (seed, git) = (ws.join(agent::SEED_DIR), ws.join(".git"));
+        if git.exists() || std::fs::rename(&seed, &git).is_err() {
+            let _ = std::fs::remove_dir_all(&seed);
+            return false;
+        }
+        if let Some(u) = &self.user
+            && let Err(e) = chown_tree(&git, u.uid, u.gid)
+        {
+            self.line(&format!("\x1b[33;1mThe runner's copy of the repository can't be given to the job's user ({e}): fetching\x1b[0m"));
+            let _ = std::fs::remove_dir_all(&git);
+            return false;
+        }
+        true
     }
 
     /// Run `cmd` to its end, its output going to the log (in the step's
@@ -1206,6 +1237,18 @@ fn section_end(name: &str) -> String {
 
 fn unix() -> u64 {
     SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs())
+}
+
+/// `path` and everything in it (links themselves, not what they lead to)
+/// to `uid`:`gid`.
+fn chown_tree(path: &Path, uid: u32, gid: u32) -> std::io::Result<()> {
+    std::os::unix::fs::lchown(path, Some(uid), Some(gid))?;
+    if std::fs::symlink_metadata(path)?.is_dir() {
+        for e in std::fs::read_dir(path)? {
+            chown_tree(&e?.path(), uid, gid)?;
+        }
+    }
+    Ok(())
 }
 
 /// `gitlab-ci-token:<token>` in base64, as git sends it.

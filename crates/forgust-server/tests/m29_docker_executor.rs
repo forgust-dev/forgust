@@ -1395,6 +1395,56 @@ async fn job_log(owner: &Client, project: i64, job: i64) -> String {
     plain_log(trace["content"].as_str().unwrap())
 }
 
+/// A job's checkout comes from the runner's mirror of its repository (the
+/// first job's too, the next one's with the new commits fetched into it),
+/// and is a repository like any other: its commit at its depth, a clean
+/// tree, `origin` the project's URL, the runner's copy gone from the
+/// workspace.
+#[sqlx::test(migrator = "forgust_db::MIGRATOR")]
+async fn checkouts_come_from_the_runners_mirror(pool: sqlx::PgPool) {
+    if !enabled() {
+        return;
+    }
+    let _engine = ENGINE.lock().await;
+    let srv = TestServer::start(pool).await;
+    let owner = srv.user("alice", false).await;
+    let (project, runner_id, token) = project_runner(&owner, "docker").await;
+    let dir = tempfile::tempdir().unwrap();
+    let (stop, runner) = start_runner(&srv, runner_id, &token, dir.path(), None, true).await;
+    let git_image = env_or("FORGUST_TEST_GIT_IMAGE", "buildpack-deps:trixie-scm");
+    let workflow = format!(
+        "on: push\ndefaults: {{ image: \"{git_image}\" }}\njobs:\n  t:\n    checkout: {{ depth: 2 }}\n    steps:\n      - run: |\n          echo \"head=$(git rev-parse HEAD) commits=$(git rev-list --count HEAD) dirty=$(git status --porcelain | wc -l)\"\n          echo \"origin=$(git remote get-url origin)\"\n          test ! -e .forgust-seed.git && echo no-seed-left\n"
+    );
+    let work = srv.work_dir("app");
+    must(git(&work, &["init", "-q", "-b", "main"]).await);
+    commit_file(&work, "README", "app\n", "readme").await;
+    commit_file(&work, ".forgust/workflows/ci.yml", &workflow, "ci").await;
+    let url = srv.http_url("alice", "alice/app");
+    must(git(&work, &["push", "-q", &url, "main"]).await);
+    let first = pipeline_ended(&srv, project, 1, 1).await;
+    let log = job_log(&owner, project, first[0].id).await;
+    assert_eq!(first[0].status, "success", "{log}");
+    assert!(log.contains("came from the runner's mirror"), "the first job too: {log}");
+
+    commit_file(&work, "README", "app 2\n", "second").await;
+    must(git(&work, &["push", "-q", &url, "main"]).await);
+    let head = must(git(&work, &["rev-parse", "HEAD"]).await).trim().to_string();
+    let second = pipeline_ended(&srv, project, 2, 1).await;
+    let log = job_log(&owner, project, second[0].id).await;
+    assert_eq!(second[0].status, "success", "{log}");
+    assert!(log.contains("Updated the runner's mirror of the repository"), "{log}");
+    assert!(log.contains("came from the runner's mirror"), "{log}");
+    assert!(log.contains(&format!("head={head} commits=2 dirty=0")), "{log}");
+    assert!(log.lines().any(|l| l.starts_with("origin=http") && l.ends_with("/alice/app.git")), "{log}");
+    assert!(log.contains("no-seed-left"), "{log}");
+    // the mirror is the runner's, on its host: never in a job
+    let mirrors = dir.path().join("cache/.mirrors");
+    assert_eq!(std::fs::read_dir(&mirrors).unwrap().flatten().filter(|e| e.file_name().to_string_lossy().ends_with(".git")).count(), 1);
+
+    stop.send(()).unwrap();
+    tokio::time::timeout(Duration::from_secs(30), runner).await.unwrap().unwrap().unwrap();
+}
+
 /// Jobs without services start in a container made ahead for their image:
 /// the first job of an image starts as before, the next in a warm one,
 /// which goes with it (its volumes too) and is made again; the runner's

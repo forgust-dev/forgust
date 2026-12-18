@@ -40,6 +40,7 @@ async fn setup() -> Setup {
         name: "test".into(),
         docker: Docker { slots: 2, ..Docker::default() },
         cache: Default::default(),
+        git: Default::default(),
         node_dir: None,
     };
     Setup { _dir: dir, cfg, public_key, listener }

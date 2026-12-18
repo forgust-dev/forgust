@@ -82,6 +82,10 @@ pull_policy = "if-not-present"   # or "always", "never"
 # max_size_mb = 20480       # with functions and actions; past this, the least recently used go
 # max_age_days = 14         # unused this long, they go
 # shared = true             # also keep them on the server (sent after the job's result), when another runner could take the project's jobs
+
+[git]                       # the projects' mirrors, in [cache] dir's .mirrors; these are the defaults
+# mirror_max_size_mb = 10240   # past this, the least recently used go; 0 turns them off
+# mirror_max_age_days = 14     # unused this long, a mirror goes
 ```
 
 Jobs without services share one network per runner, made with traffic
@@ -101,6 +105,17 @@ names. On Podman, which can't turn that traffic off, every job gets its own.
 - **Workspace:** a volume at `/workspace`, the steps' working directory.
   Checkout uses the image's `git`: use an image with git, or
   `checkout: false`.
+- **Git mirror:** the runner keeps a mirror of each project's repository it
+  checks out, a bare repository in `[cache] dir`'s `.mirrors`, fetched into
+  with the job's token and the host's `git` (the runner's image has it;
+  without one there are no mirrors). Before a job's first checkout, it
+  fetches what the mirror lacks at the checkout's depth (a project's first
+  job, what its checkout would have), then copies the job's commit into
+  the workspace, so the checkout fetches nothing; submodules and LFS files
+  are still fetched by the job. A job is seeded only after the forge
+  accepted its token. No job sees a mirror or can write to one. Past
+  `mirror_max_size_mb`, the least recently used mirrors go, and so does a
+  mirror unused for `mirror_max_age_days`.
 - **Warm containers:** a job without services on the shared network (not
   with `network_mode`, not on Podman) may start in a container the runner
   made and started ahead for its image, its agent waiting: as many per
