@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "UPDATE smart_view_maps SET state = 'ready', report = $2, error = NULL, finished_at = now()\n          WHERE id = $1 AND state = 'pending' RETURNING project_id, merge_request_id",
+  "query": "UPDATE smart_view_maps SET state = 'ready', report = $2, error = NULL, finished_at = now(), engine = $3\n          WHERE id = $1 AND (state = 'pending' OR (state = 'ready' AND engine < $3)) RETURNING project_id, merge_request_id",
   "describe": {
     "columns": [
       {
@@ -29,7 +29,8 @@
     "parameters": {
       "Left": [
         "Int8",
-        "Jsonb"
+        "Jsonb",
+        "Int4"
       ]
     },
     "nullable": [
@@ -37,5 +38,5 @@
       true
     ]
   },
-  "hash": "ae65e0077790463081feb766a5e67c9a848a25daf34f8c7b79ad16e01be8c2b8"
+  "hash": "87af3b81fd7c777d5a2c25fa90ec3eca1fbc0baa90b574f7ddc81a1ba06ca2f0"
 }

@@ -22,6 +22,16 @@ fn told(events: &mut Receiver<Event>, project_id: i64) -> usize {
     }
 }
 
+/// A script in the place of the server's binary: `first`, then the binary itself (git's hooks run
+/// it too).
+fn in_its_place(dir: &std::path::Path, first: &str) -> std::path::PathBuf {
+    use std::os::unix::fs::PermissionsExt as _;
+    let script = dir.join("forgust");
+    std::fs::write(&script, format!("#!/bin/sh\n{first}\nexec '{}' \"$@\"\n", env!("CARGO_BIN_EXE_forgust"))).unwrap();
+    std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
+    script
+}
+
 async fn maps_kept(srv: &TestServer) -> Vec<(Option<i64>, String, String)> {
     sqlx::query_as("SELECT merge_request_id, sha, state FROM smart_view_maps ORDER BY id").fetch_all(&srv.state.db).await.unwrap()
 }
@@ -193,27 +203,20 @@ async fn the_server_maps_the_default_branch(pool: sqlx::PgPool) {
 /// keeps nothing, its history neither.
 #[sqlx::test(migrator = "forgust_db::MIGRATOR")]
 async fn a_map_that_fails_says_why(pool: sqlx::PgPool) {
-    // the server's binary, but for the maps once `fail` exists: git's hooks still run it
+    // the server's binary, but for the maps once `fail` exists
     let bin = tempfile::tempdir().unwrap();
     let fail = bin.path().join("fail");
     let (hold, held) = (bin.path().join("hold"), bin.path().join("held"));
-    let script = bin.path().join("forgust");
-    std::fs::write(
-        &script,
-        format!(
-            "#!/bin/sh\nif [ \"$1\" = smart-view-map ] && [ -e '{}' ]; then echo 'Error: the map failed on purpose' >&2; exit 1; fi\n\
-             if [ \"$1\" = smart-view-map ] && [ -e '{hold}' ]; then touch '{}'; while [ -e '{hold}' ]; do sleep 0.1; done; fi\nexec '{}' \"$@\"\n",
+    let script = in_its_place(
+        bin.path(),
+        &format!(
+            "if [ \"$1\" = smart-view-map ] && [ -e '{}' ]; then echo 'Error: the map failed on purpose' >&2; exit 1; fi\n\
+             if [ \"$1\" = smart-view-map ] && [ -e '{hold}' ]; then touch '{}'; while [ -e '{hold}' ]; do sleep 0.1; done; fi",
             fail.display(),
             held.display(),
-            env!("CARGO_BIN_EXE_forgust"),
             hold = hold.display(),
         ),
-    )
-    .unwrap();
-    {
-        use std::os::unix::fs::PermissionsExt as _;
-        std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
-    }
+    );
     let srv = TestServer::start_with(pool, |c| c.server.hooks_exe = Some(script.clone())).await;
     let owner = srv.user("olivia", false).await;
     let (_org, _sub, p) = org_project(&owner).await;
@@ -681,6 +684,105 @@ async fn the_default_branch_keeps_its_history(pool: sqlx::PgPool) {
     assert_eq!(owner.ok_get(&history).await["chapters"], json!([]));
     let left: (i64,) = sqlx::query_as("SELECT count(*) FROM smart_view_chapters").fetch_one(&srv.state.db).await.unwrap();
     assert_eq!(left.0, 0);
+}
+
+/// After an upgrade whose engine maps otherwise, the maps and the history an older one left are
+/// made again, shown as they were until then, and an older map compared with no newer one; a
+/// history too long to read again whole goes on, and a map that cannot be made again stays.
+#[sqlx::test(migrator = "forgust_db::MIGRATOR")]
+async fn what_an_older_engine_mapped_is_mapped_again(pool: sqlx::PgPool) {
+    // the server's binary, but for the histories read whole once `long` exists
+    let bin = tempfile::tempdir().unwrap();
+    let long = bin.path().join("long");
+    let script = in_its_place(
+        bin.path(),
+        &format!(
+            "case \"$*\" in\nsmart-view-map*--since*) ;;\n\
+             smart-view-map*--history*) if [ -e '{}' ]; then echo 'Error: too long' >&2; exit 1; fi ;;\nesac",
+            long.display(),
+        ),
+    );
+    let srv = TestServer::start_with(pool, |c| c.server.hooks_exe = Some(script.clone())).await;
+    let owner = srv.user("olivia", false).await;
+    let (_org, _sub, p) = org_project(&owner).await;
+    let work = srv.work_dir("map-engine");
+    must(git(&work, &["init", "-q", "-b", "main"]).await);
+    let push = async |branch: &str, files: Vec<String>, text: &str, msg: &str| {
+        let files: Vec<(&str, &str)> = files.iter().map(|f| (f.as_str(), text)).collect();
+        push_files(&srv, &work, "olivia", "acme/platform/api", branch, &files, msg).await;
+    };
+    std::fs::write(work.join("pom.xml"), "<project/>\n").unwrap();
+    push("main", (0..8).map(|n| format!("src/Cart{n}.java")).collect(), "class Cart {}\n", "a shop").await;
+    owner.ok_put(&format!("/api/v1/projects/{p}/smart_view"), json!({ "enabled": true })).await;
+    wait_jobs(&srv.state).await;
+    push("feature/mobile", (0..6).map(|n| format!("mobile/View{n}.swift")).collect(), "struct View {}\n", "an app").await;
+    owner.ok_post(&format!("/api/v1/projects/{p}/merge_requests"), json!({ "source_branch": "feature/mobile", "title": "An app" })).await;
+    wait_jobs(&srv.state).await;
+    let view = format!("/api/v1/projects/{p}/repository/map");
+    let blocks = |v: &Value| -> Vec<(String, String)> {
+        let name = |b: &Value, k: &str| b[k].as_str().unwrap().to_string();
+        v.as_array().unwrap().iter().map(|b| (name(b, "name"), name(b, "kind"))).collect()
+    };
+    let one = |name: &str| (name.to_string(), "code".to_string());
+    let now = owner.ok_get(&view).await;
+    assert_eq!(blocks(&now["map"]["blocks"]), [one("api")], "no manifest tells Java: its files do, under the project's name");
+    assert_eq!(now["map"]["blocks"][0]["languages"][0], json!({ "name": "Java", "files": 8, "color": "#b07219" }));
+    let changes = format!("/api/v1/projects/{p}/merge_requests/1/blocks");
+    assert_eq!(blocks(&owner.ok_get(&changes).await["changes"]["blocks_added"]), [one("mobile")], "the whole folder is its own");
+
+    // as an older engine left them: the default branch had no block at all
+    let run = async |sql: &'static str| sqlx::query(sql).execute(&srv.state.db).await.unwrap();
+    run(
+        "UPDATE smart_view_maps SET engine = 0, tried = 0, report = jsonb_set(report, '{map,blocks}', '[]') WHERE merge_request_id IS NULL",
+    )
+    .await;
+    run("UPDATE smart_view_history SET engine = 0").await;
+    run("DELETE FROM smart_view_chapters").await;
+    assert_eq!(blocks(&owner.ok_get(&view).await["map"]["blocks"]), [], "shown as it was made");
+    assert!(owner.ok_get(&changes).await["changes"].is_null(), "two engines' maps are not compared");
+
+    // the sweep has it made again in its place, its history read again whole
+    let mut events = srv.state.events.subscribe();
+    let sweep = || forgust_server::services::smart_view::sweep(&srv.state);
+    sweep().await.unwrap();
+    wait_jobs(&srv.state).await;
+    assert_eq!(told(&mut events, p), 1, "its pages read it again");
+    assert_eq!(blocks(&owner.ok_get(&view).await["map"]["blocks"]), [one("api")]);
+    assert_eq!(titles(&owner.ok_get(&format!("{view}/history")).await), ["a shop"]);
+    assert_eq!(blocks(&owner.ok_get(&changes).await["changes"]["blocks_added"]), [one("mobile")]);
+    sweep().await.unwrap();
+    wait_jobs(&srv.state).await;
+    assert_eq!(told(&mut events, p), 0, "once");
+
+    // its history too long to read again whole: the map is made again, and the story goes on
+    let older = async || {
+        run("UPDATE smart_view_maps SET engine = -1, tried = -1 WHERE merge_request_id IS NULL").await;
+        run("UPDATE smart_view_history SET engine = -1").await;
+    };
+    let engines = async || -> (i32, i32, i32) {
+        let sql = "SELECT m.engine, m.tried, h.engine FROM smart_view_maps m JOIN smart_view_history h USING (project_id) WHERE m.merge_request_id IS NULL";
+        sqlx::query_as(sql).fetch_one(&srv.state.db).await.unwrap()
+    };
+    let now = engines().await;
+    assert!(now.0 > 0 && now == (now.0, now.0, now.0), "{now:?}");
+    older().await;
+    std::fs::write(&long, "").unwrap();
+    sweep().await.unwrap();
+    wait_jobs(&srv.state).await;
+    assert_eq!(engines().await, now);
+    assert_eq!(titles(&owner.ok_get(&format!("{view}/history")).await), ["a shop"]);
+
+    // one whose commit can no longer be read: the older map stays, still compared with no newer
+    // one, and is not tried again
+    older().await;
+    run("UPDATE smart_view_maps SET sha = repeat('a', 40) WHERE merge_request_id IS NULL").await;
+    sweep().await.unwrap();
+    wait_jobs(&srv.state).await;
+    let kept = owner.ok_get(&view).await;
+    assert_eq!((blocks(&kept["map"]["blocks"]), &kept["run"]), (vec![one("api")], &Value::Null));
+    assert!(owner.ok_get(&changes).await["changes"].is_null());
+    assert_eq!(engines().await, (-1, now.0, -1));
+    assert!(forgust_db::smart_view::outdated(&srv.state.db, now.0, 5).await.unwrap().is_empty());
 }
 
 /// A merge request from the default branch (main into production) tells what it changes to an

@@ -8834,6 +8834,11 @@ export interface components {
             /** @description The CI jobs that build or test it: a workflow's is `ci/test`, its file's name then its key. */
             jobs: string[];
             kind: components["schemas"]["MapKind"];
+            /**
+             * @description Of code no manifest tells, the language it is told by, half of it or more: none when no
+             *     language has that much, and for the other kinds.
+             */
+            language?: string | null;
             /** @description Code first, then the most files. */
             languages: components["schemas"]["MapLanguage"][];
             /** @description The files (or a folder of them) that declare it. */
@@ -9026,7 +9031,7 @@ export interface components {
             status: string;
         };
         /** @enum {string} */
-        MapKind: "rust" | "node" | "python" | "go" | "docker" | "service" | "helm" | "kubernetes" | "ansible" | "terraform" | "pulumi" | "migrations" | "ci" | "docs" | "other";
+        MapKind: "rust" | "node" | "python" | "go" | "code" | "docker" | "service" | "helm" | "kubernetes" | "ansible" | "terraform" | "pulumi" | "migrations" | "ci" | "docs" | "other";
         MapLanguage: {
             /** @description `#rrggbb`, as the repository's language bar shows it; none for prose and data (JSON…). */
             color?: string | null;

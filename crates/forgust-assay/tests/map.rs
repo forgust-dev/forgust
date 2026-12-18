@@ -468,16 +468,17 @@ fn follows_what_assay_toml_corrects() {
     assert_eq!(block("d").people.iter().map(|p| p.name.as_str()).collect::<Vec<_>>(), ["Ada"]);
 }
 
-/// A pnpm-workspace.yaml makes its folder a workspace's root, which only gathers packages, when it
-/// lists others: without `packages` it holds a lone package's settings (pnpm 10 keeps them there),
-/// and saleor-dashboard's lists only `.`, its app at the top. That package is a block.
+/// A pnpm-workspace.yaml makes its folder a workspace's root when it lists other packages: without
+/// `packages` it holds a lone package's settings (pnpm 10 keeps them there), and
+/// saleor-dashboard's lists only `.`, its app at the top. A root is a block when it is an app too
+/// (umami's), none when it only gathers its packages.
 #[test]
 fn a_package_at_the_top_of_its_own_pnpm_workspace_is_a_block() {
-    let blocks = |workspace: &str| -> Vec<String> {
+    let blocks = |workspace: &str, code: &str| -> Vec<String> {
         let files: &[(&str, &str)] = &[
             ("package.json", r#"{"name": "dashboard", "dependencies": {"react": "19"}}"#),
             ("pnpm-workspace.yaml", workspace),
-            ("src/index.tsx", "export {};\n"),
+            (code, "export {};\n"),
         ];
         let map = forgust_assay::map_snapshot(&Snapshot {
             name: "pnpm".to_string(),
@@ -488,9 +489,11 @@ fn a_package_at_the_top_of_its_own_pnpm_workspace_is_a_block() {
         .unwrap();
         map.blocks.iter().map(|b| b.id.clone()).collect()
     };
-    assert_eq!(blocks("shamefullyHoist: true\nminimumReleaseAge: 30240\n"), ["dashboard"], "its settings only");
-    assert_eq!(blocks("shamefullyHoist: true\npackages:\n  - \".\"\nrecursiveInstall: false\n"), ["dashboard"], "itself only");
-    assert!(blocks("packages:\n  - packages/*\n").is_empty(), "the root of its packages, which gathers them");
+    let gathers = "packages:\n  - packages/*\n";
+    assert_eq!(blocks("shamefullyHoist: true\nminimumReleaseAge: 30240\n", "src/index.tsx"), ["dashboard"], "its settings only");
+    assert_eq!(blocks("shamefullyHoist: true\npackages:\n  - \".\"\n", "src/index.tsx"), ["dashboard"], "itself only");
+    assert_eq!(blocks(gathers, "src/index.tsx"), ["dashboard"], "an app, its packages beside it");
+    assert!(blocks(gathers, "eslint.config.js").is_empty(), "the root of its packages, which gathers them");
 }
 
 /// What each block is for, in a line: its manifest's, else assay.toml's.

@@ -11365,6 +11365,13 @@ a.chart-timeline-mark:focus-visible {
 .smart-mark.logo.pale {
   fill: color-mix(in srgb, var(--logo), var(--text) 25%);
 }
+/* the same for an icon in its language's colour (PowerShell's navy, Pascal's yellow) */
+.smart-mark.dark:not(.logo) {
+  color: var(--text);
+}
+.smart-mark.pale:not(.logo) {
+  color: color-mix(in srgb, var(--k), var(--text) 25%);
+}
 .smart-flags {
   display: inline-flex;
   flex: none;

@@ -22,7 +22,6 @@ pub(super) fn detect(cx: &mut Ctx) {
         let Some(text) = cx.read(path) else { continue };
         let dir = dir_of(path);
         let module = text.lines().find_map(|l| l.trim().strip_prefix("module ")).map(|m| m.trim().trim_matches('"').to_string());
-        let name = module.as_deref().and_then(|m| m.rsplit('/').next()).map(str::to_string).unwrap_or_else(|| cx.folder_name(&dir));
         let required = requires(&text);
         // `github.com/labstack/echo/v4` is echo's
         let uses = |modules: &[&str]| {
@@ -31,7 +30,12 @@ pub(super) fn detect(cx: &mut Ctx) {
         // a main package: main.go at the top, or commands under cmd/
         let cmd = join(&dir, "cmd");
         let main = cx.exists(&join(&dir, "main.go")) || cx.files.iter().any(|f| holds(&cmd, f));
-        let mut d = Draft::new(format!("go:{dir}"), &name, Kind::Go);
+        let key = format!("go:{dir}");
+        let last = module.as_deref().map(|m| m.rsplit('/').next().unwrap_or(m));
+        let mut d = Draft::package(key, last, cx, &dir, Kind::Go);
+        if let Some(name) = module.as_deref().and_then(named) {
+            d.name = name.to_string();
+        }
         d.role = Some(if uses(SERVERS) {
             Role::Api
         } else if main || uses(CLIS) {
@@ -44,6 +48,13 @@ pub(super) fn detect(cx: &mut Ctx) {
         d.package = module;
         cx.add(d);
     }
+}
+
+/// What a module is called: its path's last segment, but a major version (`shop/v2` is shop's) and
+/// the language (`client/go`).
+fn named(module: &str) -> Option<&str> {
+    let version = |s: &str| s.strip_prefix('v').is_some_and(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()));
+    module.rsplit('/').find(|s| !version(s) && *s != "go")
 }
 
 /// The modules a go.mod requires itself: those marked `// indirect` are its requirements'.
@@ -83,6 +94,14 @@ fn requires(go_mod: &str) -> Vec<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn names_a_module_by_what_says_something() {
+        assert_eq!(named("example.com/shop/api"), Some("api"));
+        assert_eq!(named("example.com/shop/v2"), Some("shop"));
+        assert_eq!(named("example.com/client/v4/go"), Some("client"));
+        assert_eq!(named("example.com/vote"), Some("vote"));
+    }
 
     #[test]
     fn reads_what_a_module_requires() {

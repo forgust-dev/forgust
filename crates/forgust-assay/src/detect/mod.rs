@@ -5,6 +5,7 @@
 mod ansible;
 mod cargo;
 pub(crate) mod ci;
+pub(crate) mod code;
 mod compose;
 mod docker;
 mod docs;
@@ -17,7 +18,8 @@ mod pulumi;
 mod python;
 mod terraform;
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
+use std::rc::Rc;
 
 use serde_json::Value;
 
@@ -41,6 +43,10 @@ pub(crate) struct Draft {
     pub image: Option<String>,
     /// Its package's name, for the dependencies naming it (npm) or a build naming it (Cargo).
     pub package: Option<String>,
+    /// It gathers other packages (a workspace's root): a block only when code of its own is there.
+    pub gathers: bool,
+    /// Its manifest says it is published (npm's `private: false`): a block, whatever its folder holds.
+    pub published: bool,
     /// A Cargo package's binaries, for a build naming one (`cargo build --bin x`).
     pub bins: Vec<String>,
     /// For an image: the names it may be pulled by (its folder's, its package's, the compose
@@ -61,9 +67,26 @@ impl Draft {
             manifests: Vec::new(),
             image: None,
             package: None,
+            gathers: false,
+            published: false,
             bins: Vec::new(),
             aliases: Vec::new(),
         }
+    }
+
+    /// A package, named as its manifest says; without a name there, its folder's is its id, and what
+    /// it is called unless it says nothing.
+    fn package(key: String, name: Option<&str>, cx: &Ctx, dir: &str, kind: Kind) -> Self {
+        match name {
+            Some(name) => Self::new(key, name, kind),
+            None => Self { name: cx.name_of(dir), ..Self::new(key, &cx.folder_name(dir), kind) },
+        }
+    }
+
+    /// Whether the manifests alone do not tell it: the code at the top of a workspace, or with no
+    /// manifest.
+    pub fn by_code(&self) -> bool {
+        self.gathers || self.kind == Kind::Code
     }
 }
 
@@ -79,7 +102,10 @@ pub(crate) enum To {
     /// The same, but of the Cargo packages only those a build names (`cargo build -p x`,
     /// `--bin y`): the others are copied for the workspace to resolve, or as what the one
     /// built uses.
-    Built { path: String, names: Vec<String> },
+    Built { path: String, names: Rc<[String]> },
+    /// All there is around the folder `dir` (an image's `COPY . .`, its Dockerfile in `docker/`):
+    /// the block it is in, and the Cargo packages the build names.
+    Around { dir: String, names: Rc<[String]> },
     /// The draft of this key (an image), else what this folder holds (compose `build`: its
     /// Dockerfile, else its context).
     Image { image: String, context: String },
@@ -105,14 +131,21 @@ pub(crate) struct Job {
     pub paths: Vec<String>,
 }
 
+/// Folders named for holding code or files, not for what these do: a block is named after the one
+/// above.
+const PLAIN_NAMES: &[&str] = &["src", "source", "sources", "lib", "code", "files", "main"];
+
 pub(crate) struct Ctx<'a> {
     /// The repository's name, for the block of its top folder.
     name: &'a str,
     pub files: &'a [String],
     /// The text of the files [`reads`] picks out.
     texts: &'a HashMap<String, String>,
-    set: HashSet<&'a str>,
+    /// In order: a folder's follow each other.
+    sorted: Vec<&'a str>,
     pub drafts: Vec<Draft>,
+    /// The packages that are part of another block, by its key: what names them reaches it.
+    pub parts: Vec<(Draft, String)>,
     pub pending: Vec<Pending>,
     pub jobs: Vec<Job>,
     pub warnings: Vec<String>,
@@ -120,12 +153,15 @@ pub(crate) struct Ctx<'a> {
 
 impl<'a> Ctx<'a> {
     fn new(name: &'a str, files: &'a [String], texts: &'a HashMap<String, String>) -> Self {
+        let mut sorted: Vec<&str> = files.iter().map(String::as_str).collect();
+        sorted.sort_unstable();
         Self {
             name,
             files,
             texts,
-            set: files.iter().map(String::as_str).collect(),
+            sorted,
             drafts: Vec::new(),
+            parts: Vec::new(),
             pending: Vec::new(),
             jobs: Vec::new(),
             warnings: Vec::new(),
@@ -138,7 +174,7 @@ impl<'a> Ctx<'a> {
     }
 
     pub fn exists(&self, path: &str) -> bool {
-        self.set.contains(path)
+        self.sorted.binary_search(&path).is_ok()
     }
 
     /// A folder's name; the repository's own for its top.
@@ -150,9 +186,14 @@ impl<'a> Ctx<'a> {
         }
     }
 
+    /// What to name the block of a folder: the name of the one that has one ([`telling`]).
+    pub fn name_of(&self, dir: &str) -> String {
+        self.folder_name(&telling(dir))
+    }
+
     /// Whether some file is at `path` or under it.
     pub fn any_at(&self, path: &str) -> bool {
-        path == "." || self.exists(path) || self.files.iter().any(|f| crate::model::holds(path, f))
+        any_at(&self.sorted, path)
     }
 
     /// A file's text; one that could not be read is a warning.
@@ -192,6 +233,22 @@ impl<'a> Ctx<'a> {
     }
 }
 
+/// `dir`, or the first folder above it whose name says what it holds: not `src`.
+pub(crate) fn telling(dir: &str) -> String {
+    let mut dir = dir.to_string();
+    while PLAIN_NAMES.contains(&file_name(&dir)) {
+        dir = dir_of(&dir);
+    }
+    dir
+}
+
+/// Whether one of these files, which are in order, is at `path` or under it.
+pub(crate) fn any_at(files: &[&str], path: &str) -> bool {
+    let first = |from: &str| files.get(files.partition_point(|f| *f < from));
+    let under = format!("{path}/");
+    path == "." || first(path) == Some(&path) || first(&under).is_some_and(|f| f.starts_with(&under))
+}
+
 /// Whether a detector reads this file's text: a manifest (and a pnpm workspace's, which may list
 /// no packages), a Dockerfile, a compose file, a CI configuration, a chart, Kubernetes manifests,
 /// Ansible's roles and playbooks, Terraform's modules, a Pulumi project.
@@ -228,6 +285,12 @@ pub(crate) fn detect<'a>(name: &'a str, files: &'a [String], texts: &'a HashMap<
     ci::detect(&mut cx);
     docs::detect(&mut cx);
     cx
+}
+
+/// What the manifests alone do not tell: whose each folder is, by the language that fills it, and
+/// the code none of them gives.
+pub(crate) fn settle(cx: &mut Ctx) {
+    code::settle(cx);
 }
 
 /// Whether a file read may name a contract a block reads: a manifest, a Dockerfile, a

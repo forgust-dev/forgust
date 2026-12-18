@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT id, project_id, merge_request_id, git_ref, sha, state, error, created_at FROM smart_view_maps\n          WHERE project_id = $1 AND coalesce(merge_request_id, 0) = coalesce($2::bigint, 0) AND state = 'ready'\n          ORDER BY id DESC LIMIT 1",
+  "query": "UPDATE smart_view_maps SET started_at = now(), tried = $2\n          WHERE id = $1 AND (state = 'pending' OR (state = 'ready' AND engine < $2))\n          RETURNING id, project_id, merge_request_id, git_ref, sha, state, error, created_at, engine",
   "describe": {
     "columns": [
       {
@@ -90,12 +90,23 @@
             "name": "created_at"
           }
         }
+      },
+      {
+        "ordinal": 8,
+        "name": "engine",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "smart_view_maps",
+            "name": "engine"
+          }
+        }
       }
     ],
     "parameters": {
       "Left": [
         "Int8",
-        "Int8"
+        "Int4"
       ]
     },
     "nullable": [
@@ -106,8 +117,9 @@
       false,
       false,
       true,
+      false,
       false
     ]
   },
-  "hash": "1a429a5ffd65846bb500eaa3cc3d1f874659161b3fc9f0a8c0d5f6e7f7a56abf"
+  "hash": "211d0f5085a8981fba5cf7789b51b05a6cc41b8406c232752f9e839245d80051"
 }

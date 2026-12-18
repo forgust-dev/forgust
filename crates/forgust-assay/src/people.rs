@@ -227,6 +227,7 @@ mod tests {
             image: None,
             files: 1,
             languages: Vec::new(),
+            language: None,
             jobs: Vec::new(),
             owners: Vec::new(),
             people: Vec::new(),

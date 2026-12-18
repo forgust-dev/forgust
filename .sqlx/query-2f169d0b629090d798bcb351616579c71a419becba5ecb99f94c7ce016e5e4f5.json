@@ -1,0 +1,19 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO smart_view_history (project_id, git_ref, head, start_sha, start_at, engine)\n                 VALUES ($1, $2, $3, $4, to_timestamp($5), $6)\n                 ON CONFLICT (project_id) DO UPDATE\n                   SET git_ref = EXCLUDED.git_ref, head = EXCLUDED.head, start_sha = EXCLUDED.start_sha,\n                       start_at = EXCLUDED.start_at, engine = EXCLUDED.engine, updated_at = now()",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Int8",
+        "Text",
+        "Text",
+        "Text",
+        "Float8",
+        "Int4"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "2f169d0b629090d798bcb351616579c71a419becba5ecb99f94c7ce016e5e4f5"
+}

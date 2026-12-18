@@ -196,10 +196,12 @@ const W = 220, H = 96, GX = 72, GY = 16, PAD = 28;
 const MIN_SCALE = 0.72;
 const KIND = {
   rust: ["Rust crate", "#c0581f"], node: ["npm package", "#4f9a3a"], python: ["Python project", "#3d7ab8"], go: ["Go module", "#1a9bb5"],
-  migrations: ["Schema", "#8a5cd0"], docker: ["Image", "#2f6fe0"], service: ["Service", "#6b7a86"], helm: ["Helm chart", "#3a4bb0"],
+  code: ["Code", "#6b7a86"], migrations: ["Schema", "#8a5cd0"], docker: ["Image", "#2f6fe0"], service: ["Service", "#6b7a86"], helm: ["Helm chart", "#3a4bb0"],
   kubernetes: ["Kubernetes", "#326ce5"], ansible: ["Ansible", "#c43c3c"], terraform: ["Terraform module", "#7b4fba"], pulumi: ["Pulumi project", "#9b3c94"],
   ci: ["CI", "#b8901a"], docs: ["Docs", "#8a8178"], other: ["Block", "#8a8178"],
 };
+/** What a block is, and its colour; code no manifest tells is its language's. */
+const kindOf = (b) => (b.language ? [b.language, KIND.code[1]] : (KIND[b.kind] ?? KIND.other));
 const VERB = { uses: "uses", builds: "builds", runs: "runs", depends_on: "depends on", connects: "connects to", calls: "calls", contains: "holds" };
 const LANG = ["#c0581f", "#3d7ab8", "#4f9a3a", "#8a5cd0", "#b8901a", "#6b7a86"];
 
@@ -272,9 +274,9 @@ function card(b) {
   el.type = "button";
   el.className = "card";
   el.dataset.id = b.id;
-  const [kindName, color] = KIND[b.kind] ?? KIND.other;
+  const [kindName, color] = kindOf(b);
   el.style.setProperty("--k", color);
-  const lang = b.languages[0];
+  const lang = b.kind === "code" ? undefined : b.languages[0];
   const people = b.people.slice(0, 3).map((p) => `<span class="avatar" style="--h:${hue(p.name)}" title="${esc(p.name)}">${esc(initials(p.name))}</span>`).join("");
   el.innerHTML =
     `<span class="kind"><span class="dot"></span>${esc(kindName)}${b.role ? ` · ${esc(b.role)}` : ""}</span>` +
@@ -406,7 +408,7 @@ function select(id) {
 }
 
 function details(b) {
-  const [kindName, color] = KIND[b.kind] ?? KIND.other;
+  const [kindName, color] = kindOf(b);
   const parts = [];
   parts.push(`<button type="button" class="close" aria-label="Close">Close</button>`);
   parts.push(`<div class="kind"><span class="dot" style="--k:${color}"></span>${esc(kindName)}${b.role ? ` · ${esc(b.role)}` : ""}${b.source === "configured" ? " · from assay.toml" : ""}</div>`);

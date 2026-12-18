@@ -1,8 +1,11 @@
 //! Docker: a Dockerfile is a block (the file, and the .dockerignore beside it), linked to the
 //! blocks whose files it copies into the image.
 
+use std::collections::{HashMap, HashSet};
+use std::rc::Rc;
+
 use super::{Ctx, Draft, To, dir_of, file_name, join, literal_prefix, slug};
-use crate::model::{Certainty, Kind, LinkKind, depth, holds};
+use crate::model::{Certainty, Kind, LinkKind, above, depth, holds};
 
 /// Whether a file is a Dockerfile, by its name. `Dockerfile.dockerignore` is none: it is the
 /// ignore file of the Dockerfile beside it.
@@ -20,7 +23,12 @@ pub(super) fn key(path: &str) -> String {
     format!("docker:{path}")
 }
 
+/// The folders an image may be built from: its Dockerfile's, and as many above.
+const ABOVE: usize = 16;
+
 pub(super) fn detect(cx: &mut Ctx) {
+    // each Cargo package's name, by its block's key
+    let crates: HashMap<String, String> = cx.drafts.iter().filter_map(|d| Some((d.key.clone(), d.package.clone()?))).collect();
     let found: Vec<&str> = cx.files.iter().map(String::as_str).filter(|f| is_dockerfile(file_name(f))).collect();
     for path in found {
         let dir = dir_of(path);
@@ -54,42 +62,65 @@ pub(super) fn detect(cx: &mut Ctx) {
         let Some(steps) = steps else { continue };
         // the Cargo packages and binaries its builds name: of a workspace copied whole, the
         // image has only those
-        let built: Vec<String> = steps.iter().filter(|(i, _)| i == "RUN").flat_map(|(_, args)| cargo_targets(args)).collect();
-        for (instruction, args) in steps {
-            if instruction != "COPY" && instruction != "ADD" {
-                continue;
-            }
-            let args = arguments(&args);
-            // from another stage of the build, not from the repository
-            if args.iter().any(|a| a.starts_with("--from")) {
-                continue;
-            }
-            let args: Vec<&String> = args.iter().filter(|a| !a.starts_with("--")).collect();
-            let Some((_, sources)) = args.split_last() else { continue };
-            for src in sources {
-                if src.contains("://") || src.contains('$') {
-                    continue;
-                }
-                let prefix = literal_prefix(src);
-                // from the Dockerfile's folder, else from the top (`docker build -f x/Dockerfile .`)
-                let target = [join(&dir, &prefix), join(".", &prefix)].into_iter().find(|t| cx.any_at(t));
-                if let Some(target) = target {
-                    let to = if built.is_empty() { To::Within(target) } else { To::Built { path: target, names: built.clone() } };
-                    cx.link(&key, to, LinkKind::Builds, Certainty::Declared, path);
-                }
-            }
+        let runs = || steps.iter().filter(|(i, _)| i == "RUN").map(|(_, args)| args);
+        let mut built: Vec<String> = runs().flat_map(|args| cargo_targets(args, &["-p", "--package", "--bin"])).collect();
+        for path in runs().flat_map(|args| cargo_targets(args, &["--path"])) {
+            built.extend(crates.get(&format!("rust:{}", join(".", &path))).cloned());
+        }
+        let built: Rc<[String]> = built.into();
+        let mut seen = HashSet::new();
+        let copied = steps.iter().flat_map(|(instruction, args)| sources(instruction, args)).filter(|src| seen.insert(src.clone()));
+        // where each is: in the Dockerfile's folder, else the nearest above that has it
+        let place = |src: String| {
+            let at = literal_prefix(&src);
+            let found = above(&dir).take(ABOVE).enumerate().map(|(up, from)| (up, join(from, &at))).find(|(_, path)| cx.any_at(path));
+            (src, at, found)
+        };
+        let copied: Vec<_> = copied.map(place).collect();
+        // the folder it is built from, which its Dockerfile does not say: one above, when some of
+        // what it names is only there; naming nothing (`COPY . .`), a folder of images (`docker/`)
+        // or a tool's (`.devcontainer`) is built from above too
+        let whole = |src: &str| matches!(src.trim_matches(['.', '/']), "" | "*");
+        let named = copied.iter().filter(|(src, at, _)| !whole(src) && !at.is_empty());
+        let from_above = match named.filter_map(|(.., found)| found.as_ref()).map(|(up, _)| *up).max() {
+            Some(up) => up > 0,
+            None => dir != "." && ["docker", "."].iter().any(|start| file_name(&dir).starts_with(start)),
+        };
+        for (src, _, found) in copied {
+            let to = match found {
+                _ if from_above && whole(&src) => To::Around { dir: dir.clone(), names: built.clone() },
+                Some((_, path)) => To::Built { path, names: built.clone() },
+                None => continue,
+            };
+            cx.link(&key, to, LinkKind::Builds, Certainty::Declared, path);
         }
     }
+}
+
+/// What a step copies from the folder the image is built from: nothing from another stage of the
+/// build, from an address, nor what a variable names.
+fn sources(instruction: &str, args: &str) -> Vec<String> {
+    if instruction != "COPY" && instruction != "ADD" {
+        return Vec::new();
+    }
+    let mut args = arguments(args);
+    if args.iter().any(|a| a.starts_with("--from")) {
+        return Vec::new();
+    }
+    args.retain(|a| !a.starts_with("--"));
+    // the last one is where to
+    args.pop();
+    args.retain(|src| !src.contains("://") && !src.contains('$'));
+    args
 }
 
 /// The names of the package whose folder holds `dir` (the deepest): its own and its manifest's,
 /// without an npm scope or a Go module's path (`@shop/web` is `web`).
 fn package_names(cx: &Ctx, dir: &str) -> Vec<String> {
-    let package = |k: Kind| matches!(k, Kind::Rust | Kind::Node | Kind::Python | Kind::Go);
     let holder = cx
         .drafts
         .iter()
-        .filter(|d| package(d.kind))
+        .filter(|d| d.kind.is_package() && !d.gathers)
         .filter_map(|d| d.roots.iter().filter(|r| holds(r, dir)).map(|r| depth(r)).max().map(|at| (d, at)))
         .max_by_key(|(_, at)| *at)
         .map(|(d, _)| d);
@@ -143,9 +174,9 @@ fn labels(args: &str) -> Vec<(String, String)> {
     out
 }
 
-/// The packages (`-p x`, `--package x`) and binaries (`--bin y`) a `cargo build` or `cargo
-/// install` names, as `x` and `y` alike.
-fn cargo_targets(run: &str) -> Vec<String> {
+/// What a `cargo build` or `cargo install` names by one of these `options`: a package (`-p x`,
+/// `--package=x`), a binary (`--bin y`), a package's folder (`--path z`).
+fn cargo_targets(run: &str, options: &[&str]) -> Vec<String> {
     let mut out = Vec::new();
     // one RUN may chain commands: each `cargo` up to its `&&`, `;` or `|`
     for cmd in run.split(['&', ';', '|']) {
@@ -156,13 +187,10 @@ fn cargo_targets(run: &str) -> Vec<String> {
         }
         let mut it = words[at..].iter();
         while let Some(w) = it.next() {
-            match *w {
-                "-p" | "--package" | "--bin" => out.extend(it.next().map(|n| n.to_string())),
-                w => {
-                    if let Some(n) = w.strip_prefix("--package=").or_else(|| w.strip_prefix("--bin=")) {
-                        out.push(n.to_string());
-                    }
-                }
+            match w.split_once('=') {
+                Some((option, n)) if options.contains(&option) => out.push(n.to_string()),
+                _ if options.contains(w) => out.extend(it.next().map(|n| n.to_string())),
+                _ => {}
             }
         }
     }
@@ -255,12 +283,14 @@ mod tests {
 
     #[test]
     fn reads_what_cargo_builds() {
+        let names = |run| cargo_targets(run, &["-p", "--package", "--bin"]);
         assert_eq!(
-            cargo_targets("--mount=type=cache,target=/x cargo auditable build --release --locked -p forgust-server && cp a b"),
+            names("--mount=type=cache,target=/x cargo auditable build --release --locked -p forgust-server && cp a b"),
             vec!["forgust-server"]
         );
-        assert_eq!(cargo_targets("cargo build --bin=forgust --package api"), vec!["forgust", "api"]);
-        assert!(cargo_targets("cargo install --locked cargo-auditable@1.0").is_empty(), "a tool installed is no package of the repository");
-        assert!(cargo_targets("npm run build -p x").is_empty());
+        assert_eq!(names("cargo build --bin=forgust --package api"), vec!["forgust", "api"]);
+        assert!(names("cargo install --locked cargo-auditable@1.0").is_empty(), "a tool installed is no package of the repository");
+        assert!(names("npm run build -p x").is_empty());
+        assert_eq!(cargo_targets("cargo install --path ./server --locked", &["--path"]), vec!["./server"]);
     }
 }

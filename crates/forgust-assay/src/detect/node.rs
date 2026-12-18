@@ -52,21 +52,21 @@ pub(super) fn detect(cx: &mut Ctx) {
             }
         };
         // a workspace's root (npm, Yarn, pnpm, Lerna): it gathers packages, it is none, unless
-        // it says it is published, or is one of pnpm's (one it cannot read is taken to gather)
+        // it says it is published, is one of pnpm's (one it cannot read is taken to gather), or
+        // has code of its own (an app at the top, its packages beside it)
         let dir = dir_of(path);
         let pnpm = join(&dir, "pnpm-workspace.yaml");
         let gathers = pkg.get("workspaces").is_some()
             || (cx.exists(&pnpm) && cx.read(&pnpm).is_none_or(|t| pnpm_gathers(&t)))
             || cx.exists(&join(&dir, "lerna.json"));
-        if gathers && pkg.get("private").and_then(Value::as_bool) != Some(false) {
-            continue;
-        }
-        let name = pkg.get("name").and_then(Value::as_str).map(str::to_string).unwrap_or_else(|| cx.folder_name(&dir));
+        let published = pkg.get("private").and_then(Value::as_bool) == Some(false);
         let key = format!("node:{dir}");
-        let mut d = Draft::new(key.clone(), &name, Kind::Node);
+        let mut d = Draft::package(key.clone(), pkg.get("name").and_then(Value::as_str), cx, &dir, Kind::Node);
         d.roots.push(dir);
         d.manifests.push(path.to_string());
-        d.package = Some(name);
+        d.package = Some(d.name.clone());
+        d.gathers = gathers && !published;
+        d.published = published;
         d.description = described(pkg.get("description").and_then(Value::as_str));
         let deps: Vec<&str> =
             SECTIONS.iter().filter_map(|s| pkg.get(*s).and_then(Value::as_object)).flat_map(|m| m.keys().map(String::as_str)).collect();

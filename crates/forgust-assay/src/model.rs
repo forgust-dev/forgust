@@ -48,6 +48,8 @@ pub enum Kind {
     Python,
     /// A Go module.
     Go,
+    /// Code no manifest read here tells (Java, PHP, Ruby, C…), by the folder it fills.
+    Code,
     /// An image a Dockerfile builds.
     Docker,
     /// A service of a compose file.
@@ -71,6 +73,18 @@ pub enum Kind {
     Docs,
     /// A block assay.toml declares and no manifest gives.
     Other,
+}
+
+impl Kind {
+    /// A package: its manifest says how to build it.
+    pub(crate) fn is_package(self) -> bool {
+        matches!(self, Self::Rust | Self::Node | Self::Python | Self::Go)
+    }
+
+    /// What holds code: a package, or code with no manifest read here.
+    pub(crate) fn is_code(self) -> bool {
+        self.is_package() || self == Self::Code
+    }
 }
 
 /// What a block is for, when its manifest suggests it: a guess, which assay.toml corrects.
@@ -126,6 +140,10 @@ pub struct Block {
     pub files: usize,
     /// By number of files, the most first.
     pub languages: Vec<Language>,
+    /// Of code no manifest tells, the language it is told by: the one half of it or more is written
+    /// in. None when no language has that much, and for the other kinds.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub language: Option<String>,
     /// The CI jobs that build or test it: from their `rules:changes` or `paths` filters, or
     /// from assay.toml. A workflow's is `ci/test`: its file's name, then the job's key in it.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -308,6 +326,12 @@ impl RepoMap {
 /// Whether `root` (a folder or a file, "." for the whole repository) holds `path`.
 pub(crate) fn holds(root: &str, path: &str) -> bool {
     root == "." || path == root || path.strip_prefix(root).is_some_and(|rest| rest.starts_with('/'))
+}
+
+/// `path`, then each folder above it, up to the top ("."): how a path's block is found by its
+/// folders.
+pub fn above(path: &str) -> impl Iterator<Item = &str> {
+    std::iter::successors(Some(path), |at| at.rsplit_once('/').map(|(up, _)| up)).chain(["."])
 }
 
 /// How deep a root is: the whole repository's is the shallowest.

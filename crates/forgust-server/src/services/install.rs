@@ -408,7 +408,7 @@ async fn read_lines(state: &AppState, p: &Project, head: &str) -> anyhow::Result
     }
     let snapshot = forgust_assay::Snapshot { name: p.path.clone(), commit: Some(head.to_string()), files, texts, history: None };
     let (snapshot, map) = tokio::task::spawn_blocking(move || {
-        let map = forgust_assay::map_snapshot(&snapshot);
+        let map = forgust_assay::map_manifests(&snapshot);
         (snapshot, map)
     })
     .await?;

@@ -4,9 +4,12 @@ import {
   AppWindow,
   BookOpen,
   Box,
+  CodeXml,
+  Coffee,
   Container,
   Database,
   DatabaseZap,
+  Gem,
   HardDrive,
   Library,
   ListEnd,
@@ -26,7 +29,7 @@ import type { Brand } from "./logos";
 
 // What a block of the Smart View looks like, there and on the pages that name one (a merge
 // request's, a file's): its mark, its kind in words, the faces of who knows it. The logos are a
-// chunk of their own (20 kB): a page that shows some asks for them with its data (`preloadLogos`).
+// chunk of their own (24 kB): a page that shows some asks for them with its data (`preloadLogos`).
 
 type Block = S["MapBlock"];
 
@@ -36,6 +39,7 @@ export const KIND: Record<S["MapKind"], [label: string, color: string]> = {
   node: ["npm package", "#4f9a3a"],
   python: ["Python project", "#3d7ab8"],
   go: ["Go module", "#1a9bb5"],
+  code: ["Code", "#6b7a86"],
   migrations: ["Schema", "#8a5cd0"],
   docker: ["Image", "#2f6fe0"],
   service: ["Service", "#6b7a86"],
@@ -63,14 +67,18 @@ export const ROLE: Record<S["MapRole"], string> = {
 };
 
 /** What a block is, as its card says it: its kind, or what its manifest makes it (a role, a
- *  collection of roles). */
+ *  collection of roles); of code no manifest tells, its language. */
 export function kindName(b: Block): string {
+  if (b.kind === "code") return b.language ?? KIND.code[0];
   if (b.kind === "ansible") {
     if (b.manifests.some((m) => /(^|\/)galaxy\.yml$/.test(m.path))) return "Ansible collection";
     if (b.roots.some((r) => /(^|\/)roles\/[^/]+$/.test(r.path))) return "Ansible role";
   }
   return KIND[b.kind][0];
 }
+
+/** Its kind's colour; of code no manifest tells, its language's. */
+export const kindColor = (b: Block) => (b.language && b.languages.find((l) => l.name === b.language)?.color) || KIND[b.kind][1];
 
 /** The same with its role: `Service · cache`. */
 export const kindAndRole = (b: Block) => `${kindName(b)}${b.role ? ` · ${ROLE[b.role]}` : ""}`;
@@ -128,8 +136,40 @@ const IMAGE_LOGO = new Map<string, Brand>([
   ["rust", "rust"],
 ]);
 
+/** The logo of a language, where no manifest tells more of its code than that. */
+const LANGUAGE_LOGO = new Map<string, Brand>([
+  ["JavaScript", "javascript"],
+  ["TypeScript", "typescript"],
+  ["Python", "python"],
+  ["Go", "go"],
+  ["Rust", "rust"],
+  ["Kotlin", "kotlin"],
+  ["Scala", "scala"],
+  ["C", "c"],
+  ["C++", "cpp"],
+  ["C#", "dotnet"],
+  ["F#", "dotnet"],
+  ["Visual Basic .NET", "dotnet"],
+  ["Swift", "swift"],
+  ["Dart", "dart"],
+  ["Elixir", "elixir"],
+  ["Erlang", "erlang"],
+  ["Haskell", "haskell"],
+  ["Julia", "julia"],
+  ["Clojure", "clojure"],
+  ["Perl", "perl"],
+  ["HTML", "html"],
+]);
+/** One without a logo here, and an icon that says it. */
+const LANGUAGE_ICON = new Map<string, LucideIcon>([
+  ["Java", Coffee],
+  ["Ruby", Gem],
+  ["Shell", SquareTerminal],
+  ["PowerShell", SquareTerminal],
+]);
+
 /** What stands for a block: its technology's logo when it is known for sure (a crate's, an image's,
- *  a service running a known image), else an icon of what it is. */
+ *  a service running a known image, a language), else an icon of what it is. */
 function mark(b: Block): { brand: Brand } | { icon: LucideIcon } {
   switch (b.kind) {
     case "rust":
@@ -146,6 +186,11 @@ function mark(b: Block): { brand: Brand } | { icon: LucideIcon } {
       const code = b.languages[0]?.name;
       return { brand: code === "TypeScript" ? "typescript" : code === "JavaScript" ? "javascript" : "npm" };
     }
+    case "code": {
+      const code = b.language ?? "";
+      const brand = LANGUAGE_LOGO.get(code);
+      return brand ? { brand } : { icon: LANGUAGE_ICON.get(code) ?? CodeXml };
+    }
     case "service": {
       const known = b.image ? IMAGE_LOGO.get(b.image.replace(/@.*$/, "").split("/").pop()!.replace(/:.*$/, "").toLowerCase()) : undefined;
       return known ? { brand: known } : { icon: b.role ? ROLE_ICON[b.role] : Container };
@@ -161,8 +206,8 @@ function mark(b: Block): { brand: Brand } | { icon: LucideIcon } {
   }
 }
 
-/** A logo too dark for the dark theme's cards, or too pale for the light theme's: drawn in, or
- *  towards, the text's colour (styles.css). By WCAG's relative luminance. */
+/** A logo (or a language's colour) too dark for the dark theme's cards, or too pale for the light
+ *  theme's: drawn in, or towards, the text's colour (styles.css). By WCAG's relative luminance. */
 function tone(hex: string) {
   const [r, g, b] = [1, 3, 5].map((i) => {
     const c = parseInt(hex.slice(i, i + 2), 16) / 255;
@@ -180,8 +225,9 @@ export const preloadLogos = () => logosCode.preload().catch(() => null);
  *  its own). */
 export function BlockMark({ b }: { b: Block }) {
   const m = mark(b);
-  const k = { "--k": KIND[b.kind][1] } as CSSProperties;
-  return "icon" in m ? <m.icon className="smart-mark" style={k} aria-hidden /> : <Logo brand={m.brand} k={k} />;
+  const color = kindColor(b);
+  const k = { "--k": color } as CSSProperties;
+  return "icon" in m ? <m.icon className={`smart-mark${tone(color)}`} style={k} aria-hidden /> : <Logo brand={m.brand} k={k} />;
 }
 
 function Logo({ brand, k }: { brand: Brand; k: CSSProperties }) {

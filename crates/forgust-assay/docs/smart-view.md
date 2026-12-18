@@ -43,10 +43,11 @@ Un bloc est une partie du repo qu'on construit, fait tourner ou déploie à part
 | Type | Révélé par | Racine |
 | --- | --- | --- |
 | `rust` | un `Cargo.toml` avec `[package]` | son dossier |
-| `node` | un `package.json`, sauf la racine d'un workspace (npm, Yarn, pnpm, Lerna), qui ne fait que regrouper des paquets ; un `pnpm-workspace.yaml` sans `packages`, ou dont les `packages` nomment `.`, laisse la racine en être un | son dossier |
+| `node` | un `package.json`, sauf la racine d'un workspace (npm, Yarn, pnpm, Lerna), qui ne fait que regrouper des paquets : elle en est un quand un cinquième du code de son dossier est le sien, ou quand un `pnpm-workspace.yaml` n'a pas de `packages`, ou en a un qui nomme `.` | son dossier |
 | `python` | un `pyproject.toml` de projet (`[project]` ou Poetry), un `setup.py`, un `setup.cfg` | son dossier |
 | `go` | un `go.mod` | son dossier |
-| `migrations` | un dossier `migrations` (Rails : `db/migrate`, Flyway : `db/migration`) | ce dossier |
+| `code` | le code qu'aucun de ces manifestes ne dit (Java, PHP, Ruby, C, Swift, scripts…) | les dossiers qu'il remplit : le repo, un dossier où se construit une image, ou les quelques dossiers qui contiennent presque tout un langage |
+| `migrations` | un dossier `migrations` (Rails : `db/migrate`, Flyway : `db/migration`) avec du SQL, des fichiers nommés par leur version (`0001_initial.py`) ou ceux d'Alembic, hors des tests et des exemples | ce dossier |
 | `docker` | un `Dockerfile` (`Containerfile`, `x.Dockerfile`, `Dockerfile.x`) | le fichier et son `.dockerignore` |
 | `service` | un service d'un fichier compose, hors piles de test (`tests/`, `e2e/`, `compose.test.yml`) | aucune : seul le compose le déclare |
 | `helm` | un `Chart.yaml` | son dossier |
@@ -58,6 +59,7 @@ Un bloc est une partie du repo qu'on construit, fait tourner ou déploie à part
 | `docs` | le dossier `docs/` de la racine | ce dossier |
 | `other` | déclaré dans `assay.toml` | ses `paths` |
 
+- **Un dossier est au langage qui le remplit** : un manifeste dit ce qui peut s'y construire, pas de quoi il est fait. Le `package.json` à côté d'un serveur en Go est le bloc de son dossier web, ou n'en est pas un s'il ne tient que son formateur de code. Ni les tests, ni les exemples, ni les scripts, ni ce qu'un outil écrit ne comptent. Un bloc `code` porte le nom de son dossier, ou du repo s'il en est le tout.
 - **Un fichier appartient au bloc dont la racine est la plus profonde** parmi celles qui le contiennent : les migrations de `forgust-db` vont au bloc du schéma, le reste de la crate à la crate. Un bloc imbriqué nomme son `parent`. Les fichiers hors de tout bloc (README, LICENSE, manifeste du workspace…) sont comptés à part.
 - **Exclus par défaut** : les dossiers `fixtures`, `testdata`, `examples`, `vendor`, `node_modules`, `third_party`, `.terraform`, et le cache `.sqlx`. Ce sont des données de test ou des exemples qui ressemblent à de vrais projets, du code d'autres gens (les modules que Terraform télécharge), ou des fichiers générés.
 - **L'identifiant** (`id`) est le nom du paquet ou du service en minuscules et tirets (`forgust-server`, `db`). C'est `image` pour le Dockerfile de la racine et `<dossier parent>-migrations` pour un schéma. En cas de doublon, le type s'ajoute (`api-service` à côté de la crate `api`). Il reste stable tant que le nom ne change pas : c'est lui qu'utilisent `assay.toml` et la forge.
@@ -75,7 +77,7 @@ Un lien va de celui qui a besoin vers celui dont il a besoin. Il porte le fichie
 | Type | Lu dans |
 | --- | --- |
 | `uses` | une dépendance Cargo par chemin ou de workspace (pas les dev-dependencies), une dépendance npm vers un paquet du repo, la dépendance `file://` d'un chart, celle d'un rôle Ansible (`meta/main.yml`), un module Terraform qui appelle un module du repo (`source = "./modules/network"`) |
-| `builds` | les `COPY` et `ADD` d'un Dockerfile ; parmi les paquets Cargo copiés, seulement ceux que nomme son `cargo build -p` ou `--bin`, s'il en nomme : les autres ne sont là que pour que le workspace se résolve, ou comme dépendances, que `uses` montre déjà |
+| `builds` | les `COPY` et `ADD` d'un Dockerfile, vers un bloc dont il copie le dossier, le manifeste ou au moins un cinquième du code (depuis un dossier au-dessus du sien quand ce qu'il nomme y est, ou quand il est dans `docker/`) ; parmi les paquets Cargo copiés, seulement ceux que nomme son `cargo build -p` ou `--bin`, s'il en nomme : les autres ne sont là que pour que le workspace se résolve, ou comme dépendances, que `uses` montre déjà |
 | `runs` | le `build` d'un service compose ; supposé : une image que nomment les values d'un chart, des manifestes Kubernetes ou les `images` d'un dossier Kustomize, des tâches Ansible, Terraform (`image = "…"`) ou la configuration d'une stack Pulumi, rapprochée par son nom de l'image construite dans le repo (`registry.example.com/shop/api:1.2` : celle dont le dossier du Dockerfile, le paquet ou le service compose s'appelle `api`) |
 | `depends_on` | le `depends_on` d'un service compose |
 | `connects` (supposé) | l'environnement d'un service qui nomme un autre service comme hôte : dans une adresse (`postgres://app@db:5432`, `host=db`), ou comme valeur d'une variable d'hôte (`REDIS_HOST=redis`) ; jamais comme valeur d'une autre variable (`POSTGRES_USER=forgust`) |
