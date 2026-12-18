@@ -206,6 +206,37 @@ function mark(b: Block): { brand: Brand } | { icon: LucideIcon } {
   }
 }
 
+/** What a block's code is written in (`Go`, `TypeScript`); of one that is no code, its kind. */
+export function madeIn(b: Block): string {
+  if (b.kind === "rust") return "Rust";
+  if (b.kind === "python") return "Python";
+  if (b.kind === "go") return "Go";
+  const code = b.kind === "node" ? b.languages[0]?.name : undefined;
+  return code === "TypeScript" || code === "JavaScript" ? code : kindName(b);
+}
+
+/** The images that are a software by themselves: a service that runs one is called by its name. Not a
+ *  language's, which runs the project's own code. */
+const SOFTWARE: ReadonlySet<Brand> = new Set<Brand>([
+  "postgresql", "mysql", "mariadb", "mongodb", "redis", "clickhouse", "rabbitmq", "kafka", "nats", "elasticsearch", "opensearch", "meilisearch", "minio", "nginx", "traefik", "caddy", "grafana", "prometheus",
+]);
+/** What a service whose image has no logo here is for, when that says it all. */
+const FOR: Partial<Record<S["MapRole"], string>> = { database: "Database", cache: "Cache", queue: "Queue", search: "Search", storage: "Storage", mail: "Mail" };
+
+/** What people call blocks named together: a service by the software it runs (`PostgreSQL`), else by
+ *  what it is for (`Mail`); by its own name where two would read the same. */
+export function useUsualNames(blocks: Block[]): (b: Block) => string {
+  const logos = useChunk(logosCode);
+  const usual = (b: Block) => {
+    if (b.kind !== "service") return blockTitle(b);
+    const m = mark(b);
+    const name = "brand" in m ? SOFTWARE.has(m.brand) && logos?.LOGOS[m.brand].title : b.role && FOR[b.role];
+    return name || blockTitle(b);
+  };
+  const names = blocks.map(usual);
+  return (b) => (names.filter((n) => n === usual(b)).length > 1 ? blockTitle(b) : usual(b));
+}
+
 /** A logo (or a language's colour) too dark for the dark theme's cards, or too pale for the light
  *  theme's: drawn in, or towards, the text's colour (styles.css). By WCAG's relative luminance. */
 function tone(hex: string) {
@@ -266,20 +297,21 @@ export const ChipName = ({ b }: { b: Block }) => (
   </>
 );
 
-/** A block in a sentence or a list: its mark and its name, leading to it in the Smart View (`to`). */
-export function BlockName({ b, to }: { b: Block; to?: string }) {
-  const name = (
+/** A block in a sentence or a list: its mark and its name (`name`: what people call it), leading to
+ *  it in the Smart View (`to`). */
+export function BlockName({ b, to, name = blockTitle(b) }: { b: Block; to?: string; name?: string }) {
+  const inside = (
     <>
       <BlockMark b={b} />
-      <span>{blockTitle(b)}</span>
+      <span>{name}</span>
     </>
   );
   return to ? (
-    <Link className="block-name" to={to} title={b.description ?? undefined}>
-      {name}
+    <Link className="block-name" to={to} title={b.description ?? (name === blockTitle(b) ? undefined : blockTitle(b))}>
+      {inside}
     </Link>
   ) : (
-    <span className="block-name">{name}</span>
+    <span className="block-name">{inside}</span>
   );
 }
 

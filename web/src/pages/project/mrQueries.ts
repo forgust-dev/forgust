@@ -1,10 +1,11 @@
 import { useMemo } from "react";
-import { queryOptions, useQuery, useQueryClient } from "@tanstack/react-query";
+import { keepPreviousData, queryOptions, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api, qs, type S } from "../../api/client";
+import { useWaiting } from "../../components/ui";
 import { useProjectEvents } from "../../shell/live";
 import { useAct } from "../../shell/toast";
-import { preloadLogos } from "./blockMark";
-import { needsMap, readSmart, type MrSmart } from "./mrSmart";
+import { preloadLogos, withLogos } from "./blockMark";
+import { readSmart, type MrSmart } from "./mrSmart";
 import type { Ctx } from "./Project";
 
 /** Invalidate MR queries when the server reports a change (shared SSE stream). */
@@ -43,12 +44,9 @@ export function useAskToReview(ctx: Ctx, m: S["MrDetail"], said = "Asked to revi
 export const mrMap = (ctx: Ctx, iid: number) =>
   queryOptions({ queryKey: ["mr-map", ctx.p.id, iid], queryFn: () => api.get<S["SmartView"]>(`${ctx.base}/map${qs({ merge_request: iid })}`), staleTime: 60_000, retry: false });
 
-/** A merge request's blocks, and the map when they name one they do not describe. */
-export type MrBlocks = S["MrBlocks"] & { map?: S["RepoMap"] | null };
-
 /** A merge request's blocks of the Smart View, at its latest version: one query for its Blocks fact,
  *  the Smart View's card, its merge box and the Smart View itself, answered once they can be drawn
- *  whole (the map, the logos). After a push or the merge, the last answer stays while the next one
+ *  whole (with the logos). After a push or the merge, the last answer stays while the next one
  *  comes, and what it said of the changes while a job maps the new commit: nothing on the page moves
  *  twice. */
 export function useMrBlocks(ctx: Ctx, iid: number | undefined) {
@@ -56,18 +54,17 @@ export function useMrBlocks(ctx: Ctx, iid: number | undefined) {
   const queryKey = ["mr", ctx.p.id, iid, "blocks"];
   return useQuery({
     queryKey,
-    queryFn: async (): Promise<MrBlocks> => {
+    queryFn: async (): Promise<S["MrBlocks"]> => {
       let mb = await api.get<S["MrBlocks"]>(`/projects/${ctx.p.id}/merge_requests/${iid}/blocks`);
       // without the map, its blocks all the same
       const view = () => qc.fetchQuery(mrMap(ctx, iid!)).catch(() => undefined);
-      const last = qc.getQueryData<MrBlocks>(queryKey);
+      const last = qc.getQueryData<S["MrBlocks"]>(queryKey);
       // none yet (just merged), or the same map saying less than it did: it is not this version's
       const behind = !!mb.commit && !!last?.changes && (!mb.changes || (mb.commit === last.commit && !compared(mb) && compared(last)));
       // its job ended without a map: none comes for this version
-      if (behind && (await view())?.run?.state !== "failed") mb = { ...mb, changes: last.changes, readers: last.readers };
-      const map = needsMap(mb) ? (await view())?.map : undefined;
+      if (behind && (await view())?.run?.state !== "failed") mb = { ...mb, changes: last.changes, readers: last.readers, others: last.others };
       if (mb.blocks.length || mb.changes) await preloadLogos();
-      return { ...mb, map };
+      return mb;
     },
     enabled: ctx.p.can_read_code && iid !== undefined,
     staleTime: 60_000,
@@ -82,7 +79,31 @@ const compared = (mb: S["MrBlocks"]) => !!mb.changes && mb.changes.contracts.len
  *  else changes of it (a comment). */
 export function useMrSmart(ctx: Ctx, m: S["MrDetail"] | undefined): MrSmart | undefined {
   const mb = useMrBlocks(ctx, m?.iid).data;
-  return useMemo(() => (m && mb ? readSmart(m, mb, mb.map) : undefined), [mb, m?.state, m?.approvals, m?.reviewers]);
+  return useMemo(() => (m && mb ? readSmart(m, mb) : undefined), [mb, m?.state, m?.approvals, m?.reviewers]);
+}
+
+/** What each open merge request of a list does to the blocks, by its number: nothing of those the
+ *  Smart View knows nothing of. The list waits for it, a moment at most, so that no line of it comes
+ *  in after the others. */
+export function useMrLines(ctx: Ctx, list: S["MrListItem"][] | undefined) {
+  const open = (list ?? []).filter((m) => m.state === "opened");
+  const q = useQuery({
+    // with the list's own: read again with it
+    queryKey: ["mrs", ctx.p.id, "blocks", open.map((m) => m.iid)],
+    queryFn: () => withLogos(api.get<S["MrLine"][]>(`/projects/${ctx.p.id}/merge_requests_blocks${qs({ iids: open.map((m) => m.iid).join(",") })}`), (lines) => lines.length),
+    enabled: ctx.p.can_read_code && open.length > 0,
+    placeholderData: keepPreviousData,
+  });
+  const lines = useMemo(() => {
+    const of = new Map(open.map((m) => [m.iid, m]));
+    return new Map(
+      (q.data ?? []).flatMap((l): [number, MrSmart][] => {
+        const m = of.get(l.iid);
+        return m ? [[l.iid, readSmart({ ...m, approvals: l.approved_by.map((username) => ({ username })) }, l.blocks)]] : [];
+      }),
+    );
+  }, [q.data, list]);
+  return { lines, waiting: useWaiting(q) };
 }
 
 /** Who owns a merge request's changed files (CODEOWNERS): one query for its fact and for the

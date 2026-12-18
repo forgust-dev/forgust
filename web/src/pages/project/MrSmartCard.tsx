@@ -15,9 +15,9 @@ import type { Ctx } from "./Project";
 // for the merge box. What is said is worked out in mrSmart.ts.
 
 /** Where a block is in the Smart View of the merge request; without one, the map it changes. */
-type To = (block?: string) => string;
+export type To = (block?: string) => string;
 export const smartTo =
-  (ctx: Ctx, m: S["MrDetail"]): To =>
+  (ctx: Ctx, m: { iid: number }): To =>
   (block) =>
     blockTo(ctx.web, block, m.iid);
 

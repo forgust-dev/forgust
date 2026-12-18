@@ -14,6 +14,7 @@ pub mod code_nav;
 pub mod coverage;
 pub mod dto;
 pub mod environments;
+pub mod folder_block;
 pub mod groups;
 pub mod imports;
 pub mod install;
@@ -21,6 +22,7 @@ pub mod issues;
 pub mod milestones;
 pub mod mirrors;
 pub mod mr;
+pub mod mr_lines;
 pub mod notifications;
 pub mod openapi;
 pub mod projects;
@@ -293,11 +295,13 @@ pub fn router() -> Router<AppState> {
         .route("/projects/{id}/repository/map/block", get(smart_view::path_block))
         .route("/projects/{id}/repository/map/broken", get(broken::of_map))
         .route("/projects/{id}/repository/map/ci", get(smart_view::map_ci))
+        .route("/projects/{id}/repository/map/folder", get(folder_block::show))
         .route("/projects/{id}/repository/map/history", get(smart_view::history))
         .route("/projects/{id}/markdown", post(repo::markdown))
         .route("/projects/{id}/templates/{kind}", get(repo::templates))
         // merge requests (M3)
         .route("/projects/{id}/merge_requests", get(mr::list).post(mr::create))
+        .route("/projects/{id}/merge_requests_blocks", get(mr_lines::show))
         .route("/projects/{id}/merge_requests_count", get(mr::count))
         // issues and labels
         .route("/projects/{id}/issues", get(issues::list).post(issues::create))

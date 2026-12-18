@@ -36,6 +36,15 @@ export function experts(b: S["MapBlock"], max: number): Expert[] {
   return all.filter((p) => !seen.has(key(p)) && !!seen.add(key(p))).slice(0, max);
 }
 
+/** How someone is called: the first word of their name, unless it is a title or an initial. */
+export const firstName = (name: string) => {
+  const first = name.trim().split(/\s+/)[0];
+  return first.length > 1 && !first.endsWith(".") ? first : name;
+};
+
+/** Whether a block is the whole repository: said of each file, or each merge request, it says nothing. */
+export const isWhole = (b: S["MapBlock"]) => b.roots.some((r) => r.path === ".");
+
 /** The same, by username or name. */
 export const whoKnows = (b: S["MapBlock"], max: number): string[] => experts(b, max).map((p) => p.username ?? p.name);
 

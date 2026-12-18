@@ -3,7 +3,8 @@
 //! time on the instance): a working copy of the commit, borrowing the repository's objects, read
 //! by assay (`crates/forgust-assay`) in a process of its own ([`map_in_process`], the server's
 //! binary run as `forgust smart-view-map`), stopped past the configured time and memory. A file
-//! of the repository is only read when it is one, never through a link out of it.
+//! of the repository is only read when it is one, never through a link out of it. The merge
+//! requests open before it was on have their turn too, a few at a time ([`map_unmapped`]).
 //!
 //! The server keeps what assay reported, and only the latest map of each: one that is ready
 //! takes the place of the older ones of the same branch or merge request, a commit pushed over
@@ -35,9 +36,10 @@ const WORK_PREFIX: &str = "map-";
 /// The subcommand of the server's binary that maps a working copy.
 pub const SUBCOMMAND: &str = "smart-view-map";
 
-/// How many maps an older engine made are made again at a time, after an upgrade: the commits
-/// pushed meanwhile wait for no more than them.
-const REMADE: i64 = 5;
+/// How many maps nobody is waiting for are made at a time (those an older engine made, after an
+/// upgrade, and those of the merge requests that have none): the commits pushed meanwhile wait
+/// for no more than them.
+const AT_ONCE: i64 = 5;
 
 /// What an administrator set over the config file's `[smart_view]` (Admin >
 /// Smart View), saved whole: when there is none, the file's values hold.
@@ -78,8 +80,8 @@ pub async fn is_on(state: &AppState, project_id: i64) -> ApiResult<bool> {
     Ok(config(state).await.map_err(ApiError::Internal)?.enabled)
 }
 
-/// Turn the Smart View on for a project (its default branch is mapped) or off (its maps go,
-/// those still to make too).
+/// Turn the Smart View on for a project (its default branch is mapped, then its open merge
+/// requests) or off (its maps go, those still to make too).
 pub async fn configure(state: &AppState, principal: &Principal, project: &Project, enabled: bool) -> ApiResult<()> {
     require_project(state, principal, ProjectAction::Admin, project).await?;
     crate::auth::authz::writable(project)?;
@@ -92,6 +94,9 @@ pub async fn configure(state: &AppState, principal: &Principal, project: &Projec
         }
         db::set(&state.db, project.id, true, Some(user.id)).await?;
         map_default_branch(state, project).await;
+        if let Err(e) = map_unmapped(state, Some(project.id), AT_ONCE).await {
+            tracing::info!(project_id = project.id, error = %format!("{e:#}"), "the open merge requests not mapped now: the sweep will");
+        }
     } else {
         db::set(&state.db, project.id, false, None).await?;
         db::drop_history(&state.db, project.id).await?;
@@ -188,9 +193,24 @@ async fn map_default_branch(state: &AppState, project: &Project) {
     }
 }
 
+/// Map the open merge requests no map was asked for, of `project` alone when told: those opened
+/// before the Smart View was on, or reopened. `at_once` commits at most wait for a map then, the
+/// other merge requests are for the next sweeps.
+async fn map_unmapped(state: &AppState, project: Option<i64>, at_once: i64) -> anyhow::Result<()> {
+    for (id, last) in db::unmapped(&state.db, project, at_once).await? {
+        let Some(mr) = forgust_db::merge_requests::find_by_id(&state.db, id).await? else { continue };
+        let Some(project) = forgust_db::projects::find(&state.db, mr.project_id).await? else { continue };
+        // its branch's head, or its last version's once the branch is gone
+        let head = state.storage.resolve(project.id, &format!("refs/heads/{}", mr.source_branch)).await.ok().flatten();
+        on_merge_request_head(state, &project, &mr, &head.unwrap_or(last)).await;
+    }
+    Ok(())
+}
+
 /// Every minute: forget the maps nothing shows any more, mark failed those whose job never ended
-/// (the server stopped under it, then under its retry), and make again a few of those an older
-/// engine made, which stay shown until then.
+/// (the server stopped under it, then under its retry), and have a few made that are missing:
+/// those an older engine made, which stay shown until then, and those of the open merge requests
+/// with none.
 pub async fn sweep(state: &AppState) -> anyhow::Result<()> {
     db::drop_outdated(&state.db).await?;
     let cfg = config(state).await?;
@@ -201,9 +221,12 @@ pub async fn sweep(state: &AppState) -> anyhow::Result<()> {
     }
     if cfg.enabled {
         let mut conn = state.db.acquire().await?;
-        for map in db::outdated(&mut *conn, ENGINE, REMADE).await? {
+        let outdated = db::outdated(&mut *conn, ENGINE, AT_ONCE).await?;
+        for &map in &outdated {
             state.jobs.enqueue(&mut conn, crate::jobs::MapCommit { map }.request()).await?;
         }
+        drop(conn);
+        map_unmapped(state, None, AT_ONCE - outdated.len() as i64).await?;
     }
     Ok(())
 }

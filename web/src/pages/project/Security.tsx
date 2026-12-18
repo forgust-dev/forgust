@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import { keepPreviousData, useQuery, useQueryClient } from "@tanstack/react-query";
 import { ChevronDown, ChevronRight, ShieldAlert, ShieldCheck } from "lucide-react";
@@ -7,6 +7,8 @@ import { Empty, FilterTabs, ListHead, Q, SearchField, useDebounced } from "../..
 import { DecisionCard, useTriageDecision } from "./decisions";
 import { Select } from "../../components/controls";
 import { useAct } from "../../shell/toast";
+import { BlockFaces, BlockName, withLogos } from "./blockMark";
+import { blockTo } from "./blocks";
 import type { Ctx } from "./Project";
 import { SeverityBadge } from "./severity";
 
@@ -87,8 +89,9 @@ function NoScanYet({ ctx }: { ctx: Ctx }) {
   );
 }
 
-/** A finding in a list: a toggle (severity, title) and what it is about. */
-function FindingRow({ ctx, f, open, onToggle, struck }: { ctx: Ctx; f: Finding; open: boolean; onToggle: () => void; struck?: boolean }) {
+/** A finding in a list: a toggle (severity, title) and what it is about; beside them, the block of
+ *  the Smart View it is in and who knows it (`block`). */
+function FindingRow({ ctx, f, open, onToggle, struck, block }: { ctx: Ctx; f: Finding; open: boolean; onToggle: () => void; struck?: boolean; block?: S["MapBlock"] }) {
   return (
     <div className="list-group" id={`finding-${f.id}`}>
       <div className="item finding-row">
@@ -105,6 +108,12 @@ function FindingRow({ ctx, f, open, onToggle, struck }: { ctx: Ctx; f: Finding; 
           {f.state === "resolved" && f.resolved_at && <span className="ok-text">fixed {timeAgo(f.resolved_at)}</span>}
           <span className="faint">first seen {timeAgo(f.first_seen_at)}</span>
         </span>
+        {block && (
+          <span className="finding-block">
+            <BlockName b={block} to={blockTo(ctx.web, block.id)} />
+            <BlockFaces b={block} max={2} />
+          </span>
+        )}
       </div>
       {open && <FindingDetail ctx={ctx} id={f.id} />}
     </div>
@@ -157,10 +166,11 @@ export function SecurityPage({ ctx }: { ctx: Ctx }) {
   const term = useDebounced(search, 250);
   const q = useQuery({
     queryKey: ["security", ctx.p.id, state, severity, kind, term],
-    queryFn: () => api.get<S["SecurityOverview"]>(`/projects/${ctx.p.id}/security/findings${qs({ state, severity, report_type: kind, search: term, per_page: 100 })}`),
+    queryFn: () => withLogos(api.get<S["SecurityOverview"]>(`/projects/${ctx.p.id}/security/findings${qs({ state, severity, report_type: kind, search: term, per_page: 100 })}`), (found) => found.blocks.length),
     // a filter keeps the list on screen until its own arrives: no spinner flashing in between
     placeholderData: keepPreviousData,
   });
+  const blockOf = useMemo(() => new Map(q.data?.blocks.flatMap((b) => b.findings.map((id) => [id, b.block]))), [q.data]);
   useEffect(() => {
     if (focus == null) return;
     const el = document.getElementById(`finding-${focus}`);
@@ -247,7 +257,7 @@ export function SecurityPage({ ctx }: { ctx: Ctx }) {
               ) : (
                 <div className="list findings">
                   {s.findings.map((f) => (
-                    <FindingRow key={f.id} ctx={ctx} f={f} open={open === f.id} onToggle={() => setOpen(open === f.id ? null : f.id)} />
+                    <FindingRow key={f.id} ctx={ctx} f={f} block={blockOf.get(f.id)} open={open === f.id} onToggle={() => setOpen(open === f.id ? null : f.id)} />
                   ))}
                 </div>
               )}

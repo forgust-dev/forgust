@@ -11,6 +11,7 @@ use moka::future::Cache;
 use sqlx::PgPool;
 use tokio::sync::RwLock;
 
+use crate::api::mr_lines::Told;
 use crate::blob::BlobStore;
 use crate::config::Config;
 use crate::crypto::SecretBox;
@@ -29,6 +30,7 @@ pub struct Inner {
     pub jobs: Arc<dyn JobQueue>,
     pub cache: ResponseCache,
     pub smart_view_maps: SmartViewMaps,
+    pub smart_view_lines: SmartViewLines,
     pub secrets: SecretBox,
     pub repo_locks: RepoLocks,
     pub hooks: HookConfig,
@@ -260,6 +262,15 @@ pub type SmartViewMaps = Cache<(i64, i32), Arc<crate::api::smart_view::ShownMap>
 
 pub fn smart_view_maps() -> SmartViewMaps {
     Cache::builder().max_capacity(256).time_to_live(Duration::from_secs(900)).build()
+}
+
+/// What an open merge request does to the blocks, for its line in the list: by its version, and
+/// the maps it is told by (its own, if it has one, and the default branch's), each with the engine
+/// that made it. Kept as long as a map, 20 MB of them at most.
+pub type SmartViewLines = Cache<(i64, [Option<(i64, i32)>; 2]), Arc<Told>>;
+
+pub fn smart_view_lines() -> SmartViewLines {
+    Cache::builder().max_capacity(20 << 20).weigher(|_, told: &Arc<Told>| told.size).time_to_live(Duration::from_secs(900)).build()
 }
 
 /// In-process cache of rendered JSON, keyed by immutable object IDs (see

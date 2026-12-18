@@ -107,7 +107,7 @@ export function useCiLive(pid: number) {
         // the job's event comes again; what the Smart View says of each block's CI)
         // and the environments' deployments (a deploy is a job), and what the menu's notes
         // say (a failed pipeline or schedule run, production)
-        for (const key of ["pipelines", "pipeline", "pipeline-broken", "job", "commit-statuses", "mr-pipelines", "mr-tests", "mr-coverage", "mr-coverage-change", "map-ci", "map-broken", "environments", "environment", "attention"])
+        for (const key of ["pipelines", "pipeline", "pipeline-broken", "job", "commit-statuses", "mr-pipelines", "mr-tests", "mr-coverage", "mr-coverage-change", "map-ci", "map-broken", "folder-block", "environments", "environment", "attention"])
           qc.invalidateQueries({ queryKey: [key, pid] });
       }, 250),
     );
@@ -118,13 +118,15 @@ const ciTimers = new Map<number, number>();
 /**
  * Refetch what is read from this project's Smart View when one of its maps changes (a commit
  * starts being mapped, its map comes in, or could not be made): the map and what is said on it,
- * the block of a file, the parts a pipeline broke, the blocks a merge request changes.
+ * the block of a file or a folder, the parts a pipeline broke, the blocks merge requests change.
  */
 export function useMapLive(pid: number) {
   const qc = useQueryClient();
   useProjectEvents(pid, (ev) => {
     if (ev.type !== "smart_view") return;
-    for (const key of ["map", "map-ci", "map-broken", "mr-map", "path-block", "pipeline-broken"]) qc.invalidateQueries({ queryKey: [key, pid] });
+    for (const key of ["map", "map-ci", "map-broken", "mr-map", "path-block", "folder-block", "pipeline-broken"]) qc.invalidateQueries({ queryKey: [key, pid] });
+    // the lines of the merge requests' list
+    qc.invalidateQueries({ queryKey: ["mrs", pid, "blocks"] });
     // a first read still running (a merge request just created) starts again: invalidateQueries
     // would let it end, on an answer from before the map
     const blocks = { predicate: (q: Query) => q.queryKey[0] === "mr" && q.queryKey[1] === pid && q.queryKey[3] === "blocks" };

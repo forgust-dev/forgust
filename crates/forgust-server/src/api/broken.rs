@@ -1,7 +1,7 @@
 //! The parts of a project that are broken now: the blocks of the Smart View whose tests failed, or
 //! whose own job did, at its last run. One rule (`broken_by`) for every page that says so: the
-//! Smart View, a pipeline, Home. A job that runs for several blocks does not tell, by its failure
-//! alone, which of them is at fault.
+//! Smart View, a pipeline, a folder, Home. A job that runs for several blocks does not tell, by its
+//! failure alone, which of them is at fault.
 
 use std::collections::{BTreeSet, HashMap, HashSet};
 
@@ -272,6 +272,20 @@ pub async fn of_map(State(state): State<AppState>, Viewer(v): Viewer, Path(id): 
     Ok(Json(answer(&state, &v, &p, list, ON_MAP).await?))
 }
 
+/// What fails now in one of the default branch's blocks, for the page about it.
+pub(super) async fn of_block(
+    state: &AppState,
+    v: &Principal,
+    p: &Project,
+    shown: &ShownMap,
+    block: &MapBlock,
+) -> ApiResult<Option<BrokenBlock>> {
+    let jobs = failed_now(state, p).await?;
+    let mut list = read(state, shown, &jobs).await?;
+    list.retain(|b| b.block.id == block.id);
+    Ok(answer(state, v, p, list, 1).await?.blocks.pop())
+}
+
 /// The blocks of the Smart View a pipeline broke, while that is how they are: a job run again since
 /// on its branch no longer tells. By its merge request's map when it has one, else the default
 /// branch's.
@@ -330,7 +344,8 @@ async fn of_project(state: &AppState, v: &Principal, me: &str, id: i64, since: D
     if jobs.is_empty() {
         return Ok(Vec::new());
     }
-    let Some(shown) = light(state, &p).await? else { return Ok(Vec::new()) };
+    let Some(row) = db::latest_ready(&state.db, p.id, None).await? else { return Ok(Vec::new()) };
+    let Some(shown) = light(state, &p, &row).await? else { return Ok(Vec::new()) };
     let list = read(state, &shown, &jobs).await?;
     Ok(list
         .into_iter()

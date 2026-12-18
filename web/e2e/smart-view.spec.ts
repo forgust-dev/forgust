@@ -361,6 +361,25 @@ test("the Smart View maps the code into blocks and tells what each needs", async
 
     // a merge request draws what it changes and what it may break, lit up in the Smart View
     if (!isMobile(page)) {
+      // beside the tree, a folder says what it is, what it needs (by the service its image runs as
+      // too) and what uses it; one inside it, whose it is; the top, nothing
+      const named = (where: Locator) => where.locator(".block-name > span");
+      const folder = (name: string) => page.getByRole("region", { name, exact: true });
+      const near = (name: string, label: string) => named(folder(name).locator(".fact").filter({ has: page.locator(".fact-label", { hasText: label }) }));
+      await page.goto(`${web}/-/tree/main/core`);
+      await expect(folder("core").getByRole("link", { name: "core", exact: true })).toHaveAttribute("href", `${web}/-/smart_view?block=core`);
+      await expect(near("core", "Used by")).toHaveText(["api"]);
+      const tree = page.locator("nav.file-tree");
+      await tree.getByRole("treeitem", { name: "api", exact: true }).getByRole("link").click();
+      await expect(near("api", "Needs")).toHaveText(["core", "PostgreSQL"]);
+      await expect(folder("api")).toContainText("Serves the shop");
+      await expect(folder("api")).not.toContainText("Part of");
+      await page.goto(`${web}/-/tree/main/api/src`);
+      await expect(folder("api")).toContainText("Part of");
+      await page.goto(`${web}/-/tree/main`);
+      await expect(page.locator(".files-pick")).toContainText("Pick a file in the tree");
+      await expect(page.locator(".folder-block")).toHaveCount(0);
+
       // the contracts first, on the default branch: the image serves the API's description, core
       // compiles the .proto and runs the migrations; core's CODEOWNERS line names nobody who could
       // have an account
@@ -548,7 +567,23 @@ test("the Smart View maps the code into blocks and tells what each needs", async
       await expect(page).not.toHaveURL(/mr=/);
       await expect(page.getByText("6 blocks · 4 links · 8 files in no block")).toBeVisible();
       await expect(says).toHaveCount(0);
-      await page.goBack();
+
+      // elsewhere a line says it: in the list, what it changes most, then what it may break and
+      // deletes; in its diff, under the operation the API loses, who still uses it
+      const line = page.locator(".mr-row", { hasText: "More core" }).locator(".mr-line");
+      await page.goto(`${web}/-/merge_requests`);
+      await expect(line).toContainText("core+1");
+      await expect(line.locator(".state")).toHaveText(["May break Dockerimage", "Deletes data"]);
+      expect(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth)).toBeLessThanOrEqual(0);
+      await page.getByRole("link", { name: "More core" }).click();
+      await page.getByRole("link", { name: /^Changes/ }).click();
+      const still = page.locator(".diff-said");
+      await expect(still).toHaveText(/^Dockerimage still uses this file.* knows it$/);
+      await page.getByRole("button", { name: "Split" }).click();
+      await expect(page.locator(".diff-line.pair").first()).toBeVisible();
+      await expect(still).toHaveCount(1);
+      await page.getByRole("button", { name: "Unified" }).click();
+      await page.goto(`${web}/-/merge_requests/${mr.iid}`);
 
       // asked from the drawing, Pat is a reviewer: it waits for them
       await image.getByRole("button", { name: `Ask @${pat} to review` }).click();
@@ -585,6 +620,11 @@ test("the Smart View maps the code into blocks and tells what each needs", async
       await expect(image).toContainText(`Approved by @${pat}`);
       await expect(drawn.locator(".map-fact")).toHaveText(["Changes 9 APIs"]);
       await expect(box.getByRole("heading")).toHaveText("Ready to merge");
+      // nor in the list
+      await page.goto(`${web}/-/merge_requests`);
+      await expect(named(line)).toHaveText(["core"]);
+      await expect(line.locator(".state")).toHaveCount(0);
+      await page.goBack();
 
       // nor on the map, where the image steps back
       await drawn.getByRole("link", { name: "Smart View", exact: true }).click();

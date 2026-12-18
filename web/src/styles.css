@@ -4644,6 +4644,9 @@ kbd {
 .ready-card .smart-mark.logo.dark {
   fill: var(--emph-text);
 }
+.ready-card .smart-mark.dark:not(.logo) {
+  color: var(--emph-text);
+}
 .ready-card .checks {
   gap: 4px;
   margin-top: 16px;
@@ -5615,6 +5618,88 @@ kbd {
 }
 .decide-card .block-tile > .smart-mark.dark:not(.logo) {
   color: var(--emph-text);
+}
+/* what a merge request does to them, in its line of the list (project/MrSmartLine.tsx) */
+.mr-line {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 12px;
+  min-width: 0;
+}
+/* as far from its dot as the others; on a phone, a line of its own */
+.row-meta > * + .mr-line:not(.sha):not(.ref-chip)::before {
+  margin-right: -4px;
+}
+@media (max-width: 760px) {
+  .row-meta > .mr-line {
+    flex-basis: 100%;
+  }
+  .row-meta > * + .mr-line:not(.sha):not(.ref-chip)::before {
+    content: none;
+  }
+}
+.mr-line-part {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+.mr-line-part > .block-name {
+  color: var(--text);
+  font-weight: 600;
+}
+.mr-line-part > b {
+  font-weight: 600;
+}
+/* a long name takes the room there is, on two lines rather than out of the list */
+.mr-line > .state {
+  flex: 0 1 auto;
+  height: auto;
+  min-height: 22px;
+  min-width: 0;
+  line-height: 1.35;
+  white-space: normal;
+}
+/* and in its diff, under what a contract loses: who still reads it */
+.diff-said {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 2px 8px;
+  padding: 7px 14px;
+  border: 1px solid var(--border);
+  border-block-color: color-mix(in srgb, var(--warn) 40%, var(--bg));
+  background: var(--warn-soft);
+  font: 13px/24px var(--sans);
+}
+.diff-said > svg {
+  flex: none;
+  color: var(--warn);
+}
+.diff-said > p {
+  flex: 1 1 0;
+  min-width: 0;
+  margin: 0;
+}
+.diff-said .block-name {
+  font-weight: 600;
+}
+.diff-said strong {
+  color: var(--warn);
+  font-weight: 600;
+}
+.diff-said-who {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 8px;
+}
+@media (max-width: 760px) {
+  .diff-said-who {
+    flex-basis: 100%;
+    padding-left: 24px;
+  }
 }
 /* the parts that are broken (project/broken.tsx): what fails, and who to ask, a line each */
 .broken-card {
@@ -7402,6 +7487,55 @@ a.status-badge:hover {
 }
 .files-pick p {
   margin: 0;
+}
+/* or the part of the project it is (folderBlock.tsx): its logo and name, what fails in it, and a line
+   each, who to ask, what it needs, what uses it */
+.folder-block > header {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  padding: 16px 18px;
+}
+.folder-block > header > div {
+  min-width: 0;
+}
+.folder-block h2 {
+  margin: 0;
+  font: 650 19px/1.3 var(--display);
+  overflow-wrap: anywhere;
+}
+.folder-block h2 > a {
+  color: inherit;
+}
+.folder-block header p {
+  margin: 0;
+  color: var(--text-muted);
+  font-size: 13px;
+}
+.folder-facts {
+  padding: 4px 18px;
+  font-size: 13.5px;
+}
+.folder-block > header + .folder-facts:not(:empty) {
+  border-top: 1px solid var(--border);
+}
+.folder-facts .fact {
+  align-items: center;
+}
+.folder-facts .fact-value {
+  gap: 6px 18px;
+}
+.folder-who {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+.folder-facts a {
+  color: inherit;
+}
+.folder-facts a:hover {
+  color: var(--accent);
 }
 /* the bar above a folder's view: its name and History on the left, Edit and Clone on the right */
 .files-band-folder {
@@ -10905,9 +11039,25 @@ a.chart-timeline-mark:focus-visible {
   border-color: var(--accent);
 }
 .list > .list-group > .item.finding-row {
-  flex-direction: column;
-  align-items: stretch;
-  gap: 2px;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 2px 16px;
+}
+.finding-row > .finding-toggle,
+.finding-row > .finding-meta {
+  grid-column: 1;
+}
+/* beside both lines, whose it is; on a phone, under them */
+.finding-block {
+  grid-area: 1 / 2 / span 2;
+  display: inline-flex;
+  align-items: center;
+  align-self: center;
+  gap: 10px;
+  max-width: 280px;
+  min-width: 0;
+  font-size: 13.5px;
+  font-weight: 600;
 }
 .finding-toggle {
   display: flex;
@@ -10917,6 +11067,7 @@ a.chart-timeline-mark:focus-visible {
   padding: 0;
   border: 0;
   background: none;
+  font: inherit;
   text-align: left;
   color: inherit;
   cursor: pointer;
@@ -10935,6 +11086,12 @@ a.chart-timeline-mark:focus-visible {
 @media (max-width: 640px) {
   .finding-meta {
     padding-left: 22px;
+  }
+  .finding-block {
+    grid-area: 3 / 1 / auto / -1;
+    justify-self: start;
+    max-width: 100%;
+    padding: 4px 0 0 22px;
   }
 }
 .finding-title {

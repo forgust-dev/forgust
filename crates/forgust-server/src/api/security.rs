@@ -10,7 +10,9 @@ use serde::{Deserialize, Serialize};
 use serde_json::json;
 use utoipa::ToSchema;
 
+use super::folder_block::of_files;
 use super::project_for;
+use super::smart_view::{MapBlock, kept_if_on};
 use crate::auth::authz::{ProjectAction, ProjectRole, project_role};
 use crate::auth::{Principal, Viewer};
 use crate::error::{ApiError, ApiResult};
@@ -49,6 +51,16 @@ pub struct SecurityOverview {
     pub findings: Vec<Finding>,
     /// The default branch's newest pipeline that read security reports.
     pub last_scan_pipeline_iid: Option<i64>,
+    /// The blocks of the Smart View these findings are in, by the file each names: none while it is
+    /// off, or has no map.
+    pub blocks: Vec<SecurityBlock>,
+}
+
+/// A block of the Smart View, and those of the findings listed that are in it.
+#[derive(Serialize, ToSchema)]
+pub struct SecurityBlock {
+    pub block: MapBlock,
+    pub findings: Vec<i64>,
 }
 
 /// List a project's security findings with counts, by state, severity, report type or text (Developers and above).
@@ -85,7 +97,30 @@ pub async fn findings(
         },
         None => None,
     };
-    Ok(Json(SecurityOverview { counts: sdb::counts(&state.db, p.id).await?, findings: list, last_scan_pipeline_iid: last }))
+    // beside the findings, never in their place
+    let blocks = blocks_of(&state, &p, &list).await.unwrap_or_else(|e| {
+        tracing::warn!(project_id = p.id, error = ?e, "the blocks of the security findings not read");
+        Vec::new()
+    });
+    Ok(Json(SecurityOverview { counts: sdb::counts(&state.db, p.id).await?, findings: list, last_scan_pipeline_iid: last, blocks }))
+}
+
+/// The blocks of the Smart View these findings are in, in the order of the findings. None of an
+/// image's scan: the paths it names are the image's own.
+async fn blocks_of(state: &AppState, p: &Project, list: &[Finding]) -> ApiResult<Vec<SecurityBlock>> {
+    let here = list.iter().filter(|f| f.report_type != "container_scanning");
+    let (ids, files): (Vec<i64>, Vec<&str>) = here.filter_map(|f| Some((f.id, f.file.as_deref()?))).unzip();
+    let shown = if files.is_empty() { None } else { kept_if_on(state, p, None).await? };
+    let Some(shown) = shown else { return Ok(Vec::new()) };
+    let mut out: Vec<SecurityBlock> = Vec::new();
+    for (id, b) in ids.into_iter().zip(of_files(&shown, &files)) {
+        let Some(b) = b else { continue };
+        match out.iter_mut().find(|x| x.block.id == b.id) {
+            Some(x) => x.findings.push(id),
+            None => out.push(SecurityBlock { block: b.clone(), findings: vec![id] }),
+        }
+    }
+    Ok(out)
 }
 
 #[derive(Serialize, ToSchema)]

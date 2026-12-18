@@ -14,7 +14,9 @@ import * as charts from "../components/charts";
 import { ActivityCard, InstallCard } from "./project/Overview";
 import { BlockFaces, BlockName, ChipName } from "./project/blockMark";
 import { BrokenBand, BrokenCard, type Broken } from "./project/broken";
+import { FolderCard } from "./project/folderBlock";
 import { Ask, MapCard } from "./project/MrSmartCard";
+import { SmartLine, StillRead } from "./project/MrSmartLine";
 import { MrSays } from "./project/MrSmartMap";
 import { readSmart } from "./project/mrSmart";
 import { bytes, type S } from "../api/client";
@@ -120,8 +122,9 @@ const block = (id: string, name: string, kind: S["MapKind"], people: string[], m
 });
 const SHOP_API = block("api", "Shop API", "rust", ["Bob Nguyen", "Alice Martin"], { role: "api" });
 const SHOP_WEB = block("web", "Storefront", "node", ["Carol Diaz"], { role: "web", languages: [{ name: "TypeScript", files: 12 }] });
-const SHOP_WORKER = block("worker", "Order worker", "go", ["Dave Okafor"]);
+const SHOP_WORKER = block("worker", "Order worker", "go", ["Dave Okafor"], { description: "Takes the orders off the queue and sends their mail" });
 const SHOP_MAIL = block("mail", "mail", "service", [], { role: "mail" });
+const SHOP_DB = block("db", "db", "service", [], { image: "postgres:17" });
 /** Two of them broken: one by its tests, whoever looks is not who knows it; one by a job that tells
  *  of no test. */
 const SHOP_BROKEN: Broken[] = [
@@ -137,6 +140,7 @@ const MR_SMART = readSmart(
     unassigned: 0,
     suggested_reviewers: [],
     readers: [{ block: SHOP_WEB, suggested_reviewers: [] }],
+    others: [SHOP_MAIL],
     changes: {
       blocks_added: [],
       blocks_changed: [],
@@ -148,7 +152,6 @@ const MR_SMART = readSmart(
       migrations: [{ path: "api/migrations", how: "changed", readers: ["api"], done: [{ what: "drop_table", name: "carts", takes_away: true }], more: 0, unread: 0, added: [], edited: [], removed: [], more_edited: 0, more_removed: 0 }],
     },
   },
-  { blocks: [SHOP_MAIL] },
 );
 
 /** something copied, as its button shows it: idle, copied, refused */
@@ -487,7 +490,7 @@ export function UiKit() {
         </div>
       </Section>
 
-      <Section title="Blocks of the Smart View" description="A block, wherever a page names one: its logo and its name (BlockName), in a chip where it stands by itself (.block-chip), with the faces of who knows it (BlockFaces). A merge request's page draws what it changes and what that reaches (MapCard): amber may break, deletes or leaves no map, green comes, red goes, grey is fine. Over the Smart View it is one sentence (MrSays), whose chips say the same by their edge and choose their block. When a check sees nothing but the Smart View does, the merge box's ring is whole and amber (Ring, care). One that is broken now says by what, the same everywhere (project/broken.tsx): on the pipeline and the job that broke it, with who to ask (BrokenCard, its logo in a tile, BlockTile); across the card that is about it, in a band (BrokenBand).">
+      <Section title="Blocks of the Smart View" description="A block, wherever a page names one: its logo and its name (BlockName), in a chip where it stands by itself (.block-chip), with the faces of who knows it (BlockFaces). A merge request's page draws what it changes and what that reaches (MapCard): amber may break, deletes or leaves no map, green comes, red goes, grey is fine. Over the Smart View it is one sentence (MrSays), whose chips say the same by their edge and choose their block. When a check sees nothing but the Smart View does, the merge box's ring is whole and amber (Ring, care). One that is broken now says by what, the same everywhere (project/broken.tsx): on the pipeline and the job that broke it, with who to ask (BrokenCard, its logo in a tile, BlockTile); across the card that is about it, in a band (BrokenBand). Elsewhere, a line where it helps: in the list of merge requests (SmartLine), in a diff, under what a file other blocks use loses (StillRead), at the end of a finding (BlockName and BlockFaces); beside the files, what a folder is (FolderCard).">
         <div className="ui-kit-rows">
           <div className="ui-kit-row">
             <BlockName b={SHOP_API} to="#ui" />
@@ -528,6 +531,37 @@ export function UiKit() {
             </div>
             <BrokenBand web="#ui" b={SHOP_BROKEN[0]} />
             <div className="card-body">Whatever the card says of it.</div>
+          </div>
+          <FolderCard web="#ui" about={{ path: "worker", block: SHOP_WORKER, broken: SHOP_BROKEN[0], needs: { blocks: [SHOP_DB, SHOP_MAIL], more: 0 }, used_by: { blocks: [SHOP_API], more: 0 } }} />
+          <div className="list rows">
+            <div className="item">
+              <StateMark look={mrLook("opened")} className="row-icon" />
+              <div className="grow">
+                <div className="row-title">
+                  <a href="#ui">Refund an order</a>
+                </div>
+                <div className="row-meta">
+                  <span>!12</span>
+                  <span>opened 2 days ago by alice</span>
+                  <SmartLine s={MR_SMART} to={() => "#ui"} />
+                </div>
+              </div>
+            </div>
+          </div>
+          <div className="ui-kit-diff">
+            <div className="diff-line del">
+              <span className="n">20</span>
+              <span className="n" />
+              <span className="s">-</span>
+              <span className="t">{"  /carts/{id}:"}</span>
+            </div>
+            <StillRead blocks={[SHOP_WEB]} to={() => "#ui"} />
+            <div className="diff-line add">
+              <span className="n" />
+              <span className="n">20</span>
+              <span className="s">+</span>
+              <span className="t">{"  /refunds:"}</span>
+            </div>
           </div>
           <MapCard s={MR_SMART} to={() => "#ui"} file="#ui" ask={() => <Ask who={[{ id: 1, username: "carol", name: "Carol Diaz" }]} waited={[]} onAsk={() => {}} />} />
         </div>

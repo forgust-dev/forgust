@@ -36,6 +36,10 @@ export type Review = {
   composer: (key: LineKey, pos: NewComment, close: () => void) => ReactNode;
 };
 
+/** What is said once in a file's diff: under a removed line (`line`, on the old side), else under its
+ *  head. */
+export type Says = (f: F) => { line?: number; node: ReactNode } | undefined;
+
 /** Line coverage of the new side: path → line → hits (0: not covered). */
 export type Coverage = Map<string, Map<number, number>>;
 
@@ -49,6 +53,7 @@ type Row = { id: string; fi: number } & (
   | { kind: "hunk"; text: string }
   | { kind: "line"; line: L; file: F; key: LineKey | null }
   | { kind: "pair"; left: Side | null; right: Side | null; file: F }
+  | { kind: "said"; node: ReactNode }
   | { kind: "thread"; key: LineKey }
   | { kind: "composer"; key: LineKey; pos: NewComment }
   | { kind: "bar" }
@@ -58,7 +63,7 @@ type Row = { id: string; fi: number } & (
 const TOPBAR = 56;
 const SCROLL_KEYS = new Set(["ArrowUp", "ArrowDown", "PageUp", "PageDown", "Home", "End", " "]);
 
-const HEIGHT: Record<Row["kind"], number> = { file: 40, note: 40, hunk: 20, line: 20, pair: 20, thread: 120, composer: 140, bar: 14, gap: 20 };
+const HEIGHT: Record<Row["kind"], number> = { file: 40, note: 40, hunk: 20, line: 20, pair: 20, said: 41, thread: 120, composer: 140, bar: 14, gap: 20 };
 /** Gutter widths, in px (see .diff-line .n / .s). */
 const NUM = 48;
 const SIGN = 20;
@@ -78,7 +83,7 @@ function keyOf(f: F, l: L): LineKey | null {
 type Composing = { key: LineKey; pos: NewComment } | null;
 
 /** Flatten the diff into rows so thousands of lines can be virtualized. */
-function rows(diff: S["Diff"], split: boolean, review?: Review, composing?: Composing, collapsed?: Set<number>, bars?: Set<number>): Row[] {
+function rows(diff: S["Diff"], split: boolean, review?: Review, composing?: Composing, collapsed?: Set<number>, bars?: Set<number>, says?: Says): Row[] {
   const out: Row[] = [];
   const extras = (keys: (LineKey | null)[], fi: number) => {
     for (const key of keys) {
@@ -92,6 +97,12 @@ function rows(diff: S["Diff"], split: boolean, review?: Review, composing?: Comp
       out.push({ kind: "gap", id: `g${fi}`, fi });
       return;
     }
+    const said = says?.(f);
+    // under its head without a line, else under that removed line (`old`)
+    const say = (old?: number | null) => {
+      if (said && said.line === old) out.push({ kind: "said", id: `s${fi}`, node: said.node, fi });
+    };
+    say();
     const note = (text: string) => out.push({ kind: "note", id: `n${fi}`, text, fi });
     if (f.binary) note("Binary file");
     else if (f.collapsed) note("Large diff: not shown. Use git locally or the raw view.");
@@ -104,6 +115,7 @@ function rows(diff: S["Diff"], split: boolean, review?: Review, composing?: Comp
           const key = keyOf(f, l);
           out.push({ kind: "line", id: `l${at}:${li}`, line: l, file: f, key, fi });
           extras([key], fi);
+          if (l.kind === "del") say(l.old);
         });
         return;
       }
@@ -123,6 +135,8 @@ function rows(diff: S["Diff"], split: boolean, review?: Review, composing?: Comp
             out.push({ kind: "pair", id: `p${at}:${first}:${k}`, left, right, file: f, fi });
             extras([left?.key ?? null, right?.key ?? null], fi);
           }
+          // under what takes their place too, beside them
+          for (const d of dels) say(d.old);
         } else if (l.kind === "nonewline") {
           out.push({ kind: "line", id: `l${at}:${i}`, line: l, file: f, key: null, fi });
           i++;
@@ -195,12 +209,14 @@ export function DiffView({
   review,
   loadUntil,
   coverage,
+  says,
 }: {
   diff: S["Diff"];
   onMore?: () => void;
   review?: Review;
   loadUntil?: (fileIndex: number) => void;
   coverage?: Coverage;
+  says?: Says;
 }) {
   const [composing, setComposing] = useState<Composing>(null);
   const [split, setSplit] = usePref("diff.split", false);
@@ -222,7 +238,7 @@ export function DiffView({
   const ranges = useMemo(() => widest.map((w) => (wrap || width === 0 ? 0 : Math.max(0, Math.ceil(w * ch + PAD - codePx)))), [widest, wrap, width, ch, codePx]);
   const hs = useHScroll(mainRef, ranges);
   const bars = useMemo(() => new Set(ranges.flatMap((r, fi) => (r > 0 ? [fi] : []))), [ranges]);
-  const all = useMemo(() => rows(diff, isSplit, review, composing, collapsed, bars), [diff, isSplit, review, composing, collapsed, bars]);
+  const all = useMemo(() => rows(diff, isSplit, review, composing, collapsed, bars, says), [diff, isSplit, review, composing, collapsed, bars, says]);
   const fileRow = useMemo(() => {
     const m: number[] = [];
     all.forEach((r, i) => r.kind === "file" && (m[r.fi] = i));
@@ -518,8 +534,9 @@ export function DiffView({
           <div ref={ref} className={`diff-rows ${isSplit ? "diff-split" : ""} ${wrap ? "diff-wrap" : "diff-nowrap"}`} style={{ height: v.getTotalSize() }}>
             {items.map((vi) => {
               const r = all[vi.index];
-              // wrapped lines, threads and composers vary in height: measure them
-              const measured = r.kind === "thread" || r.kind === "composer" || (wrap && (r.kind === "line" || r.kind === "pair"));
+              // wrapped lines, threads and composers vary in height, and what is said on a phone:
+              // measure them
+              const measured = r.kind === "thread" || r.kind === "composer" || r.kind === "said" || (wrap && (r.kind === "line" || r.kind === "pair"));
               const style: React.CSSProperties = {
                 position: "absolute",
                 top: 0,
@@ -564,6 +581,12 @@ export function DiffView({
                 return (
                   <div key={vi.key} {...common} className="diff-paper">
                     {!collapsed.has(r.fi) && <div className="diff-end" />}
+                  </div>
+                );
+              if (r.kind === "said")
+                return (
+                  <div key={vi.key} {...common}>
+                    {r.node}
                   </div>
                 );
               if (r.kind === "thread")
@@ -640,17 +663,22 @@ export function DiffView({
   );
 }
 
-/** Load a diff page by page (the server caps files per page) and show them together. */
+/** Load a diff page by page (the server caps files per page) and show them together. `hold`: what it
+ *  says of its files is still to come, it shows with it. */
 export function PagedDiff({
   url,
   pick = (v: any) => v as S["Diff"],
   review,
   coverage,
+  says,
+  hold,
 }: {
   url: (offset: number) => string;
   pick?: (v: any) => S["Diff"];
   review?: Review;
   coverage?: Coverage;
+  says?: Says;
+  hold?: boolean;
 }) {
   const [diff, setDiff] = useState<S["Diff"] | null>(null);
   const [error, setError] = useState<unknown>(null);
@@ -691,7 +719,7 @@ export function PagedDiff({
     load(0);
   }, [url(0)]);
   if (error) return error instanceof ApiError && error.status === 404 ? <div className="empty">Not found.</div> : <ErrorBox error={error} />;
-  if (!diff) return <Spinner />;
+  if (!diff || hold) return <Spinner />;
   return (
     <DiffView
       diff={diff}
@@ -699,6 +727,7 @@ export function PagedDiff({
       loadUntil={(i) => load(diff.files.length, i)}
       review={review}
       coverage={coverage}
+      says={says}
     />
   );
 }

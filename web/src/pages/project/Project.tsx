@@ -4,13 +4,14 @@ import { Link } from "react-router-dom";
 import { Archive, HardDrive } from "lucide-react";
 import { api, type S, filesLink, refLink } from "../../api/client";
 import { fetchers, keys } from "../../prefetch";
-import { awaiting, CopyField, NotFound, Q, Spinner } from "../../components/ui";
+import { awaiting, CopyField, NotFound, Q, Spinner, useLate, useWaiting } from "../../components/ui";
 import { CodeNav } from "./CodeNav";
 import { KeepNav, useSetNav } from "../../shell/nav";
 import { useCiLive, useMapLive } from "../../shell/live";
 import { READ_WITHOUT_CODE } from "../../shell/navItems";
 import { Blob, FolderAside, FolderView, useBranches, useResolved } from "./Code";
 import { useFilesTree } from "./filesTree";
+import { useAboutFolder } from "./folderBlock";
 import { Overview, ProjectHeader } from "./Overview";
 import { CodeLayout } from "./FileTree";
 import { Commit, Commits } from "./History";
@@ -357,10 +358,11 @@ function StorageBanner({ p }: { p: S["ProjectDetail"] }) {
 
 /**
  * `/-/tree/<ref>/<path>`: a folder, or at a ref's root the Files page, the same whichever way it is
- * reached: beside the tree (on the left wherever there is room), a view that stays empty until a
- * file is picked (`FolderAside`); on a phone, the tree itself (`FolderView`). Nothing else: what
- * the project is and how it is doing is its Overview's, its README too. It stays as it is from
- * one folder to the next: the last address's answer is kept while the next one's comes.
+ * reached: beside the tree (on the left wherever there is room), the part of the project it is, or
+ * nothing until a file is picked (`FolderAside`); on a phone, the tree itself (`FolderView`).
+ * Nothing else: what the project is and how it is doing is its Overview's, its README too. It
+ * stays as it is from one folder to the next: the last address's answer is kept while the next
+ * one's comes.
  */
 function TreeRoute({ ctx, refAndPath }: { ctx: Ctx; refAndPath: string }) {
   const { p } = ctx;
@@ -380,7 +382,15 @@ function TreeRoute({ ctx, refAndPath }: { ctx: Ctx; refAndPath: string }) {
     enabled: !!res?.path,
     staleTime: Infinity,
   });
-  if (awaiting(branches) || awaiting(open)) return <Spinner page />;
+  // the part of the project it is, beside the tree: waited for to come in with the page, then from
+  // one folder to the next the last one's stays until it is there, a moment at most
+  const about = useAboutFolder(p.id, (wide && res?.path) || "");
+  const waiting = useWaiting(about);
+  const stale = useLate(about.isPlaceholderData);
+  const holding = awaiting(branches) || awaiting(open) || waiting;
+  const [shown, setShown] = useState(false);
+  if (!shown && !holding && res) setShown(true);
+  if (!shown && holding) return <Spinner page />;
   if (res?.path && folder.error) return <Q q={folder}>{() => null}</Q>;
   return (
     <Q q={r}>
@@ -389,7 +399,7 @@ function TreeRoute({ ctx, refAndPath }: { ctx: Ctx; refAndPath: string }) {
           {/* the menu names the page; assistive tech gets its title */}
           {res.path === "" && <h1 className="visually-hidden">Files</h1>}
           {res.path === "" && <RecentBranchBanner ctx={ctx} />}
-          {wide ? <FolderAside ctx={ctx} res={res} /> : <FolderView ctx={ctx} res={res} settled={!r.isPlaceholderData} />}
+          {wide ? <FolderAside ctx={ctx} res={res} about={stale ? undefined : about.data} /> : <FolderView ctx={ctx} res={res} settled={!r.isPlaceholderData} />}
         </div>
       )}
     </Q>

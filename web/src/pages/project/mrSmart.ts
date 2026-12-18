@@ -29,32 +29,20 @@ type Answer = {
 /** What it says, and the drawing its page makes of it. */
 export type MrSmart = Answer & Drawing;
 
-/** The ids `changes` names, whatever it says of them. */
-const named = (c: S["MapChanges"]) => [
-  ...[...c.contracts, ...c.migrations].flatMap((x) => x.readers),
-  ...[...c.links_added, ...c.links_removed].flatMap((l) => [l.from, l.to]),
-  ...c.blocks_renamed.map((r) => r.to.id),
-];
-
-/** The blocks the answer describes whole. */
+/** The blocks the answer describes whole: each block its changes name. */
 const described = (mb: S["MrBlocks"]): Block[] => [
+  ...mb.others,
   ...mb.readers.map((r) => r.block),
   ...(mb.changes ? [...mb.changes.blocks_removed, ...mb.changes.blocks_added, ...mb.changes.blocks_changed.map((x) => x.block)] : []),
   ...mb.blocks.map((x) => x.block),
 ];
 
-/** Whether the map itself is to be read too: for a block named by its id alone (the other end of a
- *  link, who reads a contract that only gains, who runs the migrations). */
-export function needsMap(mb: S["MrBlocks"] | undefined): boolean {
-  const c = mb?.changes;
-  if (!mb || !c) return false;
-  const known = new Set(described(mb).map((b) => b.id));
-  return named(c).some((id) => !known.has(id));
-}
+/** What is to be known of the merge request itself: who approved it, who is asked to review it. */
+type Asked = Pick<S["MrDetail"], "state"> & Record<"approvals" | "reviewers", { username: string }[]>;
 
-/** Reads a merge request's blocks, with the map's when `needsMap`. */
-export function readSmart(m: Pick<S["MrDetail"], "state" | "approvals" | "reviewers">, mb: S["MrBlocks"], map?: Pick<S["RepoMap"], "blocks"> | null): MrSmart {
-  const byId = new Map([...(map?.blocks ?? []), ...described(mb)].map((b) => [b.id, b]));
+/** Reads a merge request's blocks. */
+export function readSmart(m: Asked, mb: S["MrBlocks"]): MrSmart {
+  const byId = new Map(described(mb).map((b) => [b.id, b]));
   const s: Answer = {
     changed: mb.blocks,
     changes: mb.changes ?? undefined,
@@ -174,6 +162,55 @@ export type Alone = { key: string; block: Block; state?: "new" | "gone"; renamed
 type Drawing = { groups: Group[]; rest: Rest[]; alone: Alone[]; alerts: Alert[] };
 /** The blocks tied to others in it, by id (a file of no block, by its path). */
 export const tied = (groups: Group[]) => groups.flatMap((g) => [...g.sources.map((x) => x.key), ...g.targets.flatMap((t) => (t.block ? [t.block.id] : []))]);
+
+/** Where its diff says who still reads a contract that loses something: under the last (`line`, on
+ *  the old side) of the removed lines that name most of what goes; without any (the whole file goes,
+ *  or those lines are not shown), under its head. */
+export function stillRead(s: MrSmart, f: S["DiffFile"]): { blocks: Block[]; line?: number } | undefined {
+  const path = f.old_path || f.new_path;
+  const at = s.groups.flatMap((g) => g.wires).filter((w) => w.tone === "warn" && w.target.block && w.part.contract?.path === path);
+  if (!at.length) return undefined;
+  const blocks = once(at.map((w) => w.target.block!));
+  const k = at[0].part.contract!;
+  if (k.how === "removed") return { blocks };
+  const gone = k.removed.map(wordsOf);
+  const names = (lines: ReadonlySet<string>[], words: string[]) => lines.some((l) => words.every((w) => l.has(w)));
+  let most = 0;
+  let line: number | undefined;
+  for (const { last, dels, adds } of edits(f)) {
+    // one the lines in their place name too is there still: its description, reworded
+    const n = gone.filter((words) => names(dels, words) && !names(adds, words)).length;
+    if (n > most) [most, line] = [n, last];
+  }
+  return { blocks, line };
+}
+/** The words that tell an element in its file: an operation's method; the end of another's name, with
+ *  its number in a `.proto`. */
+const wordsOf = ({ name }: S["MapContractElement"]): string[] => {
+  const method = /^([A-Z]+) \//.exec(name)?.[1];
+  if (method) return [method.toLowerCase()];
+  const [what, number] = name.split(" = ");
+  return [what.split(/[\s.]/).pop()!, ...(number ? [number] : [])];
+};
+/** Where a file loses lines: those that go together and those that take their place, by their words,
+ *  and the last one's number. */
+const edits = (f: S["DiffFile"]) => {
+  type Edit = { last?: number; dels: Set<string>[]; adds: Set<string>[] };
+  const all: Edit[] = [];
+  for (const h of f.hunks) {
+    let at: Edit | undefined;
+    for (const l of h.lines) {
+      const words = new Set(l.text.split(/[^\w$-]+/));
+      if (l.kind === "del") {
+        if (!at || at.adds.length) all.push((at = { dels: [], adds: [] }));
+        at.dels.push(words);
+        at.last = l.old ?? undefined;
+      } else if (l.kind === "add") at?.adds.push(words);
+      else if (l.kind !== "nonewline") at = undefined;
+    }
+  }
+  return all;
+};
 
 /** The migrations already there that it changes or removes: a database that ran them does not see it. */
 export const rewrites = (g?: S["MapMigrationsChange"]) => !!g && g.edited.length + g.removed.length + g.more_edited + g.more_removed > 0;

@@ -3,7 +3,7 @@ import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { api, ApiError, plural, qs, refLink, timeAgo, type S } from "../../api/client";
 import { useSession } from "../../session";
-import { awaiting, AuthorLink, Avatar, Badge, Empty, ErrorBox, Field, FilterTabs, ImportedMark, InternalMark, InternalToggle, ListHead, Q, SearchField, Spinner, UserLink, authorOf, noteAuthor, useDebounced, useNamed } from "../../components/ui";
+import { awaiting, AuthorLink, Avatar, Badge, Empty, ErrorBox, Field, FilterTabs, ImportedMark, InternalMark, InternalToggle, ListHead, Q, SearchField, Spinner, UserLink, authorOf, noteAuthor, useDebounced, useNamed, useWaiting } from "../../components/ui";
 import { MarkdownEditor } from "../../components/MarkdownEditor";
 import { TemplatePicker } from "../../components/templates";
 import { StateMark, StateOf, issueLook, mrLook } from "../../components/states";
@@ -19,7 +19,7 @@ import { useAct, useToast } from "../../shell/toast";
 import { useConfirm } from "../../shell/dialog";
 import { useCiLive } from "../../shell/live";
 import { useNarrow } from "../../shell/media";
-import { PagedDiff, lineKey, type Coverage, type LineKey, type NewComment, type Review } from "./Diff";
+import { PagedDiff, lineKey, type Coverage, type LineKey, type NewComment, type Review, type Says } from "./Diff";
 import { CommitList, CommitRow } from "./History";
 import { useSignatures } from "./Signatures";
 import type { Ctx } from "./Project";
@@ -35,8 +35,9 @@ import { readinessChecks, readinessScore } from "../../components/readiness";
 import { Timeline, systemEvent, type LogEntry } from "../../components/timeline";
 import { BlockFaces, ChipName } from "./blockMark";
 import { FactWords, SmartCard, askWords, smartTo } from "./MrSmartCard";
-import { offered } from "./mrSmart";
-import { useAskToReview, useLiveUpdates, useMrAct, useMrBlocks, useMrCodeOwners, useMrSmart } from "./mrQueries";
+import { SmartLine, StillRead } from "./MrSmartLine";
+import { offered, stillRead } from "./mrSmart";
+import { useAskToReview, useLiveUpdates, useMrAct, useMrBlocks, useMrCodeOwners, useMrLines, useMrSmart } from "./mrQueries";
 import { usePageTitle } from "../../shell/title";
 
 export function MergeRequestList({ ctx }: { ctx: Ctx }) {
@@ -53,6 +54,7 @@ export function MergeRequestList({ ctx }: { ctx: Ctx }) {
     queryFn: () => api.get<S["MrCount"]>(`/projects/${ctx.p.id}/merge_requests_count${qs({ search: term })}`),
   });
   const c = counts.data;
+  const { lines, waiting } = useMrLines(ctx, q.data);
   // the menu names the page: the button ends the filter row (useNamed)
   const named = useNamed("Merge requests");
   const newMr = ctx.p.can_push && (
@@ -82,7 +84,7 @@ export function MergeRequestList({ ctx }: { ctx: Ctx }) {
         </div>
       </div>
       {state === "opened" && <RecentBranchBanner ctx={ctx} />}
-      <Q q={q}>
+      <Q q={q} hold={waiting}>
         {(list) =>
           list.length === 0 ? (
             <Empty>
@@ -109,6 +111,7 @@ export function MergeRequestList({ ctx }: { ctx: Ctx }) {
                           <MilestoneChip web={ctx.web} id={m.milestone_id} title={m.milestone_title} />
                         </span>
                       )}
+                      {lines?.has(m.iid) && <SmartLine s={lines.get(m.iid)!} to={smartTo(ctx, m)} />}
                     </div>
                   </div>
                   <PeopleAvatars people={m.assignees} label="Assignee" />
@@ -289,9 +292,10 @@ export function MergeRequestPage({ ctx, iid, tab }: { ctx: Ctx; iid: number; tab
   const ciIid = pipes.data?.find((x) => !isSystemPipeline(x))?.iid;
   const jobs = useQuery({ ...pipelineQuery(ctx.p.id, ciIid ?? 0), enabled: open && ciIid != null });
   // and what it does to the Smart View's blocks, whatever its state: its card is over the description
-  const blocks = useMrBlocks(ctx, tab === "overview" ? iid : undefined);
+  // (its diff, where a line says who still reads what goes, waits for it by itself)
+  const waiting = useWaiting(useMrBlocks(ctx, tab === "commits" ? undefined : iid));
   const owners = useMrCodeOwners(ctx, tab === "overview" ? iid : undefined);
-  const holding = tab === "overview" && (awaiting(blocks) || awaiting(owners) || (open && (awaiting(status) || awaiting(pipes) || (ciIid != null && awaiting(jobs)))));
+  const holding = tab === "overview" && (waiting || awaiting(owners) || (open && (awaiting(status) || awaiting(pipes) || (ciIid != null && awaiting(jobs)))));
   // a tab that shows stays: a loader for what comes later (a first pipeline's jobs) would take away
   // a comment being written
   const [shown, setShown] = useState<Tab>();
@@ -1508,6 +1512,18 @@ function Changes({ ctx, m }: { ctx: Ctx; m: S["MrDetail"] }) {
     [from, threads, unresolved, version, path, ctx.p.id, m.iid, m.can_comment_internal, qc],
   );
 
+  // who still reads what the latest version takes away from its base: the only ones the Smart View
+  // compares
+  const smart = useMrSmart(ctx, m);
+  const waiting = useWaiting(useMrBlocks(ctx, m.iid));
+  const says: Says | undefined = useMemo(() => {
+    if (!smart || from !== "" || version !== latest) return undefined;
+    return (f) => {
+      const at = stillRead(smart, f);
+      return at && { line: at.line, node: <StillRead blocks={at.blocks} to={smartTo(ctx, m)} /> };
+    };
+  }, [smart, from, version, latest, ctx.web, m.iid]);
+
   return (
     <div className="stack">
       <div className="row wrap small">
@@ -1552,7 +1568,7 @@ function Changes({ ctx, m }: { ctx: Ctx; m: S["MrDetail"] }) {
           </div>
         </details>
       )}
-      <PagedDiff url={(offset) => `${path}/diff${qs({ version, from_version: from === "" ? undefined : from, offset })}`} review={review} coverage={coverage} />
+      <PagedDiff url={(offset) => `${path}/diff${qs({ version, from_version: from === "" ? undefined : from, offset })}`} review={review} coverage={coverage} says={says} hold={waiting} />
     </div>
   );
 }
