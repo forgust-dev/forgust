@@ -65,6 +65,8 @@ pub fn of(path: &str) -> Option<&'static str> {
         "sql" => "SQL",
         "sh" | "bash" | "zsh" => "Shell",
         "ps1" | "psm1" => "PowerShell",
+        "bat" | "cmd" => "Batch",
+        "vbs" => "VBScript",
         "html" | "htm" => "HTML",
         "css" => "CSS",
         "scss" | "sass" => "SCSS",
@@ -95,7 +97,8 @@ pub fn family(language: &str) -> Option<&str> {
         "C" | "C++" | "Cuda" | "QML" | "Assembly" => "C++",
         "Swift" | "Objective-C" | "Objective-C++" => "Swift",
         "Elixir" | "Erlang" | "Gleam" => "Elixir",
-        "Shell" | "HTML" | "CSS" | "SCSS" | "Less" | "TeX" | "SQL" | "HCL" | "Dockerfile" | "Makefile" | "Protocol Buffers" => {
+        "Shell" | "Batch" | "VBScript" | "HTML" | "CSS" | "SCSS" | "Less" | "TeX" | "SQL" | "HCL" | "Dockerfile" | "Makefile"
+        | "Protocol Buffers" => {
             return None;
         }
         other if is_prose(other) => return None,
@@ -111,7 +114,7 @@ pub fn is_prose(language: &str) -> bool {
 /// What a repository with no code of the [`family`] kinds is made of: scripts, pages, a document.
 pub fn plain(language: &'static str) -> Option<&'static str> {
     match language {
-        "Shell" | "TeX" => Some(language),
+        "Shell" | "Batch" | "VBScript" | "TeX" => Some(language),
         "HTML" | "CSS" | "SCSS" | "Less" => Some("HTML"),
         _ => None,
     }

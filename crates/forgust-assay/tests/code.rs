@@ -336,6 +336,247 @@ fn the_manifests_alone_are_mapped_for_the_packages() {
     assert_eq!(manifests(&map), ["package.json", "pyproject.toml", "go.mod"]);
 }
 
+/// The texts as `map` takes them.
+fn texts<'a>(owned: &'a [(&'static str, String)]) -> Vec<(&'static str, &'a str)> {
+    owned.iter().map(|(p, t)| (*p, t.as_str())).collect()
+}
+
+/// Maven's modules (Apache OpenMeetings): each pom.xml's folder is a block named after its artifact,
+/// the parent that gathers them none; a module needs another, not the kit of its tests.
+#[test]
+fn maven_modules_are_blocks() {
+    let pom =
+        |artifact: &str, deps: &str| format!("<project><artifactId>{artifact}</artifactId><dependencies>{deps}</dependencies></project>");
+    let dep = |a: &str, scope: &str| format!("<dependency><groupId>org.shop</groupId><artifactId>{a}</artifactId>{scope}</dependency>");
+    let owned = [
+        (
+            "pom.xml",
+            "<?xml version=\"1.0\"?>\n<project><artifactId>shop-parent</artifactId><packaging>pom</packaging>\
+             <modules><module>shop-db</module><module>shop-web</module></modules></project>"
+                .to_string(),
+        ),
+        ("shop-db/pom.xml", pom("shop-db", "")),
+        ("shop-web/pom.xml", pom("shop-web", &[dep("shop-db", ""), dep("shop-testkit", "<scope>test</scope>")].concat())),
+        ("shop-testkit/pom.xml", pom("shop-testkit", "")),
+        ("frontend/package.json", r#"{"name": "shop-frontend"}"#.to_string()),
+    ];
+    let others = [
+        code(30, "java", &["shop-db/src/main/java/org/shop/db", "shop-web/src/main/java/org/shop/web"]),
+        code(10, "java", &["shop-web/src/test/java/org/shop/web"]),
+        code(6, "java", &["shop-testkit/src/main/java/org/shop/kit"]),
+        code(12, "ts", &["frontend/src"]),
+    ];
+    let map = map("shop", &texts(&owned), &others.concat());
+    assert_eq!(
+        said(&map),
+        [
+            "shop-frontend (Node) frontend: TypeScript",
+            "shop-db (Code) shop-db: Java",
+            "shop-testkit (Code) shop-testkit: Java",
+            "shop-web (Code) shop-web: Java",
+        ]
+    );
+    assert_eq!(links(&map), ["shop-web Uses shop-db"]);
+}
+
+/// .NET's projects (a chapter of a book's samples): each project file's folder is a block named as
+/// the file, which names those it references.
+#[test]
+fn dotnet_projects_are_blocks() {
+    let owned = [
+        ("Chapter-1/Src/Fitnet.slnx", String::new()),
+        (
+            "Chapter-1/Src/Fitnet/Fitnet.csproj",
+            r#"<Project Sdk="Microsoft.NET.Sdk.Web"><ItemGroup><ProjectReference Include="..\Fitnet.Common\Fitnet.Common.csproj" /></ItemGroup></Project>"#
+                .to_string(),
+        ),
+        (
+            "Chapter-1/Src/Fitnet.Common/Fitnet.Common.csproj",
+            "<Project Sdk=\"Microsoft.NET.Sdk\"><PropertyGroup><Description>What the modules share</Description></PropertyGroup></Project>"
+                .to_string(),
+        ),
+        (
+            "Chapter-1/Src/Fitnet.Tests/Fitnet.Tests.csproj",
+            r#"<Project><ItemGroup><ProjectReference Include="../Fitnet/Fitnet.csproj" /></ItemGroup></Project>"#.to_string(),
+        ),
+        ("Chapter-1/Src/Fitnet/Dockerfile", "FROM mcr.microsoft.com/dotnet/aspnet:9.0\nCOPY . .\n".to_string()),
+    ];
+    let others = code(12, "cs", &["Chapter-1/Src/Fitnet/Contracts", "Chapter-1/Src/Fitnet.Common/Events", "Chapter-1/Src/Fitnet.Tests"]);
+    let map = map("evolutionary-architecture", &texts(&owned), &others);
+    assert_eq!(
+        said(&map),
+        [
+            "Fitnet (Code) Chapter-1/Src/Fitnet: C#",
+            "Fitnet.Common (Code) Chapter-1/Src/Fitnet.Common: C#",
+            "Fitnet.Tests (Code) Chapter-1/Src/Fitnet.Tests: C#",
+        ]
+    );
+    let common = map.blocks.iter().find(|b| b.id == "fitnet-common").unwrap();
+    assert_eq!(common.description.as_deref(), Some("What the modules share"));
+    let uses: Vec<String> = links(&map).into_iter().filter(|l| l.contains(" Uses ")).collect();
+    assert_eq!(uses, ["fitnet Uses fitnet-common", "fitnet-tests Uses fitnet"]);
+}
+
+/// C++ (Snow Shot, PDBRipper): a CMakeLists.txt that adds a target, a vcpkg manifest, a qmake
+/// project are blocks, named by the port first; the one that only adds folders is none, nor the
+/// library copied in `external/`, nor a vcpkg port's own. Qt's translations are no TypeScript.
+#[test]
+fn cpp_projects_are_blocks() {
+    let owned = [
+        (
+            "CMakeLists.txt",
+            "cmake_minimum_required(VERSION 3.20)\nproject(snow)\nadd_subdirectory(snow_image)\nadd_subdirectory(app)\n".to_string(),
+        ),
+        ("snow_image/CMakeLists.txt", "project(snow_image)\nadd_library(snow_image STATIC src/a.cpp)\n".to_string()),
+        ("snow_image/vcpkg.json", r#"{"name": "snow-image", "description": ["Images,", "fast"], "dependencies": ["zlib"]}"#.to_string()),
+        ("app/CMakeLists.txt", "add_executable(snow main.cpp)\ntarget_link_libraries(snow PRIVATE snow_image)\n".to_string()),
+        ("app/vcpkg.json", r#"{"name": "snow-app", "dependencies": ["snow-image", {"name": "fmt"}]}"#.to_string()),
+        ("external/zlib/CMakeLists.txt", "project(zlib C)\nadd_library(zlib zlib.c)\n".to_string()),
+        ("ports/snow-image/vcpkg.json", r#"{"name": "snow-image"}"#.to_string()),
+        ("ports/snow-image/portfile.cmake", String::new()),
+        ("gui/gui.pro", "TEMPLATE = app\nTARGET = SnowGui\nQT += widgets\nSOURCES += main.cpp \\\n    window.cpp\n".to_string()),
+        ("gui/translation/snowgui_de.ts", String::new()),
+        ("gui/translation/snowgui_zh_CN.ts", String::new()),
+        ("gui/i18n.ts", String::new()),
+    ];
+    let others =
+        [code(20, "cpp", &["snow_image/src"]), code(10, "cpp", &["app"]), code(8, "cpp", &["gui"]), code(12, "c", &["external/zlib"])];
+    let map = map("snow-shot", &texts(&owned), &others.concat());
+    assert_eq!(said(&map), ["snow-app (Code) app: C++", "SnowGui (Code) gui: C++", "snow-image (Code) snow_image: C++"]);
+    let image = map.blocks.iter().find(|b| b.id == "snow-image").unwrap();
+    assert_eq!(image.description.as_deref(), Some("Images, fast"));
+    assert_eq!(links(&map), ["snow-app Uses snow-image"]);
+    let gui = map.blocks.iter().find(|b| b.id == "snowgui").unwrap();
+    let languages: Vec<(&str, usize)> = gui.languages.iter().map(|l| (l.name.as_str(), l.files)).collect();
+    assert_eq!(languages, [("C++", 8), ("TypeScript", 1)], "only `i18n.ts` may be TypeScript");
+}
+
+/// Gradle (an Android client): the projects its settings include are blocks, the root none; a
+/// project names those it uses, and what builds the build is none.
+#[test]
+fn gradle_projects_are_blocks() {
+    let owned = [
+        (
+            "settings.gradle.kts",
+            "rootProject.name = \"client\"\ninclude(\":app\", \":core\")\n// include(\":old\")\nincludeBuild(\"plugins\")\n".to_string(),
+        ),
+        ("build.gradle.kts", "plugins { id(\"com.android.application\") apply false }\n".to_string()),
+        ("app/build.gradle.kts", "dependencies {\n    implementation(project(\":core\"))\n}\n".to_string()),
+        ("core/build.gradle", "dependencies {\n  // implementation project(':old')\n}\n".to_string()),
+        ("buildSrc/build.gradle.kts", String::new()),
+    ];
+    let others = [
+        code(30, "kt", &["app/src/main/kotlin/client"]),
+        code(15, "java", &["core/src/main/java/client/core"]),
+        code(5, "kt", &["buildSrc/src"]),
+    ];
+    let map = map("client", &texts(&owned), &others.concat());
+    assert_eq!(said(&map), ["app (Code) app: Kotlin", "core (Code) core: Java"]);
+    assert_eq!(links(&map), ["app Uses core"]);
+}
+
+/// A name a build file gives that tells nothing (`project(src)`) is no name; of several project files
+/// in a folder, the one named as it names it, none else; a C++ platform with its own build beside
+/// the setup.py of its client is C++ (ReAgent's serving).
+#[test]
+fn build_names_that_tell_nothing_are_none() {
+    let owned = [
+        ("native/src/CMakeLists.txt", "project(src LANGUAGES C CXX)\nadd_executable(src main.cpp)\n".to_string()),
+        ("PoissonRecon.vcxproj", "<Project />".to_string()),
+        ("AdaptiveTreeVisualization.vcxproj", "<Project />".to_string()),
+        ("tools/Viewer.vcxproj", "<Project />".to_string()),
+        ("tools/Trimmer.vcxproj", "<Project />".to_string()),
+        ("serving/setup.py", String::new()),
+        ("serving/CMakeLists.txt", "project (ServingPlatform VERSION 0.0.1)\nadd_executable(\n  server\n  cli/Main.cpp\n)\n".to_string()),
+    ];
+    let others = [
+        code(9, "cpp", &["native/src", "tools"]),
+        (0..9).map(|i| format!("f{i}.cpp")).collect(),
+        code(30, "cpp", &["serving/reagent/serving/core"]),
+        code(7, "py", &["serving/client"]),
+    ];
+    let map = map("PoissonRecon", &texts(&owned), &others.concat());
+    assert_eq!(
+        said(&map),
+        [
+            "serving (Python) serving/client serving/setup.py: Python",
+            "PoissonRecon (Code) .: C++",
+            "native (Code) native/src: C++",
+            "ServingPlatform (Code) serving: C++",
+            "tools (Code) tools: C++",
+        ]
+    );
+}
+
+/// A Flutter app's platform folders are its shell: what builds them is no part of their own.
+#[test]
+fn an_apps_platform_folders_are_no_parts() {
+    let owned = [
+        ("pubspec.yaml", "name: tv\n"),
+        ("windows/CMakeLists.txt", "project(tv LANGUAGES CXX)\nadd_subdirectory(runner)\n"),
+        ("windows/runner/CMakeLists.txt", "project(runner LANGUAGES CXX)\nadd_executable(${BINARY_NAME} WIN32 main.cpp)\n"),
+        ("android/app/build.gradle", "plugins { id 'com.android.application' }\n"),
+    ];
+    let others = [code(40, "dart", &["lib"]), code(2, "cpp", &["windows/runner"]), code(1, "kt", &["android/app/src/main/kotlin"])];
+    assert!(!said(&map("tv", &owned, &others.concat())).iter().any(|b| b.contains("runner") || b.contains("app (")));
+}
+
+/// Examples of their own name their modules alike: each uses the one beside it.
+#[test]
+fn a_name_several_modules_have_is_the_nearest_ones() {
+    let cdk = "<project><artifactId>cdk</artifactId><dependencies><dependency><artifactId>lambda</artifactId></dependency></dependencies></project>";
+    let lambda = "<project><artifactId>lambda</artifactId></project>";
+    let texts = [("a/cdk/pom.xml", cdk), ("a/lambda/pom.xml", lambda), ("b/cdk/pom.xml", cdk), ("b/lambda/pom.xml", lambda)];
+    let map = map("examples", &texts, &code(6, "java", &["a/cdk/src", "a/lambda/src", "b/cdk/src", "b/lambda/src"]));
+    let root = |id: &str| map.blocks.iter().find(|b| b.id == id).map_or("?".to_string(), |b| b.roots.join(" "));
+    let arrows: Vec<String> = map.links.iter().map(|l| format!("{} -> {}", root(&l.from), root(&l.to))).collect();
+    assert_eq!(arrows, ["a/cdk -> a/lambda", "b/cdk -> b/lambda"]);
+}
+
+/// A qmake file that only gathers others names nothing: the top keeps the repository's name.
+#[test]
+fn a_qmake_file_that_gathers_names_nothing() {
+    let texts = [
+        ("ripper_source.pro", "TEMPLATE = subdirs\nSUBDIRS += gui\n"),
+        ("gui/gui.pro", "TEMPLATE = app\nTARGET = ripperg\nSOURCES += main.cpp\n"),
+    ];
+    let others = [(0..6).map(|i| format!("f{i}.cpp")).collect(), code(6, "cpp", &["gui"])];
+    assert_eq!(said(&map("ripper", &texts, &others.concat())), ["ripper (Code) .: C++", "ripperg (Code) gui: C++"]);
+}
+
+/// The few scripts beside the libraries a folder gathers are no block (Azure's `sdk/storage`).
+#[test]
+fn a_few_files_beside_gathered_projects_are_no_block() {
+    let texts = [
+        ("sdk/storage/CMakeLists.txt", "add_subdirectory(blobs)\n"),
+        ("sdk/storage/blobs/CMakeLists.txt", "project(blobs)\nadd_library(blobs a.cpp)\n"),
+    ];
+    let others = [code(6, "cpp", &["sdk/storage/blobs/src"]), vec!["sdk/storage/test-resources.ps1".to_string()]];
+    assert_eq!(said(&map("sdk", &texts, &others.concat())), ["blobs (Code) sdk/storage/blobs: C++"]);
+}
+
+/// A module named setup.py in a package (pdm's `models`) is no manifest.
+#[test]
+fn a_module_named_setup_is_no_package() {
+    let texts = [
+        ("pyproject.toml", "[project]\nname = \"pdm\"\n"),
+        ("src/pdm/__init__.py", ""),
+        ("src/pdm/models/__init__.py", ""),
+        ("src/pdm/models/setup.py", ""),
+    ];
+    let map = map("pdm", &texts, &code(20, "py", &["src/pdm/cli", "src/pdm/models"]));
+    assert_eq!(said(&map), ["pdm (Python) .: Python"]);
+}
+
+/// A repository of VBScript and batch files (a repack's build): they are what it is made of.
+#[test]
+fn scripts_alone_make_a_block() {
+    let others = [code(8, "vbs", &["build_tools"]), code(4, "cmd", &["build_tools"]), vec!["README.md".to_string(), "LICENSE".to_string()]];
+    let map = map("vcredist", &[], &others.concat());
+    assert_eq!(said(&map), ["vcredist (Code) .: VBScript"]);
+    assert_eq!(map.blocks[0].language.as_deref(), Some("VBScript"));
+}
+
 /// A forge keeps the maps it made, and makes them again when the engine's number goes up
 /// ([`forgust_assay::ENGINE`]): when this one changes, the number goes up with it.
 #[test]
@@ -355,9 +596,11 @@ fn another_map_needs_another_engine() {
         ("deploy/chart/Chart.yaml", "name: shop\n"),
         ("deploy/chart/values.yaml", "image: registry.example.com/shop/worker:1\n"),
         ("docs/index.md", ""),
+        ("api/pom.xml", "<project><artifactId>shop-api</artifactId></project>"),
     ];
     let others = [
         code(20, "go", &["server", "server/cart"]),
+        code(6, "java", &["api/src/main/java/shop"]),
         code(9, "ts", &["web_src/js", "packages/kit/src"]),
         code(6, "rs", &["worker/src", "queue/src", "worker/tests"]),
         code(8, "dart", &["mobile/lib"]),
@@ -367,13 +610,14 @@ fn another_map_needs_another_engine() {
     let blocks = map.blocks.iter().map(|b| format!("{} {:?} {}", b.id, b.kind, b.roots.join(" ")));
     let told: Vec<String> = [format!("engine {}", forgust_assay::ENGINE)].into_iter().chain(blocks).chain(links(&map)).collect();
     let made = [
-        "engine 2",
+        "engine 3",
         "queue Rust queue",
         "worker Rust worker",
         "shop Node web_src package.json",
         "shop-kit Node packages/kit",
         "shop-go Go .",
         "mobile Code mobile",
+        "shop-api Code api",
         "migrations Migrations migrations",
         "image Docker Dockerfile",
         "image-worker Docker worker/Dockerfile",

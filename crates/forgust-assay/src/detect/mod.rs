@@ -3,6 +3,7 @@
 //! another detector may find), and the CI jobs with the paths they run for.
 
 mod ansible;
+mod build;
 mod cargo;
 pub(crate) mod ci;
 pub(crate) mod code;
@@ -47,6 +48,9 @@ pub(crate) struct Draft {
     pub gathers: bool,
     /// Its manifest says it is published (npm's `private: false`): a block, whatever its folder holds.
     pub published: bool,
+    /// Of code a build file tells (Maven's, CMake's…), not a package's: the family of languages it
+    /// builds, which a package's kind says ([`crate::lang::family`]).
+    pub family: Option<&'static str>,
     /// A Cargo package's binaries, for a build naming one (`cargo build --bin x`).
     pub bins: Vec<String>,
     /// For an image: the names it may be pulled by (its folder's, its package's, the compose
@@ -69,6 +73,7 @@ impl Draft {
             package: None,
             gathers: false,
             published: false,
+            family: None,
             bins: Vec::new(),
             aliases: Vec::new(),
         }
@@ -86,7 +91,12 @@ impl Draft {
     /// Whether the manifests alone do not tell it: the code at the top of a workspace, or with no
     /// manifest.
     pub fn by_code(&self) -> bool {
-        self.gathers || self.kind == Kind::Code
+        self.gathers || (self.kind == Kind::Code && self.family.is_none())
+    }
+
+    /// Whether a manifest says how to build it: a package's, or a build file's.
+    pub fn is_package(&self) -> bool {
+        self.kind.is_package() || self.family.is_some()
     }
 }
 
@@ -250,11 +260,12 @@ pub(crate) fn any_at(files: &[&str], path: &str) -> bool {
 }
 
 /// Whether a detector reads this file's text: a manifest (and a pnpm workspace's, which may list
-/// no packages), a Dockerfile, a compose file, a CI configuration, a chart, Kubernetes manifests,
-/// Ansible's roles and playbooks, Terraform's modules, a Pulumi project.
+/// no packages), a build file, a Dockerfile, a compose file, a CI configuration, a chart,
+/// Kubernetes manifests, Ansible's roles and playbooks, Terraform's modules, a Pulumi project.
 pub(crate) fn reads(path: &str) -> bool {
     let name = file_name(path);
     matches!(name, "Cargo.toml" | "package.json" | "pyproject.toml" | "go.mod" | "pnpm-workspace.yaml")
+        || build::reads(path)
         || docker::is_dockerfile(name)
         || compose::is_compose(name)
         || ci::reads(path)
@@ -273,6 +284,7 @@ pub(crate) fn detect<'a>(name: &'a str, files: &'a [String], texts: &'a HashMap<
     node::detect(&mut cx);
     python::detect(&mut cx);
     go::detect(&mut cx);
+    build::detect(&mut cx);
     migrations::detect(&mut cx);
     docker::detect(&mut cx);
     compose::detect(&mut cx);

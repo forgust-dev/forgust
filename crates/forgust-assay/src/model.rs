@@ -48,7 +48,8 @@ pub enum Kind {
     Python,
     /// A Go module.
     Go,
-    /// Code no manifest read here tells (Java, PHP, Ruby, C…), by the folder it fills.
+    /// Code no package's manifest tells: a project a build file tells (Maven's, Gradle's, .NET's,
+    /// CMake's, qmake's, vcpkg's), or code with none read here (PHP, Ruby…), by the folder it fills.
     Code,
     /// An image a Dockerfile builds.
     Docker,

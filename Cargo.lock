@@ -2444,6 +2444,7 @@ dependencies = [
  "globset",
  "prost-types",
  "protox-parse",
+ "quick-xml",
  "regex",
  "saphyr",
  "saphyr-parser",
