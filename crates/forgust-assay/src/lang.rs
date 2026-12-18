@@ -73,7 +73,7 @@ pub fn of(path: &str) -> Option<&'static str> {
         "vb" => "Visual Basic .NET",
         "c" | "h" => "C",
         "cc" | "cpp" | "cxx" | "hpp" | "hh" | "hxx" | "ino" => "C++",
-        "cu" => "Cuda",
+        "cu" | "cuh" => "Cuda",
         "qml" => "QML",
         "swift" => "Swift",
         "m" => "Objective-C",

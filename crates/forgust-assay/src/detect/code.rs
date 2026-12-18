@@ -62,6 +62,8 @@ const FEW: usize = 5;
 
 /// The languages whose headers are named `.h`; of two with as many sources, the later here wins.
 const WITH_HEADERS: [&str; 4] = ["Objective-C++", "Objective-C", "C++", "C"];
+/// The sources of CUDA's kernels: their headers are theirs when no other sources are there.
+const CUDA: &str = "Cuda";
 
 /// What an extension two languages share stands for, by the other files of the repository: `.m` is
 /// Objective-C's or MATLAB's, `.fs` F#'s or a shader's, `.ts` TypeScript's or a translation of Qt's
@@ -88,19 +90,25 @@ impl Shared {
             headers: "C",
         };
         let mut sources: HashMap<&str, usize> = HashMap::new();
-        for l in files.iter().filter_map(|f| shared.language(f)).filter(|l| WITH_HEADERS.contains(l)) {
+        for l in files.iter().filter_map(|f| shared.language(f)).filter(|l| WITH_HEADERS.contains(l) || *l == CUDA) {
             *sources.entry(l).or_default() += 1;
         }
-        shared.headers = WITH_HEADERS.into_iter().max_by_key(|l| sources.get(l).copied().unwrap_or(0)).unwrap_or("C");
+        shared.headers = shared.headers(|l| sources.get(l).copied().unwrap_or(0), false);
         shared
     }
 
     /// The language of headers beside these sources: of the one there are the most of. With none,
-    /// a library of headers only (`alone`) is in the repository's, others are C (a Rust crate's C
-    /// interface).
+    /// those of CUDA's kernels are CUDA's, a library of headers only (`alone`) is in the
+    /// repository's, others are C (a Rust crate's C interface).
     fn headers(self, sources: impl Fn(&str) -> usize, alone: bool) -> &'static str {
         if WITH_HEADERS.iter().all(|l| sources(l) == 0) {
-            return if alone { self.headers } else { "C" };
+            return if sources(CUDA) > 0 {
+                CUDA
+            } else if alone {
+                self.headers
+            } else {
+                "C"
+            };
         }
         WITH_HEADERS.into_iter().max_by_key(|l| sources(l)).unwrap_or("C")
     }
@@ -570,7 +578,7 @@ pub(super) fn settle(cx: &mut Ctx) {
         settle_home(cx, &homes, home, &mut out);
     }
     if homes.total == 0 && !homes.top_taken {
-        out.found.extend(of_anything(cx));
+        out.found.extend(of_anything(cx, &out.gone));
     }
     out.apply(cx);
 }
@@ -614,8 +622,19 @@ fn settle_home(cx: &Ctx, homes: &Homes, home: &Home, out: &mut Settled) {
     let rank = |f: Family| package(f).map_or(u8::MAX, |p| crate::order(cx.drafts[p].kind));
     families.sort_by_key(|(f, n)| (std::cmp::Reverse(*n), rank(f)));
     let here: usize = families.iter().map(|(_, n)| n).sum();
+    // a manifest with nothing of its language around it but itself (a recipe's setup.py, a project
+    // of Visual C++ that compiles the sources of another folder, a port of vcpkg's) is no part: what
+    // it builds is elsewhere, or nowhere. Not npm's (a package of styles, icons or data is one), nor
+    // a module of Java's or .NET's: its code may be written by its build (from YANG, protobuf),
+    // linked from another folder (MvvmCross's platforms), or its resources (Android's strings)
+    let stray = |p: usize| {
+        let d = &cx.drafts[p];
+        let manifests = d.manifests.iter().filter(|m| lang::of(m).and_then(lang::family) == Some(family(p))).count();
+        let kind = matches!(d.kind, Kind::Python | Kind::Rust | Kind::Go) || d.family == Some(NATIVE);
+        !top && kind && home.beside.get(family(p)).copied().unwrap_or(0) <= manifests
+    };
     let Some((first, most)) = families.first().copied() else {
-        out.gone.extend(packages.into_iter().filter(|p| only_tools(*p)));
+        out.gone.extend(packages.into_iter().filter(|p| only_tools(*p) || stray(*p)));
         return;
     };
     if families.len() == 1 && packages.len() == 1 && package(first).is_some() {
@@ -730,8 +749,8 @@ fn block(cx: &Ctx, dir: &str) -> Draft {
 
 /// A repository with no code but scripts, pages, samples or tests: what it is made of, when that is
 /// a part of it to tell, and nothing else tells what it is.
-fn of_anything(cx: &Ctx) -> Option<Draft> {
-    if cx.drafts.iter().any(tells) {
+fn of_anything(cx: &Ctx, gone: &[usize]) -> Option<Draft> {
+    if cx.drafts.iter().enumerate().any(|(i, d)| tells(d) && !gone.contains(&i)) {
         return None;
     }
     let shared = Shared::new(cx.files);
