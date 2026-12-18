@@ -3898,6 +3898,10 @@ kbd {
   color: var(--text);
   font-weight: 600;
 }
+/* a part broken now: who to ask under what fails */
+.where-card .broken-ask {
+  margin-top: 6px;
+}
 /* an environment's or the Pages site's address: a long one wraps anywhere, inside the card */
 .where-card .where-site {
   overflow-wrap: anywhere;

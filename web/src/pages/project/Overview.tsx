@@ -42,6 +42,8 @@ import { useSession } from "../../session";
 import { useToast } from "../../shell/toast";
 import { attentionQuery, keys } from "../../prefetch";
 import { StatusIcon, statusLabel } from "./ci/Status";
+import { Ask, brokenNow, whatFailed, whyFailed, type Broken } from "./broken";
+import { blockTitle, blockTo } from "./blocks";
 import { CloneMenu, ReadmeCard, useBranches, useReadme, useRootEntries } from "./Code";
 import { daysUntil } from "../../dates";
 import { nextMilestone, progressOf, useMilestones } from "./Milestones";
@@ -214,13 +216,15 @@ function CodeOverview({ ctx }: { ctx: Ctx }) {
   const forYou = useForYou(ctx, releases.data?.[0]);
   const contributors = useContributors(ctx);
   const install = useInstall(ctx);
+  // the parts of the Smart View broken now: none while it is off
+  const broken = useQuery(brokenNow(p.id));
   const charts = useChunk(chartCode);
   // Activity draws a chart once the commits are counted (now or later), unless there are none
   const charted = !!contributors.data && !(contributors.data.counted && contributors.data.commits === 0);
   // asked now and not waited for (slow on a big repository): its rows keep their place
   useRepoStats(p.id, ref);
   if (
-    [branch, entries.resolved, entries.root, readme, releases, milestones, environments, pages, branches, open, contributors, install].some(awaiting) ||
+    [branch, entries.resolved, entries.root, readme, releases, milestones, environments, pages, branches, open, contributors, install, broken].some(awaiting) ||
     !pictures ||
     production.pending ||
     forYou.pending ||
@@ -249,6 +253,7 @@ function CodeOverview({ ctx }: { ctx: Ctx }) {
         <WhereItIs
           ctx={ctx}
           pipeline={toldPipeline(branch.data)}
+          broken={broken.data}
           production={production.rows}
           site={site}
           release={releases.data?.[0]}
@@ -924,14 +929,19 @@ function deployText(d: S["Deployment"]) {
   return d.status === "success" ? `${d.tag ? `${d.ref} deployed` : "Deployed"} ${when}` : `Deployment #${d.iid} failed ${when}`;
 }
 
+/** The most parts broken now that Where it is names; the others are counted. */
+const BROKEN_SHOWN = 3;
+
 /**
- * Where the project is: its default branch's own latest pipeline, production (its address and
- * its newest deployment that ran) and its Pages site, its latest release, and the milestone it works
- * towards. Each row only when the project has it; no card when it has none.
+ * Where the project is: its default branch's own latest pipeline and the parts of the Smart View
+ * broken there now, each with who to ask; production (its address and its newest deployment that
+ * ran) and its Pages site, its latest release, and the milestone it works towards. Each row only
+ * when the project has it; no card when it has none.
  */
 function WhereItIs({
   ctx,
   pipeline,
+  broken,
   production = [],
   site,
   release,
@@ -939,12 +949,15 @@ function WhereItIs({
 }: {
   ctx: Ctx;
   pipeline?: ToldPipeline;
+  broken?: S["BrokenBlocks"];
   production?: Ran[];
   site?: S["PagesInfo"];
   release?: S["ReleaseDto"];
   milestone?: S["Milestone"];
 }) {
-  if (!pipeline && production.length === 0 && !site && !release && !milestone) return null;
+  const parts = broken?.blocks ?? [];
+  if (!pipeline && !parts.length && production.length === 0 && !site && !release && !milestone) return null;
+  const more = parts.length - Math.min(parts.length, BROKEN_SHOWN) + (broken?.more ?? 0);
   const ref = ctx.p.default_branch ?? "main";
   const progress = milestone && progressOf(milestone);
   const pct = progress && progress.total > 0 ? Math.round((progress.done / progress.total) * 100) : 0;
@@ -961,6 +974,15 @@ function WhereItIs({
                 Pipeline #{pipeline.iid} {statusLabel(pipeline.status).toLowerCase()}, {timeAgo(pipeline.created_at)}
               </Link>
             </div>
+          </li>
+        )}
+        {parts.slice(0, BROKEN_SHOWN).map((b) => (
+          <BrokenRow key={b.block.id} web={ctx.web} b={b} />
+        ))}
+        {more > 0 && (
+          <li>
+            <StatusIcon status="failed" size={15} />
+            <Link to={`${ctx.web}/-/smart_view`}>And {plural(more, "more broken part")}</Link>
           </li>
         )}
         {production.map(({ env: e, d }) => {
@@ -1027,6 +1049,23 @@ function WhereItIs({
         )}
       </ul>
     </section>
+  );
+}
+
+/** A part broken now, as on the pipeline that broke it: its name into the Smart View, what fails
+ *  into why, and who to ask. */
+function BrokenRow({ web, b }: { web: string; b: Broken }) {
+  return (
+    <li className="where-broken">
+      <StatusIcon status="failed" size={15} />
+      <div>
+        <Link to={blockTo(web, b.block.id)} title="See it in the Smart View">
+          <strong>{blockTitle(b.block)}</strong>
+        </Link>
+        <Link to={whyFailed(web, b)}>{whatFailed(b)}</Link>
+        {b.ask && <Ask web={web} b={b} who={b.ask} />}
+      </div>
+    </li>
   );
 }
 

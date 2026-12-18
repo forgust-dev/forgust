@@ -666,7 +666,7 @@ test("the Smart View maps the code into blocks and tells what each needs", async
   }
 });
 
-test("what is broken: on its pipeline with who to ask, on the map, and first on the Home of who knows it", async ({ page, browser }) => {
+test("what is broken: on its pipeline with who to ask, on the map and the Overview, and first on the Home of who knows it", async ({ page, browser }) => {
   test.setTimeout(120_000);
   const tag = `e2e-broken-${Date.now() % 100000}`;
   const pat = `pat-${Date.now() % 100000}`;
@@ -727,6 +727,14 @@ test("what is broken: on its pipeline with who to ask, on the map, and first on 
     await expect(page.locator(".smart-mark-tag")).toHaveText(["Broken"]);
     await expect(page.locator('.smart-card[data-id="worker"]')).toContainText("1 test fails");
     if (isMobile(page)) await expect(page.locator(".smart-name").first()).toHaveText("worker");
+
+    // the Overview says it where it says how the branch is, with who to ask
+    await page.goto(web);
+    const where = page.getByRole("region", { name: "Where it is" });
+    await expect(where).toContainText("1 test failed in pipeline #1, its last run");
+    await expect(where.getByRole("link", { name: "worker", exact: true })).toHaveAttribute("href", `${web}/-/smart_view?block=worker`);
+    await expect(where.getByRole("link", { name: `Ask ${pat}` })).toBeVisible();
+    expect(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth)).toBeLessThanOrEqual(0);
 
     // Pat knows that part: it comes first of what waits for them; nobody else is told
     const home = await asPat.newPage();
