@@ -355,11 +355,17 @@ impl Executor for DockerExecutor {
         Box::pin(async move {
             let label = format!("{LABEL_JOB}={}", job.id);
             let result = bounded(&job, &log, inner.job(&job, &log, cancel)).await;
+            // done with its image, before its result goes out: a job that
+            // follows it at once (its pipeline's next) isn't one more of the
+            // image running beside it, which the pool would keep ready for
+            let warm = inner.warm_jobs.lock().unwrap_or_else(|e| e.into_inner()).remove(&job.id);
+            if let (Some(pool), Some((image, _))) = (&inner.pool, &warm) {
+                pool.lock().unwrap_or_else(|e| e.into_inner()).ended(image, std::time::Instant::now());
+            }
             // the result goes out now: removing a big workspace takes seconds,
             // and so does sending a shared cache; the slot stays taken until
             // both are done
             log.finished(result.clone());
-            let warm = inner.warm_jobs.lock().unwrap_or_else(|e| e.into_inner()).remove(&job.id);
             let cleanup = async {
                 inner.remove_labelled(&label).await;
                 if let Some((_, Some(taken))) = &warm {
@@ -376,10 +382,7 @@ impl Executor for DockerExecutor {
                 }
             };
             futures::join!(cleanup, inner.shared.transfers.late_uploads(job.id));
-            if let (Some(pool), Some((image, _))) = (&inner.pool, &warm) {
-                pool.lock().unwrap_or_else(|e| e.into_inner()).ended(image, std::time::Instant::now());
-                inner.refill();
-            }
+            inner.refill();
             result
         })
     }

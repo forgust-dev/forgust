@@ -1480,7 +1480,12 @@ async fn jobs_start_in_warm_containers(pool: sqlx::PgPool) {
         (!ids.is_empty()).then_some(ids)
     };
     let made = eventually("a warm container", Duration::from_secs(60), warm).await;
-    assert_eq!(made.lines().count(), 1, "one job ran at once: one ahead, not {made}");
+    if made.lines().count() != 1 {
+        let (_, which) =
+            engine(&["ps", "-a", "--filter", "label=dev.forgust.warm", "--format", "{{.Names}} {{.CreatedAt}} {{.Status}} {{.Labels}}"])
+                .await;
+        panic!("one job ran at once: one ahead, not:\n{which}");
+    }
 
     commit_file(&work, "README", "2\n", "second").await;
     must(git(&work, &["push", "-q", &url, "main"]).await);
@@ -1496,7 +1501,18 @@ async fn jobs_start_in_warm_containers(pool: sqlx::PgPool) {
         warm().await.filter(|ids| !ids.lines().any(|id| made.contains(id)))
     })
     .await;
-    assert_eq!(again.lines().count(), 1, "{again}");
+    if again.lines().count() != 1 {
+        let (_, which) = engine(&[
+            "ps",
+            "-a",
+            "--filter",
+            "label=dev.forgust.warm",
+            "--format",
+            "{{.ID}} {{.Names}} {{.CreatedAt}} {{.Status}} {{.Labels}}",
+        ])
+        .await;
+        panic!("one replacement, not:\n{which}\n(the one taken: {made})");
+    }
     let volumes = || async { engine(&["volume", "ls", "-q", "--filter", "label=dev.forgust.warm"]).await.1 };
     eventually("the taken container's volumes to go", Duration::from_secs(30), || async {
         (volumes().await.lines().count() == 2).then_some(())
