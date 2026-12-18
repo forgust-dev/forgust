@@ -12086,13 +12086,15 @@ a.chart-timeline-mark:focus-visible {
   background: var(--danger-soft);
   color: var(--danger);
 }
-.smart-note.smart-waits {
+.smart-note.smart-waits,
+.smart-note.smart-risk {
   display: flex;
   align-items: flex-start;
   gap: 8px;
   margin: 0;
 }
-.smart-note.smart-waits > svg {
+.smart-note.smart-waits > svg,
+.smart-note.smart-risk > svg {
   flex: none;
   margin-top: 2px;
 }
@@ -12644,6 +12646,9 @@ button.block-chip {
 }
 .smart-frame .react-flow__minimap-node.is-broken {
   fill: var(--danger);
+}
+.smart-frame .react-flow__minimap-node.is-risk {
+  fill: var(--warn);
 }
 /* a history's steps: every block keeps its place. What a commit brings fades in, a touch smaller
    first; what it takes away stays the step, faded; what is not there yet (or no more) is hidden,

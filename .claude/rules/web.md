@@ -73,6 +73,7 @@ paths:
 - It stays while a push is being mapped, and nothing on the page is taken away by a loader (`mrQueries.ts`)
 - The Smart View of a merge request (`?mr=`) is about its blocks alone, worked out in `mrSmart.ts` too (`onMap`, `toBlock`): one sentence in place of the counts and the legend (`MrSays`), its blocks bright and the others faded, one mark per block (the strongest: it may break, its data goes, new, changed) in place of its kind, its links in the tone of what they say, one to three words each; what it does to the block chosen comes first in its details (`MrDoes`). It opens on those blocks, and an approval moves nothing; on a phone, their cards alone
 - Elsewhere it is a line, worked out in `mrSmart.ts` too (`MrSmartLine.tsx`): in the list, what an open one changes most, may break, takes away and brings (`SmartLine`; nothing of the whole repository's block, which they all change); in its diff, under the first line a file other blocks use loses, which of them and who knows them (`StillRead`, the `says` of `Diff.tsx`)
+- On the map of now, a block an open one may break is amber ("May break", by whose change; after what is broken on a phone, in view on arrival), its details saying which, each leading to that merge request's map of it, until somebody who knows it approves
 
 # Code views
 - Code's pages are Files, the Smart View, Commits, Branches and Tags; a page opened from what it serves (Compare, the web IDE) is in the section's `unlisted`: out of the menu, found by Ctrl+K

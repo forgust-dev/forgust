@@ -567,6 +567,15 @@ test("the Smart View maps the code into blocks and tells what each needs", async
       await expect(page).not.toHaveURL(/mr=/);
       await expect(page.getByText("6 blocks · 4 links · 8 files in no block")).toBeVisible();
       await expect(says).toHaveCount(0);
+      // where what it may break stays amber, by whose change, until somebody who knows it approves
+      await expect(card("image").locator(".smart-mark-tag")).toHaveText("May break");
+      await expect(card("image").locator(".smart-files")).toHaveText("By your change");
+      await card("image").click();
+      const risk = page.getByRole("complementary", { name: "image, details" }).locator(".smart-risk");
+      await expect(risk).toHaveText(`Your change may break it: More core (!${mr.iid}).`);
+      await risk.getByRole("link", { name: "More core" }).click();
+      await expect(page).toHaveURL(new RegExp(`smart_view\\?mr=${mr.iid}&block=image$`));
+      await expect(does("image").getByRole("heading")).toHaveText(`!${mr.iid} may break it`);
 
       // elsewhere a line says it: in the list, what it changes most, then what it may break and
       // deletes; in its diff, under the operation the API loses, who still uses it
