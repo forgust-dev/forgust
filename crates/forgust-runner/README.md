@@ -276,8 +276,9 @@ UNIT
 sudo systemctl enable --now forgust-runner
 ```
 
-Without Docker on the host, set `[docker] slots = 0`: the runner then takes
-only jobs without an image. Give the runner the tags its jobs ask for
+Without Docker on the host, the runner says so when it starts and runs its
+shell executor alone: it takes only jobs without an image (`[docker] slots
+= 0` makes that the plan). Give the runner the tags its jobs ask for
 (`runs-on: [bench]`) in its settings.
 
 JavaScript actions need the runner's Node, which the binaries don't carry

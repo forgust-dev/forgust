@@ -1526,7 +1526,8 @@ impl Drop for Container {
 /// runs its jobs as `forgust-ci`. The steps can read neither the runner's
 /// key nor its caches and mirrors; the checkout from its mirror and an
 /// artifact (the agent's out file, owned by the job's user) go through.
-/// Started with `user = "root"`, it refuses.
+/// Without an engine, it runs its shell alone; started with `user =
+/// "root"`, it refuses.
 #[sqlx::test(migrator = "forgust_db::MIGRATOR")]
 async fn the_shell_executor_runs_jobs_as_its_user(pool: sqlx::PgPool) {
     if !enabled() || cli() == "podman" {
@@ -1547,7 +1548,8 @@ async fn the_shell_executor_runs_jobs_as_its_user(pool: sqlx::PgPool) {
     let cfg_path = dir.path().join("config.toml");
     let mut cfg = forgust_runner::register::register(&cfg_path, &srv.base, &token, None).await.unwrap();
     cfg.key_file = "runner.key".into();
-    cfg.docker.slots = 0;
+    // Docker's slots as `register` left them: no engine in the container,
+    // the runner goes on with its shell alone
     cfg.shell.slots = 2;
     cfg.shell.user = Some("forgust-ci".into());
     cfg.shell.dir = Some("/var/lib/forgust-builds".into());

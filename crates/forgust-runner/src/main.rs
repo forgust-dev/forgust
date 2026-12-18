@@ -62,7 +62,14 @@ async fn main() -> Result<()> {
             let shared = forgust_runner::agent_session::Shared::new(&cfg)?;
             let mut executors: Vec<Arc<dyn Executor>> = Vec::new();
             if cfg.docker.slots > 0 {
-                executors.push(Arc::new(docker::DockerExecutor::connect_with(&cfg, shared.clone()).await?));
+                match docker::DockerExecutor::connect_with(&cfg, shared.clone()).await {
+                    Ok(d) => executors.push(Arc::new(d)),
+                    // a host without an engine, for its shell: `register` set Docker's slots
+                    Err(e) if cfg.shell.slots > 0 => tracing::warn!(
+                        "no Docker executor ({e:#}): only the shell executor runs, jobs with an image go to other runners (`[docker] slots = 0` says so)"
+                    ),
+                    Err(e) => return Err(e),
+                }
             }
             if cfg.shell.slots > 0 {
                 executors.push(Arc::new(forgust_runner::shell::ShellExecutor::new(&cfg, shared)?));
