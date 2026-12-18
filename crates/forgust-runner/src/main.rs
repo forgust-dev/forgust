@@ -61,15 +61,18 @@ async fn main() -> Result<()> {
             // one set of caches, functions and mirrors for every executor
             let shared = forgust_runner::agent_session::Shared::new(&cfg)?;
             let mut executors: Vec<Arc<dyn Executor>> = Vec::new();
-            if cfg.docker.slots > 0 {
-                match docker::DockerExecutor::connect_with(&cfg, shared.clone()).await {
-                    Ok(d) => executors.push(Arc::new(d)),
-                    // a host without an engine, for its shell: `register` set Docker's slots
-                    Err(e) if cfg.shell.slots > 0 => tracing::warn!(
-                        "no Docker executor ({e:#}): only the shell executor runs, jobs with an image go to other runners (`[docker] slots = 0` says so)"
-                    ),
-                    Err(e) => return Err(e),
-                }
+            // a host without any engine, for its shell (`register` set
+            // Docker's slots): the shell alone; an engine that is set or
+            // there but doesn't answer still stops the runner
+            let no_engine = cfg.docker.host.is_none()
+                && std::env::var_os("DOCKER_HOST").is_none()
+                && !std::path::Path::new("/var/run/docker.sock").exists();
+            if cfg.docker.slots > 0 && no_engine && cfg.shell.slots > 0 {
+                tracing::warn!(
+                    "no Docker on this host: only the shell executor runs, jobs with an image go to other runners (`[docker] slots = 0` says so)"
+                );
+            } else if cfg.docker.slots > 0 {
+                executors.push(Arc::new(docker::DockerExecutor::connect_with(&cfg, shared.clone()).await?));
             }
             if cfg.shell.slots > 0 {
                 executors.push(Arc::new(forgust_runner::shell::ShellExecutor::new(&cfg, shared)?));

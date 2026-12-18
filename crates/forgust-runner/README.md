@@ -200,7 +200,11 @@ names. On Podman, which can't turn that traffic off, every job gets its own.
 For hosts without containers or KVM (most cloud VMs, bench machines):
 jobs without an image (`runs-on:` tags, no `image:`) run on this host.
 **No isolation:** a job's steps can do whatever `[shell] user` can, with
-the host's network. Trusted code only.
+the host's network. Trusted code only. Every job of the runner runs as
+that one user: a job can read another's environment (its token and
+secrets), its workspace, and what an earlier one left in the user's home.
+Serve only projects that trust each other: register it as a project's or
+a group's runner, not the instance's.
 
 - **The runner** runs as root on the host itself (not in its image: the
   host would then be the container), with `[shell] slots` set. See
@@ -213,6 +217,9 @@ the host's network. Trusted code only.
   agent and the steps, with its home and groups, and a plain environment
   (`PATH`, `HOME`, `USER`, `LANG`) under the job's variables. What the
   steps need (compilers, tools) is installed on the host for that user.
+- **`[shell] dir`** is the shell executor's alone (the runner refuses to
+  start when it holds anything but jobs' directories: what a crash left
+  there is removed).
 - **Per job:** a directory `<dir>/<job id>` owned by that user:
   `workspace` (the steps' working directory), `tmp` (`TMPDIR`), `out`
   (the agent's packed transfers). The agent runs in a session of its own;
@@ -276,9 +283,11 @@ UNIT
 sudo systemctl enable --now forgust-runner
 ```
 
-Without Docker on the host, the runner says so when it starts and runs its
+Without Docker on the host (no `[docker] host`, no `DOCKER_HOST`, no
+`/var/run/docker.sock`), the runner says so when it starts and runs its
 shell executor alone: it takes only jobs without an image (`[docker] slots
-= 0` makes that the plan). Give the runner the tags its jobs ask for
+= 0` makes that the plan). An engine that is configured but doesn't
+answer still stops it. Give the runner the tags its jobs ask for
 (`runs-on: [bench]`) in its settings.
 
 JavaScript actions need the runner's Node, which the binaries don't carry

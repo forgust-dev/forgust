@@ -97,20 +97,7 @@ impl ShellExecutor {
     fn build(cfg: &config::Config, shared: Shared, user: Option<JobUser>) -> Result<Self> {
         let dir = cfg.shell.dir.clone().unwrap_or_else(|| PathBuf::from("builds"));
         std::fs::create_dir_all(&dir).with_context(|| format!("creating {}", dir.display()))?;
-        // what a crash left: out of the way now (the same job may come again
-        // at once), removed in the background
-        let mut old = Vec::new();
-        for (n, e) in std::fs::read_dir(&dir)?.flatten().enumerate() {
-            let away = dir.join(format!(".old-{}-{n}", std::process::id()));
-            match e.file_name().to_string_lossy().starts_with(".old-") {
-                true => old.push(e.path()),
-                false => {
-                    std::fs::rename(e.path(), &away).with_context(|| format!("moving {}", e.path().display()))?;
-                    old.push(away);
-                }
-            }
-        }
-        crate::remove_in_background(old);
+        crate::remove_in_background(leftovers(&dir)?);
         let agent = match &cfg.shell.agent {
             Some(p) => p.clone(),
             None => std::env::current_exe().context("finding this binary")?.with_file_name("forgust-runner-agent"),
@@ -145,8 +132,15 @@ impl Executor for ShellExecutor {
         let inner = self.inner.clone();
         Box::pin(async move {
             let dir = inner.dir.join(job.id.to_string());
-            let result = bounded(&job, &log, inner.job(&job, &dir, &log, cancel)).await;
+            // the agent's session, once it started: however the job ends
+            // (a timeout drops it), what runs in it is killed before its
+            // directory goes
+            let session = std::sync::OnceLock::new();
+            let result = bounded(&job, &log, inner.job(&job, &dir, &log, cancel, &session)).await;
             log.finished(result.clone());
+            if let Some(&sid) = session.get() {
+                let _ = tokio::task::spawn_blocking(move || kill_session(sid)).await;
+            }
             if let Err(e) = remove(dir.clone()).await {
                 warn!(job = %job.id, dir = %dir.display(), error = %e, "couldn't remove a job's directory");
             }
@@ -157,8 +151,15 @@ impl Executor for ShellExecutor {
 }
 
 impl Inner {
-    /// Run `job` in `dir`.
-    async fn job(&self, job: &Job, dir: &Path, log: &Log, mut cancel: Cancel) -> Result<JobResult, Failure> {
+    /// Run `job` in `dir`; `session`, its agent's, once it started.
+    async fn job(
+        &self,
+        job: &Job,
+        dir: &Path,
+        log: &Log,
+        mut cancel: Cancel,
+        session: &std::sync::OnceLock<i32>,
+    ) -> Result<JobResult, Failure> {
         log.line(&format!("\x1b[1mRunning with forgust-runner {} (shell executor, on this host)\x1b[0m", env!("CARGO_PKG_VERSION")));
         // the server sends this executor only jobs without an image
         if job.image.is_some() || !job.services.is_empty() {
@@ -190,8 +191,9 @@ impl Inner {
         }
 
         let mut child = self.spawn_agent(&workspace, &tmp).map_err(|e| system(format!("starting the step agent: {e:#}")))?;
-        // what its steps leave running is killed when the job ends, however it ends
-        let _session = child.id().and_then(|p| i32::try_from(p).ok()).map(Session);
+        if let Some(sid) = child.id().and_then(|p| i32::try_from(p).ok()) {
+            let _ = session.set(sid);
+        }
         let stdout = child.stdout.take().ok_or_else(|| system("the step agent has no stdout"))?;
         let stderr = child.stderr.take().ok_or_else(|| system("the step agent has no stderr"))?;
         let input = child.stdin.take().ok_or_else(|| system("the step agent has no stdin"))?;
@@ -267,19 +269,13 @@ struct ShellPlace {
 impl Place for ShellPlace {
     /// The agent's file, in the job's directory: the runner, root, opens it
     /// only as a file of the job's user, never through a link (one to the
-    /// runner's key would send it as the job's cache).
+    /// runner's key would send it as the job's cache), nor waits on what
+    /// isn't a file (a FIFO would hold it for ever).
     fn read_out(&self, tx: mpsc::Sender<Bytes>) -> BoxFuture<'static, Result<()>> {
         let (path, owner) = (self.out_file.clone(), self.owner);
         Box::pin(async move {
             tokio::task::spawn_blocking(move || {
-                use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
-                let mut f = std::fs::OpenOptions::new()
-                    .read(true)
-                    .custom_flags(libc::O_NOFOLLOW)
-                    .open(&path)
-                    .with_context(|| format!("opening {}", path.display()))?;
-                let meta = f.metadata()?;
-                anyhow::ensure!(meta.is_file() && owner.is_none_or(|uid| meta.uid() == uid), "{} isn't the job's file", path.display());
+                let mut f = open_jobs_file(&path, owner)?;
                 crate::transfer::copy_chunks(&mut f, &tx)?;
                 anyhow::Ok(())
             })
@@ -295,9 +291,6 @@ impl Place for ShellPlace {
         let _ = to_agent.send(ToStdin::Line(ToAgent::ContainerEnded { id: run.id, exit_code: None })).await;
     }
 
-    /// Nothing more than the job's end does: its session is killed then.
-    async fn kill(&self) {}
-
     async fn ended(&mut self) -> Failure {
         match self.child.wait().await {
             Ok(s) => system(format!("the step agent ended unexpectedly ({s})")),
@@ -306,20 +299,46 @@ impl Place for ShellPlace {
     }
 }
 
-/// A job's session (its agent's process id): every process left in it is
-/// killed when this goes, however the job ends.
-struct Session(i32);
-
-impl Drop for Session {
-    fn drop(&mut self) {
-        // the agent and its own group at once, the steps' groups off the async threads
-        // SAFETY: kill(2) only sends a signal
-        unsafe {
-            libc::kill(-self.0, libc::SIGKILL);
-        }
-        let sid = self.0;
-        tokio::task::spawn_blocking(move || kill_session(sid));
+/// `path` opened to read, as a regular file of `owner` (when set): not
+/// through a link, and without waiting on a FIFO or a device. Blocking.
+fn open_jobs_file(path: &Path, owner: Option<u32>) -> Result<std::fs::File> {
+    use std::os::fd::AsRawFd;
+    use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
+    let f = std::fs::OpenOptions::new()
+        .read(true)
+        .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
+        .open(path)
+        .with_context(|| format!("opening {}", path.display()))?;
+    let meta = f.metadata()?;
+    anyhow::ensure!(meta.is_file() && owner.is_none_or(|uid| meta.uid() == uid), "{} isn't the job's file", path.display());
+    // a regular file: reads block as usual from now on
+    // SAFETY: fcntl on a descriptor this function owns
+    unsafe {
+        let flags = libc::fcntl(f.as_raw_fd(), libc::F_GETFL);
+        libc::fcntl(f.as_raw_fd(), libc::F_SETFL, flags & !libc::O_NONBLOCK);
     }
+    Ok(f)
+}
+
+/// What a crash left in `dir` (jobs' directories, by their id), moved out
+/// of the way (the same job may come again at once): to remove. A `dir`
+/// holding anything else is refused: it isn't the runner's alone, and
+/// its files would go.
+fn leftovers(dir: &Path) -> Result<Vec<PathBuf>> {
+    let mut old = Vec::new();
+    for (n, e) in std::fs::read_dir(dir)?.flatten().enumerate() {
+        let name = e.file_name().to_string_lossy().into_owned();
+        if name.starts_with(".old-") {
+            old.push(e.path());
+        } else if !name.is_empty() && name.bytes().all(|b| b.is_ascii_digit()) {
+            let away = dir.join(format!(".old-{}-{n}", std::process::id()));
+            std::fs::rename(e.path(), &away).with_context(|| format!("moving {}", e.path().display()))?;
+            old.push(away);
+        } else {
+            anyhow::bail!("[shell] dir {} holds `{name}`, which isn't a job's: give the shell executor a folder of its own", dir.display());
+        }
+    }
+    Ok(old)
 }
 
 /// `f`'s result, from a blocking thread.
@@ -391,29 +410,39 @@ fn make_dirs(dirs: &[PathBuf]) -> std::io::Result<()> {
 }
 
 /// `path` and everything in it (links themselves, not what they lead to)
-/// to `uid`:`gid`.
+/// to `uid`:`gid`, the deepest first and `path` last: while the runner
+/// walks it, the tree is still its own, so the user can't swap a folder
+/// for a link the runner would then follow (to `/etc`).
 fn chown_tree(path: &Path, uid: u32, gid: u32) -> std::io::Result<()> {
-    std::os::unix::fs::lchown(path, Some(uid), Some(gid))?;
     if std::fs::symlink_metadata(path)?.is_dir() {
         for e in std::fs::read_dir(path)? {
             chown_tree(&e?.path(), uid, gid)?;
         }
     }
-    Ok(())
+    std::os::unix::fs::lchown(path, Some(uid), Some(gid))
 }
 
 /// SIGKILL every process of session `sid` (the agent's, its steps', and
-/// what they left running: anything but what called `setsid` again).
+/// what they left running: anything but what called `setsid` again),
+/// again while some are left (one may fork as the others die). Blocking.
 fn kill_session(sid: i32) {
-    let Ok(procs) = std::fs::read_dir("/proc") else { return };
-    for p in procs.flatten() {
-        let Some(pid) = p.file_name().to_str().and_then(|n| n.parse::<i32>().ok()) else { continue };
-        if session_of(pid) == Some(sid) {
-            // SAFETY: kill(2) only sends a signal
-            unsafe {
-                libc::kill(pid, libc::SIGKILL);
+    for _ in 0..10 {
+        let Ok(procs) = std::fs::read_dir("/proc") else { return };
+        let mut found = false;
+        for p in procs.flatten() {
+            let Some(pid) = p.file_name().to_str().and_then(|n| n.parse::<i32>().ok()) else { continue };
+            if session_of(pid) == Some(sid) {
+                found = true;
+                // SAFETY: kill(2) only sends a signal
+                unsafe {
+                    libc::kill(pid, libc::SIGKILL);
+                }
             }
         }
+        if !found {
+            return;
+        }
+        std::thread::sleep(Duration::from_millis(20));
     }
 }
 
@@ -455,6 +484,36 @@ mod tests {
         let (tx, mut rx) = mpsc::channel(4);
         place.read_out(tx).await.unwrap();
         assert_eq!(rx.recv().await.unwrap().as_ref(), b"a tar");
+    }
+
+    /// A FIFO where the out file goes would hold the runner's read for
+    /// ever: it's refused at once.
+    #[test]
+    fn the_out_file_is_never_a_fifo() {
+        let dir = tempfile::tempdir().unwrap();
+        let fifo = dir.path().join("transfer.tar");
+        let c = std::ffi::CString::new(fifo.to_str().unwrap()).unwrap();
+        // SAFETY: a path that outlives the call
+        assert_eq!(unsafe { libc::mkfifo(c.as_ptr(), 0o600) }, 0);
+        let (done, waited) = std::sync::mpsc::channel();
+        std::thread::spawn(move || done.send(open_jobs_file(&fifo, None).is_err()));
+        assert!(waited.recv_timeout(Duration::from_secs(5)).expect("the open returned"), "a FIFO was opened");
+    }
+
+    /// At start, the jobs' directories a crash left are moved away to be
+    /// removed; a `dir` holding anything else is refused, its files kept.
+    #[test]
+    fn only_jobs_directories_are_cleared() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::create_dir(dir.path().join("42")).unwrap();
+        std::fs::create_dir(dir.path().join(".old-1-0")).unwrap();
+        let old = leftovers(dir.path()).unwrap();
+        assert_eq!(old.len(), 2);
+        assert!(!dir.path().join("42").exists() && old.iter().all(|p| p.exists()));
+        std::fs::write(dir.path().join("config.toml"), "url = …").unwrap();
+        let e = leftovers(dir.path()).unwrap_err().to_string();
+        assert!(e.contains("holds `config.toml`"), "{e}");
+        assert!(dir.path().join("config.toml").exists());
     }
 
     #[test]

@@ -180,8 +180,11 @@ pub(crate) trait Place: Send {
     /// [`Place::container`] started it).
     fn stop_container(&mut self, _id: u32) {}
 
-    /// The job didn't stop within its grace after a cancel.
-    fn kill(&self) -> impl Future<Output = ()> + Send;
+    /// The job didn't stop within its grace after a cancel (an executor
+    /// that kills what's left at the job's end anyway needs nothing more).
+    fn kill(&self) -> impl Future<Output = ()> + Send {
+        async {}
+    }
 
     /// The agent ended without its word: what is known of why.
     fn ended(&mut self) -> impl Future<Output = Failure> + Send;
