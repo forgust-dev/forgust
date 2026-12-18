@@ -149,6 +149,7 @@ function MrLink({ ctx, m }: { ctx: Ctx; m: S["MergeRequest"] }) {
 }
 
 export function NewMergeRequest({ ctx }: { ctx: Ctx }) {
+  const qc = useQueryClient();
   const nav = useNavigate();
   const [params] = useSearchParams();
   const branches = useBranches(ctx);
@@ -186,6 +187,8 @@ export function NewMergeRequest({ ctx }: { ctx: Ctx }) {
         remove_source_branch: removeSource,
         stack_on_iid: below ? below.iid : undefined,
       });
+      // the lists of open ones, the menu's count and what the Smart View's map says they may break
+      qc.invalidateQueries({ queryKey: ["mrs", ctx.p.id] });
       nav(`${ctx.web}/-/merge_requests/${m.iid}`);
     } catch (err) {
       setError(err);
