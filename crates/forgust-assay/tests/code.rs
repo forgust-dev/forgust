@@ -555,6 +555,88 @@ fn a_few_files_beside_gathered_projects_are_no_block() {
     assert_eq!(said(&map("sdk", &texts, &others.concat())), ["blobs (Code) sdk/storage/blobs: C++"]);
 }
 
+/// A CMake project named through a variable is named so (SKPokerEval's `project(${PROJECT_NAME})`),
+/// not after its first target, the one its tests run; a release of somebody's library copied in
+/// whole (`lib/gtest-1.7.0`) is no project of the repository.
+#[test]
+fn a_cmake_project_is_named_as_its_project_says() {
+    let texts = [
+        (
+            "CMakeLists.txt",
+            "set(PROJECT_NAME SKPokerEval)\nproject(${PROJECT_NAME})\nadd_subdirectory(src)\nenable_testing()\n\
+             add_subdirectory(lib/gtest-1.7.0)\nadd_executable(eval_tests tests/a.cpp)\nadd_test(NAME GTests COMMAND eval_tests)\n",
+        ),
+        ("lib/gtest-1.7.0/CMakeLists.txt", "project(gtest CXX C)\nadd_library(gtest src/gtest-all.cc)\n"),
+    ];
+    let others = [code(9, "h", &["src"]), code(3, "cpp", &["tests"]), code(30, "cc", &["lib/gtest-1.7.0/src"])];
+    assert_eq!(said(&map("poker", &texts, &others.concat())), ["SKPokerEval (Code) .: C++"]);
+}
+
+/// A Java module named for the version it is for (Paimon's `paimon-flink-1.17`) is the repository's
+/// own: only C and C++ copy a release in whole.
+#[test]
+fn a_module_for_a_version_is_ours() {
+    let texts = [
+        ("settings.gradle", "include ':paimon-flink-1.17', ':paimon-flink-1.18'\n"),
+        ("paimon-flink-1.17/build.gradle", ""),
+        ("paimon-flink-1.18/build.gradle", ""),
+    ];
+    let others = code(6, "java", &["paimon-flink-1.17/src", "paimon-flink-1.18/src"]);
+    assert_eq!(
+        said(&map("paimon", &texts, &others)),
+        ["paimon-flink-1.17 (Code) paimon-flink-1.17: Java", "paimon-flink-1.18 (Code) paimon-flink-1.18: Java"]
+    );
+}
+
+/// A library of headers only (redex's sparta) is in the language of the repository's sources: C++
+/// beside C++, C beside C. The headers of a Rust crate's C interface stay C.
+#[test]
+fn headers_alone_are_in_the_repositorys_language() {
+    let texts = [
+        ("CMakeLists.txt", "project(Redex CXX)\nadd_executable(redex main.cpp)\nadd_subdirectory(sparta)\n"),
+        ("sparta/CMakeLists.txt", "project(\"sparta\")\nadd_library(sparta INTERFACE)\n"),
+        ("capture/Cargo.toml", "[package]\nname = \"capture\"\n"),
+    ];
+    let others = [
+        code(20, "cpp", &["service", "libredex"]),
+        code(12, "h", &["sparta/include/sparta"]),
+        code(1, "rs", &["capture/src"]),
+        code(2, "h", &["capture/include"]),
+    ];
+    let redex = map("redex", &texts, &others.concat());
+    assert_eq!(said(&redex), ["capture (Rust) capture: Rust", "Redex (Code) .: C++", "sparta (Code) sparta: C++"]);
+    let capture = redex.blocks.iter().find(|b| b.name == "capture").unwrap();
+    let languages: Vec<(&str, usize)> = capture.languages.iter().map(|l| (l.name.as_str(), l.files)).collect();
+    assert_eq!(languages[..2], [("Rust", 1), ("C", 2)]);
+    let texts = [
+        ("CMakeLists.txt", "project(tiny C)\nadd_executable(tiny main.c)\nadd_subdirectory(hdr)\n"),
+        ("hdr/CMakeLists.txt", "project(hdr)\nadd_library(hdr INTERFACE)\n"),
+    ];
+    let others = [code(20, "c", &["src"]), code(12, "h", &["hdr/include"])];
+    assert_eq!(said(&map("tiny", &texts, &others.concat())), ["tiny (Code) .: C", "hdr (Code) hdr: C"]);
+}
+
+/// The checks a compiler runs on a module's code (an Error Prone plugin: NullAway) are none of its
+/// needs; a processor that writes code for it (nomulus's) is one, and so is a checker's code it calls.
+#[test]
+fn a_check_the_compiler_runs_is_no_need() {
+    let texts = [
+        ("settings.gradle", "include ':nullaway', ':plugin', ':processor', ':core'\n"),
+        ("nullaway/build.gradle", "dependencies {\n    compileOnly libs.error.prone.check.api\n}\n"),
+        (
+            "plugin/build.gradle",
+            "dependencies {\n    annotationProcessor project(\":nullaway\")\n    implementation project(\":core\")\n}\n",
+        ),
+        ("processor/build.gradle", "dependencies {\n    implementation deps['com.squareup:javapoet']\n}\n"),
+        (
+            "core/build.gradle.kts",
+            "dependencies {\n    annotationProcessor(project(\":processor\"))\n    kapt(project(\":nullaway\"))\n    compileOnly(project(\":nullaway\"))\n}\n",
+        ),
+    ];
+    let map = map("checks", &texts, &code(6, "java", &["nullaway/src", "plugin/src", "processor/src", "core/src"]));
+    assert_eq!(links(&map), ["core Uses nullaway", "core Uses processor", "plugin Uses core"]);
+}
+
 /// A module named setup.py in a package (pdm's `models`) is no manifest.
 #[test]
 fn a_module_named_setup_is_no_package() {

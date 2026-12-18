@@ -53,20 +53,46 @@ const HEADER: Family = ".h";
 /// make a block beside another's.
 const FEW: usize = 5;
 
+/// The languages whose headers are named `.h`; of two with as many sources, the later here wins.
+const WITH_HEADERS: [&str; 4] = ["Objective-C++", "Objective-C", "C++", "C"];
+
 /// What an extension two languages share stands for, by the other files of the repository: `.m` is
 /// Objective-C's or MATLAB's, `.fs` F#'s or a shader's, `.ts` TypeScript's or a translation of Qt's
-/// (`app_de.ts`, an XML file).
+/// (`app_de.ts`, an XML file), and the `.h` files of a library of headers only are in the
+/// language of the repository's sources.
 #[derive(Clone, Copy)]
 pub(crate) struct Shared {
     objective_c: bool,
     fsharp: bool,
     qt: bool,
+    headers: &'static str,
 }
 
 impl Shared {
     pub fn new(files: &[String]) -> Self {
         let any = |ends: &[&str]| files.iter().any(|f| ends.iter().any(|e| f.ends_with(e)));
-        Self { objective_c: any(&[".swift", ".h", ".mm", ".pbxproj"]), fsharp: any(&[".fsproj"]), qt: any(&[".pro", ".qrc", ".ui"]) }
+        let mut shared = Self {
+            objective_c: any(&[".swift", ".h", ".mm", ".pbxproj"]),
+            fsharp: any(&[".fsproj"]),
+            qt: any(&[".pro", ".qrc", ".ui"]),
+            headers: "C",
+        };
+        let mut sources: HashMap<&str, usize> = HashMap::new();
+        for l in files.iter().filter_map(|f| shared.language(f)).filter(|l| WITH_HEADERS.contains(l)) {
+            *sources.entry(l).or_default() += 1;
+        }
+        shared.headers = WITH_HEADERS.into_iter().max_by_key(|l| sources.get(l).copied().unwrap_or(0)).unwrap_or("C");
+        shared
+    }
+
+    /// The language of headers beside these sources: of the one there are the most of. With none,
+    /// a library of headers only (`alone`) is in the repository's, others are C (a Rust crate's C
+    /// interface).
+    fn headers(self, sources: impl Fn(&str) -> usize, alone: bool) -> &'static str {
+        if WITH_HEADERS.iter().all(|l| sources(l) == 0) {
+            return if alone { self.headers } else { "C" };
+        }
+        WITH_HEADERS.into_iter().max_by_key(|l| sources(l)).unwrap_or("C")
     }
 
     fn language(self, path: &str) -> Option<&'static str> {
@@ -224,8 +250,9 @@ pub(crate) fn languages(files: &[&str], b: &Block, shared: Shared) -> Vec<Langua
     }
     for languages in [&mut code, &mut others] {
         let Some(n) = languages.remove(HEADER) else { continue };
-        let sources = |l: &&str| languages.get(*l).copied().unwrap_or(0);
-        let of = ["Objective-C++", "Objective-C", "C++", "C"].into_iter().max_by_key(sources).unwrap_or("C");
+        // headers with no other code beside them are a library of headers only
+        let alone = !languages.keys().any(|l| lang::family(l).is_some());
+        let of = shared.headers(|l| languages.get(l).copied().unwrap_or(0), alone);
         *languages.entry(of).or_insert(0) += n;
     }
     let most = |languages: &HashMap<&'static str, usize>| {

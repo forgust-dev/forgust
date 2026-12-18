@@ -4,7 +4,8 @@
 //! it, which keeps the folders its language fills ([`super::code`]). One that only gathers others
 //! (a Maven parent, the root of a Gradle build, qmake's `subdirs`, a CMakeLists.txt that only adds
 //! folders) is a block only when code of its own is there. A project in others' code
-//! (`third_party/`, `external/`…) or in what builds the build (Gradle's `buildSrc/`) is none.
+//! (`third_party/`, `external/`…, a release of C or C++ copied in whole: `lib/gtest-1.7.0/`) or in
+//! what builds the build (Gradle's `buildSrc/`) is none.
 
 use std::collections::BTreeMap;
 use std::sync::LazyLock;
@@ -49,6 +50,16 @@ fn ours(dir: &str) -> bool {
         NOT_OURS.contains(&lower.as_str()) || lower.strip_prefix("deps").is_some_and(|rest| rest.starts_with(['_', '-']))
     };
     dir == "." || !dir.split('/').any(|s| s.starts_with('.') || others(s))
+}
+
+/// Whether a build file of C or C++ is in a release of somebody's copied in whole, as its archive
+/// names its folder (`lib/gtest-1.7.0`). A module of Java's or .NET's may be named for the version
+/// it is for (`paimon-flink-1.17`): those are the repository's.
+fn released(path: &str) -> bool {
+    static RELEASE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^[A-Za-z][\w.+-]*?[-_]v?\d+(\.\d+)+$").expect("a valid pattern"));
+    let name = file_name(path);
+    let native = matches!(name, "CMakeLists.txt" | "vcpkg.json") || name.ends_with(".pro") || name.ends_with(".vcxproj");
+    native && dir_of(path).split('/').any(|s| RELEASE.is_match(s))
 }
 
 /// Whether a folder is in a platform's folder of a Flutter, React Native or Capacitor app.
@@ -178,7 +189,7 @@ pub(super) fn detect(cx: &mut Ctx) {
         .filter(|f| {
             reads(f) && {
                 let dir = dir_of(f);
-                ours(&dir) && !shell(cx, &dir)
+                ours(&dir) && !released(f) && !shell(cx, &dir)
             }
         })
         .cloned()
@@ -295,14 +306,23 @@ fn maven(found: &mut Found, path: &str, dir: &str, text: &str) -> Result<(), Str
 fn gradle_build(cx: &Ctx, found: &mut Found, path: &str, dir: &str, text: &str) {
     static USES: LazyLock<Regex> =
         LazyLock::new(|| Regex::new(r#"\bproject\s*\(\s*(?:path\s*[:=]\s*)?["'](:[^"']*)["']"#).expect("a valid pattern"));
+    // what checks of code the compiler runs are written with: Error Prone's API (NullAway)
+    static CHECKS: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)error[_.-]?prone[_.-]?check[_.-]?api").expect("a valid pattern"));
     // the build's root: the folder of its settings
     let settings = |d: &str| ["settings.gradle", "settings.gradle.kts"].iter().any(|s| cx.exists(&join(d, s)));
     let root = above(dir).find(|d| settings(d)).unwrap_or(".").to_string();
+    let checks =
+        |d: &str| ["build.gradle", "build.gradle.kts"].iter().any(|b| cx.texts.get(&join(d, b)).is_some_and(|t| CHECKS.is_match(t)));
     let text = without_comments(text);
     let uses: Vec<String> = USES
         .captures_iter(&text)
-        .filter(|c| c.get(0).is_some_and(|m| !of_tests(&text, m.start())))
-        .map(|c| join(&root, &c[1].trim_start_matches(':').replace(':', "/")))
+        .filter_map(|c| {
+            let at = c.get(0)?.start();
+            let to = join(&root, &c[1].trim_start_matches(':').replace(':', "/"));
+            // checks the compiler runs on this code (an Error Prone plugin) are none of its needs; a
+            // processor that writes code for it is one
+            (!of_tests(&text, at) && !(processor(&text, at) && checks(&to))).then_some(to)
+        })
         .collect();
     found.name(Name::Folder(dir.to_string()), dir, JAVA);
     let p = found.at(dir, JAVA, path);
@@ -331,7 +351,6 @@ fn gradle_settings(found: &mut Found, path: &str, dir: &str, text: &str) {
 fn of_tests(text: &str, at: usize) -> bool {
     static TESTS: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(^|[^A-Za-z])(test|jmh|bench)|Test|Jmh|Bench").expect("a valid pattern"));
     let before = &text[..at];
-    let configuration = before.trim_end_matches(['(', ' ', '\t']).rsplit(|c: char| !(c.is_alphanumeric() || c == '_')).next();
     let mut blocks: Vec<bool> = Vec::new();
     let mut start = 0;
     for (i, c) in before.char_indices() {
@@ -348,7 +367,20 @@ fn of_tests(text: &str, at: usize) -> bool {
             _ => {}
         }
     }
-    configuration.is_some_and(|c| TESTS.is_match(c)) || blocks.contains(&true)
+    configuration(text, at).is_some_and(|c| TESTS.is_match(c)) || blocks.contains(&true)
+}
+
+/// Whether the dependency at `at` of a Gradle build is one the compiler runs on its code, an
+/// annotation processor (`annotationProcessor`, `kapt`, `ksp`), not code it calls.
+fn processor(text: &str, at: usize) -> bool {
+    configuration(text, at)
+        .is_some_and(|c| c.to_ascii_lowercase().ends_with("annotationprocessor") || c.starts_with("kapt") || c.starts_with("ksp"))
+}
+
+/// The configuration of the dependency at `at` of a Gradle build (`testImplementation` of
+/// `testImplementation(project(":kit"))`).
+fn configuration(text: &str, at: usize) -> Option<&str> {
+    text[..at].trim_end_matches(['(', ' ', '\t']).rsplit(|c: char| !(c.is_alphanumeric() || c == '_')).next()
 }
 
 /// Groovy's and Kotlin's comments taken out.
@@ -409,22 +441,32 @@ fn vcpkg(found: &mut Found, path: &str, dir: &str, text: &str) -> Result<(), Str
 }
 
 /// CMake: a CMakeLists.txt that adds a target builds code, one that only adds folders gathers them;
-/// one that does neither is part of the one above (`target_sources`).
+/// one that does neither is part of the one above (`target_sources`). It is named by its project,
+/// else by its first target.
 fn cmake(found: &mut Found, path: &str, dir: &str, text: &str) {
     let commands = cmake_commands(text);
-    let adds = |c: &str| c.ends_with("add_executable") || c.ends_with("add_library") || c.ends_with("_add_module");
-    let targets: Vec<&str> = (commands.iter())
-        .filter(|(c, args)| adds(c) && !args.iter().any(|a| a == "IMPORTED" || a == "ALIAS"))
-        .filter_map(|(_, args)| args.first().map(String::as_str))
-        .collect();
+    // a name given through a variable: `set(PROJECT_NAME SKPokerEval)`, `project(${PROJECT_NAME})`
+    let mut values: BTreeMap<&str, &str> = BTreeMap::new();
+    for (_, args) in commands.iter().filter(|(c, args)| c == "set" && args.len() == 2) {
+        values.insert(&args[0], &args[1]);
+    }
     let project = commands.iter().find(|(c, _)| c == "project").map(|(_, args)| args);
+    let named = project.and_then(|a| a.first()).map(|n| filled(n, &values));
+    if let Some(n) = named.as_deref().and_then(literal) {
+        values.entry("PROJECT_NAME").or_insert(n);
+    }
+    let adds = |c: &str| c.ends_with("add_executable") || c.ends_with("add_library") || c.ends_with("_add_module");
+    let targets: Vec<String> = (commands.iter())
+        .filter(|(c, args)| adds(c) && !args.iter().any(|a| a == "IMPORTED" || a == "ALIAS"))
+        .filter_map(|(_, args)| args.first().map(|t| filled(t, &values)))
+        .collect();
     let subdirectories = commands.iter().any(|(c, _)| c == "add_subdirectory");
     if targets.is_empty() && project.is_none() && !subdirectories {
         return;
     }
     let p = found.at(dir, NATIVE, path);
-    p.named(1, project.and_then(|a| a.first()).map(String::as_str));
-    p.named(2, targets.iter().copied().find(|t| literal(t).is_some()));
+    p.named(1, named.as_deref());
+    p.named(2, targets.iter().find(|t| literal(t).is_some()).map(String::as_str));
     let description = project.and_then(|a| a.iter().position(|x| x == "DESCRIPTION").and_then(|i| a.get(i + 1)));
     p.describe(description.map(String::as_str));
     if targets.is_empty() {
@@ -432,6 +474,20 @@ fn cmake(found: &mut Found, path: &str, dir: &str, text: &str) {
     } else {
         p.builds = true;
     }
+}
+
+/// A CMake argument with the variables `set` gives a value filled in (`${PROJECT_NAME}`); one
+/// with others left as they are, which then name nothing ([`literal`]).
+fn filled(arg: &str, values: &BTreeMap<&str, &str>) -> String {
+    let mut s = arg.to_string();
+    // a value made of another (`set(LIB ${NAME}_core)`) is filled in a second time
+    for _ in 0..3 {
+        if !s.contains("${") {
+            break;
+        }
+        s = values.iter().fold(s, |s, (k, v)| s.replace(&format!("${{{k}}}"), v));
+    }
+    s
 }
 
 /// qmake: a `.pro` file builds an application or a library (its `TARGET`), or gathers others
@@ -712,5 +768,27 @@ mod tests {
         assert!(!ours("libs/External/json"));
         assert!(!ours("buildSrc"));
         assert!(!ours(".github/actions/x"));
+    }
+
+    #[test]
+    fn a_release_copied_in_is_others() {
+        assert!(released("lib/gtest-1.7.0/CMakeLists.txt"));
+        assert!(released("third/googletest-release-1.12.1/googlemock/CMakeLists.txt"));
+        assert!(released("libs/zlib-1.3.1/vcpkg.json"));
+        assert!(!released("modules/api-v2/CMakeLists.txt"));
+        assert!(!released("bindings/net8.0/CMakeLists.txt"));
+        assert!(!released("python3.12/CMakeLists.txt"));
+        // a Java or .NET module named for the version it is for is the repository's own
+        assert!(!released("paimon-flink/paimon-flink-1.17/pom.xml"));
+        assert!(!released("fabric-1.20.2/build.gradle"));
+        assert!(!released("adapter-1.20.2/Adapter.csproj"));
+    }
+
+    #[test]
+    fn a_cmake_name_is_filled_in() {
+        let values = BTreeMap::from([("PROJECT_NAME", "SKPokerEval"), ("LIB", "${PROJECT_NAME}_core")]);
+        assert_eq!(filled("${PROJECT_NAME}", &values), "SKPokerEval");
+        assert_eq!(filled("${LIB}", &values), "SKPokerEval_core");
+        assert_eq!(filled("${CMAKE_PROJECT_NAME}", &values), "${CMAKE_PROJECT_NAME}");
     }
 }
