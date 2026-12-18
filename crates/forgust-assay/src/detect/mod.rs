@@ -341,7 +341,9 @@ pub(crate) fn join(dir: &str, rel: &str) -> String {
 
 /// A manifest's description, unless it says nothing.
 pub(crate) fn described(s: Option<&str>) -> Option<String> {
-    s.map(str::trim).filter(|s| !s.is_empty()).map(str::to_string)
+    // what a generator writes in its template, for the project to say what it is
+    const PLACEHOLDERS: [&str; 3] = ["Add your description here", "Default template for PDM package", "Demo project for Spring Boot"];
+    s.map(str::trim).filter(|s| !s.is_empty() && !PLACEHOLDERS.iter().any(|p| s.eq_ignore_ascii_case(p))).map(str::to_string)
 }
 
 /// The name of an image reference, without its registry, owner, tag or digest

@@ -210,8 +210,11 @@ fn reads_forgusts_workflows() {
         "workflows",
         &[
             ("Cargo.toml", "[workspace]\nmembers = [\"crates/*\"]\n\n[package]\nname = \"shop\"\n"),
+            ("src/main.rs", ""),
             ("crates/api/Cargo.toml", "[package]\nname = \"api\"\n"),
+            ("crates/api/src/lib.rs", ""),
             ("crates/core/Cargo.toml", "[package]\nname = \"core\"\n"),
+            ("crates/core/src/lib.rs", ""),
             ("web/package.json", "{\"name\": \"web\"}\n"),
             (
                 ".forgust/workflows/ci.yml",
@@ -501,9 +504,12 @@ fn a_package_at_the_top_of_its_own_pnpm_workspace_is_a_block() {
 fn reads_descriptions() {
     let files: &[(&str, &str)] = &[
         ("api/Cargo.toml", "[package]\nname = \"api\"\ndescription = \"  The HTTP API  \"\n"),
+        ("api/src/lib.rs", ""),
         ("web/package.json", r#"{"name": "web", "description": "The shop"}"#),
         ("py/pyproject.toml", "[project]\nname = \"py\"\ndescription = \"Search\"\n"),
+        ("py/search.py", ""),
         ("go/go.mod", "module example.com/worker\n"),
+        ("go/main.go", "package main\n"),
         ("Dockerfile", "FROM alpine\nLABEL org.opencontainers.image.description=\"The image we ship\"\n"),
         ("compose.yml", "services:\n  db:\n    image: postgres:17\n"),
         (
@@ -538,6 +544,7 @@ fn reads_descriptions() {
 fn guesses_roles() {
     let files: &[(&str, &str)] = &[
         ("rs/Cargo.toml", "[package]\nname = \"front\"\n\n[dependencies]\nleptos = \"0.8\"\n"),
+        ("rs/src/main.rs", ""),
         ("app/package.json", r#"{"name": "app", "dependencies": {"react": "19"}}"#),
         ("lib/package.json", r#"{"name": "lib", "exports": "./index.js"}"#),
         ("tool/package.json", r#"{"name": "tool", "private": true, "scripts": {"gen": "node gen.js"}}"#),
@@ -545,10 +552,15 @@ fn guesses_roles() {
         ("py/app/pyproject.toml", "[project]\nname = \"pyapp\"\ndependencies = [\"pandas\"]\n"),
         ("py/cli/pyproject.toml", "[project]\nname = \"pycli\"\n\n[project.scripts]\npycli = \"pycli:main\"\n"),
         ("py/lib/pyproject.toml", "[project]\nname = \"pylib\"\n\n[build-system]\nrequires = [\"hatchling\"]\n"),
+        ("py/api/main.py", ""),
+        ("py/app/app.py", ""),
+        ("py/cli/pycli.py", ""),
+        ("py/lib/pylib.py", ""),
         (
             "go/api/go.mod",
             "module example.com/goapi\n\nrequire (\n\tgithub.com/labstack/echo/v4 v4.12.0\n\tgithub.com/spf13/cobra v1.8.0 // indirect\n)\n",
         ),
+        ("go/api/main.go", "package main\n"),
         ("go/cli/go.mod", "module example.com/gocli\n"),
         ("go/cli/cmd/gocli/main.go", "package main\n"),
         ("go/lib/go.mod", "module example.com/golib\n\nrequire github.com/spf13/cobra v1.8.0 // indirect\n"),

@@ -738,6 +738,77 @@ fn scripts_alone_make_a_block() {
     assert_eq!(map.blocks[0].language.as_deref(), Some("VBScript"));
 }
 
+/// A manifest with nothing of its language around it but itself is no part: a recipe's setup.py
+/// among the recipes of a thousand packages (arch4edu), the projects of Visual C++ in the folders
+/// of the scripts that build the sources of another one (Chromium-Gost). A crate of tests and a
+/// package of styles are parts still.
+#[test]
+fn a_manifest_alone_is_no_part() {
+    let texts = [("x86_64/python-theme/setup.py", "from setuptools import setup\nsetup(name='theme')\n")];
+    let recipes = (0..40).flat_map(|i| [format!("x86_64/pkg{i}/PKGBUILD"), format!("any/lib{i}/PKGBUILD")]);
+    let others: Vec<String> = recipes.chain(["x86_64/python-theme/PKGBUILD", "x86_64/python-theme/Makefile"].map(String::from)).collect();
+    assert_eq!(said(&map("arch4edu", &texts, &others)), Vec::<String>::new());
+
+    let project = r#"<Project><ItemGroup><ClCompile Include="..\src\gostssl.cpp" /></ItemGroup></Project>"#;
+    let texts = [("build_windows/gostssl.vcxproj", project), ("build_linux/gostssl.vcxproj", project)];
+    let others = [
+        code(13, "bat", &["build_windows"]),
+        code(7, "sh", &["build_linux"]),
+        code(45, "patch", &["extra"]),
+        vec!["src/gostssl.cpp".to_string()],
+    ];
+    assert_eq!(said(&map("Chromium-Gost", &texts, &others.concat())), Vec::<String>::new());
+
+    let texts = [
+        ("Cargo.toml", "[package]\nname = \"shop\"\n"),
+        ("e2e/Cargo.toml", "[package]\nname = \"e2e\"\n"),
+        ("theme/package.json", r#"{"name": "@shop/theme"}"#),
+    ];
+    let others = [code(20, "rs", &["src"]), code(6, "rs", &["e2e/tests"]), code(8, "scss", &["theme/scss"])];
+    assert_eq!(
+        said(&map("shop", &texts, &others.concat())),
+        ["shop (Rust) .: Rust", "e2e (Rust) e2e: Rust", "@shop/theme (Node) theme: SCSS"]
+    );
+
+    // a module of Java's whose code its build writes (from protobuf), and one of .NET's that
+    // compiles another folder's sources (MvvmCross's platforms): parts still
+    let texts = [
+        ("pom.xml", "<project><artifactId>shop</artifactId><packaging>pom</packaging><modules><module>api</module></modules></project>"),
+        ("api/pom.xml", "<project><artifactId>shop-api</artifactId></project>"),
+        ("Wpf/Shop.Wpf.csproj", r#"<Project><ItemGroup><Compile Include="..\Shop\Platforms\Wpf\**\*.cs" /></ItemGroup></Project>"#),
+        ("Shop/Shop.csproj", "<Project></Project>"),
+    ];
+    let others = [code(12, "proto", &["api/src/main/proto"]), code(30, "cs", &["Shop", "Shop/Platforms/Wpf"])];
+    let names: Vec<String> = map("shop", &texts, &others.concat()).blocks.iter().map(|b| b.name.clone()).collect();
+    assert!(names.contains(&"shop-api".to_string()) && names.contains(&"Shop.Wpf".to_string()), "{names:?}");
+}
+
+/// Headers beside the sources of CUDA alone are CUDA's: tsne-cuda's kernels are no C. Beside
+/// those of C++ too, they are C++'s.
+#[test]
+fn headers_beside_cuda_are_its() {
+    let texts = [("CMakeLists.txt", "project(tsnecuda LANGUAGES CXX CUDA)\nadd_library(tsnecuda src/kernels/f0.cu)\n")];
+    let others = [code(18, "cu", &["src/kernels"]), code(24, "h", &["src/include"]), code(2, "cuh", &["src/util"])];
+    let tsne = map("tsne-cuda", &texts, &others.concat());
+    assert_eq!(said(&tsne), ["tsnecuda (Code) .: Cuda"]);
+    assert_eq!(tsne.blocks[0].language.as_deref(), Some("Cuda"));
+    let others = [code(18, "cu", &["src/kernels"]), code(10, "cpp", &["src"]), code(24, "h", &["src/include"])];
+    let deploy = map("deploy", &texts, &others.concat());
+    let languages: Vec<(&str, usize)> = deploy.blocks[0].languages.iter().map(|l| (l.name.as_str(), l.files)).collect();
+    assert_eq!(languages, [("C++", 34), ("Cuda", 18)]);
+}
+
+/// What a generator writes for the project to say what it is (uv's "Add your description here")
+/// says nothing of it.
+#[test]
+fn a_templates_description_is_none() {
+    let texts =
+        [("pyproject.toml", "[project]\nname = \"tools\"\ndescription = \"Add your description here\"\n"), ("tools/__init__.py", "")];
+    let map = map("tools", &texts, &code(6, "py", &["tools"]));
+    assert_eq!(said(&map), ["tools (Python) .: Python"]);
+    assert_eq!(map.blocks[0].description, None);
+}
+
 /// A forge keeps the maps it made, and makes them again when the engine's number goes up
 /// ([`forgust_assay::ENGINE`]): when this one changes, the number goes up with it.
 #[test]
@@ -771,7 +842,7 @@ fn another_map_needs_another_engine() {
     let blocks = map.blocks.iter().map(|b| format!("{} {:?} {}", b.id, b.kind, b.roots.join(" ")));
     let told: Vec<String> = [format!("engine {}", forgust_assay::ENGINE)].into_iter().chain(blocks).chain(links(&map)).collect();
     let made = [
-        "engine 4",
+        "engine 5",
         "queue Rust queue",
         "worker Rust worker",
         "shop Node web_src package.json",

@@ -55,7 +55,7 @@ pub const DAYS: u32 = 365;
 
 /// Raised when the same commit is no longer mapped the same way (other blocks, names or links):
 /// a forge then makes again the maps and the histories an older engine left it.
-pub const ENGINE: i32 = 4;
+pub const ENGINE: i32 = 5;
 
 #[derive(Debug, Clone)]
 pub struct Options {

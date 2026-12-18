@@ -1290,7 +1290,9 @@ async fn each_block_has_its_jobs_last_run(pool: sqlx::PgPool) {
     };
     write("Cargo.toml", "[workspace]\nmembers = [\"crates/*\"]\n");
     write("crates/api/Cargo.toml", "[package]\nname = \"api\"\n");
+    write("crates/api/src/main.rs", "fn main() {}\n");
     write("crates/core/Cargo.toml", "[package]\nname = \"core\"\n");
+    write("crates/core/src/lib.rs", "\n");
     write("web/package.json", "{\"name\": \"web\"}\n");
     write(".forgust/workflows/ci.yml", &ci("stable, beta"));
     write(".forgust/workflows/api.yml", api);
