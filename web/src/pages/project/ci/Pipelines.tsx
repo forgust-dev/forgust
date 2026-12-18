@@ -11,7 +11,7 @@ import { useConfirmRun } from "../decisions";
 import { BrokenCard, brokenBy } from "../broken";
 import type { Ctx } from "../Project";
 import { PipelineTests } from "./Tests";
-import { MiniPipeline, RETRYABLE, StatusBadge, StatusIcon, duration, isActive } from "./Status";
+import { Lasted, MiniPipeline, RETRYABLE, StatusBadge, StatusIcon, isActive } from "./Status";
 import { DecideCard } from "../../../components/decide";
 import { useBranches, useTags } from "../Code";
 import { usePageTitle } from "../../../shell/title";
@@ -44,7 +44,7 @@ export function PipelineRow({ ctx, p }: { ctx: Ctx; p: S["PipelineSummary"] }) {
         <StatusBadge status={p.status} to={to} />
         {p.duration != null && (
           <span className="row-meta">
-            <Timer size={12} /> {duration(p.duration)}
+            <Timer size={12} /> <Lasted of={p} />
           </span>
         )}
       </div>
@@ -310,7 +310,7 @@ type Edge = { from: string; to: string; d: string };
 /** The lines from each job to the jobs that wait for it, drawn behind the cards:
  *  quiet, until a hovered job lights its own and dims the rest. */
 function GraphEdges({ graph, jobs, focus }: { graph: HTMLDivElement | null; jobs: S["JobDto"][]; focus?: string }) {
-  const [geo, setGeo] = useState<{ w: number; h: number; edges: Edge[] }>();
+  const [lines, setLines] = useState<Edge[]>();
   // the lines move only when the jobs or what they wait for do, not with a status
   const shape = jobs.map((j) => `${j.name}:${j.depth}:${j.needs.join(",")}`).join("|");
   // the graph comes as state, not a ref: a child's effects run before its parent's ref is set
@@ -319,7 +319,7 @@ function GraphEdges({ graph, jobs, focus }: { graph: HTMLDivElement | null; jobs
     if (!el) return;
     const measure = () => {
       // stacked on a phone: the cards follow each other, a line would only cross them
-      if (getComputedStyle(el).flexDirection === "column") return setGeo(undefined);
+      if (getComputedStyle(el).flexDirection === "column") return setLines(undefined);
       const box = el.getBoundingClientRect();
       const ox = el.scrollLeft - box.left - el.clientLeft;
       const oy = el.scrollTop - box.top - el.clientTop;
@@ -349,7 +349,7 @@ function GraphEdges({ graph, jobs, focus }: { graph: HTMLDivElement | null; jobs
           edges.push({ from: u, to: j.name, d });
         }
       }
-      setGeo({ w: el.scrollWidth, h: el.scrollHeight, edges });
+      setLines(edges);
     };
     measure();
     const ro = new ResizeObserver(measure);
@@ -357,12 +357,12 @@ function GraphEdges({ graph, jobs, focus }: { graph: HTMLDivElement | null; jobs
     el.querySelectorAll(".column-col").forEach((c) => ro.observe(c));
     return () => ro.disconnect();
   }, [graph, shape]);
-  if (!geo) return null;
+  if (!lines) return null;
   const rel = (e: Edge) => (!focus ? "" : e.to === focus ? "up" : e.from === focus ? "down" : "dim");
   // the lit lines last, over the others
-  const edges = focus ? [...geo.edges].sort((a, b) => Number(rel(a) !== "dim") - Number(rel(b) !== "dim")) : geo.edges;
+  const edges = focus ? [...lines].sort((a, b) => Number(rel(a) !== "dim") - Number(rel(b) !== "dim")) : lines;
   return (
-    <svg className="graph-edges" width={geo.w} height={geo.h} aria-hidden="true">
+    <svg className="graph-edges" aria-hidden="true">
       {edges.map((e) => (
         <path key={`${e.from}>${e.to}`} d={e.d} className={rel(e)} />
       ))}
@@ -471,8 +471,8 @@ export function PipelineHeader({ ctx, p, tab }: { ctx: Ctx; p: S["PipelineDetail
           )}
           <div>
             <dt>Duration</dt>
-            <dd className="mono">
-              <Timer size={12} /> {p.duration != null ? duration(p.duration) : "—"}
+            <dd className="mono timed">
+              <Timer size={12} /> {p.duration != null ? <Lasted of={p} /> : "—"}
             </dd>
           </div>
           <div className="grow">
@@ -609,7 +609,11 @@ export function JobCard({ ctx, j, canRun, rel, onHover }: { ctx: Ctx; j: S["JobD
                 {j.environment.name}
               </span>
             )}
-            {j.duration != null && j.status !== "running" && <span className="faint mono">{duration(j.duration)}</span>}
+            {j.duration != null && (
+              <span className="faint mono">
+                <Lasted of={j} />
+              </span>
+            )}
           </div>
       </div>
       {action}

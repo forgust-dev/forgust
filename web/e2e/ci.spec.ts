@@ -24,6 +24,24 @@ test("pipelines list, graph and a job log with sections", async ({ page }) => {
   await expect(page.locator(".log-line", { hasText: "Job succeeded" })).toBeVisible();
 });
 
+test("what runs counts its time by itself", async ({ page }) => {
+  // the last one on main, as if it had started 83 seconds ago; the answer itself never changes
+  const started_at = new Date(Date.now() - 83_000).toISOString();
+  const running = { status: "running", started_at, finished_at: null, duration: 83 };
+  await page.route(/\/api\/v1\/projects\/\d+\/pipelines\/\d+$/, async (route) => {
+    const response = await route.fetch();
+    const p = await response.json();
+    await route.fulfill({ response, json: { ...p, ...running, jobs: p.jobs.map((j: { name: string }) => (j.name === "build" ? { ...j, ...running } : j)) } });
+  });
+  await page.goto(`${P}/-/pipelines`);
+  await page.locator(".pipeline-row").filter({ hasText: "main" }).last().locator(".status-badge").click();
+  const took = page.locator(".facts-bar > div", { has: page.locator("dt", { hasText: /^Duration$/ }) }).locator("dd");
+  await expect(took).toHaveText(/1m (2[3-9]|[3-5]\d)s$/);
+  const first = await took.innerText();
+  await expect(took).not.toHaveText(first);
+  await expect(page.locator(".job-card", { hasText: "build" })).toContainText(/1m \d+s/);
+});
+
 test("a pipeline leads to its merge request, a job sits under its pipeline", async ({ page }) => {
   await page.goto(`${P}/-/pipelines`);
   const row = page.locator(".pipeline-row").filter({ has: page.getByRole("link", { name: SEED.feature, exact: true }) });

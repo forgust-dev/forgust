@@ -10,7 +10,7 @@ import { useAct } from "../../../shell/toast";
 import { usePref } from "../../../shell/theme";
 import type { Ctx } from "../Project";
 import { LogParser, sectionDuration, type LogLine, type Span } from "./log";
-import { RETRYABLE, StatusBadge, StatusIcon, duration, isActive } from "./Status";
+import { Lasted, RETRYABLE, StatusBadge, StatusIcon, duration, isActive } from "./Status";
 import { PHASE } from "./phases";
 import { PipelineHeader, pipelineQuery, usePipeline } from "./Pipelines";
 import { useConfirmRun } from "../decisions";
@@ -344,18 +344,21 @@ function JobList({ ctx, p, current }: { ctx: Ctx; p: S["PipelineDetail"]; curren
       {p.columns.map((depth) => {
         const jobs = live.filter((j) => j.depth === depth);
         if (!jobs.length) return null;
-        const secs = jobs.reduce((t, j) => t + (j.duration ?? 0), 0);
         return (
           <div key={depth} className="job-list-column">
             <div className="job-list-head">
               <span />
-              {secs > 0 && <span className="mono">{duration(secs)}</span>}
+              {jobs.some((j) => j.duration) && (
+                <span className="mono">
+                  <Lasted of={jobs} />
+                </span>
+              )}
             </div>
             {jobs.map((j) => (
               <Link key={j.id} to={`${ctx.web}/-/jobs/${j.id}`} className={`job-list-item ${j.id === current ? "active" : ""}`} aria-current={j.id === current ? "page" : undefined}>
                 <StatusIcon status={j.status} allowFailure={j.allow_failure} size={14} />
                 <span className="grow ellipsis">{j.name}</span>
-                <span className="mono faint small">{j.status === "manual" ? "manual" : j.duration != null ? duration(j.duration) : ""}</span>
+                <span className="mono faint small">{j.status === "manual" ? "manual" : j.duration != null && <Lasted of={j} />}</span>
               </Link>
             ))}
           </div>
@@ -472,13 +475,18 @@ export function JobPage({ ctx, jobId }: { ctx: Ctx; jobId: number }) {
                   {j.duration != null && (
                     <div>
                       <dt>Duration</dt>
-                      <dd>{duration(j.duration)}</dd>
+                      <dd className="timed">
+                        <Lasted of={j} />
+                      </dd>
                     </div>
                   )}
                   {j.queued_duration != null && (
                     <div>
                       <dt>Queued</dt>
-                      <dd>{duration(j.queued_duration)}</dd>
+                      {/* until a runner takes it, the wait counts as a job does */}
+                      <dd className="timed">
+                        <Lasted of={{ status: j.started_at ? "" : j.status, started_at: j.queued_at, duration: j.queued_duration }} />
+                      </dd>
                     </div>
                   )}
                   {j.finished_at && (

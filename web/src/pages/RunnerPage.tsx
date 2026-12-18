@@ -7,7 +7,7 @@ import { Empty, ListHead, Q, Section } from "../components/ui";
 import { span } from "../components/numbers";
 import { EditRunnerDialog, MachineLine, RegisterHelp, RUNNER_REFRESH, RunnerStatus, slotsOf, useRunnerActions } from "./project/ci/Runners";
 import { FormDialog } from "../components/FormDialog";
-import { StatusBadge, duration, isActive } from "./project/ci/Status";
+import { Lasted, StatusBadge, isActive } from "./project/ci/Status";
 
 // One runner (who may manage it): its settings, its machines, the jobs it ran.
 
@@ -91,10 +91,13 @@ export function RunnerPage() {
                 <dt>Maximum timeout</dt>
                 <dd>{r.maximum_timeout_secs ? span(r.maximum_timeout_secs) : "none"}</dd>
               </div>
-              <div>
-                <dt>Token</dt>
-                <dd className="mono">…{r.token_last4}</dd>
-              </div>
+              {/* none once spent: its machine has a key */}
+              {r.token_last4 && (
+                <div>
+                  <dt>Token</dt>
+                  <dd className="mono">…{r.token_last4}</dd>
+                </div>
+              )}
             </dl>
             <Section title="Machine" description="The machine that runs this runner.">
               {!r.machine ? (
@@ -134,7 +137,7 @@ function RunnerJobs({ id }: { id: number }) {
             <div className="list">
               {jobs.map((j) => {
                 const web = `/${j.project_path}/-`;
-                const secs = j.started_at ? ((j.finished_at ? Date.parse(j.finished_at) : Date.now()) - Date.parse(j.started_at)) / 1000 : null;
+                const ran = j.started_at && j.finished_at ? (Date.parse(j.finished_at) - Date.parse(j.started_at)) / 1000 : null;
                 return (
                   <div className="item" key={j.id}>
                     <StatusBadge status={j.status} to={`${web}/jobs/${j.id}`} />
@@ -148,7 +151,7 @@ function RunnerJobs({ id }: { id: number }) {
                       </span>
                     </div>
                     <span className="small muted" style={{ textAlign: "right" }}>
-                      {secs != null && duration(secs)}
+                      {(ran != null || (j.started_at && isActive(j.status))) && <Lasted of={{ ...j, duration: ran }} />}
                       <br />
                       {timeAgo(j.finished_at ?? j.started_at ?? j.created_at)}
                     </span>

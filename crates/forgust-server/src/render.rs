@@ -4,7 +4,7 @@
 use std::sync::Arc;
 
 use ammonia::UrlRelative;
-use syntect::highlighting::ThemeSet;
+use syntect::highlighting::{FontStyle, Theme, ThemeSet};
 use syntect::html::{ClassStyle, ClassedHTMLGenerator, css_for_theme_with_class_style};
 use syntect::parsing::{SyntaxReference, SyntaxSet};
 
@@ -53,12 +53,26 @@ fn scope_css(css: &str, prefix: &str) -> String {
     out
 }
 
+/// Italics only where the text itself asks for them (Markdown's emphasis). The light theme slants
+/// comments too and the dark one does not: the same code changed its look with the theme.
+fn upright(mut theme: Theme) -> Theme {
+    for item in &mut theme.scopes {
+        let emphasis = item.scope.selectors.iter().flat_map(|s| &s.path.scopes).any(|s| s.build_string().starts_with("markup.italic"));
+        if let Some(style) = item.style.font_style.as_mut().filter(|_| !emphasis) {
+            style.remove(FontStyle::ITALIC);
+        }
+    }
+    theme
+}
+
 impl Highlighter {
     pub fn new() -> Self {
         let syntaxes = SyntaxSet::load_defaults_newlines();
-        let themes = ThemeSet::load_defaults();
-        let light = css_for_theme_with_class_style(&themes.themes["InspiredGitHub"], CLASS_STYLE).unwrap_or_default();
-        let dark = css_for_theme_with_class_style(&themes.themes["base16-ocean.dark"], CLASS_STYLE).unwrap_or_default();
+        let mut themes = ThemeSet::load_defaults().themes;
+        let mut css_of =
+            |name| themes.remove(name).and_then(|t| css_for_theme_with_class_style(&upright(t), CLASS_STYLE).ok()).unwrap_or_default();
+        let light = css_of("InspiredGitHub");
+        let dark = css_of("base16-ocean.dark");
         // Each theme applies only in its color scheme: the one the user
         // picked, or the system's. Scoping every selector (not only the first
         // of a list) keeps a more specific rule of one theme from winning in
@@ -783,6 +797,17 @@ mod tests {
         assert_eq!(lines[1].matches("<span").count(), lines[1].matches("</span>").count());
         assert_eq!(lines[2].matches("<span").count(), lines[2].matches("</span>").count());
         assert_eq!(h.language("x.rs", ""), "Rust");
+    }
+
+    #[test]
+    fn only_markdown_emphasis_is_in_italics() {
+        // in the light theme as in the dark one: comments are upright in both
+        let h = Highlighter::new();
+        let italics: Vec<&str> = h.css().split_inclusive('}').filter(|rule| rule.contains("italic;")).collect();
+        for theme in ["data-theme=light]", "data-theme=dark]"] {
+            assert!(italics.iter().any(|rule| rule.contains(theme)), "{theme}: emphasis lost its italics");
+        }
+        assert!(italics.iter().all(|rule| rule.contains(".hl-markup.hl-italic")), "{italics:?}");
     }
 
     #[test]

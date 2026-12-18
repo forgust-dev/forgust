@@ -1818,8 +1818,8 @@ function BlockHistory({
                     <span title={longDate(c.at)}>{timeAgo(c.at)}</span>
                   </span>
                 </span>
-                <button type="button" className="smart-via" aria-label={`The map then: ${longDate(c.at)}`} title="The map as it was then" onClick={() => open(c.commit)}>
-                  <HistoryIcon size={13} aria-hidden />
+                <button type="button" className="icon-btn small-icon" aria-label={`See the map on ${longDate(c.at)}`} title={`See the map on ${longDate(c.at)}`} onClick={() => open(c.commit)}>
+                  <HistoryIcon size={14} aria-hidden />
                 </button>
               </li>
             );

@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { FormDialog } from "../../components/FormDialog";
-import { CopyLabel, FilterTabs, useCopy } from "../../components/ui";
+import { Commands, FilterTabs } from "../../components/ui";
 import type { Ctx } from "./Project";
 
 /**
@@ -53,9 +53,7 @@ export const indexerFor = (language?: string | null) => INDEXERS.find((ix) => la
 
 export function ScipSetup({ ctx, language, onClose }: { ctx: Ctx; language: string | null; onClose: () => void }) {
   const [key, setKey] = useState(indexerFor(language)?.key ?? INDEXERS[0].key);
-  const [copied, copy] = useCopy();
   const ix = INDEXERS.find((i) => i.key === key) ?? INDEXERS[0];
-  const text = snippet(ix, ctx.p.path);
   return (
     <FormDialog open onClose={onClose} title="Make code navigation exact">
       <div className="stack" style={{ gap: 8 }}>
@@ -67,14 +65,9 @@ export function ScipSetup({ ctx, language, onClose }: { ctx: Ctx; language: stri
         <span className="small">
           In <code>.forgust/workflows/code-nav.yml</code>:
         </span>
-        <pre className="markdown" style={{ margin: 0 }}>
-          <code>{text}</code>
-        </pre>
+        <Commands text={snippet(ix, ctx.p.path)} />
         <span className="small muted">An index goes with its job's artifacts: kept 30 days here.</span>
         <div className="modal-actions">
-          <button type="button" className="btn" onClick={() => copy(text)}>
-            <CopyLabel copied={copied} />
-          </button>
           <button type="button" className="btn primary" onClick={onClose}>
             Done
           </button>

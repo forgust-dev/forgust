@@ -1,5 +1,7 @@
+import { useSyncExternalStore } from "react";
 import { Link } from "react-router-dom";
 import { CheckCircle2, ChevronsRight, CircleDashed, CircleSlash, Clock, Loader2, PauseCircle, PlayCircle, TriangleAlert, XCircle } from "lucide-react";
+import { serverNow } from "../../../api/client";
 
 // statuses shown under another word (the rest read as-is)
 const LABEL: Record<string, string> = { success: "passed", waiting_for_resource: "waiting" };
@@ -96,3 +98,37 @@ export function duration(secs?: number | null): string {
 /** Finished jobs that can run again. */
 export const RETRYABLE = ["success", "failed", "canceled"];
 export const isActive = (s: string) => ["pending", "running", "canceling", "preparing", "waiting_for_resource"].includes(s);
+
+// One timer for the page, just after each of the server's seconds; none while nothing runs.
+const counters = new Set<() => void>();
+let timer: number | undefined;
+function nextSecond() {
+  timer = window.setTimeout(() => {
+    nextSecond();
+    for (const count of counters) count();
+  }, 1020 - (serverNow() % 1000));
+}
+function everySecond(count: () => void) {
+  counters.add(count);
+  if (timer === undefined) nextSecond();
+  return () => {
+    counters.delete(count);
+    if (counters.size > 0) return;
+    window.clearTimeout(timer);
+    timer = undefined;
+  };
+}
+const never = () => () => {};
+
+/** A pipeline or a job, timed: `duration` is what the server had counted when it answered. */
+type Timed = { status: string; started_at?: string | null; duration?: number | null };
+const counts = (x: Timed) => isActive(x.status) && x.started_at != null;
+
+/** How long it ran, or several added up; while one is still going, it counts up by itself. */
+export function Lasted({ of }: { of: Timed | Timed[] }) {
+  const all = [of].flat();
+  const live = all.some(counts);
+  const now = useSyncExternalStore(live ? everySecond : never, () => (live ? Math.floor(serverNow() / 1000) : 0));
+  const secs = all.reduce((t, x) => t + (counts(x) ? Math.max(0, now - Date.parse(x.started_at!) / 1000) : (x.duration ?? 0)), 0);
+  return <>{duration(secs)}</>;
+}

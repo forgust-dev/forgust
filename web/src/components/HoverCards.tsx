@@ -6,7 +6,7 @@ import { api, isFullSha, timeAgo, type S } from "../api/client";
 import { fetchers, keys } from "../prefetch";
 import { Avatar } from "./ui";
 import { LabelList } from "./labels";
-import { StatusIcon, duration, statusLabel } from "../pages/project/ci/Status";
+import { Lasted, StatusIcon, isActive, statusLabel } from "../pages/project/ci/Status";
 import { SOURCE } from "../pages/project/ci/Pipelines";
 import { SIGNATURE_TEXT } from "../pages/project/Signatures";
 import { StateMark, StateOf, issueLook, mrLook } from "./states";
@@ -363,7 +363,7 @@ function CiCard({ t }: { t: Item }) {
           {p.duration != null && (
             <>
               {" "}
-              · <Timer size={11} /> {duration(p.duration)}
+              · <Timer size={11} /> <Lasted of={p} />
             </>
           )}
         </div>
@@ -390,7 +390,13 @@ function CiCard({ t }: { t: Item }) {
         <span className="ref-chip small">{j.ref}</span>
       </div>
       <div className="hover-card-meta faint small">
-        {j.duration != null ? `ran ${duration(j.duration)}` : j.started_at ? `started ${timeAgo(j.started_at)}` : `created ${timeAgo(j.created_at)}`}
+        {j.duration != null ? (
+          <>
+            {isActive(j.status) ? "running for" : "ran"} <Lasted of={j} />
+          </>
+        ) : (
+          `created ${timeAgo(j.created_at)}`
+        )}
         {j.runner_description && ` · on ${j.runner_description}`}
         {j.failure_reason && ` · ${j.failure_reason.replace(/_/g, " ")}`}
       </div>

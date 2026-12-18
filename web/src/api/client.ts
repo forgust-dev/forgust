@@ -45,6 +45,12 @@ if (typeof window !== "undefined") {
   }
 }
 
+// How far the server's clock is ahead of this computer's, in ms, from the date of its answers: cut
+// to the second and read a little late, each says at least this much, so the most said is nearest.
+let ahead = -Infinity;
+/** The time by the server's clock: what counts up on a page goes by the clock that started it. */
+export const serverNow = () => Date.now() + (Number.isFinite(ahead) ? ahead : 0);
+
 async function request<T>(method: string, path: string, body?: unknown): Promise<T> {
   const headers: Record<string, string> = {};
   if (Date.now() - lastInput <= ACTIVE_FOR) headers["x-forgust-active"] = "1";
@@ -58,6 +64,8 @@ async function request<T>(method: string, path: string, body?: unknown): Promise
     body: body === undefined ? undefined : raw ? (body as Blob | FormData) : JSON.stringify(body),
     credentials: "same-origin",
   });
+  const date = Date.parse(res.headers.get("date") ?? "");
+  if (date) ahead = Math.max(ahead, date - Date.now());
   const text = await res.text();
   const data = text ? JSON.parse(text) : null;
   if (!res.ok) {
