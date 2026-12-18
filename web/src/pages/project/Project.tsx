@@ -4,7 +4,7 @@ import { Link } from "react-router-dom";
 import { Archive, HardDrive } from "lucide-react";
 import { api, type S, filesLink, refLink } from "../../api/client";
 import { fetchers, keys } from "../../prefetch";
-import { awaiting, CopyField, NotFound, Q, Spinner, useLate, useWaiting } from "../../components/ui";
+import { awaiting, Commands, CopyField, NotFound, Q, Spinner, useLate, useWaiting } from "../../components/ui";
 import { CodeNav } from "./CodeNav";
 import { KeepNav, useSetNav } from "../../shell/nav";
 import { useCiLive, useMapLive } from "../../shell/live";
@@ -431,15 +431,11 @@ function EmptyRepo({ p }: { p: S["ProjectDetail"] }) {
           {p.can_push ? (
             <>
               <p style={{ margin: 0 }}>Push an existing {sha256 && "SHA-256 "}repository:</p>
-              <pre className="markdown" style={{ margin: 0 }}>
-                <code>{`git remote add origin ${p.ssh_url}\ngit push -u origin ${branch}`}</code>
-              </pre>
+              <Commands text={`git remote add origin ${p.ssh_url}\ngit push -u origin ${branch}`} />
               {sha256 && (
                 <>
                   <p style={{ margin: 0 }}>Or start one, in a new folder:</p>
-                  <pre className="markdown" style={{ margin: 0 }}>
-                    <code>{`git init --object-format=sha256 -b ${branch}\ngit commit --allow-empty -m "First commit"\ngit remote add origin ${p.ssh_url}\ngit push -u origin ${branch}`}</code>
-                  </pre>
+                  <Commands text={`git init --object-format=sha256 -b ${branch}\ngit commit --allow-empty -m "First commit"\ngit remote add origin ${p.ssh_url}\ngit push -u origin ${branch}`} />
                   <p className="muted small" style={{ margin: 0 }}>
                     A SHA-1 repository, which <code>git init</code> makes by default, is refused.
                   </p>

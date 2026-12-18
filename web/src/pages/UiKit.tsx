@@ -1,13 +1,13 @@
 import { AlertTriangle, Archive, Ban, Bell, CircleCheck, CircleX, Clock, Copy, GitBranch, GitMerge, Globe, HardDrive, Loader2, Lock, Milestone, Pencil, Plus, Shield, ShieldAlert, Star, Tag, Trash2, UserRound, type LucideIcon } from "lucide-react";
 import { useState } from "react";
-import { Avatar, Badge, Card, CopyIcon, CopyLabel, Field, ListHead, Section, StateBadge, Stat, type Copied, type Tone } from "../components/ui";
+import { Avatar, Badge, Card, Commands, CopyIcon, CopyLabel, Field, ListHead, Section, StateBadge, Stat, type Copied, type Tone } from "../components/ui";
 import { EmptyRow, ListSection, SaveRow, SettingSwitch, useSaved } from "../components/settings";
 import { FormActions, useJustAdded } from "../components/FormDialog";
 import { StateMark, StateOf, issueLook, mrLook } from "../components/states";
 import { LabelChip } from "../components/labels";
 import { Suggest } from "../components/controls";
 import { DecideCard, Ring } from "../components/decide";
-import { StatusBadge, StatusIcon } from "./project/ci/Status";
+import { Lasted, StatusBadge, StatusIcon } from "./project/ci/Status";
 import { DecisionRow } from "./project/decisions";
 import { ColumnChart, Distribution, Gantt, LineChart, Timeline, percent, span } from "../components/charts";
 import * as charts from "../components/charts";
@@ -216,6 +216,9 @@ const CI = ["success", "failed", "running", "pending", "scheduled", "manual", "c
 const SEVERITIES = ["critical", "high", "medium", "low", "info"];
 const cap = (s: string) => s[0].toUpperCase() + s.slice(1);
 
+/** A job that started a moment before the page. */
+const RUNNING = { status: "running", started_at: new Date(Date.now() - 83_000).toISOString() };
+
 /** The UI convention on one page (`/-/ui`, linked from nowhere): every family, each in its one
  *  shape, to reuse rather than draw again. One shape per family, one color per meaning. */
 export function UiKit() {
@@ -223,7 +226,7 @@ export function UiKit() {
     <div className="page stack ui-kit">
       <ListHead title="UI convention" sub="One shape per family, one color per meaning. Reuse these; do not draw new ones." />
 
-      <Section title="States" description="Where a thing is: a pill tinted with its tone, its icon and its word (StateBadge), before a title. In a dense list, its icon alone in the same color (StateMark).">
+      <Section title="States" description="Where a thing is: a pill tinted with its tone, its icon and its word (StateBadge), before a title. In a dense list, its icon alone in the same color (StateMark). While it runs, its time counts by itself (Lasted).">
         <div className="ui-kit-rows">
           <div className="ui-kit-row">
             {TONES.map(([tone, word, icon]) => (
@@ -241,6 +244,9 @@ export function UiKit() {
             {CI.map((s) => (
               <StatusBadge key={s} status={s} />
             ))}
+            <span className="mono">
+              <Lasted of={RUNNING} />
+            </span>
           </div>
           <div className="ui-kit-row">
             {SEVERITIES.map((s) => (
@@ -337,7 +343,7 @@ export function UiKit() {
         </div>
       </Section>
 
-      <Section title="Buttons" description="Primary: the one main action of a page or a section; faded while it cannot act yet or while it works (aria-busy). Secondary: every other one. Ghost: an action in a list or a card. Danger: outlined in a list, solid only in the confirmation, a red word in a line of text. An icon alone has its tooltip. One that names people goes on a second line rather than out of its box (wrap). Three heights: large for a creation page's submit and its Cancel, and Merge; the usual one, a page head's New and Add buttons included; small in rows.">
+      <Section title="Buttons" description="Primary: the one main action of a page or a section; faded while it cannot act yet or while it works (aria-busy). Secondary: every other one. Ghost: an action in a list or a card. Danger: outlined in a list, solid only in the confirmation, a red word in a line of text. An icon alone has its tooltip. One that names people goes on a second line rather than out of its box (wrap). Commands to run elsewhere are in one box, with Copy in its corner (Commands). Three heights: large for a creation page's submit and its Cancel, and Merge; the usual one, a page head's New and Add buttons included; small in rows.">
         <div className="ui-kit-rows">
           <div className="ui-kit-row">
             <button type="button" className="btn primary large">
@@ -410,6 +416,9 @@ export function UiKit() {
                 <CopyIcon copied={c} size={14} />
               </button>
             ))}
+          </div>
+          <div style={{ maxWidth: 480 }}>
+            <Commands text={"git clone https://forge.example.com/acme/shop.git\ncd shop"} />
           </div>
           <div className="ui-kit-row">
             <button type="button" className="link-btn small">

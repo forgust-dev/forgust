@@ -280,7 +280,7 @@ test("the Smart View maps the code into blocks and tells what each needs", async
     await expect(told).toContainText("Added · Now uses core");
     await expect(told.getByRole("link", { name: "Add the crates" })).toHaveAttribute("href", `${web}/-/commit/${crates}`);
     // and opens the map as it was then
-    await told.getByRole("button", { name: /^The map then:/ }).click();
+    await told.getByRole("button", { name: /^See the map on / }).click();
     await expect(page).toHaveURL(new RegExp(`[?&]history=${crates}`));
     await page.getByRole("button", { name: "Back to the map of now" }).click();
     await expect(page.getByRole("complementary", { name: "api, details" })).toBeVisible();

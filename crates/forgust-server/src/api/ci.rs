@@ -417,7 +417,8 @@ pub fn secs_between(start: Option<DateTime<Utc>>, end: Option<DateTime<Utc>>) ->
 impl From<&Build> for JobDto {
     fn from(b: &Build) -> Self {
         let duration = secs_between(b.started_at, b.finished_at);
-        let queued_duration = secs_between(b.queued_at, b.started_at);
+        // canceled as it waited: it waits no more
+        let queued_duration = secs_between(b.queued_at, b.started_at.or(b.finished_at));
         JobDto {
             id: b.id,
             pipeline_id: b.pipeline_id,

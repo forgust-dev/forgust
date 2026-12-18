@@ -3,7 +3,7 @@ import { Link, useLocation } from "react-router-dom";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Lock, Pencil, Plus, Server, Trash2 } from "lucide-react";
 import { api, bytes, timeAgo, type S } from "../../../api/client";
-import { AS_TYPED, Section, ErrorBox, Field, NewSecret, Q, StateBadge, levelName } from "../../../components/ui";
+import { AS_TYPED, Commands, Section, ErrorBox, Field, NewSecret, Q, StateBadge, levelName } from "../../../components/ui";
 import { EmptyRow } from "../../../components/settings";
 import { FormActions, FormDialog, useJustAdded } from "../../../components/FormDialog";
 import { useToast } from "../../../shell/toast";
@@ -58,16 +58,26 @@ export function MachineLine({ m }: { m: S["MachineDto"] }) {
 export function RegisterHelp({ token }: { token: string }) {
   const url = window.location.origin;
   const image = "ghcr.io/forgust-dev/forgust-runner";
-  const cmd = `docker run --rm -v forgust-runner:/etc/forgust-runner ${image} \\\n  register --url ${url} --token ${token}\n\ndocker run -d --name forgust-runner --restart unless-stopped --stop-timeout 3600 \\\n  -v /var/run/docker.sock:/var/run/docker.sock \\\n  -v forgust-runner:/etc/forgust-runner ${image}`;
+  // in one go: it starts once registered, not when that failed
+  const cmd = [
+    "docker run --rm \\",
+    "  -v forgust-runner:/etc/forgust-runner \\",
+    `  ${image} \\`,
+    `  register --url ${url} \\`,
+    `  --token ${token} &&`,
+    "docker run -d --name forgust-runner \\",
+    "  --restart unless-stopped --stop-timeout 3600 \\",
+    "  -v /var/run/docker.sock:/var/run/docker.sock \\",
+    "  -v forgust-runner:/etc/forgust-runner \\",
+    `  ${image}`,
+  ].join("\n");
   return (
     <div className="stack" style={{ gap: 8 }}>
       <NewSecret token={token} />
       <span className="small">
         Runs the .forgust/workflows pipelines. On the machine that runs jobs, register it (once: the token is spent, the runner keeps a key), then start it:
       </span>
-      <pre className="markdown" style={{ margin: 0 }}>
-        <code>{cmd}</code>
-      </pre>
+      <Commands text={cmd} />
       <span className="small muted">
         Mounting the Docker socket gives root on that machine: use one meant for CI, or rootless Podman. Outside a container, run <code>forgust-runner register</code> then <code>forgust-runner run</code>.
       </span>
@@ -319,7 +329,9 @@ export function RunnersPanel({ list, create, title = "Runners", note, children }
                       <span className="small muted">
                         {r.running_jobs > 0 && <strong>{r.running_jobs === 1 ? "1 job running" : `${r.running_jobs} jobs running`} · </strong>}
                         {r.tags.length ? `tags: ${r.tags.join(", ")}` : "no tags"}
-                        {r.run_untagged ? " · runs untagged jobs" : ""} · token …{r.token_last4}
+                        {r.run_untagged ? " · runs untagged jobs" : ""}
+                        {/* none once spent: its machine has a key */}
+                        {r.token_last4 && ` · token …${r.token_last4}`}
                         {r.contacted_at && ` · seen ${timeAgo(r.contacted_at)}`}
                       </span>
                       {r.machine && (

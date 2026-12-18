@@ -1114,7 +1114,45 @@ a.milestone-chip:hover {
   border-radius: var(--radius);
   background: var(--ok-soft);
   border: 1px solid var(--ok);
-  word-break: break-all;
+  overflow-wrap: anywhere;
+}
+/* commands to run elsewhere (ui.tsx, Commands): whole in their box, a long one on two lines, and
+   Copy in its corner */
+.commands {
+  position: relative;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--bg-subtle);
+}
+.commands pre {
+  margin: 0;
+  padding: 9px 78px 9px 12px;
+  line-height: 1.6;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.commands code {
+  font-size: 12.5px;
+}
+.commands .btn {
+  position: absolute;
+  top: 6px;
+  right: 6px;
+}
+/* on a phone, Copy under them: they need the width */
+@media (max-width: 600px) {
+  .commands {
+    display: flex;
+    flex-direction: column;
+  }
+  .commands pre {
+    padding: 9px 12px;
+  }
+  .commands .btn {
+    position: static;
+    align-self: flex-end;
+    margin: 0 6px 6px;
+  }
 }
 .grid2 {
   display: grid;
@@ -1328,6 +1366,14 @@ a.milestone-chip:hover {
 .markdown h2 {
   padding-bottom: 6px;
   border-bottom: 1px solid var(--border);
+}
+/* a description, a comment, release notes: the page has its title already, theirs stay well under
+   it. A document (the README, a file) keeps a title's size */
+.markdown:not(.card-body, .blob-body, .ide-preview) h1 {
+  font-size: 20px;
+}
+.markdown:not(.card-body, .blob-body, .ide-preview) h2 {
+  font-size: 17px;
 }
 .markdown blockquote {
   margin: 0 0 16px;
@@ -4544,8 +4590,6 @@ kbd {
 }
 .mr-description {
   max-width: none;
-  font-size: 15px;
-  line-height: 1.65;
   padding: 18px 22px;
   border: 1px solid var(--border);
   border-radius: var(--radius-lg);
@@ -4554,6 +4598,9 @@ kbd {
 }
 .mr-description > div > :first-child {
   margin-top: 0;
+}
+.mr-description > div > :last-child {
+  margin-bottom: 0;
 }
 
 /* right column */
@@ -5039,9 +5086,13 @@ kbd {
     display: flex;
     flex-direction: column-reverse;
   }
+  /* as wide as the screen, not as the longest line of code in it: that one scrolls on its own */
+  .mr-main,
+  .mr-aside {
+    width: 100%;
+  }
   .mr-aside {
     position: static;
-    width: 100%;
   }
   .tl-row {
     grid-template-columns: 24px minmax(0, 1fr);
@@ -5994,6 +6045,15 @@ a.status-badge:hover {
 .facts-bar dd.mono {
   font-size: 12.5px;
 }
+/* a time that counts up: room for 59m 59s from the start, or each new digit pushes the facts
+   after it */
+.facts-bar .timed {
+  min-width: 58px;
+  font-variant-numeric: tabular-nums;
+}
+.facts-bar .timed.mono {
+  min-width: 72px;
+}
 /* the facts, and beside them the manual job waiting for someone: one height for
    both (the card is a line: what waits, then its button) */
 .pipe-summary {
@@ -6727,12 +6787,16 @@ a.status-badge:hover {
   width: 48px;
   flex: none;
 }
-/* lines from each job to the jobs that wait for it, behind the cards */
+/* lines from each job to the jobs that wait for it, behind the cards. The drawing takes the box's
+   own size and goes past it, never a size measured in script: those are rounded, and at 125 or
+   150 % a drawing a fraction of a pixel too large brought scrollbars, which came and went as a job
+   was hovered */
 .graph-edges {
   position: absolute;
-  top: 0;
-  left: 0;
+  inset: 0;
   z-index: 0;
+  width: 100%;
+  height: 100%;
   pointer-events: none;
   overflow: visible;
 }
@@ -7954,6 +8018,10 @@ a.row-title:hover,
   content: "·";
   margin-right: 8px;
   color: var(--text-faint);
+}
+/* a link's dot is in the link: floated, it is out of the underline, and the line stays as it was */
+.row-meta > * + a:not(.sha):not(.ref-chip)::before {
+  float: left;
 }
 .row-meta a {
   color: inherit;

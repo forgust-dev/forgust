@@ -6,6 +6,7 @@ paths:
 # Shapes and colors
 - One shape per family, one color per meaning. The `/-/ui` page (`src/pages/UiKit.tsx`) shows every family with the real components: reuse what it shows, and update it when a family changes
 - State (open, merged, running, failed): a pill tinted with its tone, its icon and its word: `StateBadge`, or `StateOf` with `mrLook`/`issueLook` (`components/states.tsx`); `StateMark` (icon alone) in dense lists; CI uses `StatusBadge`/`StatusIcon`
+- How long a pipeline or a job took is `Lasted` (`ci/Status.tsx`): while it runs, it counts by itself, second by second, on the server's clock (`serverNow`); in a `.facts-bar`, `.timed` keeps what is beside it still
 - Label: `LabelChip`, the only family in free colors (the team's own)
 - Attribute (visibility, role, protected, default, a kind): a fine grey outline, never colored (`Badge`, `.pill`); if it changes over time it is a state; in a list of branches or tags, default and protected take `.pill.ref-mark` (the text's color, 600), and the default branch comes first, its name in bold
 - Reference (branch, tag, commit, milestone): a grey mono chip, the same on every page (`.ref-chip`, `.sha`, `.milestone-chip`)
@@ -16,6 +17,7 @@ paths:
 - A block that is broken now (a job of it alone, or a test of its files, failed in its last run: the server's one rule, `api/broken.rs`) is said in the same words everywhere (`pages/project/broken.tsx`): on the pipeline and the job that broke it, with who to ask (`BrokenCard`); on the project's Overview, in Where it is under the branch's pipeline, with who to ask (three at most, the others counted); on the map, its card red, in view on arrival and first on a phone; across a card about it, in a band (`BrokenBand`); on Home, before everything else, for whoever knows it. A job of several blocks that fails breaks none by itself
 - Tones (`Tone` in `components/ui.tsx`, tokens in `src/styles.css` with `-soft` and dark values): `ok` green fine, `danger` red broke, `warn` amber waits or needs care, `info` blue runs, `merged` violet, `neutral` grey nothing to say
 - Something copied: its button's icon or word fades into a green check for a moment (`CopyIcon`, `CopyLabel`, `.copy-swap`; Markdown's code blocks the same), the same everywhere; only once the copy went through (`useCopy`, `copyText`: `execCommand` where there is no clipboard API, over plain HTTP); refused, a red cross and "Failed", and the text it held, where the page shows it, selected to copy by hand
+- Commands to run elsewhere, or a file to write, are `Commands` (`components/ui.tsx`): one box, whole, Copy in its corner
 - Taking access away (removing a member, unsharing a group) asks first (`useConfirm`), saying who loses what
 - A select's list takes its box's text size (`useBoxFont`, `components/controls.tsx`)
 - Orange (`--accent`) means interaction only (links, focus, selected, current, unread), never a state, attribute, count, progress or decoration. Exceptions: logo, contribution heatmap, a project tile without a picture, folder icons, the page-loading bar

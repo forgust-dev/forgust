@@ -12,7 +12,7 @@ import { EditPeopleButton, PeopleAvatars, PeopleList, PeoplePicker, ReviewerList
 import { Popover, Segmented, Select, Switch } from "../../components/controls";
 import { ArrowRight, Check, CheckCircle2, ChevronDown, ChevronRight, Circle, CircleAlert, Clock3, FileDiff, GitBranch, MessageSquare, FileWarning, PanelRightClose, PanelRightOpen, Pencil, XCircle } from "lucide-react";
 import { fetchers, keys, usePrefetch } from "../../prefetch";
-import { StatusIcon, duration, isActive, statusLabel } from "./ci/Status";
+import { Lasted, StatusIcon, isActive, statusLabel } from "./ci/Status";
 import { isSystemPipeline, pipelineQuery, usePipeline } from "./ci/Pipelines";
 import { usePref } from "../../shell/theme";
 import { useAct, useToast } from "../../shell/toast";
@@ -1085,7 +1085,7 @@ function MrJobs({ ctx, iid }: { ctx: Ctx; iid: number }) {
               <Link className="grow ellipsis" to={`${ctx.web}/-/jobs/${j.id}`} title={`${j.name}: ${statusLabel(j.status)}`}>
                 {j.name}
               </Link>
-              <span className="mono small muted nowrap">{j.duration != null ? duration(j.duration) : isActive(j.status) ? "…" : ""}</span>
+              <span className="mono small muted nowrap">{j.duration != null ? <Lasted of={j} /> : isActive(j.status) ? "…" : ""}</span>
             </li>
           ))}
         </ul>
@@ -1329,7 +1329,12 @@ function Activity({ ctx, m, notes }: { ctx: Ctx; m: S["MrDetail"]; notes: S["Not
             <span className="muted">
               {" "}
               · <code>{p.sha.slice(0, 8)}</code>
-              {p.duration != null && ` · ${duration(p.duration)}`}
+              {p.duration != null && (
+                <>
+                  {" "}
+                  · <Lasted of={p} />
+                </>
+              )}
             </span>
           </span>
         ),

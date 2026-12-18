@@ -380,6 +380,21 @@ export function CopyField({ value }: { value: string }) {
   );
 }
 
+/** Commands to run elsewhere, or a file to write: in a box of their own, with Copy in its corner. */
+export function Commands({ text }: { text: string }) {
+  const [copied, copy, shown] = useCopy<HTMLPreElement>();
+  return (
+    <div className="commands">
+      <pre ref={shown}>
+        <code>{text}</code>
+      </pre>
+      <button className="btn small" type="button" onClick={() => copy(text)}>
+        <CopyLabel copied={copied} />
+      </button>
+    </div>
+  );
+}
+
 /** "Copy", or for a moment a green check and "Copied" (a red cross and "Failed" when the browser
  *  refused), in one cell: the button keeps its width, nothing beside it moves, and one fades into
  *  the other (`.copy-swap`, as `CopyIcon`). */

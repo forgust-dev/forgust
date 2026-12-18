@@ -139,6 +139,11 @@ async fn redundant_pipelines_are_canceled(pool: sqlx::PgPool) {
     // nothing started: the older pipeline goes
     push_files(&f.srv, &f.work, "olivia", "acme/platform/api", "main", &[("a", "a\n")], "a").await;
     assert_eq!(pipeline_statuses(&f).await, vec!["canceled", "pending"]);
+    // its job waited until then, not until it is looked at
+    let gone = f.owner.ok_get(&format!("/api/v1/projects/{}/pipelines/1", f.project)).await;
+    let build = gone["jobs"].as_array().unwrap().iter().find(|j| j["name"] == "build").unwrap();
+    let at = |k: &str| build[k].as_str().unwrap().parse::<chrono::DateTime<chrono::Utc>>().unwrap();
+    assert_eq!(build["queued_duration"], json!((at("finished_at") - at("queued_at")).num_milliseconds() as f64 / 1000.0));
 
     // the project setting turns it off
     let s = f.owner.ok_get(&format!("/api/v1/projects/{}/ci/settings", f.project)).await;
