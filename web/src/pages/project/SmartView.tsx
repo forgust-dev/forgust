@@ -9,6 +9,7 @@ import {
   Boxes,
   ChevronLeft,
   ChevronRight,
+  CircleAlert,
   FileCode,
   FileText,
   HandHeart,
@@ -48,7 +49,7 @@ import "@xyflow/react/dist/base.css";
 import ELK from "elkjs/lib/elk.bundled.js";
 import type { ElkExtendedEdge, ElkNode } from "elkjs/lib/elk-api";
 import { api, listAnd, qs, refLink, timeAgo, type S } from "../../api/client";
-import { AS_TYPED, Avatar, Empty, ListHead, Q, Spinner, UserLink, awaiting, useWaiting, type Tone } from "../../components/ui";
+import { AS_TYPED, Avatar, Empty, ListHead, Q, Spinner, UserLink, authorOf, awaiting, useWaiting, type Tone } from "../../components/ui";
 import { Select } from "../../components/controls";
 import { percent } from "../../components/numbers";
 import { fetchers, keys } from "../../prefetch";
@@ -59,7 +60,7 @@ import { useSession } from "../../session";
 import { composing } from "../../shell/platform";
 import type { AssayEdit } from "./assayToml";
 import { BlockMark, KIND, ROLE, kindAndRole, kindColor, kindName, preloadLogos } from "./blockMark";
-import { LINK_VERB, blockTitle, ownerPath } from "./blocks";
+import { LINK_VERB, blockTitle, blockTo, ownerPath } from "./blocks";
 import { BrokenBand, brokenNow, whatFails, type Broken } from "./broken";
 import { useTags } from "./Code";
 import { StatusIcon, duration, statusLabel } from "./ci/Status";
@@ -67,12 +68,16 @@ import { Failure } from "./ci/Tests";
 import { SeverityBadge } from "./severity";
 import { NoMap } from "./mapWords";
 import { MrDoes, MrSays } from "./MrSmartMap";
-import { mrMap, useLiveUpdates, useMrBlocks, useMrSmart } from "./mrQueries";
+import { mrMap, useLiveUpdates, useMrBlocks, useMrLines, useMrSmart } from "./mrQueries";
+import { useOpenMrs } from "./MrStack";
 import { onMap, type MapMark, type MapWire, type MrSmart, type OnMap } from "./mrSmart";
 import { chapterTitle, linkKey, replay, size, stories, storyOf, type Chapter, type Event, type Step, type Told } from "./mapHistory";
 import type { Ctx } from "./Project";
 
 type Block = S["MapBlock"];
+/** The open merge requests that may break a block, by its id: amber on the map until somebody who
+ *  knows it approves. */
+type Risks = Map<string, S["MrListItem"][]>;
 /** The blocks' jobs as they last ran, by the name the blocks give them: a `matrix` makes several
  *  of one. Those that have not run on the branch are not there. */
 type Jobs = Map<string, S["MapJob"][]>;
@@ -197,7 +202,18 @@ export function SmartView({ ctx }: { ctx: Ctx }) {
   const smart = useMrSmart(ctx, m.data);
   // what is broken on the default branch, with its map too: where it opens
   const broken = useQuery({ ...brokenNow(ctx.p.id), enabled: iid === undefined });
-  const waiting = useWaiting(broken);
+  // and what the open merge requests may break
+  const open = useOpenMrs(ctx, iid === undefined);
+  const lines = useMrLines(ctx, iid === undefined ? open.data : undefined);
+  const risks = useMemo(() => {
+    const out: Risks = new Map();
+    for (const m of open.data ?? []) {
+      const s = lines.lines.get(m.iid);
+      for (const b of s?.alerts.flatMap((a) => (a.kind === "break" ? a.blocks : [])) ?? []) out.set(b.id, [...(out.get(b.id) ?? []), m]);
+    }
+    return out;
+  }, [open.data, lines.lines]);
+  const waiting = [useWaiting(broken), useWaiting(open), lines.waiting].some(Boolean);
   const [words, setWords] = useState("");
   // the blocks the words find, in the order the graph shows them
   const found = useMemo(() => (q.data?.map && q.data.lay && words.trim() ? findBlocks(q.data.map, q.data.lay, words) : null), [q.data, words]);
@@ -228,7 +244,7 @@ export function SmartView({ ctx }: { ctx: Ctx }) {
             <>
               <RunNote ctx={ctx} view={view} />
               {map && lay && (
-                <MapView ctx={ctx} gitRef={map.ref} map={map} lay={lay} found={found} words={words} broken={broken.data} mr={of} over={m.data && smart && { m: m.data, s: smart }} />
+                <MapView ctx={ctx} gitRef={map.ref} map={map} lay={lay} found={found} words={words} broken={broken.data} risks={risks} mr={of} over={m.data && smart && { m: m.data, s: smart }} />
               )}
             </>
           )
@@ -408,13 +424,15 @@ type MapViewProps = {
   words: string;
   /** The blocks broken now, the last to break first; none told over a merge request's map. */
   broken?: S["BrokenBlocks"];
+  /** What the open merge requests may break; none told over a merge request's map. */
+  risks?: Risks;
   /** The merge request the map is asked for (`?mr=`), by its number, and what it does to the map once
    *  it could be read. */
   mr?: string;
   over?: { m: S["MrDetail"]; s: MrSmart };
 };
 
-function MapView({ ctx, gitRef, map, lay, found, words, broken: now, mr, over }: MapViewProps) {
+function MapView({ ctx, gitRef, map, lay, found, words, broken: now, risks, mr, over }: MapViewProps) {
   const [params, setParams] = useSearchParams();
   const byId = useMemo(() => new Map(map.blocks.map((b) => [b.id, b])), [map]);
   const [main, room] = useWidth();
@@ -544,6 +562,8 @@ function MapView({ ctx, gitRef, map, lay, found, words, broken: now, mr, over }:
   // the blocks broken now, the last to break first, and what depends on them: each such block, and
   // the broken one it waits on
   const broken = useMemo(() => new Map(mr ? [] : (now?.blocks ?? []).filter((x) => byId.has(x.block.id)).map((x) => [x.block.id, x])), [now, byId, mr]);
+  // what an open merge request may break, unless it is broken already
+  const risky = useMemo<Risks>(() => new Map(mr ? [] : [...(risks ?? [])].filter(([id]) => byId.has(id) && !broken.has(id))), [risks, byId, broken, mr]);
   const waiting = useMemo(() => {
     const out = new Map<string, string>();
     for (const f of broken.keys()) {
@@ -596,6 +616,7 @@ function MapView({ ctx, gitRef, map, lay, found, words, broken: now, mr, over }:
       links={links}
       mark={on?.marks.get(b.id) ?? markOf(news?.blocks.get(b.id))}
       broken={broken.get(b.id)}
+      risk={risky.get(b.id)}
     />
   );
   // a block chosen from another's details opens at its top
@@ -609,6 +630,7 @@ function MapView({ ctx, gitRef, map, lay, found, words, broken: now, mr, over }:
       jobs={jobs}
       checks={checks.data}
       broken={broken.get(chosen)}
+      risk={risky.get(chosen)}
       waits={waiting.get(chosen)}
       chain={chain}
       setChain={setChain}
@@ -624,8 +646,8 @@ function MapView({ ctx, gitRef, map, lay, found, words, broken: now, mr, over }:
   const marked = !found && on?.marks.size ? on.marks : null;
   const shown = (b: Block) => (found ? found.includes(b.id) : !marked || marked.has(b.id));
   // what is broken comes first where the canvas, which opens on it, does not show it: on a phone's
-  // list, and among the blocks linked to none
-  const first = found ? [] : [...broken.keys()].filter((id) => list || lay.loose.includes(id));
+  // list, and among the blocks linked to none; then what may break
+  const first = found ? [] : [...broken.keys(), ...risky.keys()].filter((id) => list || lay.loose.includes(id));
   // the others linked to none, under the canvas: over a merge request, those it is about (the one
   // whose last link it takes away too)
   const loose = lay.loose.filter((id) => !first.includes(id) && (!!found || !about || about.has(id)));
@@ -695,12 +717,17 @@ function MapView({ ctx, gitRef, map, lay, found, words, broken: now, mr, over }:
           {/* the details: over the canvas when there is one, else beside the blocks */}
           <div className={`smart-layout${details && room > 0 && !framed ? " open" : ""}`}>
             <div className="smart-main" ref={main}>
-              {first.length > 0 && (
-                <section className="smart-group" aria-label="Broken">
-                  <h2>Broken</h2>
-                  <div className={`smart-grid${list ? " lines" : ""}`}>{first.map((id) => card(byId.get(id)!, list ? counts(id) : undefined))}</div>
-                </section>
-              )}
+              {(["Broken", "May break"] as const).map((name) => {
+                const ids = first.filter((id) => (name === "Broken" ? broken : risky).has(id));
+                return (
+                  ids.length > 0 && (
+                    <section key={name} className="smart-group" aria-label={name}>
+                      <h2>{name}</h2>
+                      <div className={`smart-grid${list ? " lines" : ""}`}>{ids.map((id) => card(byId.get(id)!, list ? counts(id) : undefined))}</div>
+                    </section>
+                  )
+                );
+              })}
               {framed && (
                 <Canvas
                   key={lay.id}
@@ -718,6 +745,7 @@ function MapView({ ctx, gitRef, map, lay, found, words, broken: now, mr, over }:
                   states={news?.blocks}
                   edgeStates={news?.edges}
                   broken={broken}
+                  risky={risky}
                   on={on}
                 />
               )}
@@ -790,8 +818,20 @@ const ofMergeRequest = (m?: CardMark): m is MapMark => m === "touched" || m === 
 const edgeId = (e: { from: string; to: string; kind: string }) => `${e.from}>${e.to}:${e.kind}`;
 
 /** `links`: what it needs and what uses it, in words (a phone's list, which draws no line);
- *  `waits`: the broken block that holds it up; `broken`: it is, and by what. */
-type CardData = { b: Block; status: string | null; waits?: string; chosen: boolean; dim: boolean; onSelect: () => void; links?: string; mark?: Mark | MapMark; broken?: Broken };
+ *  `waits`: the broken block that holds it up; `broken`: it is, and by what; `risk`: the open merge
+ *  requests that may break it. */
+type CardData = {
+  b: Block;
+  status: string | null;
+  waits?: string;
+  chosen: boolean;
+  dim: boolean;
+  onSelect: () => void;
+  links?: string;
+  mark?: Mark | MapMark;
+  broken?: Broken;
+  risk?: S["MrListItem"][];
+};
 type BlockNode = Node<CardData, "block">;
 type HolderNode = Node<CardData, "holder">;
 /** `look`: a line lit (the chosen block's, a chain's), near the block chosen while a merge request is
@@ -827,6 +867,8 @@ type CanvasProps = {
   edgeStates?: Map<string, NodeState>;
   /** The blocks broken now, the last to break first. */
   broken?: Map<string, Broken>;
+  /** What the open merge requests may break. */
+  risky?: Risks;
   /** What a merge request shown over the map says there. */
   on?: OnMap;
   /** A history's: the blocks of `fit` are brought into view only when out of it, gliding there. */
@@ -844,7 +886,7 @@ function Canvas(props: CanvasProps) {
   );
 }
 
-function Flow({ lay, byId, jobs, waitsOn, chosen, joined, lit, fit: shown, select, room, panel, states, edgeStates, broken, on, follow }: CanvasProps) {
+function Flow({ lay, byId, jobs, waitsOn, chosen, joined, lit, fit: shown, select, room, panel, states, edgeStates, broken, risky, on, follow }: CanvasProps) {
   const flow = useReactFlow();
   const arrow = useId();
   // the frame's border takes 2px; its height: the graph's, within FRAME_MIN and FRAME_MAX
@@ -869,7 +911,7 @@ function Flow({ lay, byId, jobs, waitsOn, chosen, joined, lit, fit: shown, selec
     const below = shift && fitsAcross && fitsDown && at.x + shift + lay.width * zoom > width - MARGIN ? corner.h : 0;
     if (shown && !follow) return { start: viewOf(lay, shown, zoom, width, fit + below, side, corner), below };
     const start = { ...at, x: below ? at.x : at.x + shift };
-    const wrong = [...(broken?.keys() ?? [])].filter((id) => lay.at.has(id));
+    const wrong = [...(broken?.keys() ?? []), ...(risky?.keys() ?? [])].filter((id) => lay.at.has(id));
     const seen = wrong.every((id) => within(cardIn(lay, id, start), width, fit + below));
     return { start: seen ? start : lookAt(lay, wrong, zoom, width, fit + below, corner), below };
   });
@@ -894,7 +936,7 @@ function Flow({ lay, byId, jobs, waitsOn, chosen, joined, lit, fit: shown, selec
           draggable: false,
           selectable: false,
           focusable: false,
-          className: states ? `is-${states.get(id) ?? "present"}` : broken?.has(id) ? "is-broken" : undefined,
+          className: states ? `is-${states.get(id) ?? "present"}` : broken?.has(id) ? "is-broken" : risky?.has(id) ? "is-risk" : undefined,
           data: {
             b,
             status: blockStatus(b, jobs),
@@ -904,10 +946,11 @@ function Flow({ lay, byId, jobs, waitsOn, chosen, joined, lit, fit: shown, selec
             onSelect: () => select(id),
             mark: on?.marks.get(id) ?? markOf(states?.get(id)),
             broken: broken?.get(id),
+            risk: risky?.get(id),
           },
         };
       }),
-    [lay, byId, jobs, waitsOn, chosen, lit, select, states, broken, on],
+    [lay, byId, jobs, waitsOn, chosen, lit, select, states, broken, risky, on],
   );
   const edges = useMemo<LinkEdge[]>(() => {
     const both = (l: { from: string; to: string }) => !lit || (lit.has(l.from) && lit.has(l.to));
@@ -1131,13 +1174,18 @@ function tip(e: Edge, byId: Map<string, Block>) {
   return `${name(e.from)} ${LINK_VERB[e.kind]} ${name(e.to)}${e.via ? ` · ${e.via}` : ""}${e.inferred ? " (a guess)" : ""}`;
 }
 
-function BlockCard({ b, status, waits, chosen, dim, onSelect, links, mark: told, broken }: CardData) {
-  const mark: CardMark | undefined = broken ? "broken" : told;
+/** Whose a merge request is, said before "change": `your`, else its author's (`@alice's`). */
+const whose = (m: S["MrListItem"], me?: string) => (m.author_username && m.author_username === me ? "your" : `@${authorOf(m)}'s`);
+const capital = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
+
+function BlockCard({ b, status, waits, chosen, dim, onSelect, links, mark: told, broken, risk }: CardData) {
+  const mark: CardMark | undefined = broken ? "broken" : risk ? "risk" : told;
   const color = kindColor(b);
   // of code no manifest tells, its kind says its language already
   const lang = b.kind === "code" ? undefined : b.languages[0];
   // over a merge request, what it does to the block is all its head says: its logo tells its kind
-  const over = ofMergeRequest(mark);
+  const over = !risk && ofMergeRequest(mark);
+  const me = useSession().user?.username;
   return (
     <button
       type="button"
@@ -1156,7 +1204,7 @@ function BlockCard({ b, status, waits, chosen, dim, onSelect, links, mark: told,
         {(solo(b) || status || waits || mark) && (
           <span className="smart-flags">
             {mark && <span className={`smart-mark-tag tone-${MARK[mark][1]}`}>{MARK[mark][0]}</span>}
-            {!over && !broken && solo(b) && (
+            {!over && !broken && !risk && solo(b) && (
               <span className="smart-solo" title={SOLO}>
                 1 person
               </span>
@@ -1166,7 +1214,7 @@ function BlockCard({ b, status, waits, chosen, dim, onSelect, links, mark: told,
                 <Hourglass size={13} aria-label={`Waits on ${waits}`} />
               </span>
             )}
-            {!over && !broken && status && (
+            {!over && !broken && !risk && status && (
               <span title={`CI: ${statusLabel(status)}`}>
                 <StatusIcon status={status} size={13} />
               </span>
@@ -1188,6 +1236,10 @@ function BlockCard({ b, status, waits, chosen, dim, onSelect, links, mark: told,
         {broken ? (
           <span className="smart-files danger-text" title={broken.first.join("\n") || undefined}>
             {whatFails(broken)}
+          </span>
+        ) : risk ? (
+          <span className="smart-files warn-text" title={risk.map((m) => `!${m.iid} ${m.title}`).join("\n")}>
+            {risk.length > 1 ? `By ${risk.length} changes` : `By ${whose(risk[0], me)} change`}
           </span>
         ) : (
           b.files > 0 && <span className="smart-files">{`${plural(b.files, "file")}${lang ? ` · ${lang.name}` : ""}`}</span>
@@ -1215,6 +1267,8 @@ type DetailsProps = {
   checks?: S["MapCi"];
   /** It is broken now, and by what. */
   broken?: Broken;
+  /** The open merge requests that may break it. */
+  risk?: S["MrListItem"][];
   /** The broken block that holds this one up. */
   waits?: string;
   chain: boolean;
@@ -1231,7 +1285,7 @@ type DetailsProps = {
   history?: { told: Told[]; since?: Map<string, Chapter>; start?: S["HistoryStart"] | null; open: (commit: string) => void };
 };
 
-function Details({ ctx, gitRef, map, lay, b, jobs, checks, broken, waits, chain, setChain, select, me, fix, over, history }: DetailsProps) {
+function Details({ ctx, gitRef, map, lay, b, jobs, checks, broken, risk, waits, chain, setChain, select, me, fix, over, history }: DetailsProps) {
   const byId = new Map(map.blocks.map((x) => [x.id, x]));
   const color = kindColor(b);
   // once it scrolls, a line parts the name, which stays, from what goes under it
@@ -1445,6 +1499,15 @@ function Details({ ctx, gitRef, map, lay, b, jobs, checks, broken, waits, chain,
             <span>Waits on {go(waits)}, which is broken.</span>
           </p>
         )}
+        {/* what it would take away, and who to ask, on that merge request's map */}
+        {risk?.map((m) => (
+          <p key={m.iid} className="smart-note smart-risk">
+            <CircleAlert size={14} aria-hidden />
+            <span>
+              {capital(whose(m, me))} change may break it: <Link to={blockTo(ctx.web, b.id, m.iid)}>{m.title}</Link> (!{m.iid}).
+            </span>
+          </p>
+        ))}
       </div>
       {over && <MrDoes ctx={ctx} m={over.m} s={over.s} b={b} />}
       {b.files > 0 && (

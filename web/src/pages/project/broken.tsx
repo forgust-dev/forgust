@@ -64,7 +64,7 @@ function askTo(web: string, b: Broken, who: S["UserBrief"]) {
 }
 
 /** Who to ask about it: their face, and an issue to them (signed out, their name). */
-function Ask({ web, b, who }: { web: string; b: Broken; who: S["UserBrief"] }) {
+export function Ask({ web, b, who }: { web: string; b: Broken; who: S["UserBrief"] }) {
   const { user } = useSession();
   return (
     <span className="broken-ask">

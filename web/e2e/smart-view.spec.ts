@@ -567,6 +567,15 @@ test("the Smart View maps the code into blocks and tells what each needs", async
       await expect(page).not.toHaveURL(/mr=/);
       await expect(page.getByText("6 blocks · 4 links · 8 files in no block")).toBeVisible();
       await expect(says).toHaveCount(0);
+      // where what it may break stays amber, by whose change, until somebody who knows it approves
+      await expect(card("image").locator(".smart-mark-tag")).toHaveText("May break");
+      await expect(card("image").locator(".smart-files")).toHaveText("By your change");
+      await card("image").click();
+      const risk = page.getByRole("complementary", { name: "image, details" }).locator(".smart-risk");
+      await expect(risk).toHaveText(`Your change may break it: More core (!${mr.iid}).`);
+      await risk.getByRole("link", { name: "More core" }).click();
+      await expect(page).toHaveURL(new RegExp(`smart_view\\?mr=${mr.iid}&block=image$`));
+      await expect(does("image").getByRole("heading")).toHaveText(`!${mr.iid} may break it`);
 
       // elsewhere a line says it: in the list, what it changes most, then what it may break and
       // deletes; in its diff, under the operation the API loses, who still uses it
@@ -666,7 +675,7 @@ test("the Smart View maps the code into blocks and tells what each needs", async
   }
 });
 
-test("what is broken: on its pipeline with who to ask, on the map, and first on the Home of who knows it", async ({ page, browser }) => {
+test("what is broken: on its pipeline with who to ask, on the map and the Overview, and first on the Home of who knows it", async ({ page, browser }) => {
   test.setTimeout(120_000);
   const tag = `e2e-broken-${Date.now() % 100000}`;
   const pat = `pat-${Date.now() % 100000}`;
@@ -727,6 +736,14 @@ test("what is broken: on its pipeline with who to ask, on the map, and first on 
     await expect(page.locator(".smart-mark-tag")).toHaveText(["Broken"]);
     await expect(page.locator('.smart-card[data-id="worker"]')).toContainText("1 test fails");
     if (isMobile(page)) await expect(page.locator(".smart-name").first()).toHaveText("worker");
+
+    // the Overview says it where it says how the branch is, with who to ask
+    await page.goto(web);
+    const where = page.getByRole("region", { name: "Where it is" });
+    await expect(where).toContainText("1 test failed in pipeline #1, its last run");
+    await expect(where.getByRole("link", { name: "worker", exact: true })).toHaveAttribute("href", `${web}/-/smart_view?block=worker`);
+    await expect(where.getByRole("link", { name: `Ask ${pat}` })).toBeVisible();
+    expect(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth)).toBeLessThanOrEqual(0);
 
     // Pat knows that part: it comes first of what waits for them; nobody else is told
     const home = await asPat.newPage();
