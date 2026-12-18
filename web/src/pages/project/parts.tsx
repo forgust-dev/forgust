@@ -1,7 +1,7 @@
 import { useLayoutEffect, useMemo, useState, type ReactNode } from "react";
 import { queryOptions, useQuery } from "@tanstack/react-query";
 import { Link } from "react-router-dom";
-import { AlertTriangle, ArrowRight, Boxes, CircleX, GitPullRequest, UserRound } from "lucide-react";
+import { AlertTriangle, ArrowRight, CircleX, GitPullRequest, UserRound } from "lucide-react";
 import { api, filesLink, plural, type S } from "../../api/client";
 import { Avatar, UserLink, authorOf, useWaiting } from "../../components/ui";
 import { BlockFaces, BlockMark, BlockName, BlockTile, withLogos } from "./blockMark";
@@ -624,13 +624,14 @@ export const mainParts = (pid: number) =>
     staleTime: 30_000,
   });
 
-/** Whether the Overview shows the parts in place of the root's folders: two or more of the
- *  biggest. */
+/** Whether the Overview's code card offers the main parts beside the root's files: two or more of
+ *  the biggest. */
 export const partsToShow = (told?: S["MapParts"] | null): told is S["MapParts"] => told?.says === "biggest" && told.parts.length >= 2;
 
-/** What it's made of, on the Overview: the main parts as rows, what is broken first (across), then
- *  what a change may break, then the others biggest first; what the code runs with; Files. */
-export function PartsCard({ web, told, blocks, now, gitRef, me }: { web: string; told: S["MapParts"]; blocks: Block[]; now: BlocksNow; gitRef: string; me?: string }) {
+/** The main parts in the Overview's code card: a row each, what is broken first (across), then
+ *  what a change may break, then the others biggest first; under them what the code runs with,
+ *  and Files. */
+export function PartRows({ web, told, blocks, now, gitRef, me }: { web: string; told: S["MapParts"]; blocks: Block[]; now: BlocksNow; gitRef: string; me?: string }) {
   const parts = useMemo(() => shownParts(told, blocks, now), [told, blocks, now]);
   const who = namer(blocks, me);
   const rows = [...parts].sort((a, b) => rank(a) - rank(b));
@@ -638,15 +639,7 @@ export function PartsCard({ web, told, blocks, now, gitRef, me }: { web: string;
   const byId = new Map(blocks.map((b) => [b.id, b]));
   const runs = told.runs_with;
   return (
-    <section className="card parts-card" aria-label="What it's made of">
-      <div className="card-head">
-        <Boxes size={15} className="muted" aria-hidden />
-        <strong>What it's made of</strong>
-        <div className="spacer" />
-        <Link className="small" to={`${web}/-/smart_view`}>
-          Open the Smart View <ArrowRight size={13} aria-hidden />
-        </Link>
-      </div>
+    <>
       <div className="part-rows">
         {rows.map((p) => (
           <PartRow key={p.id} web={web} p={p} who={who} />
@@ -668,6 +661,6 @@ export function PartsCard({ web, told, blocks, now, gitRef, me }: { web: string;
           Browse the files <ArrowRight size={13} aria-hidden />
         </Link>
       </div>
-    </section>
+    </>
   );
 }

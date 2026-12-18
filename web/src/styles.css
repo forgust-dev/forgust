@@ -3735,12 +3735,21 @@ kbd {
    branch's last commit on one line, then the root's folders and files by name, top to bottom as
    in Files */
 .code-glance .card-head {
+  /* where Files | Main parts leaves no room (a phone), the link goes whole to a line of its own,
+     on the right */
+  flex-wrap: wrap;
   gap: 8px;
+}
+/* Files | Main parts, after the branch */
+.code-glance .card-head > .segmented {
+  margin-left: 4px;
 }
 .code-glance-all {
   display: inline-flex;
   align-items: center;
   gap: 4px;
+  margin-left: auto;
+  white-space: nowrap;
 }
 .code-glance-commit {
   display: flex;
@@ -3991,7 +4000,7 @@ kbd {
   }
   /* on a phone, in one column: what waits on you, how to install it (in the order of the page,
      the first of the side cards), where the project is, whether it lives and what it is (before
-     a README that can be long), the code (or its main parts) and the README, then the languages,
+     a README that can be long), the code and the README, then the languages,
      which come late, where they push nothing down */
   .repo-layout.overview {
     display: flex;
@@ -4013,7 +4022,6 @@ kbd {
     order: 3;
   }
   .overview .code-glance,
-  .overview .parts-card,
   .overview .readme {
     order: 4;
   }
@@ -12965,8 +12973,7 @@ button.block-chip {
   width: 16px;
   height: 16px;
 }
-.part-files,
-.parts-card .card-head > a {
+.part-files {
   display: inline-flex;
   align-items: center;
   gap: 4px;
