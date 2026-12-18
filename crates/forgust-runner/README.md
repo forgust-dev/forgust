@@ -75,6 +75,7 @@ pull_policy = "if-not-present"   # or "always", "never"
 # network_mode = "host"     # instead of the runner's networks; services are then on localhost
 # cpus = "2"                # per job container
 # memory_mb = 4096          # per job container
+# warm_idle_secs = 600      # containers started ahead for images used this recently; 0 turns that off
 
 [cache]                     # jobs' `cache:`; these are the defaults
 # dir = "cache"             # next to the config
@@ -100,6 +101,15 @@ names. On Podman, which can't turn that traffic off, every job gets its own.
 - **Workspace:** a volume at `/workspace`, the steps' working directory.
   Checkout uses the image's `git`: use an image with git, or
   `checkout: false`.
+- **Warm containers:** a job without services on the shared network (not
+  with `network_mode`, not on Podman) may start in a container the runner
+  made and started ahead for its image, its agent waiting: as many per
+  image as its jobs ran at once in the last `warm_idle_secs`, at most
+  `slots` in all, made after a job of the image ran and again as jobs take
+  them. One serves a single job, and goes with it; one made of another
+  build of the image's tag (`pull_policy = "always"`) is never used. They
+  carry the `dev.forgust.warm` label and go when the runner stops, or when
+  their image goes unused for `warm_idle_secs`.
 - **User:** steps run as the image's user, root or not, and that user owns
   the workspace.
 - **Environment:** the job's variables are given to the steps only; they

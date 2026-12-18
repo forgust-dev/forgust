@@ -83,6 +83,9 @@ pub async fn run_until(
     tokio::pin!(drain);
     let result = connect_loop(&cfg, &key, &url, &mut jobs, &mut drain, shutdown).await;
     stop_jobs(&mut jobs).await;
+    if let Some(e) = &jobs.executor {
+        e.shutdown().await;
+    }
     result
 }
 

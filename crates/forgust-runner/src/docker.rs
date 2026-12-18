@@ -18,6 +18,12 @@
 //! Everything a job creates is labelled with the runner and the job, and
 //! removed by label when the job ends (and at start-up, for what a crash left,
 //! the shared network included).
+//!
+//! Jobs without services on the shared network may start in a warm
+//! container ([`crate::pool`]): made and started ahead, its agent waiting
+//! for a job, labelled with the runner and a label of its own. A job takes
+//! it (renamed as the job's), and removes it and its volumes by that label
+//! when it ends.
 
 use std::collections::{HashMap, HashSet};
 use std::future::Future;
@@ -52,6 +58,7 @@ use crate::context;
 use crate::executor::{Cancel, Executor, JobResult, Log};
 use crate::functions::Functions;
 use crate::node::NodeRuntime;
+use crate::pool::Pool;
 use crate::transfer::{JobRef, Outgoing, Transfers};
 use forgust_runner_protocol::job::MAX_FUNCTIONS;
 
@@ -74,6 +81,11 @@ const STOP_GRACE: i32 = 10;
 /// runner that keeps it (for its later jobs, while it has that commit).
 const LABEL_ACTION: &str = "dev.forgust.action";
 const LABEL_ACTION_RUNNER: &str = "dev.forgust.action.runner";
+/// On a warm container and its volumes, beside [`LABEL_RUNNER`]: theirs
+/// (`<runner>-<n>`), so they go by label, before and after a job takes them.
+const LABEL_WARM: &str = "dev.forgust.warm";
+/// How often warm containers no longer wanted go.
+const WARM_SWEEP: Duration = Duration::from_secs(30);
 
 pub struct DockerExecutor {
     inner: Arc<Inner>,
@@ -106,6 +118,37 @@ struct Inner {
     /// How many actions the cache had let go when their images were last
     /// looked at.
     actions_swept: std::sync::atomic::AtomicU64,
+    /// Warm containers, when jobs can have them (`warm_idle_secs`, the
+    /// shared network).
+    pool: Option<std::sync::Mutex<Pool<Warm>>>,
+    /// Warm containers made so far: their names' end.
+    warm_made: std::sync::atomic::AtomicU64,
+    /// The jobs counted for an image's demand: the image, and the label of
+    /// the warm container they took. Ended and removed with them.
+    warm_jobs: std::sync::Mutex<HashMap<forgust_runner_protocol::job::JobId, (String, Option<String>)>>,
+}
+
+/// A job's container, started, its agent waiting for its job.
+struct Main {
+    /// The image's user, who runs the steps.
+    user: Option<String>,
+    /// The Node volume it has.
+    node: Option<String>,
+    output: Pin<Box<dyn futures::Stream<Item = Result<LogOutput, bollard::errors::Error>> + Send>>,
+    input: Pin<Box<dyn tokio::io::AsyncWrite + Send>>,
+}
+
+/// A container made ahead for the next job of its image.
+struct Warm {
+    name: String,
+    /// Its own label, on it and its volumes: `LABEL_WARM=<runner>-<n>`.
+    label: String,
+    workspace: String,
+    github: String,
+    /// The image it was made of: a job that pulled another build of the tag
+    /// doesn't take it.
+    image_id: String,
+    main: Main,
 }
 
 #[derive(Default)]
@@ -196,13 +239,37 @@ impl DockerExecutor {
             node_state: Default::default(),
             local_images: Default::default(),
             actions_swept: Default::default(),
+            pool: (d.warm_idle_secs > 0 && d.network_mode.is_none() && !podman)
+                .then(|| std::sync::Mutex::new(Pool::new(Duration::from_secs(d.warm_idle_secs), d.slots as usize))),
+            warm_made: Default::default(),
+            warm_jobs: Default::default(),
         };
         let label = format!("{LABEL_RUNNER}={}", cfg.runner_id);
         inner.remove_labelled(&label).await;
         inner.remove_images(&label, |_| false).await;
         inner.remove_old_action_images().await;
         inner.remove_old_node_volumes().await;
-        Ok(Self { inner: Arc::new(inner) })
+        let inner = Arc::new(inner);
+        if inner.pool.is_some() {
+            tokio::spawn(sweep_warm(Arc::downgrade(&inner)));
+        }
+        Ok(Self { inner })
+    }
+}
+
+/// Every [`WARM_SWEEP`], while the executor lives: warm containers no
+/// longer wanted go, missing ones are made.
+async fn sweep_warm(inner: std::sync::Weak<Inner>) {
+    let mut tick = tokio::time::interval(WARM_SWEEP);
+    tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+    loop {
+        tick.tick().await;
+        let Some(inner) = inner.upgrade() else { return };
+        let gone = inner.pool.as_ref().map(|p| p.lock().unwrap_or_else(|e| e.into_inner()).expire(std::time::Instant::now()));
+        for w in gone.unwrap_or_default() {
+            inner.remove_warm(w).await;
+        }
+        inner.refill();
     }
 }
 
@@ -308,6 +375,11 @@ impl Executor for DockerExecutor {
         Some(self.inner.transfers.usage())
     }
 
+    fn shutdown(&self) -> Pin<Box<dyn Future<Output = ()> + Send>> {
+        let inner = self.inner.clone();
+        Box::pin(async move { inner.drain_warm().await })
+    }
+
     fn run(&self, job: Job, log: Log, cancel: Cancel) -> Pin<Box<dyn Future<Output = JobResult> + Send>> {
         let inner = self.inner.clone();
         Box::pin(async move {
@@ -328,8 +400,12 @@ impl Executor for DockerExecutor {
             // and so does sending a shared cache; the slot stays taken until
             // both are done
             log.finished(result.clone());
+            let warm = inner.warm_jobs.lock().unwrap_or_else(|e| e.into_inner()).remove(&job.id);
             let cleanup = async {
                 inner.remove_labelled(&label).await;
+                if let Some((_, Some(taken))) = &warm {
+                    inner.remove_labelled(taken).await;
+                }
                 let built = inner.local_images.lock().unwrap_or_else(|e| e.into_inner()).remove(&job.id.to_string());
                 if built {
                     inner.remove_images(&label, |_| false).await;
@@ -341,6 +417,10 @@ impl Executor for DockerExecutor {
                 }
             };
             futures::join!(cleanup, inner.transfers.late_uploads(job.id));
+            if let (Some(pool), Some((image, _))) = (&inner.pool, &warm) {
+                pool.lock().unwrap_or_else(|e| e.into_inner()).ended(image, std::time::Instant::now());
+                inner.refill();
+            }
             result
         })
     }
@@ -424,7 +504,7 @@ impl Inner {
         HashMap::from([(LABEL_RUNNER.to_string(), self.runner_id.to_string()), (LABEL_JOB.to_string(), job.id.to_string())])
     }
 
-    async fn job(&self, job: &Job, log: &Log, mut cancel: Cancel) -> Result<JobResult, Failure> {
+    async fn job(self: &Arc<Self>, job: &Job, log: &Log, mut cancel: Cancel) -> Result<JobResult, Failure> {
         log.phase(Phase::Prepare);
         log.line(&format!("\x1b[1mRunning with forgust-runner {} (Docker executor)\x1b[0m", env!("CARGO_PKG_VERSION")));
 
@@ -437,52 +517,186 @@ impl Inner {
         }
 
         let prefix = format!("forgust-job-{}", job.id);
-        // no service to reach by alias: the shared network spares creating and
-        // removing one
-        let shared = match &self.cfg.network_mode {
-            None if job.services.is_empty() && self.isolates => self.shared_network().await?,
-            _ => None,
-        };
-        let (network, own_network) = match (&self.cfg.network_mode, shared) {
-            (Some(mode), _) => (mode.clone(), false),
-            (None, Some(name)) => (name, false),
-            (None, None) => {
-                let name = format!("{prefix}-net");
-                self.docker
-                    .create_network(NetworkCreateRequest { name: name.clone(), labels: Some(self.labels(job)), ..Default::default() })
-                    .await
-                    .map_err(|e| system(format!("creating the job's network: {e}")))?;
-                (name, true)
-            }
-        };
-        let volume = format!("{prefix}-workspace");
+        let name = format!("{prefix}-main");
         // what Docker actions see in `/github`: only an action step may run one
-        let github = job.steps.iter().any(|s| matches!(s.kind, StepKind::Action(_))).then(|| format!("{prefix}-github"));
-        futures::future::try_join_all(std::iter::once(&volume).chain(&github).map(|v| async move {
-            self.docker
-                .create_volume(VolumeCreateRequest { name: Some(v.clone()), labels: Some(self.labels(job)), ..Default::default() })
-                .await
-                .map_err(|e| system(format!("creating the job's volume {v}: {e}")))
-        }))
-        .await?;
-
-        if !job.services.is_empty() {
-            log.phase(Phase::Services);
-            futures::future::try_join_all(job.services.iter().map(|s| self.start_service(job, s, &prefix, &network, own_network, log)))
+        let actions = job.steps.iter().any(|s| matches!(s.kind, StepKind::Action(_)));
+        let shared = self.cfg.network_mode.is_none() && job.services.is_empty() && self.isolates;
+        let warm = match shared {
+            true => self.take_warm(job, &name).await,
+            false => None,
+        };
+        let (at, main) = match warm {
+            Some(w) => {
+                log.phase(Phase::ContainerStart);
+                log.line("Using a container started ahead for this image");
+                let github = actions.then_some(w.github);
+                (JobPlace { prefix, network: self.shared_network_name(), workspace: w.workspace, github }, w.main)
+            }
+            None => {
+                // no service to reach by alias: the shared network spares creating and
+                // removing one
+                let shared = if shared { self.shared_network().await? } else { None };
+                let (network, own_network) = match (&self.cfg.network_mode, shared) {
+                    (Some(mode), _) => (mode.clone(), false),
+                    (None, Some(name)) => (name, false),
+                    (None, None) => {
+                        let name = format!("{prefix}-net");
+                        self.docker
+                            .create_network(NetworkCreateRequest {
+                                name: name.clone(),
+                                labels: Some(self.labels(job)),
+                                ..Default::default()
+                            })
+                            .await
+                            .map_err(|e| system(format!("creating the job's network: {e}")))?;
+                        (name, true)
+                    }
+                };
+                let volume = format!("{prefix}-workspace");
+                let github = actions.then(|| format!("{prefix}-github"));
+                futures::future::try_join_all(std::iter::once(&volume).chain(&github).map(|v| async move {
+                    self.docker
+                        .create_volume(VolumeCreateRequest { name: Some(v.clone()), labels: Some(self.labels(job)), ..Default::default() })
+                        .await
+                        .map_err(|e| system(format!("creating the job's volume {v}: {e}")))
+                }))
                 .await?;
-            for s in &job.services {
-                if let Some(h) = &s.health {
-                    tokio::select! {
-                        r = self.wait_healthy(s, h, &prefix, log) => r?,
-                        () = cancel.cancelled() => return Ok(JobResult::canceled()),
+
+                if !job.services.is_empty() {
+                    log.phase(Phase::Services);
+                    futures::future::try_join_all(
+                        job.services.iter().map(|s| self.start_service(job, s, &prefix, &network, own_network, log)),
+                    )
+                    .await?;
+                    for s in &job.services {
+                        if let Some(h) = &s.health {
+                            tokio::select! {
+                                r = self.wait_healthy(s, h, &prefix, log) => r?,
+                                () = cancel.cancelled() => return Ok(JobResult::canceled()),
+                            }
+                        }
                     }
                 }
+
+                log.phase(Phase::ContainerStart);
+                let main =
+                    self.make_main(&name, &job.image.name, &network, &volume, github.as_deref(), self.labels(job), Some(log)).await?;
+                (JobPlace { prefix, network, workspace: volume, github }, main)
+            }
+        };
+        self.run_agent(job, &at, log, &mut cancel, main).await
+    }
+
+    /// A warm container of the job's image (as pulled for it), renamed
+    /// `name`, noted as the job's (it goes with the job, however that
+    /// ends); the job counts for the image's demand either way. Those made
+    /// of another build of its tag go.
+    async fn take_warm(self: &Arc<Self>, job: &Job, name: &str) -> Option<Warm> {
+        let pool = self.pool.as_ref()?;
+        let image = with_tag(&job.image.name);
+        let id = self.docker.inspect_image(&image, None::<bollard::query_parameters::InspectImageOptions>).await.ok().and_then(|i| i.id);
+        let (taken, stale) =
+            pool.lock().unwrap_or_else(|e| e.into_inner()).start(&image, std::time::Instant::now(), |w| id.as_ref() == Some(&w.image_id));
+        let taken_label = taken.as_ref().map(|w| w.label.clone());
+        self.warm_jobs.lock().unwrap_or_else(|e| e.into_inner()).insert(job.id, (image, taken_label));
+        if !stale.is_empty() {
+            let inner = self.clone();
+            tokio::spawn(async move { futures::future::join_all(stale.into_iter().map(|w| inner.remove_warm(w))).await });
+        }
+        // the next job of the image finds one too
+        self.refill();
+        let w = taken?;
+        // its agent may be gone (the engine restarted): the job makes its own
+        let renamed =
+            self.docker.rename_container(&w.name, bollard::query_parameters::RenameContainerOptions { name: name.to_owned() }).await;
+        if let Err(e) = &renamed {
+            warn!(container = %w.name, error = %e, "a warm container can't be used");
+        }
+        if renamed.is_err() || !self.running(name).await {
+            if let Some((_, label)) = self.warm_jobs.lock().unwrap_or_else(|e| e.into_inner()).get_mut(&job.id) {
+                *label = None;
+            }
+            self.remove_warm(w).await;
+            return None;
+        }
+        Some(w)
+    }
+
+    /// Make the warm containers the pool asks for, in the background.
+    fn refill(self: &Arc<Self>) {
+        let Some(pool) = &self.pool else { return };
+        let wanted = pool.lock().unwrap_or_else(|e| e.into_inner()).wanted(std::time::Instant::now());
+        for image in wanted {
+            let inner = self.clone();
+            tokio::spawn(async move {
+                let made = match inner.make_warm(&image).await {
+                    Ok(w) => Some(w),
+                    Err(e) => {
+                        debug!(%image, error = %e.message, "couldn't make a warm container");
+                        None
+                    }
+                };
+                let Some(pool) = &inner.pool else { return };
+                let late = pool.lock().unwrap_or_else(|e| e.into_inner()).filled(&image, made);
+                if let Some(w) = late {
+                    inner.remove_warm(w).await;
+                    pool.lock().unwrap_or_else(|e| e.into_inner()).filled(&image, None);
+                }
+            });
+        }
+    }
+
+    /// A container of `image` (pulled already), on the shared network, with
+    /// a workspace and a `/github` volume, started: its agent waits.
+    async fn make_warm(&self, image: &str) -> Result<Warm, Failure> {
+        let network = self.shared_network().await?.ok_or_else(|| system("no shared network"))?;
+        let image_id = self
+            .docker
+            .inspect_image(image, None::<bollard::query_parameters::InspectImageOptions>)
+            .await
+            .ok()
+            .and_then(|i| i.id)
+            .ok_or_else(|| system(format!("{image} isn't on this runner")))?;
+        let n = self.warm_made.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let name = format!("forgust-warm-{}-{n}", self.runner_id);
+        let own = format!("{}-{n}", self.runner_id);
+        let label = format!("{LABEL_WARM}={own}");
+        let labels = HashMap::from([(LABEL_RUNNER.to_string(), self.runner_id.to_string()), (LABEL_WARM.to_string(), own)]);
+        let (workspace, github) = (format!("{name}-workspace"), format!("{name}-github"));
+        let made = async {
+            futures::future::try_join_all([&workspace, &github].map(|v| {
+                let request = VolumeCreateRequest { name: Some(v.clone()), labels: Some(labels.clone()), ..Default::default() };
+                async move { self.docker.create_volume(request).await.map_err(|e| system(format!("creating volume {v}: {e}"))) }
+            }))
+            .await?;
+            self.make_main(&name, image, &network, &workspace, Some(&github), labels.clone(), None).await
+        }
+        .await;
+        match made {
+            Ok(main) => Ok(Warm { name, label, workspace, github, image_id, main }),
+            Err(f) => {
+                self.remove_labelled(&label).await;
+                Err(f)
             }
         }
+    }
 
-        log.phase(Phase::ContainerStart);
-        let at = JobPlace { prefix, network, workspace: volume, github };
-        self.run_agent(job, &at, log, &mut cancel).await
+    /// A warm container and its volumes, removed by their label.
+    async fn remove_warm(&self, w: Warm) {
+        drop(w.main);
+        self.remove_labelled(&w.label).await;
+    }
+
+    /// The warm containers, removed: the runner stops.
+    async fn drain_warm(&self) {
+        let Some(pool) = &self.pool else { return };
+        let all = pool.lock().unwrap_or_else(|e| e.into_inner()).drain();
+        futures::future::join_all(all.into_iter().map(|w| self.remove_warm(w))).await;
+        // those being made remove themselves once made: waited for, a while
+        let deadline = std::time::Instant::now() + Duration::from_secs(15);
+        while pool.lock().unwrap_or_else(|e| e.into_inner()).filling() > 0 && std::time::Instant::now() < deadline {
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
     }
 
     /// The network of jobs without services: traffic between its containers
@@ -643,13 +857,23 @@ impl Inner {
         String::from_utf8_lossy(&out).into_owned()
     }
 
-    async fn run_agent(&self, job: &Job, at: &JobPlace, log: &Log, cancel: &mut Cancel) -> Result<JobResult, Failure> {
-        let JobPlace { prefix, network, workspace: volume, github } = at;
-        let name = format!("{prefix}-main");
+    /// Container `name` of `image` on `network`, with the workspace and
+    /// `/github` volumes, the agent copied in, attached, started.
+    #[allow(clippy::too_many_arguments)]
+    async fn make_main(
+        &self,
+        name: &str,
+        image: &str,
+        network: &str,
+        workspace: &str,
+        github: Option<&str>,
+        labels: HashMap<String, String>,
+        log: Option<&Log>,
+    ) -> Result<Main, Failure> {
         // the image's user runs the steps; the agent starts as root to hand it the workspace
         let image_user = self
             .docker
-            .inspect_image(&with_tag(&job.image.name), None::<bollard::query_parameters::InspectImageOptions>)
+            .inspect_image(&with_tag(image), None::<bollard::query_parameters::InspectImageOptions>)
             .await
             .ok()
             .and_then(|i| i.config)
@@ -657,22 +881,22 @@ impl Inner {
             .filter(|u| !u.is_empty() && !matches!(u.as_str(), "root" | "0" | "0:0" | "root:root"));
         let mut mounts = vec![Mount {
             target: Some(agent::WORKSPACE.to_string()),
-            source: Some(volume.to_string()),
+            source: Some(workspace.to_string()),
             typ: Some(MountType::VOLUME),
             ..Default::default()
         }];
-        mounts.extend(github.as_deref().map(|g| volume_mount(g, agent::GITHUB_DIR, false)));
-        let node_volume = self.node_volume(&job.image.name, log).await;
+        mounts.extend(github.map(|g| volume_mount(g, agent::GITHUB_DIR, false)));
+        let node_volume = self.node_volume(image, log).await;
         if let Some(node) = &node_volume {
             mounts.push(node_mount(node, true));
         }
         let body = ContainerCreateBody {
             user: image_user.as_ref().map(|_| "0:0".to_string()),
-            image: Some(with_tag(&job.image.name)),
+            image: Some(with_tag(image)),
             entrypoint: Some(vec![agent::AGENT_PATH.to_string()]),
             cmd: Some(vec![]),
             working_dir: Some(agent::WORKSPACE.to_string()),
-            labels: Some(self.labels(job)),
+            labels: Some(labels),
             open_stdin: Some(true),
             stdin_once: Some(true),
             attach_stdin: Some(true),
@@ -682,10 +906,10 @@ impl Inner {
             host_config: Some(self.host(network, mounts)),
             ..Default::default()
         };
-        let options = CreateContainerOptions { name: Some(name.clone()), ..Default::default() };
+        let options = CreateContainerOptions { name: Some(name.to_owned()), ..Default::default() };
         if let Err(e) = self.docker.create_container(Some(options.clone()), body.clone()).await {
             // the shared network was removed meanwhile (`docker network prune`): made again, once
-            if !(*network == self.shared_network_name() && e.to_string().contains("not found")) {
+            if !(network == self.shared_network_name() && e.to_string().contains("not found")) {
                 return Err(system(format!("creating the job's container: {e}")));
             }
             *self.shared_net.lock().await = None;
@@ -694,22 +918,45 @@ impl Inner {
         }
         self.docker
             .upload_to_container(
-                &name,
+                name,
                 Some(UploadToContainerOptions { path: "/".into(), ..Default::default() }),
                 bollard::body_full(self.agent_tar.clone()),
             )
             .await
             .map_err(|e| system(format!("copying the step agent into the job's container: {e}")))?;
         let attach = AttachContainerOptions { stream: true, stdin: true, stdout: true, stderr: true, ..Default::default() };
-        let bollard::container::AttachContainerResults { mut output, input } = self
-            .docker
-            .attach_container(&name, Some(attach))
-            .await
-            .map_err(|e| system(format!("attaching to the job's container: {e}")))?;
+        let bollard::container::AttachContainerResults { output, input } =
+            self.docker.attach_container(name, Some(attach)).await.map_err(|e| system(format!("attaching to the job's container: {e}")))?;
         self.docker
-            .start_container(&name, None::<StartContainerOptions>)
+            .start_container(name, None::<StartContainerOptions>)
             .await
             .map_err(|e| system(format!("starting the job's container: {e}")))?;
+        Ok(Main { user: image_user, node: node_volume, output, input })
+    }
+
+    /// The tar `pack` writes, unpacked at `path` of container `name`
+    /// through the engine's archive API.
+    async fn upload_tar(
+        &self,
+        name: &str,
+        path: &str,
+        pack: impl FnOnce(tokio::sync::mpsc::Sender<bytes::Bytes>) -> tokio::task::JoinHandle<std::io::Result<()>>,
+    ) -> Result<(), String> {
+        let (tx, rx) = tokio::sync::mpsc::channel(8);
+        let packing = pack(tx);
+        let body = futures::stream::unfold(rx, |mut rx| async move { rx.recv().await.map(|chunk| (chunk, rx)) });
+        let options = UploadToContainerOptions { path: path.into(), ..Default::default() };
+        let sent = self.docker.upload_to_container(name, Some(options), bollard::body_stream(body)).await;
+        // a copy cut short says why: the packing's error, else the engine's
+        let packed = packing.await.map_err(|e| e.to_string())?;
+        packed.map_err(|e| format!("packing it: {e}"))?;
+        sent.map_err(|e| format!("copying it: {e}"))
+    }
+
+    async fn run_agent(&self, job: &Job, at: &JobPlace, log: &Log, cancel: &mut Cancel, main: Main) -> Result<JobResult, Failure> {
+        let JobPlace { prefix, network: _, workspace: _, github } = at;
+        let name = format!("{prefix}-main");
+        let Main { user: image_user, node: node_volume, mut output, input } = main;
 
         let start = ToAgent::Start(Box::new(AgentJob {
             workspace: agent::WORKSPACE.into(),
@@ -1270,7 +1517,7 @@ impl Inner {
     /// amendment 9): None when the runner has none, or it couldn't be filled
     /// (said in the job's log; tried again ten minutes later): the job then
     /// runs without it, and only a JavaScript action fails.
-    async fn node_volume(&self, image: &str, log: &Log) -> Option<String> {
+    async fn node_volume(&self, image: &str, log: Option<&Log>) -> Option<String> {
         let node = self.node.as_ref()?;
         let volume = format!("forgust-node-{}-{}", self.runner_id, &node.digest[..16]);
         let mut state = self.node_state.lock().await;
@@ -1287,7 +1534,9 @@ impl Inner {
             }
             Err(e) => {
                 warn!(error = %e, "no Node for JavaScript actions");
-                log.line(&format!("\x1b[33;1mThe runner's Node for JavaScript actions couldn't be set up: {e}\x1b[0m"));
+                if let Some(log) = log {
+                    log.line(&format!("\x1b[33;1mThe runner's Node for JavaScript actions couldn't be set up: {e}\x1b[0m"));
+                }
                 *state = NodeState::Failed(std::time::Instant::now());
                 None
             }
@@ -1341,15 +1590,8 @@ impl Inner {
                 return Ok(());
             }
             info!(version = %node.version, %volume, "copying Node for JavaScript actions");
-            let options = UploadToContainerOptions { path: agent::NODE_PATH.into(), ..Default::default() };
-            let (tx, rx) = tokio::sync::mpsc::channel(8);
-            let packing = node.archive(tx);
-            let body = futures::stream::unfold(rx, |mut rx| async move { rx.recv().await.map(|chunk| (chunk, rx)) });
-            let sent = self.docker.upload_to_container(&filler, Some(options), bollard::body_stream(body)).await;
             // a copy cut short has no marker: the next job tries again
-            let packed = packing.await.map_err(|e| e.to_string())?;
-            sent.map_err(|e| format!("copying it: {e}"))?;
-            packed.map_err(|e| format!("packing it: {e}"))
+            self.upload_tar(&filler, agent::NODE_PATH, |tx| node.archive(tx)).await
         }
         .await;
         let _ = self.docker.remove_container(&filler, Some(remove)).await;
