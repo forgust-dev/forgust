@@ -34,12 +34,19 @@ const AROUND: &[&str] = &[
     "dist", "out", "docker", "deploy", "deployment", "infra", "ops", "nix", "demo", "demos", "playground", "playgrounds", "tutorial",
     "tutorials", "sandbox", "showcase", "storybook",
 ];
+/// Of the folders around the code, those of its tools: a repository's code, when it has no other
+/// (a list of links its scripts check and publish).
+#[rustfmt::skip]
+const TOOLS: &[&str] = &[
+    "script", "scripts", "tool", "tools", "hack", "dev", "ci", "contrib", "misc", "packaging", "docker", "deploy", "deployment", "infra",
+    "ops", "nix",
+];
 /// Folders whose JavaScript a browser is sent as it is (libraries, what a build wrote), and of
 /// translations, which Qt keeps in `.ts` files.
 #[rustfmt::skip]
 const SERVED: &[&str] = &[
-    "static", "public", "assets", "wwwroot", "webroot", "www", "dist", "locale", "locales", "translation", "translations", "i18n", "lang",
-    "langs", "languages",
+    "static", "public", "assets", "wwwroot", "webroot", "www", "dist", "locale", "locales", "translation", "translations", "i18n", "l10n",
+    "lang", "langs", "languages",
 ];
 /// Languages written together, by the name of the first ([`lang::family`]).
 type Family = &'static str;
@@ -65,6 +72,8 @@ pub(crate) struct Shared {
     objective_c: bool,
     fsharp: bool,
     qt: bool,
+    /// Pkl's projects: elsewhere a `.pkl` file is a pickle of Python's.
+    pkl: bool,
     headers: &'static str,
 }
 
@@ -75,6 +84,7 @@ impl Shared {
             objective_c: any(&[".swift", ".h", ".mm", ".pbxproj"]),
             fsharp: any(&[".fsproj"]),
             qt: any(&[".pro", ".qrc", ".ui"]),
+            pkl: files.iter().any(|f| f == "PklProject" || f.ends_with("/PklProject")),
             headers: "C",
         };
         let mut sources: HashMap<&str, usize> = HashMap::new();
@@ -97,9 +107,10 @@ impl Shared {
 
     fn language(self, path: &str) -> Option<&'static str> {
         match lang::of(path)? {
-            "C" if path.ends_with(".h") => Some(HEADER),
+            "C" if lang::named(path).ends_with(".h") => Some(HEADER),
             "Objective-C" if !self.objective_c => Some("MATLAB"),
             "F#" if !self.fsharp => None,
+            "Pkl" if !self.pkl => None,
             "TypeScript" if self.qt && translation(path) => None,
             l => Some(l),
         }
@@ -388,7 +399,16 @@ impl Homes {
                 all.push(Home::at(&dir));
             }
         }
-        let code = count(cx, &at, &mut all);
+        let mut code = count(cx, &at, &mut all);
+        // no code of its own (beside its tests), and nothing else tells what it is: the folders of
+        // its tools with enough code hold it
+        let own: usize = code.iter().filter(|(_, dir, _, _)| !dir.split('/').any(aside)).map(|(.., n)| n).sum();
+        let tools = if own < FEW && !top_taken && !told(cx) { tools(cx, &at) } else { Vec::new() };
+        if !tools.is_empty() {
+            at.extend(tools.into_iter().map(|dir| (dir, Some(0))));
+            all.iter_mut().for_each(|h| h.beside.clear());
+            code = count(cx, &at, &mut all);
+        }
         let mut files = vec![0; all.len()];
         for (home, _, _, n) in &code {
             files[*home] += n;
@@ -451,6 +471,34 @@ impl Homes {
 /// The nearest folder above `dir`, or itself, that is a home or another block's.
 fn climb<'a>(at: &At, dir: &'a str) -> (&'a str, Option<usize>) {
     above(dir).find_map(|d| at.get(d).map(|home| (d, *home))).unwrap_or((".", None))
+}
+
+/// Whether a block tells what a repository is: not its CI, its documents, its images, the root of
+/// a workspace.
+fn tells(d: &Draft) -> bool {
+    !matches!(d.kind, Kind::Ci | Kind::Docs | Kind::Docker | Kind::Service) && !d.gathers
+}
+
+/// Whether a block other than its tests' and samples' tells what a repository is.
+fn told(cx: &Ctx) -> bool {
+    let aside = |r: &String| r != "." && r.split('/').any(aside);
+    cx.drafts.iter().any(|d| tells(d) && !d.roots.iter().all(aside))
+}
+
+/// The folders of tools at the top of a repository (`scripts`) that are no other block's, and hold
+/// enough code to be one.
+fn tools(cx: &Ctx, at: &At) -> Vec<String> {
+    let shared = Shared::new(cx.files);
+    let mut code: BTreeMap<&str, usize> = BTreeMap::new();
+    for f in cx.files {
+        let Some((top, rest)) = f.split_once('/') else { continue };
+        let (dir, name) = rest.rsplit_once('/').unwrap_or(("", rest));
+        let coded = || shared.language(f).is_some_and(|l| lang::family(l).is_some() && is_code(place(dir), l, name));
+        if TOOLS.iter().any(|t| t.eq_ignore_ascii_case(top)) && !at.contains_key(top) && coded() {
+            *code.entry(top).or_default() += 1;
+        }
+    }
+    code.into_iter().filter(|(_, n)| *n >= FEW).map(|(dir, _)| dir.to_string()).collect()
 }
 
 /// The files of code of each home, by folder and family; those beside it are counted on the homes.
@@ -683,8 +731,7 @@ fn block(cx: &Ctx, dir: &str) -> Draft {
 /// A repository with no code but scripts, pages, samples or tests: what it is made of, when that is
 /// a part of it to tell, and nothing else tells what it is.
 fn of_anything(cx: &Ctx) -> Option<Draft> {
-    let tells = |k: Kind| !matches!(k, Kind::Ci | Kind::Docs | Kind::Docker | Kind::Service);
-    if cx.drafts.iter().any(|d| tells(d.kind) && !d.gathers) {
+    if cx.drafts.iter().any(tells) {
         return None;
     }
     let shared = Shared::new(cx.files);

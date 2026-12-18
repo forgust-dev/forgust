@@ -451,6 +451,85 @@ fn cpp_projects_are_blocks() {
     assert_eq!(languages, [("C++", 8), ("TypeScript", 1)], "only `i18n.ts` may be TypeScript");
 }
 
+/// A block is told by what it is written in, though the language is a rare one: Pkl's templates of
+/// Kubernetes (pkl-k8s), not the few Kotlin files that generate them, but no pickle of Python's
+/// (`.pkl` too); PostScript kept as the source of `.ps` files (BWIPP), not its C library. Nextcloud's
+/// translations (`l10n/`) are no JavaScript.
+#[test]
+fn a_block_is_told_by_what_it_is_written_in() {
+    let first = |map: &RepoMap, root: &str| {
+        let b = map.blocks.iter().find(|b| b.roots.iter().any(|r| r == root)).unwrap_or_else(|| panic!("{:?}", said(map)));
+        b.languages.first().map(|l| l.name.clone())
+    };
+    let pkl = [
+        ("settings.gradle.kts", "rootProject.name = \"pkl-k8s\"\n".to_string()),
+        ("build.gradle.kts", String::new()),
+        ("templates/PklProject", String::new()),
+    ];
+    let others = [code(3, "kt", &["generator/src/main/kotlin"]), code(40, "pkl", &["templates/apps", "templates/core"])];
+    let k8s = map("pkl-k8s", &texts(&pkl), &others.concat());
+    assert_eq!(first(&k8s, ".").as_deref(), Some("Pkl"), "{:?}", said(&k8s));
+    // without Pkl's project, a `.pkl` file is a pickle of Python's
+    let model = map("model", &[], &[code(8, "py", &["train"]), code(20, "pkl", &["weights"])].concat());
+    assert!(!model.blocks.iter().flat_map(|b| &b.languages).any(|l| l.name == "Pkl"), "{:?}", said(&model));
+
+    let others = [code(30, "ps.src", &["src"]), code(4, "c", &["libs/c"]), code(2, "h", &["libs/c"]), vec!["Makefile".into()]];
+    let bwipp = map("postscriptbarcode", &[], &others.concat());
+    assert_eq!(first(&bwipp, ".").as_deref(), Some("PostScript"), "{:?}", said(&bwipp));
+
+    let app = [("package.json", r#"{"name": "fulltextsearch", "scripts": {"build": "webpack"}}"#.to_string())];
+    let mut others = [code(30, "php", &["lib/Service", "lib/Command"]), code(2, "js", &["src"])].concat();
+    for l in ["de", "pt_BR", "zh_HK", "es_419", "sr@latin", "ast", "zh-Hant"] {
+        others.extend([format!("l10n/{l}.js"), format!("l10n/{l}.json")]);
+    }
+    others.extend(["l10n/api.js".to_string(), "l10n/fr.ts".to_string()]);
+    let nextcloud = map("fulltextsearch", &texts(&app), &others);
+    let counted =
+        |name: &str| -> usize { nextcloud.blocks.iter().flat_map(|b| &b.languages).filter(|l| l.name == name).map(|l| l.files).sum() };
+    assert_eq!(counted("JavaScript"), 2, "src/'s two: {:?}", said(&nextcloud));
+    assert_eq!(counted("TypeScript"), 0, "{:?}", said(&nextcloud));
+    // with no script of its own left, the package is the PHP app's, as its build is
+    assert_eq!(said(&nextcloud), ["fulltextsearch (Code) .: PHP"]);
+}
+
+/// A repository whose only code is its scripts (a list of links, Awesome-REA): they are its code, a
+/// block, beside the packages of its tests. With code of its own, or what else tells what it is (the
+/// guides of llm-d, which deploy code kept elsewhere), they are beside it; a demo never is the code.
+#[test]
+fn the_scripts_are_the_code_of_a_repository_that_has_no_other() {
+    let lint = [
+        ("tests/awesome-lint/package.json", r#"{"name": "list-lint", "devDependencies": {"awesome-lint": "1"}}"#.to_string()),
+        ("tests/browser/package.json", r#"{"name": "list-smoke", "devDependencies": {"puppeteer-core": "1"}}"#.to_string()),
+    ];
+    let mut others = [code(30, "py", &["scripts"]), code(4, "js", &["site"]), code(40, "md", &["data"])].concat();
+    others.extend(["tests/awesome-lint/lint.js".to_string(), "tests/browser/smoke.js".to_string(), "README.md".to_string()]);
+    let list = map("awesome-list", &texts(&lint), &others);
+    let scripts = list.blocks.iter().find(|b| b.roots == ["scripts"]).unwrap_or_else(|| panic!("{:?}", said(&list)));
+    assert_eq!((scripts.kind, scripts.language.as_deref()), (Kind::Code, Some("Python")), "{:?}", said(&list));
+
+    others.extend(code(12, "go", &["cmd/list"]));
+    let tool = map("awesome-list", &texts(&lint), &others);
+    assert!(!tool.blocks.iter().any(|b| b.roots == ["scripts"]), "{:?}", said(&tool));
+
+    let guides = [
+        ("guides/serve/kustomization.yaml", "resources:\n  - serve.yaml\n"),
+        ("guides/serve/serve.yaml", "apiVersion: apps/v1\nkind: Deployment\nmetadata:\n  name: serve\n"),
+    ];
+    let deployed = map("llm-d", &guides, &code(11, "py", &["scripts"]));
+    assert!(deployed.blocks.iter().any(|b| b.kind == Kind::Kubernetes), "{:?}", deployed.blocks);
+    assert_eq!(said(&deployed), Vec::<String>::new());
+
+    let package = [("package.json", r#"{"name": "skills", "scripts": {"lint": "markdownlint ."}}"#)];
+    let skills = map("skills", &package, &[code(11, "py", &["scripts"]), code(20, "md", &["skills"])].concat());
+    assert_eq!(said(&skills), ["skills (Node) .: Markdown"]);
+    // its scripts alone: the repository is made of them
+    let skill = map("humanizer", &[("SKILL.md", "")], &code(12, "py", &["scripts"]));
+    assert_eq!(said(&skill), ["humanizer (Code) .: Python"]);
+
+    let demo = map("styles", &[], &[code(30, "js", &["demo"]), code(20, "css", &["src"])].concat());
+    assert!(!demo.blocks.iter().any(|b| b.roots == ["demo"]), "{:?}", said(&demo));
+}
+
 /// Gradle (an Android client): the projects its settings include are blocks, the root none; a
 /// project names those it uses, and what builds the build is none.
 #[test]
@@ -692,7 +771,7 @@ fn another_map_needs_another_engine() {
     let blocks = map.blocks.iter().map(|b| format!("{} {:?} {}", b.id, b.kind, b.roots.join(" ")));
     let told: Vec<String> = [format!("engine {}", forgust_assay::ENGINE)].into_iter().chain(blocks).chain(links(&map)).collect();
     let made = [
-        "engine 3",
+        "engine 4",
         "queue Rust queue",
         "worker Rust worker",
         "shop Node web_src package.json",
