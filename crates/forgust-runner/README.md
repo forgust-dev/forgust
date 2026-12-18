@@ -230,17 +230,19 @@ the host's network. Trusted code only.
 
 ### Install on a host
 
-Each release attaches `forgust-runner-<version>-linux-<amd64|arm64>.tar.gz`:
-the static `bin/forgust-runner` and `bin/forgust-runner-agent`, and the Node
-for JavaScript actions in `lib/forgust-runner/node`, where the runner looks
-for them. Its build provenance is signed, as the images' is.
+Each release attaches the static `forgust-runner-<version>-linux-<amd64|arm64>`
+and `forgust-runner-agent-<version>-linux-<amd64|arm64>`, their checksums in
+`forgust-runner-<version>.sha256`, and their signed build provenance, as the
+images have. The agent goes next to the runner, where it looks for it.
 
 ```sh
-# 1. the binaries, under /usr/local (check the tarball first)
-v=0.14.0; arch=amd64
-curl -fsSLO https://github.com/forgust-dev/forgust/releases/download/v$v/forgust-runner-$v-linux-$arch.tar.gz
-gh attestation verify forgust-runner-$v-linux-$arch.tar.gz --repo forgust-dev/forgust
-sudo tar -C /usr/local -xzf forgust-runner-$v-linux-$arch.tar.gz
+# 1. the binaries, side by side (check them first)
+v=0.14.0; arch=amd64; base=https://github.com/forgust-dev/forgust/releases/download/v$v
+for b in forgust-runner forgust-runner-agent; do curl -fsSLo $b-$v-linux-$arch $base/$b-$v-linux-$arch; done
+curl -fsSL $base/forgust-runner-$v.sha256 | sha256sum -c --ignore-missing
+gh attestation verify forgust-runner-$v-linux-$arch --repo forgust-dev/forgust
+sudo install -m 755 forgust-runner-$v-linux-$arch /usr/local/bin/forgust-runner
+sudo install -m 755 forgust-runner-agent-$v-linux-$arch /usr/local/bin/forgust-runner-agent
 
 # 2. the user that runs the steps, and git for checkouts and the mirrors
 sudo useradd --system --create-home --shell /usr/sbin/nologin forgust-ci
@@ -277,3 +279,14 @@ sudo systemctl enable --now forgust-runner
 Without Docker on the host, set `[docker] slots = 0`: the runner then takes
 only jobs without an image. Give the runner the tags its jobs ask for
 (`runs-on: [bench]`) in its settings.
+
+JavaScript actions need the runner's Node, which the binaries don't carry
+(without it they fail, saying so; everything else runs). Its image has it,
+where a host's runner looks for it next to its binary:
+
+```sh
+id=$(docker create ghcr.io/forgust-dev/forgust-runner:$v)
+sudo mkdir -p /usr/local/lib/forgust-runner
+sudo docker cp $id:/usr/local/lib/forgust-runner/node /usr/local/lib/forgust-runner/node
+docker rm $id
+```

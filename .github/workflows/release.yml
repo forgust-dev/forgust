@@ -130,8 +130,8 @@ jobs:
           if-no-files-found: error
           retention-days: 1
 
-      # the runner's binaries and Node, for a host: the image's build stages,
-      # from this builder's cache
+      # the runner's binaries, for a host: the image's build stage, from this
+      # builder's cache
       - if: matrix.image == 'forgust-runner'
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
@@ -141,14 +141,14 @@ jobs:
           target: dist
           outputs: type=local,dest=/tmp/dist
 
-      - name: Check that the runner's binary starts, then pack it
+      - name: Check that the runner's binary starts, then name both for the release
         if: matrix.image == 'forgust-runner'
         run: |
-          /tmp/dist/bin/forgust-runner --version
-          name="forgust-runner-${GITHUB_REF_NAME#v}-linux-$ARCH"
+          /tmp/dist/forgust-runner --version
           mkdir -p /tmp/binaries
-          tar -C /tmp/dist -czf "/tmp/binaries/$name.tar.gz" --owner=0 --group=0 bin lib
-          (cd /tmp/binaries && sha256sum "$name.tar.gz" > "$name.tar.gz.sha256")
+          for b in forgust-runner forgust-runner-agent; do
+            mv "/tmp/dist/$b" "/tmp/binaries/$b-${GITHUB_REF_NAME#v}-linux-$ARCH"
+          done
         env:
           ARCH: ${{ matrix.arch }}
 
@@ -296,10 +296,13 @@ jobs:
           pattern: binaries-*
           merge-multiple: true
 
-      # signed build provenance for each tarball: `gh attestation verify <file>`
+      # signed build provenance for each binary: `gh attestation verify <file>`
       - uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
         with:
-          subject-path: binaries/*.tar.gz
+          subject-path: binaries/*
+
+      - name: Checksums of the binaries
+        run: (cd binaries && sha256sum -- * > "../forgust-runner-${GITHUB_REF_NAME#v}.sha256")
 
       - name: Draft the GitHub release
         env:
@@ -313,7 +316,7 @@ jobs:
           {
             echo "Images: \`docker pull $REGISTRY/forgust:$version\`, the AI review job's \`$REGISTRY/forgust-reviewer:$version\`, assay's \`$REGISTRY/forgust-assay:$version\`, and the runner's \`$REGISTRY/forgust-runner:$version\`"
             echo
-            echo "The runner for a host (its shell executor): \`forgust-runner-$version-linux-{amd64,arm64}.tar.gz\` below, unpacked under \`/usr/local\`"
+            echo "The runner for a host (its shell executor): \`forgust-runner-$version-linux-{amd64,arm64}\` and \`forgust-runner-agent-$version-linux-{amd64,arm64}\` below, side by side in \`/usr/local/bin\`; their checksums in \`forgust-runner-$version.sha256\`"
             echo
             .github/release-notes.sh "$prev" "$GITHUB_REF_NAME"
             if [ -n "$prev" ]; then
@@ -323,4 +326,4 @@ jobs:
           cat notes.md
           prerelease=$([[ "$GITHUB_REF_NAME" == *-* ]] && echo --prerelease || true)
           gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --verify-tag --draft $prerelease \
-            --title "$version" --notes-file notes.md binaries/*
+            --title "$version" --notes-file notes.md binaries/* "forgust-runner-$version.sha256"
