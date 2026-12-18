@@ -67,6 +67,10 @@ pub const GITHUB_DIR: &str = "/forgust/github";
 pub const CONTAINER_GITHUB: &str = "/github";
 /// The workspace in a Docker action's container, its working directory.
 pub const CONTAINER_WORKSPACE: &str = "/github/workspace";
+/// In the workspace, the repository the runner made from its mirror of the
+/// project (`.git` of the job's commit, without a remote): the first
+/// checkout makes it the workspace's `.git` instead of fetching.
+pub const SEED_DIR: &str = ".forgust-seed.git";
 
 pub const KIND_LOG: u8 = 0;
 pub const KIND_EVENT: u8 = 1;
@@ -164,6 +168,10 @@ pub struct AgentJob {
     /// [`GITHUB_DIR`], when the executor runs Docker actions.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub github_dir: Option<String>,
+    /// The workspace holds [`SEED_DIR`], with the commit of the job's first
+    /// checkout, at its depth.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub seeded: bool,
 }
 
 /// A Docker action's container, to run beside the job's.

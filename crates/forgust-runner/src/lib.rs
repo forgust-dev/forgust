@@ -13,6 +13,7 @@ pub mod docker;
 pub mod executor;
 pub mod functions;
 pub mod key;
+mod mirror;
 pub mod node;
 mod pool;
 pub mod register;

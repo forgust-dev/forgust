@@ -371,7 +371,8 @@ impl Client {
     }
 }
 
-fn basic(user: &str, password: &str) -> String {
+/// `user:password` in base64, as HTTP Basic authentication sends it.
+pub fn basic(user: &str, password: &str) -> String {
     use base64::Engine as _;
     base64::engine::general_purpose::STANDARD.encode(format!("{user}:{password}"))
 }

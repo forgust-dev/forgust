@@ -23,7 +23,9 @@
 //! container ([`crate::pool`]): made and started ahead, its agent waiting
 //! for a job, labelled with the runner and a label of its own. A job takes
 //! it (renamed as the job's), and removes it and its volumes by that label
-//! when it ends.
+//! when it ends. A job that
+//! checks out gets its commit from the runner's git mirror
+//! ([`crate::mirror`]) into the workspace before its agent starts.
 
 use std::collections::{HashMap, HashSet};
 use std::future::Future;
@@ -57,6 +59,7 @@ use crate::config::{self, PullPolicy};
 use crate::context;
 use crate::executor::{Cancel, Executor, JobResult, Log};
 use crate::functions::Functions;
+use crate::mirror::{Mirrors, Seed};
 use crate::node::NodeRuntime;
 use crate::pool::Pool;
 use crate::transfer::{JobRef, Outgoing, Transfers};
@@ -118,6 +121,8 @@ struct Inner {
     /// How many actions the cache had let go when their images were last
     /// looked at.
     actions_swept: std::sync::atomic::AtomicU64,
+    /// The projects' git mirrors, when the host has `git`.
+    mirrors: Option<Arc<Mirrors>>,
     /// Warm containers, when jobs can have them (`warm_idle_secs`, the
     /// shared network).
     pool: Option<std::sync::Mutex<Pool<Warm>>>,
@@ -239,6 +244,7 @@ impl DockerExecutor {
             node_state: Default::default(),
             local_images: Default::default(),
             actions_swept: Default::default(),
+            mirrors: Mirrors::new(cfg).context("preparing the git mirrors' directory")?,
             pool: (d.warm_idle_secs > 0 && d.network_mode.is_none() && !podman)
                 .then(|| std::sync::Mutex::new(Pool::new(Duration::from_secs(d.warm_idle_secs), d.slots as usize))),
             warm_made: Default::default(),
@@ -509,12 +515,16 @@ impl Inner {
         log.line(&format!("\x1b[1mRunning with forgust-runner {} (Docker executor)\x1b[0m", env!("CARGO_PKG_VERSION")));
 
         log.phase(Phase::ImagePull);
-        // at once: the job waits for the slowest, not for the sum
+        // at once: the job waits for the slowest, not for the sum; the
+        // mirror's fetch meanwhile
         let images = std::iter::once(&job.image).chain(job.services.iter().map(|s| &s.image));
-        futures::future::try_join_all(images.map(|i| pull(&self.docker, self.cfg.pull_policy, i, log))).await?;
-        if cancel.is_cancelled() {
-            return Ok(JobResult::canceled());
-        }
+        let pulls = futures::future::try_join_all(images.map(|i| pull(&self.docker, self.cfg.pull_policy, i, log)));
+        let seeding = self.seed(job, log);
+        let (pulled, seed) = tokio::select! {
+            r = async { futures::join!(pulls, seeding) } => r,
+            () = cancel.cancelled() => return Ok(JobResult::canceled()),
+        };
+        pulled?;
 
         let prefix = format!("forgust-job-{}", job.id);
         let name = format!("{prefix}-main");
@@ -584,7 +594,17 @@ impl Inner {
                 (JobPlace { prefix, network, workspace: volume, github }, main)
             }
         };
-        self.run_agent(job, &at, log, &mut cancel, main).await
+        self.run_agent(job, &at, log, &mut cancel, main, seed).await
+    }
+
+    /// The commit of the job's first checkout, from the runner's mirror.
+    async fn seed(&self, job: &Job, log: &Log) -> Option<Seed> {
+        let mirrors = self.mirrors.as_ref()?;
+        let c = job.steps.iter().find_map(|s| match &s.kind {
+            StepKind::Checkout(c) => Some(c),
+            _ => None,
+        })?;
+        mirrors.seed(c, &job.token, log).await
     }
 
     /// A warm container of the job's image (as pulled for it), renamed
@@ -953,10 +973,28 @@ impl Inner {
         sent.map_err(|e| format!("copying it: {e}"))
     }
 
-    async fn run_agent(&self, job: &Job, at: &JobPlace, log: &Log, cancel: &mut Cancel, main: Main) -> Result<JobResult, Failure> {
+    async fn run_agent(
+        &self,
+        job: &Job,
+        at: &JobPlace,
+        log: &Log,
+        cancel: &mut Cancel,
+        main: Main,
+        seed: Option<Seed>,
+    ) -> Result<JobResult, Failure> {
         let JobPlace { prefix, network: _, workspace: _, github } = at;
         let name = format!("{prefix}-main");
         let Main { user: image_user, node: node_volume, mut output, input } = main;
+        let seeded = match seed {
+            Some(s) => match self.upload_tar(&name, agent::WORKSPACE, |tx| s.send(tx)).await {
+                Ok(()) => true,
+                Err(e) => {
+                    log.line(&format!("\x1b[33;1mThe runner's copy of the repository didn't go into the job: {e}\x1b[0m"));
+                    false
+                }
+            },
+            None => false,
+        };
 
         let start = ToAgent::Start(Box::new(AgentJob {
             workspace: agent::WORKSPACE.into(),
@@ -971,6 +1009,7 @@ impl Inner {
                 .and(self.node.as_ref())
                 .map(|n| agent::AgentNode { dir: agent::NODE_PATH.into(), version: n.version.clone() }),
             github_dir: github.as_ref().map(|_| agent::GITHUB_DIR.into()),
+            seeded,
         }));
         let (to_agent, stdin_rx) = tokio::sync::mpsc::channel::<ToStdin>(8);
         let writer = tokio::spawn(stdin_writer(input, stdin_rx));

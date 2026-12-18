@@ -25,6 +25,8 @@ pub struct Config {
     pub docker: Docker,
     #[serde(default, skip_serializing_if = "Cache::is_default")]
     pub cache: Cache,
+    #[serde(default, skip_serializing_if = "Git::is_default")]
+    pub git: Git,
     /// The Node that runs JavaScript actions (`VERSION`, `glibc/`, `musl/`);
     /// `../lib/forgust-runner/node` next to this binary when unset, as in
     /// the runner's image.
@@ -78,6 +80,35 @@ fn default_cache_max_age_days() -> u32 {
 
 fn yes() -> bool {
     true
+}
+
+/// The projects' git mirrors on this host, in `[cache] dir`'s `.mirrors`:
+/// the runner fetches into them with its own `git`, and a job's checkout
+/// starts from a copy of what it needs. No job ever writes to one.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Git {
+    /// Past this, the least recently used mirrors go; 0 turns them off.
+    #[serde(default = "default_mirror_max_mb")]
+    pub mirror_max_size_mb: u64,
+    /// Unused this long, a mirror goes.
+    #[serde(default = "default_cache_max_age_days")]
+    pub mirror_max_age_days: u32,
+}
+
+impl Default for Git {
+    fn default() -> Self {
+        Self { mirror_max_size_mb: default_mirror_max_mb(), mirror_max_age_days: default_cache_max_age_days() }
+    }
+}
+
+impl Git {
+    fn is_default(&self) -> bool {
+        *self == Self::default()
+    }
+}
+
+fn default_mirror_max_mb() -> u64 {
+    10 * 1024
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -193,6 +224,7 @@ mod tests {
             name: "ci-1".into(),
             docker: Docker { slots: 2, ..Docker::default() },
             cache: Cache::default(),
+            git: Git::default(),
             node_dir: None,
         };
         cfg.save(&path).unwrap();
@@ -200,8 +232,8 @@ mod tests {
         assert_eq!(loaded.key_file, dir.path().join("runner.key"));
         assert_eq!(loaded.cache.dir, Some(dir.path().join("cache")));
         let text = std::fs::read_to_string(&path).unwrap();
-        assert!(!text.contains("[cache]"), "defaults aren't written");
-        assert_eq!(loaded.docker.warm_idle_secs, 600);
+        assert!(!text.contains("[cache]") && !text.contains("[git]"), "defaults aren't written");
+        assert_eq!((loaded.git.mirror_max_size_mb, loaded.docker.warm_idle_secs), (10 * 1024, 600));
         assert_eq!((loaded.runner_id, loaded.docker.slots), (4, 2));
     }
 
