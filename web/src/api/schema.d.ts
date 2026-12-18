@@ -3714,6 +3714,27 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/projects/{id}/pipelines/{iid}/broken_blocks": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The blocks of the Smart View a pipeline broke, while that is how they are: a job run again since
+         *     on its branch no longer tells. By its merge request's map when it has one, else the default
+         *     branch's.
+         */
+        get: operations["of_pipeline"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/projects/{id}/pipelines/{iid}/cancel": {
         parameters: {
             query?: never;
@@ -4391,6 +4412,27 @@ export interface paths {
          *     ref browsed would cost more than it tells. None when the Smart View is off, or has no map yet.
          */
         get: operations["path_block"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/projects/{id}/repository/map/broken": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The blocks of the Smart View that are broken now on the default branch: the last run of one of
+         *     its jobs failed, with tests of the block failing, or running for this block alone. Empty when the
+         *     Smart View is off, or has no map yet.
+         */
+        get: operations["of_map"];
         put?: never;
         post?: never;
         delete?: never;
@@ -5157,6 +5199,27 @@ export interface paths {
         post?: never;
         /** Remove your avatar. */
         delete: operations["delete_my_avatar"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/user/broken_blocks": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The parts of your projects that broke within a week and still are, among those you know: you are
+         *     named for them, or made a fifth or more of their recent changes. The last to break first, five at
+         *     most.
+         */
+        get: operations["yours"];
+        put?: never;
+        post?: never;
+        delete?: never;
         options?: never;
         head?: never;
         patch?: never;
@@ -6825,6 +6888,42 @@ export interface components {
             /** Format: int64 */
             id: number;
             name: string;
+        };
+        /**
+         * @description A block that is broken: the last run of a job failed, with tests of the block failing, or
+         *     running for this block alone.
+         */
+        BrokenBlock: {
+            ask?: components["schemas"]["UserBrief"] | null;
+            /**
+             * Format: date-time
+             * @description When it ended.
+             */
+            at?: string | null;
+            block: components["schemas"]["MapBlock"];
+            /** @description The first of them, by name: three at most. */
+            first: string[];
+            job: string;
+            /**
+             * Format: int64
+             * @description The job that says so, and its pipeline.
+             */
+            job_id: number;
+            /** Format: int64 */
+            pipeline_iid: number;
+            /**
+             * Format: int64
+             * @description How many of the block's tests fail (one that two jobs run counts once): 0 when the job failed
+             *     otherwise, or gives no test report.
+             */
+            tests: number;
+        };
+        /** @description The blocks of the Smart View that are broken now. */
+        BrokenBlocks: {
+            /** @description The last one to break first: a pipeline's ten at most, the map's a hundred. */
+            blocks: components["schemas"]["BrokenBlock"][];
+            /** @description How many more than listed. */
+            more: number;
         };
         BusyProject: {
             full_path: string;
@@ -11161,6 +11260,8 @@ export interface components {
         };
         /** @description The Smart View of a project: its latest map, and what is going on with a newer one. */
         SmartView: {
+            /** @description The instance lets its projects turn it on. */
+            available: boolean;
             /** @description On for the project, and on the instance: without it there is no map. */
             enabled: boolean;
             map?: components["schemas"]["RepoMap"] | null;
@@ -11951,6 +12052,11 @@ export interface components {
             title: string;
             /** Format: date-time */
             updated_at: string;
+        };
+        /** @description A part you know that is broken now. */
+        YourBrokenBlock: {
+            broken: components["schemas"]["BrokenBlock"];
+            project_path: string;
         };
     };
     responses: never;
@@ -17579,6 +17685,25 @@ export interface operations {
             };
         };
     };
+    of_pipeline: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BrokenBlocks"];
+                };
+            };
+        };
+    };
     cancel_pipeline: {
         parameters: {
             query?: never;
@@ -18597,6 +18722,25 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["PathBlock"];
+                };
+            };
+        };
+    };
+    of_map: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BrokenBlocks"];
                 };
             };
         };
@@ -19736,6 +19880,25 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+        };
+    };
+    yours: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["YourBrokenBlock"][];
+                };
             };
         };
     };

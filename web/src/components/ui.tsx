@@ -98,13 +98,34 @@ export function ErrorBox({ error }: { error: unknown }) {
   return <div className="alert error">{msg}</div>;
 }
 
-/** Loading / error / content in one place for queries. */
+type Asked = { isLoading: boolean; failureCount: number; errorUpdateCount: number };
 /** A query a page waits for before it shows (so that it comes in one piece): only its first
- *  try. A server error is tried again, seconds later: the page shows without it meanwhile. */
-export const awaiting = (q: { isLoading: boolean; failureCount: number }) => q.isLoading && q.failureCount === 0;
+ *  try. A server error is tried again, seconds later: the page shows without it meanwhile, and
+ *  stays when it is asked again after that (an event), which would take it away each time. */
+export const awaiting = (q: Asked) => q.isLoading && q.failureCount === 0 && q.errorUpdateCount === 0;
 
-export function Q<T>({ q, children }: { q: { isLoading: boolean; error: unknown; data: T | undefined }; children: (d: T) => ReactNode }) {
-  if (q.isLoading) return <Spinner />;
+/** The same, for what a page can do without: for a second at most. */
+export function useWaiting(q: Asked) {
+  const waits = awaiting(q);
+  return !useLate(waits) && waits;
+}
+
+/** Whether `on` has lasted a second. */
+export function useLate(on: boolean) {
+  const [late, setLate] = useState(false);
+  useEffect(() => {
+    setLate(false);
+    if (!on) return;
+    const t = setTimeout(() => setLate(true), 1000);
+    return () => clearTimeout(t);
+  }, [on]);
+  return on && late;
+}
+
+/** Loading / error / content in one place for queries. `hold`: something that comes in with it is
+ *  still on its way. */
+export function Q<T>({ q, hold, children }: { q: { isLoading: boolean; error: unknown; data: T | undefined }; hold?: boolean; children: (d: T) => ReactNode }) {
+  if (q.isLoading || hold) return <Spinner />;
   if (q.error) {
     if (q.error instanceof ApiError && q.error.status === 404) return <NotFound />;
     return <ErrorBox error={q.error} />;

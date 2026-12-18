@@ -10,6 +10,18 @@ pub async fn project_level(e: impl PgExecutor<'_>, user_id: i64, project_id: i64
         .await
 }
 
+/// Those of these people who have at least this level on a project.
+pub async fn at_least(e: impl PgExecutor<'_>, project_id: i64, users: &[i64], level: i16) -> Result<Vec<i64>> {
+    sqlx::query_scalar!(
+        "SELECT user_id FROM project_authorizations WHERE project_id = $1 AND user_id = ANY($2) AND access_level >= $3",
+        project_id,
+        users,
+        level
+    )
+    .fetch_all(e)
+    .await
+}
+
 /// A user's level on a project, and whether its organisation (`root_id`)
 /// requires two-factor authentication: one round trip for both.
 pub async fn project_level_and_2fa(e: impl PgExecutor<'_>, user_id: i64, project_id: i64, root_id: i64) -> Result<(Option<i16>, bool)> {

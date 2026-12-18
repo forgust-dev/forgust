@@ -213,6 +213,8 @@ pub enum MapLinkKind {
 pub struct SmartView {
     /// On for the project, and on the instance: without it there is no map.
     pub enabled: bool,
+    /// The instance lets its projects turn it on.
+    pub available: bool,
     /// The latest map kept: the merge request's when one was asked and it has one, else the
     /// default branch's. None until a first job has run.
     pub map: Option<RepoMap>,
@@ -252,7 +254,8 @@ pub async fn map(
 ) -> ApiResult<Json<SmartView>> {
     let p = readable(&state, &v, &id).await?;
     if !svc::is_on(&state, p.id).await? {
-        return Ok(Json(SmartView { enabled: false, map: None, run: None }));
+        let available = svc::config(&state).await.map_err(ApiError::Internal)?.enabled;
+        return Ok(Json(SmartView { enabled: false, available, map: None, run: None }));
     }
     let mr_id = mr_id(&state, &p, q.merge_request).await?;
     let map = kept_or_default(&state, &p, mr_id).await?.map(|m| m.map.clone());
@@ -271,7 +274,7 @@ pub async fn map(
         }
         None => None,
     };
-    Ok(Json(SmartView { enabled: true, map, run }))
+    Ok(Json(SmartView { enabled: true, available: true, map, run }))
 }
 
 /// The latest map kept of the default branch (`merge_request_id` None) or of a merge request,
@@ -283,7 +286,7 @@ async fn kept(state: &AppState, p: &Project, merge_request_id: Option<i64>) -> A
         .smart_view_maps
         .try_get_with((row.id, row.engine), async {
             let report = db::report(&state.db, row.id).await?.ok_or_else(|| anyhow::anyhow!("the map went while it was read"))?;
-            anyhow::Ok(Arc::new(present(state, p, &row, serde_json::from_value(report)?).await))
+            anyhow::Ok(Arc::new(present(state, p, &row, serde_json::from_value(report)?, true).await))
         })
         .await
         .map_err(|e| ApiError::Internal(anyhow::anyhow!("{e:#}")))?;
@@ -291,7 +294,7 @@ async fn kept(state: &AppState, p: &Project, merge_request_id: Option<i64>) -> A
 }
 
 /// The merge request's map, or the default branch's until a job mapped its head.
-async fn kept_or_default(state: &AppState, p: &Project, merge_request_id: Option<i64>) -> ApiResult<Option<Arc<ShownMap>>> {
+pub(super) async fn kept_or_default(state: &AppState, p: &Project, merge_request_id: Option<i64>) -> ApiResult<Option<Arc<ShownMap>>> {
     match kept(state, p, merge_request_id).await? {
         None if merge_request_id.is_some() => kept(state, p, None).await,
         m => Ok(m),
@@ -300,11 +303,24 @@ async fn kept_or_default(state: &AppState, p: &Project, merge_request_id: Option
 
 /// [`kept_or_default`] when the Smart View is on: what a file's and a merge request's blocks
 /// are read from.
-async fn kept_if_on(state: &AppState, p: &Project, merge_request_id: Option<i64>) -> ApiResult<Option<Arc<ShownMap>>> {
+pub(super) async fn kept_if_on(state: &AppState, p: &Project, merge_request_id: Option<i64>) -> ApiResult<Option<Arc<ShownMap>>> {
     if !svc::is_on(state, p.id).await? {
         return Ok(None);
     }
     kept_or_default(state, p, merge_request_id).await
+}
+
+/// The default branch's latest map for what asks nothing of its reviewers, over several projects:
+/// the one in memory, else read without them (each merged merge request's changed files to read).
+/// Whether the Smart View is on is the caller's to know.
+pub(super) async fn light(state: &AppState, p: &Project) -> ApiResult<Option<Arc<ShownMap>>> {
+    let Some(row) = db::latest_ready(&state.db, p.id, None).await? else { return Ok(None) };
+    if let Some(shown) = state.smart_view_maps.get(&(row.id, row.engine)).await {
+        return Ok(Some(shown));
+    }
+    let Some(report) = db::report(&state.db, row.id).await? else { return Ok(None) };
+    let report = serde_json::from_value(report).map_err(|e| ApiError::Internal(e.into()))?;
+    Ok(Some(Arc::new(present(state, p, &row, report, false).await)))
 }
 
 /// A map as the Smart View shows it, and what tells a path's block as assay does.
@@ -337,12 +353,32 @@ impl ShownMap {
 
     /// The block a file or a folder is in, if any: the one whose root holds it the deepest, as assay
     /// finds it.
-    fn block_of(&self, path: &str) -> Option<&MapBlock> {
+    pub(super) fn block_of(&self, path: &str) -> Option<&MapBlock> {
         if self.left_out.matches(path) {
             return None;
         }
         forgust_assay::above(path).find_map(|at| self.by_root.get(at)).map(|i| &self.map.blocks[*i])
     }
+
+    /// The block a CI job runs for when it runs for that one alone.
+    pub(super) fn alone(&self, j: &cidb::LastJob) -> Option<&MapBlock> {
+        let names = job_names(j);
+        let mut its = self.map.blocks.iter().filter(|b| b.jobs.iter().any(|x| names.contains(x)));
+        its.next().filter(|_| its.next().is_none())
+    }
+}
+
+/// The names the blocks may give a CI job: as assay does by its workflow, and as its pipeline does,
+/// which assay.toml may.
+fn job_names(j: &cidb::LastJob) -> [String; 2] {
+    [forgust_assay::workflow_job(&j.workflow_file, &j.key), j.name.clone()]
+}
+
+/// Who knows a block, by username, the first to ask first (one may be there twice): its owners (a
+/// group's path among them), who reviewed it, who changed it.
+pub(super) fn known_by(b: &MapBlock) -> impl Iterator<Item = &str> {
+    let owners = b.owners.iter().filter_map(|o| o.strip_prefix('@'));
+    owners.chain(b.reviewers.iter().map(|r| r.username.as_str())).chain(b.people.iter().filter_map(|x| x.username.as_deref()))
 }
 
 /// The blocks a merge request changes, with who knows them.
@@ -854,15 +890,8 @@ async fn suggest(state: &AppState, p: &Project, mr: &MergeRequest, blocks: &[MrB
     let mut out = Vec::new();
     for t in blocks {
         let b = &t.block;
-        let names: Vec<String> = b
-            .owners
-            .iter()
-            .filter_map(|o| o.strip_prefix('@').map(str::to_string))
-            .chain(b.reviewers.iter().map(|r| r.username.clone()))
-            .chain(b.people.iter().filter_map(|x| x.username.clone()))
-            .collect();
         let mut here = 0;
-        for name in names {
+        for name in known_by(b) {
             if here == SUGGESTED_PER_BLOCK || out.len() == MAX_SUGGESTED {
                 break;
             }
@@ -870,7 +899,7 @@ async fn suggest(state: &AppState, p: &Project, mr: &MergeRequest, blocks: &[MrB
                 continue;
             }
             // a group, someone gone, a bot, or someone who cannot review here
-            let Some(u) = forgust_db::users::find_by_username(&state.db, &name).await? else { continue };
+            let Some(u) = forgust_db::users::find_by_username(&state.db, name).await? else { continue };
             if Some(u.id) == mr.author_id || asked.contains(&u.id) || !u.is_active() || u.user_type != "human" {
                 continue;
             }
@@ -1122,9 +1151,8 @@ async fn last_pipelines(state: &AppState, p: &Project, shown: &ShownMap) -> ApiR
         return Ok(out);
     }
     for j in cidb::last_jobs(&state.db, p.id, &shown.map.commit, &shown.map.git_ref, shown.taken).await? {
-        // as assay names it by its workflow; assay.toml may name it as its pipeline does
-        let by_key = forgust_assay::workflow_job(&j.workflow_file, &j.key);
-        let names = [Some(by_key.as_str()), Some(j.name.as_str()).filter(|n| *n != by_key)];
+        let [by_key, name] = job_names(&j);
+        let names = [Some(by_key.as_str()), Some(name.as_str()).filter(|n| *n != by_key)];
         for job in names.into_iter().flatten().filter(|n| wanted.contains(n)) {
             if out.last().is_none_or(|l| l.iid != j.pipeline_iid) {
                 out.push(MapPipeline {
@@ -1583,7 +1611,7 @@ fn map_link(l: forgust_assay::Link) -> MapLink {
 
 /// A report read from a job, as the Smart View shows it: with the accounts of its people and
 /// who reviewed each block's changes.
-async fn present(state: &AppState, p: &Project, row: &db::Map, report: svc::report::Report) -> ShownMap {
+async fn present(state: &AppState, p: &Project, row: &db::Map, report: svc::report::Report, reviewed: bool) -> ShownMap {
     // assay wrote them, and read them itself: one that would not read leaves none out
     let excludes = forgust_assay::Patterns::new(&report.exclude)
         .or_else(|_| forgust_assay::Patterns::new::<&str>([]))
@@ -1605,8 +1633,12 @@ async fn present(state: &AppState, p: &Project, row: &db::Map, report: svc::repo
         return ShownMap::new(out, row, excludes, report.base);
     };
     let accounts = accounts(state, &map).await;
-    let left_out = opted_out(state, &report.excluded).await;
-    let mut reviewed = reviewers(state, p, &map, &excludes, report.days, &left_out).await;
+    let mut reviewed = if reviewed {
+        let left_out = opted_out(state, &report.excluded).await;
+        reviewers(state, p, &map, &excludes, report.days, &left_out).await
+    } else {
+        HashMap::new()
+    };
     let files: HashSet<&str> = report.files.iter().map(String::as_str).collect();
     out.blocks = map
         .blocks
@@ -1925,8 +1957,19 @@ pub async fn admin_set(
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use super::*;
+
+    /// A package in its folder, and the CI jobs that run for it.
+    pub fn a_block(id: &str, root: &str, jobs: &[&str]) -> MapBlock {
+        let jobs = jobs.iter().map(|j| j.to_string()).collect();
+        MapBlock { roots: vec![MapPath { path: root.to_string(), dir: true }], jobs, ..block(id, MapKind::Rust, root) }
+    }
+
+    /// A map of these blocks, as the pages read it.
+    pub fn a_map(blocks: Vec<MapBlock>) -> ShownMap {
+        map(blocks, Vec::new())
+    }
 
     fn block(id: &str, kind: MapKind, manifest: &str) -> MapBlock {
         MapBlock {
@@ -1980,6 +2023,21 @@ mod tests {
             days: 365,
         };
         ShownMap::new(map, &row, forgust_assay::Patterns::new(["vendor/"]).unwrap(), None)
+    }
+
+    #[test]
+    fn a_path_is_in_the_block_of_its_deepest_root() {
+        let at = |root: &str| a_block(root, root, &[]);
+        let whole = a_map(vec![at("."), at("web"), at("web/packages/sdk"), at("web/Dockerfile")]);
+        let of = |path: &str| whole.block_of(path).map(|b| b.id.as_str());
+        assert_eq!(
+            [of("web/src/app.ts"), of("web/packages"), of("web/packages/sdk/a.ts")],
+            [Some("web"), Some("web"), Some("web/packages/sdk")]
+        );
+        assert_eq!([of("web/Dockerfile"), of("website/a.ts"), of(".")], [Some("web/Dockerfile"), Some("."), Some(".")]);
+        assert_eq!([of("web/vendor/a.js"), of("vendor")], [None, None], "left out of every block");
+        let parts = a_map(vec![at("web")]);
+        assert!(parts.block_of("README.md").is_none() && parts.block_of(".").is_none());
     }
 
     /// A description's start: its first paragraph of words, on a line, cut on a word.

@@ -60,7 +60,8 @@ export const useTheme = () => useContext(Ctx);
 const prefs = new Map<string, unknown>();
 const prefListeners = new Set<() => void>();
 
-function readPref<T>(key: string, initial: T): T {
+/** A preference read once, in an effect; `usePref` follows it. */
+export function readPref<T>(key: string, initial: T): T {
   if (!prefs.has(key)) {
     try {
       const raw = localStorage.getItem(`forgust.${key}`);
@@ -88,7 +89,7 @@ function onStorage(e: StorageEvent) {
   prefListeners.forEach((fn) => fn());
 }
 
-function writePref<T>(key: string, v: T) {
+export function writePref<T>(key: string, v: T) {
   prefs.set(key, v);
   try {
     localStorage.setItem(`forgust.${key}`, JSON.stringify(v));

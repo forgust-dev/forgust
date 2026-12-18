@@ -6504,6 +6504,26 @@
         }
       }
     },
+    "/api/v1/projects/{id}/pipelines/{iid}/broken_blocks": {
+      "get": {
+        "tags": [
+          "ci"
+        ],
+        "summary": "The blocks of the Smart View a pipeline broke, while that is how they are: a job run again since\non its branch no longer tells. By its merge request's map when it has one, else the default\nbranch's.",
+        "operationId": "of_pipeline",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BrokenBlocks"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/projects/{id}/pipelines/{iid}/cancel": {
       "post": {
         "tags": [
@@ -7671,6 +7691,26 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/PathBlock"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/projects/{id}/repository/map/broken": {
+      "get": {
+        "tags": [
+          "repository"
+        ],
+        "summary": "The blocks of the Smart View that are broken now on the default branch: the last run of one of\nits jobs failed, with tests of the block failing, or running for this block alone. Empty when the\nSmart View is off, or has no map yet.",
+        "operationId": "of_map",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BrokenBlocks"
                 }
               }
             }
@@ -9046,6 +9086,29 @@
         "operationId": "delete_my_avatar",
         "responses": {
           "204": {}
+        }
+      }
+    },
+    "/api/v1/user/broken_blocks": {
+      "get": {
+        "tags": [
+          "user"
+        ],
+        "summary": "The parts of your projects that broke within a week and still are, among those you know: you are\nnamed for them, or made a fifth or more of their recent changes. The last to break first, five at\nmost.",
+        "operationId": "yours",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/YourBrokenBlock"
+                  }
+                }
+              }
+            }
+          }
         }
       }
     },
@@ -12522,6 +12585,88 @@
           },
           "name": {
             "type": "string"
+          }
+        }
+      },
+      "BrokenBlock": {
+        "type": "object",
+        "description": "A block that is broken: the last run of a job failed, with tests of the block failing, or\nrunning for this block alone.",
+        "required": [
+          "block",
+          "job_id",
+          "job",
+          "pipeline_iid",
+          "tests",
+          "first"
+        ],
+        "properties": {
+          "ask": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/UserBrief",
+                "description": "Who to ask: its first owner, reviewer or committer who can be. None when that is the viewer,\nor nobody."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "When it ended."
+          },
+          "block": {
+            "$ref": "#/components/schemas/MapBlock"
+          },
+          "first": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "The first of them, by name: three at most."
+          },
+          "job": {
+            "type": "string"
+          },
+          "job_id": {
+            "type": "integer",
+            "format": "int64",
+            "description": "The job that says so, and its pipeline."
+          },
+          "pipeline_iid": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "tests": {
+            "type": "integer",
+            "format": "int64",
+            "description": "How many of the block's tests fail (one that two jobs run counts once): 0 when the job failed\notherwise, or gives no test report."
+          }
+        }
+      },
+      "BrokenBlocks": {
+        "type": "object",
+        "description": "The blocks of the Smart View that are broken now.",
+        "required": [
+          "blocks",
+          "more"
+        ],
+        "properties": {
+          "blocks": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/BrokenBlock"
+            },
+            "description": "The last one to break first: a pipeline's ten at most, the map's a hundred."
+          },
+          "more": {
+            "type": "integer",
+            "description": "How many more than listed.",
+            "minimum": 0
           }
         }
       },
@@ -25117,9 +25262,14 @@
         "type": "object",
         "description": "The Smart View of a project: its latest map, and what is going on with a newer one.",
         "required": [
-          "enabled"
+          "enabled",
+          "available"
         ],
         "properties": {
+          "available": {
+            "type": "boolean",
+            "description": "The instance lets its projects turn it on."
+          },
           "enabled": {
             "type": "boolean",
             "description": "On for the project, and on the instance: without it there is no map."
@@ -27338,6 +27488,22 @@
           "updated_at": {
             "type": "string",
             "format": "date-time"
+          }
+        }
+      },
+      "YourBrokenBlock": {
+        "type": "object",
+        "description": "A part you know that is broken now.",
+        "required": [
+          "project_path",
+          "broken"
+        ],
+        "properties": {
+          "broken": {
+            "$ref": "#/components/schemas/BrokenBlock"
+          },
+          "project_path": {
+            "type": "string"
           }
         }
       }
