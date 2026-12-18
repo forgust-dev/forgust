@@ -94,6 +94,12 @@ impl Transfers {
         let _ = tokio::task::spawn_blocking(move || cache.evict(keep.as_deref())).await;
     }
 
+    /// How many actions' folders evictions removed so far: what was built
+    /// of them may go too.
+    pub(crate) fn actions_removed(&self) -> u64 {
+        self.cache.actions_removed.load(std::sync::atomic::Ordering::Relaxed)
+    }
+
     /// This host's caches, as of the last eviction.
     pub fn usage(&self) -> CacheUsage {
         *self.cache.usage.lock().unwrap_or_else(|e| e.into_inner())
@@ -816,11 +822,13 @@ struct LocalCache {
     max_age: Duration,
     /// What's kept, as of the last eviction.
     usage: std::sync::Mutex<CacheUsage>,
+    /// How many actions' folders evictions removed.
+    actions_removed: std::sync::atomic::AtomicU64,
 }
 
 impl LocalCache {
     fn new(dir: PathBuf, max_bytes: u64, max_age: Duration) -> Self {
-        Self { dir, max_bytes, max_age, usage: Default::default() }
+        Self { dir, max_bytes, max_age, usage: Default::default(), actions_removed: Default::default() }
     }
 
     fn path(&self, project: i64, key: &str) -> PathBuf {
@@ -907,6 +915,9 @@ impl LocalCache {
             if (old || seen > self.max_bytes) && removable {
                 let removed = if folder { std::fs::remove_dir_all(&path) } else { std::fs::remove_file(&path) };
                 if removed.is_ok() {
+                    if folder && path.parent().and_then(Path::file_name).is_some_and(|n| n == crate::functions::ACTIONS) {
+                        self.actions_removed.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                    }
                     continue;
                 }
             }

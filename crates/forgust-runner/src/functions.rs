@@ -108,10 +108,7 @@ impl Functions {
         log: &Log,
     ) -> Result<(String, PathBuf, bool)> {
         let image = ImageRef::parse(reference)?;
-        let creds = credentials
-            .iter()
-            .find(|c| forgust_oci::registry_key(&c.registry).eq_ignore_ascii_case(&image.registry))
-            .map(|c| Credentials { username: c.username.clone(), password: c.password.clone() });
+        let creds = credentials_for(credentials, reference).map(|c| Credentials { username: c.username, password: c.password });
         let plain = self.plain_http.iter().any(|h| h.eq_ignore_ascii_case(&image.registry));
         let mut client = forgust_oci::Client::for_image(self.http.clone(), &image, plain, creds);
         // a tag: its manifest now, which says the digest it points at
@@ -210,6 +207,13 @@ impl Functions {
         Ok((dir, true))
     }
 
+    /// The repository of an action at `sha`, if this host keeps it (looking
+    /// isn't a use: the job that fetched it used it).
+    pub(crate) fn action_dir(&self, sha: &str) -> Option<PathBuf> {
+        let dir = self.actions.join(sha);
+        (is_commit(sha) && dir.join(DONE).exists()).then_some(dir)
+    }
+
     /// Whether this host has the function at `dir`; it then counts as used,
     /// for the eviction at start-up.
     fn have(&self, dir: &Path) -> bool {
@@ -221,8 +225,9 @@ impl Functions {
         have
     }
 
-    /// The pull of `digest` (or `git:<sha>`), once any other job's is over.
-    async fn pulling(&self, digest: &str) -> Pulling<'_> {
+    /// The pull of `digest` (or `git:<sha>`, or an image's build,
+    /// `build:<tag>`), once any other job's is over.
+    pub(crate) async fn pulling(&self, digest: &str) -> Pulling<'_> {
         let lock = self.pulling.lock().unwrap_or_else(|e| e.into_inner()).entry(digest.to_owned()).or_default().clone();
         Pulling { locks: &self.pulling, digest: digest.to_owned(), _held: lock.lock_owned().await }
     }
@@ -250,9 +255,15 @@ impl Functions {
     }
 }
 
+/// Of the job's `credentials`, those for `image`'s registry.
+pub(crate) fn credentials_for(credentials: &[RegistryCredentials], image: &str) -> Option<RegistryCredentials> {
+    let registry = forgust_oci::registry_of(image);
+    credentials.iter().find(|c| forgust_oci::registry_key(&c.registry).eq_ignore_ascii_case(registry)).cloned()
+}
+
 /// A pull under way: its digest's lock, dropped from the map with the last
 /// job that held or waited for it.
-struct Pulling<'a> {
+pub(crate) struct Pulling<'a> {
     locks: &'a Mutex<HashMap<String, Arc<tokio::sync::Mutex<()>>>>,
     digest: String,
     _held: tokio::sync::OwnedMutexGuard<()>,
@@ -378,7 +389,7 @@ fn apply_layer(blob: &Path, root: &Path, budget: &mut Budget, whiteouts: bool) -
 }
 
 /// Whether `rel` stays under `root` without going through a link.
-fn inside(root: &Path, rel: &Path) -> bool {
+pub(crate) fn inside(root: &Path, rel: &Path) -> bool {
     let mut at = root.to_path_buf();
     for c in rel.components() {
         match c {

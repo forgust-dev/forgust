@@ -6,8 +6,8 @@
 //! GitHub: a secret an action needs is one of its inputs.
 //!
 //! A step's `uses:` names another action: `./path` in the workspace,
-//! `owner/repo@ref` or a URL (pinned by the server through the runner), or
-//! an OCI function. What steps write to `$GITHUB_ENV` and `$GITHUB_PATH`
+//! `owner/repo@ref` or a URL (pinned by the server through the runner), an
+//! OCI function, or a Docker image (`docker://`, run beside the job). What steps write to `$GITHUB_ENV` and `$GITHUB_PATH`
 //! counts for the next steps, the action's and the job's.
 
 use std::collections::HashMap;
@@ -16,13 +16,21 @@ use std::path::{Path, PathBuf};
 use forgust_expr::{EvalError, Scope, Val};
 use forgust_func::action::{Action, Step, StepCall};
 use forgust_func::refs::ActionRef;
+use forgust_runner_protocol::agent::ContainerImage;
 use forgust_runner_protocol::job::Shell;
 use forgust_runner_protocol::message::Outcome;
 use serde_json::Value;
 
-use crate::action::{Called, Deadline, Found, Prefer, at, text_of, val_of};
+use crate::action::{Called, Deadline, Found, Origin, Prefer, at, text_of, val_of};
 use crate::step::{Gate, StepState};
 use crate::{Agent, Ran, RunScope, files, step};
+
+/// What a step of an action names: an action or a function, found and
+/// read, or a Docker image (`docker://`).
+enum Used {
+    Action(Box<Found>),
+    Image(String),
+}
 
 /// What one run of an action has while its steps run.
 struct Frame<'a> {
@@ -102,11 +110,21 @@ impl Agent {
                 StepCall::Uses { reference, with } => {
                     let given = with
                         .iter()
-                        .map(|(k, v)| self.action_text(v, &fr, &step_env).map(|v| (k.clone(), Value::String(v))))
+                        .map(|(k, v)| self.action_text(v, &fr, &step_env).map(|v| (k.clone(), v)))
                         .collect::<Result<Vec<_>, _>>()
                         .map_err(|e| invalid(format!("`with`: {e}")))?;
-                    let found = self.uses(reference, deadline);
-                    self.run_uses(n, section, &key, &title, found, given, step_env, deadline, depth + 1).map(|(outs, inner_exported)| {
+                    let called = self.uses(reference, deadline).and_then(|used| match used {
+                        Used::Image(image) => {
+                            let image = ContainerImage::Pull { image, digest: None };
+                            let (ran, written) = self.docker_uses(n, section, image, given, step_env.clone(), deadline);
+                            self.called(ran, written, step_env)
+                        }
+                        Used::Action(found) => {
+                            let given = given.into_iter().map(|(k, v)| (k, Value::String(v))).collect();
+                            self.invoke(n, section, &key, &found, given, step_env, deadline, depth + 1)
+                        }
+                    });
+                    called.map_err(|ran| if let Ran::Invalid(e) = ran { invalid(e) } else { ran }).map(|(outs, inner_exported)| {
                         env.extend(inner_exported.iter().cloned());
                         exported.extend(inner_exported);
                         outs.into_iter().map(|(k, v)| (k, text_of(&v))).collect()
@@ -178,6 +196,53 @@ impl Agent {
         Ok(fr.inputs)
     }
 
+    /// `texts` of action `found` (run by step `id`) with its `inputs`, their
+    /// expressions evaluated: a Docker action's `args` and `env`.
+    pub(crate) fn action_texts<'t>(
+        &self,
+        found: &Found,
+        id: &str,
+        inputs: Vec<(String, String)>,
+        env: &[(String, String)],
+        texts: impl IntoIterator<Item = &'t str>,
+    ) -> Result<Vec<String>, String> {
+        let fr = Frame { dir: &found.dir, id, inputs, steps: HashMap::new(), failed: false };
+        texts.into_iter().map(|t| self.action_text(t, &fr, env)).collect()
+    }
+
+    /// [`Agent::action_inputs`] of an action that runs a program (a
+    /// JavaScript or Docker action): the inputs it doesn't declare reach it
+    /// too, as `INPUT_<NAME>`, as on GitHub (after a warning).
+    pub(crate) fn leaf_inputs(
+        &mut self,
+        found: &Found,
+        id: &str,
+        a: &Action,
+        given: Vec<(String, String)>,
+        env: &mut Vec<(String, String)>,
+    ) -> Result<Vec<(String, String)>, Ran> {
+        let undeclared: Vec<(String, String)> = given
+            .iter()
+            .filter(|(k, _)| !a.inputs.iter().any(|i| i.name.eq_ignore_ascii_case(k)))
+            .map(|(k, v)| (input_var(k), v.clone()))
+            .collect();
+        let inputs = self.action_inputs(found, id, a, given, env)?;
+        env.extend(undeclared);
+        Ok(inputs)
+    }
+
+    /// How a program an action runs ended (`ran`), and what it wrote: its
+    /// outputs and the variables it set for the next steps (`env`, the
+    /// action's, gets them too), or how it failed.
+    pub(crate) fn called(&mut self, ran: Ran, written: files::Written, mut env: Vec<(String, String)>) -> Result<Called, Ran> {
+        let mut exported = vec![];
+        let outputs = self.absorb(written, &mut env, &mut exported);
+        match ran {
+            Ran::Exit(0) => Ok((outputs.into_iter().map(|(k, v)| (k, Value::String(v))).collect(), exported)),
+            other => Err(other),
+        }
+    }
+
     /// What a step's files said, applied for the job's next steps and
     /// mirrored into `env`, the action's, and `exported`, for its callers:
     /// its outputs.
@@ -199,24 +264,25 @@ impl Agent {
         applied.outputs
     }
 
-    /// The action or function a step of an action names.
-    fn uses(&mut self, reference: &str, deadline: Deadline) -> Result<Found, Ran> {
+    /// The action, function or image a step of an action names.
+    fn uses(&mut self, reference: &str, deadline: Deadline) -> Result<Used, Ran> {
         let parsed = ActionRef::parse(reference).map_err(Ran::Invalid)?;
         if parsed.shim().is_some() {
             return Err(Ran::Invalid(format!(
                 "`{reference}` isn't supported inside an action yet: Forgust runs it as its own step, from a workflow"
             )));
         }
-        match parsed {
-            ActionRef::Docker { .. } => Err(Ran::Invalid(format!("`{reference}`: Docker actions run in a later version"))),
+        let found = match parsed {
+            ActionRef::Docker { image } => return Ok(Used::Image(image)),
             ActionRef::Local { path } => {
                 // the workspace's, as on GitHub
                 let ws = PathBuf::from(&self.job.workspace);
-                self.local(&ws, &ws, &path, Prefer::Action)
+                self.local(&ws, &ws, &path, Prefer::Action, Origin::Workspace)
             }
             ActionRef::GitHub { path, .. } | ActionRef::Git { path, .. } => self.git(reference, None, path.as_deref(), deadline),
             ActionRef::Oci { reference, file } => self.oci_ref(&reference, file.as_deref(), deadline),
-        }
+        };
+        found.map(|f| Used::Action(Box::new(f)))
     }
 
     fn scope<'a>(&'a self, fr: &'a Frame<'a>, env: &'a [(String, String)]) -> ActionScope<'a> {

@@ -136,7 +136,19 @@ impl Agent {
         env: &[(String, String)],
         run: impl FnOnce(&mut Self, &[(String, String)]) -> Ran,
     ) -> (Ran, files::Written) {
-        let step_files = match files::StepFiles::create(&files::base_dir(), files, self.owner()) {
+        let made = files::StepFiles::create(&files::base_dir(), files, self.owner());
+        self.with_files(made, section, env, run)
+    }
+
+    /// [`Agent::with_step_files`] with the files `made` (or why not).
+    pub(crate) fn with_files(
+        &mut self,
+        made: std::io::Result<files::StepFiles>,
+        section: &str,
+        env: &[(String, String)],
+        run: impl FnOnce(&mut Self, &[(String, String)]) -> Ran,
+    ) -> (Ran, files::Written) {
+        let step_files = match made {
             Ok(f) => f,
             Err(e) => return (Ran::Invalid(format!("can't make its step files: {e}")), files::Written::default()),
         };

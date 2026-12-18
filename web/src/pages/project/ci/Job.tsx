@@ -301,9 +301,9 @@ function Timings({ j }: { j: S["JobDetail"] }) {
   );
 }
 
-/** What a workflow job's `uses:` run, pinned: functions from registries to their digest, actions
- *  from git repositories to their commit; when the pipeline was created, or as the job ran for
- *  one a function or an action called by tag. */
+/** What a workflow job's `uses:` run, pinned: functions from registries and Docker actions' images
+ *  to their digest, actions from git repositories to their commit; when the pipeline was created,
+ *  or as the job ran for one a function or an action called by tag. */
 function Functions({ j }: { j: S["JobDetail"] }) {
   const nested = j.actions.filter((a) => a.nested).length;
   const actions = j.actions.filter((a) => a.kind === "action").length;
@@ -317,7 +317,7 @@ function Functions({ j }: { j: S["JobDetail"] }) {
       <dl className="pins">
         {j.actions.map((a) => {
           // a commit reads best short, a digest after its `sha256:`
-          const short = a.kind === "action" ? a.digest.slice(0, 12) : a.digest.slice(0, 19);
+          const short = a.digest.startsWith("sha256:") ? a.digest.slice(0, 19) : a.digest.slice(0, 12);
           const from = a.url ? ` from ${a.url}` : "";
           return (
             <div key={`${a.nested}-${a.reference}`}>

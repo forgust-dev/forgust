@@ -281,16 +281,6 @@ jobs:
     assert!(e.0.iter().all(|e| e.kind == ErrorKind::Unsupported), "{e}");
     let keys: Vec<&str> = e.0.iter().map(|e| e.path.as_str()).collect();
     assert_eq!(keys, ["permissions", "jobs.test.artifacts.reports.codequality"]);
-
-    // valid, but planned only once the runner can run it
-    let wf = ok("on: push\ndefaults: { image: alpine }\njobs:\n  t:\n    steps:\n      - uses: docker://alpine:3\n");
-    let e = plan(&wf, &push("main")).unwrap_err();
-    assert!(e.0.iter().all(|e| e.kind == ErrorKind::Unsupported), "{e}");
-    let text = e.to_string();
-    assert!(
-        text.contains(":6:9: jobs.t.steps[0].uses: not supported yet: `uses: docker://alpine:3`: container actions run in a later version"),
-        "{text}"
-    );
 }
 
 #[test]
@@ -309,6 +299,8 @@ jobs:
         with: { version: "${{ vars.UV }}", args: "${{ steps.x.outputs.y }}" }
       - uses: ./.forgust/deploy
       - uses: registry.example.com/functions/tools:2 lint/func.yml
+      - uses: docker://alpine:3
+        with: { args: "-c 'echo ${{ steps.x.outputs.y }}'", entrypoint: sh }
 "#);
     let jobs = plan(&wf, &push("main")).unwrap();
     let actions: Vec<&Action> = jobs[0]
@@ -337,6 +329,9 @@ jobs:
         }
     );
     assert!(jobs[0].steps.iter().any(|s| s.name == "Run registry.example.com/functions/setup-uv:1"));
+    // a Docker action: the server pins its image
+    assert_eq!(actions[3].source, ActionSource::Docker { reference: "docker://alpine:3".into(), digest: String::new() });
+    assert_eq!(actions[3].with[0].value.to_string(), "-c 'echo ${{ steps.x.outputs.y }}'");
 }
 
 #[test]

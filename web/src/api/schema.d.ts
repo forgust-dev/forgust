@@ -6209,15 +6209,15 @@ export interface components {
         /** @enum {string} */
         ActionKind: "create" | "update" | "delete" | "move";
         /**
-         * @description A function from a registry, or an action from a git repository, pinned to
-         *     what runs.
+         * @description A function from a registry, an action from a git repository, or a Docker
+         *     action's image, pinned to what runs.
          */
         ActionPin: {
             /** @description What runs: a function's `sha256:…`, an action's commit. */
             digest: string;
             /**
-             * @description `function` (`func.yml`, from a registry) or `action` (`action.yml`,
-             *     from a git repository).
+             * @description `function` (`func.yml`, from a registry) or `action` (`action.yml`
+             *     from a git repository, or a Docker action's `docker://` image).
              */
             kind: string;
             /**

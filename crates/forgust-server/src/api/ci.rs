@@ -779,16 +779,16 @@ pub struct JobDetail {
     pub actions: Vec<ActionPin>,
 }
 
-/// A function from a registry, or an action from a git repository, pinned to
-/// what runs.
+/// A function from a registry, an action from a git repository, or a Docker
+/// action's image, pinned to what runs.
 #[derive(Serialize, ToSchema)]
 pub struct ActionPin {
     /// As written, e.g. `registry.example.com/functions/ruff:1` or `actions/setup-node@v4`.
     pub reference: String,
     /// What runs: a function's `sha256:…`, an action's commit.
     pub digest: String,
-    /// `function` (`func.yml`, from a registry) or `action` (`action.yml`,
-    /// from a git repository).
+    /// `function` (`func.yml`, from a registry) or `action` (`action.yml`
+    /// from a git repository, or a Docker action's `docker://` image).
     pub kind: String,
     /// An action's repository, where its commit was pinned.
     pub url: Option<String>,
@@ -801,28 +801,28 @@ pub struct ActionPin {
 /// what those called (pinned as it ran).
 async fn action_pins(state: &AppState, b: &Build, planned: Option<&forgust_workflows::PlannedJob>) -> ApiResult<Vec<ActionPin>> {
     let Some(planned) = planned else { return Ok(vec![]) };
-    // (reference, digest, git, url)
-    let mut found: Vec<(String, String, bool, Option<String>)> = vec![];
+    use forgust_runner_protocol::job::PinKind;
+    // (reference, digest, kind, url)
+    let mut found: Vec<(String, String, PinKind, Option<String>)> = vec![];
     for s in &planned.steps {
         let Some((reference, digest, kind)) = s.kind.pin() else { continue };
         if !found.iter().any(|(r, ..)| r == reference) {
-            let git = kind == forgust_runner_protocol::agent::FetchKind::Git;
-            let url = if git { crate::ci::actions::url_of(state, reference) } else { None };
-            found.push((reference.to_owned(), digest.to_owned(), git, url));
+            let url = if kind == PinKind::Action { crate::ci::actions::url_of(state, reference) } else { None };
+            found.push((reference.to_owned(), digest.to_owned(), kind, url));
         }
     }
     let own = found.len();
     // a local function or action may call others too: only a job without any has none
     if planned.steps.iter().any(|s| matches!(s.kind, forgust_runner_protocol::job::StepKind::Action(_))) {
         for p in forgust_db::ci_actions::of_build(&state.db, b.id).await? {
-            // the runner pins functions, the server git actions: told apart as the planner does
-            let git = crate::ci::actions::is_git(&p.reference);
-            found.push((p.reference, p.digest, git, p.url));
+            // told apart as the planner does
+            let kind = crate::ci::actions::pin_kind(&p.reference);
+            found.push((p.reference, p.digest, kind, p.url));
         }
     }
     let mut out = Vec::with_capacity(found.len());
-    for (i, (reference, digest, git, url)) in found.into_iter().enumerate() {
-        let kind = if git { "action" } else { "function" };
+    for (i, (reference, digest, kind, url)) in found.into_iter().enumerate() {
+        let kind = if kind == PinKind::Function { "function" } else { "action" };
         out.push(ActionPin { reference, digest, kind: kind.into(), url, nested: i >= own });
     }
     Ok(out)

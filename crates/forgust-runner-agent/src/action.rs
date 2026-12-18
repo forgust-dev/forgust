@@ -38,8 +38,20 @@ pub(crate) struct Found {
     /// `func_dir` (`github.action_path`): the folder of its definition.
     pub(crate) dir: PathBuf,
     /// What it can name by path, as `./other`: the checkout, or its image's files.
-    root: PathBuf,
+    pub(crate) root: PathBuf,
     pub(crate) def: Def,
+    pub(crate) origin: Origin,
+}
+
+/// Where a function or an action came from.
+#[derive(Clone, PartialEq, Eq)]
+pub(crate) enum Origin {
+    /// The checkout (`./path`).
+    Workspace,
+    /// An OCI image.
+    Image,
+    /// A git repository at that commit.
+    Git(String),
 }
 
 pub(crate) enum Def {
@@ -94,19 +106,21 @@ impl Agent {
     ) -> (Ran, Vec<(String, String)>) {
         let deadline = Deadline(timeout.map(|t| Instant::now() + t));
         let given = match self.with_inputs(a, &env) {
-            Ok(given) => given.into_iter().map(|(k, v)| (k, Value::String(v))).collect(),
+            Ok(given) => given,
             Err(e) => return (Ran::Invalid(e), vec![]),
         };
         let ws = PathBuf::from(&self.job.workspace);
         let found = match &a.source {
-            ActionSource::Local { path } => self.local(&ws, &ws, &format!("./{path}"), Prefer::Function),
+            ActionSource::Local { path } => self.local(&ws, &ws, &format!("./{path}"), Prefer::Function, Origin::Workspace),
             ActionSource::Oci { reference, digest, file } => self.oci(reference, Some(digest), file.as_deref(), deadline),
             ActionSource::Git { reference, sha, path } => self.git(reference, Some(sha), path.as_deref(), deadline),
+            ActionSource::Docker { reference, digest } => return self.docker_step(n, section, reference, digest, given, env, deadline),
         };
         let found = match found {
             Ok(f) => f,
             Err(ran) => return (ran, vec![]),
         };
+        let given = given.into_iter().map(|(k, v)| (k, Value::String(v))).collect();
         // what it exported is in the job's variables already
         match self.invoke(n, section, id, &found, given, env, deadline, 0) {
             Ok((outputs, _)) => (Ran::Exit(0), outputs.into_iter().map(|(k, v)| (k, text_of(&v))).collect()),
@@ -148,6 +162,7 @@ impl Agent {
                         self.composite(n, section, id, found, a, (steps, outputs), given, env, deadline, depth)
                     }
                     Runs::Node(js) => self.javascript(n, section, id, found, a, js, given, env, deadline),
+                    Runs::Docker(d) => self.docker_action(n, section, id, found, a, d, given, env, deadline),
                 }
             }
         }
@@ -339,7 +354,7 @@ impl Agent {
     /// The function a `func:` of `caller` names.
     fn resolve(&mut self, caller: &Found, reference: &str, deadline: Deadline) -> Result<Found, Ran> {
         match FuncRef::parse(reference).map_err(Ran::Invalid)? {
-            FuncRef::Local { path } => self.local(&caller.root, &caller.dir, &path, Prefer::Function),
+            FuncRef::Local { path } => self.local(&caller.root, &caller.dir, &path, Prefer::Function, caller.origin.clone()),
             FuncRef::Oci { image, file } => self.oci_ref(&image, file.as_deref(), deadline),
         }
     }
@@ -352,8 +367,8 @@ impl Agent {
 
     /// A function of an OCI image: `file` in it, or its `func.yml`.
     fn oci(&mut self, reference: &str, digest: Option<&str>, file: Option<&str>, deadline: Deadline) -> Result<Found, Ran> {
-        let dir = self.fetch(reference, digest, deadline, FetchKind::Oci)?;
-        self.read_def(&dir, &dir, file, Prefer::Function)
+        let (dir, _) = self.fetch(reference, digest, deadline, FetchKind::Oci)?;
+        self.read_def(&dir, &dir, file, Prefer::Function, Origin::Image)
     }
 
     /// An action of a git repository at a commit (asked of the runner, which
@@ -364,17 +379,17 @@ impl Agent {
         {
             return Err(Ran::Invalid(format!("`{reference}`: `{p}` isn't a folder of the repository")));
         }
-        let repo = self.fetch(reference, sha.filter(|s| !s.is_empty()), deadline, FetchKind::Git)?;
+        let (repo, commit) = self.fetch(reference, sha.filter(|s| !s.is_empty()), deadline, FetchKind::Git)?;
         let dir = path.map_or_else(|| repo.clone(), |p| repo.join(p));
         if !dir.is_dir() {
             return Err(Ran::Invalid(format!("`{reference}`: no folder `{}` in the repository", path.unwrap_or("."))));
         }
-        self.read_def(&repo, &dir, None, Prefer::Action)
+        self.read_def(&repo, &dir, None, Prefer::Action, Origin::Git(commit))
     }
 
     /// A function or an action on this file system, inside `root`: a folder
     /// with a `func.yml` or an `action.yml`, or the definition file itself.
-    pub(crate) fn local(&self, root: &Path, from: &Path, path: &str, prefer: Prefer) -> Result<Found, Ran> {
+    pub(crate) fn local(&self, root: &Path, from: &Path, path: &str, prefer: Prefer, origin: Origin) -> Result<Found, Ran> {
         let no_such = || Ran::Invalid(format!("`{path}`: no such folder"));
         let p = if path.starts_with('/') { PathBuf::from(path) } else { from.join(path) };
         // links followed, it must still be inside: nothing else is read for a step
@@ -386,19 +401,19 @@ impl Agent {
         if is_file {
             let dir = p.parent().map_or_else(|| PathBuf::from("/"), Path::to_path_buf);
             let name = p.file_name().map(|n| n.to_string_lossy().into_owned());
-            return self.read_def(root, &dir, name.as_deref(), prefer);
+            return self.read_def(root, &dir, name.as_deref(), prefer, origin);
         }
         if !p.is_dir() {
             return Err(no_such());
         }
-        self.read_def(root, &p, None, prefer)
+        self.read_def(root, &p, None, prefer, origin)
     }
 
     /// Read the definition in `dir` (inside `root`): `file`, or `func.yml`
     /// (`step.yml`) or `action.yml` (`action.yaml`), the one `prefer` names
     /// first. A plain file, not a link, inside `root`: the agent may read
     /// more than the steps' user.
-    fn read_def(&self, root: &Path, dir: &Path, file: Option<&str>, prefer: Prefer) -> Result<Found, Ran> {
+    fn read_def(&self, root: &Path, dir: &Path, file: Option<&str>, prefer: Prefer, origin: Origin) -> Result<Found, Ran> {
         use std::os::unix::fs::OpenOptionsExt;
         let functions = [forgust_func::FILE, forgust_func::OLD_FILE];
         let actions = forgust_func::action::FILES;
@@ -446,14 +461,14 @@ impl Agent {
             Def::Function(forgust_func::parse(&source).map_err(|e| Ran::Invalid(format!("{}: {e}", path.display())))?)
         };
         let dir = path.parent().map_or_else(|| dir.to_path_buf(), Path::to_path_buf);
-        Ok(Found { dir, root: root.to_path_buf(), def })
+        Ok(Found { dir, root: root.to_path_buf(), def, origin })
     }
 
     /// A function's folder from an OCI image, or an action's repository at a
     /// commit: asked of the runner, unpacked once per digest or commit,
-    /// read-only for the steps' user. A reference pinned earlier in the job
-    /// (by the pipeline or the runner) stays on that digest.
-    fn fetch(&mut self, reference: &str, digest: Option<&str>, deadline: Deadline, kind: FetchKind) -> Result<PathBuf, Ran> {
+    /// read-only for the steps' user, and its digest or commit. A reference
+    /// pinned earlier in the job (by the pipeline or the runner) stays on that.
+    fn fetch(&mut self, reference: &str, digest: Option<&str>, deadline: Deadline, kind: FetchKind) -> Result<(PathBuf, String), Ran> {
         let base = functions_base().map_err(|e| Ran::Invalid(format!("can't keep `{reference}`: {e}")))?;
         let (key, prefix) = match kind {
             FetchKind::Oci => (reference.to_owned(), ""),
@@ -464,7 +479,7 @@ impl Agent {
         if let Some(d) = &known {
             let dir = base.join(folder(d));
             if dir.join(DONE).exists() {
-                return Ok(dir);
+                return Ok((dir, d.clone()));
             }
         }
         // what an earlier fetch given up on still sends isn't this one's
@@ -490,9 +505,9 @@ impl Agent {
         let (pinned, dir) = kept?;
         if known.is_none() {
             self.line(&format!("{reference} → {pinned}"));
-            self.pinned.insert(key, pinned);
+            self.pinned.insert(key, pinned.clone());
         }
-        Ok(dir)
+        Ok((dir, pinned))
     }
 
     /// The runner's answer to a fetch: the function's files into `into`

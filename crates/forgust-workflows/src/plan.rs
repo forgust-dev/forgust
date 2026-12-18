@@ -851,17 +851,7 @@ impl Planner<'_> {
                     ActionRef::GitHub { path, git_ref, .. } | ActionRef::Git { path, git_ref, .. } => {
                         proto::ActionSource::Git { reference: reference.clone(), sha: commit(git_ref), path: path.clone() }
                     }
-                    ActionRef::Docker { .. } => {
-                        self.errs.push(Error::unsupported(
-                            s.pos,
-                            &format!("{}.uses", s.path),
-                            format!(
-                                "`uses: {reference}`: container actions run in a later version; \
-                                 composite actions (`action.yml`) and functions (`func.yml`) run now"
-                            ),
-                        ));
-                        return None;
-                    }
+                    ActionRef::Docker { .. } => proto::ActionSource::Docker { reference: reference.clone(), digest: String::new() },
                 };
                 let mut inputs = Vec::with_capacity(with.len());
                 for (name, t) in with {

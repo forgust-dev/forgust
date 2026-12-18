@@ -912,6 +912,46 @@ async fn functions_come_only_from_allowed_sources(pool: sqlx::PgPool) {
     assert_eq!(err.as_deref(), Some(want.as_str()));
 }
 
+/// A Docker action's image is checked under its whole name, so a rule for
+/// Docker Hub covers its short names.
+#[sqlx::test(migrator = "forgust_db::MIGRATOR")]
+async fn docker_images_come_only_from_allowed_sources(pool: sqlx::PgPool) {
+    let srv = TestServer::start_with(pool, |c| c.ci.action_sources = vec!["docker.io/library/".into()]).await;
+    let owner = srv.user("alice", false).await;
+    let p = owner.ok_post("/api/v1/projects", json!({ "name": "app" })).await;
+    let project = p["id"].as_i64().unwrap();
+    let work = srv.work_dir("app");
+    must(git(&work, &["init", "-q", "-b", "main"]).await);
+    // pinned already: no registry is asked
+    let (ours, theirs) = (format!("alpine@sha256:{}", "a".repeat(64)), format!("ghcr.io/someone/i@sha256:{}", "b".repeat(64)));
+    let ci = format!(
+        "on: push\ndefaults: {{ image: alpine }}\njobs:\n  x:\n    steps: [{{ uses: \"docker://{ours}\" }}, {{ uses: \"docker://{theirs}\" }}]\n"
+    );
+    commit_file(&work, ".forgust/workflows/ci.yml", &ci, "ci").await;
+    must(git(&work, &["push", "-q", &srv.http_url("alice", "alice/app"), "main"]).await);
+    wait_jobs(&srv.state).await;
+    let err: Option<String> = sqlx::query_scalar("SELECT yaml_errors FROM ci_pipelines WHERE project_id = $1")
+        .bind(project)
+        .fetch_one(&srv.state.db)
+        .await
+        .unwrap();
+    let want = format!(
+        ".forgust/workflows/ci.yml: `uses: docker://{theirs}`: Docker actions' images may only come from `docker.io/library/` on this instance"
+    );
+    assert_eq!(err.as_deref(), Some(want.as_str()));
+
+    let ci = format!("on: push\ndefaults: {{ image: alpine }}\njobs:\n  x:\n    steps: [{{ uses: \"docker://{ours}\" }}]\n");
+    commit_file(&work, ".forgust/workflows/ci.yml", &ci, "ours only").await;
+    must(git(&work, &["push", "-q", &srv.http_url("alice", "alice/app"), "main"]).await);
+    wait_jobs(&srv.state).await;
+    let err: Option<String> = sqlx::query_scalar("SELECT yaml_errors FROM ci_pipelines WHERE project_id = $1 ORDER BY id DESC LIMIT 1")
+        .bind(project)
+        .fetch_one(&srv.state.db)
+        .await
+        .unwrap();
+    assert_eq!(err, None);
+}
+
 #[sqlx::test(migrator = "forgust_db::MIGRATOR")]
 async fn functions_are_never_pinned_from_internal_addresses(pool: sqlx::PgPool) {
     let srv = TestServer::start(pool).await;

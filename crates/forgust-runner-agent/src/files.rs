@@ -49,23 +49,47 @@ pub struct Written {
 pub struct StepFiles {
     dir: PathBuf,
     owner: Option<(u32, u32)>,
+    /// The folder's device and inode: it's read only while it's still that one.
+    made: (u64, u64),
 }
 
 impl StepFiles {
     /// Empty files for step `n`, in `base` (made if missing, the agent's own).
     pub fn create(base: &Path, n: usize, owner: Option<(u32, u32)>) -> std::io::Result<Self> {
+        Self::make(base, n, owner, (0o700, 0o600))
+    }
+
+    /// [`StepFiles::create`], for a container whose user may be any: the
+    /// folder is open to all, and so are the files, to write.
+    pub fn create_open(base: &Path, n: usize, owner: Option<(u32, u32)>) -> std::io::Result<Self> {
+        Self::make(base, n, owner, (0o711, 0o666))
+    }
+
+    fn make(base: &Path, n: usize, owner: Option<(u32, u32)>, (dir_mode, file_mode): (u32, u32)) -> std::io::Result<Self> {
+        use std::os::unix::fs::PermissionsExt;
+        // a link there (a container shares the folder) isn't followed
+        if std::fs::symlink_metadata(base).is_ok_and(|m| !m.is_dir()) {
+            std::fs::remove_file(base)?;
+        }
         std::fs::DirBuilder::new().recursive(true).mode(0o711).create(base)?;
         let dir = base.join(format!("step-{n}"));
         let _ = std::fs::remove_dir_all(&dir);
-        std::fs::DirBuilder::new().mode(0o700).create(&dir)?;
+        std::fs::DirBuilder::new().mode(dir_mode).create(&dir)?;
         let chown = |p: &Path| owner.map_or(Ok(()), |(uid, gid)| std::os::unix::fs::chown(p, Some(uid), Some(gid)));
+        // open to others whatever the umask (which can only take bits away)
+        let mode = |p: &Path, m: u32| {
+            if m & 0o077 == 0 { Ok(()) } else { std::fs::set_permissions(p, std::fs::Permissions::from_mode(m)) }
+        };
         chown(&dir)?;
+        mode(&dir, dir_mode)?;
         for (file, _) in FILES {
             let path = dir.join(file);
-            std::fs::OpenOptions::new().write(true).create_new(true).mode(0o600).open(&path)?;
+            std::fs::OpenOptions::new().write(true).create_new(true).mode(file_mode).open(&path)?;
             chown(&path)?;
+            mode(&path, file_mode)?;
         }
-        Ok(Self { dir, owner })
+        let m = std::fs::symlink_metadata(&dir)?;
+        Ok(Self { dir, owner, made: (m.dev(), m.ino()) })
     }
 
     /// The variables that name the files.
@@ -152,6 +176,11 @@ impl StepFiles {
 
     /// What the step wrote to a file of [`Self::add`], and whether it was cut.
     pub fn read_file(&self, file: &str) -> std::io::Result<(String, bool)> {
+        // a container that shares the folder may have put a link, or another folder, in its place
+        let dir = std::fs::symlink_metadata(&self.dir)?;
+        if !dir.is_dir() || (dir.dev(), dir.ino()) != self.made {
+            return Err(std::io::Error::other("its folder isn't the step's own any more"));
+        }
         let mut f = std::fs::OpenOptions::new().read(true).custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK).open(self.dir.join(file))?;
         let meta = f.metadata()?;
         if !meta.is_file() || self.owner.is_some_and(|(uid, _)| meta.uid() != uid) {

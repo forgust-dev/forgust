@@ -11,8 +11,6 @@ use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
 
-use crate::agent::FetchKind;
-
 /// A full commit id: 40 hex digits (SHA-1), or 64 (SHA-256 repositories).
 pub fn is_commit(s: &str) -> bool {
     matches!(s.len(), 40 | 64) && s.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
@@ -368,6 +366,25 @@ pub enum ActionSource {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         path: Option<String>,
     },
+    /// A Docker action, `docker://image`: a container of that image,
+    /// pinned by the server when the pipeline was created.
+    Docker {
+        /// As written: `docker://alpine:3.22`.
+        reference: String,
+        /// `sha256:…`: what the runner pulls.
+        digest: String,
+    },
+}
+
+/// What a pinned reference is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum PinKind {
+    /// A function from a registry (`func.yml`), pinned to a digest.
+    Function,
+    /// A Docker action's image (`docker://`), pinned to a digest.
+    Image,
+    /// An action of a git repository (`action.yml`), pinned to a commit.
+    Action,
 }
 
 impl StepKind {
@@ -380,27 +397,33 @@ impl StepKind {
         }
     }
 
-    /// A function from a registry or an action from a git repository: its
-    /// reference as written, what it is pinned to (a digest, or a commit;
-    /// empty until the server pins it), and which of the two it is. None for
-    /// other steps.
-    pub fn pin(&self) -> Option<(&str, &str, FetchKind)> {
+    /// A function or a Docker action's image from a registry (pinned to a
+    /// digest), or an action from a git repository (to a commit): its
+    /// reference as written, what it is pinned to (empty until the server
+    /// pins it), and what it is. None for other steps.
+    pub fn pin(&self) -> Option<(&str, &str, PinKind)> {
         match self {
             StepKind::Action(Action { source: ActionSource::Oci { reference, digest, .. }, .. }) => {
-                Some((reference, digest, FetchKind::Oci))
+                Some((reference, digest, PinKind::Function))
             }
-            StepKind::Action(Action { source: ActionSource::Git { reference, sha, .. }, .. }) => Some((reference, sha, FetchKind::Git)),
+            StepKind::Action(Action { source: ActionSource::Docker { reference, digest }, .. }) => {
+                Some((reference, digest, PinKind::Image))
+            }
+            StepKind::Action(Action { source: ActionSource::Git { reference, sha, .. }, .. }) => Some((reference, sha, PinKind::Action)),
             _ => None,
         }
     }
 
     /// [`StepKind::pin`], to fill in the digest or commit.
-    pub fn pin_mut(&mut self) -> Option<(&str, &mut String, FetchKind)> {
+    pub fn pin_mut(&mut self) -> Option<(&str, &mut String, PinKind)> {
         match self {
             StepKind::Action(Action { source: ActionSource::Oci { reference, digest, .. }, .. }) => {
-                Some((reference, digest, FetchKind::Oci))
+                Some((reference, digest, PinKind::Function))
             }
-            StepKind::Action(Action { source: ActionSource::Git { reference, sha, .. }, .. }) => Some((reference, sha, FetchKind::Git)),
+            StepKind::Action(Action { source: ActionSource::Docker { reference, digest }, .. }) => {
+                Some((reference, digest, PinKind::Image))
+            }
+            StepKind::Action(Action { source: ActionSource::Git { reference, sha, .. }, .. }) => Some((reference, sha, PinKind::Action)),
             _ => None,
         }
     }

@@ -32,7 +32,7 @@ use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use axum::{Json, Router};
 use forgust_db::users::User;
-use forgust_runner_protocol::job::{MAX_FUNCTIONS, action_allowed};
+use forgust_runner_protocol::job::{MAX_FUNCTIONS, PinKind, action_allowed};
 use forgust_runner_protocol::transfer::{JOB_TOKEN_HEADER, ResolveAction, ResolvedAction};
 use forgust_workflows::refs::ActionRef;
 use tokio::io::{AsyncRead, AsyncReadExt};
@@ -66,7 +66,16 @@ pub(crate) struct Pinned {
 
 /// Whether `reference` names an action in a git repository.
 pub(crate) fn is_git(reference: &str) -> bool {
-    matches!(ActionRef::parse(reference), Ok(ActionRef::GitHub { .. } | ActionRef::Git { .. }))
+    pin_kind(reference) == PinKind::Action
+}
+
+/// What a reference pinned as a job ran is, as the planner tells them apart.
+pub(crate) fn pin_kind(reference: &str) -> PinKind {
+    match ActionRef::parse(reference) {
+        Ok(ActionRef::GitHub { .. } | ActionRef::Git { .. }) => PinKind::Action,
+        Ok(ActionRef::Docker { .. }) => PinKind::Image,
+        _ => PinKind::Function,
+    }
 }
 
 /// The repository's URL a git action's `reference` points to.
@@ -609,7 +618,7 @@ async fn resolve(
         .steps
         .iter()
         .filter_map(|s| s.kind.pin())
-        .filter(|p| p.2 == forgust_runner_protocol::agent::FetchKind::Git)
+        .filter(|p| p.2 == PinKind::Action)
         .map(|(r, sha, _)| (r, sha))
         .find(|(own, sha)| *own == r && !sha.is_empty())
     {
@@ -679,7 +688,7 @@ async fn download(
         .steps
         .iter()
         .filter_map(|s| s.kind.pin())
-        .filter(|(_, s, kind)| *kind == forgust_runner_protocol::agent::FetchKind::Git && *s == sha)
+        .filter(|(_, s, kind)| *kind == PinKind::Action && *s == sha)
         .filter_map(|(r, _, _)| url_of(&state, r))
         .collect();
     let nested = forgust_db::ci_actions::of_build(&state.db, b.id).await.map_err(internal)?;
