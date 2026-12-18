@@ -298,6 +298,7 @@ pub fn router() -> Router<AppState> {
         .route("/projects/{id}/repository/map/ci", get(smart_view::map_ci))
         .route("/projects/{id}/repository/map/folder", get(folder_block::show))
         .route("/projects/{id}/repository/map/history", get(smart_view::history))
+        .route("/projects/{id}/repository/map/parts", get(smart_view::parts))
         .route("/projects/{id}/markdown", post(repo::markdown))
         .route("/projects/{id}/templates/{kind}", get(repo::templates))
         // merge requests (M3)

@@ -385,6 +385,9 @@ async fn merge_requests_get_their_own_map(pool: sqlx::PgPool) {
     // the merge request's page of the Smart View: its own map
     let of_mr = owner.ok_get(&format!("{map}?merge_request=1")).await;
     assert_eq!((&of_mr["map"]["commit"], &of_mr["map"]["ref"]), (&json!(mr_head), &json!("feature/hello")));
+    // the main parts are the default branch's alone: the page opens on its blocks
+    assert!(of_mr["map"]["parts"].is_null(), "{}", of_mr["map"]["parts"]);
+    assert!(owner.ok_get(&map).await["map"]["parts"].is_object());
     // its folder says what it needs, and what needs that
     let near = async |path: &str, side: &str| {
         let at = owner.ok_get(&format!("{map}/folder?path={path}")).await;
@@ -1475,6 +1478,69 @@ async fn each_block_has_its_jobs_last_run(pool: sqlx::PgPool) {
     assert_eq!(now["commit"], landed.as_str());
     let api = runs(&now).into_iter().find(|r| r.0 == "api");
     assert_eq!(api, Some(run("api", &parent, "failed", &[("api/test", "test", "failed")])), "{now}");
+}
+
+/// The default branch's map comes with its main parts: a package.json that only says how the
+/// files beside it are read is its package's, and a published package needs not what it only
+/// develops with, both read from the repository at the commit mapped.
+#[sqlx::test(migrator = "forgust_db::MIGRATOR")]
+async fn the_main_parts_come_with_the_default_branchs_map(pool: sqlx::PgPool) {
+    let srv = TestServer::start(pool).await;
+    let owner = srv.user("olivia", false).await;
+    let (_org, _sub, p) = org_project(&owner).await;
+    let work = srv.work_dir("parts");
+    must(git(&work, &["init", "-q", "-b", "main"]).await);
+    let files = [
+        ("web/package.json", r#"{"name": "@acme/web", "dependencies": {"@acme/ui": "*"}}"#),
+        ("web/src/app.ts", "export {}\n"),
+        ("web/src/cart.ts", "export {}\n"),
+        ("web/src/pay.ts", "export {}\n"),
+        ("web/src/list.ts", "export {}\n"),
+        ("web/src/esm/package.json", r#"{"type": "module"}"#),
+        ("web/src/esm/load.js", "export {}\n"),
+        ("web/Dockerfile", "FROM node:22\nCOPY . .\n"),
+        ("ui/package.json", r#"{"name": "@acme/ui", "files": ["dist"], "devDependencies": {"@acme/kit": "*"}}"#),
+        ("ui/src/button.ts", "export {}\n"),
+        ("ui/src/input.ts", "export {}\n"),
+        ("kit/package.json", r#"{"name": "@acme/kit"}"#),
+        ("kit/src/check.ts", "export {}\n"),
+        ("compose.yaml", "services:\n  web:\n    build: ./web\n    depends_on: [db]\n  db:\n    image: postgres:16\n"),
+    ];
+    push_files(&srv, &work, "olivia", "acme/platform/api", "main", &files, "first").await;
+    let base = format!("/api/v1/projects/{p}");
+    owner.ok_put(&format!("{base}/smart_view"), json!({ "enabled": true })).await;
+    wait_jobs(&srv.state).await;
+
+    let map = owner.ok_get(&format!("{base}/repository/map")).await["map"].clone();
+    let id = |name: &str| map["blocks"].as_array().unwrap().iter().find(|b| b["name"] == name).map(|b| b["id"].clone()).unwrap();
+    let parts = &map["parts"];
+    assert_eq!(parts["says"], "biggest", "{parts}");
+    let shown: Vec<&Value> = parts["parts"].as_array().unwrap().iter().map(|p| &p["id"]).collect();
+    assert_eq!(shown, [&id("@acme/web"), &id("@acme/ui"), &id("@acme/kit")]);
+    // the web app stands for its manifest of ES modules, its image and its service
+    let web: Vec<&str> = parts["parts"][0]["blocks"].as_array().unwrap().iter().map(|b| b.as_str().unwrap()).collect();
+    assert_eq!(web.len(), 4, "{web:?}");
+    assert_eq!(parts["parts"][0]["language"], "TypeScript");
+    // the web app needs the kit of components; the kit, published, only develops with the other
+    assert_eq!(parts["needs"], json!([{ "from": id("@acme/web"), "to": id("@acme/ui"), "kind": "uses", "via": "web/package.json" }]));
+    assert_eq!(
+        parts["runs_with"].as_array().unwrap().iter().map(|r| (&r["name"], &r["what"])).collect::<Vec<_>>(),
+        [(&json!("PostgreSQL"), &json!("Database"))]
+    );
+    assert_eq!((&parts["smaller"], &parts["not_counted"], &parts["deployed_with"]), (&json!(0), &json!(true), &json!([])));
+
+    // the same alone, with the blocks they name and none else: the Overview's
+    let alone = owner.ok_get(&format!("{base}/repository/map/parts")).await;
+    assert_eq!(alone["parts"], *parts);
+    let named: Vec<&Value> = alone["blocks"].as_array().unwrap().iter().map(|b| &b["id"]).collect();
+    let db = &parts["runs_with"][0]["id"];
+    assert_eq!(named.len(), 4, "{named:?}");
+    for want in [&id("@acme/web"), &id("@acme/ui"), &id("@acme/kit"), db] {
+        assert!(named.contains(&want), "{want} in {named:?}");
+    }
+    // nothing while the Smart View is off
+    owner.ok_put(&format!("{base}/smart_view"), json!({ "enabled": false })).await;
+    assert_eq!(owner.ok_get(&format!("{base}/repository/map/parts")).await, json!({ "parts": null, "blocks": [] }));
 }
 
 /// The parts that are broken now, with who to ask: by the tests that fail in their files, or by a

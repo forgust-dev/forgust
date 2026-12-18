@@ -65,6 +65,80 @@ pub struct RepoMap {
     pub config_file: bool,
     /// The days of history that tell who knows a block.
     pub days: u32,
+    /// What the Smart View and the project's Overview show first: the default branch's map
+    /// alone has them (a merge request's has none).
+    #[serde(default)]
+    pub parts: Option<MapParts>,
+}
+
+/// The main parts of a map, worked out by assay's rules (`forgust_assay::parts`): a handful of
+/// parts in place of every block, the biggest first, each with the blocks folded into it (its
+/// image, its services, its schema), what each needs, and what the code runs with and is
+/// deployed with.
+#[derive(Serialize, Deserialize, ToSchema, Clone)]
+pub struct MapParts {
+    /// What the page says first: there is no code to show (`nothing`), the project has no code
+    /// of its own but its tools (`tools`), it is a single part (`single`), or its biggest parts
+    /// (`biggest`).
+    pub says: PartsSay,
+    /// The biggest first; the one named like the project is always among them.
+    pub parts: Vec<MainPart>,
+    /// How many smaller parts there are besides (under 1 % of the code, or past the ninth).
+    pub smaller: usize,
+    /// The biggest parts are followed by "Not counted: folders named for tests, examples, demos,
+    /// docs or tools.": none of them is in such a folder.
+    pub not_counted: bool,
+    /// From the part that needs to the one needed, between parts shown.
+    pub needs: Vec<PartNeed>,
+    /// The databases, caches, queues, searches, file stores and mail catchers of the compose
+    /// files.
+    pub runs_with: Vec<RunsWith>,
+    /// The kinds of deployment files: Helm, Kubernetes, Ansible, Terraform, Pulumi.
+    pub deployed_with: Vec<String>,
+}
+
+#[derive(Serialize, Deserialize, ToSchema, Clone, Copy, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum PartsSay {
+    Nothing,
+    Tools,
+    Single,
+    Biggest,
+}
+
+/// A main part: a block of code, with the blocks folded into it.
+#[derive(Serialize, Deserialize, ToSchema, Clone)]
+pub struct MainPart {
+    /// The block that names it.
+    pub id: String,
+    /// Every block it stands for, its own first: what is broken in any of them is broken in it.
+    pub blocks: Vec<String>,
+    /// What it is written in, or the kind of deployment it is (a Terraform module).
+    pub language: Option<String>,
+}
+
+/// One main part needs another: it declares it as a dependency (`uses`), a compose file starts
+/// the other first (`depends_on`), or its environment holds the other's address (`connects`).
+#[derive(Serialize, Deserialize, ToSchema, Clone)]
+pub struct PartNeed {
+    pub from: String,
+    pub to: String,
+    pub kind: MapLinkKind,
+    /// The file that says so.
+    pub via: String,
+}
+
+/// A product the code runs with, from its compose files.
+#[derive(Serialize, Deserialize, ToSchema, Clone)]
+pub struct RunsWith {
+    /// The service that runs it (the first, when several do).
+    pub id: String,
+    /// Every service that runs it.
+    pub blocks: Vec<String>,
+    /// The product ("PostgreSQL"), else its image's name, else its service's.
+    pub name: String,
+    /// What it is: Database, Cache, Queue, Search or Files; none for a mail catcher.
+    pub what: Option<String>,
 }
 
 /// A part of the repository built, run or deployed apart.
@@ -243,6 +317,28 @@ pub struct MapQuery {
     pub merge_request: Option<i64>,
 }
 
+/// The main parts of the default branch, with the blocks they name: what a page shows of the
+/// Smart View without its map.
+#[derive(Serialize, ToSchema, Default)]
+pub struct MainParts {
+    /// None while the Smart View is off, or has no map yet.
+    pub parts: Option<MapParts>,
+    /// The blocks of the parts and of what the code runs with, each once, in the map's order.
+    pub blocks: Vec<MapBlock>,
+}
+
+/// The main parts of the default branch's Smart View, with the blocks they name and none else:
+/// the project's Overview shows them in place of the root's folders.
+#[utoipa::path(get, path = "/api/v1/projects/{id}/repository/map/parts", responses((status = 200, body = MainParts)), tag = "repository")]
+pub async fn parts(State(state): State<AppState>, Viewer(v): Viewer, Path(id): Path<String>) -> ApiResult<Json<MainParts>> {
+    let p = readable(&state, &v, &id).await?;
+    let Some(shown) = kept_if_on(&state, &p, None).await? else { return Ok(Json(MainParts::default())) };
+    let Some(parts) = shown.map.parts.clone() else { return Ok(Json(MainParts::default())) };
+    let named: HashSet<&str> = parts.parts.iter().map(|x| x.id.as_str()).chain(parts.runs_with.iter().map(|r| r.id.as_str())).collect();
+    let blocks = shown.map.blocks.iter().filter(|b| named.contains(b.id.as_str())).cloned().collect();
+    Ok(Json(MainParts { parts: Some(parts), blocks }))
+}
+
 /// The Smart View of the default branch, or of a merge request's head: the latest map the
 /// server made of it.
 #[utoipa::path(get, path = "/api/v1/projects/{id}/repository/map", params(("merge_request" = Option<i64>, Query, description = "A merge request's iid: its head's map, when it has one")), responses((status = 200, body = SmartView)), tag = "repository")]
@@ -289,10 +385,50 @@ async fn kept(state: &AppState, p: &Project, merge_request_id: Option<i64>) -> A
 pub(super) async fn whole(state: &AppState, p: &Project, row: &db::Map) -> ApiResult<Arc<ShownMap>> {
     let read = async {
         let report = db::report(&state.db, row.id).await?.ok_or_else(|| anyhow::anyhow!("the map went while it was read"))?;
-        anyhow::Ok(Arc::new(present(state, p, row, serde_json::from_value(report)?, true).await))
+        let report: svc::report::Report = serde_json::from_value(report)?;
+        let parts = match &report.map {
+            Some(map) if row.merge_request_id.is_none() => main_parts(state, p, row, map).await,
+            _ => None,
+        };
+        let mut shown = present(state, p, row, report, true).await;
+        shown.map.parts = parts;
+        anyhow::Ok(Arc::new(shown))
     };
     let shown = state.smart_view_maps.try_get_with((row.id, row.engine), read).await;
     shown.map_err(|e| ApiError::Internal(anyhow::anyhow!("{e:#}")))
+}
+
+/// The main parts of the default branch's map, its npm manifests read at the commit mapped;
+/// none when they cannot be read, the map itself shown all the same.
+async fn main_parts(state: &AppState, p: &Project, row: &db::Map, map: &forgust_assay::RepoMap) -> Option<MapParts> {
+    use forgust_assay::parts::{self, Says};
+    let texts = match crate::services::install::texts_at(state, p.id, &row.sha, &parts::wanted(map)).await {
+        Ok(texts) => texts,
+        Err(e) => {
+            tracing::warn!(project_id = p.id, error = %e, "smart view: the main parts' manifests could not be read");
+            return None;
+        }
+    };
+    let folded = parts::fold(map, &texts, Some(&p.path));
+    let says = match folded.says() {
+        Says::Nothing => PartsSay::Nothing,
+        Says::Tools => PartsSay::Tools,
+        Says::Single => PartsSay::Single,
+        Says::Biggest => PartsSay::Biggest,
+    };
+    Some(MapParts {
+        says,
+        not_counted: says == PartsSay::Biggest && folded.says_not_counted(),
+        smaller: folded.smaller.len(),
+        parts: folded.parts.into_iter().map(|p| MainPart { id: p.id, blocks: p.blocks, language: p.language }).collect(),
+        needs: folded.needs.into_iter().map(|n| PartNeed { from: n.from, to: n.to, kind: link_kind(n.kind), via: n.via }).collect(),
+        runs_with: folded
+            .runs
+            .into_iter()
+            .map(|r| RunsWith { id: r.id, blocks: r.blocks, name: r.name, what: Some(r.what).filter(|w| !w.is_empty()) })
+            .collect(),
+        deployed_with: folded.deploy,
+    })
 }
 
 /// The merge request's map, or the default branch's until a job mapped its head.
@@ -1657,6 +1793,7 @@ async fn present(state: &AppState, p: &Project, row: &db::Map, report: svc::repo
         config_error: report.error,
         config_file: report.config_file,
         days: report.days,
+        parts: None,
     };
     let Some(map) = report.map else {
         out.config_error.get_or_insert_with(|| "no map".to_string());
@@ -2051,6 +2188,7 @@ pub(super) mod tests {
             config_error: None,
             config_file: true,
             days: 365,
+            parts: None,
         };
         ShownMap::new(map, &row, forgust_assay::Patterns::new(["vendor/"]).unwrap(), None)
     }

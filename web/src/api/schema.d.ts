@@ -4519,6 +4519,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/projects/{id}/repository/map/parts": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The main parts of the default branch's Smart View, with the blocks they name and none else:
+         *     the project's Overview shows them in place of the root's folders.
+         */
+        get: operations["parts"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/projects/{id}/repository/raw": {
         parameters: {
             query?: never;
@@ -8983,6 +9003,24 @@ export interface components {
             /** @description Connected now. */
             connected: boolean;
         };
+        /** @description A main part: a block of code, with the blocks folded into it. */
+        MainPart: {
+            /** @description Every block it stands for, its own first: what is broken in any of them is broken in it. */
+            blocks: string[];
+            /** @description The block that names it. */
+            id: string;
+            /** @description What it is written in, or the kind of deployment it is (a Terraform module). */
+            language?: string | null;
+        };
+        /**
+         * @description The main parts of the default branch, with the blocks they name: what a page shows of the
+         *     Smart View without its map.
+         */
+        MainParts: {
+            /** @description The blocks of the parts and of what the code runs with, each once, in the map's order. */
+            blocks: components["schemas"]["MapBlock"][];
+            parts?: components["schemas"]["MapParts"] | null;
+        };
         /** @description A part of the repository built, run or deployed apart. */
         MapBlock: {
             /**
@@ -9256,6 +9294,38 @@ export interface components {
              *     those do is not told.
              */
             unread: number;
+        };
+        /**
+         * @description The main parts of a map, worked out by assay's rules (`forgust_assay::parts`): a handful of
+         *     parts in place of every block, the biggest first, each with the blocks folded into it (its
+         *     image, its services, its schema), what each needs, and what the code runs with and is
+         *     deployed with.
+         */
+        MapParts: {
+            /** @description The kinds of deployment files: Helm, Kubernetes, Ansible, Terraform, Pulumi. */
+            deployed_with: string[];
+            /** @description From the part that needs to the one needed, between parts shown. */
+            needs: components["schemas"]["PartNeed"][];
+            /**
+             * @description The biggest parts are followed by "Not counted: folders named for tests, examples, demos,
+             *     docs or tools.": none of them is in such a folder.
+             */
+            not_counted: boolean;
+            /** @description The biggest first; the one named like the project is always among them. */
+            parts: components["schemas"]["MainPart"][];
+            /**
+             * @description The databases, caches, queues, searches, file stores and mail catchers of the compose
+             *     files.
+             */
+            runs_with: components["schemas"]["RunsWith"][];
+            /**
+             * @description What the page says first: there is no code to show (`nothing`), the project has no code
+             *     of its own but its tools (`tools`), it is a single part (`single`), or its biggest parts
+             *     (`biggest`).
+             */
+            says: components["schemas"]["PartsSay"];
+            /** @description How many smaller parts there are besides (under 1 % of the code, or past the ninth). */
+            smaller: number;
         };
         /** @description A path of the repository: `.` is its top. */
         MapPath: {
@@ -10076,6 +10146,19 @@ export interface components {
             /** @description Where the site is (or would be). */
             url?: string | null;
         };
+        /**
+         * @description One main part needs another: it declares it as a dependency (`uses`), a compose file starts
+         *     the other first (`depends_on`), or its environment holds the other's address (`connects`).
+         */
+        PartNeed: {
+            from: string;
+            kind: components["schemas"]["MapLinkKind"];
+            to: string;
+            /** @description The file that says so. */
+            via: string;
+        };
+        /** @enum {string} */
+        PartsSay: "nothing" | "tools" | "single" | "biggest";
         PasskeyFinish: {
             ceremony: string;
             /** @description What `navigator.credentials.get` returned (`PublicKeyCredential`, as JSON). */
@@ -10807,6 +10890,7 @@ export interface components {
             days: number;
             /** @description From the block that needs to the one needed. */
             links: components["schemas"]["MapLink"][];
+            parts?: components["schemas"]["MapParts"] | null;
             /** @description The branch it is the head of: the default one, or a merge request's source. */
             ref: string;
             /** @description How many files are in no block (READMEs, a workspace's manifest…), and the first ones. */
@@ -11053,6 +11137,17 @@ export interface components {
             /** Format: int64 */
             runner_id: number;
             version: string;
+        };
+        /** @description A product the code runs with, from its compose files. */
+        RunsWith: {
+            /** @description Every service that runs it. */
+            blocks: string[];
+            /** @description The service that runs it (the first, when several do). */
+            id: string;
+            /** @description The product ("PostgreSQL"), else its image's name, else its service's. */
+            name: string;
+            /** @description What it is: Database, Cache, Queue, Search or Files; none for a mail catcher. */
+            what?: string | null;
         };
         ScanningBody: {
             enabled: boolean;
@@ -18935,6 +19030,25 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["MapHistory"];
+                };
+            };
+        };
+    };
+    parts: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MainParts"];
                 };
             };
         };

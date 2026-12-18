@@ -7835,6 +7835,26 @@
         }
       }
     },
+    "/api/v1/projects/{id}/repository/map/parts": {
+      "get": {
+        "tags": [
+          "repository"
+        ],
+        "summary": "The main parts of the default branch's Smart View, with the blocks they name and none else:\nthe project's Overview shows them in place of the root's folders.",
+        "operationId": "parts",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MainParts"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/projects/{id}/repository/raw": {
       "get": {
         "tags": [
@@ -18705,6 +18725,61 @@
           }
         ]
       },
+      "MainPart": {
+        "type": "object",
+        "description": "A main part: a block of code, with the blocks folded into it.",
+        "required": [
+          "id",
+          "blocks"
+        ],
+        "properties": {
+          "blocks": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Every block it stands for, its own first: what is broken in any of them is broken in it."
+          },
+          "id": {
+            "type": "string",
+            "description": "The block that names it."
+          },
+          "language": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "What it is written in, or the kind of deployment it is (a Terraform module)."
+          }
+        }
+      },
+      "MainParts": {
+        "type": "object",
+        "description": "The main parts of the default branch, with the blocks they name: what a page shows of the\nSmart View without its map.",
+        "required": [
+          "blocks"
+        ],
+        "properties": {
+          "blocks": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/MapBlock"
+            },
+            "description": "The blocks of the parts and of what the code runs with, each once, in the map's order."
+          },
+          "parts": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/MapParts",
+                "description": "None while the Smart View is off, or has no map yet."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        }
+      },
       "MapBlock": {
         "type": "object",
         "description": "A part of the repository built, run or deployed apart.",
@@ -19480,6 +19555,62 @@
           "unread": {
             "type": "integer",
             "description": "How many of their statements assay does not read (a `DO` block, a procedure called): what\nthose do is not told.",
+            "minimum": 0
+          }
+        }
+      },
+      "MapParts": {
+        "type": "object",
+        "description": "The main parts of a map, worked out by assay's rules (`forgust_assay::parts`): a handful of\nparts in place of every block, the biggest first, each with the blocks folded into it (its\nimage, its services, its schema), what each needs, and what the code runs with and is\ndeployed with.",
+        "required": [
+          "says",
+          "parts",
+          "smaller",
+          "not_counted",
+          "needs",
+          "runs_with",
+          "deployed_with"
+        ],
+        "properties": {
+          "deployed_with": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "The kinds of deployment files: Helm, Kubernetes, Ansible, Terraform, Pulumi."
+          },
+          "needs": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/PartNeed"
+            },
+            "description": "From the part that needs to the one needed, between parts shown."
+          },
+          "not_counted": {
+            "type": "boolean",
+            "description": "The biggest parts are followed by \"Not counted: folders named for tests, examples, demos,\ndocs or tools.\": none of them is in such a folder."
+          },
+          "parts": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/MainPart"
+            },
+            "description": "The biggest first; the one named like the project is always among them."
+          },
+          "runs_with": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/RunsWith"
+            },
+            "description": "The databases, caches, queues, searches, file stores and mail catchers of the compose\nfiles."
+          },
+          "says": {
+            "$ref": "#/components/schemas/PartsSay",
+            "description": "What the page says first: there is no code to show (`nothing`), the project has no code\nof its own but its tools (`tools`), it is a single part (`single`), or its biggest parts\n(`biggest`)."
+          },
+          "smaller": {
+            "type": "integer",
+            "description": "How many smaller parts there are besides (under 1 % of the code, or past the ninth).",
             "minimum": 0
           }
         }
@@ -21850,6 +21981,40 @@
           }
         }
       },
+      "PartNeed": {
+        "type": "object",
+        "description": "One main part needs another: it declares it as a dependency (`uses`), a compose file starts\nthe other first (`depends_on`), or its environment holds the other's address (`connects`).",
+        "required": [
+          "from",
+          "to",
+          "kind",
+          "via"
+        ],
+        "properties": {
+          "from": {
+            "type": "string"
+          },
+          "kind": {
+            "$ref": "#/components/schemas/MapLinkKind"
+          },
+          "to": {
+            "type": "string"
+          },
+          "via": {
+            "type": "string",
+            "description": "The file that says so."
+          }
+        }
+      },
+      "PartsSay": {
+        "type": "string",
+        "enum": [
+          "nothing",
+          "tools",
+          "single",
+          "biggest"
+        ]
+      },
       "PasskeyFinish": {
         "type": "object",
         "required": [
@@ -23937,6 +24102,17 @@
             },
             "description": "From the block that needs to the one needed."
           },
+          "parts": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/MapParts",
+                "description": "What the Smart View and the project's Overview show first: the default branch's map\nalone has them (a merge request's has none)."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "ref": {
             "type": "string",
             "description": "The branch it is the head of: the default one, or a merge request's source."
@@ -24650,6 +24826,39 @@
           },
           "version": {
             "type": "string"
+          }
+        }
+      },
+      "RunsWith": {
+        "type": "object",
+        "description": "A product the code runs with, from its compose files.",
+        "required": [
+          "id",
+          "blocks",
+          "name"
+        ],
+        "properties": {
+          "blocks": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Every service that runs it."
+          },
+          "id": {
+            "type": "string",
+            "description": "The service that runs it (the first, when several do)."
+          },
+          "name": {
+            "type": "string",
+            "description": "The product (\"PostgreSQL\"), else its image's name, else its service's."
+          },
+          "what": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "What it is: Database, Cache, Queue, Search or Files; none for a mail catcher."
           }
         }
       },
