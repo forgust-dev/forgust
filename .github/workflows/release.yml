@@ -7,7 +7,8 @@ name: Release
 # (crates/forgust-assay), and Forgust's own CI runner,
 # ghcr.io/forgust-dev/forgust-runner (crates/forgust-runner), each for amd64 and arm64, then opens a draft GitHub
 # release with notes grouped from the commit subjects since the last tag
-# (.github/release-notes.sh).
+# (.github/release-notes.sh), and the runner's static binaries for a host
+# (its shell executor) attached, from the same build as its image.
 # The image carries an SBOM and BuildKit provenance, is scanned for known
 # vulnerabilities before it gets its tags, and is signed: a build provenance
 # attestation that `gh attestation verify` checks (see SECURITY.md).
@@ -126,6 +127,36 @@ jobs:
         with:
           name: digests-${{ matrix.arch }}-${{ matrix.image }}
           path: /tmp/digests/*
+          if-no-files-found: error
+          retention-days: 1
+
+      # the runner's binaries and Node, for a host: the image's build stages,
+      # from this builder's cache
+      - if: matrix.image == 'forgust-runner'
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          file: ${{ matrix.dockerfile }}
+          platforms: linux/${{ matrix.arch }}
+          target: dist
+          outputs: type=local,dest=/tmp/dist
+
+      - name: Check that the runner's binary starts, then pack it
+        if: matrix.image == 'forgust-runner'
+        run: |
+          /tmp/dist/bin/forgust-runner --version
+          name="forgust-runner-${GITHUB_REF_NAME#v}-linux-$ARCH"
+          mkdir -p /tmp/binaries
+          tar -C /tmp/dist -czf "/tmp/binaries/$name.tar.gz" --owner=0 --group=0 bin lib
+          (cd /tmp/binaries && sha256sum "$name.tar.gz" > "$name.tar.gz.sha256")
+        env:
+          ARCH: ${{ matrix.arch }}
+
+      - if: matrix.image == 'forgust-runner'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: binaries-${{ matrix.arch }}
+          path: /tmp/binaries/*
           if-no-files-found: error
           retention-days: 1
 
@@ -250,10 +281,25 @@ jobs:
     runs-on: ubuntu-latest
     permissions:
       contents: write
+      # the runner's binaries are signed as the images are
+      id-token: write
+      attestations: write
+      artifact-metadata: write
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          path: binaries
+          pattern: binaries-*
+          merge-multiple: true
+
+      # signed build provenance for each tarball: `gh attestation verify <file>`
+      - uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with:
+          subject-path: binaries/*.tar.gz
 
       - name: Draft the GitHub release
         env:
@@ -267,6 +313,8 @@ jobs:
           {
             echo "Images: \`docker pull $REGISTRY/forgust:$version\`, the AI review job's \`$REGISTRY/forgust-reviewer:$version\`, assay's \`$REGISTRY/forgust-assay:$version\`, and the runner's \`$REGISTRY/forgust-runner:$version\`"
             echo
+            echo "The runner for a host (its shell executor): \`forgust-runner-$version-linux-{amd64,arm64}.tar.gz\` below, unpacked under \`/usr/local\`"
+            echo
             .github/release-notes.sh "$prev" "$GITHUB_REF_NAME"
             if [ -n "$prev" ]; then
               echo "**Full Changelog**: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/compare/$prev...$GITHUB_REF_NAME"
@@ -275,4 +323,4 @@ jobs:
           cat notes.md
           prerelease=$([[ "$GITHUB_REF_NAME" == *-* ]] && echo --prerelease || true)
           gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --verify-tag --draft $prerelease \
-            --title "$version" --notes-file notes.md
+            --title "$version" --notes-file notes.md binaries/*

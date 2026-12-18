@@ -202,9 +202,9 @@ jobs without an image (`runs-on:` tags, no `image:`) run on this host.
 **No isolation:** a job's steps can do whatever `[shell] user` can, with
 the host's network. Trusted code only.
 
-- **The runner** runs as root, installed from the release's static
-  binaries (`forgust-runner` and `forgust-runner-agent` side by side), with
-  `[shell] slots` set. It refuses to start the shell executor otherwise,
+- **The runner** runs as root on the host itself (not in its image: the
+  host would then be the container), with `[shell] slots` set. See
+  [Install on a host](#install-on-a-host). It refuses to start the shell executor otherwise,
   or when `user` is root or its own user: a job could then read the
   runner's key and caches. `[cache] dir` (caches, functions, actions, git
   mirrors) is made private to the runner (`0700`): a job reads none of
@@ -227,3 +227,53 @@ the host's network. Trusted code only.
 - **Routing:** the runner announces its host slots apart from its Docker
   ones; the server sends it only jobs without an image, and jobs without an
   image only to runners with a host executor. Its tags pick which jobs.
+
+### Install on a host
+
+Each release attaches `forgust-runner-<version>-linux-<amd64|arm64>.tar.gz`:
+the static `bin/forgust-runner` and `bin/forgust-runner-agent`, and the Node
+for JavaScript actions in `lib/forgust-runner/node`, where the runner looks
+for them. Its build provenance is signed, as the images' is.
+
+```sh
+# 1. the binaries, under /usr/local (check the tarball first)
+v=0.14.0; arch=amd64
+curl -fsSLO https://github.com/forgust-dev/forgust/releases/download/v$v/forgust-runner-$v-linux-$arch.tar.gz
+gh attestation verify forgust-runner-$v-linux-$arch.tar.gz --repo forgust-dev/forgust
+sudo tar -C /usr/local -xzf forgust-runner-$v-linux-$arch.tar.gz
+
+# 2. the user that runs the steps, and git for checkouts and the mirrors
+sudo useradd --system --create-home --shell /usr/sbin/nologin forgust-ci
+sudo apt-get install -y git   # or the host's package manager
+
+# 3. register, then enable the shell executor (Docker too, if the host has it)
+sudo forgust-runner register --url https://git.example.com --token fgrt-…
+sudo tee -a /etc/forgust-runner/config.toml <<'TOML'
+
+[shell]
+slots = 2
+user = "forgust-ci"
+TOML
+
+# 4. a service: SIGTERM drains (jobs finish), as for the image
+sudo tee /etc/systemd/system/forgust-runner.service <<'UNIT'
+[Unit]
+Description=Forgust runner
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+ExecStart=/usr/local/bin/forgust-runner run
+Restart=on-failure
+TimeoutStopSec=3600
+KillMode=mixed
+
+[Install]
+WantedBy=multi-user.target
+UNIT
+sudo systemctl enable --now forgust-runner
+```
+
+Without Docker on the host, set `[docker] slots = 0`: the runner then takes
+only jobs without an image. Give the runner the tags its jobs ask for
+(`runs-on: [bench]`) in its settings.

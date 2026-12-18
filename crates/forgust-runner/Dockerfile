@@ -65,6 +65,12 @@ RUN set -eu; \
 FROM scratch AS node-dir
 COPY --from=node /node /
 
+# The release's tarball for a host (the shell executor): where the runner
+# looks for its agent and its Node, under a prefix (`/usr/local`)
+FROM scratch AS dist
+COPY --from=build /usr/local/bin/forgust-runner /usr/local/bin/forgust-runner-agent /bin/
+COPY --from=node /node /lib/forgust-runner/node
+
 FROM alpine:3.25@sha256:69447917796609cfd4bc55d0e4989e311549510ca3c5ee4eb768e25dce5f78bc
 # the system's authorities: self-hosted instances often use an internal CA;
 # git for the projects' mirrors (jobs check out with their image's own)
