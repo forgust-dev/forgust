@@ -116,6 +116,20 @@ async fn set_archived(state: &AppState, p: &crate::auth::Principal, id: &str, ar
     Ok(Json(json!({ "archived_at": at })))
 }
 
+/// How the project is doing, as its line in a list of projects says: its open merge requests, and
+/// its default branch's CI, failing while one of its jobs failed at its last run there (anyone who
+/// can read the code).
+#[utoipa::path(get, path = "/api/v1/projects/{id}/state", responses((status = 200, body = forgust_db::projects::ProjectState)), tag = "projects")]
+pub async fn project_state(
+    State(state): State<AppState>,
+    Viewer(p): Viewer,
+    Path(id): Path<String>,
+) -> ApiResult<Json<forgust_db::projects::ProjectState>> {
+    let proj = project_for(&state, &p, &id, ProjectAction::ReadCode).await?;
+    let found = super::broken::project_states(&state, &[&proj]).await?;
+    found.into_iter().next().map(Json).ok_or(ApiError::NotFound)
+}
+
 /// A project, with the viewer's role and what they may do, its breadcrumbs and pull mirror source.
 #[utoipa::path(get, path = "/api/v1/projects/{id}", responses((status = 200, body = ProjectDetail)), tag = "projects")]
 pub async fn show(State(state): State<AppState>, Viewer(p): Viewer, Path(id): Path<String>) -> ApiResult<Json<ProjectDetail>> {

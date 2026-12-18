@@ -198,7 +198,7 @@ function CodelessOverview({ ctx, instead }: { ctx: Ctx; instead: ReactNode }) {
 function CodeOverview({ ctx }: { ctx: Ctx }) {
   const { p } = ctx;
   const ref = p.default_branch ?? "main";
-  const pipeline = useLatestPipeline(p.id, ref);
+  const branch = useBranchState(p.id);
   const entries = useRootEntries(p.id, ref);
   const readme = useReadme(ctx, entries.resolved.data);
   const releases = useReleases(p.id);
@@ -220,7 +220,7 @@ function CodeOverview({ ctx }: { ctx: Ctx }) {
   // asked now and not waited for (slow on a big repository): its rows keep their place
   useRepoStats(p.id, ref);
   if (
-    [pipeline, entries.resolved, entries.root, readme, releases, milestones, environments, pages, branches, open, contributors, install].some(awaiting) ||
+    [branch, entries.resolved, entries.root, readme, releases, milestones, environments, pages, branches, open, contributors, install].some(awaiting) ||
     !pictures ||
     production.pending ||
     forYou.pending ||
@@ -248,7 +248,7 @@ function CodeOverview({ ctx }: { ctx: Ctx }) {
         <ActivityCard web={ctx.web} branch={ref} c={contributors.data} charts={charts} last={entries.root.data?.last_commit} />
         <WhereItIs
           ctx={ctx}
-          pipeline={pipeline.data?.[0]}
+          pipeline={toldPipeline(branch.data)}
           production={production.rows}
           site={site}
           release={releases.data?.[0]}
@@ -938,7 +938,7 @@ function WhereItIs({
   milestone,
 }: {
   ctx: Ctx;
-  pipeline?: S["PipelineSummary"];
+  pipeline?: ToldPipeline;
   production?: Ran[];
   site?: S["PagesInfo"];
   release?: S["ReleaseDto"];
@@ -1066,12 +1066,21 @@ function RepoLanguages({ ctx, gitRef }: { ctx: Ctx; gitRef: string }) {
   return stats.data && stats.data.languages.length > 0 ? <Languages langs={stats.data.languages} /> : null;
 }
 
-/** The latest pipeline of a ref. */
-export const useLatestPipeline = (projectId: number, ref: string) =>
+/** How the default branch is doing, as the lists of projects say: failing while one of its jobs
+ *  failed at its last run there (a newer pipeline that did not run it does not mend it), told by the
+ *  pipeline where it did; else by its newest pipeline. Refetched with the pipelines. */
+const useBranchState = (projectId: number) =>
   useQuery({
-    queryKey: ["pipelines", projectId, "latest", ref],
-    queryFn: () => api.get<S["PipelineSummary"][]>(`/projects/${projectId}/pipelines${qs({ ref, per_page: 1 })}`),
+    queryKey: ["pipelines", projectId, "state"],
+    queryFn: () => api.get<S["ProjectState"]>(`/projects/${projectId}/state`),
   });
+
+/** The pipeline that tells how the default branch is doing, with the branch's status. */
+type ToldPipeline = { iid: number; status: string; created_at: string };
+const toldPipeline = (st?: S["ProjectState"]): ToldPipeline | undefined =>
+  st?.pipeline_iid != null && st.pipeline_status && st.pipeline_created_at
+    ? { iid: st.pipeline_iid, status: st.pipeline_status, created_at: st.pipeline_created_at }
+    : undefined;
 
 /** The available environments: the same request as the Environments page. */
 const useEnvironments = (projectId: number) =>

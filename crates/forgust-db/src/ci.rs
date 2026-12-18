@@ -839,12 +839,53 @@ pub async fn statuses_for_shas(e: impl PgExecutor<'_>, project_id: i64, shas: &[
     Ok(by_sha
         .into_iter()
         .filter_map(|(sha, pls)| {
-            let status = combined_status(pls.iter().map(|(_, _, s)| s.as_str()))?;
-            let tells = pls.iter().filter(|(_, _, s)| combined_status([s.as_str()]) == Some(status));
-            let iid = tells.max_by_key(|(id, _, _)| *id)?.1;
+            let (iid, status) = told(pls.iter().map(|(id, iid, s)| (*iid, *id, s.as_str())))?;
             Some((sha, status.to_owned(), iid))
         })
         .collect())
+}
+
+/// What pipelines say together, one per workflow ([`combined_status`]), and the newest of those that
+/// tell it (each given with its id and status), where a link leads: the one that failed or still
+/// runs, not a newer one that passed. None for no pipeline.
+pub fn told<'a, T>(pls: impl IntoIterator<Item = (T, i64, &'a str)>) -> Option<(T, &'static str)> {
+    let pls: Vec<(T, i64, &str)> = pls.into_iter().collect();
+    let status = combined_status(pls.iter().map(|(_, _, s)| *s))?;
+    let tells = pls.into_iter().filter(|(_, _, s)| combined_status([*s]) == Some(status));
+    tells.max_by_key(|(_, id, _)| *id).map(|(t, _, _)| (t, status))
+}
+
+/// A pipeline of a project's default branch at its newest commit, the newest of its workflow.
+#[derive(Debug, Clone)]
+pub struct BranchPipeline {
+    pub project_id: i64,
+    pub id: i64,
+    pub iid: i64,
+    pub status: String,
+    pub git_ref: String,
+    pub created_at: DateTime<Utc>,
+}
+
+/// Each of these projects' default branch at its newest commit: its pipelines there, the newest of
+/// each workflow (not a tag's, not Forgust's own runs), which [`told`] reads together.
+pub async fn branch_pipelines(e: impl PgExecutor<'_>, ids: &[i64]) -> Result<Vec<BranchPipeline>> {
+    sqlx::query_as!(
+        BranchPipeline,
+        r#"SELECT DISTINCT ON (pr.id, coalesce(p.workflow_file, '')) pr.id AS "project_id!", p.id, p.iid, p.status, p.ref AS git_ref, p.created_at
+             FROM projects pr
+             CROSS JOIN LATERAL (
+               SELECT q.sha FROM ci_pipelines q
+                WHERE q.project_id = pr.id AND q.ref = coalesce(pr.default_branch, 'main') AND NOT q.tag AND NOT is_system_source(q.source)
+                ORDER BY q.id DESC LIMIT 1
+             ) n
+             JOIN ci_pipelines p ON p.project_id = pr.id AND p.sha = n.sha AND p.ref = coalesce(pr.default_branch, 'main')
+              AND NOT p.tag AND NOT is_system_source(p.source)
+            WHERE pr.id = ANY($1)
+            ORDER BY pr.id, coalesce(p.workflow_file, ''), p.id DESC"#,
+        ids
+    )
+    .fetch_all(e)
+    .await
 }
 
 /// A workflow's job as it last ran, and the pipeline that ran it.
@@ -975,6 +1016,34 @@ pub async fn newest_commit(e: impl PgExecutor<'_>, project_id: i64, git_ref: &st
     .fetch_optional(e)
     .await?;
     Ok(row.map(|r| (r.sha, r.created_at)))
+}
+
+/// Those of these projects where a job of the default branch may fail now: one failed (its last
+/// attempt, not allowed to) in a pipeline [`last_jobs`] reads there, the branch's newest or its
+/// newest commit's. The others' branch is as its newest pipeline says, with no more to read.
+pub async fn may_fail_on_default_branch(e: impl PgExecutor<'_>, ids: &[i64]) -> Result<Vec<i64>> {
+    sqlx::query_scalar!(
+        r#"SELECT pr.id AS "id!"
+             FROM projects pr
+             CROSS JOIN LATERAL (
+               SELECT p.sha FROM ci_pipelines p
+                WHERE p.project_id = pr.id AND p.ref = coalesce(pr.default_branch, 'main') AND NOT p.tag AND NOT is_system_source(p.source)
+                ORDER BY p.id DESC LIMIT 1
+             ) n
+            WHERE pr.id = ANY($1) AND EXISTS (
+              SELECT 1 FROM ci_builds b
+               WHERE b.status = 'failed' AND NOT b.retried AND NOT b.allow_failure AND b.pipeline_id IN (
+                 (SELECT p.id FROM ci_pipelines p
+                   WHERE p.project_id = pr.id AND p.sha = n.sha AND NOT is_system_source(p.source)
+                   ORDER BY p.id DESC LIMIT 50)
+                 UNION ALL
+                 (SELECT p.id FROM ci_pipelines p
+                   WHERE p.project_id = pr.id AND p.ref = coalesce(pr.default_branch, 'main') AND NOT p.tag AND NOT is_system_source(p.source)
+                   ORDER BY p.id DESC LIMIT 250)))"#,
+        ids
+    )
+    .fetch_all(e)
+    .await
 }
 
 /// The newest pipeline status for `sha`: an MR pipeline of `mr_id` or a branch

@@ -1467,8 +1467,9 @@ export interface paths {
         };
         /**
          * How the group's projects are doing, as on their own pages (open merge
-         *     requests, the default branch's latest pipeline): one request for the list,
-         *     not two for each project. Those whose code the viewer may not read are left out.
+         *     requests, the default branch's CI, failing while one of its jobs failed at its
+         *     last run there): one request for the list, not two for each project. Those whose
+         *     code the viewer may not read are left out.
          */
         get: operations["project_states"];
         put?: never;
@@ -4853,6 +4854,27 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/projects/{id}/state": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * How the project is doing, as its line in a list of projects says: its open merge requests, and
+         *     its default branch's CI, failing while one of its jobs failed at its last run there (anyone who
+         *     can read the code).
+         */
+        get: operations["project_state"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/projects/{id}/storage": {
         parameters: {
             query?: never;
@@ -5584,8 +5606,9 @@ export interface paths {
         };
         /**
          * How your projects are doing, as on their own pages (open merge requests, the
-         *     default branch's latest pipeline): one request for the projects page, not two
-         *     for each project. Those whose code you may not read are left out.
+         *     default branch's CI, failing while one of its jobs failed at its last run there):
+         *     one request for the projects page, not two for each project. Those whose code you
+         *     may not read are left out.
          */
         get: operations["my_project_states"];
         put?: never;
@@ -10372,15 +10395,21 @@ export interface components {
             visibility: number;
         };
         /**
-         * @description How a project is doing, for a list of them: its open merge requests and the
-         *     latest pipeline of its default branch (not Forgust's own runs).
+         * @description How a project is doing, for a list of them and its Overview: its open merge requests and its
+         *     default branch's CI, told by one of its pipelines (not Forgust's own runs; the server tells it).
          */
         ProjectState: {
             /** Format: int64 */
             open_merge_requests: number;
+            /** Format: date-time */
+            pipeline_created_at?: string | null;
             /** Format: int64 */
             pipeline_iid?: number | null;
             pipeline_ref?: string | null;
+            /**
+             * @description The branch's: `failed` while one of its jobs failed at its last run there (the pipeline
+             *     told may have more to run), else what its newest commit's pipelines say together.
+             */
             pipeline_status?: string | null;
             /** Format: int64 */
             project_id: number;
@@ -19443,6 +19472,25 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["StarDto"];
+                };
+            };
+        };
+    };
+    project_state: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProjectState"];
                 };
             };
         };

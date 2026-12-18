@@ -173,35 +173,30 @@ pub async fn in_namespace_visible(
     .await
 }
 
-/// How a project is doing, for a list of them: its open merge requests and the
-/// latest pipeline of its default branch (not Forgust's own runs).
+/// How a project is doing, for a list of them and its Overview: its open merge requests and its
+/// default branch's CI, told by one of its pipelines (not Forgust's own runs; the server tells it).
 #[derive(Debug, Clone, Serialize, utoipa::ToSchema)]
 pub struct ProjectState {
     pub project_id: i64,
     pub open_merge_requests: i64,
     pub pipeline_iid: Option<i64>,
+    /// The branch's: `failed` while one of its jobs failed at its last run there (the pipeline
+    /// told may have more to run), else what its newest commit's pipelines say together.
     pub pipeline_status: Option<String>,
     pub pipeline_ref: Option<String>,
+    pub pipeline_created_at: Option<DateTime<Utc>>,
 }
 
-/// [`ProjectState`] of each of these projects, in one query.
-pub async fn states(e: impl PgExecutor<'_>, ids: &[i64]) -> Result<Vec<ProjectState>> {
-    sqlx::query_as!(
-        ProjectState,
-        r#"SELECT pr.id AS "project_id!",
-                  (SELECT count(*) FROM merge_requests m WHERE m.project_id = pr.id AND m.state = 'opened') AS "open_merge_requests!",
-                  l.iid AS "pipeline_iid?", l.status AS "pipeline_status?", l.ref AS "pipeline_ref?"
-           FROM projects pr
-           LEFT JOIN LATERAL (
-               SELECT p.iid, p.status, p.ref FROM ci_pipelines p
-                WHERE p.project_id = pr.id AND p.ref = coalesce(pr.default_branch, 'main') AND NOT is_system_source(p.source)
-                ORDER BY p.id DESC LIMIT 1
-           ) l ON true
-           WHERE pr.id = ANY($1)"#,
+/// How many merge requests are open in each of these projects, in one query: (project, count).
+pub async fn open_merge_requests(e: impl PgExecutor<'_>, ids: &[i64]) -> Result<Vec<(i64, i64)>> {
+    let rows = sqlx::query!(
+        r#"SELECT pr.id AS "id!", (SELECT count(*) FROM merge_requests m WHERE m.project_id = pr.id AND m.state = 'opened') AS "open!"
+             FROM projects pr WHERE pr.id = ANY($1)"#,
         ids
     )
     .fetch_all(e)
-    .await
+    .await?;
+    Ok(rows.into_iter().map(|r| (r.id, r.open)).collect())
 }
 
 /// Projects the user is a member of (directly or through groups), most active first.
