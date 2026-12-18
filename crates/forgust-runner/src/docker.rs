@@ -30,9 +30,9 @@ use bollard::models::{
     VolumeCreateRequest,
 };
 use bollard::query_parameters::{
-    AttachContainerOptions, CreateContainerOptions, CreateImageOptions, InspectContainerOptions, KillContainerOptions,
-    ListContainersOptions, ListNetworksOptions, ListVolumesOptions, LogsOptions, RemoveContainerOptions, RemoveVolumeOptions,
-    StartContainerOptions, UploadToContainerOptions,
+    AttachContainerOptions, CreateContainerOptions, CreateImageOptions, DownloadFromContainerOptions, InspectContainerOptions,
+    KillContainerOptions, ListContainersOptions, ListNetworksOptions, ListVolumesOptions, LogsOptions, RemoveContainerOptions,
+    RemoveVolumeOptions, StartContainerOptions, UploadToContainerOptions,
 };
 use forgust_runner_protocol::agent::{self, AgentFrame, AgentJob, Decoder, FetchKind, FromAgent, ToAgent};
 use forgust_runner_protocol::job::{HealthCheck, Image, Job, Service, Step, Transfer};
@@ -44,6 +44,7 @@ use tracing::{debug, info, warn};
 use crate::config::{self, PullPolicy};
 use crate::executor::{Cancel, Executor, JobResult, Log};
 use crate::functions::Functions;
+use crate::node::NodeRuntime;
 use crate::transfer::{JobRef, Outgoing, Transfers};
 use forgust_runner_protocol::job::MAX_FUNCTIONS;
 
@@ -51,6 +52,13 @@ use forgust_runner_protocol::job::MAX_FUNCTIONS;
 const ICC: &str = "com.docker.network.bridge.enable_icc";
 const LABEL_RUNNER: &str = "dev.forgust.runner";
 const LABEL_JOB: &str = "dev.forgust.job";
+/// On a runner's volume holding its Node for JavaScript actions: the
+/// digest of its files, and the runner. Not [`LABEL_RUNNER`]: the volume
+/// outlives the runner's runs.
+const LABEL_NODE: &str = "dev.forgust.node";
+const LABEL_NODE_RUNNER: &str = "dev.forgust.node.runner";
+/// After a Node volume couldn't be filled, how long jobs run without it.
+const NODE_RETRY: Duration = Duration::from_secs(600);
 /// After a cancel, how long the agent has to run `when: always` steps.
 const CANCEL_GRACE: Duration = Duration::from_secs(30);
 
@@ -74,6 +82,33 @@ struct Inner {
     nano_cpus: Option<i64>,
     transfers: Arc<Transfers>,
     functions: Arc<Functions>,
+    /// The Node for JavaScript actions, if the runner has one.
+    node: Option<NodeRuntime>,
+    /// Its volume, as far as this run of the runner knows.
+    node_state: tokio::sync::Mutex<NodeState>,
+}
+
+#[derive(Default)]
+enum NodeState {
+    #[default]
+    Unknown,
+    Ready,
+    /// It couldn't be filled, then.
+    Failed(std::time::Instant),
+}
+
+/// A Node volume's mount: read-only in jobs. The image's files at that path
+/// never go into the volume (an engine copies them into an empty one by
+/// default): a job's image could plant its own Node there.
+fn node_mount(volume: &str, read_only: bool) -> Mount {
+    Mount {
+        target: Some(agent::NODE_PATH.to_string()),
+        source: Some(volume.to_string()),
+        typ: Some(MountType::VOLUME),
+        read_only: Some(read_only),
+        volume_options: Some(bollard::models::MountVolumeOptions { no_copy: Some(true), ..Default::default() }),
+        ..Default::default()
+    }
 }
 
 impl DockerExecutor {
@@ -115,6 +150,11 @@ impl DockerExecutor {
         let agent_tar = agent_tar(&agent).context("archiving the step agent")?.into();
         let transfers = Arc::new(Transfers::new(cfg).context("preparing the cache directory")?);
         let functions = Arc::new(Functions::new(cfg).context("preparing the functions' directory")?);
+        let node = NodeRuntime::find(cfg.node_dir.as_deref()).context("the Node for JavaScript actions")?;
+        match &node {
+            Some(n) => info!(version = %n.version, dir = %n.dir.display(), "Node for JavaScript actions"),
+            None => warn!("no Node for JavaScript actions (`node_dir`): jobs that use one fail"),
+        }
         let inner = Inner {
             docker,
             isolates: !podman,
@@ -125,8 +165,11 @@ impl DockerExecutor {
             nano_cpus,
             transfers,
             functions,
+            node,
+            node_state: Default::default(),
         };
         inner.remove_labelled(&format!("{LABEL_RUNNER}={}", cfg.runner_id)).await;
+        inner.remove_old_node_volumes().await;
         Ok(Self { inner: Arc::new(inner) })
     }
 }
@@ -549,6 +592,16 @@ impl Inner {
             .and_then(|i| i.config)
             .and_then(|c| c.user)
             .filter(|u| !u.is_empty() && !matches!(u.as_str(), "root" | "0" | "0:0" | "root:root"));
+        let mut mounts = vec![Mount {
+            target: Some(agent::WORKSPACE.to_string()),
+            source: Some(volume.to_string()),
+            typ: Some(MountType::VOLUME),
+            ..Default::default()
+        }];
+        let node_volume = self.node_volume(&job.image.name, log).await;
+        if let Some(node) = &node_volume {
+            mounts.push(node_mount(node, true));
+        }
         let body = ContainerCreateBody {
             user: image_user.as_ref().map(|_| "0:0".to_string()),
             image: Some(with_tag(&job.image.name)),
@@ -564,12 +617,7 @@ impl Inner {
             tty: Some(false),
             host_config: Some(HostConfig {
                 network_mode: Some(network.to_string()),
-                mounts: Some(vec![Mount {
-                    target: Some(agent::WORKSPACE.to_string()),
-                    source: Some(volume.to_string()),
-                    typ: Some(MountType::VOLUME),
-                    ..Default::default()
-                }]),
+                mounts: Some(mounts),
                 nano_cpus: self.nano_cpus,
                 memory: self.cfg.memory_mb.map(|m| (m * 1024 * 1024) as i64),
                 ..Default::default()
@@ -605,7 +653,7 @@ impl Inner {
             .await
             .map_err(|e| system(format!("starting the job's container: {e}")))?;
 
-        let start = ToAgent::Start(AgentJob {
+        let start = ToAgent::Start(Box::new(AgentJob {
             workspace: agent::WORKSPACE.into(),
             env: job.env.clone(),
             runtime_env: job.runtime_env.clone(),
@@ -614,7 +662,10 @@ impl Inner {
             steps: job.steps.clone(),
             outputs: job.outputs.clone(),
             needs: job.needs.clone(),
-        });
+            node: node_volume
+                .and(self.node.as_ref())
+                .map(|n| agent::AgentNode { dir: agent::NODE_PATH.into(), version: n.version.clone() }),
+        }));
         let (to_agent, stdin_rx) = tokio::sync::mpsc::channel::<ToStdin>(8);
         let writer = tokio::spawn(stdin_writer(input, stdin_rx));
         to_agent.send(ToStdin::Line(start)).await.map_err(|_| system("the step agent went away before its job"))?;
@@ -893,7 +944,136 @@ impl Inner {
         })
     }
 
-    /// A tar of `/forgust/agent`, for the job's container.
+    /// The volume holding the runner's Node, filled if it isn't (ADR-0029
+    /// amendment 9): None when the runner has none, or it couldn't be filled
+    /// (said in the job's log; tried again ten minutes later): the job then
+    /// runs without it, and only a JavaScript action fails.
+    async fn node_volume(&self, image: &str, log: &Log) -> Option<String> {
+        let node = self.node.as_ref()?;
+        let volume = format!("forgust-node-{}-{}", self.runner_id, &node.digest[..16]);
+        let mut state = self.node_state.lock().await;
+        match *state {
+            // the engine makes an empty one of a removed volume's name: not ours
+            NodeState::Ready if self.holds_node(&volume, node).await => return Some(volume),
+            NodeState::Failed(at) if at.elapsed() < NODE_RETRY => return None,
+            _ => {}
+        }
+        match self.fill_node_volume(node, &volume, image).await {
+            Ok(()) => {
+                *state = NodeState::Ready;
+                Some(volume)
+            }
+            Err(e) => {
+                warn!(error = %e, "no Node for JavaScript actions");
+                log.line(&format!("\x1b[33;1mThe runner's Node for JavaScript actions couldn't be set up: {e}\x1b[0m"));
+                *state = NodeState::Failed(std::time::Instant::now());
+                None
+            }
+        }
+    }
+
+    /// Whether `volume` is this runner's copy of `node`: its labels.
+    async fn holds_node(&self, volume: &str, node: &NodeRuntime) -> bool {
+        self.docker.inspect_volume(volume).await.is_ok_and(|v| {
+            v.labels.get(LABEL_NODE) == Some(&node.digest) && v.labels.get(LABEL_NODE_RUNNER) == Some(&self.runner_id.to_string())
+        })
+    }
+
+    /// Copy `node` into `volume`, unless it holds it whole already. Through a
+    /// container of the job's image (pulled already) that never starts, the
+    /// volume mounted without the image's files ([`node_mount`]): only the
+    /// runner writes into it.
+    async fn fill_node_volume(&self, node: &NodeRuntime, volume: &str, image: &str) -> Result<(), String> {
+        if !self.holds_node(volume, node).await {
+            // the engine's empty one, or a copy of other files: made again
+            let _ = self.docker.remove_volume(volume, None::<RemoveVolumeOptions>).await;
+            let labels =
+                HashMap::from([(LABEL_NODE.to_string(), node.digest.clone()), (LABEL_NODE_RUNNER.to_string(), self.runner_id.to_string())]);
+            let request = VolumeCreateRequest { name: Some(volume.to_owned()), labels: Some(labels), ..Default::default() };
+            self.docker.create_volume(request).await.map_err(|e| format!("making its volume: {e}"))?;
+            if !self.holds_node(volume, node).await {
+                return Err(format!("a volume named {volume} is in the way (in use?)"));
+            }
+        }
+        let filler = format!("forgust-node-fill-{}", self.runner_id);
+        let remove = RemoveContainerOptions { force: true, ..Default::default() };
+        let _ = self.docker.remove_container(&filler, Some(remove.clone())).await;
+        let body = ContainerCreateBody {
+            image: Some(with_tag(image)),
+            // never started: something to name, whatever the image runs
+            entrypoint: Some(vec![format!("{}/none", agent::NODE_PATH)]),
+            cmd: Some(vec![]),
+            // the runner's: a leftover goes with the start-up sweep
+            labels: Some(HashMap::from([(LABEL_RUNNER.to_string(), self.runner_id.to_string())])),
+            host_config: Some(HostConfig {
+                network_mode: Some("none".into()),
+                mounts: Some(vec![node_mount(volume, false)]),
+                ..Default::default()
+            }),
+            ..Default::default()
+        };
+        let options = CreateContainerOptions { name: Some(filler.clone()), ..Default::default() };
+        self.docker.create_container(Some(options), body).await.map_err(|e| format!("filling its volume: {e}"))?;
+        let filled = async {
+            if self.node_marker_in(&filler).await.as_deref() == Some(node.digest.as_str()) {
+                return Ok(());
+            }
+            info!(version = %node.version, %volume, "copying Node for JavaScript actions");
+            let options = UploadToContainerOptions { path: agent::NODE_PATH.into(), ..Default::default() };
+            let (tx, rx) = tokio::sync::mpsc::channel(8);
+            let packing = node.archive(tx);
+            let body = futures::stream::unfold(rx, |mut rx| async move { rx.recv().await.map(|chunk| (chunk, rx)) });
+            let sent = self.docker.upload_to_container(&filler, Some(options), bollard::body_stream(body)).await;
+            // a copy cut short has no marker: the next job tries again
+            let packed = packing.await.map_err(|e| e.to_string())?;
+            sent.map_err(|e| format!("copying it: {e}"))?;
+            packed.map_err(|e| format!("packing it: {e}"))
+        }
+        .await;
+        let _ = self.docker.remove_container(&filler, Some(remove)).await;
+        filled
+    }
+
+    /// What a container's Node volume says it holds (its marker), when whole.
+    async fn node_marker_in(&self, container: &str) -> Option<String> {
+        let path = format!("{}/{}", agent::NODE_PATH, crate::node::MARKER);
+        let options = DownloadFromContainerOptions { path };
+        let mut tar = Vec::new();
+        let mut s = self.docker.download_from_container(container, Some(options));
+        while let Some(chunk) = s.next().await {
+            tar.extend_from_slice(&chunk.ok()?);
+            if tar.len() > 64 * 1024 {
+                return None;
+            }
+        }
+        let mut archive = tar::Archive::new(tar.as_slice());
+        let mut entry = archive.entries().ok()?.next()?.ok()?;
+        let mut text = String::new();
+        std::io::Read::read_to_string(&mut entry, &mut text).ok()?;
+        Some(text.trim().to_owned())
+    }
+
+    /// This runner's Node volumes of other files (it was upgraded, or its
+    /// `node_dir` changed), or all of them when it has none: removed when
+    /// nothing uses them any more.
+    async fn remove_old_node_volumes(&self) {
+        let mine = format!("{LABEL_NODE_RUNNER}={}", self.runner_id);
+        let filters = HashMap::from([("label".to_string(), vec![mine])]);
+        let volumes = self
+            .docker
+            .list_volumes(Some(ListVolumesOptions { filters: Some(filters) }))
+            .await
+            .ok()
+            .and_then(|v| v.volumes)
+            .unwrap_or_default();
+        let current = self.node.as_ref().map(|n| n.digest.as_str());
+        for v in volumes {
+            if v.labels.get(LABEL_NODE).map(String::as_str) != current {
+                let _ = self.docker.remove_volume(&v.name, None::<RemoveVolumeOptions>).await;
+            }
+        }
+    }
+
     /// Remove the containers, networks and volumes with this label.
     async fn remove_labelled(&self, label: &str) {
         let filters = HashMap::from([("label".to_string(), vec![label.to_string()])]);

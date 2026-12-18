@@ -22,6 +22,7 @@ use std::process::Command;
 use std::time::{Duration, Instant};
 
 use forgust_expr::{EvalError, Expr, Part, Scope, Val};
+use forgust_func::action::Runs;
 use forgust_func::{Body, Call, FuncRef, Function, Outputs};
 use forgust_runner_protocol::agent::{FetchKind, FromAgent};
 use forgust_runner_protocol::job::{Action, ActionSource, Shell};
@@ -92,13 +93,10 @@ impl Agent {
         timeout: Option<Duration>,
     ) -> (Ran, Vec<(String, String)>) {
         let deadline = Deadline(timeout.map(|t| Instant::now() + t));
-        let mut given = Vec::with_capacity(a.with.len());
-        for w in &a.with {
-            match self.render(&w.value, &env) {
-                Ok(v) => given.push((w.name.clone(), Value::String(v))),
-                Err(e) => return (Ran::Invalid(format!("`with.{}`: {e}", w.name)), vec![]),
-            }
-        }
+        let given = match self.with_inputs(a, &env) {
+            Ok(given) => given.into_iter().map(|(k, v)| (k, Value::String(v))).collect(),
+            Err(e) => return (Ran::Invalid(e), vec![]),
+        };
         let ws = PathBuf::from(&self.job.workspace);
         let found = match &a.source {
             ActionSource::Local { path } => self.local(&ws, &ws, &format!("./{path}"), Prefer::Function),
@@ -114,6 +112,14 @@ impl Agent {
             Ok((outputs, _)) => (Ran::Exit(0), outputs.into_iter().map(|(k, v)| (k, text_of(&v))).collect()),
             Err(ran) => (ran, vec![]),
         }
+    }
+
+    /// A step's `with:`, its expressions evaluated against `env`.
+    pub(crate) fn with_inputs(&self, a: &Action, env: &[(String, String)]) -> Result<Vec<(String, String)>, String> {
+        a.with
+            .iter()
+            .map(|w| self.render(&w.value, env).map(|v| (w.name.clone(), v)).map_err(|e| format!("`with.{}`: {e}", w.name)))
+            .collect()
     }
 
     /// Run a function or an action with the inputs its caller gave: its
@@ -137,7 +143,12 @@ impl Agent {
             Def::Function(f) => self.call(n, section, found, f, given, env, deadline, depth),
             Def::Action(a) => {
                 let given = given.into_iter().map(|(k, v)| (k, text_of(&v))).collect();
-                self.composite(n, section, id, found, a, given, env, deadline, depth)
+                match &a.runs {
+                    Runs::Composite { steps, outputs } => {
+                        self.composite(n, section, id, found, a, (steps, outputs), given, env, deadline, depth)
+                    }
+                    Runs::Node(js) => self.javascript(n, section, id, found, a, js, given, env, deadline),
+                }
             }
         }
     }

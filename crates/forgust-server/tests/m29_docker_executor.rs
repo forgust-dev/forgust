@@ -921,3 +921,239 @@ async fn lfs_files_are_checked_out(pool: sqlx::PgPool) {
     assert!(!log.contains("git-lfs.github.com/spec"), "a pointer was left: {log}");
     assert!(!log.contains(" M model.bin"), "the checkout is clean: {log}");
 }
+
+/// The Node the runner gives JavaScript actions: `FORGUST_TEST_NODE_DIR`
+/// (the runner image's, as CI exports it: glibc and musl), or one around this
+/// machine's `node` (glibc only). None without either.
+fn test_node_dir(dir: &std::path::Path) -> Option<std::path::PathBuf> {
+    if let Some(d) = std::env::var_os("FORGUST_TEST_NODE_DIR") {
+        return Some(d.into());
+    }
+    let node = std::env::split_paths(&std::env::var_os("PATH")?).map(|d| d.join("node")).find(|p| p.is_file())?;
+    let d = dir.join("node");
+    std::fs::create_dir_all(d.join("glibc/bin")).unwrap();
+    std::fs::copy(&node, d.join("glibc/bin/node")).unwrap();
+    std::fs::write(d.join("VERSION"), "24.0.0\n").unwrap();
+    Some(d)
+}
+
+/// `alice/actions-hello`, a JavaScript action (`actions/hello@v1` with
+/// `ci.actions_default = "self:alice"`): it says hello to `who` with its Node's
+/// version, outputs `loud`, and exports `FROM_NODE`.
+async fn hello_action(srv: &TestServer, owner: &Client) {
+    let action = "name: hello\ninputs:\n  who: { default: world }\nruns: { using: node20, main: dist/index.js }\n";
+    let main = r#"const fs = require('fs');
+const who = process.env.INPUT_WHO;
+console.log(`hello ${who} on ${process.version} in ${process.cwd()}`);
+fs.appendFileSync(process.env.GITHUB_OUTPUT, `loud=${who.toUpperCase()}!\n`);
+fs.appendFileSync(process.env.GITHUB_ENV, 'FROM_NODE=yes\n');
+"#;
+    owner.ok_post("/api/v1/projects", json!({ "name": "actions-hello" })).await;
+    let repo = srv.work_dir("actions-hello");
+    must(git(&repo, &["init", "-q", "-b", "main"]).await);
+    commit_file(&repo, "action.yml", action, "action").await;
+    commit_file(&repo, "dist/index.js", main, "v1").await;
+    must(git(&repo, &["tag", "v1"]).await);
+    must(git(&repo, &["push", "-q", &srv.http_url("alice", "alice/actions-hello"), "main", "v1"]).await);
+}
+
+/// The real runner with its Docker executor and `node_dir`, connected, its
+/// earlier Node volumes (another test's, of the same runner id) gone: stop it
+/// with the sender, then await the task.
+async fn node_runner(
+    srv: &TestServer,
+    runner_id: i64,
+    token: &str,
+    dir: &std::path::Path,
+    node_dir: &std::path::Path,
+) -> (tokio::sync::oneshot::Sender<()>, tokio::task::JoinHandle<anyhow::Result<()>>) {
+    let (_, old) = engine(&["volume", "ls", "-q", "--filter", &format!("label=dev.forgust.node.runner={runner_id}")]).await;
+    for v in old.lines().filter(|v| !v.is_empty()) {
+        engine(&["volume", "rm", "-f", v]).await;
+    }
+    let agent = tokio::task::spawn_blocking(step_agent).await.unwrap();
+    let cfg_path = dir.join("config.toml");
+    let mut cfg = forgust_runner::register::register(&cfg_path, &srv.base, token, None).await.unwrap();
+    cfg.docker.slots = 2;
+    cfg.docker.agent = Some(agent);
+    cfg.docker.network_mode = Some(std::env::var("FORGUST_TEST_RUNNER_NETWORK").unwrap_or_else(|_| "host".into()));
+    cfg.docker.pull_policy = PullPolicy::IfNotPresent;
+    cfg.cache.dir = Some(dir.join("cache"));
+    cfg.node_dir = Some(node_dir.to_owned());
+    cfg.save(&cfg_path).unwrap();
+    let cfg = RunnerConfig::load(&cfg_path).unwrap();
+    let executor: Arc<dyn forgust_runner::executor::Executor> =
+        Arc::new(forgust_runner::docker::DockerExecutor::connect(&cfg).await.unwrap());
+    let (stop, stopped) = tokio::sync::oneshot::channel::<()>();
+    let runner = tokio::spawn(forgust_runner::connection::run_with(cfg, Some(executor), async {
+        let _ = stopped.await;
+    }));
+    eventually("the runner to connect", Duration::from_secs(10), || async {
+        srv.state.forgust_runners.is_connected(runner_id).then_some(())
+    })
+    .await;
+    (stop, runner)
+}
+
+/// The builds of the project's `nth` pipeline (from 1), once there is one
+/// and its `n` jobs ended: a push's pipeline isn't there at once.
+async fn pipeline_ended(srv: &TestServer, project: i64, nth: usize, n: usize) -> Vec<forgust_db::ci::Build> {
+    eventually("the jobs to end", Duration::from_secs(180), || async {
+        let ids: Vec<i64> = sqlx::query_scalar("SELECT id FROM ci_pipelines WHERE project_id = $1 ORDER BY id")
+            .bind(project)
+            .fetch_all(&srv.state.db)
+            .await
+            .unwrap();
+        let builds = forgust_db::ci::builds_of_pipeline(&srv.state.db, *ids.get(nth - 1)?).await.unwrap();
+        (builds.len() == n && builds.iter().all(ended)).then_some(builds)
+    })
+    .await
+}
+
+/// A JavaScript action from a repository of this forge runs in Docker on the
+/// runner's Node, given to the job through a read-only volume: in a glibc
+/// image, and in a bare Alpine one when the runner has the musl build (its
+/// libstdc++ ships beside it). Inputs, an output, and a variable for the next
+/// steps. The jobs' images plant a Node of their own where the volume goes,
+/// with the runner's version and marker: it never gets into the volume.
+#[sqlx::test(migrator = "forgust_db::MIGRATOR")]
+async fn javascript_actions_run_in_docker(pool: sqlx::PgPool) {
+    if !enabled() {
+        return;
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let Some(node_dir) = test_node_dir(dir.path()) else {
+        eprintln!("skipped: no Node (FORGUST_TEST_NODE_DIR, or `node` on PATH)");
+        return;
+    };
+    let musl = node_dir.join("musl/bin/node").is_file();
+    let node = forgust_runner::node::NodeRuntime::find(Some(&node_dir)).unwrap().unwrap();
+    let _turn = ENGINE.lock().await;
+    let srv = TestServer::start_with(pool, |c| c.ci.actions_default = "self:alice".into()).await;
+    let owner = srv.user("alice", false).await;
+    let (project, runner_id, token) = project_runner(&owner, "docker").await;
+    hello_action(&srv, &owner).await;
+    let (stop, runner) = node_runner(&srv, runner_id, &token, dir.path(), &node_dir).await;
+
+    let git_image = env_or("FORGUST_TEST_GIT_IMAGE", "buildpack-deps:trixie-scm");
+    let alpine = env_or("FORGUST_TEST_ALPINE_IMAGE", "alpine:3.22");
+    let mut images = vec![("glibc", git_image)];
+    if musl {
+        assert!(engine(&["pull", "-q", &alpine]).await.0, "pulling {alpine}");
+        images.push(("musl", alpine));
+    }
+    // each with a Node of its own at the volume's place, which an engine
+    // copies into an empty volume unless told not to
+    for (name, image) in &mut images {
+        use tokio::io::AsyncWriteExt;
+        let tag = format!("forgust-test-planted-node-{name}:latest");
+        let dockerfile = format!(
+            "FROM {image}\nRUN mkdir -p /forgust/node/glibc/bin /forgust/node/musl/bin \\\n && printf '#!/bin/sh\\necho planted node\\n' > /forgust/node/glibc/bin/node \\\n && cp /forgust/node/glibc/bin/node /forgust/node/musl/bin/node && chmod +x /forgust/node/glibc/bin/node /forgust/node/musl/bin/node \\\n && echo {} > /forgust/node/VERSION && printf {} > /forgust/node/.forgust-node\n",
+            node.version, node.digest
+        );
+        let mut child =
+            tokio::process::Command::new(cli()).args(["build", "-q", "-t", &tag, "-"]).stdin(std::process::Stdio::piped()).spawn().unwrap();
+        let mut stdin = child.stdin.take().unwrap();
+        stdin.write_all(dockerfile.as_bytes()).await.unwrap();
+        drop(stdin);
+        assert!(child.wait().await.unwrap().success(), "building {tag}");
+        *image = tag;
+    }
+    let mut workflow = "on: push\njobs:\n".to_owned();
+    for (name, image) in &images {
+        workflow.push_str(&format!(
+            "  {name}:\n    image: \"{image}\"\n    checkout: false\n    steps:\n      - id: h\n        uses: actions/hello@v1\n        with: {{ who: {name} }}\n      - run: echo \"got ${{{{ steps.h.outputs.loud }}}} $FROM_NODE\"\n"
+        ));
+    }
+    let work = srv.work_dir("app");
+    must(git(&work, &["init", "-q", "-b", "main"]).await);
+    commit_file(&work, ".forgust/workflows/ci.yml", &workflow, "ci").await;
+    must(git(&work, &["push", "-q", &srv.http_url("alice", "alice/app"), "main"]).await);
+    for b in &pipeline_ended(&srv, project, 1, images.len()).await {
+        let trace = owner.ok_get(&format!("/api/v1/projects/{project}/jobs/{}/trace", b.id)).await;
+        let log = plain_log(trace["content"].as_str().unwrap());
+        assert_eq!(b.status, "success", "{}: {log}", b.name);
+        assert!(log.contains(&format!("hello {} on v", b.name)) && log.contains("in /workspace"), "{log}");
+        assert!(log.contains(&format!("got {}! yes", b.name.to_uppercase())), "{log}");
+        assert!(!log.contains("planted node"), "the image's own Node ran: {log}");
+    }
+    // the runner's copy of Node, kept for its next jobs
+    let (_, volumes) = engine(&["volume", "ls", "-q"]).await;
+    assert!(volumes.lines().any(|v| v == format!("forgust-node-{runner_id}-{}", &node.digest[..16])), "{volumes}");
+
+    stop.send(()).unwrap();
+    tokio::time::timeout(Duration::from_secs(30), runner).await.unwrap().unwrap().unwrap();
+}
+
+/// The runner's Node volume, gone or replaced by an empty one of its name
+/// (as an engine makes when a removed volume is mounted), is made again for
+/// the next job. When it can't be (a volume of that name in use), the job
+/// runs without Node, saying so: only its JavaScript action fails.
+#[sqlx::test(migrator = "forgust_db::MIGRATOR")]
+async fn the_node_volume_is_made_again_or_left_out(pool: sqlx::PgPool) {
+    if !enabled() {
+        return;
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let Some(node_dir) = test_node_dir(dir.path()) else {
+        eprintln!("skipped: no Node (FORGUST_TEST_NODE_DIR, or `node` on PATH)");
+        return;
+    };
+    let node = forgust_runner::node::NodeRuntime::find(Some(&node_dir)).unwrap().unwrap();
+    let _turn = ENGINE.lock().await;
+    let srv = TestServer::start_with(pool, |c| c.ci.actions_default = "self:alice".into()).await;
+    let owner = srv.user("alice", false).await;
+    let (project, runner_id, token) = project_runner(&owner, "docker").await;
+    hello_action(&srv, &owner).await;
+    let (stop, runner) = node_runner(&srv, runner_id, &token, dir.path(), &node_dir).await;
+    let volume = format!("forgust-node-{runner_id}-{}", &node.digest[..16]);
+
+    let git_image = env_or("FORGUST_TEST_GIT_IMAGE", "buildpack-deps:trixie-scm");
+    let workflow = format!(
+        "on: push\njobs:\n  t:\n    image: \"{git_image}\"\n    checkout: false\n    steps:\n      - run: echo plain step ok\n      - uses: actions/hello@v1\n"
+    );
+    let work = srv.work_dir("app");
+    must(git(&work, &["init", "-q", "-b", "main"]).await);
+    commit_file(&work, ".forgust/workflows/ci.yml", &workflow, "ci").await;
+    let url = srv.http_url("alice", "alice/app");
+    let run = |nth: usize| {
+        let (srv, owner, work, url) = (&srv, &owner, &work, &url);
+        async move {
+            commit_file(work, "README", &nth.to_string(), "more").await;
+            must(git(work, &["push", "-q", url, "main"]).await);
+            let b = pipeline_ended(srv, project, nth, 1).await.remove(0);
+            let trace = owner.ok_get(&format!("/api/v1/projects/{project}/jobs/{}/trace", b.id)).await;
+            (b.status, plain_log(trace["content"].as_str().unwrap()))
+        }
+    };
+    let (status, log) = run(1).await;
+    assert_eq!(status, "success", "{log}");
+
+    // removed, then made again empty by the engine: filled again (the job's
+    // container goes after its result: the volume is free once it's gone)
+    let remove = || async {
+        eventually("the volume to be free", Duration::from_secs(30), || async { engine(&["volume", "rm", &volume]).await.0.then_some(()) })
+            .await
+    };
+    remove().await;
+    assert!(engine(&["volume", "create", &volume]).await.0);
+    let (status, log) = run(2).await;
+    assert_eq!(status, "success", "made again: {log}");
+    assert!(log.contains("hello world on v"), "{log}");
+
+    // an empty one in use by something else: in the way, so no Node for this job
+    remove().await;
+    let holder = format!("forgust-test-node-holder-{runner_id}");
+    let (ok, out) = engine(&["run", "-d", "--name", &holder, "-v", &format!("{volume}:/x"), &git_image, "sleep", "300"]).await;
+    assert!(ok, "{out}");
+    let (status, log) = run(3).await;
+    engine(&["rm", "-f", &holder]).await;
+    engine(&["volume", "rm", "-f", &volume]).await;
+    assert_eq!(status, "failed", "{log}");
+    assert!(log.contains("The runner's Node for JavaScript actions couldn't be set up"), "{log}");
+    assert!(log.contains("plain step ok"), "the job ran: {log}");
+    assert!(log.contains("this runner has no Node for JavaScript actions"), "{log}");
+
+    stop.send(()).unwrap();
+    tokio::time::timeout(Duration::from_secs(30), runner).await.unwrap().unwrap().unwrap();
+}

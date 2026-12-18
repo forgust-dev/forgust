@@ -1,7 +1,7 @@
 //! GitHub's `action.yml`: the definition of a GitHub action, which a `uses:`
-//! of `.forgust/workflows` (or a step of another action) runs. Only composite
-//! actions (`runs.using: composite`) run so far: reading a Docker or a
-//! JavaScript action says so.
+//! of `.forgust/workflows` (or a step of another action) runs. Composite
+//! actions (`runs.using: composite`) and JavaScript actions (`node20`,
+//! `node24`…) run; reading a Docker action says it runs in a later version.
 //!
 //! Strings keep their `${{ }}` expressions: the step agent evaluates them
 //! when the action runs, with GitHub's contexts (`inputs`, `steps`, `env`,
@@ -20,10 +20,37 @@ const MAX_STEPS: usize = 256;
 #[derive(Debug, Clone, PartialEq)]
 pub struct Action {
     pub inputs: Vec<Input>,
-    /// (name, `value:`): what the action gives back, evaluated after its steps.
-    pub outputs: Vec<(String, String)>,
-    /// Its steps (`runs.steps` of a composite action).
-    pub runs: Vec<Step>,
+    pub runs: Runs,
+}
+
+/// How an action runs (`runs:`).
+#[derive(Debug, Clone, PartialEq)]
+pub enum Runs {
+    /// `using: composite`: its steps, and what it gives back.
+    Composite {
+        steps: Vec<Step>,
+        /// (name, `value:`): its outputs, evaluated after its steps.
+        outputs: Vec<(String, String)>,
+    },
+    /// `using: node24` (or another `nodeNN`): scripts Node runs. Its outputs
+    /// are what `main` writes to `$GITHUB_OUTPUT`.
+    Node(Node),
+}
+
+/// A JavaScript action's scripts, paths in its folder.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Node {
+    /// The Node it was written for: the NN of `nodeNN`.
+    pub version: u32,
+    pub main: String,
+    /// Run before the job's first step (when `pre_if` holds).
+    pub pre: Option<String>,
+    /// `pre-if`, as written; `always()` when missing.
+    pub pre_if: String,
+    /// Run after the job's last step (when `post_if` holds).
+    pub post: Option<String>,
+    /// `post-if`, as written; `always()` when missing.
+    pub post_if: String,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -72,7 +99,34 @@ pub fn parse(source: &str) -> Result<Action, String> {
     let using = runs.get("using").and_then(scalar_text).ok_or("`runs.using` is missing: `composite`, `docker` or `node24`")?;
     let runs = match using.as_str() {
         "docker" => return Err("Docker actions (`runs.using: docker`) run in a later version".into()),
-        v if v.starts_with("node") => return Err(format!("JavaScript actions (`runs.using: {v}`) run in a later version")),
+        v if v.strip_prefix("node").is_some_and(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit())) => {
+            known(runs, "runs", &["using", "main", "pre", "pre-if", "post", "post-if"])?;
+            let text = |k: &str| -> Result<Option<String>, String> {
+                match runs.get(k) {
+                    None | Some(Value::Null) => Ok(None),
+                    Some(v) => scalar_text(v).map(Some).ok_or_else(|| format!("`runs.{k}` must be a string")),
+                }
+            };
+            let script = |k: &str| -> Result<Option<String>, String> {
+                let Some(p) = text(k)? else { return Ok(None) };
+                if p.is_empty() || p.starts_with('/') || p.split(['/', '\\']).any(|c| c == "..") {
+                    return Err(format!("`runs.{k}`: a path in the action's folder"));
+                }
+                Ok(Some(p))
+            };
+            let version = v["node".len()..].parse().map_err(|_| format!("`runs.using: {v}`: a Node version too large"))?;
+            let condition = |k: &str| text(k).map(|c| c.unwrap_or_else(|| "always()".into()));
+            let node = Node {
+                version,
+                main: script("main")?.ok_or("`runs.main` is missing: the script Node runs")?,
+                pre: script("pre")?,
+                pre_if: condition("pre-if")?,
+                post: script("post")?,
+                post_if: condition("post-if")?,
+            };
+            outputs(m, false)?;
+            Runs::Node(node)
+        }
         "composite" => {
             known(runs, "runs", &["using", "steps"])?;
             let Some(Value::Array(items)) = runs.get("steps") else { return Err("`runs.steps` is a list of steps".into()) };
@@ -87,26 +141,32 @@ pub fn parse(source: &str) -> Result<Action, String> {
                     return Err(format!("`runs.steps[{i}]`: two steps have the id `{id}`"));
                 }
             }
-            steps
+            Runs::Composite { steps, outputs: outputs(m, true)? }
         }
         v => return Err(format!("`runs.using: {v}`: `composite`, `docker` or `node24`")),
     };
-    let outputs = match m.get("outputs") {
-        None | Some(Value::Null) => vec![],
-        Some(v) => object(v, "outputs")?
-            .iter()
-            .map(|(k, o)| {
-                let at = format!("outputs.{k}");
-                let o = object(o, &at)?;
-                known(o, &at, &["description", "value"])?;
-                match o.get("value") {
-                    Some(v) => scalar_text(v).map(|v| (k.clone(), v)).ok_or_else(|| format!("`{at}.value` must be a string")),
-                    None => Err(format!("`{at}` needs a `value:` in a composite action")),
-                }
-            })
-            .collect::<Result<_, _>>()?,
-    };
-    Ok(Action { inputs, outputs, runs })
+    Ok(Action { inputs, runs })
+}
+
+/// `outputs:`: a composite action says what each is (`value:`); a
+/// JavaScript action's are what it writes, their `description` all there is.
+fn outputs(m: &Map<String, Value>, composite: bool) -> Result<Vec<(String, String)>, String> {
+    let mut out = vec![];
+    let Some(v) = m.get("outputs").filter(|v| !v.is_null()) else { return Ok(out) };
+    for (k, o) in object(v, "outputs")? {
+        let at = format!("outputs.{k}");
+        let o = match o {
+            Value::Null => &Map::new(),
+            o => object(o, &at)?,
+        };
+        known(o, &at, &["description", "value"])?;
+        match o.get("value") {
+            Some(v) if composite => out.push((k.clone(), scalar_text(v).ok_or_else(|| format!("`{at}.value` must be a string"))?)),
+            None if composite => return Err(format!("`{at}` needs a `value:` in a composite action")),
+            _ => {}
+        }
+    }
+    Ok(out)
 }
 
 fn input(name: &str, v: &Value) -> Result<Input, String> {
@@ -234,8 +294,8 @@ runs:
                 Input { name: "who".into(), required: true, default: None },
             ]
         );
-        assert_eq!(a.outputs, [("said".into(), "${{ steps.say.outputs.text }}".into())]);
-        let steps = &a.runs;
+        let Runs::Composite { steps, outputs } = &a.runs else { panic!("{:?}", a.runs) };
+        assert_eq!(outputs, &[("said".into(), "${{ steps.say.outputs.text }}".into())]);
         assert_eq!(steps[0].id.as_deref(), Some("say"));
         assert_eq!(steps[0].env, [("N".into(), "1".into())]);
         assert!(matches!(&steps[0].call, StepCall::Run { shell, .. } if shell == "bash"));
@@ -247,9 +307,47 @@ runs:
     }
 
     #[test]
+    fn a_javascript_action_is_read() {
+        let a = parse(
+            r#"
+name: Setup
+inputs:
+  version: { default: "1" }
+outputs:
+  path: { description: where it went }
+  bare:
+runs:
+  using: node20
+  main: dist/index.js
+  post: dist/cleanup.js
+  post-if: success()
+"#,
+        )
+        .unwrap();
+        assert_eq!(
+            a.runs,
+            Runs::Node(Node {
+                version: 20,
+                main: "dist/index.js".into(),
+                pre: None,
+                pre_if: "always()".into(),
+                post: Some("dist/cleanup.js".into()),
+                post_if: "success()".into(),
+            })
+        );
+        assert_eq!(a.inputs[0].default.as_deref(), Some("1"));
+        let Runs::Node(n) = parse("runs: {using: node24, main: a.js, pre: p.js}").unwrap().runs else { panic!() };
+        assert_eq!((n.version, n.pre.as_deref(), n.pre_if.as_str()), (24, Some("p.js"), "always()"));
+    }
+
+    #[test]
     fn what_doesnt_run_yet_or_is_wrong_is_said() {
         assert!(parse("runs: {using: docker, image: Dockerfile}").unwrap_err().contains("Docker actions"));
-        assert!(parse("runs: {using: node24, main: index.js}").unwrap_err().contains("`runs.using: node24`) run in a later"));
+        assert!(parse("runs: {using: node24}").unwrap_err().contains("`runs.main` is missing"));
+        assert!(parse("runs: {using: node24, main: ../x.js}").unwrap_err().contains("a path in the action's folder"));
+        assert!(parse("runs: {using: node24, main: /x.js}").unwrap_err().contains("a path in the action's folder"));
+        assert!(parse("runs: {using: node24, main: x.js, steps: []}").unwrap_err().contains("not a key here"));
+        assert!(parse("runs: {using: nodejs, main: x.js}").unwrap_err().contains("`runs.using: nodejs`"));
         assert!(parse("runs: {using: composite, steps: [{run: x}]}").unwrap_err().contains("needs a `shell:`"));
         assert!(parse("runs: {using: composite, steps: [{run: x, uses: y, shell: sh}]}").unwrap_err().contains("not both"));
         assert!(parse("runs: {using: rust}").unwrap_err().contains("`runs.using: rust`"));

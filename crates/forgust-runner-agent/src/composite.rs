@@ -14,7 +14,7 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
 use forgust_expr::{EvalError, Scope, Val};
-use forgust_func::action::{Action, StepCall};
+use forgust_func::action::{Action, Step, StepCall};
 use forgust_func::refs::ActionRef;
 use forgust_runner_protocol::job::Shell;
 use forgust_runner_protocol::message::Outcome;
@@ -48,41 +48,19 @@ impl Agent {
         id: &str,
         found: &Found,
         a: &Action,
+        (steps, outputs): (&[Step], &[(String, String)]),
         given: Vec<(String, String)>,
         mut env: Vec<(String, String)>,
         deadline: Deadline,
         depth: usize,
     ) -> Result<Called, Ran> {
-        let mut fr = Frame { dir: &found.dir, id, inputs: Vec::with_capacity(a.inputs.len()), steps: HashMap::new(), failed: false };
-
-        // its inputs: given, or their defaults (which may read `github`)
-        for (k, _) in &given {
-            if !a.inputs.iter().any(|i| i.name.eq_ignore_ascii_case(k)) {
-                let takes = a.inputs.iter().map(|i| i.name.as_str()).collect::<Vec<_>>().join(", ");
-                self.line(&format!("\x1b[33;1mUnexpected input `{k}`: the action takes {takes}\x1b[0m"));
-            }
-        }
-        for i in &a.inputs {
-            let value = match (given.iter().rev().find(|(k, _)| k.eq_ignore_ascii_case(&i.name)), &i.default) {
-                (Some((_, v)), _) => v.clone(),
-                (None, Some(d)) => {
-                    self.action_text(d, &fr, &env).map_err(|e| Ran::Invalid(format!("the default of input `{}`: {e}", i.name)))?
-                }
-                (None, None) if i.required => return Err(Ran::Invalid(format!("input `{}` is required", i.name))),
-                (None, None) => String::new(),
-            };
-            fr.inputs.push((i.name.clone(), value));
-        }
-        for (k, v) in &fr.inputs {
-            env.push((format!("INPUT_{}", k.to_uppercase().replace(' ', "_")), v.clone()));
-        }
-        env.push(("GITHUB_ACTION_PATH".into(), found.dir.display().to_string()));
-        env.push(("GITHUB_ACTION".into(), id.to_owned()));
+        let inputs = self.action_inputs(found, id, a, given, &mut env)?;
+        let mut fr = Frame { dir: &found.dir, id, inputs, steps: HashMap::new(), failed: false };
 
         let ws = PathBuf::from(&self.job.workspace);
         let mut failure: Option<Ran> = None;
         let mut exported = vec![];
-        for (i, s) in a.runs.iter().enumerate() {
+        for (i, s) in steps.iter().enumerate() {
             if self.canceled {
                 return Err(Ran::Canceled);
             }
@@ -155,8 +133,7 @@ impl Agent {
             return Err(ran);
         }
         fr.failed = false;
-        let outputs = a
-            .outputs
+        let outputs = outputs
             .iter()
             .map(|(k, v)| self.action_text(v, &fr, &env).map(|v| (k.clone(), Value::String(v))))
             .collect::<Result<Vec<_>, _>>()
@@ -164,10 +141,47 @@ impl Agent {
         Ok((outputs, exported))
     }
 
+    /// An action's inputs: those given (a warning for one it doesn't take),
+    /// or their defaults, which may read `github`. `env` gets them as
+    /// `INPUT_<NAME>`, with `GITHUB_ACTION_PATH` and `GITHUB_ACTION`.
+    pub(crate) fn action_inputs(
+        &mut self,
+        found: &Found,
+        id: &str,
+        a: &Action,
+        given: Vec<(String, String)>,
+        env: &mut Vec<(String, String)>,
+    ) -> Result<Vec<(String, String)>, Ran> {
+        let mut fr = Frame { dir: &found.dir, id, inputs: Vec::with_capacity(a.inputs.len()), steps: HashMap::new(), failed: false };
+        for (k, _) in &given {
+            if !a.inputs.iter().any(|i| i.name.eq_ignore_ascii_case(k)) {
+                let takes = a.inputs.iter().map(|i| i.name.as_str()).collect::<Vec<_>>().join(", ");
+                self.line(&format!("\x1b[33;1mUnexpected input `{k}`: the action takes {takes}\x1b[0m"));
+            }
+        }
+        for i in &a.inputs {
+            let value = match (given.iter().rev().find(|(k, _)| k.eq_ignore_ascii_case(&i.name)), &i.default) {
+                (Some((_, v)), _) => v.clone(),
+                (None, Some(d)) => {
+                    self.action_text(d, &fr, env).map_err(|e| Ran::Invalid(format!("the default of input `{}`: {e}", i.name)))?
+                }
+                (None, None) if i.required => return Err(Ran::Invalid(format!("input `{}` is required", i.name))),
+                (None, None) => String::new(),
+            };
+            fr.inputs.push((i.name.clone(), value));
+        }
+        for (k, v) in &fr.inputs {
+            env.push((input_var(k), v.clone()));
+        }
+        env.push(("GITHUB_ACTION_PATH".into(), found.dir.display().to_string()));
+        env.push(("GITHUB_ACTION".into(), id.to_owned()));
+        Ok(fr.inputs)
+    }
+
     /// What a step's files said, applied for the job's next steps and
     /// mirrored into `env`, the action's, and `exported`, for its callers:
     /// its outputs.
-    fn absorb(
+    pub(crate) fn absorb(
         &mut self,
         written: files::Written,
         env: &mut Vec<(String, String)>,
@@ -213,6 +227,11 @@ impl Agent {
     fn action_text(&self, s: &str, fr: &Frame<'_>, env: &[(String, String)]) -> Result<String, String> {
         step::render(forgust_expr::template(s), &self.scope(fr, env))
     }
+}
+
+/// The variable an action's input is given in: `INPUT_<NAME>`, as GitHub names it.
+pub(crate) fn input_var(name: &str) -> String {
+    format!("INPUT_{}", name.to_uppercase().replace(' ', "_"))
 }
 
 /// What an action's expressions read: its own context, `github` from the

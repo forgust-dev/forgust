@@ -25,12 +25,54 @@ RUN --mount=type=cache,target=/usr/local/cargo/registry \
     cargo build --release --locked -p forgust-runner -p forgust-runner-agent \
  && cp target/release/forgust-runner target/release/forgust-runner-agent /usr/local/bin/
 
+# The Node that runs JavaScript actions (ADR-0029 amendment 9): Node 24 for
+# the image's architecture, `bin/node` of its glibc and its musl builds. The
+# musl build gets Alpine's libstdc++ and libgcc_s beside it (RUNPATH), so it
+# runs on a bare Alpine image too, and so do the `node` processes an action
+# starts. A new Node: the version and the four checksums of its tarballs
+# (nodejs.org's SHASUMS256.txt; unofficial-builds.nodejs.org's for arm64 musl).
+FROM alpine:3.25@sha256:69447917796609cfd4bc55d0e4989e311549510ca3c5ee4eb768e25dce5f78bc AS node
+ARG TARGETARCH
+ARG NODE_VERSION=24.24.0
+ARG NODE_AMD64=e18f625c59096773a08eabc889e41a9b44a265478ca3ad36441b66f8216dde17
+ARG NODE_ARM64=1d72b6c0f94bed300f455af7a57c373b1b899cf6768c51176b336a200db5de31
+ARG NODE_AMD64_MUSL=7b35d1d9da56face34504facaebbcdc8118cfcd691d20ae7cf23eeffac6fa595
+ARG NODE_ARM64_MUSL=3f0a3885bf3c93db5500486815ea373998a29321d3db85dd87e332509deff91a
+RUN apk add --no-cache curl xz libstdc++ patchelf
+RUN set -eu; \
+    case "$TARGETARCH" in \
+      amd64) arch=x64; glibc=$NODE_AMD64; musl=$NODE_AMD64_MUSL; \
+             musl_url=https://nodejs.org/dist/v$NODE_VERSION/node-v$NODE_VERSION-linux-x64-musl.tar.xz ;; \
+      arm64) arch=arm64; glibc=$NODE_ARM64; musl=$NODE_ARM64_MUSL; \
+             musl_url=https://unofficial-builds.nodejs.org/download/release/v$NODE_VERSION/node-v$NODE_VERSION-linux-arm64-musl.tar.xz ;; \
+      *) echo "no Node for $TARGETARCH" >&2; exit 1 ;; \
+    esac; \
+    curl -fsSLo glibc.tar.xz "https://nodejs.org/dist/v$NODE_VERSION/node-v$NODE_VERSION-linux-$arch.tar.xz"; \
+    curl -fsSLo musl.tar.xz "$musl_url"; \
+    echo "$glibc  glibc.tar.xz" | sha256sum -c -; \
+    echo "$musl  musl.tar.xz" | sha256sum -c -; \
+    mkdir -p /node/glibc/bin /node/musl/bin /node/musl/lib; \
+    tar -xJOf glibc.tar.xz "node-v$NODE_VERSION-linux-$arch/bin/node" > /node/glibc/bin/node; \
+    tar -xJOf musl.tar.xz "node-v$NODE_VERSION-linux-$arch-musl/bin/node" > /node/musl/bin/node; \
+    cp -L /usr/lib/libstdc++.so.6 /usr/lib/libgcc_s.so.1 /node/musl/lib/; \
+    patchelf --set-rpath '$ORIGIN/../lib' /node/musl/bin/node; \
+    chmod 755 /node/glibc/bin/node /node/musl/bin/node; \
+    /node/musl/bin/node -e 'process.exit(process.version === "v'"$NODE_VERSION"'" ? 0 : 1)'; \
+    echo "$NODE_VERSION" > /node/VERSION; \
+    rm glibc.tar.xz musl.tar.xz
+
+# Node alone, for the runner's tests (`--target node-dir --output type=local`)
+FROM scratch AS node-dir
+COPY --from=node /node /
+
 FROM alpine:3.25@sha256:69447917796609cfd4bc55d0e4989e311549510ca3c5ee4eb768e25dce5f78bc
 # the system's authorities: self-hosted instances often use an internal CA
 RUN apk upgrade --no-cache \
  && apk add --no-cache ca-certificates tini
 # the agent next to the runner: where the runner looks for it
 COPY --from=build /usr/local/bin/forgust-runner /usr/local/bin/forgust-runner-agent /usr/local/bin/
+# where the runner looks for it (`node_dir`)
+COPY --from=node /node /usr/local/lib/forgust-runner/node
 VOLUME /etc/forgust-runner
 ENTRYPOINT ["/sbin/tini", "--", "/usr/local/bin/forgust-runner"]
 CMD ["run"]
