@@ -777,6 +777,10 @@ pub struct JobDetail {
     pub phases: Vec<PhaseDto>,
     /// The functions (`uses:`) it runs from registries, as they were pinned.
     pub actions: Vec<ActionPin>,
+    /// Why a pending job waits, when no runner could take it now (no runner
+    /// with its tags, none of its kind, none online); null when it waits
+    /// for a free slot, or isn't pending.
+    pub pending_reason: Option<String>,
 }
 
 /// A function from a registry, an action from a git repository, or a Docker
@@ -906,6 +910,10 @@ pub async fn show_job(
     let coverage_report = cidb::coverage_report_info(&state.db, b.id).await?;
     let phases = phases(cidb::build_phases(&state.db, b.id).await?, b.finished_at);
     let actions = action_pins(&state, &b, planned.as_ref()).await?;
+    let pending_reason = match (b.status.as_str(), &planned) {
+        ("pending", Some(p)) => crate::ci::waiting::reason(&state, &b, p.image.is_none()).await?,
+        _ => None,
+    };
     Ok(Json(JobDetail {
         job,
         pipeline_iid: pipeline.iid,
@@ -921,6 +929,7 @@ pub async fn show_job(
         workflow_file: pipeline.workflow_file,
         phases,
         actions,
+        pending_reason,
     }))
 }
 

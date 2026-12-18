@@ -1756,6 +1756,53 @@ pub async fn other_runner_could_take(e: impl PgExecutor<'_>, build_id: i64, runn
     Ok(found)
 }
 
+/// A Forgust runner in the scope of a job, whatever its tags: what the job
+/// page says about a job no runner takes.
+#[derive(Debug, Clone)]
+pub struct ScopedRunner {
+    pub id: i64,
+    pub paused: bool,
+    pub tags: Vec<String>,
+    pub run_untagged: bool,
+    /// The executors its machines last said they have (`[{"kind": …}]`), none before it connected.
+    pub executors: Vec<serde_json::Value>,
+}
+
+/// The Forgust runners that may take `build_id` by their scope and its
+/// protected ref, as [`claim`] has them (tags and executors left to the
+/// caller).
+pub async fn runners_in_scope(e: impl PgExecutor<'_>, build_id: i64) -> Result<Vec<ScopedRunner>> {
+    let rows = sqlx::query!(
+        r#"SELECT r.id, r.paused, r.tags, r.run_untagged,
+                  coalesce(array_agg(m.executors) FILTER (WHERE m.executors IS NOT NULL), '{}') AS "executors!: Vec<serde_json::Value>"
+           FROM ci_builds b JOIN ci_pipelines pl ON pl.id = b.pipeline_id JOIN projects p ON p.id = b.project_id
+           JOIN namespaces n ON n.id = p.namespace_id LEFT JOIN ci_project_settings s ON s.project_id = p.id
+           JOIN ci_runners r ON r.public_key IS NOT NULL
+           LEFT JOIN ci_runner_machines m ON m.runner_id = r.id
+           WHERE b.id = $1
+             AND CASE r.kind
+                   WHEN 'instance' THEN coalesce(s.instance_runners_enabled, true) OR is_system_source(pl.source)
+                   WHEN 'group' THEN r.group_id = ANY (n.traversal_ids) AND NOT is_system_source(pl.source)
+                   ELSE r.project_id = b.project_id AND NOT is_system_source(pl.source)
+                 END
+             AND (NOT r.protected_only OR pl.protected)
+           GROUP BY r.id"#,
+        build_id
+    )
+    .fetch_all(e)
+    .await?;
+    Ok(rows
+        .into_iter()
+        .map(|r| ScopedRunner {
+            id: r.id,
+            paused: r.paused,
+            tags: r.tags,
+            run_untagged: r.run_untagged,
+            executors: r.executors.into_iter().flat_map(|v| v.as_array().cloned().unwrap_or_default()).collect(),
+        })
+        .collect())
+}
+
 // ---------------------------------------------------------------- traces
 
 pub enum Append {

@@ -526,7 +526,12 @@ export function JobPage({ ctx, jobId }: { ctx: Ctx; jobId: number }) {
                   <div className="alert">This is a delayed job: it starts {new Date(j.scheduled_at).toLocaleString()} ({timeUntil(j.scheduled_at)}).</div>
                 )}
                 {j.status === "waiting_for_resource" && <div className="alert">Waiting for another job of its resource group to finish.</div>}
-                {j.status === "pending" && (
+                {j.status === "pending" && j.pending_reason && (
+                  <div className="alert warn">
+                    {withCode(j.pending_reason)} See <Link to={`${ctx.web}/-/settings/ci_cd`}>CI/CD settings</Link>.
+                  </div>
+                )}
+                {j.status === "pending" && !j.pending_reason && (
                   <div className="alert">
                     Waiting for a runner{j.builtin ? <>: Forgust&apos;s own jobs run on the instance&apos;s runners</> : null}.{" "}
                     Make sure one with tags {j.tags.length ? j.tags.map((t) => `"${t}"`).join(", ") : "(none)"} is online in{" "}
@@ -571,4 +576,9 @@ function CoverageReport({ r }: { r: S["CoverageReportInfo"] }) {
       </dd>
     </div>
   );
+}
+
+/** A sentence of the server's, its `quoted` parts as code. */
+function withCode(text: string) {
+  return text.split("`").map((part, i) => (i % 2 ? <code key={i}>{part}</code> : part));
 }

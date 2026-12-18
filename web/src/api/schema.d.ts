@@ -8744,6 +8744,12 @@ export interface components {
             can_run: boolean;
             coverage_report?: components["schemas"]["CoverageReportInfo"] | null;
             image?: string | null;
+            /**
+             * @description Why a pending job waits, when no runner could take it now (no runner
+             *     with its tags, none of its kind, none online); null when it waits
+             *     for a free slot, or isn't pending.
+             */
+            pending_reason?: string | null;
             /** @description Where its time went, as its runner reported (empty before it ran). */
             phases: components["schemas"]["PhaseDto"][];
             /** Format: int64 */

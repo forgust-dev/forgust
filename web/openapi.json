@@ -17951,6 +17951,13 @@
                   "null"
                 ]
               },
+              "pending_reason": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "description": "Why a pending job waits, when no runner could take it now (no runner\nwith its tags, none of its kind, none online); null when it waits\nfor a free slot, or isn't pending."
+              },
               "phases": {
                 "type": "array",
                 "items": {

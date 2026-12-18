@@ -1,0 +1,71 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT r.id, r.paused, r.tags, r.run_untagged,\n                  coalesce(array_agg(m.executors) FILTER (WHERE m.executors IS NOT NULL), '{}') AS \"executors!: Vec<serde_json::Value>\"\n           FROM ci_builds b JOIN ci_pipelines pl ON pl.id = b.pipeline_id JOIN projects p ON p.id = b.project_id\n           JOIN namespaces n ON n.id = p.namespace_id LEFT JOIN ci_project_settings s ON s.project_id = p.id\n           JOIN ci_runners r ON r.public_key IS NOT NULL\n           LEFT JOIN ci_runner_machines m ON m.runner_id = r.id\n           WHERE b.id = $1\n             AND CASE r.kind\n                   WHEN 'instance' THEN coalesce(s.instance_runners_enabled, true) OR is_system_source(pl.source)\n                   WHEN 'group' THEN r.group_id = ANY (n.traversal_ids) AND NOT is_system_source(pl.source)\n                   ELSE r.project_id = b.project_id AND NOT is_system_source(pl.source)\n                 END\n             AND (NOT r.protected_only OR pl.protected)\n           GROUP BY r.id",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "ci_runners",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "paused",
+        "type_info": "Bool",
+        "origin": {
+          "Table": {
+            "table": "ci_runners",
+            "name": "paused"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "tags",
+        "type_info": "TextArray",
+        "origin": {
+          "Table": {
+            "table": "ci_runners",
+            "name": "tags"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "run_untagged",
+        "type_info": "Bool",
+        "origin": {
+          "Table": {
+            "table": "ci_runners",
+            "name": "run_untagged"
+          }
+        }
+      },
+      {
+        "ordinal": 4,
+        "name": "executors!: Vec<serde_json::Value>",
+        "type_info": "JsonbArray",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Int8"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      false,
+      null
+    ]
+  },
+  "hash": "c2684cbc6dcd4a34c5aa47b9a3405671f1dc04dc5d2338252f2270ad3d82a244"
+}
