@@ -48,9 +48,9 @@ jobs:
 | --- | --- | --- |
 | `rust` | a `Cargo.toml` with a `[package]` | its folder |
 | `node` | a `package.json`, but a workspace's root, unless a fifth of the code there is its own | its folder |
-| `python` | a project's `pyproject.toml`, a `setup.py` or `setup.cfg` | its folder |
+| `python` | a project's `pyproject.toml`, a `setup.py` (not a module of that name in a package: `shop/models/setup.py`) or `setup.cfg` | its folder |
 | `go` | a `go.mod` | its folder |
-| `code` | code that none of these manifests tells (Java, PHP, Ruby, C, Swift, scripts…) | the folders it fills: the repository, one an image is built in, or the few holding nearly all of a language |
+| `code` | a project a build file tells: Maven's `pom.xml`, Gradle's `build.gradle(.kts)` (Java, Kotlin, Scala), a .NET project file (`.csproj`, `.fsproj`, `.vbproj`), a `CMakeLists.txt` that adds a target, qmake's `.pro`, a `vcpkg.json`, Visual C++'s `.vcxproj`; one that only gathers others (a Maven parent, the root of a Gradle build, qmake's `subdirs`, a `CMakeLists.txt` that only adds folders) when code of its own is there; none in others' code (`third_party/`, `external/`…, a release of C or C++ copied in whole: `lib/gtest-1.7.0/`), in what builds the build (Gradle's `buildSrc/`) or in the platforms' folders of a Flutter, React Native or Capacitor app (`android/app`). Else, code that none of these files tells (PHP, Ruby, Swift, scripts…) | its build file's folder; else the folders it fills: the repository, one an image is built in, or the few holding nearly all of a language |
 | `migrations` | a `migrations` folder (Rails: `db/migrate`, Flyway: `db/migration`) with SQL, files named by their version (`0001_initial.py`) or Alembic's, out of the tests and samples | that folder |
 | `docker` | a `Dockerfile` (`Containerfile`, `x.Dockerfile`, `Dockerfile.x`) | the file and its `.dockerignore` |
 | `service` | a service of a compose file (not of a test stack) | none |
@@ -62,7 +62,7 @@ jobs:
 | `ci` | `.forgust/workflows/`, `.gitlab-ci.yml`, `.github/workflows/`, and other CI configurations | those files |
 | `docs` | the top-level `docs/` folder | that folder |
 
-A folder is the language's that fills it, its tests, samples, scripts and what tools write left aside: the `package.json` beside a Go server is a block of its web folder, or none when it only holds its formatter. A `code` block is called after its folder, or after the repository when it is all of it; its `language` is the one half of its code or more is written in, if there is one.
+A folder is the language's that fills it, its tests, samples, scripts and what tools write left aside: the `package.json` beside a Go server is a block of its web folder, or none when it only holds its formatter. A `code` block a build file tells is called as that file names its project: Maven's artifact, Gradle's folder (the build's `rootProject.name` at its root), the .NET project file (of several in a folder, the one named as it), CMake's `project()` else its first target, qmake's `TARGET` else the file's name, the vcpkg port. Another `code` block is called after its folder, or after the repository when it is all of it. A block's `language` is the one half of its code or more is written in, if there is one; `.h` files are in the language of the C, C++ or Objective-C sources beside them, those of a library of headers only in the repository's, and other ones are C.
 
 A file belongs to the block with the deepest root holding it; the rest is reported as in no block. Left out of every map: `fixtures`, `testdata`, `examples`, `vendor`, `node_modules`, `third_party` and `.terraform` folders and the `.sqlx` cache, plus what assay.toml excludes. A block's `role` (`web`, `api`, `cli`, `library`, `database`, `cache`, `queue`, `search`, `storage`, `mail`) is a guess from its manifest (what it depends on, a binary, what it exports, a library chart) or its image (an Ansible role, from its name: `postgres` is a `database`); without a clue, it has none. Its `description` is its manifest's (a package's, a chart's, a Pulumi project's, an Ansible role's `meta/main.yml`, an image's `org.opencontainers.image.description` label) or assay.toml's.
 
@@ -70,7 +70,7 @@ Links go from the block that needs to the one needed:
 
 | `kind` | Found from |
 | --- | --- |
-| `uses` | a Cargo path or workspace dependency (not a dev-dependency), an npm dependency on a package of the repository, a chart's `file://` dependency, an Ansible role's dependency (`meta/main.yml`), a Terraform module calling one of the repository (`source = "./modules/network"`) |
+| `uses` | a Cargo path or workspace dependency (not a dev-dependency), an npm dependency on a package of the repository, a chart's `file://` dependency, an Ansible role's dependency (`meta/main.yml`), a Terraform module calling one of the repository (`source = "./modules/network"`), a Maven dependency on an artifact of the repository (not of the `test` scope), a Gradle `project(':core')` (not for tests or benchmarks, nor an annotation processor that is a check the compiler runs, built on Error Prone's API), a .NET or Visual C++ `ProjectReference`, a vcpkg dependency on a port of the repository |
 | `builds` | a Dockerfile's `COPY`/`ADD`, for a block whose folder, manifest or a fifth of the code at least it copies (from a folder above its own when what it names is there, or when it is in `docker/`); of the Cargo packages copied, only those its `cargo build -p`/`--bin` names, if it names some |
 | `runs` | a compose service's `build`; a guess (`certainty: inferred`): an image named by a chart's values, Kubernetes manifests or a Kustomize folder's `images`, Ansible tasks, Terraform (`image = "…"`) or a Pulumi stack's configuration, matched to the image built in the repository by its name (`registry.example.com/shop/api:1.2`: the one whose Dockerfile's folder, package or compose service is named `api`) |
 | `depends_on` | a compose service's `depends_on` |
@@ -181,4 +181,4 @@ docker build -f crates/forgust-assay/Dockerfile -t forgust-assay:local .
 
 CI builds the image on main when what it is built from changes, and checks that it maps a clone of another user's, as its user.
 
-The integration tests write small repositories (a Cargo workspace, an npm one, Dockerfiles, compose services, a GitLab CI, Forgust's workflows, CODEOWNERS, assay.toml; charts, Kustomize, manifests, Ansible, Terraform and Pulumi deploying the images) with a git history, and map them; then map the same one as a forge hands it over, and smaller ones for what assay.toml corrects and for the roles assay guesses.
+The integration tests write small repositories (a Cargo workspace, an npm one, the build files of Maven, Gradle, .NET, CMake, qmake and vcpkg, Dockerfiles, compose services, a GitLab CI, Forgust's workflows, CODEOWNERS, assay.toml; charts, Kustomize, manifests, Ansible, Terraform and Pulumi deploying the images) with a git history, and map them; then map the same one as a forge hands it over, and smaller ones for what assay.toml corrects and for the roles assay guesses.

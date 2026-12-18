@@ -38,8 +38,8 @@ const AROUND: &[&str] = &[
 /// translations, which Qt keeps in `.ts` files.
 #[rustfmt::skip]
 const SERVED: &[&str] = &[
-    "static", "public", "assets", "wwwroot", "webroot", "www", "dist", "locale", "locales", "translations", "i18n", "lang", "langs",
-    "languages",
+    "static", "public", "assets", "wwwroot", "webroot", "www", "dist", "locale", "locales", "translation", "translations", "i18n", "lang",
+    "langs", "languages",
 ];
 /// Languages written together, by the name of the first ([`lang::family`]).
 type Family = &'static str;
@@ -53,18 +53,46 @@ const HEADER: Family = ".h";
 /// make a block beside another's.
 const FEW: usize = 5;
 
+/// The languages whose headers are named `.h`; of two with as many sources, the later here wins.
+const WITH_HEADERS: [&str; 4] = ["Objective-C++", "Objective-C", "C++", "C"];
+
 /// What an extension two languages share stands for, by the other files of the repository: `.m` is
-/// Objective-C's or MATLAB's, `.fs` F#'s or a shader's.
+/// Objective-C's or MATLAB's, `.fs` F#'s or a shader's, `.ts` TypeScript's or a translation of Qt's
+/// (`app_de.ts`, an XML file), and the `.h` files of a library of headers only are in the
+/// language of the repository's sources.
 #[derive(Clone, Copy)]
 pub(crate) struct Shared {
     objective_c: bool,
     fsharp: bool,
+    qt: bool,
+    headers: &'static str,
 }
 
 impl Shared {
     pub fn new(files: &[String]) -> Self {
         let any = |ends: &[&str]| files.iter().any(|f| ends.iter().any(|e| f.ends_with(e)));
-        Self { objective_c: any(&[".swift", ".h", ".mm", ".pbxproj"]), fsharp: any(&[".fsproj"]) }
+        let mut shared = Self {
+            objective_c: any(&[".swift", ".h", ".mm", ".pbxproj"]),
+            fsharp: any(&[".fsproj"]),
+            qt: any(&[".pro", ".qrc", ".ui"]),
+            headers: "C",
+        };
+        let mut sources: HashMap<&str, usize> = HashMap::new();
+        for l in files.iter().filter_map(|f| shared.language(f)).filter(|l| WITH_HEADERS.contains(l)) {
+            *sources.entry(l).or_default() += 1;
+        }
+        shared.headers = WITH_HEADERS.into_iter().max_by_key(|l| sources.get(l).copied().unwrap_or(0)).unwrap_or("C");
+        shared
+    }
+
+    /// The language of headers beside these sources: of the one there are the most of. With none,
+    /// a library of headers only (`alone`) is in the repository's, others are C (a Rust crate's C
+    /// interface).
+    fn headers(self, sources: impl Fn(&str) -> usize, alone: bool) -> &'static str {
+        if WITH_HEADERS.iter().all(|l| sources(l) == 0) {
+            return if alone { self.headers } else { "C" };
+        }
+        WITH_HEADERS.into_iter().max_by_key(|l| sources(l)).unwrap_or("C")
     }
 
     fn language(self, path: &str) -> Option<&'static str> {
@@ -72,9 +100,34 @@ impl Shared {
             "C" if path.ends_with(".h") => Some(HEADER),
             "Objective-C" if !self.objective_c => Some("MATLAB"),
             "F#" if !self.fsharp => None,
+            "TypeScript" if self.qt && translation(path) => None,
             l => Some(l),
         }
     }
+}
+
+/// Whether a `.ts` file is named as a translation is (`app_de.ts`, `app_zh_CN.ts`), or is in a
+/// folder of them.
+fn translation(path: &str) -> bool {
+    #[rustfmt::skip]
+    const LANGUAGES: &[&str] = &[
+        "ar", "bg", "bn", "ca", "cs", "cy", "da", "de", "el", "en", "eo", "es", "et", "eu", "fa", "fi", "fr", "ga", "gl", "he", "hi", "hr",
+        "hu", "hy", "id", "is", "it", "ja", "ka", "kk", "ko", "lt", "lv", "mk", "ms", "nb", "nl", "nn", "no", "pl", "pt", "ro", "ru", "sk",
+        "sl", "sq", "sr", "sv", "ta", "th", "tr", "uk", "ur", "uz", "vi", "zh",
+    ];
+    const FOLDERS: &[&str] = &["locale", "locales", "translation", "translations", "i18n", "lang", "langs", "languages"];
+    let (dir, name) = path.rsplit_once('/').unwrap_or(("", path));
+    let Some(stem) = name.strip_suffix(".ts") else { return false };
+    let folder = dir.rsplit('/').next().unwrap_or(dir);
+    // the language after the name, then perhaps its region: `app_pt_BR`
+    let language = |w: &&str| LANGUAGES.contains(w);
+    let region = |w: &&str| (2..=4).contains(&w.len()) && w.starts_with(|c: char| c.is_ascii_uppercase());
+    let named = match stem.split(['_', '-', '.']).collect::<Vec<_>>().as_slice() {
+        [_, .., l, r] if language(l) && region(r) => true,
+        [_, .., l] => language(l),
+        _ => false,
+    };
+    named || FOLDERS.iter().any(|n| n.eq_ignore_ascii_case(folder))
 }
 
 /// Where a folder is in its project: in its code, beside it, or where only JavaScript is beside it.
@@ -197,8 +250,9 @@ pub(crate) fn languages(files: &[&str], b: &Block, shared: Shared) -> Vec<Langua
     }
     for languages in [&mut code, &mut others] {
         let Some(n) = languages.remove(HEADER) else { continue };
-        let sources = |l: &&str| languages.get(*l).copied().unwrap_or(0);
-        let of = ["Objective-C++", "Objective-C", "C++", "C"].into_iter().max_by_key(sources).unwrap_or("C");
+        // headers with no other code beside them are a library of headers only
+        let alone = !languages.keys().any(|l| lang::family(l).is_some());
+        let of = shared.headers(|l| languages.get(l).copied().unwrap_or(0), alone);
         *languages.entry(of).or_insert(0) += n;
     }
     let most = |languages: &HashMap<&'static str, usize>| {
@@ -307,11 +361,11 @@ impl Homes {
     fn new(cx: &Ctx) -> Self {
         let mut all = vec![Home::at(".")];
         let mut at: At = HashMap::from([(".".to_string(), Some(0))]);
-        for d in cx.drafts.iter().filter(|d| !d.kind.is_package() && !matches!(d.kind, Kind::Docker | Kind::Service)) {
+        for d in cx.drafts.iter().filter(|d| !d.is_package() && !matches!(d.kind, Kind::Docker | Kind::Service)) {
             at.extend(d.roots.iter().map(|r| (r.clone(), None)));
         }
         let top_taken = at["."].is_none();
-        for (i, d) in cx.drafts.iter().enumerate().filter(|(_, d)| d.kind.is_package()) {
+        for (i, d) in cx.drafts.iter().enumerate().filter(|(_, d)| d.is_package()) {
             for root in &d.roots {
                 let home = match at.get(root) {
                     Some(Some(home)) => *home,
@@ -476,7 +530,7 @@ pub(super) fn settle(cx: &mut Ctx) {
 fn settle_home(cx: &Ctx, homes: &Homes, home: &Home, out: &mut Settled) {
     let top = home.dir == ".";
     let of = |f: Family| home.code.of(f);
-    let family = |p: usize| family_of(cx.drafts[p].kind).unwrap_or_default();
+    let family = |p: usize| family_of(cx.drafts[p].kind).or(cx.drafts[p].family).unwrap_or_default();
     // a workspace's root only gathers packages, unless a fifth of the code in its folder is its own
     let whole = home.code.total() + homes.under(&home.dir);
     let (gathers, packages): (Vec<usize>, Vec<usize>) = home.packages.iter().partition(|p| {
@@ -491,12 +545,15 @@ fn settle_home(cx: &Ctx, homes: &Homes, home: &Home, out: &mut Settled) {
 
     let package = |f: Family| packages.iter().copied().find(|p| family(*p) == f);
     // C in the folder of a package is compiled with it (a `-sys` crate, a Python extension, what a
-    // binding.gyp says), unless it is most of what the repository is
-    let compiles = packages.iter().any(|p| {
-        let n = of(family(*p));
-        let built = cx.drafts[*p].kind != Kind::Node || cx.exists(&join(&home.dir, "binding.gyp"));
-        n > 0 && built && (!top || of(NATIVE) <= n * 4)
-    });
+    // binding.gyp says), unless it is most of what the repository is, or a build of C's own is there
+    // (ReAgent's serving platform, beside the setup.py of its client)
+    let native = packages.iter().any(|p| family(*p) == NATIVE);
+    let compiles = !native
+        && packages.iter().any(|p| {
+            let n = of(family(*p));
+            let built = cx.drafts[*p].kind != Kind::Node || cx.exists(&join(&home.dir, "binding.gyp"));
+            n > 0 && built && (!top || of(NATIVE) <= n * 4)
+        });
     let mut families: Vec<(Family, usize)> = home
         .code
         .files
@@ -571,8 +628,10 @@ fn settle_home(cx: &Ctx, homes: &Homes, home: &Home, out: &mut Settled) {
             let root = if top {
                 top_folder(cx, homes, n, &own[owner], home.code.own_files(owner), alone)
             } else {
-                // too little code to say that the manifest is wrong
-                (packages.is_empty() || n >= FEW).then(|| home.dir.clone())
+                // too little code to say that the manifest is wrong, or to be more than the few
+                // files beside the packages a folder gathers (Azure's scripts in `sdk/attestation`);
+                // a folder an image is built in has no package
+                (home.packages.is_empty() || n >= FEW).then(|| home.dir.clone())
             };
             root.and_then(|root| {
                 let d = block(cx, &root);

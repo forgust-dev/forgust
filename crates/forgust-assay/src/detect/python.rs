@@ -1,5 +1,6 @@
 //! Python: a folder with a project's pyproject.toml (`[project]` or Poetry's), a setup.py or a
-//! setup.cfg is a block. A pyproject.toml holding only tools' settings is none.
+//! setup.cfg is a block. A pyproject.toml holding only tools' settings is none, nor a module named
+//! setup.py in a package (`shop/models/setup.py`).
 
 use std::collections::BTreeSet;
 
@@ -20,7 +21,9 @@ pub(super) fn detect(cx: &mut Ctx) {
         let poetry = project.as_ref().and_then(|p| p.get("tool")).and_then(|t| t.get("poetry"));
         let spec = project.as_ref().and_then(|p| p.get("project"));
         let setup = cx.exists(&join(&dir, "setup.py")) || cx.exists(&join(&dir, "setup.cfg"));
-        if spec.is_none() && poetry.is_none() && !setup {
+        // a package's module: it and the folder above it are packages
+        let module = dir != "." && [dir.clone(), dir_of(&dir)].iter().all(|d| cx.exists(&join(d, "__init__.py")));
+        if spec.is_none() && poetry.is_none() && (!setup || module) {
             continue;
         }
         // `fastapi>=0.110` in [project], or a key of Poetry's dependencies

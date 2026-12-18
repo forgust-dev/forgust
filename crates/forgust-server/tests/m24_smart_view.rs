@@ -757,7 +757,7 @@ async fn what_an_older_engine_mapped_is_mapped_again(pool: sqlx::PgPool) {
     };
     let one = |name: &str| (name.to_string(), "code".to_string());
     let now = owner.ok_get(&view).await;
-    assert_eq!(blocks(&now["map"]["blocks"]), [one("api")], "no manifest tells Java: its files do, under the project's name");
+    assert_eq!(blocks(&now["map"]["blocks"]), [one("api")], "a pom.xml that names nothing: the project's name, told by its Java");
     assert_eq!(now["map"]["blocks"][0]["languages"][0], json!({ "name": "Java", "files": 8, "color": "#b07219" }));
     let changes = format!("/api/v1/projects/{p}/merge_requests/1/blocks");
     assert_eq!(blocks(&owner.ok_get(&changes).await["changes"]["blocks_added"]), [one("mobile")], "the whole folder is its own");
