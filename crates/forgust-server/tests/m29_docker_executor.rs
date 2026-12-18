@@ -74,8 +74,7 @@ async fn only_job_log(srv: &TestServer, owner: &Client, project: i64) -> (String
         b.filter(|(_, s)| is_complete(s))
     })
     .await;
-    let log = owner.ok_get(&format!("/api/v1/projects/{project}/jobs/{id}/trace")).await;
-    (status, plain_log(log["content"].as_str().unwrap()))
+    (status, job_log(owner, project, id).await)
 }
 
 fn free_port() -> u16 {
@@ -954,12 +953,15 @@ fs.appendFileSync(process.env.GITHUB_ENV, 'FROM_NODE=yes\n');
 /// The real runner with its Docker executor and `node_dir`, if any,
 /// connected, its earlier Node volumes (another test's, of the same runner
 /// id) gone: stop it with the sender, then await the task.
+/// The runner of `runner_id`, its files in `dir`: on the host's network
+/// (jobs reach the test's server), or the engine's when not `host_network`.
 async fn start_runner(
     srv: &TestServer,
     runner_id: i64,
     token: &str,
     dir: &std::path::Path,
     node_dir: Option<&std::path::Path>,
+    host_network: bool,
 ) -> (tokio::sync::oneshot::Sender<()>, tokio::task::JoinHandle<anyhow::Result<()>>) {
     let (_, old) = engine(&["volume", "ls", "-q", "--filter", &format!("label=dev.forgust.node.runner={runner_id}")]).await;
     for v in old.lines().filter(|v| !v.is_empty()) {
@@ -970,7 +972,9 @@ async fn start_runner(
     let mut cfg = forgust_runner::register::register(&cfg_path, &srv.base, token, None).await.unwrap();
     cfg.docker.slots = 2;
     cfg.docker.agent = Some(agent);
-    cfg.docker.network_mode = Some(std::env::var("FORGUST_TEST_RUNNER_NETWORK").unwrap_or_else(|_| "host".into()));
+    if host_network {
+        cfg.docker.network_mode = Some(std::env::var("FORGUST_TEST_RUNNER_NETWORK").unwrap_or_else(|_| "host".into()));
+    }
     cfg.docker.pull_policy = PullPolicy::IfNotPresent;
     cfg.cache.dir = Some(dir.join("cache"));
     cfg.node_dir = node_dir.map(ToOwned::to_owned);
@@ -1027,7 +1031,7 @@ async fn javascript_actions_run_in_docker(pool: sqlx::PgPool) {
     let owner = srv.user("alice", false).await;
     let (project, runner_id, token) = project_runner(&owner, "docker").await;
     hello_action(&srv, &owner).await;
-    let (stop, runner) = start_runner(&srv, runner_id, &token, dir.path(), Some(&node_dir)).await;
+    let (stop, runner) = start_runner(&srv, runner_id, &token, dir.path(), Some(&node_dir), true).await;
 
     let git_image = env_or("FORGUST_TEST_GIT_IMAGE", "buildpack-deps:trixie-scm");
     let alpine = env_or("FORGUST_TEST_ALPINE_IMAGE", "alpine:3.22");
@@ -1099,7 +1103,7 @@ async fn the_node_volume_is_made_again_or_left_out(pool: sqlx::PgPool) {
     let owner = srv.user("alice", false).await;
     let (project, runner_id, token) = project_runner(&owner, "docker").await;
     hello_action(&srv, &owner).await;
-    let (stop, runner) = start_runner(&srv, runner_id, &token, dir.path(), Some(&node_dir)).await;
+    let (stop, runner) = start_runner(&srv, runner_id, &token, dir.path(), Some(&node_dir), true).await;
     let volume = format!("forgust-node-{runner_id}-{}", &node.digest[..16]);
 
     let git_image = env_or("FORGUST_TEST_GIT_IMAGE", "buildpack-deps:trixie-scm");
@@ -1179,7 +1183,7 @@ async fn docker_actions_run_beside_the_job(pool: sqlx::PgPool) {
     let owner = srv.user("alice", false).await;
     let (project, runner_id, token) = project_runner(&owner, "docker").await;
     let dir = tempfile::tempdir().unwrap();
-    let (stop, runner) = start_runner(&srv, runner_id, &token, dir.path(), None).await;
+    let (stop, runner) = start_runner(&srv, runner_id, &token, dir.path(), None, true).await;
 
     let (alpine, pinned, digest) = pinned_alpine().await;
     let workflow = format!(
@@ -1262,7 +1266,7 @@ async fn docker_actions_are_built_from_their_dockerfile(pool: sqlx::PgPool) {
     let owner = srv.user("alice", false).await;
     let (project, runner_id, token) = project_runner(&owner, "docker").await;
     let dir = tempfile::tempdir().unwrap();
-    let (stop, runner) = start_runner(&srv, runner_id, &token, dir.path(), None).await;
+    let (stop, runner) = start_runner(&srv, runner_id, &token, dir.path(), None, true).await;
     let (alpine, pinned, digest) = pinned_alpine().await;
     let git_image = env_or("FORGUST_TEST_GIT_IMAGE", "buildpack-deps:trixie-scm");
     let kept = format!("label=dev.forgust.action.runner={runner_id}");
@@ -1383,4 +1387,76 @@ jobs:
     stop.send(()).unwrap();
     tokio::time::timeout(Duration::from_secs(30), runner).await.unwrap().unwrap().unwrap();
     engine(&["rmi", "-f", images.trim()]).await;
+}
+
+/// A job's log, as the log view shows it.
+async fn job_log(owner: &Client, project: i64, job: i64) -> String {
+    let trace = owner.ok_get(&format!("/api/v1/projects/{project}/jobs/{job}/trace")).await;
+    plain_log(trace["content"].as_str().unwrap())
+}
+
+/// Jobs without services start in a container made ahead for their image:
+/// the first job of an image starts as before, the next in a warm one,
+/// which goes with it (its volumes too) and is made again; the runner's
+/// end removes them all.
+#[sqlx::test(migrator = "forgust_db::MIGRATOR")]
+async fn jobs_start_in_warm_containers(pool: sqlx::PgPool) {
+    if !enabled() || cli() == "podman" {
+        return;
+    }
+    let _turn = ENGINE.lock().await;
+    let srv = TestServer::start(pool).await;
+    let owner = srv.user("alice", false).await;
+    let (project, runner_id, token) = project_runner(&owner, "docker").await;
+    // the shared network: not the host's
+    let dir = tempfile::tempdir().unwrap();
+    let (stop, runner) = start_runner(&srv, runner_id, &token, dir.path(), None, false).await;
+
+    let image = env_or("FORGUST_TEST_SERVICE_IMAGE", "valkey/valkey:9.2.0-alpine");
+    let workflow = format!(
+        "on: push\ndefaults: {{ image: \"{image}\" }}\njobs:\n  t:\n    checkout: false\n    steps: [{{ run: echo ran in $(hostname) }}]\n"
+    );
+    let work = srv.work_dir("app");
+    must(git(&work, &["init", "-q", "-b", "main"]).await);
+    commit_file(&work, ".forgust/workflows/ci.yml", &workflow, "ci").await;
+    let url = srv.http_url("alice", "alice/app");
+    must(git(&work, &["push", "-q", &url, "main"]).await);
+    let first = pipeline_ended(&srv, project, 1, 1).await;
+    let log = job_log(&owner, project, first[0].id).await;
+    assert_eq!(first[0].status, "success", "{log}");
+    assert!(!log.contains("started ahead"), "{log}");
+    let warm = || async {
+        let ids = docker_ps("dev.forgust.warm").await;
+        (!ids.is_empty()).then_some(ids)
+    };
+    let made = eventually("a warm container", Duration::from_secs(60), warm).await;
+    assert_eq!(made.lines().count(), 1, "one job ran at once: one ahead");
+
+    commit_file(&work, "README", "2\n", "second").await;
+    must(git(&work, &["push", "-q", &url, "main"]).await);
+    let second = pipeline_ended(&srv, project, 2, 1).await;
+    let log = job_log(&owner, project, second[0].id).await;
+    assert_eq!(second[0].status, "success", "{log}");
+    assert!(log.contains("Using a container started ahead"), "{log}");
+    // the one it took is gone with it, and with its volumes; another waits
+    let main = format!("forgust-job-{}-main", second[0].id);
+    eventually("the job's container to go", Duration::from_secs(30), || async { (!engine(&["inspect", &main]).await.0).then_some(()) })
+        .await;
+    let again = eventually("another warm container", Duration::from_secs(60), || async {
+        warm().await.filter(|ids| !ids.lines().any(|id| made.contains(id)))
+    })
+    .await;
+    assert_eq!(again.lines().count(), 1, "{again}");
+    let volumes = || async { engine(&["volume", "ls", "-q", "--filter", "label=dev.forgust.warm"]).await.1 };
+    eventually("the taken container's volumes to go", Duration::from_secs(30), || async {
+        (volumes().await.lines().count() == 2).then_some(())
+    })
+    .await;
+
+    stop.send(()).unwrap();
+    tokio::time::timeout(Duration::from_secs(30), runner).await.unwrap().unwrap().unwrap();
+    let (_, left) = engine(&["ps", "-a", "--filter", "label=dev.forgust.warm", "--format", "{{.Names}} {{.Status}}"]).await;
+    assert_eq!(left, "", "the runner's end removes them");
+    assert_eq!(volumes().await, "");
+    let _ = engine(&["network", "rm", &format!("forgust-runner-{runner_id}-jobs")]).await;
 }

@@ -57,6 +57,11 @@ pub trait Executor: Send + Sync + 'static {
     }
     /// The server recorded `job`'s end: its pipeline has moved on.
     fn recorded(&self, _job: JobId) {}
+    /// The runner stops, its jobs ended: remove what was made ahead for
+    /// later jobs.
+    fn shutdown(&self) -> Pin<Box<dyn Future<Output = ()> + Send>> {
+        Box::pin(async {})
+    }
 }
 
 /// What a running job tells the connection.

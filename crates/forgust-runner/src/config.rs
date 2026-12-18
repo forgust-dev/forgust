@@ -105,6 +105,12 @@ pub struct Docker {
     /// Memory per job container, in MiB.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub memory_mb: Option<u64>,
+    /// Containers are made and started ahead for the images jobs used in
+    /// this many seconds (as many as ran at once, up to `slots`), so the
+    /// next jobs of those images start at once; 0 turns that off. Jobs
+    /// without services on the runner's shared network only.
+    #[serde(default = "default_warm_idle_secs")]
+    pub warm_idle_secs: u64,
 }
 
 impl Default for Docker {
@@ -117,6 +123,7 @@ impl Default for Docker {
             network_mode: None,
             cpus: None,
             memory_mb: None,
+            warm_idle_secs: default_warm_idle_secs(),
         }
     }
 }
@@ -131,6 +138,10 @@ pub enum PullPolicy {
     IfNotPresent,
     /// Never pull: images must be there already.
     Never,
+}
+
+fn default_warm_idle_secs() -> u64 {
+    600
 }
 
 fn default_slots() -> u32 {
@@ -188,7 +199,9 @@ mod tests {
         let loaded = Config::load(&path).unwrap();
         assert_eq!(loaded.key_file, dir.path().join("runner.key"));
         assert_eq!(loaded.cache.dir, Some(dir.path().join("cache")));
-        assert!(!std::fs::read_to_string(&path).unwrap().contains("[cache]"), "defaults aren't written");
+        let text = std::fs::read_to_string(&path).unwrap();
+        assert!(!text.contains("[cache]"), "defaults aren't written");
+        assert_eq!(loaded.docker.warm_idle_secs, 600);
         assert_eq!((loaded.runner_id, loaded.docker.slots), (4, 2));
     }
 
