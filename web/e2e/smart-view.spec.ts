@@ -768,12 +768,17 @@ test("what is broken: on its pipeline with who to ask, on the map and the Overvi
     await expect(where).toContainText("1 test failed in pipeline #1, its last run");
     await expect(where.getByRole("link", { name: "worker", exact: true })).toHaveAttribute("href", `${web}/-/smart_view?block=worker`);
     await expect(where.getByRole("link", { name: `Ask ${pat}` })).toBeVisible();
-    // and first of what it is made of, across, with who to ask: in place of the root's files
-    const made = page.getByRole("region", { name: "What it's made of" });
-    await expect(made.locator(".part-row.bad")).toContainText("worker1 test fails");
-    await expect(made.locator(".part-row.bad").getByRole("link", { name: `Ask ${pat}` })).toBeVisible();
-    await expect(made.locator(".part-row")).toHaveCount(2);
+    // the code's card shows the root's files, its main parts a click away: what is broken first,
+    // across, with who to ask; the choice is kept
+    const code = page.getByRole("region", { name: "Code" });
+    await expect(code.getByRole("radio", { name: "Files" })).toBeChecked();
+    await code.getByRole("radio", { name: "Main parts" }).click();
+    await expect(code.locator(".part-row.bad")).toContainText("worker1 test fails");
+    await expect(code.locator(".part-row.bad").getByRole("link", { name: `Ask ${pat}` })).toBeVisible();
+    await expect(code.locator(".part-row")).toHaveCount(2);
     expect(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth)).toBeLessThanOrEqual(0);
+    await page.reload();
+    await expect(code.getByRole("radio", { name: "Main parts" })).toBeChecked();
 
     // Pat knows that part: it comes first of what waits for them; nobody else is told
     const home = await asPat.newPage();
@@ -791,7 +796,8 @@ test("what is broken: on its pipeline with who to ask, on the map and the Overvi
     await api("post", `/projects/${project.id}/jobs/${jobs.worker}/retry`);
     await fake.finish(await fake.next(), "success");
     await expect(home.getByRole("region", { name: "What is broken" })).toHaveCount(0);
-    await expect(made.locator(".part-row.bad")).toHaveCount(0);
+    await expect(code.locator(".part-row.bad")).toHaveCount(0);
+    await expect(code.locator(".part-row")).toHaveCount(2);
   } finally {
     fake?.close();
     await asPat.close();

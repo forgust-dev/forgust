@@ -11,10 +11,10 @@ import { StatusBadge, StatusIcon } from "./project/ci/Status";
 import { DecisionRow } from "./project/decisions";
 import { ColumnChart, Distribution, Gantt, LineChart, Timeline, percent, span } from "../components/charts";
 import * as charts from "../components/charts";
-import { ActivityCard, InstallCard } from "./project/Overview";
+import { ActivityCard, CodeGlance, InstallCard } from "./project/Overview";
 import { BlockFaces, BlockName, ChipName } from "./project/blockMark";
 import { BrokenBand, BrokenCard, type Broken } from "./project/broken";
-import { PartCard, PartsCard, namer, shownParts, type BlocksNow } from "./project/parts";
+import { PartCard, namer, shownParts, type BlocksNow } from "./project/parts";
 import { FolderCard } from "./project/folderBlock";
 import { Ask, MapCard } from "./project/MrSmartCard";
 import { SmartLine, StillRead } from "./project/MrSmartLine";
@@ -158,6 +158,25 @@ const SHOP_NOW: BlocksNow = {
   changing: new Map([["api", [SHOP_MRS[1]]]]),
   open: SHOP_MRS,
 };
+/** The shop's root, as the Overview's code card lists it. */
+const SHOP_TREE: S["TreeResponse"] = {
+  commit: "4f2a9c1",
+  path: "",
+  last_commit: null,
+  entries: [
+    { id: "1", kind: "tree", name: "api", path: "api" },
+    { id: "2", kind: "tree", name: "web", path: "web" },
+    { id: "3", kind: "tree", name: "worker", path: "worker" },
+    { id: "4", kind: "blob", name: "compose.yml", path: "compose.yml" },
+    { id: "5", kind: "blob", name: "README.md", path: "README.md" },
+  ],
+};
+
+/** The Overview's code card with its switch, on the shop's main parts first. */
+function CodeCardDemo() {
+  const [shows, setShows] = useState<"files" | "parts">("parts");
+  return <CodeGlance web="#ui" gitRef="main" tree={SHOP_TREE} parts={{ told: SHOP_PARTS, blocks: SHOP_PART_BLOCKS, now: SHOP_NOW, waiting: false }} shows={shows} onShow={setShows} me="dave" />;
+}
 /** A merge request that takes a route away, drops a table, and ties a block to another one. */
 const MR_SMART = readSmart(
   { state: "opened", approvals: [], reviewers: [] },
@@ -517,7 +536,7 @@ export function UiKit() {
         </div>
       </Section>
 
-      <Section title="Blocks of the Smart View" description="A block, wherever a page names one: its logo and its name (BlockName), in a chip where it stands by itself (.block-chip), with the faces of who knows it (BlockFaces). A merge request's page draws what it changes and what that reaches (MapCard): amber may break, deletes or leaves no map, green comes, red goes, grey is fine. Over the Smart View it is one sentence (MrSays), whose chips say the same by their edge and choose their block. When a check sees nothing but the Smart View does, the merge box's ring is whole and amber (Ring, care). One that is broken now says by what, the same everywhere (project/broken.tsx): on the pipeline and the job that broke it, with who to ask (BrokenCard, its logo in a tile, BlockTile); across the card that is about it, in a band (BrokenBand). Elsewhere, a line where it helps: in the list of merge requests (SmartLine), in a diff, under what a file other blocks use loses (StillRead), at the end of a finding (BlockName and BlockFaces); beside the files, what a folder is (FolderCard). The main parts (project/parts.tsx), the biggest parts of the default branch: on the Smart View's first tab a card each (PartCard), who knows it on its edge, what goes on with it across its bottom, the loudest first (broken in red with who to ask, what a change may break in amber, who is changing it); on the Overview a row each (PartsCard), what is broken across and first.">
+      <Section title="Blocks of the Smart View" description="A block, wherever a page names one: its logo and its name (BlockName), in a chip where it stands by itself (.block-chip), with the faces of who knows it (BlockFaces). A merge request's page draws what it changes and what that reaches (MapCard): amber may break, deletes or leaves no map, green comes, red goes, grey is fine. Over the Smart View it is one sentence (MrSays), whose chips say the same by their edge and choose their block. When a check sees nothing but the Smart View does, the merge box's ring is whole and amber (Ring, care). One that is broken now says by what, the same everywhere (project/broken.tsx): on the pipeline and the job that broke it, with who to ask (BrokenCard, its logo in a tile, BlockTile); across the card that is about it, in a band (BrokenBand). Elsewhere, a line where it helps: in the list of merge requests (SmartLine), in a diff, under what a file other blocks use loses (StillRead), at the end of a finding (BlockName and BlockFaces); beside the files, what a folder is (FolderCard). The main parts (project/parts.tsx), the biggest parts of the default branch: on the Smart View's first tab a card each (PartCard), who knows it on its edge, what goes on with it across its bottom, the loudest first (broken in red with who to ask, what a change may break in amber, who is changing it); on the Overview, in the code's card a click away from the root's files (CodeGlance, Files | Main parts, kept per browser), a row each (PartRows), what is broken across and first.">
         <div className="ui-kit-rows">
           <div className="ui-kit-row">
             <BlockName b={SHOP_API} to="#ui" />
@@ -571,7 +590,7 @@ export function UiKit() {
               </div>
             </div>
           </div>
-          <PartsCard web="#ui" told={SHOP_PARTS} blocks={SHOP_PART_BLOCKS} now={SHOP_NOW} gitRef="main" me="dave" />
+          <CodeCardDemo />
           <div className="list rows">
             <div className="item">
               <StateMark look={mrLook("opened")} className="row-icon" />

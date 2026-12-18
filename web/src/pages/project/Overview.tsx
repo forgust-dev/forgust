@@ -7,6 +7,7 @@ import {
   BadgeAlert,
   BadgeCheck,
   Bot,
+  Boxes,
   Building2,
   CalendarDays,
   ChevronDown,
@@ -31,7 +32,7 @@ import {
 import { FileIcon } from "../../components/FileIcon";
 import { api, botName, bytes, encPath, filesLink, listAnd, plural, qs, refLink, refName, timeAgo, type S } from "../../api/client";
 import { AS_TYPED, Avatar, awaiting, Badge, CopyIcon, ErrorBox, Field, Spinner, StateBadge, Tile, useCopy } from "../../components/ui";
-import { Select } from "../../components/controls";
+import { Segmented, Select } from "../../components/controls";
 import { FormActions, FormDialog } from "../../components/FormDialog";
 import { day } from "../../components/numbers";
 import { chunk, useChunk } from "../../lazy";
@@ -39,6 +40,7 @@ import { useProjectEvents } from "../../shell/live";
 import { NotificationBell } from "../../components/Notifications";
 import { TONE_ICON } from "../../components/states";
 import { useSession } from "../../session";
+import { usePref } from "../../shell/theme";
 import { useToast } from "../../shell/toast";
 import { attentionQuery, keys } from "../../prefetch";
 import { StatusIcon, statusLabel } from "./ci/Status";
@@ -48,7 +50,7 @@ import { CloneMenu, ReadmeCard, useBranches, useReadme, useRootEntries } from ".
 import { daysUntil } from "../../dates";
 import { nextMilestone, progressOf, useMilestones } from "./Milestones";
 import { RecentBranchBanner, useOpenMrs } from "./MrStack";
-import { PartsCard, mainParts, partsToShow, useBlocksNow } from "./parts";
+import { PartRows, mainParts, partsToShow, useBlocksNow, type BlocksNow } from "./parts";
 import { DecisionCard, DecisionRow, useDeployDecision, useOpenFindings, useTriageDecision, useUnreleasedDecision, type Decision } from "./decisions";
 import { seesFindings } from "../../shell/navItems";
 import type { Ctx } from "./Project";
@@ -219,11 +221,16 @@ function CodeOverview({ ctx }: { ctx: Ctx }) {
   const install = useInstall(ctx);
   // the parts of the Smart View broken now: none while it is off
   const broken = useQuery(brokenNow(p.id));
-  // its main parts, in place of the root's folders when there are two or more, with what goes on
-  // in them now
+  // its main parts, beside the root's files in the code's card when there are two or more (the
+  // choice kept in this browser), and what goes on in them now: asked with them (a request or
+  // two), so that choosing them shows them at once
   const parts = useQuery({ ...mainParts(p.id), enabled: p.can_read_code });
   const made = partsToShow(parts.data?.parts) ? parts.data?.parts : undefined;
+  const [codeShows, showCode] = usePref<CodeShows>("overview.code", "files");
+  const onParts = !!made && codeShows === "parts";
   const going = useBlocksNow(ctx, !!made);
+  // the page waits for that on arrival, when the parts show; chosen later, the card does alone
+  const [shown, setShown] = useState<number>();
   const me = useSession().user?.username;
   const charts = useChunk(chartCode);
   // Activity draws a chart once the commits are counted (now or later), unless there are none
@@ -232,13 +239,14 @@ function CodeOverview({ ctx }: { ctx: Ctx }) {
   useRepoStats(p.id, ref);
   if (
     [branch, entries.resolved, entries.root, readme, releases, milestones, environments, pages, branches, open, contributors, install, broken, parts].some(awaiting) ||
-    going.waiting ||
+    (onParts && going.waiting && shown !== p.id) ||
     !pictures ||
     production.pending ||
     forYou.pending ||
     (charted && charts === undefined)
   )
     return <Spinner page />;
+  if (shown !== p.id) setShown(p.id);
   // the project's Pages site, once published
   const site = pages.data?.enabled && pages.data.deployment && siteOf(pages.data.url) ? pages.data : undefined;
   return (
@@ -246,10 +254,16 @@ function CodeOverview({ ctx }: { ctx: Ctx }) {
       <div className="repo-main stack">
         <RecentBranchBanner ctx={ctx} />
         <ForYou decisions={forYou.decisions} />
-        {made && parts.data ? (
-          <PartsCard web={ctx.web} told={made} blocks={parts.data.blocks} now={going.now} gitRef={ref} me={me} />
-        ) : (
-          !!entries.root.data?.entries.length && <CodeGlance ctx={ctx} gitRef={ref} tree={entries.root.data} />
+        {!!entries.root.data?.entries.length && (
+          <CodeGlance
+            web={ctx.web}
+            gitRef={ref}
+            tree={entries.root.data}
+            parts={made && parts.data ? { told: made, blocks: parts.data.blocks, now: going.now, waiting: going.waiting } : undefined}
+            shows={codeShows}
+            onShow={showCode}
+            me={me}
+          />
         )}
         {readme.data && <ReadmeCard ctx={ctx} gitRef={ref} readme={readme.data} />}
       </div>
@@ -281,60 +295,107 @@ function CodeOverview({ ctx }: { ctx: Ctx }) {
 /** The most entries the code at a glance lists before "+N more": the README stays in sight. */
 const GLANCE_ENTRIES = 10;
 
+type CodeShows = "files" | "parts";
+
+/** The main parts the code's card offers, with what goes on in them (`waiting`: not known yet). */
+type CardParts = { told: S["MapParts"]; blocks: S["MapBlock"][]; now: BlocksNow; waiting: boolean };
+
 /**
  * What the project looks like, at a glance: the folders and files at its root by name, each
  * opening in Files, in Files' order, ten at most and then how many more (one more is listed),
  * and its branch's last commit on one line. For whoever may read its code, a visitor of a public
- * project too; someone who sees the project but not its code has no Files.
+ * project too; someone who sees the project but not its code has no Files. When the Smart View
+ * has two or more main parts, "Files | Main parts" in its head shows those instead (`shows`), once
+ * what goes on in them is known: till then the files stay.
  */
-function CodeGlance({ ctx, gitRef, tree }: { ctx: Ctx; gitRef: string; tree: S["TreeResponse"] }) {
+export function CodeGlance({
+  web,
+  gitRef,
+  tree,
+  parts,
+  shows = "files",
+  onShow,
+  me,
+}: {
+  web: string;
+  gitRef: string;
+  tree: S["TreeResponse"];
+  parts?: CardParts;
+  shows?: CodeShows;
+  onShow?: (to: CodeShows) => void;
+  me?: string;
+}) {
   const c = tree.last_commit;
+  const onParts = !!parts && shows === "parts" && !parts.waiting;
   const shown = tree.entries.length > GLANCE_ENTRIES + 1 ? tree.entries.slice(0, GLANCE_ENTRIES) : tree.entries;
   const more = tree.entries.length - shown.length;
   return (
     <section className="card code-glance" aria-label="Code">
       <div className="card-head">
-        <Code2 size={15} className="muted" aria-hidden />
+        {onParts ? <Boxes size={15} className="muted" aria-hidden /> : <Code2 size={15} className="muted" aria-hidden />}
         <strong>Code</strong>
         <span className="ref-chip">{refName(gitRef)}</span>
-        <div className="spacer" />
-        <Link className="small code-glance-all" to={filesLink(ctx.web, gitRef)}>
-          Browse the files <ArrowRight size={13} aria-hidden />
-        </Link>
-      </div>
-      {c && (
-        <div className="code-glance-commit">
-          <Avatar name={c.author.name} username={c.author.username} title={c.author.name} />
-          <Link className="ellipsis" to={`${ctx.web}/-/commit/${c.id}`} title={c.subject}>
-            {c.subject}
-          </Link>
-          <span className="faint nowrap">{timeAgo(c.committer.time)}</span>
-        </div>
-      )}
-      <ul className="code-glance-list">
-        {shown.map((e) => (
-          <li key={e.path}>
-            {e.kind === "submodule" ? (
-              // another repository: named, not followed
-              <span>
-                <Folder size={14} aria-hidden /> <span className="ellipsis">{e.name}</span>
-              </span>
-            ) : (
-              <Link to={e.kind === "tree" ? filesLink(ctx.web, gitRef, e.path) : refLink(ctx.web, "blob", gitRef, e.path)}>
-                {e.kind === "tree" ? <Folder size={14} className="ic-folder" aria-hidden /> : <FileIcon name={e.name} size={14} />}
-                <span className="ellipsis">{e.name}</span>
-              </Link>
-            )}
-          </li>
-        ))}
-        {more > 0 && (
-          <li>
-            <Link className="code-glance-more" to={filesLink(ctx.web, gitRef)}>
-              +{more} more
-            </Link>
-          </li>
+        {parts && onShow && (
+          <Segmented<CodeShows>
+            label="What to show"
+            value={shows}
+            onChange={onShow}
+            options={[
+              { value: "files", label: "Files" },
+              { value: "parts", label: "Main parts" },
+            ]}
+          />
         )}
-      </ul>
+        <div className="spacer" />
+        {onParts ? (
+          <Link className="small code-glance-all" to={`${web}/-/smart_view`}>
+            Open the Smart View <ArrowRight size={13} aria-hidden />
+          </Link>
+        ) : (
+          <Link className="small code-glance-all" to={filesLink(web, gitRef)}>
+            Browse the files <ArrowRight size={13} aria-hidden />
+          </Link>
+        )}
+      </div>
+      {onParts ? (
+        <PartRows web={web} told={parts.told} blocks={parts.blocks} now={parts.now} gitRef={gitRef} me={me} />
+      ) : (
+        <>
+          {c && (
+            <div className="code-glance-commit">
+              <Avatar name={c.author.name} username={c.author.username} title={c.author.name} />
+              <Link className="ellipsis" to={`${web}/-/commit/${c.id}`} title={c.subject}>
+                {c.subject}
+              </Link>
+              <span className="faint nowrap">{timeAgo(c.committer.time)}</span>
+            </div>
+          )}
+          <ul className="code-glance-list">
+            {shown.map((e) => (
+              <li key={e.path}>
+                {e.kind === "submodule" ? (
+                  // another repository: named, not followed
+                  <span>
+                    <Folder size={14} aria-hidden /> <span className="ellipsis">{e.name}</span>
+                  </span>
+                ) : (
+                  <Link to={e.kind === "tree" ? filesLink(web, gitRef, e.path) : refLink(web, "blob", gitRef, e.path)}>
+                    {e.kind === "tree" ? <Folder size={14} className="ic-folder" aria-hidden /> : <FileIcon name={e.name} size={14} />}
+                    <span className="ellipsis">{e.name}</span>
+                  </Link>
+                )}
+              </li>
+            ))}
+            {more > 0 && (
+              <li>
+                <Link className="code-glance-more" to={filesLink(web, gitRef)}>
+                  +{more} more
+                </Link>
+              </li>
+            )}
+          </ul>
+        </>
+      )}
     </section>
   );
 }
