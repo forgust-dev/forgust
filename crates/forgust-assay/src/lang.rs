@@ -95,7 +95,7 @@ pub fn family(language: &str) -> Option<&str> {
         "C" | "C++" | "Cuda" | "QML" | "Assembly" => "C++",
         "Swift" | "Objective-C" | "Objective-C++" => "Swift",
         "Elixir" | "Erlang" | "Gleam" => "Elixir",
-        "Shell" | "Nix" | "HTML" | "CSS" | "SCSS" | "Less" | "TeX" | "SQL" | "HCL" | "Dockerfile" | "Makefile" | "Protocol Buffers" => {
+        "Shell" | "HTML" | "CSS" | "SCSS" | "Less" | "TeX" | "SQL" | "HCL" | "Dockerfile" | "Makefile" | "Protocol Buffers" => {
             return None;
         }
         other if is_prose(other) => return None,
@@ -111,7 +111,7 @@ pub fn is_prose(language: &str) -> bool {
 /// What a repository with no code of the [`family`] kinds is made of: scripts, pages, a document.
 pub fn plain(language: &'static str) -> Option<&'static str> {
     match language {
-        "Shell" | "Nix" | "TeX" => Some(language),
+        "Shell" | "TeX" => Some(language),
         "HTML" | "CSS" | "SCSS" | "Less" => Some("HTML"),
         _ => None,
     }

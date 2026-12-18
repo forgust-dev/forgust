@@ -13,20 +13,25 @@ use super::{Ctx, Draft, PLAIN_NAMES, dir_of, file_name, join, slug, telling};
 use crate::lang;
 use crate::model::{Block, Kind, Language, above, depth, holds};
 
-/// Folders beside the code, wherever they are: its tests, its samples, others' code.
+/// Folders of tests and what they read, wherever they are.
+#[rustfmt::skip]
+const TESTS: &[&str] = &[
+    "test", "tests", "testing", "testsuite", "testsuites", "unittest", "unittests", "spec", "specs", "e2e", "cypress", "playwright",
+    "__tests__", "__mocks__", "__snapshots__", "mocks", "fixture", "fixtures", "testdata", "testcases",
+];
+/// The other folders beside the code, wherever they are: its samples, others' code, what a tool
+/// writes.
 #[rustfmt::skip]
 const BESIDE: &[&str] = &[
-    "test", "tests", "testing", "testsuite", "testsuites", "unittest", "unittests", "spec", "specs", "e2e", "cypress", "playwright",
-    "__tests__", "__mocks__", "__snapshots__", "mocks", "fixture", "fixtures", "sample", "samples", "example", "examples", "bench",
-    "benches", "benchmark", "benchmarks", "vendor", "thirdparty", "third-party", "3rdparty", "external", "externals", "extern", "deps",
-    "pods", "carthage", "bower_components",
+    "sample", "samples", "example", "examples", "bench", "benches", "benchmark", "benchmarks", "vendor", "thirdparty", "third-party",
+    "3rdparty", "external", "externals", "extern", "deps", "pods", "carthage", "bower_components", "generated", "__generated__",
 ];
 /// Folders around the code, at the top of a project: its documents, its scripts, what packs and
 /// deploys it, what it is tried with.
 #[rustfmt::skip]
 const AROUND: &[&str] = &[
     "doc", "docs", "documentation", "script", "scripts", "tool", "tools", "hack", "dev", "ci", "contrib", "misc", "packaging", "build",
-    "dist", "out", "docker", "deploy", "deployment", "infra", "ops", "demo", "demos", "playground", "playgrounds", "tutorial",
+    "dist", "out", "docker", "deploy", "deployment", "infra", "ops", "nix", "demo", "demos", "playground", "playgrounds", "tutorial",
     "tutorials", "sandbox", "showcase", "storybook",
 ];
 /// Folders whose JavaScript a browser is sent as it is (libraries, what a build wrote), and of
@@ -102,7 +107,12 @@ fn place(folder: &str) -> Place {
 /// Whether a folder of this name is beside the code, wherever it is: tests, samples, others'
 /// code, a tool's own.
 pub(super) fn aside(seg: &str) -> bool {
-    seg.starts_with('.') || BESIDE.iter().any(|n| n.eq_ignore_ascii_case(seg)) || named_for_tests(seg)
+    of_tests(seg) || BESIDE.iter().any(|n| n.eq_ignore_ascii_case(seg))
+}
+
+/// Whether a folder of this name holds tests, or a tool's own files (a hidden one).
+fn of_tests(seg: &str) -> bool {
+    seg.starts_with('.') || TESTS.iter().any(|n| n.eq_ignore_ascii_case(seg)) || named_for_tests(seg)
 }
 
 /// Whether a folder is named for tests: `integration-tests`, `tests.unit`, `Shop.Tests`,
@@ -143,6 +153,8 @@ fn beside(name: &str) -> bool {
             "py" => matches!(stem, "setup" | "conftest" | "noxfile" | "fabfile" | "conanfile"),
             "swift" => stem == "package",
             "rb" => stem == "extconf",
+            // what builds the project with Nix, or sets up its shell
+            "nix" => matches!(stem, "flake" | "shell"),
             _ => false,
         }
 }
@@ -241,6 +253,16 @@ impl Folder {
 
     fn total(&self) -> usize {
         self.files.values().sum()
+    }
+
+    /// The files of `family` in the folder itself, not in the folders in it.
+    fn own_files(&self, family: Family) -> usize {
+        self.of(family) - self.folders.values().map(|f| f.of(family)).sum::<usize>()
+    }
+
+    /// The folder at this path, from this one.
+    fn get(&self, path: &str) -> Option<&Folder> {
+        path.split('/').filter(|s| !s.is_empty()).try_fold(self, |f, name| f.folders.get(name))
     }
 
     fn add(&mut self, path: &str, family: Family, n: usize) {
@@ -498,8 +520,9 @@ fn settle_home(cx: &Ctx, homes: &Homes, home: &Home, out: &mut Settled) {
     let apart = |f: Family| !own[f].is_empty() && !own[f].iter().any(|d| PLAIN_NAMES.contains(&file_name(d)));
 
     // whose the folder is: the language with the most code in it; but when that one has folders to
-    // itself (`app/javascript`), the one written around them (Ruby), if there is enough of it
-    let around = families[1..].iter().find(|(f, n)| {
+    // itself (`app/javascript`), the one written around them (Ruby), if there is enough of it. Not
+    // Nix: beside another language's code, it builds it
+    let around = families[1..].iter().filter(|(f, _)| *f != "Nix").find(|(f, n)| {
         let enough = match (package(f), package(first)) {
             (Some(_), _) => n * 10 >= here,
             (None, Some(_)) => n * 2 >= most,
@@ -510,16 +533,32 @@ fn settle_home(cx: &Ctx, homes: &Homes, home: &Home, out: &mut Settled) {
     let (owner, n) = around.filter(|_| apart(first)).copied().unwrap_or((first, most));
 
     // the others': a package keeps the folders its language has to itself; code with no package has
-    // a block when it has one, and is no detail
+    // a block in each, and is no detail
+    let kept = |f: Family, n: usize| match package(f) {
+        Some(_) => n >= FEW || n * 10 >= here,
+        None => n >= FEW && n * 10 >= here && apart(f),
+    };
+    // the folders of each language that makes a block, the folder's own included
+    let claimed: Vec<(Family, &str)> =
+        families.iter().filter(|(f, n)| *f == owner || kept(f, *n)).flat_map(|(f, _)| own[f].iter().map(|d| (*f, d.as_str()))).collect();
+    // another language's folder in the sources of one (`src/main/kotlin` in a folder of C++) is part of it
+    let within = |f: Family, dir: &str| {
+        claimed
+            .iter()
+            .any(|(g, c)| *g != f && dir.len() > c.len() && holds(c, dir) && dir[c.len()..].split('/').any(|s| PLAIN_NAMES.contains(&s)))
+    };
     let mut others = Vec::new();
     let found = out.found.len();
-    for (f, n) in families.iter().copied().filter(|(f, _)| *f != owner) {
+    for (f, _) in families.iter().copied().filter(|(f, n)| *f != owner && kept(f, *n)) {
         match (package(f), &own[f][..]) {
-            (Some(p), dirs @ [_, ..]) if n >= FEW || n * 10 >= here => {
+            (Some(p), dirs @ [_, ..]) => {
                 out.roots.push((p, dirs.iter().chain(&cx.drafts[p].manifests).cloned().collect()));
                 others.push(p);
             }
-            (None, [dir]) if n >= FEW && n * 10 >= here && apart(f) => out.found.push(block(cx, dir)),
+            (None, dirs) => {
+                let files = |dir: &str| home.code.get(from(&home.dir, dir)).map_or(0, |d| d.of(f));
+                out.found.extend(dirs.iter().filter(|d| files(d) >= FEW && !within(f, d)).map(|d| block(cx, d)));
+            }
             _ => {}
         }
     }
@@ -530,7 +569,7 @@ fn settle_home(cx: &Ctx, homes: &Homes, home: &Home, out: &mut Settled) {
         Some(p) => Some(cx.drafts[p].key.clone()),
         None => {
             let root = if top {
-                top_folder(cx, homes, n, &own[owner], alone)
+                top_folder(cx, homes, n, &own[owner], home.code.own_files(owner), alone)
             } else {
                 // too little code to say that the manifest is wrong
                 (packages.is_empty() || n >= FEW).then(|| home.dir.clone())
@@ -553,20 +592,25 @@ fn settle_home(cx: &Ctx, homes: &Homes, home: &Home, out: &mut Settled) {
 }
 
 /// The folder of the block for the `n` files of code at the top of a repository that no package
-/// holds, `own` being those they have to themselves, `alone` that no other code is there: none
-/// when they are a detail of it.
-fn top_folder(cx: &Ctx, homes: &Homes, n: usize, own: &[String], alone: bool) -> Option<String> {
-    // a few scripts in a set of data, or beside more pages than them
+/// holds, `own` being those they have to themselves, `at_top` how many are in the top folder
+/// itself, `alone` that no other code is there: none when they are a detail of it.
+fn top_folder(cx: &Ctx, homes: &Homes, n: usize, own: &[String], at_top: usize, alone: bool) -> Option<String> {
+    // a few scripts in a set of data (not that of their tests, nor the tools' files), or beside
+    // more pages than them
+    let rest = || cx.files.iter().filter(|f| !f.rsplit_once('/').is_some_and(|(dir, _)| dir.split('/').any(of_tests))).count();
     let pages = || cx.files.iter().filter(|f| lang::of(f) == Some("HTML")).count();
-    if n < 2 * FEW && n * 50 < cx.files.len() || n < FEW && pages() > n {
+    if n < 2 * FEW && n * 50 < rest() || n < FEW && pages() > n {
         return None;
     }
+    let whole = n * 5 >= homes.total;
     match own {
         _ if alone => Some(".".to_string()),
         // `src`, when it is most of what there is
         [dir] if (dir == "app" || PLAIN_NAMES.contains(&dir.as_str())) && n * 3 >= homes.total * 2 => Some(".".to_string()),
-        [dir] => (n >= FEW || n * 5 >= homes.total).then(|| dir.clone()),
-        _ => (n * 5 >= homes.total).then(|| ".".to_string()),
+        // the code at the top goes with its folder (`turbobench.c` beside `EC/`)
+        [_] if at_top > 0 && whole => Some(".".to_string()),
+        [dir] => (n >= FEW || whole).then(|| dir.clone()),
+        _ => whole.then(|| ".".to_string()),
     }
 }
 
@@ -600,7 +644,12 @@ fn of_anything(cx: &Ctx) -> Option<Draft> {
 impl Settled {
     fn apply(self, cx: &mut Ctx) {
         for (i, roots) in self.roots {
-            cx.drafts[i].roots = roots;
+            let d = &mut cx.drafts[i];
+            // a manifest at the top says what the repository is, not the folders its package keeps
+            if d.manifests.iter().any(|m| !m.contains('/')) {
+                d.description = None;
+            }
+            d.roots = roots;
         }
         let parts: HashMap<usize, String> = self.parts.into_iter().collect();
         let gone: HashSet<usize> = self.gone.into_iter().collect();
