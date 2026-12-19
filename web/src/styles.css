@@ -12769,6 +12769,33 @@ a.chart-timeline-mark:focus-visible {
 .smart-panel .smart-findings .smart-sub {
   white-space: nowrap;
 }
+/* its history: each change whole, a line for each thing it did, then whose it was and its map; the
+   one the map shows marked */
+.smart-panel .smart-told {
+  gap: 14px;
+}
+.smart-panel .smart-told li {
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 1px;
+  padding: 0;
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+  scroll-margin-top: 64px;
+}
+.smart-panel .smart-told .smart-sub {
+  margin-top: 1px;
+}
+.smart-panel .smart-told .smart-sub + * {
+  margin-top: 3px;
+}
+.smart-panel .smart-told li.current {
+  padding-left: 10px;
+  box-shadow: inset 2px 0 0 var(--accent);
+}
+.smart-panel .smart-told + .smart-go {
+  margin-top: 12px;
+}
 /* a job: its whole name, since a matrix's differ by their end, the rest at its first line */
 .smart-panel .smart-runs li {
   align-items: flex-start;
@@ -13975,6 +14002,26 @@ button.block-chip {
     opacity 200ms var(--ease-out),
     transform 200ms var(--ease-out);
 }
+/* the block chosen, whatever the step did to it: its tag says that */
+.smart-history .smart-card.selected {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 1px var(--accent), var(--shadow);
+}
+/* its history beside the map of that day, no taller than it needs: the map is what to look at */
+.smart-history .smart-panel > p {
+  margin: 0 0 14px;
+}
+@media (min-width: 901px) {
+  .smart-history .smart-frame > .smart-panel {
+    bottom: auto;
+    max-height: calc(100% - 24px);
+  }
+}
+@media (max-width: 900px) {
+  .smart-history .smart-panel {
+    max-height: 40vh;
+  }
+}
 .smart-history .smart-frame .react-flow__node.is-absent .smart-card {
   transform: scale(0.96);
 }
@@ -13991,6 +14038,11 @@ button.block-chip {
    the years or months below, the releases as ticks */
 .smart-history-bar .smart-timeline {
   flex: 1;
+  container-type: inline-size;
+}
+/* on a phone, at the end of the buttons' line */
+.smart-history-bar > .btn {
+  margin-left: auto;
 }
 .smart-timeline {
   display: flex;
@@ -14009,7 +14061,7 @@ button.block-chip {
 .smart-timeline-names > span,
 .smart-timeline-dates > span {
   position: absolute;
-  max-width: 160px;
+  max-width: min(160px, 15.5%);
   overflow: hidden;
   white-space: nowrap;
   text-overflow: ellipsis;
@@ -14079,10 +14131,13 @@ button.block-chip {
   transform: translate(-50%, -50%);
   pointer-events: none;
 }
-@media (max-width: 700px) {
+/* no room for the names */
+@container (max-width: 560px) {
   .smart-timeline-names {
     display: none;
   }
+}
+@media (max-width: 700px) {
   /* a line of its own, under the buttons */
   .smart-history-bar {
     flex-wrap: wrap;

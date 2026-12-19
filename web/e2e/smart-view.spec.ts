@@ -202,7 +202,7 @@ test("the Smart View maps the code into blocks and tells what each needs", async
     await expect(page.locator(".smart-history-chapter")).toContainText("init");
     await expect(page).toHaveURL(new RegExp(`[?&]history=${crates}`), { timeout: 5000 });
     await expect(page.getByRole("button", { name: "Play the history" })).toBeVisible();
-    await page.getByRole("button", { name: "Back to the map of now" }).click();
+    await page.getByRole("button", { name: "Back to now" }).click();
     await expect(page).not.toHaveURL(/history=/);
     // a first visit has missed nothing
     await expect(page.locator(".smart-visit")).toHaveCount(0);
@@ -277,12 +277,23 @@ test("the Smart View maps the code into blocks and tells what each needs", async
     // since when each link is there, and what the history tells of the block
     await expect(row(panel, "core")).toContainText(`since ${crates.slice(0, 7)}`);
     const told = panel.locator("section").filter({ has: page.getByRole("heading", { name: /^History/ }) });
-    await expect(told).toContainText("Added · Now uses core");
+    await expect(told.getByText("Added", { exact: true })).toBeVisible();
+    await expect(told.getByText("Now uses core", { exact: true })).toBeVisible();
     await expect(told.getByRole("link", { name: "Add the crates" })).toHaveAttribute("href", `${web}/-/commit/${crates}`);
-    // and opens the map as it was then
-    await told.getByRole("button", { name: /^See the map on / }).click();
+    // and opens the map of that day, where its history stays beside the map, to go from a day to
+    // another (a phone has the words alone)
+    await told.getByRole("button", { name: isMobile(page) ? /^All that changed on / : /^See the map on / }).click();
     await expect(page).toHaveURL(new RegExp(`[?&]history=${crates}`));
-    await page.getByRole("button", { name: "Back to the map of now" }).click();
+    if (!isMobile(page)) {
+      const then = page.getByRole("complementary", { name: "api, history" });
+      await expect(then).toContainText("The map shows this day");
+      await expect(card("api")).toHaveAttribute("aria-pressed", "true");
+      await page.getByRole("button", { name: "The change before" }).click();
+      await expect(then).toContainText("It was not there on");
+      await then.getByRole("button", { name: /^See the map on / }).click();
+      await expect(page).toHaveURL(new RegExp(`[?&]history=${crates}`));
+    }
+    await page.getByRole("button", { name: "Back to now" }).click();
     await expect(page.getByRole("complementary", { name: "api, details" })).toBeVisible();
 
     // from one block to the next: the image, and who made it
@@ -335,7 +346,15 @@ test("the Smart View maps the code into blocks and tells what each needs", async
     await page.getByRole("button", { name: "The change before" }).click();
     await expect(page).toHaveURL(new RegExp(`[?&]history=${first}`));
     await expect(chapterNow).toContainText("The first map: 3 blocks and 2 links.");
-    await page.getByRole("button", { name: "Back to the map of now" }).click();
+    // a block chosen there: its history, the map still of then
+    if (!isMobile(page)) {
+      await card("image").click();
+      await expect(page.getByRole("complementary", { name: "image, history" })).toBeVisible();
+      await expect(page).toHaveURL(new RegExp(`[?&]history=${first}`));
+      await page.keyboard.press("Escape");
+      await expect(page.locator(".smart-panel")).toHaveCount(0);
+    }
+    await page.getByRole("button", { name: "Back to now" }).click();
     await expect(page).not.toHaveURL(/history=/);
 
     // a visit after a commit not seen yet: said, and what it brought marked on the map
