@@ -217,7 +217,7 @@ pub async fn builtin_job_variables(
                 .ok_or_else(|| anyhow::anyhow!("a Renovate job not run by the project's Renovate bot"))?;
             crate::services::renovate::job_variables(state, project, settings.as_ref(), bot, timeout_secs).await
         }
-        crate::services::ai_review::SOURCE => crate::services::ai_review::job_variables(state, project, user).await,
+        crate::services::ai_review::SOURCE => crate::services::ai_review::job_variables(state, project, pipeline.id, user).await,
         _ => Ok(Vec::new()),
     }
 }

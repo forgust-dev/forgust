@@ -307,7 +307,7 @@ pub async fn add_note(state: &AppState, principal: &Principal, p: &Project, issu
     });
     super::webhooks::emit_members_only(state, p, "note", internal || issue.confidential, payload).await;
     // `/label ~bug`, `/close`: the bot's to carry out
-    super::bot::on_note(state, principal, p, super::bot::Target::Issue(issue), body, internal).await;
+    super::bot::on_note(state, principal, p, super::bot::Target::Issue(issue), None, body, internal).await;
     Ok(id)
 }
 

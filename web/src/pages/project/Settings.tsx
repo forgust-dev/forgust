@@ -175,7 +175,7 @@ function AutomationSettings({ ctx }: { ctx: Ctx }) {
       <Section
         id="bot"
         title="Forgust bot"
-        description="Commands written in comments, such as /label ~bug, /assign @alice or /merge, carried out by a bot that joins the project as a Developer."
+        description="Commands written in comments, such as /label ~bug, /assign @alice or /merge, carried out by a bot that joins the project as a Developer. On unless the project turns it off."
       >
         <Bot ctx={ctx} />
       </Section>
@@ -257,7 +257,7 @@ function BotForm({ ctx, initial, onSaved }: { ctx: Ctx; initial: S["BotStatus"];
             </div>
           )}
           <p className="small muted" style={{ margin: 0 }}>
-            <code>@{initial.username}</code> is a member of the project. A command is a line of a comment on an issue or a merge request:{" "}
+            <code>@{initial.username}</code> joins the project the first time it carries one out. A command is a line of a comment on an issue or a merge request:{" "}
             {initial.commands.map((c, i) => (
               <span key={c}>
                 {i > 0 && ", "}
@@ -322,7 +322,8 @@ function AiReviewForm({ ctx, initial, onSaved }: { ctx: Ctx; initial: S["AiRevie
             (model <code>{initial.model}</code>)
           </>
         )}
-        . A <code>.forgust/review.md</code> on the target branch adds the project&apos;s own guidelines.
+        . A <code>.forgust/ai.toml</code> on the target branch sets the project&apos;s instructions and language for{" "}
+        <code>/review</code>, <code>/describe</code> and <code>/ask</code>.
       </p>
     </div>
   );

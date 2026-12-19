@@ -86,9 +86,9 @@ impl Default for SecurityScanningConfig {
     }
 }
 
-/// The Forgust bot (ADR-0026, `[bot]`): projects turn it on and it carries
-/// out the commands people write in comments. It runs in the server: no
-/// runner, no image.
+/// The Forgust bot (ADR-0026, `[bot]`): on in every project that does not
+/// turn it off, it carries out the commands people write in comments. It
+/// runs in the server: no runner, no image.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(default)]
 pub struct BotConfig {
@@ -218,7 +218,7 @@ pub struct AiReviewConfig {
     /// Line comments one review may post.
     pub max_comments: u32,
     /// The reviewer's own options, given to the job as `AI_REVIEW_<NAME>`
-    /// (`MAX_DIFF_BYTES`, `TEMPERATURE`...: see the reviewer's README). Not
+    /// (`CONTEXT_TOKENS`, `EXTRA_BODY`...: see the reviewer's README). Not
     /// masked: no secrets.
     pub options: BTreeMap<String, String>,
     /// Options that are secrets (a second key, cloud credentials): masked.

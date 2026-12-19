@@ -813,8 +813,8 @@ function AiReviewSections({ s }: { s: S["AdminAiReviewStatus"] }) {
             label="Reviewer options"
             hint={
               <>
-                One NAME=value per line, given to the job as AI_REVIEW_NAME and shown in its variables: no secrets. For example MAX_DIFF_BYTES (changes per model
-                request: fit the model&apos;s context) or TEMPERATURE; the{" "}
+                One NAME=value per line, given to the job as AI_REVIEW_NAME and shown in its variables: no secrets. For example CONTEXT_TOKENS (the model&apos;s
+                context, in tokens) or TEMPERATURE; the{" "}
                 <a href="https://github.com/forgust-dev/forgust/tree/main/crates/forgust-reviewer#variables" target="_blank" rel="noreferrer">
                   reviewer&apos;s README
                 </a>{" "}
@@ -822,7 +822,7 @@ function AiReviewSections({ s }: { s: S["AdminAiReviewStatus"] }) {
               </>
             }
           >
-            <textarea className="mono" rows={3} value={rv.options} placeholder="MAX_DIFF_BYTES=200000" onChange={(e) => reviewer.set({ ...rv, options: e.target.value })} />
+            <textarea className="mono" rows={3} value={rv.options} placeholder="CONTEXT_TOKENS=32768" onChange={(e) => reviewer.set({ ...rv, options: e.target.value })} />
           </Field>
           <Field
             label="Secret options"

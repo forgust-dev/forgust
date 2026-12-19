@@ -10,7 +10,7 @@ import { StateMark, StateOf, issueLook, mrLook } from "../../components/states";
 import { EditLabelsButton, LabelList, LabelPicker, MilestoneChip, SystemText, useLabels } from "../../components/labels";
 import { EditPeopleButton, PeopleAvatars, PeopleList, PeoplePicker, ReviewerList } from "../../components/people";
 import { Popover, Segmented, Select, Switch } from "../../components/controls";
-import { ArrowRight, Check, CheckCircle2, ChevronDown, ChevronRight, Circle, CircleAlert, Clock3, FileDiff, GitBranch, MessageSquare, FileWarning, PanelRightClose, PanelRightOpen, Pencil, XCircle } from "lucide-react";
+import { ArrowRight, Check, CheckCircle2, ChevronDown, ChevronRight, Circle, CircleAlert, Clock3, FileDiff, FileText, GitBranch, MessageSquare, FileWarning, PanelRightClose, PanelRightOpen, Pencil, XCircle } from "lucide-react";
 import { attentionQuery, fetchers, keys, usePrefetch } from "../../prefetch";
 import { Lasted, StatusIcon, isActive, statusLabel } from "./ci/Status";
 import { isSystemPipeline, pipelineQuery, usePipeline } from "./ci/Pipelines";
@@ -552,7 +552,6 @@ function MrAside({ ctx, m, card }: { ctx: Ctx; m: S["MrDetail"]; card: ReactNode
             {m.can_approve && <RequestChanges onSubmit={async (body) => void (await act(() => api.post(`${path}/request_changes`, { body }), "Changes requested"))} />}
           </div>
         </div>
-        <AiReviewFact ctx={ctx} m={m} />
         <div className="fact">
           <span className="fact-label">Assignees</span>
           <div className="fact-value column">
@@ -661,56 +660,41 @@ function MrAside({ ctx, m, card }: { ctx: Ctx; m: S["MrDetail"]; card: ReactNode
   );
 }
 
-const AI_REVIEW_STATE: Record<string, string> = {
-  pending: "Reviewing…",
-  outdated: "Reviewed an older version",
-  failed: "Failed",
-};
-
-/** AI review: the latest review of this merge request, and asking for one. */
-function AiReviewFact({ ctx, m }: { ctx: Ctx; m: S["MrDetail"] }) {
+/** Under the AI's comment that holds `/describe`'s suggestion: Apply, for
+ *  whoever may edit the merge request, once; then who applied it. */
+function AiDescriptionApply({ ctx, m, noteId }: { ctx: Ctx; m: S["MrDetail"]; noteId: number }) {
   const qc = useQueryClient();
+  const confirm = useConfirm();
   const path = `/projects/${ctx.p.id}/merge_requests/${m.iid}/ai_review`;
-  const key = ["mr", ctx.p.id, m.iid, "ai_review"];
-  const q = useQuery({
-    queryKey: key,
-    queryFn: () => api.get<S["AiReviewStatus"]>(path),
-    // the run's end also comes as a merge request event; this covers a missed one
-    refetchInterval: (query) => (query.state.data?.latest?.state === "pending" ? 15_000 : false),
-  });
-  const act = useAct(() => qc.invalidateQueries({ queryKey: key }));
-  const s = q.data;
-  if (!s || (!s.available && !s.latest)) return null;
-  const r = s.latest;
-  const pending = r?.state === "pending";
-  // each line comment opens a thread (the summary is always posted)
-  const threads = (n: number) => (n > 0 ? `${n} thread${n === 1 ? "" : "s"}` : r?.incremental ? "No new threads" : "No threads, summary only");
-  const label = !r
-    ? "Not reviewed yet"
-    : r.state === "posted"
-      ? `${threads(r.comments_posted)}${r.current ? "" : " on an older version"}`
-      : (AI_REVIEW_STATE[r.state] ?? r.state);
-  return (
-    <div className="fact">
-      <span className="fact-label">AI review</span>
-      <div className="fact-value column">
-        <span className={r?.state === "failed" ? "small" : "small muted"}>
-          {r ? <Link to={`${ctx.web}/-/pipelines/${r.pipeline_iid}`}>{label}</Link> : label}
-          {r?.finished_at && ` · ${timeAgo(r.finished_at)}`}
-        </span>
-        {r?.state === "failed" && r.error && <span className="small faint">{r.error}</span>}
-        {s.can_request && (
-          <button
-            className="btn small"
-            disabled={pending}
-            title={s.endpoint ? `Sends the changes to ${s.endpoint}` : undefined}
-            onClick={() => act(() => api.post(path), "AI review requested")}
-          >
-            {!r || r.state === "failed" ? "Request AI review" : r.current ? "Review again" : "Review new changes"}
-          </button>
-        )}
+  // one request for every comment of the page (the same key)
+  const q = useQuery({ queryKey: ["mr", ctx.p.id, m.iid, "ai_review"], queryFn: () => api.get<S["AiReviewStatus"]>(path) });
+  // the merge request's title and description change too
+  const act = useAct(() => qc.invalidateQueries({ queryKey: ["mr", ctx.p.id, m.iid] }));
+  const d = q.data?.describe;
+  if (!d || d.note_id !== noteId) return null;
+  if (d.applied) {
+    return (
+      <div className="suggestion-state small">
+        <Check size={13} /> Description applied
       </div>
-    </div>
+    );
+  }
+  if (!d.can_apply || !d.title) return null;
+  const title = d.title;
+  return (
+    <button
+      className="btn small primary suggestion-apply"
+      onClick={async () => {
+        const ok = await confirm({
+          title: "Apply the suggested description?",
+          body: <>The title becomes “{title}”, and the AI&apos;s description replaces the current one. The suggestion stays in this comment.</>,
+          action: "Apply",
+        });
+        if (ok) await act(() => api.post(`${path}/description`), "Description applied");
+      }}
+    >
+      <FileText size={14} /> Apply description
+    </button>
   );
 }
 
@@ -1224,6 +1208,7 @@ function Thread({ ctx, m, root, replies, boxed }: { ctx: Ctx; m: S["MrDetail"]; 
               </div>
               <Markdown className="markdown" html={n.body_html} />
               <ReactionBar base={path} noteId={n.id} />
+              {n.author_bot && <AiDescriptionApply ctx={ctx} m={m} noteId={n.id} />}
               {hasSuggestion(n.body) &&
                 (n.suggestion_applied_sha ? (
                   <div className="suggestion-state small">

@@ -1,25 +1,21 @@
 import { test, expect, freshProject } from "./fixtures";
 
-// A Maintainer turns the Forgust bot on; it joins the project and carries out
-// the commands written in comments, answering what it cannot do.
+// The Forgust bot is on in a new project: it joins the project when it carries
+// out the commands written in comments, answering what it cannot do, until a
+// Maintainer turns it off.
 
-test("forgust bot: turn on, a command in a comment, turn off", async ({ page }) => {
+test("forgust bot: on, a command in a comment, turn off", async ({ page }) => {
   const { web, api, project, remove } = await freshProject(page, "bot", { "README.md": "# Bot\n" });
   try {
     await page.goto(`${web}/-/settings/automation`);
     const section = page.locator("section.settings-section", { has: page.getByRole("heading", { name: "Forgust bot" }) });
-    // a switch: saved on flip, and what the bot does shows once it is on
+    // on in a project that never chose, and what it does shows
     const toggle = section.getByRole("switch", { name: /commands written in comments/ });
-    await expect(section.getByText("It asks nobody to review yet.")).toHaveCount(0);
-    await toggle.click();
-    await expect(section.getByRole("status")).toHaveText("Saved");
     await expect(toggle).toBeChecked();
-    await expect(section.getByText("is a member of the project")).toBeVisible();
+    await expect(section.getByText("joins the project the first time it carries one out")).toBeVisible();
     // no `[labels]` rules in the repository yet
     await expect(section.getByText("It labels no merge request yet.")).toBeVisible();
     await expect(section.getByText("It asks nobody to review yet.")).toBeVisible();
-    await page.goto(`${web}/-/members`);
-    await expect(page.getByText("forgust-bot").first()).toBeVisible();
 
     await api("post", `/projects/${project.id}/labels`, { name: "bug" });
     const issue = await api("post", `/projects/${project.id}/issues`, { title: "It crashes", description: "" });
@@ -51,6 +47,9 @@ test("forgust bot: turn on, a command in a comment, turn off", async ({ page }) 
     // done by the bot, and what it could not do is answered
     await expect(page.getByRole("complementary", { name: "Issue details" }).locator(".label-chip", { hasText: "bug" })).toBeVisible();
     await expect(page.locator(".thread.plain", { hasText: "there is no such command" })).toBeVisible();
+    // it joined to do so
+    await page.goto(`${web}/-/members`);
+    await expect(page.getByText("forgust-bot").first()).toBeVisible();
 
     await page.goto(`${web}/-/settings/automation`);
     await toggle.click();

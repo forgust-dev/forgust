@@ -1,11 +1,12 @@
-//! The Forgust bot (ADR-0026): which projects turned it on, the groups'
+//! The Forgust bot (ADR-0026): which projects turned it on or off (on when
+//! they never chose), the groups'
 //! defaults, and the merge requests it holds.
 
 use sqlx::PgExecutor;
 
 use crate::Result;
 
-/// The project's choice (None: it never chose).
+/// The project's choice (None: it never chose, and the bot is on).
 pub async fn enabled(e: impl PgExecutor<'_>, project_id: i64) -> Result<Option<bool>> {
     sqlx::query_scalar!("SELECT enabled FROM bot_settings WHERE project_id = $1", project_id).fetch_optional(e).await
 }

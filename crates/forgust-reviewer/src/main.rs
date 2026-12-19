@@ -6,6 +6,5 @@ fn main() {
         println!("forgust-review {}", env!("CARGO_PKG_VERSION"));
         return;
     }
-    let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().expect("a runtime");
-    std::process::exit(rt.block_on(forgust_reviewer::run_from_env()));
+    std::process::exit(forgust_reviewer::run_from_env());
 }
