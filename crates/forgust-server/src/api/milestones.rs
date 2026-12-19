@@ -4,7 +4,8 @@ use axum::Json;
 use axum::extract::{Path, Query, State};
 use axum::http::StatusCode;
 use forgust_db::milestones::Milestone;
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
+use utoipa::ToSchema;
 
 use super::project_for;
 use crate::auth::authz::ProjectAction;
@@ -37,11 +38,24 @@ pub async fn list(
     Ok(Json(forgust_db::milestones::list(&state.db, p.id, st, &forgust_db::like_escape(q.search.trim()), v.search_viewer()).await?))
 }
 
-/// One milestone of a project.
-#[utoipa::path(get, path = "/api/v1/projects/{id}/milestones/{milestone_id}", responses((status = 200, body = Milestone)), tag = "issues")]
-pub async fn show(State(state): State<AppState>, Viewer(v): Viewer, Path((id, mid)): Path<(String, i64)>) -> ApiResult<Json<Milestone>> {
+#[derive(Serialize, ToSchema)]
+pub struct MilestoneDetail {
+    #[serde(flatten)]
+    pub milestone: Milestone,
+    pub description_html: String,
+}
+
+/// One milestone of a project, its description rendered too.
+#[utoipa::path(get, path = "/api/v1/projects/{id}/milestones/{milestone_id}", responses((status = 200, body = MilestoneDetail)), tag = "issues")]
+pub async fn show(
+    State(state): State<AppState>,
+    Viewer(v): Viewer,
+    Path((id, mid)): Path<(String, i64)>,
+) -> ApiResult<Json<MilestoneDetail>> {
     let p = project_for(&state, &v, &id, ProjectAction::Read).await?;
-    Ok(Json(svc::find(&state, &v, &p, mid).await?))
+    let milestone = svc::find(&state, &v, &p, mid).await?;
+    let description_html = super::issues::render_for(&state, &v, &p, &[&milestone.description]).await.pop().unwrap_or_default();
+    Ok(Json(MilestoneDetail { milestone, description_html }))
 }
 
 /// Create a milestone (Developers and above).

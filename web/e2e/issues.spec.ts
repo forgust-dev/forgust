@@ -79,6 +79,18 @@ test("milestones: create, plan an issue with a due date, follow progress, close"
   await expect(page.getByRole("button", { name: "Reopen milestone" })).toBeVisible();
 });
 
+test("a milestone's page reads its description as Markdown", async ({ page }) => {
+  await page.goto(`${P}/-/milestones/new`);
+  await page.getByLabel("Title").fill(`D ${Date.now() % 100000}`);
+  await page.getByRole("textbox", { name: "Description" }).fill("All in **one** go.");
+  await page.getByRole("button", { name: "Create milestone" }).click();
+  await expect(page.locator(".markdown strong", { hasText: "one" })).toBeVisible();
+  // and still does once closed
+  await page.getByRole("button", { name: "Close milestone" }).click();
+  await expect(page.getByRole("button", { name: "Reopen milestone" })).toBeVisible();
+  await expect(page.locator(".markdown strong", { hasText: "one" })).toBeVisible();
+});
+
 test("react to an issue and to a comment", async ({ page }) => {
   await page.goto(`${P}/-/issues/new`);
   await page.getByLabel("Title").fill(`React ${Date.now()}`);

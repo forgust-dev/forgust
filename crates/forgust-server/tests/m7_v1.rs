@@ -376,7 +376,7 @@ async fn milestones_and_due_dates(pool: sqlx::PgPool) {
     let issues = format!("/api/v1/projects/{proj}/issues");
 
     assert_eq!(rep.post(&ms, json!({ "title": "v1" })).await.0, 403);
-    let v1 = dev.ok_post(&ms, json!({ "title": "v1", "due_date": "2030-01-31", "description": "First" })).await;
+    let v1 = dev.ok_post(&ms, json!({ "title": "v1", "due_date": "2030-01-31", "description": "**First**, with #1" })).await;
     assert_eq!(v1["state"], "active");
     assert_eq!(v1["iid"], 1);
     assert_eq!(dev.post(&ms, json!({ "title": "v1" })).await.0, 409);
@@ -408,6 +408,9 @@ async fn milestones_and_due_dates(pool: sqlx::PgPool) {
     dev.put(&format!("{issues}/1"), json!({ "state_event": "close" })).await;
     let shown = rep.ok_get(&format!("{ms}/{v1id}")).await;
     assert_eq!((shown["open_issues"].as_i64(), shown["closed_issues"].as_i64()), (Some(0), Some(1)));
+    // its description as it is read, its references as links
+    let html = shown["description_html"].as_str().unwrap();
+    assert!(html.contains("<strong>First</strong>") && html.contains("/-/issues/1\""), "{html}");
 
     // on merge requests
     must(git(&work, &["checkout", "-q", "-B", "topic", "main"]).await);

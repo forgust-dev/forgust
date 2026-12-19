@@ -12,6 +12,7 @@ import { DateField } from "../../components/DateField";
 import { useToast } from "../../shell/toast";
 import { useConfirm } from "../../shell/dialog";
 import type { Ctx } from "./Project";
+import { Markdown } from "../../components/Markdown";
 import { StateMark, mrLook } from "../../components/states";
 import { usePageTitle } from "../../shell/title";
 
@@ -275,7 +276,7 @@ export function MilestonePage({ ctx, id }: { ctx: Ctx; id: number }) {
   const toast = useToast();
   const confirm = useConfirm();
   const path = `/projects/${ctx.p.id}/milestones/${id}`;
-  const q = useQuery({ queryKey: ["milestone", ctx.p.id, id], queryFn: () => api.get<M>(path) });
+  const q = useQuery({ queryKey: ["milestone", ctx.p.id, id], queryFn: () => api.get<S["MilestoneDetail"]>(path) });
   usePageTitle(q.data && `${q.data.title} · Milestone`);
   const issues = useQuery({
     queryKey: ["issues", ctx.p.id, "milestone", id, q.data?.title],
@@ -352,7 +353,7 @@ export function MilestonePage({ ctx, id }: { ctx: Ctx; id: number }) {
           </ListHead>
           <MilestoneDecision ctx={ctx} m={m} onClose={() => setState("closed")} />
           <Progress m={m} />
-          {m.description && <p style={{ whiteSpace: "pre-wrap" }}>{m.description}</p>}
+          {m.description && <Markdown className="markdown" html={m.description_html} />}
           <section className="stack" style={{ gap: 8 }} aria-label="Issues">
             <h2 className="section-title">Issues · {m.open_issues + m.closed_issues}</h2>
             <Q q={issues}>

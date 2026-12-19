@@ -6072,14 +6072,14 @@
         "tags": [
           "issues"
         ],
-        "summary": "One milestone of a project.",
+        "summary": "One milestone of a project, its description rendered too.",
         "operationId": "show",
         "responses": {
           "200": {
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/Milestone"
+                  "$ref": "#/components/schemas/MilestoneDetail"
                 }
               }
             }
@@ -20392,6 +20392,24 @@
             ]
           }
         }
+      },
+      "MilestoneDetail": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/Milestone"
+          },
+          {
+            "type": "object",
+            "required": [
+              "description_html"
+            ],
+            "properties": {
+              "description_html": {
+                "type": "string"
+              }
+            }
+          }
+        ]
       },
       "Mirror": {
         "type": "object",
