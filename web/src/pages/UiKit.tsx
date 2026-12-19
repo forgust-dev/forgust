@@ -947,7 +947,7 @@ function SettingsDemo() {
       </ListSection>
       <Section
         title="Settings: a window in steps"
-        description="For what takes more than a form: a runner, whose command is pasted elsewhere. The steps are named from the first (Steps): those done in green, the one it is at in the text's color. One that waits for something says so, and the window goes on by itself when it comes."
+        description="For what takes more than a form: a runner, whose command is pasted elsewhere, or an authenticator app. The steps are named from the first (Steps): those done in green, the one it is at in the text's color. One that waits for something says so, and the window goes on by itself when it comes."
       >
         <Steps names={["Settings", "The machine", "Connected"]} at={1} />
         <div className="alert muted">

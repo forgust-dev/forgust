@@ -11440,15 +11440,85 @@ a.chart-timeline-mark:focus-visible {
   }
 }
 
-/* recovery codes, shown once: two columns to copy by hand */
+/* recovery codes, shown once: two columns to copy by hand, one on a phone */
 .recovery-codes {
   margin: 0;
   padding: 10px 12px;
   columns: 2;
   column-gap: 24px;
-  background: var(--bg);
+  border: 1px solid var(--border);
   border-radius: 6px;
+  background: var(--bg-subtle);
   user-select: all;
+}
+/* the authenticator app's key: a QR code, black on white in both themes, beside it the key to type */
+.scan {
+  display: flex;
+  align-items: center;
+  gap: 20px;
+}
+.qr {
+  flex: none;
+  box-sizing: border-box;
+  width: 182px;
+  height: 182px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: #fff;
+  fill: #000;
+}
+.scan-words {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 10px;
+  min-width: 0;
+}
+.scan-words p {
+  margin: 0;
+}
+.scan-phone,
+.scan-open {
+  display: none;
+}
+.scan-open {
+  align-self: flex-start;
+}
+/* four groups of four, twice */
+.scan-key {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 4px;
+}
+.scan-key code {
+  width: 20ch;
+  font-size: 13px;
+  line-height: 1.5;
+}
+.six {
+  width: 160px;
+  font-family: var(--mono);
+  font-size: 18px;
+  letter-spacing: 0.24em;
+}
+/* the app may be on this very device: opened there; on a phone, nothing to scan */
+@media (max-width: 600px), (pointer: coarse) {
+  .scan-open {
+    display: inline-flex;
+  }
+}
+@media (max-width: 600px) {
+  .qr,
+  .scan-code {
+    display: none;
+  }
+  .scan-phone {
+    display: inline;
+  }
+  .recovery-codes {
+    columns: 1;
+  }
 }
 
 /* security keys, passkeys, personal access tokens and runners: actions wrap below the name on narrow screens */

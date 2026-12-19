@@ -1,12 +1,13 @@
-import { useState, type FormEvent, type ReactNode } from "react";
+import { useMemo, useState, type FormEvent, type ReactNode } from "react";
 import { Route, Routes, useLocation, useSearchParams } from "react-router-dom";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api, enc, timeAgo, timeUntil, type S } from "../api/client";
 import { useSession } from "../session";
-import { Avatar, Badge, Card, CopyLabel, ErrorBox, Field, ListHead, NewSecret, Q, Section, useCopy, useFormRun, StateBadge } from "../components/ui";
+import { Avatar, Badge, Card, CopyIcon, CopyLabel, ErrorBox, Field, ListHead, NewSecret, PasswordInput, Q, Section, useCopy, useFormRun, StateBadge } from "../components/ui";
 import { ScopePicker, useCrudList } from "../components/Tokens";
 import { EmptyRow, ListSection, SettingSwitch } from "../components/settings";
-import { FormActions, useJustAdded } from "../components/FormDialog";
+import { FormActions, FormDialog, useJustAdded } from "../components/FormDialog";
+import { qr } from "../components/qr";
 import { ResendLink } from "../components/ResendLink";
 import { OtherEmails } from "../components/UserEmails";
 import { AvatarUpload } from "../components/AvatarUpload";
@@ -19,7 +20,7 @@ import { profilePage } from "./profilePages";
 import { useTopOnSwitch } from "../shell/scroll";
 import { usePageTitle } from "../shell/title";
 import { useLocalSignIn } from "../prefetch";
-import { Ban, CircleCheck, Link2, ShieldCheck, ShieldOff, Unlink } from "lucide-react";
+import { Ban, CircleCheck, Download, Link2, ShieldCheck, ShieldOff, Smartphone, Unlink } from "lucide-react";
 
 /** Where you are signed in: each browser, and signing one out. */
 function Sessions() {
@@ -513,11 +514,11 @@ function Tokens() {
 }
 
 function Security() {
-  const { user, setSession } = useSession();
+  const { user, refresh: reload } = useSession();
   const [current, setCurrent] = useState("");
   const [next, setNext] = useState("");
-  const [setup, setSetup] = useState<S["TotpSetup"] | null>(null);
-  const [code, setCode] = useState("");
+  // the window that turns the app on: each time a new one, from the start
+  const [adding, setAdding] = useState({ n: 0, open: false });
   const [disablePw, setDisablePw] = useState("");
   // just made: shown this once
   const [codes, setCodes] = useState<string[] | null>(null);
@@ -525,7 +526,7 @@ function Security() {
   const queryClient = useQueryClient();
   // the account changed: its session (2FA state) and its count of codes left
   const refresh = async () => {
-    setSession(await api.get<S["SessionInfo"]>("/session"));
+    await reload();
     await queryClient.invalidateQueries({ queryKey: ["recovery_codes"] });
   };
   const { run, msg, error } = useFormRun();
@@ -575,7 +576,6 @@ function Security() {
         description="Asked for after your password: a code from an authenticator app, or a security key. Some organizations require it."
       >
         <div className="stack">
-          {codes && <NewRecoveryCodes codes={codes} onDone={() => setCodes(null)} />}
           <Card
             title={
               <>
@@ -604,44 +604,15 @@ function Security() {
                   <button className="btn danger">Turn off the app</button>
                 </div>
               </form>
-            ) : setup ? (
-              <form
-                className="stack"
-                onSubmit={run(async () => {
-                  const r = await api.post<S["TotpEnabled"]>("/user/two_factor/enable", { code, password: disablePw });
-                  if (r.recovery_codes.length) setCodes(r.recovery_codes);
-                  setSetup(null);
-                  setDisablePw("");
-                  await refresh();
-                }, "Two-factor authentication enabled.")}
-              >
-                <p style={{ margin: 0 }}>Add this key to your authenticator app, then enter the 6-digit code it shows.</p>
-                <code style={{ wordBreak: "break-all" }}>{setup.secret}</code>
-                <a href={setup.otpauth_url} className="small">
-                  Open in authenticator app
-                </a>
-                <Field label="Code">
-                  <input inputMode="numeric" autoComplete="one-time-code" value={code} onChange={(e) => setCode(e.target.value)} />
-                </Field>
-                <div>
-                  <button className="btn primary">Enable</button>
-                </div>
-              </form>
             ) : (
-              <form
-                className="stack"
-                onSubmit={run(async () => setSetup(await api.post<S["TotpSetup"]>("/user/two_factor/setup", { password: disablePw })), "")}
-              >
-                <p className="muted" style={{ margin: 0 }}>
-                  A time-based code from an app on your phone.
+              <div className="row wrap">
+                <p className="muted grow" style={{ margin: 0, minWidth: "14rem" }}>
+                  A code from an app on your phone, asked for after your password.
                 </p>
-                <Field label="Confirm with your password" hint="Accounts without a password (single sign-on): leave empty within 10 minutes of signing in">
-                  <input type="password" autoComplete="current-password" value={disablePw} onChange={(e) => setDisablePw(e.target.value)} />
-                </Field>
-                <div>
-                  <button className="btn primary">Set up 2FA</button>
-                </div>
-              </form>
+                <button type="button" className="btn primary" onClick={() => setAdding(({ n }) => ({ n: n + 1, open: true }))}>
+                  Set up an authenticator app
+                </button>
+              </div>
             )}
           </Card>
           <WebauthnCard kind="security_key" onCodes={setCodes} onChange={refresh} />
@@ -674,6 +645,192 @@ function Security() {
         </Section>
       )}
       <SignInProviders />
+      {/* out of the card, which changes as the app is turned on: the codes show this once */}
+      <SetUpApp key={adding.n} open={adding.open} onClose={() => setAdding((a) => ({ ...a, open: false }))} onChange={refresh} />
+      <FormDialog open={!!codes} onClose={() => setCodes(null)} title="Save your recovery codes" keep>
+        {codes && <RecoveryCodes codes={codes} onDone={() => setCodes(null)} />}
+      </FormDialog>
+    </div>
+  );
+}
+
+/** The key as it is read and typed: in fours. */
+const inFours = (key: string) => key.replace(/(.{4})(?=.)/g, "$1 ");
+
+/**
+ * The authenticator app turned on, in a window of three steps: the password; the app, which scans
+ * the key and answers with six digits, the sixth sending them; then the recovery codes, shown this
+ * once. Once the key shows, only its buttons close it. `onChange`: the account has its app.
+ */
+function SetUpApp({ open, onClose, onChange }: { open: boolean; onClose: () => void; onChange: () => Promise<void> }) {
+  const localSignIn = useLocalSignIn();
+  // who signs in through a provider may have no password: a recent sign-in stands for it
+  const maybeNone = !!useProviders().data?.length;
+  const [password, setPassword] = useState("");
+  const [setup, setSetup] = useState<S["TotpSetup"] | null>(null);
+  const [code, setCode] = useState("");
+  const [codes, setCodes] = useState<string[] | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<unknown>(null);
+  const [copied, copy, shown] = useCopy();
+  const at = codes ? 2 : setup ? 1 : 0;
+  const go = async (what: () => Promise<void>) => {
+    if (busy) return;
+    setBusy(true);
+    setError(null);
+    try {
+      await what();
+    } catch (e) {
+      setError(e);
+    } finally {
+      setBusy(false);
+    }
+  };
+  const turnOn = (digits: string) =>
+    go(async () => {
+      try {
+        setCodes((await api.post<S["TotpEnabled"]>("/user/two_factor/enable", { code: digits, password })).recovery_codes);
+      } catch (e) {
+        setCode("");
+        throw e;
+      }
+      await onChange();
+    });
+  return (
+    <FormDialog open={open} onClose={onClose} title="Set up an authenticator app" steps={{ names: [localSignIn ? "Password" : "Sign-in", "App", "Recovery codes"], at }} keep={at > 0}>
+      {at === 0 && (
+        <form
+          className="stack"
+          onSubmit={(e) => {
+            e.preventDefault();
+            go(async () => setSetup(await api.post<S["TotpSetup"]>("/user/two_factor/setup", { password })));
+          }}
+        >
+          <ErrorBox error={error} />
+          {localSignIn ? (
+            <Field label="Your password" hint={maybeNone ? "To be sure it is you. No password, only single sign-on? Leave it empty, within 10 minutes of signing in." : "To be sure it is you."}>
+              <PasswordInput autoComplete="current-password" value={password} onChange={(e) => setPassword(e.target.value)} />
+            </Field>
+          ) : (
+            <p style={{ margin: 0 }}>To be sure it is you, this takes a sign-in of the last 10 minutes.</p>
+          )}
+          <FormActions label="Next" busy={busy} disabled={localSignIn && !maybeNone && !password} onCancel={onClose} />
+        </form>
+      )}
+      {at === 1 && (
+        <form
+          className="stack"
+          onSubmit={(e) => {
+            e.preventDefault();
+            turnOn(code);
+          }}
+        >
+          <div className="scan">
+            <QrCode text={setup!.otpauth_url} label="The QR code of your key" />
+            <div className="scan-words">
+              {/* a phone has the app, and nothing to scan (styles.css) */}
+              <p>
+                <b className="scan-code">Scan it with your authenticator app.</b>
+                <b className="scan-phone">Add Forgust to your authenticator app.</b>
+              </p>
+              <p className="muted small">1Password, Bitwarden, Google Authenticator, Aegis… No app yet? Any of them will do.</p>
+              <a className="btn scan-open" href={setup!.otpauth_url}>
+                <Smartphone size={15} /> Open my authenticator app
+              </a>
+              <div className="small">
+                <span className="muted">Or type this key in it:</span>
+                <div className="scan-key">
+                  <code ref={shown}>{inFours(setup!.secret)}</code>
+                  <button type="button" className="icon-btn" title="Copy the key" aria-label="Copy the key" onClick={() => copy(setup!.secret)}>
+                    <CopyIcon copied={copied} size={14} />
+                  </button>
+                </div>
+              </div>
+            </div>
+          </div>
+          <Field label="The 6-digit code it shows">
+            <input
+              className="six"
+              inputMode="numeric"
+              autoComplete="one-time-code"
+              placeholder="000000"
+              value={code}
+              onChange={(e) => {
+                // "123 456" is pasted too
+                const digits = e.target.value.replace(/\D/g, "").slice(0, 6);
+                setCode(digits);
+                if (digits.length === 6 && digits !== code) turnOn(digits);
+              }}
+            />
+          </Field>
+          <ErrorBox error={error} />
+          <FormActions label="Next" busy={busy} disabled={code.length < 6} onCancel={onClose} />
+        </form>
+      )}
+      {codes && (
+        <div className="stack">
+          <div className="alert ok" role="status">
+            <CircleCheck size={15} aria-hidden /> Your app is on: its code is asked for after your password.
+          </div>
+          <RecoveryCodes codes={codes} onDone={onClose} />
+        </div>
+      )}
+    </FormDialog>
+  );
+}
+
+/** A QR code: black on white whatever the theme, as phones read it; none for a text too long for one. */
+function QrCode({ text, label }: { text: string; label: string }) {
+  const squares = useMemo(() => qr(text), [text]);
+  if (!squares) return null;
+  // four squares of white around it
+  const side = squares.length + 8;
+  return (
+    <svg className="qr" viewBox={`0 0 ${side} ${side}`} role="img" aria-label={label} shapeRendering="crispEdges">
+      <path d={squares.flatMap((row, y) => row.map((dark, x) => (dark ? `M${x + 4} ${y + 4}h1v1h-1z` : ""))).join("")} />
+    </svg>
+  );
+}
+
+/** Recovery codes just made, in a window: to save now, they are not shown again. None: the account
+ *  keeps those it had. */
+function RecoveryCodes({ codes, onDone }: { codes: string[]; onDone: () => void }) {
+  const [copied, copy, shown] = useCopy<HTMLPreElement>();
+  const text = codes.join("\n") + "\n";
+  if (!codes.length) {
+    return (
+      <div className="stack">
+        <p style={{ margin: 0 }}>The recovery codes you saved before still work.</p>
+        <RecoveryCodesLeft />
+        <div className="modal-actions">
+          <button type="button" className="btn primary" onClick={onDone}>
+            Done
+          </button>
+        </div>
+      </div>
+    );
+  }
+  return (
+    <div className="stack">
+      <p style={{ margin: 0 }}>
+        <b>Keep these codes somewhere safe, apart from your password.</b> If you lose your phone or your security key, each one signs you in once. They are not shown again.
+      </p>
+      <pre ref={shown} className="recovery-codes">
+        {text}
+      </pre>
+      <div className="row">
+        <button type="button" className="btn" onClick={() => copy(text)}>
+          <CopyLabel copied={copied} />
+        </button>
+        <a className="btn" download="forgust-recovery-codes.txt" href={`data:text/plain;charset=utf-8,${encodeURIComponent(text)}`}>
+          <Download size={15} /> Download
+        </a>
+      </div>
+      <div className="modal-actions">
+        <button type="button" className="btn primary" onClick={onDone}>
+          I saved them
+        </button>
+      </div>
     </div>
   );
 }
@@ -825,32 +982,6 @@ function CredentialRow({
   );
 }
 
-/** Codes just made: to save now, they are not shown again. */
-function NewRecoveryCodes({ codes, onDone }: { codes: string[]; onDone: () => void }) {
-  const [copied, copy, shown] = useCopy<HTMLPreElement>();
-  const text = codes.join("\n") + "\n";
-  return (
-    <div className="alert ok stack">
-      <strong>Save your recovery codes</strong>
-      <p style={{ margin: 0 }}>
-        Each one signs you in once if you lose your authenticator. Keep them somewhere safe, apart from your password: they are not shown again.
-      </p>
-      <pre ref={shown} className="recovery-codes">{text}</pre>
-      <div className="row">
-        <button type="button" className="btn small" onClick={() => copy(text)}>
-          <CopyLabel copied={copied} />
-        </button>
-        <a className="btn small" download="forgust-recovery-codes.txt" href={`data:text/plain;charset=utf-8,${encodeURIComponent(text)}`}>
-          Download
-        </a>
-        <button type="button" className="btn small" onClick={onDone}>
-          I saved them
-        </button>
-      </div>
-    </div>
-  );
-}
-
 function RecoveryCodesLeft() {
   const q = useQuery({ queryKey: ["recovery_codes"], queryFn: () => api.get<S["RecoveryCodesLeft"]>("/user/two_factor/recovery_codes") });
   if (!q.data) return null;
@@ -863,10 +994,13 @@ function RecoveryCodesLeft() {
   );
 }
 
+/** The instance's sign-in providers, and which are linked to the account. */
+const useProviders = () => useQuery({ queryKey: ["identities"], queryFn: () => api.get<S["LinkedProvider"][]>("/user/identities") });
+
 /** Single sign-on providers linked to the account: link one (through its sign-in page) or unlink it. */
 function SignInProviders() {
   const [params] = useSearchParams();
-  const providers = useQuery({ queryKey: ["identities"], queryFn: () => api.get<S["LinkedProvider"][]>("/user/identities") });
+  const providers = useProviders();
   const [password, setPassword] = useState("");
   const { run, msg, error } = useFormRun(() => providers.refetch());
   if (!providers.data?.length) return null;
