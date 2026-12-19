@@ -23,7 +23,7 @@ assay history [PATH] [--since COMMIT] [--max N] [--json]
 `ghcr.io/forgust-dev/forgust-assay`, released with Forgust under the same version, maps a repository in any CI. It is Alpine, `git`, the system's certificate authorities and the `assay` command, running as user 10001; git reads a clone of another user's all the same. It has no entrypoint: a job's script runs through its shell. Its default command prints the summary of the folder mounted at `/repo`:
 
 ```sh
-docker run --rm -v "$PWD:/repo" ghcr.io/forgust-dev/forgust-assay:0.13.1
+docker run --rm -v "$PWD:/repo" ghcr.io/forgust-dev/forgust-assay:0.14.0
 ```
 
 Forgust's Smart View needs no image: a project that turns the Smart View on (Settings > Automation) has each new commit of its default branch and of its open merge requests mapped by the server itself, through this crate. It maps one commit at a time, each in a process of its own (its binary, run as `forgust smart-view-map`, on a working copy that borrows the repository's objects), stopped past the time and memory an administrator sets (Admin > Smart View, or `[smart_view]` in the config file), and keeps the latest map of each (`forgust_assay::report::Report`: the map, which of its paths are files, who opted out). A file is read only when it is one, or a link to one in the repository: a link out of it may point anywhere on the machine that maps it.
@@ -34,7 +34,7 @@ A workflow of your own that keeps the page of the map, `.forgust/workflows/smart
 on: push
 jobs:
   map:
-    image: ghcr.io/forgust-dev/forgust-assay:0.13.1
+    image: ghcr.io/forgust-dev/forgust-assay:0.14.0
     checkout: { depth: 0 }
     steps:
       - run: assay view -o smart-view.html
