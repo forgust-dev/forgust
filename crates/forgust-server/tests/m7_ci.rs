@@ -114,6 +114,177 @@ async fn pipeline_and_job_webhooks(pool: sqlx::PgPool) {
     assert_eq!(statuses.iter().filter(|s| **s == "success").count(), 1);
 }
 
+/// A pipeline lasts as long as it ran: not the hours before a job was retried, nor those before
+/// someone started one by hand, nor those that one then waited for a runner that keeps it.
+#[sqlx::test(migrator = "forgust_db::MIGRATOR")]
+async fn a_pipeline_lasts_as_long_as_it_ran(pool: sqlx::PgPool) {
+    let (url, got) = listener().await;
+    let ci = "on: push
+defaults: { image: alpine }
+jobs:
+  build: { steps: [{ run: make }] }
+  deploy: { needs: [build], when: manual, steps: [{ run: ship }] }
+";
+    let f = fixture(pool, ci, |owner, project| async move {
+        owner.ok_post(&format!("/api/v1/projects/{project}/hooks"), json!({ "url": url, "events": ["pipeline"] })).await;
+    })
+    .await;
+    let base = format!("/api/v1/projects/{}", f.project);
+    // time passes: what happened so far was that much earlier
+    let later = |secs: i32| {
+        let db = f.srv.state.db.clone();
+        async move {
+            for sql in [
+                "UPDATE ci_pipelines SET created_at = created_at - make_interval(secs => $1), started_at = started_at - make_interval(secs => $1),
+                        finished_at = finished_at - make_interval(secs => $1), running_since = running_since - make_interval(secs => $1)",
+                "UPDATE ci_builds SET created_at = created_at - make_interval(secs => $1), queued_at = queued_at - make_interval(secs => $1),
+                        started_at = started_at - make_interval(secs => $1), finished_at = finished_at - make_interval(secs => $1)",
+            ] {
+                sqlx::query(sql).bind(f64::from(secs)).execute(&db).await.unwrap();
+            }
+        }
+    };
+    const HOURS: i32 = 10_000;
+    // how long it lasted so far, and whether it goes up (from when it would have started in one go)
+    let lasted = async || {
+        let one = f.owner.ok_get(&format!("{base}/pipelines/1")).await;
+        let list = f.owner.ok_get(&format!("{base}/pipelines")).await;
+        for p in [&one, &list[0]] {
+            let secs = p["duration"].as_f64().unwrap();
+            if let Some(from) = p["counts_from"].as_str() {
+                let from: chrono::DateTime<chrono::Utc> = from.parse().unwrap();
+                let since = (chrono::Utc::now() - from).num_milliseconds() as f64 / 1000.0;
+                assert!((secs..secs + 5.0).contains(&since), "{since} s since it counts, {secs} s said");
+            }
+        }
+        assert_eq!(one["counts_from"], list[0]["counts_from"]);
+        (one["status"].as_str().unwrap().to_string(), one["duration"].as_f64().unwrap(), !one["counts_from"].is_null())
+    };
+    let is = |(status, secs, up): (String, f64, bool), (want, about, goes_up): (&str, f64, bool)| {
+        assert!(
+            status == want && (about..about + 20.0).contains(&secs) && up == goes_up,
+            "{status}, {secs} s, {up}: not {want}, {about} s, {goes_up}"
+        );
+    };
+
+    let mut runner = project_runner_of(&f.srv, &f.owner, f.project, &[], true).await;
+    let build = runner.next().await;
+    later(40).await;
+    is(lasted().await, ("running", 40.0, true));
+    build.complete(&f.srv, &[], Outcome::Success).await;
+    let p = f.owner.ok_get(&format!("{base}/pipelines/1")).await;
+    let job = |name: &str| p["jobs"].as_array().unwrap().iter().find(|j| j["name"] == name).unwrap()["id"].as_i64().unwrap();
+
+    // hours before someone starts the deploy
+    later(HOURS).await;
+    is(lasted().await, ("manual", 40.0, false));
+    let one = forgust_db::ci::runner(&f.srv.state.db, runner.runner_id).await.unwrap().unwrap();
+    runner.stop().await;
+    f.owner.ok_post(&format!("{base}/jobs/{}/play", job("deploy")), json!({})).await;
+    later(HOURS).await;
+    is(lasted().await, ("running", 40.0, false));
+    // a runner takes it and gives it back, hours before another runs it
+    let mut c = f.srv.state.db.acquire().await.unwrap();
+    let taken = forgust_db::ci::claim(&mut c, &one, true, false).await.unwrap().unwrap();
+    is(lasted().await, ("running", 40.0, true));
+    assert!(forgust_db::ci::requeue(&mut c, taken.id).await.unwrap());
+    drop(c);
+    later(HOURS).await;
+    is(lasted().await, ("running", 40.0, false));
+    let mut runner = project_runner_of(&f.srv, &f.owner, f.project, &[], true).await;
+    let deploy = runner.next().await;
+    later(100).await;
+    is(lasted().await, ("running", 140.0, true));
+    deploy.complete(&f.srv, &[], Outcome::Success).await;
+    later(HOURS).await;
+    is(lasted().await, ("success", 140.0, false));
+
+    // the next day, the build runs again
+    f.owner.ok_post(&format!("{base}/jobs/{}/retry", job("build")), json!({})).await;
+    let again = runner.next().await;
+    later(60).await;
+    again.complete(&f.srv, &[], Outcome::Success).await;
+    is(lasted().await, ("success", 200.0, false));
+
+    // the webhook and GitLab's API say the same
+    wait_jobs(&f.srv.state).await;
+    let hooks = got.lock().unwrap().clone();
+    let ended = hooks.iter().rev().find(|(_, _, b)| b["object_attributes"]["status"] == "success").unwrap();
+    let v4 = f.owner.ok_get(&format!("/api/v4/projects/{}/pipelines/{}", f.project, p["id"])).await;
+    for secs in [&ended.2["object_attributes"]["duration"], &v4["duration"]] {
+        assert!((200.0..220.0).contains(&secs.as_f64().unwrap()), "{secs}");
+    }
+}
+
+/// Upgrading: a pipeline that ran in one go took what it took, its waits for a runner included; one
+/// whose job was retried hours later, the time it ran; one that runs goes on from there.
+#[sqlx::test(migrations = false)]
+async fn older_pipelines_say_how_long_they_ran(pool: sqlx::PgPool) {
+    forgust_db::MIGRATOR.run_to(20261219119999, &pool).await.unwrap();
+    let project: i64 = sqlx::query_scalar(
+        "WITH ns AS (INSERT INTO namespaces (kind, name, path) VALUES ('user', 'ada', 'ada') RETURNING id)
+         INSERT INTO projects (namespace_id, name, path) SELECT id, 'app', 'app' FROM ns RETURNING id",
+    )
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    // its jobs' times in seconds, a day ago: queued, started, finished
+    type Times = (f64, Option<f64>, Option<f64>);
+    let pipeline = |iid: i64, status: &'static str, started: f64, finished: Option<f64>, jobs: &'static [Times]| {
+        let pool = pool.clone();
+        async move {
+            let at = |n: u8| format!("now() - interval '1 day' + make_interval(secs => ${n})");
+            let id: i64 = sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
+                "INSERT INTO ci_pipelines (project_id, iid, ref, sha, source, status, workflow, workflow_file, started_at, finished_at)
+                 VALUES ($1, $2, 'main', 'abc', 'push', $3, 'ci', '.forgust/workflows/ci.yml', {}, {}) RETURNING id",
+                at(4),
+                at(5)
+            )))
+            .bind(project)
+            .bind(iid)
+            .bind(status)
+            .bind(started)
+            .bind(finished)
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+            for (n, (queued, started, finished)) in jobs.iter().enumerate() {
+                sqlx::query(sqlx::AssertSqlSafe(format!(
+                    "INSERT INTO ci_builds (pipeline_id, project_id, name, depth, spec, status, queued_at, started_at, finished_at)
+                     VALUES ($1, $2, $3, 0, '{{}}', CASE WHEN $6::float8 IS NULL THEN 'running' ELSE 'success' END, {}, {}, {})",
+                    at(4),
+                    at(5),
+                    at(6)
+                )))
+                .bind(id)
+                .bind(project)
+                .bind(format!("job{n}"))
+                .bind(queued)
+                .bind(started)
+                .bind(finished)
+                .execute(&pool)
+                .await
+                .unwrap();
+            }
+            id
+        }
+    };
+    // the second waited 30 s for a runner
+    let one_go = pipeline(1, "success", 5.0, Some(100.0), &[(0.0, Some(5.0), Some(60.0)), (60.2, Some(90.0), Some(100.0))]).await;
+    // run again hours later, a minute after it was asked; another, canceled, never ran
+    let again = &[(0.0, Some(0.0), Some(10.0)), (20_000.0, Some(20_060.0), Some(20_070.0)), (40_000.0, None, Some(40_100.0))];
+    let again = pipeline(2, "canceled", 0.0, Some(40_100.0), again).await;
+    let no_job = pipeline(3, "failed", 0.0, Some(50.0), &[]).await;
+    let runs =
+        pipeline(4, "running", 86_000.0, None, &[(85_990.0, Some(86_000.0), Some(86_300.0)), (86_300.0, Some(86_310.0), None)]).await;
+    forgust_db::MIGRATOR.run(&pool).await.unwrap();
+    for (id, secs, counts) in [(one_go, 95.0, false), (again, 20.0, false), (no_job, 50.0, false), (runs, 400.0, true)] {
+        let p = forgust_db::ci::pipeline(&pool, id).await.unwrap().unwrap();
+        assert!((secs - 1.0..secs + 20.0).contains(&p.duration().unwrap()), "#{}: {:?} s, not {secs}", p.iid, p.duration());
+        assert_eq!(p.counts_from().is_some(), counts, "#{}", p.iid);
+    }
+}
+
 /// Pipeline statuses, oldest first.
 async fn pipeline_statuses(f: &Fixture) -> Vec<String> {
     let list = f.owner.ok_get(&format!("/api/v1/projects/{}/pipelines", f.project)).await;

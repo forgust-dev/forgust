@@ -120,15 +120,25 @@ function everySecond(count: () => void) {
 }
 const never = () => () => {};
 
-/** A pipeline or a job, timed: `duration` is what the server had counted when it answered. */
-type Timed = { status: string; started_at?: string | null; duration?: number | null };
-const counts = (x: Timed) => isActive(x.status) && x.started_at != null;
+/** The server's time in whole seconds, each second while something is `live`; 0 when nothing is. */
+export const useNow = (live: boolean) => useSyncExternalStore(live ? everySecond : never, () => (live ? Math.floor(serverNow() / 1000) : 0));
+
+/**
+ * A pipeline or a job, timed: `duration` is what the server had counted when it answered. A job
+ * counts from its start; a pipeline from `counts_from`, which leaves out the hours before a job
+ * was retried or started by hand, and is null while nothing runs.
+ */
+type Timed = { status: string; started_at?: string | null; counts_from?: string | null; duration?: number | null };
+const countsFrom = (x: Timed) => (isActive(x.status) ? (x.counts_from === undefined ? x.started_at : x.counts_from) : null);
 
 /** How long it ran, or several added up; while one is still going, it counts up by itself. */
 export function Lasted({ of }: { of: Timed | Timed[] }) {
   const all = [of].flat();
-  const live = all.some(counts);
-  const now = useSyncExternalStore(live ? everySecond : never, () => (live ? Math.floor(serverNow() / 1000) : 0));
-  const secs = all.reduce((t, x) => t + (counts(x) ? Math.max(0, now - Date.parse(x.started_at!) / 1000) : (x.duration ?? 0)), 0);
+  const now = useNow(all.some((x) => countsFrom(x) != null));
+  const secs = all.reduce((t, x) => {
+    const from = countsFrom(x);
+    // `now` is a whole second, the one before: never less than the server had counted
+    return t + Math.max(x.duration ?? 0, from != null ? now - Date.parse(from) / 1000 : 0);
+  }, 0);
   return <>{duration(secs)}</>;
 }

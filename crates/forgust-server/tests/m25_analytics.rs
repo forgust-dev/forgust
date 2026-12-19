@@ -327,11 +327,11 @@ async fn ci_and_coverage(pool: sqlx::PgPool) {
     let pipeline = |iid: i64, git_ref: &'static str, tag: bool, source: &'static str, status: &'static str, secs: f64, days: i32| async move {
         sqlx::query_scalar::<_, i64>(
             "INSERT INTO ci_pipelines (project_id, iid, ref, tag, sha, source, status, merge_request_id, created_at, started_at, finished_at,
-                                       workflow, workflow_file)
+                                       ran_secs, workflow, workflow_file)
              VALUES ($1, $2, $3, $4, 'abc', $5, $6, CASE WHEN $5 = 'merge_request_event' THEN $9::bigint END,
                      now() - make_interval(days => $8) - make_interval(secs => $7 + 60),
                      now() - make_interval(days => $8) - make_interval(secs => $7), now() - make_interval(days => $8),
-                     'ci', '.forgust/workflows/ci.yml')
+                     $7, 'ci', '.forgust/workflows/ci.yml')
              RETURNING id",
         )
         .bind(proj)
@@ -351,6 +351,8 @@ async fn ci_and_coverage(pool: sqlx::PgPool) {
     let p2 = pipeline(2, "main", false, "push", "failed", 300.0, 2).await;
     let p3 = pipeline(3, "v1.0", true, "push", "success", 200.0, 1).await;
     let p4 = pipeline(4, "topic", false, "merge_request_event", "success", 100.0, 1).await;
+    // run again the next day: the hours between are no part of how long it took
+    sqlx::query("UPDATE ci_pipelines SET finished_at = finished_at + interval '1 day' WHERE id = $1").bind(p2).execute(db).await.unwrap();
     pipeline(5, "main", false, "renovate", "failed", 900.0, 0).await;
     // a job: `wait` seconds for a runner, then `secs` running
     struct Job {

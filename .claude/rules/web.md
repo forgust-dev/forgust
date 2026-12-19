@@ -6,7 +6,7 @@ paths:
 # Shapes and colors
 - One shape per family, one color per meaning. The `/-/ui` page (`src/pages/UiKit.tsx`) shows every family with the real components: reuse what it shows, and update it when a family changes
 - State (open, merged, running, failed): a pill tinted with its tone, its icon and its word: `StateBadge`, or `StateOf` with `mrLook`/`issueLook` (`components/states.tsx`); `StateMark` (icon alone) in dense lists; CI uses `StatusBadge`/`StatusIcon`
-- How long a pipeline or a job took is `Lasted` (`ci/Status.tsx`): while it runs, it counts by itself, second by second, on the server's clock (`serverNow`); in a `.facts-bar`, `.timed` keeps what is beside it still
+- How long a pipeline or a job took is `Lasted` (`ci/Status.tsx`): while it runs, it counts by itself, second by second, on the server's clock (`serverNow`); a pipeline's stops with it, and goes on once a runner takes a job again (retried, or started by hand); in a `.facts-bar`, `.timed` keeps what is beside it still
 - Label: `LabelChip`, the only family in free colors (the team's own)
 - Attribute (visibility, role, protected, default, a kind): a fine grey outline, never colored (`Badge`, `.pill`); if it changes over time it is a state; in a list of branches or tags, default and protected take `.pill.ref-mark` (the text's color, 600), and the default branch comes first, its name in bold
 - Reference (branch, tag, commit, milestone): a grey mono chip, the same on every page (`.ref-chip`, `.sha`, `.milestone-chip`)
@@ -92,6 +92,8 @@ paths:
 
 # Numbers
 - A breakdown is a grey bar per part, largest first; empty parts are one line
+- Where a job's time went is a strip at the foot of its facts (`TimeStrip`, `ci/TimeStrip.tsx`): its parts end to end, each as wide as it lasted (hatched the wait, pale what led to the work, grey its steps, the longest in the strong tone, blue the one going on, red the one that failed, which only the log knows), then what they add up to in words; a step leads to its place in the log, whose header says its time at the right. It advances by itself (the `job_phase` event)
+- Several jobs on one clock are `JobsClock` (`ci/Timeline.tsx`: a pipeline's Timeline tab, `?view=timeline`; Analytics' critical path), a row each: those that made it last in the strong tone, tied to the one each waited for; a long while when nothing ran is cut short, and said
 - Numbers over time are `ColumnChart` and `LineChart` (`components/charts.tsx`, drawn by Recharts, never its own tooltip or legend): a series in the tone of what it counts, columns side by side or `stacked` when they are the parts of a whole (pipelines by outcome), round values on the axis, a step's values in one tip (hover, tap, arrow keys), weeks named "Week of …" (`per="week"`); no chart moves
 - Recharts is about 450 kB: only pages loaded on their own (`chunk`) import `components/charts.tsx`; a page of the main bundle loads it with `chunk` and waits for it with its data (`useChunk`, the Overview's Activity); `components/numbers.ts` writes durations, days and percentages without it
 

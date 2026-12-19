@@ -528,12 +528,36 @@ pub struct Pipeline {
     pub created_at: DateTime<Utc>,
     pub started_at: Option<DateTime<Utc>>,
     pub finished_at: Option<DateTime<Utc>>,
+    /// How long it ran before `running_since`: [`Pipeline::duration`] adds them up.
+    #[serde(skip)]
+    pub ran_secs: f64,
+    /// When a runner took the first job since it last stopped ([`claim`]);
+    /// None once it stops ([`set_pipeline_status`]).
+    #[serde(skip)]
+    pub running_since: Option<DateTime<Utc>>,
     pub updated_at: DateTime<Utc>,
     /// The `name:` of the `.forgust/workflows` file the pipeline was made from.
     pub workflow: String,
     /// That workflow's file, e.g. `.forgust/workflows/ci.yml`; empty for
     /// Forgust's own (built-in Renovate, scanners), which it writes itself.
     pub workflow_file: String,
+}
+
+impl Pipeline {
+    /// How long it ran so far, in seconds: not the hours before a job was
+    /// retried, nor those it waited for someone. None before it starts.
+    pub fn duration(&self) -> Option<f64> {
+        self.started_at.map(|_| match self.counts_from() {
+            Some(from) => (Utc::now() - from).num_milliseconds().max(0) as f64 / 1000.0,
+            None => (self.ran_secs * 1000.0).round() / 1000.0,
+        })
+    }
+
+    /// While it runs, the moment its duration counts from: when it would have
+    /// started had it never stopped.
+    pub fn counts_from(&self) -> Option<DateTime<Utc>> {
+        self.running_since.map(|since| since - chrono::Duration::milliseconds((self.ran_secs * 1000.0).round() as i64))
+    }
 }
 
 pub struct NewPipeline<'a> {
@@ -660,7 +684,7 @@ pub async fn pipeline(e: impl PgExecutor<'_>, id: i64) -> Result<Option<Pipeline
         Pipeline,
         "SELECT p.id, p.project_id, p.iid, p.ref AS git_ref, p.tag, p.sha, p.before_sha, p.source, p.status, p.protected,
                     p.merge_request_id, p.schedule_id, p.user_id, u.username AS \"username?\", p.commit_title, p.yaml_errors, p.created_at,
-                    p.started_at, p.finished_at, p.updated_at, p.workflow, p.workflow_file
+                    p.started_at, p.finished_at, p.ran_secs, p.running_since, p.updated_at, p.workflow, p.workflow_file
              FROM ci_pipelines p LEFT JOIN users u ON u.id = p.user_id WHERE p.id = $1",
         id
     )
@@ -673,7 +697,7 @@ pub async fn pipeline_by_iid(e: impl PgExecutor<'_>, project_id: i64, iid: i64) 
         Pipeline,
         "SELECT p.id, p.project_id, p.iid, p.ref AS git_ref, p.tag, p.sha, p.before_sha, p.source, p.status, p.protected,
                     p.merge_request_id, p.schedule_id, p.user_id, u.username AS \"username?\", p.commit_title, p.yaml_errors, p.created_at,
-                    p.started_at, p.finished_at, p.updated_at, p.workflow, p.workflow_file
+                    p.started_at, p.finished_at, p.ran_secs, p.running_since, p.updated_at, p.workflow, p.workflow_file
              FROM ci_pipelines p LEFT JOIN users u ON u.id = p.user_id WHERE p.project_id = $1 AND p.iid = $2",
         project_id,
         iid
@@ -704,7 +728,7 @@ pub async fn list_pipelines(
         Pipeline,
         "SELECT p.id, p.project_id, p.iid, p.ref AS git_ref, p.tag, p.sha, p.before_sha, p.source, p.status, p.protected,
                     p.merge_request_id, p.schedule_id, p.user_id, u.username AS \"username?\", p.commit_title, p.yaml_errors, p.created_at,
-                    p.started_at, p.finished_at, p.updated_at, p.workflow, p.workflow_file
+                    p.started_at, p.finished_at, p.ran_secs, p.running_since, p.updated_at, p.workflow, p.workflow_file
              FROM ci_pipelines p LEFT JOIN users u ON u.id = p.user_id WHERE p.project_id = $1 AND ($2::text IS NULL OR p.ref = $2) AND ($3::text IS NULL OR p.status = $3)
                AND ($4::text IS NULL OR p.sha = $4)
                -- built-in Renovate and security runs show in the full list, never as a ref's or commit's pipeline
@@ -733,7 +757,7 @@ pub async fn schedule_pipelines(
         Pipeline,
         "SELECT p.id, p.project_id, p.iid, p.ref AS git_ref, p.tag, p.sha, p.before_sha, p.source, p.status, p.protected,
                 p.merge_request_id, p.schedule_id, p.user_id, u.username AS \"username?\", p.commit_title, p.yaml_errors, p.created_at,
-                p.started_at, p.finished_at, p.updated_at, p.workflow, p.workflow_file
+                p.started_at, p.finished_at, p.ran_secs, p.running_since, p.updated_at, p.workflow, p.workflow_file
          FROM ci_pipelines p LEFT JOIN users u ON u.id = p.user_id
          WHERE p.project_id = $1 AND p.schedule_id = $2
          ORDER BY p.id DESC LIMIT $3 OFFSET $4",
@@ -753,7 +777,7 @@ pub async fn newest_pipelines_of(e: impl PgExecutor<'_>, project_id: i64, shas: 
         Pipeline,
         "SELECT DISTINCT ON (p.sha) p.id, p.project_id, p.iid, p.ref AS git_ref, p.tag, p.sha, p.before_sha, p.source, p.status, p.protected,
                 p.merge_request_id, p.schedule_id, p.user_id, u.username AS \"username?\", p.commit_title, p.yaml_errors, p.created_at,
-                p.started_at, p.finished_at, p.updated_at, p.workflow, p.workflow_file
+                p.started_at, p.finished_at, p.ran_secs, p.running_since, p.updated_at, p.workflow, p.workflow_file
          FROM ci_pipelines p LEFT JOIN users u ON u.id = p.user_id
          WHERE p.project_id = $1 AND p.sha = ANY($2) AND NOT is_system_source(p.source)
          ORDER BY p.sha, p.id DESC",
@@ -775,7 +799,7 @@ pub async fn pipelines_of_mr(
         Pipeline,
         "SELECT p.id, p.project_id, p.iid, p.ref AS git_ref, p.tag, p.sha, p.before_sha, p.source, p.status, p.protected,
                     p.merge_request_id, p.schedule_id, p.user_id, u.username AS \"username?\", p.commit_title, p.yaml_errors, p.created_at,
-                    p.started_at, p.finished_at, p.updated_at, p.workflow, p.workflow_file
+                    p.started_at, p.finished_at, p.ran_secs, p.running_since, p.updated_at, p.workflow, p.workflow_file
              FROM ci_pipelines p LEFT JOIN users u ON u.id = p.user_id WHERE p.merge_request_id = $1 OR (p.project_id = $3 AND p.ref = $2 AND NOT p.tag AND p.source <> 'merge_request_event' AND NOT is_system_source(p.source))
              ORDER BY p.id DESC LIMIT $4",
         mr_id,
@@ -1087,7 +1111,9 @@ pub async fn set_pipeline_status(e: impl PgExecutor<'_>, id: i64, status: &str) 
         "UPDATE ci_pipelines SET status = $2, updated_at = now(),
              started_at = CASE WHEN $2 = 'running' AND started_at IS NULL THEN now() ELSE started_at END,
              finished_at = CASE WHEN $2 IN ('success', 'failed', 'canceled', 'skipped') THEN now()
-                                WHEN $2 IN ('running', 'pending', 'created', 'manual') THEN NULL ELSE finished_at END
+                                WHEN $2 IN ('running', 'pending', 'created', 'manual') THEN NULL ELSE finished_at END,
+             ran_secs = ran_secs + CASE WHEN $2 = 'running' THEN 0 ELSE coalesce(EXTRACT(EPOCH FROM now() - running_since), 0) END,
+             running_since = CASE WHEN $2 = 'running' THEN running_since END
          WHERE id = $1 AND status IS DISTINCT FROM $2",
         id,
         status
@@ -1601,23 +1627,32 @@ pub async fn stale_running(e: impl PgExecutor<'_>, silence_secs: f64, grace_secs
 }
 
 /// A claimed job the runner gave back (refused, or never answered): pending
-/// again, for any runner. False when it no longer runs (canceled meanwhile).
+/// again, for any runner, and its pipeline's time too if it went on with this
+/// job ([`claim`]). False when it no longer runs (canceled meanwhile).
 pub async fn requeue(c: &mut PgConnection, build_id: i64) -> Result<bool> {
-    let back = sqlx::query!(
-        "UPDATE ci_builds SET status = 'pending', runner_id = NULL, started_at = NULL,
+    let given_back = sqlx::query!(
+        "UPDATE ci_builds b SET status = 'pending', runner_id = NULL, started_at = NULL,
              contacted_at = NULL, updated_at = now()
-         WHERE id = $1 AND status = 'running'",
+         FROM ci_builds taken
+         WHERE b.id = $1 AND b.status = 'running' AND taken.id = b.id
+         RETURNING b.pipeline_id, taken.started_at",
         build_id
     )
+    .fetch_optional(&mut *c)
+    .await?;
+    let Some(job) = given_back else { return Ok(false) };
+    sqlx::query!(
+        "UPDATE ci_pipelines SET running_since = (SELECT min(started_at) FROM ci_builds
+                                                   WHERE pipeline_id = $1 AND status IN ('running', 'canceling'))
+         WHERE id = $1 AND running_since = $2",
+        job.pipeline_id,
+        job.started_at
+    )
     .execute(&mut *c)
-    .await?
-    .rows_affected()
-        == 1;
-    if back {
-        expire_build_tokens(&mut *c, build_id).await?;
-        enqueue(&mut *c, build_id).await?;
-    }
-    Ok(back)
+    .await?;
+    expire_build_tokens(&mut *c, build_id).await?;
+    enqueue(&mut *c, build_id).await?;
+    Ok(true)
 }
 
 /// The runner is alive: so are the jobs it runs (for the stale-job sweep).
@@ -1674,9 +1709,9 @@ pub async fn dequeue(e: impl PgExecutor<'_>, build_id: i64) -> Result<()> {
 /// runner; untagged jobs need `run_untagged`), and what it has a free slot
 /// for: a job with an image (`image`), one without, for a host executor
 /// (`host`); [`runners_in_scope`] restates the scope, keep it in step.
-/// Marks it running. A blocked user's jobs are canceled when they are
-/// blocked; one that slipped past that is handed to no runner, with its
-/// variables and tokens.
+/// Marks it running, and its pipeline's time goes on if it had stopped. A
+/// blocked user's jobs are canceled when they are blocked; one that slipped
+/// past that is handed to no runner, with its variables and tokens.
 pub async fn claim(c: &mut PgConnection, r: &Runner, image: bool, host: bool) -> Result<Option<Build>> {
     let id = sqlx::query_scalar!(
         "SELECT q.build_id FROM ci_pending_jobs q
@@ -1715,7 +1750,13 @@ pub async fn claim(c: &mut PgConnection, r: &Runner, image: bool, host: bool) ->
     )
     .execute(&mut *c)
     .await?;
-    build_for_update(c, id).await
+    let build = build_for_update(&mut *c, id).await?;
+    if let Some(b) = &build {
+        sqlx::query!("UPDATE ci_pipelines SET running_since = $2 WHERE id = $1 AND running_since IS NULL", b.pipeline_id, b.started_at)
+            .execute(&mut *c)
+            .await?;
+    }
+    Ok(build)
 }
 
 /// Whether a Forgust runner other than `runner_id` could take `build_id`,

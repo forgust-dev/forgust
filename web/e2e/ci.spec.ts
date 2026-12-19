@@ -17,7 +17,7 @@ test("pipelines list, graph and a job log with sections", async ({ page }) => {
   await expect(page.locator(".log-line", { hasText: "Compiling shop" })).toBeVisible();
   // colors come through as styles, not escape codes
   await expect(page.locator(".log-body")).not.toContainText("[32;1m");
-  await expect(page.locator(".log-header", { hasText: "Preparing environment" }).locator(".log-dur")).toHaveText("2s");
+  await expect(page.locator(".log-header", { hasText: "Preparing environment" }).locator(".log-took")).toHaveText("2s");
   // collapse a section
   await page.locator(".log-header", { hasText: "step_script" }).getByRole("button").click();
   await expect(page.locator(".log-line", { hasText: "Compiling shop" })).toHaveCount(0);
@@ -25,13 +25,14 @@ test("pipelines list, graph and a job log with sections", async ({ page }) => {
 });
 
 test("what runs counts its time by itself", async ({ page }) => {
-  // the last one on main, as if it had started 83 seconds ago; the answer itself never changes
-  const started_at = new Date(Date.now() - 83_000).toISOString();
-  const running = { status: "running", started_at, finished_at: null, duration: 83 };
+  // the last one on main, as if a job of yesterday's had been run again and it had lasted 83
+  // seconds in all; the answer itself never changes
+  const ago = (secs: number) => new Date(Date.now() - secs * 1000).toISOString();
+  const running = { status: "running", started_at: ago(83), finished_at: null, duration: 83 };
   await page.route(/\/api\/v1\/projects\/\d+\/pipelines\/\d+$/, async (route) => {
     const response = await route.fetch();
     const p = await response.json();
-    await route.fulfill({ response, json: { ...p, ...running, jobs: p.jobs.map((j: { name: string }) => (j.name === "build" ? { ...j, ...running } : j)) } });
+    await route.fulfill({ response, json: { ...p, ...running, started_at: ago(86_400), counts_from: running.started_at, jobs: p.jobs.map((j: { name: string }) => (j.name === "build" ? { ...j, ...running } : j)) } });
   });
   await page.goto(`${P}/-/pipelines`);
   await page.locator(".pipeline-row").filter({ hasText: "main" }).last().locator(".status-badge").click();

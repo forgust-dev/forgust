@@ -148,7 +148,7 @@ fn spread(count: i64, p50: Option<f64>, p95: Option<f64>) -> Spread {
 pub async fn pipeline_totals(e: impl PgExecutor<'_>, projects: &[i64], since: DateTime<Utc>, kind: &str) -> Result<PipelineTotals> {
     let r = sqlx::query!(
         r#"WITH pl AS (
-             SELECT p.status, EXTRACT(EPOCH FROM p.finished_at - p.started_at)::float8 AS secs
+             SELECT p.status, CASE WHEN p.started_at IS NOT NULL AND p.finished_at IS NOT NULL THEN p.ran_secs END AS secs
                FROM ci_pipelines p JOIN projects pr ON pr.id = p.project_id
               WHERE p.project_id = ANY($1) AND p.created_at >= $2
                 AND analytics_pipeline(p.source, p.tag, p.merge_request_id, p.ref, pr.default_branch, $3)
@@ -181,7 +181,7 @@ pub async fn ci_weeks(e: impl PgExecutor<'_>, projects: &[i64], since: DateTime<
              SELECT generate_series(date_trunc('week', $2::timestamptz), date_trunc('week', now()), interval '1 week') AS w
            ), pl AS (
              SELECT date_trunc('week', p.created_at) AS w, p.status,
-                    EXTRACT(EPOCH FROM p.finished_at - p.started_at)::float8 AS secs
+                    CASE WHEN p.started_at IS NOT NULL AND p.finished_at IS NOT NULL THEN p.ran_secs END AS secs
                FROM ci_pipelines p JOIN projects pr ON pr.id = p.project_id
               WHERE p.project_id = ANY($1) AND p.created_at >= $2
                 AND analytics_pipeline(p.source, p.tag, p.merge_request_id, p.ref, pr.default_branch, $3)

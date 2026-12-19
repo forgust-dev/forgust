@@ -91,7 +91,8 @@ export function useUserEvents(handler: (ev: UserEvent) => void) {
 
 /**
  * Refetch this project's CI views when a pipeline or job changes state
- * (bursts are coalesced; log growth is `job_trace` and only log viewers read it).
+ * (bursts are coalesced; a job's log growing and its next phase, `job_trace` and `job_phase`, are
+ * for its own page).
  */
 export function useCiLive(pid: number) {
   const qc = useQueryClient();

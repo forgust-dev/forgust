@@ -1,0 +1,40 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE ci_builds b SET status = 'pending', runner_id = NULL, started_at = NULL,\n             contacted_at = NULL, updated_at = now()\n         FROM ci_builds taken\n         WHERE b.id = $1 AND b.status = 'running' AND taken.id = b.id\n         RETURNING b.pipeline_id, taken.started_at",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "pipeline_id",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "ci_builds",
+            "name": "pipeline_id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "started_at",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "ci_builds",
+            "name": "started_at"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Int8"
+      ]
+    },
+    "nullable": [
+      false,
+      true
+    ]
+  },
+  "hash": "24d5a5f6419f670b85881fb8b32f4202528402045c986fdf84fe9b8cb7fc63c6"
+}

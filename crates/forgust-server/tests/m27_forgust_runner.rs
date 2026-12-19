@@ -9,6 +9,7 @@ use std::time::Duration;
 use common::*;
 use forgust_runner::config::Config as RunnerConfig;
 use forgust_runner::key::RunnerKey;
+use forgust_server::events::Event;
 use serde_json::json;
 
 #[sqlx::test(migrator = "forgust_db::MIGRATOR")]
@@ -416,6 +417,7 @@ async fn a_job_survives_a_lost_connection(pool: sqlx::PgPool) {
     let srv = TestServer::start(pool).await;
     let owner = srv.user("alice", false).await;
     let (runner_id, project, executor, stop, runner, _dir) = paused_job(&srv, &owner).await;
+    let mut events = srv.state.events.subscribe();
 
     // the connection drops; the job goes on and ends while it's down
     srv.state.forgust_runners.disconnect(runner_id);
@@ -436,6 +438,8 @@ async fn a_job_survives_a_lost_connection(pool: sqlx::PgPool) {
         .map(|p| (p["kind"].as_str().unwrap(), p["step"].as_str(), p["duration"].is_number()))
         .collect();
     assert_eq!(phases, [("step", Some("checkout"), true), ("step", Some("step-1"), true), ("cleanup", None, true)], "{job}");
+    // and the job's page heard of them: it reads the job's times again
+    assert!(std::iter::from_fn(|| events.try_recv().ok()).any(|e| e == Event::JobPhase { project_id: project, job_id: b.id }));
 
     stop.send(()).unwrap();
     tokio::time::timeout(Duration::from_secs(5), runner).await.unwrap().unwrap().unwrap();
@@ -515,6 +519,7 @@ async fn a_late_accept_is_canceled(pool: sqlx::PgPool) {
     .await;
 
     // the assignment is held past the time to accept it
+    let mut events = srv.state.events.subscribe();
     hold.send(true).unwrap();
     let work = srv.work_dir("app");
     must(git(&work, &["init", "-q", "-b", "main"]).await);
@@ -535,6 +540,16 @@ async fn a_late_accept_is_canceled(pool: sqlx::PgPool) {
             .fetch_optional(&srv.state.db)
             .await
             .unwrap()
+    })
+    .await;
+    // its open pages hear it: they take back its start, and the time they count since
+    let mut heard = vec![];
+    eventually("the pages to hear that it waits again", Duration::from_secs(5), || {
+        heard.extend(std::iter::from_fn(|| events.try_recv().ok()).filter_map(|e| match e {
+            Event::Job { job_id, status, .. } if job_id == id => Some(status),
+            _ => None,
+        }));
+        std::future::ready(heard.iter().take(3).eq(["pending", "running", "pending"]).then_some(()))
     })
     .await;
 

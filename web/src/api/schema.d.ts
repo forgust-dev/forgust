@@ -10282,11 +10282,20 @@ export interface components {
             /** @description The graph's columns in order: the `depth`s its jobs have. */
             columns: number[];
             /**
+             * Format: date-time
+             * @description While it runs, the moment its duration counts from; null while it doesn't go up.
+             */
+            counts_from?: string | null;
+            /**
              * Format: double
              * @description Average coverage of its jobs that report one.
              */
             coverage?: number | null;
-            /** Format: double */
+            /**
+             * Format: double
+             * @description How long it ran so far, in seconds: not the hours before a job was retried, nor those it
+             *     waited for someone.
+             */
             duration?: number | null;
             /** @description Latest attempt of each job, plus older attempts with `retried: true`. */
             jobs: components["schemas"]["JobDto"][];
@@ -10295,7 +10304,16 @@ export interface components {
         PipelineSummary: components["schemas"]["Pipeline"] & {
             /** @description Each column's status, in order, for the mini graph. */
             columns: string[];
-            /** Format: double */
+            /**
+             * Format: date-time
+             * @description While it runs, the moment its duration counts from; null while it doesn't go up.
+             */
+            counts_from?: string | null;
+            /**
+             * Format: double
+             * @description How long it ran so far, in seconds: not the hours before a job was retried, nor those it
+             *     waited for someone.
+             */
             duration?: number | null;
         };
         PipelineTests: components["schemas"]["Totals"] & {

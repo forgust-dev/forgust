@@ -511,26 +511,6 @@ export function Distribution({
   );
 }
 
-/** When each step ran, on one time axis (a pipeline's jobs): a grey bar per step, its duration after it. */
-export function Gantt({ rows, label, format }: { rows: { key: string; label: ReactNode; start: number; end: number }[]; label: string; format: (secs: number) => string }) {
-  if (rows.length === 0) return null;
-  const t0 = Math.min(...rows.map((r) => r.start));
-  const span = Math.max(1, Math.max(...rows.map((r) => r.end)) - t0);
-  return (
-    <div className="distribution" aria-label={label} role="group">
-      {rows.map((r) => (
-        <div key={r.key} className="distribution-row small">
-          <span className="distribution-label muted ellipsis">{r.label}</span>
-          <span className="distribution-bar gantt-track">
-            <i style={{ marginLeft: `${((r.start - t0) / span) * 100}%`, width: `${Math.max(0.5, ((r.end - r.start) / span) * 100)}%` }} />
-          </span>
-          <span className="mono distribution-value">{format((r.end - r.start) / 1000)}</span>
-        </div>
-      ))}
-    </div>
-  );
-}
-
 /** Moments on a time line from `from` to `to` (releases, deploys): a dot each, its name on hover. */
 export function Timeline({ from, to, marks, label }: { from: Date; to: Date; marks: { at: Date; label: string; href?: string }[]; label: string }) {
   const span = Math.max(1, to.getTime() - from.getTime());

@@ -1,0 +1,15 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE ci_pipelines SET running_since = (SELECT min(started_at) FROM ci_builds\n                                                   WHERE pipeline_id = $1 AND status IN ('running', 'canceling'))\n         WHERE id = $1 AND running_since = $2",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Int8",
+        "Timestamptz"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "d4cc8fe403281bbc9761f025d1921ff6dcf49f44ae9b0a9f0ea923bffb074862"
+}
