@@ -4153,7 +4153,7 @@ kbd {
   border-bottom: 1px solid var(--border);
   background: var(--bg-subtle);
 }
-.md-tabs button {
+.md-tabs [role="tab"] {
   padding: 6px 12px;
   margin-bottom: -1px;
   border: 1px solid transparent;
@@ -4164,7 +4164,7 @@ kbd {
   font-size: 13px;
   cursor: pointer;
 }
-.md-tabs button.active {
+.md-tabs [role="tab"].active {
   border-color: var(--border);
   border-bottom-color: var(--bg);
   background: var(--bg);
@@ -8615,6 +8615,160 @@ a.item.group-row:hover .row-title {
   gap: 8px;
   padding-top: 8px;
 }
+
+/* ---- creation pages (components/Create.tsx): what comes from Git across the top, what is written
+   on the left, what is chosen on the right, in the card of the facts its page shows (.mr-facts) */
+.create-form {
+  container: create / inline-size;
+}
+.create {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 340px;
+  /* a card longer than what is written leaves the buttons right under what is written */
+  grid-template-rows: auto 1fr;
+  grid-template-areas:
+    "main side"
+    "end side";
+  gap: 16px 28px;
+  align-items: start;
+}
+.create-main {
+  display: flex;
+  flex-direction: column;
+  grid-area: main;
+  gap: 14px;
+}
+/* level with the first field, its label above it */
+.create-side {
+  grid-area: side;
+  margin-top: 24px;
+}
+.create-end {
+  display: flex;
+  flex-direction: column;
+  grid-area: end;
+  gap: 12px;
+}
+.create-end > .form-actions {
+  padding-top: 0;
+}
+/* what it is called */
+.create-name {
+  height: var(--control-h-lg);
+  font-size: 15px;
+  font-weight: 550;
+}
+.create-name::placeholder {
+  font-weight: 400;
+}
+/* a label, and the template the text starts from at the end of its line */
+.create-label {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+.create-label .select {
+  width: auto;
+  height: var(--control-h-sm);
+  font-size: 12.5px;
+  font-weight: 400;
+}
+/* what comes from Git, read as a sentence: From [branch] into [branch], Tag [v1] made from [main] */
+.create-lead {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px 12px;
+  padding: 10px 14px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  background: var(--bg);
+  color: var(--text-muted);
+  font-size: 13px;
+  box-shadow: var(--shadow);
+}
+.create-lead-part {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  max-width: 100%;
+}
+.create-lead-part > :is(span, svg) {
+  flex: none;
+}
+.create-lead :is(.select, input) {
+  width: auto;
+  min-width: 180px;
+  font-family: var(--mono);
+  font-size: 13px;
+  font-weight: 500;
+}
+/* an address: whose it is, then its path */
+.create-address {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.create-address > .select {
+  flex: 0 1 auto;
+  width: auto;
+  min-width: 150px;
+}
+.create-address > input {
+  flex: 1 1 50%;
+  min-width: 0;
+}
+.create-under {
+  display: inline-flex;
+  gap: 8px;
+  min-width: 0;
+  color: var(--text-muted);
+  font-size: 14px;
+  font-weight: 400;
+}
+.create-more[aria-expanded="true"] > svg {
+  transform: rotate(180deg);
+}
+/* in one column the card is as wide as the page: what is chosen stays as wide as what it holds */
+.create-side .fact-value {
+  max-width: 440px;
+}
+/* a date and its time, one under the other in the card */
+.create-side .datetime-field {
+  flex-wrap: wrap;
+}
+.create-side .datetime-field > .date-field {
+  flex: 1 0 150px;
+}
+/* under that, what is written would have less than its card */
+@container create (width < 820px) {
+  .create {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: none;
+    grid-template-areas: "main" "side" "end";
+  }
+  .create-side {
+    margin-top: 0;
+  }
+}
+@container create (width < 560px) {
+  .create-lead-part {
+    width: 100%;
+  }
+  /* "From" and "into", the fields after them in line */
+  .create-lead-part > span {
+    min-width: 34px;
+  }
+  .create-lead :is(.select, input) {
+    flex: 1;
+    min-width: 0;
+  }
+  .create-lead-part > svg {
+    display: none;
+  }
+}
 .stat-grid {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(190px, 1fr));
@@ -10336,8 +10490,7 @@ span.ide-deleted {
   margin: 0 0 6px;
   font-weight: 500;
 }
-.release-assets ul,
-.release-files ul {
+.release-assets ul {
   list-style: none;
   margin: 0;
   padding: 0;
@@ -10350,15 +10503,30 @@ span.ide-deleted {
   min-width: 0;
   overflow-wrap: anywhere;
 }
+/* in a release's form: its files and links, and one being added */
 .release-files {
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-  margin: 0;
-  padding: 10px 12px;
+  margin-bottom: 4px;
+  font-weight: 400;
+}
+.release-files > .item {
+  padding: 5px 8px 5px 14px;
+}
+.release-link {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1.6fr) 130px;
+  gap: 10px 12px;
+  padding: 12px 14px;
   border: 1px solid var(--border);
-  border-radius: var(--radius);
+  border-radius: var(--radius-lg);
   background: var(--bg);
+}
+.release-link > .row {
+  grid-column: 1 / -1;
+}
+@container create (width < 560px) {
+  .release-link {
+    grid-template-columns: minmax(0, 1fr);
+  }
 }
 .md-upload {
   padding: 4px 10px;

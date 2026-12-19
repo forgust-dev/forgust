@@ -1,11 +1,12 @@
 import { AlertTriangle, Archive, Ban, Bell, CircleCheck, CircleX, Clock, Copy, GitBranch, GitMerge, Globe, HardDrive, Loader2, Lock, Milestone, Pencil, Plus, Shield, ShieldAlert, Star, Tag, Trash2, UserRound, type LucideIcon } from "lucide-react";
 import { useState } from "react";
+import { Choice, CreateForm } from "../components/Create";
 import { Avatar, Badge, Card, Commands, CopyIcon, CopyLabel, Field, ListHead, Section, StateBadge, Stat, type Copied, type Tone } from "../components/ui";
 import { EmptyRow, ListSection, SaveRow, SettingSwitch, useSaved } from "../components/settings";
 import { FormActions, useJustAdded } from "../components/FormDialog";
 import { StateMark, StateOf, issueLook, mrLook } from "../components/states";
 import { LabelChip } from "../components/labels";
-import { Suggest } from "../components/controls";
+import { Select, Suggest } from "../components/controls";
 import { DecideCard, Ring } from "../components/decide";
 import { Lasted, StatusBadge, StatusIcon } from "./project/ci/Status";
 import { DecisionRow } from "./project/decisions";
@@ -20,7 +21,7 @@ import { Ask, MapCard } from "./project/MrSmartCard";
 import { SmartLine, StillRead } from "./project/MrSmartLine";
 import { MrSays } from "./project/MrSmartMap";
 import { readSmart } from "./project/mrSmart";
-import { bytes, type S } from "../api/client";
+import { ApiError, bytes, type S } from "../api/client";
 
 /** The Install card's commands: one verified by the project's own address, one by the address
  *  it was imported from, one its Maintainers vouch for that the registry does not verify. */
@@ -684,6 +685,7 @@ export function UiKit() {
         </div>
       </Section>
 
+      <CreateDemo />
       <SettingsDemo />
     </div>
   );
@@ -872,6 +874,63 @@ function SuggestDemo() {
           )}
         />
       </Field>
+    </Section>
+  );
+}
+
+/** A creation page's shape (components/Create.tsx), with nothing created. */
+function CreateDemo() {
+  const [source, setSource] = useState("gift-cards");
+  const [title, setTitle] = useState("Pay with a gift card");
+  const [squash, setSquash] = useState(false);
+  return (
+    <Section
+      title="A creation page"
+      description="What gets a page of its own (an issue, a merge request, a milestone, a release, a project, an organization) is made, and edited, on a page of one shape (CreatePage). On the left, what is written, its name first; on the right what is chosen, a Choice each, in the card of the page it makes; across the top, what comes from Git, read as a sentence. Cancel and the action end what is written, what went wrong just above them; on a phone they come last. What is a row of a list is added in a window instead."
+    >
+      <CreateForm
+        action="Create merge request"
+        back="/-/ui"
+        ready={!!title.trim()}
+        submit={async () => {
+          throw new ApiError(422, "example", "These branches already have a merge request: !12.");
+        }}
+        lead={
+          <span className="create-lead-part">
+            <span>From</span>
+            <Select
+              label="From"
+              value={source}
+              onChange={setSource}
+              options={[
+                { value: "gift-cards", label: "gift-cards" },
+                { value: "refunds", label: "refunds" },
+              ]}
+            />
+          </span>
+        }
+        side={
+          <>
+            <Choice label="Reviewers">
+              <button type="button" className="link-btn small">
+                <UserRound size={13} /> Choose
+              </button>
+            </Choice>
+            <Choice label="On merge" hint="Its commits become one.">
+              <label className="check">
+                <input type="checkbox" checked={squash} onChange={(e) => setSquash(e.target.checked)} /> Squash them
+              </label>
+            </Choice>
+          </>
+        }
+      >
+        <Field label="Title">
+          <input className="create-name" style={{ maxWidth: "none" }} value={title} onChange={(e) => setTitle(e.target.value)} />
+        </Field>
+        <Field label="Description">
+          <textarea rows={4} />
+        </Field>
+      </CreateForm>
     </Section>
   );
 }

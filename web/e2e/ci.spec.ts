@@ -61,17 +61,41 @@ test("a pipeline leads to its merge request, a job sits under its pipeline", asy
   await expect(page.getByRole("heading", { name: /Checkout with discounts/ })).toBeVisible();
 });
 
-test("run a pipeline from the UI", async ({ page }) => {
-  await page.goto(`${P}/-/pipelines/new`);
-  await page.getByRole("button", { name: "Add variable" }).click();
-  await page.getByLabel("Variable name").fill("E2E");
-  await page.getByLabel("Variable value").fill("1");
-  await page.getByRole("button", { name: "Run pipeline" }).click();
+test("run a pipeline, in a window over the list", async ({ page }) => {
+  const run = page.getByRole("dialog", { name: "Run pipeline" });
+  await page.goto(`${P}/-/pipelines`);
+  const status = page.getByRole("navigation", { name: "Status" }).getByRole("button", { name: "Canceled" });
+  await status.click();
+  await page.getByRole("link", { name: "Run pipeline" }).first().click();
+  await expect(run).toBeVisible();
+  await at(page, new RegExp(`^${P}/-/pipelines/new$`));
+  // closed, the list is as it was, what it was filtered by too
+  await run.getByRole("button", { name: "Cancel" }).click();
+  await expect(run).toHaveCount(0);
+  await at(page, new RegExp(`^${P}/-/pipelines$`));
+  await expect(status).toHaveAttribute("aria-pressed", "true");
+
+  // by its address, for a branch: closed, the list
+  await page.goto(`${P}/-/pipelines/new?ref=${encodeURIComponent(SEED.feature)}`);
+  await expect(run.getByRole("combobox")).toContainText(SEED.feature);
+  await page.keyboard.press("Escape");
+  await expect(run).toHaveCount(0);
+  await at(page, new RegExp(`^${P}/-/pipelines$`));
+
+  await page.getByRole("link", { name: "Run pipeline" }).first().click();
+  await run.getByRole("button", { name: "Add variable" }).click();
+  await run.getByLabel("Variable name").fill("E2E");
+  await run.getByLabel("Variable value").fill("1");
+  await run.getByRole("button", { name: "Run pipeline" }).click();
   await at(page, new RegExp(`^${P}/-/pipelines/\\d+$`));
   await expect(page.locator(".status-badge").first()).toContainText("Pending");
   // cancel it again
   await page.getByRole("button", { name: "Cancel", exact: true }).click();
   await expect(page.locator(".status-badge").first()).toContainText("Canceled");
+  // Back is the list, not the window that is done
+  await page.goBack();
+  await at(page, new RegExp(`^${P}/-/pipelines$`));
+  await expect(run).toHaveCount(0);
 });
 
 test("CI/CD settings: runner token, variables", async ({ page }) => {

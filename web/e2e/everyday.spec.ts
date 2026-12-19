@@ -490,8 +490,15 @@ test("tag, release with a file, download it, edit and delete", async ({ page }) 
     await expect(page.getByRole("textbox", { name: "Release notes" })).toHaveValue(/!\[shot\.png\]\(\/-\/project\/\d+\/uploads\//);
     await page.getByLabel("Release files").setInputFiles({ name: "shop.tar.gz", mimeType: "application/gzip", buffer: Buffer.from("tarball bytes") });
     await expect(page.getByText("shop.tar.gz")).toBeVisible();
+    // a link to what is elsewhere: Enter adds it, and does not send the release
+    await page.getByRole("button", { name: "Add a link" }).click();
+    await page.getByLabel("Link name").fill("The shop's handbook");
+    await page.getByLabel("URL").fill("https://example.com/handbook");
+    await page.getByLabel("URL").press("Enter");
+    await expect(page.getByRole("button", { name: "Add a link" })).toBeVisible();
     await page.getByRole("button", { name: "Create release" }).click();
     await expect(page.getByRole("heading", { name: `Shop ${tag}` })).toBeVisible();
+    await expect(page.getByRole("link", { name: "The shop's handbook" })).toHaveAttribute("href", "https://example.com/handbook");
     // the asset's permanent link serves the file
     const href = await page.getByRole("link", { name: "shop.tar.gz" }).getAttribute("href");
     expect(href).toContain(`/-/releases/${tag}/downloads/shop.tar.gz`);
@@ -516,7 +523,7 @@ test("tag, release with a file, download it, edit and delete", async ({ page }) 
     await page.getByRole("link", { name: `Edit release Shop ${tag} final` }).click();
     await expect(when.getByLabel("Date", { exact: true })).toHaveValue("2020-01-02");
     await expect(when.getByLabel("Time", { exact: true })).toHaveValue(time);
-    await page.getByRole("button", { name: "Cancel", exact: true }).click();
+    await page.getByRole("link", { name: "Cancel", exact: true }).click();
     await expect(page.getByRole("heading", { name: `Shop ${tag} final` })).toBeVisible();
     // deleted: the tag stays
     await page.getByRole("button", { name: `Delete release Shop ${tag} final` }).click();

@@ -1,4 +1,4 @@
-import { test, expect, P, at, isMobile } from "./fixtures";
+import { test, expect, ADMIN, P, at, freshProject, isMobile } from "./fixtures";
 
 const MR = `${P}/-/merge_requests/1`;
 
@@ -97,4 +97,66 @@ test("MR list prefetches on hover", async ({ page }) => {
   await req;
   await link.click();
   await at(page, MR);
+});
+
+test("a new merge request: its title follows its branch until written, and one it is no longer stacked on gives its target back", async ({ page }) => {
+  const { project, web, api, remove } = await freshProject(page, "newmr", { "README.md": "# New\n" });
+  try {
+    // nothing to merge yet: said, not a form that cannot be sent
+    await page.goto(`${web}/-/merge_requests/new`);
+    await expect(page.getByText("Nothing to merge yet")).toBeVisible();
+    await expect(page.getByRole("button", { name: "Create merge request" })).toBeDisabled();
+
+    for (const branch of ["gift-cards", "refund-twice"])
+      await api("post", `/projects/${project.id}/repository/commits`, { branch, start_branch: "main", commit_message: `Start ${branch}`, actions: [{ action: "create", file_path: `${branch}.md`, content: "x\n" }] });
+    const below = await api("post", `/projects/${project.id}/merge_requests`, { source_branch: "gift-cards", title: "Pay with a gift card" });
+
+    await page.goto(`${web}/-/merge_requests/new`);
+    const from = page.getByRole("combobox", { name: "Source branch" });
+    const into = page.getByRole("combobox", { name: "Target branch" });
+    const title = page.getByLabel("Title");
+    const choose = async (box: typeof from, name: string | RegExp) => {
+      await box.click();
+      await page.getByRole("option", { name }).click();
+    };
+    await choose(from, "refund-twice");
+    await expect(title).toHaveValue("Refund twice");
+    await choose(from, "gift-cards");
+    await expect(title).toHaveValue("Gift cards");
+    await title.fill("A refund is made once");
+    await choose(from, "refund-twice");
+    await expect(title).toHaveValue("A refund is made once");
+
+    // into itself: said beside the branches
+    await choose(into, "refund-twice");
+    await expect(page.getByText("A branch does not merge into itself")).toBeVisible();
+    await expect(page.getByRole("button", { name: "Create merge request" })).toBeDisabled();
+    await choose(into, "main");
+
+    const side = page.getByRole("complementary", { name: "Details" });
+    const stack = side.getByRole("combobox", { name: "Stack on" });
+    await choose(stack, /Pay with a gift card/);
+    await expect(into).toContainText("gift-cards");
+    await expect(into).toBeDisabled();
+    await choose(stack, "Nothing");
+    await expect(into).toContainText("main");
+    await expect(into).toBeEnabled();
+    await choose(stack, /Pay with a gift card/);
+
+    await side.getByRole("group", { name: "Assignees" }).getByRole("button", { name: "Choose" }).click();
+    await page.getByRole("option", { name: new RegExp(ADMIN) }).first().click();
+    await page.keyboard.press("Escape");
+    await side.getByRole("switch", { name: "Not ready to merge" }).click();
+    // what it brings, under the form: the branch it is stacked on is not in it
+    await expect(page.getByText("refund-twice.md").first()).toBeVisible();
+    await expect(page.getByText("gift-cards.md")).toHaveCount(0);
+    await page.getByRole("button", { name: "Create merge request" }).click();
+    await at(page, new RegExp(`^${web}/-/merge_requests/\\d+$`));
+    const made = await api("get", `/projects/${project.id}/merge_requests/${page.url().split("/").pop()}`);
+    expect(made).toMatchObject({ source_branch: "refund-twice", target_branch: "gift-cards", title: "A refund is made once", draft: true, remove_source_branch: true, squash: false });
+    expect(made.assignees.map((a: { username: string }) => a.username)).toEqual([ADMIN]);
+    expect(made.stack.entries.map((m: { iid: number }) => m.iid)).toEqual([below.iid, made.iid]);
+  } finally {
+    await remove();
+  }
 });

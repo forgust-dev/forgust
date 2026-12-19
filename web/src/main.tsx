@@ -3,9 +3,9 @@ import "@fontsource-variable/bricolage-grotesque";
 import "@fontsource/jetbrains-mono/400.css";
 import "@fontsource/jetbrains-mono/500.css";
 import "@fontsource/jetbrains-mono/600.css";
-import { StrictMode, Suspense, useEffect, useState, type ReactElement } from "react";
+import { StrictMode, Suspense, useEffect, useState } from "react";
 import { createRoot } from "react-dom/client";
-import { BrowserRouter, Navigate, Route, createRoutesFromElements, matchRoutes, useLocation, useRoutes } from "react-router-dom";
+import { BrowserRouter, Route, createRoutesFromElements, matchRoutes, useLocation, useRoutes } from "react-router-dom";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { chunk } from "./lazy";
 import { PathRoute, pathCode } from "./pages/PathRoute";
@@ -13,6 +13,7 @@ import { ApiError, setOnMineChanged, setOnProjectWrite } from "./api/client";
 import { refreshMine } from "./prefetch";
 import { SessionProvider, useSession, wasSignedIn } from "./session";
 import { PageErrorBoundary, Spinner } from "./components/ui";
+import { RequireUser } from "./components/RequireUser";
 import { ForgotPassword, Login, ResetPassword, Setup, VerifyEmail } from "./pages/Auth";
 import { Dashboard, ExploreRoute } from "./pages/Dashboard";
 import { SearchPage } from "./pages/Search";
@@ -67,14 +68,6 @@ setOnProjectWrite((id) => {
     }, 300),
   );
 });
-
-function RequireUser({ children }: { children: ReactElement }) {
-  const { user, loading } = useSession();
-  const loc = useLocation();
-  if (loading) return <Spinner page />;
-  if (!user) return <Navigate to={`/login?next=${encodeURIComponent(loc.pathname + loc.search)}`} replace />;
-  return children;
-}
 
 /** What a route's page needs before it renders on a full load: its code, and for a path what is there. */
 type RouteCode = (qc: QueryClient, pathname: string) => Promise<unknown>;

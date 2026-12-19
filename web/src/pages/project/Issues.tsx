@@ -19,6 +19,7 @@ import { ReactionBar } from "../../components/Reactions";
 import { Markdown } from "../../components/Markdown";
 import { StateMark, StateOf, issueLook } from "../../components/states";
 import { FormDialog, useJustAdded } from "../../components/FormDialog";
+import { Choice, CreatePage, MarkdownField, PeopleChoice } from "../../components/Create";
 import { usePageTitle } from "../../shell/title";
 
 type State = "opened" | "closed" | "all";
@@ -173,70 +174,72 @@ export function NewIssue({ ctx }: { ctx: Ctx }) {
   const [prefill] = useSearchParams();
   const [title, setTitle] = useState(prefill.get("title") ?? "");
   const [description, setDescription] = useState(prefill.get("description") ?? "");
+  const [assignees, setAssignees] = useState<S["UserBrief"][]>([]);
   const [labels, setLabels] = useState<string[]>([]);
+  const [milestone, setMilestone] = useState(0);
+  const [due, setDue] = useState("");
   const [confidential, setConfidential] = useState(false);
-  const [error, setError] = useState<unknown>(null);
   const all = useLabels(ctx.p.id);
-  const submit = async (e: FormEvent) => {
-    e.preventDefault();
-    try {
-      const i = await api.post<S["IssueDto"]>(`/projects/${ctx.p.id}/issues`, { title, description, labels, confidential });
-      qc.invalidateQueries({ queryKey: ["issues", ctx.p.id] });
-      nav(`${ctx.web}/-/issues/${i.iid}`);
-    } catch (err) {
-      setError(err);
-    }
+  const create = async () => {
+    const i = await api.post<S["IssueDto"]>(`/projects/${ctx.p.id}/issues`, {
+      title,
+      description,
+      assignee_ids: assignees.map((p) => p.id),
+      labels,
+      milestone_id: milestone || undefined,
+      due_date: due || undefined,
+      confidential,
+    });
+    // its list, and what counts the issues of a label or of a milestone
+    for (const key of ["issues", "labels", "milestones"]) qc.invalidateQueries({ queryKey: [key, ctx.p.id] });
+    nav(`${ctx.web}/-/issues/${i.iid}`);
   };
   return (
-    <div className="stack list-page">
-      <ListHead title="New issue" sub="Report a bug, propose a change, or ask a question." />
-      <form className="stack" style={{ maxWidth: 760 }} onSubmit={submit}>
-        <ErrorBox error={error} />
-        <Field label="Title">
-          <input autoFocus value={title} onChange={(e) => setTitle(e.target.value)} />
-        </Field>
-        <Field label="Description">
-          <div className="stack" style={{ gap: 6 }}>
-            <TemplatePicker projectId={ctx.p.id} kind="issue" description={description} setDescription={setDescription} />
-            <MarkdownEditor projectId={ctx.p.id} rows={8} value={description} onChange={setDescription} label="Description" />
-          </div>
-        </Field>
-        {ctx.p.can_push && (
-          <FieldGroup label="Labels">
-            <div className="row wrap" style={{ gap: 6 }}>
-              <LabelList labels={(all.data ?? []).filter((l) => labels.includes(l.name))} />
-              <LabelPicker
-                projectId={ctx.p.id}
-                manage={`${ctx.web}/-/labels`}
-                value={labels}
-                onChange={setLabels}
-                trigger={
-                  <button type="button" className="btn small">
-                    <Plus size={13} /> Labels
-                  </button>
-                }
-              />
-            </div>
-          </FieldGroup>
-        )}
-        <div className="stack" style={{ gap: 4 }}>
-          <Switch checked={confidential} onChange={setConfidential}>
-            Confidential
-          </Switch>
-          <span className="muted small">Only Reporters and up, the author and assignees can see it.</span>
-        </div>
-        <div className="form-actions">
-          <Link className="btn" to={`${ctx.web}/-/issues`}>
-            Cancel
-          </Link>
-          <button className="btn primary" disabled={!title.trim()}>
-            Create issue
-          </button>
-        </div>
-      </form>
-    </div>
+    <CreatePage
+      title="New issue"
+      sub="Report a bug, propose a change, or ask a question."
+      action="Create issue"
+      ready={!!title.trim()}
+      submit={create}
+      back={`${ctx.web}/-/issues`}
+      side={
+        <>
+          <PeopleChoice projectId={ctx.p.id} label="Assignees" people={assignees} onChange={setAssignees} />
+          {/* labels and milestones sort the work: for those who do it */}
+          {ctx.p.can_push && (
+            <>
+              <Choice label="Labels">
+                <LabelList labels={(all.data ?? []).filter((l) => labels.includes(l.name))} />
+                <LabelPicker projectId={ctx.p.id} manage={`${ctx.web}/-/labels`} value={labels} onChange={setLabels} trigger={<EditLabelsButton>{labels.length > 0 ? "Edit" : "Choose"}</EditLabelsButton>} />
+              </Choice>
+              <MilestoneFact ctx={ctx} current={milestone} canEdit onChange={setMilestone} />
+            </>
+          )}
+          <DueDateFact value={due} open canEdit onChange={setDue} />
+          <Choice label="Visibility" hint={whoSees(confidential)}>
+            <Switch checked={confidential} onChange={setConfidential}>
+              Confidential
+            </Switch>
+          </Choice>
+        </>
+      }
+    >
+      <Field label="Title">
+        <input className="create-name" autoFocus value={title} onChange={(e) => setTitle(e.target.value)} placeholder="What is wrong, or what you would like" />
+      </Field>
+      <MarkdownField
+        projectId={ctx.p.id}
+        rows={14}
+        value={description}
+        onChange={setDescription}
+        template={<TemplatePicker projectId={ctx.p.id} kind="issue" description={description} setDescription={setDescription} />}
+      />
+    </CreatePage>
   );
 }
+
+/** Who sees an issue, under its Confidential switch. */
+const whoSees = (confidential: boolean) => (confidential ? "Only Reporters and up, the author and assignees can see it." : "Everyone who can see the project can see it.");
 
 export function IssuePage({ ctx, iid }: { ctx: Ctx; iid: number }) {
   const qc = useQueryClient();
@@ -357,7 +360,7 @@ export function IssuePage({ ctx, iid }: { ctx: Ctx; iid: number }) {
                       ) : (
                         <span>Confidential</span>
                       )}
-                      <span className="muted small">{i.confidential ? "Only Reporters and up, the author and assignees can see it." : "Everyone who can see the project can see it."}</span>
+                      <span className="muted small">{whoSees(i.confidential)}</span>
                     </div>
                   </div>
                 )}
