@@ -17,8 +17,9 @@ async fn push_rules_and_moves(pool: sqlx::PgPool) {
     let work = srv.work_dir("push");
     seed_repo(&work).await;
 
-    // the owner (Owner role) pushes the protected default branch
-    must(git(&work, &["push", "-q", &srv.http_url("olivia", "acme/platform/api"), "main"]).await);
+    // the owner (Owner role) pushes the protected default branch: no merge request to offer
+    let first = git(&work, &["push", "-q", &srv.http_url("olivia", "acme/platform/api"), "main"]).await;
+    assert!(first.ok && !first.stderr.contains("merge request"), "{}", first.stderr);
 
     // a Developer cannot push to the protected default branch...
     std::fs::write(work.join("dev.txt"), "dev\n").unwrap();
@@ -53,10 +54,13 @@ async fn push_rules_and_moves(pool: sqlx::PgPool) {
     owner.ok_post(&format!("/api/v1/projects/{proj}/transfer"), json!({ "namespace_id": org })).await;
     let moved = must(git(&work, &["ls-remote", &srv.http_url("dave", "acme/platform/api")]).await);
     assert!(moved.contains("refs/heads/feature/login"));
-    // a push to the old path goes through there, and says which remote to set
+    // a push to the old path goes through there, and says which remote to set; a new branch
+    // gets the page that opens a merge request from it
     let pushed = git(&work, &["push", &srv.http_url("dave", "acme/platform/api"), "HEAD:feature/moved"]).await;
     assert!(pushed.ok, "{}", pushed.stderr);
     assert!(pushed.stderr.contains(&format!("git remote set-url origin {}/acme/api.git", srv.base)), "{}", pushed.stderr);
+    let new_mr = format!("{}/acme/api/-/merge_requests/new?source=feature%2Fmoved", srv.base);
+    assert!(pushed.stderr.contains("To create a merge request for feature/moved") && pushed.stderr.contains(&new_mr), "{}", pushed.stderr);
     let detail = owner.ok_get(&format!("/api/v1/projects/{proj}")).await;
     assert_eq!(detail["full_path"], "acme/api");
     assert_eq!(detail["redirects"][0], "acme/platform/api");
