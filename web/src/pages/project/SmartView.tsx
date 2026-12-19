@@ -550,13 +550,13 @@ function MapView({ ctx, gitRef, map, lay, found, words, broken: brokenNow, risks
   // what a change reaches, the history, what to share: drawn among all the blocks
   const setChain = useCallback((on: boolean) => patch({ impact: on ? "1" : null, view: "all" }), [patch]);
   useEffect(() => {
-    if (!chosen) return;
+    if (!asked) return;
     const close = (e: KeyboardEvent) => {
       if (e.key === "Escape" && !e.defaultPrevented && !composing(e)) select(null);
     };
     window.addEventListener("keydown", close);
     return () => window.removeEventListener("keydown", close);
-  }, [chosen, select]);
+  }, [asked, select]);
   // what the CI says of each block: how its jobs last went, and by the files its reports name, the
   // coverage, the tests, and the open findings (for Developers and above)
   const checks = useQuery({
@@ -582,8 +582,8 @@ function MapView({ ctx, gitRef, map, lay, found, words, broken: brokenNow, risks
   const told = useMemo(() => (read?.chapters.length ? stories(read) : null), [read]);
   const at = params.get("history");
   const past = !mr && at && read?.chapters.length ? read : null;
-  // another chapter of the history (none: back to now)
-  const setAt = useCallback((commit: string | null) => patch({ history: commit, view: "all" }), [patch]);
+  // another chapter of the history (none: back to now); it is the default branch's, not a merge request's
+  const setAt = useCallback((commit: string | null) => patch({ history: commit, view: "all", mr: null }), [patch]);
   // what changed since this browser last saw the map, said once
   // what came since the last visit is told over all the blocks: seen once they show
   const unseen = useLastVisit(ctx.p.id, mr || tab !== "all" ? undefined : read);
@@ -600,13 +600,6 @@ function MapView({ ctx, gitRef, map, lay, found, words, broken: brokenNow, risks
     }
     return { blocks, edges };
   }, [fresh, byId]);
-  // a block chosen in the map of then: as it is now, when it still is
-  const pick = useCallback(
-    (id: string | null) => {
-      if (id && byId.has(id)) patch({ history: null, block: id });
-    },
-    [byId, patch],
-  );
   // what stays bright, the rest stepping back: the chosen block and what is near it (or, asked,
   // all that depends on it), beside the merge request's; else the blocks found; else the merge
   // request's
@@ -717,7 +710,7 @@ function MapView({ ctx, gitRef, map, lay, found, words, broken: brokenNow, risks
       me={user?.username}
       fix={ctx.p.can_write_repository ? fix : undefined}
       over={over}
-      history={read?.head ? { told: told?.of.get(chosen) ?? [], since: told?.since, start: read.start, open: setAt } : undefined}
+      history={read?.head ? { told: told?.of.get(chosen) ?? [], since: told?.since, start: read.start, open: setAt, drawn: !list } : undefined}
     />
   ) : null;
   // the main parts: the parts' picture, the chosen block's details over it
@@ -775,7 +768,7 @@ function MapView({ ctx, gitRef, map, lay, found, words, broken: brokenNow, risks
           {!list && lay.drawn.length > 0 && <Legend />}
         </div>
       )}
-      {past && <HistoryView ctx={ctx} map={map} history={past} at={at ?? ""} setAt={setAt} room={room} measure={main} pick={pick} />}
+      {past && told && <HistoryView ctx={ctx} map={map} history={past} told={told.of} at={at ?? ""} setAt={setAt} room={room} measure={main} chosen={asked} select={select} />}
       {!past && (
         <>
           {fresh && (
@@ -1022,7 +1015,7 @@ function Flow({ lay, byId, jobs, waitsOn, chosen, joined, lit, fit: shown, selec
             status: blockStatus(b, jobs),
             waits: waitsOn(id),
             chosen: chosen === id,
-            dim: !!lit && !lit.has(id),
+            dim: !!lit && !lit.has(id) && chosen !== id,
             onSelect: () => select(id),
             mark: on?.marks.get(id) ?? markOf(states?.get(id)),
             broken: broken?.get(id),
@@ -1064,11 +1057,16 @@ function Flow({ lay, byId, jobs, waitsOn, chosen, joined, lit, fit: shown, selec
         const own = !!chosen && (e.from === chosen || e.to === chosen);
         // beside a merge request's, the chosen block's own lines stay quiet
         const quiet = !!on && !joined;
-        const look = w ? w.tone : own || (joined && both(e)) ? (quiet ? "near" : "hl") : lit ? "dim" : "";
+        // a history's step: the lines it brought and took away, in their tones, and a word on the
+        // chosen block's
+        const state = follow ? edgeStates?.get(edgeId(e)) : undefined;
+        const step = state === "added" ? "ok" : state === "removed" ? "gone" : undefined;
+        const look = w?.tone ?? step ?? ((own && !follow) || (joined && both(e)) ? (quiet ? "near" : "hl") : lit ? "dim" : "");
+        const verb = e.kind !== "part" && own && (follow ? step : !quiet) ? LINK_VERB[e.kind] : undefined;
         return line(
           edgeId(e),
           e,
-          { kind: e.kind === "part" ? "part" : e.inferred && !w ? "inferred" : "declared", look, word: w ? w.verb : own && !quiet && e.kind !== "part" ? LINK_VERB[e.kind] : undefined, tip: tip(e, byId) },
+          { kind: e.kind === "part" ? "part" : e.inferred && !w ? "inferred" : "declared", look, word: w ? w.verb : verb, tip: tip(e, byId) },
           edgeStates ? `is-${edgeStates.get(edgeId(e)) ?? "present"}` : undefined,
         );
       }),
@@ -1082,12 +1080,13 @@ function Flow({ lay, byId, jobs, waitsOn, chosen, joined, lit, fit: shown, selec
         }),
       ),
     ];
-  }, [lay, chosen, joined, lit, byId, arrow, edgeStates, on]);
+  }, [lay, chosen, joined, lit, byId, arrow, edgeStates, on, follow]);
 
-  // a block chosen out of sight, or under the panel: brought to the middle of what is in view. Over a
-  // merge request, with those its links tie to it, and only as far as the panel covers them
+  // a block chosen out of sight, or under the panel: brought to the middle of what is in view (not one
+  // a history's step has not). Over a merge request, with those its links tie to it, and only as far
+  // as the panel covers them
   useEffect(() => {
-    if (!chosen || !lay.at.has(chosen)) return;
+    if (!chosen || !lay.at.has(chosen) || states?.get(chosen) === "absent") return;
     const frame = requestAnimationFrame(() => {
       const vp = flow.getViewport();
       const free = width - side;
@@ -1120,7 +1119,7 @@ function Flow({ lay, byId, jobs, waitsOn, chosen, joined, lit, fit: shown, selec
         if (!n) return true;
         const x = n.internals.positionAbsolute.x * vp.zoom + vp.x;
         const y = n.internals.positionAbsolute.y * vp.zoom + vp.y;
-        return x >= 0 && y >= 0 && x + (n.measured.width ?? W) * vp.zoom <= width && y + (n.measured.height ?? H) * vp.zoom <= height;
+        return x >= 0 && y >= 0 && x + (n.measured.width ?? W) * vp.zoom <= width - side && y + (n.measured.height ?? H) * vp.zoom <= height;
       };
       if (follow && shown.ids.every(seen)) return;
       const glide = follow && !window.matchMedia("(prefers-reduced-motion: reduce)").matches;
@@ -1362,14 +1361,11 @@ type DetailsProps = {
   over?: { m: S["MrDetail"]; s: MrSmart };
   /** What the history read tells of it: the chapters that changed it, the latest first, and
    *  since when each link is there. None until the default branch's history is read. */
-  history?: { told: Told[]; since?: Map<string, Chapter>; start?: S["HistoryStart"] | null; open: (commit: string) => void };
+  history?: { told: Told[]; since?: Map<string, Chapter>; start?: S["HistoryStart"] | null; open: (commit: string) => void; drawn: boolean };
 };
 
 function Details({ ctx, gitRef, map, lay, b, jobs, checks, broken, risk, waits, chain, setChain, select, me, fix, over, history }: DetailsProps) {
   const byId = new Map(map.blocks.map((x) => [x.id, x]));
-  const color = kindColor(b);
-  // once it scrolls, a line parts the name, which stays, from what goes under it
-  const [scrolled, setScrolled] = useState(false);
   const ci = useRef<HTMLElement>(null);
   const go = (id: string) => (
     <button type="button" className="smart-go" onClick={() => select(id)}>
@@ -1526,20 +1522,7 @@ function Details({ ctx, gitRef, map, lay, b, jobs, checks, broken, risk, waits, 
   const langs = b.languages.slice(0, 5);
   const pct = (n: number) => Math.max(1, Math.round((100 * n) / total));
   return (
-    <aside className={`side-card smart-panel${scrolled ? " scrolled" : ""}`} aria-label={`${title(b)}, details`} onScroll={(e) => setScrolled(e.currentTarget.scrollTop > 0)}>
-      <header className="smart-panel-head" style={{ "--k": color } as CSSProperties}>
-        <BlockMark b={b} />
-        <div className="grow">
-          <h2>{title(b)}</h2>
-          <div className="smart-panel-kind">
-            {kindAndRole(b)}
-            {b.configured && " · from assay.toml"}
-          </div>
-        </div>
-        <button type="button" className="icon-btn" aria-label="Close" title="Close (Esc)" onClick={() => select(null)}>
-          <X size={14} />
-        </button>
-      </header>
+    <Panel b={b} says="details" close={() => select(null)}>
       {broken && <BrokenBand web={ctx.web} b={broken} />}
       <div className="smart-intro">
         {b.description && <p className="smart-about">{b.description}</p>}
@@ -1715,9 +1698,33 @@ function Details({ ctx, gitRef, map, lay, b, jobs, checks, broken, risk, waits, 
       )}
       <Impact b={b} lay={lay} byId={byId} usedBy={new Set(neededBy.map((e) => e.from))} chain={chain} setChain={setChain} go={go} />
       {history && (history.told.length > 0 || history.start) && (
-        <BlockHistory ctx={ctx} told={history.told} start={history.start} name={(id) => (byId.get(id) ? title(byId.get(id)!) : id)} open={history.open} />
+        <BlockHistory ctx={ctx} told={history.told} start={history.start} name={(id) => (byId.get(id) ? title(byId.get(id)!) : id)} open={history.open} drawn={history.drawn} />
       )}
       {fix && <Fix key={b.id} b={b} map={map} me={me} fix={fix} />}
+    </Panel>
+  );
+}
+
+/** A chosen block's panel: its name stays at the top, over what is told of it; once that scrolls, a
+ *  line parts them. `says`: what is told, after its name, for assistive tech. */
+function Panel({ b, says, close, children }: { b: Block; says: string; close: () => void; children: ReactNode }) {
+  const [scrolled, setScrolled] = useState(false);
+  return (
+    <aside className={`side-card smart-panel${scrolled ? " scrolled" : ""}`} aria-label={`${title(b)}, ${says}`} onScroll={(e) => setScrolled(e.currentTarget.scrollTop > 0)}>
+      <header className="smart-panel-head" style={{ "--k": kindColor(b) } as CSSProperties}>
+        <BlockMark b={b} />
+        <div className="grow">
+          <h2>{title(b)}</h2>
+          <div className="smart-panel-kind">
+            {kindAndRole(b)}
+            {b.configured && " · from assay.toml"}
+          </div>
+        </div>
+        <button type="button" className="icon-btn" aria-label="Close" title="Close (Esc)" onClick={close}>
+          <X size={14} />
+        </button>
+      </header>
+      {children}
     </aside>
   );
 }
@@ -1779,48 +1786,70 @@ function say(e: Event, name: (id: string) => string): string {
 
 /** The chapters shown at first in a block's history; the older ones on asking. */
 const SHOWN_CHAPTERS = 5;
+/** What one chapter did to a block, told whole up to this many lines; past it, one fewer, and how
+ *  many more there are. */
+const SHOWN_EVENTS = 4;
 
-/** What the history tells of a block, the latest first: each commit that changed it or its links,
- *  in words, with its merge request (or commit), who made it and when. */
+/** What the history tells of a block, the latest first: each commit that changed it or its links, a
+ *  line for each thing it did, then its merge request (or commit), who made it, and the map of that
+ *  day. */
 function BlockHistory({
   ctx,
   told,
   start,
   name,
+  at,
   open,
+  drawn = true,
 }: {
   ctx: Ctx;
   told: Told[];
   start?: S["HistoryStart"] | null;
   name: (id: string) => string;
+  /** The commit whose map is shown, when it is not the map of now. */
+  at?: string;
   /** Opens the map as it was once a commit was made. */
   open: (commit: string) => void;
+  /** Whether that day is a map: a phone has its words alone. */
+  drawn?: boolean;
 }) {
   const [all, setAll] = useState(false);
-  const shown = all ? told : told.slice(0, SHOWN_CHAPTERS);
+  const here = told.findIndex((t) => t.chapter.commit === at);
+  const shown = all || here >= SHOWN_CHAPTERS ? told : told.slice(0, SHOWN_CHAPTERS);
   const added = told.some((t) => t.events.some((e) => e.what === "added"));
+  // the day shown stays in sight in its panel, which alone scrolls for it
+  const day = useRef<HTMLLIElement>(null);
+  useEffect(() => {
+    const li = day.current;
+    const panel = li?.closest<HTMLElement>(".smart-panel");
+    if (!li || !panel) return;
+    const top = li.offsetTop - parseFloat(getComputedStyle(li).scrollMarginTop);
+    const bottom = li.offsetTop + li.offsetHeight + parseFloat(getComputedStyle(panel).paddingBottom) - panel.clientHeight;
+    if (panel.scrollTop > top) panel.scrollTop = top;
+    else if (panel.scrollTop < bottom) panel.scrollTop = Math.min(top, bottom);
+  }, [at]);
   return (
     <Part icon={HistoryIcon} title="History" count={told.length || undefined}>
       {shown.length > 0 && (
-        <ul>
-          {shown.map(({ chapter: c, events }) => {
-            const said = events.slice(0, 3).map((e) => say(e, name));
-            if (events.length > 3) said.push(`${events.length - 3} more`);
-            const what = said.join(" · ");
+        <ul className="smart-told">
+          {shown.map(({ chapter: c, events }, i) => {
+            const whole = events.length <= SHOWN_EVENTS ? events.length : SHOWN_EVENTS - 1;
             return (
-              <li key={`${c.commit}:${c.at}`}>
-                <span className="grow">
-                  <span className="smart-line" title={what}>
-                    {what}
-                  </span>
-                  <span className="smart-sub">
-                    <ChapterLink ctx={ctx} c={c} /> · <Person p={c.author} /> ·{" "}
-                    <span title={longDate(c.at)}>{timeAgo(c.at)}</span>
-                  </span>
+              <li key={`${c.commit}:${c.at}`} ref={i === here ? day : undefined} className={i === here ? "current" : undefined} aria-current={i === here || undefined}>
+                {events.slice(0, whole).map((e, n) => (
+                  <span key={n}>{say(e, name)}</span>
+                ))}
+                {events.length > whole && <span className="muted">and {events.length - whole} more</span>}
+                <span className="smart-sub">
+                  <ChapterLink ctx={ctx} c={c} /> · <Person p={c.author} />
                 </span>
-                <button type="button" className="icon-btn small-icon" aria-label={`See the map on ${longDate(c.at)}`} title={`See the map on ${longDate(c.at)}`} onClick={() => open(c.commit)}>
-                  <HistoryIcon size={14} aria-hidden />
-                </button>
+                {i === here ? (
+                  <span className="smart-sub">The map shows this day</span>
+                ) : (
+                  <button type="button" className="link-btn small" onClick={() => open(c.commit)}>
+                    {drawn ? "See the map on" : "All that changed on"} {longDate(c.at)}
+                  </button>
+                )}
               </li>
             );
           })}
@@ -1933,6 +1962,8 @@ type HistoryProps = {
   ctx: Ctx;
   map: S["RepoMap"];
   history: S["MapHistory"];
+  /** What it tells of each block, by the id the block has now. */
+  told: Map<string, Told[]>;
   /** The chapter shown, by its commit: the latest when the history has none of it. */
   at: string;
   /** Another chapter; none: back to the map of now. */
@@ -1940,15 +1971,16 @@ type HistoryProps = {
   room: number;
   /** Follows the width the view has. */
   measure: (el: HTMLDivElement | null) => void;
-  /** A block chosen: as it is now, when it still is. */
-  pick: (id: string | null) => void;
+  /** The block chosen, if any: its history stays beside the map, to go from a day to another. */
+  chosen: string | null;
+  select: (id: string | null) => void;
 };
 
 /** The map through its history, a chapter at a time. Every block that ever was keeps one place:
  *  a step shows those it has. What the commit brought fades in, what it took away stays the step,
  *  faded, and the view goes to a change out of sight; what it changed is said in words, with why
  *  (its merge request's description). It plays too, a step after another. */
-function HistoryView({ ctx, map, history, at, setAt, room, measure, pick }: HistoryProps) {
+function HistoryView({ ctx, map, history, told: of, at, setAt, room, measure, chosen: asked, select }: HistoryProps) {
   const chapters = history.chapters;
   const found = chapters.findIndex((c) => c.commit === at);
   const index = found >= 0 ? found : chapters.length - 1;
@@ -2042,6 +2074,16 @@ function HistoryView({ ctx, map, history, at, setAt, room, measure, pick }: Hist
   const mr = c.merge_request;
   const loose = lay ? lay.loose.filter((id) => states.get(id) !== "absent") : [];
   const marked = lay ? [...lit].filter((id) => lay.at.has(id)) : [];
+  // no canvas on a phone, where the words alone tell it
+  const drawn = room >= LIST_BELOW ? lay : undefined;
+  const framed = !!drawn?.graph.length;
+  const b = asked ? byId.get(asked) : undefined;
+  const panel = b && (
+    <Panel key={asked} b={b} says="history" close={() => select(null)}>
+      {states.get(asked!) === "absent" && <p className="muted small">It was not there on {when}.</p>}
+      <BlockHistory ctx={ctx} told={of.get(asked!) ?? []} start={history.start} name={(id) => (byId.get(id) ? title(byId.get(id)!) : id)} at={c.commit} open={setAt} />
+    </Panel>
+  );
   return (
     <div className="smart-history" role="region" aria-label="The map's history" ref={measure}>
       <div className="smart-history-bar">
@@ -2058,8 +2100,8 @@ function HistoryView({ ctx, map, history, at, setAt, room, measure, pick }: Hist
         <span className="meta">
           {index + 1} of {chapters.length}
         </span>
-        <button type="button" className="icon-btn" aria-label="Back to the map of now" title="Back to the map of now" onClick={() => setAt(null)}>
-          <X size={14} />
+        <button type="button" className="btn small" onClick={() => setAt(null)}>
+          Back to now
         </button>
       </div>
       <p className="smart-history-story">{storyLine(history, map.blocks.length)}</p>
@@ -2088,38 +2130,41 @@ function HistoryView({ ctx, map, history, at, setAt, room, measure, pick }: Hist
           </ul>
         )}
       </div>
-      {room >= LIST_BELOW && lay && (
-        <>
-          {lay.graph.length > 0 && (
-            <Canvas
-              key={lay.id}
-              lay={lay}
-              byId={byId}
-              jobs={NO_JOBS}
-              waitsOn={NO_WAIT}
-              chosen={null}
-              joined
-              lit={lit}
-              fit={marked.length ? { ids: marked, key: marked.join(" ") } : undefined}
-              select={pick}
-              room={room}
-              panel={null}
-              states={states}
-              edgeStates={edgeStates}
-              follow
-            />
-          )}
-          {loose.length > 0 && (
-            <section className="smart-group" aria-label="Not linked to other blocks">
-              <h2>Not linked to other blocks</h2>
-              <div className="smart-grid">
-                {loose.map((id) => (
-                  <BlockCard key={id} b={byId.get(id)!} status={null} chosen={false} dim={!lit.has(id)} mark={markOf(states.get(id))} onSelect={() => pick(id)} />
-                ))}
-              </div>
-            </section>
-          )}
-        </>
+      {drawn && (
+        <div className={`smart-layout${panel && !framed ? " open" : ""}`}>
+          <div className="smart-main">
+            {framed && (
+              <Canvas
+                key={drawn.id}
+                lay={drawn}
+                byId={byId}
+                jobs={NO_JOBS}
+                waitsOn={NO_WAIT}
+                chosen={b ? asked : null}
+                joined
+                lit={lit}
+                fit={marked.length ? { ids: marked, key: marked.join(" ") } : undefined}
+                select={select}
+                room={room}
+                panel={panel}
+                states={states}
+                edgeStates={edgeStates}
+                follow
+              />
+            )}
+            {loose.length > 0 && (
+              <section className="smart-group" aria-label="Not linked to other blocks">
+                <h2>Not linked to other blocks</h2>
+                <div className="smart-grid">
+                  {loose.map((id) => (
+                    <BlockCard key={id} b={byId.get(id)!} status={null} chosen={id === asked} dim={!lit.has(id) && id !== asked} mark={markOf(states.get(id))} onSelect={() => select(id)} />
+                  ))}
+                </div>
+              </section>
+            )}
+          </div>
+          {!framed && panel}
+        </div>
       )}
     </div>
   );
