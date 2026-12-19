@@ -4227,6 +4227,11 @@ kbd {
 .md-preview {
   padding: 6px 10px;
 }
+/* as its page will show it, not as the label it sits under */
+.field .md-preview {
+  font-size: 14px;
+  font-weight: 400;
+}
 .md-preview > * > :first-child {
   margin-top: 0;
 }
@@ -8299,12 +8304,13 @@ a.row-title:hover,
 .ref-default > .row-icon {
   color: var(--text);
 }
-.ref-mr {
+/* not .ref-mr: that is a merge request's reference in a text, as the server writes it */
+.ref-request {
   display: inline-flex;
   flex: none;
   width: 8.5em;
 }
-.ref-mr-link {
+.ref-request-link {
   display: inline-flex;
   align-items: center;
   gap: 4px;
@@ -8346,7 +8352,7 @@ a.row-title:hover,
     padding-left: 28px;
   }
   .ref-release,
-  .ref-mr {
+  .ref-request {
     width: auto;
   }
   .ref-distance {

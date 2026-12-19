@@ -163,8 +163,18 @@ test("references in a comment preview link to what they name", async ({ page }) 
   await box.fill("Builds on !1, cc @root");
   await page.getByRole("tab", { name: "Preview" }).last().click();
   const preview = page.locator(".markdown", { hasText: "Builds on" }).last();
-  await expect(preview.locator("a.ref-mr")).toHaveAttribute("href", `${P}/-/merge_requests/1`);
+  const mr = preview.locator("a.ref-mr");
+  await expect(mr).toHaveAttribute("href", `${P}/-/merge_requests/1`);
+  // as wide as "!1": no gap before the comma
+  expect((await mr.boundingBox())!.width).toBeLessThan(40);
   await expect(preview.locator("a.user-mention")).toHaveText("@root");
+
+  // a description's preview reads as its page will, not as the label above it
+  await page.goto(`${P}/-/issues/new`);
+  await page.getByRole("textbox", { name: "Description" }).fill("Builds on !1");
+  await page.getByRole("tab", { name: "Preview", exact: true }).click();
+  await expect(page.locator(".md-preview", { hasText: "Builds on" })).toHaveCSS("font-weight", "400");
+  await expect(page.locator(".md-preview", { hasText: "Builds on" })).toHaveCSS("font-size", "14px");
 });
 
 test("a user's page shows the contribution calendar and recent activity", async ({ page }) => {
