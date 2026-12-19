@@ -432,6 +432,23 @@ pub async fn start_waiting(state: &AppState, build_id: i64) -> anyhow::Result<()
     process(state, b.pipeline_id).await
 }
 
+/// The job failed (and may not), or was canceled: those that need it can't run.
+fn broke(b: &Build) -> bool {
+    (b.status == "failed" && !b.allow_failure) || b.status == "canceled"
+}
+
+/// The names of the jobs that broke, and of those skipped because of them, from one to the next.
+/// `builds` come by depth: what a job needs comes before it.
+fn held_back(builds: &[Build]) -> HashSet<&str> {
+    let mut out = HashSet::new();
+    for b in builds {
+        if broke(b) || (b.status == "skipped" && b.needs.iter().any(|n| out.contains(n.as_str()))) {
+            out.insert(b.name.as_str());
+        }
+    }
+    out
+}
+
 /// The status a `created` job moves to, or None while it must wait.
 fn next_status(builds: &[Build], i: usize) -> Option<&'static str> {
     let b = &builds[i];
@@ -440,13 +457,20 @@ fn next_status(builds: &[Build], i: usize) -> Option<&'static str> {
     if !deps.iter().all(|d| is_complete(&d.status) || (d.status == "manual" && d.allow_failure)) {
         return None;
     }
-    let failed = deps.iter().any(|d| (d.status == "failed" && !d.allow_failure) || d.status == "canceled");
+    let failed = deps.iter().any(|d| broke(d));
+    // skipped because of a failure before it, a job gives nothing to those after it; one that had
+    // nothing to do (`when: on_failure`, when nothing failed) is in nobody's way
+    let skipped_for_it = || {
+        let held = held_back(builds);
+        deps.iter().any(|d| held.contains(d.name.as_str()))
+    };
+    let held = failed || (deps.iter().any(|d| d.status == "skipped") && skipped_for_it());
     Some(match b.when_.as_str() {
-        "on_success" if !failed => "pending",
+        "on_success" if !held => "pending",
         "on_failure" if failed => "pending",
         "always" => "pending",
-        "manual" if !failed => "manual",
-        "delayed" if !failed => "scheduled",
+        "manual" if !held => "manual",
+        "delayed" if !held => "scheduled",
         _ => "skipped",
     })
 }

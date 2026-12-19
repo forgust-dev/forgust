@@ -123,7 +123,7 @@ checked, then refused: it comes in a later version.
 | `needs` | Jobs that must end first: ids, or `{ job, artifacts: false }` not to download its artifacts, or `{ job, optional: true }` to run without it when it isn't planned (its `if:` was false). |
 | `paths`, `paths-ignore` | The job is planned only when the push or merge request changed a file they let through, with the patterns of `on.push.paths` (GitLab's `rules:changes`). A job skipped this way skips the jobs that need it, unless that need is optional. When the changes aren't known (a branch's first push, a tag, a schedule, a manual run), it runs. |
 | `if` | A condition, evaluated when the pipeline is created; false leaves the job out. |
-| `when` | `on_success` (default), `on_failure`, `always`, `manual`, or `delayed` with `start-in: 30m`. |
+| `when` | `on_success` (default), `on_failure`, `always`, `manual`, or `delayed` with `start-in: 30m`. When a job fails (and isn't allowed to) or is canceled, the jobs that need it are skipped, then those that need them, to the end of the chain. `on_failure` runs when a job it `needs` itself failed or was canceled, not one skipped before it; when none did, it is skipped and the jobs that need it still run. `always` runs however they ended. |
 | `manual-confirmation` | What a manual job asks before it runs (`when: manual`). |
 | `allow-failure` | `true`, or `{ exit-codes: [4, 137] }`. |
 | `timeout` / `timeout-minutes` | `timeout: 1h 30m` (or `90s`, `2 days`), or a number of minutes. |

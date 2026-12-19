@@ -515,6 +515,47 @@ async fn a_refused_deploy_does_not_strand_the_jobs_after_it(pool: sqlx::PgPool) 
     assert_eq!(pipeline(&fx, 1).await["status"], "failed");
 }
 
+/// What a failure skipped gives nothing to the jobs after it: they are skipped too, from one to the
+/// next, a manual one as well, and run once what failed is retried. A `when: on_failure` job runs
+/// for what it needs itself (no rollback of a deploy that never ran), and keeps no job from running
+/// when it had nothing to do.
+#[sqlx::test(migrator = "forgust_db::MIGRATOR")]
+async fn what_a_failure_skipped_skips_the_jobs_after_it(pool: sqlx::PgPool) {
+    // written last first: what counts is who needs whom
+    let ci = workflow(
+        "  report: { needs: [image], when: always, steps: [{ run: report }] }\n  alert: { needs: [lint], when: on_failure, steps: [{ run: alert }] }\n  after: { needs: [rollback], steps: [{ run: after }] }\n  rollback: { needs: [image], when: on_failure, steps: [{ run: rollback }] }\n  deploy: { needs: [build], when: manual, steps: [{ run: deploy }] }\n  image: { needs: [build], steps: [{ run: image }] }\n  build: { needs: [lint], steps: [{ run: make }] }\n  lint: { steps: [{ run: lint }] }\n",
+    );
+    let mut fx = fixture(pool, &[(CI_FILE, &ci)]).await;
+    let status = |p: &Value, name: &str| job_named(p, name)["status"].as_str().unwrap().to_string();
+    let lint = fx.next().await;
+    assert_eq!(lint.job.name, "lint");
+    lint.complete(&fx.srv, &[], Outcome::ExitCode(1)).await;
+    let p = pipeline(&fx, 1).await;
+    for name in ["build", "image", "deploy", "rollback", "after"] {
+        assert_eq!(status(&p, name), "skipped", "{name}: {p}");
+    }
+    let mut ran = Vec::new();
+    for _ in 0..2 {
+        let job = fx.next().await;
+        ran.push(job.job.name.clone());
+        job.complete(&fx.srv, &[], Outcome::Success).await;
+    }
+    ran.sort();
+    assert_eq!(ran, ["alert", "report"]);
+    assert_eq!(pipeline(&fx, 1).await["status"], "failed", "nothing is left to run");
+
+    // lint alone is run again, and passes: what it had skipped runs, and there is nothing to roll back
+    let lint = job_named(&p, "lint")["id"].as_i64().unwrap();
+    fx.owner.ok_post(&format!("/api/v1/projects/{}/jobs/{lint}/retry", fx.project), json!({})).await;
+    for name in ["lint", "build", "image", "after"] {
+        let job = fx.next().await;
+        assert_eq!(job.job.name, name);
+        job.complete(&fx.srv, &[], Outcome::Success).await;
+    }
+    let p = pipeline(&fx, 1).await;
+    assert_eq!((status(&p, "deploy").as_str(), status(&p, "rollback").as_str()), ("manual", "skipped"), "{p}");
+}
+
 /// The job next in a resource group's queue may be refused when its turn
 /// comes (its user may no longer deploy there): the group passes on to the
 /// job after it rather than staying with nobody.
