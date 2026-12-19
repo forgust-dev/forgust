@@ -426,9 +426,9 @@ export function CopyIcon({ copied, size, icon: Icon = Copy }: { copied: Copied; 
 }
 
 export const VISIBILITY_OPTIONS = [
-  { value: "private", label: "Private", hint: "Members only" },
-  { value: "internal", label: "Internal", hint: "Any signed-in user" },
-  { value: "public", label: "Public", hint: "Anyone" },
+  { value: "private", label: "Private", hint: "Its members only" },
+  { value: "internal", label: "Internal", hint: "Anyone signed in" },
+  { value: "public", label: "Public", hint: "Anyone on the web" },
 ];
 
 export function VisibilitySelect({ value, onChange, label }: { value: string; onChange: (v: string) => void; label?: string }) {

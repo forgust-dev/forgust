@@ -114,10 +114,10 @@ export function LabelPicker({ projectId, manage, value, onChange, trigger }: { p
 }
 
 /** A trigger for LabelPicker in a side panel (forwards the popover's props and ref). */
-export const EditLabelsButton = forwardRef<HTMLButtonElement, ComponentPropsWithoutRef<"button">>(function EditLabelsButton(props, ref) {
+export const EditLabelsButton = forwardRef<HTMLButtonElement, ComponentPropsWithoutRef<"button">>(function EditLabelsButton({ children = "Edit", ...props }, ref) {
   return (
     <button ref={ref} className="link-btn small" type="button" {...props}>
-      <Tag size={13} /> Edit
+      <Tag size={13} /> {children}
     </button>
   );
 });

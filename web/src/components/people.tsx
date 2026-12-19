@@ -20,17 +20,22 @@ export function useProjectUsers(projectId: number, search: string, enabled = tru
 
 const display = (p: Person) => p.name || p.username;
 
-/** Avatars with names, one per line. */
-export function PeopleList({ people, empty = "None" }: { people: Person[]; empty?: string }) {
+/** Avatars with names, one per line, each leading to its profile; not in a form being filled
+ *  (`links` off), which a click would leave. */
+export function PeopleList({ people, empty = "None", links = true }: { people: Person[]; empty?: string; links?: boolean }) {
   if (people.length === 0) return <span className="muted">{empty}</span>;
   return (
     <span className="people-list">
       {people.map((p) => (
         <span key={p.id} className="person" title={`@${p.username}`}>
           <Avatar name={display(p)} username={p.username} />
-          <UserLink username={p.username} className="ellipsis">
-            {display(p)}
-          </UserLink>
+          {links ? (
+            <UserLink username={p.username} className="ellipsis">
+              {display(p)}
+            </UserLink>
+          ) : (
+            <span className="ellipsis">{display(p)}</span>
+          )}
         </span>
       ))}
     </span>
@@ -102,8 +107,9 @@ export function ReviewerList({ reviewers, onRerequest }: { reviewers: Reviewer[]
 /**
  * Pick people of a project; changes apply as they are clicked, like the label
  * picker. `selected` are shown first so they can be removed without searching.
+ * `onChange` gets their ids, and who they are.
  */
-export function PeoplePicker({ projectId, label, selected, onChange, trigger }: { projectId: number; label: string; selected: Person[]; onChange: (ids: number[]) => void; trigger: ReactElement }) {
+export function PeoplePicker({ projectId, label, selected, onChange, trigger }: { projectId: number; label: string; selected: Person[]; onChange: (ids: number[], people: Person[]) => void; trigger: ReactElement }) {
   const [open, setOpen] = useState(false);
   const [search, setSearch] = useState("");
   const users = useProjectUsers(projectId, search.trim(), open);
@@ -111,7 +117,13 @@ export function PeoplePicker({ projectId, label, selected, onChange, trigger }: 
   const rest = (users.data ?? []).filter((u) => !ids.includes(u.id));
   const q = search.trim().toLowerCase();
   const shown = [...selected.filter((p) => !q || p.username.toLowerCase().includes(q) || p.name.toLowerCase().includes(q)), ...rest];
-  const toggle = (id: number) => onChange(ids.includes(id) ? ids.filter((x) => x !== id) : [...ids, id]);
+  const toggle = (u: Person) => {
+    const people = ids.includes(u.id) ? selected.filter((p) => p.id !== u.id) : [...selected, u];
+    onChange(
+      people.map((p) => p.id),
+      people,
+    );
+  };
   return (
     <span onFocusCapture={() => setOpen(true)} onPointerDownCapture={() => setOpen(true)}>
       <Popover trigger={trigger} label={label} align="end">
@@ -122,7 +134,7 @@ export function PeoplePicker({ projectId, label, selected, onChange, trigger }: 
             {shown.map((u) => {
               const on = ids.includes(u.id);
               return (
-                <button key={u.id} type="button" role="option" aria-selected={on} className={on ? "on" : ""} onClick={() => toggle(u.id)}>
+                <button key={u.id} type="button" role="option" aria-selected={on} className={on ? "on" : ""} onClick={() => toggle(u)}>
                   <span className="check">{on && <Check size={13} />}</span>
                   <Avatar name={display(u)} username={u.username} />
                   <span className="grow ellipsis">
@@ -139,10 +151,10 @@ export function PeoplePicker({ projectId, label, selected, onChange, trigger }: 
 }
 
 /** A trigger for PeoplePicker in a side panel (forwards the popover's props and ref). */
-export const EditPeopleButton = forwardRef<HTMLButtonElement, ComponentPropsWithoutRef<"button">>(function EditPeopleButton(props, ref) {
+export const EditPeopleButton = forwardRef<HTMLButtonElement, ComponentPropsWithoutRef<"button">>(function EditPeopleButton({ children = "Edit", ...props }, ref) {
   return (
     <button ref={ref} className="link-btn small" type="button" {...props}>
-      <UserPlus size={13} /> Edit
+      <UserPlus size={13} /> {children}
     </button>
   );
 });

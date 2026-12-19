@@ -1,17 +1,18 @@
-import { useState, type FormEvent } from "react";
+import { useState } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { CalendarClock, CalendarDays, CheckCircle2, CircleDot, GitMerge, Milestone as MilestoneIcon, Pencil, Plus, Trash2 } from "lucide-react";
 import { api, plural, qs, type S } from "../../api/client";
 import { daysUntil, localIso, nextDue } from "../../dates";
-import { ConfidentialMark, Empty, ErrorBox, Field, FilterTabs, ListHead, Q, StateBadge } from "../../components/ui";
+import { ConfidentialMark, Empty, Field, FilterTabs, ListHead, Q, StateBadge } from "../../components/ui";
 import { DecideCard, Ring, type DecideRow } from "../../components/decide";
 import { Select } from "../../components/controls";
-import { MarkdownEditor } from "../../components/MarkdownEditor";
+import { Choice, CreatePage, MarkdownField } from "../../components/Create";
 import { DateField } from "../../components/DateField";
 import { useToast } from "../../shell/toast";
 import { useConfirm } from "../../shell/dialog";
 import type { Ctx } from "./Project";
+import { Markdown } from "../../components/Markdown";
 import { StateMark, mrLook } from "../../components/states";
 import { usePageTitle } from "../../shell/title";
 
@@ -275,7 +276,7 @@ export function MilestonePage({ ctx, id }: { ctx: Ctx; id: number }) {
   const toast = useToast();
   const confirm = useConfirm();
   const path = `/projects/${ctx.p.id}/milestones/${id}`;
-  const q = useQuery({ queryKey: ["milestone", ctx.p.id, id], queryFn: () => api.get<M>(path) });
+  const q = useQuery({ queryKey: ["milestone", ctx.p.id, id], queryFn: () => api.get<S["MilestoneDetail"]>(path) });
   usePageTitle(q.data && `${q.data.title} · Milestone`);
   const issues = useQuery({
     queryKey: ["issues", ctx.p.id, "milestone", id, q.data?.title],
@@ -352,7 +353,7 @@ export function MilestonePage({ ctx, id }: { ctx: Ctx; id: number }) {
           </ListHead>
           <MilestoneDecision ctx={ctx} m={m} onClose={() => setState("closed")} />
           <Progress m={m} />
-          {m.description && <p style={{ whiteSpace: "pre-wrap" }}>{m.description}</p>}
+          {m.description && <Markdown className="markdown" html={m.description_html} />}
           <section className="stack" style={{ gap: 8 }} aria-label="Issues">
             <h2 className="section-title">Issues · {m.open_issues + m.closed_issues}</h2>
             <Q q={issues}>
@@ -419,49 +420,37 @@ function Form({ ctx, m }: { ctx: Ctx; m?: M }) {
   const [description, setDescription] = useState(m?.description ?? "");
   const [start, setStart] = useState(m?.start_date ?? "");
   const [due, setDue] = useState(m?.due_date ?? "");
-  const [error, setError] = useState<unknown>(null);
-  const submit = async (e: FormEvent) => {
-    e.preventDefault();
-    setError(null);
-    try {
-      const body = { title: title.trim(), description, start_date: start, due_date: due };
-      const saved = m ? await api.put<M>(`/projects/${ctx.p.id}/milestones/${m.id}`, body) : await api.post<M>(`/projects/${ctx.p.id}/milestones`, body);
-      qc.invalidateQueries({ queryKey: ["milestones", ctx.p.id] });
-      qc.invalidateQueries({ queryKey: ["milestone", ctx.p.id, saved.id] });
-      nav(`${ctx.web}/-/milestones/${saved.id}`);
-    } catch (err) {
-      setError(err);
-    }
+  const save = async () => {
+    const body = { title: title.trim(), description, start_date: start, due_date: due };
+    const saved = m ? await api.put<M>(`/projects/${ctx.p.id}/milestones/${m.id}`, body) : await api.post<M>(`/projects/${ctx.p.id}/milestones`, body);
+    qc.invalidateQueries({ queryKey: ["milestones", ctx.p.id] });
+    qc.invalidateQueries({ queryKey: ["milestone", ctx.p.id, saved.id] });
+    nav(`${ctx.web}/-/milestones/${saved.id}`);
   };
   return (
-    <div className="stack list-page">
-      <ListHead title={m ? `Edit ${m.title}` : "New milestone"} />
-      <form className="stack" style={{ maxWidth: 640 }} onSubmit={submit}>
-        <ErrorBox error={error} />
-        <Field label="Title">
-          <input autoFocus value={title} onChange={(e) => setTitle(e.target.value)} placeholder="v1.0" />
-        </Field>
-        <div className="row wrap" style={{ gap: 12 }}>
-          <Field label="Start date" hint="Optional">
-            <DateField value={start} onChange={setStart} />
-          </Field>
-          <Field label="Due date" hint="Optional">
-            <DateField value={due} onChange={setDue} />
-          </Field>
-        </div>
-        <Field label="Description">
-          <MarkdownEditor projectId={ctx.p.id} rows={5} value={description} onChange={setDescription} label="Description" />
-        </Field>
-        <div className="row">
-          <button className="btn primary large" disabled={!title.trim()}>
-            {m ? "Save changes" : "Create milestone"}
-          </button>
-          <button type="button" className="btn large" onClick={() => nav(-1)}>
-            Cancel
-          </button>
-        </div>
-      </form>
-    </div>
+    <CreatePage
+      title={m ? `Edit ${m.title}` : "New milestone"}
+      sub={!m && "A goal, its date, and what it takes to reach it."}
+      action={m ? "Save changes" : "Create milestone"}
+      ready={!!title.trim()}
+      submit={save}
+      back={m ? `${ctx.web}/-/milestones/${m.id}` : `${ctx.web}/-/milestones`}
+      side={
+        <>
+          <Choice label="Start date">
+            <DateField label="Start date" value={start} onChange={setStart} />
+          </Choice>
+          <Choice label="Due date">
+            <DateField label="Due date" value={due} onChange={setDue} />
+          </Choice>
+        </>
+      }
+    >
+      <Field label="Title">
+        <input className="create-name" autoFocus value={title} onChange={(e) => setTitle(e.target.value)} placeholder="v1.0" />
+      </Field>
+      <MarkdownField projectId={ctx.p.id} rows={10} value={description} onChange={setDescription} />
+    </CreatePage>
   );
 }
 

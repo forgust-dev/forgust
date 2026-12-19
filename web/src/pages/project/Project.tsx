@@ -3,13 +3,14 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link } from "react-router-dom";
 import { Archive, HardDrive } from "lucide-react";
 import { api, type S, filesLink, refLink } from "../../api/client";
-import { fetchers, keys } from "../../prefetch";
+import { attentionQuery, fetchers, keys } from "../../prefetch";
 import { awaiting, Commands, CopyField, NotFound, Q, Spinner, useLate, useWaiting } from "../../components/ui";
+import { RequireUser } from "../../components/RequireUser";
 import { CodeNav } from "./CodeNav";
 import { KeepNav, useSetNav } from "../../shell/nav";
 import { useCiLive, useMapLive } from "../../shell/live";
 import { READ_WITHOUT_CODE } from "../../shell/navItems";
-import { Blob, FolderAside, FolderView, useBranches, useResolved } from "./Code";
+import { Blob, FolderAside, FolderView, useResolved } from "./Code";
 import { useFilesTree } from "./filesTree";
 import { useAboutFolder } from "./folderBlock";
 import { Overview, ProjectHeader } from "./Overview";
@@ -19,7 +20,7 @@ import { Branches, Compare, Tags } from "./Refs";
 import { MilestoneForm, MilestonePage, MilestonesPage } from "./Milestones";
 import { useToast } from "../../shell/toast";
 import { Members } from "../../components/Members";
-import { RecentBranchBanner, useOpenMrs } from "./MrStack";
+import { RecentBranchBanner } from "./MrStack";
 import { settingsPage } from "./settingsPages";
 import { chunk } from "../../lazy";
 import type { AnalyticsTab } from "./Analytics";
@@ -38,7 +39,6 @@ const LabelsPage = issues.page((m) => m.LabelsPage);
 const NewIssue = issues.page((m) => m.NewIssue);
 const PipelineList = pipelines.page((m) => m.PipelineList);
 const PipelinePage = pipelines.page((m) => m.PipelinePage);
-const RunPipeline = pipelines.page((m) => m.RunPipeline);
 const ReleaseForm = releases.page((m) => m.ReleaseForm);
 const ReleasePage = releases.page((m) => m.ReleasePage);
 const Releases = releases.page((m) => m.Releases);
@@ -161,7 +161,7 @@ function ProjectNav({ p, rest, gitRef }: { p: S["ProjectDetail"]; rest: string; 
   if (section === "merge_requests" && more[0]) crumbs.push({ label: more[0] === "new" ? "New" : `!${more[0]}` });
   if (section === "issues" && more[0]) crumbs.push({ label: more[0] === "new" ? "New" : `#${more[0]}` });
   if (section === "commit" && more[0]) crumbs.push({ label: more[0].slice(0, 8) });
-  if (section === "pipelines" && more[0]) crumbs.push({ label: more[0] === "new" ? "Run" : `#${more[0]}` });
+  if (section === "pipelines" && more[0] && more[0] !== "new") crumbs.push({ label: `#${more[0]}` });
   if (section === "jobs" && more[0]) {
     // under its pipeline, once the job page has read it
     if (job.data) crumbs.push({ label: `#${job.data.pipeline_iid}`, to: `${web}/-/pipelines/${job.data.pipeline_iid}` });
@@ -259,7 +259,11 @@ export function ProjectPage({ id, fullPath, rest }: { id: number; fullPath: stri
                     {section === "compare" && <Compare ctx={ctx} spec={tail} />}
                     {section === "members" && <Members base={`/projects/${id}`} canManage={p.can_admin} kind="project" />}
                     {section === "issues" && more.length === 0 && <IssueList ctx={ctx} />}
-                    {section === "issues" && more[0] === "new" && <NewIssue ctx={ctx} />}
+                    {section === "issues" && more[0] === "new" && (
+                      <RequireUser>
+                        <NewIssue ctx={ctx} />
+                      </RequireUser>
+                    )}
                     {section === "issues" && /^\d+$/.test(more[0] ?? "") && <IssuePage ctx={ctx} iid={Number(more[0])} />}
                     {section === "labels" && <LabelsPage ctx={ctx} />}
                     {section === "milestones" && more.length === 0 && <MilestonesPage ctx={ctx} />}
@@ -267,13 +271,13 @@ export function ProjectPage({ id, fullPath, rest }: { id: number; fullPath: stri
                     {section === "milestones" && /^\d+$/.test(more[0] ?? "") && more[1] === "edit" && (p.can_push ? <MilestoneForm ctx={ctx} id={Number(more[0])} /> : <NotFound />)}
                     {section === "milestones" && /^\d+$/.test(more[0] ?? "") && !more[1] && <MilestonePage ctx={ctx} id={Number(more[0])} />}
                     {section === "merge_requests" && more.length === 0 && <MergeRequestList ctx={ctx} />}
-                    {section === "merge_requests" && more[0] === "new" && <NewMergeRequest ctx={ctx} />}
+                    {section === "merge_requests" && more[0] === "new" && (p.can_push ? <NewMergeRequest ctx={ctx} /> : <NotFound />)}
                     {section === "merge_requests" && /^\d+$/.test(more[0] ?? "") && (
                       <MergeRequestPage key={more[0]} ctx={ctx} iid={Number(more[0])} tab={more[1] === "commits" ? "commits" : more[1] === "diffs" ? "diffs" : "overview"} />
                     )}
                     {section === "settings" && (canOpenSettings(p, more) ? <ProjectSettings ctx={ctx} page={more[0] ?? ""} /> : <NotFound />)}
-                    {section === "pipelines" && more.length === 0 && <PipelineList ctx={ctx} />}
-                    {section === "pipelines" && more[0] === "new" && <RunPipeline ctx={ctx} />}
+                    {/* one list, running a pipeline is a window over it */}
+                    {section === "pipelines" && (more.length === 0 || more[0] === "new") && <PipelineList ctx={ctx} run={more[0] === "new"} />}
                     {section === "pipelines" && /^\d+$/.test(more[0] ?? "") && <PipelinePage ctx={ctx} iid={Number(more[0])} />}
                     {section === "jobs" && /^\d+$/.test(more[0] ?? "") && !more[1] && <JobPage ctx={ctx} jobId={Number(more[0])} />}
                     {section === "jobs" && /^\d+$/.test(more[0] ?? "") && more[1] === "artifacts" && <ArtifactBrowser ctx={ctx} jobId={Number(more[0])} />}
@@ -368,11 +372,9 @@ function TreeRoute({ ctx, refAndPath }: { ctx: Ctx; refAndPath: string }) {
   const { p } = ctx;
   const { wide } = useFilesTree();
   const r = useResolved(ctx, refAndPath, true);
-  // the recent branches' banner stands above the files, asked with them and waited for: coming
-  // after the files, it pushed them down
-  const pusher = p.can_push && !p.empty_repo;
-  const branches = useBranches(ctx, pusher);
-  const open = useOpenMrs(ctx, pusher);
+  // the branches you just pushed stand above the files, waited for: coming after them, their line
+  // pushed them down
+  const attention = useQuery({ ...attentionQuery(p.id), enabled: p.can_push });
   // the folder's own entries (the tree's request): a folder that is not there (another branch,
   // an old link) is not found, rather than the tree with a path to nowhere
   const res = r.data;
@@ -387,7 +389,7 @@ function TreeRoute({ ctx, refAndPath }: { ctx: Ctx; refAndPath: string }) {
   const about = useAboutFolder(p.id, (wide && res?.path) || "");
   const waiting = useWaiting(about);
   const stale = useLate(about.isPlaceholderData);
-  const holding = awaiting(branches) || awaiting(open) || waiting;
+  const holding = awaiting(attention) || waiting;
   const [shown, setShown] = useState(false);
   if (!shown && !holding && res) setShown(true);
   if (!shown && holding) return <Spinner page />;

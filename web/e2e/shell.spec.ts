@@ -1,4 +1,4 @@
-import { test, expect, P, ADMIN, SEED, at, isMobile, freshProject } from "./fixtures";
+import { test, expect, P, ADMIN, SEED, apiCall, at, isMobile, freshProject } from "./fixtures";
 
 test("dashboard → project through the sidebar and breadcrumbs", async ({ page }) => {
   await page.goto("/dashboard/projects");
@@ -208,13 +208,31 @@ test("line ranges with shift-click", async ({ page }) => {
   await expect(page.locator(".code-line.target")).toHaveCount(5);
 });
 
-test("recent branch banner offers a merge request", async ({ page }) => {
+test("a branch you push offers its merge request, on one line", async ({ page }) => {
+  const api = await apiCall(page);
+  const { id } = await api("get", `/resolve?path=${P.slice(1)}`);
+  const branch = `fix/pushed-${Date.now()}`;
+  const push = (file_path: string, start_branch?: string) =>
+    api("post", `/projects/${id}/repository/commits`, { branch, start_branch, commit_message: `Add ${file_path}`, actions: [{ action: "create", file_path, content: "x\n" }] });
+  await page.goto(`${P}/-/merge_requests`);
+  await expect(page.locator(".mr-row").first()).toBeVisible();
+  // it comes by itself, on the page that was open
+  await push("pushed.txt", "main");
+  const line = page.getByRole("note").filter({ hasText: branch });
+  await expect(line).toContainText(`You pushed ${branch} just now`);
+
+  // dismissed, it is back with the next push only
+  await line.getByRole("button", { name: "Dismiss" }).click();
+  await expect(line).toHaveCount(0);
   await page.goto(P);
-  const banner = page.locator(".banner", { hasText: "fix/typo" });
-  await expect(banner).toBeVisible();
-  await banner.getByRole("link", { name: "Create merge request" }).click();
+  await expect(page.getByRole("heading", { name: "Shop", level: 1 })).toBeVisible();
+  await expect(line).toHaveCount(0);
+  await push("pushed-again.txt");
+  await expect(line).toBeVisible();
+  await line.getByRole("link", { name: "Create merge request" }).click();
   await at(page, `${P}/-/merge_requests/new`);
-  await expect(page.getByLabel(/^Source branch/)).toHaveText("fix/typo");
+  await expect(page.getByLabel(/^Source branch/)).toHaveText(branch);
+  await api("delete", `/projects/${id}/repository/branches/${branch}`);
 });
 
 test("moving to another project forgets the previous project's branch", async ({ page }) => {

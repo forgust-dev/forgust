@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState, type FormEvent, type ReactNode } from "react";
+import { useMemo, useState, type FormEvent, type ReactNode } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { api, ApiError, plural, qs, refLink, timeAgo, type S } from "../../api/client";
@@ -11,7 +11,7 @@ import { EditLabelsButton, LabelList, LabelPicker, MilestoneChip, SystemText, us
 import { EditPeopleButton, PeopleAvatars, PeopleList, PeoplePicker, ReviewerList } from "../../components/people";
 import { Popover, Segmented, Select, Switch } from "../../components/controls";
 import { ArrowRight, Check, CheckCircle2, ChevronDown, ChevronRight, Circle, CircleAlert, Clock3, FileDiff, GitBranch, MessageSquare, FileWarning, PanelRightClose, PanelRightOpen, Pencil, XCircle } from "lucide-react";
-import { fetchers, keys, usePrefetch } from "../../prefetch";
+import { attentionQuery, fetchers, keys, usePrefetch } from "../../prefetch";
 import { Lasted, StatusIcon, isActive, statusLabel } from "./ci/Status";
 import { isSystemPipeline, pipelineQuery, usePipeline } from "./ci/Pipelines";
 import { usePref } from "../../shell/theme";
@@ -27,7 +27,7 @@ import { MilestoneFact, useMilestones } from "./Milestones";
 import { ReactionBar } from "../../components/Reactions";
 import { MrCoverage, MrTestSummary } from "./ci/Tests";
 import { MrSecurity } from "./Security";
-import { StackChip, StackMap, RecentBranchBanner, StackOnFact, useStackTargets } from "./MrStack";
+import { StackChip, StackMap, RecentBranchBanner, StackOnFact, useOpenMrs, useStackTargets } from "./MrStack";
 import { useBranches } from "./Code";
 import { Markdown } from "../../components/Markdown";
 import { Ring } from "../../components/decide";
@@ -39,6 +39,7 @@ import { SmartLine, StillRead } from "./MrSmartLine";
 import { offered, stillRead } from "./mrSmart";
 import { useAskToReview, useLiveUpdates, useMrAct, useMrBlocks, useMrCodeOwners, useMrLines, useMrSmart } from "./mrQueries";
 import { usePageTitle } from "../../shell/title";
+import { Choice, CreatePage, MarkdownField, PeopleChoice } from "../../components/Create";
 
 export function MergeRequestList({ ctx }: { ctx: Ctx }) {
   const [state, setState] = useState<"opened" | "merged" | "closed" | "all">("opened");
@@ -55,6 +56,8 @@ export function MergeRequestList({ ctx }: { ctx: Ctx }) {
   });
   const c = counts.data;
   const { lines, waiting } = useMrLines(ctx, q.data);
+  // the branches you just pushed stand above the list, which waits for their line
+  const attention = useQuery({ ...attentionQuery(ctx.p.id), enabled: ctx.p.can_push });
   // the menu names the page: the button ends the filter row (useNamed)
   const named = useNamed("Merge requests");
   const newMr = ctx.p.can_push && (
@@ -84,7 +87,7 @@ export function MergeRequestList({ ctx }: { ctx: Ctx }) {
         </div>
       </div>
       {state === "opened" && <RecentBranchBanner ctx={ctx} />}
-      <Q q={q} hold={waiting}>
+      <Q q={q} hold={waiting || awaiting(attention)}>
         {(list) =>
           list.length === 0 ? (
             <Empty>
@@ -148,105 +151,129 @@ function MrLink({ ctx, m }: { ctx: Ctx; m: S["MergeRequest"] }) {
   );
 }
 
+/** A title from a branch's name: `fix/stock-count` → "Stock count". */
+const titleOf = (branch: string) =>
+  branch
+    .replace(/^.*\//, "")
+    .replace(/[-_]/g, " ")
+    .replace(/^./, (c) => c.toUpperCase());
+
 export function NewMergeRequest({ ctx }: { ctx: Ctx }) {
   const qc = useQueryClient();
   const nav = useNavigate();
   const [params] = useSearchParams();
   const branches = useBranches(ctx);
-  const [source, setSource] = useState(params.get("source") ?? "");
-  const [target, setTarget] = useState(params.get("target") ?? ctx.p.default_branch ?? "");
-  const [title, setTitle] = useState("");
-  const [description, setDescription] = useState("");
-  const [draft, setDraft] = useState(false);
-  const [squash, setSquash] = useState(false);
-  const [removeSource, setRemoveSource] = useState(true);
-  const [stackOn, setStackOn] = useState(params.get("stack_on") ?? "");
-  const [error, setError] = useState<unknown>(null);
   const names = (branches.data ?? []).map((b) => b.name);
-  const stackTargets = useStackTargets(ctx).filter((t) => t.branch !== source);
-  const below = stackTargets.find((t) => String(t.iid) === stackOn);
-  useEffect(() => {
-    if (below) setTarget(below.branch);
-  }, [below?.branch]);
-  useEffect(() => {
-    if (!source && names.length) setSource(names.find((n) => n !== target) ?? "");
-  }, [names.length]);
-  useEffect(() => {
-    if (!title && source) setTitle(source.replace(/^.*\//, "").replace(/[-_]/g, " ").replace(/^./, (c) => c.toUpperCase()));
-  }, [source]);
-  const submit = async (e: FormEvent) => {
-    e.preventDefault();
-    try {
-      const m = await api.post<S["MergeRequest"]>(`/projects/${ctx.p.id}/merge_requests`, {
-        source_branch: source,
-        target_branch: target,
-        title,
-        description,
-        draft,
-        squash,
-        remove_source_branch: removeSource,
-        stack_on_iid: below ? below.iid : undefined,
-      });
-      // the lists of open ones, the menu's count and what the Smart View's map says they may break
-      qc.invalidateQueries({ queryKey: ["mrs", ctx.p.id] });
-      nav(`${ctx.web}/-/merge_requests/${m.iid}`);
-    } catch (err) {
-      setError(err);
-    }
+  const options = names.map((n) => ({ value: n, label: n }));
+  const [from, setFrom] = useState(params.get("source") ?? "");
+  const [into, setInto] = useState(params.get("target") ?? ctx.p.default_branch ?? "");
+  const [stackOn, setStackOn] = useState(params.get("stack_on") ?? "");
+  // until one is chosen, the first there is to merge
+  const source = from || (names.find((n) => n !== into) ?? "");
+  const stackable = useStackTargets(ctx).filter((t) => t.branch !== source);
+  const below = stackable.find((t) => String(t.iid) === stackOn);
+  // stacked, it goes into the branch of the one under it
+  const target = below?.branch ?? into;
+  // the branch's name, until something else is written
+  const [written, setTitle] = useState<string>();
+  const title = written ?? titleOf(source);
+  const [description, setDescription] = useState("");
+  const [reviewers, setReviewers] = useState<S["UserBrief"][]>([]);
+  const [assignees, setAssignees] = useState<S["UserBrief"][]>([]);
+  const [milestone, setMilestone] = useState(0);
+  const [removeSource, setRemoveSource] = useState(true);
+  const [squash, setSquash] = useState(false);
+  const [draft, setDraft] = useState(false);
+  const create = async () => {
+    const m = await api.post<S["MergeRequest"]>(`/projects/${ctx.p.id}/merge_requests`, {
+      source_branch: source,
+      target_branch: target,
+      title,
+      description,
+      draft,
+      squash,
+      remove_source_branch: removeSource,
+      stack_on_iid: below?.iid,
+      reviewer_ids: reviewers.map((p) => p.id),
+      assignee_ids: assignees.map((p) => p.id),
+      milestone_id: milestone || undefined,
+    });
+    // the lists of open ones, the menu's count and what the Smart View's map says they may break;
+    // and what its milestone counts
+    for (const key of ["mrs", "milestones"]) qc.invalidateQueries({ queryKey: [key, ctx.p.id] });
+    nav(`${ctx.web}/-/merge_requests/${m.iid}`);
   };
+  // it comes with what its choices are made from: none slips in later among the others
+  if ([useWaiting(branches), useWaiting(useOpenMrs(ctx))].some(Boolean)) return <Spinner page />;
+  const same = !!source && source === target;
   return (
-    <div className="stack list-page">
-      <ListHead title="New merge request" sub="Propose merging the changes of one branch into another." />
-      <form className="stack" style={{ maxWidth: 760 }} onSubmit={submit}>
-        <ErrorBox error={error} />
-        <div className="grid2">
-          <Field label="Source branch">
-            <Select value={source} onChange={setSource} placeholder="Choose a branch" options={names.map((n) => ({ value: n, label: n }))} />
-          </Field>
-          <Field label="Target branch">
-            <Select value={target} onChange={setTarget} disabled={!!below} options={names.map((n) => ({ value: n, label: n }))} />
-          </Field>
-        </div>
-        {stackTargets.length > 0 && (
-          <Field label="Stack on" hint="Build on another open merge request: this one targets its branch and merges after it.">
-            <Select
-              value={stackOn}
-              onChange={setStackOn}
-              options={[{ value: "", label: "Nothing (a standalone merge request)" }, ...stackTargets.map((t) => ({ value: String(t.iid), label: `!${t.iid} ${t.title} (${t.branch})` }))]}
-            />
-          </Field>
-        )}
-        <Field label="Title">
-          <input value={title} onChange={(e) => setTitle(e.target.value)} />
-        </Field>
-        <Field label="Description" hint="Markdown">
-          <div className="stack" style={{ gap: 6 }}>
-            <TemplatePicker projectId={ctx.p.id} kind="merge_request" description={description} setDescription={setDescription} />
-            <MarkdownEditor projectId={ctx.p.id} rows={8} value={description} onChange={setDescription} label="Description" />
-          </div>
-        </Field>
-        <div className="row wrap" style={{ gap: 20 }}>
-          <label className="check">
-            <input type="checkbox" checked={draft} onChange={(e) => setDraft(e.target.checked)} />
-            Draft (cannot be merged yet)
-          </label>
-          <label className="check">
-            <input type="checkbox" checked={squash} onChange={(e) => setSquash(e.target.checked)} />
-            Squash commits when merging
-          </label>
-          <label className="check">
-            <input type="checkbox" checked={removeSource} onChange={(e) => setRemoveSource(e.target.checked)} />
-            Delete the source branch when merged
-          </label>
-        </div>
-        <div>
-          <button className="btn primary large" disabled={!source || !target || source === target || !title}>
-            Create merge request
-          </button>
-        </div>
-      </form>
-      {source && target && source !== target && <ChangesPreview ctx={ctx} from={target} to={source} />}
-    </div>
+    <CreatePage
+      title="New merge request"
+      sub="Propose merging the changes of one branch into another."
+      action="Create merge request"
+      ready={!!source && !!target && !same && !!title.trim()}
+      submit={create}
+      back={`${ctx.web}/-/merge_requests`}
+      lead={
+        <>
+          <span className="create-lead-part">
+            <span>From</span>
+            <Select label="Source branch" value={source} onChange={setFrom} placeholder="Choose a branch" options={options} />
+          </span>
+          <span className="create-lead-part">
+            <ArrowRight size={16} className="faint" aria-hidden />
+            <span>into</span>
+            <Select label="Target branch" value={target} onChange={setInto} disabled={!!below} options={options} />
+          </span>
+          {same && <span className="error-text small">A branch does not merge into itself: choose another one.</span>}
+          {!source && <span className="small">Nothing to merge yet: push another branch first.</span>}
+        </>
+      }
+      side={
+        <>
+          <PeopleChoice projectId={ctx.p.id} label="Reviewers" people={reviewers} onChange={setReviewers} />
+          <PeopleChoice projectId={ctx.p.id} label="Assignees" people={assignees} onChange={setAssignees} />
+          <MilestoneFact ctx={ctx} current={milestone} canEdit onChange={setMilestone} />
+          {stackable.length > 0 && (
+            <Choice label="Stack on" hint={below && "It goes into that one's branch, and merges after it."}>
+              <Select
+                label="Stack on"
+                value={below ? stackOn : ""}
+                onChange={setStackOn}
+                options={[{ value: "", label: "Nothing" }, ...stackable.map((t) => ({ value: String(t.iid), label: `!${t.iid} ${t.title}`, hint: t.branch }))]}
+              />
+            </Choice>
+          )}
+          <Choice label="On merge">
+            <label className="check">
+              <input type="checkbox" checked={removeSource} onChange={(e) => setRemoveSource(e.target.checked)} />
+              Delete the source branch
+            </label>
+            <label className="check">
+              <input type="checkbox" checked={squash} onChange={(e) => setSquash(e.target.checked)} />
+              Squash its commits
+            </label>
+          </Choice>
+          <Choice label="Draft">
+            <Switch checked={draft} onChange={setDraft}>
+              Not ready to merge
+            </Switch>
+          </Choice>
+        </>
+      }
+      after={source && target && !same && <ChangesPreview ctx={ctx} from={target} to={source} />}
+    >
+      <Field label="Title">
+        <input className="create-name" value={title} onChange={(e) => setTitle(e.target.value)} placeholder="What it changes" />
+      </Field>
+      <MarkdownField
+        projectId={ctx.p.id}
+        rows={11}
+        value={description}
+        onChange={setDescription}
+        template={<TemplatePicker projectId={ctx.p.id} kind="merge_request" description={description} setDescription={setDescription} />}
+      />
+    </CreatePage>
   );
 }
 

@@ -376,7 +376,7 @@ async fn milestones_and_due_dates(pool: sqlx::PgPool) {
     let issues = format!("/api/v1/projects/{proj}/issues");
 
     assert_eq!(rep.post(&ms, json!({ "title": "v1" })).await.0, 403);
-    let v1 = dev.ok_post(&ms, json!({ "title": "v1", "due_date": "2030-01-31", "description": "First" })).await;
+    let v1 = dev.ok_post(&ms, json!({ "title": "v1", "due_date": "2030-01-31", "description": "**First**, with #1" })).await;
     assert_eq!(v1["state"], "active");
     assert_eq!(v1["iid"], 1);
     assert_eq!(dev.post(&ms, json!({ "title": "v1" })).await.0, 409);
@@ -408,6 +408,9 @@ async fn milestones_and_due_dates(pool: sqlx::PgPool) {
     dev.put(&format!("{issues}/1"), json!({ "state_event": "close" })).await;
     let shown = rep.ok_get(&format!("{ms}/{v1id}")).await;
     assert_eq!((shown["open_issues"].as_i64(), shown["closed_issues"].as_i64()), (Some(0), Some(1)));
+    // its description as it is read, its references as links
+    let html = shown["description_html"].as_str().unwrap();
+    assert!(html.contains("<strong>First</strong>") && html.contains("/-/issues/1\""), "{html}");
 
     // on merge requests
     must(git(&work, &["checkout", "-q", "-B", "topic", "main"]).await);
@@ -1143,6 +1146,71 @@ async fn project_attention(pool: sqlx::PgPool) {
         .unwrap();
     let a = anon.ok_get(&format!("/api/v1/projects/{site}/attention")).await;
     assert_eq!((&a["findings"], &a["assigned_issues"], &a["review_requests"]), (&json!(null), &json!(0), &json!(0)));
+}
+
+/// The branches you just pushed that no merge request follows: your own, the latest two, and
+/// only while there is something to merge. The pusher's open pages hear of it.
+#[sqlx::test(migrator = "forgust_db::MIGRATOR")]
+async fn pushed_branches_wait_for_their_merge_request(pool: sqlx::PgPool) {
+    let srv = TestServer::start(pool).await;
+    let (owner, dev, rep, proj, work) = setup(&srv).await;
+    let url = format!("/api/v1/projects/{proj}/attention");
+    let mrs = format!("/api/v1/projects/{proj}/merge_requests");
+    let told = |c: &Client| {
+        let (c, url) = (c.clone(), url.clone());
+        async move {
+            let a = c.ok_get(&url).await;
+            a["pushed_branches"].as_array().unwrap().iter().map(|b| b["name"].as_str().unwrap().to_owned()).collect::<Vec<_>>()
+        }
+    };
+    let dave = dev.ok_get("/api/v1/user").await["id"].as_i64().unwrap();
+
+    // dave's push is told to him alone, as it is kept; the owner pushed main, the default branch
+    let mut heard = srv.state.events.subscribe();
+    push_branch(&srv, &work, "feat", "feat.txt").await;
+    let mut events = Vec::new();
+    while let Ok(e) = heard.try_recv() {
+        events.push(e);
+    }
+    assert!(events.contains(&forgust_server::events::Event::Pushed { user_id: dave, project_id: proj }), "{events:?}");
+    assert_eq!(told(&dev).await, ["feat"]);
+    assert_eq!((told(&owner).await, told(&rep).await), (vec![], vec![]));
+
+    // a merge request follows it, whoever opened it; closed, only another push brings it back
+    let m = owner.ok_post(&mrs, json!({ "source_branch": "feat", "title": "Feat" })).await["iid"].as_i64().unwrap();
+    assert!(told(&dev).await.is_empty());
+    dev.ok_post(&format!("{mrs}/{m}/close"), json!({})).await;
+    assert!(told(&dev).await.is_empty());
+    push_branch(&srv, &work, "feat", "feat2.txt").await;
+    assert_eq!(told(&dev).await, ["feat"]);
+
+    // the latest two; not one that is gone, nor one with nothing main has not
+    push_branch(&srv, &work, "two", "two.txt").await;
+    push_branch(&srv, &work, "three", "three.txt").await;
+    assert_eq!(told(&dev).await, ["three", "two"]);
+    must(git(&work, &["push", "-q", &srv.http_url("dave", REPO), ":three", "main:same"]).await);
+    wait_jobs(&srv.state).await;
+    assert_eq!(told(&dev).await, ["two", "feat"]);
+
+    // merged elsewhere than in the default branch, by rebase (it moves the branch, which stays):
+    // it is merged all the same, and the branch it went into is not a push to follow
+    push_branch(&srv, &work, "develop", "develop.txt").await;
+    must(git(&work, &["checkout", "-q", "-B", "late", "main"]).await);
+    commit_file(&work, "late.txt", "x\n", "Late").await;
+    must(git(&work, &["push", "-q", &srv.http_url("dave", REPO), "late"]).await);
+    wait_jobs(&srv.state).await;
+    assert_eq!(told(&dev).await, ["late", "develop"]);
+    let m = dev.ok_post(&mrs, json!({ "source_branch": "late", "target_branch": "develop", "title": "Late" })).await;
+    let m = format!("{mrs}/{}", m["iid"]);
+    assert_eq!(told(&dev).await, ["two", "feat"]);
+    let st = dev.ok_get(&format!("{m}/merge_status")).await;
+    dev.ok_post(&format!("{m}/merge"), json!({ "sha": st["head_sha"], "method": "rebase", "remove_source_branch": false })).await;
+    wait_jobs(&srv.state).await;
+    assert_eq!(told(&dev).await, ["two", "feat"]);
+
+    // pushed too long ago
+    sqlx::query("UPDATE push_events SET created_at = created_at - interval '5 hours'").execute(&srv.state.db).await.unwrap();
+    assert!(told(&dev).await.is_empty());
 }
 
 /// A branch's pipeline is its own: one Forgust ran itself (an SBOM's) doesn't stand for the

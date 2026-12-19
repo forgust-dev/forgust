@@ -46,10 +46,10 @@ import { attentionQuery, keys } from "../../prefetch";
 import { StatusIcon, statusLabel } from "./ci/Status";
 import { Ask, brokenNow, whatFailed, whyFailed, type Broken } from "./broken";
 import { blockTitle, blockTo } from "./blocks";
-import { CloneMenu, ReadmeCard, useBranches, useReadme, useRootEntries } from "./Code";
+import { CloneMenu, ReadmeCard, useReadme, useRootEntries } from "./Code";
 import { daysUntil } from "../../dates";
 import { nextMilestone, progressOf, useMilestones } from "./Milestones";
-import { RecentBranchBanner, useOpenMrs } from "./MrStack";
+import { RecentBranchBanner } from "./MrStack";
 import { PartRows, mainParts, partsToShow, useBlocksNow, type BlocksNow } from "./parts";
 import { DecisionCard, DecisionRow, useDeployDecision, useOpenFindings, useTriageDecision, useUnreleasedDecision, type Decision } from "./decisions";
 import { seesFindings } from "../../shell/navItems";
@@ -211,10 +211,6 @@ function CodeOverview({ ctx }: { ctx: Ctx }) {
   const environments = useEnvironments(p.id);
   const production = useProduction(p.id, environments.data);
   const pages = usePages(p.id);
-  // the branch you just pushed greets you here too, as on Files
-  const pusher = p.can_push && !p.empty_repo;
-  const branches = useBranches(ctx, pusher);
-  const open = useOpenMrs(ctx, pusher);
   const pictures = useFirstPictures(readme.data?.html);
   const forYou = useForYou(ctx, releases.data?.[0]);
   const contributors = useContributors(ctx);
@@ -238,7 +234,7 @@ function CodeOverview({ ctx }: { ctx: Ctx }) {
   // asked now and not waited for (slow on a big repository): its rows keep their place
   useRepoStats(p.id, ref);
   if (
-    [branch, entries.resolved, entries.root, readme, releases, milestones, environments, pages, branches, open, contributors, install, broken, parts].some(awaiting) ||
+    [branch, entries.resolved, entries.root, readme, releases, milestones, environments, pages, contributors, install, broken, parts].some(awaiting) ||
     (onParts && going.waiting && shown !== p.id) ||
     !pictures ||
     production.pending ||

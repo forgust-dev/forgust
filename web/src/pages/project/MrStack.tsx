@@ -3,7 +3,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { GitBranch, Layers, X, ArrowDownToLine, GitMerge } from "lucide-react";
 import { api, qs, timeAgo, type S } from "../../api/client";
 import { usePref } from "../../shell/theme";
-import { useBranches } from "./Code";
+import { attentionQuery } from "../../prefetch";
 import { useAct } from "../../shell/toast";
 import type { Ctx } from "./Project";
 import { StateMark, mrLook } from "../../components/states";
@@ -131,40 +131,44 @@ export function useStackTargets(ctx: Ctx) {
   return (open.data ?? []).map((x) => ({ iid: x.iid, title: x.title, branch: x.source_branch }));
 }
 
-const RECENT_SECS = 4 * 3600;
-
 /**
- * "You pushed to feature/x — create a merge request?" for branches with a
- * recent tip commit and no open MR. (Commit time stands in for push time.)
+ * The branches you just pushed that no merge request follows yet, on one thin line: its merge
+ * request to create from the last one, the one before under its name.
  */
-export function RecentBranchBanner({ ctx }: { ctx: Ctx }) {
-  const enabled = ctx.p.can_push && !ctx.p.empty_repo;
-  const branches = useBranches(ctx, enabled);
-  const open = useOpenMrs(ctx, enabled);
-  const [hidden, setHidden] = usePref<string[]>(`dismissed-branches.${ctx.p.id}`, []);
-  if (!branches.data || !open.data) return null;
-  const now = Date.now() / 1000;
-  const withMr = new Set(open.data.map((m) => m.source_branch));
-  const recent = branches.data
-    .filter((b) => !b.default && b.commit && now - b.commit.committed_at < RECENT_SECS && !withMr.has(b.name) && !hidden.includes(`${b.name}@${b.commit.id}`))
-    .sort((a, b) => b.commit!.committed_at - a.commit!.committed_at)
-    .slice(0, 2);
+export function PushedLine({ web, branches: [last, before], onDismiss }: { web: string; branches: S["PushedBranch"][]; onDismiss: () => void }) {
+  const create = (b: S["PushedBranch"]) => `${web}/-/merge_requests/new?source=${encodeURIComponent(b.name)}`;
   return (
-    <>
-      {recent.map((b) => (
-        <div className="banner info" key={b.name}>
-          <GitBranch size={16} />
-          <span className="grow">
-            <strong>{b.name}</strong> <span className="muted">had recent changes {timeAgo(b.commit!.committed_at)}</span>
-          </span>
-          <Link className="btn small primary" to={`${ctx.web}/-/merge_requests/new?source=${encodeURIComponent(b.name)}`}>
-            Create merge request
-          </Link>
-          <button className="icon-btn" aria-label="Dismiss" onClick={() => setHidden([...hidden.slice(-20), `${b.name}@${b.commit!.id}`])}>
-            <X size={14} />
-          </button>
-        </div>
-      ))}
-    </>
+    <div className="pushed-line" role="note">
+      <GitBranch size={15} aria-hidden />
+      <span>
+        You pushed <b>{last.name}</b> {timeAgo(last.pushed_at)}
+        {before && (
+          <>
+            , and{" "}
+            <Link className="strong-link" to={create(before)} title={`Create a merge request from ${before.name}`}>
+              {before.name}
+            </Link>{" "}
+            {timeAgo(before.pushed_at)}
+          </>
+        )}
+      </span>
+      <Link className="strong-link" to={create(last)}>
+        Create merge request
+      </Link>
+      <button type="button" className="icon-btn" aria-label="Dismiss" title="Dismiss" onClick={onDismiss}>
+        <X size={14} />
+      </button>
+    </div>
   );
+}
+
+/** Them, at the top of the Overview, of Files and of the open merge requests (the server says
+ *  which, `/attention`); dismissed, the line is back with your next push. */
+export function RecentBranchBanner({ ctx }: { ctx: Ctx }) {
+  const attention = useQuery(attentionQuery(ctx.p.id));
+  const [hidden, setHidden] = usePref<string[]>(`dismissed-branches.${ctx.p.id}`, []);
+  const push = (b: S["PushedBranch"]) => `${b.name}@${b.pushed_at}`;
+  const pushed = (attention.data?.pushed_branches ?? []).filter((b) => !hidden.includes(push(b)));
+  if (!pushed.length) return null;
+  return <PushedLine web={ctx.web} branches={pushed} onDismiss={() => setHidden([...hidden.slice(-20), ...pushed.map(push)])} />;
 }

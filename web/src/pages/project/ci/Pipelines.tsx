@@ -1,10 +1,11 @@
 import { useLayoutEffect, useState, type FormEvent } from "react";
-import { Link, useNavigate, useSearchParams } from "react-router-dom";
+import { Link, useLocation, useNavigate, useSearchParams } from "react-router-dom";
 import { queryOptions, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Clock3, GitBranch, Play, RotateCcw, Server, ServerOff, Square, Tag, Timer, Plus, X, Shield } from "lucide-react";
 import { api, qs, refLink, timeAgo, type S } from "../../../api/client";
 import { Empty, ErrorBox, Field, FieldGroup, FilterTabs, ListHead, Q, SearchField, useNamed, useWaiting } from "../../../components/ui";
 import { Select } from "../../../components/controls";
+import { FormActions, FormDialog } from "../../../components/FormDialog";
 import { useCiLive } from "../../../shell/live";
 import { useAct } from "../../../shell/toast";
 import { useConfirmRun } from "../decisions";
@@ -125,8 +126,14 @@ function NoRunner({ ctx, list }: { ctx: Ctx; list: S["PipelineSummary"][] }) {
   );
 }
 
-export function PipelineList({ ctx }: { ctx: Ctx }) {
+/** The history entry of the window opened from the list itself: closing it goes back to that one. */
+const OVER_LIST = "over-list";
+
+/** `run`: the list, and the window that runs one over it (`/-/pipelines/new`). */
+export function PipelineList({ ctx, run: running }: { ctx: Ctx; run?: boolean }) {
   useCiLive(ctx.p.id);
+  const nav = useNavigate();
+  const overList = useLocation().state === OVER_LIST;
   const [status, setStatus] = useState("");
   const [gitRef, setRef] = useState("");
   const q = useQuery({
@@ -136,14 +143,19 @@ export function PipelineList({ ctx }: { ctx: Ctx }) {
   // the menu names the page: the button ends the filter row (useNamed)
   const named = useNamed("Pipelines");
   const run = ctx.p.can_push && (
-    <Link className="btn primary" to={`${ctx.web}/-/pipelines/new`}>
+    <Link className="btn primary" to={`${ctx.web}/-/pipelines/new`} state={OVER_LIST}>
       <Play size={15} /> Run pipeline
     </Link>
   );
+  // closed, the list is as it was: its own address again, not once more in the history
+  const close = () => (overList ? nav(-1) : nav(`${ctx.web}/-/pipelines`, { replace: true }));
   return (
     <div className="stack list-page">
       {/* Schedules is beside Pipelines in its menu (shell/navItems.tsx) */}
       <ListHead title="Pipelines">{!named && run}</ListHead>
+      <FormDialog open={!!running && ctx.p.can_push} onClose={close} title="Run pipeline">
+        <RunForm ctx={ctx} onCancel={close} />
+      </FormDialog>
       <div className="list-toolbar">
         <FilterTabs
           label="Status"
@@ -200,7 +212,7 @@ export function VariableRows({ rows, setRows }: { rows: { key: string; value: st
     <div className="stack" style={{ gap: 6 }}>
       {rows.map((r, i) => (
         <div className="row" key={i}>
-          <input placeholder="KEY" value={r.key} aria-label="Variable name" onChange={(e) => setRows(rows.map((x, j) => (j === i ? { ...x, key: e.target.value } : x)))} style={{ fontFamily: "var(--mono)", maxWidth: 220 }} />
+          <input className="grow" placeholder="KEY" value={r.key} aria-label="Variable name" onChange={(e) => setRows(rows.map((x, j) => (j === i ? { ...x, key: e.target.value } : x)))} style={{ fontFamily: "var(--mono)", maxWidth: 220 }} />
           <input className="grow" placeholder="value" value={r.value} aria-label="Variable value" onChange={(e) => setRows(rows.map((x, j) => (j === i ? { ...x, value: e.target.value } : x)))} />
           <button type="button" className="icon-btn" aria-label="Remove variable" onClick={() => setRows(rows.filter((_, j) => j !== i))}>
             <X size={15} />
@@ -216,7 +228,8 @@ export function VariableRows({ rows, setRows }: { rows: { key: string; value: st
   );
 }
 
-export function RunPipeline({ ctx }: { ctx: Ctx }) {
+/** Run a pipeline: the branch or the tag it is for (`?ref=` chooses it), and its variables if any. */
+function RunForm({ ctx, onCancel }: { ctx: Ctx; onCancel: () => void }) {
   const nav = useNavigate();
   const [params] = useSearchParams();
   const branches = useBranches(ctx);
@@ -231,18 +244,17 @@ export function RunPipeline({ ctx }: { ctx: Ctx }) {
     setError(null);
     try {
       const p = await api.post<S["PipelineDetail"]>(`/projects/${ctx.p.id}/pipelines`, { ref: gitRef, variables: rows.filter((r) => r.key) });
-      nav(`${ctx.web}/-/pipelines/${p.iid}`);
+      // in place of the window's address: Back, from the pipeline, is the list
+      nav(`${ctx.web}/-/pipelines/${p.iid}`, { replace: true });
     } catch (err) {
       setError(err);
-    } finally {
       setBusy(false);
     }
   };
   return (
-    <form className="stack" style={{ maxWidth: 720 }} onSubmit={submit}>
-      <h1 style={{ margin: 0 }}>Run pipeline</h1>
+    <form className="stack" onSubmit={submit}>
       <ErrorBox error={error} />
-      <Field label="Run for branch or tag">
+      <Field label="Branch or tag">
         <Select
           value={gitRef}
           onChange={setRef}
@@ -255,14 +267,7 @@ export function RunPipeline({ ctx }: { ctx: Ctx }) {
       <FieldGroup label="Variables" hint="Passed to every job; they override project variables with the same name">
         <VariableRows rows={rows} setRows={setRows} />
       </FieldGroup>
-      <div className="row">
-        <button className="btn primary large" aria-busy={busy} disabled={busy}>
-          <Play size={15} /> Run pipeline
-        </button>
-        <Link className="btn large" to={`${ctx.web}/-/pipelines`}>
-          Cancel
-        </Link>
-      </div>
+      <FormActions label="Run pipeline" busy={busy} onCancel={onCancel} />
     </form>
   );
 }

@@ -42,6 +42,7 @@ import { attentionQuery, fetchers, keys, useMyGroups, useMyProjects, usePrefetch
 import { useRecentProjects, useRememberProject, type RecentProject } from "./recent";
 import { ADMIN_ICONS, PROFILE_ICONS, areaItems, groupItems, hasSubMenu, newItems, projectItems, type Item } from "./navItems";
 import { useNarrow } from "./media";
+import { useUserEvents } from "./live";
 import { IS_MAC, MOD } from "./platform";
 import { ADMIN_PAGES } from "../pages/adminPages";
 import { PROFILE_PAGES } from "../pages/profilePages";
@@ -526,10 +527,14 @@ function useSideNotes(p: S["ProjectDetail"] | null, ref: string, sections: Item[
   const filesTo = filesLink(web, ref);
   // what needs attention, in one answer, each part only for whoever may read its list (the
   // server's rule); asked on every page of the project: its menu shows the notes, and on a phone
-  // its bar. Read again after a write to the project (main.tsx), on a CI event (useCiLive), and on
-  // a page change once it is a little old, so a note never says what the page no longer does
+  // its bar. Read again after a write to the project (main.tsx), on a CI event (useCiLive), once a
+  // push of yours is kept (the pages offer its merge request), and on a page change once it is a
+  // little old, so a note never says what the page no longer does
   const attention = useQuery({ ...attentionQuery(id), enabled: !!p });
   const { dataUpdatedAt, refetch } = attention;
+  useUserEvents((ev) => {
+    if (ev.type === "pushed" && ev.project_id === id) void refetch();
+  });
   useEffect(() => {
     if (dataUpdatedAt && Date.now() - dataUpdatedAt > NOTE_FRESH_MS) void refetch();
   }, [pathname]);
