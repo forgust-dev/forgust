@@ -3065,7 +3065,7 @@
         "tags": [
           "imports"
         ],
-        "summary": "Run the failed projects again; what they imported already is skipped.",
+        "summary": "Run the failed projects again, once the import has started; what they imported already is skipped.",
         "operationId": "retry",
         "requestBody": {
           "content": {

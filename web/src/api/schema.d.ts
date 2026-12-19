@@ -1821,7 +1821,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Run the failed projects again; what they imported already is skipped. */
+        /** Run the failed projects again, once the import has started; what they imported already is skipped. */
         post: operations["retry"];
         delete?: never;
         options?: never;
