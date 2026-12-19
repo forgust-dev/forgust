@@ -229,9 +229,10 @@ impl Conn {
         if service != GitService::ReceivePack {
             crate::services::audit_repository_read(&self.state, &principal, &project, "ssh", ip.as_deref()).await;
         }
+        // any command on an old path (a fetch has no hook to say it): the remote to set
         if let Some(new) = &moved {
-            let _ =
-                handle.extended_data(channel, 1, Bytes::from(format!("Forgust: the project moved to {new}; update your remote.\n"))).await;
+            let notice = crate::hooks::moved_notice(&self.state.cfg.ssh_clone_url(new)).join("\n") + "\n";
+            let _ = handle.extended_data(channel, 1, Bytes::from(notice)).await;
         }
 
         let env = self.channels.get(&channel).map(|c| c.env.clone()).unwrap_or_default();

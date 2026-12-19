@@ -87,6 +87,7 @@ Then open **http://localhost:8080**. To run it on a server:
 
 ### 📦 Code
 - Git over HTTP and SSH (post-quantum key exchange), Git LFS with locking
+- A moved project's old address keeps working and gives the `git remote set-url` to run
 - SHA-256 repositories
 - Fast browsing: tree, blame, history, compare
 - Code search across projects

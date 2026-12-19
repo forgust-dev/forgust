@@ -161,7 +161,11 @@ async fn handle_inner(state: AppState, full_path: String, route: GitRoute, req: 
         }
         return Err(ApiError::NotFound);
     };
-    if let Some(new_path) = moved {
+    // a push to the old path is served there, its hook saying where the project went (git
+    // follows a redirect too, but only says it was redirected); a fetch is redirected
+    let push = route == GitRoute::ReceivePack
+        || (route == GitRoute::InfoRefs && req.uri().query().is_some_and(|q| q.split('&').any(|kv| kv == "service=git-receive-pack")));
+    if let Some(new_path) = moved.as_ref().filter(|_| !push) {
         let crate::lfs::Access { read, signed_in, .. } = crate::lfs::access(&state, &project, req.headers(), ip).await?;
         if !read {
             return Err(if signed_in { ApiError::NotFound } else { ApiError::Unauthorized });
@@ -214,6 +218,9 @@ async fn handle_inner(state: AppState, full_path: String, route: GitRoute, req: 
     if service == GitService::ReceivePack {
         opts.hooks_path = Some(state.hooks.hooks_dir.clone());
         opts.env = crate::hooks::hook_env(&state, project.id, &principal, "http");
+        if let Some(new_path) = &moved {
+            opts.env.push((crate::hooks::ENV_MOVED_TO.into(), state.cfg.http_clone_url(new_path)));
+        }
     }
     metrics::counter!("forgust_git_requests_total", "service" => service.name(), "transport" => "http").increment(1);
 
