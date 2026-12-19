@@ -1,12 +1,12 @@
-//! The changes to review: `git diff` in the job's clone, parsed with the
-//! server's own parser (the line numbers the model sees are the ones the
-//! server checks), cut into requests by file, never inside one.
+//! The changes to review: `git diff` in the job's clone, with the files no
+//! model should read taken out.
 
 use std::path::Path;
 use std::process::Command;
 
 use anyhow::{Context, bail};
-use forgust_diff::{DiffFile, DiffLineKind};
+
+use forgust_diff::DiffHunk;
 
 use crate::report::Skipped;
 
@@ -32,6 +32,7 @@ pub fn git_diff(dir: &Path, base: &str, head: &str) -> anyhow::Result<String> {
         bail!("not a commit id: `{rev}`");
     }
     let out = git(dir)
+        // git's three lines of context: the lines the server takes comments on
         .args(["diff", "--no-color", "--no-ext-diff", "-M", "--unified=3", "--src-prefix=a/", "--dst-prefix=b/"])
         .arg(format!("{base}..{head}"))
         .output()
@@ -42,7 +43,7 @@ pub fn git_diff(dir: &Path, base: &str, head: &str) -> anyhow::Result<String> {
     Ok(String::from_utf8_lossy(&out.stdout).into_owned())
 }
 
-/// A file at `rev`, when it exists (the project's review instructions).
+/// A file at `rev`, when it exists, cut at `max` bytes.
 pub fn git_show(dir: &Path, rev: &str, path: &str, max: usize) -> Option<String> {
     // an empty rev would read the index: the merge request's own checkout
     if !is_sha(rev) {
@@ -61,13 +62,6 @@ pub fn git_show(dir: &Path, rev: &str, path: &str, max: usize) -> Option<String>
         s.truncate(cut);
     }
     Some(s)
-}
-
-/// One file as the model reads it.
-#[derive(Debug, Clone)]
-pub struct Patch {
-    pub path: String,
-    pub text: String,
 }
 
 /// Files that are never worth a model's time.
@@ -90,10 +84,25 @@ fn generated(path: &str) -> bool {
     LOCKS.contains(&name) || name.ends_with(".min.js") || name.ends_with(".min.css") || name.ends_with(".map") || name.ends_with(".snap")
 }
 
-/// The files to review, written for the model, and those left out.
-pub fn prepare(diff_text: &str) -> (Vec<Patch>, Vec<Skipped>) {
-    let mut patches = Vec::new();
-    let mut skipped = Vec::new();
+/// A file the model reads.
+#[derive(Debug, Clone)]
+pub struct Changed {
+    /// Its new path.
+    pub path: String,
+    pub hunks: Vec<DiffHunk>,
+}
+
+/// The files the model reads, and those taken out.
+#[derive(Debug, Default)]
+pub struct Filtered {
+    pub files: Vec<Changed>,
+    pub skipped: Vec<Skipped>,
+}
+
+/// Keep the files worth reviewing: not binary, deleted, generated, a lock
+/// file, too long, or without a changed line.
+pub fn filter(diff_text: &str) -> Filtered {
+    let mut out = Filtered::default();
     for f in forgust_diff::parse_unified_diff(diff_text, MAX_LINES_PER_FILE) {
         let path = if f.new_path.is_empty() || f.status == "deleted" { f.old_path.clone() } else { f.new_path.clone() };
         let why = if f.binary {
@@ -110,63 +119,11 @@ pub fn prepare(diff_text: &str) -> (Vec<Patch>, Vec<Skipped>) {
             None
         };
         match why {
-            Some(reason) => skipped.push(Skipped { path, reason: reason.into() }),
-            None => patches.push(Patch { text: render(&f, &path), path }),
+            Some(reason) => out.skipped.push(Skipped { path, reason: reason.into() }),
+            None => out.files.push(Changed { path, hunks: f.hunks }),
         }
     }
-    (patches, skipped)
-}
-
-/// A file's hunks, every line numbered: `L12 +` an added line 12 of the new
-/// file, `L13  ` a kept one, `O7 -` a removed line 7 of the old file.
-fn render(f: &DiffFile, path: &str) -> String {
-    let mut s = format!("=== {path}");
-    if f.status == "renamed" && f.old_path != f.new_path {
-        s.push_str(&format!(" (renamed from {})", f.old_path));
-    }
-    if f.status == "added" {
-        s.push_str(" (new file)");
-    }
-    s.push('\n');
-    for h in &f.hunks {
-        s.push_str(&h.header);
-        s.push('\n');
-        for l in &h.lines {
-            match (l.kind, l.new, l.old) {
-                (DiffLineKind::Add, Some(n), _) => s.push_str(&format!("L{n} + {}\n", l.text)),
-                (DiffLineKind::Context, Some(n), _) => s.push_str(&format!("L{n}   {}\n", l.text)),
-                (DiffLineKind::Del, _, Some(o)) => s.push_str(&format!("O{o} - {}\n", l.text)),
-                _ => {}
-            }
-        }
-    }
-    s
-}
-
-/// Files per request, in order, each request at most `max_bytes` (a file
-/// alone larger than that is left out), at most `max_requests` of them.
-pub fn chunk(patches: Vec<Patch>, max_bytes: usize, max_requests: usize) -> (Vec<Vec<Patch>>, Vec<Skipped>) {
-    let mut chunks: Vec<Vec<Patch>> = Vec::new();
-    let mut skipped = Vec::new();
-    let mut size = 0usize;
-    for p in patches {
-        if p.text.len() > max_bytes {
-            skipped.push(Skipped { path: p.path, reason: "too large to review".into() });
-            continue;
-        }
-        let fits = chunks.last().is_some() && size + p.text.len() <= max_bytes;
-        if !fits {
-            if chunks.len() == max_requests {
-                skipped.push(Skipped { path: p.path, reason: "past the review's size limit".into() });
-                continue;
-            }
-            chunks.push(Vec::new());
-            size = 0;
-        }
-        size += p.text.len();
-        chunks.last_mut().expect("pushed").push(p);
-    }
-    (chunks, skipped)
+    out
 }
 
 #[cfg(test)]
@@ -189,29 +146,42 @@ index 1111111..2222222 100644
 @@ -1 +1 @@
 -a
 +b
+diff --git a/src/b.rs b/src/b.rs
+deleted file mode 100644
+index 3333333..0000000
+--- a/src/b.rs
++++ /dev/null
+@@ -1 +0,0 @@
+-fn b() {}
+diff --git a/src/c.rs b/src/c.rs
+index 1111111..2222222 100644
+--- a/src/c.rs
++++ b/src/c.rs
+@@ -1 +1 @@
+-fn c() {}
++fn c() -> u8 { 0 }
 ";
 
     #[test]
-    fn numbered_lines_and_lock_files_left_out() {
-        let (patches, skipped) = prepare(DIFF);
-        assert_eq!(patches.len(), 1);
-        assert_eq!(patches[0].path, "src/a.rs");
-        let t = &patches[0].text;
-        assert!(t.contains("O2 -     let x = 1;"), "{t}");
-        assert!(t.contains("L2 +     let x = 2;"), "{t}");
-        assert!(t.contains("L1   fn main() {"), "{t}");
-        assert_eq!(skipped, vec![Skipped { path: "Cargo.lock".into(), reason: "generated or a lock file".into() }]);
+    fn lock_files_and_deleted_files_are_taken_out_the_rest_kept() {
+        let f = filter(DIFF);
+        assert_eq!(f.files.iter().map(|f| f.path.as_str()).collect::<Vec<_>>(), ["src/a.rs", "src/c.rs"]);
+        let a: Vec<&str> = f.files[0].hunks[0].lines.iter().map(|l| l.text.as_str()).collect();
+        assert_eq!(a, ["fn main() {", "    let x = 1;", "    let x = 2;", "}"]);
+        assert_eq!(f.files[1].hunks[0].header, "@@ -1 +1 @@");
+        assert_eq!(
+            f.skipped,
+            vec![
+                Skipped { path: "Cargo.lock".into(), reason: "generated or a lock file".into() },
+                Skipped { path: "src/b.rs".into(), reason: "deleted".into() }
+            ]
+        );
     }
 
     #[test]
-    fn chunks_by_file_and_nothing_cut() {
-        let p = |n: &str, len: usize| Patch { path: n.into(), text: "x".repeat(len) };
-        let (chunks, skipped) = chunk(vec![p("a", 60), p("b", 30), p("c", 50), p("huge", 500), p("d", 90), p("e", 10)], 100, 2);
-        let names: Vec<Vec<&str>> = chunks.iter().map(|c| c.iter().map(|p| p.path.as_str()).collect()).collect();
-        // "d" needs a third request; "e" still fits in the second
-        assert_eq!(names, vec![vec!["a", "b"], vec!["c", "e"]]);
-        let left: Vec<&str> = skipped.iter().map(|s| s.path.as_str()).collect();
-        assert_eq!(left, vec!["huge", "d"]);
+    fn an_empty_diff_keeps_nothing() {
+        let f = filter("");
+        assert!(f.files.is_empty() && f.skipped.is_empty());
     }
 
     #[test]

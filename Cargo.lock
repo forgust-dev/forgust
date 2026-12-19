@@ -2529,11 +2529,15 @@ dependencies = [
  "async-trait",
  "axum",
  "forgust-diff",
+ "minijinja",
  "reqwest 0.13.5",
+ "saphyr",
+ "saphyr-parser",
  "serde",
  "serde_json",
  "tempfile",
  "tokio",
+ "toml 1.2.3+spec-1.1.0",
 ]
 
 [[package]]
@@ -5290,6 +5294,12 @@ dependencies = [
  "mime",
  "unicase",
 ]
+
+[[package]]
+name = "minijinja"
+version = "3.1.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "509eeb2603a84eccabb4d75f6ec8ba23b46bbf441aaeb863d6b83a5887fd51e4"
 
 [[package]]
 name = "minimal-lexical"

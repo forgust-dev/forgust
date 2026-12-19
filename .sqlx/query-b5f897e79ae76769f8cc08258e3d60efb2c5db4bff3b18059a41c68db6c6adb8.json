@@ -1,0 +1,17 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE ai_review_runs SET suggested_title = $2, suggested_description = $3, suggestion_note_id = $4 WHERE pipeline_id = $1",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Int8",
+        "Text",
+        "Text",
+        "Int8"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "b5f897e79ae76769f8cc08258e3d60efb2c5db4bff3b18059a41c68db6c6adb8"
+}

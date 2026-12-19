@@ -10,7 +10,18 @@ publish.workspace = true
 [features]
 # the job itself; without it, only the report (what the server reads)
 default = ["job"]
-job = ["dep:forgust-diff", "dep:anyhow", "dep:async-trait", "dep:serde_json", "dep:tokio", "dep:reqwest"]
+job = [
+    "dep:forgust-diff",
+    "dep:anyhow",
+    "dep:serde_json",
+    "dep:toml",
+    "dep:minijinja",
+    "dep:saphyr",
+    "dep:saphyr-parser",
+    "dep:async-trait",
+    "dep:tokio",
+    "dep:reqwest",
+]
 
 [[bin]]
 name = "forgust-review"
@@ -21,10 +32,16 @@ required-features = ["job"]
 serde.workspace = true
 forgust-diff = { workspace = true, optional = true }
 anyhow = { workspace = true, optional = true }
-async-trait = { workspace = true, optional = true }
 serde_json = { workspace = true, optional = true }
+toml = { version = "1", optional = true }
+# pr-agent's prompts (prompts/), rendered as it renders them
+minijinja = { version = "3", default-features = false, features = ["builtins", "std_collections"], optional = true }
+async-trait = { workspace = true, optional = true }
 tokio = { workspace = true, optional = true }
 reqwest = { version = "0.13", default-features = false, features = ["rustls", "json"], optional = true }
+# the model answers in YAML
+saphyr = { version = "0.4.1", optional = true }
+saphyr-parser = { version = "0.4.1", optional = true }
 
 [dev-dependencies]
 axum = "0.8"

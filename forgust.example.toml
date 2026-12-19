@@ -172,16 +172,17 @@ pypi_url = "https://pypi.org"
 # pypi_page = ""
 
 [bot]
-# the Forgust bot (ADR-0026): projects turn it on, and `forgust-bot` carries out
-# the commands written in comments (/label ~bug, /assign @alice, /merge); it runs
-# in the server, no runner needed. A project's rules: .forgust/bot.toml
+# the Forgust bot (ADR-0026): on in every project that does not turn it off,
+# `forgust-bot` carries out the commands written in comments (/label ~bug,
+# /assign @alice, /merge); it runs in the server, no runner needed. A project's
+# rules: .forgust/bot.toml
 enabled = true
 
 [ai_review]
-# AI review of merge requests: a "Request AI review" button runs a job on these
-# runners, with the reviewer image (crates/forgust-reviewer, released with Forgust), that
-# sends the merge request's changes to base_url, and posts what the model says as
-# comments of a bot of the project. Off by default: THE CODE OF REVIEWED MERGE
+# AI review of merge requests: the bot's /review, /describe and /ask run a job on
+# these runners, with the reviewer image (crates/forgust-reviewer, released with Forgust:
+# pr-agent's prompts behind Forgust's own checks), that sends the merge request's changes to
+# base_url, and posts what the model says as comments of a bot of the project. Off by default: THE CODE OF REVIEWED MERGE
 # REQUESTS IS SENT TO base_url. Also in Admin > AI review.
 enabled = false
 provider = "openai"       # openai: any OpenAI-compatible /chat/completions (OpenAI, Ollama, vLLM, llama.cpp)
@@ -196,8 +197,10 @@ max_comments = 10         # line comments one review may post
 # ca_pem = "-----BEGIN CERTIFICATE-----..."              # when the endpoint uses an in-house CA
 # The reviewer's own options, given to the job as AI_REVIEW_<NAME> (see its README):
 # [ai_review.options]      # shown in the job's variables: no secrets
-# MAX_DIFF_BYTES = "200000" # changes per model request: fit the model's context
-# TEMPERATURE = "0.2"
+# CONTEXT_TOKENS = "32768"  # the model's context: the changes are fitted into it
+# EXTRA_BODY = '{"chat_template_kwargs": {"enable_thinking": false}}'   # added to each request
+# TEMPERATURE = "0.2"     # pr-agent's; unset: the endpoint's default
+# REQUEST_TIMEOUT_SECS = "600"  # per request to the model
 # [ai_review.secret_options]   # masked in the job
 # AWS_SECRET_ACCESS_KEY = "..."
 

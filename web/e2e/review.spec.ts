@@ -118,6 +118,8 @@ test("a new merge request: its title follows its branch until written, and one i
     const choose = async (box: typeof from, name: string | RegExp) => {
       await box.click();
       await page.getByRole("option", { name }).click();
+      // its list fades out: gone before the next box opens, or both lists hold the option
+      await expect(page.getByRole("listbox")).toHaveCount(0);
     };
     await choose(from, "refund-twice");
     await expect(title).toHaveValue("Refund twice");

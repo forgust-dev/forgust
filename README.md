@@ -102,7 +102,7 @@ Then open **http://localhost:8080**. To run it on a server:
 - Approvals, `CODEOWNERS` and merge checks
 - Stacked merge requests, merge trains, auto-merge
 - Keyboard-driven review
-- AI review with any OpenAI-compatible endpoint
+- AI review with any OpenAI-compatible endpoint: `/review`, `/describe` and `/ask`, with pr-agent's prompts
 
 ### 🗂️ Planning
 - Issues with labels, milestones and templates

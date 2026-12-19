@@ -68,6 +68,12 @@ async fn commands_on_issues(pool: sqlx::PgPool) {
     rep.ok_post(&format!("{base}/issues"), json!({ "title": "It crashes", "description": "" })).await;
     let issue = format!("{base}/issues/1");
 
+    // on in a project that never chose, though not a member until it acts
+    assert_eq!(owner.ok_get(&format!("{base}/bot")).await["enabled"], true);
+    assert_eq!(bot_level(&srv, proj).await, None);
+    owner.ok_put(&format!("{base}/bot"), json!({ "enabled": false })).await;
+    assert_eq!(srv.audit_events("bot_disabled").await.len(), 1, "turned off from on");
+
     // off: a command is a comment like any other, and the composer offers none
     assert_eq!(rep.ok_get(&format!("{base}/bot/commands")).await, json!([]));
     assert_eq!(owner.ok_get(&format!("{base}/bot")).await["enabled"], false);
@@ -82,11 +88,15 @@ async fn commands_on_issues(pool: sqlx::PgPool) {
     assert_eq!((s["enabled"].clone(), s["username"].clone(), s["config_error"].clone()), (json!(true), json!(BOT), Value::Null), "{s}");
     assert_eq!(bot_level(&srv, proj).await, Some(forgust_db::access::DEVELOPER));
     assert_eq!(srv.audit_events("bot_enabled").await.len(), 1);
+    assert_eq!(s["commands"].as_array().unwrap().len(), 14, "the settings list no AI command: AI review is off");
 
     // what the composer suggests after a `/` (anyone who can comment asks)
     let offered = rep.ok_get(&format!("{base}/bot/commands")).await;
-    assert_eq!(offered.as_array().unwrap().len(), 14);
-    assert_eq!(offered[2], json!({ "name": "label", "arguments": "~label …", "description": "Add labels", "merge_request_only": false }));
+    assert_eq!(offered.as_array().unwrap().len(), 14, "no AI command: AI review is off");
+    assert_eq!(
+        offered[2],
+        json!({ "name": "label", "arguments": "~label …", "description": "Add labels", "merge_request_only": false, "ai": false })
+    );
 
     // GitLab's way of writing arguments; the comment stays as written
     let body = "Looks real.\n/label ~bug ~\"needs info\"\n/assign @rita me\n/milestone %\"1.0 beta\"";
@@ -189,7 +199,7 @@ async fn commands_on_issues(pool: sqlx::PgPool) {
     assert_eq!(bot_level(&srv, proj).await, None);
     dev.ok_post(&format!("{issue}/notes"), json!({ "body": "/unlabel" })).await;
     assert_eq!(replies(&dev, &issue).await, n);
-    assert_eq!(srv.audit_events("bot_disabled").await.len(), 1);
+    assert_eq!(srv.audit_events("bot_disabled").await.len(), 2);
 }
 
 #[sqlx::test(migrator = "forgust_db::MIGRATOR")]
