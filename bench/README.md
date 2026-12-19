@@ -16,6 +16,12 @@ diff, the issue list and page, the instance search (projects, issues and merge
 requests by title), and Git over HTTP on the 1M-ref repo (`ls-refs`, a fetch with
 nothing new, a push of one branch).
 
+The 1M-ref repo holds a forge's refs: a million of its own (`refs/keep-around/`, as merge
+requests and pipelines leave behind), hidden from clients, and 10,000 branches. A
+million branches would time git rather than Forgust: every push lists all the refs it
+can see and checks the new objects against them, 1.9 s with git 2.47 on a local disk
+whatever the refs' format (files or reftable), against 73 ms with them hidden.
+
 With `LINUX_BUNDLE`, code search is also timed in linux (about 100,000 files): text few
 files have, text thousands have, and a regular expression. The bundle must hold the
 full history or a single commit: a push from a shallow clone is refused.

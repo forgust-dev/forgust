@@ -36,13 +36,17 @@ enum Cmd {
         #[arg(long, default_value_t = 2000)]
         lines: usize,
     },
-    /// Write `count` branch refs into a project's bare repo (packed-refs), all pointing at HEAD.
+    /// Write `count` refs into a project's bare repo (packed-refs), all pointing at HEAD.
     Refs {
         /// Path of the bare repo on disk (see `forgust` storage layout).
         #[arg(long)]
         repo: PathBuf,
         #[arg(long, default_value_t = 1_000_000)]
         count: usize,
+        /// Where they go: by default internal refs, which a forge keeps by the million and hides
+        /// from clients (`refs/heads/bench/` for branches, which every push lists).
+        #[arg(long, default_value = "refs/keep-around/bench/")]
+        prefix: String,
     },
     /// Open `count` issues in a project, for the issue and instance search targets.
     Issues {
@@ -206,14 +210,16 @@ fn fixture(out: &Path, files: usize, commits: usize, lines: usize) -> Result<()>
     Ok(())
 }
 
-/// Append `count` refs to packed-refs (writing loose refs one by one is far too slow).
-fn many_refs(repo: &Path, count: usize) -> Result<()> {
-    let head = git(repo, &["rev-parse", "HEAD"]).context("the repo needs at least one commit")?;
+/// Append `count` refs under `prefix` to packed-refs (writing loose refs one by one is far too
+/// slow).
+fn many_refs(repo: &Path, count: usize, prefix: &str) -> Result<()> {
+    // `--verify`: a HEAD on no commit is an error, not the word "HEAD" written a million times
+    let head = git(repo, &["rev-parse", "--verify", "--quiet", "HEAD^{commit}"]).context("the repo needs a commit at HEAD")?;
     let packed = repo.join("packed-refs");
     let existing = std::fs::read_to_string(&packed).unwrap_or_default();
     let mut lines: Vec<String> = existing.lines().filter(|l| !l.starts_with('#')).map(str::to_string).collect();
     for i in 0..count {
-        lines.push(format!("{head} refs/heads/bench/{i:07}"));
+        lines.push(format!("{head} {prefix}{i:07}"));
     }
     lines.sort_by(|a, b| a.split(' ').nth(1).cmp(&b.split(' ').nth(1)));
     lines.dedup_by(|a, b| a.split(' ').nth(1) == b.split(' ').nth(1));
@@ -569,7 +575,7 @@ fn chrono_now() -> String {
 async fn main() -> Result<()> {
     match Cli::parse().cmd {
         Cmd::Fixture { out, files, commits, lines } => fixture(&out, files, commits, lines),
-        Cmd::Refs { repo, count } => many_refs(&repo, count),
+        Cmd::Refs { repo, count, prefix } => many_refs(&repo, count, &prefix),
         Cmd::Issues { url, token, project, count } => seed_issues(&url, &token, &project, count).await,
         Cmd::Run(a) => run(*a).await,
     }

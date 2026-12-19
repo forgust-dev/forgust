@@ -406,9 +406,9 @@
       "name": "refs_1m_ls_refs_prefix",
       "profile": "single",
       "n": 20,
-      "p50_ms": 1.847851,
-      "p95_ms": 2.446439,
-      "max_ms": 47.989419,
+      "p50_ms": 2.109998,
+      "p95_ms": 3.339668,
+      "max_ms": 48.362218999999996,
       "first_ms": null,
       "target_p95_ms": 100.0
     },
@@ -416,9 +416,9 @@
       "name": "refs_1m_fetch_noop",
       "profile": "single",
       "n": 20,
-      "p50_ms": 57.503239,
-      "p95_ms": 61.405047999999994,
-      "max_ms": 85.759895,
+      "p50_ms": 61.767741,
+      "p95_ms": 73.409739,
+      "max_ms": 78.42858,
       "first_ms": null,
       "target_p95_ms": 300.0
     },
@@ -426,9 +426,9 @@
       "name": "refs_1m_push_one",
       "profile": "single",
       "n": 20,
-      "p50_ms": 3597.475578,
-      "p95_ms": 3652.794637,
-      "max_ms": 3735.4083689999998,
+      "p50_ms": 261.62516200000005,
+      "p95_ms": 338.803937,
+      "max_ms": 342.11147600000004,
       "first_ms": null,
       "target_p95_ms": 300.0
     }
