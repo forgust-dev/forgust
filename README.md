@@ -166,14 +166,14 @@ from `git push` until the pipeline is done, once its images and caches are in pl
 
 | | Forgust | Gitea | Forgejo | GitLab CE |
 | --- | --- | --- | --- | --- |
-| A one-line job | **1.1 s** | 6.2 s | 4.6 s | 9.1 s |
-| A job in a repository of 2,000 files (its checkout) | **887 ms** | 6.7 s | 5.0 s | 9.0 s |
-| A job with a 200 MB cache (restored, then saved) | **1.3 s** | 18.0 s | 16.6 s | 9.9 s |
-| Four jobs in a row (each passing 10 MB on to the next) | **3.9 s** | 36.1 s | 28.6 s | 39.2 s |
-| A test suite in 4 shards (each with its database, and a JUnit report) | **4.8 s** | 11.6 s | 9.3 s | 16.8 s |
-| 20 jobs of 2 s (more than the runner takes at once) | **11.7 s** | 23.3 s | 24.1 s | 47.8 s |
+| A one-line job | **1.1 s** | 6.7 s | 4.6 s | 9.1 s |
+| A job in a repository of 2,000 files (its checkout) | **887 ms** | 7.0 s | 5.0 s | 9.0 s |
+| A job with a 200 MB cache (restored, then saved) | **1.3 s** | 6.1 s | 16.6 s | 9.9 s |
+| Four jobs in a row (each passing 10 MB on to the next) | **3.9 s** | 29.5 s | 28.6 s | 39.2 s |
+| A test suite in 4 shards (each with its database, and a JUnit report) | **4.8 s** | 10.1 s | 9.3 s | 16.8 s |
+| 20 jobs of 2 s (more than the runner takes at once) | **11.7 s** | 24.5 s | 24.1 s | 47.8 s |
 
-Forgust 0.13.1, Gitea 28.4.0, Forgejo 17.0.2, GitLab CE 19.6.2; forgust-runner 0.13.1, act_runner 0.6.1, forgejo-runner 12.13.3, gitlab-runner 19.6.2.
+Forgust 0.13.1, Gitea 28.4.0, Forgejo 17.0.2, GitLab CE 19.6.2; forgust-runner 0.13.1, gitea-runner 6.2.1, forgejo-runner 12.13.3, gitlab-runner 19.6.2.
 The median of 30 page loads and of 10 pipelines; how they were measured:
 [forge-bench](https://github.com/forgust-dev/forgust.dev/tree/main/scripts/forge-bench).
 
