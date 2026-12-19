@@ -1,9 +1,9 @@
-import { useState, type FormEvent, type ReactNode } from "react";
+import { useEffect, useState, type FormEvent, type ReactNode } from "react";
 import { Link, useLocation } from "react-router-dom";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { Lock, Pencil, Plus, Server, Trash2 } from "lucide-react";
+import { CheckCircle2, Loader2, Lock, Pencil, Plus, Server, Trash2 } from "lucide-react";
 import { api, bytes, timeAgo, type S } from "../../../api/client";
-import { AS_TYPED, Commands, Section, ErrorBox, Field, NewSecret, Q, StateBadge, levelName } from "../../../components/ui";
+import { AS_TYPED, Commands, Section, ErrorBox, Field, Q, StateBadge, levelName } from "../../../components/ui";
 import { EmptyRow } from "../../../components/settings";
 import { FormActions, FormDialog, useJustAdded } from "../../../components/FormDialog";
 import { useToast } from "../../../shell/toast";
@@ -13,14 +13,22 @@ import { useConfirm } from "../../../shell/dialog";
 
 /** How often a list or page of runners asks again, to follow their state. */
 export const RUNNER_REFRESH = 10_000;
+/** The same for one runner, while a window waits for its machine. */
+const ARRIVAL_REFRESH = 2_000;
+
+/** Whether its machine has yet to connect, for the first time. */
+const awaited = (r: S["RunnerDto"]) => r.status === "never_contacted";
 
 export function RunnerStatus({ r }: { r: S["RunnerDto"] }) {
   return (
-    <StateBadge tone={r.status === "online" ? "ok" : r.status === "paused" ? "warn" : "neutral"}>
-      {levelName(r.status)}
+    <StateBadge tone={r.status === "online" ? "ok" : r.status === "paused" || awaited(r) ? "warn" : "neutral"}>
+      {awaited(r) ? "Waiting for its machine" : levelName(r.status)}
     </StateBadge>
   );
 }
+
+/** What a runner is called: its name, else its machine's. */
+export const runnerName = (r: S["RunnerDto"]) => r.description || r.machine?.name;
 
 export function runnerIcon(r: S["RunnerDto"]) {
   return r.status === "online" ? "st-success" : r.status === "paused" ? "st-manual" : "st-skipped";
@@ -55,15 +63,14 @@ export function MachineLine({ m }: { m: S["MachineDto"] }) {
   );
 }
 
-export function RegisterHelp({ token }: { token: string }) {
-  const url = window.location.origin;
+/** What to paste on a runner's machine: in one go, it starts once registered, not when that failed. */
+function registerCommand(token: string) {
   const image = "ghcr.io/forgust-dev/forgust-runner";
-  // in one go: it starts once registered, not when that failed
-  const cmd = [
+  return [
     "docker run --rm \\",
     "  -v forgust-runner:/etc/forgust-runner \\",
     `  ${image} \\`,
-    `  register --url ${url} \\`,
+    `  register --url ${window.location.origin} \\`,
     `  --token ${token} &&`,
     "docker run -d --name forgust-runner \\",
     "  --restart unless-stopped --stop-timeout 3600 \\",
@@ -71,42 +78,36 @@ export function RegisterHelp({ token }: { token: string }) {
     "  -v forgust-runner:/etc/forgust-runner \\",
     `  ${image}`,
   ].join("\n");
-  return (
-    <div className="stack" style={{ gap: 8 }}>
-      <NewSecret token={token} />
-      <span className="small">
-        Runs the .forgust/workflows pipelines. On the machine that runs jobs, register it (once: the token is spent, the runner keeps a key), then start it:
-      </span>
-      <Commands text={cmd} />
-      <span className="small muted">
-        Mounting the Docker socket gives root on that machine: use one meant for CI, or rootless Podman. Outside a container, run <code>forgust-runner register</code> then <code>forgust-runner run</code>.
-      </span>
-    </div>
-  );
 }
 
 type RunnerForm = { description: string; tags: string; run_untagged: boolean; protected_only: boolean; timeout: string };
 
+const NEW_RUNNER: RunnerForm = { description: "", tags: "", run_untagged: true, protected_only: false, timeout: "" };
+const formOf = (r: S["RunnerDto"]): RunnerForm => ({
+  description: r.description,
+  tags: r.tags.join(", "),
+  run_untagged: r.run_untagged,
+  protected_only: r.protected_only,
+  timeout: timeoutText(r.maximum_timeout_secs),
+});
+
 function RunnerFields({ form, setForm }: { form: RunnerForm; setForm: (f: RunnerForm) => void }) {
+  // without tags, it runs the jobs that have none: there is no other for it
+  const tagged = tagsOf(form).length > 0;
   return (
     <>
-      <Field label="Description">
-        <input value={form.description} onChange={(e) => setForm({ ...form, description: e.target.value })} placeholder="e.g. docker on build-01" />
+      <Field label="Name" hint="Empty: its machine's own">
+        <input value={form.description} onChange={(e) => setForm({ ...form, description: e.target.value })} placeholder="e.g. build-01" />
       </Field>
       <Field label="Tags" hint="Comma-separated; jobs with these tags can run here">
         <input value={form.tags} {...AS_TYPED} onChange={(e) => setForm({ ...form, tags: e.target.value })} placeholder="docker, linux" />
       </Field>
-      <Field label="Maximum job timeout" hint="In minutes, at least 10; jobs that ask for longer stop then. Empty: each job's own timeout">
-        <input type="number" min={10} value={form.timeout} onChange={(e) => setForm({ ...form, timeout: e.target.value })} placeholder="none" style={{ maxWidth: 140 }} />
-      </Field>
-      <div className="row wrap" style={{ gap: 18 }}>
-        <label className="check">
-          <input type="checkbox" checked={form.run_untagged} onChange={(e) => setForm({ ...form, run_untagged: e.target.checked })} /> Run untagged jobs
-        </label>
-        <label className="check">
-          <input type="checkbox" checked={form.protected_only} onChange={(e) => setForm({ ...form, protected_only: e.target.checked })} /> Protected branches only
-        </label>
-      </div>
+      <label className="check">
+        <input type="checkbox" checked={form.run_untagged || !tagged} disabled={!tagged} onChange={(e) => setForm({ ...form, run_untagged: e.target.checked })} /> Run jobs without tags too
+      </label>
+      <label className="check">
+        <input type="checkbox" checked={form.protected_only} onChange={(e) => setForm({ ...form, protected_only: e.target.checked })} /> Protected branches only
+      </label>
     </>
   );
 }
@@ -148,13 +149,7 @@ export function EditRunnerDialog({ r, onClose, onSaved }: { r: S["RunnerDto"] | 
   if (r && shown !== r.id) {
     setShown(r.id);
     setError(null);
-    setForm({
-      description: r.description,
-      tags: r.tags.join(", "),
-      run_untagged: r.run_untagged,
-      protected_only: r.protected_only,
-      timeout: timeoutText(r.maximum_timeout_secs),
-    });
+    setForm(formOf(r));
   }
   const close = () => {
     setShown(null);
@@ -182,6 +177,9 @@ export function EditRunnerDialog({ r, onClose, onSaved }: { r: S["RunnerDto"] | 
         <form className="stack" onSubmit={submit}>
           <ErrorBox error={error} />
           <RunnerFields form={form} setForm={setForm} />
+          <Field label="Maximum job timeout" hint="In minutes, at least 10; jobs that ask for longer stop then. Empty: each job's own timeout">
+            <input type="number" min={10} value={form.timeout} onChange={(e) => setForm({ ...form, timeout: e.target.value })} placeholder="none" style={{ maxWidth: 140 }} />
+          </Field>
           <FormActions label="Save" onCancel={close} />
         </form>
       )}
@@ -217,14 +215,16 @@ export function useRunnerActions(onChanged: () => void, onDeleted?: () => void) 
       toast.error(e);
     }
   };
-  /** A new token, shown once; the runner's machine loses its key and must register again. */
+  /** A new token, shown once; the runner's machine, if it has one, loses its key and must register again. */
   const resetToken = async (r: S["RunnerDto"]): Promise<string | null> => {
-    const ok = await confirm({
-      title: `Reset the token of runner #${r.id}?`,
-      body: "Its machine is disconnected and its key stops working: register it again with the new token. Its jobs in progress fail.",
-      action: "Reset token",
-      danger: true,
-    });
+    const ok =
+      !r.machine ||
+      (await confirm({
+        title: `Reset the token of runner #${r.id}?`,
+        body: "Its machine is disconnected and its key stops working: register it again with the new token. Its jobs in progress fail.",
+        action: "Reset token",
+        danger: true,
+      }));
     if (!ok) return null;
     try {
       const t = await api.post<S["NewRunnerToken"]>(`/runners/${r.id}/reset_token`, {});
@@ -238,41 +238,160 @@ export function useRunnerActions(onChanged: () => void, onDeleted?: () => void) 
   return { pause, remove, resetToken };
 }
 
+const STEPS = ["Settings", "The machine", "Connected"];
+
+/** A runner whose machine is still to come, with its new token. */
+type Again = { r: S["RunnerDto"]; token: string };
+
+/**
+ * A runner added, in a window of three steps: its settings; the command to paste on its machine,
+ * and the wait for it; then that it is connected, which the window says by itself. The runner is
+ * made as its settings are done, the command having its token: Back, then Next, change that one.
+ * Left before its machine came, its row says so and gives a command again (`again`: from the second
+ * step). `create`: the API path that makes one. `onClose` gets the runner there is now, if any.
+ */
+export function AddRunner({ open, title = "Add a runner", create, again, onClose }: { open: boolean; title?: string; create?: string; again?: Again; onClose: (id: number | null) => void }) {
+  const qc = useQueryClient();
+  const toast = useToast();
+  const loc = useLocation();
+  const [form, setForm] = useState<RunnerForm>(again ? formOf(again.r) : NEW_RUNNER);
+  const [made, setMade] = useState<S["NewRunnerToken"] | null>(again ? { id: again.r.id, token: again.token } : null);
+  const [settings, setSettings] = useState(!again);
+  const [error, setError] = useState<unknown>(null);
+  const [busy, setBusy] = useState(false);
+  const q = useQuery({
+    queryKey: ["runner", String(made?.id)],
+    queryFn: () => api.get<S["RunnerDto"]>(`/runners/${made!.id}`),
+    enabled: open && made != null,
+    staleTime: 0,
+    refetchInterval: (query) => (query.state.data?.machine?.connected ? false : ARRIVAL_REFRESH),
+  });
+  // as it is now: a page may have kept its machine of before the new token
+  const r = q.isFetchedAfterMount ? q.data : undefined;
+  const at = settings ? 0 : r?.machine?.connected ? 2 : 1;
+  useEffect(() => {
+    if (at === 2) void qc.invalidateQueries({ queryKey: ["runners"] });
+  }, [at, qc]);
+  const next = async (e: FormEvent) => {
+    e.preventDefault();
+    if (!create && !made) return;
+    setError(null);
+    setBusy(true);
+    try {
+      const body = formBody(form);
+      if (!made) setMade(await api.post<S["NewRunnerToken"]>(create!, body));
+      else await api.put(`/runners/${made.id}`, { ...body, maximum_timeout_secs: (r ?? again?.r)?.maximum_timeout_secs ?? null });
+      void qc.invalidateQueries({ queryKey: ["runners"] });
+      setSettings(false);
+    } catch (err) {
+      setError(err);
+    } finally {
+      setBusy(false);
+    }
+  };
+  // no runner after all: nor the one made by going on, then back
+  const cancel = async () => {
+    if (made && !again && !r?.machine) {
+      try {
+        await api.del(`/runners/${made.id}`);
+      } catch (e) {
+        toast.error(e);
+      }
+      return onClose(null);
+    }
+    onClose(made?.id ?? null);
+  };
+  return (
+    <FormDialog open={open} onClose={cancel} title={title} steps={{ names: STEPS, at }} keep={made != null && at < 2}>
+      {at === 0 ? (
+        <form className="stack" onSubmit={next}>
+          <ErrorBox error={error} />
+          <RunnerFields form={form} setForm={setForm} />
+          <FormActions label="Next" busy={busy} onCancel={cancel} />
+        </form>
+      ) : (
+        <div className="stack">
+          {at === 1 && (
+            <>
+              <span className="small">
+                On the machine that will run the jobs, with Docker, paste this{again && " (the command given before no longer works)"}:
+              </span>
+              <Commands text={registerCommand(made!.token)} />
+            </>
+          )}
+          <div key="wait" role="status" className={at === 2 ? "alert ok" : "alert muted"}>
+            <Arrival m={r?.machine} />
+          </div>
+          <ErrorBox error={at === 1 ? q.error : null} />
+          {at === 1 && (
+            <span className="small muted">
+              The Docker socket gives root on that machine: use one meant for CI, or rootless Podman. Outside a container, run <code>forgust-runner register</code> then <code>forgust-runner run</code>.
+            </span>
+          )}
+          <div className="modal-actions">
+            {at === 1 ? (
+              <>
+                <button type="button" className="btn ghost" style={{ marginRight: "auto" }} title="It stays in the list, which gives the command again" onClick={() => onClose(made!.id)}>
+                  Finish later
+                </button>
+                <button type="button" className="btn" onClick={() => setSettings(true)}>
+                  Back
+                </button>
+                <button type="button" className="btn primary" disabled>
+                  Next
+                </button>
+              </>
+            ) : (
+              <>
+                <Link className="btn" to={`/-/runners/${made!.id}`} state={{ from: loc.pathname }}>
+                  Open the runner
+                </Link>
+                <button type="button" className="btn primary" onClick={() => onClose(made!.id)}>
+                  Done
+                </button>
+              </>
+            )}
+          </div>
+        </div>
+      )}
+    </FormDialog>
+  );
+}
+
+/** What is known of the machine a window waits for: nothing yet, that it registered, then that it
+ *  connected, and how many jobs it takes. */
+function Arrival({ m }: { m?: S["MachineDto"] | null }) {
+  const name = <b>{m?.name || "The machine"}</b>;
+  if (!m?.connected) {
+    return (
+      <>
+        <Loader2 size={15} className="spin" aria-hidden /> {m ? <>{name} has registered. Waiting for it to start…</> : "Waiting for the machine…"}
+      </>
+    );
+  }
+  const jobs = slotsOf(m)?.total;
+  return (
+    <>
+      <CheckCircle2 size={15} aria-hidden /> {name} is connected.{jobs && (jobs === 1 ? " It runs one job at a time." : ` It runs up to ${jobs} jobs at once.`)}
+    </>
+  );
+}
+
 /** Runners at one level: `list` and `create` are API paths. */
 export function RunnersPanel({ list, create, title = "Runners", note, children }: { list: string; create?: string; title?: string; note?: string; children?: ReactNode }) {
   const qc = useQueryClient();
   const loc = useLocation();
   const q = useQuery({ queryKey: ["runners", list], queryFn: () => api.get<S["RunnerDto"][]>(list), refetchInterval: RUNNER_REFRESH });
-  const [form, setForm] = useState<RunnerForm | null>(null);
+  // the window that adds one: each time a new one, from the start
+  const [adding, setAdding] = useState<{ n: number; open: boolean; again?: Again }>({ n: 0, open: false });
+  const add = (again?: Again) => setAdding(({ n }) => ({ n: n + 1, open: true, again }));
   const [editing, setEditing] = useState<S["RunnerDto"] | null>(null);
-  const [token, setToken] = useState<string | null>(null);
-  const [error, setError] = useState<unknown>(null);
   const fresh = useJustAdded();
-  const [added, setAdded] = useState<number | null>(null);
   const refresh = () => qc.invalidateQueries({ queryKey: ["runners", list] });
-  const { pause, remove } = useRunnerActions(refresh);
-  const close = () => {
-    // the row came in behind the window: highlighted once it is in view
-    if (added != null) fresh.mark(added);
-    setAdded(null);
-    setForm(null);
-    setToken(null);
-    setError(null);
-  };
-  const submit = async (e: FormEvent) => {
-    e.preventDefault();
-    if (!form || !create) return;
-    setError(null);
-    try {
-      const r = await api.post<S["NewRunnerToken"]>(create, formBody(form));
-      // its token is shown once: in the window, in place of the form, until Done
-      setToken(r.token);
-      setForm(null);
-      setAdded(r.id);
-      refresh();
-    } catch (err) {
-      setError(err);
-    }
+  const { pause, remove, resetToken } = useRunnerActions(refresh);
+  const showCommand = async (r: S["RunnerDto"]) => {
+    const token = await resetToken(r);
+    if (token) add({ r, token });
   };
   return (
     <Section
@@ -281,7 +400,7 @@ export function RunnersPanel({ list, create, title = "Runners", note, children }
       description={note ?? "Machines that pick up and run the jobs."}
       actions={
         create && (
-          <button className="btn small" onClick={() => setForm({ description: "", tags: "", run_untagged: true, protected_only: false, timeout: "" })}>
+          <button className="btn small" onClick={() => add()}>
             <Plus size={14} /> Add a runner
           </button>
         )
@@ -289,15 +408,18 @@ export function RunnersPanel({ list, create, title = "Runners", note, children }
     >
       <div className="stack">
         {children}
-        <FormDialog open={form != null || token != null} onClose={close} title={token ? "Runner created" : "Add a runner"} result={token && <RegisterHelp token={token} />}>
-          {form && (
-            <form className="stack" onSubmit={submit}>
-              <ErrorBox error={error} />
-              <RunnerFields form={form} setForm={setForm} />
-              <FormActions label="Create runner" onCancel={close} />
-            </form>
-          )}
-        </FormDialog>
+        <AddRunner
+          key={adding.n}
+          open={adding.open}
+          create={create}
+          again={adding.again}
+          onClose={(id) => {
+            setAdding((a) => ({ ...a, open: false }));
+            // the row came in behind the window: highlighted once it is in view
+            if (id != null) fresh.mark(id);
+            refresh();
+          }}
+        />
         <EditRunnerDialog r={editing} onClose={() => setEditing(null)} onSaved={refresh} />
         <Q q={q}>
           {(rs) =>
@@ -306,17 +428,17 @@ export function RunnersPanel({ list, create, title = "Runners", note, children }
             ) : (
               <div className="list">
                 {rs.map((r) => (
-                  <div className={"item" + fresh.fresh(r.id)} key={r.id} style={{ alignItems: "flex-start" }}>
+                  <div className={"item wrap" + fresh.fresh(r.id)} key={r.id} style={{ alignItems: "flex-start" }}>
                     <Server size={16} className={runnerIcon(r)} style={{ marginTop: 3 }} />
-                    <div className="grow stack" style={{ gap: 3, minWidth: 0 }}>
+                    <div className="grow stack" style={{ gap: 3 }}>
                       <span>
                         {r.can_manage ? (
                           <Link to={`/-/runners/${r.id}`} state={{ from: loc.pathname }}>
-                            <strong>#{r.id}</strong> {r.description || <span className="faint">no description</span>}
+                            <strong>#{r.id}</strong> {runnerName(r) || <span className="faint">no name yet</span>}
                           </Link>
                         ) : (
                           <>
-                            <strong>#{r.id}</strong> {r.description || <span className="faint">no description</span>}
+                            <strong>#{r.id}</strong> {runnerName(r) || <span className="faint">no name yet</span>}
                           </>
                         )}{" "}
                         <RunnerStatus r={r} /> <span className="badge">{r.kind}</span>
@@ -333,6 +455,7 @@ export function RunnersPanel({ list, create, title = "Runners", note, children }
                         {/* none once spent: its machine has a key */}
                         {r.token_last4 && ` · token …${r.token_last4}`}
                         {r.contacted_at && ` · seen ${timeAgo(r.contacted_at)}`}
+                        {awaited(r) && ` · added ${timeAgo(r.created_at)}`}
                       </span>
                       {r.machine && (
                         <span className="small faint">
@@ -342,9 +465,15 @@ export function RunnersPanel({ list, create, title = "Runners", note, children }
                     </div>
                     {r.can_manage && (
                       <div className="row">
-                        <button className="btn small" onClick={() => pause(r)}>
-                          {r.paused ? "Resume" : "Pause"}
-                        </button>
+                        {awaited(r) ? (
+                          <button className="btn small" onClick={() => showCommand(r)}>
+                            Show the command
+                          </button>
+                        ) : (
+                          <button className="btn small" onClick={() => pause(r)}>
+                            {r.paused ? "Resume" : "Pause"}
+                          </button>
+                        )}
                         <button className="icon-btn" aria-label={`Edit runner ${r.id}`} onClick={() => setEditing(r)}>
                           <Pencil size={15} />
                         </button>

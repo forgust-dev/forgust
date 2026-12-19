@@ -2,7 +2,7 @@ import { AlertTriangle, Archive, Ban, Bell, CircleCheck, CircleX, Clock, Copy, G
 import { useState } from "react";
 import { Avatar, Badge, Card, Commands, CopyIcon, CopyLabel, Field, ListHead, Section, StateBadge, Stat, type Copied, type Tone } from "../components/ui";
 import { EmptyRow, ListSection, SaveRow, SettingSwitch, useSaved } from "../components/settings";
-import { FormActions, useJustAdded } from "../components/FormDialog";
+import { FormActions, Steps, useJustAdded } from "../components/FormDialog";
 import { StateMark, StateOf, issueLook, mrLook } from "../components/states";
 import { LabelChip } from "../components/labels";
 import { Suggest } from "../components/controls";
@@ -945,6 +945,15 @@ function SettingsDemo() {
           </div>
         )}
       </ListSection>
+      <Section
+        title="Settings: a window in steps"
+        description="For what takes more than a form: a runner, whose command is pasted elsewhere. The steps are named from the first (Steps): those done in green, the one it is at in the text's color. One that waits for something says so, and the window goes on by itself when it comes."
+      >
+        <Steps names={["Settings", "The machine", "Connected"]} at={1} />
+        <div className="alert muted">
+          <Loader2 size={15} className="spin" aria-hidden /> Waiting for the machine…
+        </div>
+      </Section>
       <SuggestDemo />
       <Section title="Settings: danger zone" description="What cannot be undone lightly, at the bottom of its page: one row per action, what it does beside it. Deleting asks to type the name." danger>
         <div className="danger-rows">

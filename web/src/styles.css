@@ -3298,6 +3298,62 @@ kbd {
     max-height: calc(100dvh - 24px);
   }
 }
+/* a window's steps, under its title (Steps): each on its line, done in green, the one it is at in
+   the text's color, those to come grey */
+.steps {
+  display: flex;
+  gap: 8px;
+  margin: 0 0 16px;
+  padding: 0;
+  list-style: none;
+}
+.steps li {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  padding-top: 10px;
+  border-top: 2px solid var(--border);
+  color: var(--text-muted);
+  font-size: 13px;
+  font-weight: 500;
+  white-space: nowrap;
+}
+.steps i {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: 20px;
+  height: 20px;
+  border-radius: 50%;
+  background: var(--chip-bg);
+  font-size: 11.5px;
+  font-style: normal;
+  font-weight: 600;
+}
+.steps [aria-current] {
+  border-color: var(--text);
+  color: var(--text);
+}
+.steps [aria-current] i {
+  background: var(--text);
+  color: var(--bg);
+}
+.steps .done {
+  border-color: var(--ok);
+}
+.steps .done i {
+  background: var(--ok-soft);
+  color: var(--ok);
+}
+@media (max-width: 600px) {
+  .steps li {
+    flex: 1 1 auto;
+    gap: 6px;
+  }
+}
 /* the row just added to a list: highlighted as it comes, then back to itself in a second */
 @keyframes just-added {
   0%,
@@ -11395,7 +11451,7 @@ a.chart-timeline-mark:focus-visible {
   user-select: all;
 }
 
-/* security keys, passkeys and personal access tokens: actions wrap below the name on narrow screens */
+/* security keys, passkeys, personal access tokens and runners: actions wrap below the name on narrow screens */
 .list > .item.wrap {
   flex-wrap: wrap;
 }

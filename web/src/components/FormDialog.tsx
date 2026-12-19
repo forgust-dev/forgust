@@ -1,6 +1,7 @@
 // Adding a row to a list, or changing one, in a window: .claude/rules/web.md, "Adding things", says when.
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { Dialog } from "@base-ui/react/dialog";
+import { Check } from "lucide-react";
 import { InWindow } from "./controls";
 
 /** The field a window starts on: its first one that can be typed in or chosen. */
@@ -11,10 +12,11 @@ const FIRST = 'input:not([type="hidden"]):not([disabled]), textarea:not([disable
  * FormActions). Once the row is added, `result` replaces the form when there is something to
  * copy from it (a token shown once), with Done. Esc, Cancel and a click outside close it
  * through `onClose`; a click outside does nothing once something was typed. A result, which
- * cannot be shown again, closes only with Done. The confirmation's look and entry, wider; its
- * buttons stay in view while a long form scrolls.
+ * cannot be shown again, closes only with Done. One that takes several `steps` names them under
+ * its title, the caller drawing the one it is at with its own buttons; `keep`: only those close it.
+ * The confirmation's look and entry, wider; its buttons stay in view while a long form scrolls.
  */
-export function FormDialog({ open, onClose, title, result, children }: { open: boolean; onClose: () => void; title: ReactNode; result?: ReactNode; children: ReactNode }) {
+export function FormDialog({ open, onClose, title, result, steps, keep, children }: FormDialogProps) {
   const popup = useRef<HTMLDivElement>(null);
   const done = useRef<HTMLButtonElement>(null);
   const [typed, setTyped] = useState(false);
@@ -22,28 +24,36 @@ export function FormDialog({ open, onClose, title, result, children }: { open: b
     if (open) setTyped(false);
   }, [open]);
   // what it showed stays while it fades out: closing does not flash the emptied form
-  const shown = useRef({ title, result, children });
-  if (open) shown.current = { title, result, children };
+  const shown = useRef({ title, result, steps, children });
+  if (open) shown.current = { title, result, steps, children };
   const view = shown.current;
   // a result replaces the form, and its button with it: Done takes the focus
   useEffect(() => {
     if (open && result) done.current?.focus();
   }, [open, result]);
+  // another step, its buttons too: the keyboard on its first field, else on what it has to press
+  const at = view.steps?.at;
+  const was = useRef(at);
+  useEffect(() => {
+    if (open && was.current !== at) (popup.current?.querySelector<HTMLElement>(FIRST) ?? popup.current?.querySelector<HTMLElement>("button:not([disabled])"))?.focus();
+    was.current = at;
+  }, [open, at]);
   return (
     <Dialog.Root
       open={open}
       onOpenChange={(o, details) => {
         if (o) return;
-        if (shown.current.result && details.reason === "escape-key") return details.cancel();
+        if ((shown.current.result || keep) && details.reason === "escape-key") return details.cancel();
         onClose();
       }}
-      disablePointerDismissal={typed || !!view.result}
+      disablePointerDismissal={typed || !!view.result || keep}
     >
       <Dialog.Portal>
         <Dialog.Backdrop className="modal-backdrop" />
         <Dialog.Popup ref={popup} className="modal form-modal" initialFocus={() => popup.current?.querySelector<HTMLElement>(FIRST) ?? true} onInput={() => setTyped(true)}>
           <InWindow.Provider value>
             <Dialog.Title className="modal-title">{view.title}</Dialog.Title>
+            {view.steps && <Steps {...view.steps} />}
             {view.result ? (
               <div className="stack">
                 {view.result}
@@ -60,6 +70,33 @@ export function FormDialog({ open, onClose, title, result, children }: { open: b
         </Dialog.Popup>
       </Dialog.Portal>
     </Dialog.Root>
+  );
+}
+
+type FormDialogProps = {
+  open: boolean;
+  onClose: () => void;
+  title: ReactNode;
+  result?: ReactNode;
+  steps?: { names: string[]; at: number };
+  keep?: boolean;
+  children: ReactNode;
+};
+
+/** A window's steps, all named from the first: those done, the one it is at, those to come. */
+export function Steps({ names, at }: { names: string[]; at: number }) {
+  return (
+    <ol className="steps">
+      {names.map((name, i) => (
+        <li key={name} className={i < at ? "done" : undefined} aria-current={i === at ? "step" : undefined}>
+          <i aria-hidden>{i < at ? <Check size={12} /> : i + 1}</i>
+          <span>
+            {name}
+            {i < at && <span className="visually-hidden">, done</span>}
+          </span>
+        </li>
+      ))}
+    </ol>
   );
 }
 
