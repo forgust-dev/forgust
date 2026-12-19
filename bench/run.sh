@@ -61,7 +61,11 @@ REFS_ID=$(call -X POST "$API/projects" -d '{"name":"refs1m"}' | python3 -c 'impo
 git init -q -b main "$WORK/small" && git -C "$WORK/small" -c user.name=b -c user.email=b@x commit -q --allow-empty -m one
 git -C "$WORK/small" push -q "$REMOTE/bench/refs1m.git" main
 H=$(printf %s "$REFS_ID" | sha256sum | cut -c1-64)
-$BIN/forgust-bench refs --repo "$WORK/data/repositories/@repos/${H:0:2}/${H:2:2}/$H.git" --count 1000000
+# a forge's refs by the million are its own (keep-around, merge requests), hidden from clients;
+# its branches number in the thousands: every push lists those
+REFS_REPO="$WORK/data/repositories/@repos/${H:0:2}/${H:2:2}/$H.git"
+$BIN/forgust-bench refs --repo "$REFS_REPO" --count 1000000 --prefix refs/keep-around/bench/
+$BIN/forgust-bench refs --repo "$REFS_REPO" --count 10000 --prefix refs/heads/bench/
 
 if [[ -n "${LINUX_BUNDLE:-}" ]]; then
   call -X POST "$API/projects" -d '{"name":"linux"}' >/dev/null
