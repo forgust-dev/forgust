@@ -1,10 +1,11 @@
 import { useMemo, useState, type FormEvent } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { AlertTriangle, ArrowRight, CheckCircle2, CircleDashed, CircleX, Download, ExternalLink, Loader2, Lock, Plus, RotateCcw, Square, Archive } from "lucide-react";
-import { api, bytes, timeAgo, type S } from "../api/client";
+import { AlertTriangle, ArrowRight, CheckCircle2, ChevronsRight, CircleDashed, CircleSlash, CircleX, Download, ExternalLink, Loader2, Lock, Plus, RotateCcw, Archive } from "lucide-react";
+import { api, bytes, plural, timeAgo, type S } from "../api/client";
 import { AS_TYPED, Empty, ErrorBox, Field, FieldGroup, ListHead, Q, SearchField, Section, StateBadge } from "../components/ui";
 import { Choices, Segmented, Select } from "../components/controls";
+import { Steps } from "../components/FormDialog";
 import { useSession } from "../session";
 import { useAct } from "../shell/toast";
 import { useConfirm } from "../shell/dialog";
@@ -15,6 +16,9 @@ type Kind = S["ImportSource"];
 type Mode = "one" | "many";
 
 const ACTIVE = ["planning", "running"];
+
+/** An import's steps: the first two on the page that starts one, the others on its own. */
+const STEPS = ["Source", "Projects", "Review", "Import"];
 
 /** The forges to import from (names, public instances, minimum versions), from the server. */
 const useSources = () => useQuery({ queryKey: ["import-sources"], queryFn: () => api.get<S["SourceInfo"][]>("/imports/sources"), staleTime: Infinity });
@@ -34,7 +38,7 @@ const STATUS_TEXT: Record<string, string> = {
   canceled: "Canceled",
 };
 
-const OPTION_LABELS: [Exclude<keyof S["Options"], "mirror" | "smart_view">, string, string][] = [
+const OPTION_LABELS: [keyof S["Options"], string, string][] = [
   ["merge_requests", "Merge requests", "with their comments and review threads"],
   ["issues", "Issues", "with their comments"],
   ["labels", "Labels", ""],
@@ -42,6 +46,12 @@ const OPTION_LABELS: [Exclude<keyof S["Options"], "mirror" | "smart_view">, stri
   ["variables", "CI/CD variables", "Owners of the target group only"],
   ["protected_branches", "Protected branches", "Owners of the target group only"],
   ["members", "Members", "matched by email; Owners of the target group only"],
+  [
+    "mirror",
+    "Keep the repository in sync",
+    "a pull mirror: its branches and tags keep following the source (read-only here), with the token kept for it. Issues and merge requests come over once.",
+  ],
+  ["smart_view", "Map it in the Smart View", "its parts, who knows them, and its history: each change told with the merge request that made it"],
 ];
 
 const ALL_OPTIONS: S["Options"] = { issues: true, merge_requests: true, labels: true, lfs: true, variables: true, protected_branches: true, members: true, mirror: false, smart_view: true };
@@ -104,6 +114,7 @@ export function ImportPage() {
     try {
       if (mode === "one") setFound(await api.post<S["SourceProject"]>("/imports/lookup", { ...conn, path }));
       else setConnected(await api.post<S["Connected"]>("/imports/connect", conn));
+      window.scrollTo(0, 0);
     } catch (err) {
       setError(err);
     } finally {
@@ -113,12 +124,17 @@ export function ImportPage() {
   const back = () => {
     setFound(null);
     setConnected(null);
+    window.scrollTo(0, 0);
   };
-  const started = (id: number) => nav(`/import/${id}`);
+  const started = (id: number) => {
+    nav(`/import/${id}`);
+    window.scrollTo(0, 0);
+  };
 
   return (
     <div className="page stack list-page import-page">
       <ListHead title="Import projects" sub="Bring a repository over from another forge, with its merge requests, issues, labels and CI/CD variables." />
+      <Steps names={STEPS} at={found || connected ? 1 : 0} />
       {found ? (
         <ImportOne conn={conn} project={found} back={back} started={started} />
       ) : connected ? (
@@ -160,7 +176,7 @@ export function ImportPage() {
           </FieldGroup>
           {mode === "one" && (
             <Field label="Project" hint="Its path, or its URL (a URL on another forge fills in the address).">
-              <input value={path} onChange={(e) => pastePath(e.target.value)} placeholder={source === "gitlab" ? "group/project" : "owner/repository"} />
+              <input {...AS_TYPED} value={path} onChange={(e) => pastePath(e.target.value)} placeholder={source === "gitlab" ? "group/project" : "owner/repository"} />
             </Field>
           )}
           <p className="small muted" style={{ margin: 0 }}>
@@ -182,16 +198,16 @@ export function ImportPage() {
 }
 
 /** Where projects land: the user's namespace and their groups (the first
- * until one is picked), as select options. */
+ * until one is picked), as select options, and the path of the one picked. */
 function useTarget(personalFirst: boolean) {
   const { user } = useSession();
   const groups = useGroups();
   const [picked, setTarget] = useState("");
-  const personal = user?.namespace_id ? [{ value: String(user.namespace_id), label: `${user.username} (personal)` }] : [];
-  const list = (groups.data ?? []).map((g) => ({ value: String(g.id), label: g.full_path }));
+  const personal = user?.namespace_id ? [{ value: String(user.namespace_id), label: `${user.username} (personal)`, path: user.username }] : [];
+  const list = (groups.data ?? []).map((g) => ({ value: String(g.id), label: g.full_path, path: g.full_path }));
   const options = personalFirst ? [...personal, ...list] : [...list, ...personal];
   const targetId = picked || (options[0]?.value ?? "");
-  return { options, targetId, setTarget, label: options.find((o) => o.value === targetId)?.label ?? "" };
+  return { options, targetId, setTarget, path: options.find((o) => o.value === targetId)?.path ?? "" };
 }
 
 function ConnectedBar({ conn, who, version, back }: { conn: Conn; who?: string; version?: string | null; back: () => void }) {
@@ -225,29 +241,21 @@ function BringAlong({ options, setOptions }: { options: S["Options"]; setOptions
     <Section title="Bring along" description="The repository always comes: branches, tags, and the commits of every merge request.">
       <div className="import-options">
         {OPTION_LABELS.map(([k, label, hint]) => (
-          <label className="check" key={k}>
-            <input type="checkbox" checked={options[k]} onChange={(e) => setOptions({ ...options, [k]: e.target.checked })} /> {label}
-            {hint && <span className="faint small"> · {hint}</span>}
+          <label className="check top" key={k}>
+            <input type="checkbox" checked={options[k] ?? false} onChange={(e) => setOptions({ ...options, [k]: e.target.checked })} />
+            <span>
+              {label} {hint && <span className="faint small">· {hint}</span>}
+            </span>
           </label>
         ))}
       </div>
-      <label className="check">
-        <input type="checkbox" checked={options.mirror ?? false} onChange={(e) => setOptions({ ...options, mirror: e.target.checked })} /> Keep the repository in sync
-        <span className="faint small">
-          {" "}
-          · a pull mirror: its branches and tags keep following the source (read-only here), with the token kept for it. Issues and merge requests come over once.
-        </span>
-      </label>
-      <label className="check">
-        <input type="checkbox" checked={options.smart_view ?? false} onChange={(e) => setOptions({ ...options, smart_view: e.target.checked })} /> Map it in the Smart View
-        <span className="faint small"> · its parts, who knows them, and its history: each change told with the merge request that made it</span>
-      </label>
     </Section>
   );
 }
 
 /** Start the import (its dry run), with what was chosen. */
 function usePlan(conn: Conn, started: (id: number) => void) {
+  const qc = useQueryClient();
   const [error, setError] = useState<unknown>(null);
   const [busy, setBusy] = useState(false);
   const plan = async (target: string, options: S["Options"], projects: S["ImportProjectBody"][]) => {
@@ -255,6 +263,8 @@ function usePlan(conn: Conn, started: (id: number) => void) {
     setError(null);
     try {
       const d = await api.post<S["ImportDetail"]>("/imports", { ...conn, target_namespace_id: Number(target), options, projects });
+      // its page has it already: the steps stay in place
+      qc.setQueryData(["import", String(d.id)], d);
       started(d.id);
     } catch (err) {
       setError(err);
@@ -283,11 +293,23 @@ function PlanButton({ busy, disabled, back, onClick }: { busy: boolean; disabled
   );
 }
 
+/** The path a project gets here, under the group it lands in, to change. */
+function TargetPath({ target, source, value, onChange, disabled }: { target: string; source: string; value: string; onChange: (v: string) => void; disabled?: boolean }) {
+  return (
+    <span className="import-target" onClick={(e) => e.preventDefault()}>
+      <span className="import-under">
+        <ArrowRight size={13} className="faint" /> <span className="faint mono small">{target}/</span>
+      </span>
+      <input className="mono" aria-label={`Path for ${source}`} {...AS_TYPED} value={value} onChange={(e) => onChange(e.target.value)} disabled={disabled} />
+    </span>
+  );
+}
+
 function ProjectLine({ p }: { p: S["SourceProject"] }) {
   return (
     <div className="grow" style={{ minWidth: 0 }}>
-      <div className="row-title">
-        <span className="ellipsis">{p.full_path}</span>
+      <div className="row-title wrap">
+        <span className="import-name">{p.full_path}</span>
         <span className="pill">{p.visibility}</span>
         {p.archived && (
           <StateBadge tone="neutral" icon={Archive}>
@@ -323,7 +345,7 @@ function ImportOne({ conn, project, back, started }: { conn: Conn; project: S["S
         <div className="row wrap">
           <Select label="Namespace" value={targetId} onChange={setTarget} options={targets} style={{ maxWidth: 320 }} />
           <span className="faint">/</span>
-          <input className="mono" aria-label="Path" value={path} onChange={(e) => setPath(e.target.value)} style={{ maxWidth: 260 }} />
+          <input className="mono import-path" aria-label="Path" {...AS_TYPED} value={path} onChange={(e) => setPath(e.target.value)} />
         </div>
       </Section>
       <BringAlong options={options} setOptions={setOptions} />
@@ -338,7 +360,7 @@ function ImportOne({ conn, project, back, started }: { conn: Conn; project: S["S
 }
 
 function ImportMany({ conn, connected, back, started }: { conn: Conn; connected: S["Connected"]; back: () => void; started: (id: number) => void }) {
-  const { options: targets, targetId, setTarget, label: targetLabel } = useTarget(false);
+  const { options: targets, targetId, setTarget, path: target } = useTarget(false);
   // "" lists every project the token reads; "?" is a name typed by hand
   const signedIn = !!connected.username;
   const [owner, setOwner] = useState(signedIn ? (connected.namespaces[0]?.path ?? "") : "?");
@@ -408,6 +430,7 @@ function ImportMany({ conn, connected, back, started }: { conn: Conn; connected:
           <Select label="List projects from" value={owner} onChange={setOwner} options={owners} style={{ maxWidth: 360 }} />
           {owner === "?" && (
             <input
+              {...AS_TYPED}
               value={typed}
               onChange={(e) => setTyped(e.target.value)}
               onBlur={() => setEntered(typed.trim())}
@@ -428,12 +451,13 @@ function ImportMany({ conn, connected, back, started }: { conn: Conn; connected:
         title="Projects"
         description={`${picked.size} of ${projects.length} selected. Archived projects are left out unless you pick them. Any public project can be added by its path or URL.`}
       >
-        <div className="stack">
+        <div className="stack import-choose">
         <ErrorBox error={listing.error} />
         <form className="inline-form" onSubmit={add}>
           <input
             className="grow"
             style={{ minWidth: 220 }}
+            {...AS_TYPED}
             value={adding}
             onChange={(e) => setAdding(e.target.value)}
             placeholder={conn.source === "gitlab" ? "group/project or its URL" : "owner/repository or its URL"}
@@ -471,13 +495,7 @@ function ImportMany({ conn, connected, back, started }: { conn: Conn; connected:
                 <label className="item" key={p.id}>
                   <input type="checkbox" checked={picked.has(p.id)} onChange={() => toggle(p.id)} />
                   <ProjectLine p={p} />
-                  {picked.has(p.id) && (
-                    <span className="import-target" onClick={(e) => e.preventDefault()}>
-                      <ArrowRight size={13} className="faint" />
-                      <span className="faint mono small">{targetLabel}/</span>
-                      <input className="mono" aria-label={`Path for ${p.full_path}`} value={paths[p.id] ?? relative(p)} onChange={(e) => setPaths({ ...paths, [p.id]: e.target.value })} />
-                    </span>
-                  )}
+                  {picked.has(p.id) && <TargetPath target={target} source={p.full_path} value={paths[p.id] ?? relative(p)} onChange={(v) => setPaths({ ...paths, [p.id]: v })} />}
                 </label>
               ))}
             </div>
@@ -535,7 +553,9 @@ function ImportHistory() {
 function StatusIcon({ status, size = 16 }: { status: string; size?: number }) {
   if (status === "finished" || status === "planned") return <CheckCircle2 size={size} className="ic-ok" aria-label={status} />;
   if (status === "failed") return <CircleX size={size} className="ic-danger" aria-label={status} />;
-  if (status === "canceled" || status === "skipped") return <Square size={size} className="faint" aria-label={status} />;
+  // as in CI: an empty square would read as a box to tick, after the review's
+  if (status === "canceled") return <CircleSlash size={size} className="faint" aria-label={status} />;
+  if (status === "skipped") return <ChevronsRight size={size} className="faint" aria-label={status} />;
   if (status === "pending") return <CircleDashed size={size} className="faint" aria-label={status} />;
   return <Loader2 size={size} className="spin ic-info" aria-label={status} />;
 }
@@ -573,49 +593,31 @@ export function ImportDetailPage() {
   const run = useAct(refresh);
   const act = (path: string, body: object, done: string) => run(() => api.post(`/imports/${id}/${path}`, body), done);
   return (
-    <div className="page stack list-page">
+    <div className="page stack list-page import-page">
       <Q q={q}>
         {(d) => {
           const planned = d.status === "planned";
+          const active = ACTIVE.includes(d.status);
           const failed = d.projects.filter((p) => p.status === "failed").length;
           const unmatched = d.users.filter((u) => !u.user_id).length;
           return (
             <>
               <ListHead
-                title={`Import from ${sourceName(d.source)}`}
+                title="Import projects"
                 sub={
                   <span className="row wrap" style={{ gap: 6 }}>
-                    {hostOf(d.base_url)} <ArrowRight size={13} /> <Link to={`/${d.target_path}`}>{d.target_path}</Link> · started {timeAgo(d.created_at)}
+                    {sourceName(d.source)} · {hostOf(d.base_url)} <ArrowRight size={13} /> <Link to={`/${d.target_path}`}>{d.target_path}</Link> · started {timeAgo(d.created_at)}
                   </span>
                 }
-              >
-                {(planned || ACTIVE.includes(d.status)) && (
-                  <button
-                    className="btn"
-                    onClick={async () => {
-                      const ok = await confirm({ title: "Stop this import?", body: "Projects not imported yet are skipped.", action: "Stop import", danger: true });
-                      if (ok) act("cancel", {}, "Import canceled");
-                    }}
-                  >
-                    Cancel
-                  </button>
-                )}
-                {planned && (
-                  <button
-                    className="btn primary"
-                    disabled={d.projects.every((p) => skip.has(p.id))}
-                    onClick={() => act("start", { skip: [...skip], paths }, "Import started")}
-                  >
-                    <Download size={15} /> Start import
-                  </button>
-                )}
-              </ListHead>
+              />
+              {/* canceled, it has no next step; done, but for a project that failed */}
+              {d.status !== "canceled" && <Steps names={STEPS} at={planned || d.status === "planning" ? 2 : d.status === "finished" && !failed ? 4 : 3} />}
               <div className={`import-status ${d.status}`}>
                 <StatusIcon status={d.status} />
                 <strong>{STATUS_TEXT[d.status] ?? d.status}</strong>
                 <ImportCounts d={d} />
               </div>
-              {failed > 0 && !ACTIVE.includes(d.status) && (
+              {failed > 0 && !planned && !active && (
                 <form
                   className="import-retry"
                   onSubmit={(e) => {
@@ -643,7 +645,7 @@ export function ImportDetailPage() {
                     p={p}
                     target={d.target_path}
                     planned={planned}
-                    editable={planned || (p.status === "failed" && !p.project_id && !ACTIVE.includes(d.status))}
+                    editable={planned || (p.status === "failed" && !p.project_id && !active)}
                     skipped={skip.has(p.id)}
                     toggle={() => {
                       const next = new Set(skip);
@@ -676,6 +678,24 @@ export function ImportDetailPage() {
                     ))}
                   </div>
                 </section>
+              )}
+              {(planned || active) && (
+                <div className="form-actions">
+                  <button
+                    className="btn"
+                    onClick={async () => {
+                      const body = d.status === "running" ? "Projects not imported yet are skipped." : "Nothing was created yet.";
+                      if (await confirm({ title: "Stop this import?", body, action: "Stop import", danger: true })) act("cancel", {}, "Import canceled");
+                    }}
+                  >
+                    {d.status === "running" ? "Stop import" : "Cancel"}
+                  </button>
+                  {planned && (
+                    <button className="btn primary" disabled={d.projects.every((p) => skip.has(p.id))} onClick={() => act("start", { skip: [...skip], paths }, "Import started")}>
+                      <Download size={15} /> Start import
+                    </button>
+                  )}
+                </div>
               )}
             </>
           );
@@ -726,31 +746,32 @@ function ImportRow({
   const [open, setOpen] = useState(false);
   const warnings = r.warnings ?? [];
   const facts: [string, number | null | undefined][] = [
-    ["merge requests", r.merge_requests],
-    ["issues", r.issues],
-    ["labels", r.labels],
-    ["variables", r.variables],
-    ["members", r.members],
+    ["merge request", r.merge_requests],
+    ["issue", r.issues],
+    ["label", r.labels],
+    ["variable", r.variables],
+    ["member", r.members],
   ];
   return (
     <div className={`item import-project ${skipped ? "skipped" : ""}`}>
       {planned ? <input type="checkbox" checked={!skipped} onChange={toggle} aria-label={`Import ${p.source_path}`} /> : <StatusIcon status={p.status} />}
       <div className="grow stack" style={{ gap: 6, minWidth: 0 }}>
         <div className="row-title wrap">
-          <span className="ellipsis">{p.source_path}</span>
-          <ArrowRight size={13} className="faint" />
+          <span className="import-name">{p.source_path}</span>
           {editable ? (
-            <span className="import-target">
-              <span className="faint mono small">{target}/</span>
-              <input className="mono" aria-label={`Path for ${p.source_path}`} value={path} onChange={(e) => setPath(e.target.value)} disabled={skipped} />
-            </span>
-          ) : p.project_id && p.status === "finished" ? (
-            <Link to={`/${target}/${p.target_path}`} className="mono">
-              {target}/{p.target_path}
-            </Link>
+            <TargetPath target={target} source={p.source_path} value={path} onChange={setPath} disabled={skipped} />
           ) : (
-            <span className="mono faint">
-              {target}/{p.target_path}
+            <span className="import-under">
+              <ArrowRight size={13} className="faint" />
+              {p.project_id && p.status === "finished" ? (
+                <Link to={`/${target}/${p.target_path}`} className="mono">
+                  {target}/{p.target_path}
+                </Link>
+              ) : (
+                <span className="mono faint">
+                  {target}/{p.target_path}
+                </span>
+              )}
             </span>
           )}
           {r.object_format === "sha256" && <span className="pill">SHA-256</span>}
@@ -759,9 +780,7 @@ function ImportRow({
           {facts
             .filter(([, n]) => n != null)
             .map(([k, n]) => (
-              <span key={k}>
-                {n} {k}
-              </span>
+              <span key={k}>{plural(n!, k)}</span>
             ))}
           {r.repository_bytes != null && <span>{bytes(r.repository_bytes)} repository</span>}
           {r.lfs_bytes != null && <span>{bytes(r.lfs_bytes)} LFS</span>}

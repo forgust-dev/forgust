@@ -1,4 +1,5 @@
 import { test, expect, P, SEED, at, isMobile } from "./fixtures";
+import { E2E_URL, FakeForgustRunner } from "./forgust-runner";
 
 test("pipelines list, graph and a job log with sections", async ({ page }) => {
   await page.goto(`${P}/-/pipelines`);
@@ -75,25 +76,72 @@ test("run a pipeline from the UI", async ({ page }) => {
   await expect(page.locator(".status-badge").first()).toContainText("Canceled");
 });
 
-test("CI/CD settings: runner token, variables", async ({ page }) => {
+test("a runner is added in three steps: its settings, its command, then its machine connects", async ({ page }) => {
   await page.goto(`${P}/-/settings/ci_cd`);
   await expect(page.getByText("e2e fake runner")).toBeVisible();
-  await page.getByRole("button", { name: "Add a runner" }).click();
-  const runner = page.getByRole("dialog", { name: "Add a runner" });
-  await runner.getByPlaceholder("e.g. docker on build-01").fill("from the UI");
-  await runner.getByPlaceholder("docker, linux").fill("e2e");
-  await runner.getByRole("button", { name: "Create runner" }).click();
-  // its token, shown once, in the window until Done
-  const created = page.getByRole("dialog", { name: "Runner created" });
-  await expect(created.getByText("Copy this token now", { exact: false })).toBeVisible();
-  // the commands for a Forgust runner, with the token; no other kind of runner offered
-  await expect(created.locator("pre code")).toContainText("forgust-runner");
-  await expect(created.locator("pre code")).toContainText("register --url");
-  await expect(created.locator("pre code")).toContainText("fgrt-");
-  await expect(created).not.toContainText("gitlab-runner");
-  await created.getByRole("button", { name: "Done" }).click();
-  await expect(created).toHaveCount(0);
+  const window = page.getByRole("dialog", { name: "Add a runner" });
+  const step = window.locator("[aria-current=step]");
+  const name = window.getByPlaceholder("e.g. build-01");
+  const command = window.locator("pre code");
+  const token = async () => /fgrt-\S+/.exec(await command.innerText())![0];
 
+  // gone on, come back, then given up: no runner is left
+  const called = `ui-${Date.now() % 100000}`;
+  const row = page.locator(".item", { hasText: called });
+  await page.getByRole("button", { name: "Add a runner" }).click();
+  await expect(name).toBeFocused();
+  await name.fill(called);
+  await window.getByRole("button", { name: "Next" }).click();
+  await expect(row).toContainText("Waiting for its machine");
+  await window.getByRole("button", { name: "Back" }).click();
+  await window.getByRole("button", { name: "Cancel" }).click();
+  await expect(window).toHaveCount(0);
+  await expect(row).toHaveCount(0);
+
+  // its settings, then the command with its token; a stray Esc does not lose it
+  await page.getByRole("button", { name: "Add a runner" }).click();
+  await name.fill(called);
+  await window.getByPlaceholder("docker, linux").fill(called);
+  await window.getByRole("checkbox", { name: "Run jobs without tags too" }).uncheck();
+  await name.press("Enter");
+  await expect(step).toContainText("The machine");
+  await expect(command).toContainText("register --url");
+  await expect(window).toContainText("Waiting for the machine…");
+  await expect(window.getByRole("button", { name: "Next" })).toBeDisabled();
+  await page.keyboard.press("Escape");
+  const first = await token();
+
+  // a setting changed on the way: the same runner, the same command
+  await window.getByRole("button", { name: "Back" }).click();
+  await expect(name).toHaveValue(called);
+  await window.getByRole("checkbox", { name: "Protected branches only" }).check();
+  await window.getByRole("button", { name: "Next" }).click();
+  await expect(command).toContainText(first);
+  await expect(row).toHaveCount(1);
+  await expect(row).toContainText("protected");
+
+  // left there: its row says what it waits for, and gives a command again
+  await window.getByRole("button", { name: "Finish later" }).click();
+  await expect(window).toHaveCount(0);
+  await row.getByRole("button", { name: "Show the command" }).click();
+  await expect(step).toContainText("The machine");
+  await expect(command).not.toContainText(first);
+
+  // its machine comes: the window says it by itself, then the row
+  const machine = await FakeForgustRunner.start(page.request, E2E_URL, await token());
+  await expect(step).toContainText("Connected");
+  await expect(window).toContainText("e2e is connected. It runs one job at a time.");
+  await window.getByRole("button", { name: "Done" }).click();
+  await expect(window).toHaveCount(0);
+  await expect(row).toContainText("Online");
+  machine.close();
+  await row.getByRole("button", { name: /^Delete runner/ }).click();
+  await page.getByRole("alertdialog").getByRole("button", { name: "Delete runner" }).click();
+  await expect(row).toHaveCount(0);
+});
+
+test("CI/CD settings: variables", async ({ page }) => {
+  await page.goto(`${P}/-/settings/ci_cd`);
   const key = `E2E_${Date.now() % 100000}`;
   await page.getByRole("button", { name: "Add a variable" }).click();
   const variable = page.getByRole("dialog", { name: "Add a variable" });

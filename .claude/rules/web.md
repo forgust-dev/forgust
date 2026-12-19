@@ -22,7 +22,7 @@ paths:
 - A select's list takes its box's text size (`useBoxFont`, `components/controls.tsx`)
 - Orange (`--accent`) means interaction only (links, focus, selected, current, unread), never a state, attribute, count, progress or decoration. Exceptions: logo, contribution heatmap, a project tile without a picture, folder icons, the page-loading bar
 - Progress takes the tone of what it counts (green done, blue running)
-- Never a hex color in a component (except data with its own colors: labels, code highlighting, the Smart View's kinds and logos); text on a filled tone uses `--on-tone` (or `--accent-text` on orange), never `#fff`
+- Never a hex color in a component (except data with its own colors: labels, code highlighting, the Smart View's kinds and logos); text on a filled tone uses `--on-tone` (or `--accent-text` on orange), never `#fff`; a QR code (`.qr`) is black on white in both themes: phones read nothing else as well
 - README alerts keep GitHub's colors; a job log keeps its terminal palette (its base green and red are the site's)
 - A dot standing for a state or a series (a stage, a legend) is round, 8 px: `.dot`, `--dot`
 - On `--bg-side` (sidebar, top bar, job list) a hover uses `--side-hover`; a hovered row on a card uses `--row-hover`
@@ -51,6 +51,7 @@ paths:
 - What gets its own page afterwards (issue, MR, milestone, release, file, project, group) is created on a `…/new` page, button "New …"
 - A list row (protected branch, key, token, webhook, variable, schedule, label, member…) is added and edited in a `FormDialog`, button with a verb ("Add a label", "Protect a branch"): title = the button's words, fields, then `FormActions`; starts on its first field, Enter sends; closes on Cancel, Esc or an outside click (not once something was typed); a secret shown once replaces the form and only Done closes it; field popups via `InWindow`
 - A field naming one among many (a person, a group) suggests as you type (`Suggest`, `components/controls.tsx`), from the server (`/users?search=`, `/groups?search=` at any depth): the first is highlighted, Enter or a click fills the field and the next Enter sends; what is typed stays valid. Those already here say what they are ("Member · developer") and the button says it changes them; a group's page leaves out itself, its parents and its subgroups
+- What takes more than a form (a runner, whose command is pasted on its machine; an authenticator app, to scan; a mirror, whose first update may be refused) is the same window in steps, named from the first under its title (`steps`): Next, Back, and a step that waits for something goes on by itself when it comes. Once it holds what is not shown again (`keep`), only its buttons close it; left unfinished, its row says what it waits for and leads back to that step ("Waiting for its machine", "Show the command"); refused, it says why, and Back corrects it, its fields as they were. An import takes two pages: both name its steps under their title (`Steps`)
 - The added row comes in highlighted, then fades (`useJustAdded`)
 - What is added inside a form being filled (a pipeline's variable, a release link) stays in that form
 

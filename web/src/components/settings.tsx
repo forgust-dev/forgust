@@ -162,6 +162,7 @@ export function SettingSwitch({
  * under the section's description, where every section keeps its actions. The button opens the
  * form in a window (FormDialog) titled with its words; `result`, once set, replaces the form
  * there (a token to copy). Cancel, Esc, Done and a click outside all go through `onClose`.
+ * `steps` and `keep` are the window's.
  */
 export function ListSection({
   id,
@@ -174,6 +175,8 @@ export function ListSection({
   form,
   result,
   resultTitle,
+  steps,
+  keep,
   children,
 }: {
   id?: string;
@@ -188,6 +191,8 @@ export function ListSection({
   result?: ReactNode;
   /** the window's title while it shows the result ("Token created") */
   resultTitle?: string;
+  steps?: { names: string[]; at: number };
+  keep?: boolean;
   children: ReactNode;
 }) {
   return (
@@ -205,7 +210,7 @@ export function ListSection({
     >
       <div className="stack">{children}</div>
       {add && (
-        <FormDialog open={adding} onClose={onClose} title={result ? (resultTitle ?? add) : add} result={result}>
+        <FormDialog open={adding} onClose={onClose} title={result ? (resultTitle ?? add) : add} result={result} steps={steps} keep={keep}>
           {form}
         </FormDialog>
       )}

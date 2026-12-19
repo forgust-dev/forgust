@@ -285,7 +285,13 @@ async fn import_a_gitlab_project(pool: sqlx::PgPool) {
     );
     assert!(planned["projects"][0]["project_id"].is_null(), "a dry run creates nothing");
 
-    // import for real
+    // a project whose dry run failed is not run on its own before the import starts
+    sqlx::query("UPDATE import_projects SET status = 'failed' WHERE import_id = $1").bind(id).execute(&srv.state.db).await.unwrap();
+    let (s, body) = owner.post(&format!("/api/v1/imports/{id}/retry"), json!({ "token": token })).await;
+    assert_eq!(s, 409, "{body}");
+    assert_eq!(owner.ok_get(&format!("/api/v1/imports/{id}")).await["status"], "planned", "it still waits to start");
+
+    // import for real: what failed is tried again
     let run = owner.ok_post(&format!("/api/v1/imports/{id}/start"), json!({})).await;
     assert_eq!(run["status"], "running");
     wait_jobs(&srv.state).await;

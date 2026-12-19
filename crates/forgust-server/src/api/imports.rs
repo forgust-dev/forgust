@@ -381,7 +381,7 @@ pub struct RetryBody {
     pub paths: std::collections::HashMap<String, String>,
 }
 
-/// Run the failed projects again; what they imported already is skipped.
+/// Run the failed projects again, once the import has started; what they imported already is skipped.
 #[utoipa::path(post, path = "/api/v1/imports/{id}/retry", request_body = RetryBody, responses((status = 200, body = ImportDetail)), tag = "imports")]
 pub async fn retry(
     State(state): State<AppState>,
@@ -390,6 +390,10 @@ pub async fn retry(
     Json(req): Json<RetryBody>,
 ) -> ApiResult<Json<ImportDetail>> {
     let import = mine(&state, &p0, id).await?;
+    // run on their own, they would leave the others planned and the import running for good
+    if matches!(import.status.as_str(), "planning" | "planned") {
+        return Err(ApiError::conflict("the import has not started yet: starting it tries its failed projects again"));
+    }
     // rights are checked again: they may have changed since the import began
     let ns = forgust_db::namespaces::find(&state.db, import.target_namespace_id).await?.ok_or(ApiError::NotFound)?;
     require_group(&state, &p0, GroupAction::CreateProject, &ns).await?;
