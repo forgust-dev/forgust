@@ -82,15 +82,17 @@ function registerCommand(token: string) {
 }
 
 /** The same for a machine its jobs run on, without Docker: the runner of the server's release
- *  (release.yml's archive), which does the rest. */
+ *  (release.yml's archive), unpacked apart, which puts itself in place once it may and does the
+ *  rest. Pasted again where a runner runs, nothing of that one changes. */
 function installCommand(token: string, version: string) {
   return [
-    "curl -fsSL \\",
-    `  https://github.com/forgust-dev/forgust/releases/download/v${version}/forgust-runner-linux-$(uname -m).tar.gz \\`,
-    "  | sudo tar -xz -C /usr/local &&",
-    "sudo /usr/local/bin/forgust-runner install \\",
+    'd=$(mktemp -d) && curl -fsSL \\',
+    `  https://github.com/forgust-dev/forgust/releases/download/v${version}/forgust-runner-${version}-linux-$(uname -m).tar.gz \\`,
+    '  | tar -xz -C "$d" &&',
+    'sudo "$d/bin/forgust-runner" install \\',
     `  --url ${window.location.origin} \\`,
     `  --token ${token}`,
+    'rm -rf "$d"',
   ].join("\n");
 }
 

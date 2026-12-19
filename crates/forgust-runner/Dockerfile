@@ -65,10 +65,11 @@ RUN set -eu; \
 FROM scratch AS node-dir
 COPY --from=node /node /
 
-# The runner of a host without Docker (the shell executor), for
-# `tar -xz -C /usr/local` then `forgust-runner install`: both binaries, and the
-# glibc Node where the runner looks for it. Named as the window that adds a
-# runner asks for it (Runners.tsx's `installCommand`). No entry for bin/ nor
+# The runner of a host without Docker (the shell executor), unpacked
+# anywhere for `forgust-runner install`, or into /usr/local: both binaries, and the
+# glibc Node where the runner looks for it. The release adds its version to
+# the name, as the window that adds a runner asks for it (Runners.tsx's
+# `installCommand`). No entry for bin/ nor
 # lib/: they are the host's, unpacking must not change their owner or mode.
 FROM build AS host
 COPY --from=node /node/VERSION /host/lib/forgust-runner/node/

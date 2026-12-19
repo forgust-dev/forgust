@@ -249,18 +249,22 @@ itself" and give it a tag, which its jobs ask for (`runs-on: [bench]`). The
 command to paste, on a Linux machine with systemd, `curl` and `git`, is:
 
 ```sh
-curl -fsSL \
-  https://github.com/forgust-dev/forgust/releases/download/v0.14.0/forgust-runner-linux-$(uname -m).tar.gz \
-  | sudo tar -xz -C /usr/local &&
-sudo /usr/local/bin/forgust-runner install \
+d=$(mktemp -d) && curl -fsSL \
+  https://github.com/forgust-dev/forgust/releases/download/v0.14.0/forgust-runner-0.14.0-linux-$(uname -m).tar.gz \
+  | tar -xz -C "$d" &&
+sudo "$d/bin/forgust-runner" install \
   --url https://git.example.com \
   --token fgrt-…
+rm -rf "$d"
 ```
 
 The archive, one for `x86_64` and one for `aarch64`, holds both binaries and
-the Node of JavaScript actions (its glibc build), in `bin/` and
-`lib/forgust-runner/`. Then `install`:
+the Node of JavaScript actions, in `bin/` and `lib/forgust-runner/`. That Node
+is its glibc build: on a machine with musl alone (Alpine), JavaScript actions
+fail, saying so. It is unpacked apart, then `install`:
 
+- puts the binaries in `/usr/local/bin` and the Node in
+  `/usr/local/lib/forgust-runner`, where the service runs them;
 - makes `forgust-ci`, the user the jobs run as, unless the machine has it;
 - registers the runner and writes its `config.toml`: two jobs at once, none
   in Docker, their directories and the caches in `/var/lib/forgust-runner`;
@@ -269,29 +273,34 @@ the Node of JavaScript actions (its glibc build), in `bin/` and
 
 It looks for what the machine lacks before it spends the token: refused, the
 same command works once that is there. A machine whose runner runs stays that
-runner. One whose runner no longer does (stopped, deleted, its token reset)
-becomes the new one, and what the old one kept in `/var/lib/forgust-runner`
-goes.
+runner, its files untouched. One whose runner `install` did not set up (by
+hand, under a service of its own) is refused too. One whose runner no longer
+does (stopped, deleted, its token reset) becomes the new one, and what the old
+one kept in `/var/lib/forgust-runner` goes.
 
 Each file of a release has its checksum in `forgust-runner-<version>.sha256`
 and a signed build provenance, as the images have. To check the archive
 before it is unpacked, put this in place of the command's first three lines:
 
 ```sh
-v=0.14.0; archive=forgust-runner-linux-$(uname -m).tar.gz
+v=0.14.0; archive=forgust-runner-$v-linux-$(uname -m).tar.gz
 base=https://github.com/forgust-dev/forgust/releases/download/v$v
 curl -fsSLO $base/$archive
 curl -fsSL $base/forgust-runner-$v.sha256 | sha256sum -c --ignore-missing
 gh attestation verify $archive --repo forgust-dev/forgust
-sudo tar -xzf $archive -C /usr/local
+d=$(mktemp -d) && tar -xzf $archive -C "$d" &&
 ```
 
 To **upgrade** it, once the server is (it takes runners of its own minor
-version and of the one before), with the server's version in the address:
+version and of the one before), with the server's version in the address.
+The old Node goes first: unpacking over it would keep the files the new one
+no longer has.
 
 ```sh
+v=0.15.0
 sudo systemctl stop forgust-runner    # its jobs finish first
-curl -fsSL https://github.com/forgust-dev/forgust/releases/download/v0.15.0/forgust-runner-linux-$(uname -m).tar.gz \
+sudo rm -r /usr/local/lib/forgust-runner
+curl -fsSL https://github.com/forgust-dev/forgust/releases/download/v$v/forgust-runner-$v-linux-$(uname -m).tar.gz \
   | sudo tar -xz -C /usr/local
 sudo systemctl start forgust-runner
 ```

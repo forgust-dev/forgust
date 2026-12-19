@@ -2,7 +2,8 @@
 //! without Docker ([`crate::shell`]), in one go: the user its jobs run as, its
 //! registration and its config, and the service that keeps it running. It is
 //! what "Add a runner" gives to paste, after the release's archive was
-//! unpacked into `/usr/local`.
+//! unpacked into a directory of its own: once this machine may become a
+//! runner, its files go to `/usr/local`, where the service runs them.
 //!
 //! The token serves once: what the machine lacks is looked for first, and
 //! what may fail is done before it is spent.
@@ -28,6 +29,8 @@ const SLOTS: u32 = 2;
 const STATE: &str = "/var/lib/forgust-runner";
 const SERVICE: &str = "forgust-runner";
 const UNIT: &str = "/etc/systemd/system/forgust-runner.service";
+/// Where the runner's files go: `bin/` its binaries, `lib/forgust-runner/` its Node.
+const PREFIX: &str = "/usr/local";
 
 pub async fn install(config_path: &Path, url: &str, token: &str, name: Option<String>) -> Result<()> {
     ensure!(
@@ -55,17 +58,30 @@ pub async fn install(config_path: &Path, url: &str, token: &str, name: Option<St
              sudo systemctl stop {SERVICE}"
         );
     }
-    let agent = exe.with_file_name("forgust-runner-agent");
-    ensure!(agent.is_file(), "{} is missing: unpack the release's whole archive", agent.display());
+    // a runner set up otherwise (by hand, a service of its own) may run as
+    // another service: never taken for one that no longer runs
+    if let Some(before) = &before
+        && !Path::new(UNIT).exists()
+    {
+        bail!(
+            "this machine is already {before}, which `install` did not set up, and `install` keeps its config in {} too. \
+             Move that runner's config elsewhere (`forgust-runner run --config …`), or set this one up by hand",
+            config_path.display()
+        );
+    }
+    let unpacked = archive_root(&exe)?;
     ensure!(in_path("git"), "git is missing, which jobs check out with: install it, then paste the command again");
-    let unit = unit(&exe)?;
+    let prefix = Path::new(PREFIX);
+    if unpacked != prefix {
+        put_in_place(&unpacked, prefix)?;
+    }
 
     if JobUser::resolve(USER).is_err() {
         run(Command::new("useradd").args(["--system", "--create-home", "--shell", "/usr/sbin/nologin", USER]))
             .with_context(|| format!("making {USER}, the user jobs run as"))?;
     }
     JobUser::for_jobs(USER)?;
-    std::fs::write(UNIT, unit).with_context(|| format!("writing {UNIT}"))?;
+    std::fs::write(UNIT, unit()).with_context(|| format!("writing {UNIT}"))?;
     run(Command::new("systemctl").arg("daemon-reload"))?;
     if before.is_some() {
         // that it failed, and how often, was its own
@@ -73,11 +89,7 @@ pub async fn install(config_path: &Path, url: &str, token: &str, name: Option<St
             said(Command::new("systemctl").args([what, SERVICE]));
         }
         // caches are known by their project's number: on another server, another project's
-        if let Err(e) = std::fs::remove_dir_all(STATE)
-            && e.kind() != ErrorKind::NotFound
-        {
-            return Err(e).with_context(|| format!("removing {STATE}"));
-        }
+        remove_dir(Path::new(STATE))?;
     }
 
     let cfg = register_as(config_path, url, token, name, setup()).await?;
@@ -107,6 +119,43 @@ pub async fn install(config_path: &Path, url: &str, token: &str, name: Option<St
     Ok(())
 }
 
+/// The archive's top directory, this binary being its `bin/forgust-runner`:
+/// everything the runner needs is there.
+fn archive_root(exe: &Path) -> Result<PathBuf> {
+    let root = exe.parent().and_then(Path::parent).context("finding the archive this binary came in")?;
+    for part in ["bin/forgust-runner-agent", "lib/forgust-runner"].map(|p| root.join(p)) {
+        ensure!(part.exists(), "{} is missing: unpack the release's whole archive", part.display());
+    }
+    Ok(root.to_path_buf())
+}
+
+/// The runner's files from the archive at `from` into `to`: each binary
+/// replaced at once, the Node a fresh copy (one unpacked over the old would
+/// keep what the new one no longer has).
+fn put_in_place(from: &Path, to: &Path) -> Result<()> {
+    let bin = to.join("bin");
+    std::fs::create_dir_all(&bin).with_context(|| format!("making {}", bin.display()))?;
+    for name in ["forgust-runner", "forgust-runner-agent"] {
+        let (src, dst, new) = (from.join("bin").join(name), bin.join(name), bin.join(format!(".{name}.new")));
+        std::fs::copy(&src, &new).with_context(|| format!("copying {} to {}", src.display(), new.display()))?;
+        std::fs::rename(&new, &dst).with_context(|| format!("putting {} in place", dst.display()))?;
+    }
+    let (lib, new) = (to.join("lib/forgust-runner"), to.join("lib/.forgust-runner.new"));
+    remove_dir(&new)?;
+    std::fs::create_dir_all(to.join("lib")).with_context(|| format!("making {}", to.join("lib").display()))?;
+    crate::mirror::copy_tree(&from.join("lib/forgust-runner"), &new).with_context(|| format!("copying the Node to {}", new.display()))?;
+    remove_dir(&lib)?;
+    std::fs::rename(&new, &lib).with_context(|| format!("putting {} in place", lib.display()))
+}
+
+/// `dir` gone, if it was there.
+fn remove_dir(dir: &Path) -> Result<()> {
+    match std::fs::remove_dir_all(dir) {
+        Err(e) if e.kind() != ErrorKind::NotFound => Err(e).with_context(|| format!("removing {}", dir.display())),
+        _ => Ok(()),
+    }
+}
+
 /// Jobs on this host, none in Docker, engine or not.
 fn setup() -> Setup {
     Setup {
@@ -128,21 +177,15 @@ fn which(config_path: &Path) -> String {
 
 /// The service: started with the machine, again when it fails; stopped, it
 /// lets its jobs end first (an hour, the default job timeout).
-fn unit(exe: &Path) -> Result<String> {
-    let exe = exe.display().to_string();
-    // what systemd would read otherwise in a command
-    ensure!(
-        !exe.contains(|c: char| c.is_whitespace() || "%$\"'\\;".contains(c)),
-        "`{exe}` can't be a service's command: put the runner in /usr/local/bin"
-    );
-    Ok(format!(
+fn unit() -> String {
+    format!(
         "[Unit]\n\
          Description=Forgust runner\n\
          After=network-online.target\n\
          Wants=network-online.target\n\
          \n\
          [Service]\n\
-         ExecStart={exe} run\n\
+         ExecStart={PREFIX}/bin/forgust-runner run\n\
          Restart=on-failure\n\
          # stopping waits for the jobs that run\n\
          TimeoutStopSec=3600\n\
@@ -150,7 +193,7 @@ fn unit(exe: &Path) -> Result<String> {
          \n\
          [Install]\n\
          WantedBy=multi-user.target\n"
-    ))
+    )
 }
 
 /// The service's last words when it doesn't stay up: what stops it (the
@@ -201,13 +244,9 @@ mod tests {
 
     #[test]
     fn the_service_runs_this_binary_and_lets_jobs_end() {
-        let u = unit(Path::new("/usr/local/bin/forgust-runner")).unwrap();
+        let u = unit();
         for line in ["ExecStart=/usr/local/bin/forgust-runner run", "TimeoutStopSec=3600", "KillMode=mixed", "WantedBy=multi-user.target"] {
             assert!(u.lines().any(|l| l == line), "{line}: {u}");
-        }
-        // nothing a path could add to the command
-        for odd in ["/opt/my runner/forgust-runner", "/opt/%h/forgust-runner", "/opt/a\nExecStartPre=x/forgust-runner"] {
-            assert!(unit(Path::new(odd)).is_err(), "{odd}");
         }
     }
 
@@ -229,6 +268,37 @@ mod tests {
         assert_eq!(which(&path), "runner 12 of https://forge.example");
         std::fs::write(&path, "not a config").unwrap();
         assert_eq!(which(&path), format!("a runner, by {}", path.display()));
+    }
+
+    /// The archive, unpacked elsewhere, put where the service runs it: over
+    /// an older one, whose Node keeps nothing the new one lacks.
+    #[test]
+    fn the_unpacked_archive_goes_in_place() {
+        let (from, to) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+        let put = |root: &Path, path: &str, body: &str| {
+            let p = root.join(path);
+            std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+            std::fs::write(p, body).unwrap();
+        };
+        for (path, body) in
+            [("bin/forgust-runner", "new"), ("bin/forgust-runner-agent", "new agent"), ("lib/forgust-runner/node/VERSION", "24")]
+        {
+            put(from.path(), path, body);
+        }
+        std::os::unix::fs::symlink("../VERSION", from.path().join("lib/forgust-runner/node/glibc")).unwrap();
+        std::fs::set_permissions(from.path().join("bin/forgust-runner"), std::fs::Permissions::from_mode(0o755)).unwrap();
+        assert!(archive_root(&from.path().join("bin/forgust-runner")).is_ok_and(|r| r == from.path()));
+        assert!(archive_root(&to.path().join("bin/forgust-runner")).unwrap_err().to_string().contains("whole archive"));
+        put(to.path(), "bin/forgust-runner", "old");
+        put(to.path(), "lib/forgust-runner/node/old-only", "x");
+
+        put_in_place(from.path(), to.path()).unwrap();
+        let read = |p: &str| std::fs::read_to_string(to.path().join(p)).unwrap();
+        assert_eq!((read("bin/forgust-runner").as_str(), read("bin/forgust-runner-agent").as_str()), ("new", "new agent"));
+        assert_eq!(std::fs::metadata(to.path().join("bin/forgust-runner")).unwrap().permissions().mode() & 0o777, 0o755);
+        assert_eq!(std::fs::read_link(to.path().join("lib/forgust-runner/node/glibc")).unwrap(), Path::new("../VERSION"));
+        assert!(!to.path().join("lib/forgust-runner/node/old-only").exists());
+        assert!(!to.path().join("lib/.forgust-runner.new").exists());
     }
 
     #[test]

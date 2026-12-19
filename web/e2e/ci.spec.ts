@@ -194,9 +194,11 @@ test("a runner whose jobs run on its machine itself: a tag, and one command that
   await expect(window).toContainText(`runs-on: [${tag}]`);
   await next.click();
   // the archive release.yml attaches, of the server's own release
-  const install = `/releases/download/v${version}/forgust-runner-linux-$(uname -m).tar.gz`;
+  const install = `/releases/download/v${version}/forgust-runner-${version}-linux-$(uname -m).tar.gz`;
   await expect(command).toContainText(install);
-  await expect(command).toContainText("forgust-runner install");
+  // unpacked apart: the runner puts itself in place once it may
+  await expect(command).toContainText('| tar -xz -C "$d"');
+  await expect(command).toContainText('sudo "$d/bin/forgust-runner" install');
 
   // in containers after all, and back: the command follows
   await back.click();

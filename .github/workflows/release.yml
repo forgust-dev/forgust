@@ -145,13 +145,13 @@ jobs:
       - name: Check that the archive's runner and its Node start, then name the files for the release
         if: matrix.image == 'forgust-runner'
         run: |
-          # named as "Add a runner" asks for it: by `uname -m`, the version being in the release's address
+          # named as "Add a runner" asks for it: with its version, and by `uname -m`
           archive="forgust-runner-linux-$(uname -m).tar.gz"
           mkdir -p /tmp/host /tmp/binaries
           tar -xzf "/tmp/dist/$archive" -C /tmp/host
           /tmp/host/bin/forgust-runner --version
           /tmp/host/lib/forgust-runner/node/glibc/bin/node --version
-          mv "/tmp/dist/$archive" /tmp/binaries/
+          mv "/tmp/dist/$archive" "/tmp/binaries/forgust-runner-${GITHUB_REF_NAME#v}-linux-$(uname -m).tar.gz"
           for b in forgust-runner forgust-runner-agent; do
             mv "/tmp/dist/$b" "/tmp/binaries/$b-${GITHUB_REF_NAME#v}-linux-$ARCH"
           done
@@ -323,7 +323,7 @@ jobs:
           {
             echo "Images: \`docker pull $REGISTRY/forgust:$version\`, the AI review job's \`$REGISTRY/forgust-reviewer:$version\`, assay's \`$REGISTRY/forgust-assay:$version\`, and the runner's \`$REGISTRY/forgust-runner:$version\`"
             echo
-            echo "The runner for a machine without Docker: \`forgust-runner-linux-{x86_64,aarch64}.tar.gz\` below, which the command that \"Add a runner\" gives installs; its binaries alone, \`forgust-runner-$version-linux-{amd64,arm64}\` and \`forgust-runner-agent-$version-linux-{amd64,arm64}\`; their checksums in \`forgust-runner-$version.sha256\`"
+            echo "The runner for a machine without Docker: \`forgust-runner-$version-linux-{x86_64,aarch64}.tar.gz\` below, which the command that \"Add a runner\" gives installs; its binaries alone, \`forgust-runner-$version-linux-{amd64,arm64}\` and \`forgust-runner-agent-$version-linux-{amd64,arm64}\`, which a later release will no longer attach: the archive has them; their checksums in \`forgust-runner-$version.sha256\`"
             echo
             .github/release-notes.sh "$prev" "$GITHUB_REF_NAME"
             if [ -n "$prev" ]; then
