@@ -23,6 +23,52 @@ pub async fn record_push(e: impl PgExecutor<'_>, user_id: i64, project_id: i64, 
     Ok(())
 }
 
+/// A branch someone pushed.
+#[derive(Debug, Clone, Serialize, utoipa::ToSchema)]
+pub struct PushedBranch {
+    pub name: String,
+    /// Their last push to it.
+    pub pushed_at: DateTime<Utc>,
+}
+
+/// The branches `user_id` pushed to since `since` that no merge request follows, the latest first
+/// (some may be gone by now). Not the default branch, nor one merge requests go into (merging
+/// there counts as a push of whoever merged), nor one whose merge request was merged or closed
+/// since: within a minute, as a rebase on merge moves the branch once merged.
+pub async fn pushed_branches(
+    e: impl PgExecutor<'_>,
+    user_id: i64,
+    project_id: i64,
+    default_branch: &str,
+    since: DateTime<Utc>,
+) -> Result<Vec<PushedBranch>> {
+    sqlx::query_as!(
+        PushedBranch,
+        r#"SELECT b.name AS "name!", b.pushed_at AS "pushed_at!"
+           FROM (SELECT substr(ref_name, length('refs/heads/') + 1) AS name, max(created_at) AS pushed_at
+                 FROM push_events
+                 WHERE user_id = $1 AND created_at >= $4 AND project_id = $2 AND starts_with(ref_name, 'refs/heads/')
+                 GROUP BY ref_name) b
+           WHERE b.name <> $3
+             AND NOT EXISTS (SELECT 1 FROM merge_requests m WHERE m.project_id = $2 AND m.state = 'opened'
+                             AND b.name IN (m.source_branch, m.target_branch))
+             AND NOT EXISTS (SELECT 1 FROM merge_requests m WHERE m.project_id = $2 AND m.state = 'merged'
+                             AND m.merged_at >= $4 - interval '1 minute'
+                             AND (m.target_branch = b.name
+                                  OR (m.source_branch = b.name AND m.merged_at >= b.pushed_at - interval '1 minute')))
+             AND NOT EXISTS (SELECT 1 FROM merge_requests m WHERE m.project_id = $2 AND m.state = 'closed'
+                             AND m.updated_at >= b.pushed_at AND m.source_branch = b.name AND m.closed_at >= b.pushed_at)
+           ORDER BY b.pushed_at DESC
+           LIMIT 10"#,
+        user_id,
+        project_id,
+        default_branch,
+        since
+    )
+    .fetch_all(e)
+    .await
+}
+
 /// Who is looking: `None` for anonymous visitors.
 #[derive(Debug, Clone, Copy)]
 pub struct Viewer {

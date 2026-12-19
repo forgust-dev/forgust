@@ -74,6 +74,7 @@ export function InboxBell() {
   // what arrives while the app is open also shows on screen, when the person
   // kept that kind "on screen" (the server says so with the event)
   useUserEvents((ev) => {
+    if (ev.type === "pushed") return;
     refresh();
     if (ev.type !== "notification" || !ev.screen) return;
     const n = ev.notification;

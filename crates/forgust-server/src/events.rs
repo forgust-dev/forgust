@@ -73,6 +73,12 @@ pub enum Event {
     Inbox {
         user_id: i64,
     },
+    /// This person's push was kept among what they did: their open pages of the project offer a
+    /// merge request for its branch.
+    Pushed {
+        user_id: i64,
+        project_id: i64,
+    },
 }
 
 impl Event {
@@ -84,7 +90,7 @@ impl Event {
     /// Who may hear it on a live stream.
     pub fn audience(&self) -> Audience {
         match self {
-            Event::Notification { user_id, .. } | Event::Inbox { user_id } => Audience::User(*user_id),
+            Event::Notification { user_id, .. } | Event::Inbox { user_id } | Event::Pushed { user_id, .. } => Audience::User(*user_id),
             Event::Push { project_id, .. }
             | Event::ProjectDeleted { project_id }
             | Event::RepoReset { project_id }

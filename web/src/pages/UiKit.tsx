@@ -18,6 +18,7 @@ import { PartCard, namer, shownParts, type BlocksNow } from "./project/parts";
 import { FolderCard } from "./project/folderBlock";
 import { Ask, MapCard } from "./project/MrSmartCard";
 import { SmartLine, StillRead } from "./project/MrSmartLine";
+import { PushedLine } from "./project/MrStack";
 import { MrSays } from "./project/MrSmartMap";
 import { readSmart } from "./project/mrSmart";
 import { bytes, type S } from "../api/client";
@@ -675,6 +676,7 @@ export function UiKit() {
             <CircleX size={16} aria-hidden />
             <span className="grow small">The commit could not be mapped.</span>
           </div>
+          <PushedDemo />
           <div className="alert ok">
             <CircleCheck size={15} aria-hidden /> Saved.
           </div>
@@ -686,6 +688,23 @@ export function UiKit() {
 
       <SettingsDemo />
     </div>
+  );
+}
+
+/** The branches just pushed (MrStack.tsx), on their line. */
+function PushedDemo() {
+  const [shown, setShown] = useState(true);
+  const ago = (minutes: number) => new Date(Date.now() - minutes * 60_000).toISOString();
+  if (!shown) return null;
+  return (
+    <PushedLine
+      web="/-/ui#"
+      branches={[
+        { name: "feat/gift-cards", pushed_at: ago(2) },
+        { name: "fix/retry-backoff", pushed_at: ago(60) },
+      ]}
+      onDismiss={() => setShown(false)}
+    />
   );
 }
 

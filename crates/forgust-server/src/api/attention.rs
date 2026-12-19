@@ -1,10 +1,12 @@
 //! What needs attention in a project now, in one answer: the notes its menu shows under a
-//! section (a failure, what waits, a risk, a close date, work given to you). Each part comes
-//! only to whoever may read the list it is taken from, by the same rule as that list.
+//! section (a failure, what waits, a risk, a close date, work given to you), and the branches you
+//! just pushed. Each part comes only to whoever may read the list it is taken from, by the same
+//! rule as that list.
 
 use axum::Json;
 use axum::extract::{Path, State};
-use chrono::NaiveDate;
+use chrono::{Duration, NaiveDate, Utc};
+use forgust_db::contributions::PushedBranch;
 use serde::Serialize;
 use utoipa::ToSchema;
 
@@ -32,7 +34,15 @@ pub struct ProjectAttention {
     pub review_requests: i64,
     /// Active schedules whose last pipeline failed, by their description (members who may push).
     pub failed_schedules: Vec<String>,
+    /// The branches the viewer pushed in the last hours that no merge request follows and that
+    /// bring something to the default branch, the latest first, two at most (those who may push).
+    pub pushed_branches: Vec<PushedBranch>,
 }
+
+/// How long a pushed branch waits for its merge request to be offered.
+const PUSHED_HOURS: i64 = 4;
+/// How many of them are told.
+const PUSHED_SHOWN: usize = 2;
 
 #[derive(Serialize, ToSchema)]
 pub struct AttentionEnvironment {
@@ -57,8 +67,8 @@ pub struct AttentionMilestone {
 
 /// What needs attention in a project now, for its menu and its Overview's For you: the default
 /// branch's pipeline when it failed, production when it failed or waits, critical and high
-/// findings, the dated milestones, your assigned issues and review requests, failing schedules.
-/// Each part only for whoever may read its list.
+/// findings, the dated milestones, your assigned issues and review requests, failing schedules,
+/// the branches you just pushed. Each part only for whoever may read its list.
 #[utoipa::path(get, path = "/api/v1/projects/{id}/attention", responses((status = 200, body = ProjectAttention)), tag = "projects")]
 pub async fn attention(State(state): State<AppState>, Viewer(v): Viewer, Path(id): Path<String>) -> ApiResult<Json<ProjectAttention>> {
     let p = project_for(&state, &v, &id, ProjectAction::Read).await?;
@@ -71,7 +81,8 @@ pub async fn attention(State(state): State<AppState>, Viewer(v): Viewer, Path(id
     let me = v.direct_user().map(|u| u.id);
     // the schedules' list needs Push; an administrator's bypass would be audited there, so
     // their notes are for the members who may push
-    let pusher = me.is_some() && allows(&v, &role, ProjectAction::Push, &p) && !role.bypass;
+    let may_push = allows(&v, &role, ProjectAction::Push, &p);
+    let pusher = me.is_some() && may_push && !role.bypass;
 
     // each part on its own: asked together, the answer waits for the slowest, not their sum
     let default_branch_failed = async {
@@ -121,8 +132,35 @@ pub async fn attention(State(state): State<AppState>, Viewer(v): Viewer, Path(id
         }
         Ok::<_, ApiError>(forgust_db::ci::failed_schedules(&state.db, p.id).await?)
     };
-    let (default_branch_failed, production, findings, milestones, assigned_issues, review_requests, failed_schedules) =
-        tokio::try_join!(default_branch_failed, production, findings, milestones, assigned_issues, review_requests, failed_schedules)?;
+    // their own pushes: nothing an administrator's bypass would have to say
+    let pushed_branches = async {
+        let mut told = Vec::new();
+        let (Some(uid), Some(default)) = (me.filter(|_| may_push), p.default_branch.as_deref()) else { return Ok(told) };
+        let since = Utc::now() - Duration::hours(PUSHED_HOURS);
+        for b in forgust_db::contributions::pushed_branches(&state.db, uid, p.id, default, since).await? {
+            // gone since, or all of it in the default branch already: nothing to ask for (a
+            // repository that cannot be read tells none, rather than hide the other parts)
+            let Ok(Some(head)) = state.storage.resolve(p.id, &format!("refs/heads/{}", b.name)).await else { continue };
+            if state.storage.is_ancestor(p.id, &head, &format!("refs/heads/{default}")).await.unwrap_or(true) {
+                continue;
+            }
+            told.push(b);
+            if told.len() == PUSHED_SHOWN {
+                break;
+            }
+        }
+        Ok::<_, ApiError>(told)
+    };
+    let (default_branch_failed, production, findings, milestones, assigned_issues, review_requests, failed_schedules, pushed_branches) = tokio::try_join!(
+        default_branch_failed,
+        production,
+        findings,
+        milestones,
+        assigned_issues,
+        review_requests,
+        failed_schedules,
+        pushed_branches
+    )?;
 
     Ok(Json(ProjectAttention {
         default_branch_failed,
@@ -132,5 +170,6 @@ pub async fn attention(State(state): State<AppState>, Viewer(v): Viewer, Path(id
         assigned_issues,
         review_requests,
         failed_schedules,
+        pushed_branches,
     }))
 }

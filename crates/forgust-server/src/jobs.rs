@@ -285,6 +285,9 @@ impl PostReceive {
                 });
                 crate::services::webhooks::emit(state, &p, "push", payload).await;
             }
+            if let Some(user) = person {
+                state.events.publish(Event::Pushed { user_id: user.id, project_id: p.id });
+            }
             // code search follows the default branch (on a first push it was
             // just set, in `after_push`)
             if let Some(default) = &p.default_branch

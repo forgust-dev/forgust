@@ -11,7 +11,7 @@ import { EditLabelsButton, LabelList, LabelPicker, MilestoneChip, SystemText, us
 import { EditPeopleButton, PeopleAvatars, PeopleList, PeoplePicker, ReviewerList } from "../../components/people";
 import { Popover, Segmented, Select, Switch } from "../../components/controls";
 import { ArrowRight, Check, CheckCircle2, ChevronDown, ChevronRight, Circle, CircleAlert, Clock3, FileDiff, GitBranch, MessageSquare, FileWarning, PanelRightClose, PanelRightOpen, Pencil, XCircle } from "lucide-react";
-import { fetchers, keys, usePrefetch } from "../../prefetch";
+import { attentionQuery, fetchers, keys, usePrefetch } from "../../prefetch";
 import { Lasted, StatusIcon, isActive, statusLabel } from "./ci/Status";
 import { isSystemPipeline, pipelineQuery, usePipeline } from "./ci/Pipelines";
 import { usePref } from "../../shell/theme";
@@ -55,6 +55,8 @@ export function MergeRequestList({ ctx }: { ctx: Ctx }) {
   });
   const c = counts.data;
   const { lines, waiting } = useMrLines(ctx, q.data);
+  // the branches you just pushed stand above the list, which waits for their line
+  const attention = useQuery({ ...attentionQuery(ctx.p.id), enabled: ctx.p.can_push });
   // the menu names the page: the button ends the filter row (useNamed)
   const named = useNamed("Merge requests");
   const newMr = ctx.p.can_push && (
@@ -84,7 +86,7 @@ export function MergeRequestList({ ctx }: { ctx: Ctx }) {
         </div>
       </div>
       {state === "opened" && <RecentBranchBanner ctx={ctx} />}
-      <Q q={q} hold={waiting}>
+      <Q q={q} hold={waiting || awaiting(attention)}>
         {(list) =>
           list.length === 0 ? (
             <Empty>
