@@ -11462,10 +11462,11 @@ button.test-case-row:hover {
   background: var(--bg-hover);
 }
 
-/* plain tooltips (an element's title), styled like the hover cards */
+/* plain tooltips (an element's title), styled like the hover cards: over everything, the windows
+   and the messages too, as what one is about is always on top */
 .tip {
   position: fixed;
-  z-index: 90;
+  z-index: 210;
   max-width: 320px;
   padding: 5px 8px;
   border-radius: var(--radius-sm);
