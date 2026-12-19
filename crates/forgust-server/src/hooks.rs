@@ -431,6 +431,11 @@ async fn post_receive(State(state): State<AppState>, headers: HeaderMap, Json(re
     };
     let updates = req.updates.into_iter().map(|u| RefUpdate { old: u.old, new: u.new, name: u.name }).collect();
     let mut tx = state.db.begin().await?;
+    // the push waits on this hook: don't make it wait on the disk flush too
+    // (12 ms on a slow disk). A Postgres crash in the instant after loses this
+    // job alone (its pipeline and webhooks); the refs are already in git and
+    // the next push is handled as usual.
+    sqlx::query("SET LOCAL synchronous_commit = off").execute(&mut *tx).await?;
     state.jobs.enqueue(&mut tx, PostReceive::pushed(req.project_id, updates, req.principal).request()).await?;
     tx.commit().await?;
     Ok(Json(HookResponse { allowed: true, message }))
