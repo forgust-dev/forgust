@@ -86,6 +86,12 @@ async fn review_approve_and_merge(pool: sqlx::PgPool) {
     assert!(push.contains("refs/heads/main") && !push.contains("refs/merge-requests/"), "{push}");
     let pushed = git(&work, &["push", "-q", &srv.http_url("dave", REPO), "HEAD:refs/merge-requests/1/head"]).await;
     assert!(!pushed.ok, "a push to a merge request's ref went through");
+    // a push to its branch links to it
+    commit_file(&work, "greeting.txt", "hello!\n", "punctuation").await;
+    let pushed = git(&work, &["push", &srv.http_url("dave", REPO), "feature/greeting"]).await;
+    assert!(pushed.ok, "{}", pushed.stderr);
+    let link = format!("{}/{REPO}/-/merge_requests/1", srv.base);
+    assert!(pushed.stderr.contains("View merge request !1 for feature/greeting:") && pushed.stderr.contains(&link), "{}", pushed.stderr);
 
     // blocked: needs a Maintainer approval, and Developers cannot merge into main
     let st = dev.ok_get(&format!("{path}/merge_status")).await;

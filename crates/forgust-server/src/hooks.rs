@@ -151,7 +151,7 @@ async fn run_hook_inner(name: &str) -> anyhow::Result<i32> {
     }
     if !resp.message.is_empty() {
         for l in resp.message.lines() {
-            eprintln!("Forgust: {l}");
+            eprintln!("{}", format!("Forgust: {l}").trim_end());
         }
     }
     Ok(if resp.allowed { 0 } else { 1 })
@@ -421,9 +421,47 @@ async fn pre_receive(State(state): State<AppState>, headers: HeaderMap, Json(req
 
 async fn post_receive(State(state): State<AppState>, headers: HeaderMap, Json(req): Json<HookRequest>) -> ApiResult<Json<HookResponse>> {
     check_secret(&state, &headers)?;
+    // what to say comes from the push alone: the job below runs after git is done
+    let message = match merge_request_links(&state, req.project_id, &req.updates).await {
+        Ok(m) => m,
+        Err(e) => {
+            tracing::warn!(project_id = req.project_id, error = %e, "push: no merge request links");
+            String::new()
+        }
+    };
     let updates = req.updates.into_iter().map(|u| RefUpdate { old: u.old, new: u.new, name: u.name }).collect();
     let mut tx = state.db.begin().await?;
     state.jobs.enqueue(&mut tx, PostReceive::pushed(req.project_id, updates, req.principal).request()).await?;
     tx.commit().await?;
-    Ok(Json(HookResponse { allowed: true, message: String::new() }))
+    Ok(Json(HookResponse { allowed: true, message }))
+}
+
+/// After a push, for each branch it brought (not the default one, nor one it deleted): its open
+/// merge request, or the page that opens one from it.
+async fn merge_request_links(state: &AppState, project_id: i64, updates: &[HookUpdate]) -> anyhow::Result<String> {
+    let Some(p) = forgust_db::projects::find(&state.db, project_id).await? else { return Ok(String::new()) };
+    let branches: Vec<String> = updates
+        .iter()
+        .filter(|u| !is_zero_oid(&u.new))
+        .filter_map(|u| u.name.strip_prefix("refs/heads/"))
+        .filter(|b| Some(*b) != p.default_branch.as_deref() && !format!("refs/heads/{b}").starts_with(forgust_storage::REBASE_PREFIX))
+        .map(str::to_string)
+        .collect();
+    if branches.is_empty() {
+        return Ok(String::new());
+    }
+    let open = forgust_db::merge_requests::open_per_source_branch(&state.db, project_id, &branches).await?;
+    let mut out = String::from("\n");
+    for b in &branches {
+        match open.iter().find(|(branch, ..)| branch == b) {
+            Some((_, iid, _)) => {
+                out.push_str(&format!("View merge request !{iid} for {b}:\n  {}\n\n", state.cfg.mr_url(&p.full_path, *iid)))
+            }
+            None => {
+                let new = format!("merge_requests/new?source={}", url::form_urlencoded::byte_serialize(b.as_bytes()).collect::<String>());
+                out.push_str(&format!("To create a merge request for {b}, visit:\n  {}\n\n", state.cfg.project_page(&p.full_path, &new)));
+            }
+        }
+    }
+    Ok(out)
 }
