@@ -22,12 +22,28 @@ use crate::events::InProcessBus;
 use crate::jobs::GraphileQueue;
 use crate::state::{AppState, HookConfig, Inner, RateLimiter, RepoLocks, ResponseCache};
 
+/// The pool of the requests and the jobs: as many connections as a burst needs, given back to
+/// the database within minutes of it (each holds caches of the schema and of its queries: some
+/// megabytes, for as long as it lives). A connection idle a minute closes, but the pool takes the
+/// one idle longest first, so a query now and then keeps them all in use: each lives five minutes
+/// at most, and only as many as are in use at once are opened again.
 pub async fn connect(cfg: &Config) -> anyhow::Result<sqlx::PgPool> {
-    let pool = PgPoolOptions::new().max_connections(cfg.database.max_connections).acquire_timeout(Duration::from_secs(10));
+    let pool = PgPoolOptions::new()
+        .max_connections(cfg.database.max_connections)
+        .acquire_timeout(Duration::from_secs(10))
+        .idle_timeout(Duration::from_secs(60))
+        .max_lifetime(Duration::from_secs(300));
     Ok(match with_ca(&cfg.database.url, crate::tls::pem())? {
         Some(options) => pool.connect_with(options).await?,
         None => pool.connect(&cfg.database.url).await?,
     })
+}
+
+/// The job worker's own pool, to the same database as `db`: four connections (one listens), for
+/// its polling, its notifications and its heartbeat. On the pool of the requests, its polls, each
+/// second, would use their connections in turn.
+pub fn worker_pool(db: &sqlx::PgPool) -> sqlx::PgPool {
+    PgPoolOptions::new().max_connections(4).acquire_timeout(Duration::from_secs(10)).connect_lazy_with((*db.connect_options()).clone())
 }
 
 /// The connection with `security.ca_file` trusted, unless the URL or

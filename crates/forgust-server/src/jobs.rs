@@ -1113,7 +1113,8 @@ pub async fn start_worker(state: AppState, concurrency: usize) -> anyhow::Result
     let worker = WorkerOptions::default()
         .concurrency(concurrency)
         .schema(SCHEMA)
-        .pg_pool(state.db.clone())
+        // its jobs use the pool of the requests (`state.db`), the worker its own
+        .pg_pool(crate::app::worker_pool(&state.db))
         // a worker that stopped without a word (killed, its machine gone) gives its jobs back
         // within minutes, and the queues they held, rather than after graphile's four hours
         .worker_recovery(graphile_worker::WorkerRecoveryConfig { enabled: true, ..Default::default() })
