@@ -520,6 +520,12 @@ impl Storage for LocalStorage {
         c.args(["-c", "uploadpack.allowTipSHA1InWant=true"]);
         c.arg("-c").arg(format!("transfer.hideRefs={}", REBASE_PREFIX.trim_end_matches('/')));
         if service == GitService::ReceivePack {
+            // the refs the server keeps for merge requests and environments, which no push
+            // may write (the pre-receive hook refuses them): out of a push's advertisement and
+            // of its connectivity check (`--exclude-hidden=receive`), a push costs the same
+            // however many merge requests a project has; a fetch still lists them (review
+            // checkouts, `CI_MERGE_REQUEST_REF_PATH`)
+            c.args(["-c", "receive.hideRefs=refs/merge-requests", "-c", "receive.hideRefs=refs/environments"]);
             // a push lands in a quarantine whose alternate is the repository itself:
             // git would list every ref of that alternate (`for-each-ref`, 0.5 s with
             // 1M refs) on top of the `--not --all` that already covers them. `true`

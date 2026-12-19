@@ -75,6 +75,17 @@ async fn review_approve_and_merge(pool: sqlx::PgPool) {
     // refs/merge-requests/1/head points at the source head
     let refs = must(git(&work, &["ls-remote", &srv.http_url("dave", REPO), "refs/merge-requests/*"]).await);
     assert!(refs.contains("refs/merge-requests/1/head"));
+    // a push doesn't see them (none may be pushed to): they cost it nothing however many there are
+    let http = reqwest::Client::new();
+    let advertised = |service: &'static str| {
+        http.get(format!("{}/{REPO}.git/info/refs?service={service}", srv.base)).basic_auth("dave", Some(password("dave"))).send()
+    };
+    let fetch = advertised("git-upload-pack").await.unwrap().text().await.unwrap();
+    let push = advertised("git-receive-pack").await.unwrap().text().await.unwrap();
+    assert!(fetch.contains("refs/merge-requests/1/head"), "{fetch}");
+    assert!(push.contains("refs/heads/main") && !push.contains("refs/merge-requests/"), "{push}");
+    let pushed = git(&work, &["push", "-q", &srv.http_url("dave", REPO), "HEAD:refs/merge-requests/1/head"]).await;
+    assert!(!pushed.ok, "a push to a merge request's ref went through");
 
     // blocked: needs a Maintainer approval, and Developers cannot merge into main
     let st = dev.ok_get(&format!("{path}/merge_status")).await;
