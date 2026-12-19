@@ -22372,6 +22372,14 @@
                 },
                 "description": "The graph's columns in order: the `depth`s its jobs have."
               },
+              "counts_from": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "format": "date-time",
+                "description": "While it runs, the moment its duration counts from; null while it doesn't go up."
+              },
               "coverage": {
                 "type": [
                   "number",
@@ -22385,7 +22393,8 @@
                   "number",
                   "null"
                 ],
-                "format": "double"
+                "format": "double",
+                "description": "How long it ran so far, in seconds: not the hours before a job was retried, nor those it\nwaited for someone."
               },
               "jobs": {
                 "type": "array",
@@ -22427,12 +22436,21 @@
                 },
                 "description": "Each column's status, in order, for the mini graph."
               },
+              "counts_from": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "format": "date-time",
+                "description": "While it runs, the moment its duration counts from; null while it doesn't go up."
+              },
               "duration": {
                 "type": [
                   "number",
                   "null"
                 ],
-                "format": "double"
+                "format": "double",
+                "description": "How long it ran so far, in seconds: not the hours before a job was retried, nor those it\nwaited for someone."
               }
             }
           }

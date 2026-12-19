@@ -24,6 +24,11 @@ fn secs(a: &Option<DateTime<Utc>>, b: &Option<DateTime<Utc>>) -> Value {
     }
 }
 
+/// How long a pipeline ran, once it ended.
+fn ran(pl: &Pipeline) -> Value {
+    json!(pl.finished_at.and(pl.duration()))
+}
+
 async fn user_json(state: &AppState, id: Option<i64>) -> Value {
     match id {
         Some(id) => match forgust_db::users::find(&state.db, id).await {
@@ -116,7 +121,7 @@ fn attributes(state: &AppState, p: &Project, pl: &Pipeline) -> Value {
         "detailed_status": pl.status,
         "created_at": ts(&Some(pl.created_at)),
         "finished_at": ts(&pl.finished_at),
-        "duration": secs(&pl.started_at, &pl.finished_at),
+        "duration": ran(pl),
         "url": state.cfg.project_page(&p.full_path, &format!("pipelines/{}", pl.iid)),
     })
 }
@@ -162,7 +167,7 @@ pub async fn job(state: &AppState, project_id: i64, build_id: i64, status: &str)
                 "author_name": commit["author"]["name"],
                 "author_email": commit["author"]["email"],
                 "status": pl.status,
-                "duration": secs(&pl.started_at, &pl.finished_at),
+                "duration": ran(&pl),
                 "started_at": ts(&pl.started_at),
                 "finished_at": ts(&pl.finished_at),
             },

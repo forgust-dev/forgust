@@ -184,9 +184,10 @@ export function PipeTimeline({ web, p, path }: { web: string; p: S["PipelineDeta
   const waited = path.reduce((t, j) => t + (j.queued_duration ?? 0), 0);
   // the jobs that run by themselves: the others may never
   const own = jobs.filter((j) => j.status !== "manual" && j.status !== "skipped");
-  // a pipeline that waits for someone has no end yet: its jobs say how long it took so far
-  const from = Math.min(...ran.map((j) => ms(j.started_at)));
-  const total = (p.finished_at && p.duration) || (Math.max(...ran.map((j) => spanOf(j, 0).to)) - from) / 1000;
+  // it stopped on the way (a job retried, or started by hand): start to end is longer than it ran
+  const done = p.jobs.filter((j) => j.started_at && j.finished_at);
+  const whole = (Math.max(...done.map((j) => ms(j.finished_at))) - Math.min(...done.map((j) => ms(j.started_at)))) / 1000;
+  const stopped = whole >= (p.duration ?? 0) + 1;
   const timed = p.jobs.filter((j) => j.queued_at);
   const still = timed.length > 0 ? clock(timed.map((j) => spanOf(j, 0)), false).cuts.reduce((t, c) => t + c.secs, 0) : 0;
   const key = (tone: string, words: string) => (
@@ -198,18 +199,19 @@ export function PipeTimeline({ web, p, path }: { web: string; p: S["PipelineDeta
     <section className="card pipe-time" aria-label="Timeline">
       <p>
         {isActive(p.status) && p.started_at ? (
+          // while its jobs wait, its time doesn't go up
           <>
-            Running for{" "}
+            {p.counts_from && "Running for "}
             <b>
               <Lasted of={p} />
             </b>
-            , {own.filter((j) => j.finished_at).length} of {own.length} jobs done.
+            {!p.counts_from && " so far"}, {own.filter((j) => j.finished_at).length} of {own.length} jobs done.
           </>
         ) : path.length === 0 ? (
           isActive(p.status) ? "No job has started yet." : "No job ran."
         ) : (
           <>
-            <b>{duration(total - still)}</b> {still > 0 ? "of work" : "from start to end"}
+            <b>{duration(p.duration)}</b> {stopped ? "of work" : "from start to end"}
             {longest && (
               <>
                 , <b>{longest.name}</b> the longest with {duration(longest.duration)}

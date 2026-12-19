@@ -296,7 +296,7 @@ pub fn pipeline(cfg: &Config, p: &Project, pl: &Pipeline) -> Value {
         "updated_at": ts(&pl.updated_at),
         "started_at": pl.started_at.as_ref().map(ts),
         "finished_at": pl.finished_at.as_ref().map(ts),
-        "duration": match (pl.started_at, pl.finished_at) { (Some(a), Some(b)) => Some((b - a).num_seconds()), _ => None },
+        "duration": pl.finished_at.and(pl.duration()).map(|s| s as i64),
         "yaml_errors": pl.yaml_errors,
         "web_url": format!("{}/{}/-/pipelines/{}", base(cfg), p.full_path, pl.iid),
         "user": pl.username.as_ref().map(|u| json!({ "username": u })),

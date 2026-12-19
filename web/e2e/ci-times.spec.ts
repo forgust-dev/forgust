@@ -14,8 +14,11 @@ test("where a job's time goes, step by step as it runs, and its pipeline's on on
       data: { branch, start_branch: "main", commit_message: "times", actions: [{ action: "update", file_path: ".forgust/workflows/ci.yml", content: ci }] },
     });
     expect(c.ok(), await c.text()).toBe(true);
-    const runner = await (await page.request.post(`${api}/runners`, { headers: csrf, data: { description: "e2e times", tags: ["e2e-times"], run_untagged: false } })).json();
-    fake = await FakeForgustRunner.start(page.request, E2E_URL, runner.token);
+    const connect = async () => {
+      const runner = await (await page.request.post(`${api}/runners`, { headers: csrf, data: { description: "e2e times", tags: ["e2e-times"], run_untagged: false } })).json();
+      return FakeForgustRunner.start(page.request, E2E_URL, runner.token);
+    };
+    fake = await connect();
     const job = await fake.next();
     const [build, test] = job.steps.slice(-2);
     const now = () => Math.floor(Date.now() / 1000);
@@ -50,8 +53,21 @@ test("where a job's time goes, step by step as it runs, and its pipeline's on on
     await page.getByRole("link", { name: "Timeline" }).click();
     const timeline = page.getByRole("region", { name: "Timeline" });
     await expect(timeline).toContainText("from start to end");
+    // run again: its time goes on once a runner takes the job, without the while between the two
+    fake.close();
+    await page.request.post(`${api}/jobs/${job.id}/retry`, { headers: csrf });
+    const words = timeline.locator("p");
+    await expect(words).toHaveText(/^\d+s so far, 0 of 1 jobs done\.$/);
+    const waits = await words.innerText();
+    await page.waitForTimeout(2500);
+    expect(await words.innerText()).toBe(waits);
+    fake = await connect();
+    const again = await fake.next();
+    await expect(words).toContainText("Running for");
+    await fake.finish(again, "success");
+    await expect(words).toContainText("of work");
     await timeline.getByRole("link", { name: /timed/ }).click();
-    await at(page, new RegExp(`^${P}/-/jobs/${job.id}$`));
+    await at(page, new RegExp(`^${P}/-/jobs/${again.id}$`));
   } finally {
     fake?.close();
     await page.request.delete(`${api}/repository/branches/${branch}`, { headers: csrf });

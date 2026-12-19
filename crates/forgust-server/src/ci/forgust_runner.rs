@@ -442,7 +442,10 @@ impl Session {
         .await;
         match back {
             Ok(true) => {
-                self.state.events.publish(Event::JobsQueued { project_id: o.project_id });
+                // the open pages take back its start, and the time they count since
+                let (project_id, pipeline_id) = (o.project_id, o.pipeline_id);
+                self.state.events.publish(Event::Job { project_id, pipeline_id, job_id: id, status: "pending".into(), trace_size: 0 });
+                self.state.events.publish(Event::JobsQueued { project_id });
                 if let Err(e) = pipeline::process(&self.state, o.pipeline_id).await {
                     tracing::warn!(job = id, error = %e, "pipeline not updated after a requeue");
                 }

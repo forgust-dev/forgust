@@ -1,0 +1,15 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE ci_pipelines SET status = $2, updated_at = now(),\n             started_at = CASE WHEN $2 = 'running' AND started_at IS NULL THEN now() ELSE started_at END,\n             finished_at = CASE WHEN $2 IN ('success', 'failed', 'canceled', 'skipped') THEN now()\n                                WHEN $2 IN ('running', 'pending', 'created', 'manual') THEN NULL ELSE finished_at END,\n             ran_secs = ran_secs + CASE WHEN $2 = 'running' THEN 0 ELSE coalesce(EXTRACT(EPOCH FROM now() - running_since), 0) END,\n             running_since = CASE WHEN $2 = 'running' THEN running_since END\n         WHERE id = $1 AND status IS DISTINCT FROM $2",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Int8",
+        "Text"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "21eba8786b033ac12aaeb1e2998b318e5ba1ffd2ce2d4e21e1bf8a8a5e019165"
+}

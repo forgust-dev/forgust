@@ -519,6 +519,7 @@ async fn a_late_accept_is_canceled(pool: sqlx::PgPool) {
     .await;
 
     // the assignment is held past the time to accept it
+    let mut events = srv.state.events.subscribe();
     hold.send(true).unwrap();
     let work = srv.work_dir("app");
     must(git(&work, &["init", "-q", "-b", "main"]).await);
@@ -539,6 +540,16 @@ async fn a_late_accept_is_canceled(pool: sqlx::PgPool) {
             .fetch_optional(&srv.state.db)
             .await
             .unwrap()
+    })
+    .await;
+    // its open pages hear it: they take back its start, and the time they count since
+    let mut heard = vec![];
+    eventually("the pages to hear that it waits again", Duration::from_secs(5), || {
+        heard.extend(std::iter::from_fn(|| events.try_recv().ok()).filter_map(|e| match e {
+            Event::Job { job_id, status, .. } if job_id == id => Some(status),
+            _ => None,
+        }));
+        std::future::ready(heard.iter().take(3).eq(["pending", "running", "pending"]).then_some(()))
     })
     .await;
 

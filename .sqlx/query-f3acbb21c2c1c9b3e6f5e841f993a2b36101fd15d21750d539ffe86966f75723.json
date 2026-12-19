@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT p.id, p.project_id, p.iid, p.ref AS git_ref, p.tag, p.sha, p.before_sha, p.source, p.status, p.protected,\n                    p.merge_request_id, p.schedule_id, p.user_id, u.username AS \"username?\", p.commit_title, p.yaml_errors, p.created_at,\n                    p.started_at, p.finished_at, p.updated_at, p.workflow, p.workflow_file\n             FROM ci_pipelines p LEFT JOIN users u ON u.id = p.user_id WHERE p.merge_request_id = $1 OR (p.project_id = $3 AND p.ref = $2 AND NOT p.tag AND p.source <> 'merge_request_event' AND NOT is_system_source(p.source))\n             ORDER BY p.id DESC LIMIT $4",
+  "query": "SELECT p.id, p.project_id, p.iid, p.ref AS git_ref, p.tag, p.sha, p.before_sha, p.source, p.status, p.protected,\n                    p.merge_request_id, p.schedule_id, p.user_id, u.username AS \"username?\", p.commit_title, p.yaml_errors, p.created_at,\n                    p.started_at, p.finished_at, p.ran_secs, p.running_since, p.updated_at, p.workflow, p.workflow_file\n             FROM ci_pipelines p LEFT JOIN users u ON u.id = p.user_id WHERE p.id = $1",
   "describe": {
     "columns": [
       {
@@ -214,6 +214,28 @@
       },
       {
         "ordinal": 19,
+        "name": "ran_secs",
+        "type_info": "Float8",
+        "origin": {
+          "Table": {
+            "table": "ci_pipelines",
+            "name": "ran_secs"
+          }
+        }
+      },
+      {
+        "ordinal": 20,
+        "name": "running_since",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "ci_pipelines",
+            "name": "running_since"
+          }
+        }
+      },
+      {
+        "ordinal": 21,
         "name": "updated_at",
         "type_info": "Timestamptz",
         "origin": {
@@ -224,7 +246,7 @@
         }
       },
       {
-        "ordinal": 20,
+        "ordinal": 22,
         "name": "workflow",
         "type_info": "Text",
         "origin": {
@@ -235,7 +257,7 @@
         }
       },
       {
-        "ordinal": 21,
+        "ordinal": 23,
         "name": "workflow_file",
         "type_info": "Text",
         "origin": {
@@ -248,9 +270,6 @@
     ],
     "parameters": {
       "Left": [
-        "Int8",
-        "Text",
-        "Int8",
         "Int8"
       ]
     },
@@ -268,16 +287,18 @@
       true,
       true,
       true,
+      true,
+      true,
+      true,
       false,
       true,
       true,
       false,
-      true,
       true,
       false,
       false,
       false
     ]
   },
-  "hash": "bd6c6b8436dc965c882fc33b02d42df13445a004b95a9884639542d06a077113"
+  "hash": "f3acbb21c2c1c9b3e6f5e841f993a2b36101fd15d21750d539ffe86966f75723"
 }

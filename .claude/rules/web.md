@@ -6,7 +6,7 @@ paths:
 # Shapes and colors
 - One shape per family, one color per meaning. The `/-/ui` page (`src/pages/UiKit.tsx`) shows every family with the real components: reuse what it shows, and update it when a family changes
 - State (open, merged, running, failed): a pill tinted with its tone, its icon and its word: `StateBadge`, or `StateOf` with `mrLook`/`issueLook` (`components/states.tsx`); `StateMark` (icon alone) in dense lists; CI uses `StatusBadge`/`StatusIcon`
-- How long a pipeline or a job took is `Lasted` (`ci/Status.tsx`): while it runs, it counts by itself, second by second, on the server's clock (`serverNow`); in a `.facts-bar`, `.timed` keeps what is beside it still
+- How long a pipeline or a job took is `Lasted` (`ci/Status.tsx`): while it runs, it counts by itself, second by second, on the server's clock (`serverNow`); a pipeline's stops with it, and goes on once a runner takes a job again (retried, or started by hand); in a `.facts-bar`, `.timed` keeps what is beside it still
 - Label: `LabelChip`, the only family in free colors (the team's own)
 - Attribute (visibility, role, protected, default, a kind): a fine grey outline, never colored (`Badge`, `.pill`); if it changes over time it is a state; in a list of branches or tags, default and protected take `.pill.ref-mark` (the text's color, 600), and the default branch comes first, its name in bold
 - Reference (branch, tag, commit, milestone): a grey mono chip, the same on every page (`.ref-chip`, `.sha`, `.milestone-chip`)

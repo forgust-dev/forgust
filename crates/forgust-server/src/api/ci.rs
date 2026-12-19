@@ -482,7 +482,11 @@ pub struct PipelineDetail {
     pub columns: Vec<i32>,
     /// Latest attempt of each job, plus older attempts with `retried: true`.
     pub jobs: Vec<JobDto>,
+    /// How long it ran so far, in seconds: not the hours before a job was retried, nor those it
+    /// waited for someone.
     pub duration: Option<f64>,
+    /// While it runs, the moment its duration counts from; null while it doesn't go up.
+    pub counts_from: Option<DateTime<Utc>>,
     pub can_run: bool,
     /// Average coverage of its jobs that report one.
     pub coverage: Option<f64>,
@@ -509,7 +513,11 @@ pub struct PipelineSummary {
     pub pipeline: Pipeline,
     /// Each column's status, in order, for the mini graph.
     pub columns: Vec<String>,
+    /// How long it ran so far, in seconds: not the hours before a job was retried, nor those it
+    /// waited for someone.
     pub duration: Option<f64>,
+    /// While it runs, the moment its duration counts from; null while it doesn't go up.
+    pub counts_from: Option<DateTime<Utc>>,
 }
 
 /// The graph's columns in order (the depths that have jobs).
@@ -560,7 +568,12 @@ async fn summaries(state: &AppState, list: Vec<Pipeline>) -> ApiResult<Vec<Pipel
         .into_iter()
         .map(|pipeline| {
             let live: Vec<&Build> = builds.iter().filter(|b| b.pipeline_id == pipeline.id).collect();
-            PipelineSummary { columns: column_statuses(&live), duration: secs_between(pipeline.started_at, pipeline.finished_at), pipeline }
+            PipelineSummary {
+                columns: column_statuses(&live),
+                duration: pipeline.duration(),
+                counts_from: pipeline.counts_from(),
+                pipeline,
+            }
         })
         .collect())
 }
@@ -586,7 +599,8 @@ async fn pipeline_detail(state: &AppState, p: &Principal, proj: &Project, pipeli
         merge_request,
         columns: columns(&live),
         jobs,
-        duration: secs_between(pipeline.started_at, pipeline.finished_at),
+        duration: pipeline.duration(),
+        counts_from: pipeline.counts_from(),
         can_run,
         coverage,
         pipeline,
