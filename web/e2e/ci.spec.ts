@@ -17,7 +17,7 @@ test("pipelines list, graph and a job log with sections", async ({ page }) => {
   await expect(page.locator(".log-line", { hasText: "Compiling shop" })).toBeVisible();
   // colors come through as styles, not escape codes
   await expect(page.locator(".log-body")).not.toContainText("[32;1m");
-  await expect(page.locator(".log-header", { hasText: "Preparing environment" }).locator(".log-dur")).toHaveText("2s");
+  await expect(page.locator(".log-header", { hasText: "Preparing environment" }).locator(".log-took")).toHaveText("2s");
   // collapse a section
   await page.locator(".log-header", { hasText: "step_script" }).getByRole("button").click();
   await expect(page.locator(".log-line", { hasText: "Compiling shop" })).toHaveCount(0);

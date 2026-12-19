@@ -120,6 +120,9 @@ function everySecond(count: () => void) {
 }
 const never = () => () => {};
 
+/** The server's time in whole seconds, each second while something is `live`; 0 when nothing is. */
+export const useNow = (live: boolean) => useSyncExternalStore(live ? everySecond : never, () => (live ? Math.floor(serverNow() / 1000) : 0));
+
 /** A pipeline or a job, timed: `duration` is what the server had counted when it answered. */
 type Timed = { status: string; started_at?: string | null; duration?: number | null };
 const counts = (x: Timed) => isActive(x.status) && x.started_at != null;
@@ -127,8 +130,7 @@ const counts = (x: Timed) => isActive(x.status) && x.started_at != null;
 /** How long it ran, or several added up; while one is still going, it counts up by itself. */
 export function Lasted({ of }: { of: Timed | Timed[] }) {
   const all = [of].flat();
-  const live = all.some(counts);
-  const now = useSyncExternalStore(live ? everySecond : never, () => (live ? Math.floor(serverNow() / 1000) : 0));
+  const now = useNow(all.some(counts));
   const secs = all.reduce((t, x) => t + (counts(x) ? Math.max(0, now - Date.parse(x.started_at!) / 1000) : (x.duration ?? 0)), 0);
   return <>{duration(secs)}</>;
 }

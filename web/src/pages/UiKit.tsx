@@ -8,8 +8,10 @@ import { LabelChip } from "../components/labels";
 import { Suggest } from "../components/controls";
 import { DecideCard, Ring } from "../components/decide";
 import { Lasted, StatusBadge, StatusIcon } from "./project/ci/Status";
+import { TimeStrip, type Part } from "./project/ci/TimeStrip";
+import { JobsClock } from "./project/ci/Timeline";
 import { DecisionRow } from "./project/decisions";
-import { ColumnChart, Distribution, Gantt, LineChart, Timeline, percent, span } from "../components/charts";
+import { ColumnChart, Distribution, LineChart, Timeline, percent, span } from "../components/charts";
 import * as charts from "../components/charts";
 import { ActivityCard, CodeGlance, InstallCard } from "./project/Overview";
 import { BlockFaces, BlockName, ChipName } from "./project/blockMark";
@@ -634,8 +636,12 @@ export function UiKit() {
         </div>
       </Section>
 
-      <Section title="Charts" description="Numbers over time (components/charts.tsx, drawn by Recharts): columns for counts, side by side, or stacked when they are the parts of a whole (pipelines by outcome); a line for durations and percentages, washed when it is alone; a grey bar per part for a breakdown in its own order, grey bars on one time axis for steps that ran (a critical path), dots on a time line for moments. A series takes the tone of what it counts (opened green, merged violet, closed grey); its legend is round 8 px dots; the axis' values are round; a step's values show in one tip on hover, on a tap, or with the arrow keys. No hex colors, no motion.">
+      <Section title="Charts" description="Numbers over time (components/charts.tsx, drawn by Recharts): columns for counts, side by side, or stacked when they are the parts of a whole (pipelines by outcome); a line for durations and percentages, washed when it is alone; a grey bar per part for a breakdown in its own order, dots on a time line for moments. A series takes the tone of what it counts (opened green, merged violet, closed grey); its legend is round 8 px dots; the axis' values are round; a step's values show in one tip on hover, on a tap, or with the arrow keys. No hex colors, no motion.">
         <ChartsDemo />
+      </Section>
+
+      <Section title="Where time went" description="One job's, on one line at the foot of its facts (TimeStrip): each part in its place and as wide as it lasted, then what it adds up to in words, and the one step to know: the longest, the one going on in blue, the one that failed in red. A step leads to its place in the log, which says its time too. Several jobs', on one clock (JobsClock: a pipeline's Timeline, Analytics' critical path): a row each, hatched while it waited for a runner; those that made the pipeline last in the strong tone, each tied to the one it waited for; an earlier try pale; a long while when nothing ran is cut short, and said.">
+        <TimesDemo />
       </Section>
 
       <Section title="Containers" description="A card holds content; a list is a card of rows; the dark panel says what waits for you, one per page at most, at the top. A banner is the whole page's state, an alert a form's result.">
@@ -751,6 +757,54 @@ const COVERAGE = Array.from({ length: 30 }, (_, i) => ({
   values: [i % 9 === 4 ? null : Math.round((84 + i * 0.09 + ((i * 5) % 7) * 0.12) * 10) / 10],
 }));
 
+/** A job's time, part by part: passed, then failed in a step. */
+const part = (key: string, group: Part["group"], label: string, secs: number, more?: Partial<Part>): Part => ({ key, group, kind: key, label, command: false, secs, failed: false, ...more });
+const PARTS = [
+  part("wait", "wait", "Waiting for a runner", 4),
+  part("image_pull", "setup", "Image pull", 21),
+  part("cache_restore", "setup", "Restore cache", 4),
+  part("checkout", "step", "Checkout", 1.3),
+  part("build", "step", "cargo build", 38, { command: true }),
+  part("test", "step", "cargo test", 84, { command: true }),
+  part("cache_save", "after", "Save cache", 6),
+];
+
+/** A pipeline that took its time: a test run again, a deployment started two hours later. */
+const ran = (id: number, name: string, needs: string[], [queued, started, finished]: [number, number, number], more?: Partial<S["JobDto"]>) => {
+  const at = (s: number) => new Date(Date.UTC(2026, 10, 30, 9) + s * 1000).toISOString();
+  const times = { queued_at: at(queued), started_at: at(started), finished_at: at(finished), queued_duration: started - queued, duration: finished - started };
+  return { id, name, needs, depth: needs.length, status: "success", retried: false, allow_failure: false, ...times, ...more } as S["JobDto"];
+};
+const JOBS = [
+  ran(1, "lint", [], [0, 2, 40]),
+  ran(2, "build", [], [0, 12, 95]),
+  ran(3, "test", ["build"], [96, 99, 180], { retried: true, status: "failed" }),
+  ran(4, "test", ["build"], [215, 218, 372]),
+  ran(5, "docs", ["build"], [96, 100, 150], { status: "failed" }),
+  ran(6, "deploy", ["test"], [7300, 7302, 7360]),
+];
+
+function TimesDemo() {
+  return (
+    <div className="stack">
+      {[PARTS, PARTS.slice(0, -1).map((p) => ({ ...p, failed: p.key === "test" }))].map((parts, i) => (
+        <dl key={i} className="facts-bar">
+          <div>
+            <dt>Status</dt>
+            <dd>
+              <StatusBadge status={i ? "failed" : "success"} />
+            </dd>
+          </div>
+          <TimeStrip parts={parts} onStep={() => {}} />
+        </dl>
+      ))}
+      <div className="card card-body">
+        <JobsClock web="/acme/shop" jobs={JOBS} path={JOBS.filter((j) => [2, 4, 6].includes(j.id))} />
+      </div>
+    </div>
+  );
+}
+
 function ChartsDemo() {
   const now = Date.UTC(2026, 10, 30);
   return (
@@ -818,15 +872,6 @@ function ChartsDemo() {
             { label: "1–4 weeks", value: 9 },
             { label: "1–3 months", value: 3 },
             { label: "Over a year", value: 0 },
-          ]}
-        />
-        <Gantt
-          label="Critical path"
-          format={span}
-          rows={[
-            { key: "build", label: "build", start: 0, end: 95_000 },
-            { key: "test", label: "test", start: 100_000, end: 410_000 },
-            { key: "deploy", label: "deploy", start: 415_000, end: 470_000 },
           ]}
         />
         <Timeline label="Releases" from={new Date(now - 90 * DAY)} to={new Date(now)} marks={[70, 52, 40, 21, 9, 3].map((d, i) => ({ at: new Date(now - d * DAY), label: `v1.${i - 1 < 0 ? "0-rc" : i - 1}` }))} />

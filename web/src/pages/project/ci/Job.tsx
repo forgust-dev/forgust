@@ -9,9 +9,9 @@ import { useProjectEvents } from "../../../shell/live";
 import { useAct } from "../../../shell/toast";
 import { usePref } from "../../../shell/theme";
 import type { Ctx } from "../Project";
-import { LogParser, sectionDuration, type LogLine, type Span } from "./log";
+import { LogParser, sectionDuration, type LogLine, type Parsed, type Span } from "./log";
 import { Lasted, RETRYABLE, StatusBadge, StatusIcon, duration, isActive } from "./Status";
-import { PHASE } from "./phases";
+import { TimeStrip, Took, partsOf, stepsOf, type Part } from "./TimeStrip";
 import { PipelineHeader, pipelineQuery, usePipeline } from "./Pipelines";
 import { useConfirmRun } from "../decisions";
 import { brokenBy } from "../broken";
@@ -157,15 +157,22 @@ function SpanView({ s }: { s: Span }) {
   );
 }
 
-export function LogView({ text, live, loading = false }: { text: string; live: boolean; loading?: boolean }) {
-  // the text only grows: parse just what is new
-  const parser = useRef<{ p: LogParser; fed: number }>({ p: new LogParser(), fed: 0 });
-  const parsed = useMemo(() => {
-    if (text.length < parser.current.fed) parser.current = { p: new LogParser(), fed: 0 };
-    parser.current.p.feed(text.slice(parser.current.fed));
-    parser.current.fed = text.length;
-    return parser.current.p.snapshot();
-  }, [text]);
+/** A job's log, parsed: its text only grows, so just what is new each time. */
+function useParsed(job: number, text: string): Parsed {
+  const parser = useRef({ job, p: new LogParser(), fed: 0 });
+  return useMemo(() => {
+    if (parser.current.job !== job || text.length < parser.current.fed) parser.current = { job, p: new LogParser(), fed: 0 };
+    const now = parser.current;
+    now.p.feed(text.slice(now.fed));
+    now.fed = text.length;
+    return now.p.snapshot();
+  }, [job, text]);
+}
+
+const NO_LOG: Parsed = { lines: [], sections: new Map() };
+
+/** `times`: how long the parts of the job took, said beside their sections; `to`: the one to go to. */
+function LogView({ parsed, live, loading, times, to }: { parsed: Parsed; live: boolean; loading: boolean; times: Map<string, Part>; to: { section: string } | null }) {
   const [open, setOpen] = useState<Record<string, boolean>>({});
   const [showTime, setShowTime] = usePref("log.timestamps", false);
   const [follow, setFollow] = useState(true);
@@ -192,6 +199,22 @@ export function LogView({ text, live, loading = false }: { text: string; live: b
   const virtual = visible.length > 1500;
   const v = useWindowVirtualizer({ count: visible.length, estimateSize: () => 20, overscan: 50, scrollMargin: ref.current?.offsetTop ?? 0 });
 
+  // a step chosen in the job's times: open, under the top bar, the keyboard on it
+  useEffect(() => {
+    const i = to ? visible.findIndex((l) => l.header?.name === to.section) : -1;
+    if (!to || i < 0) return;
+    setFollow(false);
+    setOpen((o) => ({ ...o, [to.section]: true }));
+    if (virtual) v.scrollToIndex(i, { align: "start" });
+    const show = window.requestAnimationFrame(() => {
+      const row = ref.current?.querySelector(`[data-n="${visible[i].n}"]`);
+      row?.scrollIntoView({ block: "start" });
+      row?.querySelector("button")?.focus({ preventScroll: true });
+    });
+    return () => window.cancelAnimationFrame(show);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [to]);
+
   // follow the end while the job runs, until the reader scrolls up
   useEffect(() => {
     if (!live || !follow) return;
@@ -215,6 +238,7 @@ export function LogView({ text, live, loading = false }: { text: string; live: b
 
   const row = (l: LogLine, style?: React.CSSProperties) => {
     const h = l.header;
+    const part = h && times.get(h.name);
     const dur = sectionDuration(h);
     return (
       <div key={l.n} className={`log-line ${l.stderr ? "stderr" : ""} ${h ? "log-header" : ""}`} style={style} data-n={l.n}>
@@ -233,7 +257,7 @@ export function LogView({ text, live, loading = false }: { text: string; live: b
           ))}
           {!l.spans.length && " "}
         </span>
-        {dur != null && <span className="log-dur">{duration(dur)}</span>}
+        {(part || dur != null) && <span className="log-took">{part ? <Took part={part} /> : duration(dur)}</span>}
       </div>
     );
   };
@@ -262,42 +286,10 @@ export function LogView({ text, live, loading = false }: { text: string; live: b
             {v.getVirtualItems().map((vi) => row(visible[vi.index], { position: "absolute", top: 0, left: 0, right: 0, transform: `translateY(${vi.start - v.options.scrollMargin}px)` }))}
           </div>
         ) : (
-          visible.map((l) => row(l))
+          <div className="log-rows">{visible.map((l) => row(l))}</div>
         )}
       </div>
     </div>
-  );
-}
-
-
-/** Where a Forgust runner's job spent its time: the wait, then each phase, with a bar
- *  against the longest (a phase still going has no duration yet). */
-function Timings({ j }: { j: S["JobDetail"] }) {
-  const rows = [
-    ...(j.queued_duration != null ? [{ key: "queued", label: "Waiting for a runner", secs: j.queued_duration as number | null | undefined }] : []),
-    ...j.phases.map((p, i) => ({ key: `${i}`, label: p.kind === "step" ? `Step ${p.step ?? ""}` : (PHASE[p.kind] ?? p.kind), secs: p.duration })),
-  ];
-  const max = Math.max(0.001, ...rows.map((r) => r.secs ?? 0));
-  const slowest = rows.reduce((a, r) => ((r.secs ?? 0) > (a.secs ?? 0) ? r : a), rows[0]);
-  return (
-    <details className="artifacts small">
-      <summary>
-        Timings{slowest?.secs ? ` · longest: ${slowest.label.toLowerCase()}, ${duration(slowest.secs)}` : ""}
-      </summary>
-      <dl className="timings">
-        {rows.map((r) => (
-          <div key={r.key}>
-            <dt className="ellipsis">{r.label}</dt>
-            <dd>
-              <span className="timing-track">
-                <span className="timing-bar" style={{ width: `${(Math.max(0, r.secs ?? 0) / max) * 100}%` }} />
-              </span>
-              <span className="mono">{r.secs != null ? duration(r.secs) : "…"}</span>
-            </dd>
-          </div>
-        ))}
-      </dl>
-    </details>
   );
 }
 
@@ -381,6 +373,13 @@ export function JobPage({ ctx, jobId }: { ctx: Ctx; jobId: number }) {
   // what its pipeline broke, over the log: the page comes with it
   const waiting = useWaiting(useQuery({ ...brokenBy(ctx.p.id, q.data?.pipeline_iid ?? 0), enabled: !!q.data }));
   const trace = useTrace(ctx.p.id, jobId, q.data?.status);
+  const parsed = useParsed(trace.job, trace.text);
+  // its next step: the server counts each one as it starts
+  useProjectEvents(ctx.p.id, (ev) => {
+    if (ev.type === "job_phase" && ev.job_id === jobId) qc.invalidateQueries({ queryKey: jobQuery(ctx.p.id, jobId).queryKey });
+  });
+  // a step chosen in its times
+  const [to, setTo] = useState<{ job: number; section: string } | null>(null);
   // a job opened from further down: its pane starts at its top, as a page of its own would
   const pane = useRef<HTMLElement>(null);
   const shown = useRef(trace.job);
@@ -409,7 +408,8 @@ export function JobPage({ ctx, jobId }: { ctx: Ctx; jobId: number }) {
       {(j) => {
         const live = isActive(j.status);
         // the log under the job's own header: another job's, while this one's start comes, says it loads
-        const log = trace.job === j.id ? trace : { job: j.id, text: "", complete: false, loaded: false };
+        const log = trace.job === j.id ? { ...trace, parsed } : { job: j.id, parsed: NO_LOG, complete: false, loaded: false };
+        const parts = j.phases.length > 0 ? partsOf(j, stepsOf(log.parsed, j)) : [];
         return (
           <div className="stack" style={{ gap: 18 }}>
             {pipeline.data && <PipelineHeader ctx={ctx} p={pipeline.data} tab="jobs" />}
@@ -480,7 +480,7 @@ export function JobPage({ ctx, jobId }: { ctx: Ctx; jobId: number }) {
                       </dd>
                     </div>
                   )}
-                  {j.queued_duration != null && (
+                  {j.queued_duration != null && parts.length === 0 && (
                     <div>
                       <dt>Queued</dt>
                       {/* until a runner takes it, the wait counts as a job does */}
@@ -516,8 +516,8 @@ export function JobPage({ ctx, jobId }: { ctx: Ctx; jobId: number }) {
                       </dd>
                     </div>
                   )}
+                  {parts.length > 0 && <TimeStrip parts={parts} allowed={j.allow_failure} onStep={(section) => setTo({ job: j.id, section })} />}
                 </dl>
-                {j.phases.length > 0 && <Timings j={j} />}
                 {j.actions.length > 0 && <Functions j={j} />}
                 {j.retried && j.attempts[0] !== j.id && (
                   <p className="small" style={{ margin: 0 }}>
@@ -562,7 +562,7 @@ export function JobPage({ ctx, jobId }: { ctx: Ctx; jobId: number }) {
                     </div>
                   </details>
                 )}
-                <LogView key={log.job} text={log.text} live={live && !log.complete} loading={!log.loaded} />
+                <LogView key={log.job} parsed={log.parsed} live={live && !log.complete} loading={!log.loaded} times={new Map(parts.flatMap((p) => (p.section ? [[p.section, p]] : [])))} to={to?.job === log.job ? to : null} />
               </section>
             </div>
           </div>

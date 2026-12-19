@@ -3,9 +3,10 @@ import { useQuery } from "@tanstack/react-query";
 import { api, bytes, plural, timeAgo, type S } from "../../api/client";
 import { Card, Q, Stat } from "../../components/ui";
 import { Select } from "../../components/controls";
-import { ColumnChart, Distribution, Gantt, LineChart, QueueTimes, day, percent, points, span } from "../../components/charts";
+import { ColumnChart, Distribution, LineChart, QueueTimes, day, percent, points, span } from "../../components/charts";
 import { criticalPath, pipelineQuery } from "./ci/Pipelines";
 import { PHASE } from "./ci/phases";
+import { JobsClock } from "./ci/Timeline";
 import type { Ctx } from "./Project";
 import type { Period, Scope } from "./Analytics";
 
@@ -223,20 +224,7 @@ function CriticalPath({ ctx, iid }: { ctx: Ctx; iid?: number | null }) {
           {q.isLoading ? "Loading…" : "The jobs of this pipeline have no times."}
         </p>
       ) : (
-        <Gantt
-          label="Critical path of the newest passing pipeline of the default branch"
-          format={span}
-          rows={path.map((j) => ({
-            key: String(j.id),
-            label: (
-              <Link to={`${ctx.web}/-/jobs/${j.id}`} className="mono-ish">
-                {j.name}
-              </Link>
-            ),
-            start: new Date(j.started_at as string).getTime(),
-            end: new Date(j.finished_at as string).getTime(),
-          }))}
-        />
+        <JobsClock web={ctx.web} jobs={path} path={path} />
       )}
     </Card>
   );

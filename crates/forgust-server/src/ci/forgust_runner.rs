@@ -515,13 +515,14 @@ impl Session {
                 vec![]
             }
             RunnerMsg::Phase { job, phase, at_unix_ms } => {
-                if self.holds(job).await.is_some() {
+                if let Some(b) = self.holds(job).await {
                     let mut v = serde_json::to_value(&phase).unwrap_or_default();
                     if let Some(o) = v.as_object_mut() {
                         o.insert("at".into(), at_unix_ms.into());
                     }
-                    if let Err(e) = forgust_db::ci::add_build_phase(db, job.0, &v).await {
-                        tracing::warn!(job = job.0, "recording a phase: {e}");
+                    match forgust_db::ci::add_build_phase(db, job.0, &v).await {
+                        Ok(()) => self.state.events.publish(Event::JobPhase { project_id: b.project_id, job_id: b.id }),
+                        Err(e) => tracing::warn!(job = job.0, "recording a phase: {e}"),
                     }
                 }
                 vec![]

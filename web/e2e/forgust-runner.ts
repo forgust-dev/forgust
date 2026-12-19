@@ -11,7 +11,7 @@ export type Job = {
   name: string;
   pipeline_id: number;
   token: string;
-  steps: unknown[];
+  steps: { id: string; name: string }[];
   env: { name: string; value: string }[];
 };
 
@@ -139,6 +139,11 @@ export class FakeForgustRunner {
     head.writeBigUInt64BE(BigInt(offset), 9);
     this.ws.send(Buffer.concat([head, data]));
     this.logged.set(job.id, offset + data.length);
+  }
+
+  /** The job goes on to its next phase: `image_pull`, `step` (with the step's id)… */
+  phase(job: Job, kind: string, id?: string) {
+    this.ws.send(JSON.stringify({ type: "phase", job: job.id, phase: { kind, ...(id ? { id } : {}) }, at_unix_ms: Date.now() }));
   }
 
   /**

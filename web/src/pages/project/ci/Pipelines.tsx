@@ -11,6 +11,7 @@ import { useConfirmRun } from "../decisions";
 import { BrokenCard, brokenBy } from "../broken";
 import type { Ctx } from "../Project";
 import { PipelineTests } from "./Tests";
+import { PipeTimeline } from "./Timeline";
 import { Lasted, MiniPipeline, RETRYABLE, StatusBadge, StatusIcon, isActive } from "./Status";
 import { DecideCard } from "../../../components/decide";
 import { useBranches, useTags } from "../Code";
@@ -379,8 +380,8 @@ export function usePipeline(ctx: Ctx, iid: number | undefined) {
   return useQuery({ ...pipelineQuery(ctx.p.id, iid ?? 0), enabled: iid != null });
 }
 
-/** Title, actions, facts, the parts it broke and the Graph / Jobs tabs, shared by both pipeline views. */
-export function PipelineHeader({ ctx, p, tab }: { ctx: Ctx; p: S["PipelineDetail"]; tab: "graph" | "jobs" }) {
+/** Title, actions, facts, the parts it broke and the tabs, shared by the pipeline's views. */
+export function PipelineHeader({ ctx, p, tab }: { ctx: Ctx; p: S["PipelineDetail"]; tab: "graph" | "jobs" | "timeline" }) {
   const qc = useQueryClient();
   // its pages waited for it (brokenBy)
   const broken = useQuery(brokenBy(ctx.p.id, p.iid));
@@ -500,6 +501,11 @@ export function PipelineHeader({ ctx, p, tab }: { ctx: Ctx; p: S["PipelineDetail
           </Link>
         ) : (
           <span className="tab-disabled">Jobs</span>
+        )}
+        {first && (
+          <Link to={`${ctx.web}/-/pipelines/${p.iid}?view=timeline`} className={tab === "timeline" ? "active" : ""}>
+            Timeline
+          </Link>
         )}
       </nav>
     </div>
@@ -639,7 +645,9 @@ function columnSummary(jobs: S["JobDto"][]) {
   return parts.join(" · ");
 }
 
+/** A pipeline: its graph, or its jobs on one clock (`?view=timeline`). */
 export function PipelinePage({ ctx, iid }: { ctx: Ctx; iid: number }) {
+  const [params] = useSearchParams();
   const [showRetried, setShowRetried] = useState(false);
   const [hover, setHover] = useState<string | null>(null);
   const [graph, setGraph] = useState<HTMLDivElement | null>(null);
@@ -652,6 +660,13 @@ export function PipelinePage({ ctx, iid }: { ctx: Ctx; iid: number }) {
       {(p) => {
         const live = p.jobs.filter((j) => !j.retried);
         const retried = p.jobs.filter((j) => j.retried);
+        if (params.get("view") === "timeline" && live.length > 0)
+          return (
+            <div className="stack" style={{ gap: 18 }}>
+              <PipelineHeader ctx={ctx} p={p} tab="timeline" />
+              <PipeTimeline web={ctx.web} p={p} path={criticalPath(p.jobs)} />
+            </div>
+          );
         // dependencies of the hovered job, both ways
         const focus = hover ? live.find((j) => j.name === hover) : undefined;
         const up = focus ? upstreamOf(focus) : new Set<string>();

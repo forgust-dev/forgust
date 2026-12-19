@@ -92,6 +92,11 @@
   --emph-btn-bg: #f5f1ec;
   --emph-btn-text: #1c1915;
   --chart-other: #8b8378;
+  /* where a job's time went, and a pipeline's (ci/TimeStrip.tsx, ci/Timeline.tsx): greys, from what
+     only led to the work to what made it last */
+  --time-soft: #d8cec0;
+  --time: #9c907e;
+  --time-long: #4a433b;
   --shadow: 0 1px 2px rgba(60, 40, 20, 0.05), 0 1px 3px rgba(60, 40, 20, 0.04);
   /* what floats over the page: menus, popovers, toasts */
   --shadow-pop: 0 12px 32px rgba(60, 40, 20, 0.14), 0 2px 6px rgba(60, 40, 20, 0.06);
@@ -181,6 +186,9 @@
     --emph-btn-bg: #f5f5f6;
     --emph-btn-text: #0d0e12;
     --chart-other: #767e8c;
+    --time-soft: #3b414c;
+    --time: #767e8c;
+    --time-long: #d9dbe0;
     --shadow-pop: 0 12px 32px rgba(0, 0, 0, 0.5);
     color-scheme: dark;
   }
@@ -261,6 +269,9 @@
   --emph-btn-bg: #f5f5f6;
   --emph-btn-text: #0d0e12;
   --chart-other: #767e8c;
+  --time-soft: #3b414c;
+  --time: #767e8c;
+  --time-long: #d9dbe0;
   --shadow-pop: 0 12px 32px rgba(0, 0, 0, 0.5);
   color-scheme: dark;
 }
@@ -6054,6 +6065,123 @@ a.status-badge:hover {
 .facts-bar .timed.mono {
   min-width: 72px;
 }
+/* the facts' last line: where the job's time went (ci/TimeStrip.tsx), its parts end to end,
+   then what they add up to */
+.facts-bar > .time-strip {
+  flex: 1 0 100%;
+  padding: 13px 14px 12px;
+  border-top: 1px solid var(--border);
+}
+.facts-bar .time-strip dd {
+  display: block;
+  margin: 0;
+}
+.time-bar {
+  display: flex;
+  gap: 2px;
+  height: 12px;
+}
+.time-part {
+  flex: 1 1 0;
+  min-width: 3px;
+  padding: 0;
+  border: 0;
+  border-radius: 2px;
+  background: var(--time);
+}
+.time-bar.many {
+  gap: 0;
+}
+.time-bar.many .time-part {
+  min-width: 1px;
+  border-radius: 0;
+}
+.time-part:first-child {
+  border-radius: 6px 2px 2px 6px;
+}
+.time-part:last-child {
+  border-radius: 2px 6px 6px 2px;
+}
+.time-part:only-child {
+  border-radius: 6px;
+}
+button.time-part {
+  cursor: pointer;
+}
+button.time-part:hover {
+  filter: brightness(0.9);
+}
+.time-part.setup,
+.time-part.after,
+.time-key.setup,
+.time-key.after {
+  background: var(--time-soft);
+}
+.time-key.try {
+  background: var(--time-soft);
+}
+.time-part.wait,
+.time-key.wait {
+  background: repeating-linear-gradient(135deg, var(--time-soft) 0 2px, transparent 2px 5px);
+  box-shadow: inset 0 0 0 1px var(--time-soft);
+}
+.time-part.longest,
+.time-key.longest {
+  background: var(--time-long);
+}
+.time-part.live,
+.time-key.live {
+  background: var(--info);
+}
+.time-part.failed {
+  background: var(--danger);
+}
+.time-part.allowed {
+  background: var(--warn);
+}
+.time-said {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 20px;
+  margin: 9px 0 0;
+  padding: 0;
+  list-style: none;
+  font-size: 13px;
+}
+.time-said li {
+  display: flex;
+  align-items: baseline;
+  gap: 7px;
+  min-width: 0;
+}
+.time-said b {
+  font-weight: 600;
+}
+.time-said b,
+.time-said .muted {
+  font-variant-numeric: tabular-nums;
+}
+.time-key {
+  flex: none;
+  align-self: center;
+  width: 10px;
+  height: 10px;
+  border-radius: 3px;
+  background: var(--time);
+}
+.time-name {
+  color: var(--text);
+  overflow-wrap: anywhere;
+}
+.time-name.mono {
+  font-size: 12px;
+}
+.time-name.failed {
+  color: var(--danger);
+}
+.time-name.allowed {
+  color: var(--warn);
+}
 /* the facts, and beside them the manual job waiting for someone: one height for
    both (the card is a line: what waits, then its button) */
 .pipe-summary {
@@ -6957,6 +7085,186 @@ a.status-badge:hover {
   border-radius: var(--radius-sm);
 }
 
+/* ---- timeline: a pipeline's jobs on one clock (ci/Timeline.tsx). The axis, the lines and each
+   job's row share their columns: the name, the track, how long it ran; under 600 px the track
+   takes a line of its own, under the name */
+
+.pipe-time {
+  padding: 18px 20px 16px;
+}
+.pipe-time > p {
+  margin: 0 0 14px;
+  color: var(--text-muted);
+}
+.pipe-time > p b {
+  color: var(--text);
+  font-weight: 600;
+}
+.pipe-time > .time-said {
+  margin-top: 14px;
+  padding-top: 12px;
+  border-top: 1px solid var(--border);
+  color: var(--text-muted);
+}
+.clock {
+  --clock-row: 34px;
+  container: clock / inline-size;
+}
+.clock-axis,
+.clock-lines,
+.clock-row {
+  display: grid;
+  grid-template-columns: minmax(0, 190px) minmax(0, 1fr) 70px;
+  align-items: center;
+  column-gap: 16px;
+}
+.clock-axis > .clock-track,
+.clock-lines > .clock-track {
+  grid-column: 2;
+}
+.clock-track {
+  position: relative;
+  height: 100%;
+}
+.clock-track i,
+.clock-lines b {
+  position: absolute;
+}
+.clock-axis {
+  height: 22px;
+}
+.clock-axis i {
+  transform: translateX(-50%);
+  color: var(--text-faint);
+  font: 500 11.5px var(--sans);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.clock-axis i:first-child {
+  transform: none;
+}
+.clock-rows {
+  position: relative;
+}
+.clock-lines {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+.clock-lines i {
+  inset-block: 0;
+  width: 1px;
+  background: var(--border);
+}
+/* a long while when nothing ran, cut short */
+.clock-lines .clock-cut {
+  border-inline: 1px dashed var(--border-strong);
+  background: var(--bg-subtle);
+}
+/* from the end of a job to the one that waited for it */
+.clock-lines b {
+  min-width: 1.5px;
+  margin-left: -1px;
+  border: solid var(--time-long);
+  border-width: 0 0 1.5px 1.5px;
+  opacity: 0.55;
+}
+.clock-row {
+  position: relative;
+  height: var(--clock-row);
+  margin-inline: -8px;
+  padding-inline: 8px;
+  border-radius: var(--radius-sm);
+  color: var(--text);
+}
+.clock-row:hover {
+  background: color-mix(in srgb, var(--row-hover) 70%, transparent);
+  text-decoration: none;
+}
+.clock-name {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  font-weight: 500;
+}
+.clock-row i {
+  top: 50%;
+  height: 12px;
+  min-width: 3px;
+  margin-top: -6px;
+  border-radius: 3px;
+  background: var(--time);
+}
+.clock-row i.wait {
+  height: 4px;
+  min-width: 0;
+  margin-top: -2px;
+  border-radius: 2px;
+  background: repeating-linear-gradient(135deg, var(--time) 0 2px, transparent 2px 4px);
+}
+.clock-row i.longest {
+  background: var(--time-long);
+}
+.clock-row i.try {
+  background: var(--time-soft);
+}
+.clock-row i.live {
+  background: var(--info);
+}
+.clock-row i.failed {
+  background: var(--danger);
+}
+.clock-row i.allowed {
+  background: var(--warn);
+}
+.clock-took {
+  color: var(--text-muted);
+  font-size: 12.5px;
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+  white-space: nowrap;
+}
+.clock-row.later {
+  color: var(--text-muted);
+}
+.clock-row.later .clock-track {
+  height: auto;
+  padding-left: 8px;
+  font-size: 12.5px;
+}
+@container clock (width < 600px) {
+  .clock-axis,
+  .clock-lines {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .clock-axis > .clock-track,
+  .clock-lines > .clock-track {
+    grid-column: 1;
+  }
+  /* the sentence over it says how long nothing ran */
+  .clock-later,
+  .clock-lines b {
+    display: none;
+  }
+  .clock-row {
+    grid-template: 24px 16px / minmax(0, 1fr) auto;
+    height: auto;
+    padding-block: 3px;
+  }
+  .clock-row > .clock-track {
+    grid-area: 2 / 1 / 3 / -1;
+  }
+  .clock-row.later .clock-track {
+    padding-left: 23px;
+  }
+}
+@media (max-width: 600px) {
+  .pipe-time {
+    padding: 14px;
+  }
+}
+
 /* ---- jobs view: job list beside the open job */
 
 .jobs-split {
@@ -7090,12 +7398,20 @@ a.status-badge:hover {
   min-width: max-content;
   padding-right: 16px;
 }
+/* every line as wide as the longest: a section's time stays at the right as the log scrolls sideways */
+.log-rows {
+  width: max-content;
+  min-width: 100%;
+}
 .log-line:hover {
   background: var(--bg-hover);
 }
 /* runner sections read as collapsible steps */
 .log-header {
   margin-top: 2px;
+  padding-right: 0;
+  /* a step chosen in the job's times stops under the top bar */
+  scroll-margin-top: calc(var(--topbar-h) + 8px);
   background: var(--bg-hover);
   font-weight: 600;
 }
@@ -7137,13 +7453,16 @@ a.status-badge:hover {
 .log-text {
   white-space: pre;
 }
-.log-dur {
-  margin-left: 16px;
-  padding: 0 6px;
-  border-radius: 4px;
-  background: var(--bg-hover);
+/* how long a section took, at the right whatever the length of its lines */
+.log-took {
+  position: sticky;
+  right: 0;
+  margin-left: auto;
+  padding: 0 12px 0 16px;
+  background: inherit;
   color: var(--text-muted);
-  font-size: 11px;
+  font-size: 12px;
+  font-weight: 500;
 }
 .mono {
   font-family: var(--mono);
@@ -13542,9 +13861,6 @@ button.block-chip {
 .analytics-table .badge + .badge {
   margin-left: 4px;
 }
-.gantt-track i {
-  min-width: 3px;
-}
 .analytics-wide {
   grid-column: 1 / -1;
 }
@@ -13571,14 +13887,7 @@ button.block-chip {
   }
 }
 
-/* a job's timings (Job.tsx): label, then a bar against the longest and its duration */
-.timings { display: grid; gap: 4px; margin: 8px 0 0; }
-.timings > div { display: grid; grid-template-columns: minmax(8em, 14em) 1fr; gap: 10px; align-items: center; }
-.timings dt { color: var(--text-muted); }
-.timings dd { display: grid; grid-template-columns: 1fr 4.5em; align-items: center; gap: 8px; margin: 0; }
-.timings dd .mono { text-align: right; }
+/* what a job's `uses:` ran, pinned (Job.tsx): its name, then its digest */
 .pins { display: grid; gap: 4px; margin: 8px 0 0; }
 .pins > div { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 10px; align-items: baseline; }
 .pins dd { margin: 0; color: var(--text-muted); }
-.timing-track { display: block; height: 6px; }
-.timing-bar { display: block; height: 100%; min-width: 2px; border-radius: 3px; background: var(--border-strong); }

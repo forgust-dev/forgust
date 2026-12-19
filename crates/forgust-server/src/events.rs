@@ -44,6 +44,11 @@ pub enum Event {
         job_id: i64,
         trace_size: i64,
     },
+    /// A running job went on to its next phase (only its own page cares, for its times).
+    JobPhase {
+        project_id: i64,
+        job_id: i64,
+    },
     /// Jobs became pending: wake runners waiting in `jobs/request`.
     JobsQueued {
         project_id: i64,
@@ -92,6 +97,7 @@ impl Event {
             | Event::Pipeline { project_id, .. }
             | Event::Job { project_id, .. }
             | Event::JobTrace { project_id, .. }
+            | Event::JobPhase { project_id, .. }
             | Event::JobsQueued { project_id }
             | Event::SmartView { project_id }
             | Event::Contributors { project_id }
