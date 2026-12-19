@@ -46,7 +46,7 @@ import { attentionQuery, keys } from "../../prefetch";
 import { StatusIcon, statusLabel } from "./ci/Status";
 import { Ask, brokenNow, whatFailed, whyFailed, type Broken } from "./broken";
 import { blockTitle, blockTo } from "./blocks";
-import { CloneMenu, ReadmeCard, useReadme, useRootEntries } from "./Code";
+import { CloneMenu, ReadmeCard, useRootEntries, useRootReadme } from "./Code";
 import { daysUntil } from "../../dates";
 import { nextMilestone, progressOf, useMilestones } from "./Milestones";
 import { RecentBranchBanner } from "./MrStack";
@@ -205,7 +205,7 @@ function CodeOverview({ ctx }: { ctx: Ctx }) {
   const ref = p.default_branch ?? "main";
   const branch = useBranchState(p.id);
   const entries = useRootEntries(p.id, ref);
-  const readme = useReadme(ctx, entries.resolved.data);
+  const readme = useRootReadme(p.id, ref);
   const releases = useReleases(p.id);
   const milestones = useMilestones(p.id, "active");
   const environments = useEnvironments(p.id);

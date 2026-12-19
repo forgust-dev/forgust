@@ -71,6 +71,9 @@ export const keys = {
   pathResolve: (path: string) => ["resolve", path] as const,
   resolve: (pid: number, refAndPath: string) => ["resolve-ref", pid, refAndPath] as const,
   tree: (pid: number, commit: string, path: string) => ["tree", pid, commit, path] as const,
+  /** a ref's root as it is now (the ref by name: it moves, unlike a commit) */
+  rootAt: (pid: number, ref: string) => ["root-at", pid, ref] as const,
+  readmeAt: (pid: number, ref: string) => ["readme-at", pid, ref] as const,
   blob: (pid: number, commit: string, path: string, ref: string) => ["blob", pid, commit, path, ref] as const,
   raw: (pid: number, commit: string, path: string) => ["raw", pid, commit, path] as const,
   mr: (pid: number, iid: number) => ["mr", pid, iid] as const,
@@ -89,6 +92,8 @@ const rawFile = (pid: number, ref: string, path: string, signal?: AbortSignal) =
 export const fetchers = {
   resolve: (pid: number, refAndPath: string) => api.get<S["RefResolved"]>(`${base(pid)}/resolve${qs({ path: refAndPath })}`),
   tree: (pid: number, commit: string, path: string) => api.get<S["TreeResponse"]>(`${base(pid)}/tree${qs({ ref: commit, path })}`),
+  /** a folder's README, rendered (none: `null`) */
+  readme: (pid: number, ref: string, path: string) => api.get<S["ReadmeResponse"] | null>(`${base(pid)}/readme${qs({ ref, path })}`),
   blob: (pid: number, ref: string, path: string) => api.get<S["BlobResponse"]>(`${base(pid)}/blob${qs({ ref, path })}`),
   /** a file's text (what a copy, a table, an edit take) */
   raw: (pid: number, ref: string, path: string) => rawFile(pid, ref, path).then((r) => r.text()),
