@@ -53,6 +53,10 @@ async fn push_rules_and_moves(pool: sqlx::PgPool) {
     owner.ok_post(&format!("/api/v1/projects/{proj}/transfer"), json!({ "namespace_id": org })).await;
     let moved = must(git(&work, &["ls-remote", &srv.http_url("dave", "acme/platform/api")]).await);
     assert!(moved.contains("refs/heads/feature/login"));
+    // a push to the old path goes through there, and says which remote to set
+    let pushed = git(&work, &["push", &srv.http_url("dave", "acme/platform/api"), "HEAD:feature/moved"]).await;
+    assert!(pushed.ok, "{}", pushed.stderr);
+    assert!(pushed.stderr.contains(&format!("git remote set-url origin {}/acme/api.git", srv.base)), "{}", pushed.stderr);
     let detail = owner.ok_get(&format!("/api/v1/projects/{proj}")).await;
     assert_eq!(detail["full_path"], "acme/api");
     assert_eq!(detail["redirects"][0], "acme/platform/api");
@@ -243,7 +247,7 @@ async fn git_over_ssh_with_user_and_deploy_keys(pool: sqlx::PgPool) {
     }
     let srv = TestServer::start(pool).await;
     let owner = srv.user("olivia", false).await;
-    let (_org, _sub, proj) = org_project(&owner).await;
+    let (org, _sub, proj) = org_project(&owner).await;
     let work = srv.work_dir("ssh");
 
     let key = test_key();
@@ -361,6 +365,16 @@ async fn git_over_ssh_with_user_and_deploy_keys(pool: sqlx::PgPool) {
         owner.ok_post("/api/v1/user/keys", json!({ "title": "", "key": format!("{apublic} work laptop"), "usage_type": "auth" })).await;
     assert_eq!(added["title"], "work laptop");
     must(git_env(&work, &["ls-remote", &url], &[("GIT_SSH_COMMAND", acmd.as_str())]).await);
+
+    // moved: the old path still works, for a fetch and a push, each told which remote to set
+    owner.ok_post(&format!("/api/v1/projects/{proj}/transfer"), json!({ "namespace_id": org })).await;
+    let set_url = "git remote set-url origin ";
+    let fetched = git_env(&work, &["ls-remote", &url], &env).await;
+    assert!(fetched.ok && fetched.stdout.contains("refs/heads/main"), "{}", fetched.stderr);
+    assert!(fetched.stderr.contains(set_url) && fetched.stderr.contains("acme/api.git"), "{}", fetched.stderr);
+    let pushed = git_env(&repo, &["push", &url, "main:moved"], &env).await;
+    assert!(pushed.ok, "{}", pushed.stderr);
+    assert!(pushed.stderr.contains(set_url) && pushed.stderr.contains("acme/api.git"), "{}", pushed.stderr);
 }
 
 /// M0 spike: jobs are enqueued inside our own transaction (ADR-0004).

@@ -30,6 +30,17 @@ pub const ENV_SECRET: &str = "FORGUST_HOOK_SECRET";
 pub const ENV_PROJECT: &str = "FORGUST_PROJECT_ID";
 pub const ENV_PRINCIPAL: &str = "FORGUST_PRINCIPAL";
 pub const ENV_PROTOCOL: &str = "FORGUST_PROTOCOL";
+/// A push to the project's old path (after a rename or a transfer): its clone URL now.
+pub const ENV_MOVED_TO: &str = "FORGUST_MOVED_TO";
+
+/// What a git client is told when it used a project's old path: the command that points its
+/// remote at the new one (`url`, in the form of the protocol it used). Lines for stderr.
+pub fn moved_notice(url: &str) -> Vec<String> {
+    ["", "This project moved. Update your remote:", "", &format!("  git remote set-url origin {url}"), ""]
+        .iter()
+        .map(|l| format!("Forgust: {l}").trim_end().to_string())
+        .collect()
+}
 
 #[derive(Debug, Serialize, Deserialize)]
 pub struct HookUpdate {
@@ -130,6 +141,14 @@ async fn run_hook_inner(name: &str) -> anyhow::Result<i32> {
     let quarantine = std::env::var("GIT_QUARANTINE_PATH").ok().filter(|q| !q.is_empty());
     let body = serde_json::to_vec(&HookRequest { project_id, principal, protocol, updates, quarantine })?;
     let resp: HookResponse = call_socket(&socket, &format!("/internal/{name}"), &secret, body).await?;
+    // once per push, refused or not (git shows a hook's stderr as `remote:` lines)
+    if name == "pre-receive"
+        && let Ok(url) = std::env::var(ENV_MOVED_TO)
+    {
+        for l in moved_notice(&url) {
+            eprintln!("{l}");
+        }
+    }
     if !resp.message.is_empty() {
         for l in resp.message.lines() {
             eprintln!("Forgust: {l}");
