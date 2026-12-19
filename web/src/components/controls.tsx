@@ -279,10 +279,18 @@ export function Segmented<T extends string>({ value, onChange, options, label }:
   );
 }
 
-/** Radio cards: a few options, each with a line of detail under its name. */
+/** Radio cards: a few options, each with a line of detail under its name. Enter sends their form, as on any field. */
 export function Choices<T extends string>({ value, onChange, options, label }: { value: T; onChange: (v: T) => void; options: (Option & { value: T })[]; label: string }) {
   return (
-    <RadioGroup className="choices" aria-label={label} value={value} onValueChange={(v) => onChange(v as T)}>
+    <RadioGroup
+      className="choices"
+      aria-label={label}
+      value={value}
+      onValueChange={(v) => onChange(v as T)}
+      onKeyDown={(e) => {
+        if (e.key === "Enter") e.currentTarget.closest("form")?.requestSubmit();
+      }}
+    >
       {options.map((o) => (
         <Radio.Root key={o.value} value={o.value} className="choice" disabled={o.disabled}>
           <span className="choice-label">{o.label}</span>

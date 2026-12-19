@@ -1,6 +1,8 @@
 //! Forgust's own CI runner.
 //!
 //! - [`register`]: one-time registration, which makes the runner's key.
+//! - [`install`]: the same for a host whose jobs run on it, without Docker,
+//!   with their user and the runner's service.
 //! - [`connection`]: the connection to the server: handshake,
 //!   heartbeats, reconnect with backoff.
 //! - [`executor`]: what runs a job: [`docker`] for jobs with an image,
@@ -14,6 +16,7 @@ mod context;
 pub mod docker;
 pub mod executor;
 pub mod functions;
+pub mod install;
 pub mod key;
 mod mirror;
 pub mod node;

@@ -65,10 +65,25 @@ RUN set -eu; \
 FROM scratch AS node-dir
 COPY --from=node /node /
 
-# The release's binaries for a host (the shell executor), the agent to go
-# next to the runner (`--target dist --output type=local`)
+# The runner of a host without Docker (the shell executor), unpacked
+# anywhere for `forgust-runner install`, or into /usr/local: both binaries, and the
+# glibc Node where the runner looks for it. The release adds its version to
+# the name, as the window that adds a runner asks for it (Runners.tsx's
+# `installCommand`). No entry for bin/ nor
+# lib/: they are the host's, unpacking must not change their owner or mode.
+FROM build AS host
+COPY --from=node /node/VERSION /host/lib/forgust-runner/node/
+COPY --from=node /node/glibc /host/lib/forgust-runner/node/glibc
+RUN mkdir /host/bin /dist \
+ && cp /usr/local/bin/forgust-runner /usr/local/bin/forgust-runner-agent /host/bin/ \
+ && tar -czf "/dist/forgust-runner-linux-$(uname -m).tar.gz" -C /host \
+      bin/forgust-runner bin/forgust-runner-agent lib/forgust-runner
+
+# What a release attaches: the binaries, the agent to go next to the runner,
+# and that archive of both (`--target dist --output type=local`)
 FROM scratch AS dist
 COPY --from=build /usr/local/bin/forgust-runner /usr/local/bin/forgust-runner-agent /
+COPY --from=host /dist /
 
 FROM alpine:3.25@sha256:69447917796609cfd4bc55d0e4989e311549510ca3c5ee4eb768e25dce5f78bc
 # the system's authorities: self-hosted instances often use an internal CA;

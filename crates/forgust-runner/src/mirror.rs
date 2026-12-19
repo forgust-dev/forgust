@@ -344,7 +344,7 @@ impl Seed {
 }
 
 /// `from` copied to `to`: folders, files and links (as links).
-fn copy_tree(from: &Path, to: &Path) -> std::io::Result<()> {
+pub(crate) fn copy_tree(from: &Path, to: &Path) -> std::io::Result<()> {
     let meta = std::fs::symlink_metadata(from)?;
     if meta.is_dir() {
         std::fs::create_dir(to)?;

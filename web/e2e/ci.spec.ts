@@ -113,7 +113,7 @@ test("a runner is added in three steps: its settings, its command, then its mach
   const called = `ui-${Date.now() % 100000}`;
   const row = page.locator(".item", { hasText: called });
   await page.getByRole("button", { name: "Add a runner" }).click();
-  await expect(name).toBeFocused();
+  await expect(window.getByRole("radio", { name: /^In containers/ })).toBeFocused();
   await name.fill(called);
   await window.getByRole("button", { name: "Next" }).click();
   await expect(row).toContainText("Waiting for its machine");
@@ -159,6 +159,75 @@ test("a runner is added in three steps: its settings, its command, then its mach
   await expect(window).toHaveCount(0);
   await expect(row).toContainText("Online");
   machine.close();
+  await row.getByRole("button", { name: /^Delete runner/ }).click();
+  await page.getByRole("alertdialog").getByRole("button", { name: "Delete runner" }).click();
+  await expect(row).toHaveCount(0);
+});
+
+test("a runner whose jobs run on its machine itself: a tag, and one command that installs it", async ({ page }) => {
+  const version = (await (await page.request.get("/api/v1/version")).json()).version as string;
+  const window = page.getByRole("dialog", { name: "Add a runner" });
+  const command = window.locator("pre code");
+  const next = window.getByRole("button", { name: "Next" });
+  const back = window.getByRole("button", { name: "Back" });
+  const tag = `bench-${Date.now() % 100000}`;
+  const row = page.locator(".item", { hasText: tag });
+
+  // not for the whole instance, whose projects don't all trust each other
+  await page.goto("/admin/runners");
+  await page.getByRole("button", { name: "Add a runner" }).click();
+  await expect(window.getByRole("radio", { name: /^On the machine itself/ })).toBeDisabled();
+  await window.getByRole("button", { name: "Cancel" }).click();
+
+  // its jobs ask for it by a tag: none, no going on
+  await page.goto(`${P}/-/settings/ci_cd`);
+  await page.getByRole("button", { name: "Add a runner" }).click();
+  // the choice has the keyboard: an arrow changes it, Enter goes on
+  await expect(window.getByRole("radio", { name: /^In containers/ })).toBeFocused();
+  await page.keyboard.press("ArrowRight");
+  await expect(window).toContainText("each can read the files and secrets of the others");
+  await expect(window.getByRole("checkbox", { name: "Run jobs without tags too" })).toHaveCount(0);
+  await page.keyboard.press("Enter");
+  const tags = window.getByLabel("Tags");
+  await expect(tags).toBeFocused();
+  await tags.fill(tag);
+  await expect(window).toContainText(`runs-on: [${tag}]`);
+  await next.click();
+  // the archive release.yml attaches, of the server's own release
+  const install = `/releases/download/v${version}/forgust-runner-${version}-linux-$(uname -m).tar.gz`;
+  await expect(command).toContainText(install);
+  // unpacked apart: the runner puts itself in place once it may
+  await expect(command).toContainText('| tar -xz -C "$d"');
+  await expect(command).toContainText('sudo "$d/bin/forgust-runner" install');
+
+  // in containers after all, and back: the command follows
+  await back.click();
+  await window.getByRole("radio", { name: /^In containers/ }).click();
+  await next.click();
+  await expect(command).toContainText("docker run");
+  await back.click();
+  await window.getByRole("radio", { name: /^On the machine itself/ }).click();
+  await next.click();
+  await expect(command).toContainText(install);
+
+  // left there, its row gives that command again, then its machine comes
+  await window.getByRole("button", { name: "Finish later" }).click();
+  await expect(row).toContainText("without Docker");
+  await row.getByRole("button", { name: "Show the command" }).click();
+  await expect(command).toContainText(install);
+  const machine = await FakeForgustRunner.start(page.request, E2E_URL, /fgrt-\S+/.exec(await command.innerText())![0]);
+  await expect(window).toContainText(`It takes the jobs that have runs-on: [${tag}] and no image.`);
+  await window.getByRole("button", { name: "Done" }).click();
+  machine.close();
+
+  // edited, it keeps its tag
+  await row.getByRole("button", { name: /^Edit runner/ }).click();
+  const edit = page.getByRole("dialog", { name: /^Edit runner/ });
+  await expect(edit.getByRole("checkbox", { name: "Run jobs without tags too" })).toHaveCount(0);
+  await edit.getByRole("checkbox", { name: "Protected branches only" }).check();
+  await edit.getByRole("button", { name: "Save" }).click();
+  await expect(row).toContainText("protected");
+  await expect(row).toContainText("without Docker");
   await row.getByRole("button", { name: /^Delete runner/ }).click();
   await page.getByRole("alertdialog").getByRole("button", { name: "Delete runner" }).click();
   await expect(row).toHaveCount(0);

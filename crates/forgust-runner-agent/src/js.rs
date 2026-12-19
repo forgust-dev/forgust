@@ -6,7 +6,7 @@
 //!
 //! One Node runs them all: an action written for an older Node runs on it,
 //! as on GitHub's runners; one for a newer Node is refused. The image's C
-//! library picks the build: musl when it has musl's loader, glibc otherwise.
+//! library picks the build ([`build_for`]).
 //!
 //! Their `pre` and `post`: [`crate::phases`].
 
@@ -41,21 +41,23 @@ pub(crate) fn node_for(node: Option<&AgentNode>, wanted: u32) -> Result<(PathBuf
     }
     let warning =
         (wanted < OLDEST_QUIET).then(|| format!("The action is written for Node {wanted}: it runs on Node {major}, as on GitHub"));
-    let exists = |p: &str| Path::new(p).exists();
-    let build = if MUSL_LOADERS.iter().any(|p| exists(p)) {
-        "musl"
-    } else if GLIBC_LOADERS.iter().any(|p| exists(p)) {
-        "glibc"
-    } else {
+    let there = |loaders: [&str; 2]| loaders.iter().any(|p| Path::new(p).exists());
+    let bin = build_for(Path::new(&node.dir), there(MUSL_LOADERS), there(GLIBC_LOADERS))?;
+    Ok((bin, warning))
+}
+
+/// The build in `dir` for an image with these C libraries: musl's, else
+/// glibc's. A host that builds for musl has both loaders, and its runner the
+/// glibc build alone.
+fn build_for(dir: &Path, musl: bool, glibc: bool) -> Result<PathBuf, String> {
+    let runs: Vec<&str> = [("musl", musl), ("glibc", glibc)].into_iter().filter_map(|(build, runs)| runs.then_some(build)).collect();
+    let Some(first) = runs.first() else {
         return Err(
             "the job's image has no C library Node runs on (glibc or musl): use an image with one, such as debian, ubuntu or alpine".into(),
         );
     };
-    let bin = Path::new(&node.dir).join(build).join("bin/node");
-    if !bin.is_file() {
-        return Err(format!("this runner's Node has no {build} build"));
-    }
-    Ok((bin, warning))
+    let mut bins = runs.iter().map(|build| dir.join(build).join("bin/node"));
+    bins.find(|bin| bin.is_file()).ok_or_else(|| format!("this runner's Node has no {first} build"))
 }
 
 impl Agent {
@@ -101,5 +103,31 @@ impl Agent {
             cmd.arg(script).current_dir(&agent.job.workspace).envs(env.iter().cloned());
             agent.spawn(cmd, deadline.left(), section, true)
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A host that builds for musl has its loader beside glibc's: the
+    /// glibc Node alone, what a host's runner has, runs there too.
+    #[test]
+    fn the_build_is_one_the_image_runs_and_the_runner_has() {
+        let dir = tempfile::tempdir().unwrap();
+        let put = |build: &str| {
+            let bin = dir.path().join(build).join("bin");
+            std::fs::create_dir_all(&bin).unwrap();
+            std::fs::write(bin.join("node"), "").unwrap();
+            Ok(bin.join("node"))
+        };
+        let glibc = put("glibc");
+        assert_eq!(build_for(dir.path(), false, true), glibc);
+        assert_eq!(build_for(dir.path(), true, true), glibc);
+        assert_eq!(build_for(dir.path(), true, false), Err("this runner's Node has no musl build".into()));
+        // both there, as in the runner's image: musl's first
+        let musl = put("musl");
+        assert_eq!(build_for(dir.path(), true, true), musl);
+        assert!(build_for(dir.path(), false, false).unwrap_err().contains("no C library"));
     }
 }

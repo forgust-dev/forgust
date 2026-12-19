@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "INSERT INTO ci_runners (kind, group_id, project_id, description, token_hash, token_last4, tags, run_untagged,\n                                 protected_only, maximum_timeout_secs, created_by, paused)\n         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12) RETURNING id",
+  "query": "INSERT INTO ci_runners (kind, group_id, project_id, description, token_hash, token_last4, tags, run_untagged,\n                                 protected_only, maximum_timeout_secs, created_by, paused, host)\n         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13) RETURNING id",
   "describe": {
     "columns": [
       {
@@ -28,6 +28,7 @@
         "Bool",
         "Int4",
         "Int8",
+        "Bool",
         "Bool"
       ]
     },
@@ -35,5 +36,5 @@
       false
     ]
   },
-  "hash": "5336b415434942805db2cdb02c3db6d06eee3bb972498801a3748b9fc7a57599"
+  "hash": "a6e14298d4824192cfaa2f7abb95b1b22ec7ff10f0a4c853ab4b2511f79a93af"
 }

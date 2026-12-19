@@ -7,8 +7,9 @@ name: Release
 # (crates/forgust-assay), and Forgust's own CI runner,
 # ghcr.io/forgust-dev/forgust-runner (crates/forgust-runner), each for amd64 and arm64, then opens a draft GitHub
 # release with notes grouped from the commit subjects since the last tag
-# (.github/release-notes.sh), and the runner's static binaries for a host
-# (its shell executor) attached, from the same build as its image.
+# (.github/release-notes.sh), and the runner for a host without Docker (its
+# shell executor) attached, from the same build as its image: the archive that
+# "Add a runner" gives to unpack, and its static binaries alone.
 # The image carries an SBOM and BuildKit provenance, is scanned for known
 # vulnerabilities before it gets its tags, and is signed: a build provenance
 # attestation that `gh attestation verify` checks (see SECURITY.md).
@@ -130,8 +131,8 @@ jobs:
           if-no-files-found: error
           retention-days: 1
 
-      # the runner's binaries, for a host: the image's build stage, from this
-      # builder's cache
+      # the runner for a host, its archive and its binaries: the image's build
+      # stage, from this builder's cache
       - if: matrix.image == 'forgust-runner'
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
@@ -141,11 +142,16 @@ jobs:
           target: dist
           outputs: type=local,dest=/tmp/dist
 
-      - name: Check that the runner's binary starts, then name both for the release
+      - name: Check that the archive's runner and its Node start, then name the files for the release
         if: matrix.image == 'forgust-runner'
         run: |
-          /tmp/dist/forgust-runner --version
-          mkdir -p /tmp/binaries
+          # named as "Add a runner" asks for it: with its version, and by `uname -m`
+          archive="forgust-runner-linux-$(uname -m).tar.gz"
+          mkdir -p /tmp/host /tmp/binaries
+          tar -xzf "/tmp/dist/$archive" -C /tmp/host
+          /tmp/host/bin/forgust-runner --version
+          /tmp/host/lib/forgust-runner/node/glibc/bin/node --version
+          mv "/tmp/dist/$archive" "/tmp/binaries/forgust-runner-${GITHUB_REF_NAME#v}-linux-$(uname -m).tar.gz"
           for b in forgust-runner forgust-runner-agent; do
             mv "/tmp/dist/$b" "/tmp/binaries/$b-${GITHUB_REF_NAME#v}-linux-$ARCH"
           done
@@ -276,12 +282,13 @@ jobs:
           push-to-registry: true
 
   release:
-    # a draft: read the notes, then publish it
+    # a draft: read the notes, then publish it; until then nobody can download
+    # its files, and the command "Add a runner" gives for a host fails
     needs: publish
     runs-on: ubuntu-latest
     permissions:
       contents: write
-      # the runner's binaries are signed as the images are
+      # the runner's files are signed as the images are
       id-token: write
       attestations: write
       artifact-metadata: write
@@ -296,12 +303,12 @@ jobs:
           pattern: binaries-*
           merge-multiple: true
 
-      # signed build provenance for each binary: `gh attestation verify <file>`
+      # signed build provenance for each file: `gh attestation verify <file>`
       - uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
         with:
           subject-path: binaries/*
 
-      - name: Checksums of the binaries
+      - name: Checksums of the runner's files
         run: (cd binaries && sha256sum -- * > "../forgust-runner-${GITHUB_REF_NAME#v}.sha256")
 
       - name: Draft the GitHub release
@@ -316,7 +323,7 @@ jobs:
           {
             echo "Images: \`docker pull $REGISTRY/forgust:$version\`, the AI review job's \`$REGISTRY/forgust-reviewer:$version\`, assay's \`$REGISTRY/forgust-assay:$version\`, and the runner's \`$REGISTRY/forgust-runner:$version\`"
             echo
-            echo "The runner for a host (its shell executor): \`forgust-runner-$version-linux-{amd64,arm64}\` and \`forgust-runner-agent-$version-linux-{amd64,arm64}\` below, side by side in \`/usr/local/bin\`; their checksums in \`forgust-runner-$version.sha256\`"
+            echo "The runner for a machine without Docker: \`forgust-runner-$version-linux-{x86_64,aarch64}.tar.gz\` below, which the command that \"Add a runner\" gives installs; its binaries alone, \`forgust-runner-$version-linux-{amd64,arm64}\` and \`forgust-runner-agent-$version-linux-{amd64,arm64}\`, which a later release will no longer attach: the archive has them; their checksums in \`forgust-runner-$version.sha256\`"
             echo
             .github/release-notes.sh "$prev" "$GITHUB_REF_NAME"
             if [ -n "$prev" ]; then

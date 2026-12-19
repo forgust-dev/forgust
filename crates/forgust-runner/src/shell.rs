@@ -41,7 +41,7 @@ use crate::functions::JobPulls;
 use crate::node::NodeRuntime;
 
 /// The `PATH` of a job's agent, and so of its steps, before the job's own.
-const PATH: &str = "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin";
+pub(crate) const PATH: &str = "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin";
 
 pub struct ShellExecutor {
     inner: Arc<Inner>,
@@ -59,7 +59,7 @@ struct Inner {
 
 /// A user of this host, as the steps run.
 #[derive(Debug, Clone)]
-struct JobUser {
+pub(crate) struct JobUser {
     name: String,
     uid: u32,
     gid: u32,
@@ -72,19 +72,7 @@ impl ShellExecutor {
     /// and `user` is another user, neither root nor the runner's own.
     pub fn new(cfg: &config::Config, shared: Shared) -> Result<Self> {
         let spec = cfg.shell.user.as_deref().context("[shell] user is required: who runs the steps (not root, not the runner's user)")?;
-        let user = JobUser::resolve(spec)?;
-        // SAFETY: geteuid has no preconditions
-        let me = unsafe { libc::geteuid() };
-        if user.uid == 0 {
-            bail!("[shell] user `{spec}` is root: jobs would own this host");
-        }
-        if user.uid == me {
-            bail!("[shell] user `{spec}` is the runner's own: jobs could read its key and caches");
-        }
-        if me != 0 {
-            bail!("the shell executor needs the runner to run as root, to run jobs as `{spec}`");
-        }
-        Self::build(cfg, shared, Some(user))
+        Self::build(cfg, shared, Some(JobUser::for_jobs(spec)?))
     }
 
     /// The shell executor running jobs as the runner's own user, without
@@ -356,8 +344,26 @@ async fn remove(dir: PathBuf) -> std::io::Result<()> {
 }
 
 impl JobUser {
+    /// `spec`, to run jobs as: neither root nor the runner's own user, which
+    /// is root, to switch to it.
+    pub(crate) fn for_jobs(spec: &str) -> Result<Self> {
+        let user = Self::resolve(spec)?;
+        // SAFETY: geteuid has no preconditions
+        let me = unsafe { libc::geteuid() };
+        if user.uid == 0 {
+            bail!("[shell] user `{spec}` is root: jobs would own this host");
+        }
+        if user.uid == me {
+            bail!("[shell] user `{spec}` is the runner's own: jobs could read its key and caches");
+        }
+        if me != 0 {
+            bail!("the shell executor needs the runner to run as root, to run jobs as `{spec}`");
+        }
+        Ok(user)
+    }
+
     /// `spec`, a user's name or uid, from this host's user database.
-    fn resolve(spec: &str) -> Result<Self> {
+    pub(crate) fn resolve(spec: &str) -> Result<Self> {
         let mut buf = vec![0u8; 16 * 1024];
         // SAFETY: zeroed passwd is a valid out-parameter for getpw*_r
         let mut pw: libc::passwd = unsafe { std::mem::zeroed() };

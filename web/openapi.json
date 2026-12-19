@@ -21502,7 +21502,7 @@
           },
           "token": {
             "type": "string",
-            "description": "Shown once: `forgust-runner register --url <url> --token <token>`."
+            "description": "Shown once: `forgust-runner register --url <url> --token <token>`, or\n`install` for one whose jobs run on the machine itself (`host`)."
           }
         }
       },
@@ -24717,6 +24717,7 @@
           "run_untagged",
           "protected_only",
           "paused",
+          "host",
           "created_at",
           "registered"
         ],
@@ -24741,6 +24742,10 @@
               "null"
             ],
             "format": "int64"
+          },
+          "host": {
+            "type": "boolean",
+            "description": "Added to run its jobs on its machine itself, without Docker: those\nwith no image, which ask for it by its tags."
           },
           "id": {
             "type": "integer",
@@ -24794,6 +24799,13 @@
         "properties": {
           "description": {
             "type": "string"
+          },
+          "host": {
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "description": "Its jobs run on its machine itself, without Docker: those with no\nimage. It needs a tag, which they ask for it by, and is a project's or\na group's, not the instance's. Missing: no (a new runner), unchanged\n(an update)."
           },
           "maximum_timeout_secs": {
             "type": [

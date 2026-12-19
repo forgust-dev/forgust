@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT id, kind, group_id, project_id, description, token_last4, tags, run_untagged, protected_only, paused,\n                maximum_timeout_secs, created_at, contacted_at, public_key IS NOT NULL AS \"registered!\"\n         FROM ci_runners WHERE group_id = $1 ORDER BY id",
+  "query": "SELECT id, kind, group_id, project_id, description, token_last4, tags, run_untagged, protected_only, paused,\n                maximum_timeout_secs, host, created_at, contacted_at, public_key IS NOT NULL AS \"registered!\"\n         FROM ci_runners WHERE id = $1",
   "describe": {
     "columns": [
       {
@@ -126,6 +126,17 @@
       },
       {
         "ordinal": 11,
+        "name": "host",
+        "type_info": "Bool",
+        "origin": {
+          "Table": {
+            "table": "ci_runners",
+            "name": "host"
+          }
+        }
+      },
+      {
+        "ordinal": 12,
         "name": "created_at",
         "type_info": "Timestamptz",
         "origin": {
@@ -136,7 +147,7 @@
         }
       },
       {
-        "ordinal": 12,
+        "ordinal": 13,
         "name": "contacted_at",
         "type_info": "Timestamptz",
         "origin": {
@@ -147,7 +158,7 @@
         }
       },
       {
-        "ordinal": 13,
+        "ordinal": 14,
         "name": "registered!",
         "type_info": "Bool",
         "origin": "Expression"
@@ -171,9 +182,10 @@
       false,
       true,
       false,
+      false,
       true,
       null
     ]
   },
-  "hash": "993277c063d345f4b2398eba0131b4cc8eb6b36da7982d9c4d5bad51e4a95b7c"
+  "hash": "e2c589d5287bf27bc31cbc03e99446d999a7825d92005196f110673e32248e1c"
 }

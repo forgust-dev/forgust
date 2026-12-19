@@ -5,15 +5,15 @@
 
 ## Runners
 
-Workflows run on Forgust runners: register one with a token from Admin >
-Runners (or a group's or project's runner settings), whose dialog shows the
-commands (`forgust-runner register --url … --token …`, then
-`forgust-runner run`).
+Workflows run on Forgust runners: "Add a runner", in Admin > Runners (or in
+a group's or project's CI/CD settings), gives the command to paste on its
+machine.
 
 A job with an image runs in a container (the Docker executor). A job
 without one, with `runs-on:` tags, runs on the shell of a host runner that
-carries them (its shell executor: no container, no isolation, trusted code
-only), and only there: a host runner never gets a job with an image, and a
+carries them (added as one whose jobs run on the machine itself, its shell
+executor: no container, no isolation, trusted code only), and only there: a
+host runner never gets a job with an image, and a
 runner without a shell executor never gets one without. Such a job has no
 services, and Docker actions fail in it; everything else (checkout,
 caches, artifacts, functions, composite and JavaScript actions) works as

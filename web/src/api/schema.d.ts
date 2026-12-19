@@ -9956,7 +9956,10 @@ export interface components {
         NewRunnerToken: {
             /** Format: int64 */
             id: number;
-            /** @description Shown once: `forgust-runner register --url <url> --token <token>`. */
+            /**
+             * @description Shown once: `forgust-runner register --url <url> --token <token>`, or
+             *     `install` for one whose jobs run on the machine itself (`host`).
+             */
             token: string;
         };
         NewTag: {
@@ -11137,6 +11140,11 @@ export interface components {
             description: string;
             /** Format: int64 */
             group_id?: number | null;
+            /**
+             * @description Added to run its jobs on its machine itself, without Docker: those
+             *     with no image, which ask for it by its tags.
+             */
+            host: boolean;
             /** Format: int64 */
             id: number;
             /** @description `instance`, `group` or `project`. */
@@ -11159,6 +11167,13 @@ export interface components {
         };
         RunnerBody: {
             description?: string;
+            /**
+             * @description Its jobs run on its machine itself, without Docker: those with no
+             *     image. It needs a tag, which they ask for it by, and is a project's or
+             *     a group's, not the instance's. Missing: no (a new runner), unchanged
+             *     (an update).
+             */
+            host?: boolean | null;
             /** Format: int32 */
             maximum_timeout_secs?: number | null;
             /** @description Missing: not paused (a new runner), unchanged (an update). */

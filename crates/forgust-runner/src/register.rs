@@ -8,13 +8,30 @@ use forgust_runner_protocol::auth::normalize_url;
 use forgust_runner_protocol::message::Platform;
 use forgust_runner_protocol::register::{RegisterError, RegisterRequest, RegisterResponse};
 
-use crate::config::{Config, Docker};
+use crate::config::{Cache, Config, Docker, Shell};
 use crate::key::RunnerKey;
 
+/// What the config says beside which runner this is: where jobs run, and
+/// where their caches are kept.
+#[derive(Default)]
+pub struct Setup {
+    pub docker: Docker,
+    pub shell: Shell,
+    pub cache: Cache,
+}
+
+/// [`register_as`], its jobs in Docker, unless there is a config already.
 pub async fn register(config_path: &Path, url: &str, token: &str, name: Option<String>) -> Result<Config> {
     if config_path.exists() {
         anyhow::bail!("{} already exists: this host is registered. Remove it to register again", config_path.display());
     }
+    register_as(config_path, url, token, name, Setup::default()).await
+}
+
+/// Make a key, register its public half with `token` (which it spends), and
+/// write the config, `setup` in it. Once registered, they replace the key
+/// and the config there, if any.
+pub async fn register_as(config_path: &Path, url: &str, token: &str, name: Option<String>, setup: Setup) -> Result<Config> {
     let url = normalize_url(url).to_owned();
     let key = RunnerKey::generate();
     let name = name.unwrap_or_else(host_name);
@@ -46,9 +63,9 @@ pub async fn register(config_path: &Path, url: &str, token: &str, name: Option<S
         runner_id,
         key_file,
         name,
-        docker: Docker::default(),
-        shell: Default::default(),
-        cache: Default::default(),
+        docker: setup.docker,
+        shell: setup.shell,
+        cache: setup.cache,
         git: Default::default(),
         node_dir: None,
     };

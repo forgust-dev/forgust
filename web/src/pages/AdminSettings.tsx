@@ -359,7 +359,7 @@ function BannerForm({ initial }: { initial: S["Banner"] }) {
 export function RunnersAdmin() {
   return (
     <SettingsPage sub="Forgust runners, each registered with the token Add a runner gives. The instance's own jobs run on them: dependency updates, security scans, SBOMs and AI reviews.">
-      <RunnersPanel title="Instance runners" list="/admin/runners" create="/admin/runners" note="Shared runners: every project can use them unless it turns them off in its CI/CD settings." />
+      <RunnersPanel instance title="Instance runners" list="/admin/runners" create="/admin/runners" note="Shared runners: every project can use them unless it turns them off in its CI/CD settings." />
     </SettingsPage>
   );
 }

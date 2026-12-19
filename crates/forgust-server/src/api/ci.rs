@@ -49,7 +49,8 @@ pub struct MachineDto {
 #[derive(Serialize, ToSchema)]
 pub struct NewRunnerToken {
     pub id: i64,
-    /// Shown once: `forgust-runner register --url <url> --token <token>`.
+    /// Shown once: `forgust-runner register --url <url> --token <token>`, or
+    /// `install` for one whose jobs run on the machine itself (`host`).
     pub token: String,
 }
 
@@ -68,10 +69,25 @@ pub struct RunnerBody {
     pub paused: Option<bool>,
     #[serde(default)]
     pub maximum_timeout_secs: Option<i32>,
+    /// Its jobs run on its machine itself, without Docker: those with no
+    /// image. It needs a tag, which they ask for it by, and is a project's or
+    /// a group's, not the instance's. Missing: no (a new runner), unchanged
+    /// (an update).
+    #[serde(default)]
+    pub host: Option<bool>,
 }
 
 fn yes() -> bool {
     true
+}
+
+/// What a [`RunnerBody`] sets, checked.
+struct RunnerSettings {
+    /// Normalized.
+    tags: Vec<String>,
+    run_untagged: bool,
+    /// The minimum job timeout applied.
+    maximum_timeout_secs: Option<i32>,
 }
 
 fn runner_status(r: &Runner, machine: Option<&MachineDto>) -> &'static str {
@@ -85,18 +101,29 @@ fn runner_status(r: &Runner, machine: Option<&MachineDto>) -> &'static str {
 }
 
 impl RunnerBody {
-    /// Normalized tags (checked), and the minimum job timeout applied.
-    fn checked(&self) -> ApiResult<(Vec<String>, Option<i32>)> {
+    /// These settings for a runner of this `kind`, its jobs on its machine
+    /// itself or not (`host`).
+    fn checked(&self, kind: &str, host: bool) -> ApiResult<RunnerSettings> {
         let mut tags: Vec<String> = self.tags.iter().map(|t| t.trim().to_string()).filter(|t| !t.is_empty()).collect();
         tags.sort();
         tags.dedup();
         if tags.iter().any(|t| t.len() > 64 || t.contains(',')) {
             return Err(ApiError::bad("tags are at most 64 characters, without commas"));
         }
-        if tags.is_empty() && !self.run_untagged {
+        if host && kind == "instance" {
+            return Err(ApiError::bad(
+                "a runner without Docker is a project's or a group's: its jobs can read each other's secrets, so they must trust each other",
+            ));
+        }
+        if host && tags.is_empty() {
+            return Err(ApiError::bad("a runner without Docker needs a tag: a job without an image asks for it with `runs-on`"));
+        }
+        // a job without tags has an image: never one for it
+        let run_untagged = self.run_untagged && !host;
+        if tags.is_empty() && !run_untagged {
             return Err(ApiError::bad("a runner without tags must run untagged jobs"));
         }
-        Ok((tags, self.maximum_timeout_secs.map(|t| t.max(600))))
+        Ok(RunnerSettings { tags, run_untagged, maximum_timeout_secs: self.maximum_timeout_secs.map(|t| t.max(600)) })
     }
 }
 
@@ -136,7 +163,8 @@ async fn create_runner(
     user_id: i64,
     b: RunnerBody,
 ) -> ApiResult<NewRunnerToken> {
-    let (tags, maximum_timeout_secs) = b.checked()?;
+    let host = b.host.unwrap_or(false);
+    let RunnerSettings { tags, run_untagged, maximum_timeout_secs } = b.checked(kind, host)?;
     let (token, last4) = forgust_runner::new_runner_token();
     let id = cidb::create_runner(
         &state.db,
@@ -148,10 +176,11 @@ async fn create_runner(
             token_hash: &crypto::token_hash(&token),
             token_last4: &last4,
             tags: &tags,
-            run_untagged: b.run_untagged,
+            run_untagged,
             protected_only: b.protected_only,
             paused: b.paused.unwrap_or(false),
             maximum_timeout_secs,
+            host,
             created_by: Some(user_id),
         },
     )
@@ -287,17 +316,19 @@ pub async fn update_runner(
     Json(b): Json<RunnerBody>,
 ) -> ApiResult<Json<RunnerDto>> {
     let r = managed_runner(&state, &p, id).await?;
-    let (tags, maximum_timeout_secs) = b.checked()?;
+    let host = b.host.unwrap_or(r.host);
+    let RunnerSettings { tags, run_untagged, maximum_timeout_secs } = b.checked(&r.kind, host)?;
     cidb::update_runner(
         &state.db,
         r.id,
         cidb::RunnerUpdate {
             description: b.description.trim(),
             tags: &tags,
-            run_untagged: b.run_untagged,
+            run_untagged,
             protected_only: b.protected_only,
             paused: b.paused.unwrap_or(r.paused),
             maximum_timeout_secs,
+            host,
         },
     )
     .await?;

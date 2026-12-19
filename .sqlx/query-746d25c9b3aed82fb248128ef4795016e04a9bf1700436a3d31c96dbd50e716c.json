@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT r.id, r.kind, r.group_id, r.project_id, r.description, r.token_last4, r.tags, r.run_untagged, r.protected_only,\n                r.paused, r.maximum_timeout_secs, r.created_at, r.contacted_at, r.public_key IS NOT NULL AS \"registered!\"\n         FROM ci_runners r, projects p JOIN namespaces n ON n.id = p.namespace_id\n         LEFT JOIN ci_project_settings s ON s.project_id = p.id\n         WHERE p.id = $1\n           AND (r.project_id = p.id\n                OR r.group_id = ANY (n.traversal_ids)\n                OR (r.kind = 'instance' AND coalesce(s.instance_runners_enabled, true)))\n         ORDER BY r.kind = 'project' DESC, r.kind = 'group' DESC, r.id",
+  "query": "SELECT r.id, r.kind, r.group_id, r.project_id, r.description, r.token_last4, r.tags, r.run_untagged, r.protected_only,\n                r.paused, r.maximum_timeout_secs, r.host, r.created_at, r.contacted_at, r.public_key IS NOT NULL AS \"registered!\"\n         FROM ci_runners r, projects p JOIN namespaces n ON n.id = p.namespace_id\n         LEFT JOIN ci_project_settings s ON s.project_id = p.id\n         WHERE p.id = $1\n           AND (r.project_id = p.id\n                OR r.group_id = ANY (n.traversal_ids)\n                OR (r.kind = 'instance' AND coalesce(s.instance_runners_enabled, true)))\n         ORDER BY r.kind = 'project' DESC, r.kind = 'group' DESC, r.id",
   "describe": {
     "columns": [
       {
@@ -126,6 +126,17 @@
       },
       {
         "ordinal": 11,
+        "name": "host",
+        "type_info": "Bool",
+        "origin": {
+          "Table": {
+            "table": "ci_runners",
+            "name": "host"
+          }
+        }
+      },
+      {
+        "ordinal": 12,
         "name": "created_at",
         "type_info": "Timestamptz",
         "origin": {
@@ -136,7 +147,7 @@
         }
       },
       {
-        "ordinal": 12,
+        "ordinal": 13,
         "name": "contacted_at",
         "type_info": "Timestamptz",
         "origin": {
@@ -147,7 +158,7 @@
         }
       },
       {
-        "ordinal": 13,
+        "ordinal": 14,
         "name": "registered!",
         "type_info": "Bool",
         "origin": "Expression"
@@ -171,9 +182,10 @@
       false,
       true,
       false,
+      false,
       true,
       null
     ]
   },
-  "hash": "7fa34819c11e76bc7c3adff4e89505cff6ed876b3925b3b8e2ee76df03f3a148"
+  "hash": "746d25c9b3aed82fb248128ef4795016e04a9bf1700436a3d31c96dbd50e716c"
 }

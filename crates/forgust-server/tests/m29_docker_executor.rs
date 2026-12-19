@@ -1638,3 +1638,83 @@ jobs:
     })
     .await;
 }
+
+/// What `forgust-runner install` asks of systemd: the service started, and
+/// whether it runs.
+const SYSTEMCTL: &str = r#"#!/bin/sh
+pid=/run/forgust-runner.pid
+case "$1" in
+  enable) setsid $(sed -n 's/^ExecStart=//p' /etc/systemd/system/forgust-runner.service) >/tmp/runner.log 2>&1 </dev/null & echo $! >$pid ;;
+  show) case "$*" in *ActiveState*) kill -0 "$(cat $pid)" 2>/dev/null && echo active || echo inactive ;; esac ;;
+esac
+"#;
+
+/// A machine made a runner by the one command "Add a runner" gives where
+/// there is no Docker: from the archive unpacked apart, its files are put in
+/// place, the user of its jobs, its config and its service are made, it
+/// connects, and a job without an image runs there. Pasted twice, it stays
+/// the runner it is.
+#[sqlx::test(migrator = "forgust_db::MIGRATOR")]
+async fn a_machine_becomes_a_runner_in_one_command(pool: sqlx::PgPool) {
+    if !enabled() || cli() == "podman" {
+        return;
+    }
+    let _turn = ENGINE.lock().await;
+    let (agent, runner_bin) = tokio::join!(tokio::task::spawn_blocking(step_agent), tokio::task::spawn_blocking(runner_binary));
+    let (agent, runner_bin) = (agent.unwrap(), runner_bin.unwrap());
+    let srv = TestServer::start(pool).await;
+    let owner = srv.user("alice", false).await;
+    let project = owner.ok_post("/api/v1/projects", json!({ "name": "app" })).await["id"].as_i64().unwrap();
+    let r = owner.ok_post(&format!("/api/v1/projects/{project}/runners"), json!({ "host": true, "tags": ["bench"] })).await;
+    let (runner_id, token) = (r["id"].as_i64().unwrap(), r["token"].as_str().unwrap());
+
+    let dir = tempfile::tempdir().unwrap();
+    let systemctl = dir.path().join("systemctl");
+    std::fs::write(&systemctl, SYSTEMCTL).unwrap();
+    std::fs::set_permissions(&systemctl, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
+    // the archive's lib/, without a Node: jobs here run no JavaScript action
+    let lib = dir.path().join("lib");
+    std::fs::create_dir_all(lib.join("forgust-runner")).unwrap();
+    let name = format!("forgust-test-install-{runner_id}");
+    let _container = Container(name.clone());
+    let mut args: Vec<String> = ["run", "-d", "--name", &name, "--network", "host"].map(String::from).into();
+    for (from, to) in [
+        (&runner_bin, "/opt/unpacked/bin/forgust-runner"),
+        (&agent, "/opt/unpacked/bin/forgust-runner-agent"),
+        (&lib, "/opt/unpacked/lib"),
+        (&systemctl, "/usr/local/bin/systemctl"),
+    ] {
+        args.extend(["-v".into(), format!("{}:{to}:ro", from.display())]);
+    }
+    args.push(env_or("FORGUST_TEST_GIT_IMAGE", "buildpack-deps:trixie-scm"));
+    args.extend(["sh", "-c", "mkdir -p /run/systemd/system && exec sleep infinity"].map(String::from));
+    let (ok, out) = engine(&args.iter().map(String::as_str).collect::<Vec<_>>()).await;
+    assert!(ok, "{out}");
+
+    let install = ["exec", &name, "/opt/unpacked/bin/forgust-runner", "install", "--url", &srv.base, "--token", token];
+    let (ok, out) = engine(&install).await;
+    assert!(ok && out.contains(&format!("This machine is runner {runner_id} of {}", srv.base)), "{out}");
+    let (ok, out) = engine(&["exec", &name, "sh", "-c", "ls /usr/local/bin/forgust-runner /usr/local/bin/forgust-runner-agent /usr/local/lib/forgust-runner && grep ExecStart= /etc/systemd/system/forgust-runner.service"]).await;
+    assert!(ok && out.contains("ExecStart=/usr/local/bin/forgust-runner run"), "put in place, the service runs it there: {out}");
+    eventually("the runner to connect", Duration::from_secs(30), || async {
+        srv.state.forgust_runners.is_connected(runner_id).then_some(())
+    })
+    .await;
+    // pasted again: that runner's files stay as they are
+    let (_, before) = engine(&["exec", &name, "stat", "-c", "%i %Y", "/usr/local/bin/forgust-runner-agent"]).await;
+    let (ok, out) = engine(&install).await;
+    assert!(!ok && out.contains(&format!("already runner {runner_id}")), "{out}");
+    let (_, after) = engine(&["exec", &name, "stat", "-c", "%i %Y", "/usr/local/bin/forgust-runner-agent"]).await;
+    assert_eq!(before, after);
+
+    let work = srv.work_dir("app");
+    must(git(&work, &["init", "-q", "-b", "main"]).await);
+    let workflow = "on: push\njobs:\n  measure:\n    runs-on: [bench]\n    steps: [{ run: 'echo \"user=$(id -un) in=$PWD\"' }]\n";
+    commit_file(&work, ".forgust/workflows/ci.yml", workflow, "ci").await;
+    must(git(&work, &["push", "-q", &srv.http_url("alice", "alice/app"), "main"]).await);
+    wait_jobs(&srv.state).await;
+    let (status, log) = only_job_log(&srv, &owner, project).await;
+    let (_, runner_log) = engine(&["exec", &name, "cat", "/tmp/runner.log"]).await;
+    assert_eq!(status, "success", "{log}\n--- runner:\n{runner_log}");
+    assert!(log.contains("user=forgust-ci in=/var/lib/forgust-runner/builds/"), "{log}");
+}
