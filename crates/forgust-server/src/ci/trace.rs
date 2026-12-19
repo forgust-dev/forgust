@@ -98,9 +98,24 @@ async fn open(state: &AppState, build: &forgust_db::ci::Build) -> anyhow::Result
 /// log is read by range, never whole: a compressed one, the frames that hold
 /// the range).
 pub async fn read(state: &AppState, build: &forgust_db::ci::Build, offset: i64, max: i64) -> anyhow::Result<Vec<u8>> {
-    if !build.trace_archived {
-        return Ok(forgust_db::ci::read_trace(&state.db, build.id, offset, max).await?);
-    }
+    let archived;
+    let build = if build.trace_archived {
+        build
+    } else {
+        let bytes = forgust_db::ci::read_trace(&state.db, build.id, offset, max).await?;
+        // archived since `build` was loaded: its chunks are gone (with the flag, in one
+        // transaction), its log is in the blob store
+        if !bytes.is_empty() || offset >= build.trace_size {
+            return Ok(bytes);
+        }
+        match forgust_db::ci::build(&state.db, build.id).await? {
+            Some(b) if b.trace_archived => {
+                archived = b;
+                &archived
+            }
+            _ => return Ok(bytes),
+        }
+    };
     let start = offset.max(0) as u64;
     let end = start.saturating_add(max.max(0) as u64);
     Ok(match open(state, build).await? {
