@@ -554,20 +554,21 @@ export function FolderView({ ctx, res, settled }: { ctx: Ctx; res: S["RefResolve
 /** The entries at a ref's root, which the file list reads too (same keys): one request. */
 export function useRootEntries(projectId: number, ref: string) {
   const resolved = useQuery({ queryKey: keys.resolve(projectId, ref), queryFn: () => fetchers.resolve(projectId, ref), staleTime: 5_000 });
-  const root = useQuery({
-    queryKey: keys.tree(projectId, resolved.data?.commit ?? "", resolved.data?.path ?? ""),
-    queryFn: () => fetchers.tree(projectId, resolved.data!.commit, resolved.data!.path),
-    enabled: !!resolved.data,
-    staleTime: 60_000,
-  });
+  // by the ref's name, with the resolve rather than after it: asked after, it waited for the
+  // answer and for a render behind all else the page asks (the Overview: 10 ms and more)
+  const root = useQuery({ queryKey: keys.rootAt(projectId, ref), queryFn: () => fetchers.tree(projectId, ref, ""), staleTime: 5_000 });
   return { resolved, root };
 }
+
+/** A ref's README at its root, asked by the ref's name with its listing (`useRootEntries`). */
+export const useRootReadme = (projectId: number, ref: string) =>
+  useQuery({ queryKey: keys.readmeAt(projectId, ref), queryFn: () => fetchers.readme(projectId, ref, ""), staleTime: 5_000 });
 
 /** A folder's README (`res`: the folder, resolved), asked with its listing. */
 export const useReadme = (ctx: Ctx, res: S["RefResolved"] | undefined) =>
   useQuery({
     queryKey: ["readme", ctx.p.id, res?.commit, res?.path, res?.ref],
-    queryFn: () => api.get<S["ReadmeResponse"] | null>(`${ctx.base}/readme${qs({ ref: res!.ref, path: res!.path })}`),
+    queryFn: () => fetchers.readme(ctx.p.id, res!.ref, res!.path),
     enabled: !!res,
   });
 
