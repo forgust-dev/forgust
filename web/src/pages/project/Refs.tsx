@@ -163,9 +163,9 @@ export function Branches({ ctx }: { ctx: Ctx }) {
                       </Link>
                     )}
                   </span>
-                  <span className="ref-mr">
+                  <span className="ref-request">
                     {b.merge_request ? (
-                      <Link className="ref-mr-link" to={`${ctx.web}/-/merge_requests/${b.merge_request.iid}`} title={b.merge_request.title}>
+                      <Link className="ref-request-link" to={`${ctx.web}/-/merge_requests/${b.merge_request.iid}`} title={b.merge_request.title}>
                         <GitMerge size={13} aria-hidden /> !{b.merge_request.iid}
                       </Link>
                     ) : (
