@@ -1,6 +1,7 @@
-import { useEffect, useState, type ChangeEvent, type ComponentType, type FormEvent } from "react";
+import { useEffect, useRef, useState, type ChangeEvent, type ComponentType, type FormEvent } from "react";
 import { useLocation, useNavigate } from "react-router-dom";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { CheckCircle2, CircleX, Loader2 } from "lucide-react";
 import { api, plural, timeAgo, type S, bytes } from "../../api/client";
 import { AS_TYPED, Badge, Section, ErrorBox, Field, FieldGroup, Q, VisibilitySelect, ListHead, NotFound, PasswordInput, Tile, QuotaBar, useFormRun } from "../../components/ui";
 import { AvatarUpload } from "../../components/AvatarUpload";
@@ -1276,8 +1277,88 @@ const MIRROR_INTERVALS = [
   { value: "1440", label: "Every day" },
 ];
 
+/** A mirror that has yet to say how its first update went. */
+const firstAwaited = (m: S["MirrorDto"]) => m.enabled && !m.last_success_at && !m.last_error;
+
 type MirrorForm = { direction: "pull" | "push"; url: string; username: string; token: string; only_protected: boolean; trigger_pipelines: boolean; interval_minutes: string };
 const NEW_MIRROR: MirrorForm = { direction: "push", url: "", username: "", token: "", only_protected: false, trigger_pipelines: false, interval_minutes: "60" };
+
+/** A mirror's first update, in the window that adds it: under way, gone through, or why it did not,
+ *  to correct it (Back), try again or leave it there. `empty`: this repository has nothing to send. */
+function FirstUpdate({ m, form, empty, onClose, onAgain, onBack }: { m?: S["MirrorDto"]; form: MirrorForm; empty: boolean; onClose: () => void; onAgain: () => void; onBack: () => void }) {
+  const pull = form.direction === "pull";
+  const address = (m?.url ?? form.url.trim()).replace(/^https?:\/\//, "").replace(/\.git$/, "");
+  const there = <b>{address}</b>;
+  const what = form.only_protected ? "the protected branches and every tag" : "every branch and tag";
+  const works = !!m?.last_success_at;
+  const why = works ? null : m?.last_error;
+  // the server's words for a refusal, said of the address; its others as they are, without the address
+  const denied = why?.startsWith("the remote refused the credentials");
+  const token = !!form.token.trim();
+  // its buttons come with its news: the keyboard goes to the one to press
+  const next = useRef<HTMLButtonElement>(null);
+  useEffect(() => next.current?.focus(), [works, why]);
+  return (
+    <div className="stack">
+      <div role="status" className={`alert ${why ? "error" : works ? "ok" : "muted"}`}>
+        {why ? <CircleX size={15} aria-hidden /> : works ? <CheckCircle2 size={15} aria-hidden /> : <Loader2 size={15} className="spin" aria-hidden />}{" "}
+        {denied ? (
+          <>
+            <b>{address.split("/")[0]}</b> {token ? "refused the token" : "asks for a token"}, or has no such repository.
+          </>
+        ) : why ? (
+          `The first update failed: ${why.replace(/^unable to access '[^']*': /, "")}`
+        ) : pull ? (
+          works ? (
+            <>This repository now has every branch and tag of {there}.</>
+          ) : (
+            <>Bringing over every branch and tag of {there}…</>
+          )
+        ) : !works ? (
+          <>
+            Sending {what} to {there}…
+          </>
+        ) : empty ? (
+          "Nothing to send yet: this repository is empty."
+        ) : (
+          <>
+            {there} now has {what}.
+          </>
+        )}
+      </div>
+      {(!why || denied) && (
+        <span className="small muted">
+          {why
+            ? `Check the address, ${token ? "and that the token can" : "or give a token that can"} ${pull ? "read" : "write"} there.`
+            : !works
+              ? "A large repository takes a few minutes. You can close this window: it goes on."
+              : pull
+                ? `It looks there for changes ${MIRROR_INTERVALS.find((i) => i.value === form.interval_minutes)?.label.toLowerCase()}.`
+                : "From now on, each change here goes there too."}
+        </span>
+      )}
+      <div className="modal-actions">
+        {why ? (
+          <>
+            <button type="button" className="btn ghost" style={{ marginRight: "auto" }} onClick={onClose}>
+              Cancel
+            </button>
+            <button type="button" className="btn" onClick={onAgain}>
+              Try again
+            </button>
+            <button ref={next} type="button" className="btn primary" onClick={onBack}>
+              Back
+            </button>
+          </>
+        ) : (
+          <button ref={next} type="button" className={works ? "btn primary" : "btn"} onClick={onClose}>
+            {works ? "Done" : "Close"}
+          </button>
+        )}
+      </div>
+    </div>
+  );
+}
 
 function Mirrors({ ctx }: { ctx: Ctx }) {
   const qc = useQueryClient();
@@ -1289,16 +1370,29 @@ function Mirrors({ ctx }: { ctx: Ctx }) {
   const list = useQuery({
     queryKey: key,
     queryFn: () => api.get<S["MirrorDto"][]>(base),
-    refetchInterval: (q) => (Date.now() < pollUntil || q.state.data?.some((m) => m.enabled && !m.last_success_at && !m.last_error) ? 2000 : false),
+    refetchInterval: (q) => (q.state.data?.some(firstAwaited) ? 1000 : Date.now() < pollUntil ? 2000 : false),
   });
   const [form, setForm] = useState<MirrorForm>(NEW_MIRROR);
   const [adding, setAdding] = useState(false);
+  // the one the window made, and whether it is at its second step: how its first update goes
+  const [made, setMade] = useState<number | null>(null);
+  const [sent, setSent] = useState(false);
+  const mine = list.data?.find((m) => m.id === made);
+  const works = !!mine?.last_success_at;
+  const refused = !works && !!mine?.last_error;
+  // what was agreed to: asked again only once it changed
+  const agreed = useRef("");
   const fresh = useJustAdded();
   const [error, setError] = useState<unknown>(null);
   const close = () => {
+    // refused, it never worked: nothing is left of it, a read-only repository least of all
+    if (refused && !add.isPending) act.mutate(() => api.del(`${base}/${made}`));
     setAdding(false);
+    setSent(false);
+    setMade(null);
     setForm(NEW_MIRROR);
     setError(null);
+    agreed.current = "";
   };
   const done = (list: S["MirrorDto"][]) => {
     setPollUntil(Date.now() + 30_000);
@@ -1306,20 +1400,42 @@ function Mirrors({ ctx }: { ctx: Ctx }) {
     qc.invalidateQueries({ queryKey: ["project", ctx.p.id] });
   };
   const add = useMutation({
-    mutationFn: () => api.post<S["MirrorDto"][]>(base, { ...form, interval_minutes: Number(form.interval_minutes) }),
+    mutationFn: async () => {
+      // corrected, or tried again: in place of the one that was refused
+      if (made != null) {
+        await api.del(`${base}/${made}`);
+        setMade(null);
+      }
+      return api.post<S["MirrorDto"][]>(base, { ...form, interval_minutes: Number(form.interval_minutes) });
+    },
+    onMutate: () => setError(null),
     onSuccess: (l) => {
-      fresh.mark(form.url.trim());
-      close();
+      // the newest one: the server writes an address its own way
+      const id = Math.max(...l.map((m) => m.id));
+      fresh.mark(id);
+      if (adding) {
+        setMade(id);
+        setSent(true);
+      }
       done(l);
     },
-    onError: setError,
+    onError: (e) => {
+      setSent(false);
+      setError(e);
+      void list.refetch();
+    },
   });
+  // what came with the first pull: a project that was empty has branches
+  useEffect(() => {
+    if (works) void qc.invalidateQueries({ queryKey: ["project", ctx.p.id] });
+  }, [works, qc, ctx.p.id]);
   // each button passes its own request
   const act = useMutation({ mutationFn: (call: () => Promise<S["MirrorDto"][]>) => call(), onSuccess: done, onError: setError });
-  const pulling = list.data?.some((m) => m.direction === "pull");
+  const pulling = list.data?.some((m) => m.direction === "pull" && m.id !== made);
   const submit = async () => {
     const pull = form.direction === "pull";
-    const ok = await confirm({
+    const what = [form.direction, form.url.trim(), form.only_protected].join(" ");
+    const ok = agreed.current === what || (await confirm({
       title: pull ? "Make this repository a pull mirror?" : "Push this repository there?",
       body: pull
         ? "Its branches and tags become the source's: branches and tags that exist only here are deleted, and nobody can push, commit or merge here until the mirror is removed."
@@ -1328,8 +1444,10 @@ function Mirrors({ ctx }: { ctx: Ctx }) {
           : "Every branch and tag is pushed there after each change, overwriting what is there; branches and tags deleted here are deleted there.",
       action: pull ? "Pull mirror" : "Push mirror",
       danger: pull ? !ctx.p.empty_repo : !form.only_protected,
-    });
-    if (ok) add.mutate();
+    }));
+    if (!ok) return;
+    agreed.current = what;
+    add.mutate();
   };
   return (
     <ListSection
@@ -1340,7 +1458,12 @@ function Mirrors({ ctx }: { ctx: Ctx }) {
       adding={adding}
       onClose={close}
       onAdd={() => setAdding(true)}
+      steps={{ names: ["Settings", "First update"], at: sent ? 1 : 0 }}
+      keep={refused || add.isPending}
       form={
+      sent ? (
+        <FirstUpdate m={add.isPending ? undefined : mine} form={form} empty={ctx.p.empty_repo} onClose={close} onAgain={() => add.mutate()} onBack={() => setSent(false)} />
+      ) : (
       <form
         className="stack"
         aria-label="New mirror"
@@ -1363,7 +1486,7 @@ function Mirrors({ ctx }: { ctx: Ctx }) {
           label="Repository address"
           hint={`Its http(s) clone address, without a name or password in it.${ctx.p.object_format === "sha256" ? " This project is SHA-256: the other repository must be SHA-256 too (GitHub has none)." : ""}`}
         >
-          <input value={form.url} onChange={(e) => setForm({ ...form, url: e.target.value })} placeholder="https://github.com/owner/repository.git" />
+          <input value={form.url} {...AS_TYPED} onChange={(e) => setForm({ ...form, url: e.target.value })} placeholder="https://github.com/owner/repository.git" />
         </Field>
         <div className="grid2">
           <Field label="Username" hint="Optional: GitLab, GitHub, Gitea and Forgejo take any name with a token.">
@@ -1382,13 +1505,16 @@ function Mirrors({ ctx }: { ctx: Ctx }) {
             </label>
           </div>
         ) : (
-          <label className="check">
+          <label className="check top">
             <input type="checkbox" checked={form.only_protected} onChange={(e) => setForm({ ...form, only_protected: e.target.checked })} />
-            Protected branches only <span className="faint small">· and nothing deleted there</span>
+            <span>
+              Protected branches only <span className="faint small">· and nothing deleted there</span>
+            </span>
           </label>
         )}
-        <FormActions label="Add mirror" disabled={!form.url.trim()} busy={add.isPending} onCancel={close} />
+        <FormActions label="Next" disabled={!form.url.trim()} busy={add.isPending} onCancel={close} />
       </form>
+      )
       }
     >
       {!adding && <ErrorBox error={error} />}
@@ -1399,7 +1525,7 @@ function Mirrors({ ctx }: { ctx: Ctx }) {
           ) : (
             <div className="list">
               {mirrors.map((m) => (
-                <div className={"item mirror-row" + fresh.fresh(m.url)} key={m.id}>
+                <div className={"item mirror-row" + fresh.fresh(m.id)} key={m.id}>
                   <Badge>{m.direction === "pull" ? "Pull" : "Push"}</Badge>
                   <div className="grow" style={{ minWidth: 0 }}>
                     <div className="mono small ellipsis">{m.url}</div>

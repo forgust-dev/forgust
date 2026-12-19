@@ -983,6 +983,8 @@ a.milestone-chip:hover {
   border-radius: var(--radius);
   border: 1px solid var(--border);
   background: var(--bg-subtle);
+  /* an address or a name of one long word stays inside */
+  overflow-wrap: anywhere;
 }
 .alert.error {
   border-color: var(--danger);
@@ -9390,6 +9392,7 @@ a.item.import-row:hover {
 /* repository mirrors */
 .mirror-row {
   flex-wrap: wrap;
+  overflow-wrap: anywhere;
 }
 .mirror-actions {
   display: flex;
