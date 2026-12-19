@@ -3446,6 +3446,47 @@ kbd {
   --tone: var(--info);
   --tone-soft: var(--info-soft);
 }
+/* the branches you just pushed (PushedLine): one thin line over the page, quieter than a banner */
+.pushed-line {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto auto;
+  align-items: center;
+  column-gap: 10px;
+  min-height: 40px;
+  padding: 4px 6px 4px 14px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--bg);
+  color: var(--text-muted);
+  font-size: 13.5px;
+  overflow-wrap: anywhere;
+}
+.pushed-line > svg {
+  color: var(--text-faint);
+}
+.pushed-line b {
+  color: var(--text);
+  font-weight: 600;
+}
+/* on a phone, what to do about it is under what it says */
+@media (max-width: 600px) {
+  .pushed-line {
+    grid-template-columns: auto minmax(0, 1fr) auto;
+    padding-block: 8px;
+  }
+  .pushed-line > svg,
+  .pushed-line > .icon-btn {
+    align-self: start;
+  }
+  .pushed-line > svg {
+    margin-top: 8px;
+  }
+  .pushed-line > .strong-link {
+    grid-area: 2 / 2;
+    justify-self: start;
+    padding-block: 4px;
+  }
+}
 /* the bottom of the sidebar, for administrators: the version, and a newer one */
 .side-version {
   display: flex;

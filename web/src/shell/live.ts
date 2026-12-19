@@ -17,8 +17,8 @@ export type LiveEvent = {
 
 /** What only the signed-in person hears: a notification that reached their
  * inbox (`screen`: they want it shown as it arrives), or their inbox changed
- * otherwise (read in another tab). */
-export type UserEvent = { type: "notification"; screen: boolean; notification: S["Notification"] } | { type: "inbox" };
+ * otherwise (read in another tab); their push to a project was kept. */
+export type UserEvent = { type: "notification"; screen: boolean; notification: S["Notification"] } | { type: "inbox" } | { type: "pushed"; project_id: number };
 
 type Listener = (ev: LiveEvent) => void;
 
@@ -45,7 +45,7 @@ function reconnect() {
   source.onmessage = (m) => {
     try {
       const ev = JSON.parse(m.data) as LiveEvent | UserEvent;
-      if (ev.type === "notification" || ev.type === "inbox") userListeners.forEach((f) => f(ev as UserEvent));
+      if (ev.type === "notification" || ev.type === "inbox" || ev.type === "pushed") userListeners.forEach((f) => f(ev as UserEvent));
       else if ((ev as LiveEvent).project_id != null) listeners.get((ev as LiveEvent).project_id!)?.forEach((f) => f(ev as LiveEvent));
     } catch {
       /* keep-alive or malformed */
@@ -74,7 +74,7 @@ export function useProjectEvents(projectId: number | undefined, handler: Listene
   }, [projectId]);
 }
 
-/** Call `handler` for what reaches the signed-in person (their inbox changed). */
+/** Call `handler` for what reaches the signed-in person (their inbox changed, their push was kept). */
 export function useUserEvents(handler: (ev: UserEvent) => void) {
   const ref = useRef(handler);
   ref.current = handler;

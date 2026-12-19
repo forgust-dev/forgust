@@ -2119,8 +2119,8 @@ export interface paths {
         /**
          * What needs attention in a project now, for its menu and its Overview's For you: the default
          *     branch's pipeline when it failed, production when it failed or waits, critical and high
-         *     findings, the dated milestones, your assigned issues and review requests, failing schedules.
-         *     Each part only for whoever may read its list.
+         *     findings, the dated milestones, your assigned issues and review requests, failing schedules,
+         *     the branches you just pushed. Each part only for whoever may read its list.
          */
         get: operations["attention"];
         put?: never;
@@ -10376,6 +10376,11 @@ export interface components {
             milestones: components["schemas"]["AttentionMilestone"][];
             production?: components["schemas"]["AttentionEnvironment"] | null;
             /**
+             * @description The branches the viewer pushed in the last hours that no merge request follows and that
+             *     bring something to the default branch, the latest first, two at most (those who may push).
+             */
+            pushed_branches: components["schemas"]["PushedBranch"][];
+            /**
              * Format: int64
              * @description Open merge requests waiting for the viewer's review (none signed out).
              */
@@ -10650,6 +10655,15 @@ export interface components {
             prevent_secrets?: boolean;
             /** @description Refuse commits without a verified signature. */
             reject_unsigned_commits?: boolean;
+        };
+        /** @description A branch someone pushed. */
+        PushedBranch: {
+            name: string;
+            /**
+             * Format: date-time
+             * @description Their last push to it.
+             */
+            pushed_at: string;
         };
         /** @description How long jobs waited for a runner (from pending to picked up), by the tags they asked for. */
         QueueTime: {

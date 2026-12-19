@@ -3730,7 +3730,7 @@
         "tags": [
           "projects"
         ],
-        "summary": "What needs attention in a project now, for its menu and its Overview's For you: the default\nbranch's pipeline when it failed, production when it failed or waits, critical and high\nfindings, the dated milestones, your assigned issues and review requests, failing schedules.\nEach part only for whoever may read its list.",
+        "summary": "What needs attention in a project now, for its menu and its Overview's For you: the default\nbranch's pipeline when it failed, production when it failed or waits, critical and high\nfindings, the dated milestones, your assigned issues and review requests, failing schedules,\nthe branches you just pushed. Each part only for whoever may read its list.",
         "operationId": "attention",
         "responses": {
           "200": {
@@ -22615,7 +22615,8 @@
           "milestones",
           "assigned_issues",
           "review_requests",
-          "failed_schedules"
+          "failed_schedules",
+          "pushed_branches"
         ],
         "properties": {
           "assigned_issues": {
@@ -22662,6 +22663,13 @@
                 "type": "null"
               }
             ]
+          },
+          "pushed_branches": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/PushedBranch"
+            },
+            "description": "The branches the viewer pushed in the last hours that no merge request follows and that\nbring something to the default branch, the latest first, two at most (those who may push)."
           },
           "review_requests": {
             "type": "integer",
@@ -23385,6 +23393,24 @@
           "reject_unsigned_commits": {
             "type": "boolean",
             "description": "Refuse commits without a verified signature."
+          }
+        }
+      },
+      "PushedBranch": {
+        "type": "object",
+        "description": "A branch someone pushed.",
+        "required": [
+          "name",
+          "pushed_at"
+        ],
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "pushed_at": {
+            "type": "string",
+            "format": "date-time",
+            "description": "Their last push to it."
           }
         }
       },
