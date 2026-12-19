@@ -3526,7 +3526,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** One milestone of a project. */
+        /** One milestone of a project, its description rendered too. */
         get: operations["show"];
         /** Edit a milestone's title, description, dates or state (Developers and above). */
         put: operations["update"];
@@ -9588,6 +9588,9 @@ export interface components {
             state?: string | null;
             state_event?: string | null;
             title?: string | null;
+        };
+        MilestoneDetail: components["schemas"]["Milestone"] & {
+            description_html: string;
         };
         Mirror: {
             /** Format: date-time */
@@ -17508,7 +17511,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Milestone"];
+                    "application/json": components["schemas"]["MilestoneDetail"];
                 };
             };
         };
