@@ -384,6 +384,26 @@ test("tips go with a click, and do not come back when a popover closes", async (
   await expect(tip).toHaveCount(0);
 });
 
+test("a window's tips are over it, and go with it", async ({ page }) => {
+  test.skip(isMobile(page), "hover needs a pointer");
+  await page.goto("/profile/security");
+  await page.getByRole("button", { name: "Set up" }).click();
+  const window = page.getByRole("dialog");
+  const tip = page.locator(".tip");
+  await window.getByRole("button", { name: "Show" }).hover();
+  await expect(tip).toHaveText("Show the password");
+  // what is seen where the tip is: the tip, not the window (it lets the pointer through)
+  const seen = await tip.evaluate((el) => {
+    el.style.pointerEvents = "auto";
+    const r = el.getBoundingClientRect();
+    return document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2) === el;
+  });
+  expect(seen).toBe(true);
+  await page.keyboard.press("Escape");
+  await expect(window).toHaveCount(0);
+  await expect(tip).toHaveCount(0);
+});
+
 test("every page names its tab, what it shows first", async ({ page }) => {
   // a list page: its title, its project, the site
   await page.goto(`${P}/-/merge_requests`);

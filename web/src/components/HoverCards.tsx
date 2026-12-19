@@ -179,6 +179,8 @@ function useTips() {
     // a click focuses what it hits (a tip is asked for again) and may remove it
     // (a link that navigates): no `mouseout` or `focusout` follows, so it ends here
     document.addEventListener("click", close, true);
+    // so does a key: Esc may close the window it is in, which keeps that key for itself
+    document.addEventListener("keydown", close, true);
     window.addEventListener("scroll", close, true);
     window.addEventListener("popstate", close);
     return () => {
@@ -188,6 +190,7 @@ function useTips() {
       document.removeEventListener("focusin", enter);
       document.removeEventListener("focusout", leave);
       document.removeEventListener("mousedown", close);
+      document.removeEventListener("keydown", close, true);
       window.removeEventListener("scroll", close, true);
       window.removeEventListener("popstate", close);
     };
