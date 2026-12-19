@@ -1,9 +1,10 @@
 import { useEffect, useState, type FormEvent, type ReactNode } from "react";
 import { Link, useLocation } from "react-router-dom";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { CheckCircle2, Loader2, Lock, Pencil, Plus, Server, Trash2 } from "lucide-react";
+import { CheckCircle2, Loader2, Lock, Pencil, Plus, Server, Trash2, TriangleAlert } from "lucide-react";
 import { api, bytes, timeAgo, type S } from "../../../api/client";
-import { AS_TYPED, Commands, Section, ErrorBox, Field, Q, StateBadge, levelName } from "../../../components/ui";
+import { AS_TYPED, Commands, Section, ErrorBox, Field, FieldGroup, Q, StateBadge, levelName } from "../../../components/ui";
+import { Choices } from "../../../components/controls";
 import { EmptyRow } from "../../../components/settings";
 import { FormActions, FormDialog, useJustAdded } from "../../../components/FormDialog";
 import { useToast } from "../../../shell/toast";
@@ -80,10 +81,25 @@ function registerCommand(token: string) {
   ].join("\n");
 }
 
-type RunnerForm = { description: string; tags: string; run_untagged: boolean; protected_only: boolean; timeout: string };
+/** The same for a machine its jobs run on, without Docker: the runner of the server's release
+ *  (release.yml's archive), which does the rest. */
+function installCommand(token: string, version: string) {
+  return [
+    "curl -fsSL \\",
+    `  https://github.com/forgust-dev/forgust/releases/download/v${version}/forgust-runner-linux-$(uname -m).tar.gz \\`,
+    "  | sudo tar -xz -C /usr/local &&",
+    "sudo /usr/local/bin/forgust-runner install \\",
+    `  --url ${window.location.origin} \\`,
+    `  --token ${token}`,
+  ].join("\n");
+}
 
-const NEW_RUNNER: RunnerForm = { description: "", tags: "", run_untagged: true, protected_only: false, timeout: "" };
+/** `host`: its jobs run on its machine itself, without Docker. */
+type RunnerForm = { host: boolean; description: string; tags: string; run_untagged: boolean; protected_only: boolean; timeout: string };
+
+const NEW_RUNNER: RunnerForm = { host: false, description: "", tags: "", run_untagged: true, protected_only: false, timeout: "" };
 const formOf = (r: S["RunnerDto"]): RunnerForm => ({
+  host: r.host,
   description: r.description,
   tags: r.tags.join(", "),
   run_untagged: r.run_untagged,
@@ -91,20 +107,37 @@ const formOf = (r: S["RunnerDto"]): RunnerForm => ({
   timeout: timeoutText(r.maximum_timeout_secs),
 });
 
-function RunnerFields({ form, setForm }: { form: RunnerForm; setForm: (f: RunnerForm) => void }) {
-  // without tags, it runs the jobs that have none: there is no other for it
-  const tagged = tagsOf(form).length > 0;
+/** A runner's settings; `where`, as one is added: where its jobs run, which makes its command. */
+function RunnerFields({ form, setForm, where }: { form: RunnerForm; setForm: (f: RunnerForm) => void; where?: ReactNode }) {
+  const tags = tagsOf(form);
   return (
     <>
+      {where}
       <Field label="Name" hint="Empty: its machine's own">
         <input value={form.description} onChange={(e) => setForm({ ...form, description: e.target.value })} placeholder="e.g. build-01" />
       </Field>
-      <Field label="Tags" hint="Comma-separated; jobs with these tags can run here">
-        <input value={form.tags} {...AS_TYPED} onChange={(e) => setForm({ ...form, tags: e.target.value })} placeholder="docker, linux" />
-      </Field>
-      <label className="check">
-        <input type="checkbox" checked={form.run_untagged || !tagged} disabled={!tagged} onChange={(e) => setForm({ ...form, run_untagged: e.target.checked })} /> Run jobs without tags too
-      </label>
+      {form.host ? (
+        <Field
+          label="Tags"
+          hint={
+            <>
+              At least one. A job asks for this machine by its tag: <code>runs-on: [{tags[0] ?? "bench"}]</code>
+            </>
+          }
+        >
+          <input value={form.tags} required {...AS_TYPED} onChange={(e) => setForm({ ...form, tags: e.target.value })} placeholder="bench" />
+        </Field>
+      ) : (
+        <>
+          <Field label="Tags" hint="Comma-separated; jobs with these tags can run here">
+            <input value={form.tags} {...AS_TYPED} onChange={(e) => setForm({ ...form, tags: e.target.value })} placeholder="docker, linux" />
+          </Field>
+          {/* without tags, it runs the jobs that have none: there is no other for it */}
+          <label className="check">
+            <input type="checkbox" checked={form.run_untagged || !tags.length} disabled={!tags.length} onChange={(e) => setForm({ ...form, run_untagged: e.target.checked })} /> Run jobs without tags too
+          </label>
+        </>
+      )}
       <label className="check">
         <input type="checkbox" checked={form.protected_only} onChange={(e) => setForm({ ...form, protected_only: e.target.checked })} /> Protected branches only
       </label>
@@ -112,19 +145,44 @@ function RunnerFields({ form, setForm }: { form: RunnerForm; setForm: (f: Runner
   );
 }
 
+/** Where a new runner's jobs run. On its machine itself, they can read each other's secrets: not
+ *  for the instance's runners, which every project may use. */
+function JobsRun({ host, instance, onChange }: { host: boolean; instance?: boolean; onChange: (host: boolean) => void }) {
+  return (
+    <FieldGroup label="Its jobs run">
+      <Choices
+        label="Its jobs run"
+        value={host ? "host" : "containers"}
+        onChange={(v) => onChange(v === "host")}
+        options={[
+          { value: "containers", label: "In containers", hint: "Jobs with an image. Needs Docker." },
+          {
+            value: "host",
+            label: "On the machine itself",
+            hint: instance ? "Not for every project: add it from a project or a group." : "Jobs without an image. No Docker.",
+            disabled: instance,
+          },
+        ]}
+      />
+    </FieldGroup>
+  );
+}
+
 const tagsOf = (f: RunnerForm) => f.tags.split(",").map((t) => t.trim()).filter(Boolean);
 const timeoutOf = (f: RunnerForm) => (f.timeout.trim() ? Math.round(Number(f.timeout) * 60) : null);
 
-/** A form's settings as the API takes them: a runner without tags runs untagged jobs. */
+/** A form's settings as the API takes them: a runner without tags runs untagged jobs, which all
+ *  have an image: never one whose jobs run on its machine itself. */
 function formBody(f: RunnerForm) {
   const tags = tagsOf(f);
-  return { description: f.description, tags, run_untagged: f.run_untagged || tags.length === 0, protected_only: f.protected_only, maximum_timeout_secs: timeoutOf(f) };
+  const run_untagged = !f.host && (f.run_untagged || tags.length === 0);
+  return { description: f.description, tags, run_untagged, protected_only: f.protected_only, maximum_timeout_secs: timeoutOf(f), host: f.host };
 }
 
-type RunnerBody = Pick<S["RunnerDto"], "description" | "tags" | "run_untagged" | "protected_only" | "maximum_timeout_secs"> & { paused?: boolean };
+type RunnerBody = Pick<S["RunnerDto"], "description" | "tags" | "run_untagged" | "protected_only" | "maximum_timeout_secs"> & { paused?: boolean; host?: boolean };
 
 /** The body of `PUT /runners/{id}`: the runner's settings, some changed. Without
- * `paused` unless changed: the server keeps it (a stale page doesn't undo a pause). */
+ * `paused` and `host` unless changed: the server keeps them (a stale page doesn't undo a pause). */
 function runnerBody(r: S["RunnerDto"], overrides: Partial<RunnerBody>): RunnerBody {
   return {
     description: r.description,
@@ -248,9 +306,24 @@ type Again = { r: S["RunnerDto"]; token: string };
  * and the wait for it; then that it is connected, which the window says by itself. The runner is
  * made as its settings are done, the command having its token: Back, then Next, change that one.
  * Left before its machine came, its row says so and gives a command again (`again`: from the second
- * step). `create`: the API path that makes one. `onClose` gets the runner there is now, if any.
+ * step). `create`: the API path that makes one; `instance`: one that every project may use.
+ * `onClose` gets the runner there is now, if any.
  */
-export function AddRunner({ open, title = "Add a runner", create, again, onClose }: { open: boolean; title?: string; create?: string; again?: Again; onClose: (id: number | null) => void }) {
+export function AddRunner({
+  open,
+  title = "Add a runner",
+  create,
+  instance,
+  again,
+  onClose,
+}: {
+  open: boolean;
+  title?: string;
+  create?: string;
+  instance?: boolean;
+  again?: Again;
+  onClose: (id: number | null) => void;
+}) {
   const qc = useQueryClient();
   const toast = useToast();
   const loc = useLocation();
@@ -266,6 +339,8 @@ export function AddRunner({ open, title = "Add a runner", create, again, onClose
     staleTime: 0,
     refetchInterval: (query) => (query.state.data?.machine?.connected ? false : ARRIVAL_REFRESH),
   });
+  // its machine runs the runner of the server's release
+  const server = useQuery({ queryKey: ["version"], queryFn: () => api.get<S["ServerVersion"]>("/version"), enabled: open && form.host, staleTime: Infinity });
   // as it is now: a page may have kept its machine of before the new token
   const r = q.isFetchedAfterMount ? q.data : undefined;
   const at = settings ? 0 : r?.machine?.connected ? 2 : 1;
@@ -306,7 +381,13 @@ export function AddRunner({ open, title = "Add a runner", create, again, onClose
       {at === 0 ? (
         <form className="stack" onSubmit={next}>
           <ErrorBox error={error} />
-          <RunnerFields form={form} setForm={setForm} />
+          <RunnerFields form={form} setForm={setForm} where={<JobsRun host={form.host} instance={instance ?? again?.r.kind === "instance"} onChange={(host) => setForm({ ...form, host })} />} />
+          {form.host && (
+            <div className="alert warn">
+              <TriangleAlert size={15} aria-hidden />
+              Nothing separates these jobs: each can read the files and secrets of the others. For code you trust only.
+            </div>
+          )}
           <FormActions label="Next" busy={busy} onCancel={cancel} />
         </form>
       ) : (
@@ -314,18 +395,38 @@ export function AddRunner({ open, title = "Add a runner", create, again, onClose
           {at === 1 && (
             <>
               <span className="small">
-                On the machine that will run the jobs, with Docker, paste this{again && " (the command given before no longer works)"}:
+                On the machine that will run the jobs, {form.host ? "a Linux one with git" : "with Docker"}, paste this{again && " (the command given before no longer works)"}:
               </span>
-              <Commands text={registerCommand(made!.token)} />
+              {!form.host && <Commands text={registerCommand(made!.token)} />}
+              {form.host && server.data && <Commands text={installCommand(made!.token, server.data.version)} />}
             </>
           )}
           <div key="wait" role="status" className={at === 2 ? "alert ok" : "alert muted"}>
             <Arrival m={r?.machine} />
           </div>
-          <ErrorBox error={at === 1 ? q.error : null} />
+          <ErrorBox error={at === 1 ? (q.error ?? (form.host ? server.error : null)) : null} />
           {at === 1 && (
             <span className="small muted">
-              The Docker socket gives root on that machine: use one meant for CI, or rootless Podman. Outside a container, run <code>forgust-runner register</code> then <code>forgust-runner run</code>.
+              {form.host ? (
+                <>
+                  The jobs run as a new user, <code>forgust-ci</code>, with the tools that machine has.
+                </>
+              ) : (
+                "The Docker socket gives root on that machine: use one meant for CI, or rootless Podman."
+              )}
+            </span>
+          )}
+          {at === 2 && form.host && (
+            <span className="small muted">
+              {tagsOf(form).length === 1 ? (
+                <>
+                  It takes the jobs that have <code>runs-on: [{tagsOf(form)[0]}]</code> and no image.
+                </>
+              ) : (
+                <>
+                  It takes the jobs that have no image and ask in <code>runs-on</code> for some of its tags: {tagsOf(form).join(", ")}.
+                </>
+              )}
             </span>
           )}
           <div className="modal-actions">
@@ -377,8 +478,22 @@ function Arrival({ m }: { m?: S["MachineDto"] | null }) {
   );
 }
 
-/** Runners at one level: `list` and `create` are API paths. */
-export function RunnersPanel({ list, create, title = "Runners", note, children }: { list: string; create?: string; title?: string; note?: string; children?: ReactNode }) {
+/** Runners at one level: `list` and `create` are API paths, `instance` says every project may use them. */
+export function RunnersPanel({
+  list,
+  create,
+  instance,
+  title = "Runners",
+  note,
+  children,
+}: {
+  list: string;
+  create?: string;
+  instance?: boolean;
+  title?: string;
+  note?: string;
+  children?: ReactNode;
+}) {
   const qc = useQueryClient();
   const loc = useLocation();
   const q = useQuery({ queryKey: ["runners", list], queryFn: () => api.get<S["RunnerDto"][]>(list), refetchInterval: RUNNER_REFRESH });
@@ -412,6 +527,7 @@ export function RunnersPanel({ list, create, title = "Runners", note, children }
           key={adding.n}
           open={adding.open}
           create={create}
+          instance={instance}
           again={adding.again}
           onClose={(id) => {
             setAdding((a) => ({ ...a, open: false }));
@@ -451,7 +567,7 @@ export function RunnersPanel({ list, create, title = "Runners", note, children }
                       <span className="small muted">
                         {r.running_jobs > 0 && <strong>{r.running_jobs === 1 ? "1 job running" : `${r.running_jobs} jobs running`} · </strong>}
                         {r.tags.length ? `tags: ${r.tags.join(", ")}` : "no tags"}
-                        {r.run_untagged ? " · runs untagged jobs" : ""}
+                        {r.host ? " · without Docker" : r.run_untagged ? " · runs untagged jobs" : ""}
                         {/* none once spent: its machine has a key */}
                         {r.token_last4 && ` · token …${r.token_last4}`}
                         {r.contacted_at && ` · seen ${timeAgo(r.contacted_at)}`}

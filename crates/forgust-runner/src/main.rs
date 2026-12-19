@@ -4,11 +4,11 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use anyhow::Result;
-use clap::{Parser, Subcommand};
+use clap::{Args, Parser, Subcommand};
 use tracing_subscriber::EnvFilter;
 
 use forgust_runner::executor::Executor;
-use forgust_runner::{config, connection, docker, register};
+use forgust_runner::{config, connection, docker, install, register};
 
 #[derive(Parser)]
 #[command(version, about = "Forgust's CI runner")]
@@ -23,19 +23,25 @@ struct Cli {
 #[derive(Subcommand)]
 enum Command {
     /// Register with a Forgust instance: makes this runner's key and writes the config.
-    Register {
-        /// The instance, e.g. https://forge.example.com
-        #[arg(long)]
-        url: String,
-        /// The runner token from Admin > Runners (or group/project settings).
-        #[arg(long, env = "FORGUST_RUNNER_TOKEN", hide_env_values = true)]
-        token: String,
-        /// Shown in the runner list; the host name by default.
-        #[arg(long)]
-        name: Option<String>,
-    },
+    Register(Registration),
+    /// Make this machine a runner whose jobs run on it, without Docker (as root, with systemd):
+    /// makes the user they run as, registers, and starts the runner as a service.
+    Install(Registration),
     /// Connect and run jobs until stopped.
     Run,
+}
+
+#[derive(Args)]
+struct Registration {
+    /// The instance, e.g. https://forge.example.com
+    #[arg(long)]
+    url: String,
+    /// The runner token from Admin > Runners (or group/project settings).
+    #[arg(long, env = "FORGUST_RUNNER_TOKEN", hide_env_values = true)]
+    token: String,
+    /// Shown in the runner list; the host name by default.
+    #[arg(long)]
+    name: Option<String>,
 }
 
 #[tokio::main]
@@ -45,7 +51,8 @@ async fn main() -> Result<()> {
         .init();
     let cli = Cli::parse();
     match cli.command {
-        Command::Register { url, token, name } => {
+        Command::Install(Registration { url, token, name }) => install::install(&cli.config, &url, &token, name).await,
+        Command::Register(Registration { url, token, name }) => {
             let cfg = register::register(&cli.config, &url, &token, name).await?;
             println!(
                 "Registered as runner {} on {}. Config: {}; key: {}",

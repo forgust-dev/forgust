@@ -77,6 +77,38 @@ async fn register_then_connect(pool: sqlx::PgPool) {
     assert_eq!(r["machine"]["connected"], false);
 }
 
+/// A runner whose jobs run on its machine itself: its settings say so, for
+/// its command to be given again. It needs a tag, which its jobs ask for it
+/// by, and is never the instance's: they could read each other's secrets.
+#[sqlx::test(migrator = "forgust_db::MIGRATOR")]
+async fn a_runner_without_docker_is_one_by_its_settings(pool: sqlx::PgPool) {
+    let srv = TestServer::start(pool).await;
+    let owner = srv.user("alice", false).await;
+    let admin = srv.user("root", true).await;
+    let project = owner.ok_post("/api/v1/projects", json!({ "name": "app" })).await["id"].as_i64().unwrap();
+    let runners = format!("/api/v1/projects/{project}/runners");
+
+    let (status, why) = owner.post(&runners, json!({ "host": true })).await;
+    assert!(status == 400 && why.to_string().contains("needs a tag"), "{status} {why}");
+    let (status, why) = admin.post("/api/v1/admin/runners", json!({ "host": true, "tags": ["bench"] })).await;
+    assert!(status == 400 && why.to_string().contains("a project's or a group's"), "{status} {why}");
+
+    let id = owner.ok_post(&runners, json!({ "host": true, "tags": ["bench"] })).await["id"].as_i64().unwrap();
+    let one = format!("/api/v1/runners/{id}");
+    let r = owner.ok_get(&one).await;
+    // a job without tags has an image
+    assert_eq!((r["host"].as_bool(), r["run_untagged"].as_bool()), (Some(true), Some(false)), "{r}");
+
+    // changed by who doesn't know of it (a script, a page of before): still one, still with a tag
+    let (status, r) = owner.put(&one, json!({ "tags": ["bench", "gpu"], "run_untagged": true })).await;
+    assert_eq!((status, r["host"].as_bool(), r["run_untagged"].as_bool()), (200, Some(true), Some(false)), "{r}");
+    assert_eq!(owner.put(&one, json!({ "tags": [] })).await.0, 400);
+
+    // Docker's after all: the same runner, no tag needed
+    let (status, r) = owner.put(&one, json!({ "host": false })).await;
+    assert_eq!((status, r["host"].as_bool(), r["run_untagged"].as_bool()), (200, Some(false), Some(true)), "{r}");
+}
+
 #[sqlx::test(migrator = "forgust_db::MIGRATOR")]
 async fn a_wrong_key_is_refused_for_good(pool: sqlx::PgPool) {
     let srv = TestServer::start(pool).await;

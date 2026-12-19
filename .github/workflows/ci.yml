@@ -336,6 +336,13 @@ jobs:
           docker cp "$id:/usr/local/bin/forgust-runner-agent" ./agent && docker rm "$id"
           # no input: the agent reports a canceled job and exits
           docker run --rm -i -v "$PWD/agent:/agent:ro" debian:trixie-slim /agent < /dev/null | grep -q '"done"'
+      - name: The runner's archive for a host, unpacked, starts, and so does its Node
+        run: |
+          docker buildx build -q -f crates/forgust-runner/Dockerfile --target dist --output "type=local,dest=$RUNNER_TEMP/dist" .
+          mkdir "$RUNNER_TEMP/host"
+          tar -xzf "$RUNNER_TEMP/dist/forgust-runner-linux-$(uname -m).tar.gz" -C "$RUNNER_TEMP/host"
+          "$RUNNER_TEMP/host/bin/forgust-runner" --version
+          "$RUNNER_TEMP/host/lib/forgust-runner/node/glibc/bin/node" --version
 
   e2e-run:
     # browser tests against the server built in the job: one machine, with its

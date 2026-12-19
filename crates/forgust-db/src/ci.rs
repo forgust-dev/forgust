@@ -97,6 +97,9 @@ pub struct Runner {
     pub protected_only: bool,
     pub paused: bool,
     pub maximum_timeout_secs: Option<i32>,
+    /// Added to run its jobs on its machine itself, without Docker: those
+    /// with no image, which ask for it by its tags.
+    pub host: bool,
     pub created_at: DateTime<Utc>,
     pub contacted_at: Option<DateTime<Utc>>,
     /// A forgust-runner registered with the token (its key proves it on
@@ -134,14 +137,15 @@ pub struct NewRunner<'a> {
     pub protected_only: bool,
     pub paused: bool,
     pub maximum_timeout_secs: Option<i32>,
+    pub host: bool,
     pub created_by: Option<i64>,
 }
 
 pub async fn create_runner(e: impl PgExecutor<'_>, r: NewRunner<'_>) -> Result<i64> {
     sqlx::query_scalar!(
         "INSERT INTO ci_runners (kind, group_id, project_id, description, token_hash, token_last4, tags, run_untagged,
-                                 protected_only, maximum_timeout_secs, created_by, paused)
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12) RETURNING id",
+                                 protected_only, maximum_timeout_secs, created_by, paused, host)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13) RETURNING id",
         r.kind,
         r.group_id,
         r.project_id,
@@ -153,7 +157,8 @@ pub async fn create_runner(e: impl PgExecutor<'_>, r: NewRunner<'_>) -> Result<i
         r.protected_only,
         r.maximum_timeout_secs,
         r.created_by,
-        r.paused
+        r.paused,
+        r.host
     )
     .fetch_one(e)
     .await
@@ -163,7 +168,7 @@ pub async fn runner(e: impl PgExecutor<'_>, id: i64) -> Result<Option<Runner>> {
     sqlx::query_as!(
         Runner,
         "SELECT id, kind, group_id, project_id, description, token_last4, tags, run_untagged, protected_only, paused,
-                maximum_timeout_secs, created_at, contacted_at, public_key IS NOT NULL AS \"registered!\"
+                maximum_timeout_secs, host, created_at, contacted_at, public_key IS NOT NULL AS \"registered!\"
          FROM ci_runners WHERE id = $1",
         id
     )
@@ -177,7 +182,7 @@ pub async fn runners_for_project(e: impl PgExecutor<'_>, project_id: i64) -> Res
     sqlx::query_as!(
         Runner,
         "SELECT r.id, r.kind, r.group_id, r.project_id, r.description, r.token_last4, r.tags, r.run_untagged, r.protected_only,
-                r.paused, r.maximum_timeout_secs, r.created_at, r.contacted_at, r.public_key IS NOT NULL AS \"registered!\"
+                r.paused, r.maximum_timeout_secs, r.host, r.created_at, r.contacted_at, r.public_key IS NOT NULL AS \"registered!\"
          FROM ci_runners r, projects p JOIN namespaces n ON n.id = p.namespace_id
          LEFT JOIN ci_project_settings s ON s.project_id = p.id
          WHERE p.id = $1
@@ -195,7 +200,7 @@ pub async fn runners_of_group(e: impl PgExecutor<'_>, group_id: i64) -> Result<V
     sqlx::query_as!(
         Runner,
         "SELECT id, kind, group_id, project_id, description, token_last4, tags, run_untagged, protected_only, paused,
-                maximum_timeout_secs, created_at, contacted_at, public_key IS NOT NULL AS \"registered!\"
+                maximum_timeout_secs, host, created_at, contacted_at, public_key IS NOT NULL AS \"registered!\"
          FROM ci_runners WHERE group_id = $1 ORDER BY id",
         group_id
     )
@@ -207,7 +212,7 @@ pub async fn instance_runners(e: impl PgExecutor<'_>) -> Result<Vec<Runner>> {
     sqlx::query_as!(
         Runner,
         "SELECT id, kind, group_id, project_id, description, token_last4, tags, run_untagged, protected_only, paused,
-                maximum_timeout_secs, created_at, contacted_at, public_key IS NOT NULL AS \"registered!\"
+                maximum_timeout_secs, host, created_at, contacted_at, public_key IS NOT NULL AS \"registered!\"
          FROM ci_runners WHERE kind = 'instance' ORDER BY id"
     )
     .fetch_all(e)
@@ -221,19 +226,21 @@ pub struct RunnerUpdate<'a> {
     pub protected_only: bool,
     pub paused: bool,
     pub maximum_timeout_secs: Option<i32>,
+    pub host: bool,
 }
 
 pub async fn update_runner(e: impl PgExecutor<'_>, id: i64, u: RunnerUpdate<'_>) -> Result<()> {
     sqlx::query!(
         "UPDATE ci_runners SET description = $2, tags = $3, run_untagged = $4, protected_only = $5, paused = $6,
-                               maximum_timeout_secs = $7 WHERE id = $1",
+                               maximum_timeout_secs = $7, host = $8 WHERE id = $1",
         id,
         u.description,
         u.tags,
         u.run_untagged,
         u.protected_only,
         u.paused,
-        u.maximum_timeout_secs
+        u.maximum_timeout_secs,
+        u.host
     )
     .execute(e)
     .await?;

@@ -601,14 +601,9 @@ function whyPending(reason: NonNullable<S["JobDetail"]["pending_reason"]>, tags:
     case "untagged_not_taken":
       return <>No runner of this project takes jobs without tags.</>;
     case "no_host_executor":
-      return (
-        <>
-          It has no image: it runs on a host runner&apos;s shell, and no runner with its tags has one (<code>[shell]</code> in a
-          runner&apos;s config).
-        </>
-      );
+      return <>It has no image: it needs a runner whose jobs run on the machine itself, and none has the tags {named}.</>;
     case "no_image_executor":
-      return <>Its runners with these tags only run jobs without an image, on their host&apos;s shell: one needs Docker for its image.</>;
+      return <>It has an image, which needs a runner with Docker: those with its tags run their jobs on the machine itself.</>;
     case "offline":
       return <>The runners that can take it are offline or paused.</>;
   }

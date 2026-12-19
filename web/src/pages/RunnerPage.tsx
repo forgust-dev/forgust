@@ -94,10 +94,17 @@ export function RunnerPage() {
                 <dt>Tags</dt>
                 <dd>{r.tags.length ? r.tags.join(", ") : "none"}</dd>
               </div>
-              <div>
-                <dt>Untagged jobs</dt>
-                <dd>{r.run_untagged ? "runs them" : "no"}</dd>
-              </div>
+              {r.host ? (
+                <div>
+                  <dt>Its jobs run</dt>
+                  <dd>on the machine itself</dd>
+                </div>
+              ) : (
+                <div>
+                  <dt>Untagged jobs</dt>
+                  <dd>{r.run_untagged ? "runs them" : "no"}</dd>
+                </div>
+              )}
               <div>
                 <dt>Branches</dt>
                 <dd>{r.protected_only ? "protected only" : "all"}</dd>

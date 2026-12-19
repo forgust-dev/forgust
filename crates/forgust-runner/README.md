@@ -13,6 +13,13 @@ the same agent. A runner may have both.
 
 ## Install
 
+"Add a runner" (Admin > Runners, or a group's or project's CI/CD settings)
+gives the command to paste on the runner's machine. There are two kinds:
+
+- **its jobs run in containers**, on a machine with Docker: below;
+- **its jobs run on the machine itself**, without Docker:
+  [Install on a host](#install-on-a-host).
+
 The image ships both binaries, static:
 
 ```sh
@@ -26,15 +33,14 @@ docker run -d --name forgust-runner --restart unless-stopped --stop-timeout 3600
   -v forgust-runner:/etc/forgust-runner ghcr.io/forgust-dev/forgust-runner
 ```
 
-The token comes from Admin > Runners (or a group's or project's runner
-settings). It's spent at registration: from then on the runner proves itself
-with its key.
+The token is in that command. It's spent at registration: from then on the
+runner proves itself with its key.
 
-Outside a container, put `forgust-runner` and `forgust-runner-agent` in the
-same directory, then run `forgust-runner register …` and `forgust-runner run`.
-JavaScript actions also need the Node the image ships: copy its
-`/usr/local/lib/forgust-runner/node` next to the binaries
-(`../lib/forgust-runner/node`), or set `node_dir`.
+The runner itself can be outside a container, its jobs still in some: unpack
+[a release's archive](#install-on-a-host) in `/usr/local`, then run
+`forgust-runner register …` and `forgust-runner run`. The archive has the
+Node of JavaScript actions for glibc images only: for Alpine ones too, copy
+the image's `/usr/local/lib/forgust-runner/node` over it, or set `node_dir`.
 
 ### Stopping
 
@@ -42,7 +48,8 @@ The first SIGTERM or SIGINT drains the runner: it takes no more jobs, lets
 the running ones finish, reports them, and exits. A second one cancels them,
 waits for their cleanup and exits. `docker stop` kills a container 10 s after
 SIGTERM unless told otherwise, hence `--stop-timeout` above (an hour, the
-default job timeout); under systemd, set `TimeoutStopSec` the same way.
+default job timeout); under systemd, set `TimeoutStopSec` the same way
+([`install`](#install-on-a-host) does).
 
 **Mounting the engine's socket gives root on that host.** Run the runner on
 a machine meant for CI, or use rootless Podman.
@@ -207,8 +214,8 @@ Serve only projects that trust each other: register it as a project's or
 a group's runner, not the instance's.
 
 - **The runner** runs as root on the host itself (not in its image: the
-  host would then be the container), with `[shell] slots` set. See
-  [Install on a host](#install-on-a-host). It refuses to start the shell executor otherwise,
+  host would then be the container), with `[shell] slots` set, as
+  [`install`](#install-on-a-host) does. It refuses to start the shell executor otherwise,
   or when `user` is root or its own user: a job could then read the
   runner's key and caches. `[cache] dir` (caches, functions, actions, git
   mirrors) is made private to the runner (`0700`): a job reads none of
@@ -237,25 +244,74 @@ a group's runner, not the instance's.
 
 ### Install on a host
 
-Each release attaches the static `forgust-runner-<version>-linux-<amd64|arm64>`
-and `forgust-runner-agent-<version>-linux-<amd64|arm64>`, their checksums in
-`forgust-runner-<version>.sha256`, and their signed build provenance, as the
-images have. The agent goes next to the runner, where it looks for it.
+In "Add a runner", on a group's or a project's page, choose "On the machine
+itself" and give it a tag, which its jobs ask for (`runs-on: [bench]`). The
+command to paste, on a Linux machine with systemd, `curl` and `git`, is:
 
 ```sh
-# 1. the binaries, side by side (check them first)
-v=0.14.0; arch=amd64; base=https://github.com/forgust-dev/forgust/releases/download/v$v
-for b in forgust-runner forgust-runner-agent; do curl -fsSLo $b-$v-linux-$arch $base/$b-$v-linux-$arch; done
+curl -fsSL \
+  https://github.com/forgust-dev/forgust/releases/download/v0.14.0/forgust-runner-linux-$(uname -m).tar.gz \
+  | sudo tar -xz -C /usr/local &&
+sudo /usr/local/bin/forgust-runner install \
+  --url https://git.example.com \
+  --token fgrt-…
+```
+
+The archive, one for `x86_64` and one for `aarch64`, holds both binaries and
+the Node of JavaScript actions (its glibc build), in `bin/` and
+`lib/forgust-runner/`. Then `install`:
+
+- makes `forgust-ci`, the user the jobs run as, unless the machine has it;
+- registers the runner and writes its `config.toml`: two jobs at once, none
+  in Docker, their directories and the caches in `/var/lib/forgust-runner`;
+- writes `forgust-runner.service` and starts it: the runner starts with the
+  machine, and when it is stopped, its jobs finish first.
+
+It looks for what the machine lacks before it spends the token: refused, the
+same command works once that is there. A machine whose runner runs stays that
+runner. One whose runner no longer does (stopped, deleted, its token reset)
+becomes the new one, and what the old one kept in `/var/lib/forgust-runner`
+goes.
+
+Each file of a release has its checksum in `forgust-runner-<version>.sha256`
+and a signed build provenance, as the images have. To check the archive
+before it is unpacked, put this in place of the command's first three lines:
+
+```sh
+v=0.14.0; archive=forgust-runner-linux-$(uname -m).tar.gz
+base=https://github.com/forgust-dev/forgust/releases/download/v$v
+curl -fsSLO $base/$archive
 curl -fsSL $base/forgust-runner-$v.sha256 | sha256sum -c --ignore-missing
-gh attestation verify forgust-runner-$v-linux-$arch --repo forgust-dev/forgust
-sudo install -m 755 forgust-runner-$v-linux-$arch /usr/local/bin/forgust-runner
-sudo install -m 755 forgust-runner-agent-$v-linux-$arch /usr/local/bin/forgust-runner-agent
+gh attestation verify $archive --repo forgust-dev/forgust
+sudo tar -xzf $archive -C /usr/local
+```
 
-# 2. the user that runs the steps, and git for checkouts and the mirrors
+To **upgrade** it, once the server is (it takes runners of its own minor
+version and of the one before), with the server's version in the address:
+
+```sh
+sudo systemctl stop forgust-runner    # its jobs finish first
+curl -fsSL https://github.com/forgust-dev/forgust/releases/download/v0.15.0/forgust-runner-linux-$(uname -m).tar.gz \
+  | sudo tar -xz -C /usr/local
+sudo systemctl start forgust-runner
+```
+
+To **remove** it, delete it on its page, then:
+
+```sh
+sudo systemctl disable --now forgust-runner
+sudo rm -r /etc/systemd/system/forgust-runner.service /etc/forgust-runner /var/lib/forgust-runner \
+  /usr/local/bin/forgust-runner /usr/local/bin/forgust-runner-agent /usr/local/lib/forgust-runner
+sudo userdel -r forgust-ci
+```
+
+A machine with Docker can be both kinds, as two runners, each added by its
+own command.
+
+**By hand**, on a machine without systemd: unpack the archive, then
+
+```sh
 sudo useradd --system --create-home --shell /usr/sbin/nologin forgust-ci
-sudo apt-get install -y git   # or the host's package manager
-
-# 3. register, then enable the shell executor (Docker too, if the host has it)
 sudo forgust-runner register --url https://git.example.com --token fgrt-…
 sudo tee -a /etc/forgust-runner/config.toml <<'TOML'
 
@@ -263,40 +319,11 @@ sudo tee -a /etc/forgust-runner/config.toml <<'TOML'
 slots = 2
 user = "forgust-ci"
 TOML
-
-# 4. a service: SIGTERM drains (jobs finish), as for the image
-sudo tee /etc/systemd/system/forgust-runner.service <<'UNIT'
-[Unit]
-Description=Forgust runner
-After=network-online.target
-Wants=network-online.target
-
-[Service]
-ExecStart=/usr/local/bin/forgust-runner run
-Restart=on-failure
-TimeoutStopSec=3600
-KillMode=mixed
-
-[Install]
-WantedBy=multi-user.target
-UNIT
-sudo systemctl enable --now forgust-runner
 ```
 
-Without Docker on the host (no `[docker] host`, no `DOCKER_HOST`, no
-`/var/run/docker.sock`), the runner says so when it starts and runs its
-shell executor alone: it takes only jobs without an image (`[docker] slots
-= 0` makes that the plan). An engine that is configured but doesn't
-answer still stops it. Give the runner the tags its jobs ask for
-(`runs-on: [bench]`) in its settings.
-
-JavaScript actions need the runner's Node, which the binaries don't carry
-(without it they fail, saying so; everything else runs). Its image has it,
-where a host's runner looks for it next to its binary:
-
-```sh
-id=$(docker create ghcr.io/forgust-dev/forgust-runner:$v)
-sudo mkdir -p /usr/local/lib/forgust-runner
-sudo docker cp $id:/usr/local/lib/forgust-runner/node /usr/local/lib/forgust-runner/node
-docker rm $id
-```
+and have the machine's own services run `forgust-runner run` as root, and
+[stop it](#stopping) with SIGTERM. Without Docker on the host (no
+`[docker] host`, no `DOCKER_HOST`, no `/var/run/docker.sock`), the runner
+says so when it starts and runs its shell executor alone: it takes only jobs
+without an image (`[docker] slots = 0`, as `install` writes, makes that the
+plan). An engine that is configured but doesn't answer still stops it.
