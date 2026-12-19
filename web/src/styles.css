@@ -3354,6 +3354,10 @@ kbd {
     gap: 6px;
   }
 }
+/* a page's, between its title and what it is at */
+.page > .steps {
+  margin: 4px 0;
+}
 /* the row just added to a list: highlighted as it comes, then back to itself in a second */
 @keyframes just-added {
   0%,
@@ -9173,6 +9177,14 @@ a.label-chip:hover {
 .page.import-page {
   max-width: 800px;
 }
+/* the projects to choose take all of it: their names and where they land are read whole */
+.settings-section:has(.import-choose) {
+  grid-template-columns: minmax(0, 1fr);
+}
+.import-name {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
 .import-card {
   padding: 20px 22px;
   border: 1px solid var(--border);
@@ -9189,8 +9201,18 @@ a.label-chip:hover {
   background: var(--bg-subtle);
   font-size: 13.5px;
 }
+.import-connected > svg {
+  flex: none;
+}
 .import-pick > .item {
+  flex-wrap: wrap;
   cursor: pointer;
+}
+.import-pick > .item > .grow {
+  flex-basis: 240px;
+}
+.import-pick .import-target {
+  margin-left: auto;
 }
 .import-pick input[type="checkbox"],
 .import-project > input[type="checkbox"] {
@@ -9200,14 +9222,39 @@ a.label-chip:hover {
   align-self: flex-start;
   margin-top: 4px;
 }
+/* where it lands: an arrow, the group's path, then its own in a field as wide as it is (where
+   the browser can), on a line of its own when they do not fit on one */
 .import-target {
   display: inline-flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 4px;
+  max-width: 100%;
+}
+.import-under {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 4px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+/* on its first line */
+.import-under > svg {
+  position: relative;
+  top: 2px;
   flex: none;
 }
+.import-under > a {
+  color: inherit;
+}
+.import-target input,
+input.import-path {
+  field-sizing: content;
+  width: auto;
+  min-width: 200px;
+  max-width: 100%;
+}
 .import-target input {
-  width: 200px;
   height: 28px;
   font-size: 12.5px;
 }
@@ -9243,8 +9290,12 @@ a.label-chip:hover {
   border-radius: var(--radius-lg);
   background: var(--warn-soft);
 }
+.import-retry > .grow {
+  flex-basis: 220px;
+}
 .import-retry input {
-  width: 220px;
+  flex: 1 1 200px;
+  max-width: 260px;
   height: 30px;
 }
 .ic-warn {
@@ -9318,17 +9369,21 @@ a.item.import-row {
 a.item.import-row:hover {
   text-decoration: none;
 }
-@media (max-width: 760px) {
-  .import-target input {
-    width: 140px;
-  }
-  /* the path goes under the project's name, which keeps the width */
-  .import-pick > .item {
-    flex-wrap: wrap;
+/* on a phone, where it lands has a line of its own, under the project's name */
+@media (max-width: 600px) {
+  .import-target {
+    flex: 1 1 100%;
   }
   .import-pick .import-target {
-    flex-basis: 100%;
     padding-left: 26px;
+  }
+  .import-target input {
+    flex: 1 1 160px;
+    min-width: 0;
+  }
+  .import-retry input {
+    flex-basis: 100%;
+    max-width: none;
   }
 }
 
