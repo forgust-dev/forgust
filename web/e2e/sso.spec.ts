@@ -58,11 +58,20 @@ test("SSO: with password and passkey sign-in off, the sign-in page offers the pr
 
   const guest = await (await browser.newContext({ storageState: { cookies: [], origins: [] } })).newPage();
   await guest.route("**/api/v1/auth/providers", (route) => route.fulfill({ json: corp }));
-  await guest.route("**/api/v1/setup", (route) =>
-    route.fulfill({ json: { needs_setup: false, email_enabled: true, webauthn: true, version: null, first_admin_providers: [], local_sign_in: false } }),
-  );
+  // a slow answer: no password field meanwhile, whose password manager menu would stay
+  // over the provider's button
+  await guest.route("**/api/v1/setup", async (route) => {
+    await new Promise((r) => setTimeout(r, 500));
+    await route.fulfill({ json: { needs_setup: false, email_enabled: true, webauthn: true, version: null, first_admin_providers: [], local_sign_in: false } });
+  });
+  await guest.addInitScript(() => {
+    new MutationObserver(() => {
+      if (document.querySelector("input[type=password], input[autocomplete=username]")) (window as unknown as { sawPassword: boolean }).sawPassword = true;
+    }).observe(document, { childList: true, subtree: true });
+  });
   await guest.goto("/login");
   await expect(guest.getByRole("link", { name: "Continue with Corp" })).toHaveClass(/primary/);
+  expect(await guest.evaluate(() => (window as unknown as { sawPassword?: boolean }).sawPassword ?? false)).toBe(false);
   await expect(guest.getByLabel("Username or email")).toHaveCount(0);
   await expect(guest.getByLabel("Password")).toHaveCount(0);
   await expect(guest.getByRole("button", { name: "Sign in with a passkey" })).toHaveCount(0);

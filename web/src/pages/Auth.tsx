@@ -89,6 +89,9 @@ export function Login() {
   const setup = useSetup();
   // off: the providers alone (a second factor still asked after them)
   const local = useLocalSignIn();
+  // which ways in, once the server says: password fields shown, then taken away for
+  // a provider's button, leave a password manager's menu over that button
+  const known = !setup.isPending;
   const passkeys = local && !!setup.data?.webauthn && webauthnSupported();
 
   // back to the password: another account, or a challenge that expired
@@ -247,7 +250,7 @@ export function Login() {
               </button>
             )}
           </>
-        ) : !local ? (
+        ) : !known ? null : !local ? (
           // the providers alone: their buttons below; none configured, a way back
           !providers.data?.length &&
           providers.isSuccess && (
@@ -271,7 +274,7 @@ export function Login() {
             </div>
           </>
         )}
-        {(challenge ? codeField : local) && (
+        {(challenge ? codeField : known && local) && (
           <button className="btn primary auth-submit" aria-busy={busy} disabled={busy}>
             {challenge ? "Verify" : "Sign in"}
           </button>
@@ -281,7 +284,7 @@ export function Login() {
             Use another account
           </button>
         )}
-        {!challenge && (passkeys || !!providers.data?.length) && (
+        {!challenge && known && (passkeys || !!providers.data?.length) && (
           <>
             {local && (
               <div className="auth-or">
