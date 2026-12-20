@@ -1,0 +1,10 @@
+# Vulnerabilities the release's scan lets through, each with why and until when.
+# An entry stops applying on its `expired_at`: the scan fails again then, if the
+# fix still isn't in the image.
+vulnerabilities:
+  # busybox's wget, resuming an FTP download: assay's image never runs wget. Fixed
+  # in 1.38.0-r12, built for x86_64 but not yet for aarch64 on Alpine 3.25 (the
+  # arm64 assay image); any build after Alpine's aarch64 builder catches up has it.
+  - id: CVE-2026-124747
+    statement: "busybox wget FTP resume, unused in the assay image; fix not yet built for aarch64 on Alpine 3.25"
+    expired_at: 2027-01-03

@@ -178,10 +178,18 @@ jobs:
         image: [forgust, forgust-reviewer, forgust-assay, forgust-runner]
     runs-on: ubuntu-latest
     permissions:
+      contents: read
       packages: read
     env:
       IMAGE: ${{ format('ghcr.io/{0}/{1}', github.repository_owner, matrix.image) }}
     steps:
+      # the vulnerabilities let through, each with its reason and end date
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          sparse-checkout: .trivyignore.yaml
+          sparse-checkout-cone-mode: false
+          persist-credentials: false
+
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           path: /tmp/digests
@@ -197,8 +205,9 @@ jobs:
       - name: Scan for vulnerabilities
         working-directory: /tmp/digests
         run: |
-          docker run --rm -e DOCKER_CONFIG=/docker -v "$HOME/.docker/config.json:/docker/config.json:ro" "$TRIVY" image \
-            --image-src remote --platform "linux/$ARCH" --scanners vuln \
+          docker run --rm -e DOCKER_CONFIG=/docker -v "$HOME/.docker/config.json:/docker/config.json:ro" \
+            -v "$GITHUB_WORKSPACE/.trivyignore.yaml:/trivyignore.yaml:ro" "$TRIVY" image \
+            --image-src remote --platform "linux/$ARCH" --scanners vuln --ignorefile /trivyignore.yaml \
             --severity HIGH,CRITICAL --ignore-unfixed --exit-code 1 "$IMAGE@sha256:$(ls)"
         env:
           ARCH: ${{ matrix.arch }}
