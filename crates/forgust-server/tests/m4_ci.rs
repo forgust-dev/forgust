@@ -142,6 +142,16 @@ async fn jobs_end_to_end(pool: sqlx::PgPool) {
         .await
         .unwrap();
     assert_eq!(chunks, 0);
+    // an assistant reads what the job kept, over MCP
+    let token =
+        f.owner.ok_post("/api/v1/user/tokens", json!({ "name": "mcp", "scopes": ["api"] })).await["token"].as_str().unwrap().to_string();
+    let mcp = Mcp::new(&f.srv, Some(&token));
+    let listed = mcp.ok("list_job_artifacts", json!({ "project_id": f.project, "job_id": id })).await;
+    assert!(listed.contains("out.txt"), "{listed}");
+    let file = mcp.tool("get_job_artifact", json!({ "project_id": f.project, "job_id": id, "path": "out.txt" })).await;
+    assert_eq!(file["structuredContent"]["text"], "hello\n", "{file}");
+    let (err, _) = mcp.call("get_job_artifact", json!({ "project_id": f.project, "job_id": id, "path": "missing.txt" })).await;
+    assert!(err);
 
     // next: `test` (the gpu job needs a tagged runner), with build's artifacts
     let test = runner.next().await;
@@ -194,6 +204,17 @@ async fn jobs_end_to_end(pool: sqlx::PgPool) {
     assert_eq!(again.job.name, "test");
     assert_eq!(f.srv.state.storage.resolve(f.project, &pin).await.unwrap().as_deref(), Some(f.sha.as_str()));
     again.complete(&f.srv, &[], Outcome::Success).await;
+
+    // over MCP: the failed job runs again with the pipeline's retry, then the pipeline is canceled
+    let retried = mcp.tool("retry_pipeline", json!({ "project_id": f.project, "pipeline_iid": 1 })).await;
+    let status = retried["structuredContent"]["status"].as_str().unwrap();
+    assert!(["pending", "running"].contains(&status), "{retried}");
+    mcp.ok("cancel_pipeline", json!({ "project_id": f.project, "pipeline_iid": 1 })).await;
+    eventually("the pipeline canceled", std::time::Duration::from_secs(10), || async {
+        let p = mcp.tool("get_pipeline", json!({ "project_id": f.project, "pipeline_iid": 1 })).await;
+        (p["structuredContent"]["status"] == "canceled").then_some(())
+    })
+    .await;
 }
 
 #[sqlx::test(migrator = "forgust_db::MIGRATOR")]
