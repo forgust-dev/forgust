@@ -127,8 +127,12 @@ async fn jobs_end_to_end(pool: sqlx::PgPool) {
     let clone2 = f.srv.work_dir("clone2");
     must(git(&clone2, &["init", "-q"]).await);
     assert!(!git(&clone2, &["ls-remote", &url]).await.ok, "job token still works after the job");
-    // the finished log moves to the blob store and still reads the same
+    // the finished log moves to the blob store and still reads the same, also for a
+    // reader that loaded the job before (its chunks are gone)
+    let before = forgust_db::ci::build(&f.srv.state.db, id).await.unwrap().unwrap();
     forgust_server::ci::trace::archive(&f.srv.state, id).await.unwrap();
+    let read = forgust_server::ci::trace::read(&f.srv.state, &before, 0, 1 << 20).await.unwrap();
+    assert!(String::from_utf8_lossy(&read).contains("hello world\n"), "{}", String::from_utf8_lossy(&read));
     let t = f.owner.ok_get(&format!("/api/v1/projects/{}/jobs/{id}/trace", f.project)).await;
     assert!(plain_log(t["content"].as_str().unwrap()).contains("hello world\n"), "{t}");
     assert_eq!(t["complete"], true);
