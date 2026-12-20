@@ -1050,7 +1050,7 @@ async fn run(c: &Caller, name: &str, a: &Value) -> R {
                 let all = v.as_array().cloned().unwrap_or_default();
                 let note = |n: &Value| {
                     json!({ "id": n["id"], "author": n["author_username"], "body": n["body"], "created_at": n["created_at"], "reply_to": n["parent_id"],
-                            "resolved": n["resolved"], "position": if n["new_path"].is_null() && n["old_path"].is_null() { Value::Null } else {
+                            "resolved": n["resolved_at"].is_string(), "position": if n["new_path"].is_null() && n["old_path"].is_null() { Value::Null } else {
                                 json!({ "new_path": n["new_path"], "new_line": n["new_line"], "old_path": n["old_path"], "old_line": n["old_line"] }) } })
                 };
                 if includes(a, "notes") {
