@@ -282,9 +282,10 @@ pub(crate) async fn add_version(
 }
 
 /// After a push (worker): new versions for MRs whose source branch moved.
-/// Safe to repeat and to run late: the version is for the branch as it is now
-/// (an older push's job never makes an older head the latest version), and
-/// `add_version` skips one that is already the latest.
+/// Safe to repeat and to run late: the version is for the branch as it is now,
+/// read once the merge request is known (a head read before it was opened may
+/// be older than its first version), and `add_version` skips one that is
+/// already the latest.
 pub async fn on_push(state: &AppState, project_id: i64, updates: &[RefUpdate]) -> anyhow::Result<()> {
     let mut project: Option<forgust_db::projects::Project> = None;
     for u in updates {
@@ -292,7 +293,9 @@ pub async fn on_push(state: &AppState, project_id: i64, updates: &[RefUpdate]) -
         if u.is_delete() {
             continue;
         }
-        let Some(head) = branch_head(state, project_id, branch).await? else { continue };
+        if branch_head(state, project_id, branch).await?.is_none() {
+            continue;
+        }
         // stacked layers above this branch: their map shows whether they need a rebase
         for above in mrdb::open_with_target(&state.db, project_id, branch).await? {
             if above.stack_id.is_some() {
@@ -303,7 +306,7 @@ pub async fn on_push(state: &AppState, project_id: i64, updates: &[RefUpdate]) -
             // one merge request that cannot follow (a force push of commits with
             // no history in common with its target) leaves the others, and the
             // push's merge trains, pipelines and webhooks, to go on
-            if let Err(e) = follow_push(state, project_id, &mr, &head, &mut project).await {
+            if let Err(e) = follow_push(state, project_id, &mr, &mut project).await {
                 tracing::warn!(project_id, mr = mr.id, error = %e, "merge request not updated after a push");
             }
         }
@@ -311,14 +314,15 @@ pub async fn on_push(state: &AppState, project_id: i64, updates: &[RefUpdate]) -
     Ok(())
 }
 
-/// [`on_push`] for one open merge request whose source branch is now at `head`.
+/// [`on_push`] for one open merge request whose source branch moved.
 async fn follow_push(
     state: &AppState,
     project_id: i64,
     mr: &MergeRequest,
-    head: &str,
     project: &mut Option<forgust_db::projects::Project>,
 ) -> anyhow::Result<()> {
+    let Some(head) = branch_head(state, project_id, &mr.source_branch).await? else { return Ok(()) };
+    let head = head.as_str();
     let Some(start) = branch_head(state, project_id, &mr.target_branch).await? else { return Ok(()) };
     // rebased onto the branch below by hand: its own commits start there now
     if mr.stack_id.is_some()
