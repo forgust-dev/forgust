@@ -44,6 +44,7 @@ import {
   Webhook,
   Workflow,
   Milestone,
+  Bot,
 } from "lucide-react";
 import { refLink, type S, filesLink } from "../api/client";
 import type { PrefetchTarget } from "../prefetch";
@@ -300,6 +301,7 @@ export const PROFILE_ICONS: Record<ProfilePath, ReactNode> = {
   keys: <KeyRound size={16} />,
   gpg_keys: <FileKey size={16} />,
   tokens: <Ticket size={16} />,
+  assistants: <Bot size={16} />,
   security: <LockKeyhole size={16} />,
   sessions: <MonitorSmartphone size={16} />,
   notifications: <Bell size={16} />,
@@ -313,6 +315,7 @@ const AREA_WORDS: Record<string, string> = {
   "/admin/audit": "events",
   "/profile": "name picture",
   "/profile/tokens": "personal api",
+  "/profile/assistants": "mcp ai agents claude codex copilot llm connected",
   "/profile/security": "two-factor passkeys security keys webauthn",
   "/profile/sessions": "devices browsers sign out signed in",
   "/profile/notifications": "email",

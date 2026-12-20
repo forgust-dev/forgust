@@ -1,5 +1,5 @@
 import { useMemo, useState, type FormEvent, type ReactNode } from "react";
-import { Route, Routes, useLocation, useSearchParams } from "react-router-dom";
+import { Link, Route, Routes, useLocation, useSearchParams } from "react-router-dom";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api, enc, timeAgo, timeUntil, type S } from "../api/client";
 import { useSession } from "../session";
@@ -17,6 +17,7 @@ import { useFileIcons } from "../components/FileIcon";
 import { MySessions } from "../components/Sessions";
 import { cancelled, createCredential, webauthnSupported } from "../api/webauthn";
 import { profilePage } from "./profilePages";
+import { Assistants } from "./Assistants";
 import { useTopOnSwitch } from "../shell/scroll";
 import { usePageTitle } from "../shell/title";
 import { useLocalSignIn } from "../prefetch";
@@ -65,6 +66,7 @@ export function Profile() {
         <Route path="keys" element={<SshKeys />} />
         <Route path="gpg_keys" element={<GpgKeys />} />
         <Route path="tokens" element={<Tokens />} />
+        <Route path="assistants" element={<Assistants />} />
         <Route path="security" element={<Security />} />
         <Route path="sessions" element={<Sessions />} />
         <Route path="notifications" element={<NotificationDefaults />} />
@@ -402,9 +404,8 @@ function Tokens() {
                 options={["api", "read_api", "read_user", "read_repository", "write_repository", "mcp", ...(me?.is_admin ? ["admin_mode"] : [])]}
               />
               <p className="muted small" style={{ margin: 0 }}>
-                Use the token as your password for git over HTTPS once two-factor authentication is on. For an AI assistant, connect it to{" "}
-                <code>{`${location.origin}/api/v4/mcp`}</code> with a <code>mcp</code> token (read-only) or an <code>api</code> one (it can change things too), or
-                let it sign in through the browser.
+                Use the token as your password for git over HTTPS once two-factor authentication is on. For an AI assistant, a <code>mcp</code> token reads,
+                an <code>api</code> one changes things too: <Link to="/profile/assistants">AI assistants</Link> shows how to connect one.
               </p>
               <FormActions label="Create token" disabled={!name.trim()} busy={create.isPending} onCancel={close} />
             </form>
