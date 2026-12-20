@@ -1,0 +1,20 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "WITH new AS (\n               INSERT INTO mcp_calls (token_id, tool, project_id, target, write, ok) VALUES ($1, $2, $3, $4, $5, $6) RETURNING id\n           )\n           DELETE FROM mcp_calls c\n            WHERE c.token_id = $1 AND (SELECT id FROM new) % 10 = 0\n              AND c.id <= (SELECT id FROM mcp_calls WHERE token_id = $1 ORDER BY id DESC OFFSET $7::bigint - 1 LIMIT 1)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Int8",
+        "Text",
+        "Int8",
+        "Text",
+        "Bool",
+        "Bool",
+        "Int8"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "9c19ebad1b537400ac79bde1e4c6f6ee5873485ce65f6fe3c74f028c55e2b422"
+}

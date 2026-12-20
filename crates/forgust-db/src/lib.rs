@@ -26,6 +26,7 @@ pub mod lfs;
 pub mod lfs_locks;
 pub mod links;
 pub mod maintenance;
+pub mod mcp;
 pub mod members;
 pub mod merge_requests;
 pub mod merge_trains;

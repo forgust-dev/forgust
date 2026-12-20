@@ -50,7 +50,41 @@ test("MCP sign-in: the consent page", async ({ page }) => {
   // the person sees it with their tokens
   await page.goto("/profile/tokens");
   await expect(page.locator(".item", { hasText: "MCP: E2E Assistant" }).first()).toContainText("used by an AI assistant");
-  // tidy: revoke it
-  page.on("dialog", (d) => d.accept());
-  await page.locator(".item", { hasText: "MCP: E2E Assistant" }).first().getByRole("button", { name: "Revoke" }).click();
+
+  // and among their assistants: what it said it is, how it signed in, what it did
+  const mcp = (body: object) => page.request.post("/api/v4/mcp", { headers: { authorization: `Bearer ${token.access_token}` }, data: { jsonrpc: "2.0", id: 2, ...body } });
+  await mcp({ method: "initialize", params: { protocolVersion: "2025-06-18", capabilities: {}, clientInfo: { name: "e2e", title: "E2E Assistant", version: "1.0" } } });
+  await mcp({ method: "tools/call", params: { name: "get_mcp_server_version", arguments: {} } });
+  await page.goto("/profile/assistants");
+  const row = page.locator(".mcp-agent", { hasText: "E2E Assistant 1.0" });
+  await expect(row).toContainText("signed in through the browser");
+  await expect(row.locator(".badge", { hasText: "read-only" })).toBeVisible();
+  await expect(row.locator(".mcp-calls")).toContainText("get_mcp_server_version");
+  // its page: its calls by day, filtered
+  await row.getByRole("link", { name: "All its activity" }).click();
+  await expect(page.getByRole("heading", { name: /^E2E Assistant 1\.0/ })).toBeVisible();
+  await expect(page.locator(".mcp-calls")).toContainText("get_mcp_server_version");
+  await page.getByRole("radio", { name: "Failed" }).click();
+  await expect(page.getByText("None among the calls loaded.")).toBeVisible();
+  await page.goto("/profile/assistants");
+  // disconnecting it revokes its token: it calls no more
+  await row.getByRole("button", { name: "Disconnect" }).click();
+  await expect(row).toHaveCount(0);
+  expect((await mcp({ method: "tools/list" })).status()).toBe(401);
+});
+
+test("MCP setup: each assistant's command, signing in or with a token", async ({ page }) => {
+  await page.goto("/profile/assistants");
+  const url = new URL("/api/v4/mcp", page.url()).toString();
+  const box = page.locator(".commands");
+  await expect(box).toContainText(`claude mcp add --transport http forgust ${url}`);
+  await expect(page.getByText("run /mcp and choose forgust")).toBeVisible();
+  await expect(page.getByText("MCP server address", { exact: true })).toBeVisible();
+  await expect(page.getByText("Command", { exact: true })).toBeVisible();
+  await page.getByRole("group", { name: "Assistant" }).getByLabel("Assistant").click();
+  await page.getByRole("option", { name: "Codex CLI" }).click();
+  await expect(box).toContainText(`codex mcp add forgust --url ${url}`);
+  await page.getByRole("radio", { name: "With a token" }).click();
+  await expect(box).toContainText('bearer_token_env_var = "FORGUST_TOKEN"');
+  await expect(page.getByRole("link", { name: "Access tokens" }).last()).toHaveAttribute("href", "/profile/tokens");
 });

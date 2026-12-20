@@ -483,6 +483,108 @@ pub async fn list_tokens(State(state): State<AppState>, SignedIn(u, _): SignedIn
     Ok(Json(forgust_db::tokens::list_pats(&state.db, u.id).await?))
 }
 
+/// An AI assistant connected over MCP, with its last calls.
+#[derive(Serialize, utoipa::ToSchema)]
+pub struct McpAgentActivity {
+    pub agent: forgust_db::mcp::McpAgent,
+    /// It called in the last two minutes.
+    pub active: bool,
+    /// Its last calls, the most recent first.
+    pub calls: Vec<forgust_db::mcp::McpCall>,
+}
+
+/// Your AI assistants over MCP, and whether the server takes them.
+#[derive(Serialize, utoipa::ToSchema)]
+pub struct McpAgents {
+    /// The MCP server is on (administrators can turn it off).
+    pub enabled: bool,
+    pub agents: Vec<McpAgentActivity>,
+}
+
+/// The AI assistants your tokens connect over MCP (live tokens only), the most
+/// recent first: which client each is, whether it is at work now, and its last
+/// 3 calls (the tool, the project and what it was about; never the arguments;
+/// the rest on `/user/mcp_agents/{id}`).
+/// Revoking the token (`DELETE /user/tokens/{id}`) disconnects one.
+#[utoipa::path(get, path = "/api/v1/user/mcp_agents", responses((status = 200, body = McpAgents)), tag = "user")]
+pub async fn mcp_agents(State(state): State<AppState>, SignedIn(u, p): SignedIn) -> ApiResult<Json<McpAgents>> {
+    let enabled = forgust_db::settings::get(&state.db).await?.mcp_enabled;
+    let agents = forgust_db::mcp::agents(&state.db, u.id).await?;
+    let ids: Vec<i64> = agents.iter().map(|a| a.id).collect();
+    let mut calls = forgust_db::mcp::recent_calls(&state.db, &ids, MCP_CALLS_LISTED).await?;
+    nameless_if_unseen(&state, &p, &mut calls).await;
+    let agents = agents
+        .into_iter()
+        .map(|agent| {
+            let mine: Vec<_> = calls.extract_if(.., |c| c.token_id == agent.id).collect();
+            activity(agent, mine)
+        })
+        .collect();
+    Ok(Json(McpAgents { enabled, agents }))
+}
+
+/// Calls each assistant shows in the list; its page shows them all.
+const MCP_CALLS_LISTED: i64 = 3;
+/// Calls per page of an assistant's history.
+const MCP_CALLS_PAGE: i64 = 100;
+
+fn activity(agent: forgust_db::mcp::McpAgent, calls: Vec<forgust_db::mcp::McpCall>) -> McpAgentActivity {
+    let active = chrono::Utc::now() - agent.last_used_at < chrono::Duration::minutes(2);
+    McpAgentActivity { agent, active, calls }
+}
+
+/// The path of a project the user may still see; one they lost access to stays nameless.
+async fn nameless_if_unseen(state: &AppState, p: &crate::auth::Principal, calls: &mut [forgust_db::mcp::McpCall]) {
+    let mut visible = std::collections::HashMap::new();
+    for call in calls {
+        let Some(id) = call.project_id else { continue };
+        let ok = match visible.get(&id) {
+            Some(ok) => *ok,
+            None => {
+                let ok = super::project_for(state, p, &id.to_string(), crate::auth::authz::ProjectAction::Read).await.is_ok();
+                *visible.entry(id).or_insert(ok)
+            }
+        };
+        if !ok {
+            call.project = None;
+        }
+    }
+}
+
+#[derive(Deserialize, utoipa::IntoParams)]
+pub struct CallsQuery {
+    /// The `next` of the page before: the calls older than it.
+    before: Option<i64>,
+}
+
+/// One AI assistant and its calls: a page of them, the most recent first.
+#[derive(Serialize, utoipa::ToSchema)]
+pub struct McpAgentCalls {
+    #[serde(flatten)]
+    pub activity: McpAgentActivity,
+    /// Pass as `before` for the next page; none after the last.
+    pub next: Option<i64>,
+}
+
+/// One of your AI assistants over MCP and its calls of the last 7 days, the most
+/// recent first, 100 a page (`before`: the page's `next`).
+#[utoipa::path(get, path = "/api/v1/user/mcp_agents/{id}", params(("id" = i64, Path), CallsQuery), responses((status = 200, body = McpAgentCalls)), tag = "user")]
+pub async fn mcp_agent(
+    State(state): State<AppState>,
+    SignedIn(u, p): SignedIn,
+    Path(id): Path<i64>,
+    Query(q): Query<CallsQuery>,
+) -> ApiResult<Json<McpAgentCalls>> {
+    let agent = forgust_db::mcp::agents(&state.db, u.id).await?.into_iter().find(|a| a.id == id).ok_or(ApiError::NotFound)?;
+    let mut calls = forgust_db::mcp::calls_page(&state.db, id, q.before, MCP_CALLS_PAGE + 1).await?;
+    let next = (calls.len() as i64 > MCP_CALLS_PAGE).then(|| {
+        calls.truncate(MCP_CALLS_PAGE as usize);
+        calls.last().map(|c| c.id)
+    });
+    nameless_if_unseen(&state, &p, &mut calls).await;
+    Ok(Json(McpAgentCalls { activity: activity(agent, calls), next: next.flatten() }))
+}
+
 /// A personal access token describing itself: what its holder may want to
 /// check (the owner's list says more: archive dates, OAuth refresh).
 #[derive(Serialize, utoipa::ToSchema)]

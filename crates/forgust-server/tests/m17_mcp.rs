@@ -11,6 +11,17 @@ use sha2::{Digest, Sha256};
 
 const REPO: &str = "acme/platform/api";
 
+/// The user's MCP assistant named `name`, once its list shows a `tool` call (calls are kept after answering).
+async fn agent_with(c: &Client, name: &str, tool: &str) -> Value {
+    eventually(&format!("{name}'s {tool} listed"), std::time::Duration::from_secs(10), || async {
+        let list = c.ok_get("/api/v1/user/mcp_agents").await;
+        assert_eq!(list["enabled"], true);
+        let a = list["agents"].as_array().unwrap().iter().find(|a| a["agent"]["name"] == name)?.clone();
+        a["calls"].as_array().unwrap().iter().any(|x| x["tool"] == tool).then_some(a)
+    })
+    .await
+}
+
 async fn token(c: &Client, name: &str, scopes: &[&str]) -> String {
     c.ok_post("/api/v1/user/tokens", json!({ "name": name, "scopes": scopes })).await["token"].as_str().unwrap().to_string()
 }
@@ -207,6 +218,52 @@ async fn tools_act_as_the_token_user(pool: sqlx::PgPool) {
     let list = owner.ok_get("/api/v1/user/tokens").await;
     let used = |name: &str| list.as_array().unwrap().iter().find(|t| t["name"] == name).unwrap()["mcp_used_at"].is_string();
     assert!(used("read") && used("write"));
+
+    // and which assistant each is, what it did: the tool, the project and the target, never the text
+    write.rpc("initialize", json!({ "protocolVersion": "2025-06-18", "capabilities": {}, "clientInfo": { "name": "claude-code", "title": "Claude Code", "version": "2.1.3" } })).await;
+    let w = agent_with(&owner, "write", "save_note").await;
+    assert_eq!(w["agent"]["client"], "Claude Code 2.1.3", "{w}");
+    assert_eq!(w["active"], true);
+    assert_eq!(w["agent"]["oauth"], false);
+    let note = w["calls"].as_array().unwrap().iter().find(|x| x["tool"] == "save_note").unwrap();
+    assert_eq!(
+        (&note["project"], &note["target"], &note["write"], &note["ok"]),
+        (&json!(REPO), &json!("!1 src/main.rs"), &json!(true), &json!(true)),
+        "{note}"
+    );
+    assert!(!w.to_string().contains("why?"), "a call's text stays out of the list: {w}");
+    // its page: all its calls, the most recent first; nobody else's assistant
+    let page = owner.ok_get(&format!("/api/v1/user/mcp_agents/{}", w["agent"]["id"])).await;
+    let tools: Vec<&str> = page["calls"].as_array().unwrap().iter().map(|c| c["tool"].as_str().unwrap()).collect();
+    assert_eq!(tools.first(), Some(&"save_note"), "{page}");
+    assert!(tools.contains(&"create_issue") && page["next"].is_null(), "{page}");
+    assert_eq!(guest.get(&format!("/api/v1/user/mcp_agents/{}", w["agent"]["id"])).await.0, 404);
+    // a refused call is listed as failed; the guest's list is theirs alone
+    let g = agent_with(&guest, "g", "get_repository_file").await;
+    let refused = g["calls"].as_array().unwrap().iter().find(|x| x["tool"] == "get_repository_file").unwrap();
+    assert_eq!((&refused["ok"], &refused["target"]), (&json!(false), &json!("README.md")), "{refused}");
+    assert!(owner.ok_get("/api/v1/user/mcp_agents").await["agents"].as_array().unwrap().iter().all(|a| a["agent"]["name"] != "g"));
+    // a project the guest can no longer see: their list no longer names it
+    let listed = g["calls"].as_array().unwrap().iter().find(|x| x["tool"] == "list_issues").unwrap();
+    assert_eq!(listed["project"], json!(REPO), "{listed}");
+    let gus = srv.user_id("gus").await;
+    assert_eq!(owner.delete(&format!("/api/v1/projects/{p}/members/{gus}")).await.0, 200);
+    let after = guest.ok_get("/api/v1/user/mcp_agents").await;
+    let calls = after["agents"].as_array().unwrap().iter().find(|a| a["agent"]["name"] == "g").unwrap()["calls"].clone();
+    assert!(calls.as_array().unwrap().iter().all(|x| x["project"].is_null()), "{calls}");
+    // a revoked token's assistant leaves the list
+    let id = w["agent"]["id"].as_i64().unwrap();
+    assert_eq!(owner.delete(&format!("/api/v1/user/tokens/{id}")).await.0, 200);
+    assert!(owner.ok_get("/api/v1/user/mcp_agents").await["agents"].as_array().unwrap().iter().all(|a| a["agent"]["id"] != id));
+
+    // administrators set how many calls are kept per assistant
+    let kept = admin.ok_get("/api/v1/admin/settings").await;
+    assert_eq!(kept["mcp_calls_kept"], 1000);
+    let mut body = kept.clone();
+    body["mcp_calls_kept"] = json!(5);
+    assert_eq!(admin.put("/api/v1/admin/settings", body.clone()).await.0, 400);
+    body["mcp_calls_kept"] = json!(20);
+    assert_eq!(admin.ok_put("/api/v1/admin/settings", body).await["mcp_calls_kept"], 20);
 
     // administrators can turn it off
     let mut settings = admin.ok_get("/api/v1/admin/settings").await;
