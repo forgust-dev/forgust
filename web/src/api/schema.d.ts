@@ -11454,7 +11454,7 @@ export interface components {
             trivy_db_source: string;
             /**
              * @description Dependencies, containers, infrastructure as code: Trivy (Apache-2.0).
-             * @default aquasec/trivy:0.57.1
+             * @default aquasec/trivy:0.76.2
              */
             trivy_image: string;
             /** @default ghcr.io/aquasecurity/trivy-java-db:1 */

@@ -74,7 +74,7 @@ impl Default for SecurityScanningConfig {
             enabled: true,
             sast_image: "registry.gitlab.com/security-products/semgrep:5".into(),
             secrets_image: "registry.gitlab.com/security-products/secrets:6".into(),
-            trivy_image: "aquasec/trivy:0.57.1".into(),
+            trivy_image: "aquasec/trivy:0.76.2".into(),
             tags: Vec::new(),
             max_concurrent: 2,
             timeout_secs: 3600,
