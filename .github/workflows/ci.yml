@@ -257,7 +257,7 @@ jobs:
           pull() { for i in 1 2 3 4; do docker pull -q "$1" && return; sleep 15; done; return 1; }
           pull registry.gitlab.com/security-products/semgrep:5
           pull registry.gitlab.com/security-products/secrets:6
-          pull aquasec/trivy:0.57.1
+          pull aquasec/trivy:0.76.2
           cargo test -p forgust-server --test m16_security real_scanners -- --nocapture
 
   deny:

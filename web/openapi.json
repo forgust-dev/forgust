@@ -25597,7 +25597,7 @@
           "trivy_image": {
             "type": "string",
             "description": "Dependencies, containers, infrastructure as code: Trivy (Apache-2.0).",
-            "default": "aquasec/trivy:0.57.1"
+            "default": "aquasec/trivy:0.76.2"
           },
           "trivy_java_db_source": {
             "type": "string",
