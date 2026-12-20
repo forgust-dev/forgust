@@ -195,6 +195,56 @@ async fn tools_act_as_the_token_user(pool: sqlx::PgPool) {
     let r = read.rpc("resources/read", json!({ "uri": format!("forgust://projects/{p}/merge_requests/1/diff") })).await;
     assert!(r["contents"][0]["text"].as_str().unwrap().contains("+++ b/src/main.rs"), "{r}");
 
+    // the user's work, the project's health, planning, releases
+    let work = read.ok("get_my_work", json!({})).await;
+    assert!(work.contains("Crash on start-up"), "the issue assigned to Olivia: {work}");
+    read.ok("get_project_attention", json!({ "project_id": p })).await;
+    write.ok("create_label", json!({ "project_id": p, "name": "docs", "color": "#428bca" })).await;
+    let m = write.tool("save_milestone", json!({ "project_id": p, "title": "v1", "due_date": "2027-03-01" })).await;
+    let mid = m["structuredContent"]["id"].as_i64().unwrap_or_else(|| panic!("{m}"));
+    assert!(read.ok("list_milestones", json!({ "project_id": p })).await.contains("\"v1\""));
+    write.ok("save_milestone", json!({ "project_id": p, "milestone_id": mid, "state_event": "close" })).await;
+    assert!(read.ok("get_milestone", json!({ "project_id": p, "milestone_id": mid })).await.contains("closed"));
+    write.ok("create_tag", json!({ "project_id": p, "tag_name": "v0.1.0", "ref": "main" })).await;
+    write.ok("create_release", json!({ "project_id": p, "tag_name": "v0.1.0", "name": "First", "description": "- hello" })).await;
+    assert!(read.ok("get_release", json!({ "project_id": p, "tag": "v0.1.0" })).await.contains("First"));
+    let (err, _) = read.call("create_tag", json!({ "project_id": p, "tag_name": "v0.2.0", "ref": "main" })).await;
+    assert!(err, "a read token tags nothing");
+    let (err, _) = read.call("get_vulnerability", json!({ "project_id": p, "finding_id": 999 })).await;
+    assert!(err, "no such finding");
+
+    // code navigation answers from the project's index (empty, but no error, without one)
+    read.ok("find_definitions", json!({ "project_id": p, "path": "src/main.rs", "line": 2, "column": 5 })).await;
+    read.ok("find_references", json!({ "project_id": p, "path": "src/main.rs", "line": 1, "column": 4 })).await;
+
+    // the thread resolved, the reviewer's signals read, labels set, closed and reopened, rebased, merged
+    let disc: Value = {
+        let t = read.ok("get_merge_request", json!({ "project_id": p, "merge_request_iid": 1, "include": ["discussions"] })).await;
+        serde_json::from_str(t.split("<forgust-data>").nth(1).unwrap().split("</forgust-data>").next().unwrap()).unwrap()
+    };
+    let note_id = disc["discussions"][0]["id"].as_i64().unwrap();
+    write.ok("resolve_discussion", json!({ "project_id": p, "merge_request_iid": 1, "note_id": note_id })).await;
+    let mr = read
+        .tool(
+            "get_merge_request",
+            json!({ "project_id": p, "merge_request_iid": 1, "include": ["discussions", "coverage", "security", "code_owners"] }),
+        )
+        .await;
+    let mr = &mr["structuredContent"];
+    assert_eq!(mr["discussions"][0]["resolved"], true, "{mr}");
+    assert!(mr.get("coverage").is_some() && mr.get("security").is_some() && mr.get("code_owners").is_some(), "{mr}");
+    owner.ok_post(&format!("/api/v1/projects/{p}/labels"), json!({ "name": "bug", "color": "#d9534f" })).await;
+    let t = write.ok("save_merge_request", json!({ "project_id": p, "merge_request_iid": 1, "labels": ["bug"] })).await;
+    assert!(t.contains("\"bug\""), "{t}");
+    let t = write.ok("save_merge_request", json!({ "project_id": p, "merge_request_iid": 1, "state_event": "close" })).await;
+    assert!(t.contains("\"state\": \"closed\""), "{t}");
+    write.ok("save_merge_request", json!({ "project_id": p, "merge_request_iid": 1, "state_event": "reopen" })).await;
+    let (err, t) = read.call("merge_merge_request", json!({ "project_id": p, "merge_request_iid": 1 })).await;
+    assert!(err, "a read token merges nothing: {t}");
+    write.ok("rebase_merge_request", json!({ "project_id": p, "merge_request_iid": 1 })).await;
+    let t = write.ok("merge_merge_request", json!({ "project_id": p, "merge_request_iid": 1, "method": "squash" })).await;
+    assert!(t.contains("\"state\": \"merged\""), "{t}");
+
     // a Guest reads issues, not code; a stranger sees nothing
     let g = Mcp::new(&srv, Some(&token(&guest, "g", &["mcp"]).await));
     assert!(!g.tools().await.contains(&"create_issue".to_string()), "mcp alone is read-only");
@@ -221,6 +271,7 @@ async fn tools_act_as_the_token_user(pool: sqlx::PgPool) {
 
     // and which assistant each is, what it did: the tool, the project and the target, never the text
     write.rpc("initialize", json!({ "protocolVersion": "2025-06-18", "capabilities": {}, "clientInfo": { "name": "claude-code", "title": "Claude Code", "version": "2.1.3" } })).await;
+    write.ok("save_note", json!({ "project_id": p, "issue_iid": 1, "body": "why?" })).await;
     let w = agent_with(&owner, "write", "save_note").await;
     assert_eq!(w["agent"]["client"], "Claude Code 2.1.3", "{w}");
     assert_eq!(w["active"], true);
@@ -228,7 +279,7 @@ async fn tools_act_as_the_token_user(pool: sqlx::PgPool) {
     let note = w["calls"].as_array().unwrap().iter().find(|x| x["tool"] == "save_note").unwrap();
     assert_eq!(
         (&note["project"], &note["target"], &note["write"], &note["ok"]),
-        (&json!(REPO), &json!("!1 src/main.rs"), &json!(true), &json!(true)),
+        (&json!(REPO), &json!("#1"), &json!(true), &json!(true)),
         "{note}"
     );
     assert!(!w.to_string().contains("why?"), "a call's text stays out of the list: {w}");

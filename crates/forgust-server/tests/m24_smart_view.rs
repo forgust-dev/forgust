@@ -1902,3 +1902,74 @@ async fn each_block_has_its_tests(pool: sqlx::PgPool) {
     let other = srv.user("mallory", false).await;
     assert_eq!(other.get(&base).await.0, 404);
 }
+
+#[sqlx::test(migrator = "forgust_db::MIGRATOR")]
+async fn assistants_read_the_smart_view_over_mcp(pool: sqlx::PgPool) {
+    let srv = TestServer::start(pool).await;
+    let owner = srv.user("olivia", false).await;
+    let (_org, _sub, p) = org_project(&owner).await;
+    let work = srv.work_dir("map-mcp");
+    must(git(&work, &["init", "-q", "-b", "main"]).await);
+    for (path, text) in [
+        ("Cargo.toml", "[workspace]\nmembers = [\"crates/*\"]\n"),
+        (
+            "crates/api/Cargo.toml",
+            "[package]\nname = \"api\"\ndescription = \"Serves the shop\"\n\n[dependencies]\ncore = { path = \"../core\" }\n",
+        ),
+        ("crates/api/src/main.rs", "fn main() {}\n"),
+        ("crates/core/Cargo.toml", "[package]\nname = \"core\"\n"),
+        ("crates/core/src/lib.rs", "\n"),
+    ] {
+        std::fs::create_dir_all(work.join(path).parent().unwrap()).unwrap();
+        std::fs::write(work.join(path), text).unwrap();
+    }
+    must(git(&work, &["add", "."]).await);
+    must(git(&work, &["commit", "-q", "-m", "first"]).await);
+    let url = srv.http_url("olivia", "acme/platform/api");
+    must(git(&work, &["push", "-q", &url, "main"]).await);
+    wait_jobs(&srv.state).await;
+    let token =
+        owner.ok_post("/api/v1/user/tokens", json!({ "name": "mcp", "scopes": ["mcp"] })).await["token"].as_str().unwrap().to_string();
+    let mcp = Mcp::new(&srv, Some(&token));
+    let structured = |r: Value| r["structuredContent"].clone();
+
+    // off: it says so, rather than an empty map
+    let off = structured(mcp.tool("get_smart_view", json!({ "project_id": p })).await);
+    assert_eq!((&off["enabled"], &off["map"]), (&json!(false), &Value::Null), "{off}");
+
+    owner.ok_put(&format!("/api/v1/projects/{p}/smart_view"), json!({ "enabled": true })).await;
+    wait_jobs(&srv.state).await;
+    // the map: its blocks with their folders and roles, and the links between them
+    let map = structured(mcp.tool("get_smart_view", json!({ "project_id": p })).await);
+    let api = map["map"]["blocks"].as_array().unwrap().iter().find(|b| b["id"] == "api").expect("the api block");
+    assert_eq!((&api["description"], &api["roots"][0]["path"]), (&json!("Serves the shop"), &json!("crates/api")), "{map}");
+    assert!(map["map"]["links"].as_array().unwrap().iter().any(|l| l["from"] == "api" && l["to"] == "core"), "{map}");
+    // a file's block
+    let block = structured(mcp.tool("get_block", json!({ "project_id": p, "path": "crates/api/src/main.rs" })).await);
+    assert_eq!(block["block"]["id"], "api", "{block}");
+
+    // a merge request's blocks
+    must(git(&work, &["checkout", "-q", "-b", "feature/hello"]).await);
+    std::fs::write(work.join("crates/api/src/main.rs"), "fn main() { println!(\"hello\"); }\n").unwrap();
+    must(git(&work, &["commit", "-q", "-am", "say hello"]).await);
+    must(git(&work, &["push", "-q", &url, "feature/hello"]).await);
+    owner.ok_post(&format!("/api/v1/projects/{p}/merge_requests"), json!({ "source_branch": "feature/hello", "title": "Say hello" })).await;
+    wait_jobs(&srv.state).await;
+    let touched = structured(mcp.tool("get_merge_request_blocks", json!({ "project_id": p, "merge_request_iid": 1 })).await);
+    assert_eq!(touched["blocks"][0]["block"]["id"], "api", "{touched}");
+    let at_mr = structured(mcp.tool("get_smart_view", json!({ "project_id": p, "merge_request_iid": 1 })).await);
+    let head = must(git(&work, &["rev-parse", "HEAD"]).await).trim().to_string();
+    assert_eq!(at_mr["map"]["commit"], head.as_str());
+
+    // no pipeline broke anything; CI and history answer for the project
+    let broken = structured(mcp.tool("get_broken_blocks", json!({ "project_id": p })).await);
+    assert!(broken["blocks"].as_array().is_some_and(|b| b.is_empty()), "{broken}");
+    mcp.ok("get_smart_view_ci", json!({ "project_id": p })).await;
+    mcp.ok("get_smart_view_history", json!({ "project_id": p })).await;
+
+    // a stranger's token reads none of it
+    let sam = srv.user("sam", false).await;
+    let theirs = sam.ok_post("/api/v1/user/tokens", json!({ "name": "s", "scopes": ["mcp"] })).await["token"].as_str().unwrap().to_string();
+    let (err, _) = Mcp::new(&srv, Some(&theirs)).call("get_smart_view", json!({ "project_id": p })).await;
+    assert!(err);
+}

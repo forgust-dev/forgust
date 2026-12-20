@@ -47,6 +47,13 @@ fn object(props: Value, required: &[&str]) -> Value {
 fn build_defs() -> Vec<Def> {
     let page = json!({ "type": "integer", "minimum": 1 });
     let r#ref = json!({ "type": "string", "description": "Branch, tag or commit (default: the default branch)" });
+    // a name in a file (code navigation); a pipeline by its number
+    let at_name = object(
+        json!({ "project_id": project(), "ref": r#ref.clone(), "path": { "type": "string", "description": "The file" },
+                "line": { "type": "integer", "minimum": 1 }, "column": { "type": "integer", "minimum": 1, "description": "On the name, from 1" } }),
+        &["project_id", "path", "line", "column"],
+    );
+    let a_pipeline = object(json!({ "project_id": project(), "pipeline_iid": { "type": "integer" } }), &["project_id", "pipeline_iid"]);
     vec![
         Def {
             name: "get_mcp_server_version",
@@ -152,10 +159,11 @@ fn build_defs() -> Vec<Def> {
         Def {
             name: "list_issues",
             title: "List issues",
-            description: "Issues (`state`: opened, closed or all), filtered by `search` or a `label`.",
+            description: "Issues (`state`: opened, closed or all), filtered by `search`, a `label`, an `assignee_username` or a `milestone` (its title, `None` or `Any`).",
             write: false,
             schema: object(
-                json!({ "project_id": project(), "state": { "enum": ["opened", "closed", "all"] }, "search": { "type": "string" }, "label": { "type": "string" }, "page": page }),
+                json!({ "project_id": project(), "state": { "enum": ["opened", "closed", "all"] }, "search": { "type": "string" }, "label": { "type": "string" },
+                        "assignee_username": { "type": "string" }, "milestone": { "type": "string" }, "page": page }),
                 &["project_id"],
             ),
         },
@@ -204,11 +212,11 @@ fn build_defs() -> Vec<Def> {
         Def {
             name: "get_merge_request",
             title: "Get a merge request",
-            description: "A merge request: description, branches, status and what blocks the merge, approvals. `include` adds diffs (20 files per call from `diffs_offset`), commits, notes, discussions (comments on lines), pipelines, test_summary.",
+            description: "A merge request: description, branches, status and what blocks the merge, approvals. `include` adds diffs (20 files per call from `diffs_offset`), commits, notes, discussions (comments on lines, with their ids), pipelines, test_summary, coverage (how it changes, and its uncovered new lines), security (the findings it brings or fixes) and code_owners (whose approval each changed file needs).",
             write: false,
             schema: object(
                 json!({ "project_id": project(), "merge_request_iid": { "type": "integer" },
-                        "include": { "type": "array", "items": { "enum": ["diffs", "commits", "notes", "discussions", "pipelines", "approvals", "test_summary"] } },
+                        "include": { "type": "array", "items": { "enum": ["diffs", "commits", "notes", "discussions", "pipelines", "approvals", "test_summary", "coverage", "security", "code_owners"] } },
                         "diffs_offset": { "type": "integer", "minimum": 0 } }),
                 &[],
             ),
@@ -318,12 +326,55 @@ fn build_defs() -> Vec<Def> {
         Def {
             name: "save_merge_request",
             title: "Create or update a merge request",
-            description: "Without `merge_request_iid`: open a merge request from `source_branch` (into `target_branch`, default: the default branch). With it: change its title or description.",
+            description: "Without `merge_request_iid`: open a merge request from `source_branch` (into `target_branch`, default: the default branch). With it: change its title or description, set its `labels` (all of them), or `state_event`: close or reopen it.",
             write: true,
             schema: object(
                 json!({ "project_id": project(), "merge_request_iid": { "type": "integer" }, "source_branch": { "type": "string" }, "target_branch": { "type": "string" },
-                        "title": { "type": "string" }, "description": { "type": "string" }, "draft": { "type": "boolean" } }),
+                        "title": { "type": "string" }, "description": { "type": "string" }, "draft": { "type": "boolean" },
+                        "labels": { "type": "array", "items": { "type": "string" } }, "state_event": { "enum": ["close", "reopen"] } }),
                 &["project_id"],
+            ),
+        },
+        Def {
+            name: "merge_merge_request",
+            title: "Merge a merge request",
+            description: "Merge it now, or with `when_pipeline_succeeds` once its pipeline passes. `method`: merge, squash or fast_forward (default: the project's); `sha`: only if its head is still that commit; `remove_source_branch` after.",
+            write: true,
+            schema: object(
+                json!({ "project_id": project(), "merge_request_iid": { "type": "integer" }, "when_pipeline_succeeds": { "type": "boolean" },
+                        "method": { "enum": ["merge", "squash", "fast_forward"] }, "sha": { "type": "string" }, "remove_source_branch": { "type": "boolean" },
+                        "message": { "type": "string", "description": "The merge commit's message" } }),
+                &["project_id", "merge_request_iid"],
+            ),
+        },
+        Def {
+            name: "rebase_merge_request",
+            title: "Rebase a merge request",
+            description: "Rebase its source branch onto its target branch.",
+            write: true,
+            schema: object(
+                json!({ "project_id": project(), "merge_request_iid": { "type": "integer" } }),
+                &["project_id", "merge_request_iid"],
+            ),
+        },
+        Def {
+            name: "resolve_discussion",
+            title: "Resolve a discussion",
+            description: "Mark a comment thread on a merge request resolved (`resolved: false`: open it again). `note_id`: the thread's first comment (get_merge_request, include discussions).",
+            write: true,
+            schema: object(
+                json!({ "project_id": project(), "merge_request_iid": { "type": "integer" }, "note_id": { "type": "integer" }, "resolved": { "type": "boolean" } }),
+                &["project_id", "merge_request_iid", "note_id"],
+            ),
+        },
+        Def {
+            name: "apply_suggestion",
+            title: "Apply a suggestion",
+            description: "Commit the change a comment suggests (a ```suggestion block) to the merge request's source branch.",
+            write: true,
+            schema: object(
+                json!({ "project_id": project(), "merge_request_iid": { "type": "integer" }, "note_id": { "type": "integer" } }),
+                &["project_id", "merge_request_iid", "note_id"],
             ),
         },
         Def {
@@ -397,6 +448,219 @@ fn build_defs() -> Vec<Def> {
             write: false,
             schema: code_schema(),
         },
+        // ---- security findings, the user's work, planning and releases
+        Def {
+            name: "get_vulnerability",
+            title: "Get a security finding",
+            description: "A security finding (an id from list_vulnerabilities): what it is, where, how severe, how to fix it, and its history.",
+            write: false,
+            schema: object(json!({ "project_id": project(), "finding_id": { "type": "integer" } }), &["project_id", "finding_id"]),
+        },
+        Def {
+            name: "update_vulnerability",
+            title: "Dismiss or reopen a security finding",
+            description: "`action: dismiss` with a `reason` (false_positive, acceptable_risk, used_in_tests, mitigating_control, not_applicable) and a `comment`; `action: reopen` takes it back.",
+            write: true,
+            schema: object(
+                json!({ "project_id": project(), "finding_id": { "type": "integer" }, "action": { "enum": ["dismiss", "reopen"] },
+                        "reason": { "enum": ["false_positive", "acceptable_risk", "used_in_tests", "mitigating_control", "not_applicable"] }, "comment": { "type": "string" } }),
+                &["project_id", "finding_id", "action"],
+            ),
+        },
+        Def {
+            name: "get_my_work",
+            title: "Your work",
+            description: "What waits for the token's user across projects: merge requests to review, assigned issues and merge requests, their own open merge requests, and pending to-dos.",
+            write: false,
+            schema: object(json!({}), &[]),
+        },
+        Def {
+            name: "mark_todo_done",
+            title: "Mark a to-do done",
+            description: "Mark one of the user's to-dos (an id from get_my_work) done.",
+            write: true,
+            schema: object(json!({ "todo_id": { "type": "integer" } }), &["todo_id"]),
+        },
+        Def {
+            name: "get_project_attention",
+            title: "What needs attention",
+            description: "What needs attention in a project now: a failing default branch, stale merge requests, findings, and the like.",
+            write: false,
+            schema: object(json!({ "project_id": project() }), &["project_id"]),
+        },
+        Def {
+            name: "list_milestones",
+            title: "List milestones",
+            description: "Milestones (`state`: active or closed), filtered by `search`.",
+            write: false,
+            schema: object(
+                json!({ "project_id": project(), "state": { "enum": ["active", "closed"] }, "search": { "type": "string" } }),
+                &["project_id"],
+            ),
+        },
+        Def {
+            name: "get_milestone",
+            title: "Get a milestone",
+            description: "A milestone: its dates, progress, and its issues and merge requests.",
+            write: false,
+            schema: object(json!({ "project_id": project(), "milestone_id": { "type": "integer" } }), &["project_id", "milestone_id"]),
+        },
+        Def {
+            name: "save_milestone",
+            title: "Create or update a milestone",
+            description: "Without `milestone_id`: create one (`title` required). With it: change it; `state_event`: close or activate.",
+            write: true,
+            schema: object(
+                json!({ "project_id": project(), "milestone_id": { "type": "integer" }, "title": { "type": "string" }, "description": { "type": "string" },
+                        "start_date": { "type": "string", "description": "YYYY-MM-DD" }, "due_date": { "type": "string", "description": "YYYY-MM-DD" },
+                        "state_event": { "enum": ["close", "activate"] } }),
+                &["project_id"],
+            ),
+        },
+        Def {
+            name: "create_label",
+            title: "Create a label",
+            description: "A new label for the project's issues and merge requests.",
+            write: true,
+            schema: object(
+                json!({ "project_id": project(), "name": { "type": "string" }, "color": { "type": "string", "description": "#rrggbb" }, "description": { "type": "string" } }),
+                &["project_id", "name"],
+            ),
+        },
+        Def {
+            name: "get_release",
+            title: "Get a release",
+            description: "A release by its tag: its notes, assets and links.",
+            write: false,
+            schema: object(json!({ "project_id": project(), "tag": { "type": "string" } }), &["project_id", "tag"]),
+        },
+        Def {
+            name: "create_release",
+            title: "Create a release",
+            description: "A release for `tag_name` (made from `ref` when the tag does not exist yet), with its `name` and notes (`description`, Markdown).",
+            write: true,
+            schema: object(
+                json!({ "project_id": project(), "tag_name": { "type": "string" }, "name": { "type": "string" }, "description": { "type": "string" },
+                        "ref": { "type": "string" }, "tag_message": { "type": "string" } }),
+                &["project_id", "tag_name"],
+            ),
+        },
+        Def {
+            name: "create_tag",
+            title: "Create a tag",
+            description: "A tag at `ref` (a branch, tag or commit); with `message`, an annotated one.",
+            write: true,
+            schema: object(
+                json!({ "project_id": project(), "tag_name": { "type": "string" }, "ref": { "type": "string" }, "message": { "type": "string" } }),
+                &["project_id", "tag_name", "ref"],
+            ),
+        },
+        // ---- code navigation: from the project's code index (SCIP from CI, else the search index)
+        Def {
+            name: "find_definitions",
+            title: "Go to definition",
+            description: "Where the name at `path`, `line`, `column` is defined: precise from an uploaded SCIP index, else from the code search index.",
+            write: false,
+            schema: at_name.clone(),
+        },
+        Def {
+            name: "find_references",
+            title: "Find references",
+            description: "Where the name at `path`, `line`, `column` is used across the project.",
+            write: false,
+            schema: at_name.clone(),
+        },
+        // ---- pipelines and jobs, beyond running and retrying one
+        Def {
+            name: "cancel_pipeline",
+            title: "Cancel a pipeline",
+            description: "Cancel a pipeline's jobs that have not finished.",
+            write: true,
+            schema: a_pipeline.clone(),
+        },
+        Def {
+            name: "retry_pipeline",
+            title: "Retry a pipeline",
+            description: "Run a pipeline's failed and canceled jobs again.",
+            write: true,
+            schema: a_pipeline.clone(),
+        },
+        Def {
+            name: "cancel_job",
+            title: "Cancel a job",
+            description: "Cancel a pending or running job.",
+            write: true,
+            schema: object(json!({ "project_id": project(), "job_id": { "type": "integer" } }), &["project_id", "job_id"]),
+        },
+        Def {
+            name: "list_job_artifacts",
+            title: "List a job's artifacts",
+            description: "The files a job kept, in a folder of its archive (`path`, the top by default).",
+            write: false,
+            schema: object(
+                json!({ "project_id": project(), "job_id": { "type": "integer" }, "path": { "type": "string" } }),
+                &["project_id", "job_id"],
+            ),
+        },
+        Def {
+            name: "get_job_artifact",
+            title: "Read a job's artifact",
+            description: "A text file a job kept (a report, a log), by its `path` in the job's archive.",
+            write: false,
+            schema: object(
+                json!({ "project_id": project(), "job_id": { "type": "integer" }, "path": { "type": "string" } }),
+                &["project_id", "job_id", "path"],
+            ),
+        },
+        // ---- Smart View: the project's code in blocks, their links and their people
+        Def {
+            name: "get_smart_view",
+            title: "Smart View map",
+            description: "The project's Smart View: its code as blocks (packages, images, services, schemas, CI, docs) with their folders, roles and the links between them. `merge_request_iid`: the map at that merge request's head. Empty when Smart View is off.",
+            write: false,
+            schema: object(json!({ "project_id": project(), "merge_request_iid": { "type": "integer" } }), &["project_id"]),
+        },
+        Def {
+            name: "get_block",
+            title: "Block of a path",
+            description: "The Smart View block a file or folder belongs to: what it is, what it links to and from, and the people who know it best.",
+            write: false,
+            schema: object(
+                json!({ "project_id": project(), "path": { "type": "string", "description": "A file or folder (the top without one)" } }),
+                &["project_id"],
+            ),
+        },
+        Def {
+            name: "get_merge_request_blocks",
+            title: "Blocks a merge request touches",
+            description: "The Smart View blocks a merge request changes, the links it adds or breaks, and who should review each.",
+            write: false,
+            schema: object(
+                json!({ "project_id": project(), "merge_request_iid": { "type": "integer" } }),
+                &["project_id", "merge_request_iid"],
+            ),
+        },
+        Def {
+            name: "get_broken_blocks",
+            title: "Broken blocks",
+            description: "The Smart View blocks whose jobs fail: in a pipeline (`pipeline_iid`), or on the default branch now.",
+            write: false,
+            schema: object(json!({ "project_id": project(), "pipeline_iid": { "type": "integer" } }), &["project_id"]),
+        },
+        Def {
+            name: "get_smart_view_ci",
+            title: "CI health per block",
+            description: "What CI says of each Smart View block: how its jobs last went, its coverage and tests (`merge_request_iid`: at that merge request's head).",
+            write: false,
+            schema: object(json!({ "project_id": project(), "merge_request_iid": { "type": "integer" } }), &["project_id"]),
+        },
+        Def {
+            name: "get_smart_view_history",
+            title: "Smart View history",
+            description: "How the project's blocks and links changed over time, and the merge requests that changed them.",
+            write: false,
+            schema: object(json!({ "project_id": project() }), &["project_id"]),
+        },
     ]
 }
 
@@ -418,6 +682,7 @@ const LISTS: &[&str] = &[
     "list_merge_requests",
     "list_pipelines",
     "list_environments",
+    "list_milestones",
 ];
 
 /// What a tool's `structuredContent` looks like (MCP 2025-06-18). Loose on
@@ -444,6 +709,22 @@ fn structured(v: Value, len: usize) -> Value {
         Value::Array(_) => json!({ "items": v }),
         v => json!({ "value": v }),
     }
+}
+
+/// A Smart View map, as an assistant reads it: each block (what it is, its folders, its
+/// size) and each link, without the per-file detail the web's drawing needs.
+fn smart_view_summary(v: Value) -> Value {
+    let map = &v["map"];
+    // no map yet (Smart View off, or not mapped): `map` null says so, `run` why
+    let summary = (!map.is_null()).then(|| {
+        let blocks = each(&map["blocks"], |b| {
+            json!({ "id": b["id"], "name": b["name"], "kind": b["kind"], "role": b["role"], "description": b["description"], "roots": b["roots"],
+                    "parent": b["parent"], "files": b["files"] })
+        });
+        let links = each(&map["links"], |l| json!({ "from": l["from"], "to": l["to"], "kind": l["kind"], "certainty": l["certainty"] }));
+        json!({ "commit": map["commit"], "blocks": blocks, "links": links, "contracts": map["contracts"], "warnings": map["warnings"] })
+    });
+    json!({ "enabled": v["enabled"], "run": v["run"], "map": summary })
 }
 
 /// The tools, built once.
@@ -579,6 +860,14 @@ fn from_url(url: &str) -> Option<(String, Option<(String, i64)>)> {
     }
 }
 
+/// A pipeline's number: `pipeline_iid`, GitLab's `pipeline_id`, or a pipeline's web URL.
+fn pipeline_iid(a: &Value) -> Option<i64> {
+    i(a, "pipeline_iid").or_else(|| i(a, "pipeline_id")).or_else(|| match s(a, "url").as_deref().and_then(from_url) {
+        Some((_, Some((kind, n)))) if kind == "pipelines" => Some(n),
+        _ => None,
+    })
+}
+
 /// The project argument (`project_id`, GitLab's older `id`, or `url`).
 fn project_arg(a: &Value) -> Result<String, String> {
     if let Some(p) = s(a, "project_id").or_else(|| s(a, "id")) {
@@ -705,11 +994,19 @@ pub(super) fn target(a: &Value) -> String {
     if let Some(n) = i(a, "issue_iid") {
         parts.push(format!("#{n}"));
     }
-    if let Some(n) = i(a, "pipeline_id") {
+    if let Some(n) = pipeline_iid(a) {
         parts.push(format!("pipeline {n}"));
     }
     if let Some(n) = i(a, "job_id") {
         parts.push(format!("job {n}"));
+    }
+    for (key, what) in [("finding_id", "finding"), ("milestone_id", "milestone"), ("todo_id", "to-do")] {
+        if let Some(n) = i(a, key) {
+            parts.push(format!("{what} {n}"));
+        }
+    }
+    if let Some(tag) = s(a, "tag_name").or_else(|| s(a, "tag")) {
+        parts.push(tag);
     }
     if let Some(f) = s(a, "file_path").or_else(|| s(a, "path")) {
         parts.push(f);
@@ -922,13 +1219,18 @@ async fn run(c: &Caller, name: &str, a: &Value) -> R {
             call_api(api::releases::list(st(c), viewer(c), Path(project_arg(a)?), q(json!({ "per_page": 30 }))?).await).await
         }
         "list_issues" => {
+            let assignee = match s(a, "assignee_username") {
+                Some(name) => Some(user_ids(c, &json!([name])).await?.and_then(|ids| ids.first().copied()).ok_or("no such user")?),
+                None => None,
+            };
             let v = call_api(
                 api::issues::list(
                     st(c),
                     viewer(c),
                     Path(project_arg(a)?),
                     q(json!({ "state": s(a, "state").unwrap_or_else(|| "opened".into()), "search": s(a, "search").unwrap_or_default(),
-                              "label": s(a, "label").unwrap_or_default(), "page": i(a, "page").unwrap_or(1), "per_page": 50 }))?,
+                              "label": s(a, "label").unwrap_or_default(), "assignee_id": assignee, "milestone": s(a, "milestone"),
+                              "page": i(a, "page").unwrap_or(1), "per_page": 50 }))?,
                 )
                 .await,
             )
@@ -1070,7 +1372,38 @@ async fn run(c: &Caller, name: &str, a: &Value) -> R {
                 out["pipelines"] = pipelines(call_api(api::ci::mr_pipelines(st(c), viewer(c), Path((id.clone(), iid))).await).await?);
             }
             if includes(a, "test_summary") {
-                out["test_summary"] = call_api(api::tests::mr_tests(st(c), viewer(c), Path((id, iid))).await).await.unwrap_or(Value::Null);
+                out["test_summary"] =
+                    call_api(api::tests::mr_tests(st(c), viewer(c), Path((id.clone(), iid))).await).await.unwrap_or(Value::Null);
+            }
+            // what a reviewer weighs besides the diff, read at once; each null when there is nothing to say
+            let at = || Path((id.clone(), iid));
+            let (coverage, security, owners) = tokio::join!(
+                async {
+                    if includes(a, "coverage") {
+                        call_api(api::coverage::mr_coverage_change(st(c), viewer(c), at()).await).await.ok()
+                    } else {
+                        None
+                    }
+                },
+                async {
+                    if includes(a, "security") {
+                        call_api(api::security::merge_request(st(c), viewer(c), at()).await).await.ok()
+                    } else {
+                        None
+                    }
+                },
+                async {
+                    if includes(a, "code_owners") {
+                        call_api(api::review::code_owners(st(c), viewer(c), at()).await).await.ok()
+                    } else {
+                        None
+                    }
+                },
+            );
+            for (key, v) in [("coverage", coverage), ("security", security), ("code_owners", owners)] {
+                if includes(a, key) {
+                    out[key] = v.unwrap_or(Value::Null);
+                }
             }
             Ok(out)
         }
@@ -1093,7 +1426,7 @@ async fn run(c: &Caller, name: &str, a: &Value) -> R {
         }
         "get_pipeline" => {
             let id = project_arg(a)?;
-            let iid = i(a, "pipeline_iid").or_else(|| i(a, "pipeline_id")).ok_or("pipeline_iid is required")?;
+            let iid = pipeline_iid(a).ok_or("pipeline_iid is required")?;
             let mut p = call_api(api::ci::show_pipeline(st(c), viewer(c), Path((id.clone(), iid))).await).await?;
             if let Some(jobs) = p["jobs"].as_array() {
                 p["jobs"] = Value::Array(
@@ -1228,7 +1561,21 @@ async fn run(c: &Caller, name: &str, a: &Value) -> R {
                         body[k] = v.clone();
                     }
                 }
-                return call_api(api::mr::update(st(c), signed(c), Path((id, iid)), j(body)?).await).await;
+                // each change asked, in turn; then the merge request as it is now
+                let at = || Path((id.clone(), iid));
+                if body.as_object().is_some_and(|b| !b.is_empty()) {
+                    call_api(api::mr::update(st(c), signed(c), at(), j(body)?).await).await?;
+                }
+                if let Some(labels) = a["labels"].as_array() {
+                    call_api(api::mr::set_labels(st(c), signed(c), at(), j(json!({ "labels": labels }))?).await).await?;
+                }
+                match s(a, "state_event").as_deref() {
+                    Some("close") => call_api(api::mr::close(st(c), signed(c), at()).await).await?,
+                    Some("reopen") => call_api(api::mr::reopen(st(c), signed(c), at()).await).await?,
+                    Some(other) => return Err(format!("state_event: close or reopen, not {other}")),
+                    None => Value::Null,
+                };
+                return call_api(api::mr::show(st(c), viewer(c), at()).await).await;
             }
             let body = json!({ "source_branch": s(a, "source_branch").ok_or("source_branch is required")?, "target_branch": s(a, "target_branch"),
                                "title": s(a, "title").ok_or("title is required")?, "description": a["description"].as_str().unwrap_or(""),
@@ -1260,6 +1607,217 @@ async fn run(c: &Caller, name: &str, a: &Value) -> R {
         }
         "search_api" => super::code::search(c, s(a, "code").ok_or("code is required")?).await,
         "execute_api" => super::code::execute(c, s(a, "code").ok_or("code is required")?).await,
+        // the others, in a future of their own on the heap: one match of them all would
+        // make this one too large for a thread's stack
+        _ => Box::pin(run_more(c, name, a)).await,
+    }
+}
+
+/// The tools added since `run` grew: Smart View, merge request actions, code navigation,
+/// pipeline control, findings, the user's work, planning and releases.
+async fn run_more(c: &Caller, name: &str, a: &Value) -> R {
+    match name {
+        // ---- security findings, the user's work, planning and releases
+        "get_vulnerability" => {
+            call_api(
+                api::security::finding(st(c), viewer(c), Path((project_arg(a)?, i(a, "finding_id").ok_or("finding_id is required")?)))
+                    .await,
+            )
+            .await
+        }
+        "update_vulnerability" => {
+            let at = (project_arg(a)?, i(a, "finding_id").ok_or("finding_id is required")?);
+            match s(a, "action").as_deref() {
+                Some("dismiss") => {
+                    let body = json!({ "reason": s(a, "reason").ok_or("reason is required to dismiss")?, "comment": s(a, "comment").unwrap_or_default() });
+                    call_api(api::security::dismiss(st(c), viewer(c), Path(at), j(body)?).await).await
+                }
+                Some("reopen") => call_api(api::security::reopen(st(c), viewer(c), Path(at)).await).await,
+                _ => Err("action: dismiss or reopen".into()),
+            }
+        }
+        "get_my_work" => {
+            let todos = q(json!({ "state": "pending" }))?;
+            let (mut work, todos) = tokio::try_join!(async { call_api(api::user::work(st(c), signed(c)).await).await }, async {
+                call_api(api::user::todos(st(c), signed(c), todos).await).await
+            },)?;
+            work["todos"] = todos;
+            Ok(work)
+        }
+        "mark_todo_done" => {
+            call_api(api::user::todo_done(st(c), signed(c), Path(i(a, "todo_id").ok_or("todo_id is required")?)).await).await
+        }
+        "get_project_attention" => call_api(api::attention::attention(st(c), viewer(c), Path(project_arg(a)?)).await).await,
+        "list_milestones" => {
+            let query = json!({ "state": s(a, "state"), "search": s(a, "search").unwrap_or_default() });
+            call_api(api::milestones::list(st(c), viewer(c), Path(project_arg(a)?), q(query)?).await).await
+        }
+        "get_milestone" => {
+            call_api(
+                api::milestones::show(st(c), viewer(c), Path((project_arg(a)?, i(a, "milestone_id").ok_or("milestone_id is required")?)))
+                    .await,
+            )
+            .await
+        }
+        "save_milestone" => {
+            let id = project_arg(a)?;
+            let mut body = json!({});
+            for k in ["title", "description", "start_date", "due_date", "state_event"] {
+                if let Some(v) = s(a, k) {
+                    body[k] = json!(v);
+                }
+            }
+            match i(a, "milestone_id") {
+                Some(mid) => call_api(api::milestones::update(st(c), signed(c), Path((id, mid)), j(body)?).await).await,
+                None => {
+                    if body["title"].is_null() {
+                        return Err("title is required".into());
+                    }
+                    call_api(api::milestones::create(st(c), signed(c), Path(id), j(body)?).await).await
+                }
+            }
+        }
+        "create_label" => {
+            let body = json!({ "name": s(a, "name").ok_or("name is required")?, "color": s(a, "color"), "description": s(a, "description").unwrap_or_default() });
+            call_api(api::issues::create_label(st(c), signed(c), Path(project_arg(a)?), j(body)?).await).await
+        }
+        "get_release" => {
+            call_api(api::releases::show(st(c), viewer(c), Path((project_arg(a)?, s(a, "tag").ok_or("tag is required")?))).await).await
+        }
+        "create_release" => {
+            let body = json!({ "tag_name": s(a, "tag_name").ok_or("tag_name is required")?, "name": s(a, "name"), "description": s(a, "description"),
+                               "ref": s(a, "ref"), "tag_message": s(a, "tag_message") });
+            call_api(api::releases::create(st(c), crate::auth::JobOrViewer(c.principal.clone()), Path(project_arg(a)?), j(body)?).await)
+                .await
+        }
+        "create_tag" => {
+            let body = json!({ "tag_name": s(a, "tag_name").ok_or("tag_name is required")?, "ref": s(a, "ref").ok_or("ref is required")?, "message": s(a, "message") });
+            call_api(api::repo::create_tag(st(c), signed(c), Path(project_arg(a)?), j(body)?).await).await
+        }
+        // ---- code navigation
+        "find_definitions" | "find_references" => {
+            let at = json!({ "ref": s(a, "ref"), "path": s(a, "path").ok_or("path is required")?,
+                             "line": i(a, "line").ok_or("line is required")?, "column": i(a, "column").ok_or("column is required")? });
+            let id = project_arg(a)?;
+            if name == "find_definitions" {
+                call_api(api::code_nav::definitions(st(c), viewer(c), ClientIp(c.ip), Path(id), q(at)?).await).await
+            } else {
+                call_api(api::code_nav::references(st(c), viewer(c), ClientIp(c.ip), Path(id), q(at)?).await).await
+            }
+        }
+        // ---- pipelines and jobs
+        "cancel_pipeline" | "retry_pipeline" => {
+            let id = project_arg(a)?;
+            let iid = pipeline_iid(a).ok_or("pipeline_iid is required")?;
+            let p = if name == "cancel_pipeline" {
+                call_api(api::ci::cancel_pipeline(st(c), signed(c), Path((id, iid))).await).await?
+            } else {
+                call_api(api::ci::retry_pipeline(st(c), signed(c), Path((id, iid))).await).await?
+            };
+            Ok(pipelines(json!([p]))[0].take())
+        }
+        "cancel_job" => {
+            call_api(api::ci::cancel_job(st(c), signed(c), Path((project_arg(a)?, i(a, "job_id").ok_or("job_id is required")?))).await)
+                .await
+        }
+        "list_job_artifacts" => {
+            let job = i(a, "job_id").ok_or("job_id is required")?;
+            call_api(
+                api::ci::artifact_tree(
+                    st(c),
+                    viewer(c),
+                    Path((project_arg(a)?, job)),
+                    q(json!({ "path": s(a, "path").unwrap_or_default() }))?,
+                )
+                .await,
+            )
+            .await
+        }
+        "get_job_artifact" => {
+            let job = i(a, "job_id").ok_or("job_id is required")?;
+            let path = s(a, "path").ok_or("path is required")?;
+            let v =
+                call_api(api::ci::artifact_file(st(c), viewer(c), Path((project_arg(a)?, job)), q(json!({ "path": path.clone() }))?).await)
+                    .await?;
+            // a JSON report reads as it is; any other file as its text
+            Ok(match v {
+                // what is not UTF-8 came back with replacement characters: say what it is instead
+                Value::String(text) if text.contains('\u{FFFD}') => {
+                    return Err(format!("{path} is a binary file: download it from the job's page"));
+                }
+                Value::String(text) => json!({ "path": path, "text": text }),
+                v => json!({ "path": path, "json": v }),
+            })
+        }
+        // ---- merge request actions
+        "merge_merge_request" => {
+            let id = project_arg(a)?;
+            let iid = iid_arg(a, "merge_request_iid", "merge_requests")?;
+            let common =
+                json!({ "method": s(a, "method"), "sha": s(a, "sha"), "remove_source_branch": a["remove_source_branch"].as_bool() });
+            if a["when_pipeline_succeeds"].as_bool() == Some(true) {
+                return call_api(api::mr::auto_merge(st(c), signed(c), Path((id, iid)), j(common)?).await).await;
+            }
+            let mut body = common;
+            body["message"] = json!(s(a, "message"));
+            call_api(api::mr::merge(st(c), signed(c), Path((id, iid)), j(body)?).await).await
+        }
+        "rebase_merge_request" => {
+            let iid = iid_arg(a, "merge_request_iid", "merge_requests")?;
+            call_api(api::mr::rebase(st(c), signed(c), Path((project_arg(a)?, iid))).await).await
+        }
+        "resolve_discussion" => {
+            let iid = iid_arg(a, "merge_request_iid", "merge_requests")?;
+            let note = i(a, "note_id").ok_or("note_id is required")?;
+            let body = json!({ "resolved": a["resolved"].as_bool().unwrap_or(true) });
+            call_api(api::mr::resolve_note(st(c), signed(c), Path((project_arg(a)?, iid, note)), j(body)?).await).await
+        }
+        "apply_suggestion" => {
+            let iid = iid_arg(a, "merge_request_iid", "merge_requests")?;
+            let note = i(a, "note_id").ok_or("note_id is required")?;
+            call_api(api::mr::apply_suggestion(st(c), signed(c), Path((project_arg(a)?, iid, note))).await).await
+        }
+        // ---- Smart View
+        "get_smart_view" => {
+            let v = call_api(
+                api::smart_view::map(st(c), viewer(c), Path(project_arg(a)?), q(json!({ "merge_request": i(a, "merge_request_iid") }))?)
+                    .await,
+            )
+            .await?;
+            Ok(smart_view_summary(v))
+        }
+        "get_block" => {
+            call_api(
+                api::smart_view::path_block(
+                    st(c),
+                    viewer(c),
+                    Path(project_arg(a)?),
+                    q(json!({ "path": s(a, "path").unwrap_or_default() }))?,
+                )
+                .await,
+            )
+            .await
+        }
+        "get_merge_request_blocks" => {
+            let id = project_arg(a)?;
+            let iid = iid_arg(a, "merge_request_iid", "merge_requests")?;
+            call_api(api::smart_view::mr_blocks(st(c), viewer(c), Path((id, iid))).await).await
+        }
+        "get_broken_blocks" => {
+            let id = project_arg(a)?;
+            match pipeline_iid(a) {
+                Some(iid) => call_api(api::broken::of_pipeline(st(c), viewer(c), Path((id, iid))).await).await,
+                None => call_api(api::broken::of_map(st(c), viewer(c), Path(id)).await).await,
+            }
+        }
+        "get_smart_view_ci" => {
+            call_api(
+                api::smart_view::map_ci(st(c), viewer(c), Path(project_arg(a)?), q(json!({ "merge_request": i(a, "merge_request_iid") }))?)
+                    .await,
+            )
+            .await
+        }
+        "get_smart_view_history" => call_api(api::smart_view::history(st(c), viewer(c), Path(project_arg(a)?)).await).await,
         _ => Err(format!("unknown tool {name}")),
     }
 }
