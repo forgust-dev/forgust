@@ -43,7 +43,16 @@ pub async fn connect(cfg: &Config) -> anyhow::Result<sqlx::PgPool> {
 /// its polling, its notifications and its heartbeat. On the pool of the requests, its polls, each
 /// second, would use their connections in turn.
 pub fn worker_pool(db: &sqlx::PgPool) -> sqlx::PgPool {
-    PgPoolOptions::new().max_connections(4).acquire_timeout(Duration::from_secs(10)).connect_lazy_with((*db.connect_options()).clone())
+    let pool =
+        PgPoolOptions::new().max_connections(4).acquire_timeout(Duration::from_secs(10)).connect_lazy_with((*db.connect_options()).clone());
+    // closed with the requests' pool (a shutdown, a test's end): its connections, the
+    // worker's LISTEN among them, would keep the database busy (a test's is never dropped)
+    let (requests, worker) = (db.clone(), pool.clone());
+    tokio::spawn(async move {
+        requests.close_event().await;
+        worker.close().await;
+    });
+    pool
 }
 
 /// The connection with `security.ca_file` trusted, unless the URL or
