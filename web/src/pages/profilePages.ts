@@ -5,6 +5,7 @@ export const PROFILE_PAGES = [
   { path: "keys", label: "SSH keys" },
   { path: "gpg_keys", label: "GPG keys" },
   { path: "tokens", label: "Access tokens" },
+  { path: "assistants", label: "AI assistants" },
   { path: "security", label: "Password & 2FA" },
   { path: "sessions", label: "Sessions" },
   { path: "notifications", label: "Notifications" },
