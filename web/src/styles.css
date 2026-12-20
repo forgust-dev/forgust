@@ -1131,6 +1131,31 @@ a.milestone-chip:hover {
 }
 /* commands to run elsewhere (ui.tsx, Commands): whole in their box, a long one on two lines, and
    Copy in its corner */
+/* Your settings → AI assistants: an assistant's calls, under its row and on its page */
+ul.mcp-calls {
+  list-style: none;
+  margin: 6px 0;
+  padding: 0;
+  display: grid;
+  gap: 3px;
+}
+.mcp-calls li {
+  overflow-wrap: anywhere;
+}
+.mcp-calls .mcp-write {
+  margin-left: 4px;
+  vertical-align: -1px;
+  color: var(--text-muted);
+}
+.mcp-calls .mcp-failed {
+  color: var(--danger);
+}
+.mcp-day {
+  margin: 4px 0 0;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--text-muted);
+}
 .commands {
   position: relative;
   border: 1px solid var(--border);

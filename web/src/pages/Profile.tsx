@@ -17,7 +17,7 @@ import { useFileIcons } from "../components/FileIcon";
 import { MySessions } from "../components/Sessions";
 import { cancelled, createCredential, webauthnSupported } from "../api/webauthn";
 import { profilePage } from "./profilePages";
-import { Assistants } from "./Assistants";
+import { AssistantActivity, Assistants } from "./Assistants";
 import { useTopOnSwitch } from "../shell/scroll";
 import { usePageTitle } from "../shell/title";
 import { useLocalSignIn } from "../prefetch";
@@ -67,6 +67,7 @@ export function Profile() {
         <Route path="gpg_keys" element={<GpgKeys />} />
         <Route path="tokens" element={<Tokens />} />
         <Route path="assistants" element={<Assistants />} />
+        <Route path="assistants/:id" element={<AssistantActivity />} />
         <Route path="security" element={<Security />} />
         <Route path="sessions" element={<Sessions />} />
         <Route path="notifications" element={<NotificationDefaults />} />

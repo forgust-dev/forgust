@@ -1,0 +1,107 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT t.id, t.name, t.token_prefix, t.scopes, t.mcp_client AS client, t.created_at,\n                  t.mcp_used_at AS \"last_used_at!\",\n                  EXISTS (SELECT 1 FROM oauth_refresh_tokens r WHERE r.access_token_id = t.id) AS \"oauth!\"\n             FROM personal_access_tokens t\n            WHERE t.user_id = $1 AND t.mcp_used_at IS NOT NULL AND NOT t.revoked\n              AND (t.expires_at IS NULL OR t.expires_at > now() OR EXISTS (\n                  SELECT 1 FROM oauth_refresh_tokens r\n                   WHERE r.access_token_id = t.id AND r.expires_at >= now() AND r.used_at IS NULL))\n            ORDER BY t.mcp_used_at DESC",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "personal_access_tokens",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "name",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "personal_access_tokens",
+            "name": "name"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "token_prefix",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "personal_access_tokens",
+            "name": "token_prefix"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "scopes",
+        "type_info": "TextArray",
+        "origin": {
+          "Table": {
+            "table": "personal_access_tokens",
+            "name": "scopes"
+          }
+        }
+      },
+      {
+        "ordinal": 4,
+        "name": "client",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "personal_access_tokens",
+            "name": "mcp_client"
+          }
+        }
+      },
+      {
+        "ordinal": 5,
+        "name": "created_at",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "personal_access_tokens",
+            "name": "created_at"
+          }
+        }
+      },
+      {
+        "ordinal": 6,
+        "name": "last_used_at!",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "personal_access_tokens",
+            "name": "mcp_used_at"
+          }
+        }
+      },
+      {
+        "ordinal": 7,
+        "name": "oauth!",
+        "type_info": "Bool",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Int8"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      true,
+      false,
+      true,
+      false,
+      true,
+      null
+    ]
+  },
+  "hash": "ae6174ab18c1b7de137994588f8a349fd63d652460a776df0a01367fd54e45ca"
+}

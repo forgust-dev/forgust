@@ -136,6 +136,7 @@ function InstanceSections({ s }: { s: S["InstanceSettings"] }) {
   const put = usePartSave<S["InstanceSettings"]>(["admin-settings"], "/admin/settings", ({ local_sign_in: _, ...rest }) => rest);
   const providers = useProviders();
   const branch = useSectionForm({ default_branch_name: s.default_branch_name }, async (v) => ({ default_branch_name: (await put(v)).default_branch_name }));
+  const history = useSectionForm({ mcp_calls_kept: s.mcp_calls_kept }, async (v) => ({ mcp_calls_kept: (await put(v)).mcp_calls_kept }));
   const sessions = useSectionForm(
     { session_idle_timeout_minutes: s.session_idle_timeout_minutes, session_max_lifetime_hours: s.session_max_lifetime_hours },
     async (v) => {
@@ -259,6 +260,19 @@ function InstanceSections({ s }: { s: S["InstanceSettings"] }) {
                 (<code>/api/v4/mcp?tools=code</code> lists only those two). Clients signed in with OAuth read through the API and, once allowed to, change issues, merge
                 requests, commits, pipelines and releases, never settings, members or credentials; one connected before code mode connects again to get it.
               </Note>
+              <form className="stack" onSubmit={history.submit}>
+                <ErrorBox error={history.error} />
+                <Field label="Calls kept per assistant" hint="Each person sees their assistants' calls in their settings, for 7 days at most: 10 to 100,000.">
+                  <input
+                    type="number"
+                    min={10}
+                    max={100000}
+                    value={history.value.mcp_calls_kept}
+                    onChange={(e) => history.set({ mcp_calls_kept: Number(e.target.value) })}
+                  />
+                </Field>
+                <SaveRow dirty={history.dirty} busy={history.busy} saved={history.saved} />
+              </form>
             </>
           )}
         </div>

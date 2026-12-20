@@ -5533,6 +5533,49 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/user/mcp_agents": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The AI assistants your tokens connect over MCP (live tokens only), the most
+         *     recent first: which client each is, whether it is at work now, and its last
+         *     3 calls (the tool, the project and what it was about; never the arguments;
+         *     the rest on `/user/mcp_agents/{id}`).
+         *     Revoking the token (`DELETE /user/tokens/{id}`) disconnects one.
+         */
+        get: operations["mcp_agents"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/user/mcp_agents/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * One of your AI assistants over MCP and its calls of the last 7 days, the most
+         *     recent first, 100 a page (`before`: the page's `next`).
+         */
+        get: operations["mcp_agent"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/user/notification_channels": {
         parameters: {
             query?: never;
@@ -8627,6 +8670,12 @@ export interface components {
              *     providers alone; a second factor still applies.
              */
             local_sign_in: boolean;
+            /**
+             * Format: int32
+             * @description Calls kept per MCP token, for 7 days: its owner's history of the assistant
+             *     ([`MCP_CALLS_KEPT`]).
+             */
+            mcp_calls_kept: number;
             /** @description The MCP server's code mode: scripts an assistant writes, run in a sandbox. */
             mcp_code_mode: boolean;
             /** @description The MCP server answers. */
@@ -9459,6 +9508,70 @@ export interface components {
         };
         MarkdownHtml: {
             html: string;
+        };
+        /** @description A live token of the user an MCP client has used. */
+        McpAgent: {
+            /** @description What the client said it is when it connected ("Claude Code 2.1.3"). */
+            client?: string | null;
+            /** Format: date-time */
+            created_at: string;
+            /**
+             * Format: int64
+             * @description The access token's id (revoking it disconnects the assistant).
+             */
+            id: number;
+            /**
+             * Format: date-time
+             * @description Its last MCP call.
+             */
+            last_used_at: string;
+            /** @description The token's name: an OAuth client's own, or the one its owner gave it. */
+            name: string;
+            /** @description Signed in through the browser (OAuth), rather than a token pasted in. */
+            oauth: boolean;
+            scopes: string[];
+            token_prefix?: string | null;
+        };
+        /** @description An AI assistant connected over MCP, with its last calls. */
+        McpAgentActivity: {
+            /** @description It called in the last two minutes. */
+            active: boolean;
+            agent: components["schemas"]["McpAgent"];
+            /** @description Its last calls, the most recent first. */
+            calls: components["schemas"]["McpCall"][];
+        };
+        /** @description One AI assistant and its calls: a page of them, the most recent first. */
+        McpAgentCalls: components["schemas"]["McpAgentActivity"] & {
+            /**
+             * Format: int64
+             * @description Pass as `before` for the next page; none after the last.
+             */
+            next?: number | null;
+        };
+        /** @description Your AI assistants over MCP, and whether the server takes them. */
+        McpAgents: {
+            agents: components["schemas"]["McpAgentActivity"][];
+            /** @description The MCP server is on (administrators can turn it off). */
+            enabled: boolean;
+        };
+        /** @description One MCP call, as the list of an assistant shows it. */
+        McpCall: {
+            /** Format: date-time */
+            at: string;
+            /**
+             * Format: int64
+             * @description Its order: a page of calls goes on from before the last one shown.
+             */
+            id: number;
+            /** @description It answered without an error. */
+            ok: boolean;
+            /** @description The project's path, while it exists and the owner may still see it. */
+            project?: string | null;
+            /** @description What it was about: "!12", "#3", "src/main.rs", "pipeline 45". */
+            target: string;
+            tool: string;
+            /** @description The tool changes things. */
+            write: boolean;
         };
         MemberDto: {
             access_level: string;
@@ -12045,6 +12158,11 @@ export interface components {
              *     signs in through a provider; `forgust admin local-sign-in on` turns it back on.
              */
             local_sign_in?: boolean | null;
+            /**
+             * Format: int32
+             * @description Calls kept per MCP token (each assistant's history, 7 days at most): 10 to 100,000.
+             */
+            mcp_calls_kept?: number | null;
             mcp_code_mode?: boolean | null;
             mcp_enabled?: boolean | null;
             /**
@@ -20585,6 +20703,48 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+        };
+    };
+    mcp_agents: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["McpAgents"];
+                };
+            };
+        };
+    };
+    mcp_agent: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: number;
+                /** @description The `next` of the page before: the calls older than it. */
+                before: number | null;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["McpAgentCalls"];
+                };
             };
         };
     };

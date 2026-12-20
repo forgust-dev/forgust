@@ -14,7 +14,7 @@ use super::{
     info(title = "Forgust API", version = "v1", description = "Forgust REST API (v1)"),
     paths(
         auth::login, auth::login_totp, auth::login_recovery, auth::second_factors, auth::security_key_start, auth::login_webauthn, auth::passkey_start, auth::passkey_finish, auth::session, auth::forgot_password, auth::reset_password, auth::confirm_email,
-        user::me, user::list_identities, user::list_keys, user::list_emails, user::list_tokens, user::token_self, user::list_sessions, user::revoke_session, user::revoke_other_sessions, crate::oauth::authorize_info, crate::oauth::authorize, user::my_projects, user::starred, user::my_project_states, user::work, user::todos, user::contributions, user::profile,
+        user::me, user::list_identities, user::list_keys, user::list_emails, user::list_tokens, user::mcp_agents, user::mcp_agent, user::token_self, user::list_sessions, user::revoke_session, user::revoke_other_sessions, crate::oauth::authorize_info, crate::oauth::authorize, user::my_projects, user::starred, user::my_project_states, user::work, user::todos, user::contributions, user::profile,
         groups::list_top, groups::create, groups::show, groups::subgroups, groups::projects, groups::project_states, groups::members, groups::storage,
         projects::explore, projects::protected_tags, projects::storage, projects::pages, projects::protect_tag, projects::unprotect_tag, projects::create, projects::show, projects::project_state, projects::star, projects::unstar, attention::attention, projects::members, projects::users, projects::protected_branches,
         repo::tree, repo::last_commits, repo::stats, repo::blob, code_nav::definitions, code_nav::references, repo::commits, repo::commit, repo::commit_diff, repo::branches, repo::blame, repo::templates, repo::create_branch, repo::create_commit, repo::create_tag, repo::delete_tag,
@@ -99,7 +99,7 @@ use super::{
         forgust_db::admin::BlobScan, forgust_db::admin::PrefixUsage, forgust_db::admin::TaskQueue, forgust_db::admin::FailedJob,
         dto::Resolved, dto::UserDto, dto::GroupDto, dto::GroupDetail, dto::OrgPolicyDto, dto::Breadcrumb, dto::ProjectDto, forgust_db::projects::ProjectState, dto::ProjectDetail, projects::StarDto, attention::ProjectAttention, attention::AttentionEnvironment, attention::AttentionFindings, attention::AttentionMilestone,
         dto::MemberDto, dto::ShareDto, dto::ProtectedBranchDto, dto::NewToken, dto::AccessTokenDto,
-        forgust_db::ssh_keys::SshKey, forgust_db::ssh_keys::KeyUsage, forgust_db::ssh_keys::DeployKey, forgust_db::tokens::AccessToken, forgust_db::tokens::DeployToken,
+        forgust_db::ssh_keys::SshKey, forgust_db::ssh_keys::KeyUsage, forgust_db::ssh_keys::DeployKey, forgust_db::tokens::AccessToken, forgust_db::tokens::DeployToken, forgust_db::mcp::McpAgent, forgust_db::mcp::McpCall, user::McpAgentActivity, user::McpAgents, user::McpAgentCalls,
         forgust_db::audit::AuditEvent, forgust_db::settings::InstanceSettings, super::admin::UpdateInstanceSettings,
         forgust_storage::TreeEntry, forgust_storage::EntryKind, forgust_storage::CommitInfo, forgust_storage::CommitSummary, forgust_storage::Person,
         forgust_storage::BlameHunk, forgust_storage::Diff, forgust_storage::DiffFile, forgust_storage::DiffHunk, forgust_storage::DiffLine,

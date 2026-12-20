@@ -48,6 +48,8 @@ pub struct Caller {
     pub token_id: Option<i64>,
     /// The rate limiter's key for this token.
     rate_key: String,
+    /// Calls kept per token, as the instance's settings say.
+    pub calls_kept: i64,
 }
 
 impl Caller {
@@ -115,6 +117,7 @@ async fn caller(
     headers: &HeaderMap,
     ip: crate::auth::ClientIp,
     code_mode: bool,
+    calls_kept: i64,
 ) -> Result<Caller, Response> {
     let path = uri.path();
     let token = headers
@@ -164,7 +167,7 @@ async fn caller(
             .into_response());
     }
     let token_id = forgust_db::tokens::mark_used_by_mcp(&state.db, &hash).await.ok().flatten();
-    let mut c = Caller { state: state.clone(), user, principal, code_mode, code_only: false, ip: ip.0, token_id, rate_key };
+    let mut c = Caller { state: state.clone(), user, principal, code_mode, code_only: false, ip: ip.0, token_id, rate_key, calls_kept };
     // a token without code mode's tools gets the others, not an empty list
     c.code_only = code_mode && c.code_api() && uri.query().is_some_and(|q| q.split('&').any(|kv| kv == "tools=code"));
     Ok(c)
@@ -179,16 +182,14 @@ pub async fn post(
     body: Bytes,
 ) -> Response {
     // a database error answers "off", not "on"
-    let settings = forgust_db::settings::get(&state.db).await.ok();
-    if !settings.as_ref().is_some_and(|s| s.mcp_enabled) {
+    let Some(settings) = forgust_db::settings::get(&state.db).await.ok().filter(|s| s.mcp_enabled) else {
         return (
             StatusCode::FORBIDDEN,
             Json(json!({ "error": "mcp_disabled", "error_description": "an administrator turned the MCP server off" })),
         )
             .into_response();
-    }
-    let code_mode = settings.is_some_and(|s| s.mcp_code_mode);
-    let c = match caller(&state, &uri, &headers, ip, code_mode).await {
+    };
+    let c = match caller(&state, &uri, &headers, ip, settings.mcp_code_mode, settings.mcp_calls_kept.into()).await {
         Ok(c) => c,
         Err(r) => return r,
     };
@@ -235,6 +236,23 @@ pub async fn get() -> Response {
         .into_response()
 }
 
+/// What an MCP client says it is (`clientInfo`: its title or name, and version),
+/// as its owner's list shows it: one line, printable, at most 80 characters.
+fn client_label(info: &Value) -> Option<String> {
+    let name = info["title"].as_str().filter(|t| !t.trim().is_empty()).or_else(|| info["name"].as_str())?;
+    let label = match info["version"].as_str() {
+        Some(v) if !v.trim().is_empty() => format!("{} {}", name.trim(), v.trim()),
+        _ => name.trim().to_string(),
+    };
+    let label = one_line(&label, 80);
+    (!label.trim().is_empty()).then_some(label)
+}
+
+/// Text a client chose, as one printable line of at most `max` characters.
+pub(super) fn one_line(text: &str, max: usize) -> String {
+    text.chars().filter(|ch| !ch.is_control()).take(max).collect()
+}
+
 async fn handle(c: &Caller, m: Value) -> Option<Value> {
     let id = m.get("id").cloned();
     let method = m.get("method").and_then(Value::as_str).unwrap_or("");
@@ -246,6 +264,12 @@ async fn handle(c: &Caller, m: Value) -> Option<Value> {
     let params = m.get("params").cloned().unwrap_or(json!({}));
     Some(match method {
         "initialize" => {
+            // which assistant this token is, for its owner's list
+            if let (Some(token), Some(client)) = (c.token_id, client_label(&params["clientInfo"]))
+                && let Err(e) = forgust_db::mcp::set_client(&c.state.db, token, &client).await
+            {
+                tracing::warn!(token, error = %e, "MCP client not recorded");
+            }
             let asked = params["protocolVersion"].as_str().unwrap_or(VERSIONS[0]);
             let version = if VERSIONS.contains(&asked) { asked } else { VERSIONS[0] };
             rpc_result(

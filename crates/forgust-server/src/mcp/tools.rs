@@ -689,6 +689,65 @@ pub async fn call(c: &Caller, name: &str, args: &Value) -> Value {
     };
     let args = &args;
     let Some(def) = DEFS.iter().find(|d| d.name == name) else { return error(&format!("unknown tool {name}")) };
+    let out = call_def(c, def, args).await;
+    remember(c, def.name, def.write, args, out["isError"] != json!(true));
+    out
+}
+
+/// What a call was about, for its owner's list of the assistant's calls: the
+/// merge request, issue, pipeline, job, file, commit or branch it named, never
+/// free text (a search, a body).
+pub(super) fn target(a: &Value) -> String {
+    let mut parts = Vec::new();
+    if let Some(n) = i(a, "merge_request_iid") {
+        parts.push(format!("!{n}"));
+    }
+    if let Some(n) = i(a, "issue_iid") {
+        parts.push(format!("#{n}"));
+    }
+    if let Some(n) = i(a, "pipeline_id") {
+        parts.push(format!("pipeline {n}"));
+    }
+    if let Some(n) = i(a, "job_id") {
+        parts.push(format!("job {n}"));
+    }
+    if let Some(f) = s(a, "file_path").or_else(|| s(a, "path")) {
+        parts.push(f);
+    }
+    if let Some(sha) = s(a, "sha") {
+        parts.push(sha.chars().take(8).collect());
+    }
+    if let Some(b) = s(a, "branch").or_else(|| s(a, "ref")).or_else(|| s(a, "source_branch")) {
+        parts.push(b);
+    }
+    super::one_line(&parts.join(" "), 120)
+}
+
+/// Keep the call in the token's list (after answering: it never holds the call up).
+pub(super) fn remember(c: &Caller, tool: &'static str, write: bool, args: &Value, ok: bool) {
+    let Some(token) = c.token_id else { return };
+    // the project of a call that went through (its handler checked access); a refused one may
+    // name a project the caller may not see, so it keeps none
+    let (state, target, project, kept) = (c.state.clone(), target(args), project_arg(args).ok().filter(|_| ok), c.calls_kept);
+    tokio::spawn(async move {
+        let project_id = match project {
+            Some(p) => api::load_project(&state, &p).await.ok().map(|p| p.id),
+            None => None,
+        };
+        if let Err(e) = forgust_db::mcp::record_call(
+            &state.db,
+            forgust_db::mcp::NewCall { token_id: token, tool, project_id, target: &target, write, ok },
+            kept,
+        )
+        .await
+        {
+            tracing::warn!(token, error = %e, "MCP call not recorded");
+        }
+    });
+}
+
+async fn call_def(c: &Caller, def: &Def, args: &Value) -> Value {
+    let name = def.name;
     if let Some(why) = refusal(c, def) {
         return error(why);
     }

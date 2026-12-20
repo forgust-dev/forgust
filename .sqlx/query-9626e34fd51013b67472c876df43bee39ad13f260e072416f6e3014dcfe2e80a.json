@@ -1,0 +1,125 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT c.id AS \"id!\", c.token_id AS \"token_id!\", c.tool AS \"tool!\", r.path AS \"project?\", c.project_id, c.target AS \"target!\", c.write AS \"write!\",\n                  c.ok AS \"ok!\", c.at AS \"at!\"\n             FROM unnest($1::bigint[]) AS tok(id)\n             CROSS JOIN LATERAL (\n                 SELECT * FROM mcp_calls WHERE token_id = tok.id ORDER BY id DESC LIMIT $2\n             ) c\n             LEFT JOIN routes r ON r.source_type = 'project' AND r.source_id = c.project_id\n            ORDER BY c.at DESC",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id!",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "mcp_calls",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "token_id!",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "mcp_calls",
+            "name": "token_id"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "tool!",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "mcp_calls",
+            "name": "tool"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "project?",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "routes",
+            "name": "path"
+          }
+        }
+      },
+      {
+        "ordinal": 4,
+        "name": "project_id",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "mcp_calls",
+            "name": "project_id"
+          }
+        }
+      },
+      {
+        "ordinal": 5,
+        "name": "target!",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "mcp_calls",
+            "name": "target"
+          }
+        }
+      },
+      {
+        "ordinal": 6,
+        "name": "write!",
+        "type_info": "Bool",
+        "origin": {
+          "Table": {
+            "table": "mcp_calls",
+            "name": "write"
+          }
+        }
+      },
+      {
+        "ordinal": 7,
+        "name": "ok!",
+        "type_info": "Bool",
+        "origin": {
+          "Table": {
+            "table": "mcp_calls",
+            "name": "ok"
+          }
+        }
+      },
+      {
+        "ordinal": 8,
+        "name": "at!",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "mcp_calls",
+            "name": "at"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Int8Array",
+        "Int8"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      false,
+      true,
+      false,
+      false,
+      false,
+      false
+    ]
+  },
+  "hash": "9626e34fd51013b67472c876df43bee39ad13f260e072416f6e3014dcfe2e80a"
+}

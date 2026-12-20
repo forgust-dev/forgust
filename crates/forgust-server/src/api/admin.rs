@@ -1113,6 +1113,8 @@ pub struct UpdateInstanceSettings {
     pub default_branch_name: String,
     pub mcp_enabled: Option<bool>,
     pub mcp_code_mode: Option<bool>,
+    /// Calls kept per MCP token (each assistant's history, 7 days at most): 10 to 100,000.
+    pub mcp_calls_kept: Option<i32>,
     pub update_check_enabled: Option<bool>,
     pub install_card_enabled: Option<bool>,
     pub auto_confirm_emails: Option<bool>,
@@ -1158,6 +1160,12 @@ pub async fn update_settings(
             SESSION_MAX_HOURS.end()
         )));
     }
+    if let Some(n) = req.mcp_calls_kept
+        && !forgust_db::settings::MCP_CALLS_KEPT.contains(&n)
+    {
+        let r = forgust_db::settings::MCP_CALLS_KEPT;
+        return Err(ApiError::bad(format!("the calls kept per assistant are {} to {}", r.start(), r.end())));
+    }
     // one save at a time: a switch left out keeps what the last save wrote,
     // not what this one read before another save landed
     let mut tx = state.db.begin().await?;
@@ -1168,6 +1176,7 @@ pub async fn update_settings(
         default_branch_name: req.default_branch_name,
         mcp_enabled: req.mcp_enabled.unwrap_or(before.mcp_enabled),
         mcp_code_mode: req.mcp_code_mode.unwrap_or(before.mcp_code_mode),
+        mcp_calls_kept: req.mcp_calls_kept.unwrap_or(before.mcp_calls_kept),
         update_check_enabled: req.update_check_enabled.unwrap_or(before.update_check_enabled),
         install_card_enabled: req.install_card_enabled.unwrap_or(before.install_card_enabled),
         auto_confirm_emails: req.auto_confirm_emails.unwrap_or(before.auto_confirm_emails),

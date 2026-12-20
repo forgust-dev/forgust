@@ -9525,6 +9525,70 @@
         }
       }
     },
+    "/api/v1/user/mcp_agents": {
+      "get": {
+        "tags": [
+          "user"
+        ],
+        "summary": "The AI assistants your tokens connect over MCP (live tokens only), the most\nrecent first: which client each is, whether it is at work now, and its last\n3 calls (the tool, the project and what it was about; never the arguments;\nthe rest on `/user/mcp_agents/{id}`).\nRevoking the token (`DELETE /user/tokens/{id}`) disconnects one.",
+        "operationId": "mcp_agents",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/McpAgents"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/user/mcp_agents/{id}": {
+      "get": {
+        "tags": [
+          "user"
+        ],
+        "summary": "One of your AI assistants over MCP and its calls of the last 7 days, the most\nrecent first, 100 a page (`before`: the page's `next`).",
+        "operationId": "mcp_agent",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          },
+          {
+            "name": "before",
+            "in": "path",
+            "description": "The `next` of the page before: the calls older than it.",
+            "required": true,
+            "schema": {
+              "type": [
+                "integer",
+                "null"
+              ],
+              "format": "int64"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/McpAgentCalls"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/user/notification_channels": {
       "get": {
         "tags": [
@@ -17519,6 +17583,7 @@
           "default_branch_name",
           "mcp_enabled",
           "mcp_code_mode",
+          "mcp_calls_kept",
           "update_check_enabled",
           "install_card_enabled",
           "auto_confirm_emails",
@@ -17545,6 +17610,11 @@
           "local_sign_in": {
             "type": "boolean",
             "description": "Sign-in with a password or a passkey (and what goes with a password:\nsign-up, reset links, git over HTTP with one). Off: through the\nproviders alone; a second factor still applies."
+          },
+          "mcp_calls_kept": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Calls kept per MCP token, for 7 days: its owner's history of the assistant\n([`MCP_CALLS_KEPT`])."
           },
           "mcp_code_mode": {
             "type": "boolean",
@@ -19972,6 +20042,172 @@
         "properties": {
           "html": {
             "type": "string"
+          }
+        }
+      },
+      "McpAgent": {
+        "type": "object",
+        "description": "A live token of the user an MCP client has used.",
+        "required": [
+          "id",
+          "name",
+          "scopes",
+          "oauth",
+          "last_used_at",
+          "created_at"
+        ],
+        "properties": {
+          "client": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "What the client said it is when it connected (\"Claude Code 2.1.3\")."
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "id": {
+            "type": "integer",
+            "format": "int64",
+            "description": "The access token's id (revoking it disconnects the assistant)."
+          },
+          "last_used_at": {
+            "type": "string",
+            "format": "date-time",
+            "description": "Its last MCP call."
+          },
+          "name": {
+            "type": "string",
+            "description": "The token's name: an OAuth client's own, or the one its owner gave it."
+          },
+          "oauth": {
+            "type": "boolean",
+            "description": "Signed in through the browser (OAuth), rather than a token pasted in."
+          },
+          "scopes": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "token_prefix": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        }
+      },
+      "McpAgentActivity": {
+        "type": "object",
+        "description": "An AI assistant connected over MCP, with its last calls.",
+        "required": [
+          "agent",
+          "active",
+          "calls"
+        ],
+        "properties": {
+          "active": {
+            "type": "boolean",
+            "description": "It called in the last two minutes."
+          },
+          "agent": {
+            "$ref": "#/components/schemas/McpAgent"
+          },
+          "calls": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/McpCall"
+            },
+            "description": "Its last calls, the most recent first."
+          }
+        }
+      },
+      "McpAgentCalls": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/McpAgentActivity"
+          },
+          {
+            "type": "object",
+            "properties": {
+              "next": {
+                "type": [
+                  "integer",
+                  "null"
+                ],
+                "format": "int64",
+                "description": "Pass as `before` for the next page; none after the last."
+              }
+            }
+          }
+        ],
+        "description": "One AI assistant and its calls: a page of them, the most recent first."
+      },
+      "McpAgents": {
+        "type": "object",
+        "description": "Your AI assistants over MCP, and whether the server takes them.",
+        "required": [
+          "enabled",
+          "agents"
+        ],
+        "properties": {
+          "agents": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/McpAgentActivity"
+            }
+          },
+          "enabled": {
+            "type": "boolean",
+            "description": "The MCP server is on (administrators can turn it off)."
+          }
+        }
+      },
+      "McpCall": {
+        "type": "object",
+        "description": "One MCP call, as the list of an assistant shows it.",
+        "required": [
+          "id",
+          "tool",
+          "target",
+          "write",
+          "ok",
+          "at"
+        ],
+        "properties": {
+          "at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "id": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Its order: a page of calls goes on from before the last one shown."
+          },
+          "ok": {
+            "type": "boolean",
+            "description": "It answered without an error."
+          },
+          "project": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The project's path, while it exists and the owner may still see it."
+          },
+          "target": {
+            "type": "string",
+            "description": "What it was about: \"!12\", \"#3\", \"src/main.rs\", \"pipeline 45\"."
+          },
+          "tool": {
+            "type": "string"
+          },
+          "write": {
+            "type": "boolean",
+            "description": "The tool changes things."
           }
         }
       },
@@ -27146,6 +27382,14 @@
               "null"
             ],
             "description": "Sign-in with a password or a passkey. Off only while an administrator\nsigns in through a provider; `forgust admin local-sign-in on` turns it back on."
+          },
+          "mcp_calls_kept": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "description": "Calls kept per MCP token (each assistant's history, 7 days at most): 10 to 100,000."
           },
           "mcp_code_mode": {
             "type": [

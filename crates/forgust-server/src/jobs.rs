@@ -584,6 +584,8 @@ impl TaskHandler for Cleanup {
         }
         // notifications read a month ago leave the inbox
         forgust_db::notifications::prune(&state.db, 30).await.map_err(|e| e.to_string())?;
+        // what AI assistants did a week ago, for tokens that have called nothing since
+        forgust_db::mcp::prune_calls(&state.db).await.map_err(|e| e.to_string())?;
         // what registries answered about names no Install card has any more
         forgust_db::install::forget_answers(&state.db).await.map_err(|e| e.to_string())?;
         // webhook deliveries past the ones their hook's page lists
