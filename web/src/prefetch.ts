@@ -63,8 +63,15 @@ export const useProviders = () => useQuery({ queryKey: ["providers"], queryFn: (
 
 /** What a signed-out page needs to know of the instance: whether it still waits for its first administrator, whether it sends email. */
 export const useSetup = () => useQuery({ queryKey: ["setup"], queryFn: () => api.get<S["SetupStatus"]>("/setup") });
-/** Password and passkey sign-in are on (until the server says otherwise); off, the providers alone. */
-export const useLocalSignIn = () => useSetup().data?.local_sign_in !== false;
+/**
+ * Password and passkey sign-in are on; off, the providers alone. Undefined until the server
+ * says (a failed answer counts as on): a password field shown, then taken away, leaves a
+ * password manager's menu over what replaces it.
+ */
+export const useLocalSignIn = (): boolean | undefined => {
+  const setup = useSetup();
+  return setup.isPending ? undefined : setup.data?.local_sign_in !== false;
+};
 
 export const keys = {
   project: (id: number) => ["project", id] as const,

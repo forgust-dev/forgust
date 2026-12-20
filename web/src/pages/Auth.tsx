@@ -87,11 +87,10 @@ export function Login() {
   const [busy, setBusy] = useState(false);
   const providers = useProviders();
   const setup = useSetup();
-  // off: the providers alone (a second factor still asked after them)
+  // off: the providers alone (a second factor still asked after them); the ways in show
+  // once the server says
   const local = useLocalSignIn();
-  // which ways in, once the server says: password fields shown, then taken away for
-  // a provider's button, leave a password manager's menu over that button
-  const known = !setup.isPending;
+  const known = local !== undefined;
   const passkeys = local && !!setup.data?.webauthn && webauthnSupported();
 
   // back to the password: another account, or a challenge that expired
