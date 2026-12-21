@@ -3,9 +3,10 @@ import { Link, Route, Routes, useLocation, useSearchParams } from "react-router-
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api, enc, timeAgo, timeUntil, type S } from "../api/client";
 import { useSession } from "../session";
-import { Avatar, Badge, Card, CopyIcon, CopyLabel, ErrorBox, Field, ListHead, NewSecret, PasswordInput, Q, Section, useCopy, useFormRun, StateBadge } from "../components/ui";
+import { Avatar, Badge, Card, CopyIcon, CopyLabel, ErrorBox, Field, ListHead, NewSecret, PasswordInput, Q, Section, Spinner, useCopy, useFormRun, StateBadge } from "../components/ui";
 import { ScopePicker, useCrudList } from "../components/Tokens";
 import { EmptyRow, ListSection, SettingSwitch } from "../components/settings";
+import { Select } from "../components/controls";
 import { FormActions, FormDialog, useJustAdded } from "../components/FormDialog";
 import { qr } from "../components/qr";
 import { ResendLink } from "../components/ResendLink";
@@ -21,7 +22,7 @@ import { AssistantActivity, Assistants } from "./Assistants";
 import { useTopOnSwitch } from "../shell/scroll";
 import { usePageTitle } from "../shell/title";
 import { useLocalSignIn } from "../prefetch";
-import { Ban, CircleCheck, Download, Link2, ShieldCheck, ShieldOff, Smartphone, Unlink } from "lucide-react";
+import { Ban, CircleCheck, Download, Link2, Plus, ShieldCheck, ShieldOff, Smartphone, Unlink } from "lucide-react";
 
 /** Where you are signed in: each browser, and signing one out. */
 function Sessions() {
@@ -79,6 +80,7 @@ export function Profile() {
 
 function ProfileForm() {
   const { user, emailEnabled, setSession, refresh } = useSession();
+  const qc = useQueryClient();
   const [name, setName] = useState(user?.name ?? "");
   const [email, setEmail] = useState(user?.email ?? "");
   const [password, setPassword] = useState("");
@@ -112,10 +114,14 @@ function ProfileForm() {
     <div className="settings-page">
       <Section title="Picture" description="Shown next to your name across Forgust.">
         <AvatarUpload
-          preview={<Avatar name={user?.name || user?.username || "?"} src={user?.avatar_url} className="big" />}
+          preview={<Avatar name={user?.name || user?.username || "?"} username={user?.username} src={user?.avatar_url ?? null} className="big" />}
           path="/user/avatar"
           hasOne={!!user?.avatar_url}
-          onChanged={() => void refresh()}
+          onChanged={() => {
+            void refresh();
+            // who has a picture: theirs changed
+            void qc.invalidateQueries({ queryKey: ["avatars"] });
+          }}
           what="next to your name"
         />
       </Section>
@@ -134,7 +140,7 @@ function ProfileForm() {
           </Field>
           {emailChanges && (
             <Field label="Current password" hint="Needed to change the address (single sign-on accounts: leave empty within 10 minutes of signing in)">
-              <input type="password" autoComplete="current-password" value={password} onChange={(e) => setPassword(e.target.value)} />
+              <PasswordInput autoComplete="current-password" value={password} onChange={(e) => setPassword(e.target.value)} />
             </Field>
           )}
           {pending && (
@@ -307,13 +313,7 @@ function SshKeys() {
                   )
                 }
               >
-                <select value={usage} onChange={(e) => setUsage(e.target.value as S["KeyUsage"])}>
-                  {Object.entries(KEY_USAGE).map(([value, label]) => (
-                    <option key={value} value={value}>
-                      {label}
-                    </option>
-                  ))}
-                </select>
+                <Select value={usage} onChange={(v) => setUsage(v as S["KeyUsage"])} options={Object.entries(KEY_USAGE).map(([value, label]) => ({ value, label }))} />
               </Field>
               <FormActions label="Add key" disabled={!key.trim()} busy={add.isPending} onCancel={close} />
             </form>
@@ -328,14 +328,15 @@ function SshKeys() {
                 <div className="list">
                   {keys.map((k) => (
                     <div className={"item" + fresh.fresh(k.id)} key={k.id}>
-                      <div className="grow">
+                      {/* its fingerprint whole, on two lines where it must; when it was last used under it */}
+                      <div className="grow" style={{ minWidth: 0 }}>
                         <strong>{k.title}</strong> <Badge>{KEY_USAGE[k.usage_type]}</Badge>
-                        <div className="small faint mono">{k.fingerprint}</div>
+                        <div className="small faint mono" style={{ overflowWrap: "anywhere" }}>
+                          {k.fingerprint}
+                        </div>
+                        {/* signing in is the use we see: verifying commits does not count */}
+                        {k.usage_type !== "signing" && <div className="small faint">{k.last_used_at ? `last used ${timeAgo(k.last_used_at)}` : "never used"}</div>}
                       </div>
-                      {/* signing in is the use we see: verifying commits does not count */}
-                      {k.usage_type !== "signing" && (
-                        <span className="small faint">{k.last_used_at ? `last signed in ${timeAgo(k.last_used_at)}` : "never signed in"}</span>
-                      )}
                       <button className="btn small danger" onClick={() => del.mutate(k.id)}>
                         Delete
                       </button>
@@ -533,6 +534,12 @@ function Security() {
   };
   const { run, msg, error } = useFormRun();
   const localSignIn = useLocalSignIn();
+  // what its parts ask the server comes with the page, the first time, so that nothing moves
+  // once it shows; asked again later, a part keeps the page (and the window open over it)
+  const [shown, setShown] = useState(false);
+  const loading = [useWebauthn(), useProviders(), useRecoveryLeft(!!user?.two_factor_enabled)].some((q) => q.isLoading) || localSignIn === undefined;
+  if (!shown && !loading) setShown(true);
+  if (!shown && loading) return <Spinner page />;
   return (
     <div className="settings-page">
       <ErrorBox error={error} />
@@ -549,10 +556,10 @@ function Security() {
             }, "Password changed.")}
           >
             <Field label="Current password">
-              <input type="password" value={current} onChange={(e) => setCurrent(e.target.value)} />
+              <PasswordInput autoComplete="current-password" value={current} onChange={(e) => setCurrent(e.target.value)} />
             </Field>
             <Field label="New password" hint="At least 8 characters">
-              <input type="password" value={next} onChange={(e) => setNext(e.target.value)} />
+              <PasswordInput autoComplete="new-password" value={next} onChange={(e) => setNext(e.target.value)} />
             </Field>
             <div>
               <button className="btn primary">Change password</button>
@@ -600,7 +607,7 @@ function Security() {
                 }, "Authenticator app turned off.")}
               >
                 <Field label="Confirm with your password">
-                  <input type="password" autoComplete="current-password" value={disablePw} onChange={(e) => setDisablePw(e.target.value)} />
+                  <PasswordInput autoComplete="current-password" value={disablePw} onChange={(e) => setDisablePw(e.target.value)} />
                 </Field>
                 <div>
                   <button className="btn danger">Turn off the app</button>
@@ -631,7 +638,7 @@ function Security() {
               >
                 <RecoveryCodesLeft />
                 <Field label="Confirm with your password">
-                  <input type="password" autoComplete="current-password" value={codesPw} onChange={(e) => setCodesPw(e.target.value)} />
+                  <PasswordInput autoComplete="current-password" value={codesPw} onChange={(e) => setCodesPw(e.target.value)} />
                 </Field>
                 <div>
                   <button className="btn">New recovery codes</button>
@@ -850,27 +857,48 @@ const KINDS: Record<CredentialKind, { label: string; title: string; empty: strin
   passkey: { label: "passkey", title: "Your passkeys", empty: "No passkeys yet.", hint: "Where it is kept: “Phone”, “Laptop”" },
 };
 
-/** Security keys or passkeys: the list (rename, remove) and adding one. */
+/** Security keys or passkeys: the list (rename, remove), and adding one in a window. */
 function WebauthnCard({ kind, onCodes, onChange }: { kind: CredentialKind; onCodes: (c: string[]) => void; onChange: () => Promise<void> }) {
-  const list = useQuery({ queryKey: ["webauthn"], queryFn: () => api.get<S["WebauthnCredentials"]>("/user/webauthn") });
+  const list = useWebauthn();
+  const [adding, setAdding] = useState(false);
   const [name, setName] = useState("");
   const [pw, setPw] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [addError, setAddError] = useState<unknown>(null);
+  const fresh = useJustAdded();
   const { run, msg, error } = useFormRun(() => list.refetch());
   const copy = KINDS[kind];
-  const add = run(async () => {
-    const start = await api.post<S["WebauthnRegistration"]>("/user/webauthn/register/start", { kind, password: pw });
-    let credential;
-    try {
-      credential = await createCredential(start.options);
-    } catch (e) {
-      throw cancelled(e) ? new Error(`Nothing was added: the ${copy.label} was not confirmed.`) : e;
-    }
-    const r = await api.post<S["WebauthnRegistered"]>("/user/webauthn/register/finish", { ceremony: start.ceremony, name, credential });
-    if (r.recovery_codes.length) onCodes(r.recovery_codes);
+  const close = () => {
+    setAdding(false);
     setName("");
     setPw("");
-    await onChange();
-  }, `${copy.label[0].toUpperCase()}${copy.label.slice(1)} added.`);
+    setAddError(null);
+  };
+  const add = async (e: FormEvent) => {
+    e.preventDefault();
+    setBusy(true);
+    setAddError(null);
+    try {
+      const start = await api.post<S["WebauthnRegistration"]>("/user/webauthn/register/start", { kind, password: pw });
+      let credential;
+      try {
+        credential = await createCredential(start.options);
+      } catch (err) {
+        throw cancelled(err) ? new Error(`Nothing was added: the ${copy.label} was not confirmed.`) : err;
+      }
+      const r = await api.post<S["WebauthnRegistered"]>("/user/webauthn/register/finish", { ceremony: start.ceremony, name, credential });
+      fresh.mark(name.trim());
+      close();
+      if (r.recovery_codes.length) onCodes(r.recovery_codes);
+      await list.refetch();
+      await onChange();
+    } catch (err) {
+      setAddError(err);
+    } finally {
+      setBusy(false);
+    }
+  };
+  const button = `Add a ${copy.label}`;
   return (
     <Q q={list}>
       {(data) => {
@@ -885,7 +913,14 @@ function WebauthnCard({ kind, onCodes, onChange }: { kind: CredentialKind; onCod
         }
         const items = data.credentials.filter((c) => c.kind === kind);
         return (
-          <Card title={<>{copy.title} {items.length > 0 && <span className="section-count">{items.length}</span>}</>}>
+          <Card
+            title={<>{copy.title} {items.length > 0 && <span className="section-count">{items.length}</span>}</>}
+            actions={
+              <button className="btn primary" onClick={() => setAdding(true)}>
+                <Plus size={14} aria-hidden /> {button}
+              </button>
+            }
+          >
             <div className="stack">
               <ErrorBox error={error} />
               {msg && <div className="alert ok">{msg}</div>}
@@ -896,26 +931,23 @@ function WebauthnCard({ kind, onCodes, onChange }: { kind: CredentialKind; onCod
               ) : (
                 <div className="list">
                   {items.map((c) => (
-                    <CredentialRow key={c.id} credential={c} run={run} onChange={onChange} />
+                    <CredentialRow key={c.id} credential={c} run={run} onChange={onChange} fresh={fresh.fresh(c.name)} />
                   ))}
                 </div>
               )}
-              <form className="stack" onSubmit={add}>
-                <div className="grid2">
-                  <Field label="Name" hint={copy.hint}>
-                    <input value={name} maxLength={64} onChange={(e) => setName(e.target.value)} />
-                  </Field>
-                  <Field label="Confirm with your password">
-                    <input type="password" autoComplete="current-password" value={pw} onChange={(e) => setPw(e.target.value)} />
-                  </Field>
-                </div>
-                <div>
-                  <button className="btn primary" disabled={!name.trim()}>
-                    Add a {copy.label}
-                  </button>
-                </div>
-              </form>
             </div>
+            <FormDialog open={adding} onClose={close} title={button}>
+              <form className="stack" onSubmit={add}>
+                <ErrorBox error={addError} />
+                <Field label="Name" hint={copy.hint}>
+                  <input value={name} maxLength={64} onChange={(e) => setName(e.target.value)} />
+                </Field>
+                <Field label="Confirm with your password">
+                  <PasswordInput autoComplete="current-password" value={pw} onChange={(e) => setPw(e.target.value)} />
+                </Field>
+                <FormActions label={`Add ${copy.label}`} disabled={!name.trim() || !pw} busy={busy} onCancel={close} />
+              </form>
+            </FormDialog>
           </Card>
         );
       }}
@@ -928,17 +960,20 @@ function CredentialRow({
   credential: c,
   run,
   onChange,
+  fresh,
 }: {
   credential: S["CredentialInfo"];
   run: ReturnType<typeof useFormRun>["run"];
   onChange: () => Promise<void>;
+  /** the class of the one just added */
+  fresh: string;
 }) {
   // renaming (the new name) or removing (the password), or neither
   const [edit, setEdit] = useState<{ mode: "rename" | "remove"; value: string } | null>(null);
   const value = edit?.value ?? "";
   const set = (v: string) => edit && setEdit({ ...edit, value: v });
   return (
-    <div className="item wrap">
+    <div className={`item wrap${fresh}`}>
       <div className="grow">
         {edit?.mode === "rename" ? <input aria-label="New name" autoFocus value={value} onChange={(e) => set(e.target.value)} /> : <strong>{c.name}</strong>}
         <div className="small muted">
@@ -957,7 +992,7 @@ function CredentialRow({
       ) : (
         <>
           {edit.mode === "remove" && (
-            <input type="password" aria-label="Your password" placeholder="Your password" autoComplete="current-password" value={value} onChange={(e) => set(e.target.value)} />
+            <PasswordInput aria-label="Your password" placeholder="Your password" autoComplete="current-password" value={value} onChange={(e) => set(e.target.value)} />
           )}
           <button
             className={`btn small ${edit.mode === "remove" ? "danger" : "primary"}`}
@@ -985,7 +1020,7 @@ function CredentialRow({
 }
 
 function RecoveryCodesLeft() {
-  const q = useQuery({ queryKey: ["recovery_codes"], queryFn: () => api.get<S["RecoveryCodesLeft"]>("/user/two_factor/recovery_codes") });
+  const q = useRecoveryLeft(true);
   if (!q.data) return null;
   const n = q.data.remaining;
   return (
@@ -998,6 +1033,10 @@ function RecoveryCodesLeft() {
 
 /** The instance's sign-in providers, and which are linked to the account. */
 const useProviders = () => useQuery({ queryKey: ["identities"], queryFn: () => api.get<S["LinkedProvider"][]>("/user/identities") });
+/** The account's security keys and passkeys. */
+const useWebauthn = () => useQuery({ queryKey: ["webauthn"], queryFn: () => api.get<S["WebauthnCredentials"]>("/user/webauthn") });
+/** How many recovery codes are left (asked only with two-factor on). */
+const useRecoveryLeft = (enabled: boolean) => useQuery({ queryKey: ["recovery_codes"], queryFn: () => api.get<S["RecoveryCodesLeft"]>("/user/two_factor/recovery_codes"), enabled });
 
 /** Single sign-on providers linked to the account: link one (through its sign-in page) or unlink it. */
 function SignInProviders() {
@@ -1013,7 +1052,7 @@ function SignInProviders() {
         <ErrorBox error={error ?? params.get("link_error")} />
         {msg ? <div className="alert ok">{msg}</div> : linked?.linked_at && !error && <div className="alert ok">{linked.display_name} is linked: you can sign in with it.</div>}
         <Field label="Confirm with your password" hint="Needed to link or unlink (accounts without a password: leave empty within 10 minutes of signing in)">
-          <input type="password" autoComplete="current-password" value={password} onChange={(e) => setPassword(e.target.value)} />
+          <PasswordInput autoComplete="current-password" value={password} onChange={(e) => setPassword(e.target.value)} />
         </Field>
         {providers.data.map((p) => (
           <div key={p.name} className="row wrap">

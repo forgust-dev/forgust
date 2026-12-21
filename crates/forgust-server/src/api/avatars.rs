@@ -53,6 +53,17 @@ pub async fn user_avatar(State(state): State<AppState>, headers: HeaderMap, Path
     }
 }
 
+/// Who has a picture, by username, with its version (`?v=` of its URL): the web app asks
+/// for those pictures alone, not for everyone's to find out. For the signed-in: the list
+/// names people. (Not under `/users/`: a username could be `avatars`.)
+#[utoipa::path(get, path = "/api/v1/avatars", responses((status = 200, body = std::collections::HashMap<String, i64>)), tag = "user")]
+pub async fn user_avatars(
+    State(state): State<AppState>,
+    SignedIn(..): SignedIn,
+) -> ApiResult<axum::Json<std::collections::HashMap<String, i64>>> {
+    Ok(axum::Json(forgust_db::users::avatar_versions(&state.db).await?.into_iter().collect()))
+}
+
 /// Set your avatar from a PNG, JPEG, GIF or WebP image (at most 5 MB, sent as the body), stored as a 256 px square PNG.
 #[utoipa::path(put, path = "/api/v1/user/avatar", request_body(description = "The image as the raw body: PNG, JPEG, GIF or WebP, at most 5 MB", content((Vec<u8> = "image/png"), (Vec<u8> = "image/jpeg"), (Vec<u8> = "image/gif"), (Vec<u8> = "image/webp"))), responses((status = 204)), tag = "user")]
 pub async fn set_my_avatar(State(state): State<AppState>, SignedIn(u, _): SignedIn, body: Bytes) -> ApiResult<Response> {

@@ -164,6 +164,59 @@ async fn failed_jobs_show_without_secrets(pool: sqlx::PgPool) {
     assert!(!j.to_string().contains("glpat-secret"));
 }
 
+#[sqlx::test(migrator = "forgust_db::MIGRATOR")]
+async fn failed_jobs_are_grouped_and_retried_or_dropped_together(pool: sqlx::PgPool) {
+    let srv = TestServer::start(pool).await;
+    let admin = srv.user("root", true).await;
+    let db = &srv.state.db;
+    // three jobs out of attempts: two whose data could not be read, one that failed otherwise
+    // (the jobs themselves are well formed: the one retried runs through)
+    let add = r#"SELECT (graphile_worker.add_job('ping', '{"marker": "grouped"}'::json, max_attempts => 1, run_at => now() + interval '1 day')).id"#;
+    let mut ids = Vec::new();
+    for _ in 0..3 {
+        ids.push(sqlx::query_scalar::<_, i64>(add).fetch_one(db).await.unwrap());
+    }
+    let null = r#"TaskError("Error(\"invalid type: null, expected struct Ping\", line: 0, column: 0)")"#;
+    for (id, error) in [(ids[0], null), (ids[1], null), (ids[2], "boom")] {
+        sqlx::query("UPDATE graphile_worker._private_jobs SET attempts = 1, last_error = $2 WHERE id = $1")
+            .bind(id)
+            .bind(error)
+            .execute(db)
+            .await
+            .unwrap();
+    }
+    let groups = || async { admin.ok_get("/api/v1/admin/jobs").await["failed_groups"].as_array().unwrap().clone() };
+    let mut g = groups().await;
+    g.sort_by_key(|x| -x["count"].as_i64().unwrap());
+    assert_eq!(
+        (g.len(), &g[0]["count"], &g[0]["says"], &g[1]["count"], &g[1]["says"]),
+        (2, &json!(2), &json!("the job had no data"), &json!(1), &json!("boom"))
+    );
+    let jobs_check = || async {
+        let h = admin.ok_get("/api/v1/admin/health").await;
+        h["checks"].as_array().unwrap().iter().find(|c| c["name"] == "Background jobs").unwrap()["detail"].as_str().unwrap().to_string()
+    };
+    assert!(jobs_check().await.ends_with("3 failed in the last 7 days"), "{}", jobs_check().await);
+    // a failure older than a week does not warn any more: fixed since, or forgotten
+    sqlx::query("UPDATE graphile_worker._private_jobs SET updated_at = now() - interval '8 days' WHERE id = ANY($1)")
+        .bind(&ids)
+        .execute(db)
+        .await
+        .unwrap();
+    assert!(!jobs_check().await.contains("failed"), "{}", jobs_check().await);
+
+    // a group dropped or retried whole; another task or key takes nothing
+    let (task, nodata, boom) = ("ping", g[0]["key"].as_str().unwrap(), g[1]["key"].as_str().unwrap());
+    let done = admin.ok_post("/api/v1/admin/jobs/failed/drop", json!({ "task": "other", "key": nodata })).await;
+    assert_eq!(done["count"], 0);
+    assert_eq!(admin.ok_post("/api/v1/admin/jobs/failed/drop", json!({ "task": task, "key": nodata })).await["count"], 2);
+    assert_eq!(admin.ok_post("/api/v1/admin/jobs/failed/retry", json!({ "task": task, "key": boom })).await["count"], 1);
+    wait_jobs(&srv.state).await;
+    assert_eq!(groups().await, Vec::<serde_json::Value>::new(), "dropped, and the other ran again");
+    let audit = admin.ok_get("/api/v1/admin/audit").await.to_string();
+    assert!(audit.contains("failed_jobs_dropped") && audit.contains("failed_jobs_retried"), "{audit}");
+}
+
 /// Slice 2: actions on people, jobs, scheduled tasks, the banner.
 #[sqlx::test(migrator = "forgust_db::MIGRATOR")]
 async fn admin_actions(pool: sqlx::PgPool) {

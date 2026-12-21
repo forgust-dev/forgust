@@ -142,10 +142,14 @@ test("security key: a second factor after the password", async ({ page, browser 
     await expect.poll(() => me.evaluate(() => location.pathname)).not.toBe("/login");
     await me.goto("/profile/security");
     const keys = me.locator(".card", { hasText: "Security keys" });
-    await keys.getByLabel("Name").fill("Virtual key");
-    await keys.getByLabel("Confirm with your password").fill(pw);
+    // added in a window, its password field with an eye
     await keys.getByRole("button", { name: "Add a security key" }).click();
-    await expect(keys.getByText("Security key added.")).toBeVisible();
+    const add = me.getByRole("dialog", { name: "Add a security key" });
+    await add.getByLabel("Name").fill("Virtual key");
+    await add.getByLabel("Confirm with your password").fill(pw);
+    await expect(add.getByRole("button", { name: "Show" })).toBeVisible();
+    await add.getByRole("button", { name: "Add security key" }).click();
+    await expect(add).toHaveCount(0);
     await expect(keys.getByText("Virtual key")).toBeVisible();
     // the first second factor: recovery codes, this once
     await expect(me.getByText("Save your recovery codes")).toBeVisible();
@@ -179,10 +183,12 @@ test("passkey: sign in without a password", async ({ page, browser }) => {
     await expect.poll(() => me.evaluate(() => location.pathname)).not.toBe("/login");
     await me.goto("/profile/security");
     const passkeys = me.locator(".card", { hasText: "Your passkeys" });
-    await passkeys.getByLabel("Name").fill("This laptop");
-    await passkeys.getByLabel("Confirm with your password").fill(pw);
     await passkeys.getByRole("button", { name: "Add a passkey" }).click();
-    await expect(passkeys.getByText("Passkey added.")).toBeVisible();
+    const add = me.getByRole("dialog", { name: "Add a passkey" });
+    await add.getByLabel("Name").fill("This laptop");
+    await add.getByLabel("Confirm with your password").fill(pw);
+    await add.getByRole("button", { name: "Add passkey" }).click();
+    await expect(passkeys.getByText("This laptop")).toBeVisible();
     await expect(passkeys.getByText("never used")).toBeVisible();
 
     // signed out: no username, no password

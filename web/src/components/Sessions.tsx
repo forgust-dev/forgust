@@ -47,7 +47,8 @@ function SessionRows({ rows, path, act }: { rows: Row[]; path: string; act: Retu
               <strong title={s.user_agent ?? undefined}>{nameOf(s)}</strong>
               {s.current && <Badge>this browser</Badge>}
             </div>
-            <div className="small muted ellipsis">
+            {/* on two lines where it must: when it was last used tells an old session apart */}
+            <div className="small muted">
               {s.ip ?? "unknown address"} · signed in <span title={new Date(s.created_at).toLocaleString()}>{timeAgo(s.created_at)}</span> ·{" "}
               {s.current ? "in use now" : <>last used {timeAgo(s.last_seen_at)}</>}
             </div>

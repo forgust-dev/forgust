@@ -1,7 +1,7 @@
 import { useId, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { Link } from "react-router-dom";
 import { Area, Bar, BarChart, CartesianGrid, ComposedChart, Line, Tooltip, XAxis, YAxis, type BarShapeProps, type DotItemDotProps, type TooltipIndex } from "recharts";
-import { bytes, type S } from "../api/client";
+import { bytes, plural, type S } from "../api/client";
 import { Badge } from "./ui";
 import { span } from "./numbers";
 
@@ -551,11 +551,9 @@ export function QueueTimes({ rows, label }: { rows: S["QueueTime"][]; label: str
           <span className="grow" role="cell">
             {x.tags.length ? x.tags.map((t) => <Badge key={t}>{t}</Badge>) : <span className="muted">untagged</span>}
           </span>
+          {/* the figures said with what they are: no lone "0 s" at the end of the line */}
           <span className="muted" role="cell">
-            {x.wait.count} jobs · 95 % within {span(x.wait.p95)}
-          </span>
-          <span className="mono" role="cell">
-            {span(x.wait.p50)}
+            {plural(x.wait.count, "job")} · half within {span(x.wait.p50)}, 95% within {span(x.wait.p95)}
           </span>
         </div>
       ))}

@@ -1,8 +1,8 @@
 import { Link } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
-import { Activity, CalendarDays, Clock3, FolderGit2, Pencil } from "lucide-react";
+import { CalendarDays, Clock3, FolderGit2, Pencil } from "lucide-react";
 import { api, plural, timeAgo, type S } from "../api/client";
-import { Avatar, Empty, Q } from "../components/ui";
+import { Avatar, Empty, Q, Spinner } from "../components/ui";
 import { UserContributions, useContributions } from "../components/Contributions";
 import { ProjectRow } from "./Dashboard";
 import { usePageTitle } from "../shell/title";
@@ -12,7 +12,6 @@ import { usePageTitle } from "../shell/title";
 function ProfileAbout({ p }: { p: S["Profile"] }) {
   // the calendar's request
   const c = useContributions(p.username).data;
-  const total = c?.days.reduce((t, d) => t + d.count, 0);
   const last = c?.activity[0];
   // where they were busy lately: pushes count their commits
   const places = new Map<string, number>();
@@ -22,13 +21,8 @@ function ProfileAbout({ p }: { p: S["Profile"] }) {
     <aside className="repo-about" aria-label={`About ${p.name || p.username}`}>
       <section className="side-card">
         <h2>About</h2>
+        {/* the year's contributions are the heatmap's caption: said once */}
         <ul>
-          {total != null && (
-            <li>
-              <Activity size={15} />
-              <span>{plural(total, "contribution")} in the last year</span>
-            </li>
-          )}
           {last && (
             <li>
               <Clock3 size={15} />
@@ -65,14 +59,20 @@ function ProfileAbout({ p }: { p: S["Profile"] }) {
 /** A person's page at `/<username>`: who they are, what they did, their projects. */
 export function UserProfilePage({ username }: { username: string }) {
   const q = useQuery({ queryKey: ["profile", username], queryFn: () => api.get<S["Profile"]>(`/users/${encodeURIComponent(username)}`) });
+  // the calendar and the About card's facts come with it: the page shows once, whole, and
+  // nothing moves after (a failure there is said in its place)
+  const contributions = useContributions(username);
   usePageTitle(q.data?.name ? `${q.data.name} (${q.data.username})` : username);
   return (
     <div className="page stack profile-page">
       <Q q={q}>
-        {(p) => (
+        {(p) =>
+          contributions.isPending ? (
+            <Spinner page />
+          ) : (
           <>
             <header className="profile-head">
-              <Avatar name={p.name || p.username} src={p.avatar_url} className="profile-avatar" />
+              <Avatar name={p.name || p.username} username={p.username} src={p.avatar_url ?? null} className="profile-avatar" />
               <div className="grow" style={{ minWidth: 0 }}>
                 <h1>{p.name || p.username}</h1>
                 <div className="muted profile-sub">
@@ -109,7 +109,8 @@ export function UserProfilePage({ username }: { username: string }) {
               <ProfileAbout p={p} />
             </div>
           </>
-        )}
+          )
+        }
       </Q>
     </div>
   );

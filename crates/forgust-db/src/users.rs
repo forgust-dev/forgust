@@ -117,6 +117,17 @@ pub async fn find_many(e: impl PgExecutor<'_>, ids: &[i64]) -> Result<Vec<User>>
     .await
 }
 
+/// Who has a picture, with its version (when it was set, in whole seconds, as the `?v=` of
+/// its URL), among active accounts.
+pub async fn avatar_versions(e: impl PgExecutor<'_>) -> Result<Vec<(String, i64)>> {
+    let rows = sqlx::query!(
+        r#"SELECT username, floor(extract(epoch FROM avatar_at))::bigint AS "version!" FROM users WHERE avatar_at IS NOT NULL AND state = 'active'"#
+    )
+    .fetch_all(e)
+    .await?;
+    Ok(rows.into_iter().map(|r| (r.username, r.version)).collect())
+}
+
 pub async fn find_by_username(e: impl PgExecutor<'_>, username: &str) -> Result<Option<User>> {
     sqlx::query_as!(
         User,

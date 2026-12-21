@@ -3,7 +3,7 @@ import { Link, useNavigate, useParams } from "react-router-dom";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { AlertTriangle, ArrowRight, CheckCircle2, ChevronsRight, CircleDashed, CircleSlash, CircleX, Download, ExternalLink, Loader2, Lock, Plus, RotateCcw, Archive } from "lucide-react";
 import { api, bytes, plural, timeAgo, type S } from "../api/client";
-import { AS_TYPED, Empty, ErrorBox, Field, FieldGroup, ListHead, Q, SearchField, Section, StateBadge } from "../components/ui";
+import { AS_TYPED, Empty, ErrorBox, Field, FieldGroup, ListHead, PasswordInput, Q, SearchField, Section, StateBadge } from "../components/ui";
 import { Choices, Segmented, Select } from "../components/controls";
 import { Steps } from "../components/FormDialog";
 import { useSession } from "../session";
@@ -161,7 +161,7 @@ export function ImportPage() {
             label="Access token"
             hint={`Optional for public projects. Needs ${info?.token_scopes ?? "read access"}.${source === "github" ? " Without one, GitHub allows 60 requests an hour and the import waits for its limit." : ""} Kept encrypted, and erased when the import ends (unless the repository is kept in sync).`}
           >
-            <input type="password" autoComplete="off" value={token} onChange={(e) => setToken(e.target.value)} />
+            <PasswordInput autoComplete="off" value={token} onChange={(e) => setToken(e.target.value)} />
           </Field>
           <FieldGroup label="Import">
             <Segmented
@@ -633,7 +633,7 @@ export function ImportDetailPage() {
                     {failed} project{failed === 1 ? "" : "s"} failed. Retrying skips what was already imported.
                   </span>
                   {!d.has_token && (
-                    <input type="password" placeholder="Token again (empty: public only)" aria-label="Token" value={token} onChange={(e) => setToken(e.target.value)} />
+                    <PasswordInput placeholder="Token again (empty: public only)" aria-label="Token" value={token} onChange={(e) => setToken(e.target.value)} />
                   )}
                   <button className="btn small">
                     <RotateCcw size={13} /> Retry

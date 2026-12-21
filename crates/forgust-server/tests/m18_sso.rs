@@ -537,6 +537,9 @@ async fn password_and_passkey_sign_in_can_be_turned_off(pool: sqlx::PgPool) {
     let challenge = waiting["challenge"].as_str().unwrap().to_string();
     assert_eq!(turn(false).await.0, 200);
     assert_eq!(anon.ok_get("/api/v1/setup").await["local_sign_in"], false);
+    // with passwords off, no account can be made with one: the page does not offer it
+    sqlx::query("UPDATE instance_settings SET signup_enabled = true").execute(&srv.state.db).await.unwrap();
+    assert_eq!(anon.ok_get("/api/v1/setup").await["signup"], false);
 
     let off = |(code, body): (u16, Value)| code == 403 && body.to_string().contains("password and passkey sign-in are off");
     assert!(off(anon.post("/api/v1/auth/login", json!({ "login": "root", "password": password("root") })).await));

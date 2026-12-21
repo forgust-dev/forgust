@@ -5,6 +5,7 @@ import { Bell, BellOff, BellRing, Check } from "lucide-react";
 import { api, type S } from "../api/client";
 import { useNotificationChannels } from "../prefetch";
 import { useToast } from "../shell/toast";
+import { useSession } from "../session";
 import { Section } from "./ui";
 
 export const LEVELS: { value: string; label: string; hint: string }[] = [
@@ -95,6 +96,8 @@ function NotificationChannels() {
   const toast = useToast();
   const key = ["notifications", "channels"];
   const q = useNotificationChannels();
+  // an instance that sends no email has no Email column: a line says why
+  const { emailEnabled } = useSession();
   // shown at once; put back if the server refuses
   const [picked, setPicked] = useState<Record<string, boolean>>({});
   const on = (c: S["ChannelDto"], channel: Channel) => picked[`${c.kind}:${channel}`] ?? c[channel];
@@ -114,16 +117,25 @@ function NotificationChannels() {
   return (
     <Section
       title="Where it goes"
-      description="For each kind of notification: the bell at the top of the app, a message on screen when it arrives while the app is open, and an email."
+      description={
+        emailEnabled
+          ? "For each kind of notification: the bell at the top of the app, a message on screen when it arrives while the app is open, and an email."
+          : "For each kind of notification: the bell at the top of the app, and a message on screen when it arrives while the app is open."
+      }
     >
       <div className="card" style={{ padding: "12px 16px" }}>
+        {!emailEnabled && (
+          <p className="small muted" style={{ marginTop: 0 }}>
+            This instance sends no email: notifications reach you in the app.
+          </p>
+        )}
         <table className="notif-channels">
           <thead>
             <tr>
               <th scope="col" aria-label="Kind" />
               <th scope="col">In app</th>
               <th scope="col">On screen</th>
-              <th scope="col">Email</th>
+              {emailEnabled && <th scope="col">Email</th>}
             </tr>
           </thead>
           <tbody>
@@ -149,7 +161,7 @@ function NotificationChannels() {
                   {box("web", "in app")}
                   {/* what does not reach the bell cannot show on screen */}
                   {box("screen", "on screen", !on(c, "web"))}
-                  {box("email", "email")}
+                  {emailEnabled && box("email", "email")}
                 </tr>
               );
             })}

@@ -46,8 +46,8 @@ test("an archived project's Owner renames it and unarchives it from its settings
     // renamed while archived: it stays archived at its new path
     await page.goto(`${web}/-/settings`);
     const renamed = `${project.path}-old`;
-    await page.getByLabel("Change path").fill(renamed);
-    await page.getByRole("button", { name: "Rename" }).click();
+    await page.getByRole("textbox", { name: /^Path(\s|$)/ }).fill(renamed);
+    await page.getByRole("button", { name: "Change path" }).click();
     await at(page, `${web}-old/-/settings`);
     await expect(page.getByRole("status").filter({ hasText: "This project is archived" })).toBeVisible();
 

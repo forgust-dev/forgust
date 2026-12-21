@@ -32,6 +32,23 @@ async fn push_branch(srv: &TestServer, work: &Path, branch: &str, file: &str) {
 }
 
 #[sqlx::test(migrator = "forgust_db::MIGRATOR")]
+async fn unknown_api_addresses_say_not_found_in_json(pool: sqlx::PgPool) {
+    let srv = TestServer::start(pool).await;
+    let owner = srv.user("olivia", false).await;
+    // signed in or not, v1 and v4: GitLab's answer, not the app's page
+    for c in [&owner, &Client::new(&srv.base)] {
+        for path in ["/api/v1/no-such-thing", "/api/v4/no/such/thing", "/api/graphql", "/api"] {
+            let (s, v) = c.get(path).await;
+            assert_eq!((s, v), (404, json!({ "message": "404 Not Found" })), "{path}");
+        }
+    }
+    // the app's own addresses are still the app's (here without its files: the server says so)
+    let (s, body) = owner.get_bytes("/no-such-group").await;
+    assert_eq!(s, 404);
+    assert!(String::from_utf8_lossy(&body).starts_with("Forgust web UI is not built"));
+}
+
+#[sqlx::test(migrator = "forgust_db::MIGRATOR")]
 async fn source_branch_deletion_is_chosen_when_opening(pool: sqlx::PgPool) {
     let srv = TestServer::start(pool).await;
     let (owner, dev, _rep, proj, work) = setup(&srv).await;

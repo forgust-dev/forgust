@@ -1125,6 +1125,9 @@ pub struct SetupStatus {
     /// Password and passkey sign-in are on; off, the sign-in page offers the
     /// providers alone.
     pub local_sign_in: bool,
+    /// Anyone may create an account here, with a password (sign-up open, password
+    /// sign-in on): the sign-in page offers it.
+    pub signup: bool,
 }
 
 /// Whether the instance still needs its first administrator, and whether email and passkeys work.
@@ -1137,6 +1140,7 @@ pub async fn setup_status(State(state): State<AppState>) -> ApiResult<Json<Setup
         needs_setup,
         first_admin_providers,
         local_sign_in: settings.local_sign_in,
+        signup: !needs_setup && settings.signup_enabled && settings.local_sign_in,
         email_enabled: state.cfg.email.enabled(),
         webauthn: state.webauthn.is_some(),
         version: settings.show_version_signed_out.then(|| env!("CARGO_PKG_VERSION").to_string()),

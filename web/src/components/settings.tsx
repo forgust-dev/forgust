@@ -129,6 +129,8 @@ export function SettingSwitch({
   const [error, setError] = useState<unknown>(null);
   useEffect(() => setOn(checked), [checked]);
   const flip = async (v: boolean) => {
+    // one save at a time; the switch is not greyed for it (a flash at each flip)
+    if (busy) return;
     if (!v && confirmOff && !(await confirm({ ...confirmOff, danger: true }))) return;
     setOn(v);
     setBusy(true);
@@ -148,7 +150,7 @@ export function SettingSwitch({
     <div className="stack" style={{ gap: 6 }}>
       <ErrorBox error={error} />
       <div className="save-row">
-        <Switch checked={on} onChange={flip} disabled={disabled || busy}>
+        <Switch checked={on} onChange={flip} disabled={disabled}>
           {children}
         </Switch>
         {saved && <SavedMark />}

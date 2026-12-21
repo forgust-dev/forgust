@@ -1,11 +1,98 @@
-import { useState } from "react";
+import { Fragment, useState, type ReactNode } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { api, timeAgo, type S } from "../api/client";
+import { api, listAnd, plural, timeAgo, type S } from "../api/client";
+import { about, auditSentence, RIGHT } from "./auditWords";
 import { Empty, Pager, Q } from "./ui";
+
+type Ev = S["AuditEvent"];
+/** A row: an event, or several alike within one clock hour, newest first: an administrator's
+ *  rights used in one place (`admin_bypass`: each page they open there can add one), or the
+ *  sessions that ended on their own the same way (`session_expired`: dozens when many sat idle). */
+type Row = { e: Ev; more: Ev[] };
+
+const detail = (e: Ev, k: string) => String((e.details as Record<string, unknown>)[k] ?? "");
+
+/** What makes events one row, or null for one alone. */
+function together(e: Ev): string | null {
+  if (e.action === "admin_bypass") return `${e.action} ${e.principal_id} ${e.target_type} ${e.target_id}`;
+  if (e.action === "session_expired") return `${e.action} ${detail(e, "reason")}`;
+  return null;
+}
+
+function rows(events: Ev[]): Row[] {
+  const out: Row[] = [];
+  const open = new Map<string, Row>();
+  for (const e of events) {
+    const alike = together(e);
+    if (alike == null) {
+      out.push({ e, more: [] });
+      continue;
+    }
+    const hour = new Date(e.created_at);
+    hour.setMinutes(0, 0, 0);
+    const key = `${alike} ${hour.getTime()}`;
+    const row = open.get(key);
+    if (row) row.more.push(e);
+    else {
+      const r = { e, more: [] };
+      open.set(key, r);
+      out.push(r);
+    }
+  }
+  return out;
+}
+
+// "08:35 AM" kept on one line
+const clock = (ts: string) => new Date(ts).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }).replace(/ /g, "\u00a0");
+
+/** When a row's events happened: "at 01:08", or "between 01:08 and 01:52". */
+function span(r: Row) {
+  const first = clock(r.more[r.more.length - 1].created_at);
+  const last = clock(r.e.created_at);
+  return first === last ? `at ${last}` : `between ${first} and ${last}`;
+}
+
+/** Nodes as a sentence lists them: "a, b and c". */
+function and(nodes: ReactNode[]): ReactNode {
+  return nodes.map((x, i) => (
+    <Fragment key={i}>
+      {i === 0 ? "" : i === nodes.length - 1 ? " and " : ", "}
+      {x}
+    </Fragment>
+  ));
+}
+
+/** An administrator's rights used several times in a place within the hour, in one line. */
+function Rights({ r, where }: { r: Row; where: boolean }) {
+  const all = [r.e, ...r.more];
+  const rights = [...new Set(all.map((e) => RIGHT[detail(e, "action")] ?? detail(e, "action")))];
+  const who = r.e.principal_name ? <strong>{r.e.principal_name}</strong> : "An administrator";
+  return (
+    <>
+      {who} used administrator rights{where ? <> in {about(r.e)}</> : null}: {listAnd(rights)} · {all.length} times {span(r)}
+    </>
+  );
+}
+
+/** Sessions that ended on their own the same way within the hour, in one line: whose, three
+ *  named and the others counted. */
+function Expired({ r }: { r: Row }) {
+  const all = [r.e, ...r.more];
+  const whose: Ev[] = [];
+  for (const e of all) if (!whose.some((w) => w.target_type === e.target_type && w.target_id === e.target_id)) whose.push(e);
+  const named = whose.slice(0, whose.length > 4 ? 3 : 4).map((e) => about(e));
+  if (whose.length > named.length) named.push(plural(whose.length - named.length, "other person", "other people"));
+  return (
+    <>
+      {all.length} sessions of {and(named)} ended: {detail(r.e, "reason") === "idle" ? "unused for too long" : "they reached their time limit"} · {span(r)}
+    </>
+  );
+}
 
 /**
  * The audit events at `path`, newest first, `perPage` at a time (what the endpoint
- * returns per call; it pages with `before=<id>`). `target` adds what each event is about.
+ * returns per call; it pages with `before=<id>`), each in a sentence. `target`: the list
+ * mixes projects and groups (the admin's), so each says which one it is about.
  */
 export function AuditEvents({ path, perPage, target = false }: { path: string; perPage: number; target?: boolean }) {
   // the `before` cursor of each page shown so far, the first page having none
@@ -13,7 +100,7 @@ export function AuditEvents({ path, perPage, target = false }: { path: string; p
   const before = cursors[cursors.length - 1];
   const q = useQuery({
     queryKey: ["audit", path, before],
-    queryFn: () => api.get<S["AuditEvent"][]>(before == null ? path : `${path}?before=${before}`),
+    queryFn: () => api.get<Ev[]>(before == null ? path : `${path}?before=${before}`),
   });
   const page = cursors.length;
   const older = () => {
@@ -28,18 +115,15 @@ export function AuditEvents({ path, perPage, target = false }: { path: string; p
             <Empty>{page === 1 ? "No events." : "No older events."}</Empty>
           ) : (
             <div className="list">
-              {events.map((e) => (
-                <div className="item small" key={e.id}>
-                  <code>{e.action}</code>
-                  {target && e.target_type && (
-                    <span className="muted">
-                      {e.target_type} {e.target_name ?? e.target_id}
-                    </span>
-                  )}
-                  {e.user_name && <span>{e.user_name}</span>}
-                  <span className="grow muted ellipsis">{JSON.stringify(e.details)}</span>
-                  <span>{e.principal_name ?? e.principal_kind}</span>
-                  <span className="faint">{timeAgo(e.created_at)}</span>
+              {rows(events).map((r) => (
+                <div className="item small" key={r.e.id}>
+                  {/* the event's name for whoever looks it up in the catalogue */}
+                  <span className="grow" title={r.e.action}>
+                    {r.more.length === 0 ? auditSentence(r.e, target) : r.e.action === "session_expired" ? <Expired r={r} /> : <Rights r={r} where={target} />}
+                  </span>
+                  <span className="faint nowrap" title={`${new Date(r.e.created_at).toLocaleString()}${r.e.ip ? ` · from ${r.e.ip}` : ""}`}>
+                    {timeAgo(r.e.created_at)}
+                  </span>
                 </div>
               ))}
             </div>

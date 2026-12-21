@@ -1,15 +1,17 @@
-import { useState, type FormEvent } from "react";
+import { useEffect, useState, type FormEvent } from "react";
 import { Link } from "react-router-dom";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { AlertTriangle, ArrowUpCircle, CheckCircle2, RefreshCw, ShieldAlert, XCircle } from "lucide-react";
-import { api, bytes, qs, timeAgo, type S } from "../api/client";
+import { api, bytes, plural, qs, timeAgo, type S } from "../api/client";
 import { Card, ErrorBox, Field, Q, SearchField, Stat, useDebounced } from "../components/ui";
 import { ColumnChart, QueueTimes, day } from "../components/charts";
 import { DecideCard, type DecideRow } from "../components/decide";
 import { useConfirm } from "../shell/dialog";
 import { Fact } from "./InstanceCard";
-import { Segmented } from "../components/controls";
+import { Segmented, Select } from "../components/controls";
+import { EmptyRow } from "../components/settings";
 import { useAct, useToast } from "../shell/toast";
+import { useSession } from "../session";
 
 // Admin > Overview, Storage, Jobs and Health: read-only views.
 
@@ -88,9 +90,15 @@ export function AdminOverview() {
   // (the Health page itself checks afresh)
   const health = useQuery({ queryKey: ["admin-health"], queryFn: () => api.get<S["Health"]>("/admin/health"), staleTime: 300_000 });
   const update = useQuery({ queryKey: ["admin-update"], queryFn: () => api.get<S["UpdateStatus"]>("/admin/update"), staleTime: 3_600_000 });
-  // the counts do not wait for the checks (the slowest of them): their card comes when they do
+  // the counts wait for the checks, whose card comes first, so that it does not push the page
+  // down as it comes: 1.5 s at most (a slow blob store), then it comes when it does
+  const [waitedOut, setWaitedOut] = useState(false);
+  useEffect(() => {
+    const t = window.setTimeout(() => setWaitedOut(true), 1500);
+    return () => window.clearTimeout(t);
+  }, []);
   const all = {
-    isLoading: q.isLoading,
+    isLoading: q.isLoading || (!waitedOut && (health.isPending || update.isPending)),
     error: q.error,
     data: q.data ? { o: q.data, checks: health.data?.checks ?? [] } : undefined,
   };
@@ -139,10 +147,11 @@ export function AdminOverview() {
                 <section className="side-card">
                   <h2>Instance</h2>
                   <dl className="side-facts">
+                    {/* everyone counted, the blocked too: the line under it says how many of them */}
                     <Fact
                       label="Users"
-                      value={c.users_active}
-                      hint={`${c.users_admins} admin${c.users_admins === 1 ? "" : "s"} · ${c.users_blocked} blocked · ${c.users_unconfirmed} unconfirmed`}
+                      value={c.users_active + c.users_blocked}
+                      hint={[`${c.users_blocked} blocked`, plural(c.users_admins, "admin"), c.users_unconfirmed > 0 && `${c.users_unconfirmed} unconfirmed`].filter(Boolean).join(" · ")}
                       to="/admin/users"
                     />
                     <Fact label="Bots" value={c.bots} hint="Project, group and Renovate bots" />
@@ -306,7 +315,10 @@ export function AdminStorage() {
                   <th>Project</th>
                   <th className="num">Repository</th>
                   <th className="num">LFS</th>
-                  <th className="num">Artifacts</th>
+                  {/* what the tiles above call CI artifacts, CI caches and archived job logs, together */}
+                  <th className="num" title="CI artifacts, CI caches and archived job logs">
+                    CI files
+                  </th>
                   <th className="num">Registry</th>
                   <th className="num">Uploads</th>
                   <th className="num">Total</th>
@@ -394,7 +406,7 @@ export function AdminJobs() {
                 Nothing queued.
               </p>
             ) : (
-              <table className="table small">
+              <table className="table small phone-rows">
                 <thead>
                   <tr>
                     <th>Task</th>
@@ -408,10 +420,18 @@ export function AdminJobs() {
                   {j.queues.map((t) => (
                     <tr key={t.task}>
                       <td className="mono">{t.task}</td>
-                      <td className="num">{t.queued}</td>
-                      <td className="num">{t.running}</td>
-                      <td className="num">{t.retrying}</td>
-                      <td className={`num ${t.failed ? "error-text strong" : ""}`}>{t.failed}</td>
+                      <td className="num" data-label="Queued">
+                        {t.queued}
+                      </td>
+                      <td className="num" data-label="Running">
+                        {t.running}
+                      </td>
+                      <td className="num" data-label="Retrying">
+                        {t.retrying}
+                      </td>
+                      <td className={`num ${t.failed ? "error-text strong" : ""}`} data-label="Failed">
+                        {t.failed}
+                      </td>
                     </tr>
                   ))}
                 </tbody>
@@ -426,9 +446,11 @@ export function AdminJobs() {
               {(list) => (
                 <div className="list">
                   {list.map((t) => (
-                    <div className="item small" key={t.task}>
-                      <code>{t.task}</code>
-                      <span className="grow muted">{t.description}</span>
+                    <div className="item small wrap" key={t.task}>
+                      <div className="grow" style={{ minWidth: 0 }}>
+                        <code>{t.task}</code>
+                        <div className="muted">{t.description}</div>
+                      </div>
                       <button className="btn small" onClick={() => act(() => api.post(`/admin/tasks/${t.task}`), `${t.task} queued`)}>
                         Run now
                       </button>
@@ -438,37 +460,55 @@ export function AdminJobs() {
               )}
             </Q>
           </Card>
+          {/* a row per task and error, in words: hundreds failed the same way are one row, retried or dropped together */}
           <Card title="Failed jobs">
-            {j.failed.length === 0 ? (
+            {j.failed_groups.length === 0 ? (
               <p className="small muted" style={{ margin: 0 }}>
                 None: every job ran or will try again.
               </p>
             ) : (
               <div className="list">
-                {j.failed.map((f) => (
-                  <div className="item small" key={f.id}>
-                    <XCircle size={14} className="ic-danger" />
-                    <code>{f.task}</code>
-                    <span className="grow ellipsis" title={f.error}>
-                      {f.error || "no error recorded"}
-                    </span>
-                    <span className="faint nowrap">
-                      {f.attempts} attempt{f.attempts === 1 ? "" : "s"} · {timeAgo(f.updated_at)}
-                    </span>
-                    <button className="btn small" onClick={() => act(() => api.post(`/admin/jobs/${f.id}/retry`), `${f.task} queued again`)}>
-                      Retry
-                    </button>
-                    <button
-                      className="btn small danger"
-                      onClick={async () => {
-                        const ok = await confirm({ title: `Drop this ${f.task} job?`, body: "Whatever it was doing will not happen.", action: "Drop job", danger: true });
-                        if (ok) act(() => api.del(`/admin/jobs/${f.id}`), "Job dropped");
-                      }}
-                    >
-                      Drop
-                    </button>
-                  </div>
-                ))}
+                {j.failed_groups.map((g) => {
+                  const one = g.count === 1;
+                  const group = { task: g.task, key: g.key };
+                  return (
+                    <div className="item small wrap failed-group" key={`${g.task} ${g.key}`}>
+                      <XCircle size={14} className="ic-danger" />
+                      <div className="grow">
+                        <div>
+                          <code>{g.task}</code> {one ? "once" : `${plural(g.count, "time")}`}: {g.says || "no error recorded"}
+                        </div>
+                        {g.error && g.error !== g.says && (
+                          <div className="faint mono ellipsis" title={g.error}>
+                            {g.error}
+                          </div>
+                        )}
+                        <div className="faint" title={new Date(g.last_at).toLocaleString()}>
+                          {one ? timeAgo(g.last_at) : `since ${timeAgo(g.since)}, the last ${timeAgo(g.last_at)}`}
+                        </div>
+                      </div>
+                      <div className="row failed-actions" style={{ gap: 6 }}>
+                        <button className="btn small" onClick={() => act(() => api.post("/admin/jobs/failed/retry", group), one ? `${g.task} queued again` : `${g.count} ${g.task} jobs queued again`)}>
+                          {one ? "Retry" : "Retry all"}
+                        </button>
+                        <button
+                          className="btn small danger"
+                          onClick={async () => {
+                            const ok = await confirm({
+                              title: one ? `Drop this ${g.task} job?` : `Drop the ${g.count} failed ${g.task} jobs?`,
+                              body: one ? "Whatever it was doing will not happen." : "Whatever they were doing will not happen.",
+                              action: one ? "Drop job" : "Drop all",
+                              danger: true,
+                            });
+                            if (ok) act(() => api.post("/admin/jobs/failed/drop", group), one ? "Job dropped" : `${g.count} jobs dropped`);
+                          }}
+                        >
+                          {one ? "Drop" : "Drop all"}
+                        </button>
+                      </div>
+                    </div>
+                  );
+                })}
               </div>
             )}
           </Card>
@@ -486,11 +526,12 @@ export function AdminHealth() {
         <div className="stack">
           <div className="list">
             {h.checks.map((c) => (
-              <div className="item" key={c.name}>
+              <div className="item health-row" key={c.name}>
                 {c.status === "ok" ? <CheckCircle2 size={16} className="ic-ok" aria-label="OK" /> : c.status === "warn" ? <AlertTriangle size={16} className="ic-warn" aria-label="Warning" /> : <XCircle size={16} className="ic-danger" aria-label="Failing" />}
-                <strong style={{ width: 140 }}>{c.name}</strong>
-                <span className="grow small">{c.detail}</span>
-                {c.millis != null && <span className="small faint mono">{c.millis} ms</span>}
+                <strong className="health-name">{c.name}</strong>
+                <span className="grow small health-detail">{c.detail}</span>
+                {/* how long it took to answer, said so */}
+                {c.millis != null && <span className="small faint nowrap">answered in {c.millis}&nbsp;ms</span>}
               </div>
             ))}
           </div>
@@ -507,9 +548,11 @@ export function AdminHealth() {
 }
 
 
-/** Send a test email now: the answer says whether the server accepted it. */
+/** Send a test email now: the answer says whether the server accepted it. Without email set up,
+ *  it waits for it, and says where it is set up. */
 function TestEmail() {
   const toast = useToast();
+  const { emailEnabled } = useSession();
   const [to, setTo] = useState("");
   const send = useMutation({
     mutationFn: () => api.post<{ sent: string }>("/admin/health/email", { to: to || null }),
@@ -517,6 +560,11 @@ function TestEmail() {
   });
   return (
     <Card title="Test email">
+      {!emailEnabled && (
+        <p className="small muted" style={{ marginTop: 0 }}>
+          Once email is set up (<code>smtp_url</code> under <code>[email]</code> in the server&apos;s configuration), send one here to check that it arrives.
+        </p>
+      )}
       <form
         className="row wrap"
         style={{ gap: 8 }}
@@ -525,8 +573,8 @@ function TestEmail() {
           send.mutate();
         }}
       >
-        <input type="email" placeholder="Your own address when empty" value={to} onChange={(e) => setTo(e.target.value)} aria-label="Send to" style={{ maxWidth: 320 }} />
-        <button className="btn" disabled={send.isPending}>
+        <input type="email" placeholder="Your own address when empty" value={to} onChange={(e) => setTo(e.target.value)} aria-label="Send to" style={{ maxWidth: 320 }} disabled={!emailEnabled} />
+        <button className="btn" disabled={send.isPending || !emailEnabled}>
           Send a test email
         </button>
       </form>
@@ -574,24 +622,27 @@ export function AdminProjects() {
             { value: "groups", label: "Groups" },
           ]}
         />
-        {kind === "projects" && (
-          <Segmented
-            label="Sort by"
-            value={sort}
-            onChange={setSort}
-            options={[
-              { value: "activity", label: "Recent activity" },
-              { value: "size", label: "Size" },
-              { value: "name", label: "Name" },
-            ]}
-          />
-        )}
-        <SearchField value={search} onChange={setSearch} placeholder="Path or name" />
+        {/* an order, not a view: a menu beside the search, as the dashboard's, not more tabs beside Projects | Groups */}
+        <div className="dash-controls">
+          {kind === "projects" && (
+            <Select
+              label="Sort by"
+              value={sort}
+              onChange={(v) => setSort(v as typeof sort)}
+              options={[
+                { value: "activity", label: "Last active first" },
+                { value: "size", label: "Largest first" },
+                { value: "name", label: "Name, A to Z" },
+              ]}
+            />
+          )}
+          <SearchField value={search} onChange={setSearch} placeholder="Path or name" />
+        </div>
       </div>
       {kind === "projects" ? (
         <Q q={projects}>
           {(list) => (
-            <table className="table small">
+            <table className="table small phone-rows">
               <thead>
                 <tr>
                   <th>Project</th>
@@ -618,7 +669,7 @@ export function AdminProjects() {
                     <td className="muted nowrap hide-narrow" title={new Date(p.last_activity_at).toLocaleString()}>
                       {timeAgo(p.last_activity_at)}
                     </td>
-                    <td className="nowrap" style={{ textAlign: "right" }}>
+                    <td className="nowrap actions" style={{ textAlign: "right" }}>
                       <button className="btn small" onClick={() => repack(p)} title="Full git maintenance now (queued after its pushes)">
                         Repack
                       </button>{" "}
@@ -635,7 +686,7 @@ export function AdminProjects() {
       ) : (
         <Q q={groups}>
           {(list) => (
-            <table className="table small">
+            <table className="table small phone-rows">
               <thead>
                 <tr>
                   <th>Group</th>
@@ -654,11 +705,17 @@ export function AdminProjects() {
                       <Link to={`/${g.full_path}`}>{g.full_path}</Link>
                     </td>
                     <td className="muted">{VIS[g.visibility] ?? g.visibility}</td>
-                    <td className="num">{g.projects}</td>
-                    <td className="num">{g.subgroups}</td>
-                    <td className="num">{g.members}</td>
+                    <td className="num" data-label="Projects">
+                      {g.projects}
+                    </td>
+                    <td className="num" data-label="Subgroups">
+                      {g.subgroups}
+                    </td>
+                    <td className="num" data-label="Members">
+                      {g.members}
+                    </td>
                     <td className="muted nowrap hide-narrow">{timeAgo(g.created_at)}</td>
-                    <td style={{ textAlign: "right" }}>
+                    <td className="actions" style={{ textAlign: "right" }}>
                       <Link className="btn small" to={`/${g.full_path}/-/settings`}>
                         Settings
                       </Link>
@@ -691,16 +748,16 @@ export function AdminBackups() {
               versioning or replication, or a copy of the blobs directory). Restore with <code>forgust restore --input &lt;dir&gt;</code>. Copy backups off this server.
             </span>
           </div>
-          <div className="row" style={{ gap: 8 }}>
+          <div className="row wrap" style={{ gap: 8 }}>
             <button className="btn primary" aria-busy={b.running} disabled={b.running} onClick={() => act(() => api.post("/admin/backups"), "Backup started")}>
               {b.running ? "Backing up…" : "Back up now"}
             </button>
-            <span className="small muted">
+            <span className="small muted" style={{ minWidth: 0, overflowWrap: "anywhere" }}>
               Into <code>{b.location}</code> (on the server)
             </span>
           </div>
           {b.backups.length === 0 ? (
-            <p className="muted small">No backup made from here yet.</p>
+            <EmptyRow>No backup made from here yet.</EmptyRow>
           ) : (
             <div className="list">
               {b.backups.map((x) => (
@@ -800,7 +857,7 @@ function DefaultQuota({ value }: { value: number | null }) {
     <form className="stack" onSubmit={save}>
       <p className="small muted" style={{ margin: 0 }}>
         Each top-level group and personal namespace gets this quota for all its projects, unless it has its own (below). A project can also have its own. Once a quota is full, new
-        pushes, commits, merges, LFS files, CI artifacts, images and uploads are refused; Owners get an email at 80 % and 100 %.
+        pushes, commits, merges, LFS files, CI artifacts, images and uploads are refused; Owners get an email at 80% and 100%.
       </p>
       <div className="row" style={{ gap: 8, alignItems: "flex-end" }}>
         <Field label="Default quota (GB)">
@@ -879,7 +936,7 @@ function QuotaCell({
     >
       {shown ? (
         <span className={pct >= 100 ? "error-text" : pct >= 80 ? "warn-text" : undefined}>
-          {bytes(shown)} · {pct} %{withDefault && value === null ? " (default)" : ""}
+          {bytes(shown)} · {pct}%{withDefault && value === null ? " (default)" : ""}
         </span>
       ) : (
         <span className="faint">{withDefault && value === 0 ? "none" : "—"}</span>

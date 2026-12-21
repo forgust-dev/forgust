@@ -74,7 +74,18 @@ export function NewGroup() {
         back={parent.data ? `/${parent.data.full_path}` : "/dashboard/groups"}
         side={<VisibilityChoice value={visibility} onChange={setVisibility} />}
       >
-        <Written of={of} under={<span className="create-under">{parent.data && <span className="ellipsis">{parent.data.full_path}</span>}/</span>} description={description} setDescription={setDescription} placeholder={parentId ? "Backend" : "Acme"} />
+        {/* the address it gets: under its parent, or (an organization) at the site's root, named */}
+        <Written
+          of={of}
+          under={
+            <span className="create-under">
+              <span className="ellipsis">{parentId ? parent.data?.full_path : window.location.host}</span>/
+            </span>
+          }
+          description={description}
+          setDescription={setDescription}
+          placeholder={parentId ? "Backend" : "Acme"}
+        />
       </CreatePage>
     </div>
   );
@@ -158,7 +169,7 @@ export function NewProject() {
         title="New project"
         sub={
           <>
-            A Git repository with its merge requests, pipelines and members. Moving from GitLab? <Link to="/import">Import projects</Link> instead.
+            A Git repository with its merge requests, pipelines and members. Moving from GitLab, GitHub, Gitea or Forgejo? <Link to="/import">Import projects</Link> instead.
           </>
         }
         action="Create project"

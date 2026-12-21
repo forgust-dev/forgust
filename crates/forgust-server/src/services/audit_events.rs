@@ -211,6 +211,20 @@ pub const EVENTS: &[EventType] = &[
     e("task_run", ADMIN, NONE, &["task"], "An administrator ran a background task now."),
     e("job_retried", ADMIN, NONE, &["job"], "An administrator retried a failed background job."),
     e("job_dropped", ADMIN, NONE, &["job"], "An administrator dropped a failed background job."),
+    e(
+        "failed_jobs_retried",
+        ADMIN,
+        NONE,
+        &["task", "count"],
+        "An administrator retried the failed background jobs of `task` that failed the same way (`count` of them).",
+    ),
+    e(
+        "failed_jobs_dropped",
+        ADMIN,
+        NONE,
+        &["task", "count"],
+        "An administrator dropped the failed background jobs of `task` that failed the same way (`count` of them).",
+    ),
     e("test_email_sent", ADMIN, NONE, &[], "An administrator sent a test email."),
     e(
         "ai_review_instance_updated",

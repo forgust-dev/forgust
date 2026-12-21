@@ -5,6 +5,7 @@ import { ApiError, LEVELS, bytes } from "../api/client";
 import { AS_TYPED, Select } from "./controls";
 import { useConfirm, type Ask } from "../shell/dialog";
 import { usePageTitle } from "../shell/title";
+import { useAvatarVersions } from "../prefetch";
 
 /** How long a wait goes unmarked: a page that comes sooner never shows a loader. */
 export const SPINNER_DELAY = 400;
@@ -642,13 +643,17 @@ function Photo({ src }: { src?: string | null }) {
 }
 
 /**
- * A person's picture, or their initial on their colour. With `username`, the
- * picture is theirs when they set one (`src` overrides, e.g. a versioned URL).
+ * A person's picture, or their initial on their colour: the colour of their username, the
+ * same wherever they show. With `username`, the picture is theirs when they set one: asked
+ * for only then, once the list of who has one is known (signed out, asked anyway). `src`
+ * overrides (null: none), e.g. a versioned URL.
  */
 export function Avatar({ name, ok, title, username, src, className }: { name: string; ok?: boolean; title?: string; username?: string | null; src?: string | null; className?: string }) {
-  const url = src ?? (username ? `/api/v1/users/${encodeURIComponent(username)}/avatar` : null);
+  const known = useAvatarVersions();
+  const own = username ? `/api/v1/users/${encodeURIComponent(username)}/avatar` : null;
+  const url = src !== undefined ? src : !own || known === undefined ? null : known === null ? own : known[username!] ? `${own}?v=${known[username!]}` : null;
   return (
-    <span className={`avatar ${ok ? "ok" : ""} ${className ?? ""}`} title={title} style={{ "--h": hue(name) } as React.CSSProperties} aria-hidden={title ? undefined : true}>
+    <span className={`avatar ${ok ? "ok" : ""} ${className ?? ""}`} title={title} style={{ "--h": hue(username || name) } as React.CSSProperties} aria-hidden={title ? undefined : true}>
       {(name[0] ?? "?").toUpperCase()}
       <Photo key={url ?? ""} src={url} />
     </span>
@@ -764,7 +769,7 @@ export function Pager({ page, count, perPage, onPage, labels = ["Previous", "Nex
   );
 }
 
-/** What a storage quota holds: a bar, then "1.2 GB of 2 GB (60 %)". */
+/** What a storage quota holds: a bar, then "1.2 GB of 2 GB (60%)". */
 export function QuotaBar({ used, quota, label }: { used: number; quota: number; label: string }) {
   const pct = quota > 0 ? Math.min(100, Math.round((used / quota) * 100)) : 0;
   const tone = pct >= 100 ? "bad" : pct >= 80 ? "warn" : "ok";
@@ -773,7 +778,7 @@ export function QuotaBar({ used, quota, label }: { used: number; quota: number; 
       <div className="quota-head small">
         <span>{label}</span>
         <span className="muted">
-          {bytes(used)} of {bytes(quota)} ({pct} %)
+          {bytes(used)} of {bytes(quota)} ({pct}%)
         </span>
       </div>
       <div className="quota-bar" role="meter" aria-label={label} aria-valuemin={0} aria-valuemax={quota} aria-valuenow={used}>

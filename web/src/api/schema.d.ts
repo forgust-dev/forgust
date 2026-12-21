@@ -197,6 +197,40 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/admin/jobs/failed/drop": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Drop every failed job of a group (not those a worker holds). */
+        post: operations["drop_failed"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/jobs/failed/retry": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Run every failed job of a group again now (not those a worker holds). */
+        post: operations["retry_failed"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/admin/jobs/{job_id}": {
         parameters: {
             query?: never;
@@ -1129,6 +1163,27 @@ export interface paths {
         put?: never;
         /** End an impersonation: back to the administrator's own (new) session. */
         post: operations["stop_impersonating"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/avatars": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Who has a picture, by username, with its version (`?v=` of its URL): the web app asks
+         *     for those pictures alone, not for everyone's to find out. For the signed-in: the list
+         *     names people. (Not under `/users/`: a username could be `avatars`.)
+         */
+        get: operations["user_avatars"];
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -8172,6 +8227,38 @@ export interface components {
             /** Format: int64 */
             project_id: number;
         };
+        /** @description Jobs out of attempts that failed the same way: one task, one first line of error. */
+        FailedGroup: {
+            /** Format: int64 */
+            count: number;
+            /** @description The first line of the last error, shortened, with credentials in URLs hidden. */
+            error: string;
+            /** @description Names the group to retry or drop it whole. */
+            key: string;
+            /**
+             * Format: date-time
+             * @description When the last of them gave up.
+             */
+            last_at: string;
+            /** @description The error in words, where its form is known ("the job had no data"). */
+            says: string;
+            /**
+             * Format: date-time
+             * @description When the first of them was queued.
+             */
+            since: string;
+            task: string;
+        };
+        /** @description How many jobs an action on a group took. */
+        FailedGroupDone: {
+            /** Format: int64 */
+            count: number;
+        };
+        /** @description A group of failed jobs: `failed_groups`' task and key. */
+        FailedGroupRef: {
+            key: string;
+            task: string;
+        };
         FailedJob: {
             /** Format: int32 */
             attempts: number;
@@ -9022,6 +9109,8 @@ export interface components {
         JobsOverview: {
             /** @description Jobs out of attempts, newest first (at most 100). */
             failed: components["schemas"]["FailedJob"][];
+            /** @description The same, a group per task and error, the latest failure first (at most 100 groups). */
+            failed_groups: components["schemas"]["FailedGroup"][];
             queues: components["schemas"]["TaskQueue"][];
         };
         /**
@@ -10766,7 +10855,11 @@ export interface components {
             project_id: number;
         };
         ProjectStorage: {
-            /** Format: int64 */
+            /**
+             * Format: int64
+             * @description What its CI keeps: artifacts, caches and archived job logs (the instance's
+             *     `artifacts`, `ci_caches` and `job_logs_archived` together).
+             */
             artifacts: number;
             full_path: string;
             /** Format: int64 */
@@ -11715,6 +11808,11 @@ export interface components {
              */
             local_sign_in: boolean;
             needs_setup: boolean;
+            /**
+             * @description Anyone may create an account here, with a password (sign-up open, password
+             *     sign-in on): the sign-in page offers it.
+             */
+            signup: boolean;
             version?: string | null;
             /**
              * @description Security keys and passkeys work here (served over https): the sign-in
@@ -12851,6 +12949,52 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["JobsOverview"];
+                };
+            };
+        };
+    };
+    drop_failed: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["FailedGroupRef"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FailedGroupDone"];
+                };
+            };
+        };
+    };
+    retry_failed: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["FailedGroupRef"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FailedGroupDone"];
                 };
             };
         };
@@ -14065,6 +14209,27 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+        };
+    };
+    user_avatars: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: number;
+                    };
+                };
             };
         };
     };

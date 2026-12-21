@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
-import { Link, useNavigate, useSearchParams } from "react-router-dom";
+import { Link, Navigate, useNavigate, useSearchParams } from "react-router-dom";
 import { api, ApiError, type S } from "../api/client";
 import { cancelled, getCredential, webauthnSupported } from "../api/webauthn";
 import { useLocalSignIn, useProviders, useSetup } from "../prefetch";
@@ -8,6 +8,7 @@ import { AS_TYPED, ErrorBox, Field, PasswordInput } from "../components/ui";
 import { Logo } from "../components/Logo";
 import { ThemeButton } from "../shell/Shell";
 import { usePageTitle } from "../shell/title";
+import { useToast } from "../shell/toast";
 
 /** `?next=` only ever leads to a path on this site (no `//host`, no `/\host`). */
 export function safeNext(next: string | null): string {
@@ -299,6 +300,73 @@ export function Login() {
           </>
         )}
       </form>
+      {!challenge && setup.data?.signup && (
+        <p className="auth-switch">
+          New here? <Link to="/users/sign_up">Create an account</Link>
+        </p>
+      )}
+    </AuthLayout>
+  );
+}
+
+/** Create an account, where anyone may (sign-up open: `signup` of `/setup`); at GitLab's
+ *  address. A confirmation link goes to the address when the instance sends email. */
+export function SignUp() {
+  const { user, setSession } = useSession();
+  const nav = useNavigate();
+  const toast = useToast();
+  const setup = useSetup();
+  const [form, setForm] = useState({ username: "", name: "", email: "", password: "" });
+  const [error, setError] = useState<unknown>(null);
+  const [busy, setBusy] = useState(false);
+  if (user) return <Navigate to="/" replace />;
+  const set = (k: keyof typeof form) => (e: React.ChangeEvent<HTMLInputElement>) => setForm({ ...form, [k]: e.target.value });
+  const submit = async (e: FormEvent) => {
+    e.preventDefault();
+    setBusy(true);
+    setError(null);
+    try {
+      const r = await api.post<S["LoginResponse"]>("/auth/register", form);
+      if (setup.data?.email_enabled) toast.ok(`We sent a link to ${form.email} to confirm it`);
+      if (r.session) setSession(r.session);
+      nav("/", { replace: true });
+    } catch (err) {
+      setError(err);
+      setBusy(false);
+    }
+  };
+  return (
+    <AuthLayout title="Create your account" tab="Create an account">
+      {setup.data && !setup.data.signup ? (
+        <div className="stack">
+          <p>Accounts here are made by an administrator: ask one for yours.</p>
+          <Link to="/login">Back to sign in</Link>
+        </div>
+      ) : (
+        <form className="stack auth-stack" onSubmit={submit}>
+          <ErrorBox error={error} />
+          <Field label="Username" hint="Your address here, and how people mention you">
+            <input autoFocus id="username" name="username" autoComplete="username" {...AS_TYPED} value={form.username} onChange={set("username")} />
+          </Field>
+          <Field label="Name">
+            <input id="name" name="name" autoComplete="name" value={form.name} onChange={set("name")} />
+          </Field>
+          <Field label="Email">
+            <input type="email" id="email" name="email" autoComplete="email" {...AS_TYPED} value={form.email} onChange={set("email")} />
+          </Field>
+          <Field label="Password" hint="At least 8 characters">
+            <PasswordInput id="new-password" name="password" autoComplete="new-password" value={form.password} onChange={set("password")} />
+          </Field>
+          <button className="btn primary auth-submit" aria-busy={busy} disabled={busy || !setup.data || !form.username.trim() || !form.email.trim() || !form.password}>
+            Create account
+          </button>
+        </form>
+      )}
+      {setup.data?.signup && (
+        <p className="auth-switch">
+          Already have an account? <Link to="/login">Sign in</Link>
+        </p>
+      )}
     </AuthLayout>
   );
 }

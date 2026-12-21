@@ -8,13 +8,14 @@ test("dependency updates: turn on, run now, turn off", async ({ page }) => {
   try {
     await page.goto(`${web}/-/settings/automation`);
     const section = page.locator("section.settings-section", { has: page.getByRole("heading", { name: "Dependency updates" }) });
-    // a switch: its options show once it is on, and Save keeps them
+    // a switch, saved as it flips: its options show once it is on, with a Save of their own
+    // grey until one changes
     const toggle = section.locator(".switch-row", { hasText: "update dependencies" }).getByRole("switch");
     await toggle.click();
     await expect(toggle).toHaveAttribute("aria-checked", "true");
-    await expect(section.getByRole("combobox", { name: "Runs" })).toBeVisible();
-    await section.getByRole("button", { name: "Save", exact: true }).click();
     await expect(section.getByText("the first run starts within a minute")).toBeVisible();
+    await expect(section.getByRole("combobox", { name: "Runs" })).toBeVisible();
+    await expect(section.getByRole("button", { name: "Save", exact: true })).toBeDisabled();
     await expect(section.getByText(`@renovate-bot-${project.id}`)).toBeVisible();
     await section.getByRole("button", { name: "Run now" }).click();
     await expect(section.getByText(/Started pipeline #\d+/)).toBeVisible();
@@ -38,8 +39,8 @@ test("dependency updates: turn on, run now, turn off", async ({ page }) => {
 
     await toggle.click();
     await expect(toggle).toHaveAttribute("aria-checked", "false");
-    await section.getByRole("button", { name: "Save", exact: true }).click();
     await expect(section.getByText("Dependency updates are off.")).toBeVisible();
+    await expect(section.getByRole("combobox", { name: "Runs" })).toHaveCount(0);
   } finally {
     await remove();
   }
