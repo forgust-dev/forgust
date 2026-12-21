@@ -13,6 +13,7 @@ import {
   ChevronDown,
   ChevronUp,
   Code2,
+  GitCommitHorizontal,
   Folder,
   Globe,
   Handshake,
@@ -234,7 +235,7 @@ function CodeOverview({ ctx }: { ctx: Ctx }) {
   // Activity draws a chart once the commits are counted (now or later), unless there are none
   const charted = !!contributors.data && !(contributors.data.counted && contributors.data.commits === 0);
   // asked now and not waited for (slow on a big repository): its rows keep their place
-  useRepoStats(p.id, ref);
+  const stats = useRepoStats(p.id, ref);
   if (
     [branch, entries.resolved, entries.root, readme, releases, milestones, environments, pages, contributors, install, broken, parts].some(awaiting) ||
     (onParts && going.waiting && shown !== p.id) ||
@@ -257,6 +258,7 @@ function CodeOverview({ ctx }: { ctx: Ctx }) {
             web={ctx.web}
             gitRef={ref}
             tree={entries.root.data}
+            commits={stats.isLoading ? null : stats.data?.commit_count}
             parts={made && parts.data ? { told: made, blocks: parts.data.blocks, now: going.now, waiting: going.waiting } : undefined}
             shows={codeShows}
             onShow={showCode}
@@ -304,12 +306,14 @@ type CardParts = { told: S["MapParts"]; blocks: S["MapBlock"][]; now: BlocksNow;
  * and its branch's last commit on one line. For whoever may read its code, a visitor of a public
  * project too; someone who sees the project but not its code has no Files. When the Smart View
  * has two or more main parts, "Files | Main parts" in its head shows those instead (`shows`), once
- * what goes on in them is known: till then the files stay.
+ * what goes on in them is known: till then the files stay. After the last commit, how many the
+ * branch has, into its commits (`null` while counted: its place kept).
  */
 export function CodeGlance({
   web,
   gitRef,
   tree,
+  commits,
   parts,
   shows = "files",
   onShow,
@@ -318,6 +322,7 @@ export function CodeGlance({
   web: string;
   gitRef: string;
   tree: S["TreeResponse"];
+  commits?: number | null;
   parts?: CardParts;
   shows?: CodeShows;
   onShow?: (to: CodeShows) => void;
@@ -366,6 +371,15 @@ export function CodeGlance({
                 {c.subject}
               </Link>
               <span className="faint nowrap">{timeAgo(c.committer.time)}</span>
+              {commits === null ? (
+                <span className="skeleton" style={{ width: 72 }} />
+              ) : (
+                commits != null && (
+                  <Link className="code-glance-commits nowrap" to={refLink(web, "commits", gitRef)} title={`The commits of ${refName(gitRef)}`}>
+                    <GitCommitHorizontal size={15} aria-hidden /> {plural(commits, "commit")}
+                  </Link>
+                )
+              )}
             </div>
           )}
           <ul className="code-glance-list">

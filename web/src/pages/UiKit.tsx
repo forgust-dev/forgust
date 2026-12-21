@@ -179,7 +179,7 @@ const SHOP_TREE: S["TreeResponse"] = {
 /** The Overview's code card with its switch, on the shop's main parts first. */
 function CodeCardDemo() {
   const [shows, setShows] = useState<"files" | "parts">("parts");
-  return <CodeGlance web="#ui" gitRef="main" tree={SHOP_TREE} parts={{ told: SHOP_PARTS, blocks: SHOP_PART_BLOCKS, now: SHOP_NOW, waiting: false }} shows={shows} onShow={setShows} me="dave" />;
+  return <CodeGlance web="#ui" gitRef="main" tree={SHOP_TREE} commits={1284} parts={{ told: SHOP_PARTS, blocks: SHOP_PART_BLOCKS, now: SHOP_NOW, waiting: false }} shows={shows} onShow={setShows} me="dave" />;
 }
 /** A merge request that takes a route away, drops a table, and ties a block to another one. */
 const MR_SMART = readSmart(
