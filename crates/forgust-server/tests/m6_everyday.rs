@@ -910,6 +910,11 @@ async fn avatars(pool: sqlx::PgPool) {
     let me = dev.ok_get("/api/v1/user").await;
     let url = me["avatar_url"].as_str().unwrap().to_string();
     assert!(url.starts_with("/api/v1/users/dave/avatar?v="), "{url}");
+    // who has one, for the signed-in alone: the app asks for those pictures only
+    let has = owner.ok_get("/api/v1/avatars").await;
+    assert_eq!(format!("/api/v1/users/dave/avatar?v={}", has["dave"]), url, "{has}");
+    assert_eq!(has.as_object().unwrap().len(), 1, "{has}");
+    assert_eq!(anon.get(format!("{}/api/v1/avatars", srv.base)).send().await.unwrap().status(), 401);
     let r = anon.get(format!("{}{url}", srv.base)).send().await.unwrap();
     assert_eq!(r.status(), 200);
     assert_eq!(r.headers()["content-type"], "image/png");
@@ -923,6 +928,7 @@ async fn avatars(pool: sqlx::PgPool) {
     let (code, _) = dev.delete("/api/v1/user/avatar").await;
     assert_eq!(code, 204);
     assert!(dev.ok_get("/api/v1/user").await["avatar_url"].is_null());
+    assert_eq!(owner.ok_get("/api/v1/avatars").await, serde_json::json!({}));
     assert_eq!(anon.get(format!("{}/api/v1/users/dave/avatar", srv.base)).send().await.unwrap().status(), 404);
 
     // projects: Maintainers set them; the project lists them

@@ -72,7 +72,7 @@ export function UserProfilePage({ username }: { username: string }) {
         {(p) => (
           <>
             <header className="profile-head">
-              <Avatar name={p.name || p.username} src={p.avatar_url} className="profile-avatar" />
+              <Avatar name={p.name || p.username} username={p.username} src={p.avatar_url ?? null} className="profile-avatar" />
               <div className="grow" style={{ minWidth: 0 }}>
                 <h1>{p.name || p.username}</h1>
                 <div className="muted profile-sub">

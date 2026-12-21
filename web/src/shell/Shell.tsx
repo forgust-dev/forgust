@@ -340,7 +340,7 @@ function TopContext({ onNavigate }: { onNavigate: () => void }) {
     return <ContextSwitcher tile={<Tile name={g.name} src={g.avatar_url} group />} name={g.name} ancestors={g.ancestors} title={g.full_path} onNavigate={onNavigate} />;
   }
   if (area === "admin") return <AreaCard tile={<span className="tile area-tile"><Shield size={13} /></span>} name="Admin area" short="Admin" title="The instance's administration" />;
-  if (area === "settings" && user) return <AreaCard tile={<Avatar name={user.name || user.username} src={user.avatar_url} />} name="Your settings" short="Settings" title={`@${user.username}`} />;
+  if (area === "settings" && user) return <AreaCard tile={<Avatar name={user.name || user.username} username={user.username} src={user.avatar_url ?? null} />} name="Your settings" short="Settings" title={`@${user.username}`} />;
   return null;
 }
 
@@ -984,7 +984,7 @@ function UserMenu() {
     <TopbarMenu
       trigger={
         <button className="avatar-btn" title={user.username}>
-          <Avatar name={user.name || user.username} src={user.avatar_url} />
+          <Avatar name={user.name || user.username} username={user.username} src={user.avatar_url ?? null} />
         </button>
       }
     >

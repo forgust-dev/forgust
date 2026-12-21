@@ -1808,6 +1808,33 @@
         }
       }
     },
+    "/api/v1/avatars": {
+      "get": {
+        "tags": [
+          "user"
+        ],
+        "summary": "Who has a picture, by username, with its version (`?v=` of its URL): the web app asks\nfor those pictures alone, not for everyone's to find out. For the signed-in: the list\nnames people. (Not under `/users/`: a username could be `avatars`.)",
+        "operationId": "user_avatars",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": {
+                    "type": "integer",
+                    "format": "int64"
+                  },
+                  "propertyNames": {
+                    "type": "string"
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/banner": {
       "get": {
         "tags": [

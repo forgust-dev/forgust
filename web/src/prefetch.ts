@@ -1,6 +1,7 @@
 import { queryOptions, useQuery, useQueryClient, type QueryClient } from "@tanstack/react-query";
 import { useRef } from "react";
 import { ApiError, api, qs, type S } from "./api/client";
+import { useSession } from "./session";
 
 // Query keys and fetchers shared by pages and hover prefetching, so a prefetch
 // fills exactly the cache entry the next page reads.
@@ -62,6 +63,15 @@ export const useNotificationChannels = () =>
 export const useProviders = () => useQuery({ queryKey: ["providers"], queryFn: () => api.get<S["Provider"][]>("/auth/providers") });
 
 /** What a signed-out page needs to know of the instance: whether it still waits for its first administrator, whether it sends email. */
+/** Who has a picture, by username, with its version: `undefined` while it loads (no picture
+ *  asked yet), `null` where it cannot be known (signed out: then each is asked). */
+export function useAvatarVersions(): Record<string, number> | null | undefined {
+  const { user } = useSession();
+  const q = useQuery({ queryKey: ["avatars"], queryFn: () => api.get<Record<string, number>>("/avatars"), staleTime: 300_000, enabled: !!user });
+  if (!user || q.isError) return null;
+  return q.data;
+}
+
 export const useSetup = () => useQuery({ queryKey: ["setup"], queryFn: () => api.get<S["SetupStatus"]>("/setup") });
 /**
  * Password and passkey sign-in are on; off, the providers alone. Undefined until the server

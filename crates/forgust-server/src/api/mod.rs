@@ -114,6 +114,7 @@ pub fn router() -> Router<AppState> {
         .route("/users", get(user::search_users))
         .route("/users/{username}/contributions", get(user::contributions))
         .route("/users/{username}", get(user::profile))
+        .route("/avatars", get(avatars::user_avatars))
         .route("/users/{username}/avatar", get(avatars::user_avatar))
         .route(
             "/user/avatar",

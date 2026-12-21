@@ -79,6 +79,7 @@ export function Profile() {
 
 function ProfileForm() {
   const { user, emailEnabled, setSession, refresh } = useSession();
+  const qc = useQueryClient();
   const [name, setName] = useState(user?.name ?? "");
   const [email, setEmail] = useState(user?.email ?? "");
   const [password, setPassword] = useState("");
@@ -112,10 +113,14 @@ function ProfileForm() {
     <div className="settings-page">
       <Section title="Picture" description="Shown next to your name across Forgust.">
         <AvatarUpload
-          preview={<Avatar name={user?.name || user?.username || "?"} src={user?.avatar_url} className="big" />}
+          preview={<Avatar name={user?.name || user?.username || "?"} username={user?.username} src={user?.avatar_url ?? null} className="big" />}
           path="/user/avatar"
           hasOne={!!user?.avatar_url}
-          onChanged={() => void refresh()}
+          onChanged={() => {
+            void refresh();
+            // who has a picture: theirs changed
+            void qc.invalidateQueries({ queryKey: ["avatars"] });
+          }}
           what="next to your name"
         />
       </Section>
