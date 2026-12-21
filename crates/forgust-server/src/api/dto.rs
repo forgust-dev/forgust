@@ -254,6 +254,22 @@ pub struct MemberDto {
     pub created_at: DateTime<Utc>,
 }
 
+/// A member a project or group gets from a group above it: their role there, and that group.
+#[derive(Serialize, ToSchema)]
+pub struct InheritedMemberDto {
+    #[serde(flatten)]
+    pub member: MemberDto,
+    /// The group above that gives them this role (their highest).
+    pub from_group: InheritedFrom,
+}
+
+#[derive(Serialize, ToSchema)]
+pub struct InheritedFrom {
+    pub id: i64,
+    pub name: String,
+    pub full_path: String,
+}
+
 impl From<forgust_db::members::Member> for MemberDto {
     fn from(m: forgust_db::members::Member) -> Self {
         MemberDto {

@@ -7,7 +7,10 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 use utoipa::ToSchema;
 
-use super::dto::{AccessTokenDto, Breadcrumb, GroupDetail, GroupDto, MemberDto, NewToken, OrgPolicyDto, ProjectDto, ShareDto};
+use super::dto::{
+    AccessTokenDto, Breadcrumb, GroupDetail, GroupDto, InheritedFrom, InheritedMemberDto, MemberDto, NewToken, OrgPolicyDto, ProjectDto,
+    ShareDto,
+};
 use super::{group_for, load_namespace};
 use crate::auth::authz::{GroupAction, can_group, group_level, require_group};
 use crate::auth::{Principal, SignedIn, Viewer};
@@ -261,6 +264,49 @@ pub async fn members(State(state): State<AppState>, Viewer(p): Viewer, Path(id):
         return Err(ApiError::Unauthorized);
     }
     Ok(Json(forgust_db::members::list(&state.db, "namespace", ns.id).await?.into_iter().map(Into::into).collect()))
+}
+
+/// The members of the groups `above` (outermost first) who are not among `direct`: each once,
+/// with the highest role one of those groups gives them (the outermost on a tie), highest first.
+pub(crate) async fn inherited_members(state: &AppState, above: &[i64], direct: &[i64]) -> ApiResult<Vec<InheritedMemberDto>> {
+    let mut found: Vec<(forgust_db::members::Member, InheritedFrom)> = Vec::new();
+    for &ns_id in above {
+        let Some(ns) = forgust_db::namespaces::find(&state.db, ns_id).await? else { continue };
+        if !ns.is_group() {
+            continue;
+        }
+        for m in forgust_db::members::list(&state.db, "namespace", ns.id).await? {
+            if direct.contains(&m.user_id) {
+                continue;
+            }
+            let from = InheritedFrom { id: ns.id, name: ns.name.clone(), full_path: ns.full_path.clone() };
+            match found.iter_mut().find(|(x, _)| x.user_id == m.user_id) {
+                Some(slot) if slot.0.access_level < m.access_level => *slot = (m, from),
+                Some(_) => {}
+                None => found.push((m, from)),
+            }
+        }
+    }
+    found.sort_by(|(a, _), (b, _)| b.access_level.cmp(&a.access_level).then_with(|| a.username.cmp(&b.username)));
+    Ok(found.into_iter().map(|(m, from_group)| InheritedMemberDto { member: m.into(), from_group }).collect())
+}
+
+/// The members the group gets from the groups above it, who are not its own members: their
+/// highest role there and the group that gives it (signed-in users who may see the group).
+#[utoipa::path(get, path = "/api/v1/groups/{id}/members/inherited", responses((status = 200, body = [InheritedMemberDto])), tag = "groups")]
+pub async fn inherited(
+    State(state): State<AppState>,
+    Viewer(p): Viewer,
+    Path(id): Path<String>,
+) -> ApiResult<Json<Vec<InheritedMemberDto>>> {
+    let ns = group_for(&state, &p, &id, GroupAction::Read).await?;
+    if p.direct_user().is_none() {
+        return Err(ApiError::Unauthorized);
+    }
+    let direct: Vec<i64> = forgust_db::members::list(&state.db, "namespace", ns.id).await?.iter().map(|m| m.user_id).collect();
+    // the groups above it: its own chain, itself apart
+    let above: Vec<i64> = ns.traversal_ids.iter().copied().filter(|&id| id != ns.id).collect();
+    Ok(Json(inherited_members(&state, &above, &direct).await?))
 }
 
 #[derive(Deserialize, ToSchema)]

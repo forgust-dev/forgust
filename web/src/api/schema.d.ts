@@ -1407,6 +1407,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/groups/{id}/members/inherited": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The members the group gets from the groups above it, who are not its own members: their
+         *     highest role there and the group that gives it (signed-in users who may see the group).
+         */
+        get: operations["inherited"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/groups/{id}/members/{user_id}": {
         parameters: {
             query?: never;
@@ -2882,6 +2902,26 @@ export interface paths {
         put?: never;
         /** Add a member or change their role (Maintainers; not above their own role). */
         post: operations["add_member"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/projects/{id}/members/inherited": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The members the project gets from its groups, who are not its own members: their highest role
+         *     there and the group that gives it (signed-in users who may see the project).
+         */
+        get: operations["inherited_members"];
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -8541,6 +8581,17 @@ export interface components {
             pipeline_iid: number;
             /** @description The indexer (`rust-analyzer 1.85.0`). */
             tool: string;
+        };
+        InheritedFrom: {
+            full_path: string;
+            /** Format: int64 */
+            id: number;
+            name: string;
+        };
+        /** @description A member a project or group gets from a group above it: their role there, and that group. */
+        InheritedMemberDto: components["schemas"]["MemberDto"] & {
+            /** @description The group above that gives them this role (their highest). */
+            from_group: components["schemas"]["InheritedFrom"];
         };
         /** @description A project's Install card. */
         InstallCard: {
@@ -14532,6 +14583,25 @@ export interface operations {
             };
         };
     };
+    inherited: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["InheritedMemberDto"][];
+                };
+            };
+        };
+    };
     remove_member: {
         parameters: {
             query?: never;
@@ -16823,6 +16893,25 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+        };
+    };
+    inherited_members: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["InheritedMemberDto"][];
+                };
             };
         };
     };

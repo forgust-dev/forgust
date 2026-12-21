@@ -117,6 +117,31 @@ async fn nested_groups_permissions_and_sharing(pool: sqlx::PgPool) {
     let (s, _) = reporter.post(&format!("/api/v1/groups/{org}/members"), json!({ "username": "otto", "access_level": "owner" })).await;
     assert_eq!(s, 403);
 
+    // who the subgroup and its project get from the groups above: once each, with their highest
+    // role and the group that gives it; one of the project's own members is not repeated
+    owner.ok_post(&format!("/api/v1/groups/{sub}/members"), json!({ "username": "otto", "access_level": "reporter" })).await;
+    owner.ok_post(&format!("/api/v1/projects/{proj}/members"), json!({ "username": "rita", "access_level": "developer" })).await;
+    let who = |v: Value| -> Vec<String> {
+        let rows = v.as_array().unwrap().iter().filter(|m| m["username"] != "olivia");
+        rows.map(|m| {
+            format!(
+                "{} {} {}",
+                m["username"].as_str().unwrap(),
+                m["access_level"].as_str().unwrap(),
+                m["from_group"]["full_path"].as_str().unwrap()
+            )
+        })
+        .collect()
+    };
+    let of_sub = who(owner.ok_get(&format!("/api/v1/groups/{sub}/members/inherited")).await);
+    assert_eq!(of_sub, ["rita maintainer acme"]);
+    let of_project = who(owner.ok_get(&format!("/api/v1/projects/{proj}/members/inherited")).await);
+    assert_eq!(of_project, ["otto reporter acme/platform"]);
+    assert_eq!(outsider.get(&format!("/api/v1/projects/{proj}/members/inherited")).await.0, 200, "otto is a member now");
+    owner.delete(&format!("/api/v1/projects/{proj}/members/{}", reporter.ok_get("/api/v1/user").await["id"])).await;
+    owner.delete(&format!("/api/v1/groups/{sub}/members/{}", outsider.ok_get("/api/v1/user").await["id"])).await;
+    assert_eq!(outsider.get(&format!("/api/v1/projects/{proj}/members/inherited")).await.0, 404);
+
     // the last owner cannot leave
     let me = owner.ok_get("/api/v1/user").await;
     assert_eq!(owner.delete(&format!("/api/v1/groups/{org}/members/{}", me["id"])).await.0, 409);
