@@ -4501,6 +4501,21 @@ kbd {
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
+/* a wrapped line breaks where its row is full, in the code, never right after its indentation
+   (a break at a space could leave it alone), and goes on under its own code, two columns in
+   (its indentation is --indent columns), never at column 0: Python reads as it is. A diff's
+   lines and a file's (.code-wrap) the same */
+.diff-wrap .diff-line .code-text,
+.code-wrap .code-line .hs-x {
+  display: block;
+  padding-left: calc((var(--indent, 0) + 2) * 1ch);
+  text-indent: calc((var(--indent, 0) + 2) * -1ch);
+  word-break: break-all;
+}
+.diff-wrap .diff-line .code-text *,
+.code-wrap .code-line .hs-x * {
+  text-indent: 0;
+}
 /* no wrap: the code column moves sideways under fixed gutters (see hscroll.tsx) */
 .hs-x {
   display: inline-block;

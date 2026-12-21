@@ -675,6 +675,8 @@ export function CodeLines({
   const enter = (n: number) => anchor.current != null && select(anchor.current, n);
   const line = (i: number, style?: React.CSSProperties, measure?: (el: Element | null) => void) => {
     const inRange = range && i + 1 >= range[0] && i + 1 <= range[1];
+    // how far it is indented: wrapped, it goes on under its own code (styles.css)
+    const indent = wrap ? columns(/^[\t ]*/.exec(htmlText(lines[i]))![0]) : 0;
     return (
       <div key={i} id={`L${i + 1}`} data-index={i} ref={measure} className={`code-line ${inRange ? "target" : ""}`} style={style} onMouseEnter={() => enter(i + 1)}>
         {gutter?.(i)}
@@ -684,7 +686,12 @@ export function CodeLines({
           </a>
         </span>
         <span className="src">
-          <span className="hs-x" {...(nav ? navAttrs(nav.commit, nav.path, i + 1, nav.ref) : {})} dangerouslySetInnerHTML={{ __html: lines[i] || " " }} />
+          <span
+            className="hs-x"
+            style={indent ? ({ "--indent": indent } as CSSProperties) : undefined}
+            {...(nav ? navAttrs(nav.commit, nav.path, i + 1, nav.ref) : {})}
+            dangerouslySetInnerHTML={{ __html: lines[i] || " " }}
+          />
         </span>
       </div>
     );
