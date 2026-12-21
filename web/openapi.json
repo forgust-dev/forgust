@@ -384,6 +384,66 @@
         }
       }
     },
+    "/api/v1/admin/jobs/failed/drop": {
+      "post": {
+        "tags": [
+          "admin"
+        ],
+        "summary": "Drop every failed job of a group (not those a worker holds).",
+        "operationId": "drop_failed",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/FailedGroupRef"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FailedGroupDone"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/admin/jobs/failed/retry": {
+      "post": {
+        "tags": [
+          "admin"
+        ],
+        "summary": "Run every failed job of a group again now (not those a worker holds).",
+        "operationId": "retry_failed",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/FailedGroupRef"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FailedGroupDone"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/admin/jobs/{job_id}": {
       "delete": {
         "tags": [
@@ -15916,6 +15976,79 @@
           }
         }
       },
+      "FailedGroup": {
+        "type": "object",
+        "description": "Jobs out of attempts that failed the same way: one task, one first line of error.",
+        "required": [
+          "task",
+          "key",
+          "error",
+          "says",
+          "count",
+          "since",
+          "last_at"
+        ],
+        "properties": {
+          "count": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "error": {
+            "type": "string",
+            "description": "The first line of the last error, shortened, with credentials in URLs hidden."
+          },
+          "key": {
+            "type": "string",
+            "description": "Names the group to retry or drop it whole."
+          },
+          "last_at": {
+            "type": "string",
+            "format": "date-time",
+            "description": "When the last of them gave up."
+          },
+          "says": {
+            "type": "string",
+            "description": "The error in words, where its form is known (\"the job had no data\")."
+          },
+          "since": {
+            "type": "string",
+            "format": "date-time",
+            "description": "When the first of them was queued."
+          },
+          "task": {
+            "type": "string"
+          }
+        }
+      },
+      "FailedGroupDone": {
+        "type": "object",
+        "description": "How many jobs an action on a group took.",
+        "required": [
+          "count"
+        ],
+        "properties": {
+          "count": {
+            "type": "integer",
+            "format": "int64"
+          }
+        }
+      },
+      "FailedGroupRef": {
+        "type": "object",
+        "description": "A group of failed jobs: `failed_groups`' task and key.",
+        "required": [
+          "task",
+          "key"
+        ],
+        "properties": {
+          "key": {
+            "type": "string"
+          },
+          "task": {
+            "type": "string"
+          }
+        }
+      },
       "FailedJob": {
         "type": "object",
         "required": [
@@ -18420,7 +18553,8 @@
         "type": "object",
         "required": [
           "queues",
-          "failed"
+          "failed",
+          "failed_groups"
         ],
         "properties": {
           "failed": {
@@ -18429,6 +18563,13 @@
               "$ref": "#/components/schemas/FailedJob"
             },
             "description": "Jobs out of attempts, newest first (at most 100)."
+          },
+          "failed_groups": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/FailedGroup"
+            },
+            "description": "The same, a group per task and error, the latest failure first (at most 100 groups)."
           },
           "queues": {
             "type": "array",

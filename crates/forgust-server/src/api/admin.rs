@@ -310,7 +310,7 @@ pub async fn health(State(state): State<AppState>, Admin(..): Admin) -> ApiResul
     match sqlx::query(
         "SELECT count(*) FILTER (WHERE locked_at IS NULL AND attempts < max_attempts AND run_at < now()) AS due,
                 min(run_at) FILTER (WHERE locked_at IS NULL AND attempts < max_attempts AND run_at < now()) AS oldest,
-                count(*) FILTER (WHERE attempts >= max_attempts) AS failed
+                count(*) FILTER (WHERE attempts >= max_attempts AND updated_at > now() - interval '7 days') AS failed
            FROM graphile_worker.jobs",
     )
     .fetch_one(&state.db)
@@ -332,8 +332,9 @@ pub async fn health(State(state): State<AppState>, Admin(..): Admin) -> ApiResul
             if late > 0 {
                 d.push_str(&format!(", the oldest for {late} s"));
             }
+            // the failures of the last 7 days: an old one fixed since does not stay a warning
             if failed > 0 {
-                d.push_str(&format!(" · {failed} failed (see Jobs)"));
+                d.push_str(&format!(" · {failed} failed in the last 7 days"));
             }
             checks.push(check("Background jobs", status, d, None));
         }
@@ -357,6 +358,49 @@ pub struct JobsOverview {
     pub queues: Vec<forgust_db::admin::TaskQueue>,
     /// Jobs out of attempts, newest first (at most 100).
     pub failed: Vec<forgust_db::admin::FailedJob>,
+    /// The same, a group per task and error, the latest failure first (at most 100 groups).
+    pub failed_groups: Vec<forgust_db::admin::FailedGroup>,
+}
+
+/// A group of failed jobs: `failed_groups`' task and key.
+#[derive(Deserialize, ToSchema)]
+pub struct FailedGroupRef {
+    pub task: String,
+    pub key: String,
+}
+
+/// How many jobs an action on a group took.
+#[derive(Serialize, ToSchema)]
+pub struct FailedGroupDone {
+    pub count: i64,
+}
+
+/// Run every failed job of a group again now (not those a worker holds).
+#[utoipa::path(post, path = "/api/v1/admin/jobs/failed/retry", request_body = FailedGroupRef, responses((status = 200, body = FailedGroupDone)), tag = "admin")]
+pub async fn retry_failed(
+    State(state): State<AppState>,
+    Admin(_, p): Admin,
+    Json(g): Json<FailedGroupRef>,
+) -> ApiResult<Json<FailedGroupDone>> {
+    let count = forgust_db::admin::retry_failed(&state.db, &g.task, &g.key).await?;
+    if count > 0 {
+        services::audit(&state, &p, "failed_jobs_retried", None, json!({ "task": g.task, "count": count }), None).await;
+    }
+    Ok(Json(FailedGroupDone { count }))
+}
+
+/// Drop every failed job of a group (not those a worker holds).
+#[utoipa::path(post, path = "/api/v1/admin/jobs/failed/drop", request_body = FailedGroupRef, responses((status = 200, body = FailedGroupDone)), tag = "admin")]
+pub async fn drop_failed(
+    State(state): State<AppState>,
+    Admin(_, p): Admin,
+    Json(g): Json<FailedGroupRef>,
+) -> ApiResult<Json<FailedGroupDone>> {
+    let count = forgust_db::admin::drop_failed(&state.db, &g.task, &g.key).await?;
+    if count > 0 {
+        services::audit(&state, &p, "failed_jobs_dropped", None, json!({ "task": g.task, "count": count }), None).await;
+    }
+    Ok(Json(FailedGroupDone { count }))
 }
 
 /// Run a failed job again now.
@@ -627,8 +671,12 @@ pub async fn delete_backup(
 /// The background job queue.
 #[utoipa::path(get, path = "/api/v1/admin/jobs", responses((status = 200, body = JobsOverview)), tag = "admin")]
 pub async fn jobs(State(state): State<AppState>, Admin(..): Admin) -> ApiResult<Json<JobsOverview>> {
-    let (queues, failed) = tokio::try_join!(forgust_db::admin::job_queues(&state.db), forgust_db::admin::failed_jobs(&state.db, 100))?;
-    Ok(Json(JobsOverview { queues, failed }))
+    let (queues, failed, failed_groups) = tokio::try_join!(
+        forgust_db::admin::job_queues(&state.db),
+        forgust_db::admin::failed_jobs(&state.db, 100),
+        forgust_db::admin::failed_groups(&state.db, 100)
+    )?;
+    Ok(Json(JobsOverview { queues, failed, failed_groups }))
 }
 
 #[derive(Deserialize, utoipa::IntoParams)]

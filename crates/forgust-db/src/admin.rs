@@ -720,6 +720,23 @@ pub struct FailedJob {
     pub error: String,
 }
 
+/// Jobs out of attempts that failed the same way: one task, one first line of error.
+#[derive(Debug, Clone, Serialize, utoipa::ToSchema)]
+pub struct FailedGroup {
+    pub task: String,
+    /// Names the group to retry or drop it whole.
+    pub key: String,
+    /// The first line of the last error, shortened, with credentials in URLs hidden.
+    pub error: String,
+    /// The error in words, where its form is known ("the job had no data").
+    pub says: String,
+    pub count: i64,
+    /// When the first of them was queued.
+    pub since: DateTime<Utc>,
+    /// When the last of them gave up.
+    pub last_at: DateTime<Utc>,
+}
+
 /// The background job queue per task. The graphile_worker schema is made at
 /// worker start, so these queries are checked at run time.
 pub async fn job_queues(e: impl PgExecutor<'_>) -> Result<Vec<TaskQueue>> {
@@ -767,6 +784,62 @@ pub async fn failed_jobs(e: impl PgExecutor<'_>, limit: i64) -> Result<Vec<Faile
             })
         })
         .collect()
+}
+
+/// The failed jobs, a group per task and first line of error, the latest failure first.
+pub async fn failed_groups(e: impl PgExecutor<'_>, limit: i64) -> Result<Vec<FailedGroup>> {
+    let rows = sqlx::query(
+        "SELECT task_identifier, md5(split_part(coalesce(last_error, ''), chr(10), 1)) AS key,
+                min(split_part(coalesce(last_error, ''), chr(10), 1)) AS line, count(*) AS n,
+                min(created_at) AS since, max(updated_at) AS last_at
+           FROM graphile_worker.jobs WHERE attempts >= max_attempts
+          GROUP BY task_identifier, md5(split_part(coalesce(last_error, ''), chr(10), 1))
+          ORDER BY max(updated_at) DESC LIMIT $1",
+    )
+    .bind(limit)
+    .fetch_all(e)
+    .await?;
+    rows.into_iter()
+        .map(|r| {
+            let line: String = r.try_get("line")?;
+            Ok(FailedGroup {
+                task: r.try_get("task_identifier")?,
+                key: r.try_get("key")?,
+                error: redact_error(&line),
+                says: failure_in_words(&line),
+                count: r.try_get("n")?,
+                since: r.try_get("since")?,
+                last_at: r.try_get("last_at")?,
+            })
+        })
+        .collect()
+}
+
+/// Run every failed job of a group again now (`failed_groups`' task and key), with fresh
+/// attempts; not those a worker holds. How many.
+pub async fn retry_failed(e: impl PgExecutor<'_>, task: &str, key: &str) -> Result<i64> {
+    sqlx::query_scalar(
+        "WITH target AS (SELECT id FROM graphile_worker.jobs WHERE task_identifier = $1
+                            AND md5(split_part(coalesce(last_error, ''), chr(10), 1)) = $2 AND locked_at IS NULL AND attempts >= max_attempts)
+         SELECT count(*) FROM graphile_worker.reschedule_jobs(ARRAY(SELECT id FROM target), run_at => now(), attempts => 0)",
+    )
+    .bind(task)
+    .bind(key)
+    .fetch_one(e)
+    .await
+}
+
+/// Drop every failed job of a group (not those a worker holds). How many.
+pub async fn drop_failed(e: impl PgExecutor<'_>, task: &str, key: &str) -> Result<i64> {
+    sqlx::query_scalar(
+        "WITH target AS (SELECT id FROM graphile_worker.jobs WHERE task_identifier = $1
+                            AND md5(split_part(coalesce(last_error, ''), chr(10), 1)) = $2 AND locked_at IS NULL AND attempts >= max_attempts)
+         SELECT count(*) FROM graphile_worker.complete_jobs(ARRAY(SELECT id FROM target))",
+    )
+    .bind(task)
+    .bind(key)
+    .fetch_one(e)
+    .await
 }
 
 /// Run a failed job again now, with fresh attempts (not one a worker holds).
@@ -817,13 +890,76 @@ pub fn redact_error(err: &str) -> String {
     if out.chars().count() > 240 { format!("{}…", out.chars().take(240).collect::<String>()) } else { out }
 }
 
+/// A failed job's error in words where its form is known (its data could not be read, it took
+/// too long, a server did not answer); else its own message, out of Rust's debug dress
+/// (`TaskError("Error(\"…\", line: 0, column: 0)")`), credentials hidden.
+pub fn failure_in_words(error: &str) -> String {
+    let e = error.to_lowercase();
+    let has = |words: &[&str]| words.iter().any(|w| e.contains(w));
+    if has(&["invalid type: null"]) {
+        return "the job had no data".into();
+    }
+    if has(&["expected struct", "missing field", "unknown variant", "unknown field", "invalid type"]) {
+        return "its data was not in the form this version reads".into();
+    }
+    if has(&["timed out", "deadline has elapsed", "timeout"]) {
+        return "it took too long".into();
+    }
+    if has(&["connection refused", "dns error", "error trying to connect", "connection reset", "no route to host"]) {
+        return "a server it needed did not answer".into();
+    }
+    redact_error(&undressed(error))
+}
+
+/// `Name("text")` and `Error("text", line: 0, column: 0)`, unwrapped to the text, `\"` unescaped.
+fn undressed(error: &str) -> String {
+    let mut s = error.trim().to_string();
+    while let Some(open) = s.find('(') {
+        let name = &s[..open];
+        if name.is_empty() || !name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_') || !s.ends_with(')') {
+            break;
+        }
+        let inner = &s[open + 1..s.len() - 1];
+        // the text, without what a serde error adds after it
+        let inner = match inner.rfind(", line: ") {
+            Some(at) if inner[at..].contains(", column: ") => &inner[..at],
+            _ => inner,
+        };
+        let Some(text) = inner.strip_prefix('"').and_then(|t| t.strip_suffix('"')) else { break };
+        s = text.replace("\\\"", "\"").replace("\\\\", "\\");
+    }
+    s
+}
+
 pub async fn project_count(e: impl PgExecutor<'_>) -> Result<i64> {
     sqlx::query_scalar!(r#"SELECT count(*) AS "n!" FROM projects"#).fetch_one(e).await
 }
 
 #[cfg(test)]
 mod tests {
-    use super::redact_error;
+    use super::{failure_in_words, redact_error};
+
+    #[test]
+    fn failures_in_words() {
+        // as graphile_worker writes a payload serde could not read
+        let null = r#"TaskError("Error(\"invalid type: null, expected struct MirrorSweep\", line: 0, column: 0)")"#;
+        assert_eq!(failure_in_words(null), "the job had no data");
+        assert_eq!(
+            failure_in_words(r#"TaskError("Error(\"missing field `id`\", line: 1, column: 2)")"#),
+            "its data was not in the form this version reads"
+        );
+        assert_eq!(failure_in_words("operation timed out"), "it took too long");
+        assert_eq!(
+            failure_in_words("error trying to connect: tcp connect error: Connection refused (os error 111)"),
+            "a server it needed did not answer"
+        );
+        // otherwise its own words, out of the debug dress
+        assert_eq!(
+            failure_in_words(r#"TaskError("git fetch failed: repository \"x\" not found")"#),
+            r#"git fetch failed: repository "x" not found"#
+        );
+        assert_eq!(failure_in_words("plain"), "plain");
+    }
 
     #[test]
     fn errors_hide_credentials() {

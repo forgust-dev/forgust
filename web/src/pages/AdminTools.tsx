@@ -2,7 +2,7 @@ import { useState, type FormEvent } from "react";
 import { Link } from "react-router-dom";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { AlertTriangle, ArrowUpCircle, CheckCircle2, RefreshCw, ShieldAlert, XCircle } from "lucide-react";
-import { api, bytes, qs, timeAgo, type S } from "../api/client";
+import { api, bytes, plural, qs, timeAgo, type S } from "../api/client";
 import { Card, ErrorBox, Field, Q, SearchField, Stat, useDebounced } from "../components/ui";
 import { ColumnChart, QueueTimes, day } from "../components/charts";
 import { DecideCard, type DecideRow } from "../components/decide";
@@ -438,37 +438,53 @@ export function AdminJobs() {
               )}
             </Q>
           </Card>
+          {/* a row per task and error, in words: hundreds failed the same way are one row, retried or dropped together */}
           <Card title="Failed jobs">
-            {j.failed.length === 0 ? (
+            {j.failed_groups.length === 0 ? (
               <p className="small muted" style={{ margin: 0 }}>
                 None: every job ran or will try again.
               </p>
             ) : (
               <div className="list">
-                {j.failed.map((f) => (
-                  <div className="item small" key={f.id}>
-                    <XCircle size={14} className="ic-danger" />
-                    <code>{f.task}</code>
-                    <span className="grow ellipsis" title={f.error}>
-                      {f.error || "no error recorded"}
-                    </span>
-                    <span className="faint nowrap">
-                      {f.attempts} attempt{f.attempts === 1 ? "" : "s"} · {timeAgo(f.updated_at)}
-                    </span>
-                    <button className="btn small" onClick={() => act(() => api.post(`/admin/jobs/${f.id}/retry`), `${f.task} queued again`)}>
-                      Retry
-                    </button>
-                    <button
-                      className="btn small danger"
-                      onClick={async () => {
-                        const ok = await confirm({ title: `Drop this ${f.task} job?`, body: "Whatever it was doing will not happen.", action: "Drop job", danger: true });
-                        if (ok) act(() => api.del(`/admin/jobs/${f.id}`), "Job dropped");
-                      }}
-                    >
-                      Drop
-                    </button>
-                  </div>
-                ))}
+                {j.failed_groups.map((g) => {
+                  const one = g.count === 1;
+                  const group = { task: g.task, key: g.key };
+                  return (
+                    <div className="item small" key={`${g.task} ${g.key}`}>
+                      <XCircle size={14} className="ic-danger" />
+                      <div className="grow" style={{ minWidth: 0 }}>
+                        <div>
+                          <code>{g.task}</code> {one ? "once" : `${plural(g.count, "time")}`}: {g.says || "no error recorded"}
+                        </div>
+                        {g.error && g.error !== g.says && (
+                          <div className="faint mono ellipsis" title={g.error}>
+                            {g.error}
+                          </div>
+                        )}
+                      </div>
+                      <span className="faint nowrap" title={new Date(g.last_at).toLocaleString()}>
+                        {one ? timeAgo(g.last_at) : `since ${timeAgo(g.since)}`}
+                      </span>
+                      <button className="btn small" onClick={() => act(() => api.post("/admin/jobs/failed/retry", group), one ? `${g.task} queued again` : `${g.count} ${g.task} jobs queued again`)}>
+                        {one ? "Retry" : "Retry all"}
+                      </button>
+                      <button
+                        className="btn small danger"
+                        onClick={async () => {
+                          const ok = await confirm({
+                            title: one ? `Drop this ${g.task} job?` : `Drop the ${g.count} failed ${g.task} jobs?`,
+                            body: one ? "Whatever it was doing will not happen." : "Whatever they were doing will not happen.",
+                            action: one ? "Drop job" : "Drop all",
+                            danger: true,
+                          });
+                          if (ok) act(() => api.post("/admin/jobs/failed/drop", group), one ? "Job dropped" : `${g.count} jobs dropped`);
+                        }}
+                      >
+                        {one ? "Drop" : "Drop all"}
+                      </button>
+                    </div>
+                  );
+                })}
               </div>
             )}
           </Card>

@@ -409,6 +409,8 @@ pub fn router() -> Router<AppState> {
         .route("/admin/users/{id}/emails", get(admin::list_user_emails))
         .route("/admin/users/{id}/emails/{email_id}", delete(admin::remove_user_email))
         .route("/admin/users/{id}/emails/{email_id}/confirm", post(admin::confirm_user_email))
+        .route("/admin/jobs/failed/retry", post(admin::retry_failed))
+        .route("/admin/jobs/failed/drop", post(admin::drop_failed))
         .route("/admin/jobs/{job_id}/retry", post(admin::retry_job))
         .route("/admin/jobs/{job_id}", delete(admin::drop_job))
         .route("/admin/tasks", get(admin::runnable))
