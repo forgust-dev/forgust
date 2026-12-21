@@ -132,7 +132,7 @@ function EnvFolder({ ctx, name, envs, onStop }: { ctx: Ctx; name: string; envs: 
         <span className="row-title">{name}</span>
         <span className="section-count">{envs.length}</span>
         <span className="grow" />
-        {newest && <span className="row-time">last deployed {timeAgo(newest)}</span>}
+        {newest && <span className="row-time kept">last deployed {timeAgo(newest)}</span>}
       </button>
       {open &&
         sorted.map((e) => (
@@ -413,6 +413,9 @@ function DeploymentRow({ ctx, d, live }: { ctx: Ctx; d: Deployed; live: boolean 
           </Link>
           <DeploymentOrigin ctx={ctx} d={d} />
           {d.username && <span>by {d.username}</span>}
+          <span className="row-when" title={new Date(at).toLocaleString()}>
+            {timeAgo(at)}
+          </span>
           {took != null && took > 0 && <span>took {duration(took)}</span>}
         </div>
       </div>

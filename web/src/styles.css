@@ -8667,6 +8667,10 @@ a.row-title:hover,
 .ic-danger {
   color: var(--danger);
 }
+/* a row's time in its facts, for where its column is hidden (760 px and less) */
+.row-when {
+  display: none;
+}
 .row-time {
   flex: none;
   min-width: 72px;
@@ -8998,8 +9002,11 @@ a.row-title:hover,
     margin-left: 0;
   }
   .mr-row-route,
-  .row-time {
+  .row-time:not(.kept) {
     display: none;
+  }
+  .row-when {
+    display: inline;
   }
 }
 
