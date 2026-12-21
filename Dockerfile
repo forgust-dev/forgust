@@ -33,10 +33,15 @@ RUN --mount=type=cache,target=/usr/local/cargo/registry \
  && cp target/release/forgust /usr/local/bin/forgust
 
 FROM debian:trixie-slim@sha256:8aa5a7bf5a1955bddbe7d74fcdd0b91ab30e74362a8b73af672b0481b35b44a0
-# upgrade: security fixes Debian published after the pinned base image was built
+# upgrade: security fixes Debian published after the pinned base image was built.
+# PostgreSQL's client from its own repository, of the newest version Forgust supports: pg_dump and
+# pg_restore read and restore every older server (17 to 19); Debian's own is 17's, which a newer
+# server refuses
 RUN apt-get update \
  && apt-get upgrade -y \
- && apt-get install -y --no-install-recommends git ca-certificates postgresql-client tini \
+ && apt-get install -y --no-install-recommends git ca-certificates postgresql-common tini \
+ && /usr/share/postgresql-common/pgdg/apt.postgresql.org.sh -y \
+ && apt-get install -y --no-install-recommends postgresql-client-19 \
  && rm -rf /var/lib/apt/lists/* \
  && useradd --system --home /var/lib/forgust --create-home --uid 10001 forgust
 COPY --from=build /usr/local/bin/forgust /usr/local/bin/forgust

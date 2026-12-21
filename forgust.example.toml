@@ -212,6 +212,8 @@ smtp_url = ""
 from = "Forgust <noreply@example.com>"
 
 [backup]
+# Those of the image are PostgreSQL 19's, which back up and restore 17 to 19: a client older
+# than the server refuses it (set these to a newer one).
 # The database password goes to these as PGPASSWORD (never on the command line).
 # Through docker, pass it on: pg_dump = "docker exec -i -e PGPASSWORD db pg_dump"
 pg_dump = "pg_dump"
