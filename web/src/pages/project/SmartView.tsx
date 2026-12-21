@@ -1,4 +1,4 @@
-import { Fragment, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { Fragment, createContext, useCallback, useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { CSSProperties, ReactNode, Ref } from "react";
 import { keepPreviousData, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
@@ -15,6 +15,8 @@ import {
   HandHeart,
   History as HistoryIcon,
   Hourglass,
+  Maximize2,
+  Minimize2,
   Pause,
   Pencil,
   Play,
@@ -164,6 +166,12 @@ const SOLO_FROM = 5;
 const solo = (b: Block) => b.bus_factor === 1 && b.people.reduce((n, p) => n + p.commits, 0) >= SOLO_FROM;
 const SOLO = "Only one person made a fifth or more of its recent changes";
 
+/** Full screen (the last button of the Smart View's bar): the page over the whole screen, and its
+ *  canvas as tall as the room left under what is above it. */
+const FullScreen = createContext(false);
+/** The room kept under a canvas in full screen. */
+const FULL_FOOT = 16;
+
 /** A block's title: its name, but its id when the name is only its path (an image, a schema). */
 const title = blockTitle;
 const where = (path: string) => (path === "." ? "whole repository" : path);
@@ -254,42 +262,142 @@ export function SmartView({ ctx }: { ctx: Ctx }) {
   );
   // the parts' columns, or one card under the other where they have no room
   const listed = !parts || !fits(parts, width);
+  // what each commit of the default branch changed to the map (the map below reads it too: one
+  // request), and the blocks only one person knows: each opens a view of all the blocks, one at a time
+  const history = useQuery({
+    queryKey: ["map-history", ctx.p.id, map?.commit],
+    queryFn: () => api.get<S["MapHistory"]>(`${ctx.base}/map/history`),
+    staleTime: 60_000,
+    placeholderData: keepPreviousData,
+    enabled: !!map && !of,
+  });
+  const changes = !of && history.data?.chapters.length ? history.data : null;
+  const alone = !of && map ? map.blocks.filter(solo).length : 0;
+  const past = params.has("history");
+  const sharing = params.get("share") === "1";
+  const show = (key: "history" | "share", value: string | null) =>
+    setParams(
+      (n) => {
+        const next = new URLSearchParams(n);
+        next.delete("history");
+        next.delete("share");
+        if (value) {
+          next.set(key, value);
+          next.set("view", "all");
+        }
+        return next;
+      },
+      { replace: true },
+    );
+  // full screen: the page over the whole screen, and the browser's own where it has one (asked
+  // first, so the map opens on the room it ends up with); left by the same button, Esc, or the
+  // browser's own way out
+  const [full, setFull] = useState(false);
+  const goFull = (on: boolean) => {
+    const root = document.documentElement;
+    if (!on) {
+      setFull(false);
+      if (document.fullscreenElement) void document.exitFullscreen().catch(() => undefined);
+    } else if (document.fullscreenEnabled && root.requestFullscreen) {
+      void root
+        .requestFullscreen()
+        .catch(() => undefined)
+        .finally(() => setFull(true));
+    } else setFull(true);
+  };
+  useEffect(() => {
+    if (!full) return;
+    const left = () => {
+      if (!document.fullscreenElement) setFull(false);
+    };
+    // without the browser's (a phone), Esc; a block chosen is closed first (MapView)
+    const esc = (e: KeyboardEvent) => {
+      if (e.key === "Escape" && !e.defaultPrevented && !composing(e) && !document.fullscreenElement && !chosen) setFull(false);
+    };
+    document.addEventListener("fullscreenchange", left);
+    window.addEventListener("keydown", esc);
+    return () => {
+      document.removeEventListener("fullscreenchange", left);
+      window.removeEventListener("keydown", esc);
+    };
+  }, [full, chosen]);
+  // the page left meanwhile (a block's file opened): the browser's full screen goes with it
+  useEffect(
+    () => () => {
+      if (document.fullscreenElement) void document.exitFullscreen().catch(() => undefined);
+    },
+    [],
+  );
   return (
-    <div className="stack smart-view" ref={page}>
-      <ListHead title="Smart View" sub={ctx.p.description || "The parts of this code, what each needs, and who to ask about them."}>
-        {!parts && find}
-      </ListHead>
+    <div className={`stack smart-view${full ? " full" : ""}`} ref={page}>
+      <ListHead title="Smart View" sub={ctx.p.description || "The parts of this code, what each needs, and who to ask about them."} />
       <Q q={q}>
         {({ view, map, lay }) =>
           waiting || (of && (awaiting(m) || awaiting(blocks))) ? (
             <Spinner />
           ) : (
-            <>
+            <FullScreen.Provider value={full}>
               <RunNote ctx={ctx} view={view} />
-              {parts && map && (
-                <div className="parts-bar">
-                  <Segmented<Tab>
-                    label="What to show"
-                    value={tab}
-                    onChange={setTab}
-                    options={[
-                      { value: "parts", label: "Main parts" },
-                      {
-                        value: "all",
-                        label: (
-                          <>
-                            All <span className="tab-count">{map.blocks.length.toLocaleString()}</span>
-                          </>
-                        ),
-                      },
-                    ]}
-                  />
-                  <span className="grow" />
-                  {tab === "parts" && parts.says !== "single" && parts.says !== "nothing" && (
-                    <PartsKey arrows={!listed && parts.needs.length > 0} faces={map.blocks.some((b) => parts.parts.some((p) => p.id === b.id) && (b.people.length > 0 || b.owners.length > 0))} />
+              {/* one bar: what to show, the views of all the blocks, finding one, full screen */}
+              {map && map.blocks.length > 0 && (
+                <div className="parts-bar smart-tools">
+                  {parts && (
+                    <Segmented<Tab>
+                      label="What to show"
+                      value={tab}
+                      onChange={setTab}
+                      options={[
+                        { value: "parts", label: "Main parts" },
+                        {
+                          value: "all",
+                          label: (
+                            <>
+                              All <span className="tab-count">{map.blocks.length.toLocaleString()}</span>
+                            </>
+                          ),
+                        },
+                      ]}
+                    />
                   )}
+                  {changes && (
+                    <button
+                      type="button"
+                      className="btn"
+                      aria-pressed={past}
+                      aria-label={`History: ${plural(changes.chapters.length, "change")}`}
+                      title={`The map after each commit of the default branch that changed it: ${plural(changes.chapters.length, "change")} since ${month(changes.start?.at ?? changes.chapters[0].at)}`}
+                      onClick={() => show("history", past ? null : changes.chapters[changes.chapters.length - 1].commit)}
+                    >
+                      <HistoryIcon size={14} aria-hidden />
+                      History
+                      <span className="tab-count">{changes.chapters.length.toLocaleString()}</span>
+                    </button>
+                  )}
+                  {alone > 0 && (
+                    <button
+                      type="button"
+                      className="btn"
+                      aria-pressed={sharing}
+                      aria-label={`Known by one person: ${plural(alone, "block")}`}
+                      title={`The blocks only one person knows. ${SOLO}`}
+                      onClick={() => show("share", sharing ? null : "1")}
+                    >
+                      <HandHeart size={14} aria-hidden />
+                      Known by one person
+                      <span className="tab-count">{alone.toLocaleString()}</span>
+                    </button>
+                  )}
+                  <span className="grow" />
                   {find}
+                  <button type="button" className="btn" aria-label={full ? "Exit full screen" : "Full screen"} title={full ? "Exit full screen (Esc)" : "Full screen"} onClick={() => goFull(!full)}>
+                    {full ? <Minimize2 size={14} aria-hidden /> : <Maximize2 size={14} aria-hidden />}
+                    <span className="hide-narrow">{full ? "Exit full screen" : "Full screen"}</span>
+                  </button>
                 </div>
+              )}
+              {/* the key of the parts' picture, a line of its own: nothing in it is a button */}
+              {parts && map && tab === "parts" && parts.says !== "single" && parts.says !== "nothing" && (
+                <PartsKey arrows={!listed && parts.needs.length > 0} faces={map.blocks.some((b) => parts.parts.some((p) => p.id === b.id) && (b.people.length > 0 || b.owners.length > 0))} />
               )}
               {map && lay && (
                 <MapView
@@ -309,7 +417,7 @@ export function SmartView({ ctx }: { ctx: Ctx }) {
                   over={m.data && smart && { m: m.data, s: smart }}
                 />
               )}
-            </>
+            </FullScreen.Provider>
           )
         }
       </Q>
@@ -725,7 +833,6 @@ function MapView({ ctx, gitRef, map, lay, found, words, broken: brokenNow, risks
   // the others linked to none, under the canvas: over a merge request, those it is about (the one
   // whose last link it takes away too)
   const loose = lay.loose.filter((id) => !first.includes(id) && (!!found || !about || about.has(id)));
-  const alone = map.blocks.filter(solo).length;
   // a phone's list: what each needs, what uses it and what holds it, since no line shows it
   const counts = (id: string) => {
     const mine = (e: Edge) => e.kind !== "part";
@@ -741,30 +848,11 @@ function MapView({ ctx, gitRef, map, lay, found, words, broken: brokenNow, risks
     <>
       {says || (
         <div className="smart-bar">
-          <span>
-            {plural(map.blocks.length, "block")} · {plural(map.links.length, "link")} · {plural(map.unassigned, "file")} in no block
-            {alone > 0 && (
-              <>
-                {" · "}
-                <button type="button" className={`smart-go smart-bar-toggle${share ? " on" : ""}`} aria-pressed={share} title={SOLO} onClick={() => patch({ share: share ? null : "1", view: "all" })}>
-                  {plural(alone, "block")} known by one person
-                </button>
-              </>
-            )}
-            {!mr && read && read.chapters.length > 0 && (
-              <>
-                {" · "}
-                <button
-                  type="button"
-                  className={`smart-go smart-bar-toggle${past ? " on" : ""}`}
-                  aria-pressed={!!past}
-                  title="The map as it was after each commit of the default branch that changed it"
-                  onClick={() => setAt(past ? null : read.chapters[read.chapters.length - 1].commit)}
-                >
-                  {plural(read.chapters.length, "change")} since {month(read.start?.at ?? read.chapters[0].at)}
-                </button>
-              </>
-            )}
+          {/* what the map holds; History and the blocks one person knows are buttons of the bar above */}
+          <span className="row-meta smart-facts">
+            <span>{plural(map.blocks.length, "block")}</span>
+            <span>{plural(map.links.length, "link")}</span>
+            <span>{plural(map.unassigned, "file")} in no block</span>
           </span>
           {!list && lay.drawn.length > 0 && <Legend />}
         </div>
@@ -953,21 +1041,58 @@ type CanvasProps = {
  *  drawn inside the one holding it. It opens on the blocks of `fit`, else at a zoom the cards read
  *  at: the whole graph when it fits, else its start, or what is broken when that is elsewhere. */
 function Canvas(props: CanvasProps) {
+  const full = useContext(FullScreen);
+  // in full screen, the room it has: measured where it stands before it opens (it opens on that
+  // size), then again as the window changes and as what stands above it does (a view's card
+  // opens, a note comes): the frame stays whole on the screen
+  const [space, setSpace] = useState<{ w: number; h: number } | null>(null);
+  const spot = useRef<HTMLDivElement | null>(null);
+  const measure = useRef(() => {});
+  useLayoutEffect(() => {
+    if (!full) {
+      measure.current = () => {};
+      setSpace(null);
+      return;
+    }
+    const page = spot.current?.closest(".smart-view");
+    measure.current = () => {
+      const el = spot.current;
+      if (!el || !page) return;
+      const box = el.getBoundingClientRect();
+      const top = box.top - page.getBoundingClientRect().top + page.scrollTop;
+      const w = Math.round(box.width);
+      const h = Math.max(FRAME_MIN, Math.round(page.clientHeight - top - FULL_FOOT));
+      setSpace((was) => (was && was.w === w && was.h === h ? was : { w, h }));
+    };
+    const again = () => measure.current();
+    again();
+    const watch = new ResizeObserver(again);
+    if (page) for (const part of Array.from(page.children)) watch.observe(part);
+    window.addEventListener("resize", again);
+    return () => {
+      watch.disconnect();
+      window.removeEventListener("resize", again);
+    };
+  }, [full]);
+  // after each change of the map's page too: a note above it may have come or gone
+  useLayoutEffect(() => measure.current());
+  if (full && !space) return <div className="smart-frame" ref={spot} style={{ height: FRAME_MIN }} />;
   return (
-    <ReactFlowProvider>
-      <Flow {...props} />
+    <ReactFlowProvider key={full ? "full" : "page"}>
+      <Flow {...props} room={full && space ? space.w : props.room} tall={full ? space?.h : undefined} frame={spot} />
     </ReactFlowProvider>
   );
 }
 
-function Flow({ lay, byId, jobs, waitsOn, chosen, joined, lit, fit: shown, select, room, panel, states, edgeStates, broken, risky, on, follow }: CanvasProps) {
+function Flow({ lay, byId, jobs, waitsOn, chosen, joined, lit, fit: shown, select, room, panel, states, edgeStates, broken, risky, on, follow, tall, frame }: CanvasProps & { tall?: number; frame?: Ref<HTMLDivElement> }) {
   const flow = useReactFlow();
   const arrow = useId();
-  // the frame's border takes 2px; its height: the graph's, within FRAME_MIN and FRAME_MAX
+  // the frame's border takes 2px; its height: the graph's, within FRAME_MIN and FRAME_MAX, or in
+  // full screen all the room left
   const width = room - 2;
-  const tallest = Math.max(FRAME_MIN, FRAME_MAX * window.innerHeight);
+  const tallest = tall ?? Math.max(FRAME_MIN, FRAME_MAX * window.innerHeight);
   const zoom = Math.max(READABLE, Math.min(1, (width - 2 * MARGIN) / lay.width, (tallest - 2 * MARGIN) / lay.height));
-  const fit = Math.round(Math.max(FRAME_MIN, Math.min(tallest, lay.height * zoom + 2 * MARGIN)));
+  const fit = tall ?? Math.round(Math.max(FRAME_MIN, Math.min(tallest, lay.height * zoom + 2 * MARGIN)));
   const fitsAcross = lay.width * zoom <= width - 2 * MARGIN;
   const fitsDown = lay.height * zoom <= fit - 2 * MARGIN;
   // the minimap shows once the graph overflows the frame, beside the zoom buttons
@@ -982,7 +1107,8 @@ function Flow({ lay, byId, jobs, waitsOn, chosen, joined, lit, fit: shown, selec
     const x = fitsAcross ? (width - lay.width * zoom) / 2 : MARGIN;
     const at = { zoom, x, y: fitsDown ? (fit - lay.height * zoom) / 2 : fullest(lay, { zoom, x }, width, fit, corner) };
     const shift = cornerShift(lay, at, fit, corner);
-    const below = shift && fitsAcross && fitsDown && at.x + shift + lay.width * zoom > width - MARGIN ? corner.h : 0;
+    // (in full screen the frame has all the room there is: the graph moves instead)
+    const below = !tall && shift && fitsAcross && fitsDown && at.x + shift + lay.width * zoom > width - MARGIN ? corner.h : 0;
     if (shown && !follow) return { start: viewOf(lay, shown, zoom, width, fit + below, side, corner), below };
     const start = { ...at, x: below ? at.x : at.x + shift };
     const wrong = [...(broken?.keys() ?? []), ...(risky?.keys() ?? [])].filter((id) => lay.at.has(id));
@@ -1132,7 +1258,7 @@ function Flow({ lay, byId, jobs, waitsOn, chosen, joined, lit, fit: shown, selec
   }, [fitKey, lay, flow, follow, follow && width, follow && height]);
 
   return (
-    <div className={`smart-frame${on ? " over" : ""}`} style={{ height }}>
+    <div ref={frame} className={`smart-frame${on ? " over" : ""}`} style={{ height }}>
       <svg className="smart-defs" aria-hidden>
         <defs>
           {["", "-hl", "-near", "-warn", "-ok", "-gone"].map((v) => (

@@ -11996,7 +11996,8 @@ a.chart-timeline-mark:focus-visible {
   border-radius: var(--radius-sm);
 }
 .code-search-filters .btn[aria-pressed="true"],
-.graph-legend .btn[aria-pressed="true"] {
+.graph-legend .btn[aria-pressed="true"],
+.smart-tools .btn[aria-pressed="true"] {
   border-color: var(--accent);
   background: var(--accent-soft);
   color: var(--accent);
@@ -13944,15 +13945,43 @@ button.block-chip {
     -webkit-line-clamp: 2;
   }
 }
-/* a count in the bar that opens a view of it: the blocks one person knows, the history */
-.smart-bar-toggle {
-  font: inherit;
-  color: inherit;
-  text-decoration: underline dotted;
-  text-underline-offset: 3px;
+/* the Smart View's bar (SmartView.tsx): what to show, then History and the blocks one person knows,
+   each a button pressed while its view shows; finding one; full screen */
+.smart-tools .btn .tab-count {
+  margin-left: 2px;
 }
-.smart-bar-toggle.on {
-  color: var(--accent);
+/* what the map holds, under the bar: facts, not buttons */
+.smart-bar .smart-facts {
+  margin-top: 0;
+  font-size: 13px;
+}
+.smart-view > .parts-key {
+  align-self: flex-start;
+}
+/* full screen: the page over the whole screen, above the top bar, the menu and the bottom bar,
+   under what opens over it (menus, windows, tips); the page under it stays still */
+.smart-view.full {
+  position: fixed;
+  inset: 0;
+  z-index: 40;
+  max-width: none;
+  margin: 0;
+  padding: 16px 20px;
+  overflow: auto;
+  overscroll-behavior: contain;
+  background: var(--bg);
+}
+/* its title out of sight, still the page's heading */
+.smart-view.full > .list-head {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+:root:has(.smart-view.full) {
+  overflow: hidden;
 }
 /* the blocks only one person knows, to share */
 .smart-share {
