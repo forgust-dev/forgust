@@ -45,6 +45,7 @@ paths:
 - A settings page is sections (`components/settings.tsx`): a title and one sentence on the left, settings on the right; each section's id is listed in `pages/project/settingsPages.ts` (`SETTINGS_SECTIONS`)
 - The admin area's settings pages are sections too (`pages/AdminSettings.tsx`): the server takes a page's settings whole, so a section sends its own fields merged into the last answer, one save after the other (`usePartSave`)
 - A multi-field form has one Save (`SaveRow`, `useSaved`); a single switch saves on flip (`SettingSwitch`) and asks first if turning it off undoes something; a feature's options show once its switch is on
+- A row's time stands at its right (`.row-time`), hidden at 760 px and less; a row whose only date it is says it among its facts there (`.row-when`: a deployment, an older release), and one with no facts keeps it (`.row-time.kept`: a folder of environments)
 - A list shows what is there first, or one `EmptyRow`; its button opens its form in a window (`ListSection`); a field is as wide as what it holds (440 px, 160 for a number)
 - A rule says in words what it allows ("Maintainers can push and merge · no force push")
 - What can't be undone lightly goes in the page's Danger zone, at the bottom, one row per action; deleting asks to type the name

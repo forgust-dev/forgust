@@ -188,6 +188,9 @@ function ReleaseRow({ ctx, r }: { ctx: Ctx; r: S["ReleaseDto"] }) {
           <span>{r.tag_name}</span>
           {r.commit && <span>{r.commit.short_id}</span>}
           {r.author_username && <span>by {r.author_username}</span>}
+          <span className="row-when" title={new Date(r.released_at).toLocaleString()}>
+            {timeAgo(r.released_at)}
+          </span>
           <span>
             {assets} asset{assets === 1 ? "" : "s"}
           </span>
