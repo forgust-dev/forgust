@@ -10,6 +10,7 @@ paths:
 - Label: `LabelChip`, the only family in free colors (the team's own)
 - Attribute (visibility, role, protected, default, a kind): a fine grey outline, never colored (`Badge`, `.pill`); if it changes over time it is a state; in a list of branches or tags, default and protected take `.pill.ref-mark` (the text's color, 600), and the default branch comes first, its name in bold
 - Reference (branch, tag, commit, milestone): a grey mono chip, the same on every page (`.ref-chip`, `.sha`, `.milestone-chip`)
+- What a machine reads (code, a path, a reference, a sha, a command) shows its characters as typed: wherever the font is `--mono`, `font-variant-ligatures: none` too
 - Counter: a small grey number right after what it counts (`.tab-count`, `.section-count`); only unread (`.inbox-count`) is colored
 - People: an `Avatar` each, side by side (`.avatars`); in a small card, overlapping and ringed with the card's color (`.avatars.overlap`), each leading to its profile, the others a counter after them (`+3`)
 - A block of the Smart View: its logo and its name (`BlockName`), in a chip where it stands by itself (`.block-chip`), with the faces of who knows it (`BlockFaces`), the same on every page (a finding ends with the block its file is in); its logo in a tile where a card is about it (`BlockTile`); what a change does to blocks is drawn (`MapCard`), the words short: one per wire
@@ -97,6 +98,7 @@ paths:
 
 # Numbers
 - A breakdown is a grey bar per part, largest first; empty parts are one line
+- A duration is written one way everywhere, as a job's: "36s", "2m 5s", "40m", "3.5h", then days and weeks in words (`span` in `components/numbers.ts`, `took` for a test, to the millisecond; `duration` in `ci/Status.tsx`); a number and its unit never part at the end of a line (a no-break space)
 - Where a job's time went is a strip at the foot of its facts (`TimeStrip`, `ci/TimeStrip.tsx`): its parts end to end, each as wide as it lasted (hatched the wait, pale what led to the work, grey its steps, the longest in the strong tone, blue the one going on, red the one that failed, which only the log knows), then what they add up to in words; a step leads to its place in the log, whose header says its time at the right. It advances by itself (the `job_phase` event)
 - Beside a job's log, its pipeline's jobs are one list (`JobList`, `ci/Job.tsx`), in their order, each with its own time and no total over its column (Duration and the Timeline tab have the pipeline's); a column of several jobs is set apart by a rule
 - Several jobs on one clock are `JobsClock` (`ci/Timeline.tsx`: a pipeline's Timeline tab, `?view=timeline`; Analytics' critical path), a row each: those that made it last in the strong tone, tied to the one each waited for; a long while when nothing ran is cut short, and said
